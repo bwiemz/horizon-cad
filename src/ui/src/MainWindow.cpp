@@ -2361,13 +2361,15 @@ void MainWindow::showOpened(std::shared_ptr<doc::Document> document, const QStri
         return;
     }
     HeldReport said{QFileInfo(fileName).fileName(), std::move(report)};
-    // What a build applied as the tab was added (here, not on a worker) left out, after it.
-    std::optional<HeldReport>& held = tab->heldReport;
-    if (held) {
-        const std::vector<std::string>& built = held->report.skipped;
+    // What a build applied as the tab was added (here, not on a worker) left out, after it. Taken
+    // into a local of its own, which clang-tidy-15 sees checked (it lost the check through a
+    // reference to a member reached by a pointer).
+    std::optional<HeldReport> earlier = std::exchange(tab->heldReport, std::nullopt);
+    if (earlier.has_value()) {
+        const std::vector<std::string>& built = earlier.value().report.skipped;
         said.report.skipped.insert(said.report.skipped.end(), built.begin(), built.end());
     }
-    held = std::move(said);
+    tab->heldReport = std::move(said);
     RecentFiles::add(fileName);
     showHeldReports();
 }
