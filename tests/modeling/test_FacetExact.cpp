@@ -423,6 +423,43 @@ TEST(FacetExact, AChordToleranceGivesEachArcItsOwnCount) {
     }
 }
 
+// The final review's I2: a constructed curved face is cut into no more facets than a resolution's
+// budget (FacetResolution::mostFacetsPerFace). A torus at a chord tolerance of 1e-8 would be cut
+// 4096 by 4096, gigabytes of facets: it is refused before any of it is cut, saying which face, how
+// many and the tolerance that asks for them, within a tenth of a second (a second in a Debug
+// build). Within its budget, or with none, it is cut as before.
+TEST(FacetExact, AFaceCutIntoMoreFacetsThanItsBudgetIsRefused) {
+    const auto torus = exact::makeTorus(geo::Frame{}, 50.0, 10.0);
+    ASSERT_NE(torus, nullptr);
+    FacetResolution fine{32, 1e-8};
+    fine.mostFacetsPerFace = 640000;
+    const auto start = std::chrono::steady_clock::now();
+    const auto refused = facetExact(*torus, fine);
+    const double seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    EXPECT_EQ(refused.solid, nullptr);
+    EXPECT_EQ(refused.error,
+              "face torus/patch would be cut into 4096 by 4096 facets, more than the 640000 a face "
+              "may be: a chord tolerance of 0.00000001 is too fine for it");
+#ifdef NDEBUG
+    const double bound = 0.1;
+#else
+    const double bound = 1.0;
+#endif
+    if (HZ_TIME_LIMITS) {
+        EXPECT_LT(seconds, bound * HZ_UNOPTIMIZED_SLOWDOWN);
+    }
+
+    FacetResolution coarse{32, 0.01};
+    const auto unbudgeted = facetExact(*torus, coarse);
+    ASSERT_NE(unbudgeted.solid, nullptr) << unbudgeted.error;
+    coarse.mostFacetsPerFace = 640000;
+    const auto within = facetExact(*torus, coarse);
+    ASSERT_NE(within.solid, nullptr) << within.error;
+    EXPECT_EQ(within.solid->faceCount(), unbudgeted.solid->faceCount());
+    EXPECT_LT(within.solid->faceCount(), 640000u);
+}
+
 // A curved face with neither a NURBS carrier nor an exact surface has nothing to be cut on: its
 // corners (two, on a cylinder's side) outline nothing like it. Both bridges refuse it, naming it.
 TEST(FacetExact, ACurvedFaceWithNoSurfaceIsRefused) {

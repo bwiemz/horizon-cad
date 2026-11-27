@@ -185,6 +185,13 @@ public:
     /// The most a chord of a view of an exact part sags on paper, in millimetres (stage 3).
     static constexpr double kChordOnPaper = 0.01;
 
+    /// The most facets one curved face of an exact part is cut into for a sheet
+    /// (model::FacetResolution::mostFacetsPerFace): four times an import's grid (Ruling 32's 400
+    /// by 400). A torus filling an A0 sheet at 0.01 mm a chord is about a fifth of it; one whose
+    /// sheet's scale would cut it finer (a file may say 1e6:1) is not drawn, and the sheet says
+    /// which face and why.
+    static constexpr std::size_t kMostFacetsPerFace = 4 * 400 * 400;
+
     /// The largest scale (paper ÷ model) a sheet of @p spec draws its views at, of a part whose
     /// faceted solid is @p faceted, which its copy is cut for: its views' largest but its details'
     /// (Ruling 35); with none, its scale where it is set, else the one its standard layout
@@ -203,7 +210,10 @@ public:
     /// What a sheet whose views are at most @p scale draws a part from, where it has an exact
     /// part @p exact (Document::exactSolid; stage 3): its exact faces cut into facets, 32 a turn
     /// and so finely that no chord sags more than kChordOnPaper on paper (model::facetExact at
-    /// kChordOnPaper / 2^(k / 4) mm, k its toleranceStep; an import's faces as its own bridge
+    /// kChordOnPaper / 2^(k / 4) mm, k its toleranceStep, but never finer than the part's model
+    /// resolution, topo::exactTolerance's linear, which no sheet can show; no curved face into
+    /// more than kMostFacetsPerFace facets, else null with the face and why; an import's faces as
+    /// its own bridge
     /// cuts them, Ruling 17, its rims into at most 400 chords, Ruling 32, so that an imported rim
     /// over about 325 mm in radius sags a little more than 0.01 mm on paper at 1:1).
     /// Its edges are named so that dimensions, callouts, tolerances and datums find theirs by

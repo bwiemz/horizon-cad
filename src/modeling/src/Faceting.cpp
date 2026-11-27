@@ -23,6 +23,7 @@
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/math/CharConv.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/modeling/PrimitiveFactory.h"
@@ -2793,6 +2794,20 @@ FacetedSolid facetExact(const topo::Solid& exact, const FacetResolution& resolut
                               "cannot be cut into facets: its opposite sides are cut into "
                               "different numbers of chords");
             }
+        }
+        // More facets than the budget, refused before any is cut: a drawing's scale can ask a
+        // torus for 4096 by 4096 (the final review's I2).
+        const double facets =
+            static_cast<double>(plan.steps[0]) * static_cast<double>(plan.steps[1]);
+        if (resolution.mostFacetsPerFace > 0 &&
+            facets > static_cast<double>(resolution.mostFacetsPerFace)) {
+            return refuse(*plan.face, "would be cut into " + std::to_string(plan.steps[0]) +
+                                          " by " + std::to_string(plan.steps[1]) +
+                                          " facets, more than the " +
+                                          std::to_string(resolution.mostFacetsPerFace) +
+                                          " a face may be: a chord tolerance of " +
+                                          math::toDecimalString(resolution.chordTolerance) +
+                                          " is too fine for it");
         }
     }
 

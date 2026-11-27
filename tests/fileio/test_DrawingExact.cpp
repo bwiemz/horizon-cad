@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "../TimeLimits.h"
 #include "StepTestText.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -32,9 +33,11 @@
 #include "horizon/fileio/DrawingExport.h"
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StepFormat.h"
+#include "horizon/math/CharConv.h"
 #include "horizon/math/Units.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/Naming.h"
+#include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/Solid.h"
 
 using hz::doc::Document;
@@ -568,4 +571,69 @@ TEST(DrawingExact, ADimensionOnAnOutlineIsLostWhenItsFaceIsCutAnew) {
     std::vector<std::string> lost;
     EXPECT_TRUE(DrawingDocumentIO::build(*wider, spec, &lost).views[0].dimensions.empty());
     EXPECT_EQ(lost, std::vector<std::string>{"view 1: a length"});
+}
+
+// The final review's I2: a sheet's scale, which its file may set just under 1e6, drives the
+// tolerance its copy of an exact part is cut at, and there a torus or a sphere would be cut 4096
+// by 4096 (2048 rows a sphere), gigabytes of facets, the app killed for its memory with no reason
+// given. The copy is cut no finer than the part's resolution (topo::exactTolerance), which no sheet
+// can show, and no face of it into more than kMostFacetsPerFace facets: such a sheet does not
+// open, and says which face, how many facets and the tolerance, within a second (ten in a Debug
+// build). At 1e5 it is cut at that same tolerance, the part's resolution.
+TEST(DrawingExact, ASheetAtAMillionToOneSaysWhyWithinASecond) {
+    struct Case {
+        const char* what;
+        std::unique_ptr<PrimitiveFeature> primitive;
+        const char* face;
+    };
+    std::vector<Case> cases;
+    cases.push_back({"a torus", PrimitiveFeature::makeTorus(50.0, 10.0), "patch"});
+    cases.push_back({"a sphere", PrimitiveFeature::makeSphere(50.0), "band"});
+    for (Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        TempFolder folder("million");
+        Document part;
+        const std::string id = c.primitive->featureID();
+        part.featureTree().addFeature(std::move(c.primitive));
+        const std::string partPath = folder.file("part.hzpart");
+        savePart(partPath, part);
+        ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+        const std::string resolution =
+            hz::math::toDecimalString(hz::topo::exactTolerance(*part.exactSolid()).linear);
+        for (const double scale : {999999.0, 1e5}) {
+            SCOPED_TRACE(scale);
+            DrawingDocumentSpec spec = standardSheet(scale);
+            spec.partPath = partPath;
+            const std::string sheet = folder.file("sheet.hzdwg");
+            ASSERT_TRUE(DrawingDocumentIO::save(sheet, spec));
+            DrawingDocumentSpec read;
+            Drawing drawing;
+            std::string error;
+            const auto start = std::chrono::steady_clock::now();
+            const bool opened = DrawingDocumentIO::load(sheet, read, drawing, &error);
+            const double seconds =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            EXPECT_FALSE(opened);
+            const std::string said = "its part \"" + partPath +
+                                     "\" could not be drawn: its exact part could not be cut "
+                                     "into facets: face " +
+                                     id + "/" + c.face + " would be cut into ";
+            EXPECT_EQ(error.rfind(said, 0), 0u) << error;
+            const std::string why =
+                " facets, more than the 640000 a face may be: a chord "
+                "tolerance of " +
+                resolution + " is too fine for it";
+            EXPECT_TRUE(error.size() > why.size() &&
+                        error.compare(error.size() - why.size(), why.size(), why) == 0)
+                << error;
+#ifdef NDEBUG
+            const double bound = 1.0;
+#else
+            const double bound = 10.0;
+#endif
+            if (HZ_TIME_LIMITS) {
+                EXPECT_LT(seconds, bound * HZ_UNOPTIMIZED_SLOWDOWN);
+            }
+        }
+    }
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+
 #include "horizon/math/Vec3.h"
 
 namespace hz::model {
@@ -33,6 +35,13 @@ struct FacetResolution {
     int aroundAxis = 0;
     math::Vec3 axisPoint{};      ///< a point on that axis
     math::Vec3 axisDirection{};  ///< its direction (any length); zero is no axis
+    /// When positive, the most facets facetExact cuts one constructed curved face into: a face
+    /// whose grid would have more (its columns times its rows) is refused, with that count and
+    /// the chord tolerance that asks for it, before any of it is cut. 0 is no budget beyond
+    /// 4096 chords each way, master's own most (a feature's segments ask for master's counts,
+    /// which master made). A drawing's copy sets one (DrawingDocumentIO::cutForSheet), since a
+    /// document's scale drives its tolerance. An import's faces keep their own cap (Ruling 32).
+    std::size_t mostFacetsPerFace = 0;
 
     /// Chords across an arc of @p radius sweeping @p sweep radians (>= 1): the per-turn count
     /// (segmentsPerTurn, or the radius's own under chordTolerance; at least 3) in proportion to

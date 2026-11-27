@@ -26,6 +26,7 @@
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/SectionView.h"
+#include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 
@@ -771,7 +772,13 @@ std::unique_ptr<topo::Solid> DrawingDocumentIO::cutForSheet(const topo::Solid& e
     const int step = toleranceStep(scale);
     model::FacetResolution resolution;
     resolution.segmentsPerTurn = 32;
-    resolution.chordTolerance = kChordOnPaper * std::exp2(-static_cast<double>(step) / 4.0);
+    // No finer than the part's resolution, which no sheet can show; and no face cut into more
+    // facets than a sheet's budget (the final review's I2: a file's scale, up to 1e6, drove a
+    // torus to 4096 by 4096 facets).
+    resolution.chordTolerance =
+        std::max(kChordOnPaper * std::exp2(-static_cast<double>(step) / 4.0),
+                 topo::exactTolerance(exact).linear);
+    resolution.mostFacetsPerFace = kMostFacetsPerFace;
     model::FacetedSolid cut;
     try {
         cut = model::facetExact(exact, resolution);
