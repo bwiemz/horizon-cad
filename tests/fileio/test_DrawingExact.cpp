@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -226,12 +227,16 @@ TEST(DrawingExact, ATwoToOneViewHalvesTheTolerance) {
     EXPECT_LE(offTheCircle(viewOf(atTwo, StandardView::Top), 50.0) * 2.0, kOnPaper);
 }
 
-// A part with a cut has no exact part: it is drawn from its faceted part, as before, each view
-// with the edges of each kind master drew. Recorded at master, 6e822892 (re-baselined for Ruling
-// 44: the figures were recorded at d89f6422, whose cylinder's faceted copy was cut from its exact
-// form, so the cut, and the right view's hidden lines, met its faces in another order than
-// master's; the copy is master's own cylinder now, and the right view is master's: 263 visible
-// and 431 hidden edges, where that copy gave 257 and 437).
+// A part with a cut has no exact part: it is drawn from its faceted part, as before. Each view has
+// the lines, of each kind and visibility, that master's drawing of the same part has
+// (DrawingGenerator::sheetLayout, unchanged since 6e822892), and draws the edges, of each kind,
+// that master drew, recorded at 6e822892. Which of a view's lines are seen and which hidden is
+// not recorded: where a line lies in a face, rounding decides (DrawingProjection casts a ray from
+// each piece's middle), so a 1e-9 mm move of the part moves up to 208 lines of a view between
+// the two on Linux, and Windows' and macOS's builds of master's own cylinder (its points from
+// their libm's sin and cos) drew up to 18 differently from Linux (re-baselined from the line
+// counts recorded on Linux, 364/328, 672/18, 263/431 and 518/175: CI's Windows and macOS builds
+// failed them, the totals too, since a straight edge whose pieces part is two lines).
 TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
     const TempFolder folder("faceted");
     Document part;
@@ -257,14 +262,21 @@ TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
     EXPECT_EQ(kindsOf(drawing), kindsOf(master));
     ASSERT_EQ(drawing.views.size(), 4u);
     EXPECT_DOUBLE_EQ(drawing.views[0].scale, 1.0);
-    // Edge, Tangent, Silhouette (0, 1, 2); Visible, Hidden (0, 1): Front, Top, Right, Isometric.
-    const std::vector<Kinds> masters{
-        {{{0, 0}, 364}, {{0, 1}, 328}, {{2, 0}, 2}},
-        {{{0, 0}, 672}, {{0, 1}, 18}},
-        {{{0, 0}, 263}, {{0, 1}, 431}, {{2, 0}, 2}},
-        {{{0, 0}, 518}, {{0, 1}, 175}, {{2, 0}, 2}},
-    };
-    EXPECT_EQ(kindsOf(drawing), masters);
+    // The edges each view draws, by kind: Edge, Tangent, Silhouette (0, 1, 2). Front, Top, Right,
+    // Isometric, as master drew them at 6e822892.
+    std::vector<std::map<int, std::size_t>> drawn;
+    for (const DrawingView& v : drawing.views) {
+        std::map<int, std::set<std::string>> edges;
+        for (const ProjectedEdge& e : v.edges) {
+            edges[static_cast<int>(e.kind)].insert(e.sourceEdge.tag());
+        }
+        std::map<int, std::size_t> counts;
+        for (const auto& kind : edges) counts[kind.first] = kind.second.size();
+        drawn.push_back(std::move(counts));
+    }
+    const std::vector<std::map<int, std::size_t>> masters{
+        {{0, 66}, {2, 2}}, {{0, 66}}, {{0, 68}, {2, 2}}, {{0, 68}, {2, 2}}};
+    EXPECT_EQ(drawn, masters);
 }
 
 // A radius dimension on the rim, saved by its logical name, finds the rim on the copy and reads
