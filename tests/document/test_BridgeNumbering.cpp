@@ -3777,8 +3777,9 @@ Profile clockwiseSlot() {
 
 // The curved primitives, placed or not, have master's facets, chords and seams. Where an exact
 // seam has several chords (a sphere's meridian at u = 0, a torus's outer equator and its tube at
-// u = 0) its chords are `<seam>/chord:<k>`, the seam named after master's edge at its first
-// chord: master's names of those chords, each a seam of its own, are gone.
+// u = 0) the seam is named after master's edge at its first chord, and that chord keeps master's
+// name at master's place (Ruling 51); the chords after it are `<seam>/chord:<k>`: master's names
+// of those, each a seam of its own, are gone (re-baselined: the first chord's name was gone too).
 TEST(BridgeNumbering, PrimitivesAreNumberedAsMastersWere) {
     struct Case {
         const char* what;
@@ -3800,13 +3801,14 @@ TEST(BridgeNumbering, PrimitivesAreNumberedAsMastersWere) {
                      std::size(kPlacedCylinder),
                      {},
                      true});
-    // The meridian at u = 0, from pole to pole: named after master's chord at the south pole.
+    // The meridian at u = 0, from pole to pole: named after master's chord at the south pole,
+    // `band/seam:49`, which keeps its name.
     cases.push_back({"a sphere",
                      PrimitiveFeature::makeSphere(3.0),
                      kSphere,
                      std::size(kSphere),
                      {"E primitive_1/band/seam:2", "E primitive_1/band/seam:18",
-                      "E primitive_1/band/seam:34", "E primitive_1/band/seam:49"}});
+                      "E primitive_1/band/seam:34"}});
     cases.push_back({"a frustum",
                      PrimitiveFeature::makeCone(3.0, 1.0, 4.0),
                      kFrustum,
@@ -3822,13 +3824,13 @@ TEST(BridgeNumbering, PrimitivesAreNumberedAsMastersWere) {
                      kConeFromItsBottom,
                      std::size(kConeFromItsBottom),
                      {}});
-    // The outer equator (8 chords) and the tube's circle at u = 0 (4).
+    // The outer equator (8 chords, its first `patch/seam:0`) and the tube's circle at u = 0 (4,
+    // its first `patch/seam:3`).
     cases.push_back({"a torus",
                      PrimitiveFeature::makeTorus(5.0, 1.5),
                      kTorus,
                      std::size(kTorus),
-                     {"E primitive_1/patch/seam:0", "E primitive_1/patch/seam:3",
-                      "E primitive_1/patch/seam:6", "E primitive_1/patch/seam:9",
+                     {"E primitive_1/patch/seam:6", "E primitive_1/patch/seam:9",
                       "E primitive_1/patch/seam:11", "E primitive_1/patch/seam:12",
                       "E primitive_1/patch/seam:20", "E primitive_1/patch/seam:28",
                       "E primitive_1/patch/seam:36", "E primitive_1/patch/seam:44",
@@ -3956,8 +3958,9 @@ TEST(BridgeNumbering, AnIslandIsNumberedAsMastersWasWhereItCanBe) {
 // part of one, a ball's lune, a torus's sector and the hemisphere and cone a quarter turn and 359.9
 // degrees. A curved face's exact seam of several chords (the profile's arc at u = 0, and a torus's
 // rim at its corner, which its face meets on both sides) is named after master's edge at its first
-// chord, its chords `<seam>/chord:<k>`, as a primitive's are: master's names of those chords, each
-// a seam of its own between two of master's facets, are gone.
+// chord, which keeps master's name (Ruling 51), its chords after it `<seam>/chord:<k>`, as a
+// primitive's are: master's names of those chords, each a seam of its own between two of master's
+// facets, are gone (re-baselined: the first chord's name was gone too).
 TEST(BridgeNumbering, RevolvesAreNumberedAsMastersWere) {
     struct Case {
         const char* what;
@@ -3972,55 +3975,54 @@ TEST(BridgeNumbering, RevolvesAreNumberedAsMastersWere) {
         {"a rectangle", rectangle(), 2 * kPi, kTurnedRectangle, std::size(kTurnedRectangle), {}});
     cases.push_back(
         {"a triangle", triangle(), 2 * kPi, kTurnedTriangle, std::size(kTurnedTriangle), {}});
-    // The meridian, its four chords.
-    cases.push_back({"a half disc",
-                     semicircle(),
-                     2 * kPi,
-                     kTurnedSemicircle,
-                     std::size(kTurnedSemicircle),
-                     {"E x/revolved:{0}/seam:1", "E x/revolved:{0}/seam:5",
-                      "E x/revolved:{0}/seam:8", "E x/revolved:{0}/seam:10"}});
+    // The meridian, its four chords, the first `seam:1`.
+    cases.push_back(
+        {"a half disc",
+         semicircle(),
+         2 * kPi,
+         kTurnedSemicircle,
+         std::size(kTurnedSemicircle),
+         {"E x/revolved:{0}/seam:5", "E x/revolved:{0}/seam:8", "E x/revolved:{0}/seam:10"}});
     cases.push_back({"a half disc, a quarter turn",
                      semicircle(),
                      kPi / 2,
                      kTurnedSemicircleQuarter,
                      std::size(kTurnedSemicircleQuarter),
                      {}});
-    // The rim its corner turns (eight chords) and the circle at u = 0 (eight).
+    // The rim its corner turns (eight chords, the first `seam:2`) and the circle at u = 0 (eight,
+    // the first `seam:3`).
     cases.push_back(
         {"a torus",
          {circle({5, 0}, 1)},
          2 * kPi,
          kTurnedTorus,
          std::size(kTurnedTorus),
-         {"E x/revolved:{0}/seam:2", "E x/revolved:{0}/seam:3", "E x/revolved:{0}/seam:6",
-          "E x/revolved:{0}/seam:9", "E x/revolved:{0}/seam:12", "E x/revolved:{0}/seam:15",
-          "E x/revolved:{0}/seam:18", "E x/revolved:{0}/seam:21", "E x/revolved:{0}/seam:23",
-          "E x/revolved:{0}/seam:26", "E x/revolved:{0}/seam:42", "E x/revolved:{0}/seam:58",
-          "E x/revolved:{0}/seam:74", "E x/revolved:{0}/seam:90", "E x/revolved:{0}/seam:106",
-          "E x/revolved:{0}/seam:121"}});
-    // The rim its corner turns, two chords.
+         {"E x/revolved:{0}/seam:6", "E x/revolved:{0}/seam:9", "E x/revolved:{0}/seam:12",
+          "E x/revolved:{0}/seam:15", "E x/revolved:{0}/seam:18", "E x/revolved:{0}/seam:21",
+          "E x/revolved:{0}/seam:23", "E x/revolved:{0}/seam:26", "E x/revolved:{0}/seam:42",
+          "E x/revolved:{0}/seam:58", "E x/revolved:{0}/seam:74", "E x/revolved:{0}/seam:90",
+          "E x/revolved:{0}/seam:106", "E x/revolved:{0}/seam:121"}});
+    // The rim its corner turns, two chords, the first `seam:2`.
     cases.push_back({"a torus, a quarter turn",
                      {circle({5, 0}, 1)},
                      kPi / 2,
                      kTurnedTorusQuarter,
                      std::size(kTurnedTorusQuarter),
-                     {"E x/revolved:{0}/seam:2", "E x/revolved:{0}/seam:17"}});
-    // Its arc, three chords.
-    cases.push_back(
-        {"a lemon",
-         lemon(),
-         2 * kPi,
-         kTurnedLemon,
-         std::size(kTurnedLemon),
-         {"E x/revolved:{0}/seam:1", "E x/revolved:{0}/seam:5", "E x/revolved:{0}/seam:7"}});
-    // The hemisphere's arc, two chords; the cone's line is one.
+                     {"E x/revolved:{0}/seam:17"}});
+    // Its arc, three chords, the first `seam:1`.
+    cases.push_back({"a lemon",
+                     lemon(),
+                     2 * kPi,
+                     kTurnedLemon,
+                     std::size(kTurnedLemon),
+                     {"E x/revolved:{0}/seam:5", "E x/revolved:{0}/seam:7"}});
+    // The hemisphere's arc, two chords, the first `seam:1`; the cone's line is one.
     cases.push_back({"a pole and an apex",
                      poleAndApex(),
                      2 * kPi,
                      kTurnedPoleApex,
                      std::size(kTurnedPoleApex),
-                     {"E x/revolved:{0}/seam:1", "E x/revolved:{0}/seam:4"}});
+                     {"E x/revolved:{0}/seam:4"}});
     cases.push_back({"a pole and an apex, a quarter turn",
                      poleAndApex(),
                      kPi / 2,
@@ -4047,8 +4049,9 @@ TEST(BridgeNumbering, RevolvesAreNumberedAsMastersWere) {
 // NURBS surfaces of revolution from pole to pole, a lemon and an apple, at 12 segments, where a
 // NURBS surface's u is no angle between its rational arcs' knots (Ruling 24: their points inside
 // are their first meridian turned to master's angles): every place is master's. The seam (the
-// arc at u = 0) is named after master's edge at its first chord, as above: master's names of its
-// chords (the lemon's four, the apple's eight) are gone; a quarter turn has no seam.
+// arc at u = 0) is named after master's edge at its first chord, which keeps that name, as above:
+// master's names of its other chords (the lemon's three of four, the apple's seven of eight) are
+// gone (re-baselined from four and eight); a quarter turn has no seam.
 TEST(BridgeNumbering, ALemonAndAnAppleAreNumberedAsMastersWere) {
     struct Case {
         const char* what;
@@ -4059,10 +4062,10 @@ TEST(BridgeNumbering, ALemonAndAnAppleAreNumberedAsMastersWere) {
         std::size_t gone;
     };
     std::vector<Case> cases;
-    cases.push_back({"a lemon", lemon(), 2 * kPi, kTurnedLemon12, std::size(kTurnedLemon12), 4});
+    cases.push_back({"a lemon", lemon(), 2 * kPi, kTurnedLemon12, std::size(kTurnedLemon12), 3});
     cases.push_back({"a lemon, a quarter turn", lemon(), kPi / 2, kTurnedLemonQuarter12,
                      std::size(kTurnedLemonQuarter12), 0});
-    cases.push_back({"an apple", apple(), 2 * kPi, kTurnedApple12, std::size(kTurnedApple12), 8});
+    cases.push_back({"an apple", apple(), 2 * kPi, kTurnedApple12, std::size(kTurnedApple12), 7});
     for (Case& c : cases) {
         SCOPED_TRACE(c.what);
         const auto out = revolved(c.profile, c.angle, 12);
@@ -4190,7 +4193,8 @@ TEST(BridgeNumbering, VerticesARoundingApartAreOnePlace) {
 // A NURBS surface of revolution from a rim to a pole, an ogive's nose, at 12 segments (Ruling 24:
 // its points inside its first meridian turned to master's angles), and its flat base, one disc as
 // master's whole turn made it: every place is master's. Its seam (the arc at u = 0, two chords)
-// is named after master's edge at its first chord: master's names of its two chords are gone.
+// is named after master's edge at its first chord, which keeps that name (Ruling 51): master's
+// name of its second chord is gone (re-baselined: both were).
 TEST(BridgeNumbering, AnOgiveIsNumberedAsMastersWas) {
     const Profile p = ogive();
     const auto out = revolved(p, 2 * kPi, 12);
@@ -4206,7 +4210,7 @@ TEST(BridgeNumbering, AnOgiveIsNumberedAsMastersWas) {
             EXPECT_LT(std::abs(place.z), 1e-9) << tag << ": on the profile's plane, at u = 0";
         }
     }
-    EXPECT_EQ(gone.size(), 2u);
+    EXPECT_EQ(gone.size(), 1u);
     expectNumberedAsMasters(*out.faceted, kTurnedOgive12, &p, gone);
     expectChordsOnTheirEdges(*out.faceted, *out.exact);
 }
@@ -4236,8 +4240,9 @@ TEST(BridgeNumbering, APartialTurnsFlatFacesAreMastersFacets) {
 //   its facets are master's, but its chords and seams (`x~hole0/...`) were numbered by the merge,
 //   not comparable and not compared (Task 11 rewrites a saved chord's name to its curve's); of
 //   them, the 16 chords of its two exact seams (its rim, eight, and its circle at u = 0, eight)
-//   are each seam's `<seam>/chord:<k>`, and 16 of master's names are gone. Each flat end was two
-//   pieces (`/piece:<k>`), gone; it is one ring.
+//   are each seam's: its first keeps the name master's cutter gave it (Ruling 51), the 14 after
+//   them are `<seam>/chord:<k>`, and 14 of master's names are gone (re-baselined from 16). Each
+//   flat end was two pieces (`/piece:<k>`), gone; it is one ring.
 // - Through a quarter turn each cap was cut in two (`/piece:<k>`), gone, and the cutter was turned
 //   a twentieth further at each end, so none of its faces or edges lie where the hole's do: every
 //   `x~hole0/` name of master's is gone, the hole's own numbered as the bridge numbers them. The
@@ -4269,7 +4274,8 @@ TEST(BridgeNumbering, AHoledRevolveIsNumberedAsMastersWasWhereItCanBe) {
             }
         }
         if (whole) {
-            EXPECT_EQ(goneOfTheHole, 16) << "the chords of the hole's two exact seams";
+            EXPECT_EQ(goneOfTheHole, 14)
+                << "the chords of the hole's two exact seams, but each's first";
         } else {
             EXPECT_GT(goneOfTheHole, 0);
         }

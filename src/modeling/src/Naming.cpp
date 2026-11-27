@@ -615,10 +615,15 @@ void nameAsMasters(topo::Solid& bridge, topo::Solid& exact, const MastersFacets&
             for (topo::Edge* chord : chords) given.push_back(&chord->topoId);
             continue;
         }
+        // Its first chord keeps master's name as it is, so a reference saved to that chord is to
+        // it alone, as on master, not to the seam (Ruling 51); the chords after it are
+        // `<seam>/chord:<k>`.
         exactEdge.topoId = topo::TopologyID::fromTag(theirs);
         for (topo::Edge* chord : chords) {
             const std::string& tag = chord->topoId.tag();
-            rename(*chord, tag.size() > name.size() ? theirs + tag.substr(name.size()) : theirs);
+            rename(*chord, chord != first && tag.size() > name.size()
+                               ? theirs + tag.substr(name.size())
+                               : theirs);
         }
     }
     std::unordered_set<std::string> exactNames;  // as they are now, a seam renamed
@@ -900,14 +905,16 @@ void nameAsMastersNamed(topo::Solid& own, topo::Solid& exact) {
     for (auto& e : exact.edges()) {
         if (!e.alive || !e.topoId.isValid()) continue;
         if (isSeam(e)) {
-            // A seam: named after master's edge where its first chord lies, its chords after it.
+            // A seam: named after master's edge where its first chord lies. That chord keeps
+            // master's name as it is, so a reference saved to it is to it alone, as on master, not
+            // to the seam (Ruling 51); the chords after it are `<seam>/chord:<k>`.
             const std::vector<topo::Edge*> along = index.chordsAlong(e);
             if (along.empty() || !along.front()->topoId.isValid()) continue;
             const std::string theirs = along.front()->topoId.tag();
             e.topoId = topo::TopologyID::fromTag(theirs);
             for (std::size_t k = 0; k < along.size(); ++k) {
                 chords.insert(along[k]);
-                if (along.size() > 1) {
+                if (k > 0) {
                     along[k]->topoId =
                         topo::TopologyID::fromTag(theirs + "/chord:" + std::to_string(k));
                 }

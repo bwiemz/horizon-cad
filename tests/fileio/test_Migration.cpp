@@ -9,6 +9,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -159,6 +160,105 @@ TEST(Migration, AStablePartCarriesItsFacetNames) {
     // did), the same chord (`side:<arc>.f3`) filleted 0.1, recorded at 9b88fecf.
     constexpr double kMasters = 390.17799077914088;
     EXPECT_NEAR(volumeOf(*opened.doc->solid()), kMasters, kMasters * 1e-9);
+}
+
+// Ruling 51 (the final review's I1): an exact seam is named after master's edge at its first chord,
+// and that chord keeps master's name as it was; only the chords after it are `<seam>/chord:<k>`. A
+// fillet or chamfer saved before format 32 on master's first chord of a sphere's meridian, a
+// torus's equator or its tube's circle, or a turned half disc's meridian, so stays on that one
+// chord, as on master, and is not widened to the whole seam (Ruling 40): its part opens with
+// nothing left out, and builds as the same blend on the chord at master's place does. (A blend on
+// one chord of a smooth grid builds on neither: its ends are no box's corners. Master failed so,
+// and the part still does; the whole seam failed otherwise, "a chain of fillets across corners".)
+TEST(Migration, ABlendOnASeamsFirstChordStaysOnThatChord) {
+    struct Case {
+        const char* what;
+        std::function<std::unique_ptr<Feature>(Document&)> base;
+        std::string named;  ///< master's name of the chord, after the base feature's ID
+        Vec3 at;            ///< the chord's middle, recorded at 6e822892 (test_BridgeNumbering)
+        bool chamfer = false;
+    };
+    const auto sphere = [](Document&) -> std::unique_ptr<Feature> {
+        auto made = PrimitiveFeature::makeSphere(3.0);
+        EXPECT_TRUE(made->setParameter("segments", 8));
+        return made;
+    };
+    const auto torus = [](Document&) -> std::unique_ptr<Feature> {
+        auto made = PrimitiveFeature::makeTorus(5.0, 1.5);
+        EXPECT_TRUE(made->setParameter("segments", 8));
+        return made;
+    };
+    const auto halfDisc = [](Document& doc) -> std::unique_ptr<Feature> {
+        auto sketch = std::make_shared<Sketch>();
+        sketch->addEntity(
+            std::make_shared<hz::draft::DraftArc>(Vec2(0, 0), 2.0, -kPi / 2, kPi / 2));
+        sketch->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(0, 2), Vec2(0, -2)));
+        doc.addSketch(sketch);
+        auto revolve =
+            std::make_unique<RevolveFeature>(sketch, Vec3(0, 0, 0), Vec3(0, 1, 0), 2 * kPi);
+        EXPECT_TRUE(revolve->setParameter("segments", 8));
+        return revolve;
+    };
+    const std::vector<Case> cases = {
+        {"a sphere's meridian", sphere, "/band/seam:49", Vec3(1.06066017178, 0, -2.56066017178)},
+        {"a torus's equator", torus, "/patch/seam:0", Vec3(5.54809703886, 2.29809703886, 0), true},
+        {"a torus's tube circle", torus, "/patch/seam:3", Vec3(5.75, 0, 0.75)},
+        {"a turned half disc's meridian", halfDisc, "/revolved:{arc}/seam:1",
+         Vec3(0.707106781187, -1.70710678119, 0)}};
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        // A part as master saved it: the blend on master's name of that chord; and the same part
+        // without the blend, of today's format, which is not migrated.
+        Document doc;
+        doc.setType(DocumentType::Part);
+        doc.featureTree().addFeature(c.base(doc));
+        const std::string baseText = asFormat(doc, 32);
+        std::string named = doc.featureTree().feature(0)->featureID() + c.named;
+        const std::size_t mark = named.find("{arc}");
+        if (mark != std::string::npos) named.replace(mark, 5, entity(*doc.sketches().front(), 0));
+        const auto blend = [&c](const std::string& tag) -> std::unique_ptr<Feature> {
+            const std::vector<TopologyID> ids{TopologyID::fromTag(tag)};
+            if (c.chamfer) return std::make_unique<ChamferFeature>(ids, 0.2);
+            return std::make_unique<FilletFeature>(ids, 0.2);
+        };
+        auto saved = blend(named);
+        const std::string blendID = saved->featureID();
+        doc.featureTree().addFeature(std::move(saved));
+
+        // Today's part: master's name is on the one chord at master's place, and the blend on it.
+        Opened now = openText(baseText);
+        ASSERT_TRUE(now.doc->rebuildModel()) << now.doc->lastBuildMessage();
+        std::string atPlace;
+        int chords = 0;
+        for (const auto& e : now.doc->solid()->edges()) {
+            if (!e.alive || e.halfEdge == nullptr || e.halfEdge->twin == nullptr) continue;
+            if (hz::model::logicalEdge(e.topoId.tag()) == named) ++chords;
+            const Vec3 middle = (e.halfEdge->origin->point + e.halfEdge->twin->origin->point) * 0.5;
+            if ((middle - c.at).length() < 1e-9) atPlace = e.topoId.tag();
+        }
+        ASSERT_FALSE(atPlace.empty()) << "no chord at master's place";
+        EXPECT_GT(chords, 1) << "the seam has several chords";
+        EXPECT_EQ(atPlace, named) << "master's name, kept on its chord";
+        auto onTheChord = blend(atPlace);
+        onTheChord->restoreFeatureID(blendID);
+        now.doc->featureTree().addFeature(std::move(onTheChord));
+        const bool chordBuilt = now.doc->rebuildModel();
+        const std::string chordSaid = now.doc->lastBuildMessage();
+
+        Opened opened = openText(asFormat(doc, 31));
+        EXPECT_TRUE(opened.report.skipped.empty()) << joined(opened.report.skipped);
+        EXPECT_FALSE(opened.doc->readInPart());
+        const auto refs = opened.doc->featureTree().feature(1)->storedReferences();
+        ASSERT_EQ(refs.size(), 1u);
+        EXPECT_EQ(refs.front().name, named) << "kept as it was";
+        EXPECT_EQ(opened.doc->rebuildModel(), chordBuilt);
+        EXPECT_EQ(opened.doc->lastBuildMessage(), chordSaid)
+            << "the blend is on that one chord, not on every chord of the seam";
+        if (chordBuilt && opened.doc->solid() != nullptr && now.doc->solid() != nullptr) {
+            const double expected = volumeOf(*now.doc->solid());
+            EXPECT_NEAR(volumeOf(*opened.doc->solid()), expected, expected * 1e-9);
+        }
+    }
 }
 
 // A part from before persistent naming: its fillet's edge was named by position, which an exact

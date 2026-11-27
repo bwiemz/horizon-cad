@@ -115,12 +115,14 @@ MastersFacets mastersFacets(const std::vector<SolidSewer::InputFace>& soup,
 /// had, numbered as nameEdgesLogically numbered master's (a curve's chords `<edge>/chord:<k>` and
 /// the lines inside a face `<face>/seam:<k>` in the order master made them). An exact edge inside
 /// one face (a seam: a cylinder's line at u = 0, a sphere's meridian) is renamed in @p exact
-/// too: after master's edge where its first chord lies (from its half-edge's origin), its chords
-/// `<that name>/chord:<k>` where it has several, so that logicalEdge still takes each to it and
-/// no line of a grid takes its name (Ruling 18). Master's names of the other chords of such a
-/// seam are no name of the bridge's. What has no place in master's construction (a facet cut in
-/// two where it was not flat, its diagonal) keeps its name, renumbered past every name now taken.
-/// Nothing is renamed when @p masters has no points.
+/// too: after master's edge where its first chord lies (from its half-edge's origin). That chord
+/// keeps master's name as it is, so a reference saved to it is to it alone, as on master (Ruling
+/// 51), and the chords after it are `<that name>/chord:<k>`, k from 1, so that logicalEdge still
+/// takes each to the seam and no line of a grid takes its name (Ruling 18). A consumer matching by
+/// exact name first (FilletOp's and ChamferOp's findEdges) so finds the first chord alone. Master's
+/// names of the other chords of such a seam are no name of the bridge's. What has no place in
+/// master's construction (a facet cut in two where it was not flat, its diagonal) keeps its name,
+/// renumbered past every name now taken. Nothing is renamed when @p masters has no points.
 void nameAsMasters(topo::Solid& bridge, topo::Solid& exact, const MastersFacets& masters);
 
 /// Name @p exact, and @p own, master's own faceted construction of the same body as master's
@@ -128,8 +130,9 @@ void nameAsMasters(topo::Solid& bridge, topo::Solid& exact, const MastersFacets&
 /// Ruling 44), as the bridge copy cut from @p exact named both (nameBridgeEdges, nameAsMasters),
 /// with no copy cut (Ruling 45). Each exact seam (an edge between two facets of one face: a
 /// cylinder's line at u = 0, a sphere's meridian) is named after master's edge where its first
-/// chord lies, from its half-edge's origin, and its chords, where it has several,
-/// `<that name>/chord:<k>` from there (Ruling 18); an exact edge of one chord between two faces
+/// chord lies, from its half-edge's origin; that chord keeps master's name as it is (Ruling 51),
+/// and the chords after it are `<that name>/chord:<k>`, k from 1 (Ruling 18), as nameAsMasters
+/// names them; an exact edge of one chord between two faces
 /// takes that chord's name where master numbered several between the same faces. Any other edge
 /// of @p own named as an exact seam, or as one of its chords, is a line inside a face: it is
 /// numbered past every name taken, so none masquerades as the seam. @p own's storage order,
