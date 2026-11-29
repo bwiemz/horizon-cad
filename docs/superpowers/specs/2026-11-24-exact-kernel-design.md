@@ -809,12 +809,14 @@ a user can see. Each is several PRs.
      A sheet refused (the final review's I2):
      - *A sheet whose scale would cut a curved face of an exact part into
        more than 640,000 facets* (`DrawingDocumentIO::kMostFacetsPerFace`,
-       four times an import's grid), about 500:1 for a 100 mm torus, is not
-       opened. It says which face, how many facets and the chord tolerance:
+       four times an import's grid), is not opened: a torus 100 mm across
+       (radii 40 and 10) is refused above about 54:1 (cut 1257 by 562 at
+       55:1; 594,948 facets at 50:1, drawn). It says which face, how many facets and the chord tolerance:
        "face <tag> would be cut into <u> by <v> facets, more than the 640000
        a face may be: a chord tolerance of <t> is too fine for it". Master
-       drew it from its faceted part. A torus filling an A0 sheet at 0.01 mm
-       a chord is about a fifth of the budget, and the copy is never cut
+       drew it from its faceted part. That torus drawn 841 mm across, A0's
+       short side, at 8.41:1 is 105,245 facets, about a sixth of the budget,
+       and the copy is never cut
        finer than the part's model resolution. Before the budget, a file's
        scale (up to just under 1e6) cut a torus 4096 by 4096 and the app ran
        out of memory with no reason given

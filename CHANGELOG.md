@@ -58,10 +58,10 @@ work, not "post-1.0".
   on both sides of the axis, and a sketch whose curves miss each other by
   more than a thousandth of the part's size (parts under about a
   micrometre). A sheet whose scale would cut a curved face of an exact part
-  into more than 640,000 facets (about 500:1 for a 100 mm torus) is not
-  opened, and says which face and why. A revolve
-  whose face comes to a cusp at a pole is built, and shown and measured
-  from its facets, saying so. The spec lists each with its reason. Design:
+  into more than 640,000 facets (above about 54:1 for a torus 100 mm
+  across) is not opened, and says which face and why. A revolve whose face
+  comes to a cusp at a pole is built, and shown and measured from its
+  facets, saying so. The spec lists each with its reason. Design:
   [the exact kernel spec](docs/superpowers/specs/2026-11-24-exact-kernel-design.md).
 
 - **Exact kernel, stage 2: exact exchange.** A STEP import keeps its faces

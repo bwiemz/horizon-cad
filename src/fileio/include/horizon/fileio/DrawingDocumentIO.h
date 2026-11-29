@@ -195,9 +195,10 @@ public:
 
     /// The most facets one curved face of an exact part is cut into for a sheet
     /// (model::FacetResolution::mostFacetsPerFace): four times an import's grid (Ruling 32's 400
-    /// by 400). A torus filling an A0 sheet at 0.01 mm a chord is about a fifth of it; one whose
-    /// sheet's scale would cut it finer (a file may say 1e6:1) is not drawn, and the sheet says
-    /// which face and why.
+    /// by 400). A torus 100 mm across (radii 40 and 10) drawn 841 mm across, A0's short side, at
+    /// 0.01 mm a chord is 105,245 facets, about a sixth of it, and the same torus passes it above
+    /// about 54:1. One whose sheet's scale would cut it finer (a file may say 1e6:1) is not drawn,
+    /// and the sheet says which face and why.
     static constexpr std::size_t kMostFacetsPerFace = 4 * 400 * 400;
 
     /// The largest scale (paper ÷ model) a sheet of @p spec draws its views at, of a part whose
