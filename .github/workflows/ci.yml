@@ -462,7 +462,10 @@ jobs:
           sampler=$!
           status=0
           cmake --build build/linux-debug --config Debug || status=$?
-          kill "$sampler"
+          # A sampler that already died must not turn the build's status
+          # into kill's.
+          kill "$sampler" 2>/dev/null || true
+          wait "$sampler" 2>/dev/null || true
           exit "$status"
 
       - name: Report the build's memory
@@ -480,7 +483,7 @@ jobs:
               echo "|---|---|---|"
               sort -rn "$RUNNER_TEMP/link-rss.log" | awk 'NR <= 20 {printf "| %.2f GB | %s | %s |\n", $1/1048576, $2, $3}'
               echo
-              sort -rn "$RUNNER_TEMP/link-rss.log" | awk 'NR <= 6 {s += $1} END{printf "The six largest links together: %.1f GB\n", s/1048576}'
+              sort -rn "$RUNNER_TEMP/link-rss.log" | awk 'NR <= 6 {s += $1} END{printf "The six largest links at once (the worst case without the pool): %.1f GB\n", s/1048576}'
             } | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
