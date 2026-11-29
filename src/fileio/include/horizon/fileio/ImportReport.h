@@ -25,9 +25,14 @@ struct ImportReport {
     /// component's name. The part's, not the assembly's: the assembly and its file lose nothing
     /// by them, so they are said, but are no reason to keep it from being saved over its file.
     std::vector<std::string> ofComponents;
+    /// Items read and kept, but not in effect: an old assembly's mate that finds nothing in its
+    /// parts as they are built now (AssemblyDocument::unresolvedMates). Kept, and written as they
+    /// were read, so saving over the file loses nothing (Ruling 52): said, as notDrawn is.
+    std::vector<std::string> notApplied;
 
     bool empty() const {
-        return skipped.empty() && approximated.empty() && notDrawn.empty() && ofComponents.empty();
+        return skipped.empty() && approximated.empty() && notDrawn.empty() &&
+               ofComponents.empty() && notApplied.empty();
     }
 
     /// "2 items were left out, and 1 was approximated."
@@ -46,6 +51,10 @@ struct ImportReport {
         if (!notDrawn.empty()) {
             if (!text.empty()) text += ", and ";
             text += count(notDrawn.size(), "item is", "items are") + " not drawn";
+        }
+        if (!notApplied.empty()) {
+            if (!text.empty()) text += ", and ";
+            text += count(notApplied.size(), "item is", "items are") + " not applied";
         }
         if (!ofComponents.empty()) {
             if (!text.empty()) text += ", and ";

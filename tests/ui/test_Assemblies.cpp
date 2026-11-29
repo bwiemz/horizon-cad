@@ -1336,10 +1336,11 @@ TEST(AssembliesTest, WhatAnOldComponentsPartLeftOutIsSaidWithItsNameAndTheAssemb
 
 // Stage 3 (Task 12): an assembly saved before format 32 whose mate names a face its part, migrated
 // as it is read (built exactly, its features named Stable), no longer has. Opened, it says so in
-// the report of what its reading left out, and is read in part: not saved over its file. What
-// reading its part, to find the mate's faces, left out of the part (a fillet's edge named the old
-// way, which its migration drops) is said too, after the component's name (re-baselined: the
-// final review's A-I1; it was not said).
+// its report. It keeps the mate, and saving over its file loses nothing, so it is not read in part
+// (Ruling 52; re-baselined: it was read in part, its tab "(incomplete)"). What reading its part, to
+// find the mate's faces, left out of the part (a fillet's edge named the old way, which its
+// migration drops) is said too, after the component's name (re-baselined: the final review's A-I1;
+// it was not said).
 TEST(AssembliesTest, AnOldAssemblysMateThatFindsNothingIsReportedWhenItOpens) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -1371,7 +1372,7 @@ TEST(AssembliesTest, AnOldAssemblysMateThatFindsNothingIsReportedWhenItOpens) {
     report.waitForDialog(30'000);
     ASSERT_TRUE(report.seen()) << "the mate that finds nothing is reported";
     const QString line = QStringLiteral(
-                             "Left out: mate %1 references geometry that could not be "
+                             "Not applied: mate %1 references geometry that could not be "
                              "resolved")
                              .arg(mateId);
     EXPECT_TRUE(report.detailedText().contains(line)) << report.detailedText().toStdString();
@@ -1380,11 +1381,14 @@ TEST(AssembliesTest, AnOldAssemblysMateThatFindsNothingIsReportedWhenItOpens) {
     EXPECT_EQ(report.detailedText().count(QStringLiteral("is not carried over")), 1)
         << "once for the two components that place one part as one name: "
         << report.detailedText().toStdString();
+    EXPECT_FALSE(report.informativeText().contains(QStringLiteral("not saved over")))
+        << report.informativeText().toStdString();
     ASSERT_NE(w.activeAssembly(), nullptr);
-    EXPECT_TRUE(w.activeAssembly()->readInPart());
+    EXPECT_FALSE(w.activeAssembly()->readInPart()) << "it keeps its mate: its file loses nothing";
+    EXPECT_EQ(w.activeAssembly()->mates().size(), 1u);
     auto* tabs = w.findChild<QTabBar*>(QStringLiteral("documentTabs"));
     ASSERT_NE(tabs, nullptr);
-    EXPECT_TRUE(tabs->tabText(tabs->currentIndex()).contains(QStringLiteral("(incomplete)")))
+    EXPECT_FALSE(tabs->tabText(tabs->currentIndex()).contains(QStringLiteral("(incomplete)")))
         << tabs->tabText(tabs->currentIndex()).toStdString();
 }
 

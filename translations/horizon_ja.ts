@@ -2995,12 +2995,12 @@ Details are in the log:
         <translation type="unfinished">一部の部品は、読み込みまたは再構築で除外された内容を含めずに書き出されました。</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>Export STEP</source>
         <translation type="unfinished">STEP のエクスポート</translation>
     </message>
     <message numerus="yes">
-        <location line="-8"/>
+        <location line="-9"/>
         <source>%n component(s) were not written.</source>
         <translation type="unfinished">
             <numerusform>%n 個のコンポーネントは書き出されませんでした。</numerusform>
@@ -5013,7 +5013,7 @@ begin building your part.</source>
         <translation type="unfinished">サポートされているすべてのファイル (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD 図面 (*.hcad);;Horizon 部品 (*.hzpart);;Horizon アセンブリ (*.hzasm);;Horizon 図面シート (*.hzdwg);;DXF ファイル (*.dxf);;DWG ファイル (*.dwg);;すべてのファイル (*)</translation>
     </message>
     <message numerus="yes">
-        <location line="+492"/>
+        <location line="+493"/>
         <source>File saved; %n layer(s) under a name DXF allows.</source>
         <translation type="unfinished">
             <numerusform>ファイルを保存しました。%n 個の画層は DXF で使える名前にしました。</numerusform>
@@ -5031,6 +5031,11 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+3"/>
+        <source>Not applied: %1</source>
+        <translation type="unfinished">未適用: %1</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Left out of a component&apos;s part: %1</source>
         <translation type="unfinished">コンポーネントの部品から除外: %1</translation>
     </message>
@@ -5041,6 +5046,11 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+6"/>
+        <source>What is not applied is kept, and saving keeps it as it was read.</source>
+        <translation type="unfinished">適用されないものは保持され、保存しても読み込んだときのまま保持されます。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>What a component&apos;s part left out is the part&apos;s: saving the assembly keeps all its file holds, and the part says it when it is opened.</source>
         <translation type="unfinished">コンポーネントの部品が除外したものは部品側のものです。アセンブリを保存してもそのファイルの内容はすべて保持され、部品を開くとその旨が表示されます。</translation>
     </message>
@@ -5138,7 +5148,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 誤差は推定されていません: 細分化せず一度だけ測定しました。</translation>
     </message>
     <message>
-        <location line="-2888"/>
+        <location line="-2896"/>
         <source>Radial</source>
         <translation type="unfinished">半径</translation>
     </message>
@@ -5369,8 +5379,8 @@ Its error is not estimated: it was measured once, not refined.</source>
         <location line="+97"/>
         <location line="+3"/>
         <location line="+10"/>
-        <location line="+1180"/>
-        <location line="+539"/>
+        <location line="+1181"/>
+        <location line="+546"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5378,7 +5388,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">準備完了</translation>
     </message>
     <message>
-        <location line="-3436"/>
+        <location line="-3444"/>
         <source>Cancel</source>
         <translation type="unfinished">キャンセル</translation>
     </message>
@@ -5399,12 +5409,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3072"/>
+        <location line="+3080"/>
         <source>None</source>
         <translation type="unfinished">なし</translation>
     </message>
     <message>
-        <location line="-3066"/>
+        <location line="-3074"/>
         <source>%1 selected</source>
         <translation>%1 個選択</translation>
     </message>
@@ -5707,7 +5717,7 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+41"/>
-        <location line="+46"/>
+        <location line="+47"/>
         <location line="+13"/>
         <location line="+161"/>
         <location line="+36"/>
@@ -5888,12 +5898,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+25"/>
-        <location line="+19"/>
+        <location line="+22"/>
         <source>&quot;%1&quot;: %2</source>
         <translation type="unfinished">&quot;%1&quot;: %2</translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-16"/>
         <source>Left out: %1</source>
         <translation type="unfinished">除外: %1</translation>
     </message>
@@ -5903,7 +5913,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">近似: %1</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+11"/>
         <source>Converted: %1</source>
         <translation type="unfinished">変換: %1</translation>
     </message>
@@ -5923,7 +5933,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">除外された内容はドキュメントに含まれず、保存しても保持されません。</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+50"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot; がほかのプログラムによって変更されました。変更を確認するには、閉じてから開き直してください</translation>
     </message>
@@ -6331,12 +6341,12 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">理想形状</translation>
     </message>
     <message>
-        <location line="-3784"/>
+        <location line="-3792"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">計算できませんでした。</translation>
     </message>
     <message>
-        <location line="+3805"/>
+        <location line="+3813"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">質量特性は既に計測中です</translation>
     </message>
@@ -6512,7 +6522,7 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">再構築をキャンセルしました: モデルは直前の変更前の状態です。</translation>
     </message>
     <message>
-        <location line="-3452"/>
+        <location line="-3460"/>
         <source>0 selected</source>
         <translation>0 個選択</translation>
     </message>

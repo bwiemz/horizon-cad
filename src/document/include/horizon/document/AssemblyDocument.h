@@ -378,6 +378,14 @@ public:
     /// saved.
     bool migrated() const { return m_migrated; }
     void setMigrated(bool migrated) { m_migrated = migrated; }
+    /// A migrated one's mates that find nothing in its parts as they are built now, each as
+    /// AssemblyMates::unresolved says it (DocumentManager::openAssembly). Said when it opens, but
+    /// not left out (Ruling 52, Ruling 41's treatment for sheets): it keeps those mates, and saves
+    /// them as they were read, so saving over its file loses nothing. Not saved.
+    const std::vector<std::string>& unresolvedMates() const { return m_unresolvedMates; }
+    void setUnresolvedMates(std::vector<std::string> mates) {
+        m_unresolvedMates = std::move(mates);
+    }
 
     // --- Unit (Phase 154) ---
 
@@ -400,6 +408,7 @@ private:
     std::string m_filePath;
     std::vector<std::string> m_leftOut;
     bool m_migrated = false;
+    std::vector<std::string> m_unresolvedMates;
     math::LengthUnit m_lengthUnit = math::LengthUnit::Millimetre;
 };
 

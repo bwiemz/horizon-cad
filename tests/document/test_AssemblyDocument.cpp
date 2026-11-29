@@ -1022,10 +1022,12 @@ TEST(AssemblyDocument, AnOldMateOnAFacetResolves) {
 
 // An assembly saved before format 32 is checked once its components are read: a mate on a face
 // its part, migrated (built exactly, its features named Stable), no longer has (the part's
-// cylinder named the old way, by position, then) is left out of it, said as a mate that cannot be
-// placed is, and the assembly is read in part; never solved on another face. The same assembly
-// saved at format 32 is not checked: a mate that cannot be placed says so when it is placed, as
-// before.
+// cylinder named the old way, by position, then) is said, as a mate that cannot be placed is
+// (AssemblyDocument::unresolvedMates); never solved on another face. The assembly keeps the mate,
+// and saving over its file loses nothing, so it is not read in part (Ruling 52, Ruling 41's
+// treatment for sheets; re-baselined: the mate was left out and the assembly read in part). The
+// same assembly saved at format 32 is not checked: a mate that cannot be placed says so when it is
+// placed, as before.
 TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     const TempFolder folder("gone");
     const auto old = cylinderPart(hz::model::NamingScheme::Positional);
@@ -1048,8 +1050,9 @@ TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
         readNatively(documents);
         const auto assembly = documents.openAssembly(path);
         ASSERT_NE(assembly, nullptr);
-        EXPECT_EQ(assembly->leftOut(), std::vector<std::string>{line});
-        EXPECT_TRUE(assembly->readInPart());
+        EXPECT_EQ(assembly->unresolvedMates(), std::vector<std::string>{line});
+        EXPECT_TRUE(assembly->leftOut().empty()) << joined(assembly->leftOut());
+        EXPECT_FALSE(assembly->readInPart()) << "its file loses nothing";
         EXPECT_EQ(assembly->mates().size(), 1u) << "kept, to be saved as it was";
         std::string why;
         EXPECT_FALSE(AssemblyMates::gather(*assembly, &why).has_value());
@@ -1064,4 +1067,5 @@ TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     ASSERT_NE(assembly, nullptr);
     EXPECT_FALSE(assembly->migrated());
     EXPECT_TRUE(assembly->leftOut().empty()) << joined(assembly->leftOut());
+    EXPECT_TRUE(assembly->unresolvedMates().empty()) << joined(assembly->unresolvedMates());
 }

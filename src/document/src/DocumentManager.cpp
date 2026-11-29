@@ -145,12 +145,8 @@ void DocumentManager::noteUnresolvedMates(AssemblyDocument& assembly) {
         if (mated.count(comp.id) == 0 || comp.state == ComponentState::Resolved) continue;
         resolveComponent(comp, ComponentState::Resolved, dir, nullptr, within);
     }
-    std::vector<std::string> unresolved = AssemblyMates::unresolved(assembly);
-    if (unresolved.empty()) return;
-    std::vector<std::string> leftOut = assembly.leftOut();
-    leftOut.insert(leftOut.end(), std::make_move_iterator(unresolved.begin()),
-                   std::make_move_iterator(unresolved.end()));
-    assembly.setLeftOut(std::move(leftOut));
+    // Said, not left out (Ruling 52): the assembly keeps each mate and writes it as it was read.
+    assembly.setUnresolvedMates(AssemblyMates::unresolved(assembly));
 }
 
 namespace {

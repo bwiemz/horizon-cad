@@ -2280,12 +2280,13 @@ bool MainWindow::openPath(const QString& fileName) {
                 return true;
             }
         }
-        // What it left out, as it holds it: its read's, and an old one's mates that find
-        // nothing (DocumentManager::openAssembly). Not the loaders' last report: that is of the
+        // What it left out, as it holds it, and an old one's mates that find nothing, kept
+        // (DocumentManager::openAssembly; Ruling 52). Not the loaders' last report: that is of the
         // last part read to check those mates. An assembly's read approximates and converts
         // nothing.
         io::ImportReport report;
         report.skipped = assembly->leftOut();
+        report.notApplied = assembly->unresolvedMates();
         const bool readInPart = assembly->readInPart();
         const std::shared_ptr<doc::AssemblyDocument> shown = assembly;
         // Saved assemblies come back positioned by their mates: modified, if
@@ -2883,6 +2884,9 @@ void MainWindow::showImportReport(const QString& file, const io::ImportReport& r
     for (const auto& item : report.notDrawn) {
         lines << tr("Not drawn: %1").arg(QString::fromStdString(item));
     }
+    for (const auto& item : report.notApplied) {
+        lines << tr("Not applied: %1").arg(QString::fromStdString(item));
+    }
     for (const auto& item : report.ofComponents) {
         lines << tr("Left out of a component's part: %1").arg(QString::fromStdString(item));
     }
@@ -2903,6 +2907,10 @@ void MainWindow::showImportReport(const QString& file, const io::ImportReport& r
         said << tr(
             "What is not drawn is kept, and saving keeps it: it is drawn again should the "
             "part have its edges again.");
+    }
+    // Kept by the assembly and its file (Ruling 52): no reason not to save over it.
+    if (!report.notApplied.empty()) {
+        said << tr("What is not applied is kept, and saving keeps it as it was read.");
     }
     // A component's part's, not the assembly's: saving the assembly loses nothing (A-I1).
     if (!report.ofComponents.empty()) {

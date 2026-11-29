@@ -3013,12 +3013,12 @@ Details stehen im Protokoll:
         <translation type="unfinished">Einige Teile wurden ohne das geschrieben, was beim Lesen oder Erstellen ausgelassen wurde.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>Export STEP</source>
         <translation type="unfinished">STEP exportieren</translation>
     </message>
     <message numerus="yes">
-        <location line="-8"/>
+        <location line="-9"/>
         <source>%n component(s) were not written.</source>
         <translation type="unfinished">
             <numerusform>%n Komponente wurde nicht geschrieben.</numerusform>
@@ -5035,7 +5035,7 @@ um Ihr Teil aufzubauen.</translation>
         <translation type="unfinished">Alle unterstützten Dateien (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon-CAD-Zeichnungen (*.hcad);;Horizon-Teile (*.hzpart);;Horizon-Baugruppen (*.hzasm);;Horizon-Zeichnungsblätter (*.hzdwg);;DXF-Dateien (*.dxf);;DWG-Dateien (*.dwg);;Alle Dateien (*)</translation>
     </message>
     <message numerus="yes">
-        <location line="+492"/>
+        <location line="+493"/>
         <source>File saved; %n layer(s) under a name DXF allows.</source>
         <translation type="unfinished">
             <numerusform>Datei gespeichert; %n Layer unter einem Namen, den DXF zulässt.</numerusform>
@@ -5054,6 +5054,11 @@ um Ihr Teil aufzubauen.</translation>
     </message>
     <message>
         <location line="+3"/>
+        <source>Not applied: %1</source>
+        <translation type="unfinished">Nicht angewendet: %1</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Left out of a component&apos;s part: %1</source>
         <translation type="unfinished">Aus dem Teil einer Komponente ausgelassen: %1</translation>
     </message>
@@ -5064,6 +5069,11 @@ um Ihr Teil aufzubauen.</translation>
     </message>
     <message>
         <location line="+6"/>
+        <source>What is not applied is kept, and saving keeps it as it was read.</source>
+        <translation type="unfinished">Was nicht angewendet wird, bleibt erhalten, und beim Speichern so, wie es gelesen wurde.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>What a component&apos;s part left out is the part&apos;s: saving the assembly keeps all its file holds, and the part says it when it is opened.</source>
         <translation type="unfinished">Was das Teil einer Komponente ausgelassen hat, betrifft das Teil: Beim Speichern der Baugruppe bleibt alles erhalten, was ihre Datei enthält, und das Teil meldet es, wenn es geöffnet wird.</translation>
     </message>
@@ -5163,7 +5173,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</translation>
     </message>
     <message>
-        <location line="-2888"/>
+        <location line="-2896"/>
         <source>Radial</source>
         <translation type="unfinished">Radial</translation>
     </message>
@@ -5394,8 +5404,8 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
         <location line="+97"/>
         <location line="+3"/>
         <location line="+10"/>
-        <location line="+1180"/>
-        <location line="+539"/>
+        <location line="+1181"/>
+        <location line="+546"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5403,7 +5413,7 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
         <translation type="unfinished">Bereit</translation>
     </message>
     <message>
-        <location line="-3436"/>
+        <location line="-3444"/>
         <source>Cancel</source>
         <translation type="unfinished">Abbrechen</translation>
     </message>
@@ -5424,12 +5434,12 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3072"/>
+        <location line="+3080"/>
         <source>None</source>
         <translation type="unfinished">Keine</translation>
     </message>
     <message>
-        <location line="-3066"/>
+        <location line="-3074"/>
         <source>%1 selected</source>
         <translation>%1 ausgewählt</translation>
     </message>
@@ -5734,7 +5744,7 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
     </message>
     <message>
         <location line="+41"/>
-        <location line="+46"/>
+        <location line="+47"/>
         <location line="+13"/>
         <location line="+161"/>
         <location line="+36"/>
@@ -5915,12 +5925,12 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
     </message>
     <message>
         <location line="+25"/>
-        <location line="+19"/>
+        <location line="+22"/>
         <source>&quot;%1&quot;: %2</source>
         <translation type="unfinished">&quot;%1&quot;: %2</translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-16"/>
         <source>Left out: %1</source>
         <translation type="unfinished">Ausgelassen: %1</translation>
     </message>
@@ -5930,7 +5940,7 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
         <translation type="unfinished">Angenähert: %1</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+11"/>
         <source>Converted: %1</source>
         <translation type="unfinished">Konvertiert: %1</translation>
     </message>
@@ -5950,7 +5960,7 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
         <translation type="unfinished">Was ausgelassen wurde, ist nicht im Dokument, und beim Speichern bleibt es nicht erhalten.</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+50"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot; wurde von einem anderen Programm geändert: schließen und erneut öffnen, um die Änderung zu sehen</translation>
     </message>
@@ -6361,12 +6371,12 @@ Ideal (auf den gekrümmten Flächen, die die Facetten annähern):
         <translation type="unfinished">ideal</translation>
     </message>
     <message>
-        <location line="-3784"/>
+        <location line="-3792"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">Es konnte nicht ermittelt werden.</translation>
     </message>
     <message>
-        <location line="+3805"/>
+        <location line="+3813"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">Masseeigenschaften werden bereits gemessen</translation>
     </message>
@@ -6542,7 +6552,7 @@ Ideal (auf den gekrümmten Flächen, die die Facetten annähern):
         <translation type="unfinished">Neuaufbau abgebrochen: das Modell ist wie vor der letzten Änderung.</translation>
     </message>
     <message>
-        <location line="-3452"/>
+        <location line="-3460"/>
         <source>0 selected</source>
         <translation>0 ausgewählt</translation>
     </message>
