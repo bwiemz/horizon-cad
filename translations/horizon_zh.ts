@@ -5041,6 +5041,11 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+16"/>
+        <source>What is listed is in the document as it is now, not as the file had it, and saving writes it so.</source>
+        <translation type="unfinished">所列内容在文档中为现在的状态，而非文件中的原样，保存时会按此写入。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">未绘制的内容会被保留，保存时也会保留：零件重新具有其边时，会再次绘制。</translation>
     </message>
@@ -5148,7 +5153,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 未估计其误差：只测量了一次，未细分。</translation>
     </message>
     <message>
-        <location line="-2896"/>
+        <location line="-2901"/>
         <source>Radial</source>
         <translation type="unfinished">径向</translation>
     </message>
@@ -5380,7 +5385,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <location line="+3"/>
         <location line="+10"/>
         <location line="+1181"/>
-        <location line="+546"/>
+        <location line="+551"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5388,7 +5393,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">就绪</translation>
     </message>
     <message>
-        <location line="-3444"/>
+        <location line="-3449"/>
         <source>Cancel</source>
         <translation type="unfinished">取消</translation>
     </message>
@@ -5409,12 +5414,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3080"/>
+        <location line="+3085"/>
         <source>None</source>
         <translation type="unfinished">无</translation>
     </message>
     <message>
-        <location line="-3074"/>
+        <location line="-3079"/>
         <source>%1 selected</source>
         <translation>已选择 %1 个</translation>
     </message>
@@ -5933,7 +5938,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">未读取的内容不在文档中，保存时也不会保留。</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+55"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot; 已被其他程序更改：请关闭后重新打开以查看更改</translation>
     </message>
@@ -6341,12 +6346,12 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">理想值</translation>
     </message>
     <message>
-        <location line="-3792"/>
+        <location line="-3797"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">无法计算。</translation>
     </message>
     <message>
-        <location line="+3813"/>
+        <location line="+3818"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">已在测量质量属性</translation>
     </message>
@@ -6522,7 +6527,7 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">已取消重建：模型保持上次更改之前的状态。</translation>
     </message>
     <message>
-        <location line="-3460"/>
+        <location line="-3465"/>
         <source>0 selected</source>
         <translation>已选择 0 个</translation>
     </message>

@@ -693,6 +693,41 @@ TEST(ImportExport, AMigratedPartWithALostReferenceCanStillBeSaved) {
     expectSavedWhereChosen(unbuilt, QStringLiteral("after the exact rebuild"));
 }
 
+// The final review's A M1: a part migrated to format 32 whose report holds only what is round now
+// (a cylinder drawn with six sides before) lost nothing. Its report says what happened, and does
+// not say that something was left out of the document; the part is not read in part.
+TEST(ImportExport, AMigratedPartThatIsOnlyRoundNowDoesNotSaySomethingWasLeftOut) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("six.hzpart"));
+    hz::doc::Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    auto cylinder = hz::doc::PrimitiveFeature::makeCylinder(2.0, 5.0);
+    ASSERT_TRUE(cylinder->setParameter("segments", 6));
+    part.featureTree().addFeature(std::move(cylinder));
+    writeAsFormat(part, path, 31);
+
+    MainWindow w;
+    DialogResponder report(QMessageBox::Ok, QStringLiteral("Not Everything Was Read"), 30'000);
+    {
+        FilePicker picker(path);
+        menuAction(w, QStringLiteral("&Open..."))->trigger();
+    }
+    report.waitForDialog(30'000);
+    ASSERT_TRUE(report.seen()) << "what is round now is said";
+    EXPECT_TRUE(report.detailedText().contains(
+        QStringLiteral("Approximated: feature 1 (Cylinder): drawn as a 6-sided prism before; "
+                       "round now")))
+        << report.detailedText().toStdString();
+    EXPECT_FALSE(report.informativeText().contains(QStringLiteral("left out")))
+        << report.informativeText().toStdString();
+    EXPECT_TRUE(report.informativeText().contains(QStringLiteral("as it is now")))
+        << report.informativeText().toStdString();
+    EXPECT_FALSE(w.activeDocument()->readInPart());
+    EXPECT_FALSE(activeTabText(w).contains(QStringLiteral("(incomplete)")))
+        << activeTabText(w).toStdString();
+}
+
 // A part migrated to format 32 whose first build fails (a fillet on an edge its migration kept,
 // which its exact build does not have) is read in part: the failure is left out of it, "after the
 // exact rebuild: <why>", once, and said in the report of what its reading left out when that build

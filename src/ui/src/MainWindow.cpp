@@ -2899,8 +2899,14 @@ void MainWindow::showImportReport(const QString& file, const io::ImportReport& r
         said << tr("So that \"%1\" keeps what the document lacks, the document is not saved over "
                    "it: Save asks where to save it instead.")
                     .arg(file);
-    } else if (!report.skipped.empty() || !report.approximated.empty()) {
+    } else if (!report.skipped.empty()) {
         said << tr("What was left out is not in the document, and saving will not keep it.");
+    } else if (!report.approximated.empty()) {
+        // Nothing left out (the final review's A M1): a migrated part's "round now", an import's
+        // curve brought in as near as it can be.
+        said << tr(
+            "What is listed is in the document as it is now, not as the file had it, and "
+            "saving writes it so.");
     }
     // Kept by the sheet and its file (Ruling 41): no reason not to save over it.
     if (!report.notDrawn.empty()) {

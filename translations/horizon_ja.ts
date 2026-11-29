@@ -5041,6 +5041,11 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+16"/>
+        <source>What is listed is in the document as it is now, not as the file had it, and saving writes it so.</source>
+        <translation type="unfinished">一覧の項目はファイルにあったとおりではなく現在の状態でドキュメントにあり、保存するとその状態で書き込まれます。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">表示されない内容は保持され、保存しても失われません。部品にエッジが戻れば再び表示されます。</translation>
     </message>
@@ -5148,7 +5153,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 誤差は推定されていません: 細分化せず一度だけ測定しました。</translation>
     </message>
     <message>
-        <location line="-2896"/>
+        <location line="-2901"/>
         <source>Radial</source>
         <translation type="unfinished">半径</translation>
     </message>
@@ -5380,7 +5385,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <location line="+3"/>
         <location line="+10"/>
         <location line="+1181"/>
-        <location line="+546"/>
+        <location line="+551"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5388,7 +5393,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">準備完了</translation>
     </message>
     <message>
-        <location line="-3444"/>
+        <location line="-3449"/>
         <source>Cancel</source>
         <translation type="unfinished">キャンセル</translation>
     </message>
@@ -5409,12 +5414,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3080"/>
+        <location line="+3085"/>
         <source>None</source>
         <translation type="unfinished">なし</translation>
     </message>
     <message>
-        <location line="-3074"/>
+        <location line="-3079"/>
         <source>%1 selected</source>
         <translation>%1 個選択</translation>
     </message>
@@ -5933,7 +5938,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">除外された内容はドキュメントに含まれず、保存しても保持されません。</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+55"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot; がほかのプログラムによって変更されました。変更を確認するには、閉じてから開き直してください</translation>
     </message>
@@ -6341,12 +6346,12 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">理想形状</translation>
     </message>
     <message>
-        <location line="-3792"/>
+        <location line="-3797"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">計算できませんでした。</translation>
     </message>
     <message>
-        <location line="+3813"/>
+        <location line="+3818"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">質量特性は既に計測中です</translation>
     </message>
@@ -6522,7 +6527,7 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">再構築をキャンセルしました: モデルは直前の変更前の状態です。</translation>
     </message>
     <message>
-        <location line="-3460"/>
+        <location line="-3465"/>
         <source>0 selected</source>
         <translation>0 個選択</translation>
     </message>

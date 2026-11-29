@@ -5041,6 +5041,11 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+16"/>
+        <source>What is listed is in the document as it is now, not as the file had it, and saving writes it so.</source>
+        <translation type="unfinished">나열된 항목은 파일에 있던 그대로가 아니라 현재 상태로 문서에 있으며, 저장하면 그대로 기록됩니다.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">그려지지 않은 항목은 보존되며, 저장해도 유지됩니다. 부품에 모서리가 다시 생기면 다시 그려집니다.</translation>
     </message>
@@ -5148,7 +5153,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 오차는 추정되지 않았습니다: 세분화 없이 한 번만 측정했습니다.</translation>
     </message>
     <message>
-        <location line="-2896"/>
+        <location line="-2901"/>
         <source>Radial</source>
         <translation type="unfinished">반지름</translation>
     </message>
@@ -5380,7 +5385,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <location line="+3"/>
         <location line="+10"/>
         <location line="+1181"/>
-        <location line="+546"/>
+        <location line="+551"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5388,7 +5393,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">준비</translation>
     </message>
     <message>
-        <location line="-3444"/>
+        <location line="-3449"/>
         <source>Cancel</source>
         <translation type="unfinished">취소</translation>
     </message>
@@ -5409,12 +5414,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3080"/>
+        <location line="+3085"/>
         <source>None</source>
         <translation type="unfinished">없음</translation>
     </message>
     <message>
-        <location line="-3074"/>
+        <location line="-3079"/>
         <source>%1 selected</source>
         <translation>%1개 선택됨</translation>
     </message>
@@ -5933,7 +5938,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">생략된 항목은 문서에 포함되지 않으며, 저장해도 보존되지 않습니다.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+55"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot;이(가) 다른 프로그램에서 변경되었습니다: 변경 내용을 보려면 닫았다가 다시 여십시오</translation>
     </message>
@@ -6341,12 +6346,12 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">이상적</translation>
     </message>
     <message>
-        <location line="-3792"/>
+        <location line="-3797"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">계산할 수 없습니다.</translation>
     </message>
     <message>
-        <location line="+3813"/>
+        <location line="+3818"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">질량 특성을 이미 측정하고 있습니다</translation>
     </message>
@@ -6522,7 +6527,7 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">다시 빌드가 취소되었습니다: 모델은 마지막 변경 전 상태입니다.</translation>
     </message>
     <message>
-        <location line="-3460"/>
+        <location line="-3465"/>
         <source>0 selected</source>
         <translation>0개 선택됨</translation>
     </message>

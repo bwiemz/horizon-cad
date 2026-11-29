@@ -5064,6 +5064,11 @@ empezar a construir su pieza.</translation>
     </message>
     <message>
         <location line="+16"/>
+        <source>What is listed is in the document as it is now, not as the file had it, and saving writes it so.</source>
+        <translation type="unfinished">Lo indicado está en el documento tal como es ahora, no como lo tenía el archivo, y al guardar se escribe así.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">Lo que no se dibuja se conserva, también al guardar: se vuelve a dibujar si la pieza vuelve a tener sus aristas.</translation>
     </message>
@@ -5173,7 +5178,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 Su error no está estimado: se midió una vez, sin refinar.</translation>
     </message>
     <message>
-        <location line="-2896"/>
+        <location line="-2901"/>
         <source>Radial</source>
         <translation type="unfinished">Radial</translation>
     </message>
@@ -5405,7 +5410,7 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <location line="+3"/>
         <location line="+10"/>
         <location line="+1181"/>
-        <location line="+546"/>
+        <location line="+551"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5413,7 +5418,7 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <translation type="unfinished">Listo</translation>
     </message>
     <message>
-        <location line="-3444"/>
+        <location line="-3449"/>
         <source>Cancel</source>
         <translation type="unfinished">Cancelar</translation>
     </message>
@@ -5434,12 +5439,12 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3080"/>
+        <location line="+3085"/>
         <source>None</source>
         <translation type="unfinished">Ninguno</translation>
     </message>
     <message>
-        <location line="-3074"/>
+        <location line="-3079"/>
         <source>%1 selected</source>
         <translation>%1 seleccionado(s)</translation>
     </message>
@@ -5960,7 +5965,7 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <translation type="unfinished">Lo omitido no está en el documento, y al guardar no se conservará.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+55"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot; ha sido modificado por otro programa: ciérrelo y vuelva a abrirlo para ver el cambio</translation>
     </message>
@@ -6371,12 +6376,12 @@ Ideal (sobre las superficies curvas que aproximan las facetas):
         <translation type="unfinished">ideal</translation>
     </message>
     <message>
-        <location line="-3792"/>
+        <location line="-3797"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">No se pudo calcular.</translation>
     </message>
     <message>
-        <location line="+3813"/>
+        <location line="+3818"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">Ya se están midiendo las propiedades físicas</translation>
     </message>
@@ -6552,7 +6557,7 @@ Ideal (sobre las superficies curvas que aproximan las facetas):
         <translation type="unfinished">Reconstrucción cancelada: el modelo está como antes del último cambio.</translation>
     </message>
     <message>
-        <location line="-3460"/>
+        <location line="-3465"/>
         <source>0 selected</source>
         <translation>0 seleccionado</translation>
     </message>

@@ -5064,6 +5064,11 @@ um Ihr Teil aufzubauen.</translation>
     </message>
     <message>
         <location line="+16"/>
+        <source>What is listed is in the document as it is now, not as the file had it, and saving writes it so.</source>
+        <translation type="unfinished">Das Aufgeführte ist so im Dokument, wie es jetzt ist, nicht wie die Datei es enthielt, und wird beim Speichern so geschrieben.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">Was nicht gezeichnet wird, bleibt erhalten, auch beim Speichern: Es wird wieder gezeichnet, sobald das Teil seine Kanten wieder hat.</translation>
     </message>
@@ -5173,7 +5178,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</translation>
     </message>
     <message>
-        <location line="-2896"/>
+        <location line="-2901"/>
         <source>Radial</source>
         <translation type="unfinished">Radial</translation>
     </message>
@@ -5405,7 +5410,7 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
         <location line="+3"/>
         <location line="+10"/>
         <location line="+1181"/>
-        <location line="+546"/>
+        <location line="+551"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5413,7 +5418,7 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
         <translation type="unfinished">Bereit</translation>
     </message>
     <message>
-        <location line="-3444"/>
+        <location line="-3449"/>
         <source>Cancel</source>
         <translation type="unfinished">Abbrechen</translation>
     </message>
@@ -5434,12 +5439,12 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3080"/>
+        <location line="+3085"/>
         <source>None</source>
         <translation type="unfinished">Keine</translation>
     </message>
     <message>
-        <location line="-3074"/>
+        <location line="-3079"/>
         <source>%1 selected</source>
         <translation>%1 ausgewählt</translation>
     </message>
@@ -5960,7 +5965,7 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
         <translation type="unfinished">Was ausgelassen wurde, ist nicht im Dokument, und beim Speichern bleibt es nicht erhalten.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+55"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot; wurde von einem anderen Programm geändert: schließen und erneut öffnen, um die Änderung zu sehen</translation>
     </message>
@@ -6371,12 +6376,12 @@ Ideal (auf den gekrümmten Flächen, die die Facetten annähern):
         <translation type="unfinished">ideal</translation>
     </message>
     <message>
-        <location line="-3792"/>
+        <location line="-3797"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">Es konnte nicht ermittelt werden.</translation>
     </message>
     <message>
-        <location line="+3813"/>
+        <location line="+3818"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">Masseeigenschaften werden bereits gemessen</translation>
     </message>
@@ -6552,7 +6557,7 @@ Ideal (auf den gekrümmten Flächen, die die Facetten annähern):
         <translation type="unfinished">Neuaufbau abgebrochen: das Modell ist wie vor der letzten Änderung.</translation>
     </message>
     <message>
-        <location line="-3460"/>
+        <location line="-3465"/>
         <source>0 selected</source>
         <translation>0 ausgewählt</translation>
     </message>
