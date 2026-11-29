@@ -47,12 +47,12 @@ work, not "post-1.0".
   and a sheet's dimensions that find no edge, are reported when they open,
   and neither keeps the file from being saved over, since it keeps them;
   what an old part placed in an assembly lost is said in the assembly's
-  report and in its STEP export's, after the component's name. A dimension
-  on a curved face's outline is reported lost, with why, after the sheet's
-  scale changes or an edit cuts the face anew (its radius), and an old
-  sheet's dimension on a line between a faceted part's facets once, when it
-  opens, where earlier versions kept both; neither is measured on another
-  line. Refused, where earlier versions built them from facets, each "could
+  report, after the component's name, and in its STEP export's, after the
+  part's file. A dimension on a curved face's outline is reported lost,
+  with why, after the sheet's scale changes or an edit cuts the face anew
+  (its radius), and an old sheet's dimension on a line between a faceted
+  part's facets once, when it opens, where earlier versions kept both;
+  neither is measured on another line. Refused, where earlier versions built them from facets, each "could
   not be built exactly" with why: a revolve whose profile has an arc
   reaching the axis between its ends (a horn torus), a revolve of regions
   on both sides of the axis, and a sketch whose curves miss each other by
