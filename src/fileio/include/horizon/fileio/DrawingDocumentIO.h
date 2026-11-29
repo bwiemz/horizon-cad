@@ -222,9 +222,9 @@ public:
     /// kChordOnPaper / 2^(k / 4) mm, k its toleranceStep, but never finer than the part's model
     /// resolution, topo::exactTolerance's linear, which no sheet can show; no curved face into
     /// more than kMostFacetsPerFace facets, else null with the face and why; an import's faces as
-    /// its own bridge
-    /// cuts them, Ruling 17, its rims into at most 400 chords, Ruling 32, so that an imported rim
-    /// over about 325 mm in radius sags a little more than 0.01 mm on paper at 1:1).
+    /// its own bridge cuts them, Ruling 17, its rims into at most 400 chords, Ruling 32, so that
+    /// an imported rim over about 325 mm in radius sags a little more than 0.01 mm on paper at
+    /// 1:1).
     /// Its edges are named so that dimensions, callouts, tolerances and datums find theirs by
     /// model::logicalEdge as on the faceted part: a curve's chords logically
     /// (model::nameEdgesLogically), a chord of an exact edge inside one face (a seam) as that

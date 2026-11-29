@@ -872,13 +872,12 @@ public:
                                            std::unique_ptr<topo::Solid> inputSolid,
                                            std::string* reason = nullptr) const override;
     /// Its half-section found from its face, its type and its extent as before, turned a whole
-    /// turn about its axis: under Stable naming built exactly (stage 3, model::
-    /// Revolve::exactAndBridge), its tool master's own revolve of its half-section, master's
-    /// counts and numbers (Rulings 44 and 45); under the older schemes, master's faceted revolve
-    /// and no exact body. Either way each surface is named for the line of the half-section it
-    /// sweeps
-    /// (`top`, `wall`, `bottom`, `bore`, `boreFloor`, `sink`), the exact body's too. A hole stays a
-    /// Cut: the part after it is faceted, as on master.
+    /// turn about its axis: under Stable naming built exactly (stage 3,
+    /// model::Revolve::exactAndBridge), its tool master's own revolve of its half-section,
+    /// master's counts and numbers (Rulings 44 and 45); under the older schemes, master's faceted
+    /// revolve and no exact body. Either way each surface is named for the line of the
+    /// half-section it sweeps (`top`, `wall`, `bottom`, `bore`, `boreFloor`, `sink`), the exact
+    /// body's too. A hole stays a Cut: the part after it is faceted, as on master.
     FeatureOutput executeWithExact(const BuildContext& context,
                                    std::unique_ptr<topo::Solid> inputSolid,
                                    std::string* reason = nullptr) const override;
