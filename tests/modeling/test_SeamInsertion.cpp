@@ -926,6 +926,26 @@ TEST(SeamInsertion, ATorusBandWindingBothWaysGetsTwoSeams) {
     EXPECT_NEAR(two, area / 2.0, area * 1e-3);
 }
 
+// The final review's K l.105: a face whose one loop winds round its torus both ways (a torus cut
+// along one Villarceau circle alone) has no hole; it is refused with the true reason, not "only
+// where it has no hole". Only a band between two such loops, winding opposite ways, is seamed and
+// cut in two (Ruling 29's class).
+TEST(SeamInsertion, AFaceWhoseOneLoopWindsBothWaysSaysSo) {
+    const double sinA = 0.25;  // r / R
+    const double cosA = std::sqrt(1.0 - sinA * sinA);
+    const auto torus = std::make_shared<geo::Torus>(frameAt({0, 0, 0}, kZ), 4.0, 1.0);
+    Builder b;
+    const Vec3 across{cosA, 0.0, sinA};
+    topo::Edge* circle = b.rim(frameAt({0, 1, 0}, across.cross({0, 1, 0}), across), 4.0, 0.0, true);
+    b.face(torus, false, {{{circle, true}}}, "cut/one");
+    b.face(torus, false, {{{circle, false}}}, "cut/two");
+    const auto solid = b.take();
+    ASSERT_NE(solid, nullptr);
+    EXPECT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)),
+              "no seam can be laid on it: its one loop winds round it both ways, and only a band "
+              "between two such loops, winding opposite ways, is seamed and cut in two");
+}
+
 // The parts of a rim a seam's line splits are pieces of it, `<rim>/piece:0` and `/piece:1`: a
 // reference to the rim, as a feature keeps it, has no exact match left and takes both (FilletOp
 // and ChamferOp take an exact match alone where there is one).

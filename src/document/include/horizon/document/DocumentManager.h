@@ -82,7 +82,11 @@ public:
     /// worker), as newDocument registers the documents it makes.
     void adoptDocument(std::shared_ptr<Document> document);
     /// Open an assembly file (deduplicated by canonical path). Returns
-    /// nullptr on load failure or when no assembly loader is set.
+    /// nullptr on load failure or when no assembly loader is set. One of
+    /// format 31 or older (AssemblyDocument::migrated) has the components its
+    /// mates name resolved, and each mate whose geometry they no longer have
+    /// said in its unresolvedMates (AssemblyMates::unresolved): kept, and not
+    /// read in part, since saving over its file loses nothing (Ruling 52).
     std::shared_ptr<AssemblyDocument> openAssembly(const std::string& path);
 
     /// Close (unregister) a document. Returns true if it was open.
@@ -137,6 +141,23 @@ public:
                           const std::string& assemblyDir = {}, std::string* why = nullptr,
                           const std::vector<std::string>& within = {});
 
+    /// What the parts @p assembly places left out when they were read for its components
+    /// (Document::leftOut of the part as resolveComponent read and built it: its migration's
+    /// lines, and its first exact build's failure; the final review's A-I1), each line
+    /// `component '<name>' (<file>): <line>`, a subassembly's components as `<sub>/<name>`, each
+    /// once. Unsuppressed components resolved so far; one whose geometry came from its
+    /// tessellation cache was not read, and has none. The assembly's own file loses nothing by
+    /// them: said when it opens, but no reason to keep it from being saved over that file.
+    std::vector<std::string> componentsLeftOut(const AssemblyDocument& assembly) const;
+
+    /// Read the part at @p path into @p into, a document of the caller's own:
+    /// not registered, not kept, not built, and nothing a component holds
+    /// changed. For an export of an assembly, which builds a copy of each part
+    /// with its exact counterpart apart from the part the assembly draws,
+    /// mates and checks (Ruling 20). False when it cannot be read (or no part
+    /// loader is set).
+    bool readPart(const std::string& path, Document& into) const;
+
     /// Whether every file the assembly at @p path places, at any depth,
     /// passes @p allowed (given each one's path as resolveComponent would
     /// open it: @p allowed should resolve its links), read from the
@@ -187,6 +208,10 @@ private:
         const std::string& key, std::uint64_t version,
         const std::function<std::shared_ptr<const geo::MeshData>()>& make);
 
+    /// Each mate of @p assembly, just read from a file of format 31 or older,
+    /// that finds nothing in its components resolved: its unresolvedMates.
+    void noteUnresolvedMates(AssemblyDocument& assembly);
+
     /// resolveComponent for an assembly file at @p fullPath (@p key its
     /// canonical path). @p cycle is set when it fails for placing an
     /// assembly it is inside.
@@ -215,6 +240,10 @@ private:
     std::map<std::string, std::filesystem::file_time_type> m_watchedFiles;
     /// The files components were resolved from: never unwatched.
     std::set<std::string> m_placedFiles;
+    /// By canonical path: what the part a component's geometry was last had from left out
+    /// (Document::leftOut, read and built for it; componentsLeftOut). Replaced at each read of
+    /// the part, and erased where its mesh comes from its file's cache, nothing read.
+    std::map<std::string, std::vector<std::string>> m_partsLeftOut;
     /// In resolving one component: how deep in its subassemblies, and how
     /// many of them have been read (kMaxSubassemblyLoads).
     int m_subassemblyDepth = 0;

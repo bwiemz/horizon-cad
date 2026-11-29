@@ -659,8 +659,9 @@ TEST(ExactPrimitives, TurnedPrimitivesSeamAlongTheFramesX) {
 // vertex, and its volume is the ring torus's, 2 pi^2 R r^2. Its pole is a cusp (its arc meets the
 // axis along it), which the read point does not mesh yet: it refuses it at once, saying so, where
 // it refined toward the cusp for some 12 s before failing. So too a spindle near a horn. Tracked
-// in the spec's stage 3 regression list (docs/superpowers/specs/2026-11-24-exact-kernel-design.md,
-// "A horn torus, and a spindle near one"; Ruling 9).
+// in the spec (docs/superpowers/specs/2026-11-24-exact-kernel-design.md): stage 3's regression
+// list, "A revolve whose profile has an arc reaching the axis between its ends" (a horn torus),
+// and its carried list, "Stage 6, the spindle torus and cusps" (Ruling 9).
 TEST(ExactPrimitives, AHornTorusIsAnAppleWithOnePole) {
     for (const geo::Frame& frame : placements()) {
         const auto horn = model::exact::makeTorus(frame, 2, 2);

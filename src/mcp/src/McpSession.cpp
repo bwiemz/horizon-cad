@@ -502,6 +502,7 @@ ai::ToolResult McpSession::exportAssembly(const std::string& path, const std::st
                     {"parts", gathered.parts.size()},
                     {"components", gathered.occurrences.size()}};
         if (!gathered.unread.empty()) out["left_out_unreadable"] = gathered.unread;
+        if (!gathered.changed.empty()) out["left_out_of_parts"] = gathered.changed;
         return ai::ToolResult::ok(out);
     }
     if (extension != ".stl" && extension != ".glb") {

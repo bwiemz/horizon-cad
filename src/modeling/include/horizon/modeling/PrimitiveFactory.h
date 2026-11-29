@@ -92,9 +92,9 @@ public:
     /// The polygons makeCylinder, makeSphere, makeCone and makeTorus sew, in the order they sew
     /// them, outward, each named as it is before its facets are named logically (`cylinder/top`,
     /// `cylinder/side<i>`, `sphere/band<j>_<i>`, `torus/patch<i>_<j>`): what master's faceted
-    /// primitives, and so their names, are made from (stage 3, Ruling 21: a primitive built
-    /// exactly names its bridge copy as these named the same places; model::nameAsMasters).
-    /// Empty where the make function gives nullptr.
+    /// primitives, and so their names, are made from (a primitive built exactly, stage 3, has
+    /// master's own primitive as its faceted body, Ruling 44). Empty where the make function gives
+    /// nullptr.
     static std::vector<SolidSewer::InputFace> cylinderFaces(double radius, double height,
                                                             int segments);
     static std::vector<SolidSewer::InputFace> sphereFaces(double radius, int segments,

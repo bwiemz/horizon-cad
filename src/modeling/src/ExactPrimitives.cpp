@@ -344,6 +344,14 @@ std::unique_ptr<Solid> makeCone(const geo::Frame& frame, double bottomRadius, do
     }
     // A radius, or a difference of radii, the model cannot tell from nothing at this size is
     // nothing: an apex, or a cylinder (as PrimitiveFactory tags one).
+    //
+    // A known gap (the final review's K M13, carried to stage 6 in the spec's list): master's
+    // faceted cone, which Ruling 44 keeps as the faceted copy, caps a ring wider than
+    // PrimitiveFactory's kRingEps, 1e-12, whatever the cone's size, where this snaps one within
+    // the model's resolution, about 1e-7 of the size. For a radius between the two, the exact cone
+    // has an apex beside a capped faceted copy, so the copy's `cone/bottom` (or `top`) has no
+    // exact face, for A1's highlight or the counterpart's cross-check. The input is improbable (a
+    // ring a ten-millionth of the cone across).
     const math::ModelTolerance tol = math::ModelTolerance::forExtent(
         std::hypot(2.0 * std::max(bottomRadius, topRadius), height));
     if (tol.within(bottomRadius)) bottomRadius = 0.0;

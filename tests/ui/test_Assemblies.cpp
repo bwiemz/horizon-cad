@@ -31,8 +31,11 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
+#include <nlohmann/json.hpp>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -49,8 +52,10 @@
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/modeling/MassProperties.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
+#include "horizon/topology/TopologyID.h"
 #include "horizon/ui/AssemblyTreePanel.h"
 #include "horizon/ui/MainWindow.h"
 #include "horizon/ui/MotionPlayer.h"
@@ -781,7 +786,10 @@ TEST(AssembliesTest, TheTreeKeepsNoChoiceFromAnotherAssembly) {
 }
 
 // An assembly goes out as a STEP assembly (Phase 153): each part once, and
-// each component a use of it, by its name, where it is placed.
+// each component a use of it, by its name, where it is placed. (Re-baselined
+// for Task 10: its parts are built for the export with their exact
+// counterparts, in copies of their own, and in Auto on a worker: the file is
+// written once they are.)
 TEST(AssembliesTest, AnAssemblyExportsAsAStepAssembly) {
     QTemporaryDir dir;
     const QString block = dir.filePath(QStringLiteral("block.hzpart"));
@@ -801,6 +809,8 @@ TEST(AssembliesTest, AnAssemblyExportsAsAStepAssembly) {
         FilePicker picker(step);
         trigger(w, "export_step");
     }
+    EXPECT_TRUE(w.backgroundWorkRunning()) << "its parts built for it on a worker";
+    ASSERT_TRUE(waitUntil([&] { return !w.backgroundWorkRunning(); }, 30000));
     EXPECT_FALSE(told.seen()) << "everything written as designed: nothing to say";
     const auto read = hz::io::StepFormat::loadAssembly(step.toStdString());
     ASSERT_EQ(read.parts.size(), 2u) << hz::io::StepFormat::lastError();
@@ -1207,12 +1217,13 @@ TEST(AssembliesTest, AnAssemblyIsPlacedAsAComponent) {
     EXPECT_EQ(shown[QStringLiteral("Parts only")], QStringList({QStringLiteral("1 block x3")}));
 
     // STEP: its parts placed with the rest, in one level, their transforms
-    // composed with its.
+    // composed with its (once built for it, on a worker in Auto: Task 10).
     const QString step = dir.filePath(QStringLiteral("rig.step"));
     {
         FilePicker picker(step);
         trigger(w, "export_step");
     }
+    ASSERT_TRUE(waitUntil([&] { return !w.backgroundWorkRunning(); }, 30000));
     const auto read = hz::io::StepFormat::loadAssembly(step.toStdString());
     ASSERT_EQ(read.parts.size(), 1u) << hz::io::StepFormat::lastError();
     ASSERT_EQ(read.occurrences.size(), 3u) << "the block, and the pair's two";
@@ -1241,6 +1252,144 @@ TEST(AssembliesTest, AnAssemblyIsNotInsertedIntoItself) {
     EXPECT_TRUE(refusal.text().contains(QStringLiteral("inside itself")))
         << refusal.text().toStdString();
     EXPECT_EQ(assembly.components().size(), 1u) << "not inserted";
+}
+
+namespace {
+
+/// @p text, a part's or an assembly's JSON, written at @p path as a file of format @p version.
+void writeAsFormat(const std::string& text, const QString& path, int version) {
+    nlohmann::json root = nlohmann::json::parse(text);
+    root["version"] = version;
+    std::ofstream(path.toStdString()) << root.dump();
+}
+
+/// A cylinder part of format 31 at @p path whose fillet's edge is named by position, which its
+/// migration drops (not carried over, named the old way); the name of that edge in @p edge, and
+/// of a face its old naming gave, which no Stable name is, in @p side.
+void writeOldCylinder(const QString& path, std::string& edge, std::string& side) {
+    hz::doc::Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    auto made = hz::doc::PrimitiveFeature::makeCylinder(5.0, 10.0);
+    made->setNaming(hz::model::NamingScheme::Positional);
+    const std::string id = made->featureID();
+    part.featureTree().addFeature(std::move(made));
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    for (const auto& face : part.solid()->faces()) {
+        if (face.topoId.tag().rfind(id + "/", 0) != 0) side = face.topoId.tag();
+    }
+    ASSERT_FALSE(side.empty()) << "named the old way";
+    edge = part.solid()->edges().front().topoId.tag();
+    auto fillet = std::make_unique<hz::doc::FilletFeature>(
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(edge)}, 0.5);
+    fillet->setNaming(hz::model::NamingScheme::Positional);
+    part.featureTree().addFeature(std::move(fillet));
+    writeAsFormat(hz::io::NativeFormat::documentToJson(part, false), path, 31);
+}
+
+/// The line an assembly's report gives for what the migration of writeOldCylinder's part, placed
+/// as component @p name from @p file, left out.
+QString componentLine(const std::string& name, const std::string& file, const std::string& edge) {
+    return QString::fromStdString("Left out of a component's part: component '" + name + "' (" +
+                                  file + "): feature 2 (Fillet): its reference to " + edge +
+                                  ", an edge it rounds, is not carried over (named the old way)");
+}
+
+}  // namespace
+
+// The final review's A-I1: an old part an assembly places is migrated as it is read, and what its
+// migration left out changes the component the assembly shows. Opened, the assembly says it, each
+// line after the component's name and file, as a part opened in a tab says it; but the assembly's
+// own file loses nothing by it, so the assembly is not read in part (Ruling 41's treatment): saved
+// over its file as any other. Here the assembly is of today's format, with no mates: its component
+// is read for its drawing alone (Lightweight), from the part's file.
+TEST(AssembliesTest, WhatAnOldComponentsPartLeftOutIsSaidWithItsNameAndTheAssemblyIsWhole) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString cylinder = dir.filePath(QStringLiteral("cylinder.hzpart"));
+    std::string edge;
+    std::string side;
+    writeOldCylinder(cylinder, edge, side);
+    hz::doc::AssemblyDocument one;
+    hz::doc::ComponentInstance comp;
+    comp.name = "post";
+    comp.partPath = cylinder.toStdString();
+    one.addComponent(comp);
+    const QString path = dir.filePath(QStringLiteral("one.hzasm"));
+    ASSERT_TRUE(hz::io::NativeFormat::saveAssembly(path.toStdString(), one));
+
+    MainWindow w;
+    DialogResponder report(QMessageBox::Ok, QStringLiteral("Not Everything Was Read"), 30'000);
+    ASSERT_TRUE(w.openPath(path));
+    report.waitForDialog(30'000);
+    ASSERT_TRUE(report.seen()) << "what the component's part left out is said";
+    EXPECT_TRUE(report.detailedText().contains(componentLine("post", "cylinder.hzpart", edge)))
+        << report.detailedText().toStdString();
+    EXPECT_FALSE(report.informativeText().contains(QStringLiteral("not saved over")))
+        << report.informativeText().toStdString();
+    ASSERT_NE(w.activeAssembly(), nullptr);
+    EXPECT_FALSE(w.activeAssembly()->readInPart()) << "the assembly's file loses nothing";
+    auto* tabs = w.findChild<QTabBar*>(QStringLiteral("documentTabs"));
+    ASSERT_NE(tabs, nullptr);
+    EXPECT_FALSE(tabs->tabText(tabs->currentIndex()).contains(QStringLiteral("(incomplete)")))
+        << tabs->tabText(tabs->currentIndex()).toStdString();
+}
+
+// Stage 3 (Task 12): an assembly saved before format 32 whose mate names a face its part, migrated
+// as it is read (built exactly, its features named Stable), no longer has. Opened, it says so in
+// its report. It keeps the mate, and saving over its file loses nothing, so it is not read in part
+// (Ruling 52; re-baselined: it was read in part, its tab "(incomplete)"). What reading its part, to
+// find the mate's faces, left out of the part (a fillet's edge named the old way, which its
+// migration drops) is said too, after the component's name (re-baselined: the final review's A-I1;
+// it was not said).
+TEST(AssembliesTest, AnOldAssemblysMateThatFindsNothingIsReportedWhenItOpens) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString cylinder = dir.filePath(QStringLiteral("cylinder.hzpart"));
+    std::string edge;
+    std::string side;  // a face as the old way named it, which no Stable name is
+    writeOldCylinder(cylinder, edge, side);
+
+    hz::doc::AssemblyDocument pair;
+    std::vector<uint64_t> ids;
+    for (const double x : {0.0, 20.0}) {
+        hz::doc::ComponentInstance comp;
+        comp.name = "cylinder";
+        comp.partPath = cylinder.toStdString();
+        comp.transform = hz::math::Mat4::translation(Vec3(x, 0, 0));
+        ids.push_back(pair.addComponent(comp));
+    }
+    hz::doc::Mate mate;
+    mate.type = hz::doc::MateType::Concentric;
+    mate.a = {ids[0], hz::topo::TopologyID::fromTag(side)};
+    mate.b = {ids[1], hz::topo::TopologyID::fromTag(side)};
+    const uint64_t mateId = pair.addMate(mate);
+    const QString path = dir.filePath(QStringLiteral("pair.hzasm"));
+    writeAsFormat(hz::io::NativeFormat::assemblyToJson(pair, path.toStdString()), path, 31);
+
+    MainWindow w;
+    DialogResponder report(QMessageBox::Ok, QStringLiteral("Not Everything Was Read"), 30'000);
+    ASSERT_TRUE(w.openPath(path));
+    report.waitForDialog(30'000);
+    ASSERT_TRUE(report.seen()) << "the mate that finds nothing is reported";
+    const QString line = QStringLiteral(
+                             "Not applied: mate %1 references geometry that could not be "
+                             "resolved")
+                             .arg(mateId);
+    EXPECT_TRUE(report.detailedText().contains(line)) << report.detailedText().toStdString();
+    EXPECT_TRUE(report.detailedText().contains(componentLine("cylinder", "cylinder.hzpart", edge)))
+        << report.detailedText().toStdString();
+    EXPECT_EQ(report.detailedText().count(QStringLiteral("is not carried over")), 1)
+        << "once for the two components that place one part as one name: "
+        << report.detailedText().toStdString();
+    EXPECT_FALSE(report.informativeText().contains(QStringLiteral("not saved over")))
+        << report.informativeText().toStdString();
+    ASSERT_NE(w.activeAssembly(), nullptr);
+    EXPECT_FALSE(w.activeAssembly()->readInPart()) << "it keeps its mate: its file loses nothing";
+    EXPECT_EQ(w.activeAssembly()->mates().size(), 1u);
+    auto* tabs = w.findChild<QTabBar*>(QStringLiteral("documentTabs"));
+    ASSERT_NE(tabs, nullptr);
+    EXPECT_FALSE(tabs->tabText(tabs->currentIndex()).contains(QStringLiteral("(incomplete)")))
+        << tabs->tabText(tabs->currentIndex()).toStdString();
 }
 
 // Phase 160: a Distance mate held between limits. The second block starts
@@ -1462,12 +1611,16 @@ TEST(AssembliesTest, AMirroredComponentIsItsPartMirrored) {
     ASSERT_EQ(bom.lines.size(), 2u);
     EXPECT_EQ(bom.lines[1].partName, "block (mirrored)");
 
+    // Its parts built for the export here, where the rebuild mode keeps work
+    // off workers (Task 10): written at once.
+    w.setRebuildMode(MainWindow::RebuildMode::Never);
     const QString step = dir.filePath(QStringLiteral("pair.step"));
     DialogResponder told(QMessageBox::Ok, QStringLiteral("Export STEP"), 1000);
     {
         FilePicker picker(step);
         trigger(w, "export_step");
     }
+    EXPECT_FALSE(w.backgroundWorkRunning());
     const auto read = hz::io::StepFormat::loadAssembly(step.toStdString());
     ASSERT_EQ(read.parts.size(), 2u) << hz::io::StepFormat::lastError();
     EXPECT_EQ(read.parts[1].name, "block (mirrored)");

@@ -8,7 +8,10 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
 
+#include "horizon/document/AssemblyMates.h"
 #include "horizon/geometry/MeshData.h"
 
 namespace hz::doc {
@@ -120,7 +123,30 @@ std::shared_ptr<AssemblyDocument> DocumentManager::openAssembly(const std::strin
     m_assemblies.push_back(doc);
     m_assembliesByPath[key] = doc;
     watchFile(key);
+    // One of format 31 or older names its parts' faces as master's builds named them: what its
+    // mates no longer find in the parts as they are built now is said, never solved on another.
+    if (doc->migrated()) noteUnresolvedMates(*doc);
     return doc;
+}
+
+void DocumentManager::noteUnresolvedMates(AssemblyDocument& assembly) {
+    if (assembly.mates().empty()) return;
+    // Each component a mate names read whole: its faces, edges and datums are found there.
+    std::set<uint64_t> mated;
+    for (const Mate& mate : assembly.mates()) {
+        if (mate.type == MateType::Fixed) continue;
+        mated.insert(mate.a.componentId);
+        mated.insert(mate.b.componentId);
+    }
+    const std::string dir = fs::path(assembly.filePath()).parent_path().string();
+    // Not inside itself, at any depth.
+    const std::vector<std::string> within{canonicalPath(assembly.filePath())};
+    for (ComponentInstance& comp : assembly.components()) {
+        if (mated.count(comp.id) == 0 || comp.state == ComponentState::Resolved) continue;
+        resolveComponent(comp, ComponentState::Resolved, dir, nullptr, within);
+    }
+    // Said, not left out (Ruling 52): the assembly keeps each mate and writes it as it was read.
+    assembly.setUnresolvedMates(AssemblyMates::unresolved(assembly));
 }
 
 namespace {
@@ -278,6 +304,7 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
                 std::find(m_documents.begin(), m_documents.end(), part) != m_documents.end();
             part->rebuildModel(shown ? BuildOptions{} : facetedOnly());
         }
+        m_partsLeftOut[key] = part->leftOut();
         instance.resolvedPart = part;
         if (part->solid()) instance.cachedMesh = modelMesh(*part);
         instance.state = ComponentState::Resolved;
@@ -292,6 +319,8 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
     // should show it changed.
     if (m_watchedFiles.count(key) == 0) watchFile(key);
 
+    // A mesh it holds already: nothing read again, and what the read that made it left out stays
+    // as that read recorded it (componentsLeftOut), unless a later read of the file replaced it.
     if (instance.cachedMesh) {
         instance.state = ComponentState::Lightweight;
         return true;
@@ -299,6 +328,7 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
 
     // If the part happens to be open already with a built solid, reuse it.
     if (auto open = findByPath(fullPath); open && open->solid()) {
+        m_partsLeftOut[key] = open->leftOut();
         instance.cachedMesh = modelMesh(*open);
         instance.state = ComponentState::Lightweight;
         return true;
@@ -306,14 +336,23 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
 
     // From the file: its tessellation cache, or else the full part loaded
     // into a temporary document (not registered as open) and tessellated.
-    const auto fromFile = [this, &fullPath]() -> std::shared_ptr<const geo::MeshData> {
+    const auto fromFile = [this, &fullPath, &key]() -> std::shared_ptr<const geo::MeshData> {
         if (m_meshLoader) {
-            if (auto mesh = m_meshLoader(fullPath)) return mesh;
+            if (auto mesh = m_meshLoader(fullPath)) {
+                // Its mesh from its file, nothing of the part read: nothing left out to say, and
+                // what an earlier read of the file left out is no longer so (it was saved again
+                // since; Ruling 54).
+                m_partsLeftOut.erase(key);
+                return mesh;
+            }
         }
         if (m_partLoader) {
             Document temp;
             if (m_partLoader(fullPath, temp)) {
                 temp.rebuildModel(facetedOnly());
+                // Said in its assembly's report (componentsLeftOut): the component is drawn as
+                // this read and build made it.
+                m_partsLeftOut[key] = temp.leftOut();
                 if (temp.solid()) return temp.exactOrFacetedMesh();
             }
         }
@@ -325,6 +364,46 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
         return true;
     }
     return false;
+}
+
+std::vector<std::string> DocumentManager::componentsLeftOut(
+    const AssemblyDocument& assembly) const {
+    std::vector<std::string> lines;
+    std::set<std::string> said;
+    std::function<void(const AssemblyDocument&, const fs::path&, const std::string&, int)> walk =
+        [&](const AssemblyDocument& placing, const fs::path& dir, const std::string& within,
+            int depth) {
+            if (depth > kMaxPlacesDepth) return;
+            for (const ComponentInstance& comp : placing.components()) {
+                if (comp.suppressed) continue;
+                fs::path path(comp.partPath);
+                if (path.is_relative() && !dir.empty()) path = dir / path;
+                const std::string name = within + comp.name;
+                if (comp.isAssembly()) {
+                    if (comp.resolvedAssembly) {
+                        walk(*comp.resolvedAssembly, path.parent_path(), name + "/", depth + 1);
+                    }
+                    continue;
+                }
+                const auto found = m_partsLeftOut.find(canonicalPath(path.string()));
+                if (found == m_partsLeftOut.end()) continue;
+                for (const std::string& line : found->second) {
+                    std::string text =
+                        "component '" + name + "' (" + path.filename().string() + "): " + line;
+                    if (said.insert(text).second) lines.push_back(std::move(text));
+                }
+            }
+        };
+    const fs::path dir =
+        assembly.filePath().empty() ? fs::path() : fs::path(assembly.filePath()).parent_path();
+    walk(assembly, dir, std::string(), 0);
+    return lines;
+}
+
+bool DocumentManager::readPart(const std::string& path, Document& into) const {
+    if (!m_partLoader || !m_partLoader(path, into)) return false;
+    into.setFilePath(path);
+    return true;
 }
 
 bool DocumentManager::resolveSubassembly(ComponentInstance& instance, ComponentState mode,
