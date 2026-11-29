@@ -37,8 +37,9 @@ namespace hz::model {
 ///
 /// That is master's faceted construction, which execute() builds under the older
 /// naming schemes. Under Stable naming (stage 3) the revolve is built exactly
-/// (exact()), and execute() gives its bridge copy: the same facets, cut from the
-/// exact faces.
+/// (exact()), and execute() gives exactAndBridge()'s faceted body: for a profile
+/// of one loop, master's own revolve (Rulings 44 and 45); for several, the exact
+/// faces cut into facets (Ruling 23).
 class Revolve {
 public:
     /// Angular steps around the axis for a full revolution.  A partial
@@ -69,12 +70,14 @@ public:
     /// @param chordTolerance When positive, profile arcs are instead faceted at
     ///                      the count their own radius needs to keep every
     ///                      chord within it.
-    /// @param naming        Stable: the solid is exact()'s bridge copy
-    ///                      (exactAndBridge()): master's facets, vertex for vertex,
-    ///                      each named for the exact face it lies on
-    ///                      (`revolved:<source>/facet:<k>`), numbered as master's;
-    ///                      a profile's holes are then inner loops or cavities, not
-    ///                      Booleans. FromGeometry and Positional build master's
+    /// @param naming        Stable: the solid is exactAndBridge()'s faceted body:
+    ///                      for one loop, master's own revolve as its Stable path
+    ///                      built and named it (Rulings 44 and 45); for several
+    ///                      loops (master's Booleans), the exact faces cut into
+    ///                      facets, each named for the exact face it lies on
+    ///                      (`revolved:<source>/facet:<k>`), numbered as master's
+    ///                      where it can be, the holes inner loops or cavities
+    ///                      (Ruling 23). FromGeometry and Positional build master's
     ///                      faceted revolve as before, its bands named by position
     ///                      under Positional.
     /// @return The revolved solid, or nullptr if the profile or angle is invalid
@@ -123,21 +126,25 @@ public:
         const math::Vec3& axisDirection, double angle, const std::string& featureID,
         std::string* reason = nullptr);
 
-    /// exact()'s solid and its bridge copy, what Revolve::execute gives under Stable naming.
+    /// exact()'s solid and its faceted body, what Revolve::execute gives under Stable naming.
     using ExactAndBridge = model::ExactAndBridge;
 
-    /// The revolve built exactly and its bridge copy (model::buildWithBridge: model::facetExact at
-    /// {segments, chordTolerance} and @p segments round the axis, master's one count for every
-    /// rim and every face turned about it, at master's angles (FacetResolution::aroundAxis, Ruling
-    /// 24), its edges named by model::nameBridgeEdges), numbered as master's
-    /// faceted revolve numbered the same places, facets, chords and seams (model::nameAsMasters,
-    /// Ruling 21): described from the polygons master's Stable revolve sewed, each region's outer
-    /// loop's and each hole's cutter's. A profile of several loops was then master's Booleans:
-    /// what they split or merged (a cap's pieces, the edges of a merged hole) keeps the bridge's
-    /// own numbers (Ruling 23). Through part of a turn a flat face is one facet, a sector (master
-    /// cut it into a quad a step). An exact seam of several chords is renamed with them, after
-    /// master's edge at its first chord. Both null, with @p reason as exact() and execute() give
-    /// it, where either cannot be made.
+    /// The revolve built exactly and its faceted body (model::buildWithBridge).
+    /// - A profile of one loop, which master's revolve built as one construction: master's own
+    ///   revolve, as its Stable path built and named it (Rulings 44 and 45), its faces, loops and
+    ///   edges in master's order, so a Boolean after it numbers what it makes as on master;
+    ///   through part of a turn a flat face is master's quads. The exact solid's seams are named
+    ///   after master's edge at their first chord, which keeps master's name, the chords after it
+    ///   `<seam>/chord:<k>` (model::nameAsMastersNamed; Rulings 18 and 51).
+    /// - A profile of several loops was master's Booleans: the exact faces cut into facets
+    ///   (model::facetExact at {segments, chordTolerance} and @p segments round the axis, master's
+    ///   one count for every rim and face turned about it, at master's angles,
+    ///   FacetResolution::aroundAxis, Ruling 24), numbered where it can be as master's revolve
+    ///   numbered the same places (model::nameAsMasters, described from the polygons master's
+    ///   Stable revolve sewed, each region's outer loop's and each hole's cutter's); what the
+    ///   Booleans split or merged (a cap's pieces, the edges of a merged hole) keeps the cut's own
+    ///   numbers (Ruling 23), and through part of a turn a flat face is one facet.
+    /// Both null, with @p reason as exact() and execute() give it, where either cannot be made.
     static ExactAndBridge exactAndBridge(
         const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
         const draft::SketchPlane& plane, const math::Vec3& axisPoint,

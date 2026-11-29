@@ -93,14 +93,18 @@ struct BuildContext {
     /// Whether the build keeps the exact body this feature builds (stage 3): it wants the part's
     /// exact counterpart, the part is exact so far, and the feature makes a new body of it (or
     /// the first). An import copies its body as read for it only then (Ruling 20). A converted
-    /// feature builds its exact body whatever this says: its faceted copy is cut from it.
+    /// feature builds its exact body whatever this says: it fails where that cannot be built
+    /// (owner decision 1b), and its exact body is named after its faceted body.
     bool keepExact = false;
 };
 
 /// What a feature builds (stage 3): its body in facets, as every operation not yet converted
-/// reads it, and, for a feature built exactly, the exact body those facets are the bridge copy of
-/// (model::facetExact at the feature's facetResolution()). `exact` is null for a feature master's
-/// construction still builds; both are null when the feature fails.
+/// reads it, and, for a feature built exactly, its exact body. Where master made the body in one
+/// construction (a primitive, a single loop's extrude or revolve, a hole's tool, a sheet's
+/// flange) the faceted body is master's own construction, as master named it (Rulings 44 and
+/// 45); a multi-loop extrude's or revolve's is its exact body cut into facets (model::facetExact;
+/// Ruling 23). `exact` is null for a feature master's construction still builds; both are null
+/// when the feature fails.
 struct FeatureOutput {
     std::unique_ptr<topo::Solid> faceted;
     std::unique_ptr<topo::Solid> exact;
@@ -142,8 +146,8 @@ public:
 
     /// executeIn(), with the exact body where the feature is built exactly (stage 3): the tree
     /// builds every feature this way. A converted feature builds its exact body, named for the
-    /// feature, and gives its bridge copy (model::facetExact at facetResolution()) as `faceted`,
-    /// which its executeIn() gives too. Where its exact body cannot be built it fails, with
+    /// feature, and gives its faceted body (see FeatureOutput) as `faceted`, which its
+    /// executeIn() gives too. Where its exact body cannot be built it fails, with
     /// "could not be built exactly: <why>", and never builds master's faceted body in its place.
     /// By default: executeIn(), and no exact body.
     virtual FeatureOutput executeWithExact(const BuildContext& context,
@@ -335,17 +339,17 @@ public:
     std::string featureID() const override;
     std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
                                          std::string* reason = nullptr) const override;
-    /// Its extrusion in facets: under Stable naming, its exact extrusion's bridge copy
+    /// Its extrusion in facets: under Stable naming, its exact extrusion's faceted body
     /// (executeWithExact); under the older schemes, master's faceted extrusion.
     std::unique_ptr<topo::Solid> executeIn(const BuildContext& context,
                                            std::unique_ptr<topo::Solid> inputSolid,
                                            std::string* reason = nullptr) const override;
     /// Its plane and distance found from its extent as before; then, under Stable naming, built
-    /// exactly (stage 3): model::Extrude::exactAndBridge, its faces named for this feature, and
-    /// its bridge copy cut at facetResolution(), master's counts, numbered as master's prism
-    /// numbered its facets, chords and seams (Ruling 21). An extrusion only the exact construction
-    /// cannot build fails with "could not be built exactly: <why>". Under the older schemes,
-    /// master's faceted extrusion and no exact body.
+    /// exactly (stage 3): model::Extrude::exactAndBridge, its faces named for this feature, and its
+    /// faceted body master's own prism for one loop, numbers and all (Rulings 44 and 45), or for
+    /// several the exact extrusion cut into facets at its segments and chord tolerance (Ruling
+    /// 23). An extrusion only the exact construction cannot build fails with "could not be built
+    /// exactly: <why>". Under the older schemes, master's faceted extrusion and no exact body.
     FeatureOutput executeWithExact(const BuildContext& context,
                                    std::unique_ptr<topo::Solid> inputSolid,
                                    std::string* reason = nullptr) const override;
@@ -398,16 +402,17 @@ public:
 
     std::string name() const override;
     std::string featureID() const override;
-    /// Its revolve in facets: under Stable naming, its exact revolve's bridge copy
+    /// Its revolve in facets: under Stable naming, its exact revolve's faceted body
     /// (executeWithExact); under the older schemes, master's faceted revolve.
     std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
                                          std::string* reason = nullptr) const override;
     /// Its axis placed with its sketch as before; then, under Stable naming, built exactly (stage
-    /// 3): model::Revolve::exactAndBridge, its faces named for this feature, and its bridge copy
-    /// cut at facetResolution(), master's counts, numbered as master's revolve numbered its
-    /// facets, chords and seams (Ruling 21). A revolve only the exact construction cannot build
-    /// fails with "could not be built exactly: <why>". Under the older schemes, master's faceted
-    /// revolve and no exact body.
+    /// 3): model::Revolve::exactAndBridge, its faces named for this feature, and its faceted body
+    /// master's own revolve for one loop, numbers and all (Rulings 44 and 45), or for several the
+    /// exact revolve cut into facets at master's counts, numbered as master's where it can be
+    /// (Rulings 21 and 23). A revolve only the exact construction cannot build fails with "could
+    /// not be built exactly: <why>". Under the older schemes, master's faceted revolve and no
+    /// exact body.
     FeatureOutput executeWithExact(const BuildContext& context,
                                    std::unique_ptr<topo::Solid> inputSolid,
                                    std::string* reason = nullptr) const override;
@@ -868,16 +873,16 @@ public:
                                            std::string* reason = nullptr) const override;
     /// Its half-section found from its face, its type and its extent as before, turned a whole
     /// turn about its axis: under Stable naming built exactly (stage 3, model::
-    /// Revolve::exactAndBridge), its tool the bridge copy cut at facetResolution(), master's
-    /// counts and numbers (Ruling 21); under the older schemes, master's faceted revolve and no
-    /// exact body. Either way each surface is named for the line of the half-section it sweeps
+    /// Revolve::exactAndBridge), its tool master's own revolve of its half-section, master's
+    /// counts and numbers (Rulings 44 and 45); under the older schemes, master's faceted revolve
+    /// and no exact body. Either way each surface is named for the line of the half-section it
+    /// sweeps
     /// (`top`, `wall`, `bottom`, `bore`, `boreFloor`, `sink`), the exact body's too. A hole stays a
     /// Cut: the part after it is faceted, as on master.
     FeatureOutput executeWithExact(const BuildContext& context,
                                    std::unique_ptr<topo::Solid> inputSolid,
                                    std::string* reason = nullptr) const override;
-    /// {segments, 0}, and segments round its axis (Ruling 24): its revolve's resolution. Its axis
-    /// is where its face puts it, passed as it is built.
+    /// {segments, 0}: master's rule, for the migration's report (see Feature).
     model::FacetResolution facetResolution() const override;
 
     /// "type" and "extent" (choices), "diameter", "depth", "boreDiameter",
@@ -955,9 +960,15 @@ private:
 ///   - `<featureID>/cap_bottom` and `<featureID>/cap_top`: the faces at the
 ///     sketch and a width along its normal, as master named them.
 /// Edges are named after the faces they part (model::nameEdgesLogically); the
-/// bridge copy's facets, chords and seams after the face or edge they are of.
+/// faceted body's facets, chords and seams after the face or edge they are of.
 /// Master named every other face after a line it made anew in each build, a
 /// name no two builds shared.
+///
+/// The names follow the way the lines run: the same lines run the other way
+/// name each bend from the other side, `bend:<S'>-<S>`, and swap the ends,
+/// `start:` and `end:` (a one-line flange reversed and flipped is the same
+/// sheet with `start:<S>` and `end:<S>` swapped), so a reference saved to one
+/// of them names the other part of the sheet after such an edit.
 class SheetMetalFeature : public Feature {
 public:
     SheetMetalFeature(std::shared_ptr<Sketch> sketch, double thickness, double bendRadius,
@@ -966,7 +977,7 @@ public:
     std::string name() const override;
     std::string featureID() const override;
     void restoreFeatureID(const std::string& id) override;
-    /// Its flange in facets: under Stable naming, its exact flange's bridge copy
+    /// Its flange in facets: under Stable naming, its exact flange's faceted body
     /// (executeWithExact); under the older schemes, master's faceted flange.
     std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
                                          std::string* reason = nullptr) const override;
@@ -976,20 +987,20 @@ public:
     /// very lines, in master's order, so the bridge's vertices and where its
     /// caps' loops start are master's), and extruded by model::Extrude::exact,
     /// so each bend is two cylinders; its faces named after the sketch (see the
-    /// class), its edges after them, and its bridge copy cut at
-    /// facetResolution() (model::buildWithBridge), its facets, chords and seams
-    /// numbered as the bridge numbers them (`/facet:<k>`, `/chord:<k>`,
-    /// `/seam:<k>`). One whose exact form cannot be built fails, with "could not
-    /// be built exactly: <why>". Under the older schemes, master's faceted flange
-    /// (each bend in segmentsPerBend() chords, every side face named after a
-    /// line made in that build) and no exact body.
+    /// class), its edges after them. Its faceted body is master's own flange,
+    /// every bend in segmentsPerBend() chords whatever its angle, named as the
+    /// exact flange is, its facets, chords and seams after the face or edge they
+    /// are of (`/facet:<k>`, `/chord:<k>`, `/seam:<k>`; Rulings 28, 44 and 45). One whose exact
+    /// form cannot be built fails, with "could not be built exactly: <why>". Under the older
+    /// schemes, master's faceted flange (each bend in segmentsPerBend() chords, every side face
+    /// named after a line made in that build) and no exact body.
     FeatureOutput executeWithExact(const BuildContext& context,
                                    std::unique_ptr<topo::Solid> inputSolid,
                                    std::string* reason = nullptr) const override;
-    /// {4 x segmentsPerBend(), 0}: a 90-degree bend is cut into master's
-    /// segmentsPerBend() chords, a bend of another angle in proportion
-    /// (FacetResolution::stepsFor), where master cut every bend into
-    /// segmentsPerBend().
+    /// {4 x segmentsPerBend(), 0}: a whole turn at master's chords for a
+    /// 90-degree bend, for the migration's report (see Feature). Nothing builds
+    /// by it: master's own flange cuts every bend, of any angle, into
+    /// segmentsPerBend() chords.
     model::FacetResolution facetResolution() const override;
     std::vector<std::shared_ptr<Sketch>> sketches() const override { return {m_sketch}; }
     bool createsNewBody() const override { return true; }
@@ -1036,22 +1047,22 @@ public:
 
     std::string name() const override;
     std::string featureID() const override;
-    /// Its body in facets: under Stable naming, its exact body's bridge copy (executeWithExact);
-    /// under the older schemes, master's faceted primitive.
+    /// Its body in facets: under Stable naming, its exact body's faceted body (executeWithExact):
+    /// master's own primitive; under the older schemes, master's faceted primitive.
     std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
                                          std::string* reason = nullptr) const override;
     /// Under Stable naming, built exactly (stage 3): the exact primitive (model::exact) in the
     /// frame it stands in, its faces named for this feature (`<featureID>/side`), its edges
-    /// after them (model::nameEdgesLogically), and its bridge copy cut at facetResolution(),
-    /// master's counts, its edges named by model::nameBridgeEdges and then, with its facets,
-    /// numbered as master's faceted primitive numbered the same places (model::nameAsMasters,
-    /// Ruling 21; an exact seam is renamed with them). Under the older schemes, master's faceted
-    /// primitive and no exact body.
+    /// after them (model::nameEdgesLogically), renamed where they are seams after master's edge
+    /// at their first chord (model::nameAsMastersNamed; Rulings 18 and 51). Its faceted body is
+    /// master's own primitive, as master's Stable path built, named and placed it (Rulings 44 and
+    /// 45). Under the older schemes, master's faceted primitive and no exact body.
     FeatureOutput executeWithExact(const BuildContext& context,
                                    std::unique_ptr<topo::Solid> inputSolid,
                                    std::string* reason = nullptr) const override;
     /// {segments(), 0}, and for a sphere its rows from pole to pole, for a torus its count round
-    /// its tube, at half the segments as master's PrimitiveFactory cut them (at least 2 and 3).
+    /// its tube, at half the segments as master's PrimitiveFactory cut them (at least 2 and 3):
+    /// master's rule, for the migration's report (see Feature).
     model::FacetResolution facetResolution() const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;

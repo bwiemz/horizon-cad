@@ -48,13 +48,14 @@ public:
     /// @param naming     How the side faces and edges are named (see
     ///                   NamingScheme): by position, as before persistent
     ///                   naming, or from the sketch entities they come from.
-    ///                   Under Stable naming the solid is exact()'s bridge
-    ///                   copy (exactAndBridge()): master's facets, vertex for
-    ///                   vertex, each named for the exact face it lies on
-    ///                   (`<face>/facet:<k>`), numbered as master's. A plate's
-    ///                   holes are then holes in its caps, not cut by a
-    ///                   Boolean. The other schemes build master's faceted
-    ///                   solid as before.
+    ///                   Under Stable naming the solid is exactAndBridge()'s
+    ///                   faceted body: for one loop, master's own prism as its
+    ///                   Stable path built and named it (Rulings 44 and 45);
+    ///                   for several (master's Booleans), the exact faces cut
+    ///                   into facets, each named for the exact face it lies on
+    ///                   (`<face>/facet:<k>`), a plate's holes holes in its
+    ///                   caps, not cut by a Boolean (Ruling 23). The other
+    ///                   schemes build master's faceted solid as before.
     /// @return The extruded solid, or nullptr if the profile is invalid (or,
     ///         under Stable naming, its exact form cannot be built or cut into
     ///         facets: "could not be built exactly: <why>", "its exact form
@@ -81,7 +82,15 @@ public:
     /// extrude put each loop's corners; where the sketch's curves miss one (by no more than the
     /// profile's join tolerance), its vertices and the edge along the offset there carry the gap
     /// as their tolerance. A single loop's caps run from the corners master's prism's loops were
-    /// read from, where those are corners: a Boolean reads its bridge copy as it read master's.
+    /// read from, where those are corners: its rims start where master's did, so their chords are
+    /// numbered from master's start (model::nameAsMastersNamed).
+    ///
+    /// Its names are not exactAndBridge().exact's (the final review's K M5): there, an exact seam
+    /// (a circle's line at its start, a single loop's) is renamed after master's edge at its first
+    /// chord (model::nameAsMastersNamed; Rulings 18, 45 and 51); here it keeps the name
+    /// nameEdgesLogically gives it. SheetMetalFeature builds its flange from exact() and names its
+    /// faces and edges its own way (Ruling 28); ExtrudeFeature and Extrude::execute use
+    /// exactAndBridge(). A caller pairs a solid with names from the same one.
     ///
     /// @return nullptr, with @p reason, where master refuses the profile, the distance or the
     ///         direction (in master's words), or with "could not be built exactly: <why>" where
@@ -101,15 +110,20 @@ public:
         const std::string& featureID, int segments = kDefaultSegments, double chordTolerance = 0.0,
         std::string* reason = nullptr);
 
-    /// exact()'s solid and its bridge copy, what Extrude::execute gives under Stable naming.
+    /// exact()'s solid, its seams named after master's, and its faceted body, what
+    /// Extrude::execute gives under Stable naming.
     using ExactAndBridge = model::ExactAndBridge;
 
-    /// The extrusion built exactly and its bridge copy (model::buildWithBridge: model::facetExact
-    /// at {segments, chordTolerance}, its edges named by model::nameBridgeEdges). A profile of one
-    /// loop, which master's faceted prism built, has its facets, chords and seams named as that
-    /// prism named the same places, numbers and all, so a saved name binds where it bound
-    /// (model::nameAsMasters, Ruling 21); an exact seam (a circle's line at its start) is renamed
-    /// with them. Master made a profile of several loops with Booleans, whose numbers are theirs.
+    /// The extrusion built exactly and its faceted body (model::buildWithBridge).
+    /// - A profile of one loop, which master's prism built: master's own prism, as its Stable
+    ///   path built and named it, numbers and all, so a saved name binds where it bound and a
+    ///   Boolean after it numbers as on master (Rulings 44 and 45); the exact solid's seams (a
+    ///   circle's line at its start) are named after master's edge at their first chord, which
+    ///   keeps master's name, the chords after it `<seam>/chord:<k>` (model::nameAsMastersNamed;
+    ///   Rulings 18 and 51).
+    /// - A profile of several loops, which master made with Booleans: the exact faces cut into
+    ///   facets (model::facetExact at {segments, chordTolerance}, its edges named by
+    ///   model::nameBridgeEdges), whose numbers are the cut's own (Ruling 23).
     /// Both null, with @p reason as exact() and execute() give it, where either cannot be made.
     static ExactAndBridge exactAndBridge(
         const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,

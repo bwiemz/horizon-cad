@@ -292,8 +292,8 @@ FeatureOutput ExtrudeFeature::executeWithExact(const BuildContext& context,
             return out;
         }
         // Built exactly (stage 3); the faceted extrusion every operation not yet converted reads
-        // is its bridge copy, master's facets named for the exact faces they lie on and numbered
-        // as master's (Ruling 21).
+        // is master's own prism for one loop (Rulings 44 and 45), for several the exact extrusion
+        // cut into facets (Ruling 23).
         auto built =
             model::Extrude::exactAndBridge(m_sketch->entities(), from, direction, distance,
                                            m_featureID, m_segments, m_chordTolerance, reason);
@@ -482,9 +482,9 @@ FeatureOutput RevolveFeature::executeWithExact(const BuildContext& /*context*/,
                                               m_chordTolerance, reason, naming());
         return out;
     }
-    // Built exactly (stage 3); the faceted revolve every operation not yet converted reads is its
-    // bridge copy, master's facets named for the exact faces they lie on and numbered as master's
-    // (Ruling 21).
+    // Built exactly (stage 3); the faceted revolve every operation not yet converted reads is
+    // master's own revolve for one loop (Rulings 44 and 45), for several the exact revolve cut
+    // into facets, numbered as master's where it can be (Rulings 21 and 23).
     auto built =
         model::Revolve::exactAndBridge(m_sketch->entities(), m_sketch->plane(), axisPoint, axisDir,
                                        m_angle, m_featureID, segments(), m_chordTolerance, reason);
@@ -2571,8 +2571,9 @@ FeatureOutput HoleFeature::executeWithExact(const BuildContext& context,
         out.faceted = model::Revolve::execute(profile, plane, at, into, 2.0 * math::kPi,
                                               m_featureID, m_segments, 0.0, &why, naming());
     } else {
-        // Built exactly (stage 3); the tool it cuts is the bridge copy, master's facets named and
-        // numbered as master's (Ruling 21). It is a Cut: the part after it is faceted.
+        // Built exactly (stage 3); the tool it cuts is master's own revolve of its half-section,
+        // named and numbered as master's (Rulings 44 and 45). It is a Cut: the part after it is
+        // faceted.
         auto built = model::Revolve::exactAndBridge(profile, plane, at, into, 2.0 * math::kPi,
                                                     m_featureID, m_segments, 0.0, &why);
         out.faceted = std::move(built.faceted);

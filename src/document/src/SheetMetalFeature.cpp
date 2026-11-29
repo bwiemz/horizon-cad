@@ -494,9 +494,9 @@ FeatureOutput SheetMetalFeature::executeWithExact(const BuildContext& /*context*
         if (!out.faceted) return fail(why.empty() ? "the sheet could not be made" : why);
         return out;
     }
-    // Built exactly (stage 3): each bend two arcs, so two cylinders, and the faceted flange every
-    // operation not yet converted reads is its bridge copy, cut at facetResolution(). Its faces
-    // are named after the sketch (Ruling 28): the same in every build and every session.
+    // Built exactly (stage 3): each bend two arcs, so two cylinders; the faceted flange every
+    // operation not yet converted reads is master's own, below (Rulings 44 and 45). Its faces are
+    // named after the sketch (Ruling 28): the same in every build and every session.
     const ExactOutline bent =
         exactOutline(model::SheetMetalSolid::profile(*folded, m_params), rolesOf(*folded, sources),
                      outline, m_segments, m_flip, lay, why);

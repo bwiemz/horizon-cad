@@ -245,8 +245,8 @@ TEST(SheetMetalFeatureTest, AnOpenPolylineIsItsLines) {
 
 // Stage 3: a bend is exact, two cylinders about one axis, its inside of the bend radius and its
 // outside of the radius and the thickness, and the flange's volume is the closed form. Its faceted
-// copy, which every operation not yet exact reads, cuts a 90-degree bend into master's 8 chords
-// (facetResolution(): four times the chords a bend, a turn).
+// body, which every operation not yet exact reads, is master's own flange (Ruling 44): the bend in
+// its bendSegments chords, 8.
 TEST(SheetMetalFeature, ABendIsTwoCylinders) {
     // An L 30 by 20 on the outside, 1 thick, an inside radius of 2, 10 wide.
     auto flange =
@@ -279,10 +279,10 @@ TEST(SheetMetalFeature, ABendIsTwoCylinders) {
     EXPECT_NEAR(volumeOf(doc), 10.0 * facetedArea(flats, 1.0, 2.0, kPi / 2, 8), 1e-9);
 }
 
-// A bend of 60 degrees: exact as any, and its faceted copy master's own flange (Ruling 44): every
+// A bend of 60 degrees: exact as any, and its faceted body master's own flange (Ruling 44): every
 // bend, whatever its angle, cut into its bendSegments chords, 8 (re-baselined: the copy was cut
-// from the exact flange by its arcs' own sweep, 6 chords at 32 a turn, FacetResolution::stepsFor,
-// which still cuts the bridge that names it).
+// from the exact flange by its arcs' own sweep, 6 chords at 32 a turn, FacetResolution::stepsFor
+// of facetResolution(), which since Ruling 45 nothing builds by: the migration's report reads it).
 TEST(SheetMetalFeature, ABendOtherThanNinetyDegrees) {
     const double angle = kPi / 3.0;
     auto flange = std::make_unique<SheetMetalFeature>(
@@ -297,7 +297,7 @@ TEST(SheetMetalFeature, ABendOtherThanNinetyDegrees) {
     const hz::model::FacetResolution resolution = flange->facetResolution();
     EXPECT_EQ(resolution.segmentsPerTurn, 32);
     EXPECT_EQ(resolution.chordTolerance, 0.0);
-    EXPECT_EQ(resolution.stepsFor(2.0, angle), 6) << "the bridge that names the copy";
+    EXPECT_EQ(resolution.stepsFor(2.0, angle), 6) << "facetResolution's, which nothing builds by";
     EXPECT_EQ(resolution.stepsFor(3.0, angle), 6);
     const int chords = 8;  // master's, bendSegments
     Document doc;

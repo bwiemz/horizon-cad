@@ -10,8 +10,9 @@
 
 namespace hz::model {
 
-/// What a converted feature builds (stage 3): its body built exactly, and that body's bridge copy,
-/// the faceted body every operation not yet converted reads.
+/// What a converted feature builds (stage 3): its body built exactly, and its faceted body, which
+/// every operation not yet converted reads: master's own construction where master made the body
+/// in one (Rulings 44 and 45), else the exact body cut into facets (buildWithBridge).
 struct ExactAndBridge {
     std::unique_ptr<topo::Solid> exact;
     std::unique_ptr<topo::Solid> faceted;

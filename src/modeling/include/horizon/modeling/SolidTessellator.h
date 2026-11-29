@@ -21,7 +21,7 @@ namespace hz::model {
 class SolidTessellator {
 public:
     /// The least chord tolerance a part is drawn at, in model units: a part's own is
-    /// displayTolerance(), which is this for a part up to about 667 across.
+    /// displayTolerance(), which is this for a part up to about 793 across (Ruling 29's step).
     static constexpr double kDisplayTolerance = 0.1;
     /// A large part is drawn to this much of its size (topo::exactExtent, its diagonal), not to
     /// kDisplayTolerance: the owner's choice. The mesh is cached in the part file and loaded for
@@ -67,8 +67,9 @@ public:
     /// such step not above the owner's, so never coarser than it, and at most 19% finer. Each
     /// step spans 19% of size, so a part a little larger or smaller (a body moved, a radius
     /// edited) keeps its tolerance, and every other body of it its mesh (an exact part keeps each
-    /// body's mesh while its tolerance holds). A part up to about 667 across, or one whose size is
-    /// not a positive finite number, is drawn to kDisplayTolerance exactly.
+    /// body's mesh while its tolerance holds). A part up to about 793 across (where the owner's
+    /// choice reaches the first step above 0.1, 0.1 x 2^(1/4)), or one whose size is not a
+    /// positive finite number, is drawn to kDisplayTolerance exactly.
     static double displayTolerance(double extent);
 
     /// The chord tolerance @p solid is drawn at: displayTolerance() of its size (topo::exactExtent,
