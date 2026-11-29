@@ -504,7 +504,9 @@ FeatureOutput SheetMetalFeature::executeWithExact(const BuildContext& /*context*
     // Master's refusal in its words, or "could not be built exactly: <why>".
     auto exact =
         model::Extrude::exact(bent.pieces, plane, plane.normal(), m_width, m_featureID, &why);
-    if (!exact) return fail(why.empty() ? "the sheet could not be made" : why);
+    if (!exact) {
+        return fail(why.empty() ? "could not be built exactly: the sheet could not be made" : why);
+    }
     // Each side face the extrusion named after its piece's entity, `side:e<id>`, is named for
     // what the piece is; the caps keep their names; the edges are named after the faces again.
     std::unordered_map<std::string, std::string> roleOf;
