@@ -1,11 +1,13 @@
 #include "horizon/fileio/AssemblyStepExport.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
@@ -28,9 +30,16 @@ std::string partFile(const doc::ComponentInstance& comp, const std::string& dir)
     return path.lexically_normal().string();
 }
 
-/// A part written as its build left it, which failed at feature @p index (from 0) saying @p why.
-std::string builtBefore(int index, const std::string& why) {
-    return "written as built before feature " + std::to_string(index + 1) + ": " + why;
+/// @p said with a part written as its build left it, which failed at feature @p index (from 0)
+/// saying @p why: "written as built before feature <n>: <why>", in place of the line a migrated
+/// part's own first build left it with for that failure (Document::kFirstBuildFailed), so the
+/// failure is said once (Ruling 54, the re-review's m3).
+void sayBuiltBefore(std::vector<std::string>& said, int index, const std::string& why) {
+    const std::string own = doc::Document::kFirstBuildFailed;
+    said.erase(std::remove_if(said.begin(), said.end(),
+                              [&own](const std::string& line) { return line.rfind(own, 0) == 0; }),
+               said.end());
+    said.push_back("written as built before feature " + std::to_string(index + 1) + ": " + why);
 }
 
 /// What @p comp's part, in @p file, is written from (AssemblyStepJob::Source), added to
@@ -54,8 +63,7 @@ std::optional<std::size_t> readSource(const doc::ComponentInstance& comp, const 
         }
         source.said = open->leftOut();
         if (open->failedFeatureIndex() >= 0) {
-            source.said.push_back(
-                builtBefore(open->failedFeatureIndex(), open->lastBuildMessage()));
+            sayBuiltBefore(source.said, open->failedFeatureIndex(), open->lastBuildMessage());
         }
     } else if (open) {
         SharedImports imports;
@@ -160,7 +168,7 @@ AssemblyStepExport finishAssemblyStep(AssemblyStepJob job, const std::atomic<boo
         options.previous = source.previous;
         copy.applyBuild(copy.buildWithDiagnostics(nullptr, options));
         if (copy.failedFeatureIndex() >= 0) {
-            source.said.push_back(builtBefore(copy.failedFeatureIndex(), copy.lastBuildMessage()));
+            sayBuiltBefore(source.said, copy.failedFeatureIndex(), copy.lastBuildMessage());
         }
         if (auto exact = copy.sharedExactSolid()) {
             solids[k] = std::move(exact);

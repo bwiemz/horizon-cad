@@ -263,4 +263,15 @@ TEST(AssemblyStepExport, WhatAPartsReadOrBuildLostIsSaidByItsFile) {
         "old.hzpart: written as built before feature 2: " + migrated.lastBuildMessage(),
         "failing.hzpart: written as built before feature 2: " + failing.lastBuildMessage()};
     EXPECT_EQ(gathered.changed, expected);
+
+    // Ruling 54 (the re-review's m3): the old part open, as a tab holds it, its first build done:
+    // it has said its failure itself ("after the exact rebuild: <why>"), and is written as it is.
+    // The export says that failure once, as it wrote the part.
+    const auto open = manager.openPart("/parts/old.hzpart");
+    ASSERT_NE(open, nullptr);
+    ASSERT_FALSE(open->rebuildModel());
+    ASSERT_EQ(open->leftOut().size(), 2u);
+    EXPECT_EQ(open->leftOut()[1].rfind("after the exact rebuild: ", 0), 0u) << open->leftOut()[1];
+    const hz::io::AssemblyStepExport again = hz::io::gatherAssemblyStep(assembly, manager);
+    EXPECT_EQ(again.changed, expected) << "its failure said once";
 }

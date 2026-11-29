@@ -302,6 +302,9 @@ public:
     /// and it is read in part. Not saved, nor copied with it: a copy, of format 32, is not
     /// migrated.
     bool migrated() const { return m_migrated; }
+    /// How the line its first exact build's failure is left out with begins (leftOut), the
+    /// build's message after it.
+    static constexpr const char* kFirstBuildFailed = "after the exact rebuild: ";
     /// Mark it migrated once its features are read: its next build applied is its first exact
     /// one, when it has features to build.
     void setMigrated(bool migrated) {

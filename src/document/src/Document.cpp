@@ -273,7 +273,7 @@ bool Document::applyBuild(BuildResult result) {
     // A migrated part's first exact build that fails: what it fails on is a reference no longer
     // found, said once with what its reading left out (spec: Migration).
     if (std::exchange(m_firstBuildPending, false) && m_failedFeatureIndex >= 0) {
-        m_leftOut.push_back("after the exact rebuild: " + m_lastBuildMessage);
+        m_leftOut.push_back(kFirstBuildFailed + m_lastBuildMessage);
     }
     // Each sketch where the build placed it on its face (Phase 157): for a
     // build of a copy, the copy's were placed, not these.
