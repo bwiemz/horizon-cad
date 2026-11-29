@@ -419,11 +419,12 @@ TEST(SolidTessellatorTest, AnExactPartsMeshIsWatertight) {
     }
 }
 
-// The owner's display tolerance: a part is drawn to 0.1 up to about 667 across, and beyond that to
+// The owner's display tolerance: a part is drawn to 0.1 up to about 793 across, and beyond that to
 // 1.5e-4 of its size (its diagonal, topo::exactExtent), stepped down to a quarter octave (Ruling
-// 29). A cylinder of radius 200 and height 200, 600 across, is drawn to 0.1; one of radius 1000
-// and height 2000, 2000 sqrt 3 across (0.52 by the owner's formula), to 0.1 x 2^(9/4) = 0.476,
-// with fewer triangles than 0.1 would give it. (Re-baselined for Ruling 29: it was drawn to 0.52.)
+// 29: the owner's 1.5e-4 passes 0.1 at about 667, its first step above 0.1 at about 793). A
+// cylinder of radius 200 and height 200, 600 across, is drawn to 0.1; one of radius 1000 and height
+// 2000, 2000 sqrt 3 across (0.52 by the owner's formula), to 0.1 x 2^(9/4) = 0.476, with fewer
+// triangles than 0.1 would give it. (Re-baselined for Ruling 29: it was drawn to 0.52.)
 TEST(SolidTessellatorTest, ALargePartIsDrawnToItsSizeASmallOneToATenth) {
     const auto small = exactCylinder(200.0, 200.0);
     const auto large = exactCylinder(1000.0, 2000.0);
@@ -483,7 +484,8 @@ TEST(SolidTessellatorTest, APartOfSeveralBodiesIsDrawnAtTheToleranceOfThemAll) {
 // step not above the owner's max(0.1, 1.5e-4 x size): never coarser than the owner's, at most 19%
 // finer, and the same over each step, so that a part a little larger or smaller (a body moved a
 // few millimetres) keeps its tolerance, and every other body its mesh (Task 8). A part up to about
-// 667 across is drawn to 0.1, exactly; so is one whose size cannot be measured.
+// 793 across is drawn to 0.1, exactly (700: 0.105 by the owner's formula, under the first step);
+// so is one whose size cannot be measured.
 TEST(SolidTessellatorTest, TheDisplayToleranceStepsByAQuarterOctave) {
     EXPECT_EQ(SolidTessellator::displayTolerance(500.0), 0.1);
     EXPECT_EQ(SolidTessellator::displayTolerance(667.0), 0.1);

@@ -953,11 +953,12 @@ TEST(ExactCounterpart, APartOpenInATabIsBuiltWithIt) {
 }
 
 // The owner's display tolerance: the counterpart is meshed for the display, and so for its part
-// file's cache, to 0.1 up to about 667 across, and beyond that to 1.5e-4 of its size (its
-// diagonal, topo::exactExtent), stepped down to a quarter octave (Ruling 29). A cylinder of radius
-// 200 and height 200, written as STEP and imported, is 600 across; one of radius 1000 and height
-// 2000 is 2000 sqrt 3 across, meshed to 0.1 x 2^(9/4) = 0.476 (0.52 by the owner's formula).
-// (Re-baselined for Ruling 29: it was meshed to 0.52.)
+// file's cache, to 0.1 up to about 793 across, and beyond that to 1.5e-4 of its size (its
+// diagonal, topo::exactExtent), stepped down to a quarter octave (Ruling 29: 1.5e-4 of the size
+// passes 0.1 at about 667, but the first step above 0.1, 0.1 x 2^(1/4), is reached at about 793). A
+// cylinder of radius 200 and height 200, written as STEP and imported, is 600 across; one of radius
+// 1000 and height 2000 is 2000 sqrt 3 across, meshed to 0.1 x 2^(9/4) = 0.476 (0.52 by the owner's
+// formula). (Re-baselined for Ruling 29: it was meshed to 0.52.)
 TEST(ExactCounterpart, ALargePartIsMeshedToItsSizeASmallOneToATenth) {
     struct Case {
         double radius;
@@ -1182,8 +1183,8 @@ TEST(ExactCounterpart, ASmallSizeChangeOfALargePartKeepsTheOtherBodiesMeshes) {
 }
 
 // The controller's ruling (Task 8): each body is meshed at the part's display tolerance, not its
-// own, so a body that grows the part past a step of it (here past about 667 across, where 1.5e-4
-// of its size passes 0.1, into 0.1 sqrt 2, Ruling 29) changes every body's tolerance, and every
+// own, so a body that grows the part past a step of it (here from under about 793 across, where
+// it is 0.1, to the step 0.1 sqrt 2, Ruling 29) changes every body's tolerance, and every
 // body is meshed again, as it must be: the import too, though it is as it was. Its mesh is the one
 // the part's new tolerance gives it.
 TEST(ExactCounterpart, AToleranceChangeRemeshesEveryBody) {

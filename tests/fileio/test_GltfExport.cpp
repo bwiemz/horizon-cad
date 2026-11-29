@@ -224,7 +224,7 @@ TEST(GltfExportTest, SaveSolidWritesFile) {
 }
 
 // A part goes out as the display draws it (SolidTessellator::displayTolerance): one above about
-// 667 across to about 1.5e-4 of its diagonal (a quarter-octave step at or below it), not to 0.1. A
+// 793 across to about 1.5e-4 of its diagonal (a quarter-octave step at or below it), not to 0.1. A
 // cylinder of radius 1000 and height 2000, 2000 sqrt 3 across, goes out with the display's
 // triangles, fewer than 0.1 would give it.
 TEST(GltfExportTest, ALargePartGoesOutAsItIsDrawn) {
