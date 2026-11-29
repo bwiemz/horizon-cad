@@ -263,6 +263,13 @@ public:
         std::vector<float> mask;
     };
     FaceHighlight faceHighlight(const ModelPick& pick) const;
+    /// How @p face is drawn highlighted (drawModelHighlights), @p stencil whether the view's
+    /// framebuffer has one: its triangles, where they pass the depth test, when it has no mask;
+    /// its facets filled through the mask's stencil (Ruling 39) when it has both and a stencil;
+    /// else its mask, the face as it is drawn, round: with no stencil, or with no facets of the
+    /// pick's name in the faceted copy, which would fill nothing.
+    enum class HighlightWay { Triangles, Mask, Stencil };
+    static HighlightWay highlightWay(const FaceHighlight& face, bool stencil);
 
 signals:
     /// Emitted when the mouse moves.  Carries the world-space position on the XY plane.

@@ -792,3 +792,22 @@ TEST(ExactDisplay, AFaceHighlightIsDrawnFromTheFacetedCopy) {
         EXPECT_NEAR(std::hypot(highlight.mask[i], highlight.mask[i + 1]), kRadius, 1e-4);
     }
 }
+
+// The final review's A M6: a pick on an exact part whose faceted copy has no face of the pick's
+// logical name gives a mask (the face as drawn) and no facets to fill. Through the stencil it was
+// drawn as nothing: the mask set the stencil, and no facet filled it. It is drawn as its mask, the
+// face round, as where there is no stencil. With facets, they are filled through the stencil
+// (Ruling 39); with no mask (not an exact part), the triangles are filled as they are.
+TEST(ExactDisplay, AFaceWithNoFacetsOfItsNameIsHighlightedAsItIsDrawn) {
+    using Way = hz::ui::ViewportWidget::HighlightWay;
+    hz::ui::ViewportWidget::FaceHighlight face;
+    face.mask = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, true), Way::Mask) << "no facets";
+    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, false), Way::Mask);
+    face.triangles = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, true), Way::Stencil);
+    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, false), Way::Mask);
+    face.mask.clear();
+    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, true), Way::Triangles);
+    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, false), Way::Triangles);
+}

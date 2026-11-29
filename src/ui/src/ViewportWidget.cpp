@@ -533,6 +533,15 @@ ViewportWidget::FaceHighlight ViewportWidget::faceHighlight(const ModelPick& pic
     return out;
 }
 
+ViewportWidget::HighlightWay ViewportWidget::highlightWay(const FaceHighlight& face, bool stencil) {
+    if (face.mask.empty()) return HighlightWay::Triangles;
+    // No stencil to fill the facets through, or no facets of the pick's name in the faceted copy
+    // to fill (the final review's A M6: through the stencil, nothing was drawn): the face as it is
+    // drawn, round.
+    if (!stencil || face.triangles.empty()) return HighlightWay::Mask;
+    return HighlightWay::Stencil;
+}
+
 bool ViewportWidget::hasStencil(QOpenGLExtraFunctions* gl) const {
     // The framebuffer the view draws into (QOpenGLWidget's own): a stencil attached, and bits in
     // it.
@@ -551,12 +560,12 @@ void ViewportWidget::drawModelHighlights(QOpenGLExtraFunctions* gl) {
     const auto draw = [&](const ModelPick& pick, const math::Vec3& colour, float alpha) {
         if (!pick.edge) {
             const FaceHighlight face = faceHighlight(pick);
-            if (face.mask.empty()) {
+            const HighlightWay way = highlightWay(face, !face.mask.empty() && hasStencil(gl));
+            if (way == HighlightWay::Triangles) {
                 m_renderer->drawTriangles(gl, m_camera, face.triangles, math::Vec4(colour, alpha));
                 return;
             }
-            if (!hasStencil(gl)) {
-                // No stencil to draw the facets through: the face as it is drawn, round.
+            if (way == HighlightWay::Mask) {
                 m_renderer->drawTriangles(gl, m_camera, face.mask, math::Vec4(colour, alpha));
                 return;
             }
