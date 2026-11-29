@@ -893,9 +893,13 @@ TEST(FacetExact, AFaceFromPoleToPoleIsCutAtItsGridsCapUnderAFineTolerance) {
     }
     EXPECT_EQ(onTheRing, 400u);
     std::printf("[   INFO   ] cut in %.3f s, %zu facets\n", seconds, fine.solid->faceCount());
+    // Measured (2026-11): an optimised build cuts it in 0.70-0.72 s on its own, 1.06-1.15 s with
+    // three more running (as CI's ctest --parallel 4 runs it), and CI's Release runner took 2.47 s,
+    // about 2.3 times as long; 5 s is twice that. Unoptimized, 3-5 s here and about 16 s on CI's
+    // macOS runner.
 #if HZ_TIME_LIMITS
 #ifdef NDEBUG
-    EXPECT_LT(seconds, 2.0);
+    EXPECT_LT(seconds, 5.0 * HZ_UNOPTIMIZED_SLOWDOWN);
 #else
     EXPECT_LT(seconds, 20.0 * HZ_UNOPTIMIZED_SLOWDOWN) << "unoptimized: a generous bound";
 #endif
