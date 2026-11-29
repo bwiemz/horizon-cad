@@ -695,10 +695,15 @@ a user can see. Each is several PRs.
    reference built alike, timed with one harness on the same machine, back
    to back, best of 3, twice.
    - Rebuilding the bracket sample at 32 facets a turn, in Release (the
-     budget above): 4.273 and 4.256 ms, against master's 4.409 and 4.375
-     at `6e822892` (×0.969 and ×0.973). The exact builds add about 0.02 ms
-     on the extrusion and 0.003 ms on a hole's tool, and the sewer's
-     speed-ups make master's own construction faster than at `6e822892`.
+     budget above), measured again after the final review's fix wave
+     (Ruling 47) at `3fec8079`: 4.330 and 4.270 ms, against master's 4.386
+     and 4.343 at `6e822892` (×0.987 and ×0.983). Three sessions back to
+     back gave ×0.969 to ×0.987, at a load of 15 to 16 with other
+     projects' builds running. At `10c36506` (Ruling 45) it was 4.273 and
+     4.256 ms against 4.409 and 4.375 (×0.969 and ×0.973). The exact
+     builds add about 0.02 ms on the extrusion and 0.003 ms on a hole's
+     tool, and the sewer's speed-ups make master's own construction faster
+     than at `6e822892`.
      The budget's second half, faster than master at 1e-4 relative
      accuracy, waits for stages 5 and 6: the bracket is faceted after its
      fillet on both builds.
