@@ -734,7 +734,8 @@ a user can see. Each is several PRs.
      656 ms, the Shapr3D lid 611 ms, the Inventor hinge 983 ms. The IronCAD
      impeller's takes 1.72 s, over, and is accepted (Ruling 33): each
      B-spline face is cut by its largest curvature throughout.
-   - No ctest takes over 60 s; the slowest takes 37 s. 3,109 tests pass; 20
+   - No ctest takes over 60 s; the slowest takes 38 s. 3,122 tests pass
+     after the final review's fix wave (3,109 before it); 20
      skip here, 10 that need a GL context and 10 a comma-decimal locale.
    - *Regression list,* 3 shape classes refused and 1 shown from its facets,
      a sheet refused at a scale master drew at, two classes of a sheet's
