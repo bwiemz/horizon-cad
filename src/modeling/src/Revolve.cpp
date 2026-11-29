@@ -1040,7 +1040,10 @@ private:
         if (std::abs(centre.r) <= axisTol_) {
             out.kind = Sweeps::Sphere;
             out.surface = std::make_shared<geo::Sphere>(frame, rho);
-        } else if (centre.r > rho) {
+        } else if (centre.r - rho > axisTol_) {
+            // Its tube clear of the axis by more than the model's resolution: a ring torus. Within
+            // it (a horn torus to its resolution), rounding would decide, so it is the NURBS
+            // surface of revolution, as one reaching the axis is (the final review's K M4).
             out.kind = Sweeps::Torus;
             out.surface = std::make_shared<geo::Torus>(frame, centre.r, rho);
         } else {

@@ -390,6 +390,24 @@ TEST(ExactRevolve, ASpindleArcIsANurbsRevolution) {
     expectValidMeshedAndExact(*solid, kLemonVolume);
 }
 
+// The final review's K M4: whether an arc's surface is a typed torus or a NURBS surface of
+// revolution is not decided by rounding. The outer half of a disc of radius 1 whose centre lies
+// R = 1 + 1e-12 from the axis (its circle reaches the axis to the model's resolution: a horn torus)
+// is a NURBS surface of revolution, as it is at R = 1 - 1e-12 (Ruling 2); at R = 2 a typed torus.
+// Each measures what Pappus gives the half disc, pi^2 R + 4 pi / 3, its flat side a cylinder.
+TEST(ExactRevolve, AnArcWhoseCircleReachesTheAxisToItsResolutionIsNoTypedTorus) {
+    for (const double R : {1.0 + 1e-12, 1.0 - 1e-12, 2.0}) {
+        SCOPED_TRACE(R);
+        const Profile half = {arc({R, 0}, 1.0, -kPi / 2, kPi / 2), line({R, 1}, {R, -1})};
+        const auto solid = revolved(half, kTwoPi);
+        ASSERT_NE(solid, nullptr);
+        const SurfaceKind round = R > 1.5 ? SurfaceKind::Torus : SurfaceKind::Nurbs;
+        EXPECT_EQ(surfaceKinds(*solid),
+                  (std::map<SurfaceKind, int>{{round, 1}, {SurfaceKind::Cylinder, 1}}));
+        expectValidMeshedAndExact(*solid, kPi * kPi * R + 4.0 * kPi / 3.0);
+    }
+}
+
 // A partial turn is capped at both ends by the profile: the rectangle a quarter turn is two
 // sectors of a disc, a quarter cylinder and two caps, five faces, pi r^2 h / 4. Where the profile
 // met the axis the caps meet along it.
