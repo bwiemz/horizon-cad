@@ -923,6 +923,11 @@ std::string laySeam(Solid& solid, Face& face, int dir, double period, Loop& a, c
     double near = std::max(va->tolerance, vb->tolerance);
     for (const HalfEdge* h : {ha, ha->prev, hb, hb->prev})
         near = std::max(near, h->edge->tolerance);
+    // How far the line may miss: it becomes the seam's own tolerance (probe, below), measured and
+    // then validated with the face, so this bound is what a seam may take on: no more than four
+    // times the largest tolerance already at its ends (the vertices' and the edges' that meet
+    // there). A line that misses by more is no seam through those vertices (the final review's
+    // K M9: stated).
     if (!(std::max(gapA, gapB) <= 4.0 * tolerance.effective(near))) {
         return kNoSeam + "its seam's line passes " + std::to_string(std::max(gapA, gapB)) +
                " from a vertex it joins";
@@ -1221,6 +1226,8 @@ std::string cutAcross(Solid& solid, Face& face, const math::ModelTolerance& tole
     for (const HalfEdge* h : {leaving[0], leaving[0]->prev, leaving[1], leaving[1]->prev}) {
         near = std::max(near, h->edge->tolerance);
     }
+    // As laySeam bounds its line's miss, and for the same reason: the miss becomes the cut's own
+    // tolerance, no more than four times the largest already at its ends.
     if (!(gap <= 4.0 * tolerance.effective(near))) {
         return kNoSeam + "the line across it passes " + std::to_string(gap) +
                " from a vertex it joins";

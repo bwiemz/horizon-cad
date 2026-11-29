@@ -666,6 +666,11 @@ std::optional<std::vector<std::vector<Vec3>>> gridFacets(const Rectangle& r, Sur
             while (quad.size() > 1 && (quad.front() - quad.back()).length() <= 0.0) quad.pop_back();
             if (quad.size() < 3) continue;
             if (quad.size() == 4) {
+                // Split where its fourth corner is off the plane of the other three by more than
+                // 1e-9 of the part's size, the scale the bridge matches master's vertices at
+                // (nameAsMasters): a quad of a cylinder's or a cone's side, flat but for rounding,
+                // stays one facet as master's did; one off its plane by more is two triangles, so
+                // no facet is warped (the final review's K M9: stated).
                 const Vec3 n = (quad[1] - quad[0]).cross(quad[2] - quad[0]);
                 const double off =
                     n.length() > 0.0 ? std::abs((quad[3] - quad[0]).dot(n)) / n.length() : 0.0;
@@ -2000,6 +2005,15 @@ std::optional<double> turnAbout(const geo::Surface& s, double u0, double u1, dou
         return rel - axis * rel.dot(axis);
     };
     constexpr int kSamples = 16;  // each step of a whole turn well under half of one
+    // The angles below are summed from points this finds on the circle only to @p within, the
+    // linear resolution, 1e-7 of the part's size (math::ModelTolerance::forExtent): at a radius
+    // a tenth of the size that is 1e-6 of a radian, so two heights' sweeps agree, and one is the
+    // face's u span, to kSameAngle. A sweep under kNoAngle (a thousandth of that) turns nothing.
+    // math::ModelTolerance::angular, 1e-10, is finer than such sums can tell, and would refuse a
+    // true surface of revolution whose points are within the linear resolution but not exact (the
+    // final review's K M9: stated, not changed).
+    constexpr double kSameAngle = 1e-6;
+    constexpr double kNoAngle = 1e-9;
     std::optional<double> sweep;
     for (const double f : {0.5, 0.25, 0.75}) {
         const double v = v0 + (v1 - v0) * f;
@@ -2021,12 +2035,12 @@ std::optional<double> turnAbout(const geo::Surface& s, double u0, double u1, dou
             turned += std::atan2(previous.cross(radial).dot(axis), previous.dot(radial));
             previous = radial;
         }
-        if (sweep && !(std::abs(turned - *sweep) <= 1e-6)) return std::nullopt;
+        if (sweep && !(std::abs(turned - *sweep) <= kSameAngle)) return std::nullopt;
         if (!sweep) sweep = turned;
     }
-    if (!sweep || !(std::abs(*sweep) > 1e-9)) return std::nullopt;
+    if (!sweep || !(std::abs(*sweep) > kNoAngle)) return std::nullopt;
     const double span = std::abs(u1 - u0);
-    const double size = std::abs(std::abs(*sweep) - span) <= 1e-6 ? span : std::abs(*sweep);
+    const double size = std::abs(std::abs(*sweep) - span) <= kSameAngle ? span : std::abs(*sweep);
     return std::copysign(size, *sweep);
 }
 
@@ -3024,6 +3038,8 @@ FacetedSolid facetExact(const topo::Solid& exact, const FacetResolution& resolut
                 }
                 if (quad.size() < 3) continue;
                 if (quad.size() == 4) {
+                    // Split off its plane by more than 1e-9 of the size, as gridFacets splits a
+                    // quad, and for the same reason.
                     const Vec3 n = (quad[1] - quad[0]).cross(quad[2] - quad[0]);
                     const double off =
                         n.length() > 0.0 ? std::abs((quad[3] - quad[0]).dot(n)) / n.length() : 0.0;
