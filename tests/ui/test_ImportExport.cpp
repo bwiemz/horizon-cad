@@ -829,6 +829,43 @@ TEST(ImportExport, AMigratedPartSavedWhileItsFirstBuildRunsIsBuiltFirst) {
     settle(w);
 }
 
+// The final review's A M9: Save builds a migrated part's first build here when it is still to come,
+// and one running on a worker meanwhile is cancelled and waited for first, so that its result is
+// never applied after the build Save made (it was, while Save As's file dialog ran its events):
+// the part is built once, and its solid is the one that build made. The worker's job is there
+// when Save starts (no event is handled between the check and Save), so its result, done or not,
+// is one that would otherwise be applied after.
+TEST(ImportExport, AFirstBuildOnAWorkerIsNotAppliedAfterTheOneSaveMade) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("old.hzpart"));
+    writeSquarePart(path, 31, /*filleted=*/true, /*copies=*/24);
+
+    MainWindow w;  // read here, and built on a worker: its build time is not known
+    {
+        FilePicker picker(path);
+        menuAction(w, QStringLiteral("&Open..."))->trigger();
+    }
+    ASSERT_TRUE(w.rebuildRunning());
+    hz::doc::Document& part = *w.activeDocument();
+    ASSERT_TRUE(part.firstBuildPending()) << "its build still to come";
+    ASSERT_EQ(part.builds(), 0u);
+    const QString copy = dir.filePath(QStringLiteral("copy.hzpart"));
+    DialogResponder report(QMessageBox::Ok, QStringLiteral("Not Everything Was Read"), 30'000);
+    {
+        FilePicker picker(copy);
+        action(w, "action_save")->trigger();
+    }
+    EXPECT_FALSE(w.rebuildRunning()) << "the worker's build was stopped, not left to finish";
+    EXPECT_EQ(part.builds(), 1u) << "built by Save";
+    const hz::topo::Solid* saved = part.solid();
+    report.waitForDialog(30'000);
+    settle(w);
+    EXPECT_EQ(part.builds(), 1u) << "no build applied after Save's";
+    EXPECT_EQ(part.solid(), saved);
+    EXPECT_TRUE(report.seen());
+}
+
 // Save As while a migrated part's first build is still to come builds it first, before it asks
 // anything: the part, which that build finds read in part, is saved as a new file, and the file it
 // was read from, chosen, is asked about; Cancel (the default) writes nothing, and the part stays

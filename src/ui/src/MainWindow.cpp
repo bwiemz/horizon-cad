@@ -2750,9 +2750,27 @@ void MainWindow::onSaveFile() {
 
 void MainWindow::settleFirstBuild() {
     if (m_assembly || !m_document->firstBuildPending()) return;
+    // Its first build running on a worker is stopped, and waited for (the job's destructor joins
+    // it, between features), before the build here: its result, done or not, is never applied
+    // after this one (the final review's A M9). A rebuild asked for meanwhile was of this
+    // document as it is now, which this build is.
+    if (m_rebuildJob && m_rebuildDocument == m_document) {
+        m_rebuildJob->cancel();
+        m_rebuildJob.reset();
+        m_rebuildDocument.reset();
+        m_rebuildAgain = false;
+        if (!m_exchange->busy()) m_rebuildPoll->stop();
+        m_statusPrompt->setText(tr("Ready"));
+        updateBusyIndicator();
+    }
     const std::size_t before = m_document->leftOut().size();
     m_document->rebuildModel();
+    if (DocTab* tab = activeTab()) tab->modelStale = false;
     noteBuildLeftOut(*m_document, before);
+    // A report held for that first build is said now that none is to come.
+    if (reportsHeld()) {
+        QMetaObject::invokeMethod(this, &MainWindow::showHeldReports, Qt::QueuedConnection);
+    }
 }
 
 void MainWindow::onSaveFileAs() {
