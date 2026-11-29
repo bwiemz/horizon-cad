@@ -934,6 +934,39 @@ a user can see. Each is several PRs.
      since a component is built without its exact part (Ruling 20). Most
      parts are faceted after a hole or a cut until stage 5, so few
      components have an exact part to draw before it.
+   - *Stage 5, body or cavity:* where a shell cannot be measured exactly,
+     `Pattern::bodyShells` (`measureShellVolumes`) measures shells by their
+     corners without saying so, all or nothing across an import's shells; a
+     carrier-less exact cavity (a revolve whose profile has a hole) would
+     measure about 0, and a STEP export could write it as a body. The
+     fallback should leave a note (the final review's K M10).
+   - *Stage 5, exact mass:* each face has a ceiling of 1e8 evaluations, with
+     up to three passes, and a solid none: a hostile file whose faces each
+     settle just under it costs faces × minutes, on a worker and cancellable
+     (K M11).
+   - *Stage 5, whole turns:* `LoopUnwrap`'s `kWholeTurn` takes a pole run
+     within 1e-9 of a period for a whole turn, where a run joining the two
+     sides of one seam edge is one by topology; only a loop whose sense
+     contradicts its face reaches it today (K M12).
+   - *Stage 5, the counterpart's meshes:* `meshBody`'s per-body shell
+     volumes are O(bodies × vertices), a multi-body part's mesh memory is
+     doubled, and a remesh on a rename or a reorder is untested (the final
+     review's application triage, #12 and #14).
+   - *Stage 5, the kernel's tests and tidy-ups:* untested are the late
+     failure's clean-up and the sheared sphere, Ruling 6's B-spline path,
+     `unwrapLoop` at an apex or a pole, `turnPoleRuns`' run along v and
+     `runsAlongPoint`, the fast path's peak rejection and `measureAlong`'s
+     peak search, a reader-level pin for stage 2's Ruling 64, left-handed
+     helical bands, the seam vertex's `startNear` hint, the fast paths, the
+     coverage of `validateTakenUp`, the D-profile's `logicalEdge` collapse,
+     and a check that a chord's name is unique; to tidy are one refit, grow
+     and validate helper for `threeFigures` and `finish()`, `NonSimilarCarry`
+     in a file of its own, the chord-shift loop and `loopSense` written
+     twice, `cutAcross` against `laySeam`, `tiesOf` for a face's front loop
+     that is no band's, lines and planes kept typed under a non-similar
+     matrix (Ruling 8), `turnAbout`'s re-cut of a merged body at a revolve's
+     resolution, and the epsilons with the lone corner's test (the kernel
+     triage of the final review).
    - *Stage 6, the spindle torus and cusps:* `Torus::invert` takes every
      torus for a ring (stage 1's; the screw stays on stage 2's list). A
      typed `Torus` is made only where its ring is wider than its tube: a
@@ -950,6 +983,16 @@ a user can see. Each is several PRs.
    - *Stage 6, fillets' segments:* a fillet of fewer than 4 arc segments is
      not reported at migration (spec: Migration), since fillets are not
      exact yet and their segments still shape them.
+   - *Stage 6, thin slices:* the read point's mesher has no grading and no
+     budget for a very thin partial revolve of a face reaching the axis
+     (the lemon slice above, about 200,000 triangles); it gets one, or fails
+     fast with a reason, with cusp meshing.
+   - *Stage 6, the cone's snap:* `exact::makeCone` snaps a radius, or a
+     difference of radii, within the model's resolution (about 1e-7 of the
+     size) to an apex or a cylinder, where master's faceted cone, the
+     faceted copy, caps any ring wider than `kRingEps`, 1e-12. Between the
+     two, the copy's `cone/bottom` has no exact face for A1 or the
+     cross-check. One threshold for both (the final review's K M13).
    - *Stage 7, drawings:* a sheet is drawn from a faceted copy cut at
      0.01 mm on paper, so projected edges are chords, not arcs and
      ellipses, in views and in a sheet's DXF export. A detail view is drawn
@@ -975,6 +1018,41 @@ a user can see. Each is several PRs.
      column between platforms (stage 2's), and goes with the bridge. An edge
      on stage 2's Ruling 66 rounding bound stays as stage 2 left it: no
      corpus file sits there.
+   - *Stage 7, outline dimensions:* a sheet's dimension on a face's outline
+     is lost after a change of scale or an edit that cuts the face anew,
+     and an old sheet's on a line between facets at migration (the
+     regression list above). Stage 7 draws exact edges and names an outline
+     by its face and the view (`<face>/outline:<side>`), so the dimension
+     follows the edit, as on master.
+   - *Stage 7, a sheet's copy cut again:* `DrawingWorkbench::sourceFor`
+     cuts the exact part again on any change of the sheet's scale, even
+     within one tolerance step, whose cut is the same, on the window's
+     thread (the IronCAD impeller's about 1.7 s in Debug; the final
+     review's A M8).
+   - *Stage 7, one naming:* five routines name a faceted copy
+     (`nameBridgeEdges`, `nameAsMasters`, `nameAsMastersNamed`,
+     `nameChordsAsTheBridge` and the sheet's `nameForSheet`), with two rules
+     for a clash (`keepExactNamesTheirs`' `/line:` stem and `nameAsMasters`'
+     `numberedPrefix`), and a spindle's chords follow master's order only.
+     They become one (K M6).
+   - *Stage 7, one welder:* four hash grids weld points, each its own way
+     (`PointIndex`, `OwnIndex::placeVertices`, the revolve's `Welder`,
+     `SolidSewer`'s `VertexWelder`) (K M7).
+   - *Stage 7, file sizes:* `Faceting.cpp` is about 3,100 lines, and
+     `Revolve.cpp` and `Extrude.cpp` about 1,500 each; the exact extrusion
+     wants a file of its own (K M14).
+   - *Stage 7, the bridge's leftovers,* which go with it: `facetCurved`'s
+     untested paths; a chord's `analyticCurve` is its whole edge's; sheet
+     metal's own bridge sequence, its two facet numberings (`lineRoles`'
+     overwritten by `numberBendFacets`) and its untested failure paths;
+     `flatCopy`'s dropped guards; `Faceting.h`'s "as the sewing would make
+     it"; `piecesAcross` past 400 on the tolerance-0 path (`gridFacets`'
+     refusal backs it); facetExact's build-time check, gone for single
+     constructions (an exact solid that cannot be cut says so when it is
+     drawn); `PartCommands`' probe, about twice as slow on huge profiles;
+     and `facetedHighlight`'s hole path, untested.
+   - *A localisation pass:* `ImportReport::summary()`, a report's main line,
+     is English built in fileio, untranslated (the final review's A M10).
 4. **Exact intersection.** The intersection library, analytic pairs first,
    then NURBS marching with tangencies and overlaps; property tests and
    fuzzing. Library only.
