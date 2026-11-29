@@ -2032,13 +2032,8 @@ Details are in the log:
         <source>%1 works on a drawing sheet: open one, or make one from a part</source>
         <translation type="unfinished">%1은(는) 도면 시트에서 사용합니다: 도면을 열거나 부품에서 새로 만드십시오</translation>
     </message>
-    <message>
-        <location line="+240"/>
-        <source>Dimensions whose edges the part no longer has are not drawn: %1</source>
-        <translation type="unfinished">부품에 더 이상 없는 모서리의 치수는 그려지지 않습니다: %1</translation>
-    </message>
     <message numerus="yes">
-        <location line="+42"/>
+        <location line="+287"/>
         <source>%n component(s) could not be drawn: their parts could not be read</source>
         <translation type="unfinished">
             <numerusform>구성 요소 %n개를 그릴 수 없습니다: 부품을 읽을 수 없습니다</numerusform>
@@ -2179,7 +2174,12 @@ Details are in the log:
         <translation type="unfinished">도면 축척</translation>
     </message>
     <message>
-        <location line="-389"/>
+        <location line="-1016"/>
+        <source>Not drawn: %1</source>
+        <translation type="unfinished">그려지지 않음: %1</translation>
+    </message>
+    <message>
+        <location line="+627"/>
         <location line="+170"/>
         <location line="+52"/>
         <location line="+54"/>
@@ -5020,7 +5020,7 @@ begin building your part.</source>
         </translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+91"/>
         <source>Horizon CAD reads DWG files but does not write them. Save the drawing as DXF (.dxf), which AutoCAD opens, or as a Horizon CAD drawing (.hcad).</source>
         <translation type="unfinished">Horizon CAD는 DWG 파일을 읽지만 쓰지는 않습니다. 도면을 AutoCAD에서 열 수 있는 DXF(.dxf)나 Horizon CAD 도면(.hcad)으로 저장하십시오.</translation>
     </message>
@@ -5045,7 +5045,7 @@ begin building your part.</source>
         <translation type="unfinished">나열된 항목은 파일에 있던 그대로가 아니라 현재 상태로 문서에 있으며, 저장하면 그대로 기록됩니다.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">그려지지 않은 항목은 보존되며, 저장해도 유지됩니다. 부품에 모서리가 다시 생기면 다시 그려집니다.</translation>
     </message>
@@ -5153,7 +5153,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 오차는 추정되지 않았습니다: 세분화 없이 한 번만 측정했습니다.</translation>
     </message>
     <message>
-        <location line="-2901"/>
+        <location line="-2920"/>
         <source>Radial</source>
         <translation type="unfinished">반지름</translation>
     </message>
@@ -5385,7 +5385,8 @@ Its error is not estimated: it was measured once, not refined.</source>
         <location line="+3"/>
         <location line="+10"/>
         <location line="+1181"/>
-        <location line="+551"/>
+        <location line="+281"/>
+        <location line="+289"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5393,7 +5394,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">준비</translation>
     </message>
     <message>
-        <location line="-3449"/>
+        <location line="-3468"/>
         <source>Cancel</source>
         <translation type="unfinished">취소</translation>
     </message>
@@ -5414,12 +5415,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3085"/>
+        <location line="+3104"/>
         <source>None</source>
         <translation type="unfinished">없음</translation>
     </message>
     <message>
-        <location line="-3079"/>
+        <location line="-3098"/>
         <source>%1 selected</source>
         <translation>%1개 선택됨</translation>
     </message>
@@ -5856,7 +5857,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 %3</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+40"/>
         <source>Horizon Assemblies (*.hzasm);;All Files (*)</source>
         <translation type="unfinished">Horizon 어셈블리 (*.hzasm);;모든 파일 (*)</translation>
     </message>
@@ -5938,7 +5939,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">생략된 항목은 문서에 포함되지 않으며, 저장해도 보존되지 않습니다.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+56"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot;이(가) 다른 프로그램에서 변경되었습니다: 변경 내용을 보려면 닫았다가 다시 여십시오</translation>
     </message>
@@ -6346,12 +6347,12 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">이상적</translation>
     </message>
     <message>
-        <location line="-3797"/>
+        <location line="-3816"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">계산할 수 없습니다.</translation>
     </message>
     <message>
-        <location line="+3818"/>
+        <location line="+3837"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">질량 특성을 이미 측정하고 있습니다</translation>
     </message>
@@ -6527,7 +6528,7 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">다시 빌드가 취소되었습니다: 모델은 마지막 변경 전 상태입니다.</translation>
     </message>
     <message>
-        <location line="-3465"/>
+        <location line="-3484"/>
         <source>0 selected</source>
         <translation>0개 선택됨</translation>
     </message>
@@ -7811,7 +7812,7 @@ view and edit its properties.</source>
         <translation type="unfinished">표시된 도면 또는 모델입니다. 메뉴, 리본, 바로 가기 키로 작업합니다.</translation>
     </message>
     <message>
-        <location line="+582"/>
+        <location line="+591"/>
         <source>The graphics driver provides OpenGL %1.%2; Horizon CAD needs 3.3.</source>
         <translation type="unfinished">그래픽 드라이버가 OpenGL %1.%2을(를) 제공합니다. Horizon CAD에는 3.3이 필요합니다.</translation>
     </message>

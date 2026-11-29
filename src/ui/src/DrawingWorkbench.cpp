@@ -502,17 +502,18 @@ void DrawingWorkbench::draw(doc::Document& document, io::DrawingDocumentSpec& sp
         titleBlock.scale = model::DrawingGenerator::scaleName(chosen);
     } else {
         std::vector<std::string> lost;
-        drawing = io::DrawingDocumentIO::build(*solid, spec, &lost, &source.holes);
+        std::vector<std::string> reasons;
+        drawing = io::DrawingDocumentIO::build(*solid, spec, &lost, &source.holes, &reasons);
         // Kept, and drawn again should the part have the edges again. A sheet read says them in
-        // its report (stage 3); its file keeps them, so it is not read in part (Ruling 41).
+        // its report (stage 3); its file keeps them, so it is not read in part (Ruling 41). Each
+        // with why: an edge the part no longer has, or an outline now drawn elsewhere (A-I2).
+        const std::vector<std::string> said = io::DrawingDocumentIO::notDrawnOf(lost, reasons);
         if (notDrawn != nullptr) {
-            *notDrawn = io::DrawingDocumentIO::notDrawnOf(lost);
-        } else if (!lost.empty()) {
+            *notDrawn = said;
+        } else if (!said.empty()) {
             QStringList which;
-            for (const std::string& l : lost) which << QString::fromStdString(l);
-            m_host.showStatus(tr("Dimensions whose edges the part no longer has are not drawn: %1")
-                                  .arg(which.join(QStringLiteral("; "))),
-                              15000);
+            for (const std::string& l : said) which << QString::fromStdString(l);
+            m_host.showStatus(tr("Not drawn: %1").arg(which.join(QStringLiteral("; "))), 15000);
         }
         // The sheet's scale is its projections'.
         for (const model::DrawingView& view : drawing.views) {

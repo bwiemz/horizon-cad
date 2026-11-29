@@ -739,10 +739,11 @@ bool DrawingDocumentIO::load(const std::string& path, DrawingDocumentSpec& outSp
     }
     // A version 1 file: the four standard views, spaced by its gap, at 1:1.
     std::vector<std::string> lost;
-    outDrawing = spec.version >= 2 ? build(*solid, drawn, &lost, &holes)
+    std::vector<std::string> reasons;
+    outDrawing = spec.version >= 2 ? build(*solid, drawn, &lost, &holes, &reasons)
                                    : model::DrawingGenerator::standardViews(*solid, spec.gap);
-    // What the part no longer has an edge for is said, not drawn (stage 3); the spec keeps it.
-    outSpec.notDrawn = notDrawnOf(lost);
+    // What it finds no edge for is said, not drawn (stage 3), with why; the spec keeps it.
+    outSpec.notDrawn = notDrawnOf(lost, reasons);
     return true;
 }
 
@@ -879,18 +880,57 @@ const HoleNote* DrawingDocumentIO::holeOfEdge(const std::vector<HoleNote>& holes
     return nullptr;
 }
 
-std::vector<std::string> DrawingDocumentIO::notDrawnOf(const std::vector<std::string>& lost) {
+std::vector<std::string> DrawingDocumentIO::notDrawnOf(const std::vector<std::string>& lost,
+                                                       const std::vector<std::string>& reasons) {
     std::vector<std::string> said;
     said.reserve(lost.size());
-    for (const std::string& what : lost) {
-        said.push_back(what + " on an edge the part no longer has");
+    for (std::size_t i = 0; i < lost.size(); ++i) {
+        const bool own = i < reasons.size() && !reasons[i].empty();
+        said.push_back(lost[i] + " " + (own ? reasons[i] : "on an edge the part no longer has"));
     }
     return said;
 }
 
+namespace {
+
+/// Why @p edge, a name build() found no edge of in @p solid, is not drawn, where that is not that
+/// the part no longer has it (the final review's A-I2): a line inside a face @p solid has. Empty
+/// otherwise.
+std::string whyNotDrawn(const topo::Solid& solid, const std::string& edge) {
+    for (const auto& [mark, why] :
+         {std::pair<const char*, const char*>{
+              "/line:",
+              "'s outline, which this sheet now draws at another place (its scale, or the face's "
+              "size, changed): place it again"},
+          std::pair<const char*, const char*>{
+              "/seam:",
+              "'s facets, which a sheet of the exact part does not draw: place it again"}}) {
+        const std::size_t at = edge.find(mark);
+        if (at == std::string::npos || at == 0) continue;
+        const std::string face = edge.substr(0, at);
+        const bool has =
+            std::any_of(solid.faces().begin(), solid.faces().end(), [&face](const topo::Face& f) {
+                return f.alive && model::logicalFace(f.topoId.tag()) == face;
+            });
+        if (!has) return {};
+        return std::string(mark) == "/line:" ? "on " + face + why
+                                             : "on a line between " + face + why;
+    }
+    return {};
+}
+
+}  // namespace
+
 model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingDocumentSpec& spec,
                                         std::vector<std::string>* lost,
-                                        const std::vector<HoleNote>* holes) {
+                                        const std::vector<HoleNote>* holes,
+                                        std::vector<std::string>* reasons) {
+    // Each thing not drawn, and, where it is a line inside a face the part has, why.
+    const auto say = [&solid, lost, reasons](std::string what, const std::string& edge) {
+        if (lost == nullptr) return;
+        lost->push_back(std::move(what));
+        if (reasons != nullptr) reasons->push_back(whyNotDrawn(solid, edge));
+    };
     if (spec.views.empty()) {
         return model::DrawingGenerator::sheetLayout(solid, spec.sheet, spec.titleBlock, spec.gap,
                                                     nullptr, spec.scale);
@@ -946,9 +986,10 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
                     solid, edge, d.kind == DrawingDimensionSpec::Kind::Diameter, dim);
                 if (found) view.radialDimensions.push_back(dim);
             }
-            if (!found && lost != nullptr) {
-                lost->push_back("view " + std::to_string(drawing.views.size() + 1) + ": a " +
-                                dimensionKindName(d.kind));
+            if (!found) {
+                say("view " + std::to_string(drawing.views.size() + 1) + ": a " +
+                        dimensionKindName(d.kind),
+                    d.edge);
             }
         }
         // Each hole called out, as its feature says now, on the edge it was
@@ -961,10 +1002,8 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
                     return model::withoutPiece(model::logicalEdge(e.sourceEdge.tag())) == named;
                 });
             if (hole == nullptr || !shown) {
-                if (lost != nullptr) {
-                    lost->push_back("view " + std::to_string(drawing.views.size() + 1) +
-                                    ": a hole callout");
-                }
+                say("view " + std::to_string(drawing.views.size() + 1) + ": a hole callout",
+                    callout);
                 continue;
             }
             model::HoleCallout note;
@@ -1001,10 +1040,8 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
         for (const DrawingToleranceSpec& t : v.tolerances) {
             const model::ProjectedEdge* edge = shown(t.edge);
             if (edge == nullptr) {
-                if (lost != nullptr) {
-                    lost->push_back("view " + std::to_string(drawing.views.size() + 1) +
-                                    ": a tolerance frame");
-                }
+                say("view " + std::to_string(drawing.views.size() + 1) + ": a tolerance frame",
+                    t.edge);
                 continue;
             }
             model::FeatureControlFrame frame = t.frame;
@@ -1014,10 +1051,8 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
         for (const DrawingDatumSpec& d : v.datums) {
             const model::ProjectedEdge* edge = shown(d.edge);
             if (edge == nullptr) {
-                if (lost != nullptr) {
-                    lost->push_back("view " + std::to_string(drawing.views.size() + 1) +
-                                    ": datum " + d.label);
-                }
+                say("view " + std::to_string(drawing.views.size() + 1) + ": datum " + d.label,
+                    d.edge);
                 continue;
             }
             view.datums.push_back({d.label, edge->sourceEdge});

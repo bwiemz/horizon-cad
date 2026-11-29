@@ -2032,13 +2032,8 @@ Details are in the log:
         <source>%1 works on a drawing sheet: open one, or make one from a part</source>
         <translation type="unfinished">%1 用于工程图图纸：请打开一张，或从零件创建一张</translation>
     </message>
-    <message>
-        <location line="+240"/>
-        <source>Dimensions whose edges the part no longer has are not drawn: %1</source>
-        <translation type="unfinished">以下尺寸所标注的边在零件中已不存在，因此未绘制：%1</translation>
-    </message>
     <message numerus="yes">
-        <location line="+42"/>
+        <location line="+287"/>
         <source>%n component(s) could not be drawn: their parts could not be read</source>
         <translation type="unfinished">
             <numerusform>%n 个零部件无法绘制：无法读取其零件</numerusform>
@@ -2179,7 +2174,12 @@ Details are in the log:
         <translation type="unfinished">工程图比例</translation>
     </message>
     <message>
-        <location line="-389"/>
+        <location line="-1016"/>
+        <source>Not drawn: %1</source>
+        <translation type="unfinished">未绘制：%1</translation>
+    </message>
+    <message>
+        <location line="+627"/>
         <location line="+170"/>
         <location line="+52"/>
         <location line="+54"/>
@@ -5020,7 +5020,7 @@ begin building your part.</source>
         </translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+91"/>
         <source>Horizon CAD reads DWG files but does not write them. Save the drawing as DXF (.dxf), which AutoCAD opens, or as a Horizon CAD drawing (.hcad).</source>
         <translation type="unfinished">Horizon CAD 可以读取 DWG 文件，但不能写入。请将图形另存为 AutoCAD 能打开的 DXF (.dxf)，或 Horizon CAD 工程图 (.hcad)。</translation>
     </message>
@@ -5045,7 +5045,7 @@ begin building your part.</source>
         <translation type="unfinished">所列内容在文档中为现在的状态，而非文件中的原样，保存时会按此写入。</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">未绘制的内容会被保留，保存时也会保留：零件重新具有其边时，会再次绘制。</translation>
     </message>
@@ -5153,7 +5153,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 未估计其误差：只测量了一次，未细分。</translation>
     </message>
     <message>
-        <location line="-2901"/>
+        <location line="-2920"/>
         <source>Radial</source>
         <translation type="unfinished">径向</translation>
     </message>
@@ -5385,7 +5385,8 @@ Its error is not estimated: it was measured once, not refined.</source>
         <location line="+3"/>
         <location line="+10"/>
         <location line="+1181"/>
-        <location line="+551"/>
+        <location line="+281"/>
+        <location line="+289"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5393,7 +5394,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">就绪</translation>
     </message>
     <message>
-        <location line="-3449"/>
+        <location line="-3468"/>
         <source>Cancel</source>
         <translation type="unfinished">取消</translation>
     </message>
@@ -5414,12 +5415,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3085"/>
+        <location line="+3104"/>
         <source>None</source>
         <translation type="unfinished">无</translation>
     </message>
     <message>
-        <location line="-3079"/>
+        <location line="-3098"/>
         <source>%1 selected</source>
         <translation>已选择 %1 个</translation>
     </message>
@@ -5856,7 +5857,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 %3</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+40"/>
         <source>Horizon Assemblies (*.hzasm);;All Files (*)</source>
         <translation type="unfinished">Horizon 装配体 (*.hzasm);;所有文件 (*)</translation>
     </message>
@@ -5938,7 +5939,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">未读取的内容不在文档中，保存时也不会保留。</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+56"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot; 已被其他程序更改：请关闭后重新打开以查看更改</translation>
     </message>
@@ -6346,12 +6347,12 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">理想值</translation>
     </message>
     <message>
-        <location line="-3797"/>
+        <location line="-3816"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">无法计算。</translation>
     </message>
     <message>
-        <location line="+3818"/>
+        <location line="+3837"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">已在测量质量属性</translation>
     </message>
@@ -6527,7 +6528,7 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">已取消重建：模型保持上次更改之前的状态。</translation>
     </message>
     <message>
-        <location line="-3465"/>
+        <location line="-3484"/>
         <source>0 selected</source>
         <translation>已选择 0 个</translation>
     </message>
@@ -7811,7 +7812,7 @@ view and edit its properties.</source>
         <translation type="unfinished">所显示的工程图或模型。可通过菜单、功能区和键盘快捷键进行操作。</translation>
     </message>
     <message>
-        <location line="+582"/>
+        <location line="+591"/>
         <source>The graphics driver provides OpenGL %1.%2; Horizon CAD needs 3.3.</source>
         <translation type="unfinished">图形驱动程序提供的是 OpenGL %1.%2；Horizon CAD 需要 3.3。</translation>
     </message>

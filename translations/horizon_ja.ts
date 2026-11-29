@@ -2032,13 +2032,8 @@ Details are in the log:
         <source>%1 works on a drawing sheet: open one, or make one from a part</source>
         <translation type="unfinished">%1 は図面シートに対して使用します: 図面シートを開くか、部品から作成してください</translation>
     </message>
-    <message>
-        <location line="+240"/>
-        <source>Dimensions whose edges the part no longer has are not drawn: %1</source>
-        <translation type="unfinished">部品に存在しなくなったエッジの寸法は表示されません: %1</translation>
-    </message>
     <message numerus="yes">
-        <location line="+42"/>
+        <location line="+287"/>
         <source>%n component(s) could not be drawn: their parts could not be read</source>
         <translation type="unfinished">
             <numerusform>%n 個のコンポーネントを描画できませんでした: 部品を読み込めませんでした</numerusform>
@@ -2179,7 +2174,12 @@ Details are in the log:
         <translation type="unfinished">図面の尺度</translation>
     </message>
     <message>
-        <location line="-389"/>
+        <location line="-1016"/>
+        <source>Not drawn: %1</source>
+        <translation type="unfinished">未表示: %1</translation>
+    </message>
+    <message>
+        <location line="+627"/>
         <location line="+170"/>
         <location line="+52"/>
         <location line="+54"/>
@@ -5020,7 +5020,7 @@ begin building your part.</source>
         </translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+91"/>
         <source>Horizon CAD reads DWG files but does not write them. Save the drawing as DXF (.dxf), which AutoCAD opens, or as a Horizon CAD drawing (.hcad).</source>
         <translation type="unfinished">Horizon CAD は DWG ファイルを読み込めますが、書き出しはできません。図面は AutoCAD で開ける DXF (.dxf) か、Horizon CAD 図面 (.hcad) として保存してください。</translation>
     </message>
@@ -5045,7 +5045,7 @@ begin building your part.</source>
         <translation type="unfinished">一覧の項目はファイルにあったとおりではなく現在の状態でドキュメントにあり、保存するとその状態で書き込まれます。</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">表示されない内容は保持され、保存しても失われません。部品にエッジが戻れば再び表示されます。</translation>
     </message>
@@ -5153,7 +5153,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 誤差は推定されていません: 細分化せず一度だけ測定しました。</translation>
     </message>
     <message>
-        <location line="-2901"/>
+        <location line="-2920"/>
         <source>Radial</source>
         <translation type="unfinished">半径</translation>
     </message>
@@ -5385,7 +5385,8 @@ Its error is not estimated: it was measured once, not refined.</source>
         <location line="+3"/>
         <location line="+10"/>
         <location line="+1181"/>
-        <location line="+551"/>
+        <location line="+281"/>
+        <location line="+289"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5393,7 +5394,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">準備完了</translation>
     </message>
     <message>
-        <location line="-3449"/>
+        <location line="-3468"/>
         <source>Cancel</source>
         <translation type="unfinished">キャンセル</translation>
     </message>
@@ -5414,12 +5415,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3085"/>
+        <location line="+3104"/>
         <source>None</source>
         <translation type="unfinished">なし</translation>
     </message>
     <message>
-        <location line="-3079"/>
+        <location line="-3098"/>
         <source>%1 selected</source>
         <translation>%1 個選択</translation>
     </message>
@@ -5856,7 +5857,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 %3</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+40"/>
         <source>Horizon Assemblies (*.hzasm);;All Files (*)</source>
         <translation type="unfinished">Horizon アセンブリ (*.hzasm);;すべてのファイル (*)</translation>
     </message>
@@ -5938,7 +5939,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">除外された内容はドキュメントに含まれず、保存しても保持されません。</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+56"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot; がほかのプログラムによって変更されました。変更を確認するには、閉じてから開き直してください</translation>
     </message>
@@ -6346,12 +6347,12 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">理想形状</translation>
     </message>
     <message>
-        <location line="-3797"/>
+        <location line="-3816"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">計算できませんでした。</translation>
     </message>
     <message>
-        <location line="+3818"/>
+        <location line="+3837"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">質量特性は既に計測中です</translation>
     </message>
@@ -6527,7 +6528,7 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">再構築をキャンセルしました: モデルは直前の変更前の状態です。</translation>
     </message>
     <message>
-        <location line="-3465"/>
+        <location line="-3484"/>
         <source>0 selected</source>
         <translation>0 個選択</translation>
     </message>
@@ -7811,7 +7812,7 @@ view and edit its properties.</source>
         <translation type="unfinished">表示されている図面またはモデル。メニュー、リボン、キーボード ショートカットから操作します。</translation>
     </message>
     <message>
-        <location line="+582"/>
+        <location line="+591"/>
         <source>The graphics driver provides OpenGL %1.%2; Horizon CAD needs 3.3.</source>
         <translation type="unfinished">グラフィックス ドライバーが提供するのは OpenGL %1.%2 です。Horizon CAD には 3.3 が必要です。</translation>
     </message>

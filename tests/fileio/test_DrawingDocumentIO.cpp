@@ -676,8 +676,9 @@ TEST(DrawingDocumentIOTest, DimensionsAreKeptByTheirEdges) {
 // Stage 3 (Task 12): a dimension, callout, tolerance or datum whose edge the part no longer has
 // is not drawn, and is said to be (DrawingDocumentSpec::notDrawn), whatever its file's age: one
 // on an edge no part has, and one on an outline line of an exact cylinder's copy placed at 1:1,
-// whose name the copy cut for 2:1 has not (Rulings 34 and 36). The spec keeps it, so its file
-// loses nothing saved over: it is not what the reading left out, and the sheet is not read in
+// whose name the copy cut for 2:1 has not (Rulings 34 and 36), said for what it is: the face is
+// there, its outline drawn at another place (the final review's A-I2). The spec keeps it, so its
+// file loses nothing saved over: it is not what the reading left out, and the sheet is not read in
 // part for it (Ruling 41). One that finds its edge is drawn, and said nothing of.
 TEST(DrawingDocumentIO, ALostDimensionIsReported) {
     const auto dir = std::filesystem::temp_directory_path() / "hz_dwg_lost";
@@ -762,8 +763,12 @@ TEST(DrawingDocumentIO, ALostDimensionIsReported) {
     for (hz::io::DrawingViewSpec& v : measured.views) v.scale = 2.0;
     ASSERT_TRUE(DrawingDocumentIO::save(outlined, measured));
     ASSERT_TRUE(DrawingDocumentIO::load(outlined, read, drawing, &error)) << error;
+    // The part still has the face: its outline is drawn elsewhere at 2:1 (re-baselined: the
+    // final review's A-I2; it said "on an edge the part no longer has").
     EXPECT_EQ(read.notDrawn,
-              std::vector<std::string>{"view 1: a length on an edge the part no longer has"})
+              std::vector<std::string>{
+                  "view 1: a length on primitive_1/side's outline, which this sheet now draws at "
+                  "another place (its scale, or the face's size, changed): place it again"})
         << "the copy cut for 2:1 has no line of its name";
     EXPECT_TRUE(read.leftOut.empty());
     EXPECT_TRUE(drawing.views[0].dimensions.empty());

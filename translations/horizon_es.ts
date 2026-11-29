@@ -2043,13 +2043,8 @@ Los detalles están en el registro:
         <source>%1 works on a drawing sheet: open one, or make one from a part</source>
         <translation type="unfinished">%1 actúa sobre una hoja de dibujo: abra una o cree una a partir de una pieza</translation>
     </message>
-    <message>
-        <location line="+240"/>
-        <source>Dimensions whose edges the part no longer has are not drawn: %1</source>
-        <translation type="unfinished">No se dibujan las cotas cuyas aristas ya no existen en la pieza: %1</translation>
-    </message>
     <message numerus="yes">
-        <location line="+42"/>
+        <location line="+287"/>
         <source>%n component(s) could not be drawn: their parts could not be read</source>
         <translation type="unfinished">
             <numerusform>No se pudo dibujar %n componente: no se pudo leer su pieza</numerusform>
@@ -2191,7 +2186,12 @@ Los detalles están en el registro:
         <translation type="unfinished">Escala del dibujo</translation>
     </message>
     <message>
-        <location line="-389"/>
+        <location line="-1016"/>
+        <source>Not drawn: %1</source>
+        <translation type="unfinished">No dibujado: %1</translation>
+    </message>
+    <message>
+        <location line="+627"/>
         <location line="+170"/>
         <location line="+52"/>
         <location line="+54"/>
@@ -5043,7 +5043,7 @@ empezar a construir su pieza.</translation>
         </translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+91"/>
         <source>Horizon CAD reads DWG files but does not write them. Save the drawing as DXF (.dxf), which AutoCAD opens, or as a Horizon CAD drawing (.hcad).</source>
         <translation type="unfinished">Horizon CAD lee archivos DWG pero no los escribe. Guarde el dibujo como DXF (.dxf), que AutoCAD abre, o como dibujo de Horizon CAD (.hcad).</translation>
     </message>
@@ -5068,7 +5068,7 @@ empezar a construir su pieza.</translation>
         <translation type="unfinished">Lo indicado está en el documento tal como es ahora, no como lo tenía el archivo, y al guardar se escribe así.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">Lo que no se dibuja se conserva, también al guardar: se vuelve a dibujar si la pieza vuelve a tener sus aristas.</translation>
     </message>
@@ -5178,7 +5178,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 Su error no está estimado: se midió una vez, sin refinar.</translation>
     </message>
     <message>
-        <location line="-2901"/>
+        <location line="-2920"/>
         <source>Radial</source>
         <translation type="unfinished">Radial</translation>
     </message>
@@ -5410,7 +5410,8 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <location line="+3"/>
         <location line="+10"/>
         <location line="+1181"/>
-        <location line="+551"/>
+        <location line="+281"/>
+        <location line="+289"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5418,7 +5419,7 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <translation type="unfinished">Listo</translation>
     </message>
     <message>
-        <location line="-3449"/>
+        <location line="-3468"/>
         <source>Cancel</source>
         <translation type="unfinished">Cancelar</translation>
     </message>
@@ -5439,12 +5440,12 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3085"/>
+        <location line="+3104"/>
         <source>None</source>
         <translation type="unfinished">Ninguno</translation>
     </message>
     <message>
-        <location line="-3079"/>
+        <location line="-3098"/>
         <source>%1 selected</source>
         <translation>%1 seleccionado(s)</translation>
     </message>
@@ -5883,7 +5884,7 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
 %3</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+40"/>
         <source>Horizon Assemblies (*.hzasm);;All Files (*)</source>
         <translation type="unfinished">Ensamblajes de Horizon (*.hzasm);;Todos los archivos (*)</translation>
     </message>
@@ -5965,7 +5966,7 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <translation type="unfinished">Lo omitido no está en el documento, y al guardar no se conservará.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+56"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot; ha sido modificado por otro programa: ciérrelo y vuelva a abrirlo para ver el cambio</translation>
     </message>
@@ -6376,12 +6377,12 @@ Ideal (sobre las superficies curvas que aproximan las facetas):
         <translation type="unfinished">ideal</translation>
     </message>
     <message>
-        <location line="-3797"/>
+        <location line="-3816"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">No se pudo calcular.</translation>
     </message>
     <message>
-        <location line="+3818"/>
+        <location line="+3837"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">Ya se están midiendo las propiedades físicas</translation>
     </message>
@@ -6557,7 +6558,7 @@ Ideal (sobre las superficies curvas que aproximan las facetas):
         <translation type="unfinished">Reconstrucción cancelada: el modelo está como antes del último cambio.</translation>
     </message>
     <message>
-        <location line="-3465"/>
+        <location line="-3484"/>
         <source>0 selected</source>
         <translation>0 seleccionado</translation>
     </message>
@@ -7841,7 +7842,7 @@ ver y editar sus propiedades.</translation>
         <translation type="unfinished">El dibujo o el modelo, tal como se muestra. Trabaje en él desde los menús, la cinta de opciones y los métodos abreviados de teclado.</translation>
     </message>
     <message>
-        <location line="+582"/>
+        <location line="+591"/>
         <source>The graphics driver provides OpenGL %1.%2; Horizon CAD needs 3.3.</source>
         <translation type="unfinished">El controlador gráfico ofrece OpenGL %1.%2; Horizon CAD necesita 3.3.</translation>
     </message>

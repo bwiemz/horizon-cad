@@ -171,16 +171,24 @@ public:
     /// The drawing @p spec describes, projected from @p solid, its dimensions
     /// measured from it. A dimension, callout, tolerance or datum whose edge
     /// the view no longer shows is left out, and said in @p lost ("view 2: a
-    /// length").
+    /// length"), and in @p reasons (when given, one for each) why, where that is not that the
+    /// part no longer has the edge (empty there): a line inside a face @p solid has, named by a
+    /// sheet's copy (`<face>/line:...`: its outline, drawn at another place at another scale or
+    /// size, Rulings 34 and 36) or by a faceted part (`<face>/seam:<n>`: a line between its
+    /// facets, which a sheet of the exact part does not draw, Ruling 31). The final review's A-I2.
     static model::Drawing build(const topo::Solid& solid, const DrawingDocumentSpec& spec,
                                 std::vector<std::string>* lost = nullptr,
-                                const std::vector<HoleNote>* holes = nullptr);
+                                const std::vector<HoleNote>* holes = nullptr,
+                                std::vector<std::string>* reasons = nullptr);
     /// What build() said was @p lost, as a sheet read says what it did not draw
-    /// (DrawingDocumentSpec::notDrawn; stage 3): "view 2: a length on an edge the part no longer
-    /// has". Not drawn, it is kept in the spec, and in its file, and drawn again should the part
-    /// have its edge again: said when the sheet is opened, whatever its file's age, but no reason
-    /// not to save over that file (Ruling 41).
-    static std::vector<std::string> notDrawnOf(const std::vector<std::string>& lost);
+    /// (DrawingDocumentSpec::notDrawn; stage 3), each with build()'s reason for it in @p reasons
+    /// where it gave one, else "on an edge the part no longer has": "view 2: a length on an edge
+    /// the part no longer has". Not drawn, it is kept in the spec, and in its file, and drawn
+    /// again should the part have its edge again (or placed again where its reason says so): said
+    /// when the sheet is opened, whatever its file's age, but no reason not to save over that file
+    /// (Ruling 41).
+    static std::vector<std::string> notDrawnOf(const std::vector<std::string>& lost,
+                                               const std::vector<std::string>& reasons = {});
 
     /// The most a chord of a view of an exact part sags on paper, in millimetres (stage 3).
     static constexpr double kChordOnPaper = 0.01;

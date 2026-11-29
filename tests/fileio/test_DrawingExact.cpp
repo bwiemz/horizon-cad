@@ -106,6 +106,26 @@ Drawing loadSheet(const TempFolder& folder, const std::string& partPath, Drawing
     return drawing;
 }
 
+/// What the sheet @p spec describes, of the part at @p partPath, says it did not draw when it is
+/// opened (DrawingDocumentSpec::notDrawn).
+std::vector<std::string> notDrawnOn(const TempFolder& folder, const std::string& partPath,
+                                    DrawingDocumentSpec spec) {
+    spec.partPath = partPath;
+    const std::string sheet = folder.file("said.hzdwg");
+    EXPECT_TRUE(DrawingDocumentIO::save(sheet, spec));
+    DrawingDocumentSpec read;
+    Drawing drawing;
+    std::string error;
+    EXPECT_TRUE(DrawingDocumentIO::load(sheet, read, drawing, &error)) << error;
+    return read.notDrawn;
+}
+
+/// What a sheet says of a length on the cylinder's outline it now draws at another place: the
+/// face is there (the final review's A-I2), not "an edge the part no longer has".
+const std::string kOutlineMoved =
+    "view 1: a length on primitive_1/side's outline, which this sheet now draws at another place "
+    "(its scale, or the face's size, changed): place it again";
+
 /// A sheet laid out anew, its four standard views at @p scale (0: the largest that fits).
 DrawingDocumentSpec standardSheet(double scale) {
     DrawingDocumentSpec spec;
@@ -406,6 +426,12 @@ TEST(DrawingExact, ADimensionOnAFacetedLineIsLostOnTheExactPart) {
     EXPECT_TRUE(exact.views[0].dimensions.empty());
     EXPECT_TRUE(
         loadSheet(folder, folder.file("cylinder.hzpart"), spec).views[0].dimensions.empty());
+    // Said for what it is: the part has the face, and the sheet draws no line between its facets
+    // (the final review's A-I2).
+    EXPECT_EQ(notDrawnOn(folder, folder.file("cylinder.hzpart"), spec),
+              std::vector<std::string>{"view 1: a length on a line between primitive_1/side's "
+                                       "facets, which a sheet of the exact part does not draw: "
+                                       "place it again"});
 }
 
 // A section of an exact part is cut from its exact faces too (the section's callers draw from the
@@ -502,6 +528,8 @@ TEST(DrawingExact, ADimensionOnAnOutlineHoldsAtItsScaleAndIsLostAtAnother) {
     const Drawing atTwo = DrawingDocumentIO::build(*finer, spec, &lost);
     EXPECT_TRUE(atTwo.views[0].dimensions.empty());
     EXPECT_EQ(lost, std::vector<std::string>{"view 1: a length"});
+    EXPECT_EQ(notDrawnOn(folder, folder.file("cylinder.hzpart"), spec),
+              std::vector<std::string>{kOutlineMoved});
 }
 
 // Ruling 35: the copy is cut for the sheet's views but its details, each cut from its view as
@@ -583,6 +611,7 @@ TEST(DrawingExact, ADimensionOnAnOutlineIsLostWhenItsFaceIsCutAnew) {
     std::vector<std::string> lost;
     EXPECT_TRUE(DrawingDocumentIO::build(*wider, spec, &lost).views[0].dimensions.empty());
     EXPECT_EQ(lost, std::vector<std::string>{"view 1: a length"});
+    EXPECT_EQ(notDrawnOn(folder, path, spec), std::vector<std::string>{kOutlineMoved});
 }
 
 // The final review's I2: a sheet's scale, which its file may set just under 1e6, drives the
