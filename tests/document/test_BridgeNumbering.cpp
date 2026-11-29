@@ -38,6 +38,7 @@
 #include <string>
 #include <vector>
 
+#include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftArc.h"
@@ -48,6 +49,7 @@
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
 #include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Revolve.h"
 #include "horizon/topology/HalfEdge.h"
@@ -4431,5 +4433,44 @@ TEST(BridgeNumbering, ASheetIsNamedAfterItsSketchAtMastersPlaces) {
             });
             EXPECT_TRUE(found) << entry.first << " is at no place of master's";
         }
+    }
+}
+
+// The final review's K M8: facetExact names each chord after the exact edge it lies on, found by
+// its two ends. A part of two cylinder bodies, one stood on the other, has two exact edges at the
+// rim where they touch, with the same chords (a sheet's copy of it is cut so): which edge named
+// them was whichever an unordered map of edges met last, which changed with where the edges were
+// allocated. It is the edge first in the solid's order, every time.
+TEST(BridgeNumbering, AChordTwoBodiesShareIsNamedAfterTheFirstEdge) {
+    for (int run = 0; run < 16; ++run) {
+        SCOPED_TRACE(run);
+        hz::doc::Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        part.featureTree().addFeature(PrimitiveFeature::makeCylinder(5.0, 10.0));
+        auto top = PrimitiveFeature::makeCylinder(5.0, 10.0);
+        ASSERT_TRUE(top->setVector("basePoint", Vec3(0, 0, 10)));
+        part.featureTree().addFeature(std::move(top));
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        const hz::topo::Solid* exact = part.exactSolid();
+        ASSERT_NE(exact, nullptr) << part.exactNote();
+        ASSERT_EQ(exact->shells().size(), 2u);
+        const auto atTheJoin = [](const hz::topo::HalfEdge* he) {
+            return std::abs(he->origin->point.z - 10.0) < 1e-9 &&
+                   std::abs(he->twin->origin->point.z - 10.0) < 1e-9;
+        };
+        std::vector<std::string> rims;  // in the solid's order
+        for (const auto& e : exact->edges()) {
+            if (e.alive && e.exactCurve && atTheJoin(e.halfEdge)) rims.push_back(e.topoId.tag());
+        }
+        ASSERT_EQ(rims.size(), 2u) << "the lower body's top rim and the upper's bottom";
+        const auto cut = hz::model::facetExact(*exact, hz::model::FacetResolution{32, 0.0});
+        ASSERT_NE(cut.solid, nullptr) << cut.error;
+        int chords = 0;
+        for (const auto& e : cut.solid->edges()) {
+            if (!e.alive || !atTheJoin(e.halfEdge)) continue;
+            ++chords;
+            EXPECT_EQ(hz::model::logicalEdge(e.topoId.tag()), rims.front()) << e.topoId.tag();
+        }
+        EXPECT_GE(chords, 32);
     }
 }

@@ -2614,12 +2614,26 @@ FacetedSolid facetExact(const topo::Solid& exact, const FacetResolution& resolut
     };
     std::unordered_map<const Edge*, std::vector<Vec3>> samples;
     std::map<std::pair<Key, Key>, ChordOf> chordOf;
-    const auto chordsOf = [&chordOf](const Edge* edge, const std::vector<Vec3>& points) {
+    // Each edge's place in the solid's order: of two exact edges with a chord between the same two
+    // points (two bodies touching along a rim, as a part of two cylinders stood one on the other
+    // has), the first names it, whatever order the edges are cut in below, which follows an
+    // unordered map's (the final review's K M8). An edge met again keeps its last chord, as before.
+    std::unordered_map<const Edge*, std::size_t> placeOf;
+    for (const auto& e : exact.edges()) placeOf.emplace(&e, placeOf.size());
+    const auto chordsOf = [&chordOf, &placeOf](const Edge* edge, const std::vector<Vec3>& points) {
+        const auto place = [&placeOf](const Edge* e) {
+            const auto found = placeOf.find(e);
+            return found != placeOf.end() ? found->second : placeOf.size();
+        };
         for (std::size_t k = 0; k + 1 < points.size(); ++k) {
             auto a = keyOf(points[k]);
             auto b = keyOf(points[k + 1]);
             if (b < a) std::swap(a, b);
-            chordOf[{a, b}] = {edge, static_cast<int>(k), static_cast<int>(points.size()) - 1};
+            const ChordOf chord{edge, static_cast<int>(k), static_cast<int>(points.size()) - 1};
+            const auto placed = chordOf.emplace(std::make_pair(a, b), chord);
+            if (!placed.second && place(edge) <= place(placed.first->second.edge)) {
+                placed.first->second = chord;
+            }
         }
     };
 
