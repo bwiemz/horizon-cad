@@ -959,6 +959,14 @@ a user can see. Each is several PRs.
      volumes are O(bodies × vertices), a multi-body part's mesh memory is
      doubled, and a remesh on a rename or a reorder is untested (the final
      review's application triage, #12 and #14).
+   - *Stage 5, one solid named two ways:* `Extrude::exact()` and
+     `Extrude::exactAndBridge().exact` name the same solid differently: the
+     second's seams are renamed after master's edge at their first chord
+     (Rulings 18, 45 and 51), the first's keep `nameEdgesLogically`'s
+     names. Sheet metal builds from the first, every other caller the
+     second; `Extrude::exact`'s doc says so (K M5). One naming, before a
+     caller pairs one's names with the other's solid (the kernel triage's
+     l.223).
    - *Stage 5, the kernel's tests and tidy-ups:* untested are the late
      failure's clean-up and the sheared sphere, Ruling 6's B-spline path,
      `unwrapLoop` at an apex or a pole, `turnPoleRuns`' run along v and
