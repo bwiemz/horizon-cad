@@ -1263,16 +1263,10 @@ void writeAsFormat(const std::string& text, const QString& path, int version) {
     std::ofstream(path.toStdString()) << root.dump();
 }
 
-}  // namespace
-
-// Stage 3 (Task 12): an assembly saved before format 32 whose mate names a face its part, migrated
-// as it is read (built exactly, its features named Stable), no longer has. Opened, it says so in
-// the report of what its reading left out, and is read in part: not saved over its file. The
-// report is the assembly's alone: not what reading its part, to find the mate's faces, left out
-// of the part (a fillet's edge named the old way, which its migration drops).
-TEST(AssembliesTest, AnOldAssemblysMateThatFindsNothingIsReportedWhenItOpens) {
-    QTemporaryDir dir;
-    ASSERT_TRUE(dir.isValid());
+/// A cylinder part of format 31 at @p path whose fillet's edge is named by position, which its
+/// migration drops (not carried over, named the old way); the name of that edge in @p edge, and
+/// of a face its old naming gave, which no Stable name is, in @p side.
+void writeOldCylinder(const QString& path, std::string& edge, std::string& side) {
     hz::doc::Document part;
     part.setType(hz::doc::DocumentType::Part);
     auto made = hz::doc::PrimitiveFeature::makeCylinder(5.0, 10.0);
@@ -1280,17 +1274,79 @@ TEST(AssembliesTest, AnOldAssemblysMateThatFindsNothingIsReportedWhenItOpens) {
     const std::string id = made->featureID();
     part.featureTree().addFeature(std::move(made));
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    std::string side;  // a face as the old way named it, which no Stable name is
     for (const auto& face : part.solid()->faces()) {
         if (face.topoId.tag().rfind(id + "/", 0) != 0) side = face.topoId.tag();
     }
     ASSERT_FALSE(side.empty()) << "named the old way";
+    edge = part.solid()->edges().front().topoId.tag();
     auto fillet = std::make_unique<hz::doc::FilletFeature>(
-        std::vector<hz::topo::TopologyID>{part.solid()->edges().front().topoId}, 0.5);
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(edge)}, 0.5);
     fillet->setNaming(hz::model::NamingScheme::Positional);
     part.featureTree().addFeature(std::move(fillet));
+    writeAsFormat(hz::io::NativeFormat::documentToJson(part, false), path, 31);
+}
+
+/// The line an assembly's report gives for what the migration of writeOldCylinder's part, placed
+/// as component @p name from @p file, left out.
+QString componentLine(const std::string& name, const std::string& file, const std::string& edge) {
+    return QString::fromStdString("Left out of a component's part: component '" + name + "' (" +
+                                  file + "): feature 2 (Fillet): its reference to " + edge +
+                                  ", an edge it rounds, is not carried over (named the old way)");
+}
+
+}  // namespace
+
+// The final review's A-I1: an old part an assembly places is migrated as it is read, and what its
+// migration left out changes the component the assembly shows. Opened, the assembly says it, each
+// line after the component's name and file, as a part opened in a tab says it; but the assembly's
+// own file loses nothing by it, so the assembly is not read in part (Ruling 41's treatment): saved
+// over its file as any other. Here the assembly is of today's format, with no mates: its component
+// is read for its drawing alone (Lightweight), from the part's file.
+TEST(AssembliesTest, WhatAnOldComponentsPartLeftOutIsSaidWithItsNameAndTheAssemblyIsWhole) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
     const QString cylinder = dir.filePath(QStringLiteral("cylinder.hzpart"));
-    writeAsFormat(hz::io::NativeFormat::documentToJson(part, false), cylinder, 31);
+    std::string edge;
+    std::string side;
+    writeOldCylinder(cylinder, edge, side);
+    hz::doc::AssemblyDocument one;
+    hz::doc::ComponentInstance comp;
+    comp.name = "post";
+    comp.partPath = cylinder.toStdString();
+    one.addComponent(comp);
+    const QString path = dir.filePath(QStringLiteral("one.hzasm"));
+    ASSERT_TRUE(hz::io::NativeFormat::saveAssembly(path.toStdString(), one));
+
+    MainWindow w;
+    DialogResponder report(QMessageBox::Ok, QStringLiteral("Not Everything Was Read"), 30'000);
+    ASSERT_TRUE(w.openPath(path));
+    report.waitForDialog(30'000);
+    ASSERT_TRUE(report.seen()) << "what the component's part left out is said";
+    EXPECT_TRUE(report.detailedText().contains(componentLine("post", "cylinder.hzpart", edge)))
+        << report.detailedText().toStdString();
+    EXPECT_FALSE(report.informativeText().contains(QStringLiteral("not saved over")))
+        << report.informativeText().toStdString();
+    ASSERT_NE(w.activeAssembly(), nullptr);
+    EXPECT_FALSE(w.activeAssembly()->readInPart()) << "the assembly's file loses nothing";
+    auto* tabs = w.findChild<QTabBar*>(QStringLiteral("documentTabs"));
+    ASSERT_NE(tabs, nullptr);
+    EXPECT_FALSE(tabs->tabText(tabs->currentIndex()).contains(QStringLiteral("(incomplete)")))
+        << tabs->tabText(tabs->currentIndex()).toStdString();
+}
+
+// Stage 3 (Task 12): an assembly saved before format 32 whose mate names a face its part, migrated
+// as it is read (built exactly, its features named Stable), no longer has. Opened, it says so in
+// the report of what its reading left out, and is read in part: not saved over its file. What
+// reading its part, to find the mate's faces, left out of the part (a fillet's edge named the old
+// way, which its migration drops) is said too, after the component's name (re-baselined: the
+// final review's A-I1; it was not said).
+TEST(AssembliesTest, AnOldAssemblysMateThatFindsNothingIsReportedWhenItOpens) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString cylinder = dir.filePath(QStringLiteral("cylinder.hzpart"));
+    std::string edge;
+    std::string side;  // a face as the old way named it, which no Stable name is
+    writeOldCylinder(cylinder, edge, side);
 
     hz::doc::AssemblyDocument pair;
     std::vector<uint64_t> ids;
@@ -1319,8 +1375,11 @@ TEST(AssembliesTest, AnOldAssemblysMateThatFindsNothingIsReportedWhenItOpens) {
                              "resolved")
                              .arg(mateId);
     EXPECT_TRUE(report.detailedText().contains(line)) << report.detailedText().toStdString();
-    EXPECT_FALSE(report.detailedText().contains(QStringLiteral("is not carried over")))
-        << "the part's, not the assembly's: " << report.detailedText().toStdString();
+    EXPECT_TRUE(report.detailedText().contains(componentLine("cylinder", "cylinder.hzpart", edge)))
+        << report.detailedText().toStdString();
+    EXPECT_EQ(report.detailedText().count(QStringLiteral("is not carried over")), 1)
+        << "once for the two components that place one part as one name: "
+        << report.detailedText().toStdString();
     ASSERT_NE(w.activeAssembly(), nullptr);
     EXPECT_TRUE(w.activeAssembly()->readInPart());
     auto* tabs = w.findChild<QTabBar*>(QStringLiteral("documentTabs"));

@@ -2895,13 +2895,13 @@ Details are in the log:
     <message>
         <location line="+8"/>
         <location line="+5"/>
-        <location line="+303"/>
+        <location line="+312"/>
         <location line="+44"/>
         <source>Export %1</source>
         <translation type="unfinished">导出 %1</translation>
     </message>
     <message>
-        <location line="-346"/>
+        <location line="-355"/>
         <source>Horizon CAD does not write DWG files: give the file a name ending in %1.</source>
         <translation type="unfinished">Horizon CAD 不写入 DWG 文件：请使用以 %1 结尾的文件名。</translation>
     </message>
@@ -2922,7 +2922,7 @@ Details are in the log:
         <location line="-22"/>
         <location line="+63"/>
         <location line="+18"/>
-        <location line="+56"/>
+        <location line="+65"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+34"/>
@@ -2931,9 +2931,9 @@ Details are in the log:
         <translation type="unfinished">无法导出</translation>
     </message>
     <message>
-        <location line="-342"/>
+        <location line="-351"/>
         <location line="+81"/>
-        <location line="+55"/>
+        <location line="+64"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+168"/>
@@ -2941,7 +2941,7 @@ Details are in the log:
         <translation type="unfinished">已导出 %1。</translation>
     </message>
     <message>
-        <location line="-336"/>
+        <location line="-345"/>
         <location line="+61"/>
         <source>STEP export writes an assembly&apos;s components; none of this one&apos;s parts can be read</source>
         <translation type="unfinished">STEP 导出会写入装配体的零部件；此装配体的零件均无法读取</translation>
@@ -2967,37 +2967,47 @@ Details are in the log:
         <translation type="unfinished">STEP 导出已取消：未写入任何内容</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+39"/>
         <source>Left out: &quot;%1&quot;: its part could not be read</source>
         <translation type="unfinished">已忽略：&quot;%1&quot;：无法读取其零件</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+127"/>
+        <location line="+135"/>
         <source>Left out: %1</source>
         <translation type="unfinished">已忽略：%1</translation>
     </message>
+    <message>
+        <location line="-132"/>
+        <source>Left out of a part: %1</source>
+        <translation type="unfinished">零件中已忽略：%1</translation>
+    </message>
     <message numerus="yes">
-        <location line="-119"/>
+        <location line="+8"/>
         <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
         <translation type="unfinished">
             <numerusform>%n 个曲面以小平面形式写入，而非写在其曲面上。</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+5"/>
+        <source>Some parts were written without what their reading or their build left out.</source>
+        <translation type="unfinished">部分零件在写出时不含其读取或重建时忽略的内容。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Export STEP</source>
         <translation type="unfinished">导出 STEP</translation>
     </message>
     <message numerus="yes">
-        <location line="+1"/>
+        <location line="-8"/>
         <source>%n component(s) were not written.</source>
         <translation type="unfinished">
             <numerusform>%n 个零部件未写入。</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+12"/>
         <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
         <translation type="unfinished">零件本身与建模结果完全一致；其他系统会将这些面视为平面小平面。</translation>
     </message>
@@ -5003,7 +5013,7 @@ begin building your part.</source>
         <translation type="unfinished">所有支持的文件 (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD 工程图 (*.hcad);;Horizon 零件 (*.hzpart);;Horizon 装配体 (*.hzasm);;Horizon 工程图图纸 (*.hzdwg);;DXF 文件 (*.dxf);;DWG 文件 (*.dwg);;所有文件 (*)</translation>
     </message>
     <message numerus="yes">
-        <location line="+486"/>
+        <location line="+492"/>
         <source>File saved; %n layer(s) under a name DXF allows.</source>
         <translation type="unfinished">
             <numerusform>文件已保存；%n 个图层使用了 DXF 允许的名称。</numerusform>
@@ -5020,9 +5030,19 @@ begin building your part.</source>
         <translation type="unfinished">未绘制：%1</translation>
     </message>
     <message>
+        <location line="+3"/>
+        <source>Left out of a component&apos;s part: %1</source>
+        <translation type="unfinished">零部件的零件中已忽略：%1</translation>
+    </message>
+    <message>
         <location line="+16"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">未绘制的内容会被保留，保存时也会保留：零件重新具有其边时，会再次绘制。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>What a component&apos;s part left out is the part&apos;s: saving the assembly keeps all its file holds, and the part says it when it is opened.</source>
+        <translation type="unfinished">零部件的零件所忽略的内容属于该零件：保存装配体会保留其文件中的全部内容，打开该零件时会说明此事。</translation>
     </message>
     <message>
         <location line="+291"/>
@@ -5118,7 +5138,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 未估计其误差：只测量了一次，未细分。</translation>
     </message>
     <message>
-        <location line="-2873"/>
+        <location line="-2888"/>
         <source>Radial</source>
         <translation type="unfinished">径向</translation>
     </message>
@@ -5349,8 +5369,8 @@ Its error is not estimated: it was measured once, not refined.</source>
         <location line="+97"/>
         <location line="+3"/>
         <location line="+10"/>
-        <location line="+1174"/>
-        <location line="+530"/>
+        <location line="+1180"/>
+        <location line="+539"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5358,7 +5378,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">就绪</translation>
     </message>
     <message>
-        <location line="-3421"/>
+        <location line="-3436"/>
         <source>Cancel</source>
         <translation type="unfinished">取消</translation>
     </message>
@@ -5379,12 +5399,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3057"/>
+        <location line="+3072"/>
         <source>None</source>
         <translation type="unfinished">无</translation>
     </message>
     <message>
-        <location line="-3051"/>
+        <location line="-3066"/>
         <source>%1 selected</source>
         <translation>已选择 %1 个</translation>
     </message>
@@ -5687,9 +5707,9 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+41"/>
-        <location line="+42"/>
+        <location line="+46"/>
         <location line="+13"/>
-        <location line="+159"/>
+        <location line="+161"/>
         <location line="+36"/>
         <location line="+71"/>
         <location line="+6"/>
@@ -5698,19 +5718,19 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">无法打开</translation>
     </message>
     <message>
-        <location line="-310"/>
+        <location line="-315"/>
         <source>Assembly</source>
         <translation type="unfinished">装配体</translation>
     </message>
     <message>
-        <location line="+22"/>
-        <location line="+180"/>
+        <location line="+25"/>
+        <location line="+182"/>
         <source>Drawing</source>
         <translation type="unfinished">工程图</translation>
     </message>
     <message>
-        <location line="-166"/>
-        <location line="+166"/>
+        <location line="-168"/>
+        <location line="+168"/>
         <source>Document</source>
         <translation type="unfinished">文档</translation>
     </message>
@@ -5868,12 +5888,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+25"/>
-        <location line="+16"/>
+        <location line="+19"/>
         <source>&quot;%1&quot;: %2</source>
         <translation type="unfinished">&quot;%1&quot;：%2</translation>
     </message>
     <message>
-        <location line="-10"/>
+        <location line="-13"/>
         <source>Left out: %1</source>
         <translation type="unfinished">已忽略：%1</translation>
     </message>
@@ -5883,7 +5903,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">已近似：%1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+8"/>
         <source>Converted: %1</source>
         <translation type="unfinished">已转换：%1</translation>
     </message>
@@ -5903,7 +5923,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">未读取的内容不在文档中，保存时也不会保留。</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+46"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot; 已被其他程序更改：请关闭后重新打开以查看更改</translation>
     </message>
@@ -6311,12 +6331,12 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">理想值</translation>
     </message>
     <message>
-        <location line="-3769"/>
+        <location line="-3784"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">无法计算。</translation>
     </message>
     <message>
-        <location line="+3790"/>
+        <location line="+3805"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">已在测量质量属性</translation>
     </message>
@@ -6492,7 +6512,7 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">已取消重建：模型保持上次更改之前的状态。</translation>
     </message>
     <message>
-        <location line="-3437"/>
+        <location line="-3452"/>
         <source>0 selected</source>
         <translation>已选择 0 个</translation>
     </message>

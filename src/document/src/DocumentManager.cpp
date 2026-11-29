@@ -308,6 +308,7 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
                 std::find(m_documents.begin(), m_documents.end(), part) != m_documents.end();
             part->rebuildModel(shown ? BuildOptions{} : facetedOnly());
         }
+        m_partsLeftOut[key] = part->leftOut();
         instance.resolvedPart = part;
         if (part->solid()) instance.cachedMesh = modelMesh(*part);
         instance.state = ComponentState::Resolved;
@@ -329,6 +330,7 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
 
     // If the part happens to be open already with a built solid, reuse it.
     if (auto open = findByPath(fullPath); open && open->solid()) {
+        m_partsLeftOut[key] = open->leftOut();
         instance.cachedMesh = modelMesh(*open);
         instance.state = ComponentState::Lightweight;
         return true;
@@ -336,7 +338,7 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
 
     // From the file: its tessellation cache, or else the full part loaded
     // into a temporary document (not registered as open) and tessellated.
-    const auto fromFile = [this, &fullPath]() -> std::shared_ptr<const geo::MeshData> {
+    const auto fromFile = [this, &fullPath, &key]() -> std::shared_ptr<const geo::MeshData> {
         if (m_meshLoader) {
             if (auto mesh = m_meshLoader(fullPath)) return mesh;
         }
@@ -344,6 +346,9 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
             Document temp;
             if (m_partLoader(fullPath, temp)) {
                 temp.rebuildModel(facetedOnly());
+                // Said in its assembly's report (componentsLeftOut): the component is drawn as
+                // this read and build made it.
+                m_partsLeftOut[key] = temp.leftOut();
                 if (temp.solid()) return temp.exactOrFacetedMesh();
             }
         }
@@ -355,6 +360,40 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
         return true;
     }
     return false;
+}
+
+std::vector<std::string> DocumentManager::componentsLeftOut(
+    const AssemblyDocument& assembly) const {
+    std::vector<std::string> lines;
+    std::set<std::string> said;
+    std::function<void(const AssemblyDocument&, const fs::path&, const std::string&, int)> walk =
+        [&](const AssemblyDocument& placing, const fs::path& dir, const std::string& within,
+            int depth) {
+            if (depth > kMaxPlacesDepth) return;
+            for (const ComponentInstance& comp : placing.components()) {
+                if (comp.suppressed) continue;
+                fs::path path(comp.partPath);
+                if (path.is_relative() && !dir.empty()) path = dir / path;
+                const std::string name = within + comp.name;
+                if (comp.isAssembly()) {
+                    if (comp.resolvedAssembly) {
+                        walk(*comp.resolvedAssembly, path.parent_path(), name + "/", depth + 1);
+                    }
+                    continue;
+                }
+                const auto found = m_partsLeftOut.find(canonicalPath(path.string()));
+                if (found == m_partsLeftOut.end()) continue;
+                for (const std::string& line : found->second) {
+                    std::string text =
+                        "component '" + name + "' (" + path.filename().string() + "): " + line;
+                    if (said.insert(text).second) lines.push_back(std::move(text));
+                }
+            }
+        };
+    const fs::path dir =
+        assembly.filePath().empty() ? fs::path() : fs::path(assembly.filePath()).parent_path();
+    walk(assembly, dir, std::string(), 0);
+    return lines;
 }
 
 bool DocumentManager::readPart(const std::string& path, Document& into) const {

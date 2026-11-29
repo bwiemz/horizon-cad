@@ -2912,13 +2912,13 @@ Los detalles están en el registro:
     <message>
         <location line="+8"/>
         <location line="+5"/>
-        <location line="+303"/>
+        <location line="+312"/>
         <location line="+44"/>
         <source>Export %1</source>
         <translation type="unfinished">Exportar %1</translation>
     </message>
     <message>
-        <location line="-346"/>
+        <location line="-355"/>
         <source>Horizon CAD does not write DWG files: give the file a name ending in %1.</source>
         <translation type="unfinished">Horizon CAD no escribe archivos DWG: dé al archivo un nombre que termine en %1.</translation>
     </message>
@@ -2939,7 +2939,7 @@ Los detalles están en el registro:
         <location line="-22"/>
         <location line="+63"/>
         <location line="+18"/>
-        <location line="+56"/>
+        <location line="+65"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+34"/>
@@ -2948,9 +2948,9 @@ Los detalles están en el registro:
         <translation type="unfinished">No se pudo exportar</translation>
     </message>
     <message>
-        <location line="-342"/>
+        <location line="-351"/>
         <location line="+81"/>
-        <location line="+55"/>
+        <location line="+64"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+168"/>
@@ -2958,7 +2958,7 @@ Los detalles están en el registro:
         <translation type="unfinished">Se exportó %1.</translation>
     </message>
     <message>
-        <location line="-336"/>
+        <location line="-345"/>
         <location line="+61"/>
         <source>STEP export writes an assembly&apos;s components; none of this one&apos;s parts can be read</source>
         <translation type="unfinished">La exportación STEP escribe los componentes de un ensamblaje; no se puede leer ninguna de las piezas de este</translation>
@@ -2984,18 +2984,23 @@ Los detalles están en el registro:
         <translation type="unfinished">Exportación STEP cancelada: no se escribió nada</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+39"/>
         <source>Left out: &quot;%1&quot;: its part could not be read</source>
         <translation type="unfinished">Omitido: &quot;%1&quot;: no se pudo leer su pieza</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+127"/>
+        <location line="+135"/>
         <source>Left out: %1</source>
         <translation type="unfinished">Omitido: %1</translation>
     </message>
+    <message>
+        <location line="-132"/>
+        <source>Left out of a part: %1</source>
+        <translation type="unfinished">Omitido de una pieza: %1</translation>
+    </message>
     <message numerus="yes">
-        <location line="-119"/>
+        <location line="+8"/>
         <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
         <translation type="unfinished">
             <numerusform>%n cara curva se escribió como sus facetas, no sobre su superficie.</numerusform>
@@ -3003,12 +3008,17 @@ Los detalles están en el registro:
         </translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+5"/>
+        <source>Some parts were written without what their reading or their build left out.</source>
+        <translation type="unfinished">Algunas piezas se escribieron sin lo que su lectura o su generación omitió.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Export STEP</source>
         <translation type="unfinished">Exportar STEP</translation>
     </message>
     <message numerus="yes">
-        <location line="+1"/>
+        <location line="-8"/>
         <source>%n component(s) were not written.</source>
         <translation type="unfinished">
             <numerusform>No se escribió %n componente.</numerusform>
@@ -3016,7 +3026,7 @@ Los detalles están en el registro:
         </translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+12"/>
         <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
         <translation type="unfinished">La pieza es exacta tal como está modelada; otros sistemas verán esas caras como facetas planas.</translation>
     </message>
@@ -5025,7 +5035,7 @@ empezar a construir su pieza.</translation>
         <translation type="unfinished">Todos los archivos compatibles (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Dibujos de Horizon CAD (*.hcad);;Piezas de Horizon (*.hzpart);;Ensamblajes de Horizon (*.hzasm);;Hojas de dibujo de Horizon (*.hzdwg);;Archivos DXF (*.dxf);;Archivos DWG (*.dwg);;Todos los archivos (*)</translation>
     </message>
     <message numerus="yes">
-        <location line="+486"/>
+        <location line="+492"/>
         <source>File saved; %n layer(s) under a name DXF allows.</source>
         <translation type="unfinished">
             <numerusform>Archivo guardado; %n capa con un nombre que DXF admite.</numerusform>
@@ -5043,9 +5053,19 @@ empezar a construir su pieza.</translation>
         <translation type="unfinished">No dibujado: %1</translation>
     </message>
     <message>
+        <location line="+3"/>
+        <source>Left out of a component&apos;s part: %1</source>
+        <translation type="unfinished">Omitido de la pieza de un componente: %1</translation>
+    </message>
+    <message>
         <location line="+16"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">Lo que no se dibuja se conserva, también al guardar: se vuelve a dibujar si la pieza vuelve a tener sus aristas.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>What a component&apos;s part left out is the part&apos;s: saving the assembly keeps all its file holds, and the part says it when it is opened.</source>
+        <translation type="unfinished">Lo que omitió la pieza de un componente es de la pieza: al guardar el ensamblaje se conserva todo lo que contiene su archivo, y la pieza lo indica cuando se abre.</translation>
     </message>
     <message>
         <location line="+291"/>
@@ -5143,7 +5163,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 Su error no está estimado: se midió una vez, sin refinar.</translation>
     </message>
     <message>
-        <location line="-2873"/>
+        <location line="-2888"/>
         <source>Radial</source>
         <translation type="unfinished">Radial</translation>
     </message>
@@ -5374,8 +5394,8 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <location line="+97"/>
         <location line="+3"/>
         <location line="+10"/>
-        <location line="+1174"/>
-        <location line="+530"/>
+        <location line="+1180"/>
+        <location line="+539"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5383,7 +5403,7 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <translation type="unfinished">Listo</translation>
     </message>
     <message>
-        <location line="-3421"/>
+        <location line="-3436"/>
         <source>Cancel</source>
         <translation type="unfinished">Cancelar</translation>
     </message>
@@ -5404,12 +5424,12 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3057"/>
+        <location line="+3072"/>
         <source>None</source>
         <translation type="unfinished">Ninguno</translation>
     </message>
     <message>
-        <location line="-3051"/>
+        <location line="-3066"/>
         <source>%1 selected</source>
         <translation>%1 seleccionado(s)</translation>
     </message>
@@ -5714,9 +5734,9 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
     </message>
     <message>
         <location line="+41"/>
-        <location line="+42"/>
+        <location line="+46"/>
         <location line="+13"/>
-        <location line="+159"/>
+        <location line="+161"/>
         <location line="+36"/>
         <location line="+71"/>
         <location line="+6"/>
@@ -5725,19 +5745,19 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <translation type="unfinished">No se pudo abrir</translation>
     </message>
     <message>
-        <location line="-310"/>
+        <location line="-315"/>
         <source>Assembly</source>
         <translation type="unfinished">Ensamblaje</translation>
     </message>
     <message>
-        <location line="+22"/>
-        <location line="+180"/>
+        <location line="+25"/>
+        <location line="+182"/>
         <source>Drawing</source>
         <translation type="unfinished">Dibujo</translation>
     </message>
     <message>
-        <location line="-166"/>
-        <location line="+166"/>
+        <location line="-168"/>
+        <location line="+168"/>
         <source>Document</source>
         <translation type="unfinished">Documento</translation>
     </message>
@@ -5895,12 +5915,12 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
     </message>
     <message>
         <location line="+25"/>
-        <location line="+16"/>
+        <location line="+19"/>
         <source>&quot;%1&quot;: %2</source>
         <translation type="unfinished">&quot;%1&quot;: %2</translation>
     </message>
     <message>
-        <location line="-10"/>
+        <location line="-13"/>
         <source>Left out: %1</source>
         <translation type="unfinished">Omitido: %1</translation>
     </message>
@@ -5910,7 +5930,7 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <translation type="unfinished">Aproximado: %1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+8"/>
         <source>Converted: %1</source>
         <translation type="unfinished">Convertido: %1</translation>
     </message>
@@ -5930,7 +5950,7 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <translation type="unfinished">Lo omitido no está en el documento, y al guardar no se conservará.</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+46"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot; ha sido modificado por otro programa: ciérrelo y vuelva a abrirlo para ver el cambio</translation>
     </message>
@@ -6341,12 +6361,12 @@ Ideal (sobre las superficies curvas que aproximan las facetas):
         <translation type="unfinished">ideal</translation>
     </message>
     <message>
-        <location line="-3769"/>
+        <location line="-3784"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">No se pudo calcular.</translation>
     </message>
     <message>
-        <location line="+3790"/>
+        <location line="+3805"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">Ya se están midiendo las propiedades físicas</translation>
     </message>
@@ -6522,7 +6542,7 @@ Ideal (sobre las superficies curvas que aproximan las facetas):
         <translation type="unfinished">Reconstrucción cancelada: el modelo está como antes del último cambio.</translation>
     </message>
     <message>
-        <location line="-3437"/>
+        <location line="-3452"/>
         <source>0 selected</source>
         <translation>0 seleccionado</translation>
     </message>

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <thread>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "horizon/document/DocumentManager.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/fileio/AssemblyStepExport.h"
+#include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
@@ -193,4 +195,72 @@ TEST(AssemblyStepExport, APreparedExportIsBuiltOnAWorkerWhileThePartChanges) {
         EXPECT_TRUE(hz::topo::hasExactFaces(*written.bodies.front())) << written.name;
         EXPECT_NE(written.bodies.front(), part->exactSolid()) << "its own copy's";
     }
+}
+
+// The final review's A-I1: an export of an assembly reads each part again into a copy of its own
+// and builds it. What that read left out (an old part's migration: a fillet's edge named by
+// position, not carried over, so that the fillet rounds nothing and fails) and a build that fails
+// (a fillet on an edge no part has) change what is written, so the export says both, by the
+// part's file: "<file>: <line>", and "<file>: written as built before feature <n>: <why>". Each
+// part's lines once, however many components place it.
+TEST(AssemblyStepExport, WhatAPartsReadOrBuildLostIsSaidByItsFile) {
+    hz::doc::DocumentManager manager;
+    // "old.hzpart": a cylinder with a fillet named the old way, saved at format 31 (migrated as it
+    // is read); "failing.hzpart": a cylinder with a fillet on an edge it does not have.
+    std::string oldText;
+    std::string edge;
+    {
+        Document old;
+        old.setType(hz::doc::DocumentType::Part);
+        auto cylinder = PrimitiveFeature::makeCylinder(5.0, 10.0);
+        cylinder->setNaming(hz::model::NamingScheme::Positional);
+        old.featureTree().addFeature(std::move(cylinder));
+        ASSERT_TRUE(old.rebuildModel()) << old.lastBuildMessage();
+        edge = old.solid()->edges().front().topoId.tag();
+        auto fillet = std::make_unique<hz::doc::FilletFeature>(
+            std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(edge)}, 0.5);
+        fillet->setNaming(hz::model::NamingScheme::Positional);
+        old.featureTree().addFeature(std::move(fillet));
+        nlohmann::json root =
+            nlohmann::json::parse(hz::io::NativeFormat::documentToJson(old, false));
+        root["version"] = 31;
+        oldText = root.dump();
+    }
+    manager.setPartLoader([&oldText](const std::string& path, Document& part) {
+        if (path.find("old.hzpart") != std::string::npos) {
+            return hz::io::NativeFormat::documentFromJson(oldText, part);
+        }
+        if (path.find("failing.hzpart") != std::string::npos) {
+            part.setType(hz::doc::DocumentType::Part);
+            part.featureTree().addFeature(PrimitiveFeature::makeCylinder(5.0, 10.0));
+            part.featureTree().addFeature(std::make_unique<hz::doc::FilletFeature>(
+                std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag("nowhere")}, 0.5));
+            return true;
+        }
+        return false;
+    });
+    hz::doc::AssemblyDocument assembly;
+    place(assembly, "old.hzpart", {0, 0, 0});
+    place(assembly, "old.hzpart", {20, 0, 0});
+    place(assembly, "failing.hzpart", {40, 0, 0});
+
+    const hz::io::AssemblyStepExport gathered = hz::io::gatherAssemblyStep(assembly, manager);
+    EXPECT_EQ(gathered.occurrences.size(), 3u) << "written as they were built";
+    EXPECT_TRUE(gathered.unread.empty());
+    Document failing;
+    failing.setType(hz::doc::DocumentType::Part);
+    failing.featureTree().addFeature(PrimitiveFeature::makeCylinder(5.0, 10.0));
+    failing.featureTree().addFeature(std::make_unique<hz::doc::FilletFeature>(
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag("nowhere")}, 0.5));
+    ASSERT_FALSE(failing.rebuildModel());
+    // The old part's fillet, its edge not carried over, rounds nothing and fails too.
+    Document migrated;
+    ASSERT_TRUE(hz::io::NativeFormat::documentFromJson(oldText, migrated));
+    ASSERT_FALSE(migrated.rebuildModel());
+    const std::vector<std::string> expected{
+        "old.hzpart: feature 2 (Fillet): its reference to " + edge +
+            ", an edge it rounds, is not carried over (named the old way)",
+        "old.hzpart: written as built before feature 2: " + migrated.lastBuildMessage(),
+        "failing.hzpart: written as built before feature 2: " + failing.lastBuildMessage()};
+    EXPECT_EQ(gathered.changed, expected);
 }

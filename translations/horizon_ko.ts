@@ -2895,13 +2895,13 @@ Details are in the log:
     <message>
         <location line="+8"/>
         <location line="+5"/>
-        <location line="+303"/>
+        <location line="+312"/>
         <location line="+44"/>
         <source>Export %1</source>
         <translation type="unfinished">%1 내보내기</translation>
     </message>
     <message>
-        <location line="-346"/>
+        <location line="-355"/>
         <source>Horizon CAD does not write DWG files: give the file a name ending in %1.</source>
         <translation type="unfinished">Horizon CAD는 DWG 파일을 쓰지 않습니다. 파일 이름이 %1(으)로 끝나도록 하십시오.</translation>
     </message>
@@ -2922,7 +2922,7 @@ Details are in the log:
         <location line="-22"/>
         <location line="+63"/>
         <location line="+18"/>
-        <location line="+56"/>
+        <location line="+65"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+34"/>
@@ -2931,9 +2931,9 @@ Details are in the log:
         <translation type="unfinished">내보낼 수 없음</translation>
     </message>
     <message>
-        <location line="-342"/>
+        <location line="-351"/>
         <location line="+81"/>
-        <location line="+55"/>
+        <location line="+64"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+168"/>
@@ -2941,7 +2941,7 @@ Details are in the log:
         <translation type="unfinished">%1을(를) 내보냈습니다.</translation>
     </message>
     <message>
-        <location line="-336"/>
+        <location line="-345"/>
         <location line="+61"/>
         <source>STEP export writes an assembly&apos;s components; none of this one&apos;s parts can be read</source>
         <translation type="unfinished">STEP 내보내기는 어셈블리의 구성 요소를 기록합니다. 이 어셈블리의 부품을 하나도 읽을 수 없습니다</translation>
@@ -2967,37 +2967,47 @@ Details are in the log:
         <translation type="unfinished">STEP 내보내기가 취소됨: 아무것도 쓰지 않음</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+39"/>
         <source>Left out: &quot;%1&quot;: its part could not be read</source>
         <translation type="unfinished">생략됨: &quot;%1&quot;: 부품을 읽을 수 없습니다</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+127"/>
+        <location line="+135"/>
         <source>Left out: %1</source>
         <translation type="unfinished">생략됨: %1</translation>
     </message>
+    <message>
+        <location line="-132"/>
+        <source>Left out of a part: %1</source>
+        <translation type="unfinished">부품에서 생략됨: %1</translation>
+    </message>
     <message numerus="yes">
-        <location line="-119"/>
+        <location line="+8"/>
         <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
         <translation type="unfinished">
             <numerusform>곡면 %n개를 곡면 자체가 아닌 패싯으로 기록했습니다.</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+5"/>
+        <source>Some parts were written without what their reading or their build left out.</source>
+        <translation type="unfinished">일부 부품은 읽기 또는 재생성 과정에서 생략된 내용 없이 저장되었습니다.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Export STEP</source>
         <translation type="unfinished">STEP 내보내기</translation>
     </message>
     <message numerus="yes">
-        <location line="+1"/>
+        <location line="-8"/>
         <source>%n component(s) were not written.</source>
         <translation type="unfinished">
             <numerusform>구성 요소 %n개를 기록하지 않았습니다.</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+12"/>
         <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
         <translation type="unfinished">부품은 모델링한 그대로 정확합니다. 다른 시스템에서는 해당 면이 평평한 패싯으로 표시됩니다.</translation>
     </message>
@@ -5003,7 +5013,7 @@ begin building your part.</source>
         <translation type="unfinished">지원되는 모든 파일 (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD 도면 (*.hcad);;Horizon 부품 (*.hzpart);;Horizon 어셈블리 (*.hzasm);;Horizon 도면 시트 (*.hzdwg);;DXF 파일 (*.dxf);;DWG 파일 (*.dwg);;모든 파일 (*)</translation>
     </message>
     <message numerus="yes">
-        <location line="+486"/>
+        <location line="+492"/>
         <source>File saved; %n layer(s) under a name DXF allows.</source>
         <translation type="unfinished">
             <numerusform>파일을 저장했습니다. 레이어 %n개는 DXF에서 허용하는 이름으로 저장했습니다.</numerusform>
@@ -5020,9 +5030,19 @@ begin building your part.</source>
         <translation type="unfinished">그려지지 않음: %1</translation>
     </message>
     <message>
+        <location line="+3"/>
+        <source>Left out of a component&apos;s part: %1</source>
+        <translation type="unfinished">구성 요소의 부품에서 생략됨: %1</translation>
+    </message>
+    <message>
         <location line="+16"/>
         <source>What is not drawn is kept, and saving keeps it: it is drawn again should the part have its edges again.</source>
         <translation type="unfinished">그려지지 않은 항목은 보존되며, 저장해도 유지됩니다. 부품에 모서리가 다시 생기면 다시 그려집니다.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>What a component&apos;s part left out is the part&apos;s: saving the assembly keeps all its file holds, and the part says it when it is opened.</source>
+        <translation type="unfinished">구성 요소의 부품에서 생략된 내용은 부품의 것입니다. 어셈블리를 저장해도 해당 파일의 내용은 모두 유지되며, 부품을 열면 이를 알려 줍니다.</translation>
     </message>
     <message>
         <location line="+291"/>
@@ -5118,7 +5138,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 오차는 추정되지 않았습니다: 세분화 없이 한 번만 측정했습니다.</translation>
     </message>
     <message>
-        <location line="-2873"/>
+        <location line="-2888"/>
         <source>Radial</source>
         <translation type="unfinished">반지름</translation>
     </message>
@@ -5349,8 +5369,8 @@ Its error is not estimated: it was measured once, not refined.</source>
         <location line="+97"/>
         <location line="+3"/>
         <location line="+10"/>
-        <location line="+1174"/>
-        <location line="+530"/>
+        <location line="+1180"/>
+        <location line="+539"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5358,7 +5378,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">준비</translation>
     </message>
     <message>
-        <location line="-3421"/>
+        <location line="-3436"/>
         <source>Cancel</source>
         <translation type="unfinished">취소</translation>
     </message>
@@ -5379,12 +5399,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3057"/>
+        <location line="+3072"/>
         <source>None</source>
         <translation type="unfinished">없음</translation>
     </message>
     <message>
-        <location line="-3051"/>
+        <location line="-3066"/>
         <source>%1 selected</source>
         <translation>%1개 선택됨</translation>
     </message>
@@ -5687,9 +5707,9 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+41"/>
-        <location line="+42"/>
+        <location line="+46"/>
         <location line="+13"/>
-        <location line="+159"/>
+        <location line="+161"/>
         <location line="+36"/>
         <location line="+71"/>
         <location line="+6"/>
@@ -5698,19 +5718,19 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">열 수 없음</translation>
     </message>
     <message>
-        <location line="-310"/>
+        <location line="-315"/>
         <source>Assembly</source>
         <translation type="unfinished">어셈블리</translation>
     </message>
     <message>
-        <location line="+22"/>
-        <location line="+180"/>
+        <location line="+25"/>
+        <location line="+182"/>
         <source>Drawing</source>
         <translation type="unfinished">도면</translation>
     </message>
     <message>
-        <location line="-166"/>
-        <location line="+166"/>
+        <location line="-168"/>
+        <location line="+168"/>
         <source>Document</source>
         <translation type="unfinished">문서</translation>
     </message>
@@ -5868,12 +5888,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+25"/>
-        <location line="+16"/>
+        <location line="+19"/>
         <source>&quot;%1&quot;: %2</source>
         <translation type="unfinished">&quot;%1&quot;: %2</translation>
     </message>
     <message>
-        <location line="-10"/>
+        <location line="-13"/>
         <source>Left out: %1</source>
         <translation type="unfinished">생략됨: %1</translation>
     </message>
@@ -5883,7 +5903,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">근사 처리됨: %1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+8"/>
         <source>Converted: %1</source>
         <translation type="unfinished">변환됨: %1</translation>
     </message>
@@ -5903,7 +5923,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">생략된 항목은 문서에 포함되지 않으며, 저장해도 보존되지 않습니다.</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+46"/>
         <source>&quot;%1&quot; was changed by another program: close it and open it again to see the change</source>
         <translation type="unfinished">&quot;%1&quot;이(가) 다른 프로그램에서 변경되었습니다: 변경 내용을 보려면 닫았다가 다시 여십시오</translation>
     </message>
@@ -6311,12 +6331,12 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">이상적</translation>
     </message>
     <message>
-        <location line="-3769"/>
+        <location line="-3784"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">계산할 수 없습니다.</translation>
     </message>
     <message>
-        <location line="+3790"/>
+        <location line="+3805"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">질량 특성을 이미 측정하고 있습니다</translation>
     </message>
@@ -6492,7 +6512,7 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">다시 빌드가 취소되었습니다: 모델은 마지막 변경 전 상태입니다.</translation>
     </message>
     <message>
-        <location line="-3437"/>
+        <location line="-3452"/>
         <source>0 selected</source>
         <translation>0개 선택됨</translation>
     </message>

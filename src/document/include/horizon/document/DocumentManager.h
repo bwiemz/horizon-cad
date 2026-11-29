@@ -141,6 +141,15 @@ public:
                           const std::string& assemblyDir = {}, std::string* why = nullptr,
                           const std::vector<std::string>& within = {});
 
+    /// What the parts @p assembly places left out when they were read for its components
+    /// (Document::leftOut of the part as resolveComponent read and built it: its migration's
+    /// lines, and its first exact build's failure; the final review's A-I1), each line
+    /// `component '<name>' (<file>): <line>`, a subassembly's components as `<sub>/<name>`, each
+    /// once. Unsuppressed components resolved so far; one whose geometry came from its
+    /// tessellation cache was not read, and has none. The assembly's own file loses nothing by
+    /// them: said when it opens, but no reason to keep it from being saved over that file.
+    std::vector<std::string> componentsLeftOut(const AssemblyDocument& assembly) const;
+
     /// Read the part at @p path into @p into, a document of the caller's own:
     /// not registered, not kept, not built, and nothing a component holds
     /// changed. For an export of an assembly, which builds a copy of each part
@@ -231,6 +240,9 @@ private:
     std::map<std::string, std::filesystem::file_time_type> m_watchedFiles;
     /// The files components were resolved from: never unwatched.
     std::set<std::string> m_placedFiles;
+    /// By canonical path: what the part a component's geometry was last had from left out
+    /// (Document::leftOut, read and built for it; componentsLeftOut).
+    std::map<std::string, std::vector<std::string>> m_partsLeftOut;
     /// In resolving one component: how deep in its subassemblies, and how
     /// many of them have been read (kMaxSubassemblyLoads).
     int m_subassemblyDepth = 0;

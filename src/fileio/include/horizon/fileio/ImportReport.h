@@ -20,8 +20,15 @@ struct ImportReport {
     /// its file keep them, so saving over the file loses nothing: said, but
     /// no reason to keep the document from being saved over it.
     std::vector<std::string> notDrawn;
+    /// What a component's part left out when it was read for an assembly (its migration's lines,
+    /// its first exact build's failure; DocumentManager::componentsLeftOut), each after the
+    /// component's name. The part's, not the assembly's: the assembly and its file lose nothing
+    /// by them, so they are said, but are no reason to keep it from being saved over its file.
+    std::vector<std::string> ofComponents;
 
-    bool empty() const { return skipped.empty() && approximated.empty() && notDrawn.empty(); }
+    bool empty() const {
+        return skipped.empty() && approximated.empty() && notDrawn.empty() && ofComponents.empty();
+    }
 
     /// "2 items were left out, and 1 was approximated."
     std::string summary() const {
@@ -39,6 +46,12 @@ struct ImportReport {
         if (!notDrawn.empty()) {
             if (!text.empty()) text += ", and ";
             text += count(notDrawn.size(), "item is", "items are") + " not drawn";
+        }
+        if (!ofComponents.empty()) {
+            if (!text.empty()) text += ", and ";
+            text += count(ofComponents.size(), "item of a component's part was",
+                          "items of components' parts were") +
+                    " left out";
         }
         return text.empty() ? text : text + ".";
     }

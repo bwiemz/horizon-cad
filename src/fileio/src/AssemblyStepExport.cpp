@@ -4,6 +4,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "horizon/document/AssemblyDocument.h"
@@ -27,6 +28,11 @@ std::string partFile(const doc::ComponentInstance& comp, const std::string& dir)
     return path.lexically_normal().string();
 }
 
+/// A part written as its build left it, which failed at feature @p index (from 0) saying @p why.
+std::string builtBefore(int index, const std::string& why) {
+    return "written as built before feature " + std::to_string(index + 1) + ": " + why;
+}
+
 /// What @p comp's part, in @p file, is written from (AssemblyStepJob::Source), added to
 /// @p sources; none where it cannot be read. The part open (the component's, or a tab's), built
 /// as it is written (not needsBuild: a tab's, with its counterpart, or one with none by design),
@@ -38,12 +44,18 @@ std::optional<std::size_t> readSource(const doc::ComponentInstance& comp, const 
                                       doc::DocumentManager& documents,
                                       std::vector<AssemblyStepJob::Source>& sources) {
     AssemblyStepJob::Source source;
+    source.file = fs::path(file).filename().string();
     const std::shared_ptr<doc::Document> open =
         comp.resolvedPart ? comp.resolvedPart : documents.findByPath(file);
     if (open && !open->needsBuild()) {
         source.ready = open->sharedExactSolid();
         if (!source.ready && open->solid() != nullptr) {
             source.ready = model::Pattern::transformed(*open->solid(), math::Mat4::identity());
+        }
+        source.said = open->leftOut();
+        if (open->failedFeatureIndex() >= 0) {
+            source.said.push_back(
+                builtBefore(open->failedFeatureIndex(), open->lastBuildMessage()));
         }
     } else if (open) {
         SharedImports imports;
@@ -53,9 +65,13 @@ std::optional<std::size_t> readSource(const doc::ComponentInstance& comp, const 
             source.copy = std::move(copy);
             source.previous = open->exactCounterpart();
         }
+        source.said = open->leftOut();
     } else {
         auto copy = std::make_shared<doc::Document>();
-        if (documents.readPart(file, *copy)) source.copy = std::move(copy);
+        if (documents.readPart(file, *copy)) {
+            source.said = copy->leftOut();  // its read's, before its build adds its own
+            source.copy = std::move(copy);
+        }
     }
     if (!source.ready && !source.copy) return std::nullopt;
     sources.push_back(std::move(source));
@@ -143,6 +159,9 @@ AssemblyStepExport finishAssemblyStep(AssemblyStepJob job, const std::atomic<boo
         doc::BuildOptions options;
         options.previous = source.previous;
         copy.applyBuild(copy.buildWithDiagnostics(nullptr, options));
+        if (copy.failedFeatureIndex() >= 0) {
+            source.said.push_back(builtBefore(copy.failedFeatureIndex(), copy.lastBuildMessage()));
+        }
         if (auto exact = copy.sharedExactSolid()) {
             solids[k] = std::move(exact);
         } else if (copy.solid() != nullptr) {
@@ -151,6 +170,10 @@ AssemblyStepExport finishAssemblyStep(AssemblyStepJob job, const std::atomic<boo
     }
     AssemblyStepExport out;
     out.unread = std::move(job.unread);
+    for (const AssemblyStepJob::Source& source : job.sources) {
+        for (const std::string& line : source.said)
+            out.changed.push_back(source.file + ": " + line);
+    }
     // Each part, mirrored as its components are; one that cannot be had is left out.
     std::vector<std::optional<std::size_t>> written(job.parts.size());
     for (std::size_t p = 0; p < job.parts.size(); ++p) {

@@ -169,10 +169,13 @@ private:
     void writeAssemblyStep(const QString& fileName, const QString& title,
                            const io::AssemblyStepExport& gathered);
     /// What a STEP export could not write as asked: the curved faces kept in
-    /// facets, and the components left out (@p unread, whose parts could
-    /// not be read, and those in @p report).
+    /// facets, the components left out (@p unread, whose parts could
+    /// not be read, and those in @p report), and what a part written lost
+    /// on the way (@p changed: its read's left-out lines, a build that
+    /// failed; AssemblyStepExport::changed).
     void showStepExportReport(const io::StepWriteReport& report,
-                              const std::vector<std::string>& unread = {});
+                              const std::vector<std::string>& unread = {},
+                              const std::vector<std::string>& changed = {});
 
     WorkbenchHost& m_host;
     AssemblyWorkbench& m_assemblies;

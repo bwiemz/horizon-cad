@@ -2287,12 +2287,16 @@ bool MainWindow::openPath(const QString& fileName) {
         io::ImportReport report;
         report.skipped = assembly->leftOut();
         const bool readInPart = assembly->readInPart();
+        const std::shared_ptr<doc::AssemblyDocument> shown = assembly;
         // Saved assemblies come back positioned by their mates: modified, if
         // that moved anything, so the placing can be saved.
         if (m_assemblies->placeOnOpen(*assembly)) assembly->setDirty(true);
         auto backing = m_docManager.newDocument(doc::DocumentType::Assembly);
         addDocumentTab(std::move(backing), std::move(assembly),
                        tabTitleForPath(path, tr("Assembly")));
+        // And what its components' parts, read to place, mate and draw them (by the tab's scene,
+        // just built), left out: theirs, said, not the assembly's (the final review's A-I1).
+        report.ofComponents = m_docManager.componentsLeftOut(*shown);
         showImportReport(QFileInfo(fileName).fileName(), report, readInPart);
         RecentFiles::add(fileName);
         return true;
@@ -2879,6 +2883,9 @@ void MainWindow::showImportReport(const QString& file, const io::ImportReport& r
     for (const auto& item : report.notDrawn) {
         lines << tr("Not drawn: %1").arg(QString::fromStdString(item));
     }
+    for (const auto& item : report.ofComponents) {
+        lines << tr("Left out of a component's part: %1").arg(QString::fromStdString(item));
+    }
     for (const auto& item : converted) lines << tr("Converted: %1").arg(item);
     QMessageBox box(QMessageBox::Warning, tr("Not Everything Was Read"),
                     tr("\"%1\": %2").arg(file, QString::fromStdString(report.summary())),
@@ -2896,6 +2903,12 @@ void MainWindow::showImportReport(const QString& file, const io::ImportReport& r
         said << tr(
             "What is not drawn is kept, and saving keeps it: it is drawn again should the "
             "part have its edges again.");
+    }
+    // A component's part's, not the assembly's: saving the assembly loses nothing (A-I1).
+    if (!report.ofComponents.empty()) {
+        said << tr(
+            "What a component's part left out is the part's: saving the assembly keeps all its "
+            "file holds, and the part says it when it is opened.");
     }
     box.setInformativeText(said.join(QLatin1Char(' ')));
     box.setDetailedText(lines.join(QLatin1Char('\n')));

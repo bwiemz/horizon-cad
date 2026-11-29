@@ -29,6 +29,11 @@ struct AssemblyStepExport {
     std::vector<StepWritePart> parts;
     std::vector<StepOccurrence> occurrences;
     std::vector<std::string> unread;
+    /// What a part written lost on the way (the final review's A-I1), by its file, in the order
+    /// the parts were read: what its read left out (Document::leftOut: an old part's migration,
+    /// "<file>: <line>"), and a build that failed, "<file>: written as built before feature <n>:
+    /// <why>". A part is written as it was read and built; this says what that left out.
+    std::vector<std::string> changed;
     /// The solids `parts` writes, the export's own: a part's counterpart,
     /// shared (it is never changed), a copy's, or a mirror made of one. None
     /// is the solid of a part an assembly places, which the window may build
@@ -55,6 +60,10 @@ struct AssemblyStepJob {
         /// The part's counterpart, reused by the copy's build where it was
         /// made from the exact part the copy has.
         std::shared_ptr<const doc::ExactCounterpart> previous;
+        /// Its file's name, and what the part's read left out and (where it is built already)
+        /// its build's failure: AssemblyStepExport::changed's, as the copy's build adds to it.
+        std::string file;
+        std::vector<std::string> said;
     };
     /// One part written: its file's source, mirrored or not, by its name.
     struct Part {
