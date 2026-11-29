@@ -669,7 +669,9 @@ a user can see. Each is several PRs.
    an interference's reason, the exact note's kind translated, exact mass
    off the GUI thread, STL and glTF from the kept mesh where it was made at
    their tolerance); a dense face's mass budget and the thin part's floor,
-   which the dialog now states; and the speed of opening old parts (below).
+   where the dialog now gives the accuracy reached ("its volume and area to
+   within" so much) rather than plain "Exact"; and the speed of opening old
+   parts (below).
    Settled otherwise:
    - mixed solids go to stage 5 (below): a part is exact only while every
      body is, so this stage makes none;
@@ -729,9 +731,10 @@ a user can see. Each is several PRs.
      B-spline face is cut by its largest curvature throughout.
    - No ctest takes over 60 s; the slowest takes 37 s. 3,109 tests pass; 20
      skip here, 10 that need a GL context and 10 a comma-decimal locale.
-   - *Regression list,* 3 shape classes refused and 1 shown from its facets:
-     what master built and stage 3 does not, each with its reason (anti-goal
-     "failures nobody tracks"). Master is the commit just before stage 3,
+   - *Regression list,* 3 shape classes refused and 1 shown from its facets,
+     a sheet refused at a scale master drew at, two classes of a sheet's
+     dimension lost, and one known slow case: what master built and stage 3
+     does not, each with its reason (anti-goal "failures nobody tracks"). Master is the commit just before stage 3,
      `6e822892` (Ruling 42). The regression set, run on both:
      - every test: master's 2,897 against the branch's 3,109. None of
        master's was dropped or changed for a refusal. The four it no longer
@@ -797,6 +800,28 @@ a user can see. Each is several PRs.
        exact counterpart is dropped with why. A cone's apex and a lemon's
        tip still mesh. Carried to stage 6 with cusp meshing.
 
+     A sheet refused (the final review's I2):
+     - *A sheet whose scale would cut a curved face of an exact part into
+       more than 640,000 facets* (`DrawingDocumentIO::kMostFacetsPerFace`,
+       four times an import's grid), about 500:1 for a 100 mm torus, is not
+       opened. It says which face, how many facets and the chord tolerance:
+       "face <tag> would be cut into <u> by <v> facets, more than the 640000
+       a face may be: a chord tolerance of <t> is too fine for it". Master
+       drew it from its faceted part. A torus filling an A0 sheet at 0.01 mm
+       a chord is about a fifth of the budget, and the copy is never cut
+       finer than the part's model resolution. Before the budget, a file's
+       scale (up to just under 1e6) cut a torus 4096 by 4096 and the app ran
+       out of memory with no reason given
+       (`DrawingExact.ASheetAtAMillionToOneSaysWhyWithinASecond`). A
+       feature's own faceted copy keeps master's counts, with no budget.
+
+     A known slow case (Task 6; the final review's T17-I1):
+     - *A very thin partial revolve of a face reaching the axis,* a 0.01 rad
+       lemon slice: the read point meshes it into about 200,000 triangles,
+       about 23 s in Debug, with no budget to stop it. It builds; it is slow
+       to show. Carried to stage 6 with cusp meshing: the mesher's grading,
+       or a fail-fast budget with a reason.
+
      *The faceted copy is master's own construction* wherever master's
      construction of the body was one construction (Ruling 44). That holds for
      primitives, a single loop's extrude and revolve, a hole's tool and a
@@ -833,12 +858,31 @@ a user can see. Each is several PRs.
        for a part of the bridge's facet of that name, the same facet uncut.
      - *Names that are new:* sheet metal's (Ruling 28).
      - *Seam chords, renamed and not reported.* An exact seam (a sphere's
-       meridian, a torus's circles) takes master's name for its first chord,
-       and its chords are `<that name>/chord:<k>` (Ruling 18). A grid line
-       inside a curved face keeps master's name, unless that name is now an
-       exact seam's; then it is numbered past the names taken (Ruling 45).
-       The migration does not report these: nothing refers to a smooth grid
-       line, since fillets and chamfers work between flat faces (Ruling 18).
+       meridian, a torus's circles, a revolved arc's seam) takes master's
+       name for its first chord, and that chord keeps it: a saved reference
+       to it still finds that one chord, as on master, not the whole seam
+       (Ruling 51; `Migration.ABlendOnASeamsFirstChordStaysOnThatChord`). The
+       chords after it are `<that name>/chord:<k>` (Ruling 18), and master's
+       names for them are gone: a reference to one fails at the first build,
+       saying so. A grid line inside a curved face keeps master's name,
+       unless that name is now an exact seam's; then it is numbered past the
+       names taken (Ruling 45). A pick of the seam names that first chord,
+       so a fillet or chamfer made from it is on that chord alone, as
+       master's pick of it was.
+     - *A sheet's dimension on a face's outline* (the final review's A-I2).
+       A sheet of an exact part names the lines inside a face
+       `<face>/line:<n>/of:<m>/at:<k>` (Rulings 31, 34 and 36), so a
+       dimension on a cylinder's outline is lost after a change of the
+       sheet's scale, or after an edit that cuts the face into another
+       number of lines (its radius). Master kept it: its 32-sided part's
+       `<face>/seam:<n>` stayed at the same angle through both. It is said,
+       "on <face>'s outline, which this sheet now draws at another place
+       (its scale, or the face's size, changed): place it again", and never
+       measured on another line. Carried to stage 7.
+     - *An old sheet's dimension on a line between a faceted part's facets,*
+       `<face>/seam:<n>`, is lost once, at migration (Ruling 31): "on a line
+       between <face>'s facets, which a sheet of the exact part does not
+       draw: place it again". Carried to stage 7.
      - A part file of format 31 or older has its cached mesh, master's
        facets, left unread: an assembly reads and builds the part instead.
      - A primitive whose dimensions master refused is refused as before,
