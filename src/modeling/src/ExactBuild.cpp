@@ -34,6 +34,9 @@ ExactAndBridge buildWithBridge(const ExactBuilder& build, const FacetResolution&
         std::unique_ptr<topo::Solid> made;
         try {
             made = own(why);
+            // Named inside the try: what it throws (a bad_alloc, realistically) is said with the
+            // prefix too, not let out bare (the final review's K M3).
+            if (made) nameAsMastersNamed(*made, *exact);
         } catch (const std::exception& e) {
             made.reset();
             why = e.what();
@@ -42,7 +45,6 @@ ExactAndBridge buildWithBridge(const ExactBuilder& build, const FacetResolution&
             if (reason) *reason = "its faceted copy could not be built as master built it: " + why;
             return out;
         }
-        nameAsMastersNamed(*made, *exact);
         out.exact = std::move(exact);
         out.faceted = std::move(made);
         return out;
