@@ -716,7 +716,11 @@ bool DrawingDocumentIO::load(const std::string& path, DrawingDocumentSpec& outSp
         return fail("its part \"" + spec.partPath + "\" could not be read: " + partError);
     }
     if (!partDoc.rebuildModel() || partDoc.solid() == nullptr) {
-        return fail("its part \"" + spec.partPath + "\" did not rebuild");
+        // Why, where the build says (the final review's A M4): a part migrated to format 32 can
+        // fail on any refusal of the regression list.
+        const std::string& why = partDoc.lastBuildMessage();
+        return fail("its part \"" + spec.partPath + "\" did not rebuild" +
+                    (why.empty() ? std::string() : ": " + why));
     }
     const std::vector<HoleNote> holes = holesOf(partDoc);
     // An exact part is drawn from its exact faces, cut for the sheet's largest scale (stage 3); a

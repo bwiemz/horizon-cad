@@ -285,7 +285,11 @@ const doc::Document* DrawingWorkbench::partDocument(const std::string& path, doc
         return nullptr;
     }
     if (!holder.rebuildModel() || holder.solid() == nullptr) {
-        if (error != nullptr) *error = "its part did not rebuild";
+        // Why, where the build says (the final review's A M4).
+        if (error != nullptr) {
+            const std::string& why = holder.lastBuildMessage();
+            *error = "its part did not rebuild" + (why.empty() ? std::string() : ": " + why);
+        }
         return nullptr;
     }
     return &holder;

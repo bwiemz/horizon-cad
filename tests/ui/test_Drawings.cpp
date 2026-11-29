@@ -436,6 +436,39 @@ void addDetailOfFront(MainWindow& w, const hz::model::DrawingView& front, const 
 
 }  // namespace
 
+// The final review's A M4: a sheet whose part does not rebuild (a fillet on an edge the part has
+// not) is not opened, and the window says why: the build's own message, not only "did not
+// rebuild".
+TEST(DrawingsTest, ASheetWhosePartDoesNotRebuildSaysWhy) {
+    QTemporaryDir dir;
+    const QString partFile = dir.filePath(QStringLiteral("failing.hzpart"));
+    std::string why;
+    {
+        hz::doc::Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        part.featureTree().addFeature(hz::doc::PrimitiveFeature::makeBox(4.0, 3.0, 2.0));
+        part.featureTree().addFeature(std::make_unique<hz::doc::FilletFeature>(
+            std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag("nowhere")}, 0.5));
+        ASSERT_FALSE(part.rebuildModel());
+        why = part.lastBuildMessage();
+        ASSERT_FALSE(why.empty());
+        ASSERT_TRUE(hz::io::NativeFormat::save(partFile.toStdString(), part));
+    }
+    hz::io::DrawingDocumentSpec spec;
+    spec.partPath = partFile.toStdString();
+    const QString file = dir.filePath(QStringLiteral("failing.hzdwg"));
+    ASSERT_TRUE(hz::io::DrawingDocumentIO::save(file.toStdString(), spec));
+
+    MainWindow w;
+    hz::test::DialogResponder error(QMessageBox::Ok, QStringLiteral("Error"));
+    EXPECT_FALSE(w.openPath(file));
+    error.waitForDialog(5000);
+    ASSERT_TRUE(error.seen()) << "the sheet that does not open says so";
+    EXPECT_TRUE(error.text().contains(QStringLiteral("Its part did not rebuild: ") +
+                                      QString::fromStdString(why)))
+        << error.text().toStdString();
+}
+
 // Stage 3 (Task 12, Ruling 41): a sheet whose dimension names an edge the part no longer has
 // says so when it opens, whatever its file's age, in the report's own "Not drawn" lines. Its file
 // keeps the dimension, to be drawn again should the part have its edge again, so saving over it

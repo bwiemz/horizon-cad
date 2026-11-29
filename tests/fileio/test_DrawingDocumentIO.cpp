@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
@@ -86,6 +87,38 @@ TEST(DrawingDocumentIOTest, MissingPartReferenceFailsToLoad) {
     EXPECT_FALSE(DrawingDocumentIO::load(dwgPath, loadedSpec, drawing));
 
     std::remove(dwgPath.c_str());
+}
+
+// The final review's A M4: a sheet whose part does not rebuild (here a fillet on an edge the part
+// has not; a part migrated to format 32 can fail so on any refusal of the regression list) is not
+// opened, and says why: the build's own message, after "did not rebuild".
+TEST(DrawingDocumentIOTest, ASheetWhosePartDoesNotRebuildSaysWhy) {
+    const std::string partPath = tempPath("hz_test_dwg_failing_part.hzpart");
+    std::string why;
+    {
+        Document part;
+        part.setType(DocumentType::Part);
+        part.featureTree().addFeature(PrimitiveFeature::makeBox(4.0, 3.0, 2.0));
+        part.featureTree().addFeature(std::make_unique<hz::doc::FilletFeature>(
+            std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag("nowhere")}, 0.5));
+        ASSERT_FALSE(part.rebuildModel());
+        why = part.lastBuildMessage();
+        ASSERT_FALSE(why.empty());
+        ASSERT_TRUE(NativeFormat::save(partPath, part));
+    }
+    const std::string dwgPath = tempPath("hz_test_drawing_failing.hzdwg");
+    DrawingDocumentSpec spec;
+    spec.partPath = partPath;
+    ASSERT_TRUE(DrawingDocumentIO::save(dwgPath, spec));
+
+    DrawingDocumentSpec loadedSpec;
+    Drawing drawing;
+    std::string error;
+    EXPECT_FALSE(DrawingDocumentIO::load(dwgPath, loadedSpec, drawing, &error));
+    EXPECT_EQ(error, "its part \"" + partPath + "\" did not rebuild: " + why);
+
+    std::remove(dwgPath.c_str());
+    std::remove(partPath.c_str());
 }
 
 // ---------------------------------------------------------------------------
