@@ -894,29 +894,32 @@ std::vector<std::string> DrawingDocumentIO::notDrawnOf(const std::vector<std::st
 namespace {
 
 /// Why @p edge, a name build() found no edge of in @p solid, is not drawn, where that is not that
-/// the part no longer has it (the final review's A-I2): a line inside a face @p solid has. Empty
-/// otherwise.
+/// the part no longer has it (the final review's A-I2): a line inside a face of a sheet's copy of
+/// an exact part. Such a copy names a face's lines `<face>/line:...` (nameForSheet), so a `/line:`
+/// name lost there is the face's outline drawn at another place, and a faceted part's
+/// `<face>/seam:<n>` is a line the copy does not draw. A faceted part's sheet names its lines
+/// `<face>/seam:<n>` and draws them: a name of either kind lost there is an edge the part no
+/// longer has, and is given no reason here (Ruling 54, the re-review's m1). Empty otherwise.
 std::string whyNotDrawn(const topo::Solid& solid, const std::string& edge) {
-    for (const auto& [mark, why] :
-         {std::pair<const char*, const char*>{
-              "/line:",
-              "'s outline, which this sheet now draws at another place (its scale, or the face's "
-              "size, changed): place it again"},
-          std::pair<const char*, const char*>{
-              "/seam:",
-              "'s facets, which a sheet of the exact part does not draw: place it again"}}) {
-        const std::size_t at = edge.find(mark);
-        if (at == std::string::npos || at == 0) continue;
-        const std::string face = edge.substr(0, at);
-        const bool has =
-            std::any_of(solid.faces().begin(), solid.faces().end(), [&face](const topo::Face& f) {
-                return f.alive && model::logicalFace(f.topoId.tag()) == face;
-            });
-        if (!has) return {};
-        return std::string(mark) == "/line:" ? "on " + face + why
-                                             : "on a line between " + face + why;
+    bool outline = true;
+    std::size_t at = edge.find("/line:");
+    if (at == std::string::npos) {
+        outline = false;
+        at = edge.find("/seam:");
     }
-    return {};
+    if (at == std::string::npos || at == 0) return {};
+    const std::string face = edge.substr(0, at);
+    const std::string lines = face + "/line:";
+    const bool copyOfExact = std::any_of(
+        solid.edges().begin(), solid.edges().end(),
+        [&lines](const topo::Edge& e) { return e.alive && e.topoId.tag().rfind(lines, 0) == 0; });
+    if (!copyOfExact) return {};
+    return outline ? "on " + face +
+                         "'s outline, which this sheet now draws at another place (its scale, or "
+                         "the face's size, changed): place it again"
+                   : "on a line between " + face +
+                         "'s facets, which a sheet of the exact part does not draw: place it "
+                         "again";
 }
 
 }  // namespace

@@ -299,6 +299,57 @@ TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
     EXPECT_EQ(drawn, masters);
 }
 
+// Ruling 54 (the re-review's m1): a part with no exact part (a cut leaves it faceted) is drawn from
+// its faceted solid, whose lines between facets are `<face>/seam:<n>`, and its sheet draws them. A
+// length on its side's last seam, lost after its `segments` are lowered (that seam is gone), is
+// said to be on an edge the part no longer has, not on "a line between primitive_1/side's facets,
+// which a sheet of the exact part does not draw": that is an exact part's sheet's reason.
+TEST(DrawingExact, ALostLineOfAFacetedPartsSheetIsNotGivenTheExactPartsReason) {
+    const TempFolder folder("seam");
+    const std::string path = folder.file("cut.hzpart");
+    Document part;
+    part.featureTree().addFeature(cylinder(32));
+    auto sketch = std::make_shared<hz::doc::Sketch>();
+    const auto line = [&sketch](Vec2 a, Vec2 b) {
+        sketch->addEntity(std::make_shared<hz::draft::DraftLine>(a, b));
+    };
+    line({0, -60}, {60, -60});
+    line({60, -60}, {60, 60});
+    line({60, 60}, {0, 60});
+    line({0, 60}, {0, -60});
+    part.addSketch(sketch);
+    auto slab = std::make_unique<hz::doc::ExtrudeFeature>(sketch, Vec3(0, 0, 1), 20.0);
+    slab->setOperation(hz::doc::BodyOperation::Cut);
+    part.featureTree().addFeature(std::move(slab));
+    savePart(path, part);
+    ASSERT_EQ(part.exactSolid(), nullptr) << "a cut leaves the part faceted";
+
+    // The side's seam of the highest number, which 8 segments do not make.
+    std::string last;
+    int highest = -1;
+    const std::string prefix = "primitive_1/side/seam:";
+    for (const auto& e : part.solid()->edges()) {
+        const std::string& tag = e.topoId.tag();
+        if (tag.rfind(prefix, 0) != 0) continue;
+        const int n = std::stoi(tag.substr(prefix.size()));
+        if (n > highest) {
+            highest = n;
+            last = tag;
+        }
+    }
+    ASSERT_GT(highest, 8) << last;
+    DrawingDocumentSpec spec;
+    spec.views = DrawingDocumentIO::viewsOf(loadSheet(folder, path, standardSheet(1.0)));
+    spec.views[0].dimensions.push_back({last, hz::io::DrawingDimensionSpec::Kind::Length});
+    EXPECT_TRUE(notDrawnOn(folder, path, spec).empty()) << "found while the part has it";
+
+    ASSERT_TRUE(part.featureTree().feature(0)->setParameter("segments", 8));
+    savePart(path, part);
+    ASSERT_EQ(part.exactSolid(), nullptr);
+    EXPECT_EQ(notDrawnOn(folder, path, spec),
+              std::vector<std::string>{"view 1: a length on an edge the part no longer has"});
+}
+
 // A radius dimension on the rim, saved by its logical name, finds the rim on the copy and reads
 // 50.000: the circle the rim's chords record, not a chord.
 TEST(DrawingExact, ARadiusDimensionIsExact) {
