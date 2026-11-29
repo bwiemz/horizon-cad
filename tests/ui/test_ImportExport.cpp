@@ -14,6 +14,7 @@
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <fstream>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -40,6 +41,7 @@
 #include "horizon/topology/TopologyID.h"
 #include "horizon/ui/DwgImport.h"
 #include "horizon/ui/MainWindow.h"
+#include "horizon/ui/ViewportWidget.h"
 
 using hz::math::Vec2;
 using hz::test::DialogResponder;
@@ -864,6 +866,20 @@ TEST(ImportExport, AFirstBuildOnAWorkerIsNotAppliedAfterTheOneSaveMade) {
     EXPECT_EQ(part.builds(), 1u) << "no build applied after Save's";
     EXPECT_EQ(part.solid(), saved);
     EXPECT_TRUE(report.seen());
+    // And shown, as the worker's build would have been (Ruling 54: it was not, the viewport left
+    // empty and the failed fillet unmarked until a tab switch or an edit): the part drawn, and the
+    // feature that failed marked in the tree.
+    auto* view = w.findChild<hz::ui::ViewportWidget*>();
+    ASSERT_NE(view, nullptr);
+    EXPECT_FALSE(view->sceneGraph().collectVisibleMeshNodes().empty()) << "the part is drawn";
+    ASSERT_GE(part.failedFeatureIndex(), 0) << "its fillet fails on the edge it names";
+    auto* panel = w.findChild<QWidget*>(QStringLiteral("FeatureTreePanel"));
+    ASSERT_NE(panel, nullptr);
+    auto* tree = panel->findChild<QTreeWidget*>();
+    ASSERT_NE(tree, nullptr);
+    ASSERT_GT(tree->topLevelItemCount(), part.failedFeatureIndex());
+    EXPECT_EQ(tree->topLevelItem(part.failedFeatureIndex())->text(1), QStringLiteral("FAILED"))
+        << "the feature that failed is marked";
 }
 
 // Save As while a migrated part's first build is still to come builds it first, before it asks

@@ -2763,10 +2763,19 @@ void MainWindow::settleFirstBuild() {
         m_statusPrompt->setText(tr("Ready"));
         updateBusyIndicator();
     }
+    QElapsedTimer clock;
+    clock.start();
     const std::size_t before = m_document->leftOut().size();
     m_document->rebuildModel();
-    if (DocTab* tab = activeTab()) tab->modelStale = false;
+    if (DocTab* tab = activeTab()) {
+        tab->lastBuildMs = clock.elapsed();
+        tab->modelStale = false;
+    }
     noteBuildLeftOut(*m_document, before);
+    // Shown, as the worker's build would have been once applied (onRebuildFinished): the feature
+    // tree, a feature that failed marked, and the scene (Ruling 54: the viewport stayed empty).
+    // The document is the active one: settleFirstBuild builds m_document.
+    showBuildResult();
     // A report held for that first build is said now that none is to come.
     if (reportsHeld()) {
         QMetaObject::invokeMethod(this, &MainWindow::showHeldReports, Qt::QueuedConnection);
