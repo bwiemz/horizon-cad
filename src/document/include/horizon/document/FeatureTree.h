@@ -152,9 +152,11 @@ public:
         return {executeIn(context, std::move(inputSolid), reason), nullptr};
     }
 
-    /// Master's faceting rule for this feature: how finely its faceted construction cut its
-    /// curves, and so how finely the bridge cuts its exact body, for master's facet, edge and
-    /// vertex counts. By default FacetResolution's own.
+    /// Master's faceting rule for this feature, for the migration's report: how finely master's
+    /// faceted construction cut its curves, which io::migrateToExact reads to say a feature drawn
+    /// with few chords before is round now. Since Rulings 44 and 45 nothing builds by it: a
+    /// converted feature's faceted body is master's own construction, and no copy is cut from its
+    /// exact body to name it. By default FacetResolution's own.
     virtual model::FacetResolution facetResolution() const { return {}; }
 
     /// The sketches it is made from (Phase 157). Before it builds the

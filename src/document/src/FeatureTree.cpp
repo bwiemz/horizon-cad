@@ -1465,39 +1465,12 @@ FeatureOutput PrimitiveFeature::executeWithExact(const BuildContext& /*context*/
         model::nameEdgesLogically(*exact);
         return exact;
     };
-    // Numbered as master's faceted primitive numbered the same places (Ruling 21): a box names
-    // nothing by number.
-    const auto masters = [&] {
-        std::vector<model::SolidSewer::InputFace> soup;
-        const char* curvedSide = "side";
-        const int n = segments();
-        switch (m_kind) {
-            case Kind::Box:
-                break;
-            case Kind::Cylinder:
-                soup = model::PrimitiveFactory::cylinderFaces(m_p0, m_p1, n);
-                curvedSide = "cylinder/side";
-                break;
-            case Kind::Sphere:
-                soup = model::PrimitiveFactory::sphereFaces(m_p0, n);
-                curvedSide = "sphere/band";
-                break;
-            case Kind::Cone:
-                soup = model::PrimitiveFactory::coneFaces(m_p0, m_p1, m_p2, n);
-                curvedSide = "cone/side";
-                break;
-            case Kind::Torus:
-                soup = model::PrimitiveFactory::torusFaces(m_p0, m_p1, n);
-                curvedSide = "torus/patch";
-                break;
-        }
-        return model::mastersFacets(soup, curvedSide, featureID(),
-                                    isPlaced() ? placement() : math::Mat4::identity());
-    };
     // The faceted body is master's own primitive, as its Stable path built, named and placed it,
     // named as the bridge names the same places (Ruling 44).
+    // No copy is cut for its names (Ruling 45), so no resolution or description of master's
+    // primitive is read.
     const auto own = [this](std::string& why) { return facetedAsMaster(&why); };
-    auto built = model::buildWithBridge(build, facetResolution(), masters, reason, own);
+    auto built = model::buildWithBridge(build, {}, {}, reason, own);
     out.faceted = std::move(built.faceted);
     out.exact = std::move(built.exact);
     return out;
@@ -2329,9 +2302,6 @@ void HoleFeature::restoreFeatureID(const std::string& id) {
 model::FacetResolution HoleFeature::facetResolution() const {
     model::FacetResolution resolution;
     resolution.segmentsPerTurn = m_segments;
-    // Round its axis its segments (Ruling 24). The axis is where its face puts it, known only as
-    // it is built against the part: its build (Revolve::exactAndBridge) passes it.
-    resolution.aroundAxis = m_segments;
     return resolution;
 }
 

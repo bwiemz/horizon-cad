@@ -98,16 +98,6 @@ struct MastersFacets {
     std::vector<std::vector<std::vector<std::size_t>>> holes;
 };
 
-/// @p soup, the polygons one of master's faceted primitives sewed in order
-/// (PrimitiveFactory::cylinderFaces and the like), named as master's Stable primitive named the
-/// faces sewn from them: each name scoped to @p featureID (scopeToFeature), and the faces of its
-/// curved side, those whose names hold @p curvedSide (`cylinder/side`, the faces
-/// PrimitiveFactory gives one ideal surface), `<featureID>/<role>/facet:<k>` in order
-/// (nameFacetsLogically); every point moved by @p placement, as master's placed primitive was.
-MastersFacets mastersFacets(const std::vector<SolidSewer::InputFace>& soup,
-                            const std::string& curvedSide, const std::string& featureID,
-                            const math::Mat4& placement);
-
 /// Name @p bridge, the bridge copy (model::facetExact) of @p exact, whose names nameBridgeEdges
 /// gave, as @p masters named the same places (stage 3, Ruling 21): a saved name of master's
 /// facets and edges binds where it bound. Each facet whose corners are a face of master's takes

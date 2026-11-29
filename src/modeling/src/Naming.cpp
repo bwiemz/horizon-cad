@@ -398,60 +398,6 @@ std::optional<std::string> numberedPrefix(const std::string& tag) {
 
 }  // namespace
 
-MastersFacets mastersFacets(const std::vector<SolidSewer::InputFace>& soup,
-                            const std::string& curvedSide, const std::string& featureID,
-                            const math::Mat4& placement) {
-    MastersFacets out;
-    // A soup with a coordinate that is not finite names nothing: the map below orders points by
-    // their coordinates, which needs a total order (a primitive's soup is finite: its make
-    // function refuses what is not).
-    for (const auto& face : soup) {
-        for (const math::Vec3& p : face.points) {
-            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return out;
-        }
-    }
-    // The sewer welds a point every face that meets there shares; the soup shares them exactly.
-    std::map<std::tuple<double, double, double>, std::size_t> index;
-    std::vector<std::size_t> curved;
-    for (const auto& face : soup) {
-        std::vector<std::size_t> loop;
-        loop.reserve(face.points.size());
-        for (const math::Vec3& p : face.points) {
-            const auto inserted = index.emplace(std::make_tuple(p.x, p.y, p.z), index.size());
-            if (inserted.second) out.points.push_back(placement.transformPoint(p));
-            const std::size_t at = inserted.first->second;
-            if (loop.empty() || loop.back() != at) loop.push_back(at);
-        }
-        while (loop.size() > 1 && loop.front() == loop.back()) loop.pop_back();
-        if (loop.size() < 3) continue;
-        const std::string& tag = face.topoId.tag();
-        const size_t slash = tag.find('/');
-        if (tag.find(curvedSide) != std::string::npos) curved.push_back(out.faces.size());
-        out.faces.push_back(std::move(loop));
-        out.faceNames.push_back(featureID + "/" +
-                                (slash == std::string::npos ? tag : tag.substr(slash + 1)));
-    }
-    if (curved.size() < 2) return out;
-    // nameFacetsLogically: what their names share, less the digits and underscores that tell them
-    // apart, and each its facet in order.
-    std::string shared = out.faceNames[curved.front()];
-    for (std::size_t f : curved) {
-        const std::string& tag = out.faceNames[f];
-        size_t n = 0;
-        while (n < shared.size() && n < tag.size() && shared[n] == tag[n]) ++n;
-        shared.resize(n);
-    }
-    while (!shared.empty() &&
-           (std::isdigit(static_cast<unsigned char>(shared.back())) || shared.back() == '_')) {
-        shared.pop_back();
-    }
-    if (shared.empty() || shared.back() == '/') shared += "surface";
-    for (std::size_t k = 0; k < curved.size(); ++k) {
-        out.faceNames[curved[k]] = shared + "/facet:" + std::to_string(k);
-    }
-    return out;
-}
-
 void nameAsMasters(topo::Solid& bridge, topo::Solid& exact, const MastersFacets& masters) {
     if (masters.points.empty()) return;
     // Each of the bridge's vertices, master's point there: they are master's vertices (to the

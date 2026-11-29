@@ -906,55 +906,6 @@ std::unique_ptr<topo::Solid> extrudeExactly(const ProfileRegions& found,
     return solid;
 }
 
-/// Master's faceted extrude of the single loop @p loop as it named what it made (Ruling 21): its
-/// prism's ring at the sketch and moved by @p offset (ringstack::sampleProfile at {segments,
-/// chordTolerance}), its caps and its side faces named as its Stable path named them, and its
-/// edges in the order its Euler operators made them (buildPrismTopology: the ring at the sketch,
-/// its closing chord, the lines along the offset, the ring at the offset). Empty for a loop with
-/// no arc or circle, which names nothing by number.
-MastersFacets mastersPrism(const ProfileValidationResult& loop, const draft::SketchPlane& plane,
-                           const Vec3& offset, const std::string& featureID, int segments,
-                           double chordTolerance) {
-    MastersFacets out;
-    if (std::none_of(loop.orderedEdges.begin(), loop.orderedEdges.end(), [](const auto& e) {
-            return dynamic_cast<const draft::DraftArc*>(e.get()) != nullptr ||
-                   dynamic_cast<const draft::DraftCircle*>(e.get()) != nullptr;
-        })) {
-        return out;  // a polygon: nothing numbered
-    }
-    FacetResolution resolution;
-    resolution.segmentsPerTurn = segments;
-    resolution.chordTolerance = chordTolerance;
-    const ringstack::SampledProfile sampled =
-        ringstack::sampleProfile(loop.orderedEdges, 1e-6, resolution);
-    const size_t n = sampled.vertices.size();
-    if (n < 3 || sampled.arcs.empty()) return out;
-    out.points.reserve(2 * n);
-    for (const Vec2& v : sampled.vertices) out.points.push_back(plane.localToWorld(v));
-    for (size_t i = 0; i < n; ++i) out.points.push_back(out.points[i] + offset);
-    std::vector<size_t> bottom(n);
-    std::vector<size_t> top(n);
-    for (size_t i = 0; i < n; ++i) {
-        bottom[i] = i;
-        top[i] = n + i;
-    }
-    out.faces.push_back(std::move(bottom));
-    out.faceNames.push_back(featureID + "/cap_bottom");
-    out.faces.push_back(std::move(top));
-    out.faceNames.push_back(featureID + "/cap_top");
-    for (size_t i = 0; i < n; ++i) {
-        const size_t j = (i + 1) % n;
-        out.faces.push_back({i, j, n + j, n + i});
-        out.faceNames.push_back(featureID + "/" + sideRole(sampled, loop, i, NamingScheme::Stable));
-    }
-    out.edges.reserve(3 * n);
-    for (size_t i = 0; i + 1 < n; ++i) out.edges.emplace_back(i, i + 1);
-    out.edges.emplace_back(n - 1, 0);
-    for (size_t i = 0; i < n; ++i) out.edges.emplace_back(i, n + i);
-    for (size_t i = 0; i < n; ++i) out.edges.emplace_back(n + i, n + (i + 1) % n);
-    return out;
-}
-
 /// The exact extrusion of @p found (which master builds) and its bridge copy at {@p segments,
 /// @p chordTolerance} (buildWithBridge), numbered, for a single loop, as master's prism numbered
 /// the same places; master made a profile of several loops by Booleans, whose names are their own.
@@ -966,15 +917,11 @@ ExactAndBridge buildExactAndBridge(const ProfileRegions& found, const draft::Ske
     FacetResolution resolution;
     resolution.segmentsPerTurn = segments;
     resolution.chordTolerance = chordTolerance;
-    MastersConstruction masters;
     MastersSolid own;
     if (found.isSingleLoop()) {
-        masters = [&] {
-            return mastersPrism(found.regions.front().outer, plane, offset, featureID, segments,
-                                chordTolerance);
-        };
         // The faceted body is master's own prism, as its Stable path built and named it, named
-        // as the bridge names the same places (Ruling 44).
+        // as the bridge names the same places (Ruling 44); no copy is cut for its names, so no
+        // description of master's prism is read (Ruling 45).
         own = [&](std::string& why) {
             return extrudeLoop(found.regions.front().outer, plane, direction, distance, featureID,
                                segments, chordTolerance, &why, NamingScheme::Stable);
@@ -982,7 +929,7 @@ ExactAndBridge buildExactAndBridge(const ProfileRegions& found, const draft::Ske
     }
     return buildWithBridge(
         [&](std::string& why) { return extrudeExactly(found, plane, offset, featureID, why); },
-        resolution, masters, reason, own);
+        resolution, {}, reason, own);
 }
 
 }  // namespace
