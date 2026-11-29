@@ -44,14 +44,22 @@ work, not "post-1.0".
   faces, and a piece, region, chord or seam of an extrusion or revolve of
   several loops). A part that loses a reference is saved elsewhere, or over
   its file only once you confirm. An old assembly's mates that find nothing,
-  and a sheet's dimensions that find no edge, are reported when they open;
-  a dimension on a line inside a curved face of a view is reported lost
-  after the sheet's scale changes, never measured on another line. Refused,
-  where earlier versions built them from facets, each "could not be built
-  exactly" with why: a revolve whose profile has an arc reaching the axis
-  between its ends (a horn torus), a revolve of regions on both sides of
-  the axis, and a sketch whose curves miss each other by more than a
-  thousandth of the part's size (parts under about a micrometre). A revolve
+  and a sheet's dimensions that find no edge, are reported when they open,
+  and neither keeps the file from being saved over, since it keeps them;
+  what an old part placed in an assembly lost is said in the assembly's
+  report and in its STEP export's, after the component's name. A dimension
+  on a curved face's outline is reported lost, with why, after the sheet's
+  scale changes or an edit cuts the face anew (its radius), and an old
+  sheet's dimension on a line between a faceted part's facets once, when it
+  opens, where earlier versions kept both; neither is measured on another
+  line. Refused, where earlier versions built them from facets, each "could
+  not be built exactly" with why: a revolve whose profile has an arc
+  reaching the axis between its ends (a horn torus), a revolve of regions
+  on both sides of the axis, and a sketch whose curves miss each other by
+  more than a thousandth of the part's size (parts under about a
+  micrometre). A sheet whose scale would cut a curved face of an exact part
+  into more than 640,000 facets (about 500:1 for a 100 mm torus) is not
+  opened, and says which face and why. A revolve
   whose face comes to a cusp at a pole is built, and shown and measured
   from its facets, saying so. The spec lists each with its reason. Design:
   [the exact kernel spec](docs/superpowers/specs/2026-11-24-exact-kernel-design.md).
