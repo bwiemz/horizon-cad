@@ -1260,6 +1260,12 @@ std::string cutAcross(Solid& solid, Face& face, const math::ModelTolerance& tole
 /// than a period in v, then cuts it in two across that (cutAcross).
 std::string seamAndCut(Solid& solid, Face& face, std::vector<Loop>& loops,
                        const math::ModelTolerance& tolerance) {
+    if (loops.size() == 1) {
+        // No hole: a face cut off by one loop winding both ways (the final review's K l.105).
+        return kNoSeam +
+               "its one loop winds round it both ways, and only a band between two such loops, "
+               "winding opposite ways, is seamed and cut in two";
+    }
     if (loops.size() != 2) {
         return kNoSeam +
                "a band whose loops wind round it both ways is cut in two only where "
