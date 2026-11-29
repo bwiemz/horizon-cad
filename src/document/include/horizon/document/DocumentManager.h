@@ -241,7 +241,8 @@ private:
     /// The files components were resolved from: never unwatched.
     std::set<std::string> m_placedFiles;
     /// By canonical path: what the part a component's geometry was last had from left out
-    /// (Document::leftOut, read and built for it; componentsLeftOut).
+    /// (Document::leftOut, read and built for it; componentsLeftOut). Replaced at each read of
+    /// the part, and erased where its mesh comes from its file's cache, nothing read.
     std::map<std::string, std::vector<std::string>> m_partsLeftOut;
     /// In resolving one component: how deep in its subassemblies, and how
     /// many of them have been read (kMaxSubassemblyLoads).

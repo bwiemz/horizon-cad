@@ -319,6 +319,8 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
     // should show it changed.
     if (m_watchedFiles.count(key) == 0) watchFile(key);
 
+    // A mesh it holds already: nothing read again, and what the read that made it left out stays
+    // as that read recorded it (componentsLeftOut), unless a later read of the file replaced it.
     if (instance.cachedMesh) {
         instance.state = ComponentState::Lightweight;
         return true;
@@ -336,7 +338,13 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
     // into a temporary document (not registered as open) and tessellated.
     const auto fromFile = [this, &fullPath, &key]() -> std::shared_ptr<const geo::MeshData> {
         if (m_meshLoader) {
-            if (auto mesh = m_meshLoader(fullPath)) return mesh;
+            if (auto mesh = m_meshLoader(fullPath)) {
+                // Its mesh from its file, nothing of the part read: nothing left out to say, and
+                // what an earlier read of the file left out is no longer so (it was saved again
+                // since; Ruling 54).
+                m_partsLeftOut.erase(key);
+                return mesh;
+            }
         }
         if (m_partLoader) {
             Document temp;

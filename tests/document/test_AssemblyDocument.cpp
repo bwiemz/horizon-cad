@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -21,6 +22,7 @@
 #include "horizon/document/FeatureTree.h"
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/geometry/Frame.h"
+#include "horizon/geometry/MeshData.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/ExactPrimitives.h"
@@ -1068,4 +1070,53 @@ TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     EXPECT_FALSE(assembly->migrated());
     EXPECT_TRUE(assembly->leftOut().empty()) << joined(assembly->leftOut());
     EXPECT_TRUE(assembly->unresolvedMates().empty()) << joined(assembly->unresolvedMates());
+}
+
+// Ruling 54 (the re-review's m4): what a component's part left out when it was read for an
+// assembly is said when an assembly opens (DocumentManager::componentsLeftOut). Saved again at
+// format 32 in the same session, the part's file carries its mesh, which the next resolve reads
+// without reading the part: it has nothing left out, and an assembly opened then says nothing of
+// it, not the lines of the earlier read.
+TEST(AssemblyDocument, APartReadFromItsCacheKeepsNoLinesOfAnEarlierRead) {
+    const TempFolder folder("cache");
+    const std::string part = folder.file("block.hzpart");
+    std::ofstream(part) << "{}";  // a file, for its time; the loaders below stand for its contents
+    const std::string line =
+        "feature 2 (Fillet): its reference to e, an edge it rounds, is not carried over (named "
+        "the old way)";
+    bool cached = false;  // the file as saved again: its mesh in it
+    DocumentManager documents;
+    documents.setPartLoader([&line](const std::string&, Document& read) {
+        read.setType(DocumentType::Part);
+        read.featureTree().addFeature(PrimitiveFeature::makeBox(1.0, 2.0, 3.0));
+        read.setLeftOut({line});
+        return true;
+    });
+    documents.setMeshLoader([&cached](const std::string&) -> std::shared_ptr<hz::geo::MeshData> {
+        if (!cached) return nullptr;
+        return std::make_shared<hz::geo::MeshData>();
+    });
+    const auto placing = [&part] {
+        AssemblyDocument assembly;
+        ComponentInstance comp;
+        comp.name = "block";
+        comp.partPath = part;
+        assembly.addComponent(comp);
+        return assembly;
+    };
+
+    AssemblyDocument first = placing();
+    ASSERT_TRUE(
+        documents.resolveComponent(first.components().front(), ComponentState::Lightweight));
+    EXPECT_EQ(documents.componentsLeftOut(first),
+              std::vector<std::string>{"component 'block' (block.hzpart): " + line});
+
+    cached = true;
+    std::filesystem::last_write_time(
+        part, std::filesystem::last_write_time(part) + std::chrono::seconds(2));
+    AssemblyDocument later = placing();
+    ASSERT_TRUE(
+        documents.resolveComponent(later.components().front(), ComponentState::Lightweight));
+    EXPECT_TRUE(documents.componentsLeftOut(later).empty())
+        << "its mesh read from its file, nothing of the part read";
 }
