@@ -2086,7 +2086,7 @@ Details are in the log:
         <translation type="unfinished">%1: 도면을 다시 그릴 수 없습니다: %2</translation>
     </message>
     <message>
-        <location line="+138"/>
+        <location line="+175"/>
         <location line="+470"/>
         <source>Title Block</source>
         <translation type="unfinished">표제란</translation>
@@ -2157,13 +2157,13 @@ Details are in the log:
         <location line="+125"/>
         <location line="+128"/>
         <location line="+120"/>
-        <location line="+335"/>
-        <location line="+343"/>
+        <location line="+350"/>
+        <location line="+465"/>
         <source>%1: %2</source>
         <translation type="unfinished">%1: %2</translation>
     </message>
     <message>
-        <location line="-560"/>
+        <location line="-697"/>
         <source>Not every view has room on this paper: those without are beside it</source>
         <translation type="unfinished">이 용지에는 모든 뷰를 배치할 공간이 없습니다: 공간이 없는 뷰는 용지 옆에 배치됩니다</translation>
     </message>
@@ -2174,12 +2174,12 @@ Details are in the log:
         <translation type="unfinished">도면 축척</translation>
     </message>
     <message>
-        <location line="-1016"/>
+        <location line="-1053"/>
         <source>Not drawn: %1</source>
         <translation type="unfinished">그려지지 않음: %1</translation>
     </message>
     <message>
-        <location line="+627"/>
+        <location line="+664"/>
         <location line="+170"/>
         <location line="+52"/>
         <location line="+54"/>
@@ -2193,12 +2193,12 @@ Details are in the log:
     </message>
     <message>
         <location line="+11"/>
-        <location line="+759"/>
+        <location line="+896"/>
         <source>Add Geometric Tolerance</source>
         <translation type="unfinished">기하 공차 추가</translation>
     </message>
     <message>
-        <location line="-737"/>
+        <location line="-874"/>
         <source>%1: the sheet has no datum %2; Add Datum Feature puts one on an edge first</source>
         <translation type="unfinished">%1: 시트에 데이텀 %2이(가) 없습니다. 먼저 데이텀 형체 추가로 모서리에 지정하십시오</translation>
     </message>
@@ -2214,18 +2214,18 @@ Details are in the log:
     </message>
     <message>
         <location line="+12"/>
-        <location line="+770"/>
+        <location line="+907"/>
         <source>Add Datum Feature</source>
         <translation type="unfinished">데이텀 형체 추가</translation>
     </message>
     <message>
-        <location line="-750"/>
-        <location line="+762"/>
+        <location line="-887"/>
+        <location line="+899"/>
         <source>%1: &quot;%2&quot; is not a datum letter: one or two capitals, not I, O or Q</source>
         <translation type="unfinished">%1: &quot;%2&quot;은(는) 데이텀 문자가 아닙니다. 대문자 한두 개이며 I, O, Q는 쓸 수 없습니다</translation>
     </message>
     <message>
-        <location line="-755"/>
+        <location line="-892"/>
         <source>%1: the sheet has datum %2 already</source>
         <translation type="unfinished">%1: 시트에 이미 데이텀 %2이(가) 있습니다</translation>
     </message>
@@ -2236,12 +2236,12 @@ Details are in the log:
     </message>
     <message>
         <location line="+13"/>
-        <location line="+629"/>
+        <location line="+766"/>
         <source>Hole Callout</source>
         <translation type="unfinished">구멍 주석</translation>
     </message>
     <message>
-        <location line="-607"/>
+        <location line="-744"/>
         <source>%1: that edge is not a hole&apos;s (a Hole feature&apos;s)</source>
         <translation type="unfinished">%1: 그 모서리는 구멍(구멍 피처)의 것이 아닙니다</translation>
     </message>
@@ -2257,17 +2257,22 @@ Details are in the log:
     </message>
     <message>
         <location line="+7"/>
-        <location line="+294"/>
+        <location line="+447"/>
         <source>Scale:</source>
         <translation type="unfinished">축척:</translation>
     </message>
     <message>
-        <location line="-281"/>
+        <location line="-434"/>
         <source>At this scale not every view has room on the sheet: those without are beside it</source>
         <translation type="unfinished">이 축척에서는 시트에 모든 뷰를 배치할 공간이 없습니다: 공간이 없는 뷰는 시트 옆에 배치됩니다</translation>
     </message>
     <message>
-        <location line="+129"/>
+        <location line="+131"/>
+        <source>%1: a sheet holds at most %2 views</source>
+        <translation type="unfinished">%1: 시트 하나에는 뷰를 최대 %2개까지 둘 수 있습니다</translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>%1: placed where there was room; Move View moves it</source>
         <translation type="unfinished">%1: 공간이 있는 곳에 배치했습니다. 뷰 이동으로 옮길 수 있습니다</translation>
     </message>
@@ -2277,7 +2282,8 @@ Details are in the log:
         <translation type="unfinished">%1: 시트에 공간이 없어 시트 옆에 배치했습니다. 뷰 이동으로 옮기거나 더 작은 축척을 선택하십시오</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+27"/>
+        <location line="+154"/>
         <source>Add Section View</source>
         <translation type="unfinished">단면도 추가</translation>
     </message>
@@ -2328,17 +2334,18 @@ Details are in the log:
     </message>
     <message>
         <location line="+1"/>
-        <location line="+120"/>
+        <location line="+83"/>
         <source>Label:</source>
         <translation type="unfinished">레이블:</translation>
     </message>
     <message>
-        <location line="-90"/>
+        <location line="-230"/>
         <source>%1: the cut misses the part</source>
         <translation type="unfinished">%1: 절단선이 부품을 지나지 않습니다</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+23"/>
+        <location line="+134"/>
         <location line="+37"/>
         <source>Add Detail View</source>
         <translation type="unfinished">상세도 추가</translation>
@@ -2360,33 +2367,40 @@ Details are in the log:
     </message>
     <message>
         <location line="+5"/>
-        <location line="+106"/>
+        <location line="+91"/>
         <source>Not on a view</source>
         <translation type="unfinished">뷰 위가 아닙니다</translation>
     </message>
     <message>
-        <location line="-77"/>
+        <location line="-230"/>
+        <location line="+175"/>
         <source>%1: a detail needs a radius</source>
         <translation type="unfinished">%1: 상세도에는 반지름이 필요합니다</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-145"/>
+        <location line="+151"/>
         <source>%1: the view is drawn at the largest scale already</source>
         <translation type="unfinished">%1: 뷰가 이미 최대 축척으로 그려져 있습니다</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="-119"/>
         <source>%1: the circle holds nothing of the view</source>
         <translation type="unfinished">%1: 원 안에 뷰의 요소가 없습니다</translation>
     </message>
     <message>
-        <location line="-800"/>
-        <location line="+821"/>
+        <location line="-808"/>
+        <location line="+958"/>
         <source>Move View</source>
         <translation type="unfinished">뷰 이동</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="-9"/>
+        <source>%1: the view changed while the form was open; add the detail again</source>
+        <translation type="unfinished">%1: 양식이 열려 있는 동안 뷰가 변경되었습니다. 상세도를 다시 추가하십시오</translation>
+    </message>
+    <message>
+        <location line="+16"/>
         <source>Click a view</source>
         <translation type="unfinished">뷰를 클릭하십시오</translation>
     </message>
@@ -2401,14 +2415,14 @@ Details are in the log:
         <translation type="unfinished">뷰가 있는 도면 위가 아닙니다</translation>
     </message>
     <message>
-        <location line="-829"/>
-        <location line="+872"/>
+        <location line="-966"/>
+        <location line="+1009"/>
         <source>Remove View</source>
         <translation type="unfinished">뷰 제거</translation>
     </message>
     <message>
-        <location line="-856"/>
-        <location line="+861"/>
+        <location line="-993"/>
+        <location line="+998"/>
         <source>%1: a sheet keeps at least one view</source>
         <translation type="unfinished">%1: 시트에는 뷰가 하나 이상 있어야 합니다</translation>
     </message>
@@ -2419,12 +2433,12 @@ Details are in the log:
         <translation type="unfinished">뷰:</translation>
     </message>
     <message>
-        <location line="-1084"/>
+        <location line="-1221"/>
         <source>%1: the views taken from it went with it (%2)</source>
         <translation type="unfinished">%1: 이 뷰에서 파생된 뷰도 함께 제거되었습니다 (%2)</translation>
     </message>
     <message>
-        <location line="+893"/>
+        <location line="+1030"/>
         <source>Click an edge of a view (Esc when done)</source>
         <translation type="unfinished">뷰의 모서리를 클릭하십시오 (완료하면 Esc)</translation>
     </message>
@@ -2439,20 +2453,20 @@ Details are in the log:
         <translation type="unfinished">해당 위치에 모서리가 없습니다</translation>
     </message>
     <message>
-        <location line="-873"/>
-        <location line="+888"/>
+        <location line="-1010"/>
+        <location line="+1025"/>
         <source>Add Dimension</source>
         <translation type="unfinished">치수 추가</translation>
     </message>
     <message>
-        <location line="-801"/>
-        <location line="+927"/>
+        <location line="-938"/>
+        <location line="+1064"/>
         <location line="+19"/>
         <source>Remove Dimension</source>
         <translation type="unfinished">치수 제거</translation>
     </message>
     <message>
-        <location line="-1004"/>
+        <location line="-1141"/>
         <source>%1: that edge is dimensioned already; Remove Dimension removes it</source>
         <translation type="unfinished">%1: 이 모서리에는 이미 치수가 있습니다. 치수 제거로 제거할 수 있습니다</translation>
     </message>
@@ -2469,18 +2483,23 @@ Details are in the log:
     <message>
         <location line="+17"/>
         <location line="+28"/>
-        <location line="+912"/>
+        <location line="+1049"/>
         <source>%1: that edge has no dimension</source>
         <translation type="unfinished">%1: 이 모서리에는 치수가 없습니다</translation>
     </message>
     <message>
-        <location line="-1038"/>
-        <location line="+1046"/>
+        <location line="-1175"/>
+        <location line="+1183"/>
         <source>View Properties</source>
         <translation type="unfinished">뷰 속성</translation>
     </message>
     <message>
-        <location line="-124"/>
+        <location line="-583"/>
+        <source>%1: another view is labelled %2 already; %3 is free</source>
+        <translation type="unfinished">%1: 다른 뷰가 이미 레이블 %2을(를) 사용합니다. %3은(는) 사용할 수 있습니다</translation>
+    </message>
+    <message>
+        <location line="+459"/>
         <source>Position</source>
         <translation type="unfinished">위치도</translation>
     </message>
@@ -2640,8 +2659,8 @@ Details are in the log:
         <translation type="unfinished">부품에서 업데이트</translation>
     </message>
     <message>
-        <location line="-733"/>
-        <location line="+742"/>
+        <location line="-870"/>
+        <location line="+879"/>
         <source>The drawing could not be drawn again: %1</source>
         <translation type="unfinished">도면을 다시 그릴 수 없습니다: %1</translation>
     </message>
