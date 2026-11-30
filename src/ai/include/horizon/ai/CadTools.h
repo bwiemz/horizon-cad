@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <utility>
@@ -100,6 +101,8 @@ struct SheetChange {
         Datum,        ///< view, edge, label
         SectionView,  ///< view, vertical, offset, towardPositive, label
         DetailView,   ///< view, x and y (its centre), radius, scale, label
+        Note,         ///< text, x and y (where it is written), height, alignment
+        RemoveNote,   ///< noteId
     };
     Kind kind = Kind::TitleBlock;
     /// The title block fields given, by the tools' names (title,
@@ -138,15 +141,22 @@ struct SheetChange {
     double offset = 0.0;
     bool towardPositive = false;
     double radius = 0.0;  ///< DetailView: the circle's radius on the part, model mm
+    /// Note: its text (lines between '\n'), its letters' height in sheet mm,
+    /// and how its lines sit on x, y: "left", "center" or "right".
+    std::string text;
+    double height = 3.5;
+    std::string alignment = "left";
+    std::uint64_t noteId = 0;  ///< RemoveNote: as get_sheet_info numbers notes
 };
 
 /// What came of a SheetChange.
 struct SheetChanged {
-    std::string error;  ///< why it was not made; empty when it was
-    std::string note;   ///< what the model should know of it ("a view had no room")
-    bool step = false;  ///< it added an undo step (none for a change that changed nothing)
-    std::string label;  ///< Datum, SectionView, DetailView: the letter it was given
-    int view = -1;      ///< SectionView, DetailView: the number of the view it added
+    std::string error;         ///< why it was not made; empty when it was
+    std::string note;          ///< what the model should know of it ("a view had no room")
+    bool step = false;         ///< it added an undo step (none for a change that changed nothing)
+    std::string label;         ///< Datum, SectionView, DetailView: the letter it was given
+    int view = -1;             ///< SectionView, DetailView: the number of the view it added
+    std::uint64_t noteId = 0;  ///< Note: the note's number, for remove_note
 };
 
 /// The host's side of the sheet tools, for the sheet one tab shows.

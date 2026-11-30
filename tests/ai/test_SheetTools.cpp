@@ -331,3 +331,44 @@ TEST_F(SheetToolsTest, ThePromptNamesEverySheetTool) {
         EXPECT_NE(prompt.find(spec.name), std::string::npos) << spec.name;
     }
 }
+
+TEST_F(SheetToolsTest, ANoteIsWrittenAndRemovedByItsNumber) {
+    EXPECT_EQ(tools.access("add_note"), hz::ai::ToolAccess::Modify);
+    EXPECT_EQ(tools.access("remove_note"), hz::ai::ToolAccess::Modify);
+    answer.noteId = 42;
+    const json done =
+        made("add_note", {{"text", "NOTES:\n1. BREAK SHARP EDGES."}, {"at", {20.0, 60.5}}});
+    ASSERT_EQ(asked.size(), 1u);
+    EXPECT_EQ(asked[0].kind, SheetChange::Kind::Note);
+    EXPECT_EQ(asked[0].text, "NOTES:\n1. BREAK SHARP EDGES.");
+    EXPECT_DOUBLE_EQ(asked[0].x, 20.0);
+    EXPECT_DOUBLE_EQ(asked[0].y, 60.5);
+    EXPECT_DOUBLE_EQ(asked[0].height, 3.5) << "the usual height of general notes";
+    EXPECT_EQ(asked[0].alignment, "left");
+    EXPECT_EQ(done.value("note", 0u), 42u) << "its number, for remove_note";
+
+    made("add_note",
+         {{"text", "SEE DETAIL B"}, {"at", {1, 2}}, {"height", 5}, {"alignment", "Center"}});
+    EXPECT_DOUBLE_EQ(asked[1].height, 5.0);
+    EXPECT_EQ(asked[1].alignment, "center");
+
+    refused("add_note", {{"at", {1, 2}}});                                    // no text
+    refused("add_note", {{"text", " \n "}, {"at", {1, 2}}});                  // no words
+    refused("add_note", {{"text", std::string(2001, 'x')}, {"at", {1, 2}}});  // a book
+    refused("add_note", {{"text", "A"}});                                     // nowhere
+    refused("add_note", {{"text", "A"}, {"at", {1, 2, 3}}});                  // not [x, y]
+    refused("add_note", {{"text", "A"}, {"at", {1, 2}}, {"height", 0.5}});    // too small
+    refused("add_note", {{"text", "A"}, {"at", {1, 2}}, {"height", 60}});     // too large
+    refused("add_note", {{"text", "A"}, {"at", {1, 2}}, {"alignment", "justified"}});
+    EXPECT_EQ(asked.size(), 2u) << "nothing refused reaches the sheet";
+
+    made("remove_note", {{"note", 42}});
+    ASSERT_EQ(asked.size(), 3u);
+    EXPECT_EQ(asked[2].kind, SheetChange::Kind::RemoveNote);
+    EXPECT_EQ(asked[2].noteId, 42u);
+    refused("remove_note", json::object());
+    refused("remove_note", {{"note", "the first"}});
+    refused("remove_note", {{"note", -3}});
+    refused("remove_note", {{"note", 4.5}});
+    EXPECT_EQ(asked.size(), 3u);
+}

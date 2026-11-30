@@ -17,11 +17,13 @@
 
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/BillOfMaterials.h"
+#include "horizon/document/Commands.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/DocumentManager.h"
 #include "horizon/document/UndoStack.h"
 #include "horizon/drafting/DraftDocument.h"
 #include "horizon/drafting/DraftEntity.h"
+#include "horizon/drafting/DraftText.h"
 #include "horizon/drafting/Layer.h"
 #include "horizon/fileio/DrawingExport.h"
 #include "horizon/fileio/NativeFormat.h"
@@ -1914,6 +1916,70 @@ bool DrawingWorkbench::addDetailView(doc::Document& document, std::size_t view,
     if (!addView(*sheet, detail, std::move(spec), verb, fits, error)) return false;
     if (added != nullptr) *added = sheet->spec.views.size() - 1;
     if (given != nullptr) *given = *name;
+    return true;
+}
+
+bool DrawingWorkbench::addNote(doc::Document& document, const math::Vec2& at,
+                               const std::string& text, double height, const std::string& alignment,
+                               std::string* error, std::uint64_t* id) {
+    if (sheetOf(&document) == nullptr) return refused(kNotASheet, error);
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos) {
+        return refused("a note needs some words", error);
+    }
+    if (!std::isfinite(at.x) || !std::isfinite(at.y)) return refused("a note needs a place", error);
+    if (!(height >= 1.0 && height <= 50.0)) {
+        return refused("a note's letters are 1 to 50 mm high on the paper", error);
+    }
+    draft::TextAlignment aligned = draft::TextAlignment::Left;
+    if (alignment == "center") {
+        aligned = draft::TextAlignment::Center;
+    } else if (alignment == "right") {
+        aligned = draft::TextAlignment::Right;
+    } else if (alignment != "left") {
+        return refused("a note is aligned \"left\", \"center\" or \"right\"", error);
+    }
+    // Where a note drawn by hand goes: not the sheet's own layers, which are
+    // drawn again from the part.
+    const draft::LayerProperties* layer = document.layerManager().getLayer("0");
+    if (layer == nullptr || layer->locked || !layer->visible) {
+        return refused("layer 0, which notes are written on, is locked or hidden", error);
+    }
+    auto note = std::make_shared<draft::DraftText>(at, text, height);
+    note->setAlignment(aligned);
+    note->setLayer("0");
+    const std::uint64_t written = note->id();
+    document.undoStack().push(
+        std::make_unique<doc::AddEntityCommand>(document.draftDocument(), std::move(note)));
+    if (id != nullptr) *id = written;
+    m_host.refreshModifiedIndicators();
+    m_host.viewport().update();
+    return true;
+}
+
+bool DrawingWorkbench::removeNote(doc::Document& document, std::uint64_t id, std::string* error) {
+    if (sheetOf(&document) == nullptr) return refused(kNotASheet, error);
+    const auto& entities = document.draftDocument().entities();
+    const auto found = std::find_if(entities.begin(), entities.end(),
+                                    [id](const auto& e) { return e->id() == id; });
+    if (found == entities.end()) {
+        return refused(
+            "the sheet has no note " + std::to_string(id) + " (get_sheet_info lists them)", error);
+    }
+    if (dynamic_cast<const draft::DraftText*>(found->get()) == nullptr ||
+        ownLayer((*found)->layer())) {
+        return refused(std::to_string(id) +
+                           " is not a note written on the sheet: the sheet's own texts (title "
+                           "block, captions, dimensions) come and go with its views",
+                       error);
+    }
+    const draft::LayerProperties* layer = document.layerManager().getLayer((*found)->layer());
+    if (layer != nullptr && layer->locked) {
+        return refused("note " + std::to_string(id) + " is on a locked layer", error);
+    }
+    document.undoStack().push(
+        std::make_unique<doc::RemoveEntityCommand>(document.draftDocument(), id));
+    m_host.refreshModifiedIndicators();
+    m_host.viewport().update();
     return true;
 }
 

@@ -1366,3 +1366,94 @@ TEST(WorkbenchesTest, AFullSheetTakesNoMoreViews) {
     EXPECT_EQ(sheet.undoStack().undoCount(), 0u);
     EXPECT_EQ(workbench.drawnViews(&sheet)->views.size(), hz::io::DrawingDocumentIO::kMaxViews);
 }
+
+// A note written on a sheet by value (the AI assistant's way): text on layer
+// "0", as one drawn by hand, one undo step; kept when the sheet is drawn
+// again and when it is saved and opened; removed by its number, but never
+// one of the sheet's own texts, which come and go with its views.
+TEST(WorkbenchesTest, NotesAreWrittenOnASheetAndRemoved) {
+    QTemporaryDir dir;
+    const QString cube = dir.filePath(QStringLiteral("cube.hzpart"));
+    saveCube(cube);
+    hz::io::DrawingDocumentSpec spec;
+    spec.partPath = cube.toStdString();
+    spec.scale = 2.0;
+    const std::string sheetPath = dir.filePath(QStringLiteral("cube.hzdwg")).toStdString();
+    ASSERT_TRUE(hz::io::DrawingDocumentIO::save(sheetPath, spec));
+    StandInHost host;
+    hz::ui::DrawingWorkbench workbench(host);
+    ASSERT_TRUE(workbench.open(QString::fromStdString(sheetPath)));
+    hz::doc::Document& sheet = *host.tabs.back().first;
+    const auto noteOf = [&sheet](std::uint64_t id) -> const hz::draft::DraftText* {
+        for (const auto& e : sheet.draftDocument().entities()) {
+            if (e->id() == id) return dynamic_cast<const hz::draft::DraftText*>(e.get());
+        }
+        return nullptr;
+    };
+
+    std::string error;
+    std::uint64_t id = 0;
+    const std::string words = "NOTES:\n1. BREAK SHARP EDGES.";
+    EXPECT_FALSE(workbench.addNote(host.backing, {20, 30}, words, 3.5, "left", &error));
+    EXPECT_NE(error.find("not a drawing sheet"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addNote(sheet, {20, 30}, "  \n", 3.5, "left", &error));
+    EXPECT_FALSE(workbench.addNote(sheet, {20, 30}, words, 0.5, "left", &error));
+    EXPECT_FALSE(workbench.addNote(sheet, {20, 30}, words, 3.5, "justified", &error));
+    sheet.layerManager().getLayer("0")->locked = true;
+    EXPECT_FALSE(workbench.addNote(sheet, {20, 30}, words, 3.5, "left", &error));
+    EXPECT_NE(error.find("locked"), std::string::npos) << error;
+    sheet.layerManager().getLayer("0")->locked = false;
+    EXPECT_EQ(sheet.undoStack().undoCount(), 0u) << "nothing refused took a step";
+
+    ASSERT_TRUE(workbench.addNote(sheet, {20, 30}, words, 3.5, "left", &error, &id)) << error;
+    EXPECT_EQ(sheet.undoStack().undoCount(), 1u);
+    const hz::draft::DraftText* note = noteOf(id);
+    ASSERT_NE(note, nullptr);
+    EXPECT_EQ(note->text(), words);
+    EXPECT_EQ(note->layer(), "0");
+    EXPECT_DOUBLE_EQ(note->textHeight(), 3.5);
+    EXPECT_EQ(note->alignment(), hz::draft::TextAlignment::Left);
+    EXPECT_DOUBLE_EQ(note->position().x, 20.0);
+    EXPECT_DOUBLE_EQ(note->position().y, 30.0);
+    EXPECT_TRUE(sheet.isDirty());
+
+    // Drawn again at another scale: the note is the user's, and stays.
+    bool fits = true;
+    ASSERT_TRUE(workbench.setScale(sheet, 1.0, &fits, &error)) << error;
+    ASSERT_NE(noteOf(id), nullptr) << "kept when the sheet is drawn again";
+
+    // The sheet's own texts are not notes.
+    std::uint64_t own = 0;
+    for (const auto& e : sheet.draftDocument().entities()) {
+        if (e->layer() == "TitleBlock" && dynamic_cast<const hz::draft::DraftText*>(e.get())) {
+            own = e->id();
+        }
+    }
+    ASSERT_NE(own, 0u) << "the title block's text";
+    const auto steps = sheet.undoStack().undoCount();
+    EXPECT_FALSE(workbench.removeNote(sheet, own, &error));
+    EXPECT_NE(error.find("not a note written on the sheet"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.removeNote(sheet, 999999999, &error));
+    EXPECT_NE(error.find("no note"), std::string::npos) << error;
+    EXPECT_EQ(sheet.undoStack().undoCount(), steps);
+
+    // Saved, and there when the sheet is opened again.
+    ASSERT_TRUE(workbench.save(sheet, sheetPath, &error)) << error;
+    {
+        StandInHost other;
+        hz::ui::DrawingWorkbench again(other);
+        ASSERT_TRUE(again.open(QString::fromStdString(sheetPath)));
+        bool found = false;
+        for (const auto& e : other.tabs.back().first->draftDocument().entities()) {
+            const auto* text = dynamic_cast<const hz::draft::DraftText*>(e.get());
+            found = found || (text != nullptr && text->text() == words && e->layer() == "0");
+        }
+        EXPECT_TRUE(found) << "saved with the sheet";
+    }
+
+    ASSERT_TRUE(workbench.removeNote(sheet, id, &error)) << error;
+    EXPECT_EQ(noteOf(id), nullptr);
+    EXPECT_EQ(sheet.undoStack().undoCount(), steps + 1);
+    sheet.undoStack().undo();
+    EXPECT_NE(noteOf(id), nullptr) << "one step, undone";
+}
