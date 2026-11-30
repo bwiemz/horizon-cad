@@ -24,6 +24,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1154,6 +1155,81 @@ TEST(AiAssistantTest, AddsASectionAndADetailToASheet) {
     ASSERT_TRUE(panel->undoLastResponse());
     EXPECT_EQ(sheet->undoStack().undoCount(), 0u);
     EXPECT_FALSE(captions().contains(QStringLiteral("SECTION A-A")));
+}
+
+// An auxiliary view asked for by an edge's name: square to the front view's
+// top edge, captioned "VIEW A" with its arrow on the front view, listed by
+// get_sheet_info as an auxiliary view of view 0, and one undo step.
+TEST(AiAssistantTest, AddsAnAuxiliaryViewSquareToAnEdge) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("plate.hzpart"));
+    std::string topEdge;
+    {
+        hz::doc::Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        part.featureTree().addFeature(hz::doc::PrimitiveFeature::makeBox(80, 40, 6));
+        ASSERT_TRUE(part.rebuildModel());
+        ASSERT_TRUE(hz::io::NativeFormat::save(path.toStdString(), part));
+        const hz::model::Drawing layout = hz::model::DrawingGenerator::sheetLayout(
+            *part.solid(), hz::model::Sheet{}, hz::model::TitleBlock{}, 10.0, nullptr, 0.0);
+        ASSERT_FALSE(layout.views.empty());
+        const hz::model::DrawingView& front = layout.views[0];
+        ASSERT_EQ(front.kind, hz::model::StandardView::Front);
+        for (const auto& e : front.edges) {
+            if (std::abs(e.a.y - front.boundsMax.y) < 1e-9 &&
+                std::abs(e.b.y - front.boundsMax.y) < 1e-9 && std::abs(e.b.x - e.a.x) > 1.0) {
+                topEdge = hz::model::withoutPiece(hz::model::logicalEdge(e.sourceEdge.tag()));
+            }
+        }
+        ASSERT_FALSE(topEdge.empty());
+    }
+    MainWindow window;
+    ASSERT_TRUE(window.openPath(path));
+    ASSERT_TRUE(waitFor([&window] { return !window.backgroundWorkRunning(); }, 10000));
+    window.findChild<QAction*>(QStringLiteral("action_new_drawing_from_part"))->trigger();
+    hz::doc::Document* sheet = window.activeDocument();
+    ASSERT_NE(sheet, nullptr);
+    ASSERT_EQ(sheet->type(), hz::doc::DocumentType::Drawing);
+    const auto captions = [sheet] {
+        QStringList texts;
+        for (const auto& entity : sheet->draftDocument().entities()) {
+            if (entity->layer() != "ViewLabels") continue;
+            if (const auto* t = dynamic_cast<const hz::draft::DraftText*>(entity.get())) {
+                texts << QString::fromStdString(t->text());
+            }
+        }
+        return texts;
+    };
+
+    FakeTransport transport;
+    AiAssistantPanel* panel = localPanel(window, transport);
+    ASSERT_NE(panel, nullptr);
+    transport.replies.push_back(
+        toolCall("c1", "add_auxiliary_view", {{"view", 0}, {"edge", topEdge}}));
+    transport.replies.push_back(toolCall("c2", "get_sheet_info", json::object()));
+    transport.replies.push_back(text("Added view A, square to the front's top edge."));
+    ASSERT_TRUE(panel->submit(QStringLiteral("show the top face square on")));
+    EXPECT_FALSE(panel->busy());
+
+    const std::string added = transport.body(1)["messages"].back().value("content", "");
+    EXPECT_NE(added.find("\"view\":4"), std::string::npos) << added;
+    EXPECT_NE(added.find("\"label\":\"A\""), std::string::npos) << added;
+    const json info = json::parse(transport.body(2)["messages"].back().value("content", "{}"));
+    ASSERT_TRUE(info.contains("views")) << info.dump();
+    ASSERT_EQ(info["views"].size(), 5u) << info.dump();
+    EXPECT_EQ(info["views"][4].value("kind", ""), "auxiliary");
+    EXPECT_EQ(info["views"][4].value("taken_from_view", -1), 0);
+    EXPECT_EQ(info["views"][4].value("label", ""), "A");
+
+    const QString shown = panel->transcriptText();
+    EXPECT_FALSE(shown.contains(QStringLiteral("✗"))) << shown.toStdString();
+    EXPECT_TRUE(captions().contains(QStringLiteral("VIEW A")))
+        << captions().join(", ").toStdString();
+    EXPECT_EQ(sheet->undoStack().undoCount(), 1u);
+    ASSERT_TRUE(panel->undoLastResponse());
+    EXPECT_EQ(sheet->undoStack().undoCount(), 0u);
+    EXPECT_FALSE(captions().contains(QStringLiteral("VIEW A")));
 }
 
 // General notes written by name: on the sheet as text drawn by hand, listed

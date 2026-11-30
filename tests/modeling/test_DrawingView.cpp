@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <clocale>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -111,6 +112,78 @@ TEST(DrawingViewTest, AuxiliaryViewMatchesEquivalentStandardView) {
     EXPECT_EQ(aux.edges.size(), right.edges.size());
     EXPECT_NEAR(aux.width(), right.width(), 1e-9);
     EXPECT_NEAR(aux.height(), right.height(), 1e-9);
+}
+
+// An auxiliary view folds out about an edge of its view as third-angle
+// projection folds the standard views out of the front: from the front's top
+// edge it is the top view, from its right edge the right view, each as the
+// standard layout draws it.
+TEST(DrawingViewTest, AnAuxiliaryViewFoldsOutAboutTheEdgeItLooksSquareTo) {
+    const ViewProjection front = hz::model::DrawingProjection::standardView(StandardView::Front);
+    const Vec2 middle{0.0, 0.0};
+    const auto expectCamera = [](const std::optional<ViewProjection>& got,
+                                 const ViewProjection& want, const char* what) {
+        ASSERT_TRUE(got.has_value()) << what;
+        const auto [gotRight, gotUp] = hz::model::DrawingProjection::axes(*got);
+        const auto [wantRight, wantUp] = hz::model::DrawingProjection::axes(want);
+        EXPECT_NEAR(got->dir.normalized().dot(want.dir.normalized()), 1.0, 1e-12) << what;
+        EXPECT_NEAR(gotRight.dot(wantRight), 1.0, 1e-12) << what << ": its right";
+        EXPECT_NEAR(gotUp.dot(wantUp), 1.0, 1e-12) << what << ": its up";
+    };
+
+    // Either way along the edge: the same view.
+    for (const bool reversed : {false, true}) {
+        const Vec2 a{-20.0, 10.0};
+        const Vec2 b{20.0, 10.0};
+        expectCamera(reversed ? DrawingGenerator::auxiliaryProjection(front, b, a, middle)
+                              : DrawingGenerator::auxiliaryProjection(front, a, b, middle),
+                     hz::model::DrawingProjection::standardView(StandardView::Top), "the top edge");
+    }
+    expectCamera(DrawingGenerator::auxiliaryProjection(front, {20.0, -10.0}, {20.0, 10.0}, middle),
+                 hz::model::DrawingProjection::standardView(StandardView::Right), "the right edge");
+    // The views the standard layout leaves out, folded the same way: the
+    // bottom view looks up, its top toward the front; the left looks along +X.
+    expectCamera(
+        DrawingGenerator::auxiliaryProjection(front, {-20.0, -10.0}, {20.0, -10.0}, middle),
+        {Vec3(0, 0, 0), Vec3(0, 0, 1), Vec3(0, -1, 0)}, "the bottom edge");
+    expectCamera(
+        DrawingGenerator::auxiliaryProjection(front, {-20.0, -10.0}, {-20.0, 10.0}, middle),
+        {Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 0, 1)}, "the left edge");
+    // Flipped: seen from the view's middle, toward the edge, so the top edge
+    // gives the bottom view.
+    expectCamera(
+        DrawingGenerator::auxiliaryProjection(front, {-20.0, 10.0}, {20.0, 10.0}, middle, true),
+        {Vec3(0, 0, 0), Vec3(0, 0, 1), Vec3(0, -1, 0)}, "the top edge, flipped");
+}
+
+// Square to an inclined edge: the view looks across its view's plane, square
+// to the edge, from outside; it is centred on the edge, on its view's plane.
+TEST(DrawingViewTest, AnAuxiliaryViewOfAnInclinedEdgeLooksSquareToIt) {
+    const ViewProjection right = hz::model::DrawingProjection::standardView(StandardView::Right);
+    const auto [across, up] = hz::model::DrawingProjection::axes(right);
+    // A 45° edge at the view's upper right, as a chamfer seen edge-on.
+    const Vec2 a{6.0, 10.0};
+    const Vec2 b{10.0, 6.0};
+    const auto aux = DrawingGenerator::auxiliaryProjection(right, a, b, {0.0, 0.0});
+    ASSERT_TRUE(aux.has_value());
+    const Vec3 dir = aux->dir.normalized();
+    const Vec3 edge = (across * (b.x - a.x) + up * (b.y - a.y)).normalized();
+    EXPECT_NEAR(dir.dot(edge), 0.0, 1e-12) << "square to the edge";
+    EXPECT_NEAR(dir.dot(right.dir.normalized()), 0.0, 1e-12) << "across its view";
+    // From outside: looking back toward the view's middle, down and in.
+    const Vec3 outward = (across + up).normalized();
+    EXPECT_NEAR(dir.dot(outward), -1.0, 1e-12);
+    // Its up is square to where it looks.
+    EXPECT_NEAR(aux->up.normalized().dot(dir), 0.0, 1e-12);
+    // Centred on the edge's middle, which it sees there.
+    const Vec2 middle = hz::model::DrawingProjection::toView(right, aux->origin);
+    EXPECT_NEAR(middle.x, 8.0, 1e-12);
+    EXPECT_NEAR(middle.y, 8.0, 1e-12);
+
+    // A line with no length has no square to it.
+    EXPECT_FALSE(DrawingGenerator::auxiliaryProjection(right, a, a, {0.0, 0.0}).has_value());
+    EXPECT_FALSE(DrawingGenerator::auxiliaryProjection(right, a, {a.x, std::nan("")}, {0.0, 0.0})
+                     .has_value());
 }
 
 TEST(DrawingViewTest, DetailViewCropsToCircleAndEnlarges) {

@@ -276,6 +276,77 @@ TEST(DrawingExportTest, SectionsAndDetailsAreCaptionedAndMarked) {
     EXPECT_NEAR(circle->radius(), 10.0 * frontScale, 1e-9);
 }
 
+// An auxiliary view is captioned "VIEW C", its scale stated only when it is
+// not its source's, and an arrow on its source points at the edge it looks
+// square to, from outside, its letter at its tail. All on the ViewLabels
+// layer.
+TEST(DrawingExportTest, AnAuxiliaryViewIsCaptionedAndItsArrowPointsAtItsEdge) {
+    auto box = PrimitiveFactory::makeBox(100.0, 50.0, 20.0);
+    hz::model::Sheet sheet;
+    hz::model::TitleBlock tb;
+    Drawing drawing = DrawingGenerator::sheetLayout(*box, sheet, tb);
+    const hz::model::DrawingView front = drawing.views[0];  // a copy: views are added below
+    ASSERT_EQ(front.kind, hz::model::StandardView::Front);
+    const hz::math::Vec2 middle{(front.boundsMin.x + front.boundsMax.x) / 2.0,
+                                (front.boundsMin.y + front.boundsMax.y) / 2.0};
+    const auto auxiliaryOf = [&](const hz::math::Vec2& a, const hz::math::Vec2& b,
+                                 const std::string& label, double scale, const hz::math::Vec2& at) {
+        const auto camera = DrawingGenerator::auxiliaryProjection(front.projection, a, b, middle);
+        EXPECT_TRUE(camera.has_value());
+        auto view = DrawingGenerator::makeView(*box, *camera);
+        view.role = hz::model::ViewRole::Auxiliary;
+        view.label = label;
+        view.source = 0;
+        view.scale = scale;
+        view.placement = at;
+        drawing.views.push_back(view);
+    };
+    // Square to the front view's right edge, and to its top edge at twice its scale.
+    auxiliaryOf({front.boundsMax.x, front.boundsMin.y}, {front.boundsMax.x, front.boundsMax.y}, "C",
+                front.scale, {30.0, 60.0});
+    auxiliaryOf({front.boundsMin.x, front.boundsMax.y}, {front.boundsMax.x, front.boundsMax.y}, "D",
+                2.0 * front.scale, {30.0, 150.0});
+
+    Document doc;
+    DrawingExport::populate(doc, drawing, &sheet, &tb);
+    std::vector<const hz::draft::DraftText*> texts;
+    std::vector<const hz::draft::DraftLine*> lines;
+    for (const auto& e : doc.draftDocument().entities()) {
+        if (e->layer() != "ViewLabels") continue;
+        if (const auto* t = dynamic_cast<const hz::draft::DraftText*>(e.get())) {
+            texts.push_back(t);
+        } else if (const auto* l = dynamic_cast<const hz::draft::DraftLine*>(e.get())) {
+            lines.push_back(l);
+        }
+    }
+    const auto named = [&](const std::string& s) -> const hz::draft::DraftText* {
+        const auto it =
+            std::find_if(texts.begin(), texts.end(), [&](const auto* t) { return t->text() == s; });
+        return it == texts.end() ? nullptr : *it;
+    };
+    EXPECT_NE(named("VIEW C"), nullptr) << "at its source's scale, none stated";
+    EXPECT_NE(named("VIEW D (" + DrawingGenerator::scaleName(2.0 * front.scale) + ")"), nullptr);
+    EXPECT_EQ(lines.size(), 6u) << "two arrows, a shaft and two barbs each";
+
+    // C's arrow: right of the front view's right edge, level with its
+    // middle, pointing left at it; its letter beyond its tail.
+    const hz::math::Vec2 edge = front.toSheet({front.boundsMax.x, middle.y});
+    const hz::draft::DraftLine* shaft = nullptr;
+    for (const auto* l : lines) {
+        if (std::abs(l->start().y - l->end().y) < 1e-9 && std::abs(l->end().y - edge.y) < 1e-9 &&
+            std::abs(l->end().x - l->start().x) > 5.0) {
+            shaft = l;
+        }
+    }
+    ASSERT_NE(shaft, nullptr);
+    EXPECT_NEAR(shaft->end().x, edge.x + 2.0, 1e-9) << "its head, short of the edge";
+    EXPECT_GT(shaft->start().x, shaft->end().x) << "pointing left, at the edge";
+    const hz::draft::DraftText* letter = named("C");
+    ASSERT_NE(letter, nullptr);
+    EXPECT_GT(letter->position().x, shaft->start().x);
+    EXPECT_NE(named("D"), nullptr);
+}
+
 // Centre lines are drawn on their own layer as chain lines, 2 mm past the
 // outline on paper at any scale; a view told to leave them out has none.
 TEST(DrawingExportTest, CentreLinesRunPastTheOutline) {

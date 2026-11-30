@@ -321,6 +321,36 @@ TEST_F(SheetToolsTest, ADetailIsAskedForByItsCircle) {
     EXPECT_EQ(asked.size(), 2u) << "nothing refused reaches the sheet";
 }
 
+TEST_F(SheetToolsTest, AnAuxiliaryViewIsAskedForByItsEdge) {
+    EXPECT_EQ(tools.access("add_auxiliary_view"), hz::ai::ToolAccess::Modify);
+    answer.label = "A";
+    answer.view = 4;
+    const json done = made("add_auxiliary_view", {{"view", 2}, {"edge", "chamfer_1/edge:3"}});
+    ASSERT_EQ(asked.size(), 1u);
+    EXPECT_EQ(asked[0].kind, SheetChange::Kind::AuxiliaryView);
+    EXPECT_EQ(asked[0].view, 2);
+    EXPECT_EQ(asked[0].edge, "chamfer_1/edge:3");
+    EXPECT_FALSE(asked[0].flip) << "from beyond the edge unless asked";
+    EXPECT_EQ(asked[0].label, "");
+    EXPECT_EQ(done.value("view", -1), 4) << "the view it became";
+    EXPECT_EQ(done.value("label", ""), "A");
+    EXPECT_NE(done.value("changed", "").find("auxiliary view A"), std::string::npos) << done.dump();
+
+    made("add_auxiliary_view", {{"view", 0}, {"edge", "e1"}, {"flip", true}, {"label", "C"}});
+    EXPECT_TRUE(asked[1].flip);
+    EXPECT_EQ(asked[1].label, "C");
+
+    EXPECT_NE(refused("add_auxiliary_view", {{"view", 0}}).find("edge"), std::string::npos);
+    refused("add_auxiliary_view", {{"view", 0}, {"edge", ""}});
+    refused("add_auxiliary_view", {{"edge", "e1"}});  // no view
+    refused("add_auxiliary_view", {{"view", 0}, {"edge", "e1"}, {"flip", "yes"}});
+    EXPECT_EQ(asked.size(), 2u) << "nothing refused reaches the sheet";
+
+    answer.error = "that edge is not drawn as a straight line there";
+    EXPECT_NE(refused("add_auxiliary_view", {{"view", 0}, {"edge", "e1"}}).find("straight"),
+              std::string::npos);
+}
+
 // The model is told of every sheet tool it has: one left out of the prompt
 // is one it is never told to reach for.
 TEST_F(SheetToolsTest, ThePromptNamesEverySheetTool) {

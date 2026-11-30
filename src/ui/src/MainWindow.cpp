@@ -816,6 +816,8 @@ void MainWindow::createMenus() {
                  [this] { m_drawings->onAddSectionView(); });
     sketchAction(drawingMenu, tr("Add &Detail View"), "action_add_detail_view",
                  [this] { m_drawings->onAddDetailView(); });
+    sketchAction(drawingMenu, tr("Add &Auxiliary View"), "action_add_auxiliary_view",
+                 [this] { m_drawings->onAddAuxiliaryView(); });
     sketchAction(drawingMenu, tr("&Move View"), "action_move_view",
                  [this] { m_drawings->onMoveView(); });
     sketchAction(drawingMenu, tr("&Remove View..."), "action_remove_view",

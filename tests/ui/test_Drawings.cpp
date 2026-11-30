@@ -661,6 +661,56 @@ TEST(DrawingsTest, ADetailIsClickedOnAView) {
     EXPECT_DOUBLE_EQ(spec.views[4].scale, twice);
 }
 
+// An auxiliary view: an edge clicked, one of a front, top or side view (a
+// click on the isometric view is refused, and the tool waits), then the form
+// for its label. Square to the front view's top edge, from above, it looks
+// down as the top view does; it is captioned, its arrow lettered on the
+// front view, and it is saved and read again with the sheet.
+TEST(DrawingsTest, AnAuxiliaryViewIsTakenFromAClickedEdge) {
+    QTemporaryDir dir;
+    const QString block = dir.filePath(QStringLiteral("block.hzpart"));
+    saveBlock(block, 10);
+    const hz::model::Drawing layout = layoutOf(block);
+    const hz::model::DrawingView& front = layout.views[0];
+    const hz::model::DrawingView& iso = layout.views[3];
+    ASSERT_EQ(front.kind, hz::model::StandardView::Front);
+    ASSERT_EQ(iso.kind, hz::model::StandardView::Isometric);
+    ASSERT_FALSE(iso.edges.empty());
+    MainWindow w;
+    hz::doc::Document* sheet = drawingOfOpenPart(w, block);
+    ASSERT_NE(sheet, nullptr);
+
+    {
+        ToolDriver drive(w);
+        trigger(w, "action_add_auxiliary_view");
+        FormFiller form(QStringLiteral("Add Auxiliary View"), FormAnswers().text("label", "C"));
+        const auto& slant = iso.edges.front();
+        drive.click(iso.toSheet({(slant.a.x + slant.b.x) / 2.0, (slant.a.y + slant.b.y) / 2.0}));
+        EXPECT_FALSE(selecting(w)) << "still waiting for an edge of a front, top or side view";
+        EXPECT_FALSE(form.seen());
+        drive.click(
+            front.toSheet({(front.boundsMin.x + front.boundsMax.x) / 2.0, front.boundsMax.y}));
+        ASSERT_TRUE(waitUntil([&] { return form.seen(); }, 5000));
+        ASSERT_TRUE(waitUntil([&] { return selecting(w); }, 5000)) << "back to Select";
+    }
+    EXPECT_TRUE(labelTexts(*sheet).contains(QStringLiteral("VIEW C")))
+        << labelTexts(*sheet).join(", ").toStdString();
+    EXPECT_EQ(labelTexts(*sheet).count(QStringLiteral("C")), 1) << "the arrow's letter";
+
+    const QString file = dir.filePath(QStringLiteral("block.hzdwg"));
+    const auto spec = savedSpec(w, file);
+    ASSERT_EQ(spec.views.size(), 5u);
+    EXPECT_EQ(spec.views[4].role, hz::model::ViewRole::Auxiliary);
+    EXPECT_EQ(spec.views[4].source, 0);
+    EXPECT_EQ(spec.views[4].label, "C");
+    const auto top = hz::model::DrawingProjection::standardView(hz::model::StandardView::Top);
+    EXPECT_NEAR(spec.views[4].projection.dir.normalized().dot(top.dir), 1.0, 1e-9);
+
+    emit tabBar(w)->tabCloseRequested(tabBar(w)->currentIndex());
+    ASSERT_TRUE(w.openPath(file));
+    EXPECT_TRUE(labelTexts(*w.activeDocument()).contains(QStringLiteral("VIEW C")));
+}
+
 // A view clicked, then where the clicked point goes: it moves by as much.
 TEST(DrawingsTest, AViewIsMovedByClicks) {
     QTemporaryDir dir;

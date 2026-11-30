@@ -212,8 +212,8 @@ ToolResult datum(const SheetToolHooks& hooks, const json& in) {
     return ToolResult::ok(done, changed.step);
 }
 
-/// A view the sheet added (a section or a detail): what it is, its number and
-/// its letter, as the sheet gave them.
+/// A view the sheet added (a section, a detail or an auxiliary view): what it
+/// is, its number and its letter, as the sheet gave them.
 ToolResult addedView(const SheetToolHooks& hooks, const SheetChange& change,
                      const std::string& what) {
     const SheetChanged changed = hooks.change(change);
@@ -269,6 +269,21 @@ ToolResult detailView(const SheetToolHooks& hooks, const json& in) {
     }
     change.label = text(in, "label", "");
     return addedView(hooks, change, "detail");
+}
+
+ToolResult auxiliaryView(const SheetToolHooks& hooks, const json& in) {
+    SheetChange change;
+    change.kind = SheetChange::Kind::AuxiliaryView;
+    change.view = viewOf(in);
+    change.edge = text(in, "edge");
+    if (change.edge.empty()) {
+        throw ArgError(
+            "\"edge\" is required: an edge drawn as a straight line in the view, as "
+            "list_view_edges names it");
+    }
+    change.flip = boolean(in, "flip", false);
+    change.label = text(in, "label", "");
+    return addedView(hooks, change, "auxiliary view");
 }
 
 /// No note longer than this: a sheet's general notes are a paragraph or two.
@@ -439,6 +454,22 @@ void registerSheetTools(ToolRegistry& registry, SheetToolHooks hooks) {
                                                 "not given")}},
                 {"view", "centre", "radius"})},
         ToolAccess::Modify, &detailView);
+    add({"add_auxiliary_view",
+         "Add an auxiliary view: the part seen square to an edge of a front, top or side view, "
+         "so a face that view shows edge-on (as an inclined line) is drawn at its true size and "
+         "shape, as no standard view draws it. Name an edge drawn as a straight line in the "
+         "view (a straight edge, or a circle seen edge-on), as list_view_edges does. It is "
+         "folded out about the edge as the standard views are, seen from beyond the edge, "
+         "captioned \"VIEW A\", with an arrow and its letter on the view it is taken from. "
+         "At that view's scale, placed where there is room. One undo step.",
+         object({{"view", viewSchema},
+                 {"edge", detail::stringSchema("the edge's name from list_view_edges")},
+                 {"flip", detail::booleanSchema("look from the view's middle toward the edge "
+                                                "instead of from beyond it")},
+                 {"label", detail::stringSchema("its letter, e.g. \"A\"; the next free one if "
+                                                "not given")}},
+                {"view", "edge"})},
+        ToolAccess::Modify, &auxiliaryView);
     add({"add_note",
          "Write a note on the sheet, as a drafter writes one by hand: general notes "
          "(\"NOTES:\\n1. ALL DIMENSIONS IN MM.\\n2. BREAK SHARP EDGES.\"), usually above the "

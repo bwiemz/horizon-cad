@@ -52,6 +52,9 @@ public:
     void onAddSectionView();
     /// A detail of a view: its centre and radius clicked, then a form.
     void onAddDetailView();
+    /// An auxiliary view: an edge of a front, top or side view clicked, then
+    /// a form for its label and the side it is seen from.
+    void onAddAuxiliaryView();
     /// A view clicked, then the place it goes to.
     void onMoveView();
     /// A view chosen in a form, and the views taken from it, removed.
@@ -175,6 +178,16 @@ public:
                        double radius, double scale, const std::string& label, bool* fits,
                        std::string* error, std::size_t* added = nullptr,
                        std::string* given = nullptr);
+    /// An auxiliary view of view @p view, a front, top or side view: the part
+    /// seen square to its edge @p edge (as list_view_edges names it), which
+    /// is straight there, so a face it shows edge-on is drawn at its true
+    /// size. Folded out about the edge as third-angle projection folds a view
+    /// out, from the side of the edge away from the view's middle, or from
+    /// the other side when @p flip; at the view's scale. Labelled, numbered
+    /// and placed as addSectionView's.
+    bool addAuxiliaryView(doc::Document& document, std::size_t view, const std::string& edge,
+                          bool flip, const std::string& label, bool* fits, std::string* error,
+                          std::size_t* added = nullptr, std::string* given = nullptr);
     /// A note written on the sheet, as one drawn by hand: @p text (its lines
     /// between '\n'), @p height mm high, its first line's baseline at @p at
     /// (sheet mm), at its left end, centre or right end as @p alignment
@@ -319,6 +332,9 @@ private:
     /// at @p centre with @p radius on the sheet: its scale and label asked.
     void addDetail(const std::weak_ptr<doc::Document>& document, int source,
                    const math::Vec2& centre, const math::Vec2& onCircle);
+    /// An auxiliary view square to the edge @p picked on the sheet showing
+    /// @p document: its label and side asked.
+    void addAuxiliary(const std::weak_ptr<doc::Document>& document, const PickedEdge& picked);
     /// Add @p view (built, sized) to @p sheet as @p spec says, where there is
     /// room (@p fits false when there was none), and draw the sheet again,
     /// one step. False, with why, when it cannot be drawn.

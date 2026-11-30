@@ -49,6 +49,7 @@ constexpr double kCentreOverrun = 2.0;    ///< how far a centre line runs past t
 constexpr double kCaptionHeight = 3.5;    ///< ISO 3098 for A3 and A4
 constexpr double kArrowLength = 7.0;      ///< a section's viewing arrows, on the sheet
 constexpr double kMarkOverrun = 5.0;      ///< how far a cut's line runs past its view
+constexpr double kArrowGap = 2.0;         ///< how far short of its edge an auxiliary arrow stops
 constexpr double kDimensionOffset = 5.0;  ///< sheet distance from the edge to the dimension line
 constexpr double kRadialTextHeight = 3.0;
 
@@ -131,20 +132,48 @@ void addArrow(doc::Document& doc, const math::Vec2& head, const math::Vec2& dir)
     }
 }
 
+/// An auxiliary view's arrow on @p from, the view it is taken from: at the
+/// middle of the edge it looks square to (its camera's origin), outside it,
+/// pointing the way it looks, its letter at its tail.
+void addAuxiliaryArrow(doc::Document& doc, const model::DrawingView& view,
+                       const model::DrawingView& from) {
+    const math::Vec3 point = view.projection.origin;
+    const math::Vec2 p = model::DrawingProjection::toView(from.projection, point);
+    const math::Vec2 s =
+        model::DrawingProjection::toView(from.projection, point + view.projection.dir.normalized());
+    math::Vec2 look{s.x - p.x, s.y - p.y};
+    const double length = std::hypot(look.x, look.y);
+    if (!(length > 1e-9)) return;  // it does not look across its source
+    look = {look.x / length, look.y / length};
+    const math::Vec2 edge = from.toSheet(p);
+    const math::Vec2 head{edge.x - look.x * kArrowGap, edge.y - look.y * kArrowGap};
+    addArrow(doc, head, look);
+    addLabelText(doc,
+                 {head.x - look.x * (kArrowLength + 3.0),
+                  head.y - look.y * (kArrowLength + 3.0) - kCaptionHeight / 2.0},
+                 view.label, kCaptionHeight);
+}
+
 /// The caption under @p view, and its mark on its source: a section's cut,
-/// with arrows the way it looks, or a detail's circle.
+/// with arrows the way it looks, a detail's circle, or an auxiliary view's
+/// arrow.
 void addViewLabels(doc::Document& doc, const model::Drawing& drawing, size_t index) {
     const model::DrawingView& view = drawing.views[index];
     if (view.label.empty() || view.role == model::ViewRole::Projection) return;
     const bool section = view.role == model::ViewRole::Section;
+    const bool auxiliary = view.role == model::ViewRole::Auxiliary;
     const bool hasSource = view.source >= 0 &&
                            static_cast<size_t>(view.source) < drawing.views.size() &&
                            static_cast<size_t>(view.source) != index;
 
-    std::string caption =
-        section ? "SECTION " + view.label + "-" + view.label : "DETAIL " + view.label;
-    if (!section || (hasSource && std::abs(drawing.views[static_cast<size_t>(view.source)].scale -
-                                           view.scale) > 1e-12)) {
+    // A section or auxiliary view is drawn at its source's scale, which the
+    // caption states only when it is not; a detail is always larger.
+    std::string caption = section     ? "SECTION " + view.label + "-" + view.label
+                          : auxiliary ? "VIEW " + view.label
+                                      : "DETAIL " + view.label;
+    if (view.role == model::ViewRole::Detail ||
+        (hasSource &&
+         std::abs(drawing.views[static_cast<size_t>(view.source)].scale - view.scale) > 1e-12)) {
         caption += " (" + model::DrawingGenerator::scaleName(view.scale) + ")";
     }
     const auto [low, high] = view.sheetFootprint();
@@ -152,6 +181,10 @@ void addViewLabels(doc::Document& doc, const model::Drawing& drawing, size_t ind
     if (!hasSource) return;
 
     const model::DrawingView& from = drawing.views[static_cast<size_t>(view.source)];
+    if (auxiliary) {
+        addAuxiliaryArrow(doc, view, from);
+        return;
+    }
     if (!section) {
         const math::Vec2 centre = from.toSheet(view.detailCenter);
         const double radius = view.detailRadius * from.scale;
@@ -474,7 +507,8 @@ void DrawingExport::populate(doc::Document& doc, const model::Drawing& drawing,
             }
         }
     }
-    // Sections' and details' captions, and their marks on their sources.
+    // Sections', details' and auxiliary views' captions, and their marks on
+    // their sources.
     for (size_t i = 0; i < drawing.views.size(); ++i) addViewLabels(doc, drawing, i);
 }
 

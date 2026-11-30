@@ -73,6 +73,8 @@ const char* roleName(model::ViewRole role) {
             return "section";
         case model::ViewRole::Detail:
             return "detail";
+        case model::ViewRole::Auxiliary:
+            return "auxiliary";
         case model::ViewRole::Projection:
             return "projection";
     }
@@ -394,14 +396,19 @@ ai::SheetChanged change(DrawingWorkbench& drawings, doc::Document& sheet,
             made = drawings.addDatum(sheet, view, c.edge, c.label, &error, &out.label);
             break;
         case ai::SheetChange::Kind::SectionView:
-        case ai::SheetChange::Kind::DetailView: {
+        case ai::SheetChange::Kind::DetailView:
+        case ai::SheetChange::Kind::AuxiliaryView: {
             std::size_t added = 0;
-            made =
-                c.kind == ai::SheetChange::Kind::SectionView
-                    ? drawings.addSectionView(sheet, view, c.vertical, c.offset, c.towardPositive,
-                                              c.label, &fits, &error, &added, &out.label)
-                    : drawings.addDetailView(sheet, view, {c.x, c.y}, c.radius, c.scale, c.label,
-                                             &fits, &error, &added, &out.label);
+            if (c.kind == ai::SheetChange::Kind::SectionView) {
+                made = drawings.addSectionView(sheet, view, c.vertical, c.offset, c.towardPositive,
+                                               c.label, &fits, &error, &added, &out.label);
+            } else if (c.kind == ai::SheetChange::Kind::DetailView) {
+                made = drawings.addDetailView(sheet, view, {c.x, c.y}, c.radius, c.scale, c.label,
+                                              &fits, &error, &added, &out.label);
+            } else {
+                made = drawings.addAuxiliaryView(sheet, view, c.edge, c.flip, c.label, &fits,
+                                                 &error, &added, &out.label);
+            }
             if (made) out.view = static_cast<int>(added);
             break;
         }

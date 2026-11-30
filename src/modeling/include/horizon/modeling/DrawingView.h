@@ -20,9 +20,10 @@ class Solid;
 
 namespace hz::model {
 
-/// What a view shows (Phase 149): the part as seen, the part cut, or a part
-/// of another view drawn larger.
-enum class ViewRole { Projection, Section, Detail };
+/// What a view shows (Phase 149): the part as seen, the part cut, a part of
+/// another view drawn larger, or the part seen square to an edge of another
+/// view (an inclined face at its true size).
+enum class ViewRole { Projection, Section, Detail, Auxiliary };
 
 /// One placed view in a 2D drawing: the projected/classified geometry, its 2D
 /// bounding box in view space, and where it sits on the sheet.
@@ -116,6 +117,21 @@ public:
     /// faces the viewer). @p up orients the vertical axis.
     static DrawingView auxiliaryView(const topo::Solid& solid, const math::Vec3& faceNormal,
                                      const math::Vec3& up = math::Vec3(0.0, 0.0, 1.0));
+
+    /// The camera of an auxiliary view taken from a view through @p from:
+    /// square to the line @p a - @p b in that view's space (an inclined face
+    /// seen edge-on), across the view, so what lies along the line is seen
+    /// at its true size. It is folded out about the line as third-angle
+    /// projection folds the top and side views out of the front: seen from
+    /// the side of the line away from @p centre (the view's middle), or from
+    /// the other side when @p flip, its up as it would lie beside the line
+    /// there. Its origin is the line's middle, on @p from's plane. None when
+    /// the line has no length.
+    static std::optional<ViewProjection> auxiliaryProjection(const ViewProjection& from,
+                                                             const math::Vec2& a,
+                                                             const math::Vec2& b,
+                                                             const math::Vec2& centre,
+                                                             bool flip = false);
 
     /// The classic engineering layout: front (lower-left), top (above front),
     /// right (right of front), and isometric (upper-right), placed without
