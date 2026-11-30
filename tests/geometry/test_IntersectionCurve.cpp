@@ -210,7 +210,8 @@ TEST(IntersectionCurve, ItsRefinedPointsLieOnBothSurfaces) {
     const auto moved = c.transformed(motion);
     const auto* movedCurve = dynamic_cast<const IntersectionCurve*>(moved.get());
     ASSERT_NE(movedCurve, nullptr);
-    EXPECT_EQ(movedCurve->tolerance(), c.tolerance());
+    EXPECT_NEAR(movedCurve->tolerance(), c.tolerance(),
+                1e-15 * c.tolerance());  // scaleOf is 1 +- ulps
     for (const double t : {0.0, 1.3, 4.0}) {
         EXPECT_LE((movedCurve->evaluate(t) - motion.transformPoint(c.evaluate(t))).length(), 1e-12);
     }
