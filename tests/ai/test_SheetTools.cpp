@@ -241,3 +241,78 @@ TEST_F(SheetToolsTest, ADatumIsGivenTheLetterTheSheetChose) {
     EXPECT_NE(refused("add_datum", {{"view", 0}, {"edge", "e1"}, {"label", "C"}}).find("already"),
               std::string::npos);
 }
+
+TEST_F(SheetToolsTest, ASectionIsAskedForByItsCut) {
+    EXPECT_EQ(tools.access("add_section_view"), hz::ai::ToolAccess::Modify);
+    answer.label = "A";
+    answer.view = 4;
+    const json done = made("add_section_view", {{"view", 0}});
+    ASSERT_EQ(asked.size(), 1u);
+    EXPECT_EQ(asked[0].kind, SheetChange::Kind::SectionView);
+    EXPECT_EQ(asked[0].view, 0);
+    EXPECT_TRUE(asked[0].vertical) << "a vertical cut unless asked";
+    EXPECT_DOUBLE_EQ(asked[0].offset, 0.0) << "through the view's centre";
+    EXPECT_FALSE(asked[0].towardPositive) << "looking left, as the Drawing menu's form";
+    EXPECT_EQ(asked[0].label, "");
+    EXPECT_EQ(done.value("view", -1), 4) << "the view it became";
+    EXPECT_EQ(done.value("label", ""), "A");
+
+    made(
+        "add_section_view",
+        {{"view", 1}, {"cut", "horizontal"}, {"offset", -12.5}, {"looking", "up"}, {"label", "C"}});
+    EXPECT_FALSE(asked[1].vertical);
+    EXPECT_DOUBLE_EQ(asked[1].offset, -12.5);
+    EXPECT_TRUE(asked[1].towardPositive);
+    EXPECT_EQ(asked[1].label, "C");
+    made("add_section_view", {{"view", 1}, {"cut", "horizontal"}});
+    EXPECT_FALSE(asked[2].towardPositive) << "a horizontal cut looks down unless asked";
+
+    // A vertical cut is seen from the left or right, a horizontal one from
+    // above or below: the other two are a model's mistake, said as one.
+    EXPECT_NE(refused("add_section_view", {{"view", 0}, {"looking", "up"}}).find("left"),
+              std::string::npos);
+    EXPECT_NE(refused("add_section_view", {{"view", 0}, {"cut", "horizontal"}, {"looking", "left"}})
+                  .find("up"),
+              std::string::npos);
+    refused("add_section_view", {{"view", 0}, {"cut", "diagonal"}});
+    refused("add_section_view", {{"view", 0}, {"offset", "a lot"}});
+    refused("add_section_view", json::object());
+    EXPECT_EQ(asked.size(), 3u) << "nothing refused reaches the sheet";
+
+    answer.error = "the cut misses the part";
+    EXPECT_NE(refused("add_section_view", {{"view", 0}, {"offset", 900}}).find("misses"),
+              std::string::npos);
+}
+
+TEST_F(SheetToolsTest, ADetailIsAskedForByItsCircle) {
+    EXPECT_EQ(tools.access("add_detail_view"), hz::ai::ToolAccess::Modify);
+    answer.label = "B";
+    answer.view = 5;
+    const json done =
+        made("add_detail_view", {{"view", 0}, {"centre", {120.0, 80.5}}, {"radius", 6}});
+    ASSERT_EQ(asked.size(), 1u);
+    EXPECT_EQ(asked[0].kind, SheetChange::Kind::DetailView);
+    EXPECT_EQ(asked[0].view, 0);
+    EXPECT_DOUBLE_EQ(asked[0].x, 120.0);
+    EXPECT_DOUBLE_EQ(asked[0].y, 80.5);
+    EXPECT_DOUBLE_EQ(asked[0].radius, 6.0);
+    EXPECT_DOUBLE_EQ(asked[0].scale, 0.0) << "the sheet chooses: twice the view's";
+    EXPECT_EQ(done.value("view", -1), 5);
+    EXPECT_EQ(done.value("label", ""), "B");
+
+    made("add_detail_view",
+         {{"view", 2}, {"centre", {10, 20}}, {"radius", 3}, {"scale", "5:1"}, {"label", "D"}});
+    EXPECT_DOUBLE_EQ(asked[1].scale, 5.0);
+    EXPECT_EQ(asked[1].label, "D");
+
+    refused("add_detail_view", {{"view", 0}, {"radius", 6}});  // no centre
+    refused("add_detail_view", {{"view", 0}, {"centre", {1, 2, 3}}, {"radius", 6}});
+    refused("add_detail_view", {{"view", 0}, {"centre", {1, 2}}});  // no radius
+    refused("add_detail_view", {{"view", 0}, {"centre", {1, 2}}, {"radius", 0}});
+    refused("add_detail_view", {{"view", 0}, {"centre", {1, 2}}, {"radius", -4}});
+    EXPECT_NE(
+        refused("add_detail_view", {{"view", 0}, {"centre", {1, 2}}, {"radius", 4}, {"scale", "x"}})
+            .find("larger than the view"),
+        std::string::npos);
+    EXPECT_EQ(asked.size(), 2u) << "nothing refused reaches the sheet";
+}

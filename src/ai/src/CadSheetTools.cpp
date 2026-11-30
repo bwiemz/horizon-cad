@@ -212,6 +212,64 @@ ToolResult datum(const SheetToolHooks& hooks, const json& in) {
     return ToolResult::ok(done, changed.step);
 }
 
+/// A view the sheet added (a section or a detail): what it is, its number and
+/// its letter, as the sheet gave them.
+ToolResult addedView(const SheetToolHooks& hooks, const SheetChange& change,
+                     const std::string& what) {
+    const SheetChanged changed = hooks.change(change);
+    if (!changed.error.empty()) return ToolResult::error(changed.error);
+    json done = {
+        {"changed", what + " " + changed.label + " of view " + std::to_string(change.view) +
+                        ", added as view " + std::to_string(changed.view)},
+        {"view", changed.view},
+        {"label", changed.label}};
+    if (!changed.note.empty()) done["warning"] = changed.note;
+    return ToolResult::ok(done, changed.step);
+}
+
+ToolResult sectionView(const SheetToolHooks& hooks, const json& in) {
+    SheetChange change;
+    change.kind = SheetChange::Kind::SectionView;
+    change.view = viewOf(in);
+    change.vertical = choice(in, "cut", {"vertical", "horizontal"}, "vertical") == "vertical";
+    change.offset = number(in, "offset", 0.0);
+    // A vertical cut is seen from beside it, a horizontal one from above or
+    // below.
+    const std::vector<std::string> sides = change.vertical
+                                               ? std::vector<std::string>{"left", "right"}
+                                               : std::vector<std::string>{"down", "up"};
+    if (has(in, "looking")) {
+        const std::string looking = text(in, "looking");
+        if (looking != sides[0] && looking != sides[1]) {
+            throw ArgError(std::string("a ") + (change.vertical ? "vertical" : "horizontal") +
+                           " cut is seen looking \"" + sides[0] + "\" or \"" + sides[1] + "\"");
+        }
+        change.towardPositive = looking == sides[1];
+    }
+    change.label = text(in, "label", "");
+    return addedView(hooks, change, "section");
+}
+
+ToolResult detailView(const SheetToolHooks& hooks, const json& in) {
+    SheetChange change;
+    change.kind = SheetChange::Kind::DetailView;
+    change.view = viewOf(in);
+    if (!has(in, "centre")) throw ArgError("\"centre\" is required: [x, y] in sheet millimetres");
+    const auto [x, y] = pointOf(in, "centre");
+    change.x = x;
+    change.y = y;
+    change.radius = detail::positive(in, "radius");
+    try {
+        change.scale = detail::drawingScale(in, "scale");
+    } catch (const ArgError&) {
+        throw ArgError(
+            "\"scale\" must be a drawing scale such as \"2:1\" (sheet:model), larger than the "
+            "view's; leave it out for twice the view's");
+    }
+    change.label = text(in, "label", "");
+    return addedView(hooks, change, "detail");
+}
+
 }  // namespace
 
 void registerSheetTools(ToolRegistry& registry, SheetToolHooks hooks) {
@@ -294,6 +352,43 @@ void registerSheetTools(ToolRegistry& registry, SheetToolHooks hooks) {
                  {"centre_lines", detail::booleanSchema("show centre lines")}},
                 {"view"})},
         ToolAccess::Modify, &setViewOptions);
+    add({"add_section_view",
+         "Add a section view: the part cut through a front, top or side view and seen square "
+         "to the cut, its cut faces hatched, captioned \"SECTION A-A\", with the cut line and "
+         "its letters marked on the view it goes through. A vertical cut runs up the view, a "
+         "horizontal one across it, through the view's centre or \"offset\" mm (on the part) "
+         "to its right or up. The section is placed where there is room. One undo step.",
+         object({{"view", viewSchema},
+                 {"cut", detail::enumSchema({"vertical", "horizontal"},
+                                            "the cut's direction on the view; vertical if not "
+                                            "given")},
+                 {"offset", detail::numberSchema("mm on the part from the view's centre: to its "
+                                                 "right for a vertical cut, up for a "
+                                                 "horizontal one; 0 if not given")},
+                 {"looking", detail::enumSchema({"left", "right", "up", "down"},
+                                                "which way the section is seen: left or right "
+                                                "for a vertical cut, up or down for a "
+                                                "horizontal one; left or down if not given")},
+                 {"label", detail::stringSchema("its letter, e.g. \"A\"; the next free one if "
+                                                "not given")}},
+                {"view"})},
+        ToolAccess::Modify, &sectionView);
+    add({"add_detail_view",
+         "Add a detail view: a circle of a view drawn larger, captioned \"DETAIL B (2:1)\", the "
+         "circle and its letter marked on the view it is of. Give the circle's centre on the "
+         "sheet (list_view_edges says where each edge's midpoint is) and its radius on the "
+         "part. The detail is placed where there is room. One undo step.",
+         object({{"view", viewSchema},
+                 {"centre", detail::arraySchema(detail::numberSchema("mm"),
+                                                "[x, y] in sheet mm, on the view")},
+                 {"radius", detail::numberSchema("the circle's radius on the part, in mm")},
+                 {"scale", detail::stringSchema("\"2:1\", \"5:1\"... (sheet:model), larger "
+                                                "than the view's; twice the view's if not "
+                                                "given")},
+                 {"label", detail::stringSchema("its letter, e.g. \"B\"; the next free one if "
+                                                "not given")}},
+                {"view", "centre", "radius"})},
+        ToolAccess::Modify, &detailView);
     add({"add_dimension",
          "Dimension an edge in a view, measured from the part and kept up to date with it: a "
          "straight edge's length, a circle's diameter, an arc's radius. Name the edge as "
