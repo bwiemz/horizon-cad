@@ -1835,6 +1835,8 @@ bool DrawingWorkbench::addDetailView(doc::Document& document, std::size_t view,
     if (!std::isfinite(radius) || radius < 1e-9) {
         return refused(m_host, tr("%1: a detail needs a radius").arg(verb), error);
     }
+    // No click makes one this large: a circle that reached every view.
+    if (radius > 1e6) return refused("the detail's radius is larger than any part", error);
     // A click is on the view. A centre given by value need only bring the
     // circle onto it: an edge of its outline lies on its border, and the
     // midpoint list_view_edges gives, rounded, may lie a hair outside.

@@ -1290,6 +1290,14 @@ TEST(WorkbenchesTest, SectionsAndDetailsAreAddedByValue) {
     EXPECT_FALSE(workbench.addDetailView(sheet, front, {frontView.placement.x - 20.0, middle.y},
                                          3.0, 0.0, "", &fits, &error));
     EXPECT_NE(error.find("does not reach view"), std::string::npos) << error;
+    // Off the lower-left corner by 5 mm each way, with a circle of 6 on the
+    // sheet: within 6 along each axis, but 7.07 from the corner.
+    EXPECT_FALSE(workbench.addDetailView(sheet, front,
+                                         {frontView.placement.x - 5.0, frontView.placement.y - 5.0},
+                                         3.0, 0.0, "", &fits, &error));
+    EXPECT_NE(error.find("does not reach view"), std::string::npos) << "measured from the corner";
+    EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 2e6, 0.0, "", &fits, &error));
+    EXPECT_NE(error.find("larger than any part"), std::string::npos) << error;
     EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 3.0, 1.0, "", &fits, &error));
     EXPECT_NE(error.find("larger than its view"), std::string::npos) << error;
     EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 3.0, 3.0, "", &fits, &error))
@@ -1323,4 +1331,38 @@ TEST(WorkbenchesTest, SectionsAndDetailsAreAddedByValue) {
 
     for (int i = 0; i < 3; ++i) sheet.undoStack().undo();
     EXPECT_EQ(workbench.drawnViews(&sheet)->views.size(), 4u) << "each was one step";
+}
+
+// A sheet holds at most the views its reader takes: one more would be saved
+// but never open again.
+TEST(WorkbenchesTest, AFullSheetTakesNoMoreViews) {
+    QTemporaryDir dir;
+    const QString cube = dir.filePath(QStringLiteral("cube.hzpart"));
+    saveCube(cube);
+    hz::doc::Document part;
+    ASSERT_TRUE(hz::io::NativeFormat::load(cube.toStdString(), part));
+    ASSERT_TRUE(part.rebuildModel());
+    hz::io::DrawingDocumentSpec spec;
+    spec.partPath = cube.toStdString();
+    spec.scale = 1.0;
+    const auto standard =
+        hz::io::DrawingDocumentIO::viewsOf(hz::model::DrawingGenerator::sheetLayout(
+            *part.solid(), spec.sheet, spec.titleBlock, spec.gap, nullptr, spec.scale));
+    ASSERT_FALSE(standard.empty());
+    spec.version = 3;
+    spec.views.assign(hz::io::DrawingDocumentIO::kMaxViews, standard.front());
+    const std::string sheetPath = dir.filePath(QStringLiteral("full.hzdwg")).toStdString();
+    ASSERT_TRUE(hz::io::DrawingDocumentIO::save(sheetPath, spec));
+
+    StandInHost host;
+    hz::ui::DrawingWorkbench workbench(host);
+    ASSERT_TRUE(workbench.open(QString::fromStdString(sheetPath)));
+    hz::doc::Document& sheet = *host.tabs.back().first;
+    ASSERT_EQ(workbench.drawnViews(&sheet)->views.size(), hz::io::DrawingDocumentIO::kMaxViews);
+    bool fits = false;
+    std::string error;
+    EXPECT_FALSE(workbench.addSectionView(sheet, 0, true, 0.0, false, "", &fits, &error));
+    EXPECT_NE(error.find("at most 256 views"), std::string::npos) << error;
+    EXPECT_EQ(sheet.undoStack().undoCount(), 0u);
+    EXPECT_EQ(workbench.drawnViews(&sheet)->views.size(), hz::io::DrawingDocumentIO::kMaxViews);
 }
