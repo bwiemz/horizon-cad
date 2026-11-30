@@ -160,14 +160,13 @@ double IntersectionCurve::closestParameter(const math::Vec3& point) const {
 
 std::unique_ptr<Curve3> IntersectionCurve::transformed(const math::Mat4& m) const {
     std::unique_ptr<Curve3> movedFit = fit_->transformed(m);
-    auto* nurbs = dynamic_cast<NurbsCurve*>(movedFit.get());
-    if (nurbs == nullptr) {
+    if (dynamic_cast<NurbsCurve*>(movedFit.get()) == nullptr) {
         throw std::logic_error("NurbsCurve::transformed gave a curve that is not a NurbsCurve");
     }
-    movedFit.release();
+    std::shared_ptr<const NurbsCurve> fit(static_cast<NurbsCurve*>(movedFit.release()));
     return std::make_unique<IntersectionCurve>(std::shared_ptr<const Surface>(a_->transformed(m)),
                                                std::shared_ptr<const Surface>(b_->transformed(m)),
-                                               std::shared_ptr<const NurbsCurve>(nurbs), onA_, onB_,
+                                               std::move(fit), onA_, onB_,
                                                tolerance_ * Frame::scaleOf(m));
 }
 
