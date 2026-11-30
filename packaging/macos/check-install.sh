@@ -40,11 +40,20 @@ codesign --verify --deep --strict "${app}"
 # horizon-mcp, inside the bundle, answers an AI client.
 bash "$(dirname "${BASH_SOURCE[0]}")/check-mcp.sh" "${app}"
 
+# A DWG from the source tree, for the self-test to read through the dwg2dxf
+# the bundle ships.
+HZ_SELF_TEST_DWG="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/tests/fileio/fixtures/dwg/line_2018.dwg"
+export HZ_SELF_TEST_DWG
 set +e
 perl -e 'alarm shift; exec @ARGV' 120 "${app}/Contents/MacOS/HorizonCAD" --self-test 2>&1 \
     | tee self-test.log
 status=${PIPESTATUS[0]}
 set -e
+# A package built without DWG reading runs no dwg step, and would pass.
+if ! grep -q '^self-test: dwg: ' self-test.log; then
+    echo "::error::the package reads no DWG: its self-test ran no dwg step"
+    exit 1
+fi
 if [[ "${status}" -eq 3 ]]; then
     # A runner is a virtual machine; its OpenGL may not draw. Everything
     # else passed (5 says otherwise).

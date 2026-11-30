@@ -11,6 +11,7 @@
 #include <QTemporaryDir>
 #include <vector>
 
+#include "horizon/ui/DwgImport.h"
 #include "horizon/ui/SelfTest.h"
 
 using hz::ui::selftest::runWorkflows;
@@ -109,3 +110,47 @@ TEST(SelfTestTest, MissingShippedFilesFail) {
     shipped.catalogs = 0;  // a build without them: none looked for
     EXPECT_TRUE(named(runWorkflows(dir.path(), shipped), "translations")->passed);
 }
+
+#ifdef HZ_DWG2DXF
+// A DWG is read through dwg2dxf as File > Open reads one; a file that is not
+// one is said to be so. A package that ships dwg2dxf must have it beside the
+// application: this build's is in vcpkg's tree, not beside the test, so a
+// self-test that expects the package's own refuses it.
+TEST(SelfTestTest, ADwgIsReadThroughTheShippedDwg2dxf) {
+    const Shipped base = built();
+    if (base.samples.isEmpty()) GTEST_SKIP() << "this build makes no samples";
+    hz::ui::DwgImport::setConverter(QStringLiteral(HZ_DWG2DXF));
+    struct Reset {
+        ~Reset() { hz::ui::DwgImport::setConverter({}); }
+    } reset;
+    const QDir fixtures(QStringLiteral(HZ_DWG_FIXTURES_DIR));
+    QTemporaryDir dir;
+
+    Shipped shipped = base;
+    shipped.dwg = fixtures.filePath(QStringLiteral("line_2018.dwg"));
+    std::vector<Step> steps = runWorkflows(dir.path(), shipped);
+    ASSERT_EQ(steps.size(), 7u);
+    const Step* dwg = named(steps, "dwg");
+    ASSERT_NE(dwg, nullptr);
+    EXPECT_TRUE(dwg->passed) << dwg->detail.toStdString();
+    EXPECT_TRUE(dwg->detail.startsWith(QStringLiteral("line_2018.dwg read through")))
+        << dwg->detail.toStdString();
+
+    shipped.dwg = fixtures.filePath(QStringLiteral("README.md"));
+    steps = runWorkflows(dir.path(), shipped);
+    dwg = named(steps, "dwg");
+    ASSERT_NE(dwg, nullptr);
+    EXPECT_FALSE(dwg->passed);
+    EXPECT_TRUE(dwg->detail.startsWith(QStringLiteral("README.md does not open")))
+        << dwg->detail.toStdString();
+
+    shipped.dwg.clear();
+    shipped.dwgConverter = true;
+    steps = runWorkflows(dir.path(), shipped);
+    dwg = named(steps, "dwg");
+    ASSERT_NE(dwg, nullptr);
+    EXPECT_FALSE(dwg->passed);
+    EXPECT_TRUE(dwg->detail.contains(QStringLiteral("not beside the application")))
+        << dwg->detail.toStdString();
+}
+#endif
