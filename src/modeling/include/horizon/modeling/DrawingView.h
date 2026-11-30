@@ -20,9 +20,10 @@ class Solid;
 
 namespace hz::model {
 
-/// What a view shows (Phase 149): the part as seen, the part cut, or a part
-/// of another view drawn larger.
-enum class ViewRole { Projection, Section, Detail };
+/// What a view shows (Phase 149): the part as seen, the part cut, a part of
+/// another view drawn larger, or the part seen square to an edge of another
+/// view (an inclined face at its true size).
+enum class ViewRole { Projection, Section, Detail, Auxiliary };
 
 /// One placed view in a 2D drawing: the projected/classified geometry, its 2D
 /// bounding box in view space, and where it sits on the sheet.
@@ -35,13 +36,15 @@ struct DrawingView {
     StandardView kind = StandardView::Front;  ///< label; meaningful for standard views
     ViewProjection projection;                ///< the camera this view was projected through
     /// A section looks at its cut: the plane through `projection.origin`,
-    /// facing back along `projection.dir`.
+    /// facing back along `projection.dir`. An auxiliary view's
+    /// `projection.origin` is the middle of the edge it looks square to.
     ViewRole role = ViewRole::Projection;
-    /// "A" names section A-A or detail A, in the caption under the view and
-    /// in its mark on its source. Empty: neither is drawn.
+    /// "A" names section A-A, detail A or view A, in the caption under the
+    /// view and in its mark on its source. Empty: neither is drawn.
     std::string label;
     /// The view it was taken from (an index into the drawing's views), where
-    /// its mark is drawn: a section's cut, a detail's circle. -1: none.
+    /// its mark is drawn: a section's cut, a detail's circle, an auxiliary
+    /// view's arrow. -1: none.
     int source = -1;
     /// A detail's circle, in its source's view space (model millimetres).
     math::Vec2 detailCenter{0.0, 0.0};
@@ -116,6 +119,21 @@ public:
     /// faces the viewer). @p up orients the vertical axis.
     static DrawingView auxiliaryView(const topo::Solid& solid, const math::Vec3& faceNormal,
                                      const math::Vec3& up = math::Vec3(0.0, 0.0, 1.0));
+
+    /// The camera of an auxiliary view taken from a view through @p from:
+    /// square to the line @p a - @p b in that view's space (an inclined face
+    /// seen edge-on), across the view, so what lies along the line is seen
+    /// at its true size. It is folded out about the line as third-angle
+    /// projection folds the top and side views out of the front: seen from
+    /// the side of the line away from @p centre (the view's middle), or from
+    /// the other side when @p flip, its up as it would lie beside the line
+    /// there. Its origin is the line's middle, on @p from's plane. None when
+    /// the line has no length.
+    static std::optional<ViewProjection> auxiliaryProjection(const ViewProjection& from,
+                                                             const math::Vec2& a,
+                                                             const math::Vec2& b,
+                                                             const math::Vec2& centre,
+                                                             bool flip = false);
 
     /// The classic engineering layout: front (lower-left), top (above front),
     /// right (right of front), and isometric (upper-right), placed without

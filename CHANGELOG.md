@@ -19,6 +19,18 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Auxiliary views on drawing sheets.** Drawing ▸ Add Auxiliary View: click
+  a straight edge of a front, top or side view (a slanted face seen edge-on)
+  and the part is drawn seen square to it, so that face shows at its true
+  size and shape, as no standard view shows it. The view is folded out about
+  the edge as third-angle projection folds the standard views out of the
+  front (from the front view's top edge it is the top view), seen from
+  beyond the edge or, if asked, from the view's middle; it is captioned
+  VIEW A, with an arrow and its letter on the view it came from, at that
+  view's scale, and goes with that view when it is removed. The AI assistant
+  has `add_auxiliary_view` (a view and an edge's name). A sheet with one is
+  saved as `.hzdwg` format 6; one without is still written as the older
+  format it needs.
 - **The AI assistant writes notes on drawing sheets.** Its sheet tools have
   `add_note` (text, lines between `\n`, where its first line's baseline is,
   its letters' height on the paper, 3.5 mm unless asked, and its alignment)

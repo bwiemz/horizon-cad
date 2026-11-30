@@ -31,6 +31,11 @@ tab it changes the sheet as the Drawing menu does: see
   horizontally, and shows the cut as a new, lettered view.
 - **Add Detail View**: click the centre on a view and then the radius, and
   choose the detail's scale; it shows that circle enlarged.
+- **Add Auxiliary View**: click a straight edge of a front, top or side view,
+  such as a slanted face seen edge-on, and choose which side it is seen from.
+  The new view looks square to that edge, so the slanted face is drawn at its
+  true size and shape. It is captioned VIEW A, with an arrow and its letter
+  on the view it came from.
 - **Move View**: click a view, then where it goes.
 - **Remove View...** removes a view, and the views made from it.
 - **View Properties...** shows or leaves out a view's hidden edges, tangent

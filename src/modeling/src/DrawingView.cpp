@@ -231,6 +231,40 @@ DrawingView DrawingGenerator::auxiliaryView(const topo::Solid& solid, const math
     return makeView(solid, view);
 }
 
+std::optional<ViewProjection> DrawingGenerator::auxiliaryProjection(const ViewProjection& from,
+                                                                    const math::Vec2& a,
+                                                                    const math::Vec2& b,
+                                                                    const math::Vec2& centre,
+                                                                    bool flip) {
+    const math::Vec2 along{b.x - a.x, b.y - a.y};
+    const double length = std::hypot(along.x, along.y);
+    if (!std::isfinite(length) || length < 1e-9) return std::nullopt;
+    const math::Vec2 e{along.x / length, along.y / length};
+    const math::Vec2 middle{(a.x + b.x) / 2.0, (a.y + b.y) / 2.0};
+    // Square to the line, away from the view's middle: the viewer stands
+    // outside it. A line through the middle is seen from above it, or from
+    // its right when it runs up the view.
+    math::Vec2 n{-e.y, e.x};
+    double side = (middle.x - centre.x) * n.x + (middle.y - centre.y) * n.y;
+    if (!std::isfinite(side) || std::abs(side) < 1e-9 * std::max(1.0, length)) {
+        side = std::abs(n.y) > 1e-12 ? n.y : n.x;
+    }
+    if ((side < 0.0) != flip) n = {-n.x, -n.y};
+
+    const auto [right, up] = DrawingProjection::axes(from);
+    const math::Vec3 depth = from.dir.normalized();  // into the view it is taken from
+    const math::Vec3 edge = right * e.x + up * e.y;
+    const math::Vec3 out = right * n.x + up * n.y;
+    ViewProjection view;
+    view.origin = from.origin + right * middle.x + up * middle.y;
+    view.dir = out * -1.0;
+    // Folded out about the line: along it on the paper is along it on the
+    // part, and away from it on the paper is deeper into the view it is
+    // taken from. The paper's up is e.y along it and n.y away from it.
+    view.up = edge * e.y + depth * n.y;
+    return view;
+}
+
 Drawing DrawingGenerator::standardViews(const topo::Solid& solid, double gap) {
     DrawingView front = makeView(solid, StandardView::Front);
     DrawingView top = makeView(solid, StandardView::Top);

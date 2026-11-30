@@ -140,6 +140,12 @@ void write(const std::string& path, const std::string& content) {
     std::ofstream(path) << content;
 }
 
+/// The file at @p path, as written.
+nlohmann::json readJson(const std::string& path) {
+    std::ifstream in(path);
+    return nlohmann::json::parse(in);
+}
+
 }  // namespace
 
 // A drawing keeps its sheet, title block and each view's direction, scale and
@@ -463,6 +469,76 @@ TEST(DrawingDocumentIOTest, SectionsAndDetailsAreKept) {
     std::filesystem::remove_all(dir);
 }
 
+// An auxiliary view is saved with its camera, label and source, as format
+// 6: a version that reads 5 would draw it as a plain view, its arrow and
+// caption lost, and save it so. Built again, it is the part seen through its
+// camera; a sheet without one is still written as the older format.
+TEST(DrawingDocumentIOTest, AnAuxiliaryViewIsKept) {
+    const auto dir = std::filesystem::temp_directory_path() / "hz_dwg_auxiliary";
+    std::filesystem::create_directories(dir);
+    const std::string partPath = (dir / "box.hzpart").string();
+    saveBox(partPath);
+    Document part;
+    const hz::topo::Solid* solid = boxSolid(partPath, part);
+    ASSERT_NE(solid, nullptr);
+    DrawingDocumentSpec spec;
+    spec.partPath = partPath;
+    const Drawing laid =
+        hz::model::DrawingGenerator::sheetLayout(*solid, spec.sheet, spec.titleBlock);
+    spec.views = DrawingDocumentIO::viewsOf(laid);
+    const auto& front = laid.views[0];
+    ASSERT_EQ(front.kind, hz::model::StandardView::Front);
+
+    const std::string plain = (dir / "plain.hzdwg").string();
+    ASSERT_TRUE(DrawingDocumentIO::save(plain, spec));
+    EXPECT_EQ(readJson(plain)["version"], 3);
+
+    // Square to the front view's top edge, from above.
+    const auto camera = hz::model::DrawingGenerator::auxiliaryProjection(
+        front.projection, {front.boundsMin.x, front.boundsMax.y},
+        {front.boundsMax.x, front.boundsMax.y},
+        {(front.boundsMin.x + front.boundsMax.x) / 2.0,
+         (front.boundsMin.y + front.boundsMax.y) / 2.0});
+    ASSERT_TRUE(camera.has_value());
+    hz::io::DrawingViewSpec auxiliary;
+    auxiliary.role = hz::model::ViewRole::Auxiliary;
+    auxiliary.label = "A";
+    auxiliary.source = 0;
+    auxiliary.projection = *camera;
+    auxiliary.scale = front.scale;
+    auxiliary.placement = {20.0, 200.0};
+    spec.views.push_back(auxiliary);
+
+    const std::string dwg = (dir / "d.hzdwg").string();
+    ASSERT_TRUE(DrawingDocumentIO::save(dwg, spec));
+    EXPECT_EQ(readJson(dwg)["version"], 6);
+    DrawingDocumentSpec read;
+    std::string error;
+    ASSERT_TRUE(DrawingDocumentIO::readSpec(dwg, read, &error)) << error;
+    ASSERT_EQ(read.views.size(), 5u);
+    const auto& kept = read.views[4];
+    EXPECT_EQ(kept.role, hz::model::ViewRole::Auxiliary);
+    EXPECT_EQ(kept.label, "A");
+    EXPECT_EQ(kept.source, 0);
+    EXPECT_NEAR(kept.projection.dir.normalized().dot(camera->dir.normalized()), 1.0, 1e-12);
+    EXPECT_NEAR(kept.projection.up.normalized().dot(camera->up.normalized()), 1.0, 1e-12);
+    EXPECT_NEAR((kept.projection.origin - camera->origin).length(), 0.0, 1e-9);
+
+    const Drawing built = DrawingDocumentIO::build(*solid, read);
+    ASSERT_EQ(built.views.size(), 5u);
+    const auto& seen = built.views[4];
+    EXPECT_EQ(seen.role, hz::model::ViewRole::Auxiliary);
+    EXPECT_EQ(seen.source, 0);
+    EXPECT_EQ(seen.label, "A");
+    // Square to the top edge, from above: the top view, edge for edge.
+    const auto& top = built.views[1];
+    ASSERT_EQ(top.kind, hz::model::StandardView::Top);
+    EXPECT_EQ(seen.edges.size(), top.edges.size());
+    EXPECT_NEAR(seen.width(), top.width(), 1e-9);
+    EXPECT_NEAR(seen.height(), top.height(), 1e-9);
+    std::filesystem::remove_all(dir);
+}
+
 // What readSpec cannot read of a sheet is said, and goes with it: saved over
 // its file, the sheet would lose it.
 TEST(DrawingDocumentIOTest, WhatASheetLeavesOutIsSaid) {
@@ -532,6 +608,19 @@ TEST(DrawingDocumentIOTest, ABrokenSectionOrDetailIsRefused) {
         EXPECT_NE(error.find("section of no view"), std::string::npos) << error;
     }
 
+    // An auxiliary view's arrow is drawn on the view it is taken from, a
+    // projection before it: none, or a section, is refused.
+    for (const std::string& source :
+         {std::string(), std::string(R"("source": -1, )"), std::string(R"("source": 1, )")}) {
+        file(front + R"(, {"role": "auxiliary", )" + source + R"("direction": [0, 0, -1]})");
+        EXPECT_FALSE(DrawingDocumentIO::readSpec(dwg, spec, &error)) << source;
+        EXPECT_NE(error.find("auxiliary view of no view"), std::string::npos) << error;
+    }
+    file(front + R"(, {"role": "section", "source": 0, "direction": [1, 0, 0]},)" +
+         R"({"role": "auxiliary", "source": 1, "direction": [0, 0, -1]})");
+    EXPECT_FALSE(DrawingDocumentIO::readSpec(dwg, spec, &error));
+    EXPECT_NE(error.find("not a projection"), std::string::npos) << error;
+
     file(front + R"(, {"role": "section", "source": 0, "direction": [1, 0, 0],)" +
          R"( "label": "A\nBCDEFGHIJKLMNOP"})");
     ASSERT_TRUE(DrawingDocumentIO::readSpec(dwg, spec, &error)) << error;
@@ -591,11 +680,11 @@ TEST(DrawingDocumentIOTest, ANewerDrawingIsRefusedAndSaysWhich) {
     DrawingDocumentSpec spec;
     std::string error;
 
-    // Version 5 (geometric tolerances) is this version's; 6 would be a newer one's.
-    write(dwg, R"({"part": "box.hzpart", "version": 6, "views": [{"kind": "front"}]})");
+    // Version 6 (auxiliary views) is this version's; 7 would be a newer one's.
+    write(dwg, R"({"part": "box.hzpart", "version": 7, "views": [{"kind": "front"}]})");
     EXPECT_FALSE(DrawingDocumentIO::readSpec(dwg, spec, &error));
     EXPECT_NE(error.find("newer version"), std::string::npos) << error;
-    EXPECT_NE(error.find('6'), std::string::npos) << error;
+    EXPECT_NE(error.find('7'), std::string::npos) << error;
 
     // Compared as a number: a version of 1e300 cast to int was undefined.
     write(dwg, R"({"part": "box.hzpart", "version": 1e300})");

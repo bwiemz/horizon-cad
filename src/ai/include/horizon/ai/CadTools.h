@@ -96,13 +96,14 @@ struct SheetChange {
         ViewSwitches,  ///< view, hidden, tangent, centreLines
         AddDimension,  ///< view, edge
         RemoveDimension,
-        HoleCallout,  ///< view, edge (an edge of the hole)
-        Tolerance,    ///< view, edge, characteristic, tolerance, diameterZone, condition, datums
-        Datum,        ///< view, edge, label
-        SectionView,  ///< view, vertical, offset, towardPositive, label
-        DetailView,   ///< view, x and y (its centre), radius, scale, label
-        Note,         ///< text, x and y (where it is written), height, alignment
-        RemoveNote,   ///< noteId
+        HoleCallout,    ///< view, edge (an edge of the hole)
+        Tolerance,      ///< view, edge, characteristic, tolerance, diameterZone, condition, datums
+        Datum,          ///< view, edge, label
+        SectionView,    ///< view, vertical, offset, towardPositive, label
+        DetailView,     ///< view, x and y (its centre), radius, scale, label
+        AuxiliaryView,  ///< view, edge, flip, label
+        Note,           ///< text, x and y (where it is written), height, alignment
+        RemoveNote,     ///< noteId
     };
     Kind kind = Kind::TitleBlock;
     /// The title block fields given, by the tools' names (title,
@@ -132,7 +133,8 @@ struct SheetChange {
     bool diameterZone = false;
     std::string condition = "none";
     std::vector<std::string> datums;
-    /// Datum, SectionView, DetailView: its letter; empty, the first free one.
+    /// Datum, SectionView, DetailView, AuxiliaryView: its letter; empty, the
+    /// first free one.
     std::string label;
     /// SectionView: a cut square to the view, vertical (across it) or
     /// horizontal; @c offset model mm from the view's centre, to its right or
@@ -141,6 +143,9 @@ struct SheetChange {
     double offset = 0.0;
     bool towardPositive = false;
     double radius = 0.0;  ///< DetailView: the circle's radius on the part, model mm
+    /// AuxiliaryView: seen from the view's middle, toward the edge, rather
+    /// than from outside, beyond it.
+    bool flip = false;
     /// Note: its text (lines between '\n'), its letters' height in sheet mm,
     /// and how its lines sit on x, y: "left", "center" or "right".
     std::string text;
@@ -151,11 +156,11 @@ struct SheetChange {
 
 /// What came of a SheetChange.
 struct SheetChanged {
-    std::string error;         ///< why it was not made; empty when it was
-    std::string note;          ///< what the model should know of it ("a view had no room")
-    bool step = false;         ///< it added an undo step (none for a change that changed nothing)
-    std::string label;         ///< Datum, SectionView, DetailView: the letter it was given
-    int view = -1;             ///< SectionView, DetailView: the number of the view it added
+    std::string error;  ///< why it was not made; empty when it was
+    std::string note;   ///< what the model should know of it ("a view had no room")
+    bool step = false;  ///< it added an undo step (none for a change that changed nothing)
+    std::string label;  ///< Datum, SectionView, DetailView, AuxiliaryView: the letter it was given
+    int view = -1;      ///< SectionView, DetailView, AuxiliaryView: the number of the view it added
     std::uint64_t noteId = 0;  ///< Note: the note's number, for remove_note
 };
 

@@ -20,6 +20,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -46,6 +47,7 @@
 #include "horizon/modeling/DrawingProjection.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/MassProperties.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/ui/AssemblyTreePanel.h"
 #include "horizon/ui/AssemblyWorkbench.h"
@@ -165,6 +167,37 @@ std::string saveCube(const QString& path) {
     }
     ADD_FAILURE() << "no top face";
     return {};
+}
+
+/// A 40 x 20 x 10 block whose edge along X at the top of its +Y side is
+/// chamfered 4 mm, saved at @p path: its right view shows the chamfer
+/// edge-on, as a 45 degree line.
+void saveChamferedBlock(const QString& path) {
+    hz::doc::Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    part.featureTree().addFeature(hz::doc::PrimitiveFeature::makeBox(40, 20, 10));
+    ASSERT_TRUE(part.rebuildModel());
+    double maxY = -1e9;
+    double maxZ = -1e9;
+    for (const auto& v : part.solid()->vertices()) {
+        maxY = std::max(maxY, v.point.y);
+        maxZ = std::max(maxZ, v.point.z);
+    }
+    std::optional<hz::topo::TopologyID> ridge;
+    for (const auto& e : part.solid()->edges()) {
+        if (!e.alive || e.halfEdge == nullptr || e.halfEdge->twin == nullptr) continue;
+        const hz::math::Vec3 a = e.halfEdge->origin->point;
+        const hz::math::Vec3 b = e.halfEdge->twin->origin->point;
+        if (std::abs(a.y - maxY) < 1e-9 && std::abs(b.y - maxY) < 1e-9 &&
+            std::abs(a.z - maxZ) < 1e-9 && std::abs(b.z - maxZ) < 1e-9) {
+            ridge = e.topoId;
+        }
+    }
+    ASSERT_TRUE(ridge.has_value());
+    part.featureTree().addFeature(
+        std::make_unique<hz::doc::ChamferFeature>(std::vector<hz::topo::TopologyID>{*ridge}, 4.0));
+    ASSERT_TRUE(part.rebuildModel());
+    ASSERT_TRUE(hz::io::NativeFormat::save(path.toStdString(), part));
 }
 
 /// Run @p command, answering the form titled @p title it opens: filled in
@@ -1329,6 +1362,146 @@ TEST(WorkbenchesTest, SectionsAndDetailsAreAddedByValue) {
     EXPECT_FALSE(detail.edges.empty());
     EXPECT_EQ(sheet.undoStack().undoCount(), 3u);
 
+    for (int i = 0; i < 3; ++i) sheet.undoStack().undo();
+    EXPECT_EQ(workbench.drawnViews(&sheet)->views.size(), 4u) << "each was one step";
+}
+
+// An auxiliary view square to the chamfer of a block, seen edge-on in its
+// right view: it looks across the right view, down onto the chamfer from
+// outside, folded out about its edge, so the chamfer's end edge, slanted
+// there, is drawn at its true length (4 mm on each leg, 5.66 along the
+// slant). Each refusal says why and adds no step.
+TEST(WorkbenchesTest, AnAuxiliaryViewIsAddedByValue) {
+    QTemporaryDir dir;
+    const QString block = dir.filePath(QStringLiteral("block.hzpart"));
+    saveChamferedBlock(block);
+    hz::io::DrawingDocumentSpec spec;
+    spec.partPath = block.toStdString();
+    spec.scale = 1.0;
+    const std::string sheetPath = dir.filePath(QStringLiteral("block.hzdwg")).toStdString();
+    ASSERT_TRUE(hz::io::DrawingDocumentIO::save(sheetPath, spec));
+    StandInHost host;
+    hz::ui::DrawingWorkbench workbench(host);
+    ASSERT_TRUE(workbench.open(QString::fromStdString(sheetPath)));
+    hz::doc::Document& sheet = *host.tabs.back().first;
+    const hz::model::Drawing* drawn = workbench.drawnViews(&sheet);
+    ASSERT_NE(drawn, nullptr);
+    ASSERT_EQ(drawn->views.size(), 4u);
+    std::size_t right = 99;
+    std::size_t iso = 99;
+    for (std::size_t i = 0; i < drawn->views.size(); ++i) {
+        if (drawn->views[i].kind == hz::model::StandardView::Right) right = i;
+        if (drawn->views[i].kind == hz::model::StandardView::Isometric) iso = i;
+    }
+    ASSERT_LT(right, 4u);
+    ASSERT_LT(iso, 4u);
+    const hz::model::DrawingView rightView = drawn->views[right];
+    // The chamfer's end edge: the one line the right view draws slanted.
+    std::string slanted;
+    std::string upright;  // and an edge it draws straight up
+    for (const auto& e : rightView.edges) {
+        const double dx = std::abs(e.b.x - e.a.x);
+        const double dy = std::abs(e.b.y - e.a.y);
+        const std::string name =
+            hz::model::withoutPiece(hz::model::logicalEdge(e.sourceEdge.tag()));
+        if (dx > 0.5 && dy > 0.5) slanted = name;
+        if (dx < 1e-9 && dy > 0.5 && upright.empty()) upright = name;
+    }
+    ASSERT_FALSE(slanted.empty());
+    ASSERT_FALSE(upright.empty());
+
+    bool fits = false;
+    std::string error;
+    std::size_t added = 0;
+    std::string given;
+    EXPECT_FALSE(workbench.addAuxiliaryView(host.backing, 0, slanted, false, "", &fits, &error));
+    EXPECT_NE(error.find("not a drawing sheet"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addAuxiliaryView(sheet, 9, slanted, false, "", &fits, &error));
+    EXPECT_NE(error.find("no view 9"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addAuxiliaryView(sheet, iso, slanted, false, "", &fits, &error));
+    EXPECT_NE(error.find("front, top or side"), std::string::npos) << error;
+    EXPECT_FALSE(
+        workbench.addAuxiliaryView(sheet, right, "box_1/no-such-edge", false, "", &fits, &error));
+    EXPECT_NE(error.find("shows no edge named"), std::string::npos) << error;
+    EXPECT_EQ(sheet.undoStack().undoCount(), 0u) << "no step";
+    EXPECT_TRUE(workbench.specOf(&sheet)->views.empty()) << "still laid out by itself";
+
+    ASSERT_TRUE(
+        workbench.addAuxiliaryView(sheet, right, slanted, false, "", &fits, &error, &added, &given))
+        << error;
+    EXPECT_EQ(given, "A");
+    ASSERT_EQ(added, 4u);
+    EXPECT_EQ(sheet.undoStack().undoCount(), 1u);
+    ASSERT_EQ(workbench.drawnViews(&sheet)->views.size(), 5u);
+    const hz::model::DrawingView& seen = workbench.drawnViews(&sheet)->views[4];
+    EXPECT_EQ(seen.role, hz::model::ViewRole::Auxiliary);
+    EXPECT_EQ(seen.source, static_cast<int>(right));
+    EXPECT_EQ(seen.label, "A");
+    EXPECT_DOUBLE_EQ(seen.scale, rightView.scale);
+    // Down onto the chamfer, from outside: along -(0, 1, 1).
+    const hz::math::Vec3 looking = seen.projection.dir.normalized();
+    EXPECT_NEAR(looking.x, 0.0, 1e-9);
+    EXPECT_NEAR(looking.y, -std::sqrt(0.5), 1e-9);
+    EXPECT_NEAR(looking.z, -std::sqrt(0.5), 1e-9);
+    // The slanted edge at its true length, which the right view shows too:
+    // it lies in that view's plane. The chamfer face, 4 mm deep in the right
+    // view, is 5.66 across in this one.
+    // Folded out about it, it runs the same way on the paper as in the right
+    // view.
+    const auto directionIn = [&slanted](const hz::model::DrawingView& view) {
+        hz::math::Vec2 run{0.0, 0.0};
+        for (const auto& e : view.edges) {
+            if (hz::model::withoutPiece(hz::model::logicalEdge(e.sourceEdge.tag())) != slanted ||
+                e.visibility != hz::model::ProjectedEdge::Visibility::Visible) {
+                continue;
+            }
+            // Each run pointed the same way before it is added.
+            hz::math::Vec2 d{e.b.x - e.a.x, e.b.y - e.a.y};
+            if (d.x < 0.0) d = {-d.x, -d.y};
+            run = {run.x + d.x, run.y + d.y};
+        }
+        return run;
+    };
+    const hz::math::Vec2 run = directionIn(seen);
+    EXPECT_NEAR(std::hypot(run.x, run.y), 4.0 * std::sqrt(2.0), 1e-6);
+    const hz::math::Vec2 there = directionIn(rightView);
+    EXPECT_NEAR(run.x * there.y - run.y * there.x, 0.0, 1e-6) << "along it on the paper";
+    // The whole block seen so is 40 long and (20 + 10) / sqrt 2 across, and
+    // turned 45 degrees on the paper with the edge: (40 + 21.21) / sqrt 2
+    // each way.
+    const double turned = (40.0 + 30.0 / std::sqrt(2.0)) / std::sqrt(2.0);
+    EXPECT_NEAR(seen.width(), turned, 1e-6);
+    EXPECT_NEAR(seen.height(), turned, 1e-6);
+    // Saved as format 6.
+    EXPECT_EQ(workbench.specOf(&sheet)->views[4].role, hz::model::ViewRole::Auxiliary);
+
+    // The same letter again is refused; flipped, the view looks the other way.
+    EXPECT_FALSE(workbench.addAuxiliaryView(sheet, right, slanted, true, "a", &fits, &error));
+    EXPECT_NE(error.find("labelled a already"), std::string::npos) << error;
+    EXPECT_EQ(sheet.undoStack().undoCount(), 1u);
+    ASSERT_TRUE(
+        workbench.addAuxiliaryView(sheet, right, slanted, true, "", &fits, &error, &added, &given))
+        << error;
+    EXPECT_EQ(given, "B");
+    EXPECT_EQ(added, 5u);
+    const hz::math::Vec3 back = workbench.specOf(&sheet)->views[5].projection.dir.normalized();
+    EXPECT_NEAR(back.dot(looking), -1.0, 1e-9);
+    // Square to an upright edge of the right view: looking across it, level.
+    ASSERT_TRUE(
+        workbench.addAuxiliaryView(sheet, right, upright, false, "", &fits, &error, &added, &given))
+        << error;
+    EXPECT_NEAR(workbench.specOf(&sheet)->views[6].projection.dir.normalized().z, 0.0, 1e-9);
+    // Not from an auxiliary view: it is not a front, top or side view.
+    EXPECT_FALSE(workbench.addAuxiliaryView(sheet, 4, slanted, false, "", &fits, &error));
+    EXPECT_NE(error.find("front, top or side"), std::string::npos) << error;
+    EXPECT_EQ(sheet.undoStack().undoCount(), 3u);
+
+    // Removing the right view takes the views taken from it with it.
+    int taken = 0;
+    ASSERT_TRUE(workbench.removeView(sheet, right, &taken, &error)) << error;
+    EXPECT_EQ(taken, 3);
+    sheet.undoStack().undo();
+    EXPECT_EQ(workbench.drawnViews(&sheet)->views.size(), 7u);
     for (int i = 0; i < 3; ++i) sheet.undoStack().undo();
     EXPECT_EQ(workbench.drawnViews(&sheet)->views.size(), 4u) << "each was one step";
 }

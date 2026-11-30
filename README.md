@@ -41,7 +41,7 @@ what is solid and what is not yet.
 
 ### Drawing sheets
 - A sheet of a part or an assembly: the standard views at an ISO scale, a border and a title block, on A0–A4 or ANSI A–D paper
-- Section and detail views; dimensions picked on edges and measured from the model; centre lines on holes and bosses
+- Section, detail and auxiliary views (a slanted face seen square, at its true size); dimensions picked on edges and measured from the model; centre lines on holes and bosses
 - An assembly's sheet has numbered balloons and a parts list
 - The sheet follows the model: its views are projected again when the part is saved
 - Exported to PDF, SVG and DXF at 1:1

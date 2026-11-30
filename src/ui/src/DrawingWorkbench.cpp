@@ -62,7 +62,8 @@ bool ownLayer(const std::string& layer) {
     return std::find(own.begin(), own.end(), layer) != own.end();
 }
 
-/// A view as the forms list it: "2: Top", "5: Section A-A", "6: Detail B".
+/// A view as the forms list it: "2: Top", "5: Section A-A", "6: Detail B",
+/// "7: View C".
 QString viewName(const model::DrawingView& view, std::size_t index) {
     QString name;
     switch (view.role) {
@@ -71,6 +72,9 @@ QString viewName(const model::DrawingView& view, std::size_t index) {
             break;
         case model::ViewRole::Detail:
             name = QObject::tr("Detail %1").arg(QString::fromStdString(view.label));
+            break;
+        case model::ViewRole::Auxiliary:
+            name = QObject::tr("View %1").arg(QString::fromStdString(view.label));
             break;
         case model::ViewRole::Projection:
             switch (view.kind) {
@@ -958,6 +962,57 @@ bool showsEdge(const model::Drawing& drawing, std::size_t view, const std::strin
                            return model::withoutPiece(model::logicalEdge(e.sourceEdge.tag())) ==
                                   named;
                        });
+}
+
+/// Why an edge gives an auxiliary view no line to look square to.
+enum class NoLine { None, NotShown, EndOn, NotStraight };
+
+/// The line the edge @p named is drawn as in @p view (view space): the two
+/// points of it farthest apart, when all it shows of it lies on the line
+/// between them. A circle seen edge-on is such a line too: what matters is
+/// how it is drawn. None, with why in @p why, when the view does not show it,
+/// shows it end-on (a point) or not straight.
+std::optional<std::pair<math::Vec2, math::Vec2>> lineOfEdge(const model::DrawingView& view,
+                                                            const std::string& named, NoLine& why) {
+    std::vector<math::Vec2> points;
+    for (const model::ProjectedEdge& e : view.edges) {
+        if (model::withoutPiece(model::logicalEdge(e.sourceEdge.tag())) != named) continue;
+        points.push_back(e.a);
+        points.push_back(e.b);
+    }
+    if (points.empty()) {
+        why = NoLine::NotShown;
+        return std::nullopt;
+    }
+    const auto farthestFrom = [&points](const math::Vec2& from) {
+        math::Vec2 far = from;
+        double best = -1.0;
+        for (const math::Vec2& p : points) {
+            const double d = distance(from, p);
+            if (d > best) {
+                best = d;
+                far = p;
+            }
+        }
+        return far;
+    };
+    const math::Vec2 a = farthestFrom(points.front());
+    const math::Vec2 b = farthestFrom(a);
+    const double length = distance(a, b);
+    const double size = std::max({1.0, view.width(), view.height()});
+    if (!std::isfinite(length) || length < 1e-6 * size) {
+        why = NoLine::EndOn;
+        return std::nullopt;
+    }
+    const math::Vec2 along{(b.x - a.x) / length, (b.y - a.y) / length};
+    for (const math::Vec2& p : points) {
+        if (std::abs((p.x - a.x) * along.y - (p.y - a.y) * along.x) > 1e-6 * size) {
+            why = NoLine::NotStraight;
+            return std::nullopt;
+        }
+    }
+    why = NoLine::None;
+    return std::make_pair(a, b);
 }
 
 /// The same frame: the same characteristic, zone, tolerance, condition and
@@ -1919,6 +1974,79 @@ bool DrawingWorkbench::addDetailView(doc::Document& document, std::size_t view,
     return true;
 }
 
+bool DrawingWorkbench::addAuxiliaryView(doc::Document& document, std::size_t view,
+                                        const std::string& edge, bool flip,
+                                        const std::string& label, bool* fits, std::string* error,
+                                        std::size_t* added, std::string* given) {
+    const QString verb = tr("Add Auxiliary View");
+    Sheet* sheet = sheetOf(&document);
+    if (sheet == nullptr) return refused(kNotASheet, error);
+    if (view >= sheet->drawing.views.size()) return refused(noView(view), error);
+    const model::DrawingView from = sheet->drawing.views[view];
+    // Folded out of a view seen square, as the standard views are. A click
+    // finds only such a view's edge drawn as a line (onAddAuxiliaryView), and
+    // the form finds it so again: only a caller naming views gets here.
+    if (from.role != model::ViewRole::Projection || from.kind == model::StandardView::Isometric) {
+        return refused("view " + std::to_string(view) +
+                           " is not a front, top or side view, which an auxiliary view is "
+                           "taken from",
+                       error);
+    }
+    const std::string named = model::withoutPiece(model::logicalEdge(edge));
+    NoLine noLine = NoLine::None;
+    const auto line = lineOfEdge(from, named, noLine);
+    switch (noLine) {
+        case NoLine::NotShown:
+            return refused("view " + std::to_string(view) + " shows no edge named \"" + edge +
+                               "\" (list_view_edges names those it shows)",
+                           error);
+        case NoLine::EndOn:
+            return refused("view " + std::to_string(view) + " shows the edge \"" + edge +
+                               "\" end-on, as a point; an auxiliary view looks square to an "
+                               "edge drawn as a line",
+                           error);
+        case NoLine::NotStraight:
+            return refused("view " + std::to_string(view) + " does not draw the edge \"" + edge +
+                               "\" as a straight line; an auxiliary view looks square to one "
+                               "that it does (a straight edge, or a circle seen edge-on)",
+                           error);
+        case NoLine::None:
+            break;
+    }
+    if (!line) return refused("the edge has no length in that view", error);
+    const math::Vec2 middle{(from.boundsMin.x + from.boundsMax.x) / 2.0,
+                            (from.boundsMin.y + from.boundsMax.y) / 2.0};
+    const auto camera = model::DrawingGenerator::auxiliaryProjection(from.projection, line->first,
+                                                                     line->second, middle, flip);
+    if (!camera) return refused("the edge has no length in that view", error);
+    const std::optional<std::string> name = viewLabel(*sheet, label, verb, error);
+    if (!name) return false;
+
+    std::string why;
+    const auto source = sourceFor(*sheet, &why);
+    if (!source) {
+        return refused(m_host, tr("%1: %2").arg(verb, QString::fromStdString(why)), error);
+    }
+    model::DrawingView auxiliary = model::DrawingGenerator::makeView(*source->solid, *camera);
+    io::DrawingViewSpec spec;
+    spec.kind = from.kind;
+    spec.role = model::ViewRole::Auxiliary;
+    spec.label = *name;
+    spec.source = static_cast<int>(view);
+    spec.projection = *camera;
+    spec.scale = from.scale;
+    spec.showHidden = from.showHidden;
+    spec.showTangentEdges = from.showTangentEdges;
+    spec.showCentreLines = from.showCentreLines;
+    auxiliary.role = spec.role;
+    auxiliary.label = spec.label;
+    auxiliary.scale = spec.scale;
+    if (!addView(*sheet, auxiliary, std::move(spec), verb, fits, error)) return false;
+    if (added != nullptr) *added = sheet->spec.views.size() - 1;
+    if (given != nullptr) *given = *name;
+    return true;
+}
+
 bool DrawingWorkbench::addNote(doc::Document& document, const math::Vec2& at,
                                const std::string& text, double height, const std::string& alignment,
                                std::string* error, std::uint64_t* id) {
@@ -2111,6 +2239,91 @@ void DrawingWorkbench::addDetail(const std::weak_ptr<doc::Document>& document, i
     addDetailView(*shown, index, now->drawing.views[index].toSheet(at), radius,
                   larger[static_cast<std::size_t>(std::max(scale->currentIndex(), 0))],
                   label->text().toStdString(), nullptr, nullptr);
+}
+
+void DrawingWorkbench::onAddAuxiliaryView() {
+    const QString verb = tr("Add Auxiliary View");
+    const Sheet* active = activeSheet(verb);
+    if (active == nullptr) return;
+    const std::weak_ptr<doc::Document> document = active->document;
+    const auto picked = std::make_shared<PickedEdge>();
+    auto tool = std::make_unique<PickTool>(
+        verb.toStdString(),
+        std::vector<std::string>{
+            tr("Click a straight edge of a front, top or side view: the view looks square to it")
+                .toStdString()},
+        [this, document, picked](std::size_t /*step*/, const math::Vec2& point, std::string& why) {
+            const auto shown = document.lock();
+            const Sheet* sheet = sheetOf(shown.get());
+            if (sheet == nullptr || m_host.currentDocument() != shown.get()) {
+                why = tr("Not on the drawing the view is added to").toStdString();
+                return false;
+            }
+            const auto edge = edgeAt(*sheet, point);
+            if (!edge || edge->view < 0) {
+                why = tr("No edge there").toStdString();
+                return false;
+            }
+            // Refused at the click, so another can be clicked.
+            const model::DrawingView& view =
+                sheet->drawing.views[static_cast<std::size_t>(edge->view)];
+            if (view.role != model::ViewRole::Projection ||
+                view.kind == model::StandardView::Isometric) {
+                why = tr("Not an edge of a front, top or side view").toStdString();
+                return false;
+            }
+            NoLine noLine = NoLine::None;
+            if (!lineOfEdge(view, model::withoutPiece(model::logicalEdge(edge->edge.tag())),
+                            noLine)) {
+                why = noLine == NoLine::EndOn
+                          ? tr("That edge is seen end-on there").toStdString()
+                          : tr("That edge is not drawn as a straight line there").toStdString();
+                return false;
+            }
+            *picked = *edge;
+            return true;
+        },
+        [this, document, picked](const std::vector<math::Vec2>& /*points*/) {
+            // Out of the tool's own event before it ends.
+            QTimer::singleShot(0, this, [this, document, edge = *picked] {
+                m_host.endTool();
+                addAuxiliary(document, edge);
+            });
+        });
+    m_host.runTool(std::move(tool));
+}
+
+void DrawingWorkbench::addAuxiliary(const std::weak_ptr<doc::Document>& document,
+                                    const PickedEdge& picked) {
+    const QString verb = tr("Add Auxiliary View");
+    const std::shared_ptr<doc::Document> shown = document.lock();
+    const Sheet* active = sheetOf(shown.get());
+    if (active == nullptr || picked.view < 0 ||
+        static_cast<std::size_t>(picked.view) >= active->drawing.views.size()) {
+        return;
+    }
+    const auto index = static_cast<std::size_t>(picked.view);
+    const model::StandardView kind = active->drawing.views[index].kind;
+    FeatureForm form(m_host.dialogParent(), verb);
+    auto* side = form.choice(QStringLiteral("side"), tr("Seen from:"),
+                             {tr("Outside, beyond the edge"), tr("Inside, the view's middle")});
+    auto* label = form.text(QStringLiteral("label"), tr("Label:"), nextLabel(*active));
+    if (!form.exec()) return;
+    // The form ran the events: the view is found again, and is the one
+    // clicked, the edge still drawn as a line in it.
+    const Sheet* now = sheetOf(shown.get());
+    NoLine noLine = NoLine::None;
+    if (now == nullptr || index >= now->drawing.views.size() ||
+        now->drawing.views[index].role != model::ViewRole::Projection ||
+        now->drawing.views[index].kind != kind ||
+        !lineOfEdge(now->drawing.views[index],
+                    model::withoutPiece(model::logicalEdge(picked.edge.tag())), noLine)) {
+        m_host.showStatus(
+            tr("%1: the view changed while the form was open; add the view again").arg(verb));
+        return;
+    }
+    addAuxiliaryView(*shown, index, picked.edge.tag(), side->currentIndex() == 1,
+                     label->text().toStdString(), nullptr, nullptr);
 }
 
 void DrawingWorkbench::onMoveView() {
