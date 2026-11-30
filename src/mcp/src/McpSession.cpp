@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <utility>
@@ -18,11 +19,13 @@
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/UndoStack.h"
 #include "horizon/fileio/AssemblyStepExport.h"
+#include "horizon/fileio/AtomicFile.h"
 #include "horizon/fileio/DxfFormat.h"
 #include "horizon/fileio/GltfExport.h"
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/fileio/StlExport.h"
+#include "horizon/fileio/ThreeMfExport.h"
 
 namespace hz::mcp {
 
@@ -36,6 +39,16 @@ std::string extensionOf(const std::string& path) {
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return extension;
+}
+
+/// What a document saved at @p path is called: its file's name without the
+/// extension, or @p unsaved.
+std::string titleOf(const std::string& path, const char* unsaved) {
+    if (path.empty()) return unsaved;
+    // As UTF-8 both ways: a name outside the system's code page survives on
+    // Windows, and the file's XML stays well formed.
+    const std::u8string stem = io::pathFromUtf8(path).stem().u8string();
+    return {reinterpret_cast<const char*>(stem.data()), stem.size()};
 }
 
 std::string pathArgument(const json& in, const char* key) {
@@ -401,7 +414,8 @@ void McpSession::registerDocumentTools() {
             if (m_assembly) {
                 if (extension != ".hzasm") {
                     return ai::ToolResult::error(
-                        "Save an assembly as .hzasm; for STEP, STL or glTF use export_document.");
+                        "Save an assembly as .hzasm; for STEP, STL, 3MF or glTF use "
+                        "export_document.");
                 }
                 std::string error;
                 if (!io::NativeFormat::saveAssembly(path, *m_assembly, &error)) {
@@ -439,8 +453,9 @@ void McpSession::registerDocumentTools() {
     m_tools.add(
         spec(
             "export_document",
-            "Export the part's solid as STEP (.step, .stp), STL (.stl) or glTF binary (.glb), or "
-            "the 2D drawing as DXF (.dxf), by the path's extension.",
+            "Export the part's solid as STEP (.step, .stp), STL (.stl), 3MF (.3mf, for 3D "
+            "printing) or glTF binary (.glb), or the 2D drawing as DXF (.dxf), by the path's "
+            "extension.",
             {{"path",
               {{"type", "string"}, {"description", "the file to write, in the server's folder"}}},
              {"overwrite", {{"type", "boolean"}, {"description", "replace a file already there"}}}},
@@ -470,12 +485,16 @@ void McpSession::registerDocumentTools() {
                     if (!written) error = io::StepFormat::lastError();
                 } else if (extension == ".stl") {
                     written = io::StlExport::save(path, *solid, &error);
+                } else if (extension == ".3mf") {
+                    written =
+                        io::ThreeMfExport::save(path, *solid, titleOf(m_path, "Part"), &error);
                 } else if (extension == ".glb") {
                     written = io::GltfExport::saveSolid(path, *solid, render::Material{}, "solid",
                                                         &error);
                 } else {
                     return ai::ToolResult::error(
-                        "Export to .step, .stp, .stl, .glb or .dxf (given: " + extension + ").");
+                        "Export to .step, .stp, .stl, .3mf, .glb or .dxf (given: " + extension +
+                        ").");
                 }
             }
             if (!written) return ai::ToolResult::error("Could not export " + path + ": " + error);
@@ -493,7 +512,7 @@ ai::ToolResult McpSession::exportAssembly(const std::string& path, const std::st
                 "None of the assembly's parts can be read: there is "
                 "nothing to export.");
         }
-        const std::string title = m_path.empty() ? "Assembly" : fs::path(m_path).stem().string();
+        const std::string title = titleOf(m_path, "Assembly");
         if (!io::StepFormat::saveAssembly(path, title, gathered.parts, gathered.occurrences)) {
             return ai::ToolResult::error("Could not export " + path + ": " +
                                          io::StepFormat::lastError());
@@ -505,9 +524,9 @@ ai::ToolResult McpSession::exportAssembly(const std::string& path, const std::st
         if (!gathered.changed.empty()) out["left_out_of_parts"] = gathered.changed;
         return ai::ToolResult::ok(out);
     }
-    if (extension != ".stl" && extension != ".glb") {
+    if (extension != ".stl" && extension != ".3mf" && extension != ".glb") {
         return ai::ToolResult::error(
-            "Export an assembly to .step, .stp, .stl or .glb (given: " + extension + ").");
+            "Export an assembly to .step, .stp, .stl, .3mf or .glb (given: " + extension + ").");
     }
     // One mesh of every component, placed: their parts read whole.
     const std::string dir = m_assembly->filePath().empty()
@@ -528,14 +547,32 @@ ai::ToolResult McpSession::exportAssembly(const std::string& path, const std::st
     }
     std::string error;
     bool written = false;
+    json out = {{"exported", path}};
     if (extension == ".stl") {
         written = io::StlExport::save(path, *solid, &error);
+    } else if (extension == ".3mf") {
+        // An object of each component, placed, as 3MF has them: components
+        // that touch keep their own corners, and each stays a closed surface.
+        std::vector<std::unique_ptr<topo::Solid>> placed;
+        for (const auto& comp : m_assembly->components()) {
+            if (comp.suppressed || comp.ownSolid() == nullptr) continue;
+            const uint64_t id = comp.id;
+            auto one = m_assembly->drawingSolid(
+                [id](const doc::ComponentInstance& c) -> const topo::Solid* {
+                    return c.id == id ? c.ownSolid() : nullptr;
+                });
+            if (one) placed.push_back(std::move(one));
+        }
+        std::vector<const topo::Solid*> solids;
+        solids.reserve(placed.size());
+        for (const auto& one : placed) solids.push_back(one.get());
+        written = io::ThreeMfExport::save(path, solids, titleOf(m_path, "Assembly"), &error);
+        out["objects"] = solids.size();
     } else {
         written = io::GltfExport::saveSolid(path, *solid, render::Material{});
         if (!written) error = "the assembly has no triangles, or the file cannot be written";
     }
     if (!written) return ai::ToolResult::error("Could not export " + path + ": " + error);
-    json out = {{"exported", path}};
     if (!missing.empty()) out["components_left_out_unreadable"] = missing.size();
     return ai::ToolResult::ok(out);
 }
@@ -545,7 +582,8 @@ std::string serverInstructions() {
            "\n\nThrough this server you work on one document at a time. get_session_info says "
            "which; new_document and open_document replace it (save first: replacing it loses "
            "unsaved changes). Nothing is saved until you call save_document; export_document "
-           "writes STEP, STL, glTF or DXF. Files are opened, saved and exported only within the "
+           "writes STEP, STL, 3MF (for 3D printing), glTF or DXF. Files are opened, saved and "
+           "exported only within the "
            "server's folder (get_session_info names it); a file already there is replaced only "
            "with overwrite true, after asking the user."
            "\n\nTo assemble parts: make and save each part (.hzpart) in the folder, then "

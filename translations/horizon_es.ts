@@ -2098,7 +2098,7 @@ Los detalles están en el registro:
         <translation type="unfinished">%1: no se pudo volver a generar el dibujo: %2</translation>
     </message>
     <message>
-        <location line="+174"/>
+        <location line="+175"/>
         <location line="+470"/>
         <source>Title Block</source>
         <translation type="unfinished">Cuadro de rotulación</translation>
@@ -2170,12 +2170,12 @@ Los detalles están en el registro:
         <location line="+128"/>
         <location line="+120"/>
         <location line="+350"/>
-        <location line="+462"/>
+        <location line="+465"/>
         <source>%1: %2</source>
         <translation type="unfinished">%1: %2</translation>
     </message>
     <message>
-        <location line="-694"/>
+        <location line="-697"/>
         <source>Not every view has room on this paper: those without are beside it</source>
         <translation type="unfinished">No todas las vistas caben en este papel: las que no caben están a su lado</translation>
     </message>
@@ -2186,12 +2186,12 @@ Los detalles están en el registro:
         <translation type="unfinished">Escala del dibujo</translation>
     </message>
     <message>
-        <location line="-1052"/>
+        <location line="-1053"/>
         <source>Not drawn: %1</source>
         <translation type="unfinished">No dibujado: %1</translation>
     </message>
     <message>
-        <location line="+663"/>
+        <location line="+664"/>
         <location line="+170"/>
         <location line="+52"/>
         <location line="+54"/>
@@ -2205,12 +2205,12 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+11"/>
-        <location line="+893"/>
+        <location line="+896"/>
         <source>Add Geometric Tolerance</source>
         <translation type="unfinished">Añadir tolerancia geométrica</translation>
     </message>
     <message>
-        <location line="-871"/>
+        <location line="-874"/>
         <source>%1: the sheet has no datum %2; Add Datum Feature puts one on an edge first</source>
         <translation type="unfinished">%1: la hoja no tiene la referencia %2; Añadir elemento de referencia pone primero una en una arista</translation>
     </message>
@@ -2226,18 +2226,18 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+12"/>
-        <location line="+904"/>
+        <location line="+907"/>
         <source>Add Datum Feature</source>
         <translation type="unfinished">Añadir elemento de referencia</translation>
     </message>
     <message>
-        <location line="-884"/>
-        <location line="+896"/>
+        <location line="-887"/>
+        <location line="+899"/>
         <source>%1: &quot;%2&quot; is not a datum letter: one or two capitals, not I, O or Q</source>
         <translation type="unfinished">%1: «%2» no es una letra de referencia: una o dos mayúsculas, ni I, ni O, ni Q</translation>
     </message>
     <message>
-        <location line="-889"/>
+        <location line="-892"/>
         <source>%1: the sheet has datum %2 already</source>
         <translation type="unfinished">%1: la hoja ya tiene la referencia %2</translation>
     </message>
@@ -2248,12 +2248,12 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+13"/>
-        <location line="+763"/>
+        <location line="+766"/>
         <source>Hole Callout</source>
         <translation type="unfinished">Indicación de taladro</translation>
     </message>
     <message>
-        <location line="-741"/>
+        <location line="-744"/>
         <source>%1: that edge is not a hole&apos;s (a Hole feature&apos;s)</source>
         <translation type="unfinished">%1: esa arista no es de un taladro (de una operación Taladro)</translation>
     </message>
@@ -2269,12 +2269,12 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+7"/>
-        <location line="+444"/>
+        <location line="+447"/>
         <source>Scale:</source>
         <translation type="unfinished">Escala:</translation>
     </message>
     <message>
-        <location line="-431"/>
+        <location line="-434"/>
         <source>At this scale not every view has room on the sheet: those without are beside it</source>
         <translation type="unfinished">A esta escala no todas las vistas caben en la hoja: las que no caben están a su lado</translation>
     </message>
@@ -2295,7 +2295,7 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+27"/>
-        <location line="+151"/>
+        <location line="+154"/>
         <source>Add Section View</source>
         <translation type="unfinished">Añadir vista de sección</translation>
     </message>
@@ -2351,13 +2351,13 @@ Los detalles están en el registro:
         <translation type="unfinished">Etiqueta:</translation>
     </message>
     <message>
-        <location line="-227"/>
+        <location line="-230"/>
         <source>%1: the cut misses the part</source>
         <translation type="unfinished">%1: el corte no atraviesa la pieza</translation>
     </message>
     <message>
         <location line="+23"/>
-        <location line="+131"/>
+        <location line="+134"/>
         <location line="+37"/>
         <source>Add Detail View</source>
         <translation type="unfinished">Añadir vista de detalle</translation>
@@ -2384,8 +2384,8 @@ Los detalles están en el registro:
         <translation type="unfinished">No está sobre una vista</translation>
     </message>
     <message>
-        <location line="-227"/>
-        <location line="+172"/>
+        <location line="-230"/>
+        <location line="+175"/>
         <source>%1: a detail needs a radius</source>
         <translation type="unfinished">%1: un detalle necesita un radio</translation>
     </message>
@@ -2401,8 +2401,8 @@ Los detalles están en el registro:
         <translation type="unfinished">%1: el círculo no contiene nada de la vista</translation>
     </message>
     <message>
-        <location line="-805"/>
-        <location line="+955"/>
+        <location line="-808"/>
+        <location line="+958"/>
         <source>Move View</source>
         <translation type="unfinished">Mover vista</translation>
     </message>
@@ -2427,14 +2427,14 @@ Los detalles están en el registro:
         <translation type="unfinished">No está en el dibujo de la vista</translation>
     </message>
     <message>
-        <location line="-963"/>
-        <location line="+1006"/>
+        <location line="-966"/>
+        <location line="+1009"/>
         <source>Remove View</source>
         <translation type="unfinished">Eliminar vista</translation>
     </message>
     <message>
-        <location line="-990"/>
-        <location line="+995"/>
+        <location line="-993"/>
+        <location line="+998"/>
         <source>%1: a sheet keeps at least one view</source>
         <translation type="unfinished">%1: una hoja conserva al menos una vista</translation>
     </message>
@@ -2445,12 +2445,12 @@ Los detalles están en el registro:
         <translation type="unfinished">Vista:</translation>
     </message>
     <message>
-        <location line="-1218"/>
+        <location line="-1221"/>
         <source>%1: the views taken from it went with it (%2)</source>
         <translation type="unfinished">%1: las vistas derivadas de ella se eliminaron con ella (%2)</translation>
     </message>
     <message>
-        <location line="+1027"/>
+        <location line="+1030"/>
         <source>Click an edge of a view (Esc when done)</source>
         <translation type="unfinished">Haga clic en una arista de una vista (Esc para terminar)</translation>
     </message>
@@ -2465,20 +2465,20 @@ Los detalles están en el registro:
         <translation type="unfinished">No hay ninguna arista ahí</translation>
     </message>
     <message>
-        <location line="-1007"/>
-        <location line="+1022"/>
+        <location line="-1010"/>
+        <location line="+1025"/>
         <source>Add Dimension</source>
         <translation type="unfinished">Añadir cota</translation>
     </message>
     <message>
-        <location line="-935"/>
-        <location line="+1061"/>
+        <location line="-938"/>
+        <location line="+1064"/>
         <location line="+19"/>
         <source>Remove Dimension</source>
         <translation type="unfinished">Eliminar cota</translation>
     </message>
     <message>
-        <location line="-1138"/>
+        <location line="-1141"/>
         <source>%1: that edge is dimensioned already; Remove Dimension removes it</source>
         <translation type="unfinished">%1: esa arista ya está acotada; Eliminar cota la elimina</translation>
     </message>
@@ -2495,23 +2495,23 @@ Los detalles están en el registro:
     <message>
         <location line="+17"/>
         <location line="+28"/>
-        <location line="+1046"/>
+        <location line="+1049"/>
         <source>%1: that edge has no dimension</source>
         <translation type="unfinished">%1: esa arista no tiene cota</translation>
     </message>
     <message>
-        <location line="-1172"/>
-        <location line="+1180"/>
+        <location line="-1175"/>
+        <location line="+1183"/>
         <source>View Properties</source>
         <translation type="unfinished">Propiedades de la vista</translation>
     </message>
     <message>
-        <location line="-580"/>
+        <location line="-583"/>
         <source>%1: another view is labelled %2 already; %3 is free</source>
         <translation type="unfinished">%1: otra vista ya tiene la etiqueta %2; %3 está libre</translation>
     </message>
     <message>
-        <location line="+456"/>
+        <location line="+459"/>
         <source>Position</source>
         <translation type="unfinished">Posición</translation>
     </message>
@@ -2671,8 +2671,8 @@ Los detalles están en el registro:
         <translation type="unfinished">Actualizar desde la pieza</translation>
     </message>
     <message>
-        <location line="-867"/>
-        <location line="+876"/>
+        <location line="-870"/>
+        <location line="+879"/>
         <source>The drawing could not be drawn again: %1</source>
         <translation type="unfinished">No se pudo volver a generar el dibujo: %1</translation>
     </message>
@@ -2771,7 +2771,7 @@ Los detalles están en el registro:
 <context>
     <name>hz::ui::ExchangeCommands</name>
     <message>
-        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+129"/>
+        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+130"/>
         <source>Length Unit Not Given</source>
         <translation type="unfinished">Unidad de longitud no indicada</translation>
     </message>
@@ -2931,13 +2931,13 @@ Los detalles están en el registro:
     <message>
         <location line="+8"/>
         <location line="+5"/>
-        <location line="+312"/>
+        <location line="+332"/>
         <location line="+44"/>
         <source>Export %1</source>
         <translation type="unfinished">Exportar %1</translation>
     </message>
     <message>
-        <location line="-355"/>
+        <location line="-375"/>
         <source>Horizon CAD does not write DWG files: give the file a name ending in %1.</source>
         <translation type="unfinished">Horizon CAD no escribe archivos DWG: dé al archivo un nombre que termine en %1.</translation>
     </message>
@@ -2959,6 +2959,7 @@ Los detalles están en el registro:
         <location line="+63"/>
         <location line="+18"/>
         <location line="+65"/>
+        <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+34"/>
@@ -2967,9 +2968,10 @@ Los detalles están en el registro:
         <translation type="unfinished">No se pudo exportar</translation>
     </message>
     <message>
-        <location line="-351"/>
+        <location line="-371"/>
         <location line="+81"/>
         <location line="+64"/>
+        <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+168"/>
@@ -2977,7 +2979,7 @@ Los detalles están en el registro:
         <translation type="unfinished">Se exportó %1.</translation>
     </message>
     <message>
-        <location line="-345"/>
+        <location line="-365"/>
         <location line="+61"/>
         <source>STEP export writes an assembly&apos;s components; none of this one&apos;s parts can be read</source>
         <translation type="unfinished">La exportación STEP escribe los componentes de un ensamblaje; no se puede leer ninguna de las piezas de este</translation>
@@ -3009,12 +3011,12 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+3"/>
-        <location line="+135"/>
+        <location line="+155"/>
         <source>Left out: %1</source>
         <translation type="unfinished">Omitido: %1</translation>
     </message>
     <message>
-        <location line="-132"/>
+        <location line="-152"/>
         <source>Left out of a part: %1</source>
         <translation type="unfinished">Omitido de una pieza: %1</translation>
     </message>
@@ -3062,6 +3064,17 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+15"/>
+        <location line="+3"/>
+        <source>3MF</source>
+        <translation type="unfinished">3MF</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>3MF Files (*.3mf)</source>
+        <translation type="unfinished">Archivos 3MF (*.3mf)</translation>
+    </message>
+    <message>
+        <location line="+17"/>
         <location line="+3"/>
         <source>glTF</source>
         <translation type="unfinished">glTF</translation>
@@ -3605,7 +3618,7 @@ empezar a construir su pieza.</translation>
         <translation>&amp;Archivo</translation>
     </message>
     <message>
-        <location line="+84"/>
+        <location line="+87"/>
         <source>&amp;Edit</source>
         <translation>&amp;Editar</translation>
     </message>
@@ -3615,7 +3628,7 @@ empezar a construir su pieza.</translation>
         <translation>&amp;Ver</translation>
     </message>
     <message>
-        <location line="-147"/>
+        <location line="-150"/>
         <source>&amp;New Drawing</source>
         <translation>&amp;Nuevo dibujo</translation>
     </message>
@@ -3641,7 +3654,7 @@ empezar a construir su pieza.</translation>
         <translation type="unfinished">Cerrar %1</translation>
     </message>
     <message>
-        <location line="+925"/>
+        <location line="+928"/>
         <location line="+17"/>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+25"/>
         <source>Distance</source>
@@ -3860,15 +3873,15 @@ empezar a construir su pieza.</translation>
         <translation type="unfinished">En la cara</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/MainWindow.cpp" line="-850"/>
+        <location filename="../src/ui/src/MainWindow.cpp" line="-853"/>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+1236"/>
+        <location line="+1239"/>
         <source>Drawing 1</source>
         <translation type="unfinished">Dibujo 1</translation>
     </message>
     <message>
-        <location line="-1182"/>
+        <location line="-1185"/>
         <source>Command Palette…</source>
         <translation type="unfinished">Paleta de comandos…</translation>
     </message>
@@ -3949,6 +3962,11 @@ empezar a construir su pieza.</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>&amp;3MF...</source>
+        <translation type="unfinished">&amp;3MF...</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>&amp;glTF...</source>
         <translation type="unfinished">&amp;glTF...</translation>
     </message>
@@ -3973,7 +3991,7 @@ empezar a construir su pieza.</translation>
         <translation type="unfinished">&amp;Desarrollo plano (DXF)...</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>E&amp;xit</source>
         <translation type="unfinished">&amp;Salir</translation>
     </message>
@@ -5202,12 +5220,12 @@ Su error no está estimado: se midió una vez, sin refinar.</translation>
         <translation type="unfinished">Radial</translation>
     </message>
     <message>
-        <location line="-893"/>
+        <location line="-896"/>
         <source>It could not be worked out: %1.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+894"/>
+        <location line="+897"/>
         <source>Angular</source>
         <translation type="unfinished">Angular</translation>
     </message>
@@ -6396,12 +6414,12 @@ Ideal (sobre las superficies curvas que aproximan las facetas):
         <translation type="unfinished">ideal</translation>
     </message>
     <message>
-        <location line="-3825"/>
+        <location line="-3828"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">No se pudo calcular.</translation>
     </message>
     <message>
-        <location line="+3846"/>
+        <location line="+3849"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">Ya se están midiendo las propiedades físicas</translation>
     </message>
