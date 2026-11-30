@@ -15,6 +15,9 @@ add_library(hz_geometry STATIC
     src/surfaces/SurfaceRecognition.cpp
     src/Triangulate2D.cpp
     src/Pcurve.cpp
+    src/surfaces/IsoCurve.cpp
+    src/surfaces/SignedDistance.cpp
+    src/curves/IntersectionCurve.cpp
 )
 
 target_include_directories(hz_geometry

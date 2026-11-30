@@ -8,6 +8,9 @@ add_executable(hz_geometry_tests
     test_Pcurve.cpp
     test_ToNurbs.cpp
     test_Triangulate2D.cpp
+    test_IsoCurve.cpp
+    test_SignedDistance.cpp
+    test_IntersectionCurve.cpp
 )
 
 target_link_libraries(hz_geometry_tests

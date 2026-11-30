@@ -15,6 +15,7 @@
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/curves/IntersectionCurve.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
@@ -214,7 +215,7 @@ double reachOf(const geo::Surface& s) {
 }
 
 /// How far from the origin the terms @p c is evaluated from reach: its point, or its centre and
-/// radius, or its farthest control point.
+/// radius, or its farthest control point (an intersection curve's, its fit's).
 double reachOf(const geo::Curve3& c) {
     switch (c.kind()) {
         case geo::CurveKind::Line:
@@ -237,6 +238,13 @@ double reachOf(const geo::Curve3& c) {
             double far = 0.0;
             if (const auto* n = dynamic_cast<const geo::NurbsCurve*>(&c)) {
                 for (const Vec3& p : n->controlPoints()) far = std::max(far, p.length());
+            }
+            return far;
+        }
+        case geo::CurveKind::Intersection: {
+            double far = 0.0;
+            if (const auto* i = dynamic_cast<const geo::IntersectionCurve*>(&c)) {
+                for (const Vec3& p : i->fit()->controlPoints()) far = std::max(far, p.length());
             }
             return far;
         }

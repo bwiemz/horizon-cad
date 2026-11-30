@@ -28,6 +28,7 @@
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Curve2D.h"
+#include "horizon/geometry/curves/IntersectionCurve.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
@@ -421,6 +422,16 @@ geo::NurbsCurve reversedSpline(const geo::NurbsCurve& c) {
     return {std::move(points), std::move(weights), std::move(mirrored), c.degree()};
 }
 
+/// The B-spline @p c is written as: itself, or an intersection curve's fit; null for any other
+/// curve.
+const geo::NurbsCurve* splineOf(const geo::Curve3* c) {
+    if (const auto* nurbs = dynamic_cast<const geo::NurbsCurve*>(c)) return nurbs;
+    if (const auto* intersection = dynamic_cast<const geo::IntersectionCurve*>(c)) {
+        return intersection->fit().get();
+    }
+    return nullptr;
+}
+
 /// @p c written as its kind, parametrised as @p c is: a LINE whose VECTOR's magnitude is the
 /// line's scale (a negative scale written as its direction turned round), a CIRCLE or an ELLIPSE
 /// placed about its frame's x × y with its x (so its y is the frame's, whichever hand the frame
@@ -463,7 +474,8 @@ std::optional<int> writeExactCurve(StepWriter& w, const geo::Curve3& c, std::str
         return placed(ellipse->frame(), "ELLIPSE",
                       fmtReal(ellipse->majorRadius()) + "," + fmtReal(ellipse->minorRadius()));
     }
-    if (const auto* nurbs = dynamic_cast<const geo::NurbsCurve*>(&c)) {
+    // An intersection curve goes out as its fit: STEP has no curve that keeps its surfaces.
+    if (const geo::NurbsCurve* nurbs = splineOf(&c)) {
         return backward ? writeCurve(w, reversedSpline(*nurbs)) : writeCurve(w, *nurbs);
     }
     return none("its curve is of no kind STEP has");
@@ -1227,7 +1239,7 @@ std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index, 
             // reader can tell which half the edge runs over.
             const bool closed = start == end;
             const bool backward = e.curveEnd < e.curveStart;
-            const auto* spline = dynamic_cast<const geo::NurbsCurve*>(e.exactCurve.get());
+            const geo::NurbsCurve* spline = splineOf(e.exactCurve.get());
             const auto spanned = [&]() -> bool {
                 if (closed || spline == nullptr) return false;
                 const double a =
