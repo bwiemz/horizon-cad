@@ -72,10 +72,18 @@ xvfb=$!
 trap 'kill "${xvfb}" 2>/dev/null || true' EXIT
 sleep 2
 
+# A DWG from the source tree, for the self-test to read through the dwg2dxf
+# the package ships: put where the tester can read it.
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# (cp, not install: install is this script's package installer.)
+cp "${repo}/tests/fileio/fixtures/dwg/line_2018.dwg" /tmp/self-test.dwg
+chmod 644 /tmp/self-test.dwg
+
 log="${PWD}/self-test.log"
 set +e
 runuser -u tester -- env HOME=/home/tester DISPLAY=:99 LANG=C.UTF-8 QT_QPA_PLATFORM=xcb \
-    LIBGL_ALWAYS_SOFTWARE=1 timeout 120 "${command[@]}" --self-test >"${log}" 2>&1
+    LIBGL_ALWAYS_SOFTWARE=1 HZ_SELF_TEST_DWG=/tmp/self-test.dwg \
+    timeout 120 "${command[@]}" --self-test >"${log}" 2>&1
 status=$?
 set -e
 cat "${log}"
@@ -100,6 +108,11 @@ fi
 if [[ "${status}" -ne 0 ]]; then
     echo "::error::horizon --self-test exited ${status}"
     tail -n 40 "${userlog}"
+    exit 1
+fi
+# A package built without DWG reading runs no dwg step, and would pass.
+if ! grep -q '^self-test: dwg: ' "${log}"; then
+    echo "::error::the package reads no DWG: its self-test ran no dwg step"
     exit 1
 fi
 echo "${kind} installed and checked"

@@ -40,6 +40,9 @@ if ($target -ne $exe) { throw "The shortcut starts $target, not $exe" }
 # only when its output is redirected.
 $out = Join-Path $env:RUNNER_TEMP 'self-test.out'
 $err = Join-Path $env:RUNNER_TEMP 'self-test.err'
+# A DWG from the source tree, for the self-test to read through the dwg2dxf
+# the installer put beside the application.
+$env:HZ_SELF_TEST_DWG = (Resolve-Path (Join-Path $PSScriptRoot '..\..\tests\fileio\fixtures\dwg\line_2018.dwg')).Path
 $process = Start-Process -FilePath $exe -ArgumentList '--self-test' -PassThru `
     -RedirectStandardOutput $out -RedirectStandardError $err
 $null = $process.Handle
@@ -52,6 +55,10 @@ switch ($status) {
     # 0xC0000135: a DLL it needs is not there.
     -1073741515 { throw 'horizon.exe cannot start: a DLL it needs is not installed (0xC0000135)' }
     default { throw "horizon --self-test exited $status" }
+}
+# A package built without DWG reading runs no dwg step, and would pass.
+if (-not (Select-String -Path $out -Pattern '^self-test: dwg: ' -Quiet)) {
+    throw 'The package reads no DWG: its self-test ran no dwg step'
 }
 
 # Uninstalled silently: nothing of it is left where it was. The uninstaller

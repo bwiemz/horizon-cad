@@ -112,7 +112,7 @@ jobs:
       # translations are: a package without them is refused at configure.
       - name: Configure
         # Tests on: the preset turns them off, and the Test step below ran none.
-        run: cmake --preset linux-release -DHZ_BUILD_TESTS=ON -DHZ_WARNINGS_AS_ERRORS=ON -DHZ_ENABLE_SCRIPTING=OFF -DHZ_REQUIRE_TRANSLATIONS=ON
+        run: cmake --preset linux-release -DHZ_BUILD_TESTS=ON -DHZ_WARNINGS_AS_ERRORS=ON -DHZ_ENABLE_SCRIPTING=OFF -DHZ_REQUIRE_TRANSLATIONS=ON -DHZ_ENABLE_DWG=ON
 
       # Kept as soon as vcpkg has installed everything, so a later failure
       # (a test, the packaging) does not throw Qt's build away, as saving at
@@ -240,7 +240,7 @@ jobs:
         run: python -m pip install pyside6-essentials
 
       - name: Configure
-        run: cmake --preset ci-windows-release -DHZ_ENABLE_SCRIPTING=OFF -DHZ_REQUIRE_TRANSLATIONS=ON
+        run: cmake --preset ci-windows-release -DHZ_ENABLE_SCRIPTING=OFF -DHZ_REQUIRE_TRANSLATIONS=ON -DHZ_ENABLE_DWG=ON
 
       # Kept as soon as vcpkg has installed everything, so a later failure
       # (a test, the packaging) does not throw Qt's build away, as saving at
@@ -351,7 +351,7 @@ jobs:
           echo "CMAKE_PREFIX_PATH=$(brew --prefix qt)" >> "$GITHUB_ENV"
 
       - name: Configure
-        run: cmake --preset macos-release -DHZ_BUILD_TESTS=ON -DHZ_ENABLE_SCRIPTING=OFF -DHZ_REQUIRE_TRANSLATIONS=ON
+        run: cmake --preset macos-release -DHZ_BUILD_TESTS=ON -DHZ_ENABLE_SCRIPTING=OFF -DHZ_REQUIRE_TRANSLATIONS=ON -DHZ_ENABLE_DWG=ON
 
       # Kept as soon as vcpkg has installed everything, so a later failure
       # (a test, the packaging) does not throw Qt's build away, as saving at

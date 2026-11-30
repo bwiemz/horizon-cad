@@ -1,5 +1,6 @@
 #include "horizon/ui/SelfTest.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -32,6 +33,7 @@
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/topology/Solid.h"
+#include "horizon/ui/DwgImport.h"
 #include "horizon/ui/PdfExport.h"
 
 namespace hz::ui::selftest {
@@ -418,6 +420,52 @@ Step guarded(const QString& name, Check check) {
     }
 }
 
+/// LibreDWG's dwg2dxf where @p shipped says the package puts it, and its DWG
+/// read through it as File ▸ Open reads one.
+Step dwg(const Shipped& shipped) {
+    Step step{QStringLiteral("dwg"), false, {}};
+    const QString converter = DwgImport::converter();
+    if (converter.isEmpty()) {
+        return fail(step, QStringLiteral("there is no dwg2dxf, which reads DWG files, beside the "
+                                         "application or on the PATH"));
+    }
+    if (shipped.dwgConverter) {
+        // The package's own, not one the machine that built it lent it.
+        const QString beside =
+            QFileInfo(QCoreApplication::applicationDirPath()).canonicalFilePath();
+        const QString found = QFileInfo(QFileInfo(converter).absolutePath()).canonicalFilePath();
+        if (beside.isEmpty() || found != beside) {
+            return fail(step, QStringLiteral("the package's dwg2dxf is not beside the application "
+                                             "(%1 was found instead)")
+                                  .arg(QDir::toNativeSeparators(converter)));
+        }
+    }
+    if (shipped.dwg.isEmpty()) {
+        step.passed = true;
+        step.detail = QStringLiteral("dwg2dxf is at %1 (no DWG given to read)")
+                          .arg(QDir::toNativeSeparators(converter));
+        return step;
+    }
+    doc::Document drawing;
+    std::string error;
+    if (!DwgImport::load(utf8(shipped.dwg), drawing, &error)) {
+        return fail(step,
+                    QStringLiteral("%1 does not open: %2")
+                        .arg(QFileInfo(shipped.dwg).fileName(), QString::fromStdString(error)));
+    }
+    const std::size_t entities = drawing.draftDocument().entities().size();
+    if (entities == 0) {
+        return fail(
+            step,
+            QStringLiteral("%1 opened with nothing in it").arg(QFileInfo(shipped.dwg).fileName()));
+    }
+    step.passed = true;
+    step.detail = QStringLiteral("%1 read through %2: %3 entities")
+                      .arg(QFileInfo(shipped.dwg).fileName(), QDir::toNativeSeparators(converter))
+                      .arg(entities);
+    return step;
+}
+
 }  // namespace
 
 std::vector<Step> runWorkflows(const QString& folder, const Shipped& shipped) {
@@ -437,6 +485,9 @@ std::vector<Step> runWorkflows(const QString& folder, const Shipped& shipped) {
     steps.push_back(guarded(QStringLiteral("samples"), [&] { return samples(shipped.samples); }));
     steps.push_back(guarded(QStringLiteral("translations"),
                             [&] { return translations(shipped.translations, shipped.catalogs); }));
+    if (shipped.dwgConverter || !shipped.dwg.isEmpty()) {
+        steps.push_back(guarded(QStringLiteral("dwg"), [&] { return dwg(shipped); }));
+    }
     return steps;
 }
 
