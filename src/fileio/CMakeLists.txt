@@ -1,4 +1,6 @@
 find_package(flatbuffers CONFIG REQUIRED)
+# 3MF packages are ZIP archives, deflated with zlib.
+find_package(ZLIB REQUIRED)
 
 # Generate the FlatBuffers header for the binary document container.
 set(HZ_FBS_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
@@ -35,6 +37,8 @@ add_library(hz_fileio STATIC
     src/AssemblyStepExport.cpp
     src/GltfExport.cpp
     src/StlExport.cpp
+    src/ThreeMfExport.cpp
+    src/ZipArchive.cpp
     src/DxfFormat.cpp
     src/DxfCodec.cpp
     src/FlatPattern.cpp
@@ -72,6 +76,7 @@ target_link_libraries(hz_fileio
         nlohmann_json::nlohmann_json
     PRIVATE
         flatbuffers::flatbuffers
+        ZLIB::ZLIB
 )
 
 add_library(Horizon::FileIO ALIAS hz_fileio)
