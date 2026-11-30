@@ -18,6 +18,8 @@ add_library(hz_geometry STATIC
     src/surfaces/IsoCurve.cpp
     src/surfaces/SignedDistance.cpp
     src/curves/IntersectionCurve.cpp
+    src/intersect/Implicit.cpp
+    src/intersect/CurveSurface.cpp
 )
 
 target_include_directories(hz_geometry

@@ -11,6 +11,7 @@ add_executable(hz_geometry_tests
     test_IsoCurve.cpp
     test_SignedDistance.cpp
     test_IntersectionCurve.cpp
+    test_IntersectCurveSurface.cpp
 )
 
 target_link_libraries(hz_geometry_tests

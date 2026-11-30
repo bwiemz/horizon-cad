@@ -11,6 +11,8 @@
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 
@@ -115,5 +117,29 @@ struct CurveCurveIntersection {
     std::vector<CurveCurveOverlap> overlaps;
     std::string problem;  ///< as SurfaceIntersection::problem
 };
+
+/// A curve with a surface: where it meets it, and where it lies on it.
+///
+/// @p range is the curve's finite parameter range, @p box the surface's (see UvBox; in a periodic
+/// direction its window is the one every (u, v) and pcurve of the result lies in). A non-finite
+/// or empty range or box, a box wider than a period, a periodic curve's range wider than its
+/// period, or an operand that is not finite gives @c problem and nothing else.
+///
+/// The points come in increasing t. A point is where the curve crosses the surface, or, by the
+/// touching rule of the library (the curve comes within @p tol.linear of the surface without
+/// crossing, or crosses and comes back within it: one point, at the nearest approach), touches
+/// it. A point outside the box is dropped (with a margin of @p tol.linear over the surface's
+/// speed at the box's edges, a point inside it being put on the edge). A curve that lies on the
+/// surface over a stretch (within @p tol.linear all along it) is an overlap, cut to the range and
+/// the box (several pieces where the box's window is unwrapped), each with its pcurve.
+///
+/// A line, circle or ellipse against a Plane, Cylinder, Cone, Sphere or Torus is solved in closed
+/// form (the surface's implicit equation in its frame, substituted into the curve's rational
+/// form, its real roots found). Any other pair, or any pair under Options::closedForms = false
+/// before the general path exists, sets @c problem to "no closed form for <curve> and <surface>".
+/// A torus whose tube reaches its axis is refused. Nothing throws.
+CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
+                                   std::shared_ptr<const Surface> s, const UvBox& box,
+                                   const math::ModelTolerance& tol, const Options& options = {});
 
 }  // namespace hz::geo::intersect
