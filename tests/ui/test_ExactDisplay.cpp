@@ -39,6 +39,7 @@
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/fileio/StlExport.h"
+#include "horizon/fileio/ThreeMfExport.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Units.h"
@@ -703,6 +704,17 @@ TEST(ExactDisplay, StlExportReusesTheKeptMesh) {
     EXPECT_GT(QFileInfo(glb).size(), 0);
     EXPECT_EQ(w.tessellations(), before) << "glTF writes it too";
 
+    ASSERT_EQ(hz::io::ThreeMfExport::kTolerance, hz::io::StlExport::kTolerance);
+    const QString threeMf = dir.filePath(QStringLiteral("part.3mf"));
+    {
+        FilePicker picker(threeMf);
+        trigger(w, "export_3mf");
+    }
+    EXPECT_EQ(w.tessellations(), before) << "3MF writes it too";
+    QFile package(threeMf);
+    ASSERT_TRUE(package.open(QIODevice::ReadOnly));
+    EXPECT_EQ(package.read(4), QByteArray("PK\x03\x04", 4)) << "a ZIP package";
+
     // Named by position, as a part saved before persistent naming: no exact counterpart, so its
     // facets are meshed for the export, and counted.
     part.featureTree().feature(0)->setNaming(hz::model::NamingScheme::Positional);
@@ -716,6 +728,12 @@ TEST(ExactDisplay, StlExportReusesTheKeptMesh) {
     }
     EXPECT_EQ(w.tessellations(), faceted + 1) << "meshed for the export";
     EXPECT_TRUE(QFileInfo::exists(dir.filePath(QStringLiteral("faceted.stl"))));
+    {
+        FilePicker picker(dir.filePath(QStringLiteral("faceted.3mf")));
+        trigger(w, "export_3mf");
+    }
+    EXPECT_EQ(w.tessellations(), faceted + 2) << "meshed for the 3MF too";
+    EXPECT_TRUE(QFileInfo::exists(dir.filePath(QStringLiteral("faceted.3mf"))));
 }
 
 // Owner amendment A1 (Task 10): on an exact part, a chosen or hovered face is highlighted from its

@@ -212,6 +212,128 @@ ToolResult datum(const SheetToolHooks& hooks, const json& in) {
     return ToolResult::ok(done, changed.step);
 }
 
+/// A view the sheet added (a section, a detail or an auxiliary view): what it
+/// is, its number and its letter, as the sheet gave them.
+ToolResult addedView(const SheetToolHooks& hooks, const SheetChange& change,
+                     const std::string& what) {
+    const SheetChanged changed = hooks.change(change);
+    if (!changed.error.empty()) return ToolResult::error(changed.error);
+    json done = {
+        {"changed", what + " " + changed.label + " of view " + std::to_string(change.view) +
+                        ", added as view " + std::to_string(changed.view)},
+        {"view", changed.view},
+        {"label", changed.label}};
+    if (!changed.note.empty()) done["warning"] = changed.note;
+    return ToolResult::ok(done, changed.step);
+}
+
+ToolResult sectionView(const SheetToolHooks& hooks, const json& in) {
+    SheetChange change;
+    change.kind = SheetChange::Kind::SectionView;
+    change.view = viewOf(in);
+    change.vertical = choice(in, "cut", {"vertical", "horizontal"}, "vertical") == "vertical";
+    change.offset = number(in, "offset", 0.0);
+    // A vertical cut is seen from beside it, a horizontal one from above or
+    // below.
+    const std::vector<std::string> sides = change.vertical
+                                               ? std::vector<std::string>{"left", "right"}
+                                               : std::vector<std::string>{"down", "up"};
+    if (has(in, "looking")) {
+        const std::string looking =
+            choice(in, "looking", {"left", "right", "up", "down"}, std::nullopt);
+        if (looking != sides[0] && looking != sides[1]) {
+            throw ArgError(std::string("a ") + (change.vertical ? "vertical" : "horizontal") +
+                           " cut is seen looking \"" + sides[0] + "\" or \"" + sides[1] + "\"");
+        }
+        change.towardPositive = looking == sides[1];
+    }
+    change.label = text(in, "label", "");
+    return addedView(hooks, change, "section");
+}
+
+ToolResult detailView(const SheetToolHooks& hooks, const json& in) {
+    SheetChange change;
+    change.kind = SheetChange::Kind::DetailView;
+    change.view = viewOf(in);
+    if (!has(in, "centre")) throw ArgError("\"centre\" is required: [x, y] in sheet millimetres");
+    const auto [x, y] = pointOf(in, "centre");
+    change.x = x;
+    change.y = y;
+    change.radius = detail::positive(in, "radius");
+    try {
+        change.scale = detail::drawingScale(in, "scale");
+    } catch (const ArgError&) {
+        throw ArgError(
+            "\"scale\" must be a standard drawing scale such as \"2:1\" (sheet:model), larger "
+            "than the view's; leave it out for twice the view's");
+    }
+    change.label = text(in, "label", "");
+    return addedView(hooks, change, "detail");
+}
+
+ToolResult auxiliaryView(const SheetToolHooks& hooks, const json& in) {
+    SheetChange change;
+    change.kind = SheetChange::Kind::AuxiliaryView;
+    change.view = viewOf(in);
+    change.edge = text(in, "edge");
+    if (change.edge.empty()) {
+        throw ArgError(
+            "\"edge\" is required: an edge drawn as a straight line in the view, as "
+            "list_view_edges names it");
+    }
+    change.flip = boolean(in, "flip", false);
+    change.label = text(in, "label", "");
+    return addedView(hooks, change, "auxiliary view");
+}
+
+/// No note longer than this: a sheet's general notes are a paragraph or two.
+constexpr std::size_t kMaxNote = 2000;
+
+/// How many characters @p utf8 has: its bytes but the continuing ones.
+std::size_t charactersIn(const std::string& utf8) {
+    std::size_t n = 0;
+    for (const char c : utf8) n += (static_cast<unsigned char>(c) & 0xC0U) != 0x80U ? 1 : 0;
+    return n;
+}
+
+ToolResult note(const SheetToolHooks& hooks, const json& in) {
+    SheetChange change;
+    change.kind = SheetChange::Kind::Note;
+    // Lines break at \n alone: a \r of a \r\n would be written in each line.
+    for (const char c : text(in, "text")) {
+        if (c != '\r') change.text.push_back(c);
+    }
+    if (change.text.find_first_not_of(" \t\n") == std::string::npos) {
+        throw ArgError("\"text\" is required: the note's words, lines between \\n");
+    }
+    if (charactersIn(change.text) > kMaxNote) {
+        throw ArgError("\"text\" is longer than a note: at most " + std::to_string(kMaxNote) +
+                       " characters");
+    }
+    if (!has(in, "at")) throw ArgError("\"at\" is required: [x, y] in sheet millimetres");
+    const auto [x, y] = pointOf(in, "at");
+    change.x = x;
+    change.y = y;
+    change.height = detail::positive(in, "height", 3.5);
+    if (change.height < 1.0 || change.height > 50.0) {
+        throw ArgError("\"height\" is the letters' height on the paper: 1 to 50 mm");
+    }
+    change.alignment = choice(in, "alignment", {"left", "center", "right"}, "left");
+    const SheetChanged changed = hooks.change(change);
+    if (!changed.error.empty()) return ToolResult::error(changed.error);
+    json done = {{"changed", "note written"}, {"note", changed.noteId}};
+    if (!changed.note.empty()) done["warning"] = changed.note;
+    return ToolResult::ok(done, changed.step);
+}
+
+ToolResult removeNote(const SheetToolHooks& hooks, const json& in) {
+    SheetChange change;
+    change.kind = SheetChange::Kind::RemoveNote;
+    change.noteId = detail::id(in, "note");  // as get_sheet_info numbers notes
+    return apply(hooks, change,
+                 {{"changed", "note " + std::to_string(change.noteId) + " removed"}});
+}
+
 }  // namespace
 
 void registerSheetTools(ToolRegistry& registry, SheetToolHooks hooks) {
@@ -231,8 +353,8 @@ void registerSheetTools(ToolRegistry& registry, SheetToolHooks hooks) {
                   "block, and its views, numbered from 0: each one's kind (front, top, right, "
                   "isometric; a section or a detail), label, scale, lower-left corner and size "
                   "on the sheet in mm, what it shows (hidden edges, tangent edges, centre "
-                  "lines) and its dimensions. Sheet coordinates: mm from the lower-left corner "
-                  "of the paper.",
+                  "lines) and its dimensions; and the notes written on it, numbered for "
+                  "remove_note. Sheet coordinates: mm from the lower-left corner of the paper.",
                   object(json::object())},
                  ToolAccess::Read,
                  [shared](const json&) { return ToolResult::ok(shared->info()); });
@@ -294,6 +416,84 @@ void registerSheetTools(ToolRegistry& registry, SheetToolHooks hooks) {
                  {"centre_lines", detail::booleanSchema("show centre lines")}},
                 {"view"})},
         ToolAccess::Modify, &setViewOptions);
+    add({"add_section_view",
+         "Add a section view: the part cut through a front, top or side view and seen square "
+         "to the cut, its cut faces hatched, captioned \"SECTION A-A\", with the cut line and "
+         "its letters marked on the view it goes through. A vertical cut runs up the view, a "
+         "horizontal one across it, through the view's centre or \"offset\" mm (on the part) "
+         "to its right or up. The section is placed where there is room. One undo step.",
+         object({{"view", viewSchema},
+                 {"cut", detail::enumSchema({"vertical", "horizontal"},
+                                            "the cut's direction on the view; vertical if not "
+                                            "given")},
+                 {"offset", detail::numberSchema("mm on the part from the view's centre: to its "
+                                                 "right for a vertical cut, up for a "
+                                                 "horizontal one; 0 if not given")},
+                 {"looking", detail::enumSchema({"left", "right", "up", "down"},
+                                                "which way the section is seen: left or right "
+                                                "for a vertical cut, up or down for a "
+                                                "horizontal one; left or down if not given")},
+                 {"label", detail::stringSchema("its letter, e.g. \"A\"; the next free one if "
+                                                "not given")}},
+                {"view"})},
+        ToolAccess::Modify, &sectionView);
+    add({"add_detail_view",
+         "Add a detail view: a circle of a view drawn larger, captioned \"DETAIL B (2:1)\", the "
+         "circle and its letter marked on the view it is of. Give the circle's centre on the "
+         "sheet (list_view_edges says where each edge's midpoint is) and its radius on the "
+         "part. The detail is placed where there is room. One undo step.",
+         object({{"view", viewSchema},
+                 {"centre", detail::arraySchema(detail::numberSchema("mm"),
+                                                "[x, y] in sheet mm, on the view")},
+                 {"radius", detail::numberSchema("the circle's radius on the part, in mm")},
+                 {"scale", detail::stringSchema("a standard scale larger than the view's: "
+                                                "\"2:1\", \"5:1\" or \"10:1\" (sheet:model) "
+                                                "for a view at 1:1; twice the view's (or the "
+                                                "next above) if not given")},
+                 {"label", detail::stringSchema("its letter, e.g. \"B\"; the next free one if "
+                                                "not given")}},
+                {"view", "centre", "radius"})},
+        ToolAccess::Modify, &detailView);
+    add({"add_auxiliary_view",
+         "Add an auxiliary view: the part seen square to an edge of a front, top or side view, "
+         "so a face that view shows edge-on (as an inclined line) is drawn at its true size and "
+         "shape, as no standard view draws it. Name an edge drawn as a straight line in the "
+         "view (a straight edge, or a circle seen edge-on), as list_view_edges does. It is "
+         "folded out about the edge as the standard views are, seen from beyond the edge, "
+         "captioned \"VIEW A\", with an arrow and its letter on the view it is taken from. "
+         "At that view's scale, placed where there is room. One undo step.",
+         object({{"view", viewSchema},
+                 {"edge", detail::stringSchema("the edge's name from list_view_edges")},
+                 {"flip", detail::booleanSchema("look from the view's middle toward the edge "
+                                                "instead of from beyond it")},
+                 {"label", detail::stringSchema("its letter, e.g. \"A\"; the next free one if "
+                                                "not given")}},
+                {"view", "edge"})},
+        ToolAccess::Modify, &auxiliaryView);
+    add({"add_note",
+         "Write a note on the sheet, as a drafter writes one by hand: general notes "
+         "(\"NOTES:\\n1. ALL DIMENSIONS IN MM.\\n2. BREAK SHARP EDGES.\"), usually above the "
+         "title block, or a word or two beside a view. Lines are separated by \\n. It is saved "
+         "with the sheet, and one inside a view moves with the view. get_sheet_info lists the "
+         "notes there. One undo step.",
+         object({{"text", detail::stringSchema("the note's words; lines between \\n")},
+                 {"at", detail::arraySchema(detail::numberSchema("mm"),
+                                            "[x, y] in sheet mm: where its first line's "
+                                            "baseline is, at its left end unless aligned "
+                                            "otherwise")},
+                 {"height", detail::numberSchema("the letters' height on the paper, in mm "
+                                                 "(1 to 50); 3.5 if not given")},
+                 {"alignment",
+                  detail::enumSchema({"left", "center", "right"},
+                                     "which end of each line \"at\" is; left if not given")}},
+                {"text", "at"})},
+        ToolAccess::Modify, &note);
+    add({"remove_note",
+         "Remove a note written on the sheet, by its number from get_sheet_info. The sheet's "
+         "own texts (title block, view captions, dimensions) are not notes. One undo step.",
+         object({{"note", detail::integerSchema("the note's number from get_sheet_info")}},
+                {"note"})},
+        ToolAccess::Modify, &removeNote);
     add({"add_dimension",
          "Dimension an edge in a view, measured from the part and kept up to date with it: a "
          "straight edge's length, a circle's diameter, an arc's radius. Name the edge as "

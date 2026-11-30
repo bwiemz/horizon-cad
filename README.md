@@ -41,7 +41,7 @@ what is solid and what is not yet.
 
 ### Drawing sheets
 - A sheet of a part or an assembly: the standard views at an ISO scale, a border and a title block, on A0–A4 or ANSI A–D paper
-- Section and detail views; dimensions picked on edges and measured from the model; centre lines on holes and bosses
+- Section, detail and auxiliary views (a slanted face seen square, at its true size); dimensions picked on edges and measured from the model; centre lines on holes and bosses
 - An assembly's sheet has numbered balloons and a parts list
 - The sheet follows the model: its views are projected again when the part is saved
 - Exported to PDF, SVG and DXF at 1:1
@@ -102,7 +102,7 @@ A drafting workspace of its own (`.hcad`, and DXF), and the tools sketches are d
 ### Files and exchange
 - Native files: parts (`.hzpart`), assemblies (`.hzasm`), drawing sheets (`.hzdwg`) and 2D drawings (`.hcad`), versioned JSON, each reading every earlier version of itself (parts, assemblies and 2D drawings are written as format 32)
 - **STEP** (AP242) import, as a part or as an assembly of part files, and export of parts and assemblies, curved faces written as designed where they can be
-- **DXF** import and export; **DWG** (AutoCAD 2000 to 2018 formats) opened and imported through GNU LibreDWG; **STL** and **glTF** export; drawing sheets to **PDF** and **SVG**
+- **DXF** import and export; **DWG** (AutoCAD 2000 to 2018 formats) opened and imported through GNU LibreDWG; **STL**, **3MF** and **glTF** export; drawing sheets to **PDF** and **SVG**
 - What a file holds that Horizon CAD cannot read is reported, never dropped silently, and a file read in part is not saved over without asking
 
 ### Working safely
@@ -183,7 +183,7 @@ packaging/macos/make-dmg.sh build/macos-release dist
 | `HZ_WARNINGS_AS_ERRORS` | `OFF` | `-Werror` / `/WX` (CI turns it on for Linux) |
 | `HZ_ENABLE_SANITIZERS` | `OFF` | AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang) |
 | `HZ_ENABLE_SCRIPTING` | `OFF` | Embedded Python, when Python 3 and pybind11 are found. Off until scripts are sandboxed: a script can do anything the user can |
-| `HZ_ENABLE_DWG` | `OFF` | Build GNU LibreDWG's `dwg2dxf` (vcpkg's `dwg` feature) and ship it beside the application, to open DWG files. Without it a `dwg2dxf` on the `PATH` is used. Off until it is proven on every platform; CI builds it on all three |
+| `HZ_ENABLE_DWG` | `OFF` | Build GNU LibreDWG's `dwg2dxf` (vcpkg's `dwg` feature) and ship it beside the application, to open DWG files. Without it a `dwg2dxf` on the `PATH` is used. CI builds it on all three platforms, and the release packages ship it |
 
 ## Architecture
 
@@ -199,7 +199,7 @@ src/
   render/        OpenGL/Vulkan backends, camera, grid, shaders, selection, scene graph,
                  PBR materials, CPU path tracer, GPU tessellation, instancing/culling
   constraint/    Geometric constraint solver (Newton-Raphson + LM damping)
-  fileio/        Native formats (.hcad, .hzpart, .hzasm), DXF, STEP AP242, glTF/GLB
+  fileio/        Native formats (.hcad, .hzpart, .hzasm), DXF, STEP AP242, glTF/GLB, 3MF
   geometry/      NURBS curves and surfaces, adaptive tessellation, Coons surfacing
   topology/      Half-edge B-Rep with TopologyID genealogy and Euler operators
   modeling/      Extrude, revolve, Booleans, fillet/chamfer, primitives, loft/sweep,
@@ -247,9 +247,9 @@ the application, so users cannot reach it yet. Ratings:
 | modeling — sheet metal | experimental | **Base Flange** (3D ▸ Sheet Metal): an open sketch of lines folded into a sheet with bends of an inside radius and a K-factor, a feature in the history like any other; its **flat pattern** exported as a DXF at full size with bend lines. Bend maths validated against analytic formulas. No edge flanges, hems or reliefs yet, and the flat pattern is the flange's own (later cuts are not in it) |
 | fileio — native (.hcad/.hzpart/.hzasm) | stable | JSON + FlatBuffers binary. Written as format 32; every earlier version reads. What a file holds that this version cannot read is reported, and the document opens marked incomplete: it is saved elsewhere, never over that file, unless its user confirms. Feature faceting resolution round-trips; files written before it existed load at the feature defaults |
 | fileio — DXF | stable | Entity subset documented. A hatch keeps one boundary (its islands are reported); blocks nested in blocks are flattened 64 deep and up to 2,000,000 entities, and the rest reported; a layout's paper space is left out, and reported; a spline other than a uniform cubic is drawn as one, and one given only by the points it runs through is drawn through them, both reported |
-| fileio — DWG | experimental | Opened (File ▸ Open) and imported (File ▸ Import ▸ DWG into This Drawing) by GNU LibreDWG's `dwg2dxf`, a program of its own: a file it cannot read, or that crashes it or runs past five minutes, fails with why and costs nothing else. Tested against drawings AutoCAD saved in the 2000, 2004, 2007, 2010, 2013 and 2018 formats, by the values AutoCAD reported. Read only: a drawing from a DWG is saved as DXF or `.hcad`. A spline kept as the points it was drawn through is drawn as a uniform cubic through them, and reported. Shipped only by a build with `HZ_ENABLE_DWG`; otherwise an installed LibreDWG is used |
+| fileio — DWG | experimental | Opened (File ▸ Open) and imported (File ▸ Import ▸ DWG into This Drawing) by GNU LibreDWG's `dwg2dxf`, a program of its own: a file it cannot read, or that crashes it or runs past five minutes, fails with why and costs nothing else. Tested against drawings AutoCAD saved in the 2000, 2004, 2007, 2010, 2013 and 2018 formats, by the values AutoCAD reported. Read only: a drawing from a DWG is saved as DXF or `.hcad`. A spline kept as the points it was drawn through is drawn as a uniform cubic through them, and reported. The release packages ship `dwg2dxf`, and each is checked reading a DWG on clean machines; a build without `HZ_ENABLE_DWG` uses an installed LibreDWG |
 | fileio — STEP AP242 | experimental | **Import** (File ▸ Import ▸ STEP as a New Part, or as an Assembly of part files): plane, cylinder, cone, sphere, torus and B-spline faces, whatever their outline and with their holes (152), kept exact (exact kernel stage 2: each edge's tolerance grown to the gaps the file gives it, which the import states; a solid that cannot be made exact yet is left out, saying why), with a faceted copy that features work on (a face that cannot be cut so, such as a pole on a trimmed outline or a hole across a seam, is one facet there, and is reported); an assembly's product structure (153), nested assemblies and repeated parts placed as the file says; the file's length unit, and when it names none this version reads, its user is asked which; solids with voids (BREP_WITH_VOIDS), as bodies with cavities; placements by MAPPED_ITEM; faces bounded by a point alone (VERTEX_LOOP); surfaces of linear extrusion; a surface model's shells that close, as solids. Not read: open surfaces (a surface model whose shells do not close is said to be). What an import skips or approximates is reported. **Export** (File ▸ Export ▸ STEP): parts and assemblies, a body with cavities as one BREP_WITH_VOIDS. An exact part (stage 3's construction, stage 2's import) is written from its exact faces, spheres, tori and cone apexes among them. A part faceted after a Boolean or a fillet (until stages 5 and 6) is written as before: its cylinders, cones, holes, bosses and extrusions on their surfaces (151), its spheres, tori, cone apexes and filleted rims as facets, which the export lists |
-| fileio — glTF/STL | experimental | Export-only, from File ▸ Export |
+| fileio — glTF/STL/3MF | experimental | Export-only, from File ▸ Export |
 | fileio — drawings (`.hzdwg`, drawing DXF) | experimental | Drawing ▸ New Drawing from Part or Assembly makes a sheet tab: the standard views at an ISO scale, with border and title block, saved as `.hzdwg`, drawn again when the model's file is saved or changes, exported to DXF, PDF and SVG at 1:1. Sections and details added in the Drawing menu, captioned and marked on their views; views moved by clicks and removed; dimensions picked on edges, measured from the part and kept by the edges' names; hole callouts from the Hole feature (size, depth, counterbore or countersink, count); GD&T feature control frames and datum feature symbols (ASME Y14.5 / ISO 1101, refused where the standard does not allow them); centre lines on holes and bosses. Assemblies are drawn with a balloon on each part and a parts list; what is drawn on a sheet by hand is saved and moves with its view. Each change to a sheet is one undo step. Annotations are placed, not dragged: balloons may overlap, and frames on close views may reach into the next |
 | render — OpenGL path | stable | The shipping viewport |
 | render — Vulkan / GPU tessellation / path tracer | experimental, library-only | Staged bring-up; the application draws with OpenGL only |

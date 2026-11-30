@@ -26,7 +26,7 @@
         <translation type="unfinished">角度:</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/DrawingWorkbench.cpp" line="+68"/>
+        <location filename="../src/ui/src/DrawingWorkbench.cpp" line="+71"/>
         <source>Section %1-%1</source>
         <translation type="unfinished">剖视图 %1-%1</translation>
     </message>
@@ -34,6 +34,11 @@
         <location line="+3"/>
         <source>Detail %1</source>
         <translation type="unfinished">局部视图 %1</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>View %1</source>
+        <translation type="unfinished">向视图 %1</translation>
     </message>
     <message>
         <location line="+5"/>
@@ -2086,7 +2091,7 @@ Details are in the log:
         <translation type="unfinished">%1：工程图无法重新生成：%2</translation>
     </message>
     <message>
-        <location line="+138"/>
+        <location line="+226"/>
         <location line="+470"/>
         <source>Title Block</source>
         <translation type="unfinished">标题栏</translation>
@@ -2157,13 +2162,14 @@ Details are in the log:
         <location line="+125"/>
         <location line="+128"/>
         <location line="+120"/>
-        <location line="+335"/>
-        <location line="+343"/>
+        <location line="+350"/>
+        <location line="+176"/>
+        <location line="+514"/>
         <source>%1: %2</source>
         <translation type="unfinished">%1：%2</translation>
     </message>
     <message>
-        <location line="-560"/>
+        <location line="-922"/>
         <source>Not every view has room on this paper: those without are beside it</source>
         <translation type="unfinished">并非所有视图都能放在此图幅内：放不下的视图位于图纸旁边</translation>
     </message>
@@ -2174,12 +2180,12 @@ Details are in the log:
         <translation type="unfinished">工程图比例</translation>
     </message>
     <message>
-        <location line="-1016"/>
+        <location line="-1104"/>
         <source>Not drawn: %1</source>
         <translation type="unfinished">未绘制：%1</translation>
     </message>
     <message>
-        <location line="+627"/>
+        <location line="+715"/>
         <location line="+170"/>
         <location line="+52"/>
         <location line="+54"/>
@@ -2193,12 +2199,12 @@ Details are in the log:
     </message>
     <message>
         <location line="+11"/>
-        <location line="+759"/>
+        <location line="+1121"/>
         <source>Add Geometric Tolerance</source>
         <translation type="unfinished">添加几何公差</translation>
     </message>
     <message>
-        <location line="-737"/>
+        <location line="-1099"/>
         <source>%1: the sheet has no datum %2; Add Datum Feature puts one on an edge first</source>
         <translation type="unfinished">%1：图纸上没有基准 %2；请先用“添加基准要素”将其放到一条边上</translation>
     </message>
@@ -2214,18 +2220,18 @@ Details are in the log:
     </message>
     <message>
         <location line="+12"/>
-        <location line="+770"/>
+        <location line="+1132"/>
         <source>Add Datum Feature</source>
         <translation type="unfinished">添加基准要素</translation>
     </message>
     <message>
-        <location line="-750"/>
-        <location line="+762"/>
+        <location line="-1112"/>
+        <location line="+1124"/>
         <source>%1: &quot;%2&quot; is not a datum letter: one or two capitals, not I, O or Q</source>
         <translation type="unfinished">%1：“%2”不是基准字母：须为一或两个大写字母，且不能是 I、O 或 Q</translation>
     </message>
     <message>
-        <location line="-755"/>
+        <location line="-1117"/>
         <source>%1: the sheet has datum %2 already</source>
         <translation type="unfinished">%1：图纸上已有基准 %2</translation>
     </message>
@@ -2236,12 +2242,12 @@ Details are in the log:
     </message>
     <message>
         <location line="+13"/>
-        <location line="+629"/>
+        <location line="+991"/>
         <source>Hole Callout</source>
         <translation type="unfinished">孔标注</translation>
     </message>
     <message>
-        <location line="-607"/>
+        <location line="-969"/>
         <source>%1: that edge is not a hole&apos;s (a Hole feature&apos;s)</source>
         <translation type="unfinished">%1：该边不属于孔（孔特征）</translation>
     </message>
@@ -2257,17 +2263,22 @@ Details are in the log:
     </message>
     <message>
         <location line="+7"/>
-        <location line="+294"/>
+        <location line="+587"/>
         <source>Scale:</source>
         <translation type="unfinished">比例:</translation>
     </message>
     <message>
-        <location line="-281"/>
+        <location line="-574"/>
         <source>At this scale not every view has room on the sheet: those without are beside it</source>
         <translation type="unfinished">在此比例下，并非所有视图都能放在图纸内：放不下的视图位于图纸旁边</translation>
     </message>
     <message>
-        <location line="+129"/>
+        <location line="+131"/>
+        <source>%1: a sheet holds at most %2 views</source>
+        <translation type="unfinished">%1：一张图纸最多容纳 %2 个视图</translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>%1: placed where there was room; Move View moves it</source>
         <translation type="unfinished">%1：已放在有空间的位置；可用移动视图调整位置</translation>
     </message>
@@ -2277,7 +2288,8 @@ Details are in the log:
         <translation type="unfinished">%1：图纸内没有空间，因此放在图纸旁边；可用移动视图移动它，或选择更小的比例</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+27"/>
+        <location line="+294"/>
         <source>Add Section View</source>
         <translation type="unfinished">添加剖视图</translation>
     </message>
@@ -2328,17 +2340,19 @@ Details are in the log:
     </message>
     <message>
         <location line="+1"/>
-        <location line="+120"/>
+        <location line="+83"/>
+        <location line="+83"/>
         <source>Label:</source>
         <translation type="unfinished">标签:</translation>
     </message>
     <message>
-        <location line="-90"/>
+        <location line="-453"/>
         <source>%1: the cut misses the part</source>
         <translation type="unfinished">%1：剖切线未穿过零件</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+23"/>
+        <location line="+274"/>
         <location line="+37"/>
         <source>Add Detail View</source>
         <translation type="unfinished">添加局部视图</translation>
@@ -2360,33 +2374,40 @@ Details are in the log:
     </message>
     <message>
         <location line="+5"/>
-        <location line="+106"/>
+        <location line="+176"/>
         <source>Not on a view</source>
         <translation type="unfinished">不在视图上</translation>
     </message>
     <message>
-        <location line="-77"/>
+        <location line="-455"/>
+        <location line="+315"/>
         <source>%1: a detail needs a radius</source>
         <translation type="unfinished">%1：局部视图需要半径</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-285"/>
+        <location line="+291"/>
         <source>%1: the view is drawn at the largest scale already</source>
         <translation type="unfinished">%1：该视图已按最大比例绘制</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="-259"/>
         <source>%1: the circle holds nothing of the view</source>
         <translation type="unfinished">%1：圆内不包含该视图的任何内容</translation>
     </message>
     <message>
-        <location line="-800"/>
-        <location line="+821"/>
+        <location line="-808"/>
+        <location line="+1183"/>
         <source>Move View</source>
         <translation type="unfinished">移动视图</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="-94"/>
+        <source>%1: the view changed while the form was open; add the detail again</source>
+        <translation type="unfinished">%1：表单打开期间视图已更改；请重新添加局部视图</translation>
+    </message>
+    <message>
+        <location line="+101"/>
         <source>Click a view</source>
         <translation type="unfinished">单击一个视图</translation>
     </message>
@@ -2401,14 +2422,14 @@ Details are in the log:
         <translation type="unfinished">不在该视图所在的工程图上</translation>
     </message>
     <message>
-        <location line="-829"/>
-        <location line="+872"/>
+        <location line="-1191"/>
+        <location line="+1234"/>
         <source>Remove View</source>
         <translation type="unfinished">删除视图</translation>
     </message>
     <message>
-        <location line="-856"/>
-        <location line="+861"/>
+        <location line="-1218"/>
+        <location line="+1223"/>
         <source>%1: a sheet keeps at least one view</source>
         <translation type="unfinished">%1：图纸至少要保留一个视图</translation>
     </message>
@@ -2419,12 +2440,12 @@ Details are in the log:
         <translation type="unfinished">视图:</translation>
     </message>
     <message>
-        <location line="-1084"/>
+        <location line="-1446"/>
         <source>%1: the views taken from it went with it (%2)</source>
         <translation type="unfinished">%1：由其派生的视图也一并删除（%2）</translation>
     </message>
     <message>
-        <location line="+893"/>
+        <location line="+1255"/>
         <source>Click an edge of a view (Esc when done)</source>
         <translation type="unfinished">单击视图中的一条边（完成后按 Esc）</translation>
     </message>
@@ -2434,25 +2455,26 @@ Details are in the log:
         <translation type="unfinished">不在正在标注的工程图上</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="-183"/>
+        <location line="+188"/>
         <source>No edge there</source>
         <translation type="unfinished">该处没有边</translation>
     </message>
     <message>
-        <location line="-873"/>
-        <location line="+888"/>
+        <location line="-1235"/>
+        <location line="+1250"/>
         <source>Add Dimension</source>
         <translation type="unfinished">添加尺寸</translation>
     </message>
     <message>
-        <location line="-801"/>
-        <location line="+927"/>
+        <location line="-1163"/>
+        <location line="+1289"/>
         <location line="+19"/>
         <source>Remove Dimension</source>
         <translation type="unfinished">删除尺寸</translation>
     </message>
     <message>
-        <location line="-1004"/>
+        <location line="-1366"/>
         <source>%1: that edge is dimensioned already; Remove Dimension removes it</source>
         <translation type="unfinished">%1：该边已标注尺寸；可用删除尺寸将其删除</translation>
     </message>
@@ -2469,18 +2491,75 @@ Details are in the log:
     <message>
         <location line="+17"/>
         <location line="+28"/>
-        <location line="+912"/>
+        <location line="+1274"/>
         <source>%1: that edge has no dimension</source>
         <translation type="unfinished">%1：该边没有尺寸</translation>
     </message>
     <message>
-        <location line="-1038"/>
-        <location line="+1046"/>
+        <location line="-1400"/>
+        <location line="+1408"/>
         <source>View Properties</source>
         <translation type="unfinished">视图属性</translation>
     </message>
     <message>
-        <location line="-124"/>
+        <location line="-808"/>
+        <source>%1: another view is labelled %2 already; %3 is free</source>
+        <translation type="unfinished">%1：另一个视图已使用标签 %2；%3 可用</translation>
+    </message>
+    <message>
+        <location line="+169"/>
+        <location line="+264"/>
+        <location line="+53"/>
+        <source>Add Auxiliary View</source>
+        <translation type="unfinished">添加辅助视图</translation>
+    </message>
+    <message>
+        <location line="-45"/>
+        <source>Click a straight edge of a front, top or side view: the view looks square to it</source>
+        <translation type="unfinished">单击前视图、俯视图或侧视图中的一条直边：视图将垂直于该边</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Not on the drawing the view is added to</source>
+        <translation type="unfinished">不在要添加视图的工程图上</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Not an edge of a front, top or side view</source>
+        <translation type="unfinished">不是前视图、俯视图或侧视图中的边</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>That edge is seen end-on there</source>
+        <translation type="unfinished">该边在此处显示为一个点</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>That edge is not drawn as a straight line there</source>
+        <translation type="unfinished">该边在此处不是直线</translation>
+    </message>
+    <message>
+        <location line="+28"/>
+        <source>Seen from:</source>
+        <translation type="unfinished">观察侧:</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Outside, beyond the edge</source>
+        <translation type="unfinished">外侧（从边的外面）</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Inside, the view&apos;s middle</source>
+        <translation type="unfinished">内侧（从视图中部）</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>%1: the view changed while the form was open; add the view again</source>
+        <translation type="unfinished">%1：表单打开期间视图已更改；请重新添加视图</translation>
+    </message>
+    <message>
+        <location line="+174"/>
         <source>Position</source>
         <translation type="unfinished">位置度</translation>
     </message>
@@ -2640,8 +2719,8 @@ Details are in the log:
         <translation type="unfinished">从零件更新</translation>
     </message>
     <message>
-        <location line="-733"/>
-        <location line="+742"/>
+        <location line="-1095"/>
+        <location line="+1104"/>
         <source>The drawing could not be drawn again: %1</source>
         <translation type="unfinished">工程图无法重新生成：%1</translation>
     </message>
@@ -2739,7 +2818,7 @@ Details are in the log:
 <context>
     <name>hz::ui::ExchangeCommands</name>
     <message>
-        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+129"/>
+        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+130"/>
         <source>Length Unit Not Given</source>
         <translation type="unfinished">未给出长度单位</translation>
     </message>
@@ -2895,13 +2974,13 @@ Details are in the log:
     <message>
         <location line="+8"/>
         <location line="+5"/>
-        <location line="+312"/>
+        <location line="+332"/>
         <location line="+44"/>
         <source>Export %1</source>
         <translation type="unfinished">导出 %1</translation>
     </message>
     <message>
-        <location line="-355"/>
+        <location line="-375"/>
         <source>Horizon CAD does not write DWG files: give the file a name ending in %1.</source>
         <translation type="unfinished">Horizon CAD 不写入 DWG 文件：请使用以 %1 结尾的文件名。</translation>
     </message>
@@ -2923,6 +3002,7 @@ Details are in the log:
         <location line="+63"/>
         <location line="+18"/>
         <location line="+65"/>
+        <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+34"/>
@@ -2931,9 +3011,10 @@ Details are in the log:
         <translation type="unfinished">无法导出</translation>
     </message>
     <message>
-        <location line="-351"/>
+        <location line="-371"/>
         <location line="+81"/>
         <location line="+64"/>
+        <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+168"/>
@@ -2941,7 +3022,7 @@ Details are in the log:
         <translation type="unfinished">已导出 %1。</translation>
     </message>
     <message>
-        <location line="-345"/>
+        <location line="-365"/>
         <location line="+61"/>
         <source>STEP export writes an assembly&apos;s components; none of this one&apos;s parts can be read</source>
         <translation type="unfinished">STEP 导出会写入装配体的零部件；此装配体的零件均无法读取</translation>
@@ -2973,12 +3054,12 @@ Details are in the log:
     </message>
     <message>
         <location line="+3"/>
-        <location line="+135"/>
+        <location line="+155"/>
         <source>Left out: %1</source>
         <translation type="unfinished">已忽略：%1</translation>
     </message>
     <message>
-        <location line="-132"/>
+        <location line="-152"/>
         <source>Left out of a part: %1</source>
         <translation type="unfinished">零件中已忽略：%1</translation>
     </message>
@@ -3024,6 +3105,17 @@ Details are in the log:
     </message>
     <message>
         <location line="+15"/>
+        <location line="+3"/>
+        <source>3MF</source>
+        <translation type="unfinished">3MF</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>3MF Files (*.3mf)</source>
+        <translation type="unfinished">3MF 文件 (*.3mf)</translation>
+    </message>
+    <message>
+        <location line="+17"/>
         <location line="+3"/>
         <source>glTF</source>
         <translation type="unfinished">glTF</translation>
@@ -3564,7 +3656,7 @@ begin building your part.</source>
         <translation>文件(&amp;F)</translation>
     </message>
     <message>
-        <location line="+84"/>
+        <location line="+87"/>
         <source>&amp;Edit</source>
         <translation>编辑(&amp;E)</translation>
     </message>
@@ -3574,7 +3666,7 @@ begin building your part.</source>
         <translation>视图(&amp;V)</translation>
     </message>
     <message>
-        <location line="-147"/>
+        <location line="-150"/>
         <source>&amp;New Drawing</source>
         <translation>新建图纸(&amp;N)</translation>
     </message>
@@ -3600,7 +3692,7 @@ begin building your part.</source>
         <translation type="unfinished">关闭 %1</translation>
     </message>
     <message>
-        <location line="+925"/>
+        <location line="+930"/>
         <location line="+17"/>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+25"/>
         <source>Distance</source>
@@ -3819,15 +3911,15 @@ begin building your part.</source>
         <translation type="unfinished">放置面</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/MainWindow.cpp" line="-850"/>
+        <location filename="../src/ui/src/MainWindow.cpp" line="-855"/>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+1236"/>
+        <location line="+1241"/>
         <source>Drawing 1</source>
         <translation type="unfinished">工程图 1</translation>
     </message>
     <message>
-        <location line="-1182"/>
+        <location line="-1187"/>
         <source>Command Palette…</source>
         <translation type="unfinished">命令面板…</translation>
     </message>
@@ -3908,6 +4000,11 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+2"/>
+        <source>&amp;3MF...</source>
+        <translation type="unfinished">&amp;3MF...</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>&amp;glTF...</source>
         <translation type="unfinished">glTF(&amp;G)...</translation>
     </message>
@@ -3932,7 +4029,7 @@ begin building your part.</source>
         <translation type="unfinished">展开图 (DXF)(&amp;F)...</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>E&amp;xit</source>
         <translation type="unfinished">退出(&amp;X)</translation>
     </message>
@@ -4320,6 +4417,11 @@ begin building your part.</source>
         <location line="+2"/>
         <source>Add &amp;Detail View</source>
         <translation type="unfinished">添加局部视图(&amp;D)</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Add &amp;Auxiliary View</source>
+        <translation type="unfinished">添加辅助视图(&amp;A)</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -5020,7 +5122,7 @@ begin building your part.</source>
         </translation>
     </message>
     <message>
-        <location line="+91"/>
+        <location line="+100"/>
         <source>Horizon CAD reads DWG files but does not write them. Save the drawing as DXF (.dxf), which AutoCAD opens, or as a Horizon CAD drawing (.hcad).</source>
         <translation type="unfinished">Horizon CAD 可以读取 DWG 文件，但不能写入。请将图形另存为 AutoCAD 能打开的 DXF (.dxf)，或 Horizon CAD 工程图 (.hcad)。</translation>
     </message>
@@ -5153,17 +5255,17 @@ Its error is not estimated: it was measured once, not refined.</source>
 未估计其误差：只测量了一次，未细分。</translation>
     </message>
     <message>
-        <location line="-2920"/>
+        <location line="-2929"/>
         <source>Radial</source>
         <translation type="unfinished">径向</translation>
     </message>
     <message>
-        <location line="-893"/>
+        <location line="-898"/>
         <source>It could not be worked out: %1.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+894"/>
+        <location line="+899"/>
         <source>Angular</source>
         <translation type="unfinished">角度</translation>
     </message>
@@ -5386,7 +5488,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <location line="+10"/>
         <location line="+1181"/>
         <location line="+281"/>
-        <location line="+289"/>
+        <location line="+298"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5394,7 +5496,7 @@ Its error is not estimated: it was measured once, not refined.</source>
         <translation type="unfinished">就绪</translation>
     </message>
     <message>
-        <location line="-3468"/>
+        <location line="-3477"/>
         <source>Cancel</source>
         <translation type="unfinished">取消</translation>
     </message>
@@ -5415,12 +5517,12 @@ Its error is not estimated: it was measured once, not refined.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3104"/>
+        <location line="+3113"/>
         <source>None</source>
         <translation type="unfinished">无</translation>
     </message>
     <message>
-        <location line="-3098"/>
+        <location line="-3107"/>
         <source>%1 selected</source>
         <translation>已选择 %1 个</translation>
     </message>
@@ -5857,7 +5959,7 @@ Its error is not estimated: it was measured once, not refined.</source>
 %3</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+49"/>
         <source>Horizon Assemblies (*.hzasm);;All Files (*)</source>
         <translation type="unfinished">Horizon 装配体 (*.hzasm);;所有文件 (*)</translation>
     </message>
@@ -6347,12 +6449,12 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">理想值</translation>
     </message>
     <message>
-        <location line="-3816"/>
+        <location line="-3830"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">无法计算。</translation>
     </message>
     <message>
-        <location line="+3837"/>
+        <location line="+3851"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">已在测量质量属性</translation>
     </message>
@@ -6528,7 +6630,7 @@ Ideal (on the curved surfaces the facets approximate):
         <translation type="unfinished">已取消重建：模型保持上次更改之前的状态。</translation>
     </message>
     <message>
-        <location line="-3484"/>
+        <location line="-3493"/>
         <source>0 selected</source>
         <translation>已选择 0 个</translation>
     </message>
@@ -7840,7 +7942,7 @@ view and edit its properties.</source>
 <context>
     <name>main</name>
     <message>
-        <location filename="../src/app/main.cpp" line="+211"/>
+        <location filename="../src/app/main.cpp" line="+217"/>
         <source>Files to open.</source>
         <translation type="unfinished">要打开的文件。</translation>
     </message>

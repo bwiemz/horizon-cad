@@ -13,7 +13,11 @@
 
 #include "horizon/document/Document.h"
 #include "horizon/document/UndoStack.h"
+#include "horizon/drafting/DraftDocument.h"
+#include "horizon/drafting/DraftText.h"
+#include "horizon/drafting/Layer.h"
 #include "horizon/fileio/DrawingDocumentIO.h"
+#include "horizon/fileio/DrawingExport.h"
 #include "horizon/modeling/DrawingDimension.h"
 #include "horizon/modeling/DrawingProjection.h"
 #include "horizon/modeling/DrawingView.h"
@@ -32,6 +36,8 @@ using nlohmann::json;
 
 /// No more edges listed for one view than this: a model reads them all.
 constexpr std::size_t kMaxEdges = 300;
+/// The most notes get_sheet_info lists: a sheet has a few.
+constexpr std::size_t kMaxNotes = 100;
 
 const std::vector<std::pair<std::string, model::PaperSize>>& papers() {
     static const std::vector<std::pair<std::string, model::PaperSize>> list = {
@@ -67,6 +73,8 @@ const char* roleName(model::ViewRole role) {
             return "section";
         case model::ViewRole::Detail:
             return "detail";
+        case model::ViewRole::Auxiliary:
+            return "auxiliary";
         case model::ViewRole::Projection:
             return "projection";
     }
@@ -157,6 +165,28 @@ json describe(const DrawingWorkbench& drawings, const doc::Document& sheet) {
         views.push_back(std::move(view));
     }
     out["views"] = std::move(views);
+    // What was written on the sheet by hand (add_note's, or the user's), not
+    // its own texts, which are drawn again from the part.
+    const auto& own = io::DrawingExport::layers();
+    json notes = json::array();
+    std::size_t written = 0;
+    for (const auto& entity : sheet.draftDocument().entities()) {
+        const auto* note = dynamic_cast<const draft::DraftText*>(entity.get());
+        if (note == nullptr || std::find(own.begin(), own.end(), entity->layer()) != own.end()) {
+            continue;
+        }
+        // What the user hid is not the model's to see or remove.
+        const auto* layer = sheet.layerManager().getLayer(entity->layer());
+        if (layer != nullptr && !layer->visible) continue;
+        if (written++ >= kMaxNotes) continue;
+        notes.push_back(
+            {{"note", entity->id()},
+             {"text", note->text()},
+             {"at", json::array({round1(note->position().x), round1(note->position().y)})},
+             {"height", round1(note->textHeight())}});
+    }
+    out["notes"] = std::move(notes);
+    if (written > kMaxNotes) out["more_notes"] = written - kMaxNotes;
     return out;
 }
 
@@ -364,6 +394,30 @@ ai::SheetChanged change(DrawingWorkbench& drawings, doc::Document& sheet,
         }
         case ai::SheetChange::Kind::Datum:
             made = drawings.addDatum(sheet, view, c.edge, c.label, &error, &out.label);
+            break;
+        case ai::SheetChange::Kind::SectionView:
+        case ai::SheetChange::Kind::DetailView:
+        case ai::SheetChange::Kind::AuxiliaryView: {
+            std::size_t added = 0;
+            if (c.kind == ai::SheetChange::Kind::SectionView) {
+                made = drawings.addSectionView(sheet, view, c.vertical, c.offset, c.towardPositive,
+                                               c.label, &fits, &error, &added, &out.label);
+            } else if (c.kind == ai::SheetChange::Kind::DetailView) {
+                made = drawings.addDetailView(sheet, view, {c.x, c.y}, c.radius, c.scale, c.label,
+                                              &fits, &error, &added, &out.label);
+            } else {
+                made = drawings.addAuxiliaryView(sheet, view, c.edge, c.flip, c.label, &fits,
+                                                 &error, &added, &out.label);
+            }
+            if (made) out.view = static_cast<int>(added);
+            break;
+        }
+        case ai::SheetChange::Kind::Note:
+            made = drawings.addNote(sheet, {c.x, c.y}, c.text, c.height, c.alignment, &error,
+                                    &out.noteId);
+            break;
+        case ai::SheetChange::Kind::RemoveNote:
+            made = drawings.removeNote(sheet, c.noteId, &error);
             break;
     }
     if (!made) {

@@ -27,6 +27,7 @@
 #include "horizon/fileio/GltfExport.h"
 #include "horizon/fileio/StlExport.h"
 #include "horizon/fileio/SvgExport.h"
+#include "horizon/fileio/ThreeMfExport.h"
 #include "horizon/geometry/MeshData.h"
 #include "horizon/modeling/Sheet.h"
 #include "horizon/modeling/SolidTessellator.h"
@@ -596,6 +597,26 @@ void ExchangeCommands::onExportStl() {
     if (!kept) ++m_tessellations;
     if (!(kept ? io::StlExport::save(fileName.toStdString(), *kept, &error)
                : io::StlExport::save(fileName.toStdString(), *solid, &error))) {
+        m_host.reportFileError(tr("Could not export"), fileName.toStdString(), error);
+        return;
+    }
+    m_host.setPrompt(tr("Exported %1.").arg(QFileInfo(fileName).fileName()));
+}
+
+void ExchangeCommands::onExport3mf() {
+    const topo::Solid* solid = solidToExport(tr("3MF"));
+    if (!solid) return;
+    const QString fileName =
+        askExportPath(tr("3MF"), tr("3MF Files (*.3mf)"), QStringLiteral(".3mf"));
+    if (fileName.isEmpty()) return;
+    const QString title = m_host.currentTitle();
+    const std::string name = title.isEmpty() ? std::string("Part") : title.toStdString();
+    std::string error;
+    // As for STL: the part's kept mesh where it was made at the same tolerance.
+    const auto kept = keptMeshAt(*m_host.currentDocument(), io::ThreeMfExport::kTolerance);
+    if (!kept) ++m_tessellations;
+    if (!(kept ? io::ThreeMfExport::save(fileName.toStdString(), *kept, name, &error)
+               : io::ThreeMfExport::save(fileName.toStdString(), *solid, name, &error))) {
         m_host.reportFileError(tr("Could not export"), fileName.toStdString(), error);
         return;
     }

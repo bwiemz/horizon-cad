@@ -19,6 +19,61 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Auxiliary views on drawing sheets.** Drawing ▸ Add Auxiliary View: click
+  a straight edge of a front, top or side view (a slanted face seen edge-on)
+  and the part is drawn seen square to it, so that face shows at its true
+  size and shape, as no standard view shows it. The view is folded out about
+  the edge as third-angle projection folds the standard views out of the
+  front (from the front view's top edge it is the top view), seen from
+  beyond the edge or, if asked, from the view's middle; it is captioned
+  VIEW A, with an arrow and its letter on the view it came from, at that
+  view's scale, and goes with that view when it is removed. The AI assistant
+  has `add_auxiliary_view` (a view and an edge's name). A sheet with one is
+  saved as `.hzdwg` format 6; one without is still written as the older
+  format it needs.
+- **The AI assistant writes notes on drawing sheets.** Its sheet tools have
+  `add_note` (text, lines between `\n`, where its first line's baseline is,
+  its letters' height on the paper, 3.5 mm unless asked, and its alignment)
+  and `remove_note`; `get_sheet_info` lists the notes written on a sheet,
+  numbered. A note is text on layer "0", as one drawn by hand: saved with the
+  sheet, moved with a view it lies in, and one undo step. The sheet's own
+  texts (title block, captions, dimensions) are not notes, and cannot be
+  removed as one.
+
+- **The release packages open DWG files.** The Windows installer, the macOS
+  disk image and the Linux AppImage and tarball are built with
+  `HZ_ENABLE_DWG`, so they ship GNU LibreDWG's `dwg2dxf` beside the
+  application, and File ▸ Open reads AutoCAD's DWG without an installed
+  LibreDWG. `horizon --self-test` checks a package that ships it has it beside
+  the application, and reads the DWG named in `HZ_SELF_TEST_DWG` through it;
+  the install check gives it one from the source tree on every clean
+  machine, and fails a package that runs no DWG step.
+
+- **3MF export, for 3D printing.** File ▸ Export ▸ 3MF writes the part as a
+  3MF package (core specification), the format slicers such as PrusaSlicer,
+  Bambu Studio and Cura read in preference to STL: one mesh object in
+  millimetres, each corner once and shared by the triangles that meet there,
+  as the format requires (an exact part's faces are meshed one at a time, so
+  their shared edges are welded), with the part's name as its title. Like
+  STL it writes the part's kept mesh when there is one. `horizon-mcp`'s
+  `export_document` writes `.3mf` for parts and assemblies, an assembly as an
+  object for each component, welded on its own, so components that touch
+  stay closed surfaces rather than sharing corners. The package is a
+  ZIP archive deflated with zlib, already a dependency; every entry is dated
+  1980-01-01, so the same part always gives the same bytes.
+
+- **The AI assistant adds section and detail views.** Its sheet tools have
+  `add_section_view` (a vertical or horizontal cut through a front, top or
+  side view, at an offset from its centre, seen from either side) and
+  `add_detail_view` (a circle of a view, given by its centre on the sheet
+  and its radius on the part, drawn larger: twice the view's scale unless
+  another is asked for). Each is the Drawing menu's command, now taking
+  values rather than a form or clicks, so each is one undo step, and the
+  model is told the view's number and the letter it was given. A section's
+  or detail's letter is now one no other view on the sheet has: the menu's
+  forms and the assistant are both refused a letter in use, and told the
+  next free one.
+
 - **Exact kernel, stage 3: exact construction.** A part built of
   primitives, extrusions, revolves and sheet-metal base flanges, each a new
   body, is exact: a cylinder is three faces, not 34, and a part's volume,

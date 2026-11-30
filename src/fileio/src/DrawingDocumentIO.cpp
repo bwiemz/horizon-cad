@@ -38,10 +38,11 @@ namespace fs = std::filesystem;
 namespace {
 
 /// The newest format this version reads. A sheet is written as the oldest
-/// format that holds all it has: 5 with geometric tolerances or datums, 4
-/// with hole callouts, else 3, so it still opens in a version that reads
-/// that far.
-constexpr int kVersion = 5;
+/// format that holds all it has: 6 with an auxiliary view, 5 with geometric
+/// tolerances or datums, 4 with hole callouts, else 3, so it still opens in a
+/// version that reads that far.
+constexpr int kVersion = 6;
+constexpr int kVersionWithGdt = 5;
 constexpr int kVersionWithCallouts = 4;
 constexpr int kVersionWithoutCallouts = 3;
 constexpr double kHatchSpacing = 3.0;  ///< sheet millimetres between a section's hatch lines
@@ -96,6 +97,8 @@ const char* roleName(model::ViewRole role) {
             return "section";
         case model::ViewRole::Detail:
             return "detail";
+        case model::ViewRole::Auxiliary:
+            return "auxiliary";
         case model::ViewRole::Projection:
             break;
     }
@@ -105,6 +108,7 @@ const char* roleName(model::ViewRole role) {
 model::ViewRole roleNamed(const std::string& name) {
     if (name == "section") return model::ViewRole::Section;
     if (name == "detail") return model::ViewRole::Detail;
+    if (name == "auxiliary") return model::ViewRole::Auxiliary;
     return model::ViewRole::Projection;
 }
 
@@ -245,7 +249,13 @@ std::string DrawingDocumentIO::serialise(const std::string& path, const DrawingD
     const bool callouts =
         std::any_of(spec.views.begin(), spec.views.end(),
                     [](const DrawingViewSpec& v) { return !v.holeCallouts.empty(); });
-    root["version"] = gdt ? kVersion : callouts ? kVersionWithCallouts : kVersionWithoutCallouts;
+    const bool auxiliary = std::any_of(spec.views.begin(), spec.views.end(), [](const auto& v) {
+        return v.role == model::ViewRole::Auxiliary;
+    });
+    root["version"] = auxiliary  ? kVersion
+                      : gdt      ? kVersionWithGdt
+                      : callouts ? kVersionWithCallouts
+                                 : kVersionWithoutCallouts;
 
     // The part beside or below the drawing is written relative to it, so a
     // folder of both can move.
@@ -425,8 +435,7 @@ bool DrawingDocumentIO::readSpec(const std::string& path, DrawingDocumentSpec& o
         }
         const auto views = root.find("views");
         // Each view is a projection of the whole part: a file asking for
-        // thousands made its reading as long as it liked.
-        constexpr std::size_t kMaxViews = 256;
+        // thousands made its reading as long as it liked (kMaxViews).
         if (views != root.end() && views->is_array() && views->size() > kMaxViews) {
             return fail("the drawing has " + std::to_string(views->size()) + " views; at most " +
                         std::to_string(kMaxViews) + " are read");
@@ -487,6 +496,10 @@ bool DrawingDocumentIO::readSpec(const std::string& path, DrawingDocumentSpec& o
                     // that says nothing of where it cuts.
                     if (view.role == model::ViewRole::Section && !fromProjection) {
                         return fail(at + " is a section of no view before it");
+                    }
+                    // An auxiliary view's arrow, on its source, says where it looks from.
+                    if (view.role == model::ViewRole::Auxiliary && !fromProjection) {
+                        return fail(at + " is an auxiliary view of no view before it");
                     }
                     if (view.role == model::ViewRole::Detail) {
                         const auto centre = v.find("detailCenter");

@@ -5,7 +5,11 @@ A release is made from a tag. The Release workflow
 macOS, and packages it. It then installs each package on machines that never
 built it and starts it there with `--self-test`
 (`.github/workflows/install-check.yml`), and opens a **draft** GitHub
-release for a person to check and publish.
+release for a person to check and publish. The packages ship GNU LibreDWG's
+`dwg2dxf` beside the application (`HZ_ENABLE_DWG`), and the self-test on
+each clean machine reads a DWG from the source tree through it
+(`HZ_SELF_TEST_DWG`), so a package missing it, or a library it needs, fails
+there.
 
 1. **Set the version** in `project()` in the top-level `CMakeLists.txt`.
    Nothing else holds it: the About box, `horizon --version`, the installer

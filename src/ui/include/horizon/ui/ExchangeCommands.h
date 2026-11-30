@@ -55,6 +55,8 @@ public:
     // --- File ▸ Export ---
     void onExportStep();
     void onExportStl();
+    /// The part as a 3MF package, for 3D printing: one mesh in millimetres.
+    void onExport3mf();
     void onExportGltf();
     void onExportDxf();
     /// The part's base flange unfolded: its flat pattern, a DXF for cutting.

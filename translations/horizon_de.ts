@@ -26,7 +26,7 @@
         <translation type="unfinished">Winkel:</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/DrawingWorkbench.cpp" line="+68"/>
+        <location filename="../src/ui/src/DrawingWorkbench.cpp" line="+71"/>
         <source>Section %1-%1</source>
         <translation type="unfinished">Schnitt %1-%1</translation>
     </message>
@@ -34,6 +34,11 @@
         <location line="+3"/>
         <source>Detail %1</source>
         <translation type="unfinished">Detail %1</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>View %1</source>
+        <translation type="unfinished">Ansicht %1</translation>
     </message>
     <message>
         <location line="+5"/>
@@ -2098,7 +2103,7 @@ Details stehen im Protokoll:
         <translation type="unfinished">%1: die Zeichnung konnte nicht neu gezeichnet werden: %2</translation>
     </message>
     <message>
-        <location line="+138"/>
+        <location line="+226"/>
         <location line="+470"/>
         <source>Title Block</source>
         <translation type="unfinished">Schriftfeld</translation>
@@ -2169,13 +2174,14 @@ Details stehen im Protokoll:
         <location line="+125"/>
         <location line="+128"/>
         <location line="+120"/>
-        <location line="+335"/>
-        <location line="+343"/>
+        <location line="+350"/>
+        <location line="+176"/>
+        <location line="+514"/>
         <source>%1: %2</source>
         <translation type="unfinished">%1: %2</translation>
     </message>
     <message>
-        <location line="-560"/>
+        <location line="-922"/>
         <source>Not every view has room on this paper: those without are beside it</source>
         <translation type="unfinished">Nicht jede Ansicht passt auf dieses Papier: die übrigen liegen daneben</translation>
     </message>
@@ -2186,12 +2192,12 @@ Details stehen im Protokoll:
         <translation type="unfinished">Zeichnungsmaßstab</translation>
     </message>
     <message>
-        <location line="-1016"/>
+        <location line="-1104"/>
         <source>Not drawn: %1</source>
         <translation type="unfinished">Nicht gezeichnet: %1</translation>
     </message>
     <message>
-        <location line="+627"/>
+        <location line="+715"/>
         <location line="+170"/>
         <location line="+52"/>
         <location line="+54"/>
@@ -2205,12 +2211,12 @@ Details stehen im Protokoll:
     </message>
     <message>
         <location line="+11"/>
-        <location line="+759"/>
+        <location line="+1121"/>
         <source>Add Geometric Tolerance</source>
         <translation type="unfinished">Form- und Lagetoleranz hinzufügen</translation>
     </message>
     <message>
-        <location line="-737"/>
+        <location line="-1099"/>
         <source>%1: the sheet has no datum %2; Add Datum Feature puts one on an edge first</source>
         <translation type="unfinished">%1: Das Blatt hat keinen Bezug %2; „Bezugselement hinzufügen“ setzt zuerst einen auf eine Kante</translation>
     </message>
@@ -2226,18 +2232,18 @@ Details stehen im Protokoll:
     </message>
     <message>
         <location line="+12"/>
-        <location line="+770"/>
+        <location line="+1132"/>
         <source>Add Datum Feature</source>
         <translation type="unfinished">Bezugselement hinzufügen</translation>
     </message>
     <message>
-        <location line="-750"/>
-        <location line="+762"/>
+        <location line="-1112"/>
+        <location line="+1124"/>
         <source>%1: &quot;%2&quot; is not a datum letter: one or two capitals, not I, O or Q</source>
         <translation type="unfinished">%1: „%2“ ist kein Bezugsbuchstabe: ein oder zwei Großbuchstaben, nicht I, O oder Q</translation>
     </message>
     <message>
-        <location line="-755"/>
+        <location line="-1117"/>
         <source>%1: the sheet has datum %2 already</source>
         <translation type="unfinished">%1: Das Blatt hat Bezug %2 bereits</translation>
     </message>
@@ -2248,12 +2254,12 @@ Details stehen im Protokoll:
     </message>
     <message>
         <location line="+13"/>
-        <location line="+629"/>
+        <location line="+991"/>
         <source>Hole Callout</source>
         <translation type="unfinished">Bohrungsangabe</translation>
     </message>
     <message>
-        <location line="-607"/>
+        <location line="-969"/>
         <source>%1: that edge is not a hole&apos;s (a Hole feature&apos;s)</source>
         <translation type="unfinished">%1: Diese Kante gehört zu keiner Bohrung (einem Bohrungs-Feature)</translation>
     </message>
@@ -2269,17 +2275,22 @@ Details stehen im Protokoll:
     </message>
     <message>
         <location line="+7"/>
-        <location line="+294"/>
+        <location line="+587"/>
         <source>Scale:</source>
         <translation type="unfinished">Maßstab:</translation>
     </message>
     <message>
-        <location line="-281"/>
+        <location line="-574"/>
         <source>At this scale not every view has room on the sheet: those without are beside it</source>
         <translation type="unfinished">In diesem Maßstab passt nicht jede Ansicht auf das Blatt: die übrigen liegen daneben</translation>
     </message>
     <message>
-        <location line="+129"/>
+        <location line="+131"/>
+        <source>%1: a sheet holds at most %2 views</source>
+        <translation type="unfinished">%1: ein Blatt fasst höchstens %2 Ansichten</translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>%1: placed where there was room; Move View moves it</source>
         <translation type="unfinished">%1: dort platziert, wo Platz war; Ansicht verschieben versetzt sie</translation>
     </message>
@@ -2289,7 +2300,8 @@ Details stehen im Protokoll:
         <translation type="unfinished">%1: kein Platz auf dem Blatt, daher liegt sie daneben; verschieben Sie sie mit Ansicht verschieben oder wählen Sie einen kleineren Maßstab</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+27"/>
+        <location line="+294"/>
         <source>Add Section View</source>
         <translation type="unfinished">Schnittansicht hinzufügen</translation>
     </message>
@@ -2340,17 +2352,19 @@ Details stehen im Protokoll:
     </message>
     <message>
         <location line="+1"/>
-        <location line="+120"/>
+        <location line="+83"/>
+        <location line="+83"/>
         <source>Label:</source>
         <translation type="unfinished">Bezeichnung:</translation>
     </message>
     <message>
-        <location line="-90"/>
+        <location line="-453"/>
         <source>%1: the cut misses the part</source>
         <translation type="unfinished">%1: der Schnitt trifft das Teil nicht</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+23"/>
+        <location line="+274"/>
         <location line="+37"/>
         <source>Add Detail View</source>
         <translation type="unfinished">Detailansicht hinzufügen</translation>
@@ -2372,33 +2386,40 @@ Details stehen im Protokoll:
     </message>
     <message>
         <location line="+5"/>
-        <location line="+106"/>
+        <location line="+176"/>
         <source>Not on a view</source>
         <translation type="unfinished">Nicht auf einer Ansicht</translation>
     </message>
     <message>
-        <location line="-77"/>
+        <location line="-455"/>
+        <location line="+315"/>
         <source>%1: a detail needs a radius</source>
         <translation type="unfinished">%1: ein Detail braucht einen Radius</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-285"/>
+        <location line="+291"/>
         <source>%1: the view is drawn at the largest scale already</source>
         <translation type="unfinished">%1: die Ansicht ist bereits im größten Maßstab gezeichnet</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="-259"/>
         <source>%1: the circle holds nothing of the view</source>
         <translation type="unfinished">%1: der Kreis enthält nichts von der Ansicht</translation>
     </message>
     <message>
-        <location line="-800"/>
-        <location line="+821"/>
+        <location line="-808"/>
+        <location line="+1183"/>
         <source>Move View</source>
         <translation type="unfinished">Ansicht verschieben</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="-94"/>
+        <source>%1: the view changed while the form was open; add the detail again</source>
+        <translation type="unfinished">%1: die Ansicht hat sich geändert, während das Formular offen war; fügen Sie das Detail erneut hinzu</translation>
+    </message>
+    <message>
+        <location line="+101"/>
         <source>Click a view</source>
         <translation type="unfinished">Klicken Sie auf eine Ansicht</translation>
     </message>
@@ -2413,14 +2434,14 @@ Details stehen im Protokoll:
         <translation type="unfinished">Nicht auf der Zeichnung, auf der die Ansicht liegt</translation>
     </message>
     <message>
-        <location line="-829"/>
-        <location line="+872"/>
+        <location line="-1191"/>
+        <location line="+1234"/>
         <source>Remove View</source>
         <translation type="unfinished">Ansicht entfernen</translation>
     </message>
     <message>
-        <location line="-856"/>
-        <location line="+861"/>
+        <location line="-1218"/>
+        <location line="+1223"/>
         <source>%1: a sheet keeps at least one view</source>
         <translation type="unfinished">%1: ein Blatt behält mindestens eine Ansicht</translation>
     </message>
@@ -2431,12 +2452,12 @@ Details stehen im Protokoll:
         <translation type="unfinished">Ansicht:</translation>
     </message>
     <message>
-        <location line="-1084"/>
+        <location line="-1446"/>
         <source>%1: the views taken from it went with it (%2)</source>
         <translation type="unfinished">%1: die davon abgeleiteten Ansichten wurden mit entfernt (%2)</translation>
     </message>
     <message>
-        <location line="+893"/>
+        <location line="+1255"/>
         <source>Click an edge of a view (Esc when done)</source>
         <translation type="unfinished">Klicken Sie auf eine Kante einer Ansicht (Esc zum Beenden)</translation>
     </message>
@@ -2446,25 +2467,26 @@ Details stehen im Protokoll:
         <translation type="unfinished">Nicht auf der Zeichnung, die bemaßt wird</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="-183"/>
+        <location line="+188"/>
         <source>No edge there</source>
         <translation type="unfinished">Dort ist keine Kante</translation>
     </message>
     <message>
-        <location line="-873"/>
-        <location line="+888"/>
+        <location line="-1235"/>
+        <location line="+1250"/>
         <source>Add Dimension</source>
         <translation type="unfinished">Bemaßung hinzufügen</translation>
     </message>
     <message>
-        <location line="-801"/>
-        <location line="+927"/>
+        <location line="-1163"/>
+        <location line="+1289"/>
         <location line="+19"/>
         <source>Remove Dimension</source>
         <translation type="unfinished">Bemaßung entfernen</translation>
     </message>
     <message>
-        <location line="-1004"/>
+        <location line="-1366"/>
         <source>%1: that edge is dimensioned already; Remove Dimension removes it</source>
         <translation type="unfinished">%1: diese Kante ist bereits bemaßt; Bemaßung entfernen entfernt die Bemaßung</translation>
     </message>
@@ -2481,18 +2503,75 @@ Details stehen im Protokoll:
     <message>
         <location line="+17"/>
         <location line="+28"/>
-        <location line="+912"/>
+        <location line="+1274"/>
         <source>%1: that edge has no dimension</source>
         <translation type="unfinished">%1: diese Kante hat keine Bemaßung</translation>
     </message>
     <message>
-        <location line="-1038"/>
-        <location line="+1046"/>
+        <location line="-1400"/>
+        <location line="+1408"/>
         <source>View Properties</source>
         <translation type="unfinished">Ansichtseigenschaften</translation>
     </message>
     <message>
-        <location line="-124"/>
+        <location line="-808"/>
+        <source>%1: another view is labelled %2 already; %3 is free</source>
+        <translation type="unfinished">%1: eine andere Ansicht hat bereits die Bezeichnung %2; %3 ist frei</translation>
+    </message>
+    <message>
+        <location line="+169"/>
+        <location line="+264"/>
+        <location line="+53"/>
+        <source>Add Auxiliary View</source>
+        <translation type="unfinished">Hilfsansicht hinzufügen</translation>
+    </message>
+    <message>
+        <location line="-45"/>
+        <source>Click a straight edge of a front, top or side view: the view looks square to it</source>
+        <translation type="unfinished">Klicken Sie auf eine gerade Kante einer Vorder-, Drauf- oder Seitenansicht: die Ansicht blickt senkrecht darauf</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Not on the drawing the view is added to</source>
+        <translation type="unfinished">Nicht auf der Zeichnung, der die Ansicht hinzugefügt wird</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Not an edge of a front, top or side view</source>
+        <translation type="unfinished">Keine Kante einer Vorder-, Drauf- oder Seitenansicht</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>That edge is seen end-on there</source>
+        <translation type="unfinished">Diese Kante erscheint dort als Punkt</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>That edge is not drawn as a straight line there</source>
+        <translation type="unfinished">Diese Kante ist dort nicht als gerade Linie gezeichnet</translation>
+    </message>
+    <message>
+        <location line="+28"/>
+        <source>Seen from:</source>
+        <translation type="unfinished">Gesehen von:</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Outside, beyond the edge</source>
+        <translation type="unfinished">Außen, jenseits der Kante</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Inside, the view&apos;s middle</source>
+        <translation type="unfinished">Innen, von der Mitte der Ansicht</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>%1: the view changed while the form was open; add the view again</source>
+        <translation type="unfinished">%1: die Ansicht hat sich geändert, während das Formular offen war; fügen Sie die Ansicht erneut hinzu</translation>
+    </message>
+    <message>
+        <location line="+174"/>
         <source>Position</source>
         <translation type="unfinished">Position</translation>
     </message>
@@ -2652,8 +2731,8 @@ Details stehen im Protokoll:
         <translation type="unfinished">Aus Teil aktualisieren</translation>
     </message>
     <message>
-        <location line="-733"/>
-        <location line="+742"/>
+        <location line="-1095"/>
+        <location line="+1104"/>
         <source>The drawing could not be drawn again: %1</source>
         <translation type="unfinished">Die Zeichnung konnte nicht neu gezeichnet werden: %1</translation>
     </message>
@@ -2752,7 +2831,7 @@ Details stehen im Protokoll:
 <context>
     <name>hz::ui::ExchangeCommands</name>
     <message>
-        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+129"/>
+        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+130"/>
         <source>Length Unit Not Given</source>
         <translation type="unfinished">Längeneinheit nicht angegeben</translation>
     </message>
@@ -2912,13 +2991,13 @@ Details stehen im Protokoll:
     <message>
         <location line="+8"/>
         <location line="+5"/>
-        <location line="+312"/>
+        <location line="+332"/>
         <location line="+44"/>
         <source>Export %1</source>
         <translation type="unfinished">%1 exportieren</translation>
     </message>
     <message>
-        <location line="-355"/>
+        <location line="-375"/>
         <source>Horizon CAD does not write DWG files: give the file a name ending in %1.</source>
         <translation type="unfinished">Horizon CAD schreibt keine DWG-Dateien: Geben Sie der Datei einen Namen, der auf %1 endet.</translation>
     </message>
@@ -2940,6 +3019,7 @@ Details stehen im Protokoll:
         <location line="+63"/>
         <location line="+18"/>
         <location line="+65"/>
+        <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+34"/>
@@ -2948,9 +3028,10 @@ Details stehen im Protokoll:
         <translation type="unfinished">Fehler beim Exportieren von</translation>
     </message>
     <message>
-        <location line="-351"/>
+        <location line="-371"/>
         <location line="+81"/>
         <location line="+64"/>
+        <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+168"/>
@@ -2958,7 +3039,7 @@ Details stehen im Protokoll:
         <translation type="unfinished">%1 exportiert.</translation>
     </message>
     <message>
-        <location line="-345"/>
+        <location line="-365"/>
         <location line="+61"/>
         <source>STEP export writes an assembly&apos;s components; none of this one&apos;s parts can be read</source>
         <translation type="unfinished">Der STEP-Export schreibt die Komponenten einer Baugruppe; keines der Teile dieser Baugruppe kann gelesen werden</translation>
@@ -2990,12 +3071,12 @@ Details stehen im Protokoll:
     </message>
     <message>
         <location line="+3"/>
-        <location line="+135"/>
+        <location line="+155"/>
         <source>Left out: %1</source>
         <translation type="unfinished">Ausgelassen: %1</translation>
     </message>
     <message>
-        <location line="-132"/>
+        <location line="-152"/>
         <source>Left out of a part: %1</source>
         <translation type="unfinished">Aus einem Teil ausgelassen: %1</translation>
     </message>
@@ -3043,6 +3124,17 @@ Details stehen im Protokoll:
     </message>
     <message>
         <location line="+15"/>
+        <location line="+3"/>
+        <source>3MF</source>
+        <translation type="unfinished">3MF</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>3MF Files (*.3mf)</source>
+        <translation type="unfinished">3MF-Dateien (*.3mf)</translation>
+    </message>
+    <message>
+        <location line="+17"/>
         <location line="+3"/>
         <source>glTF</source>
         <translation type="unfinished">glTF</translation>
@@ -3586,7 +3678,7 @@ um Ihr Teil aufzubauen.</translation>
         <translation>&amp;Datei</translation>
     </message>
     <message>
-        <location line="+84"/>
+        <location line="+87"/>
         <source>&amp;Edit</source>
         <translation>&amp;Bearbeiten</translation>
     </message>
@@ -3596,7 +3688,7 @@ um Ihr Teil aufzubauen.</translation>
         <translation>&amp;Ansicht</translation>
     </message>
     <message>
-        <location line="-147"/>
+        <location line="-150"/>
         <source>&amp;New Drawing</source>
         <translation>&amp;Neue Zeichnung</translation>
     </message>
@@ -3622,7 +3714,7 @@ um Ihr Teil aufzubauen.</translation>
         <translation type="unfinished">%1 schließen</translation>
     </message>
     <message>
-        <location line="+925"/>
+        <location line="+930"/>
         <location line="+17"/>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+25"/>
         <source>Distance</source>
@@ -3841,15 +3933,15 @@ um Ihr Teil aufzubauen.</translation>
         <translation type="unfinished">In die Fläche</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/MainWindow.cpp" line="-850"/>
+        <location filename="../src/ui/src/MainWindow.cpp" line="-855"/>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+1236"/>
+        <location line="+1241"/>
         <source>Drawing 1</source>
         <translation type="unfinished">Zeichnung 1</translation>
     </message>
     <message>
-        <location line="-1182"/>
+        <location line="-1187"/>
         <source>Command Palette…</source>
         <translation type="unfinished">Befehlspalette…</translation>
     </message>
@@ -3930,6 +4022,11 @@ um Ihr Teil aufzubauen.</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>&amp;3MF...</source>
+        <translation type="unfinished">&amp;3MF...</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>&amp;glTF...</source>
         <translation type="unfinished">&amp;glTF...</translation>
     </message>
@@ -3954,7 +4051,7 @@ um Ihr Teil aufzubauen.</translation>
         <translation type="unfinished">&amp;Abwicklung (DXF)...</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>E&amp;xit</source>
         <translation type="unfinished">&amp;Beenden</translation>
     </message>
@@ -4342,6 +4439,11 @@ um Ihr Teil aufzubauen.</translation>
         <location line="+2"/>
         <source>Add &amp;Detail View</source>
         <translation type="unfinished">&amp;Detailansicht hinzufügen</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Add &amp;Auxiliary View</source>
+        <translation type="unfinished">&amp;Hilfsansicht hinzufügen</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -5043,7 +5145,7 @@ um Ihr Teil aufzubauen.</translation>
         </translation>
     </message>
     <message>
-        <location line="+91"/>
+        <location line="+100"/>
         <source>Horizon CAD reads DWG files but does not write them. Save the drawing as DXF (.dxf), which AutoCAD opens, or as a Horizon CAD drawing (.hcad).</source>
         <translation type="unfinished">Horizon CAD liest DWG-Dateien, schreibt sie aber nicht. Speichern Sie die Zeichnung als DXF (.dxf), das AutoCAD öffnet, oder als Horizon-CAD-Zeichnung (.hcad).</translation>
     </message>
@@ -5178,17 +5280,17 @@ Its error is not estimated: it was measured once, not refined.</source>
 Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</translation>
     </message>
     <message>
-        <location line="-2920"/>
+        <location line="-2929"/>
         <source>Radial</source>
         <translation type="unfinished">Radial</translation>
     </message>
     <message>
-        <location line="-893"/>
+        <location line="-898"/>
         <source>It could not be worked out: %1.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+894"/>
+        <location line="+899"/>
         <source>Angular</source>
         <translation type="unfinished">Winkel</translation>
     </message>
@@ -5411,7 +5513,7 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
         <location line="+10"/>
         <location line="+1181"/>
         <location line="+281"/>
-        <location line="+289"/>
+        <location line="+298"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5419,7 +5521,7 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
         <translation type="unfinished">Bereit</translation>
     </message>
     <message>
-        <location line="-3468"/>
+        <location line="-3477"/>
         <source>Cancel</source>
         <translation type="unfinished">Abbrechen</translation>
     </message>
@@ -5440,12 +5542,12 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3104"/>
+        <location line="+3113"/>
         <source>None</source>
         <translation type="unfinished">Keine</translation>
     </message>
     <message>
-        <location line="-3098"/>
+        <location line="-3107"/>
         <source>%1 selected</source>
         <translation>%1 ausgewählt</translation>
     </message>
@@ -5884,7 +5986,7 @@ Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</t
 %3</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+49"/>
         <source>Horizon Assemblies (*.hzasm);;All Files (*)</source>
         <translation type="unfinished">Horizon-Baugruppen (*.hzasm);;Alle Dateien (*)</translation>
     </message>
@@ -6377,12 +6479,12 @@ Ideal (auf den gekrümmten Flächen, die die Facetten annähern):
         <translation type="unfinished">ideal</translation>
     </message>
     <message>
-        <location line="-3816"/>
+        <location line="-3830"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">Es konnte nicht ermittelt werden.</translation>
     </message>
     <message>
-        <location line="+3837"/>
+        <location line="+3851"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">Masseeigenschaften werden bereits gemessen</translation>
     </message>
@@ -6558,7 +6660,7 @@ Ideal (auf den gekrümmten Flächen, die die Facetten annähern):
         <translation type="unfinished">Neuaufbau abgebrochen: das Modell ist wie vor der letzten Änderung.</translation>
     </message>
     <message>
-        <location line="-3484"/>
+        <location line="-3493"/>
         <source>0 selected</source>
         <translation>0 ausgewählt</translation>
     </message>
@@ -7870,7 +7972,7 @@ seine Eigenschaften anzuzeigen und zu bearbeiten.</translation>
 <context>
     <name>main</name>
     <message>
-        <location filename="../src/app/main.cpp" line="+211"/>
+        <location filename="../src/app/main.cpp" line="+217"/>
         <source>Files to open.</source>
         <translation type="unfinished">Zu öffnende Dateien.</translation>
     </message>

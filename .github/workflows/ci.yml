@@ -409,12 +409,83 @@ jobs:
           echo "Python3_ROOT_DIR=$(python -c 'import sys; print(sys.prefix)')" >> "$GITHUB_ENV"
           echo "Python3_EXECUTABLE=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
 
+      # Links run two at a time. Ninja's default on this 4-core runner is six
+      # jobs, and the build ends with nothing but links: the largest binaries
+      # (the app, the window, AI, file and document tests), each linking
+      # vcpkg's static Debug Qt with ASan. Six of those at once outgrew the
+      # runner's 16 GB; it swapped until GitHub lost contact with it, and the
+      # job failed with no log (three of four attempts at b2d653f7).
+      # Compiles keep all six slots.
+      #
+      # Each link's peak memory is logged by a launcher, and the report after
+      # the build lists the largest, so the next binary to grow is seen
+      # before it starves the runner.
       - name: Configure with ASan + UBSan
         id: configure
-        run: cmake --preset linux-debug -DHZ_ENABLE_SANITIZERS=ON -DHZ_WARNINGS_AS_ERRORS=ON -DHZ_ENABLE_SCRIPTING=ON
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/peak-rss.py" <<'EOF'
+          import resource, subprocess, sys, time
+          log, cmd = sys.argv[1], sys.argv[2:]
+          t0 = time.monotonic()
+          rc = subprocess.call(cmd)
+          peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+          out = next((cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "-o"), "?")
+          with open(log, "a", encoding="utf-8") as f:
+              f.write(f"{peak} {time.monotonic() - t0:.1f} {out}\n")
+          sys.exit(rc)
+          EOF
+          cmake --preset linux-debug -DHZ_ENABLE_SANITIZERS=ON -DHZ_WARNINGS_AS_ERRORS=ON -DHZ_ENABLE_SCRIPTING=ON \
+            -DCMAKE_JOB_POOLS=link=2 -DCMAKE_JOB_POOL_LINK=link \
+            "-DCMAKE_CXX_LINKER_LAUNCHER=python3;$RUNNER_TEMP/peak-rss.py;$RUNNER_TEMP/link-rss.log"
 
+      # The memory in use is sampled through the build, so the report below
+      # shows how close a build came to the runner's limit. A runner that
+      # runs out often loses the whole log; when it does not, the sampler's
+      # line a minute shows how the memory grew.
       - name: Build
-        run: cmake --build build/linux-debug --config Debug
+        shell: bash
+        run: |
+          (
+            n=0
+            while sleep 5; do
+              line=$(awk '/^MemTotal:/{m=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{st=$2} /^SwapFree:/{sf=$2}
+                END{printf "%d %d %d", (m-a)/1024, (st-sf)/1024, m/1024}' /proc/meminfo)
+              echo "$line" >> "$RUNNER_TEMP/memory.log"
+              n=$((n + 1))
+              if (( n % 12 == 0 )); then
+                read -r used swap total <<< "$line"
+                echo "[memory] ${used} MB in use of ${total} MB, swap ${swap} MB"
+              fi
+            done
+          ) &
+          sampler=$!
+          status=0
+          cmake --build build/linux-debug --config Debug || status=$?
+          # A sampler that already died must not turn the build's status
+          # into kill's.
+          kill "$sampler" 2>/dev/null || true
+          wait "$sampler" 2>/dev/null || true
+          exit "$status"
+
+      - name: Report the build's memory
+        if: always() && steps.configure.outcome == 'success'
+        shell: bash
+        run: |
+          if [[ -s "$RUNNER_TEMP/memory.log" ]]; then
+            awk '{if ($1 > u) u = $1; if ($2 > s) s = $2; t = $3}
+              END{printf "### Build memory\nPeak in use: %.1f GB of %.1f GB; peak swap: %.1f GB\n\n", u/1024, t/1024, s/1024}' \
+              "$RUNNER_TEMP/memory.log" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -s "$RUNNER_TEMP/link-rss.log" ]]; then
+            {
+              echo "| Peak memory | Seconds | Link |"
+              echo "|---|---|---|"
+              sort -rn "$RUNNER_TEMP/link-rss.log" | awk 'NR <= 20 {printf "| %.2f GB | %s | %s |\n", $1/1048576, $2, $3}'
+              echo
+              sort -rn "$RUNNER_TEMP/link-rss.log" | awk 'NR <= 6 {s += $1} END{printf "The six largest links at once (the worst case without the pool): %.1f GB\n", s/1048576}'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Test
         run: ctest --test-dir build/linux-debug -C Debug --output-on-failure --parallel 4

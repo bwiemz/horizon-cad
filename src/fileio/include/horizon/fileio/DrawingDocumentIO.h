@@ -68,9 +68,11 @@ struct DrawingViewSpec {
     bool showHidden = true;
     bool showTangentEdges = true;
     /// A section (its plane: through `projection.origin`, looking along
-    /// `projection.dir`) or a detail of an earlier view (Phase 149).
+    /// `projection.dir`) or a detail of an earlier view (Phase 149), or an
+    /// auxiliary view of one (its camera, `projection.origin` the middle of
+    /// the edge it looks square to, where its arrow is drawn).
     model::ViewRole role = model::ViewRole::Projection;
-    std::string label;        ///< "A": section A-A, detail A
+    std::string label;        ///< "A": section A-A, detail A, view A
     int source = -1;          ///< the projection before it that it was taken from
     math::Vec2 detailCenter;  ///< a detail's circle, in its source's view space
     double detailRadius = 0.0;
@@ -255,6 +257,9 @@ public:
     /// entry is read with (each kind): a sheet with more is refused, so no
     /// change makes more.
     static constexpr std::size_t kMaxPerView = 256;
+    /// The most views a sheet is read with: a sheet with more is refused, so
+    /// no change makes more.
+    static constexpr std::size_t kMaxViews = 256;
 
     /// @p label, typed or read from a file, as a view's label: no line
     /// breaks, and at most kMaxLabel characters, counted by code point and

@@ -82,7 +82,8 @@ static void applyDarkTheme(QApplication& app) {
 }
 
 /// horizon --self-test: what a beta tester is asked to do, done in a folder
-/// that goes when it is done (selftest::runWorkflows), then the window shown,
+/// that goes when it is done (selftest::runWorkflows; with HZ_SELF_TEST_DWG
+/// naming a DWG file, that is read too), then the window shown,
 /// wait for its viewport to draw a frame, and report. Exit 0 once it has, 3
 /// if it cannot (and why), 4 if it has not within 20 s, and 5, whatever the
 /// viewport did, when any of the rest failed. Neither a recovered session
@@ -97,11 +98,16 @@ static int runSelfTest(QApplication& app, hz::ui::MainWindow& window) {
         const QTemporaryDir folder;
         std::vector<hz::ui::selftest::Step> steps;
         if (folder.isValid()) {
-            const hz::ui::selftest::Shipped shipped{
-                hz::ui::MainWindow::sampleDirectory(),
-                QDir(hz::ui::Application::shippedFilesDirectory())
-                    .filePath(QStringLiteral("translations")),
-                HZ_TRANSLATION_CATALOGS};
+            hz::ui::selftest::Shipped shipped;
+            shipped.samples = hz::ui::MainWindow::sampleDirectory();
+            shipped.translations = QDir(hz::ui::Application::shippedFilesDirectory())
+                                       .filePath(QStringLiteral("translations"));
+            shipped.catalogs = HZ_TRANSLATION_CATALOGS;
+#ifdef HZ_SHIPS_DWG2DXF
+            shipped.dwgConverter = true;
+#endif
+            // The install check gives a DWG from the source tree to read.
+            shipped.dwg = qEnvironmentVariable("HZ_SELF_TEST_DWG");
             steps = hz::ui::selftest::runWorkflows(folder.path(), shipped);
         } else {
             steps.push_back({QStringLiteral("folder"), false,

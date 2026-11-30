@@ -52,6 +52,9 @@ public:
     void onAddSectionView();
     /// A detail of a view: its centre and radius clicked, then a form.
     void onAddDetailView();
+    /// An auxiliary view: an edge of a front, top or side view clicked, then
+    /// a form for its label and the side it is seen from.
+    void onAddAuxiliaryView();
     /// A view clicked, then the place it goes to.
     void onMoveView();
     /// A view chosen in a form, and the views taken from it, removed.
@@ -155,6 +158,48 @@ public:
     /// frame still referring to a datum removed is said in @p note.
     bool removeEdgeDimensions(doc::Document& document, std::size_t view, const std::string& edge,
                               std::string* error, std::string* note = nullptr);
+    /// A section through view @p view, a front, top or side view: cut square
+    /// to it, @p vertical (up the view) or across it, @p offset model mm from
+    /// its centre (to its right or up), seen looking right or up when
+    /// @p towardPositive, else left or down. Labelled @p label, a letter no
+    /// other section or detail has; empty, the first free one. The view it
+    /// became is numbered in @p added, its label in @p given; @p fits false
+    /// when it found no room on the sheet and is placed beside it.
+    bool addSectionView(doc::Document& document, std::size_t view, bool vertical, double offset,
+                        bool towardPositive, const std::string& label, bool* fits,
+                        std::string* error, std::size_t* added = nullptr,
+                        std::string* given = nullptr);
+    /// A detail of view @p view, a projection: the circle about @p centre (sheet
+    /// mm) of @p radius (model mm), which reaches the view, drawn at @p scale,
+    /// a standard scale larger than the view's (0: twice the view's, or the
+    /// standard scale above it). Labelled, numbered and placed as
+    /// addSectionView's.
+    bool addDetailView(doc::Document& document, std::size_t view, const math::Vec2& centre,
+                       double radius, double scale, const std::string& label, bool* fits,
+                       std::string* error, std::size_t* added = nullptr,
+                       std::string* given = nullptr);
+    /// An auxiliary view of view @p view, a front, top or side view: the part
+    /// seen square to its edge @p edge (as list_view_edges names it), which
+    /// is straight there, so a face it shows edge-on is drawn at its true
+    /// size. Folded out about the edge as third-angle projection folds a view
+    /// out, from the side of the edge away from the view's middle, or from
+    /// the other side when @p flip; at the view's scale. Labelled, numbered
+    /// and placed as addSectionView's.
+    bool addAuxiliaryView(doc::Document& document, std::size_t view, const std::string& edge,
+                          bool flip, const std::string& label, bool* fits, std::string* error,
+                          std::size_t* added = nullptr, std::string* given = nullptr);
+    /// A note written on the sheet, as one drawn by hand: @p text (its lines
+    /// between '\n'), @p height mm high, its first line's baseline at @p at
+    /// (sheet mm), at its left end, centre or right end as @p alignment
+    /// ("left", "center", "right") says, on layer "0". Saved with the sheet;
+    /// one inside a view moves with it. Its number in @p id.
+    bool addNote(doc::Document& document, const math::Vec2& at, const std::string& text,
+                 double height, const std::string& alignment, std::string* error,
+                 std::uint64_t* id = nullptr);
+    /// The note numbered @p id removed: one written on the sheet, never the
+    /// sheet's own texts (title block, captions, dimensions), which come and
+    /// go with its views.
+    bool removeNote(doc::Document& document, std::uint64_t id, std::string* error);
 
 private:
     friend class SheetEditCommand;
@@ -287,10 +332,19 @@ private:
     /// at @p centre with @p radius on the sheet: its scale and label asked.
     void addDetail(const std::weak_ptr<doc::Document>& document, int source,
                    const math::Vec2& centre, const math::Vec2& onCircle);
+    /// An auxiliary view square to the edge @p picked on the sheet showing
+    /// @p document: its label and side asked.
+    void addAuxiliary(const std::weak_ptr<doc::Document>& document, const PickedEdge& picked);
     /// Add @p view (built, sized) to @p sheet as @p spec says, where there is
-    /// room, and draw the sheet again.
-    void addView(Sheet& sheet, const model::DrawingView& view, io::DrawingViewSpec spec,
-                 const QString& verb);
+    /// room (@p fits false when there was none), and draw the sheet again,
+    /// one step. False, with why, when it cannot be drawn.
+    bool addView(Sheet& sheet, const model::DrawingView& view, io::DrawingViewSpec spec,
+                 const QString& verb, bool* fits, std::string* error);
+    /// @p typed as a section's or detail's label: usable, and no other
+    /// section's or detail's on @p sheet; empty, the first free letter.
+    /// Nothing, with why, when another has it.
+    std::optional<std::string> viewLabel(const Sheet& sheet, const std::string& typed,
+                                         const QString& verb, std::string* error);
     /// Draw @p sheet again from its spec and its part, carrying what was
     /// drawn by hand inside a view with the view (said in @p carried, when
     /// given). False, with the reason.
