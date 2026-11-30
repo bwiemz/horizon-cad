@@ -317,7 +317,8 @@ TEST_F(McpSessionTest, AssemblesPartsSavesAndExportsThem) {
     EXPECT_NE(text.find("NEXT_ASSEMBLY_USAGE_OCCURRENCE"), std::string::npos);
     ok(session, "export_document", {{"path", "rig.stl"}});
     EXPECT_GT(fs::file_size(dir / "rig.stl"), 0u);
-    ok(session, "export_document", {{"path", "rig.3mf"}});
+    const json printed = ok(session, "export_document", {{"path", "rig.3mf"}});
+    EXPECT_EQ(printed["objects"], 2) << "an object of each component, welded on its own";
     EXPECT_GT(fs::file_size(dir / "rig.3mf"), 100u);
     EXPECT_NE(fails(session, "export_document", {{"path", "rig.dxf"}}).find(".step"),
               std::string::npos);

@@ -26,7 +26,9 @@ work, not "post-1.0".
   as the format requires (an exact part's faces are meshed one at a time, so
   their shared edges are welded), with the part's name as its title. Like
   STL it writes the part's kept mesh when there is one. `horizon-mcp`'s
-  `export_document` writes `.3mf` for parts and assemblies. The package is a
+  `export_document` writes `.3mf` for parts and assemblies, an assembly as an
+  object for each component, welded on its own, so components that touch
+  stay closed surfaces rather than sharing corners. The package is a
   ZIP archive deflated with zlib, already a dependency; every entry is dated
   1980-01-01, so the same part always gives the same bytes.
 

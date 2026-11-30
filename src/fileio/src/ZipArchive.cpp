@@ -31,23 +31,42 @@ void put16(std::string& out, std::uint16_t v) {
     out.push_back(static_cast<char>((wide >> 8U) & 0xFFU));
 }
 
-/// @p data as raw deflate (no zlib header), as ZIP's method 8 holds it.
-bool deflateRaw(const std::string& data, std::string& out, std::string* error) {
+/// Write @p v at @p at, over what is there.
+void set32(std::string& out, std::size_t at, std::uint32_t v) {
+    for (unsigned shift = 0; shift < 32U; shift += 8U) {
+        out[at++] = static_cast<char>((v >> shift) & 0xFFU);
+    }
+}
+
+/// @p data appended to @p out as raw deflate (no zlib header), as ZIP's
+/// method 8 holds it; how many bytes that took in @p packed. The room is made
+/// before zlib holds anything, so running out of memory leaks nothing.
+bool appendDeflated(const std::string& data, std::string& out, std::uint64_t& packed,
+                    std::string* error) {
+    const std::size_t at = out.size();
+    // compressBound covers zlib's header and trailer, which raw deflate has not.
+    const uLong bound = compressBound(static_cast<uLong>(data.size()));
+    if (bound < data.size() || at + bound >= kMax32) {
+        if (error) *error = "the archive is too large for ZIP without ZIP64";
+        return false;
+    }
+    out.resize(at + bound);
     z_stream stream{};
-    if (deflateInit2(&stream, Z_BEST_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) !=
-        Z_OK) {
+    if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8,
+                     Z_DEFAULT_STRATEGY) != Z_OK) {
+        out.resize(at);
         if (error) *error = "zlib could not start compressing";
         return false;
     }
-    out.resize(deflateBound(&stream, static_cast<uLong>(data.size())));
     // zlib's interface takes non-const input it does not change.
     stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(data.data()));
     stream.avail_in = static_cast<uInt>(data.size());
-    stream.next_out = reinterpret_cast<Bytef*>(out.data());
-    stream.avail_out = static_cast<uInt>(out.size());
+    stream.next_out = reinterpret_cast<Bytef*>(out.data() + at);
+    stream.avail_out = static_cast<uInt>(bound);
     const int status = deflate(&stream, Z_FINISH);
-    out.resize(stream.total_out);
+    packed = stream.total_out;
     deflateEnd(&stream);
+    out.resize(at + (status == Z_STREAM_END ? packed : 0));
     if (status != Z_STREAM_END) {
         if (error) *error = "zlib could not compress a file of the archive";
         return false;
@@ -66,22 +85,15 @@ std::string zipArchive(const std::vector<std::pair<std::string, std::string>>& f
     std::string archive;
     std::string central;
     for (const auto& [name, data] : files) {
-        // deflateBound and avail_in are 32-bit on some platforms; past 4 GB
+        // zlib's sizes are 32-bit on some platforms; past 4 GB
         // needs ZIP64 anyway.
         if (data.size() >= kMax32 || name.size() >= 0xFFFF) {
             if (error) *error = "\"" + name + "\" is too large for a ZIP archive without ZIP64";
             return {};
         }
-        std::string packed;
-        if (!deflateRaw(data, packed, error)) return {};
         const auto crc = static_cast<std::uint32_t>(
             crc32(0L, reinterpret_cast<const Bytef*>(data.data()), static_cast<uInt>(data.size())));
         const std::uint64_t offset = archive.size();
-        if (offset + 30 + name.size() + packed.size() >= kMax32) {
-            if (error) *error = "the archive is too large for ZIP without ZIP64";
-            return {};
-        }
-        const auto packedSize = static_cast<std::uint32_t>(packed.size());
         const auto size = static_cast<std::uint32_t>(data.size());
         const auto nameSize = static_cast<std::uint16_t>(name.size());
 
@@ -92,12 +104,15 @@ std::string zipArchive(const std::vector<std::pair<std::string, std::string>>& f
         put16(archive, kDosTime);
         put16(archive, kDosDate);
         put32(archive, crc);
-        put32(archive, packedSize);
+        const std::size_t packedAt = archive.size();
+        put32(archive, 0);  // the deflated size, once known
         put32(archive, size);
         put16(archive, nameSize);
         put16(archive, 0);  // extra field
         archive += name;
-        archive += packed;
+        std::uint64_t packedSize = 0;
+        if (!appendDeflated(data, archive, packedSize, error)) return {};
+        set32(archive, packedAt, static_cast<std::uint32_t>(packedSize));
 
         put32(central, kCentralHeader);
         put16(central, kVersion);  // made by
@@ -107,7 +122,7 @@ std::string zipArchive(const std::vector<std::pair<std::string, std::string>>& f
         put16(central, kDosTime);
         put16(central, kDosDate);
         put32(central, crc);
-        put32(central, packedSize);
+        put32(central, static_cast<std::uint32_t>(packedSize));
         put32(central, size);
         put16(central, nameSize);
         put16(central, 0);  // extra field

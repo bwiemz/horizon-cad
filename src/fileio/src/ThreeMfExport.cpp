@@ -30,18 +30,26 @@ struct Corner {
     bool operator==(const Corner&) const = default;
 };
 
+/// Mixed to the last bit (splitmix64's finish): a library that takes a
+/// bucket from the hash's low bits (MSVC's) would otherwise put every corner
+/// on a coarse grid, whose floats end in zeros, in a few buckets.
 struct CornerHash {
     std::size_t operator()(const Corner& c) const {
-        std::size_t h = c.x;
-        h = h * 0x9E3779B97F4A7C15ULL + c.y;
-        h = h * 0x9E3779B97F4A7C15ULL + c.z;
-        return h;
+        std::uint64_t h = (std::uint64_t{c.x} << 32U) ^ c.y;
+        h ^= std::uint64_t{c.z} * 0x9E3779B97F4A7C15ULL;
+        h ^= h >> 30U;
+        h *= 0xBF58476D1CE4E5B9ULL;
+        h ^= h >> 27U;
+        h *= 0x94D049BB133111EBULL;
+        h ^= h >> 31U;
+        return static_cast<std::size_t>(h);
     }
 };
 
-/// The bits of @p v, with -0 read as 0 (one point).
-std::uint32_t bitsOf(float v) {
-    return std::bit_cast<std::uint32_t>(v == 0.0f ? 0.0f : v);
+/// @p v as written: -0 and what is too small to be a normal float are 0,
+/// one point, and nothing a reader's strtod reports as out of range.
+float flushed(float v) {
+    return std::abs(v) < std::numeric_limits<float>::min() ? 0.0f : v;
 }
 
 /// The mesh as 3MF holds it: each point once, and the triangles that are
@@ -54,13 +62,16 @@ struct Welded {
 Welded weld(const geo::MeshData& mesh) {
     const std::size_t corners = mesh.positions.size() / 3;
     std::unordered_map<Corner, std::uint32_t, CornerHash> seen;
+    seen.reserve(corners);
     std::vector<std::uint32_t> to(corners, kNone);  // corner -> point
     std::vector<std::array<float, 3>> points;
     for (std::size_t i = 0; i < corners; ++i) {
-        const std::array<float, 3> p{mesh.positions[i * 3], mesh.positions[i * 3 + 1],
-                                     mesh.positions[i * 3 + 2]};
+        const std::array<float, 3> p{flushed(mesh.positions[i * 3]),
+                                     flushed(mesh.positions[i * 3 + 1]),
+                                     flushed(mesh.positions[i * 3 + 2])};
         if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
-        const Corner key{bitsOf(p[0]), bitsOf(p[1]), bitsOf(p[2])};
+        const Corner key{std::bit_cast<std::uint32_t>(p[0]), std::bit_cast<std::uint32_t>(p[1]),
+                         std::bit_cast<std::uint32_t>(p[2])};
         const auto [at, added] = seen.try_emplace(key, static_cast<std::uint32_t>(points.size()));
         if (added) points.push_back(p);
         to[i] = at->second;
@@ -146,58 +157,104 @@ const char* const kRelationships =
     "Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>\n"
     "</Relationships>\n";
 
-/// The model part's XML for @p welded.
-std::string xmlOf(const Welded& welded, const std::string& title) {
+/// The model part's XML for @p objects, each with a triangle.
+std::string xmlOf(const std::vector<Welded>& objects, const std::string& title) {
+    std::size_t size = 512;
+    for (const Welded& w : objects) size += 128 + w.vertices.size() * 64 + w.triangles.size() * 56;
     std::string out;
-    out.reserve(128 + welded.vertices.size() * 48 + welded.triangles.size() * 40);
+    out.reserve(size);
     out += "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     out +=
         "<model unit=\"millimeter\" xml:lang=\"en-US\" "
         "xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n";
     out += " <metadata name=\"Application\">Horizon CAD</metadata>\n";
     if (!title.empty()) out += " <metadata name=\"Title\">" + escaped(title) + "</metadata>\n";
-    out += " <resources>\n  <object id=\"1\" type=\"model\">\n   <mesh>\n    <vertices>\n";
-    for (const auto& v : welded.vertices) {
-        out += "     <vertex x=\"";
-        putNumber(out, v[0]);
-        out += "\" y=\"";
-        putNumber(out, v[1]);
-        out += "\" z=\"";
-        putNumber(out, v[2]);
+    out += " <resources>\n";
+    for (std::size_t o = 0; o < objects.size(); ++o) {
+        out += "  <object id=\"";
+        putIndex(out, static_cast<std::uint32_t>(o + 1));
+        out += "\" type=\"model\">\n   <mesh>\n    <vertices>\n";
+        for (const auto& v : objects[o].vertices) {
+            out += "     <vertex x=\"";
+            putNumber(out, v[0]);
+            out += "\" y=\"";
+            putNumber(out, v[1]);
+            out += "\" z=\"";
+            putNumber(out, v[2]);
+            out += "\"/>\n";
+        }
+        out += "    </vertices>\n    <triangles>\n";
+        for (const auto& t : objects[o].triangles) {
+            out += "     <triangle v1=\"";
+            putIndex(out, t[0]);
+            out += "\" v2=\"";
+            putIndex(out, t[1]);
+            out += "\" v3=\"";
+            putIndex(out, t[2]);
+            out += "\"/>\n";
+        }
+        out += "    </triangles>\n   </mesh>\n  </object>\n";
+    }
+    out += " </resources>\n <build>\n";
+    for (std::size_t o = 0; o < objects.size(); ++o) {
+        out += "  <item objectid=\"";
+        putIndex(out, static_cast<std::uint32_t>(o + 1));
         out += "\"/>\n";
     }
-    out += "    </vertices>\n    <triangles>\n";
-    for (const auto& t : welded.triangles) {
-        out += "     <triangle v1=\"";
-        putIndex(out, t[0]);
-        out += "\" v2=\"";
-        putIndex(out, t[1]);
-        out += "\" v3=\"";
-        putIndex(out, t[2]);
-        out += "\"/>\n";
+    out += " </build>\n</model>\n";
+    return out;
+}
+
+/// The objects of @p meshes with a triangle left, each welded on its own.
+std::vector<Welded> weldEach(const std::vector<const geo::MeshData*>& meshes) {
+    std::vector<Welded> objects;
+    for (const geo::MeshData* mesh : meshes) {
+        Welded welded = weld(*mesh);
+        if (!welded.triangles.empty()) objects.push_back(std::move(welded));
     }
-    out += "    </triangles>\n   </mesh>\n  </object>\n </resources>\n";
-    out += " <build>\n  <item objectid=\"1\"/>\n </build>\n</model>\n";
+    return objects;
+}
+
+std::string packageOf(const std::vector<Welded>& objects, const std::string& title,
+                      std::string* error) {
+    if (objects.empty()) {
+        if (error) *error = "the part has no surface to write";
+        return {};
+    }
+    std::vector<std::pair<std::string, std::string>> files;
+    files.reserve(3);
+    files.emplace_back("[Content_Types].xml", kContentTypes);
+    files.emplace_back("_rels/.rels", kRelationships);
+    files.emplace_back("3D/3dmodel.model", xmlOf(objects, title));
+    return zipArchive(files, error);
+}
+
+std::vector<const geo::MeshData*> pointersTo(const std::vector<geo::MeshData>& meshes) {
+    std::vector<const geo::MeshData*> out;
+    out.reserve(meshes.size());
+    for (const geo::MeshData& m : meshes) out.push_back(&m);
     return out;
 }
 
 }  // namespace
 
+std::string ThreeMfExport::modelXml(const std::vector<geo::MeshData>& objects,
+                                    const std::string& title) {
+    return xmlOf(weldEach(pointersTo(objects)), title);
+}
+
 std::string ThreeMfExport::modelXml(const geo::MeshData& mesh, const std::string& title) {
-    return xmlOf(weld(mesh), title);
+    return xmlOf(weldEach({&mesh}), title);
 }
 
 std::string ThreeMfExport::toBytes(const geo::MeshData& mesh, const std::string& title,
                                    std::string* error) {
-    const Welded welded = weld(mesh);
-    if (welded.triangles.empty()) {
-        if (error) *error = "the part has no surface to write";
-        return {};
-    }
-    return zipArchive({{"[Content_Types].xml", kContentTypes},
-                       {"_rels/.rels", kRelationships},
-                       {"3D/3dmodel.model", xmlOf(welded, title)}},
-                      error);
+    return packageOf(weldEach({&mesh}), title, error);
+}
+
+std::string ThreeMfExport::toBytes(const std::vector<geo::MeshData>& objects,
+                                   const std::string& title, std::string* error) {
+    return packageOf(weldEach(pointersTo(objects)), title, error);
 }
 
 bool ThreeMfExport::save(const std::string& path, const topo::Solid& solid,
@@ -209,6 +266,24 @@ bool ThreeMfExport::save(const std::string& path, const topo::Solid& solid,
         return false;
     }
     return save(path, mesh, title, error);
+}
+
+bool ThreeMfExport::save(const std::string& path, const std::vector<const topo::Solid*>& solids,
+                         const std::string& title, std::string* error) {
+    std::vector<geo::MeshData> meshes;
+    meshes.reserve(solids.size());
+    for (const topo::Solid* solid : solids) {
+        if (solid == nullptr) continue;
+        std::string problem;
+        meshes.push_back(model::SolidTessellator::tessellate(*solid, kTolerance, &problem));
+        if (!problem.empty()) {
+            if (error) *error = "a face could not be meshed: " + problem;
+            return false;
+        }
+    }
+    const std::string bytes = toBytes(meshes, title, error);
+    if (bytes.empty()) return false;
+    return writeFileAtomically(pathFromUtf8(path), bytes, error);
 }
 
 bool ThreeMfExport::save(const std::string& path, const geo::MeshData& mesh,
