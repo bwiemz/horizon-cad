@@ -19,6 +19,15 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **The release packages open DWG files.** The Windows installer, the macOS
+  disk image and the Linux AppImage and tarball are built with
+  `HZ_ENABLE_DWG`, so they ship GNU LibreDWG's `dwg2dxf` beside the
+  application, and File ▸ Open reads AutoCAD's DWG without an installed
+  LibreDWG. `horizon --self-test` checks a package that ships it has it beside
+  the application, and reads the DWG named in `HZ_SELF_TEST_DWG` through it;
+  the install check gives it one from the source tree on every clean
+  machine, and fails a package that runs no DWG step.
+
 - **Exact kernel, stage 3: exact construction.** A part built of
   primitives, extrusions, revolves and sheet-metal base flanges, each a new
   body, is exact: a cylinder is three faces, not 34, and a part's volume,

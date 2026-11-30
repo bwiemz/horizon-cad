@@ -28,8 +28,8 @@ user can reach it in the application.
    menu and the sheet tools (the model already holds GD&T).
 3. ~~**DWG import**~~ (done: File ▸ Open and Import read DWG through
    LibreDWG's `dwg2dxf`; `HZ_ENABLE_DWG`, which CI builds on all three
-   platforms, ships it. Next: turn it on in the release workflow, with the
-   install check opening a DWG on each clean machine.) Through LibreDWG,
+   platforms, ships it, and the release packages are built with it: the
+   install check reads a DWG through each on a clean machine.) Through LibreDWG,
    behind a build option until it is proven on every platform CI builds.
 4. ~~**Motion** for assemblies~~ (done: Assembly ▸ Motion Study drives a
    Distance or Angle mate through a range with the mate solver, not the

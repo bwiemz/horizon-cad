@@ -91,6 +91,8 @@ endif()
 # go too. Copied in every build, not on the executable's POST_BUILD, which
 # runs only when it is relinked.
 if (HZ_DWG_ENABLED)
+    # --self-test checks the package put it beside the application.
+    target_compile_definitions(horizon PRIVATE HZ_SHIPS_DWG2DXF)
     get_filename_component(_hz_dwg_dir "${HZ_DWG2DXF_PROGRAM}" DIRECTORY)
     set(_hz_dwg_dlls)
     if (WIN32)
