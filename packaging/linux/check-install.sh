@@ -75,7 +75,9 @@ sleep 2
 # A DWG from the source tree, for the self-test to read through the dwg2dxf
 # the package ships: put where the tester can read it.
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-install -m 644 "${repo}/tests/fileio/fixtures/dwg/line_2018.dwg" /tmp/self-test.dwg
+# (cp, not install: install is this script's package installer.)
+cp "${repo}/tests/fileio/fixtures/dwg/line_2018.dwg" /tmp/self-test.dwg
+chmod 644 /tmp/self-test.dwg
 
 log="${PWD}/self-test.log"
 set +e
