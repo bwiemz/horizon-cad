@@ -1155,3 +1155,58 @@ TEST(AiAssistantTest, AddsASectionAndADetailToASheet) {
     EXPECT_EQ(sheet->undoStack().undoCount(), 0u);
     EXPECT_FALSE(captions().contains(QStringLiteral("SECTION A-A")));
 }
+
+// General notes written by name: on the sheet as text drawn by hand, listed
+// by get_sheet_info with their numbers, and taken back with the response.
+TEST(AiAssistantTest, WritesGeneralNotesOnASheet) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("plate.hzpart"));
+    {
+        hz::doc::Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        part.featureTree().addFeature(hz::doc::PrimitiveFeature::makeBox(80, 40, 6));
+        ASSERT_TRUE(part.rebuildModel());
+        ASSERT_TRUE(hz::io::NativeFormat::save(path.toStdString(), part));
+    }
+    MainWindow window;
+    ASSERT_TRUE(window.openPath(path));
+    ASSERT_TRUE(waitFor([&window] { return !window.backgroundWorkRunning(); }, 10000));
+    window.findChild<QAction*>(QStringLiteral("action_new_drawing_from_part"))->trigger();
+    hz::doc::Document* sheet = window.activeDocument();
+    ASSERT_NE(sheet, nullptr);
+    ASSERT_EQ(sheet->type(), hz::doc::DocumentType::Drawing);
+    const std::string words = "NOTES:\n1. ALL DIMENSIONS IN MM.\n2. BREAK SHARP EDGES.";
+    const auto written = [sheet, &words] {
+        for (const auto& entity : sheet->draftDocument().entities()) {
+            const auto* t = dynamic_cast<const hz::draft::DraftText*>(entity.get());
+            if (t != nullptr && t->text() == words) return true;
+        }
+        return false;
+    };
+
+    FakeTransport transport;
+    AiAssistantPanel* panel = localPanel(window, transport);
+    ASSERT_NE(panel, nullptr);
+    transport.replies.push_back(
+        toolCall("c1", "add_note", {{"text", words}, {"at", json::array({300.0, 80.0})}}));
+    transport.replies.push_back(toolCall("c2", "get_sheet_info", json::object()));
+    transport.replies.push_back(text("The general notes are above the title block."));
+    ASSERT_TRUE(panel->submit(QStringLiteral("add the usual general notes")));
+    EXPECT_FALSE(panel->busy());
+
+    const std::string added = transport.body(1)["messages"].back().value("content", "");
+    EXPECT_NE(added.find("\"note\":"), std::string::npos) << added;
+    const std::string info = transport.body(2)["messages"].back().value("content", "");
+    EXPECT_NE(info.find("\"notes\":[{"), std::string::npos) << info;
+    EXPECT_NE(info.find("ALL DIMENSIONS IN MM"), std::string::npos) << info;
+    const json listed = json::parse(info, nullptr, false);
+    ASSERT_TRUE(listed.contains("notes")) << info;
+    EXPECT_EQ(listed["notes"].size(), 1u) << "the note, not the title block's or captions' texts";
+    EXPECT_TRUE(written());
+    EXPECT_EQ(sheet->undoStack().undoCount(), 1u) << "one step";
+
+    ASSERT_TRUE(panel->undoLastResponse());
+    EXPECT_FALSE(written());
+    EXPECT_EQ(sheet->undoStack().undoCount(), 0u);
+}

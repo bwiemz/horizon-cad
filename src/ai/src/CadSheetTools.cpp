@@ -271,6 +271,54 @@ ToolResult detailView(const SheetToolHooks& hooks, const json& in) {
     return addedView(hooks, change, "detail");
 }
 
+/// No note longer than this: a sheet's general notes are a paragraph or two.
+constexpr std::size_t kMaxNote = 2000;
+
+/// How many characters @p utf8 has: its bytes but the continuing ones.
+std::size_t charactersIn(const std::string& utf8) {
+    std::size_t n = 0;
+    for (const char c : utf8) n += (static_cast<unsigned char>(c) & 0xC0U) != 0x80U ? 1 : 0;
+    return n;
+}
+
+ToolResult note(const SheetToolHooks& hooks, const json& in) {
+    SheetChange change;
+    change.kind = SheetChange::Kind::Note;
+    // Lines break at \n alone: a \r of a \r\n would be written in each line.
+    for (const char c : text(in, "text")) {
+        if (c != '\r') change.text.push_back(c);
+    }
+    if (change.text.find_first_not_of(" \t\n") == std::string::npos) {
+        throw ArgError("\"text\" is required: the note's words, lines between \\n");
+    }
+    if (charactersIn(change.text) > kMaxNote) {
+        throw ArgError("\"text\" is longer than a note: at most " + std::to_string(kMaxNote) +
+                       " characters");
+    }
+    if (!has(in, "at")) throw ArgError("\"at\" is required: [x, y] in sheet millimetres");
+    const auto [x, y] = pointOf(in, "at");
+    change.x = x;
+    change.y = y;
+    change.height = detail::positive(in, "height", 3.5);
+    if (change.height < 1.0 || change.height > 50.0) {
+        throw ArgError("\"height\" is the letters' height on the paper: 1 to 50 mm");
+    }
+    change.alignment = choice(in, "alignment", {"left", "center", "right"}, "left");
+    const SheetChanged changed = hooks.change(change);
+    if (!changed.error.empty()) return ToolResult::error(changed.error);
+    json done = {{"changed", "note written"}, {"note", changed.noteId}};
+    if (!changed.note.empty()) done["warning"] = changed.note;
+    return ToolResult::ok(done, changed.step);
+}
+
+ToolResult removeNote(const SheetToolHooks& hooks, const json& in) {
+    SheetChange change;
+    change.kind = SheetChange::Kind::RemoveNote;
+    change.noteId = detail::id(in, "note");  // as get_sheet_info numbers notes
+    return apply(hooks, change,
+                 {{"changed", "note " + std::to_string(change.noteId) + " removed"}});
+}
+
 }  // namespace
 
 void registerSheetTools(ToolRegistry& registry, SheetToolHooks hooks) {
@@ -290,8 +338,8 @@ void registerSheetTools(ToolRegistry& registry, SheetToolHooks hooks) {
                   "block, and its views, numbered from 0: each one's kind (front, top, right, "
                   "isometric; a section or a detail), label, scale, lower-left corner and size "
                   "on the sheet in mm, what it shows (hidden edges, tangent edges, centre "
-                  "lines) and its dimensions. Sheet coordinates: mm from the lower-left corner "
-                  "of the paper.",
+                  "lines) and its dimensions; and the notes written on it, numbered for "
+                  "remove_note. Sheet coordinates: mm from the lower-left corner of the paper.",
                   object(json::object())},
                  ToolAccess::Read,
                  [shared](const json&) { return ToolResult::ok(shared->info()); });
@@ -391,6 +439,30 @@ void registerSheetTools(ToolRegistry& registry, SheetToolHooks hooks) {
                                                 "not given")}},
                 {"view", "centre", "radius"})},
         ToolAccess::Modify, &detailView);
+    add({"add_note",
+         "Write a note on the sheet, as a drafter writes one by hand: general notes "
+         "(\"NOTES:\\n1. ALL DIMENSIONS IN MM.\\n2. BREAK SHARP EDGES.\"), usually above the "
+         "title block, or a word or two beside a view. Lines are separated by \\n. It is saved "
+         "with the sheet, and one inside a view moves with the view. get_sheet_info lists the "
+         "notes there. One undo step.",
+         object({{"text", detail::stringSchema("the note's words; lines between \\n")},
+                 {"at", detail::arraySchema(detail::numberSchema("mm"),
+                                            "[x, y] in sheet mm: where its first line's "
+                                            "baseline is, at its left end unless aligned "
+                                            "otherwise")},
+                 {"height", detail::numberSchema("the letters' height on the paper, in mm "
+                                                 "(1 to 50); 3.5 if not given")},
+                 {"alignment",
+                  detail::enumSchema({"left", "center", "right"},
+                                     "which end of each line \"at\" is; left if not given")}},
+                {"text", "at"})},
+        ToolAccess::Modify, &note);
+    add({"remove_note",
+         "Remove a note written on the sheet, by its number from get_sheet_info. The sheet's "
+         "own texts (title block, view captions, dimensions) are not notes. One undo step.",
+         object({{"note", detail::integerSchema("the note's number from get_sheet_info")}},
+                {"note"})},
+        ToolAccess::Modify, &removeNote);
     add({"add_dimension",
          "Dimension an edge in a view, measured from the part and kept up to date with it: a "
          "straight edge's length, a circle's diameter, an arc's radius. Name the edge as "

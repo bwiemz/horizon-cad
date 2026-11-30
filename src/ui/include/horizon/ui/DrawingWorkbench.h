@@ -175,6 +175,18 @@ public:
                        double radius, double scale, const std::string& label, bool* fits,
                        std::string* error, std::size_t* added = nullptr,
                        std::string* given = nullptr);
+    /// A note written on the sheet, as one drawn by hand: @p text (its lines
+    /// between '\n'), @p height mm high, its first line's baseline at @p at
+    /// (sheet mm), at its left end, centre or right end as @p alignment
+    /// ("left", "center", "right") says, on layer "0". Saved with the sheet;
+    /// one inside a view moves with it. Its number in @p id.
+    bool addNote(doc::Document& document, const math::Vec2& at, const std::string& text,
+                 double height, const std::string& alignment, std::string* error,
+                 std::uint64_t* id = nullptr);
+    /// The note numbered @p id removed: one written on the sheet, never the
+    /// sheet's own texts (title block, captions, dimensions), which come and
+    /// go with its views.
+    bool removeNote(doc::Document& document, std::uint64_t id, std::string* error);
 
 private:
     friend class SheetEditCommand;

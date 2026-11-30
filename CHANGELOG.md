@@ -19,6 +19,15 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **The AI assistant writes notes on drawing sheets.** Its sheet tools have
+  `add_note` (text, lines between `\n`, where its first line's baseline is,
+  its letters' height on the paper, 3.5 mm unless asked, and its alignment)
+  and `remove_note`; `get_sheet_info` lists the notes written on a sheet,
+  numbered. A note is text on layer "0", as one drawn by hand: saved with the
+  sheet, moved with a view it lies in, and one undo step. The sheet's own
+  texts (title block, captions, dimensions) are not notes, and cannot be
+  removed as one.
+
 - **The release packages open DWG files.** The Windows installer, the macOS
   disk image and the Linux AppImage and tarball are built with
   `HZ_ENABLE_DWG`, so they ship GNU LibreDWG's `dwg2dxf` beside the
