@@ -535,6 +535,8 @@ void MainWindow::createMenus() {
         exportMenu->addAction(tr("&STEP..."), this, [this] { m_exchange->onExportStep(); });
     QAction* exportStl =
         exportMenu->addAction(tr("S&TL..."), this, [this] { m_exchange->onExportStl(); });
+    QAction* export3mf =
+        exportMenu->addAction(tr("&3MF..."), this, [this] { m_exchange->onExport3mf(); });
     QAction* exportGltf =
         exportMenu->addAction(tr("&glTF..."), this, [this] { m_exchange->onExportGltf(); });
     QAction* exportDxf =
@@ -550,12 +552,13 @@ void MainWindow::createMenus() {
     exportSvg->setObjectName(QStringLiteral("export_svg"));
     exportStep->setObjectName(QStringLiteral("export_step"));
     exportStl->setObjectName(QStringLiteral("export_stl"));
+    export3mf->setObjectName(QStringLiteral("export_3mf"));
     exportGltf->setObjectName(QStringLiteral("export_gltf"));
     exportDxf->setObjectName(QStringLiteral("export_dxf"));
     // Offer what the active document has: a part's body, or a drawing.
     connect(exportMenu, &QMenu::aboutToShow, this, [=, this] {
         const bool hasBody = !m_assembly && m_document->solid() != nullptr;
-        for (QAction* a : {exportStep, exportStl, exportGltf}) a->setEnabled(hasBody);
+        for (QAction* a : {exportStep, exportStl, export3mf, exportGltf}) a->setEnabled(hasBody);
         // An assembly goes out as a STEP assembly (Phase 153).
         if (m_assembly && !m_assembly->components().empty()) exportStep->setEnabled(true);
         const bool hasDrawing = !m_assembly && !m_document->draftDocument().entities().empty();

@@ -23,6 +23,7 @@
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/fileio/StlExport.h"
+#include "horizon/fileio/ThreeMfExport.h"
 
 namespace hz::mcp {
 
@@ -36,6 +37,12 @@ std::string extensionOf(const std::string& path) {
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return extension;
+}
+
+/// What a document saved at @p path is called: its file's name without the
+/// extension, or @p unsaved.
+std::string titleOf(const std::string& path, const char* unsaved) {
+    return path.empty() ? std::string(unsaved) : fs::path(path).stem().string();
 }
 
 std::string pathArgument(const json& in, const char* key) {
@@ -439,8 +446,9 @@ void McpSession::registerDocumentTools() {
     m_tools.add(
         spec(
             "export_document",
-            "Export the part's solid as STEP (.step, .stp), STL (.stl) or glTF binary (.glb), or "
-            "the 2D drawing as DXF (.dxf), by the path's extension.",
+            "Export the part's solid as STEP (.step, .stp), STL (.stl), 3MF (.3mf, for 3D "
+            "printing) or glTF binary (.glb), or the 2D drawing as DXF (.dxf), by the path's "
+            "extension.",
             {{"path",
               {{"type", "string"}, {"description", "the file to write, in the server's folder"}}},
              {"overwrite", {{"type", "boolean"}, {"description", "replace a file already there"}}}},
@@ -470,12 +478,16 @@ void McpSession::registerDocumentTools() {
                     if (!written) error = io::StepFormat::lastError();
                 } else if (extension == ".stl") {
                     written = io::StlExport::save(path, *solid, &error);
+                } else if (extension == ".3mf") {
+                    written =
+                        io::ThreeMfExport::save(path, *solid, titleOf(m_path, "Part"), &error);
                 } else if (extension == ".glb") {
                     written = io::GltfExport::saveSolid(path, *solid, render::Material{}, "solid",
                                                         &error);
                 } else {
                     return ai::ToolResult::error(
-                        "Export to .step, .stp, .stl, .glb or .dxf (given: " + extension + ").");
+                        "Export to .step, .stp, .stl, .3mf, .glb or .dxf (given: " + extension +
+                        ").");
                 }
             }
             if (!written) return ai::ToolResult::error("Could not export " + path + ": " + error);
@@ -493,7 +505,7 @@ ai::ToolResult McpSession::exportAssembly(const std::string& path, const std::st
                 "None of the assembly's parts can be read: there is "
                 "nothing to export.");
         }
-        const std::string title = m_path.empty() ? "Assembly" : fs::path(m_path).stem().string();
+        const std::string title = titleOf(m_path, "Assembly");
         if (!io::StepFormat::saveAssembly(path, title, gathered.parts, gathered.occurrences)) {
             return ai::ToolResult::error("Could not export " + path + ": " +
                                          io::StepFormat::lastError());
@@ -505,9 +517,9 @@ ai::ToolResult McpSession::exportAssembly(const std::string& path, const std::st
         if (!gathered.changed.empty()) out["left_out_of_parts"] = gathered.changed;
         return ai::ToolResult::ok(out);
     }
-    if (extension != ".stl" && extension != ".glb") {
+    if (extension != ".stl" && extension != ".3mf" && extension != ".glb") {
         return ai::ToolResult::error(
-            "Export an assembly to .step, .stp, .stl or .glb (given: " + extension + ").");
+            "Export an assembly to .step, .stp, .stl, .3mf or .glb (given: " + extension + ").");
     }
     // One mesh of every component, placed: their parts read whole.
     const std::string dir = m_assembly->filePath().empty()
@@ -530,6 +542,8 @@ ai::ToolResult McpSession::exportAssembly(const std::string& path, const std::st
     bool written = false;
     if (extension == ".stl") {
         written = io::StlExport::save(path, *solid, &error);
+    } else if (extension == ".3mf") {
+        written = io::ThreeMfExport::save(path, *solid, titleOf(m_path, "Assembly"), &error);
     } else {
         written = io::GltfExport::saveSolid(path, *solid, render::Material{});
         if (!written) error = "the assembly has no triangles, or the file cannot be written";

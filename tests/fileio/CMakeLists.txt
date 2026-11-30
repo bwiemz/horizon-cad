@@ -1,3 +1,5 @@
+find_package(ZLIB REQUIRED)  # the 3MF package's ZIP, read back in its test
+
 add_executable(hz_fileio_tests
     test_FlatPattern.cpp
     test_HoleCallouts.cpp
@@ -20,6 +22,7 @@ add_executable(hz_fileio_tests
     test_ExpressionsIO.cpp
     test_SketchFollowIO.cpp
     test_GltfExport.cpp
+    test_ThreeMfExport.cpp
     test_ImportExport.cpp
     test_DxfFidelity.cpp
     test_ExportLimits.cpp
@@ -48,6 +51,7 @@ target_link_libraries(hz_fileio_tests
         Horizon::Drafting
         GTest::gtest
         GTest::gtest_main
+        ZLIB::ZLIB  # the 3MF package read back
 )
 
 include(GoogleTest)

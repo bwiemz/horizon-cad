@@ -2752,7 +2752,7 @@ Les détails figurent dans le journal :
 <context>
     <name>hz::ui::ExchangeCommands</name>
     <message>
-        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+129"/>
+        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+130"/>
         <source>Length Unit Not Given</source>
         <translation type="unfinished">Unité de longueur non indiquée</translation>
     </message>
@@ -2912,13 +2912,13 @@ Les détails figurent dans le journal :
     <message>
         <location line="+8"/>
         <location line="+5"/>
-        <location line="+312"/>
+        <location line="+332"/>
         <location line="+44"/>
         <source>Export %1</source>
         <translation type="unfinished">Exporter en %1</translation>
     </message>
     <message>
-        <location line="-355"/>
+        <location line="-375"/>
         <source>Horizon CAD does not write DWG files: give the file a name ending in %1.</source>
         <translation type="unfinished">Horizon CAD n&apos;écrit pas de fichiers DWG : donnez au fichier un nom se terminant par %1.</translation>
     </message>
@@ -2940,6 +2940,7 @@ Les détails figurent dans le journal :
         <location line="+63"/>
         <location line="+18"/>
         <location line="+65"/>
+        <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+34"/>
@@ -2948,9 +2949,10 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Impossible d&apos;exporter</translation>
     </message>
     <message>
-        <location line="-351"/>
+        <location line="-371"/>
         <location line="+81"/>
         <location line="+64"/>
+        <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
         <location line="+168"/>
@@ -2958,7 +2960,7 @@ Les détails figurent dans le journal :
         <translation type="unfinished">%1 exporté.</translation>
     </message>
     <message>
-        <location line="-345"/>
+        <location line="-365"/>
         <location line="+61"/>
         <source>STEP export writes an assembly&apos;s components; none of this one&apos;s parts can be read</source>
         <translation type="unfinished">L&apos;export STEP écrit les composants d&apos;un assemblage ; aucune des pièces de celui-ci ne peut être lue</translation>
@@ -2990,12 +2992,12 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+3"/>
-        <location line="+135"/>
+        <location line="+155"/>
         <source>Left out: %1</source>
         <translation type="unfinished">Omis : %1</translation>
     </message>
     <message>
-        <location line="-132"/>
+        <location line="-152"/>
         <source>Left out of a part: %1</source>
         <translation type="unfinished">Omis d&apos;une pièce : %1</translation>
     </message>
@@ -3043,6 +3045,17 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+15"/>
+        <location line="+3"/>
+        <source>3MF</source>
+        <translation type="unfinished">3MF</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>3MF Files (*.3mf)</source>
+        <translation type="unfinished">Fichiers 3MF (*.3mf)</translation>
+    </message>
+    <message>
+        <location line="+17"/>
         <location line="+3"/>
         <source>glTF</source>
         <translation type="unfinished">glTF</translation>
@@ -3586,7 +3599,7 @@ commencer à construire votre pièce.</translation>
         <translation>&amp;Fichier</translation>
     </message>
     <message>
-        <location line="+84"/>
+        <location line="+87"/>
         <source>&amp;Edit</source>
         <translation>&amp;Édition</translation>
     </message>
@@ -3596,7 +3609,7 @@ commencer à construire votre pièce.</translation>
         <translation>&amp;Affichage</translation>
     </message>
     <message>
-        <location line="-147"/>
+        <location line="-150"/>
         <source>&amp;New Drawing</source>
         <translation>&amp;Nouveau dessin</translation>
     </message>
@@ -3622,7 +3635,7 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">Fermer %1</translation>
     </message>
     <message>
-        <location line="+925"/>
+        <location line="+928"/>
         <location line="+17"/>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+25"/>
         <source>Distance</source>
@@ -3841,15 +3854,15 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">Dans la face</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/MainWindow.cpp" line="-850"/>
+        <location filename="../src/ui/src/MainWindow.cpp" line="-853"/>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+1236"/>
+        <location line="+1239"/>
         <source>Drawing 1</source>
         <translation type="unfinished">Dessin 1</translation>
     </message>
     <message>
-        <location line="-1182"/>
+        <location line="-1185"/>
         <source>Command Palette…</source>
         <translation type="unfinished">Palette de commandes…</translation>
     </message>
@@ -3930,6 +3943,11 @@ commencer à construire votre pièce.</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>&amp;3MF...</source>
+        <translation type="unfinished">&amp;3MF...</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>&amp;glTF...</source>
         <translation type="unfinished">&amp;glTF...</translation>
     </message>
@@ -3954,7 +3972,7 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">&amp;Développé (DXF)...</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>E&amp;xit</source>
         <translation type="unfinished">&amp;Quitter</translation>
     </message>
@@ -5043,7 +5061,7 @@ commencer à construire votre pièce.</translation>
         </translation>
     </message>
     <message>
-        <location line="+91"/>
+        <location line="+100"/>
         <source>Horizon CAD reads DWG files but does not write them. Save the drawing as DXF (.dxf), which AutoCAD opens, or as a Horizon CAD drawing (.hcad).</source>
         <translation type="unfinished">Horizon CAD lit les fichiers DWG mais ne les écrit pas. Enregistrez le dessin au format DXF (.dxf), qu&apos;AutoCAD ouvre, ou comme dessin Horizon CAD (.hcad).</translation>
     </message>
@@ -5178,17 +5196,17 @@ Its error is not estimated: it was measured once, not refined.</source>
 Son erreur n&apos;est pas estimée : il a été mesuré une fois, sans affinage.</translation>
     </message>
     <message>
-        <location line="-2920"/>
+        <location line="-2929"/>
         <source>Radial</source>
         <translation type="unfinished">Radiale</translation>
     </message>
     <message>
-        <location line="-893"/>
+        <location line="-896"/>
         <source>It could not be worked out: %1.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+894"/>
+        <location line="+897"/>
         <source>Angular</source>
         <translation type="unfinished">Angulaire</translation>
     </message>
@@ -5411,7 +5429,7 @@ Son erreur n&apos;est pas estimée : il a été mesuré une fois, sans affinage.
         <location line="+10"/>
         <location line="+1181"/>
         <location line="+281"/>
-        <location line="+289"/>
+        <location line="+298"/>
         <location line="+1022"/>
         <location line="+604"/>
         <location line="+13"/>
@@ -5419,7 +5437,7 @@ Son erreur n&apos;est pas estimée : il a été mesuré une fois, sans affinage.
         <translation type="unfinished">Prêt</translation>
     </message>
     <message>
-        <location line="-3468"/>
+        <location line="-3477"/>
         <source>Cancel</source>
         <translation type="unfinished">Annuler</translation>
     </message>
@@ -5440,12 +5458,12 @@ Son erreur n&apos;est pas estimée : il a été mesuré une fois, sans affinage.
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3104"/>
+        <location line="+3113"/>
         <source>None</source>
         <translation type="unfinished">Aucun</translation>
     </message>
     <message>
-        <location line="-3098"/>
+        <location line="-3107"/>
         <source>%1 selected</source>
         <translation>%1 sélectionné(s)</translation>
     </message>
@@ -5884,7 +5902,7 @@ Son erreur n&apos;est pas estimée : il a été mesuré une fois, sans affinage.
 %3</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+49"/>
         <source>Horizon Assemblies (*.hzasm);;All Files (*)</source>
         <translation type="unfinished">Assemblages Horizon (*.hzasm);;Tous les fichiers (*)</translation>
     </message>
@@ -6377,12 +6395,12 @@ Idéal (sur les surfaces courbes qu&apos;approchent les facettes) :
         <translation type="unfinished">idéal</translation>
     </message>
     <message>
-        <location line="-3816"/>
+        <location line="-3828"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">Le calcul n&apos;a pas abouti.</translation>
     </message>
     <message>
-        <location line="+3837"/>
+        <location line="+3849"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">Les propriétés de masse sont déjà en cours de mesure</translation>
     </message>
@@ -6558,7 +6576,7 @@ Idéal (sur les surfaces courbes qu&apos;approchent les facettes) :
         <translation type="unfinished">Reconstruction annulée : le modèle est tel qu&apos;il était avant la dernière modification.</translation>
     </message>
     <message>
-        <location line="-3484"/>
+        <location line="-3493"/>
         <source>0 selected</source>
         <translation>0 sélectionné</translation>
     </message>

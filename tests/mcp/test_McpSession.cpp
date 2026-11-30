@@ -163,10 +163,16 @@ TEST_F(McpSessionTest, BadFilesAreErrors) {
 TEST_F(McpSessionTest, ExportsTheSolidAndTheDrawing) {
     McpSession session(true, dir);
     box(session);
-    for (const char* name : {"part.step", "part.stl", "part.glb"}) {
+    for (const char* name : {"part.step", "part.stl", "part.3mf", "part.glb"}) {
         const std::string path = (dir / name).string();
         ok(session, "export_document", {{"path", path}});
         EXPECT_GT(fs::file_size(path), 100u) << name;
+    }
+    {
+        std::ifstream in(dir / "part.3mf", std::ios::binary);
+        std::string signature(4, '\0');
+        in.read(signature.data(), 4);
+        EXPECT_EQ(signature, std::string("PK\x03\x04", 4)) << "a 3MF package is a ZIP archive";
     }
     fails(session, "export_document", {{"path", (dir / "part.obj").string()}});
 
@@ -311,6 +317,8 @@ TEST_F(McpSessionTest, AssemblesPartsSavesAndExportsThem) {
     EXPECT_NE(text.find("NEXT_ASSEMBLY_USAGE_OCCURRENCE"), std::string::npos);
     ok(session, "export_document", {{"path", "rig.stl"}});
     EXPECT_GT(fs::file_size(dir / "rig.stl"), 0u);
+    ok(session, "export_document", {{"path", "rig.3mf"}});
+    EXPECT_GT(fs::file_size(dir / "rig.3mf"), 100u);
     EXPECT_NE(fails(session, "export_document", {{"path", "rig.dxf"}}).find(".step"),
               std::string::npos);
 

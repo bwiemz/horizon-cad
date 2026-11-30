@@ -16,7 +16,7 @@ user can reach it in the application.
 | **Assemblies** | Mates, subassemblies, patterns, interference, exploded views, BOM, motion. | All, motion as studies of a mate driven through a range. Experimental. | Moderate: flexible subassemblies; motion over time, with forces. |
 | **Drawings** | Standard, section, detail and auxiliary views; dimensions; hole callouts; GD&T; BOM tables and balloons; sheet formats. | Standard, section and detail views; length/radius/diameter dimensions; title block; balloons and a parts list for assemblies; undo; PDF/SVG/DXF. GD&T exists in the model, not the UI. | Moderate: hole callouts, GD&T and ordinate dimensions in the UI, auxiliary views. |
 | **2D drafting (AutoCAD)** | Lines to splines, hatches, dimensions, blocks, layers, linetypes, layouts and paper space, xrefs, DWG. | Stable 2D core: the entities, hatches, dimensions, blocks, layers, linetypes, constraints; DXF in and out; DWG read (2000 to 2018 formats) through LibreDWG's `dwg2dxf`, run as a program of its own, behind `HZ_ENABLE_DWG`. | DWG write; layouts/paper space. |
-| **Exchange** | STEP, IGES, Parasolid, DWG/DXF, STL, 3MF. | STEP AP242 in and out (experimental), DXF, STL, glTF. | IGES, 3MF; STEP robustness. |
+| **Exchange** | STEP, IGES, Parasolid, DWG/DXF, STL, 3MF. | STEP AP242 in and out (experimental), DXF, STL, 3MF, glTF. | IGES; STEP robustness. |
 | **Simulation / CAM** | SolidWorks Simulation, CAMWorks. | Library-only prototypes (FEA on boxes; 2.5-axis paths). | Large; needs a tet mesher first. Later. |
 
 ## What to build next, in order
