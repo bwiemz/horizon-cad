@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "horizon/ai/CadTools.h"
+#include "horizon/ai/SystemPrompt.h"
 
 using hz::ai::SheetChange;
 using hz::ai::SheetChanged;
@@ -266,6 +267,9 @@ TEST_F(SheetToolsTest, ASectionIsAskedForByItsCut) {
     EXPECT_EQ(asked[1].label, "C");
     made("add_section_view", {{"view", 1}, {"cut", "horizontal"}});
     EXPECT_FALSE(asked[2].towardPositive) << "a horizontal cut looks down unless asked";
+    made("add_section_view", {{"view", 1}, {"cut", "Vertical"}, {"looking", "Right"}});
+    EXPECT_TRUE(asked[3].vertical);
+    EXPECT_TRUE(asked[3].towardPositive) << "read as \"cut\" is, in either case";
 
     // A vertical cut is seen from the left or right, a horizontal one from
     // above or below: the other two are a model's mistake, said as one.
@@ -277,7 +281,7 @@ TEST_F(SheetToolsTest, ASectionIsAskedForByItsCut) {
     refused("add_section_view", {{"view", 0}, {"cut", "diagonal"}});
     refused("add_section_view", {{"view", 0}, {"offset", "a lot"}});
     refused("add_section_view", json::object());
-    EXPECT_EQ(asked.size(), 3u) << "nothing refused reaches the sheet";
+    EXPECT_EQ(asked.size(), 4u) << "nothing refused reaches the sheet";
 
     answer.error = "the cut misses the part";
     EXPECT_NE(refused("add_section_view", {{"view", 0}, {"offset", 900}}).find("misses"),
@@ -315,4 +319,15 @@ TEST_F(SheetToolsTest, ADetailIsAskedForByItsCircle) {
             .find("larger than the view"),
         std::string::npos);
     EXPECT_EQ(asked.size(), 2u) << "nothing refused reaches the sheet";
+}
+
+// The model is told of every sheet tool it has: one left out of the prompt
+// is one it is never told to reach for.
+TEST_F(SheetToolsTest, ThePromptNamesEverySheetTool) {
+    const std::string prompt = hz::ai::defaultSystemPrompt();
+    const auto specs = tools.specs();
+    ASSERT_FALSE(specs.empty());
+    for (const auto& spec : specs) {
+        EXPECT_NE(prompt.find(spec.name), std::string::npos) << spec.name;
+    }
 }

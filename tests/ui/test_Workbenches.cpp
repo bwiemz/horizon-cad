@@ -43,6 +43,7 @@
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/DrawingProjection.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/topology/Solid.h"
@@ -1238,8 +1239,23 @@ TEST(WorkbenchesTest, SectionsAndDetailsAreAddedByValue) {
     EXPECT_NE(error.find("misses"), std::string::npos) << error;
     unchanged();
 
-    ASSERT_TRUE(
-        workbench.addSectionView(sheet, front, true, 0.0, false, "", &fits, &error, &added, &given))
+    // Where each cut is, and which way it is seen: through the point the
+    // offset puts it at from the view's middle, along the view's right for a
+    // vertical cut and its up for a horizontal one.
+    const auto [right, up] = hz::model::DrawingProjection::axes(frontView.projection);
+    const hz::math::Vec3 middleOnPart =
+        frontView.projection.origin +
+        right * ((frontView.boundsMin.x + frontView.boundsMax.x) / 2.0) +
+        up * ((frontView.boundsMin.y + frontView.boundsMax.y) / 2.0);
+    const auto expectNear = [](const hz::math::Vec3& got, const hz::math::Vec3& want,
+                               const char* what) {
+        EXPECT_NEAR(got.x, want.x, 1e-9) << what;
+        EXPECT_NEAR(got.y, want.y, 1e-9) << what;
+        EXPECT_NEAR(got.z, want.z, 1e-9) << what;
+    };
+
+    ASSERT_TRUE(workbench.addSectionView(sheet, front, true, -1.5, false, "", &fits, &error, &added,
+                                         &given))
         << error;
     EXPECT_EQ(given, "A");
     ASSERT_EQ(added, 4u);
@@ -1250,36 +1266,48 @@ TEST(WorkbenchesTest, SectionsAndDetailsAreAddedByValue) {
     EXPECT_EQ(section.label, "A");
     EXPECT_FALSE(section.sectionLoops.empty()) << "the cut faces, hatched";
     EXPECT_EQ(sheet.undoStack().undoCount(), 1u);
+    const hz::model::ViewProjection cutA = workbench.specOf(&sheet)->views[4].projection;
+    expectNear(cutA.origin, middleOnPart + right * -1.5, "a vertical cut, 1.5 mm to the left");
+    expectNear(cutA.dir, right * -1.0, "seen looking left");
 
     EXPECT_FALSE(workbench.addSectionView(sheet, front, false, 0.0, true, "A", &fits, &error));
     EXPECT_NE(error.find("labelled A already"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addSectionView(sheet, front, false, 0.0, true, "a", &fits, &error));
+    EXPECT_NE(error.find("labelled a already"), std::string::npos) << "a-a reads as A-A";
     EXPECT_EQ(sheet.undoStack().undoCount(), 1u);
     ASSERT_TRUE(
         workbench.addSectionView(sheet, front, false, 2.0, true, "", &fits, &error, &added, &given))
         << error;
     EXPECT_EQ(given, "B");
     EXPECT_EQ(added, 5u);
+    const hz::model::ViewProjection cutB = workbench.specOf(&sheet)->views[5].projection;
+    expectNear(cutB.origin, middleOnPart + up * 2.0, "a horizontal cut, 2 mm up");
+    expectNear(cutB.dir, up, "seen looking up");
 
-    // A detail about the front view's middle, of radius 6 mm on the part: it
-    // crosses the cube's four sides, 5 mm from the middle. One of 3 mm
-    // would hold nothing, and is refused.
+    // Details of the front view, drawn at 2:1 on the sheet: 20 mm across.
     const hz::math::Vec2 middle{frontView.placement.x + frontView.sheetWidth() / 2.0,
                                 frontView.placement.y + frontView.sheetHeight() / 2.0};
-    EXPECT_FALSE(workbench.addDetailView(sheet, front, {frontView.placement.x - 5.0, middle.y}, 3.0,
-                                         0.0, "", &fits, &error));
-    EXPECT_NE(error.find("is not on view"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addDetailView(sheet, front, {frontView.placement.x - 20.0, middle.y},
+                                         3.0, 0.0, "", &fits, &error));
+    EXPECT_NE(error.find("does not reach view"), std::string::npos) << error;
     EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 3.0, 1.0, "", &fits, &error));
     EXPECT_NE(error.find("larger than its view"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 3.0, 3.0, "", &fits, &error))
+        << "3:1 is not a standard scale";
+    EXPECT_NE(error.find("5:1, 10:1"), std::string::npos) << error;
     EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 0.0, 0.0, "", &fits, &error));
     EXPECT_NE(error.find("needs a radius"), std::string::npos) << error;
-    EXPECT_FALSE(workbench.addDetailView(sheet, 4, middle, 3.0, 0.0, "", &fits, &error))
-        << "a detail of a section";
+    EXPECT_FALSE(workbench.addDetailView(sheet, 4, middle, 3.0, 0.0, "", &fits, &error));
+    EXPECT_NE(error.find("is a section or a detail"), std::string::npos) << error;
+    // The cube's sides are 5 mm from its middle: a circle of 3 holds nothing.
     EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 3.0, 0.0, "", &fits, &error));
     EXPECT_NE(error.find("holds nothing"), std::string::npos) << error;
     EXPECT_EQ(sheet.undoStack().undoCount(), 2u);
 
-    ASSERT_TRUE(
-        workbench.addDetailView(sheet, front, middle, 6.0, 0.0, "", &fits, &error, &added, &given))
+    // About the left side's midpoint as list_view_edges rounds it, a hair
+    // off the view: its circle reaches the view, and holds that side.
+    ASSERT_TRUE(workbench.addDetailView(sheet, front, {frontView.placement.x - 0.04, middle.y}, 3.0,
+                                        0.0, "", &fits, &error, &added, &given))
         << error;
     EXPECT_EQ(given, "C");
     EXPECT_EQ(added, 6u);

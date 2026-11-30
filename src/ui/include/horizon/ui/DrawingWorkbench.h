@@ -167,9 +167,10 @@ public:
                         std::string* error, std::size_t* added = nullptr,
                         std::string* given = nullptr);
     /// A detail of view @p view, a projection: the circle about @p centre (sheet
-    /// mm, on the view) of @p radius (model mm), drawn at @p scale, which is
-    /// larger than the view's (0: twice the view's, or the standard scale
-    /// above it). Labelled, numbered and placed as addSectionView's.
+    /// mm) of @p radius (model mm), which reaches the view, drawn at @p scale,
+    /// a standard scale larger than the view's (0: twice the view's, or the
+    /// standard scale above it). Labelled, numbered and placed as
+    /// addSectionView's.
     bool addDetailView(doc::Document& document, std::size_t view, const math::Vec2& centre,
                        double radius, double scale, const std::string& label, bool* fits,
                        std::string* error, std::size_t* added = nullptr,

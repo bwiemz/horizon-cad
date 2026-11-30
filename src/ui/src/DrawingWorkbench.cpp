@@ -986,6 +986,23 @@ double defaultDetailScale(const std::vector<double>& larger, double viewScale) {
     return larger.back();
 }
 
+/// Whether @p a and @p b are one label as a caption reads it: "a" and "A"
+/// are one.
+bool sameLabel(const std::string& a, const std::string& b) {
+    const auto fold = [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c; };
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(),
+                      [&fold](char x, char y) { return fold(x) == fold(y); });
+}
+
+/// Whether a view of @p spec, or of @p drawn, is labelled @p label.
+bool labelUsed(const std::vector<io::DrawingViewSpec>& spec,
+               const std::vector<model::DrawingView>& drawn, const std::string& label) {
+    const auto same = [&label](const auto& v) { return sameLabel(v.label, label); };
+    return std::any_of(spec.begin(), spec.end(), same) ||
+           std::any_of(drawn.begin(), drawn.end(), same);
+}
+
 }  // namespace
 
 const io::DrawingDocumentSpec* DrawingWorkbench::specOf(const doc::Document* document) const {
@@ -1682,20 +1699,34 @@ int DrawingWorkbench::viewAt(const Sheet& sheet, const math::Vec2& at, bool proj
 }
 
 QString DrawingWorkbench::nextLabel(const Sheet& sheet) {
+    const auto used = [&sheet](const std::string& label) {
+        return labelUsed(sheet.spec.views, sheet.drawing.views, label);
+    };
     // Letters that are not read as numbers or as each other are left out.
     for (char c = 'A'; c <= 'Z'; ++c) {
         if (c == 'I' || c == 'O' || c == 'Q') continue;
-        const std::string letter(1, c);
-        const bool used = std::any_of(sheet.spec.views.begin(), sheet.spec.views.end(),
-                                      [&](const auto& v) { return v.label == letter; });
-        if (!used) return QString(QLatin1Char(c));
+        if (!used(std::string(1, c))) return QString(QLatin1Char(c));
     }
-    return QStringLiteral("Z1");
+    // Then Z1, Z2...: a sheet has few enough views that one is free.
+    for (std::size_t n = 1;; ++n) {
+        const std::string label = "Z" + std::to_string(n);
+        if (!used(label)) return QString::fromStdString(label);
+    }
 }
 
 bool DrawingWorkbench::addView(Sheet& sheet, const model::DrawingView& view,
                                io::DrawingViewSpec spec, const QString& verb, bool* fits,
                                std::string* error) {
+    // One more and the sheet would be saved but never open again.
+    const std::size_t views =
+        sheet.spec.views.empty() ? sheet.drawing.views.size() : sheet.spec.views.size();
+    if (views >= io::DrawingDocumentIO::kMaxViews) {
+        return refused(m_host,
+                       tr("%1: a sheet holds at most %2 views")
+                           .arg(verb)
+                           .arg(io::DrawingDocumentIO::kMaxViews),
+                       error);
+    }
     // An automatic sheet becomes the views it shows, and this one with them.
     listViews(sheet);
     sheet.spec.version = 3;
@@ -1717,11 +1748,9 @@ std::optional<std::string> DrawingWorkbench::viewLabel(const Sheet& sheet, const
                                                        const QString& verb, std::string* error) {
     std::string label = labelFrom(QString::fromStdString(typed));
     if (label.empty()) return nextLabel(sheet).toStdString();
-    // Two sections A-A on a sheet would be read as one.
-    const bool taken =
-        std::any_of(sheet.drawing.views.begin(), sheet.drawing.views.end(),
-                    [&label](const model::DrawingView& v) { return v.label == label; });
-    if (taken) {
+    // Two sections A-A on a sheet would be read as one, and so would A-A and
+    // a-a.
+    if (labelUsed(sheet.spec.views, sheet.drawing.views, label)) {
         refused(m_host,
                 tr("%1: another view is labelled %2 already; %3 is free")
                     .arg(verb, QString::fromStdString(label), nextLabel(sheet)),
@@ -1740,9 +1769,11 @@ bool DrawingWorkbench::addSectionView(doc::Document& document, std::size_t view,
     if (sheet == nullptr) return refused(kNotASheet, error);
     if (view >= sheet->drawing.views.size()) return refused(noView(view), error);
     const model::DrawingView from = sheet->drawing.views[view];
+    // The form lists only these: only a caller naming views gets here.
     if (from.role != model::ViewRole::Projection || from.kind == model::StandardView::Isometric) {
-        return refused(
-            m_host, tr("%1: a section is cut through a front, top or side view").arg(verb), error);
+        return refused("view " + std::to_string(view) +
+                           " is not a front, top or side view, which a section is cut through",
+                       error);
     }
     if (!std::isfinite(offset)) return refused("the cut's offset is not a number", error);
     const std::optional<std::string> name = viewLabel(*sheet, label, verb, error);
@@ -1794,42 +1825,65 @@ bool DrawingWorkbench::addDetailView(doc::Document& document, std::size_t view,
     if (sheet == nullptr) return refused(kNotASheet, error);
     if (view >= sheet->drawing.views.size()) return refused(noView(view), error);
     const model::DrawingView from = sheet->drawing.views[view];
+    // A click finds only these: only a caller naming views gets here.
     if (from.role != model::ViewRole::Projection) {
-        return refused(
-            m_host, tr("%1: a detail is of a front, top, side or isometric view").arg(verb), error);
-    }
-    // A click is on the view by the time it gets here; a centre given by
-    // value is checked.
-    const math::Vec2 low = from.placement;
-    const math::Vec2 high{low.x + from.sheetWidth(), low.y + from.sheetHeight()};
-    if (!(centre.x >= low.x && centre.x <= high.x && centre.y >= low.y && centre.y <= high.y)) {
-        return refused(QStringLiteral("the detail's centre (%1, %2) is not on view %3, which runs "
-                                      "from (%4, %5) to (%6, %7) on the sheet")
-                           .arg(centre.x, 0, 'f', 1)
-                           .arg(centre.y, 0, 'f', 1)
-                           .arg(view)
-                           .arg(low.x, 0, 'f', 1)
-                           .arg(low.y, 0, 'f', 1)
-                           .arg(high.x, 0, 'f', 1)
-                           .arg(high.y, 0, 'f', 1)
-                           .toStdString(),
+        return refused("view " + std::to_string(view) +
+                           " is a section or a detail: a detail is of a front, top, side or "
+                           "isometric view",
                        error);
     }
     if (!std::isfinite(radius) || radius < 1e-9) {
         return refused(m_host, tr("%1: a detail needs a radius").arg(verb), error);
+    }
+    // A click is on the view. A centre given by value need only bring the
+    // circle onto it: an edge of its outline lies on its border, and the
+    // midpoint list_view_edges gives, rounded, may lie a hair outside.
+    const math::Vec2 low = from.placement;
+    const math::Vec2 high{low.x + from.sheetWidth(), low.y + from.sheetHeight()};
+    const double dx = std::max({low.x - centre.x, 0.0, centre.x - high.x});
+    const double dy = std::max({low.y - centre.y, 0.0, centre.y - high.y});
+    if (!std::isfinite(centre.x) || !std::isfinite(centre.y) ||
+        std::hypot(dx, dy) > radius * from.scale) {
+        return refused(
+            QStringLiteral("the detail's circle, about (%1, %2) on the sheet with radius "
+                           "%3 mm on the part, does not reach view %4, which runs from "
+                           "(%5, %6) to (%7, %8) on the sheet")
+                .arg(centre.x, 0, 'f', 2)
+                .arg(centre.y, 0, 'f', 2)
+                .arg(radius)
+                .arg(view)
+                .arg(low.x, 0, 'f', 2)
+                .arg(low.y, 0, 'f', 2)
+                .arg(high.x, 0, 'f', 2)
+                .arg(high.y, 0, 'f', 2)
+                .toStdString(),
+            error);
     }
     const std::vector<double> larger = detailScales(from.scale);
     if (larger.empty()) {
         return refused(m_host, tr("%1: the view is drawn at the largest scale already").arg(verb),
                        error);
     }
+    // A standard scale, as the form offers: a sheet laid out again would
+    // round another to one.
     double drawnAt = scale;
     if (drawnAt == 0.0) {
         drawnAt = defaultDetailScale(larger, from.scale);
-    } else if (!std::isfinite(drawnAt) || !(drawnAt > from.scale * (1.0 + 1e-9))) {
-        return refused("a detail is drawn larger than its view, which is at " +
-                           model::DrawingGenerator::scaleName(from.scale),
-                       error);
+    } else {
+        const auto standard = std::find_if(larger.begin(), larger.end(), [drawnAt](double s) {
+            return std::abs(s - drawnAt) <= 1e-9 * s;
+        });
+        if (standard == larger.end()) {
+            std::string names;
+            for (const double s : larger) {
+                if (!names.empty()) names += ", ";
+                names += model::DrawingGenerator::scaleName(s);
+            }
+            return refused("a detail is drawn at a standard scale larger than its view's (" +
+                               model::DrawingGenerator::scaleName(from.scale) + "): " + names,
+                           error);
+        }
+        drawnAt = *standard;
     }
     const std::optional<std::string> name = viewLabel(*sheet, label, verb, error);
     if (!name) return false;
@@ -1942,7 +1996,14 @@ void DrawingWorkbench::addDetail(const std::weak_ptr<doc::Document>& document, i
         static_cast<std::size_t>(source) >= active->drawing.views.size()) {
         return;
     }
-    const double viewScale = active->drawing.views[static_cast<std::size_t>(source)].scale;
+    const auto index = static_cast<std::size_t>(source);
+    const model::DrawingView& clicked = active->drawing.views[index];
+    const double viewScale = clicked.scale;
+    const model::StandardView kind = clicked.kind;
+    // The point clicked, on the part: the detail is of it wherever the view
+    // is when the form is accepted.
+    const math::Vec2 at{(centre.x - clicked.placement.x) / viewScale + clicked.boundsMin.x,
+                        (centre.y - clicked.placement.y) / viewScale + clicked.boundsMin.y};
     const double radius = distance(centre, onCircle) / viewScale;
     if (radius < 1e-9) {
         m_host.showStatus(tr("%1: a detail needs a radius").arg(verb));
@@ -1966,7 +2027,17 @@ void DrawingWorkbench::addDetail(const std::weak_ptr<doc::Document>& document, i
     scale->setCurrentIndex(initial);
     auto* label = form.text(QStringLiteral("label"), tr("Label:"), nextLabel(*active));
     if (!form.exec()) return;
-    addDetailView(*shown, static_cast<std::size_t>(source), centre, radius,
+    // The form ran the events: the view is found again, and is the one
+    // clicked, at the scale the form's choices are above.
+    const Sheet* now = sheetOf(shown.get());
+    if (now == nullptr || index >= now->drawing.views.size() ||
+        now->drawing.views[index].role != model::ViewRole::Projection ||
+        now->drawing.views[index].kind != kind || now->drawing.views[index].scale != viewScale) {
+        m_host.showStatus(
+            tr("%1: the view changed while the form was open; add the detail again").arg(verb));
+        return;
+    }
+    addDetailView(*shown, index, now->drawing.views[index].toSheet(at), radius,
                   larger[static_cast<std::size_t>(std::max(scale->currentIndex(), 0))],
                   label->text().toStdString(), nullptr, nullptr);
 }

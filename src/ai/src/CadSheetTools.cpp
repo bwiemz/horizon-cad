@@ -239,7 +239,8 @@ ToolResult sectionView(const SheetToolHooks& hooks, const json& in) {
                                                ? std::vector<std::string>{"left", "right"}
                                                : std::vector<std::string>{"down", "up"};
     if (has(in, "looking")) {
-        const std::string looking = text(in, "looking");
+        const std::string looking =
+            choice(in, "looking", {"left", "right", "up", "down"}, std::nullopt);
         if (looking != sides[0] && looking != sides[1]) {
             throw ArgError(std::string("a ") + (change.vertical ? "vertical" : "horizontal") +
                            " cut is seen looking \"" + sides[0] + "\" or \"" + sides[1] + "\"");
@@ -263,8 +264,8 @@ ToolResult detailView(const SheetToolHooks& hooks, const json& in) {
         change.scale = detail::drawingScale(in, "scale");
     } catch (const ArgError&) {
         throw ArgError(
-            "\"scale\" must be a drawing scale such as \"2:1\" (sheet:model), larger than the "
-            "view's; leave it out for twice the view's");
+            "\"scale\" must be a standard drawing scale such as \"2:1\" (sheet:model), larger "
+            "than the view's; leave it out for twice the view's");
     }
     change.label = text(in, "label", "");
     return addedView(hooks, change, "detail");
@@ -382,9 +383,10 @@ void registerSheetTools(ToolRegistry& registry, SheetToolHooks hooks) {
                  {"centre", detail::arraySchema(detail::numberSchema("mm"),
                                                 "[x, y] in sheet mm, on the view")},
                  {"radius", detail::numberSchema("the circle's radius on the part, in mm")},
-                 {"scale", detail::stringSchema("\"2:1\", \"5:1\"... (sheet:model), larger "
-                                                "than the view's; twice the view's if not "
-                                                "given")},
+                 {"scale", detail::stringSchema("a standard scale larger than the view's: "
+                                                "\"2:1\", \"5:1\" or \"10:1\" (sheet:model) "
+                                                "for a view at 1:1; twice the view's (or the "
+                                                "next above) if not given")},
                  {"label", detail::stringSchema("its letter, e.g. \"B\"; the next free one if "
                                                 "not given")}},
                 {"view", "centre", "radius"})},

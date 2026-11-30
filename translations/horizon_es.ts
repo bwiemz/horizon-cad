@@ -2098,7 +2098,7 @@ Los detalles están en el registro:
         <translation type="unfinished">%1: no se pudo volver a generar el dibujo: %2</translation>
     </message>
     <message>
-        <location line="+158"/>
+        <location line="+174"/>
         <location line="+470"/>
         <source>Title Block</source>
         <translation type="unfinished">Cuadro de rotulación</translation>
@@ -2169,13 +2169,13 @@ Los detalles están en el registro:
         <location line="+125"/>
         <location line="+128"/>
         <location line="+120"/>
-        <location line="+336"/>
-        <location line="+423"/>
+        <location line="+350"/>
+        <location line="+462"/>
         <source>%1: %2</source>
         <translation type="unfinished">%1: %2</translation>
     </message>
     <message>
-        <location line="-641"/>
+        <location line="-694"/>
         <source>Not every view has room on this paper: those without are beside it</source>
         <translation type="unfinished">No todas las vistas caben en este papel: las que no caben están a su lado</translation>
     </message>
@@ -2186,12 +2186,12 @@ Los detalles están en el registro:
         <translation type="unfinished">Escala del dibujo</translation>
     </message>
     <message>
-        <location line="-1036"/>
+        <location line="-1052"/>
         <source>Not drawn: %1</source>
         <translation type="unfinished">No dibujado: %1</translation>
     </message>
     <message>
-        <location line="+647"/>
+        <location line="+663"/>
         <location line="+170"/>
         <location line="+52"/>
         <location line="+54"/>
@@ -2205,12 +2205,12 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+11"/>
-        <location line="+840"/>
+        <location line="+893"/>
         <source>Add Geometric Tolerance</source>
         <translation type="unfinished">Añadir tolerancia geométrica</translation>
     </message>
     <message>
-        <location line="-818"/>
+        <location line="-871"/>
         <source>%1: the sheet has no datum %2; Add Datum Feature puts one on an edge first</source>
         <translation type="unfinished">%1: la hoja no tiene la referencia %2; Añadir elemento de referencia pone primero una en una arista</translation>
     </message>
@@ -2226,18 +2226,18 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+12"/>
-        <location line="+851"/>
+        <location line="+904"/>
         <source>Add Datum Feature</source>
         <translation type="unfinished">Añadir elemento de referencia</translation>
     </message>
     <message>
-        <location line="-831"/>
-        <location line="+843"/>
+        <location line="-884"/>
+        <location line="+896"/>
         <source>%1: &quot;%2&quot; is not a datum letter: one or two capitals, not I, O or Q</source>
         <translation type="unfinished">%1: «%2» no es una letra de referencia: una o dos mayúsculas, ni I, ni O, ni Q</translation>
     </message>
     <message>
-        <location line="-836"/>
+        <location line="-889"/>
         <source>%1: the sheet has datum %2 already</source>
         <translation type="unfinished">%1: la hoja ya tiene la referencia %2</translation>
     </message>
@@ -2248,12 +2248,12 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+13"/>
-        <location line="+710"/>
+        <location line="+763"/>
         <source>Hole Callout</source>
         <translation type="unfinished">Indicación de taladro</translation>
     </message>
     <message>
-        <location line="-688"/>
+        <location line="-741"/>
         <source>%1: that edge is not a hole&apos;s (a Hole feature&apos;s)</source>
         <translation type="unfinished">%1: esa arista no es de un taladro (de una operación Taladro)</translation>
     </message>
@@ -2269,17 +2269,22 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+7"/>
-        <location line="+401"/>
+        <location line="+444"/>
         <source>Scale:</source>
         <translation type="unfinished">Escala:</translation>
     </message>
     <message>
-        <location line="-388"/>
+        <location line="-431"/>
         <source>At this scale not every view has room on the sheet: those without are beside it</source>
         <translation type="unfinished">A esta escala no todas las vistas caben en la hoja: las que no caben están a su lado</translation>
     </message>
     <message>
         <location line="+131"/>
+        <source>%1: a sheet holds at most %2 views</source>
+        <translation type="unfinished">%1: una hoja admite como máximo %2 vistas</translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>%1: placed where there was room; Move View moves it</source>
         <translation type="unfinished">%1: colocada donde había espacio; Mover vista la desplaza</translation>
     </message>
@@ -2289,14 +2294,13 @@ Los detalles están en el registro:
         <translation type="unfinished">%1: no cabe en la hoja, así que está a su lado; desplácela con Mover vista o elija una escala menor</translation>
     </message>
     <message>
-        <location line="+29"/>
-        <location line="+127"/>
+        <location line="+27"/>
+        <location line="+151"/>
         <source>Add Section View</source>
         <translation type="unfinished">Añadir vista de sección</translation>
     </message>
     <message>
-        <location line="-120"/>
-        <location line="+136"/>
+        <location line="+16"/>
         <source>%1: a section is cut through a front, top or side view</source>
         <translation type="unfinished">%1: una sección se corta a través de una vista frontal, superior o lateral</translation>
     </message>
@@ -2342,18 +2346,18 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+1"/>
-        <location line="+76"/>
+        <location line="+83"/>
         <source>Label:</source>
         <translation type="unfinished">Etiqueta:</translation>
     </message>
     <message>
-        <location line="-198"/>
+        <location line="-227"/>
         <source>%1: the cut misses the part</source>
         <translation type="unfinished">%1: el corte no atraviesa la pieza</translation>
     </message>
     <message>
         <location line="+23"/>
-        <location line="+109"/>
+        <location line="+131"/>
         <location line="+37"/>
         <source>Add Detail View</source>
         <translation type="unfinished">Añadir vista de detalle</translation>
@@ -2375,35 +2379,40 @@ Los detalles están en el registro:
     </message>
     <message>
         <location line="+5"/>
-        <location line="+74"/>
+        <location line="+91"/>
         <source>Not on a view</source>
         <translation type="unfinished">No está sobre una vista</translation>
     </message>
     <message>
-        <location line="-174"/>
-        <location line="+129"/>
+        <location line="-227"/>
+        <location line="+172"/>
         <source>%1: a detail needs a radius</source>
         <translation type="unfinished">%1: un detalle necesita un radio</translation>
     </message>
     <message>
-        <location line="-125"/>
-        <location line="+131"/>
+        <location line="-145"/>
+        <location line="+151"/>
         <source>%1: the view is drawn at the largest scale already</source>
         <translation type="unfinished">%1: la vista ya está dibujada a la escala máxima</translation>
     </message>
     <message>
-        <location line="-112"/>
+        <location line="-119"/>
         <source>%1: the circle holds nothing of the view</source>
         <translation type="unfinished">%1: el círculo no contiene nada de la vista</translation>
     </message>
     <message>
-        <location line="-769"/>
-        <location line="+902"/>
+        <location line="-805"/>
+        <location line="+955"/>
         <source>Move View</source>
         <translation type="unfinished">Mover vista</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="-9"/>
+        <source>%1: the view changed while the form was open; add the detail again</source>
+        <translation type="unfinished">%1: la vista cambió mientras el formulario estaba abierto; añada el detalle de nuevo</translation>
+    </message>
+    <message>
+        <location line="+16"/>
         <source>Click a view</source>
         <translation type="unfinished">Haga clic en una vista</translation>
     </message>
@@ -2418,14 +2427,14 @@ Los detalles están en el registro:
         <translation type="unfinished">No está en el dibujo de la vista</translation>
     </message>
     <message>
-        <location line="-910"/>
-        <location line="+953"/>
+        <location line="-963"/>
+        <location line="+1006"/>
         <source>Remove View</source>
         <translation type="unfinished">Eliminar vista</translation>
     </message>
     <message>
-        <location line="-937"/>
-        <location line="+942"/>
+        <location line="-990"/>
+        <location line="+995"/>
         <source>%1: a sheet keeps at least one view</source>
         <translation type="unfinished">%1: una hoja conserva al menos una vista</translation>
     </message>
@@ -2436,12 +2445,12 @@ Los detalles están en el registro:
         <translation type="unfinished">Vista:</translation>
     </message>
     <message>
-        <location line="-1165"/>
+        <location line="-1218"/>
         <source>%1: the views taken from it went with it (%2)</source>
         <translation type="unfinished">%1: las vistas derivadas de ella se eliminaron con ella (%2)</translation>
     </message>
     <message>
-        <location line="+974"/>
+        <location line="+1027"/>
         <source>Click an edge of a view (Esc when done)</source>
         <translation type="unfinished">Haga clic en una arista de una vista (Esc para terminar)</translation>
     </message>
@@ -2456,20 +2465,20 @@ Los detalles están en el registro:
         <translation type="unfinished">No hay ninguna arista ahí</translation>
     </message>
     <message>
-        <location line="-954"/>
-        <location line="+969"/>
+        <location line="-1007"/>
+        <location line="+1022"/>
         <source>Add Dimension</source>
         <translation type="unfinished">Añadir cota</translation>
     </message>
     <message>
-        <location line="-882"/>
-        <location line="+1008"/>
+        <location line="-935"/>
+        <location line="+1061"/>
         <location line="+19"/>
         <source>Remove Dimension</source>
         <translation type="unfinished">Eliminar cota</translation>
     </message>
     <message>
-        <location line="-1085"/>
+        <location line="-1138"/>
         <source>%1: that edge is dimensioned already; Remove Dimension removes it</source>
         <translation type="unfinished">%1: esa arista ya está acotada; Eliminar cota la elimina</translation>
     </message>
@@ -2486,28 +2495,23 @@ Los detalles están en el registro:
     <message>
         <location line="+17"/>
         <location line="+28"/>
-        <location line="+993"/>
+        <location line="+1046"/>
         <source>%1: that edge has no dimension</source>
         <translation type="unfinished">%1: esa arista no tiene cota</translation>
     </message>
     <message>
-        <location line="-1119"/>
-        <location line="+1127"/>
+        <location line="-1172"/>
+        <location line="+1180"/>
         <source>View Properties</source>
         <translation type="unfinished">Propiedades de la vista</translation>
     </message>
     <message>
-        <location line="-539"/>
+        <location line="-580"/>
         <source>%1: another view is labelled %2 already; %3 is free</source>
         <translation type="unfinished">%1: otra vista ya tiene la etiqueta %2; %3 está libre</translation>
     </message>
     <message>
-        <location line="+73"/>
-        <source>%1: a detail is of a front, top, side or isometric view</source>
-        <translation type="unfinished">%1: un detalle se toma de una vista frontal, superior, lateral o isométrica</translation>
-    </message>
-    <message>
-        <location line="+342"/>
+        <location line="+456"/>
         <source>Position</source>
         <translation type="unfinished">Posición</translation>
     </message>
@@ -2667,8 +2671,8 @@ Los detalles están en el registro:
         <translation type="unfinished">Actualizar desde la pieza</translation>
     </message>
     <message>
-        <location line="-814"/>
-        <location line="+823"/>
+        <location line="-867"/>
+        <location line="+876"/>
         <source>The drawing could not be drawn again: %1</source>
         <translation type="unfinished">No se pudo volver a generar el dibujo: %1</translation>
     </message>

@@ -255,6 +255,9 @@ public:
     /// entry is read with (each kind): a sheet with more is refused, so no
     /// change makes more.
     static constexpr std::size_t kMaxPerView = 256;
+    /// The most views a sheet is read with: a sheet with more is refused, so
+    /// no change makes more.
+    static constexpr std::size_t kMaxViews = 256;
 
     /// @p label, typed or read from a file, as a view's label: no line
     /// breaks, and at most kMaxLabel characters, counted by code point and
