@@ -372,3 +372,19 @@ TEST_F(SheetToolsTest, ANoteIsWrittenAndRemovedByItsNumber) {
     refused("remove_note", {{"note", 4.5}});
     EXPECT_EQ(asked.size(), 3u);
 }
+
+// A note's lines and number read as models write them: \r\n is a line break,
+// its length is counted in characters, not bytes, and its number may come
+// as digits in a string.
+TEST_F(SheetToolsTest, ANotesLinesLengthAndNumberAreReadAsModelsWriteThem) {
+    made("add_note", {{"text", "NOTES:\r\n1. DEBURR."}, {"at", {1, 2}}});
+    ASSERT_FALSE(asked.empty());
+    EXPECT_EQ(asked.back().text, "NOTES:\n1. DEBURR.");
+    std::string accented;
+    for (int i = 0; i < 2000; ++i) accented += "\xC3\xA9";  // é, two bytes
+    made("add_note", {{"text", accented}, {"at", {1, 2}}});
+    refused("add_note", {{"text", accented + "\xC3\xA9"}, {"at", {1, 2}}});
+    made("remove_note", {{"note", "42"}});
+    EXPECT_EQ(asked.back().kind, SheetChange::Kind::RemoveNote);
+    EXPECT_EQ(asked.back().noteId, 42u);
+}

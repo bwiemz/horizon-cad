@@ -15,6 +15,7 @@
 #include "horizon/document/UndoStack.h"
 #include "horizon/drafting/DraftDocument.h"
 #include "horizon/drafting/DraftText.h"
+#include "horizon/drafting/Layer.h"
 #include "horizon/fileio/DrawingDocumentIO.h"
 #include "horizon/fileio/DrawingExport.h"
 #include "horizon/modeling/DrawingDimension.h"
@@ -172,6 +173,9 @@ json describe(const DrawingWorkbench& drawings, const doc::Document& sheet) {
         if (note == nullptr || std::find(own.begin(), own.end(), entity->layer()) != own.end()) {
             continue;
         }
+        // What the user hid is not the model's to see or remove.
+        const auto* layer = sheet.layerManager().getLayer(entity->layer());
+        if (layer != nullptr && !layer->visible) continue;
         if (written++ >= kMaxNotes) continue;
         notes.push_back(
             {{"note", entity->id()},

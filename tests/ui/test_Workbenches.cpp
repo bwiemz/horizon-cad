@@ -1457,3 +1457,81 @@ TEST(WorkbenchesTest, NotesAreWrittenOnASheetAndRemoved) {
     sheet.undoStack().undo();
     EXPECT_NE(noteOf(id), nullptr) << "one step, undone";
 }
+
+// A note written inside a view moves with it, and back with an undo, as a
+// note drawn by hand does: one note, its number kept, wherever the steps go.
+// An add undone and redone is the same note. A note on a layer the user hid
+// or locked is not removed.
+TEST(WorkbenchesTest, ANoteInAViewMovesWithItAndKeepsItsNumber) {
+    QTemporaryDir dir;
+    const QString cube = dir.filePath(QStringLiteral("cube.hzpart"));
+    saveCube(cube);
+    hz::io::DrawingDocumentSpec spec;
+    spec.partPath = cube.toStdString();
+    spec.scale = 2.0;
+    const std::string sheetPath = dir.filePath(QStringLiteral("cube.hzdwg")).toStdString();
+    ASSERT_TRUE(hz::io::DrawingDocumentIO::save(sheetPath, spec));
+    StandInHost host;
+    hz::ui::DrawingWorkbench workbench(host);
+    ASSERT_TRUE(workbench.open(QString::fromStdString(sheetPath)));
+    hz::doc::Document& sheet = *host.tabs.back().first;
+    std::size_t front = 99;
+    const auto& views = workbench.drawnViews(&sheet)->views;
+    for (std::size_t i = 0; i < views.size(); ++i) {
+        if (views[i].kind == hz::model::StandardView::Front) front = i;
+    }
+    ASSERT_LT(front, views.size());
+    const hz::math::Vec2 inside{views[front].placement.x + views[front].sheetWidth() / 2.0,
+                                views[front].placement.y + views[front].sheetHeight() / 2.0};
+    const std::string words = "SEE NOTE 1";
+    const auto copies = [&sheet, &words] {
+        int n = 0;
+        for (const auto& e : sheet.draftDocument().entities()) {
+            const auto* t = dynamic_cast<const hz::draft::DraftText*>(e.get());
+            n += (t != nullptr && t->text() == words) ? 1 : 0;
+        }
+        return n;
+    };
+    const auto at = [&sheet](std::uint64_t id) {
+        for (const auto& e : sheet.draftDocument().entities()) {
+            if (e->id() != id) continue;
+            if (const auto* t = dynamic_cast<const hz::draft::DraftText*>(e.get())) {
+                return t->position();
+            }
+        }
+        return hz::math::Vec2{-1e9, -1e9};
+    };
+
+    std::string error;
+    std::uint64_t id = 0;
+    ASSERT_TRUE(workbench.addNote(sheet, inside, words, 3.5, "center", &error, &id)) << error;
+    sheet.undoStack().undo();
+    EXPECT_EQ(copies(), 0);
+    sheet.undoStack().redo();
+    ASSERT_EQ(copies(), 1);
+    EXPECT_DOUBLE_EQ(at(id).x, inside.x) << "the same note, its number kept";
+
+    ASSERT_TRUE(workbench.moveView(sheet, front, {10.0, 5.0}, &error)) << error;
+    EXPECT_EQ(copies(), 1);
+    EXPECT_NEAR(at(id).x, inside.x + 10.0, 1e-9) << "moved with its view";
+    EXPECT_NEAR(at(id).y, inside.y + 5.0, 1e-9);
+    sheet.undoStack().undo();
+    EXPECT_EQ(copies(), 1);
+    EXPECT_NEAR(at(id).x, inside.x, 1e-9) << "and back with the undo";
+    EXPECT_NEAR(at(id).y, inside.y, 1e-9);
+    sheet.undoStack().redo();
+    EXPECT_EQ(copies(), 1);
+    EXPECT_NEAR(at(id).x, inside.x + 10.0, 1e-9);
+
+    // Not on a layer the user hid or locked.
+    sheet.layerManager().getLayer("0")->visible = false;
+    EXPECT_FALSE(workbench.removeNote(sheet, id, &error));
+    EXPECT_NE(error.find("locked or hidden"), std::string::npos) << error;
+    sheet.layerManager().getLayer("0")->visible = true;
+    sheet.layerManager().getLayer("0")->locked = true;
+    EXPECT_FALSE(workbench.removeNote(sheet, id, &error));
+    sheet.layerManager().getLayer("0")->locked = false;
+    EXPECT_EQ(copies(), 1);
+    ASSERT_TRUE(workbench.removeNote(sheet, id, &error)) << error;
+    EXPECT_EQ(copies(), 0);
+}

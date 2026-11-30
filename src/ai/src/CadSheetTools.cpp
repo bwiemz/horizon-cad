@@ -274,14 +274,24 @@ ToolResult detailView(const SheetToolHooks& hooks, const json& in) {
 /// No note longer than this: a sheet's general notes are a paragraph or two.
 constexpr std::size_t kMaxNote = 2000;
 
+/// How many characters @p utf8 has: its bytes but the continuing ones.
+std::size_t charactersIn(const std::string& utf8) {
+    std::size_t n = 0;
+    for (const char c : utf8) n += (static_cast<unsigned char>(c) & 0xC0U) != 0x80U ? 1 : 0;
+    return n;
+}
+
 ToolResult note(const SheetToolHooks& hooks, const json& in) {
     SheetChange change;
     change.kind = SheetChange::Kind::Note;
-    change.text = text(in, "text");
-    if (change.text.find_first_not_of(" \t\r\n") == std::string::npos) {
+    // Lines break at \n alone: a \r of a \r\n would be written in each line.
+    for (const char c : text(in, "text")) {
+        if (c != '\r') change.text.push_back(c);
+    }
+    if (change.text.find_first_not_of(" \t\n") == std::string::npos) {
         throw ArgError("\"text\" is required: the note's words, lines between \\n");
     }
-    if (change.text.size() > kMaxNote) {
+    if (charactersIn(change.text) > kMaxNote) {
         throw ArgError("\"text\" is longer than a note: at most " + std::to_string(kMaxNote) +
                        " characters");
     }
@@ -304,12 +314,7 @@ ToolResult note(const SheetToolHooks& hooks, const json& in) {
 ToolResult removeNote(const SheetToolHooks& hooks, const json& in) {
     SheetChange change;
     change.kind = SheetChange::Kind::RemoveNote;
-    if (!has(in, "note")) throw ArgError("\"note\" is required: its number from get_sheet_info");
-    const json& given = in["note"];
-    if (!given.is_number_unsigned() && !(given.is_number_integer() && given.get<long long>() > 0)) {
-        throw ArgError("\"note\" must be a note's number from get_sheet_info");
-    }
-    change.noteId = given.get<std::uint64_t>();
+    change.noteId = detail::id(in, "note");  // as get_sheet_info numbers notes
     return apply(hooks, change,
                  {{"changed", "note " + std::to_string(change.noteId) + " removed"}});
 }

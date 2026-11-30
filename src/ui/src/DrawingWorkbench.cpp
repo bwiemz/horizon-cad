@@ -1941,7 +1941,8 @@ bool DrawingWorkbench::addNote(doc::Document& document, const math::Vec2& at,
     // Where a note drawn by hand goes: not the sheet's own layers, which are
     // drawn again from the part.
     const draft::LayerProperties* layer = document.layerManager().getLayer("0");
-    if (layer == nullptr || layer->locked || !layer->visible) {
+    if (layer == nullptr) return refused("the sheet has no layer 0 to write notes on", error);
+    if (layer->locked || !layer->visible) {
         return refused("layer 0, which notes are written on, is locked or hidden", error);
     }
     auto note = std::make_shared<draft::DraftText>(at, text, height);
@@ -1972,9 +1973,11 @@ bool DrawingWorkbench::removeNote(doc::Document& document, std::uint64_t id, std
                            "block, captions, dimensions) come and go with its views",
                        error);
     }
+    // As every command that touches what is drawn: not on a layer the user
+    // locked or hid.
     const draft::LayerProperties* layer = document.layerManager().getLayer((*found)->layer());
-    if (layer != nullptr && layer->locked) {
-        return refused("note " + std::to_string(id) + " is on a locked layer", error);
+    if (layer != nullptr && (layer->locked || !layer->visible)) {
+        return refused("note " + std::to_string(id) + " is on a locked or hidden layer", error);
     }
     document.undoStack().push(
         std::make_unique<doc::RemoveEntityCommand>(document.draftDocument(), id));
