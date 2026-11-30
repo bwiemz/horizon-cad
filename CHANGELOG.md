@@ -28,6 +28,19 @@ work, not "post-1.0".
   texts (title block, captions, dimensions) are not notes, and cannot be
   removed as one.
 
+- **3MF export, for 3D printing.** File ▸ Export ▸ 3MF writes the part as a
+  3MF package (core specification), the format slicers such as PrusaSlicer,
+  Bambu Studio and Cura read in preference to STL: one mesh object in
+  millimetres, each corner once and shared by the triangles that meet there,
+  as the format requires (an exact part's faces are meshed one at a time, so
+  their shared edges are welded), with the part's name as its title. Like
+  STL it writes the part's kept mesh when there is one. `horizon-mcp`'s
+  `export_document` writes `.3mf` for parts and assemblies, an assembly as an
+  object for each component, welded on its own, so components that touch
+  stay closed surfaces rather than sharing corners. The package is a
+  ZIP archive deflated with zlib, already a dependency; every entry is dated
+  1980-01-01, so the same part always gives the same bytes.
+
 - **The AI assistant adds section and detail views.** Its sheet tools have
   `add_section_view` (a vertical or horizontal cut through a front, top or
   side view, at an offset from its centre, seen from either side) and
