@@ -2103,7 +2103,7 @@ Les détails figurent dans le journal :
         <translation type="unfinished">%1 : la mise en plan n&apos;a pas pu être redessinée : %2</translation>
     </message>
     <message>
-        <location line="+227"/>
+        <location line="+226"/>
         <location line="+470"/>
         <source>Title Block</source>
         <translation type="unfinished">Cartouche</translation>
@@ -2175,13 +2175,13 @@ Les détails figurent dans le journal :
         <location line="+128"/>
         <location line="+120"/>
         <location line="+350"/>
-        <location line="+177"/>
-        <location line="+510"/>
+        <location line="+176"/>
+        <location line="+514"/>
         <source>%1: %2</source>
         <translation type="unfinished">%1 : %2</translation>
     </message>
     <message>
-        <location line="-919"/>
+        <location line="-922"/>
         <source>Not every view has room on this paper: those without are beside it</source>
         <translation type="unfinished">Toutes les vues ne tiennent pas sur ce papier : celles qui n&apos;y tiennent pas sont placées à côté</translation>
     </message>
@@ -2192,12 +2192,12 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Échelle de la mise en plan</translation>
     </message>
     <message>
-        <location line="-1105"/>
+        <location line="-1104"/>
         <source>Not drawn: %1</source>
         <translation type="unfinished">Non dessiné : %1</translation>
     </message>
     <message>
-        <location line="+716"/>
+        <location line="+715"/>
         <location line="+170"/>
         <location line="+52"/>
         <location line="+54"/>
@@ -2211,12 +2211,12 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+11"/>
-        <location line="+1118"/>
+        <location line="+1121"/>
         <source>Add Geometric Tolerance</source>
         <translation type="unfinished">Ajouter une tolérance géométrique</translation>
     </message>
     <message>
-        <location line="-1096"/>
+        <location line="-1099"/>
         <source>%1: the sheet has no datum %2; Add Datum Feature puts one on an edge first</source>
         <translation type="unfinished">%1 : la feuille n&apos;a pas de référence %2 ; Ajouter un élément de référence en place d&apos;abord une sur une arête</translation>
     </message>
@@ -2232,18 +2232,18 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+12"/>
-        <location line="+1129"/>
+        <location line="+1132"/>
         <source>Add Datum Feature</source>
         <translation type="unfinished">Ajouter un élément de référence</translation>
     </message>
     <message>
-        <location line="-1109"/>
-        <location line="+1121"/>
+        <location line="-1112"/>
+        <location line="+1124"/>
         <source>%1: &quot;%2&quot; is not a datum letter: one or two capitals, not I, O or Q</source>
         <translation type="unfinished">%1 : « %2 » n&apos;est pas une lettre de référence : une ou deux majuscules, ni I, ni O, ni Q</translation>
     </message>
     <message>
-        <location line="-1114"/>
+        <location line="-1117"/>
         <source>%1: the sheet has datum %2 already</source>
         <translation type="unfinished">%1 : la feuille a déjà la référence %2</translation>
     </message>
@@ -2254,12 +2254,12 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+13"/>
-        <location line="+988"/>
+        <location line="+991"/>
         <source>Hole Callout</source>
         <translation type="unfinished">Cote de perçage</translation>
     </message>
     <message>
-        <location line="-966"/>
+        <location line="-969"/>
         <source>%1: that edge is not a hole&apos;s (a Hole feature&apos;s)</source>
         <translation type="unfinished">%1 : cette arête n&apos;appartient pas à un perçage (une fonction Perçage)</translation>
     </message>
@@ -2275,12 +2275,12 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+7"/>
-        <location line="+588"/>
+        <location line="+587"/>
         <source>Scale:</source>
         <translation type="unfinished">Échelle :</translation>
     </message>
     <message>
-        <location line="-575"/>
+        <location line="-574"/>
         <source>At this scale not every view has room on the sheet: those without are beside it</source>
         <translation type="unfinished">À cette échelle, toutes les vues ne tiennent pas sur la feuille : celles qui n&apos;y tiennent pas sont placées à côté</translation>
     </message>
@@ -2301,7 +2301,7 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+27"/>
-        <location line="+295"/>
+        <location line="+294"/>
         <source>Add Section View</source>
         <translation type="unfinished">Ajouter une vue en coupe</translation>
     </message>
@@ -2358,13 +2358,13 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Étiquette :</translation>
     </message>
     <message>
-        <location line="-454"/>
+        <location line="-453"/>
         <source>%1: the cut misses the part</source>
         <translation type="unfinished">%1 : la coupe ne traverse pas la pièce</translation>
     </message>
     <message>
         <location line="+23"/>
-        <location line="+275"/>
+        <location line="+274"/>
         <location line="+37"/>
         <source>Add Detail View</source>
         <translation type="unfinished">Ajouter une vue de détail</translation>
@@ -2386,40 +2386,40 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+5"/>
-        <location line="+172"/>
+        <location line="+176"/>
         <source>Not on a view</source>
         <translation type="unfinished">Pas sur une vue</translation>
     </message>
     <message>
-        <location line="-452"/>
-        <location line="+316"/>
+        <location line="-455"/>
+        <location line="+315"/>
         <source>%1: a detail needs a radius</source>
         <translation type="unfinished">%1 : un détail nécessite un rayon</translation>
     </message>
     <message>
-        <location line="-286"/>
-        <location line="+292"/>
+        <location line="-285"/>
+        <location line="+291"/>
         <source>%1: the view is drawn at the largest scale already</source>
         <translation type="unfinished">%1 : la vue est déjà dessinée à la plus grande échelle</translation>
     </message>
     <message>
-        <location line="-260"/>
+        <location line="-259"/>
         <source>%1: the circle holds nothing of the view</source>
         <translation type="unfinished">%1 : le cercle ne contient rien de la vue</translation>
     </message>
     <message>
         <location line="-808"/>
-        <location line="+1180"/>
+        <location line="+1183"/>
         <source>Move View</source>
         <translation type="unfinished">Déplacer la vue</translation>
     </message>
     <message>
-        <location line="-90"/>
+        <location line="-94"/>
         <source>%1: the view changed while the form was open; add the detail again</source>
         <translation type="unfinished">%1 : la vue a changé pendant que le formulaire était ouvert ; ajoutez le détail à nouveau</translation>
     </message>
     <message>
-        <location line="+97"/>
+        <location line="+101"/>
         <source>Click a view</source>
         <translation type="unfinished">Cliquez sur une vue</translation>
     </message>
@@ -2434,14 +2434,14 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Pas sur la mise en plan de la vue</translation>
     </message>
     <message>
-        <location line="-1188"/>
-        <location line="+1231"/>
+        <location line="-1191"/>
+        <location line="+1234"/>
         <source>Remove View</source>
         <translation type="unfinished">Supprimer la vue</translation>
     </message>
     <message>
-        <location line="-1215"/>
-        <location line="+1220"/>
+        <location line="-1218"/>
+        <location line="+1223"/>
         <source>%1: a sheet keeps at least one view</source>
         <translation type="unfinished">%1 : une feuille conserve au moins une vue</translation>
     </message>
@@ -2452,12 +2452,12 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Vue :</translation>
     </message>
     <message>
-        <location line="-1443"/>
+        <location line="-1446"/>
         <source>%1: the views taken from it went with it (%2)</source>
         <translation type="unfinished">%1 : les vues qui en dérivaient ont été supprimées avec elle (%2)</translation>
     </message>
     <message>
-        <location line="+1252"/>
+        <location line="+1255"/>
         <source>Click an edge of a view (Esc when done)</source>
         <translation type="unfinished">Cliquez sur une arête d&apos;une vue (Échap pour terminer)</translation>
     </message>
@@ -2467,26 +2467,26 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Pas sur la mise en plan en cours de cotation</translation>
     </message>
     <message>
-        <location line="-179"/>
-        <location line="+184"/>
+        <location line="-183"/>
+        <location line="+188"/>
         <source>No edge there</source>
         <translation type="unfinished">Aucune arête à cet endroit</translation>
     </message>
     <message>
-        <location line="-1232"/>
-        <location line="+1247"/>
+        <location line="-1235"/>
+        <location line="+1250"/>
         <source>Add Dimension</source>
         <translation type="unfinished">Ajouter une cote</translation>
     </message>
     <message>
-        <location line="-1160"/>
-        <location line="+1286"/>
+        <location line="-1163"/>
+        <location line="+1289"/>
         <location line="+19"/>
         <source>Remove Dimension</source>
         <translation type="unfinished">Supprimer une cote</translation>
     </message>
     <message>
-        <location line="-1363"/>
+        <location line="-1366"/>
         <source>%1: that edge is dimensioned already; Remove Dimension removes it</source>
         <translation type="unfinished">%1 : cette arête est déjà cotée ; Supprimer une cote permet de retirer la cote</translation>
     </message>
@@ -2503,45 +2503,30 @@ Les détails figurent dans le journal :
     <message>
         <location line="+17"/>
         <location line="+28"/>
-        <location line="+1271"/>
+        <location line="+1274"/>
         <source>%1: that edge has no dimension</source>
         <translation type="unfinished">%1 : cette arête n&apos;a pas de cote</translation>
     </message>
     <message>
-        <location line="-1397"/>
-        <location line="+1405"/>
+        <location line="-1400"/>
+        <location line="+1408"/>
         <source>View Properties</source>
         <translation type="unfinished">Propriétés de la vue</translation>
     </message>
     <message>
-        <location line="-805"/>
+        <location line="-808"/>
         <source>%1: another view is labelled %2 already; %3 is free</source>
         <translation type="unfinished">%1 : une autre vue porte déjà l&apos;étiquette %2 ; %3 est libre</translation>
     </message>
     <message>
         <location line="+169"/>
-        <location line="+265"/>
+        <location line="+264"/>
         <location line="+53"/>
         <source>Add Auxiliary View</source>
         <translation type="unfinished">Ajouter une vue auxiliaire</translation>
     </message>
     <message>
-        <location line="-310"/>
-        <source>%1: an auxiliary view is taken from an edge of a front, top or side view</source>
-        <translation type="unfinished">%1 : une vue auxiliaire est prise à partir d&apos;une arête d&apos;une vue de face, de dessus ou de côté</translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>%1: that edge is seen end-on there, as a point; an auxiliary view looks square to an edge drawn as a line</source>
-        <translation type="unfinished">%1 : cette arête y est vue en bout, comme un point ; une vue auxiliaire regarde perpendiculairement à une arête dessinée comme une ligne</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>%1: that edge is not drawn as a straight line there; an auxiliary view looks square to one that is</source>
-        <translation type="unfinished">%1 : cette arête n&apos;y est pas dessinée comme une droite ; une vue auxiliaire regarde perpendiculairement à une arête qui l&apos;est</translation>
-    </message>
-    <message>
-        <location line="+244"/>
+        <location line="-45"/>
         <source>Click a straight edge of a front, top or side view: the view looks square to it</source>
         <translation type="unfinished">Cliquez sur une arête droite d&apos;une vue de face, de dessus ou de côté : la vue la regarde perpendiculairement</translation>
     </message>
@@ -2581,7 +2566,7 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Intérieur, depuis le milieu de la vue</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
         <source>%1: the view changed while the form was open; add the view again</source>
         <translation type="unfinished">%1 : la vue a changé pendant que le formulaire était ouvert ; ajoutez la vue à nouveau</translation>
     </message>
@@ -2746,8 +2731,8 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Mettre à jour depuis la pièce</translation>
     </message>
     <message>
-        <location line="-1092"/>
-        <location line="+1101"/>
+        <location line="-1095"/>
+        <location line="+1104"/>
         <source>The drawing could not be drawn again: %1</source>
         <translation type="unfinished">La mise en plan n&apos;a pas pu être redessinée : %1</translation>
     </message>

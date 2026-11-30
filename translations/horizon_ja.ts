@@ -2091,7 +2091,7 @@ Details are in the log:
         <translation type="unfinished">%1: 図面を再作成できませんでした: %2</translation>
     </message>
     <message>
-        <location line="+227"/>
+        <location line="+226"/>
         <location line="+470"/>
         <source>Title Block</source>
         <translation type="unfinished">表題欄</translation>
@@ -2163,13 +2163,13 @@ Details are in the log:
         <location line="+128"/>
         <location line="+120"/>
         <location line="+350"/>
-        <location line="+177"/>
-        <location line="+510"/>
+        <location line="+176"/>
+        <location line="+514"/>
         <source>%1: %2</source>
         <translation type="unfinished">%1: %2</translation>
     </message>
     <message>
-        <location line="-919"/>
+        <location line="-922"/>
         <source>Not every view has room on this paper: those without are beside it</source>
         <translation type="unfinished">この用紙にはすべてのビューが収まりません: 収まらないビューは用紙の横に配置されます</translation>
     </message>
@@ -2180,12 +2180,12 @@ Details are in the log:
         <translation type="unfinished">図面の尺度</translation>
     </message>
     <message>
-        <location line="-1105"/>
+        <location line="-1104"/>
         <source>Not drawn: %1</source>
         <translation type="unfinished">未表示: %1</translation>
     </message>
     <message>
-        <location line="+716"/>
+        <location line="+715"/>
         <location line="+170"/>
         <location line="+52"/>
         <location line="+54"/>
@@ -2199,12 +2199,12 @@ Details are in the log:
     </message>
     <message>
         <location line="+11"/>
-        <location line="+1118"/>
+        <location line="+1121"/>
         <source>Add Geometric Tolerance</source>
         <translation type="unfinished">幾何公差の追加</translation>
     </message>
     <message>
-        <location line="-1096"/>
+        <location line="-1099"/>
         <source>%1: the sheet has no datum %2; Add Datum Feature puts one on an edge first</source>
         <translation type="unfinished">%1: シートにデータム %2 がありません。先にデータム形体の追加でエッジに設定してください</translation>
     </message>
@@ -2220,18 +2220,18 @@ Details are in the log:
     </message>
     <message>
         <location line="+12"/>
-        <location line="+1129"/>
+        <location line="+1132"/>
         <source>Add Datum Feature</source>
         <translation type="unfinished">データム形体の追加</translation>
     </message>
     <message>
-        <location line="-1109"/>
-        <location line="+1121"/>
+        <location line="-1112"/>
+        <location line="+1124"/>
         <source>%1: &quot;%2&quot; is not a datum letter: one or two capitals, not I, O or Q</source>
         <translation type="unfinished">%1: 「%2」はデータム文字ではありません。大文字 1～2 文字で、I、O、Q は使えません</translation>
     </message>
     <message>
-        <location line="-1114"/>
+        <location line="-1117"/>
         <source>%1: the sheet has datum %2 already</source>
         <translation type="unfinished">%1: シートにはすでにデータム %2 があります</translation>
     </message>
@@ -2242,12 +2242,12 @@ Details are in the log:
     </message>
     <message>
         <location line="+13"/>
-        <location line="+988"/>
+        <location line="+991"/>
         <source>Hole Callout</source>
         <translation type="unfinished">穴の注記</translation>
     </message>
     <message>
-        <location line="-966"/>
+        <location line="-969"/>
         <source>%1: that edge is not a hole&apos;s (a Hole feature&apos;s)</source>
         <translation type="unfinished">%1: そのエッジは穴 (穴フィーチャー) のものではありません</translation>
     </message>
@@ -2263,12 +2263,12 @@ Details are in the log:
     </message>
     <message>
         <location line="+7"/>
-        <location line="+588"/>
+        <location line="+587"/>
         <source>Scale:</source>
         <translation type="unfinished">尺度:</translation>
     </message>
     <message>
-        <location line="-575"/>
+        <location line="-574"/>
         <source>At this scale not every view has room on the sheet: those without are beside it</source>
         <translation type="unfinished">この尺度ではシートにすべてのビューが収まりません: 収まらないビューはシートの横に配置されます</translation>
     </message>
@@ -2289,7 +2289,7 @@ Details are in the log:
     </message>
     <message>
         <location line="+27"/>
-        <location line="+295"/>
+        <location line="+294"/>
         <source>Add Section View</source>
         <translation type="unfinished">断面図の追加</translation>
     </message>
@@ -2346,13 +2346,13 @@ Details are in the log:
         <translation type="unfinished">ラベル:</translation>
     </message>
     <message>
-        <location line="-454"/>
+        <location line="-453"/>
         <source>%1: the cut misses the part</source>
         <translation type="unfinished">%1: 切断線が部品と交差しません</translation>
     </message>
     <message>
         <location line="+23"/>
-        <location line="+275"/>
+        <location line="+274"/>
         <location line="+37"/>
         <source>Add Detail View</source>
         <translation type="unfinished">詳細図の追加</translation>
@@ -2374,40 +2374,40 @@ Details are in the log:
     </message>
     <message>
         <location line="+5"/>
-        <location line="+172"/>
+        <location line="+176"/>
         <source>Not on a view</source>
         <translation type="unfinished">ビュー上ではありません</translation>
     </message>
     <message>
-        <location line="-452"/>
-        <location line="+316"/>
+        <location line="-455"/>
+        <location line="+315"/>
         <source>%1: a detail needs a radius</source>
         <translation type="unfinished">%1: 詳細には半径が必要です</translation>
     </message>
     <message>
-        <location line="-286"/>
-        <location line="+292"/>
+        <location line="-285"/>
+        <location line="+291"/>
         <source>%1: the view is drawn at the largest scale already</source>
         <translation type="unfinished">%1: ビューは既に最大の尺度で描画されています</translation>
     </message>
     <message>
-        <location line="-260"/>
+        <location line="-259"/>
         <source>%1: the circle holds nothing of the view</source>
         <translation type="unfinished">%1: 円内にビューの要素がありません</translation>
     </message>
     <message>
         <location line="-808"/>
-        <location line="+1180"/>
+        <location line="+1183"/>
         <source>Move View</source>
         <translation type="unfinished">ビューの移動</translation>
     </message>
     <message>
-        <location line="-90"/>
+        <location line="-94"/>
         <source>%1: the view changed while the form was open; add the detail again</source>
         <translation type="unfinished">%1: フォームを開いている間にビューが変わりました。詳細をもう一度追加してください</translation>
     </message>
     <message>
-        <location line="+97"/>
+        <location line="+101"/>
         <source>Click a view</source>
         <translation type="unfinished">ビューをクリックしてください</translation>
     </message>
@@ -2422,14 +2422,14 @@ Details are in the log:
         <translation type="unfinished">ビューがある図面上ではありません</translation>
     </message>
     <message>
-        <location line="-1188"/>
-        <location line="+1231"/>
+        <location line="-1191"/>
+        <location line="+1234"/>
         <source>Remove View</source>
         <translation type="unfinished">ビューの削除</translation>
     </message>
     <message>
-        <location line="-1215"/>
-        <location line="+1220"/>
+        <location line="-1218"/>
+        <location line="+1223"/>
         <source>%1: a sheet keeps at least one view</source>
         <translation type="unfinished">%1: シートには少なくとも 1 つのビューが必要です</translation>
     </message>
@@ -2440,12 +2440,12 @@ Details are in the log:
         <translation type="unfinished">ビュー:</translation>
     </message>
     <message>
-        <location line="-1443"/>
+        <location line="-1446"/>
         <source>%1: the views taken from it went with it (%2)</source>
         <translation type="unfinished">%1: このビューから作成されたビューも削除されました (%2)</translation>
     </message>
     <message>
-        <location line="+1252"/>
+        <location line="+1255"/>
         <source>Click an edge of a view (Esc when done)</source>
         <translation type="unfinished">ビューのエッジをクリックしてください (完了したら Esc)</translation>
     </message>
@@ -2455,26 +2455,26 @@ Details are in the log:
         <translation type="unfinished">寸法を記入中の図面上ではありません</translation>
     </message>
     <message>
-        <location line="-179"/>
-        <location line="+184"/>
+        <location line="-183"/>
+        <location line="+188"/>
         <source>No edge there</source>
         <translation type="unfinished">そこにはエッジがありません</translation>
     </message>
     <message>
-        <location line="-1232"/>
-        <location line="+1247"/>
+        <location line="-1235"/>
+        <location line="+1250"/>
         <source>Add Dimension</source>
         <translation type="unfinished">寸法の追加</translation>
     </message>
     <message>
-        <location line="-1160"/>
-        <location line="+1286"/>
+        <location line="-1163"/>
+        <location line="+1289"/>
         <location line="+19"/>
         <source>Remove Dimension</source>
         <translation type="unfinished">寸法の削除</translation>
     </message>
     <message>
-        <location line="-1363"/>
+        <location line="-1366"/>
         <source>%1: that edge is dimensioned already; Remove Dimension removes it</source>
         <translation type="unfinished">%1: そのエッジには既に寸法があります。「寸法の削除」で削除できます</translation>
     </message>
@@ -2491,45 +2491,30 @@ Details are in the log:
     <message>
         <location line="+17"/>
         <location line="+28"/>
-        <location line="+1271"/>
+        <location line="+1274"/>
         <source>%1: that edge has no dimension</source>
         <translation type="unfinished">%1: そのエッジには寸法がありません</translation>
     </message>
     <message>
-        <location line="-1397"/>
-        <location line="+1405"/>
+        <location line="-1400"/>
+        <location line="+1408"/>
         <source>View Properties</source>
         <translation type="unfinished">ビューのプロパティ</translation>
     </message>
     <message>
-        <location line="-805"/>
+        <location line="-808"/>
         <source>%1: another view is labelled %2 already; %3 is free</source>
         <translation type="unfinished">%1: 別のビューがすでにラベル %2 を使用しています。%3 は使用できます</translation>
     </message>
     <message>
         <location line="+169"/>
-        <location line="+265"/>
+        <location line="+264"/>
         <location line="+53"/>
         <source>Add Auxiliary View</source>
         <translation type="unfinished">補助投影図の追加</translation>
     </message>
     <message>
-        <location line="-310"/>
-        <source>%1: an auxiliary view is taken from an edge of a front, top or side view</source>
-        <translation type="unfinished">%1: 補助投影図は正面図・平面図・側面図のエッジから作成します</translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>%1: that edge is seen end-on there, as a point; an auxiliary view looks square to an edge drawn as a line</source>
-        <translation type="unfinished">%1: そのエッジはそこでは点として見えます。補助投影図は線として描かれたエッジに直角に投影します</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>%1: that edge is not drawn as a straight line there; an auxiliary view looks square to one that is</source>
-        <translation type="unfinished">%1: そのエッジはそこでは直線として描かれていません。補助投影図は直線のエッジに直角に投影します</translation>
-    </message>
-    <message>
-        <location line="+244"/>
+        <location line="-45"/>
         <source>Click a straight edge of a front, top or side view: the view looks square to it</source>
         <translation type="unfinished">正面図・平面図・側面図の直線エッジをクリックしてください: そのエッジに直角に投影します</translation>
     </message>
@@ -2569,7 +2554,7 @@ Details are in the log:
         <translation type="unfinished">内側 (ビューの中央から)</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
         <source>%1: the view changed while the form was open; add the view again</source>
         <translation type="unfinished">%1: フォームを開いている間にビューが変わりました。ビューをもう一度追加してください</translation>
     </message>
@@ -2734,8 +2719,8 @@ Details are in the log:
         <translation type="unfinished">部品から更新</translation>
     </message>
     <message>
-        <location line="-1092"/>
-        <location line="+1101"/>
+        <location line="-1095"/>
+        <location line="+1104"/>
         <source>The drawing could not be drawn again: %1</source>
         <translation type="unfinished">図面を再作成できませんでした: %1</translation>
     </message>

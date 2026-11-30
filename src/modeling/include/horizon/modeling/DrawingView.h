@@ -36,13 +36,15 @@ struct DrawingView {
     StandardView kind = StandardView::Front;  ///< label; meaningful for standard views
     ViewProjection projection;                ///< the camera this view was projected through
     /// A section looks at its cut: the plane through `projection.origin`,
-    /// facing back along `projection.dir`.
+    /// facing back along `projection.dir`. An auxiliary view's
+    /// `projection.origin` is the middle of the edge it looks square to.
     ViewRole role = ViewRole::Projection;
-    /// "A" names section A-A or detail A, in the caption under the view and
-    /// in its mark on its source. Empty: neither is drawn.
+    /// "A" names section A-A, detail A or view A, in the caption under the
+    /// view and in its mark on its source. Empty: neither is drawn.
     std::string label;
     /// The view it was taken from (an index into the drawing's views), where
-    /// its mark is drawn: a section's cut, a detail's circle. -1: none.
+    /// its mark is drawn: a section's cut, a detail's circle, an auxiliary
+    /// view's arrow. -1: none.
     int source = -1;
     /// A detail's circle, in its source's view space (model millimetres).
     math::Vec2 detailCenter{0.0, 0.0};

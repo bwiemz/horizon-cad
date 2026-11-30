@@ -12,6 +12,7 @@
 
 #include <QAction>
 #include <QFile>
+#include <QLabel>
 #include <QMessageBox>
 #include <QRegularExpression>
 #include <QStatusBar>
@@ -862,6 +863,68 @@ QStringList dimensionTexts(const hz::doc::Document& sheet) {
 }
 
 }  // namespace
+
+// A circle seen round is no line to look square to: the click is refused
+// and the tool waits for another; seen edge-on, as a line, the same circle
+// is taken, and the view looks along the cylinder's axis.
+TEST(DrawingsTest, AnAuxiliaryViewIsNotTakenFromACurveDrawnRound) {
+    QTemporaryDir dir;
+    const QString cylinder = dir.filePath(QStringLiteral("cylinder.hzpart"));
+    saveCylinder(cylinder);
+    const hz::model::Drawing layout = layoutOf(cylinder);
+    // A point on the rim where a view draws it round, and one where a view
+    // draws it as a line: the top view, and the front view.
+    std::optional<hz::math::Vec2> onRound;
+    std::optional<hz::math::Vec2> onLine;
+    for (const auto& view : layout.views) {
+        if (view.kind == hz::model::StandardView::Isometric) continue;
+        for (const auto& e : view.edges) {
+            const bool level = std::abs(e.a.y - e.b.y) < 1e-6 && std::abs(e.a.x - e.b.x) > 1e-3;
+            const hz::math::Vec2 at = view.toSheet({(e.a.x + e.b.x) / 2.0, (e.a.y + e.b.y) / 2.0});
+            if (view.kind == hz::model::StandardView::Top && !onRound &&
+                std::abs(e.a.x - e.b.x) > 1e-6 && std::abs(e.a.y - e.b.y) > 1e-6) {
+                onRound = at;  // a chord of the circle, neither level nor upright
+            }
+            // The top rim, edge-on: the chord of it at the view's middle, clear
+            // of the silhouettes at its ends.
+            const double middle = (view.boundsMin.x + view.boundsMax.x) / 2.0;
+            if (view.kind == hz::model::StandardView::Front && level &&
+                std::abs(e.a.y - view.boundsMax.y) < 1e-6 && std::min(e.a.x, e.b.x) <= middle &&
+                std::max(e.a.x, e.b.x) >= middle) {
+                onLine = view.toSheet({middle, e.a.y});
+            }
+        }
+    }
+    ASSERT_TRUE(onRound.has_value());
+    ASSERT_TRUE(onLine.has_value());
+    MainWindow w;
+    hz::doc::Document* sheet = drawingOfOpenPart(w, cylinder);
+    ASSERT_NE(sheet, nullptr);
+
+    {
+        ToolDriver drive(w);
+        trigger(w, "action_add_auxiliary_view");
+        FormFiller form(QStringLiteral("Add Auxiliary View"), FormAnswers());
+        drive.click(*onRound);
+        EXPECT_FALSE(selecting(w)) << "still waiting for an edge drawn as a line";
+        EXPECT_FALSE(form.seen());
+        const auto* prompt = w.findChild<QLabel*>(QStringLiteral("statusPrompt"));
+        ASSERT_NE(prompt, nullptr);
+        EXPECT_TRUE(waitUntil(
+            [&] { return prompt->text().contains(QStringLiteral("not drawn as a straight")); },
+            5000))
+            << prompt->text().toStdString();
+        drive.click(*onLine);
+        ASSERT_TRUE(waitUntil([&] { return form.seen(); }, 5000));
+        ASSERT_TRUE(waitUntil([&] { return selecting(w); }, 5000)) << "back to Select";
+    }
+    const auto spec = savedSpec(w, dir.filePath(QStringLiteral("cylinder.hzdwg")));
+    ASSERT_EQ(spec.views.size(), 5u);
+    EXPECT_EQ(spec.views[4].role, hz::model::ViewRole::Auxiliary);
+    EXPECT_EQ(spec.views[4].label, "A");
+    EXPECT_NEAR(std::abs(spec.views[4].projection.dir.normalized().z), 1.0, 1e-9)
+        << "along the cylinder's axis";
+}
 
 // An edge clicked is dimensioned, stated at 1:1 and measured from the part:
 // when the part changes on disk the dimension changes with it. The tool

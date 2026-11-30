@@ -1983,33 +1983,32 @@ bool DrawingWorkbench::addAuxiliaryView(doc::Document& document, std::size_t vie
     if (sheet == nullptr) return refused(kNotASheet, error);
     if (view >= sheet->drawing.views.size()) return refused(noView(view), error);
     const model::DrawingView from = sheet->drawing.views[view];
-    // Folded out of a view seen square, as the standard views are.
+    // Folded out of a view seen square, as the standard views are. A click
+    // finds only such a view's edge drawn as a line (onAddAuxiliaryView), and
+    // the form finds it so again: only a caller naming views gets here.
     if (from.role != model::ViewRole::Projection || from.kind == model::StandardView::Isometric) {
-        return refused(m_host,
-                       tr("%1: an auxiliary view is taken from an edge of a front, top or side "
-                          "view")
-                           .arg(verb),
+        return refused("view " + std::to_string(view) +
+                           " is not a front, top or side view, which an auxiliary view is "
+                           "taken from",
                        error);
     }
     const std::string named = model::withoutPiece(model::logicalEdge(edge));
     NoLine noLine = NoLine::None;
     const auto line = lineOfEdge(from, named, noLine);
     switch (noLine) {
-        case NoLine::NotShown:  // a click is on an edge the view shows
+        case NoLine::NotShown:
             return refused("view " + std::to_string(view) + " shows no edge named \"" + edge +
                                "\" (list_view_edges names those it shows)",
                            error);
         case NoLine::EndOn:
-            return refused(m_host,
-                           tr("%1: that edge is seen end-on there, as a point; an auxiliary "
-                              "view looks square to an edge drawn as a line")
-                               .arg(verb),
+            return refused("view " + std::to_string(view) + " shows the edge \"" + edge +
+                               "\" end-on, as a point; an auxiliary view looks square to an "
+                               "edge drawn as a line",
                            error);
         case NoLine::NotStraight:
-            return refused(m_host,
-                           tr("%1: that edge is not drawn as a straight line there; an "
-                              "auxiliary view looks square to one that is")
-                               .arg(verb),
+            return refused("view " + std::to_string(view) + " does not draw the edge \"" + edge +
+                               "\" as a straight line; an auxiliary view looks square to one "
+                               "that it does (a straight edge, or a circle seen edge-on)",
                            error);
         case NoLine::None:
             break;
@@ -2310,11 +2309,15 @@ void DrawingWorkbench::addAuxiliary(const std::weak_ptr<doc::Document>& document
                              {tr("Outside, beyond the edge"), tr("Inside, the view's middle")});
     auto* label = form.text(QStringLiteral("label"), tr("Label:"), nextLabel(*active));
     if (!form.exec()) return;
-    // The form ran the events: the view is found again, and is the one clicked.
+    // The form ran the events: the view is found again, and is the one
+    // clicked, the edge still drawn as a line in it.
     const Sheet* now = sheetOf(shown.get());
+    NoLine noLine = NoLine::None;
     if (now == nullptr || index >= now->drawing.views.size() ||
         now->drawing.views[index].role != model::ViewRole::Projection ||
-        now->drawing.views[index].kind != kind) {
+        now->drawing.views[index].kind != kind ||
+        !lineOfEdge(now->drawing.views[index],
+                    model::withoutPiece(model::logicalEdge(picked.edge.tag())), noLine)) {
         m_host.showStatus(
             tr("%1: the view changed while the form was open; add the view again").arg(verb));
         return;
