@@ -597,6 +597,19 @@ TEST(DrawingsTest, ASectionIsCutThroughAView) {
         << w.statusBar()->currentMessage().toStdString();
     EXPECT_EQ(countOn(*sheet, "ViewLabels"), labels) << "nothing added";
 
+    // A letter the sheet has, in either case, would caption a second A-A.
+    {
+        FormFiller form(QStringLiteral("Add Section View"),
+                        FormAnswers().choose("view", "1: Front").text("label", "a"));
+        trigger(w, "action_add_section_view");
+        ASSERT_TRUE(form.seen());
+    }
+    EXPECT_TRUE(w.statusBar()->currentMessage().contains(QStringLiteral("labelled a already")))
+        << w.statusBar()->currentMessage().toStdString();
+    EXPECT_TRUE(w.statusBar()->currentMessage().contains(QStringLiteral("B is free")))
+        << w.statusBar()->currentMessage().toStdString();
+    EXPECT_EQ(countOn(*sheet, "ViewLabels"), labels) << "nothing added";
+
     emit tabBar(w)->tabCloseRequested(tabBar(w)->currentIndex());
     ASSERT_TRUE(w.openPath(file));
     EXPECT_TRUE(labelTexts(*w.activeDocument()).contains(QStringLiteral("SECTION A-A")));

@@ -1082,3 +1082,76 @@ TEST(QtHttpTransportTest, AStreamCutShortSaysSoAndAnErrorIsNoStream) {
     EXPECT_EQ(error->status, 401);
     EXPECT_NE(error->body.find("bad key"), std::string::npos);
 }
+
+// A section and a detail asked for by name: drawn on the sheet, captioned
+// with the letters the sheet chose, one undo step each, and taken back with
+// the response.
+TEST(AiAssistantTest, AddsASectionAndADetailToASheet) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("plate.hzpart"));
+    hz::model::DrawingView front;  // as the new sheet lays it out
+    {
+        hz::doc::Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        part.featureTree().addFeature(hz::doc::PrimitiveFeature::makeBox(80, 40, 6));
+        ASSERT_TRUE(part.rebuildModel());
+        ASSERT_TRUE(hz::io::NativeFormat::save(path.toStdString(), part));
+        const hz::model::Drawing layout = hz::model::DrawingGenerator::sheetLayout(
+            *part.solid(), hz::model::Sheet{}, hz::model::TitleBlock{}, 10.0, nullptr, 0.0);
+        ASSERT_FALSE(layout.views.empty());
+        front = layout.views[0];
+        ASSERT_EQ(front.kind, hz::model::StandardView::Front);
+    }
+    MainWindow window;
+    ASSERT_TRUE(window.openPath(path));
+    ASSERT_TRUE(waitFor([&window] { return !window.backgroundWorkRunning(); }, 10000));
+    window.findChild<QAction*>(QStringLiteral("action_new_drawing_from_part"))->trigger();
+    hz::doc::Document* sheet = window.activeDocument();
+    ASSERT_NE(sheet, nullptr);
+    ASSERT_EQ(sheet->type(), hz::doc::DocumentType::Drawing);
+    const auto captions = [sheet] {
+        QStringList texts;
+        for (const auto& entity : sheet->draftDocument().entities()) {
+            if (entity->layer() != "ViewLabels") continue;
+            if (const auto* t = dynamic_cast<const hz::draft::DraftText*>(entity.get())) {
+                texts << QString::fromStdString(t->text());
+            }
+        }
+        return texts;
+    };
+
+    FakeTransport transport;
+    AiAssistantPanel* panel = localPanel(window, transport);
+    ASSERT_NE(panel, nullptr);
+    const double middleX = front.placement.x + front.sheetWidth() / 2.0;
+    const double middleY = front.placement.y + front.sheetHeight() / 2.0;
+    transport.replies.push_back(toolCall("c1", "add_section_view", {{"view", 0}}));
+    transport.replies.push_back(
+        toolCall("c2", "add_detail_view",
+                 {{"view", 0}, {"centre", json::array({middleX, middleY})}, {"radius", 5}}));
+    transport.replies.push_back(text("Cut through the front, with a detail of its middle."));
+    ASSERT_TRUE(panel->submit(QStringLiteral("add a section through the front and a detail")));
+    EXPECT_FALSE(panel->busy());
+
+    // The model was told the view each became and its letter.
+    const std::string first = transport.body(1)["messages"].back().value("content", "");
+    EXPECT_NE(first.find("\"view\":4"), std::string::npos) << first;
+    EXPECT_NE(first.find("\"label\":\"A\""), std::string::npos) << first;
+    const std::string second = transport.body(2)["messages"].back().value("content", "");
+    EXPECT_NE(second.find("\"view\":5"), std::string::npos) << second;
+    EXPECT_NE(second.find("\"label\":\"B\""), std::string::npos) << second;
+
+    const QString shown = panel->transcriptText();
+    EXPECT_FALSE(shown.contains(QStringLiteral("✗"))) << shown.toStdString();
+    const QStringList drawn = captions();
+    EXPECT_TRUE(drawn.contains(QStringLiteral("SECTION A-A"))) << drawn.join(", ").toStdString();
+    EXPECT_TRUE(std::any_of(drawn.begin(), drawn.end(), [](const QString& c) {
+        return c.startsWith("DETAIL B (");
+    })) << drawn.join(", ").toStdString();
+    EXPECT_EQ(sheet->undoStack().undoCount(), 2u) << "one step each";
+
+    ASSERT_TRUE(panel->undoLastResponse());
+    EXPECT_EQ(sheet->undoStack().undoCount(), 0u);
+    EXPECT_FALSE(captions().contains(QStringLiteral("SECTION A-A")));
+}

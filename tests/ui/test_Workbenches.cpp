@@ -43,6 +43,7 @@
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/DrawingProjection.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/topology/Solid.h"
@@ -1185,4 +1186,183 @@ TEST(WorkbenchesTest, ExplodeTakesOutlinesApartIntoTheirSides) {
     document.undoStack().undo();
     EXPECT_EQ(drawing.entities().size(), 3u) << "one step";
     EXPECT_EQ(document.activeConstraints().constraints().size(), 1u) << "and its constraint back";
+}
+
+// Sections and details added by value (the AI assistant's way), not by forms
+// and clicks: each one step, labelled with the next free letter, and every
+// refusal (no such view, a view that cannot be cut or detailed, a cut that
+// misses, a centre off the view, a scale no larger, a letter taken) leaving
+// the sheet as it was, laid out by itself.
+TEST(WorkbenchesTest, SectionsAndDetailsAreAddedByValue) {
+    QTemporaryDir dir;
+    const QString cube = dir.filePath(QStringLiteral("cube.hzpart"));
+    saveCube(cube);
+    hz::io::DrawingDocumentSpec spec;
+    spec.partPath = cube.toStdString();
+    spec.scale = 2.0;
+    const std::string sheetPath = dir.filePath(QStringLiteral("cube.hzdwg")).toStdString();
+    ASSERT_TRUE(hz::io::DrawingDocumentIO::save(sheetPath, spec));
+    StandInHost host;
+    hz::ui::DrawingWorkbench workbench(host);
+    ASSERT_TRUE(workbench.open(QString::fromStdString(sheetPath)));
+    hz::doc::Document& sheet = *host.tabs.back().first;
+    const hz::model::Drawing* drawn = workbench.drawnViews(&sheet);
+    ASSERT_NE(drawn, nullptr);
+    ASSERT_EQ(drawn->views.size(), 4u);
+    std::size_t front = 99;
+    std::size_t iso = 99;
+    for (std::size_t i = 0; i < drawn->views.size(); ++i) {
+        if (drawn->views[i].kind == hz::model::StandardView::Front) front = i;
+        if (drawn->views[i].kind == hz::model::StandardView::Isometric) iso = i;
+    }
+    ASSERT_LT(front, 4u);
+    ASSERT_LT(iso, 4u);
+    const hz::model::DrawingView frontView = drawn->views[front];
+
+    bool fits = false;
+    std::string error;
+    std::size_t added = 0;
+    std::string given;
+    const auto unchanged = [&] {
+        EXPECT_EQ(sheet.undoStack().undoCount(), 0u) << "no step";
+        EXPECT_TRUE(workbench.specOf(&sheet)->views.empty()) << "still laid out by itself";
+        EXPECT_EQ(workbench.drawnViews(&sheet)->views.size(), 4u);
+    };
+
+    EXPECT_FALSE(workbench.addSectionView(host.backing, 0, true, 0.0, false, "", &fits, &error));
+    EXPECT_NE(error.find("not a drawing sheet"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addSectionView(sheet, 9, true, 0.0, false, "", &fits, &error));
+    EXPECT_NE(error.find("no view 9"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addSectionView(sheet, iso, true, 0.0, false, "", &fits, &error));
+    EXPECT_NE(error.find("front, top or side"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addSectionView(sheet, front, true, 500.0, false, "", &fits, &error));
+    EXPECT_NE(error.find("misses"), std::string::npos) << error;
+    unchanged();
+
+    // Where each cut is, and which way it is seen: through the point the
+    // offset puts it at from the view's middle, along the view's right for a
+    // vertical cut and its up for a horizontal one.
+    const auto [right, up] = hz::model::DrawingProjection::axes(frontView.projection);
+    const hz::math::Vec3 middleOnPart =
+        frontView.projection.origin +
+        right * ((frontView.boundsMin.x + frontView.boundsMax.x) / 2.0) +
+        up * ((frontView.boundsMin.y + frontView.boundsMax.y) / 2.0);
+    const auto expectNear = [](const hz::math::Vec3& got, const hz::math::Vec3& want,
+                               const char* what) {
+        EXPECT_NEAR(got.x, want.x, 1e-9) << what;
+        EXPECT_NEAR(got.y, want.y, 1e-9) << what;
+        EXPECT_NEAR(got.z, want.z, 1e-9) << what;
+    };
+
+    ASSERT_TRUE(workbench.addSectionView(sheet, front, true, -1.5, false, "", &fits, &error, &added,
+                                         &given))
+        << error;
+    EXPECT_EQ(given, "A");
+    ASSERT_EQ(added, 4u);
+    ASSERT_EQ(workbench.drawnViews(&sheet)->views.size(), 5u);
+    const hz::model::DrawingView& section = workbench.drawnViews(&sheet)->views[4];
+    EXPECT_EQ(section.role, hz::model::ViewRole::Section);
+    EXPECT_EQ(section.source, static_cast<int>(front));
+    EXPECT_EQ(section.label, "A");
+    EXPECT_FALSE(section.sectionLoops.empty()) << "the cut faces, hatched";
+    EXPECT_EQ(sheet.undoStack().undoCount(), 1u);
+    const hz::model::ViewProjection cutA = workbench.specOf(&sheet)->views[4].projection;
+    expectNear(cutA.origin, middleOnPart + right * -1.5, "a vertical cut, 1.5 mm to the left");
+    expectNear(cutA.dir, right * -1.0, "seen looking left");
+
+    EXPECT_FALSE(workbench.addSectionView(sheet, front, false, 0.0, true, "A", &fits, &error));
+    EXPECT_NE(error.find("labelled A already"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addSectionView(sheet, front, false, 0.0, true, "a", &fits, &error));
+    EXPECT_NE(error.find("labelled a already"), std::string::npos) << "a-a reads as A-A";
+    EXPECT_EQ(sheet.undoStack().undoCount(), 1u);
+    ASSERT_TRUE(
+        workbench.addSectionView(sheet, front, false, 2.0, true, "", &fits, &error, &added, &given))
+        << error;
+    EXPECT_EQ(given, "B");
+    EXPECT_EQ(added, 5u);
+    const hz::model::ViewProjection cutB = workbench.specOf(&sheet)->views[5].projection;
+    expectNear(cutB.origin, middleOnPart + up * 2.0, "a horizontal cut, 2 mm up");
+    expectNear(cutB.dir, up, "seen looking up");
+
+    // Details of the front view, drawn at 2:1 on the sheet: 20 mm across.
+    const hz::math::Vec2 middle{frontView.placement.x + frontView.sheetWidth() / 2.0,
+                                frontView.placement.y + frontView.sheetHeight() / 2.0};
+    EXPECT_FALSE(workbench.addDetailView(sheet, front, {frontView.placement.x - 20.0, middle.y},
+                                         3.0, 0.0, "", &fits, &error));
+    EXPECT_NE(error.find("does not reach view"), std::string::npos) << error;
+    // Off the lower-left corner by 5 mm each way, with a circle of 6 on the
+    // sheet: within 6 along each axis, but 7.07 from the corner.
+    EXPECT_FALSE(workbench.addDetailView(sheet, front,
+                                         {frontView.placement.x - 5.0, frontView.placement.y - 5.0},
+                                         3.0, 0.0, "", &fits, &error));
+    EXPECT_NE(error.find("does not reach view"), std::string::npos) << "measured from the corner";
+    EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 2e6, 0.0, "", &fits, &error));
+    EXPECT_NE(error.find("larger than any part"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 3.0, 1.0, "", &fits, &error));
+    EXPECT_NE(error.find("larger than its view"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 3.0, 3.0, "", &fits, &error))
+        << "3:1 is not a standard scale";
+    EXPECT_NE(error.find("5:1, 10:1"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 0.0, 0.0, "", &fits, &error));
+    EXPECT_NE(error.find("needs a radius"), std::string::npos) << error;
+    EXPECT_FALSE(workbench.addDetailView(sheet, 4, middle, 3.0, 0.0, "", &fits, &error));
+    EXPECT_NE(error.find("is a section or a detail"), std::string::npos) << error;
+    // The cube's sides are 5 mm from its middle: a circle of 3 holds nothing.
+    EXPECT_FALSE(workbench.addDetailView(sheet, front, middle, 3.0, 0.0, "", &fits, &error));
+    EXPECT_NE(error.find("holds nothing"), std::string::npos) << error;
+    EXPECT_EQ(sheet.undoStack().undoCount(), 2u);
+
+    // About the left side's midpoint as list_view_edges rounds it, a hair
+    // off the view: its circle reaches the view, and holds that side.
+    ASSERT_TRUE(workbench.addDetailView(sheet, front, {frontView.placement.x - 0.04, middle.y}, 3.0,
+                                        0.0, "", &fits, &error, &added, &given))
+        << error;
+    EXPECT_EQ(given, "C");
+    EXPECT_EQ(added, 6u);
+    double twice = 0.0;  // the smallest standard scale at least twice the view's
+    for (const double s : hz::model::DrawingGenerator::standardScales()) {
+        if (s >= 2.0 * frontView.scale - 1e-9 && (twice == 0.0 || s < twice)) twice = s;
+    }
+    const hz::model::DrawingView& detail = workbench.drawnViews(&sheet)->views[6];
+    EXPECT_EQ(detail.role, hz::model::ViewRole::Detail);
+    EXPECT_DOUBLE_EQ(detail.scale, twice);
+    EXPECT_FALSE(detail.edges.empty());
+    EXPECT_EQ(sheet.undoStack().undoCount(), 3u);
+
+    for (int i = 0; i < 3; ++i) sheet.undoStack().undo();
+    EXPECT_EQ(workbench.drawnViews(&sheet)->views.size(), 4u) << "each was one step";
+}
+
+// A sheet holds at most the views its reader takes: one more would be saved
+// but never open again.
+TEST(WorkbenchesTest, AFullSheetTakesNoMoreViews) {
+    QTemporaryDir dir;
+    const QString cube = dir.filePath(QStringLiteral("cube.hzpart"));
+    saveCube(cube);
+    hz::doc::Document part;
+    ASSERT_TRUE(hz::io::NativeFormat::load(cube.toStdString(), part));
+    ASSERT_TRUE(part.rebuildModel());
+    hz::io::DrawingDocumentSpec spec;
+    spec.partPath = cube.toStdString();
+    spec.scale = 1.0;
+    const auto standard =
+        hz::io::DrawingDocumentIO::viewsOf(hz::model::DrawingGenerator::sheetLayout(
+            *part.solid(), spec.sheet, spec.titleBlock, spec.gap, nullptr, spec.scale));
+    ASSERT_FALSE(standard.empty());
+    spec.version = 3;
+    spec.views.assign(hz::io::DrawingDocumentIO::kMaxViews, standard.front());
+    const std::string sheetPath = dir.filePath(QStringLiteral("full.hzdwg")).toStdString();
+    ASSERT_TRUE(hz::io::DrawingDocumentIO::save(sheetPath, spec));
+
+    StandInHost host;
+    hz::ui::DrawingWorkbench workbench(host);
+    ASSERT_TRUE(workbench.open(QString::fromStdString(sheetPath)));
+    hz::doc::Document& sheet = *host.tabs.back().first;
+    ASSERT_EQ(workbench.drawnViews(&sheet)->views.size(), hz::io::DrawingDocumentIO::kMaxViews);
+    bool fits = false;
+    std::string error;
+    EXPECT_FALSE(workbench.addSectionView(sheet, 0, true, 0.0, false, "", &fits, &error));
+    EXPECT_NE(error.find("at most 256 views"), std::string::npos) << error;
+    EXPECT_EQ(sheet.undoStack().undoCount(), 0u);
+    EXPECT_EQ(workbench.drawnViews(&sheet)->views.size(), hz::io::DrawingDocumentIO::kMaxViews);
 }

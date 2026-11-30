@@ -425,8 +425,7 @@ bool DrawingDocumentIO::readSpec(const std::string& path, DrawingDocumentSpec& o
         }
         const auto views = root.find("views");
         // Each view is a projection of the whole part: a file asking for
-        // thousands made its reading as long as it liked.
-        constexpr std::size_t kMaxViews = 256;
+        // thousands made its reading as long as it liked (kMaxViews).
         if (views != root.end() && views->is_array() && views->size() > kMaxViews) {
             return fail("the drawing has " + std::to_string(views->size()) + " views; at most " +
                         std::to_string(kMaxViews) + " are read");

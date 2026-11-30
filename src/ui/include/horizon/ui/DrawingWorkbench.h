@@ -155,6 +155,26 @@ public:
     /// frame still referring to a datum removed is said in @p note.
     bool removeEdgeDimensions(doc::Document& document, std::size_t view, const std::string& edge,
                               std::string* error, std::string* note = nullptr);
+    /// A section through view @p view, a front, top or side view: cut square
+    /// to it, @p vertical (up the view) or across it, @p offset model mm from
+    /// its centre (to its right or up), seen looking right or up when
+    /// @p towardPositive, else left or down. Labelled @p label, a letter no
+    /// other section or detail has; empty, the first free one. The view it
+    /// became is numbered in @p added, its label in @p given; @p fits false
+    /// when it found no room on the sheet and is placed beside it.
+    bool addSectionView(doc::Document& document, std::size_t view, bool vertical, double offset,
+                        bool towardPositive, const std::string& label, bool* fits,
+                        std::string* error, std::size_t* added = nullptr,
+                        std::string* given = nullptr);
+    /// A detail of view @p view, a projection: the circle about @p centre (sheet
+    /// mm) of @p radius (model mm), which reaches the view, drawn at @p scale,
+    /// a standard scale larger than the view's (0: twice the view's, or the
+    /// standard scale above it). Labelled, numbered and placed as
+    /// addSectionView's.
+    bool addDetailView(doc::Document& document, std::size_t view, const math::Vec2& centre,
+                       double radius, double scale, const std::string& label, bool* fits,
+                       std::string* error, std::size_t* added = nullptr,
+                       std::string* given = nullptr);
 
 private:
     friend class SheetEditCommand;
@@ -288,9 +308,15 @@ private:
     void addDetail(const std::weak_ptr<doc::Document>& document, int source,
                    const math::Vec2& centre, const math::Vec2& onCircle);
     /// Add @p view (built, sized) to @p sheet as @p spec says, where there is
-    /// room, and draw the sheet again.
-    void addView(Sheet& sheet, const model::DrawingView& view, io::DrawingViewSpec spec,
-                 const QString& verb);
+    /// room (@p fits false when there was none), and draw the sheet again,
+    /// one step. False, with why, when it cannot be drawn.
+    bool addView(Sheet& sheet, const model::DrawingView& view, io::DrawingViewSpec spec,
+                 const QString& verb, bool* fits, std::string* error);
+    /// @p typed as a section's or detail's label: usable, and no other
+    /// section's or detail's on @p sheet; empty, the first free letter.
+    /// Nothing, with why, when another has it.
+    std::optional<std::string> viewLabel(const Sheet& sheet, const std::string& typed,
+                                         const QString& verb, std::string* error);
     /// Draw @p sheet again from its spec and its part, carrying what was
     /// drawn by hand inside a view with the view (said in @p carried, when
     /// given). False, with the reason.

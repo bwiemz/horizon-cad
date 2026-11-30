@@ -365,6 +365,18 @@ ai::SheetChanged change(DrawingWorkbench& drawings, doc::Document& sheet,
         case ai::SheetChange::Kind::Datum:
             made = drawings.addDatum(sheet, view, c.edge, c.label, &error, &out.label);
             break;
+        case ai::SheetChange::Kind::SectionView:
+        case ai::SheetChange::Kind::DetailView: {
+            std::size_t added = 0;
+            made =
+                c.kind == ai::SheetChange::Kind::SectionView
+                    ? drawings.addSectionView(sheet, view, c.vertical, c.offset, c.towardPositive,
+                                              c.label, &fits, &error, &added, &out.label)
+                    : drawings.addDetailView(sheet, view, {c.x, c.y}, c.radius, c.scale, c.label,
+                                             &fits, &error, &added, &out.label);
+            if (made) out.view = static_cast<int>(added);
+            break;
+        }
     }
     if (!made) {
         out.error = error.empty() ? std::string("the change could not be made") : error;

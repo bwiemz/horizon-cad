@@ -966,6 +966,43 @@ bool sameFrame(const model::FeatureControlFrame& a, const model::FeatureControlF
            a.datumRefs == b.datumRefs;
 }
 
+/// The standard scales a detail of a view drawn at @p viewScale can be drawn
+/// at: those larger, smallest first.
+std::vector<double> detailScales(double viewScale) {
+    std::vector<double> larger;
+    for (const double s : model::DrawingGenerator::standardScales()) {
+        if (s > viewScale * (1.0 + 1e-9)) larger.push_back(s);
+    }
+    std::sort(larger.begin(), larger.end());
+    return larger;
+}
+
+/// A detail's scale when none is chosen: twice its view's, or the next of
+/// @p larger above that, or the largest.
+double defaultDetailScale(const std::vector<double>& larger, double viewScale) {
+    for (const double s : larger) {
+        if (s >= 2.0 * viewScale - 1e-9) return s;
+    }
+    return larger.back();
+}
+
+/// Whether @p a and @p b are one label as a caption reads it: "a" and "A"
+/// are one.
+bool sameLabel(const std::string& a, const std::string& b) {
+    const auto fold = [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c; };
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(),
+                      [&fold](char x, char y) { return fold(x) == fold(y); });
+}
+
+/// Whether a view of @p spec, or of @p drawn, is labelled @p label.
+bool labelUsed(const std::vector<io::DrawingViewSpec>& spec,
+               const std::vector<model::DrawingView>& drawn, const std::string& label) {
+    const auto same = [&label](const auto& v) { return sameLabel(v.label, label); };
+    return std::any_of(spec.begin(), spec.end(), same) ||
+           std::any_of(drawn.begin(), drawn.end(), same);
+}
+
 }  // namespace
 
 const io::DrawingDocumentSpec* DrawingWorkbench::specOf(const doc::Document* document) const {
@@ -1662,32 +1699,222 @@ int DrawingWorkbench::viewAt(const Sheet& sheet, const math::Vec2& at, bool proj
 }
 
 QString DrawingWorkbench::nextLabel(const Sheet& sheet) {
+    const auto used = [&sheet](const std::string& label) {
+        return labelUsed(sheet.spec.views, sheet.drawing.views, label);
+    };
     // Letters that are not read as numbers or as each other are left out.
     for (char c = 'A'; c <= 'Z'; ++c) {
         if (c == 'I' || c == 'O' || c == 'Q') continue;
-        const std::string letter(1, c);
-        const bool used = std::any_of(sheet.spec.views.begin(), sheet.spec.views.end(),
-                                      [&](const auto& v) { return v.label == letter; });
-        if (!used) return QString(QLatin1Char(c));
+        if (!used(std::string(1, c))) return QString(QLatin1Char(c));
     }
-    return QStringLiteral("Z1");
+    // Then Z1, Z2...: a sheet has few enough views that one is free.
+    for (std::size_t n = 1;; ++n) {
+        const std::string label = "Z" + std::to_string(n);
+        if (!used(label)) return QString::fromStdString(label);
+    }
 }
 
-void DrawingWorkbench::addView(Sheet& sheet, const model::DrawingView& view,
-                               io::DrawingViewSpec spec, const QString& verb) {
+bool DrawingWorkbench::addView(Sheet& sheet, const model::DrawingView& view,
+                               io::DrawingViewSpec spec, const QString& verb, bool* fits,
+                               std::string* error) {
+    // One more and the sheet would be saved but never open again.
+    const std::size_t views =
+        sheet.spec.views.empty() ? sheet.drawing.views.size() : sheet.spec.views.size();
+    if (views >= io::DrawingDocumentIO::kMaxViews) {
+        return refused(m_host,
+                       tr("%1: a sheet holds at most %2 views")
+                           .arg(verb)
+                           .arg(io::DrawingDocumentIO::kMaxViews),
+                       error);
+    }
     // An automatic sheet becomes the views it shows, and this one with them.
-    if (sheet.spec.views.empty()) sheet.spec.views = io::DrawingDocumentIO::viewsOf(sheet.drawing);
+    listViews(sheet);
     sheet.spec.version = 3;
-    bool fits = true;
+    bool room = true;
     spec.placement = model::DrawingGenerator::freePlacement(sheet.drawing, view, sheet.spec.sheet,
-                                                            roomFor(sheet), sheet.spec.gap, &fits);
+                                                            roomFor(sheet), sheet.spec.gap, &room);
     sheet.spec.views.push_back(std::move(spec));
-    redraw(sheet, verb);
-    m_host.showStatus(fits ? tr("%1: placed where there was room; Move View moves it").arg(verb)
+    if (!redraw(sheet, verb, error)) return false;  // the spec is put back
+    if (fits != nullptr) *fits = room;
+    m_host.showStatus(room ? tr("%1: placed where there was room; Move View moves it").arg(verb)
                            : tr("%1: no room on the sheet, so it is beside it; move it with Move "
                                 "View, or choose a smaller scale")
                                  .arg(verb),
                       15000);
+    return true;
+}
+
+std::optional<std::string> DrawingWorkbench::viewLabel(const Sheet& sheet, const std::string& typed,
+                                                       const QString& verb, std::string* error) {
+    std::string label = labelFrom(QString::fromStdString(typed));
+    if (label.empty()) return nextLabel(sheet).toStdString();
+    // Two sections A-A on a sheet would be read as one, and so would A-A and
+    // a-a.
+    if (labelUsed(sheet.spec.views, sheet.drawing.views, label)) {
+        refused(m_host,
+                tr("%1: another view is labelled %2 already; %3 is free")
+                    .arg(verb, QString::fromStdString(label), nextLabel(sheet)),
+                error);
+        return std::nullopt;
+    }
+    return label;
+}
+
+bool DrawingWorkbench::addSectionView(doc::Document& document, std::size_t view, bool vertical,
+                                      double offset, bool towardPositive, const std::string& label,
+                                      bool* fits, std::string* error, std::size_t* added,
+                                      std::string* given) {
+    const QString verb = tr("Add Section View");
+    Sheet* sheet = sheetOf(&document);
+    if (sheet == nullptr) return refused(kNotASheet, error);
+    if (view >= sheet->drawing.views.size()) return refused(noView(view), error);
+    const model::DrawingView from = sheet->drawing.views[view];
+    // The form lists only these: only a caller naming views gets here.
+    if (from.role != model::ViewRole::Projection || from.kind == model::StandardView::Isometric) {
+        return refused("view " + std::to_string(view) +
+                           " is not a front, top or side view, which a section is cut through",
+                       error);
+    }
+    if (!std::isfinite(offset)) return refused("the cut's offset is not a number", error);
+    const std::optional<std::string> name = viewLabel(*sheet, label, verb, error);
+    if (!name) return false;
+
+    // The cut in the model: square to the view, through the point at the
+    // offset from the view's centre, up or across it.
+    const auto [right, up] = model::DrawingProjection::axes(from.projection);
+    const math::Vec3 normal = vertical ? right : up;
+    const math::Vec2 centre{(from.boundsMin.x + from.boundsMax.x) / 2.0,
+                            (from.boundsMin.y + from.boundsMax.y) / 2.0};
+    const math::Vec3 point =
+        from.projection.origin + right * centre.x + up * centre.y + normal * offset;
+    const math::Vec3 sight = towardPositive ? normal : normal * -1.0;
+
+    std::string why;
+    const auto source = sourceFor(*sheet, &why);
+    if (!source) {
+        return refused(m_host, tr("%1: %2").arg(verb, QString::fromStdString(why)), error);
+    }
+    model::DrawingView section =
+        model::SectionGenerator::sectionView(*source->solid, point, sight * -1.0, 3.0 / from.scale);
+    if (section.sectionLoops.empty()) {
+        return refused(m_host, tr("%1: the cut misses the part").arg(verb), error);
+    }
+    io::DrawingViewSpec spec;
+    spec.kind = from.kind;
+    spec.role = model::ViewRole::Section;
+    spec.label = *name;
+    spec.source = static_cast<int>(view);
+    spec.projection = section.projection;
+    spec.scale = from.scale;
+    spec.showHidden = false;
+    section.role = spec.role;
+    section.label = spec.label;
+    section.scale = spec.scale;
+    if (!addView(*sheet, section, std::move(spec), verb, fits, error)) return false;
+    if (added != nullptr) *added = sheet->spec.views.size() - 1;
+    if (given != nullptr) *given = *name;
+    return true;
+}
+
+bool DrawingWorkbench::addDetailView(doc::Document& document, std::size_t view,
+                                     const math::Vec2& centre, double radius, double scale,
+                                     const std::string& label, bool* fits, std::string* error,
+                                     std::size_t* added, std::string* given) {
+    const QString verb = tr("Add Detail View");
+    Sheet* sheet = sheetOf(&document);
+    if (sheet == nullptr) return refused(kNotASheet, error);
+    if (view >= sheet->drawing.views.size()) return refused(noView(view), error);
+    const model::DrawingView from = sheet->drawing.views[view];
+    // A click finds only these: only a caller naming views gets here.
+    if (from.role != model::ViewRole::Projection) {
+        return refused("view " + std::to_string(view) +
+                           " is a section or a detail: a detail is of a front, top, side or "
+                           "isometric view",
+                       error);
+    }
+    if (!std::isfinite(radius) || radius < 1e-9) {
+        return refused(m_host, tr("%1: a detail needs a radius").arg(verb), error);
+    }
+    // No click makes one this large: a circle that reached every view.
+    if (radius > 1e6) return refused("the detail's radius is larger than any part", error);
+    // A click is on the view. A centre given by value need only bring the
+    // circle onto it: an edge of its outline lies on its border, and the
+    // midpoint list_view_edges gives, rounded, may lie a hair outside.
+    const math::Vec2 low = from.placement;
+    const math::Vec2 high{low.x + from.sheetWidth(), low.y + from.sheetHeight()};
+    const double dx = std::max({low.x - centre.x, 0.0, centre.x - high.x});
+    const double dy = std::max({low.y - centre.y, 0.0, centre.y - high.y});
+    if (!std::isfinite(centre.x) || !std::isfinite(centre.y) ||
+        std::hypot(dx, dy) > radius * from.scale) {
+        return refused(
+            QStringLiteral("the detail's circle, about (%1, %2) on the sheet with radius "
+                           "%3 mm on the part, does not reach view %4, which runs from "
+                           "(%5, %6) to (%7, %8) on the sheet")
+                .arg(centre.x, 0, 'f', 2)
+                .arg(centre.y, 0, 'f', 2)
+                .arg(radius)
+                .arg(view)
+                .arg(low.x, 0, 'f', 2)
+                .arg(low.y, 0, 'f', 2)
+                .arg(high.x, 0, 'f', 2)
+                .arg(high.y, 0, 'f', 2)
+                .toStdString(),
+            error);
+    }
+    const std::vector<double> larger = detailScales(from.scale);
+    if (larger.empty()) {
+        return refused(m_host, tr("%1: the view is drawn at the largest scale already").arg(verb),
+                       error);
+    }
+    // A standard scale, as the form offers: a sheet laid out again would
+    // round another to one.
+    double drawnAt = scale;
+    if (drawnAt == 0.0) {
+        drawnAt = defaultDetailScale(larger, from.scale);
+    } else {
+        const auto standard = std::find_if(larger.begin(), larger.end(), [drawnAt](double s) {
+            return std::abs(s - drawnAt) <= 1e-9 * s;
+        });
+        if (standard == larger.end()) {
+            std::string names;
+            for (const double s : larger) {
+                if (!names.empty()) names += ", ";
+                names += model::DrawingGenerator::scaleName(s);
+            }
+            return refused("a detail is drawn at a standard scale larger than its view's (" +
+                               model::DrawingGenerator::scaleName(from.scale) + "): " + names,
+                           error);
+        }
+        drawnAt = *standard;
+    }
+    const std::optional<std::string> name = viewLabel(*sheet, label, verb, error);
+    if (!name) return false;
+
+    // The circle in the view's own space (model millimetres).
+    const math::Vec2 at{(centre.x - from.placement.x) / from.scale + from.boundsMin.x,
+                        (centre.y - from.placement.y) / from.scale + from.boundsMin.y};
+    model::DrawingView detail = model::DrawingGenerator::detailView(from, at, radius, 1.0);
+    if (detail.edges.empty()) {
+        return refused(m_host, tr("%1: the circle holds nothing of the view").arg(verb), error);
+    }
+    io::DrawingViewSpec spec;
+    spec.kind = from.kind;
+    spec.role = model::ViewRole::Detail;
+    spec.label = *name;
+    spec.source = static_cast<int>(view);
+    spec.projection = from.projection;
+    spec.detailCenter = at;
+    spec.detailRadius = radius;
+    spec.scale = drawnAt;
+    spec.showHidden = from.showHidden;
+    spec.showTangentEdges = from.showTangentEdges;
+    detail.role = spec.role;
+    detail.label = spec.label;
+    detail.scale = spec.scale;
+    if (!addView(*sheet, detail, std::move(spec), verb, fits, error)) return false;
+    if (added != nullptr) *added = sheet->spec.views.size() - 1;
+    if (given != nullptr) *given = *name;
+    return true;
 }
 
 void DrawingWorkbench::onAddSectionView() {
@@ -1706,7 +1933,7 @@ void DrawingWorkbench::onAddSectionView() {
         through.push_back(i);
         names << viewName(v, i);
     }
-    if (through.empty()) {
+    if (through.empty() || !document) {
         m_host.showStatus(tr("%1: a section is cut through a front, top or side view").arg(verb));
         return;
     }
@@ -1719,49 +1946,11 @@ void DrawingWorkbench::onAddSectionView() {
                                 {tr("Left or down"), tr("Right or up")});
     auto* label = form.text(QStringLiteral("label"), tr("Label:"), nextLabel(*active));
     if (!form.exec()) return;
-    // The form ran the events: the sheet is found again, not remembered.
-    Sheet* sheet = sheetOf(document.get());
+    // The form ran the events: the sheet is found again by the change, not
+    // remembered.
     const std::size_t chosen = through[static_cast<std::size_t>(std::max(view->currentIndex(), 0))];
-    if (sheet == nullptr || chosen >= sheet->drawing.views.size()) return;
-    const model::DrawingView from = sheet->drawing.views[chosen];
-
-    // The cut in the model: square to the view, through the point at the
-    // offset from the view's centre, across or up it.
-    const auto [right, up] = model::DrawingProjection::axes(from.projection);
-    const bool vertical = cut->currentIndex() == 0;
-    const math::Vec3 normal = vertical ? right : up;
-    const math::Vec2 centre{(from.boundsMin.x + from.boundsMax.x) / 2.0,
-                            (from.boundsMin.y + from.boundsMax.y) / 2.0};
-    const double at = offset->value();
-    const math::Vec3 point =
-        from.projection.origin + right * centre.x + up * centre.y + normal * at;
-    const math::Vec3 sight = looking->currentIndex() == 0 ? normal * -1.0 : normal;
-
-    std::string error;
-    const auto source = sourceFor(*sheet, &error);
-    if (!source) {
-        m_host.showStatus(tr("%1: %2").arg(verb, QString::fromStdString(error)), 15000);
-        return;
-    }
-    const topo::Solid* solid = source->solid.get();
-    model::DrawingView section =
-        model::SectionGenerator::sectionView(*solid, point, sight * -1.0, 3.0 / from.scale);
-    if (section.sectionLoops.empty()) {
-        m_host.showStatus(tr("%1: the cut misses the part").arg(verb), 15000);
-        return;
-    }
-    io::DrawingViewSpec spec;
-    spec.kind = from.kind;
-    spec.role = model::ViewRole::Section;
-    spec.label = labelFrom(label->text());
-    spec.source = static_cast<int>(chosen);
-    spec.projection = section.projection;
-    spec.scale = from.scale;
-    spec.showHidden = false;
-    section.role = spec.role;
-    section.label = spec.label;
-    section.scale = spec.scale;
-    addView(*sheet, section, std::move(spec), verb);
+    addSectionView(*document, chosen, cut->currentIndex() == 0, offset->value(),
+                   looking->currentIndex() == 1, label->text().toStdString(), nullptr, nullptr);
 }
 
 void DrawingWorkbench::onAddDetailView() {
@@ -1809,65 +1998,50 @@ void DrawingWorkbench::addDetail(const std::weak_ptr<doc::Document>& document, i
         static_cast<std::size_t>(source) >= active->drawing.views.size()) {
         return;
     }
-    const model::DrawingView from = active->drawing.views[static_cast<std::size_t>(source)];
-    const double radius = distance(centre, onCircle) / from.scale;
+    const auto index = static_cast<std::size_t>(source);
+    const model::DrawingView& clicked = active->drawing.views[index];
+    const double viewScale = clicked.scale;
+    const model::StandardView kind = clicked.kind;
+    // The point clicked, on the part: the detail is of it wherever the view
+    // is when the form is accepted.
+    const math::Vec2 at{(centre.x - clicked.placement.x) / viewScale + clicked.boundsMin.x,
+                        (centre.y - clicked.placement.y) / viewScale + clicked.boundsMin.y};
+    const double radius = distance(centre, onCircle) / viewScale;
     if (radius < 1e-9) {
         m_host.showStatus(tr("%1: a detail needs a radius").arg(verb));
         return;
     }
     // Larger than its view: the standard scales above the view's.
-    std::vector<double> larger;
-    for (const double s : model::DrawingGenerator::standardScales()) {
-        if (s > from.scale * (1.0 + 1e-9)) larger.push_back(s);
-    }
+    const std::vector<double> larger = detailScales(viewScale);
     if (larger.empty()) {
         m_host.showStatus(tr("%1: the view is drawn at the largest scale already").arg(verb));
         return;
     }
-    std::sort(larger.begin(), larger.end());
+    const double twice = defaultDetailScale(larger, viewScale);
     QStringList scales;
-    int initial = static_cast<int>(larger.size()) - 1;
+    int initial = 0;
     for (std::size_t i = 0; i < larger.size(); ++i) {
         scales << QString::fromStdString(model::DrawingGenerator::scaleName(larger[i]));
-        if (initial == static_cast<int>(larger.size()) - 1 &&
-            larger[i] >= 2.0 * from.scale - 1e-9) {
-            initial = static_cast<int>(i);  // twice the view's, or the next above
-        }
+        if (larger[i] == twice) initial = static_cast<int>(i);
     }
     FeatureForm form(m_host.dialogParent(), verb);
     auto* scale = form.choice(QStringLiteral("scale"), tr("Scale:"), scales);
     scale->setCurrentIndex(initial);
     auto* label = form.text(QStringLiteral("label"), tr("Label:"), nextLabel(*active));
     if (!form.exec()) return;
-    Sheet* sheet = sheetOf(shown.get());
-    if (sheet == nullptr || static_cast<std::size_t>(source) >= sheet->drawing.views.size()) {
+    // The form ran the events: the view is found again, and is the one
+    // clicked, at the scale the form's choices are above.
+    const Sheet* now = sheetOf(shown.get());
+    if (now == nullptr || index >= now->drawing.views.size() ||
+        now->drawing.views[index].role != model::ViewRole::Projection ||
+        now->drawing.views[index].kind != kind || now->drawing.views[index].scale != viewScale) {
+        m_host.showStatus(
+            tr("%1: the view changed while the form was open; add the detail again").arg(verb));
         return;
     }
-
-    // The circle in the view's own space (model millimetres).
-    const math::Vec2 at{(centre.x - from.placement.x) / from.scale + from.boundsMin.x,
-                        (centre.y - from.placement.y) / from.scale + from.boundsMin.y};
-    model::DrawingView detail = model::DrawingGenerator::detailView(
-        sheet->drawing.views[static_cast<std::size_t>(source)], at, radius, 1.0);
-    if (detail.edges.empty()) {
-        m_host.showStatus(tr("%1: the circle holds nothing of the view").arg(verb), 15000);
-        return;
-    }
-    io::DrawingViewSpec spec;
-    spec.kind = from.kind;
-    spec.role = model::ViewRole::Detail;
-    spec.label = labelFrom(label->text());
-    spec.source = source;
-    spec.projection = from.projection;
-    spec.detailCenter = at;
-    spec.detailRadius = radius;
-    spec.scale = larger[static_cast<std::size_t>(std::max(scale->currentIndex(), 0))];
-    spec.showHidden = from.showHidden;
-    spec.showTangentEdges = from.showTangentEdges;
-    detail.role = spec.role;
-    detail.label = spec.label;
-    detail.scale = spec.scale;
-    addView(*sheet, detail, std::move(spec), verb);
+    addDetailView(*shown, index, now->drawing.views[index].toSheet(at), radius,
+                  larger[static_cast<std::size_t>(std::max(scale->currentIndex(), 0))],
+                  label->text().toStdString(), nullptr, nullptr);
 }
 
 void DrawingWorkbench::onMoveView() {
