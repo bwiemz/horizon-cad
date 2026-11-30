@@ -28,6 +28,18 @@ work, not "post-1.0".
   the install check gives it one from the source tree on every clean
   machine, and fails a package that runs no DWG step.
 
+- **The AI assistant adds section and detail views.** Its sheet tools have
+  `add_section_view` (a vertical or horizontal cut through a front, top or
+  side view, at an offset from its centre, seen from either side) and
+  `add_detail_view` (a circle of a view, given by its centre on the sheet
+  and its radius on the part, drawn larger: twice the view's scale unless
+  another is asked for). Each is the Drawing menu's command, now taking
+  values rather than a form or clicks, so each is one undo step, and the
+  model is told the view's number and the letter it was given. A section's
+  or detail's letter is now one no other view on the sheet has: the menu's
+  forms and the assistant are both refused a letter in use, and told the
+  next free one.
+
 - **Exact kernel, stage 3: exact construction.** A part built of
   primitives, extrusions, revolves and sheet-metal base flanges, each a new
   body, is exact: a cylinder is three faces, not 34, and a part's volume,
