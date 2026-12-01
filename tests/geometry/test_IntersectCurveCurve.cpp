@@ -1691,6 +1691,174 @@ TEST(CurveCurve, AClosedNurbsAgainstAMovedCopyOverlapsAllOfIt) {
 
 namespace {
 
+/// A closed loop of @p n control points about the origin, drawn from @p seed (radii, heights out
+/// of a plane, and a direction to move a copy along): its seam a corner (kind 0), tangent-
+/// continuous (kind 1), a cubic with corners inside it too (kind 2: every third interior knot
+/// tripled), or a polygon (kind 3: degree 1, a corner at every knot).
+struct SeededLoop {
+    std::shared_ptr<NurbsCurve> curve;
+    Vec3 dir;
+};
+
+SeededLoop seededLoop(int kind, int n, bool planar, unsigned seed, double moved) {
+    std::mt19937 rng(seed);
+    const hz::test::Uniform u(-1.0, 1.0);
+    std::vector<Vec3> pts;
+    for (int i = 0; i < n; ++i) {
+        const double a = kTwoPi * i / n;
+        const double r = 2.0 + 0.6 * u(rng);
+        const double z = planar ? 0.0 : 0.4 * u(rng);
+        pts.push_back({r * std::cos(a), r * std::sin(a), z});
+    }
+    if (kind == 1) {
+        const Vec3 mid = (pts.back() + pts.front()) * 0.5;
+        pts.insert(pts.begin(), mid);
+        pts.push_back(mid);
+    } else {
+        pts.push_back(pts.front());
+    }
+    const int degree = kind == 3 ? 1 : 3;
+    const int m = static_cast<int>(pts.size());
+    std::vector<double> knots(static_cast<std::size_t>(degree) + 1, 0.0);
+    if (kind == 2) {
+        std::vector<double> inner;
+        for (int i = 1; i <= m - degree - 1; ++i)
+            inner.push_back(static_cast<double>(i) / (m - degree));
+        for (std::size_t i = 0; i + 2 < inner.size(); i += 3)
+            inner[i + 1] = inner[i + 2] = inner[i];
+        knots.insert(knots.end(), inner.begin(), inner.end());
+    } else {
+        for (int i = 1; i < m - degree; ++i) knots.push_back(static_cast<double>(i) / (m - degree));
+    }
+    knots.insert(knots.end(), static_cast<std::size_t>(degree) + 1, 1.0);
+    const double dx = u(rng);
+    const double dy = u(rng);
+    const double dz = planar ? 0.0 : u(rng);
+    const Vec3 dir = Vec3{dx, dy, dz} * (1.0 / Vec3{dx, dy, dz}.length());
+    for (Vec3& q : pts) q = q + dir * moved;
+    return {std::make_shared<NurbsCurve>(pts, std::vector<double>(pts.size(), 1.0), knots, degree),
+            dir};
+}
+
+/// The loop's cases: kind, n, planar, seed.
+struct LoopCase {
+    int kind;
+    int n;
+    bool planar;
+    unsigned seed;
+    double f;
+};
+
+}  // namespace
+
+TEST(CurveCurve, AClosedNurbsWithCornersAgainstAMovedCopyOverlapsAllOfIt) {
+    // Review round 3, I3 (ploop3c): loops with corners inside them (triple knots of a cubic, a
+    // polygon's vertices) against a copy moved 0.9 tol, in both orders: an overlap of the whole of
+    // both, no point, no problem. Every foot, the subdivision's stored ones too, is made sure of
+    // at B's corners: a node's stored foot on the far arm of B's corner read 1.08 tol where it
+    // stood 0.9 off, and the loop came out a single touching.
+    const ModelTolerance tol;
+    for (const LoopCase& c :
+         {LoopCase{2, 24, true, 2246u, 0.9}, LoopCase{3, 96, true, 3967u, 0.9},
+          LoopCase{2, 24, false, 2241u, 0.9}, LoopCase{3, 24, false, 3241u, 0.9}}) {
+        const SeededLoop a = seededLoop(c.kind, c.n, c.planar, c.seed, 0.0);
+        const SeededLoop b = seededLoop(c.kind, c.n, c.planar, c.seed, c.f * tol.linear);
+        for (const bool swap : {false, true}) {
+            const std::string what = "kind " + std::to_string(c.kind) + " n " +
+                                     std::to_string(c.n) + " seed " + std::to_string(c.seed) +
+                                     (swap ? " swapped" : "");
+            const NurbsCurve& first = swap ? *b.curve : *a.curve;
+            const NurbsCurve& second = swap ? *a.curve : *b.curve;
+            const CurveCurveIntersection r = intersect(first, {0.0, 1.0}, second, {0.0, 1.0}, tol);
+            EXPECT_TRUE(r.problem.empty()) << what << ": " << r.problem;
+            EXPECT_TRUE(r.points.empty()) << what << ": " << r.points.size() << " points";
+            ASSERT_GE(r.overlaps.size(), 1u) << what;
+            ASSERT_LE(r.overlaps.size(), 2u) << what;
+            double onA = 0.0;
+            for (const auto& o : r.overlaps) {
+                onA += o.onA.max - o.onA.min;
+                EXPECT_LE(o.tolerance, tol.linear) << what;
+            }
+            EXPECT_NEAR(onA, 1.0, 1e-6) << what;
+        }
+    }
+}
+
+TEST(CurveCurve, AClosedNurbsAgainstAWindowOfItsCopyAtItsSeamIsAnOverlap) {
+    // Review round 3, the seam rider at A's seam (ploop3a): a closed loop's whole turn against its
+    // copy moved 0.3 or 0.9 tol, the copy's range a window [0.5, 1] ending at its seam or [0, 0.5]
+    // starting at it: an overlap over half of each, no point, no problem, its tolerance within the
+    // tolerance. (A piece cut off at A's seam came out a crossing on the overlap's own end; where
+    // the window's end is B's corner, A's nearest point past it lies on the corner's other arm,
+    // outside the window, and the overlap's end there stood 1.1 to 3.3 tol off B's range.)
+    const ModelTolerance tol;
+    for (const LoopCase& c : {LoopCase{0, 8, false, 81u, 0.9}, LoopCase{0, 24, false, 243u, 0.9},
+                              LoopCase{1, 8, true, 1087u, 0.3}, LoopCase{2, 96, true, 2967u, 0.9},
+                              LoopCase{3, 96, true, 3967u, 0.3}, LoopCase{3, 96, true, 3967u, 0.9},
+                              LoopCase{3, 96, false, 3961u, 0.9}}) {
+        const SeededLoop a = seededLoop(c.kind, c.n, c.planar, c.seed, 0.0);
+        const SeededLoop b = seededLoop(c.kind, c.n, c.planar, c.seed, c.f * tol.linear);
+        for (const Interval window : {Interval{0.5, 1.0}, Interval{0.0, 0.5}}) {
+            const std::string what =
+                "kind " + std::to_string(c.kind) + " n " + std::to_string(c.n) + " seed " +
+                std::to_string(c.seed) + " f " + std::to_string(c.f) + " B [" +
+                std::to_string(window.min) + ", " + std::to_string(window.max) + "]";
+            const CurveCurveIntersection r = intersect(*a.curve, {0.0, 1.0}, *b.curve, window, tol);
+            EXPECT_TRUE(r.problem.empty()) << what << ": " << r.problem;
+            EXPECT_TRUE(r.points.empty())
+                << what << ": " << r.points.size() << " points, the first at tA "
+                << (r.points.empty() ? 0.0 : r.points[0].tA);
+            ASSERT_GE(r.overlaps.size(), 1u) << what;
+            ASSERT_LE(r.overlaps.size(), 2u) << what;
+            double onB = 0.0;
+            for (const auto& o : r.overlaps) {
+                onB += o.onB.max - o.onB.min;
+                EXPECT_LE(o.tolerance, tol.linear) << what;
+            }
+            EXPECT_NEAR(onB, 0.5, 1e-6) << what;
+        }
+    }
+}
+
+TEST(CurveCurve, AnOverlapCutAtAClosedCurvesSeamLeavesNoPoint) {
+    // Review round 3, the seam rider at A's seam with B bounded: a circle's toNurbs (a whole turn,
+    // its seam at angle 0) against an open NURBS arc of a copy moved 0.3 or 0.9 tol, the arc's
+    // range ending eps past A's seam or starting eps before it. The touching rule cuts the run
+    // across A's seam in two; the piece of either in B's range no longer than the tolerance joins
+    // the other: one overlap (or two), no point, no problem, in either order.
+    const ModelTolerance tol;
+    const Frame f = Frame::fromAxis({0.3, -0.2, 0.1}, Vec3{0.2, 0.3, 1.0}, {1.0, 0.0, 0.0});
+    const CircleCurve circle(f, 1.3);
+    const auto a = circle.toNurbs(0.0, kTwoPi);
+    for (const double moved : {0.3, 0.9}) {
+        for (const double eps : {1e-10, 1e-9, 1e-8, 3e-8, -1e-10, -1e-9, -1e-8, -3e-8}) {
+            for (const Vec3& dir : {f.x, f.y, (f.x + f.z) * (1.0 / std::sqrt(2.0))}) {
+                Frame g = f;
+                g.origin = f.origin + dir * (moved * tol.linear);
+                const CircleCurve copy(g, 1.3);
+                const auto b = eps > 0.0 ? copy.toNurbs(-1.0, eps) : copy.toNurbs(eps, 1.0);
+                for (const bool swap : {false, true}) {
+                    const std::string what =
+                        "moved " + std::to_string(moved) + " eps " + std::to_string(eps) +
+                        " dir (" + std::to_string(dir.x) + ", " + std::to_string(dir.y) + ", " +
+                        std::to_string(dir.z) + ")" + (swap ? " swapped" : "");
+                    const CurveCurveIntersection r =
+                        swap ? intersect(*b, b->range(), *a, a->range(), tol)
+                             : intersect(*a, a->range(), *b, b->range(), tol);
+                    EXPECT_TRUE(r.problem.empty()) << what << ": " << r.problem;
+                    EXPECT_TRUE(r.points.empty())
+                        << what << ": " << r.points.size() << " points, the first at tA "
+                        << (r.points.empty() ? 0.0 : r.points[0].tA);
+                    EXPECT_GE(r.overlaps.size(), 1u) << what;
+                    EXPECT_LE(r.overlaps.size(), 2u) << what;
+                }
+            }
+        }
+    }
+}
+
+namespace {
+
 /// The same NURBS curve with its weights multiplied by c^i: a rational reparametrisation of it.
 std::shared_ptr<NurbsCurve> reweighted(const NurbsCurve& n, double c) {
     std::vector<double> w = n.weights();

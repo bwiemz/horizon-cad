@@ -83,6 +83,9 @@ constexpr int kProbeRounds = 40;
 constexpr double kMeeting = 1e-3;
 /// Samples that confirm a polynomial that came out as rounding really is a curve on its surface.
 constexpr int kConfirmSamples = 33;
+/// Chords along which the length of an overlap's stretch at a closed turn's seam is measured
+/// (overlapAcrossSeam), as an overlap's pieces' are (CurveCurve.cpp's kEndChecks).
+constexpr int kSeamChords = 8;
 /// Where the separation has no side, the even pieces of a run's stretch in the band at whose ends
 /// its meetings are looked for (meetingsIn): each place the distance is least among them refined
 /// by golden section. A dip through and back at a small angle meets twice a third of its stretch
@@ -563,9 +566,7 @@ void TouchingRule::generalRuns(const std::vector<Node>& nodes, const std::vector
     const bool joinedFlat =
         joinedRun && flatRun(nodes, 0, firstDeep, head) && flatRun(nodes, lastDeep, n, tail);
     if (firstDeep < n) {
-        if (joinedFlat) {
-            overlap(head.a, head.b, head.worst);
-        } else if (firstDeep > 0 && !joinedRun) {
+        if (firstDeep > 0 && !joinedRun) {
             endRunOf(0, firstDeep);  // the curve starts on the surface
         }
         std::size_t a = firstDeep;
@@ -588,11 +589,13 @@ void TouchingRule::generalRuns(const std::vector<Node>& nodes, const std::vector
             a = b;
         }
         if (joinedFlat) {
-            overlap(tail.a, tail.b, tail.worst);
+            // The two stretches of one overlap the range's ends cut: from the tail on through the
+            // seam to the head's end.
+            overlapAcrossSeam(tail.a, head.b, std::max(head.worst, tail.worst));
         } else if (joinedRun) {
-            const std::vector<Node> seam = acrossTheSeam(nodes, firstDeep, lastDeep);
+            const std::vector<Node> across = acrossTheSeam(nodes, firstDeep, lastDeep);
             Raw r{};
-            if (innerPoint(seam, 0, seam.size() - 1, r)) {
+            if (innerPoint(across, 0, across.size() - 1, r)) {
                 r.t = intoRange(r.t);
                 found.push_back(r);
             }
@@ -662,9 +665,7 @@ void TouchingRule::unsignedRuns(const std::vector<Node>& nodes, const std::vecto
     const bool joinedFlat = general && joinedRun && flatRun(nodes, 0, firstDeep, head) &&
                             flatRun(nodes, lastDeep, n, tail);
     if (firstDeep < n) {
-        if (joinedFlat) {
-            overlap(head.a, head.b, head.worst);
-        } else if (firstDeep > 0 && !joinedRun) {
+        if (firstDeep > 0 && !joinedRun) {
             endRunOf(0, firstDeep, 0);  // the curve starts within the tolerance
         }
         std::size_t a = firstDeep;
@@ -685,11 +686,13 @@ void TouchingRule::unsignedRuns(const std::vector<Node>& nodes, const std::vecto
             a = b;
         }
         if (joinedFlat) {
-            overlap(tail.a, tail.b, tail.worst);
+            // The two stretches of one overlap the range's ends cut: from the tail on through the
+            // seam to the head's end.
+            overlapAcrossSeam(tail.a, head.b, std::max(head.worst, tail.worst));
         } else if (joinedRun) {
-            const std::vector<Node> seam = acrossTheSeam(nodes, firstDeep, lastDeep);
+            const std::vector<Node> across = acrossTheSeam(nodes, firstDeep, lastDeep);
             Raw r{};
-            if (inner(seam, 0, seam.size() - 1, r)) {
+            if (inner(across, 0, across.size() - 1, r)) {
                 r.t = intoRange(r.t);
                 found.push_back(r);
             }
@@ -860,6 +863,26 @@ bool TouchingRule::flatRun(const std::vector<Node>& nodes, std::size_t from, std
     const double before = from > 0 ? nodes[from - 1].t : nodes[from].t;
     const double after = to < n ? nodes[to].t : nodes[to - 1].t;
     return flatStretch(before, nodes[from].t, nodes[to - 1].t, after, st.a, st.b, st.worst);
+}
+
+void TouchingRule::overlapAcrossSeam(double from, double to, double tolerance) {
+    // A seam is no end: a stretch it cuts off no longer than the tolerance joins the other (a
+    // point with that one's end, left), never a point; of two such, the tail is kept, the point
+    // the overlap is.
+    const auto lengthOf = [&](double a, double b) {
+        double length = 0.0;
+        Vec3 prev = c_.evaluate(a);
+        for (int i = 1; i <= kSeamChords; ++i) {
+            const Vec3 q = c_.evaluate(a + (b - a) * i / kSeamChords);
+            length += (q - prev).length();
+            prev = q;
+        }
+        return length;
+    };
+    const bool headShort = !(lengthOf(t0_, to) > tol_.linear);
+    const bool tailShort = !(lengthOf(from, t1_) > tol_.linear);
+    if (!headShort) overlap(t0_, to, tolerance);
+    if (!tailShort || headShort) overlap(from, t1_, tolerance);
 }
 
 bool TouchingRule::counted(const Node& node, Among among) {

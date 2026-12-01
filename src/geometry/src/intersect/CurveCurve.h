@@ -12,8 +12,10 @@
 // distance apart, and a run within the tolerance is one meeting whose contact curvesTangent
 // decides.
 
+#include <cstddef>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "ClosedCurve.h"
 #include "TouchingRule.h"
@@ -95,6 +97,7 @@ protected:
     double relativeCurvature(double t) const;
     void addPoint(const Raw& r) override;
     void overlap(double a, double b, double tolerance) override;
+    void overlapAcrossSeam(double from, double to, double tolerance) override;
 
     /// B's own parameter of the nearest point of B to A's point at @p t, on B as far as it
     /// extends. The closed forms' (and the general path's for a typed B) is B's own
@@ -138,6 +141,32 @@ protected:
 private:
     /// Where a parameter of B lies against B's range.
     enum class Place { Inside, AtMin, AtMax, PastMin, PastMax };
+    /// A piece of an overlap's stretch in one window of B's range: A's [ta, tb], B's [w0, w1]
+    /// (continuous along the stretch, the window @c shift a whole number of periods off B's
+    /// range) and B's own [sa, sb] in its range.
+    struct Piece {
+        double ta = 0.0, tb = 0.0, w0 = 0.0, w1 = 0.0, shift = 0.0, sa = 0.0, sb = 0.0;
+        bool forward = true;      ///< B's parameter rises along A
+        bool cutA = false;        ///< ta is where B's range cuts the stretch, not its own end
+        bool cutB = false;        ///< and tb
+        bool shortPiece = false;  ///< no longer than the tolerance: a point
+        bool joinsNext = false;   ///< runs on into the next piece through B's seam (a whole turn)
+        bool keep = true;         ///< not joined to another
+    };
+    /// The pieces of the overlap's stretch [@p a, @p b] in B's range, in increasing ta, appended
+    /// to @p pieces; a stretch along B past its range met at the end it comes nearest. False with
+    /// the problem set where B's point along it cannot be followed.
+    bool piecesOf(double a, double b, std::vector<Piece>& pieces);
+    /// The overlaps and points of @p pieces: a piece a seam cuts off no longer than the tolerance
+    /// joins the one beside it across the seam, B's (joinsNext) or A's (the pieces before and
+    /// after @p seam, the first and the last where it is the count, 0 none).
+    void emitPieces(std::vector<Piece>& pieces, std::size_t seam);
+    /// One piece: a point where it is no longer than the tolerance, else an overlap, its ends
+    /// where B's range cuts it moved in to where A stays within the tolerance of the range, its
+    /// tolerance measured.
+    void emitPiece(Piece& piece);
+    /// The length in space of A over [@p ta, @p tb], along kEndChecks chords.
+    double lengthOf(double ta, double tb) const;
     /// B's parameter @p s placed in B's range's window: inside it (@p into the parameter there), at
     /// one of its ends to the merging of nodes, or past one (the nearer, round a periodic B).
     Place place(double s, double& into) const;

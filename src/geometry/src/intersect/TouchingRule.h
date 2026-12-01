@@ -90,6 +90,13 @@ protected:
     /// The curve over [a, b] lies on the other operand within @p tolerance: its stretches inside
     /// the other's bounds.
     virtual void overlap(double a, double b, double tolerance) = 0;
+    /// A closed turn's curve over [@p from, t1] and on through its seam over [t0, @p to] lies on
+    /// the other operand: one overlap its range's two ends cut in two. A seam is no end: a piece
+    /// it cuts off no longer than the tolerance joins the other across it (a point with that
+    /// one's end, left), never a point. Here by the two stretches' lengths; curve/curve
+    /// (CurveCurve.h's Pair) by its pieces in the other's range, the rule it keeps at the other
+    /// curve's seam too.
+    virtual void overlapAcrossSeam(double from, double to, double tolerance);
     /// Whether the separation has no side: a distance between two curves that lie in no common
     /// plane. Then each run of nodes within the tolerance is one point (unsignedRuns), on both
     /// paths, its contact from unsignedContact.

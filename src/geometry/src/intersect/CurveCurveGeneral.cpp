@@ -105,6 +105,21 @@ constexpr int kFootSamples = 9;
 /// One that is not lies at a corner of B (a closed curve's seam, a knot of full multiplicity) or
 /// at its end, where Newton's method stops and the nearest point may lie on the other side.
 constexpr double kSquareFoot = 1e-6;
+/// A corner of B beside a foot is looked past (atCorners) where it stands within this many times
+/// the foot's distance of the point: a point near the corner, its foot on one arm, may be nearer
+/// the other (at a polygon's vertex turning 3.75 degrees, a corner 2.02 times the foot's distance
+/// off had the nearer point, 1.12 tolerances against 0.89, past it).
+constexpr double kCornerReach = 4.0;
+/// A corner further along a foot's own arm than this many times kCornerReach + 1 foot's distances
+/// (its parameter's distance times the arm's speed at the foot) is past it without measuring.
+constexpr double kCornerMargin = 4.0;
+/// An arm of a corner of B (atCorners) is looked along from the corner as far as this many times
+/// the corner's distance from the point, over the arm's speed (taken kArmStart of the arm from
+/// the corner): its nearest point stands within twice that distance of the corner.
+constexpr double kArmReach = 4.0;
+/// The fraction of an arm from its corner where its speed is taken: inside the arm, where its own
+/// derivatives are (at the corner, a knot, the other arm's are).
+constexpr double kArmStart = 1e-3;
 /// A line B is searched as far as A comes near it: over the parameters of A's control net's box,
 /// widened by this many tolerances.
 constexpr double kReachMargin = 2.0;
@@ -311,26 +326,116 @@ private:
         return corners;
     }
 
-    /// Whether a corner of B (cornersB_, round a closed B) lies in [lo, hi].
-    bool cornerIn(double lo, double hi) const {
-        if (cornersB_.empty() || !std::isfinite(lo) || !std::isfinite(hi)) return false;
-        const auto any = [&](double from, double to) {
-            const auto it = std::lower_bound(cornersB_.begin(), cornersB_.end(), from);
-            return it != cornersB_.end() && *it <= to;
-        };
-        if (!(bPeriodic_ && bPeriod_ > 0.0)) return any(lo, hi);
-        if (hi - lo >= bPeriod_) return true;
-        const double shift = bPeriod_ * std::floor((lo - bDomain_.min) / bPeriod_);
-        const double from = lo - shift;
-        const double to = hi - shift;
-        return any(from, std::min(to, bDomain_.max)) ||
-               (to >= bDomain_.max && any(bDomain_.min, to - bPeriod_));
+    /// The @p k th corner of B in increasing parameter (cornersB_), round a closed B a period on
+    /// for each turn; on an open B, its domain's ends before the first and after the last.
+    double cornerAt(long k) const {
+        const auto m = static_cast<long>(cornersB_.size());
+        if (bPeriodic_ && bPeriod_ > 0.0) {
+            const long turn = k >= 0 ? k / m : -((-k + m - 1) / m);
+            return cornersB_[static_cast<std::size_t>(k - turn * m)] +
+                   bPeriod_ * static_cast<double>(turn);
+        }
+        if (k < 0) return bDomain_.min;
+        if (k >= m) return bDomain_.max;
+        return cornersB_[static_cast<std::size_t>(k)];
     }
 
-    /// The separation of A's point at @p t, a NURBS B's measured from @p hint.
+    /// B's nearest point to @p p, from its foot @p s, made sure of at B's corners (cornersB_): a
+    /// corner beside s within kCornerReach times s's distance of @p p may have a nearer point on
+    /// its other arm than s (Newton's method stops at a corner, or descends on the arm it starts
+    /// on). Each such corner, and the nearest point of each of its two arms about it (golden
+    /// section, then Newton's method held to the arm: nearestBetween), are tried, and the nearest
+    /// kept. @p known: B's derivatives at s, where the caller has them. @p cornered: the foot is
+    /// at a corner, where it need not be square to B.
+    double atCorners(const Vec3& p, double s, bool* cornered = nullptr,
+                     const CurveDerivatives* known = nullptr) const {
+        if (cornered != nullptr) *cornered = false;
+        if (cornersB_.empty() || !std::isfinite(s)) return s;
+        const auto distance = [&](double x) {
+            const double d = (b_.evaluate(x) - p).length();
+            return std::isfinite(d) ? d : std::numeric_limits<double>::infinity();
+        };
+        const CurveDerivatives at = known != nullptr ? *known : b_.derivatives(s);
+        const double d0 = (at.point - p).length();
+        const double speed = at.d1.length();
+        if (!std::isfinite(d0)) return s;
+        // The corners at or below s and above it.
+        const auto m = static_cast<long>(cornersB_.size());
+        long below = 0;
+        if (bPeriodic_ && bPeriod_ > 0.0) {
+            const double turns = std::floor((s - bDomain_.min) / bPeriod_);
+            const double base = s - bPeriod_ * turns;
+            const long index = static_cast<long>(
+                std::upper_bound(cornersB_.begin(), cornersB_.end(), base) - cornersB_.begin());
+            below = index - 1 + m * static_cast<long>(turns);
+        } else {
+            below = static_cast<long>(std::upper_bound(cornersB_.begin(), cornersB_.end(), s) -
+                                      cornersB_.begin()) -
+                    1;
+        }
+        const bool closedB = bPeriodic_ && bPeriod_ > 0.0;
+        double best = s;
+        double bestD = d0;
+        const double rounding = kNodeMerge * (1.0 + std::abs(s));
+        const double reach =
+            kResolutionRounding * (1.0 + std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}));
+        for (const long k : {below, below + 1}) {
+            if (!closedB && (k < 0 || k >= m)) continue;
+            const double c = cornerAt(k);
+            // Along s's own arm the corner stands about |c - s| times its speed from B's point at
+            // s: one that far past kCornerReach times d0 (by a margin for the arm's turning and
+            // its speed changing) is not measured.
+            if (std::isfinite(speed) &&
+                std::abs(c - s) * speed > kCornerMargin * (kCornerReach + 1.0) * d0 + reach) {
+                continue;
+            }
+            const double dc = distance(c);
+            if (!(dc <= kCornerReach * d0 + reach)) continue;
+            if (std::abs(c - s) <= rounding && cornered != nullptr) *cornered = true;
+            if (dc < bestD) {
+                best = c;
+                bestD = dc;
+                if (cornered != nullptr) *cornered = true;
+            }
+            for (const double end : {cornerAt(k - 1), cornerAt(k + 1)}) {
+                // The arm's points within twice the corner's distance of it in space: about the
+                // corner, a parameter range of 4 dc over the arm's speed there (Newton's method
+                // from inside the arm steps onto the corner, where the other arm's derivatives
+                // are taken, and stops: golden section, then Newton's method held to it).
+                const double inside = c + (end - c) * kArmStart;
+                const double armSpeed = b_.derivatives(inside).d1.length();
+                double reachOnArm = std::abs(end - c);
+                if (armSpeed > 0.0 && std::isfinite(armSpeed)) {
+                    reachOnArm = std::min(reachOnArm, kArmReach * dc / armSpeed);
+                }
+                const double far = c + (end > c ? reachOnArm : -reachOnArm);
+                const double lo = std::min(c, far);
+                const double hi = std::max(c, far);
+                if (!(hi > lo)) continue;
+                const double x = nearestBetween(p, lo, hi);
+                const double dx = distance(x);
+                if (dx < bestD) {
+                    best = x;
+                    bestD = dx;
+                    if (cornered != nullptr) {
+                        *cornered = std::abs(x - c) <= kNodeMerge * (1.0 + std::abs(c));
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    /// The separation of A's point at @p t, a NURBS B's measured from @p hint (made sure of at
+    /// B's corners).
     Measured separation(double t, double hint) const {
         Measured m;
-        m.foot = nurbsB_ == nullptr ? Pair::footOf(t) : projectOnB(c_.evaluate(t), hint);
+        if (nurbsB_ == nullptr) {
+            m.foot = Pair::footOf(t);
+        } else {
+            const Vec3 p = c_.evaluate(t);
+            m.foot = atCorners(p, projectOnB(p, hint));
+        }
         m.value = separationAt(t, m.foot);
         return m;
     }
@@ -358,24 +463,46 @@ private:
     }
 
     /// A NURBS B's nearest point to A's point at @p t, projected from the nearer node's foot of
-    /// @p hints, and checked: B's nearest point moves along B as A's moves along A, so between
-    /// two nodes it lies between their feet (round a closed B, along the shorter way) unless it
-    /// jumps between them, and it is square to B (kSquareFoot) unless it is at a corner of B.
-    /// Where it is not both, or a corner of B (cornersB_: a closed B's seam among them) lies
-    /// between the two feet, B's nearest point between them is found too (nearestBetween), and
-    /// the nearer of the two kept. (Across a closed curve's seam the nearer node's foot can lie
-    /// beyond a corner of B from the point, and the projection descend to a nearest point of the
-    /// corner's far side, or to one at the corner itself: 1.2 tolerances to 0.11 off along a
-    /// loop within half a tolerance of B, nearer than the other node's foot itself, and square
-    /// to B there; Newton's method from that foot, or from B's points between, steps over the
-    /// corner too.)
+    /// @p hints and made sure of (trustedFoot).
     double footFrom(double t, std::pair<double, double> hints) const {
         const Vec3 p = c_.evaluate(t);
-        const double s = projectOnB(p, hints.first);
-        if (hints.second == hints.first || !std::isfinite(s)) return s;
-        const CurveDerivatives d = b_.derivatives(s);
+        return trustedFoot(p, projectOnB(p, hints.first), hints);
+    }
+
+    /// B's nearest point to @p p from a foot @p s (projected, or stored by the subdivision), made
+    /// sure of before it is used, whatever it came from (Ruling 29: every foot validated). First
+    /// at B's corners (atCorners). Then against the feet @p hints of the nodes either side: B's
+    /// nearest point moves along B as A's moves along A, so between two nodes it lies between
+    /// their feet (round a closed B, along the shorter way) unless it jumps between them, and it
+    /// is square to B (kSquareFoot) unless it is at a corner. Where it is not both, B's nearest
+    /// point between the two feet is found too (nearestBetween, made sure of at the corners), and
+    /// the nearer kept. (Across a closed curve's seam, or a knot of full multiplicity, a foot can
+    /// lie on a corner's far arm from the point, or at the corner, square to B and between the
+    /// feet: 1.08 to 1.2 tolerances, and up to 0.11, off along a loop within 0.9 of a tolerance of
+    /// B; Newton's method from the other foot, or from B's points between, steps over the corner
+    /// to it too.)
+    double trustedFoot(const Vec3& p, double s, std::pair<double, double> hints) const {
+        if (!std::isfinite(s)) return s;
+        bool cornered = false;
+        CurveDerivatives d = b_.derivatives(s);
+        const double from = s;
+        s = atCorners(p, s, &cornered, &d);
+        if (hints.second == hints.first || !std::isfinite(hints.first) ||
+            !std::isfinite(hints.second)) {
+            return s;
+        }
+        // Square to B to kSquareFoot, or to the rounding of the points' difference along B where
+        // the two are as near as that: the point's coordinates', and B's own at s, its parameter's
+        // rounding times its speed (a cosine read off a difference of 6e-11, on a polygon's side
+        // of speed 3274, carries 1e-3).
+        if (s != from) d = b_.derivatives(s);
         const Vec3 off = d.point - p;
-        const bool square = std::abs(off.dot(d.d1)) <= kSquareFoot * off.length() * d.d1.length();
+        const double speed = d.d1.length();
+        const double alongRounding =
+            kResolutionRounding * (1.0 + std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}) +
+                                   (1.0 + std::abs(s)) * speed);
+        const bool square = cornered || std::abs(off.dot(d.d1)) <=
+                                            (kSquareFoot * off.length() + alongRounding) * speed;
         double other = hints.second;
         double at = s;
         if (bPeriodic_ && bPeriod_ > 0.0) {
@@ -385,13 +512,11 @@ private:
         const double lo = std::min(hints.first, other);
         const double hi = std::max(hints.first, other);
         const double slack = kNodeMerge * (1.0 + std::abs(lo) + std::abs(hi));
-        if (square && at >= lo - slack && at <= hi + slack && !cornerIn(lo - slack, hi + slack)) {
-            return s;
-        }
-        const double again = nearestBetween(p, lo, hi);
+        if (square && at >= lo - slack && at <= hi + slack) return s;
+        const double again = atCorners(p, nearestBetween(p, lo, hi));
         const auto apartFrom = [&](double x) {
-            const double d = (b_.evaluate(x) - p).length();
-            return std::isfinite(d) ? d : std::numeric_limits<double>::infinity();
+            const double dist = (b_.evaluate(x) - p).length();
+            return std::isfinite(dist) ? dist : std::numeric_limits<double>::infinity();
         };
         return apartFrom(again) < apartFrom(s) ? again : s;
     }
@@ -980,15 +1105,24 @@ private:
                 if (f.hasFoot) feet_.emplace_back(f.t, f.foot);
             }
         }
+        // Every foot is made sure of before it measures a node (trustedFoot): a stored one, from
+        // the pair that finished the node, as a projected one, against its neighbours' feet.
         std::vector<Measured> measured(kept.size());
         for (std::size_t i = 0; i < kept.size(); ++i) {
             const Found& f = kept[i];
-            if (f.hasFoot || nurbsB_ == nullptr) {
+            if (nurbsB_ == nullptr) {
                 measured[i] = separation(f.t, f.foot);
-            } else {
-                measured[i].foot = footFrom(f.t, hintsFor(f.t));
-                measured[i].value = separationAt(f.t, measured[i].foot);
+                continue;
             }
+            const Vec3 p = c_.evaluate(f.t);
+            const std::pair<double, double> hints = hintsFor(f.t);
+            const double from = f.hasFoot ? f.foot : projectOnB(p, hints.first);
+            std::pair<double, double> around = hints;
+            if (i > 0 && i + 1 < kept.size() && kept[i - 1].hasFoot && kept[i + 1].hasFoot) {
+                around = {kept[i - 1].foot, kept[i + 1].foot};
+            }
+            measured[i].foot = trustedFoot(p, from, around);
+            measured[i].value = separationAt(f.t, measured[i].foot);
         }
         if (nurbsB_ != nullptr && kept.size() > 1) {
             // Never trust a far foot: a node's nearest point came from the first pair that

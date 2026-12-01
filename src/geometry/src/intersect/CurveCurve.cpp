@@ -800,8 +800,8 @@ void Pair::addPoint(const Raw& r) {
 
 // --- Pair: an overlap -------------------------------------------------------------------------
 
-void Pair::overlap(double a, double b, double /*tolerance*/) {
-    if (!(b >= a)) return;
+bool Pair::piecesOf(double a, double b, std::vector<Piece>& pieces) {
+    if (!(b >= a)) return true;
     // B's parameter along the stretch, continuous round a periodic B: monotone, the two curves
     // running together.
     std::vector<double> ts(kOverlapSamples + 1);
@@ -814,7 +814,7 @@ void Pair::overlap(double a, double b, double /*tolerance*/) {
             addProblem(problem_, "the overlap from " + tAName() + " = " + number(a) + " to " +
                                      number(b) + " could not be followed on the " + secondName() +
                                      " curve");
-            return;
+            return false;
         }
     }
     const bool forward = ss.back() >= ss.front();
@@ -852,13 +852,7 @@ void Pair::overlap(double a, double b, double /*tolerance*/) {
         kTo = static_cast<long>(std::ceil((hi - rb_.min) / bPeriod_));
     }
     const double rounding = kNodeMerge * (1.0 + std::max(std::abs(lo), std::abs(hi)));
-    // The pieces of the stretch in each window, in order along it: A's [ta, tb], B's [w0, w1]
-    // (unwrapped) and the window's shift.
-    struct Piece {
-        double ta, tb, w0, w1, shift;
-        bool shortPiece;
-    };
-    std::vector<Piece> pieces;
+    std::vector<Piece> found;
     for (long k = kFrom; k <= kTo; ++k) {
         const double shift = bPeriod_ * static_cast<double>(k);
         const double w0 = std::max(lo, rb_.min + shift);
@@ -866,98 +860,213 @@ void Pair::overlap(double a, double b, double /*tolerance*/) {
         if (!(w1 - w0 > rounding)) continue;
         double ta = w0 == lo ? (forward ? a : b) : where(w0);
         double tb = w1 == hi ? (forward ? b : a) : where(w1);
-        if (ta > tb) std::swap(ta, tb);
-        // Its length in space: a piece no longer than the tolerance is a point.
-        double length = 0.0;
-        Vec3 prev = c_.evaluate(ta);
-        for (int i = 1; i <= kEndChecks; ++i) {
-            const Vec3 q = c_.evaluate(ta + (tb - ta) * i / kEndChecks);
-            length += (q - prev).length();
-            prev = q;
+        bool cutA = w0 != lo;
+        bool cutB = w1 != hi;
+        if (ta > tb) {
+            std::swap(ta, tb);
+            std::swap(cutA, cutB);
         }
-        pieces.push_back({ta, tb, w0, w1, shift, !(length > tol_.linear)});
-    }
-    // A whole turn of B has no ends: its seam cuts the stretch, and a piece it cuts off no longer
-    // than the tolerance joins the piece beside it along the stretch (A runs on through the seam
-    // with B), never a point. Its stretch of A goes to that piece; B's points over it are within
-    // the tolerance of the seam, which ends that piece's stretch of B.
-    if (bClosedTurn() && pieces.size() > 1) {
-        std::vector<Piece> joined;
-        for (std::size_t i = 0; i < pieces.size(); ++i) {
-            const Piece& piece = pieces[i];
-            if (piece.shortPiece) {
-                Piece* into = nullptr;
-                if (!joined.empty() && !joined.back().shortPiece) {
-                    into = &joined.back();
-                } else if (i + 1 < pieces.size() && !pieces[i + 1].shortPiece) {
-                    into = &pieces[i + 1];
-                }
-                if (into != nullptr) {
-                    into->ta = std::min(into->ta, piece.ta);
-                    into->tb = std::max(into->tb, piece.tb);
-                    continue;
-                }
-            }
-            joined.push_back(piece);
-        }
-        pieces = std::move(joined);
-    }
-    const bool any = !pieces.empty();
-    for (const Piece& piece : pieces) {
-        const double ta = piece.ta;
-        const double tb = piece.tb;
-        const double w0 = piece.w0;
-        const double w1 = piece.w1;
-        const double shift = piece.shift;
+        Piece piece;
+        piece.ta = ta;
+        piece.tb = tb;
+        piece.cutA = cutA;
+        piece.cutB = cutB;
+        piece.w0 = w0;
+        piece.w1 = w1;
+        piece.shift = shift;
         const double sa = std::clamp(w0 - shift, rb_.min, rb_.max);
         const double sb = std::clamp(w1 - shift, rb_.min, rb_.max);
-        const double mid = 0.5 * (ta + tb);
-        if (piece.shortPiece) {
-            emit(mid, std::clamp(alongNear(mid, 0.5 * (w0 + w1)) - shift, rb_.min, rb_.max),
-                 Contact::Crossing);
-            continue;
-        }
-        // Its tolerance: the gap between the two along it, at samples and the peaks between (B's
-        // point round a whole turn wherever it falls, a piece joined across the seam's too).
-        std::vector<double> at(kOverlapMeasures);
-        std::vector<double> gaps(kOverlapMeasures);
-        const bool wholeTurn = bClosedTurn();
-        const auto gapAt = [&](double t) {
-            const double along = alongNear(t, 0.5 * (w0 + w1)) - shift;
-            const double s = wholeTurn ? along : std::clamp(along, rb_.min, rb_.max);
-            return (c_.evaluate(t) - b_.evaluate(s)).length();
-        };
-        double worst = 0.0;
-        for (int i = 0; i < kOverlapMeasures; ++i) {
-            const auto j = static_cast<std::size_t>(i);
-            at[j] = ta + (tb - ta) * i / (kOverlapMeasures - 1);
-            gaps[j] = gapAt(at[j]);
-            worst = std::max(worst, gaps[j]);
-        }
-        const double peak = peakOfGap(at, gaps, gapAt, separationRounding(mid), tol_.linear);
-        CurveCurveOverlap ov;
-        ov.onA = {ta, tb};
-        ov.onB = {std::min(sa, sb), std::max(sa, sb)};
-        ov.sameDirection = forward;
-        ov.tolerance = std::max(worst, std::isfinite(peak) ? peak : 0.0);
-        if (!(ov.tolerance <= tol_.linear + separationRounding(mid))) {
-            addProblem(problem_, "the overlap from " + tAName() + " = " + number(ta) + " to " +
-                                     number(tb) + " stands " + number(ov.tolerance) +
-                                     " between the curves");
-        }
-        out_.overlaps.push_back(ov);
+        piece.sa = std::min(sa, sb);
+        piece.sb = std::max(sa, sb);
+        piece.forward = forward;
+        piece.shortPiece = !(lengthOf(ta, tb) > tol_.linear);
+        found.push_back(piece);
     }
-    if (any) return;
-    // The stretch lies along B beyond its range: it meets B at the end it comes nearest.
-    if (!(bPeriodic_ && bPeriod_ > 0.0)) {
-        if (hi <= rb_.min + rounding) meetAtEnd(forward ? b : a, false);
-        if (lo >= rb_.max - rounding) meetAtEnd(forward ? a : b, true);
+    if (found.empty()) {
+        // The stretch lies along B beyond its range: it meets B at the end it comes nearest.
+        if (!(bPeriodic_ && bPeriod_ > 0.0)) {
+            if (hi <= rb_.min + rounding) meetAtEnd(forward ? b : a, false);
+            if (lo >= rb_.max - rounding) meetAtEnd(forward ? a : b, true);
+            return true;
+        }
+        const double centre = 0.5 * (lo + hi);
+        const double c = centre - bPeriod_ * std::floor((centre - rb_.min) / bPeriod_);
+        const bool nearMax = c - rb_.max <= rb_.min + bPeriod_ - c;
+        meetAtEnd(0.5 * (a + b), nearMax);
+        return true;
+    }
+    // In order along A; on a whole turn of B the pieces run on into each other at its seam.
+    std::sort(found.begin(), found.end(),
+              [](const Piece& l, const Piece& r) { return l.ta < r.ta; });
+    for (std::size_t i = 0; i + 1 < found.size(); ++i) found[i].joinsNext = bClosedTurn();
+    pieces.insert(pieces.end(), found.begin(), found.end());
+    return true;
+}
+
+double Pair::lengthOf(double ta, double tb) const {
+    double length = 0.0;
+    Vec3 prev = c_.evaluate(ta);
+    for (int i = 1; i <= kEndChecks; ++i) {
+        const Vec3 q = c_.evaluate(ta + (tb - ta) * i / kEndChecks);
+        length += (q - prev).length();
+        prev = q;
+    }
+    return length;
+}
+
+void Pair::overlap(double a, double b, double /*tolerance*/) {
+    std::vector<Piece> pieces;
+    if (!piecesOf(a, b, pieces) || pieces.empty()) return;
+    // A whole turn of A: its first piece and its last run on into each other through A's seam.
+    const bool aTurn = closedTurn() && a <= t0_ && b >= t1_;
+    emitPieces(pieces, aTurn ? pieces.size() : 0);
+}
+
+void Pair::overlapAcrossSeam(double from, double to, double /*tolerance*/) {
+    std::vector<Piece> pieces;
+    if (!piecesOf(from, t1_, pieces)) return;
+    const std::size_t seam = pieces.size();
+    if (!piecesOf(t0_, to, pieces) || pieces.empty()) return;
+    emitPieces(pieces, seam);
+}
+
+void Pair::emitPieces(std::vector<Piece>& pieces, std::size_t seam) {
+    // A seam is no end: a piece a seam cuts off no longer than the tolerance joins the piece
+    // beside it across the seam, never a point, whichever curve's seam it is. B's, on a whole turn
+    // of B: the pieces along a stretch run on into each other there (joinsNext), and the short
+    // one's stretch of A goes to the one it joins. A's, on a closed turn of A: the piece before
+    // @p seam (the last, ending at t1) and the one after it (the first, from t0; with a seam of
+    // pieces.size(), the first and the last) run on into each other through it, and the short
+    // one's stretch of A, a point with the other's end, is left. Its stretch of B goes to the
+    // other where the two run on into each other in B's range.
+    const double rounding = kNodeMerge;
+    const auto joinB = [&](Piece& into, const Piece& piece) {
+        const double r = rounding * (1.0 + std::abs(into.sa) + std::abs(into.sb));
+        if (piece.sa <= into.sb + r && into.sa <= piece.sb + r) {
+            into.sa = std::min(into.sa, piece.sa);
+            into.sb = std::max(into.sb, piece.sb);
+        }
+    };
+    for (std::size_t i = 0; i < pieces.size(); ++i) pieces[i].keep = true;
+    // B's seam, along each stretch.
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+        Piece& piece = pieces[i];
+        if (!piece.shortPiece) continue;
+        Piece* into = nullptr;
+        if (i > 0 && pieces[i - 1].joinsNext && pieces[i - 1].keep && !pieces[i - 1].shortPiece) {
+            into = &pieces[i - 1];
+        } else if (piece.joinsNext && i + 1 < pieces.size() && !pieces[i + 1].shortPiece) {
+            into = &pieces[i + 1];
+        }
+        if (into == nullptr) continue;
+        into->ta = std::min(into->ta, piece.ta);
+        into->tb = std::max(into->tb, piece.tb);
+        joinB(*into, piece);
+        piece.keep = false;
+    }
+    // A's seam.
+    if (closedTurn() && seam > 0 && pieces.size() > 1) {
+        const std::size_t before = seam - 1;
+        const std::size_t after = seam < pieces.size() ? seam : 0;
+        // The kept piece that ends at t1 last, and the kept piece that starts at t0 first.
+        std::size_t last = before;
+        while (last > 0 && !pieces[last].keep) --last;
+        std::size_t first = after;
+        while (first + 1 < pieces.size() && !pieces[first].keep) ++first;
+        Piece& l = pieces[last];
+        Piece& f = pieces[first];
+        const double slack = kNodeMerge * (1.0 + std::abs(t0_) + std::abs(t1_));
+        if (last != first && l.keep && f.keep && l.tb >= t1_ - slack && f.ta <= t0_ + slack &&
+            l.shortPiece != f.shortPiece) {
+            Piece& shortOne = l.shortPiece ? l : f;
+            Piece& longOne = l.shortPiece ? f : l;
+            joinB(longOne, shortOne);
+            shortOne.keep = false;
+        }
+    }
+    for (Piece& piece : pieces) {
+        if (piece.keep) emitPiece(piece);
+    }
+}
+
+void Pair::emitPiece(Piece& piece) {
+    const double w0 = piece.w0;
+    const double w1 = piece.w1;
+    const double shift = piece.shift;
+    if (piece.shortPiece) {
+        const double mid = 0.5 * (piece.ta + piece.tb);
+        emit(mid, std::clamp(alongNear(mid, 0.5 * (w0 + w1)) - shift, rb_.min, rb_.max),
+             Contact::Crossing);
         return;
     }
-    const double centre = 0.5 * (lo + hi);
-    const double c = centre - bPeriod_ * std::floor((centre - rb_.min) / bPeriod_);
-    const bool nearMax = c - rb_.max <= rb_.min + bPeriod_ - c;
-    meetAtEnd(0.5 * (a + b), nearMax);
+    // The gap between the two along it (B's point round a whole turn wherever it falls, a piece
+    // joined across the seam's too; else in B's range).
+    const bool wholeTurn = bClosedTurn();
+    const auto gapAt = [&](double t) {
+        const double along = alongNear(t, 0.5 * (w0 + w1)) - shift;
+        const double s = wholeTurn ? along : std::clamp(along, rb_.min, rb_.max);
+        return (c_.evaluate(t) - b_.evaluate(s)).length();
+    };
+    // Its ends where B's range cuts the stretch are where A stays within the tolerance of B's
+    // range: where that end of B's range is a corner of B (a closed B's seam), A's nearest point
+    // of B just past the cut lies on the corner's other arm, outside the range, and B's range
+    // stands farther off there (3.3 tolerances); the end moves in, by bisection, to where the gap
+    // is the tolerance. (The stretch's own ends are the band's: an overlap whose gap passes the
+    // tolerance there still says so.)
+    const auto inward = [&](double end, double other) {
+        if (!(gapAt(end) > tol_.linear)) return end;
+        double out = end;
+        double in = other;
+        for (int i = 1; i <= kEndChecks; ++i) {
+            const double t = end + (other - end) * i / kEndChecks;
+            if (gapAt(t) <= tol_.linear) {
+                in = t;
+                break;
+            }
+            out = t;
+        }
+        if (!(gapAt(in) <= tol_.linear)) return end;
+        for (int k = 0; k < kBisectionRounds; ++k) {
+            const double m = 0.5 * (out + in);
+            if (m == out || m == in) break;
+            (gapAt(m) <= tol_.linear ? in : out) = m;
+        }
+        return in;
+    };
+    if (!wholeTurn) {
+        if (piece.cutA) piece.ta = inward(piece.ta, piece.tb);
+        if (piece.cutB) piece.tb = inward(piece.tb, piece.ta);
+    }
+    const double ta = piece.ta;
+    const double tb = piece.tb;
+    const double mid = 0.5 * (ta + tb);
+    if (!(lengthOf(ta, tb) > tol_.linear)) {
+        emit(mid, std::clamp(alongNear(mid, 0.5 * (w0 + w1)) - shift, rb_.min, rb_.max),
+             Contact::Crossing);
+        return;
+    }
+    // Its tolerance: the gap at samples and the peaks between.
+    std::vector<double> at(kOverlapMeasures);
+    std::vector<double> gaps(kOverlapMeasures);
+    double worst = 0.0;
+    for (int i = 0; i < kOverlapMeasures; ++i) {
+        const auto j = static_cast<std::size_t>(i);
+        at[j] = ta + (tb - ta) * i / (kOverlapMeasures - 1);
+        gaps[j] = gapAt(at[j]);
+        worst = std::max(worst, gaps[j]);
+    }
+    const double peak = peakOfGap(at, gaps, gapAt, separationRounding(mid), tol_.linear);
+    CurveCurveOverlap ov;
+    ov.onA = {ta, tb};
+    ov.onB = {piece.sa, piece.sb};
+    ov.sameDirection = piece.forward;
+    ov.tolerance = std::max(worst, std::isfinite(peak) ? peak : 0.0);
+    if (!(ov.tolerance <= tol_.linear + separationRounding(mid))) {
+        addProblem(problem_, "the overlap from " + tAName() + " = " + number(ta) + " to " +
+                                 number(tb) + " stands " + number(ov.tolerance) +
+                                 " between the curves");
+    }
+    out_.overlaps.push_back(ov);
 }
 
 void Pair::finish() {

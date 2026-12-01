@@ -194,9 +194,10 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
 /// A stretch where the curves stay within @p tol.linear of each other (all along, or where the
 /// separation keeps near its least for more than half the stretch, or wiggles) is an overlap, its
 /// ends found by bisection on the distance and cut to both ranges, @c sameDirection from the
-/// tangents; one no longer than the tolerance is a point. A whole turn of a closed curve cuts an
-/// overlap at its seam into two; a piece so cut off no longer than the tolerance joins the other,
-/// never a point.
+/// tangents; one no longer than the tolerance is a point. Its ends are where the curves part by
+/// the tolerance within both ranges. A closed curve's seam (either curve's, on a whole turn of it)
+/// cuts an overlap into two; a piece so cut off no longer than the tolerance joins the other, never
+/// a point.
 ///
 /// A line, circle or ellipse against a line, circle or ellipse is solved in closed form (A's
 /// rational form substituted into B's equation, in their plane, or into the distance from a line
