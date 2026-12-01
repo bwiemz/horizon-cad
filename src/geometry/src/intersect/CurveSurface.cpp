@@ -67,19 +67,36 @@ constexpr int kClipRounds = 100;
 /// A stretch of an overlap shorter than this (relative to 1 + |t|) is a point where the curve
 /// grazes the box, not a stretch.
 constexpr double kMinStretch = 1e-12;
-/// The general path's flat run. A run of shallow nodes is a touching (or a crossing) when the
-/// separation dips into the band of the tolerance and leaves it again, and an overlap when the
-/// curve lies along the surface: the separation is flat. Over the middle half of the stretch
-/// between where the curve enters the band and where it leaves it, a dip of the separation's
-/// second order (a tangency) varies by a quarter of its depth below the band's edge, one of the
-/// fourth order by a sixteenth; a curve that lies on the surface varies by its rounding. A run
-/// whose middle half varies by at most a 64th of its depth is flat.
-constexpr double kFlatSpread = 1.0 / 64.0;
+/// The general path's runs that lie along the surface (Ruling 20). A run of shallow nodes is a
+/// touching (or a crossing) when the separation dips into the band of the tolerance and leaves it
+/// again, and an overlap when the curve follows the surface. Over the stretch where the curve is
+/// in the band, with side * separation running from its least up to the tolerance at the band's
+/// edges (its depth the difference):
+/// - The plateau: where side * separation is within a 64th of the depth of its least. A dip of
+///   the second order (a tangency) spends an eighth of the stretch there, one of the fourth order
+///   about 0.35 of it (64^(-1/4)); a curve that lies on the surface, nearly all of it. More than
+///   half is an overlap.
+constexpr double kPlateauDepth = 1.0 / 64.0;
+constexpr double kPlateauShare = 0.5;
+/// - The wiggles: a dip turns once (down to its extremum and up again), a crossing not at all; a
+///   curve that follows the surface within the tolerance turns as often as it wiggles. Three turns
+///   or more, each beyond the rounding of the separation, is an overlap.
+constexpr int kWiggleTurns = 3;
 /// A run that comes no deeper into the band than this fraction of the tolerance is a touching at
-/// the band's edge, never an overlap: its depth is too small to tell a flat run by.
+/// the band's edge for the plateau: its depth is too small to tell a plateau by.
 constexpr double kFlatHeadroom = 1.0 / 16.0;
-/// Samples over a run's middle half for its flatness, and over its whole for its worst distance.
-constexpr int kFlatSamples = 33;
+/// Samples of the separation over a run's stretch in the band, for its plateau and its wiggles.
+constexpr int kRunSamples = 129;
+/// The closed forms' touching point is a critical point of the implicit equation's polynomial,
+/// F = g * separation for a smooth positive g, which is not quite one of the separation where its
+/// second derivative is small (a line along a torus's top tilted by 1e-6 puts them 5e-7 apart;
+/// for a plane, a sphere and a cylinder the two coincide). It is polished to the separation's
+/// own by a secant on the separation's slope along the curve, where that slope (a unit tangent on
+/// a unit normal) is above this rounding there.
+constexpr double kSlopeRounding = 64.0 * std::numeric_limits<double>::epsilon();
+/// The secant's second point, relative to 1 + |t|, and its most rounds.
+constexpr double kSecantStart = 1e-7;
+constexpr int kPolishRounds = 20;
 /// The rounding of a separation, in units of the larger coordinate of the point it is measured
 /// at: a few units in the last place of each of the sums it is made of. Critical points whose
 /// separations are within it of each other cannot be told apart.
@@ -388,30 +405,72 @@ double Classifier::bandEdge(double deep, double shallow, double* outside) const 
 bool Classifier::flatStretch(double before, double first, double last, double after, double& a,
                              double& b, double& worst) const {
     // The band's edges about the run: where the curve enters it (or the range's start, for a run
-    // the range starts in) and where it leaves it.
-    a = before < first ? bandEdge(before, first) : first;
-    b = after > last ? bandEdge(after, last) : last;
+    // the range starts in) and where it leaves it; the side it is on outside, where it leaves.
+    double outA = before;
+    double outB = after;
+    a = before < first ? bandEdge(before, first, &outA) : first;
+    b = after > last ? bandEdge(after, last, &outB) : last;
     if (!(b > a)) return false;
-    double lo = std::numeric_limits<double>::infinity();
-    double hi = -lo;
-    double nearest = lo;
+    double side = 1.0;
+    if (before < first) {
+        side = sd(outA) < 0.0 ? -1.0 : 1.0;
+    } else if (after > last) {
+        side = sd(outB) < 0.0 ? -1.0 : 1.0;
+    }
+    std::vector<double> along(kRunSamples);
+    double least = std::numeric_limits<double>::infinity();
+    double scale = 1.0;
     worst = 0.0;
-    for (int i = 0; i < kFlatSamples; ++i) {
-        const double t = a + (b - a) * i / (kFlatSamples - 1);
+    for (int i = 0; i < kRunSamples; ++i) {
+        const double t = a + (b - a) * i / (kRunSamples - 1);
         const double v = sd(t);
         if (!std::isfinite(v)) return false;
+        along[static_cast<std::size_t>(i)] = side * v;
+        least = std::min(least, side * v);
         worst = std::max(worst, std::abs(v));
-        nearest = std::min(nearest, std::abs(v));
-        const double m = a + (b - a) * (0.25 + 0.5 * i / (kFlatSamples - 1));
-        const double vm = sd(m);
-        if (!std::isfinite(vm)) return false;
-        lo = std::min(lo, vm);
-        hi = std::max(hi, vm);
-        nearest = std::min(nearest, std::abs(vm));
+        const Vec3 p = c_.evaluate(t);
+        scale = std::max({scale, 1.0 + std::abs(p.x), 1.0 + std::abs(p.y), 1.0 + std::abs(p.z)});
     }
-    const double depth = tol_.linear - nearest;
-    return worst <= tol_.linear && depth >= kFlatHeadroom * tol_.linear &&
-           hi - lo <= kFlatSpread * depth;
+    if (worst > tol_.linear) return false;
+    // The plateau.
+    const double depth = tol_.linear - least;
+    if (depth >= kFlatHeadroom * tol_.linear) {
+        int level = 0;
+        for (const double x : along) {
+            if (x <= least + kPlateauDepth * depth) ++level;
+        }
+        if (level > kPlateauShare * kRunSamples) return true;
+    }
+    // The wiggles: turns of the sampled separation, each by more than its rounding.
+    const double rounding = kSeparationRounding * scale;
+    int turns = 0;
+    int heading = 0;  // +1 rising, -1 falling, 0 not yet moved
+    double extreme = along.front();
+    for (std::size_t i = 1; i < along.size(); ++i) {
+        const double x = along[i];
+        if (heading == 0) {
+            if (x > extreme + rounding) heading = 1;
+            if (x < extreme - rounding) heading = -1;
+            if (heading != 0) extreme = x;
+        } else if (heading > 0) {
+            if (x > extreme) {
+                extreme = x;
+            } else if (x < extreme - rounding) {
+                ++turns;
+                heading = -1;
+                extreme = x;
+            }
+        } else {
+            if (x < extreme) {
+                extreme = x;
+            } else if (x > extreme + rounding) {
+                ++turns;
+                heading = 1;
+                extreme = x;
+            }
+        }
+    }
+    return turns >= kWiggleTurns;
 }
 
 void Classifier::classify(const std::vector<Node>& nodes, bool general) {
@@ -445,17 +504,21 @@ void Classifier::classify(const std::vector<Node>& nodes, bool general) {
 }
 
 double Classifier::extremumOf(const std::vector<Node>& nodes, std::size_t from, std::size_t to,
-                              double side, bool criticalOnly) const {
+                              double side, Among among) const {
+    const auto counts = [&](const Node& node) {
+        return among == Among::All || (among == Among::Critical && node.critical) ||
+               (among == Among::Roots && node.crossing);
+    };
     // The least side * separation, and the nodes within the rounding of it.
     double least = std::numeric_limits<double>::infinity();
     for (std::size_t k = from; k < to; ++k) {
-        if (criticalOnly && !nodes[k].critical) continue;
+        if (!counts(nodes[k])) continue;
         least = std::min(least, side * nodes[k].value);
     }
     double first = std::numeric_limits<double>::infinity();
     double last = -first;
     for (std::size_t k = from; k < to; ++k) {
-        if (criticalOnly && !nodes[k].critical) continue;
+        if (!counts(nodes[k])) continue;
         const Vec3 p = c_.evaluate(nodes[k].t);
         const double rounding =
             kSeparationRounding * (1.0 + std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}));
@@ -465,6 +528,37 @@ double Classifier::extremumOf(const std::vector<Node>& nodes, std::size_t from, 
         }
     }
     return 0.5 * (first + last);
+}
+
+double Classifier::slope(double t) const {
+    // The separation's derivative along the curve: the unit tangent on the unit normal at the
+    // nearest point (the distance's gradient).
+    const CurveDerivatives d = c_.derivatives(t);
+    const Vec2 uv = footOf(t);
+    const Vec3 n = s_.normal(uv.x, uv.y);
+    const double speed = d.d1.length();
+    if (!(speed > 0.0) || !(n.length() > 0.0)) return std::numeric_limits<double>::quiet_NaN();
+    return d.d1.dot(n) / (speed * n.length());
+}
+
+double Classifier::polished(double t, double lo, double hi) const {
+    // A secant on the slope from t, held to [lo, hi]; taken only where the slope at t is above its
+    // rounding and the secant at least halves it.
+    const double f0 = slope(t);
+    if (!std::isfinite(f0) || std::abs(f0) <= kSlopeRounding) return t;
+    double a = t;
+    double fa = f0;
+    double b = t + kSecantStart * (1.0 + std::abs(t)) * (f0 > 0.0 ? -1.0 : 1.0);
+    double fb = slope(b);
+    for (int i = 0; i < kPolishRounds && std::isfinite(fb) && fb != fa; ++i) {
+        const double next = std::clamp(b - fb * (b - a) / (fb - fa), lo, hi);
+        a = b;
+        fa = fb;
+        b = next;
+        fb = slope(b);
+        if (!std::isfinite(fb) || std::abs(fb) <= kSlopeRounding || b == a) break;
+    }
+    return std::isfinite(fb) && std::abs(fb) <= 0.5 * std::abs(f0) && b > lo && b < hi ? b : t;
 }
 
 void Classifier::closedRuns(const std::vector<Node>& nodes, std::vector<Raw>& found) {
@@ -513,8 +607,9 @@ void Classifier::closedRuns(const std::vector<Node>& nodes, std::vector<Raw>& fo
             } else if (b > a + 1) {
                 // Dips into the tolerance and returns: one touching point, at the run's extremum
                 // (extremumOf).
-                found.push_back({extremumOf(nodes, a + 1, b, value(a) < 0.0 ? -1.0 : 1.0, false),
-                                 Contact::Touching, false});
+                const double t =
+                    extremumOf(nodes, a + 1, b, value(a) < 0.0 ? -1.0 : 1.0, Among::All);
+                found.push_back({polished(t, nodes[a].t, nodes[b].t), Contact::Touching, false});
             }
             a = b;
         }
@@ -641,13 +736,14 @@ void Classifier::generalRuns(const std::vector<Node>& nodes, std::vector<Raw>& f
             if (std::abs(sd(t)) <= tol_.linear) found.push_back({t, Contact::Crossing, false});
             return;
         }
-        // At the run's extremum, as closedRuns; where Newton's method found none (an extremum too
-        // flat to resolve: a contact of the fourth order or more, the separation level to rounding
-        // over a stretch), at the centre of the band's stretch, the touching region's centre.
-        bool any = false;
-        for (std::size_t k = a + 1; k < b; ++k) any = any || nodes[k].critical;
-        const double t =
-            any ? extremumOf(nodes, a + 1, b, before.sign, true) : 0.5 * (before.in + after.in);
+        // At the run's extremum, as closedRuns: among its critical nodes, or, where Newton's
+        // method found none, its roots (a corner of the curve touching the surface, met exactly);
+        // where it has neither (an extremum too flat to resolve: a contact of the fourth order or
+        // more, the separation level to rounding over a stretch), at the centre of the band's
+        // stretch, the touching region's centre.
+        const double t = critical > 0 ? extremumOf(nodes, a + 1, b, before.sign, Among::Critical)
+                         : roots > 0  ? extremumOf(nodes, a + 1, b, before.sign, Among::Roots)
+                                      : 0.5 * (before.in + after.in);
         found.push_back({t, Contact::Touching, false});
     };
 

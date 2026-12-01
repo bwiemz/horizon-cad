@@ -194,16 +194,23 @@ private:
     /// golden section inside the band; a run whose separation is flat is an overlap stretch; and
     /// a run whose one root is certified transversal crosses whatever its sides read.
     void generalRuns(const std::vector<Node>& nodes, std::vector<Raw>& found);
+    /// The separation's slope along the curve at @p t: its unit tangent on the unit normal at its
+    /// nearest point.
+    double slope(double t) const;
+    /// The closed forms' touching point @p t (a critical point of the implicit equation)
+    /// polished, in (lo, hi), to the separation's own extremum, where the two part.
+    double polished(double t, double lo, double hi) const;
+    /// Which nodes extremumOf looks among.
+    enum class Among { All, Critical, Roots };
     /// The touching point of the run [from, to) whose sides are on @p side (+1 or -1) of the
     /// surface: its extremum towards the other side, the nearest approach of a dip that stays on
     /// its side and the deepest point of one that crosses and comes back (Ruling 8: "at that
     /// extremum"). Where several nodes' separations are equal to their rounding (a contact too
     /// flat for rounding to tell its critical points apart, which an implicit equation's or a
     /// fit's own critical points crowd round), the middle of them: their extremum is not to be
-    /// told, and the middle is the touching region's centre. With @p criticalOnly, of the
-    /// critical nodes only.
+    /// told, and the middle is the touching region's centre. Among the nodes @p among names.
     double extremumOf(const std::vector<Node>& nodes, std::size_t from, std::size_t to, double side,
-                      bool criticalOnly) const;
+                      Among among) const;
 
     bool inBox(double t) const;
     double edge(double outside, double inside) const;
@@ -215,8 +222,11 @@ private:
     bool pcurveInBox(const Pcurve& pc) const;
     void addStretch(double a, double b, double tolerance);
 
-    /// The general path's flat run: the stretch [a, b] where the curve stays within the tolerance
-    /// about the run, if the separation is flat over its middle (an overlap, not a touching).
+    /// The general path's run that lies along the surface: the stretch [a, b] where the curve
+    /// stays within the tolerance about the run (its ends found by bisection on the distance),
+    /// if over it the separation keeps to a plateau near its least for more than half the stretch,
+    /// or turns three times or more (the curve following the surface): an overlap, not a touching
+    /// (Ruling 20; the constants' comments give the numbers).
     bool flatStretch(double before, double first, double last, double after, double& a, double& b,
                      double& worst) const;
     /// Where |separation| passes the tolerance between @p deep and @p shallow: the last place

@@ -93,6 +93,22 @@ constexpr double kStepRounding = 4.0 * std::numeric_limits<double>::epsilon();
 /// A root of C = S is one where Newton's method settled to this fraction of the tolerance: at a
 /// simple root it converges quadratically to the rounding of the points, far below it.
 constexpr double kRootResidual = 1e-6;
+/// A parameter this close to the end of its pair's range (relative to 1 + its size) is at the
+/// end: the rounding of a root found there.
+constexpr double kInsideRounding = 1e-12;
+/// An extremum is resolved (placed by its slope's root to this fraction of the tolerance), as
+/// measured by a central difference of the slope this far either side (relative to 1 + |t|),
+/// against the slope's rounding (a unit tangent on a unit normal, a few units in the last place).
+constexpr double kExtremumResolution = 1e-2;
+constexpr double kCurvatureStep = 1e-6;
+constexpr double kSlopeNoise = 64.0 * std::numeric_limits<double>::epsilon();
+/// Newton's method for an extremum has settled where its step moves the points by no more than
+/// this fraction of the tolerance: the extremum is then known far inside it.
+constexpr double kExtremumSettle = 1e-4;
+/// An extremum's nearest point stands no farther from the curve than the surface's nearest point
+/// by more than this fraction of the tolerance (and the rounding of the points): a critical point
+/// of the distance that is farther is not the nearest point's (the far side of a tube, a saddle).
+constexpr double kNearestAgreement = 1e-3;
 /// A 3 x 3 system whose determinant is below this fraction of the product of its columns'
 /// lengths is singular to rounding.
 constexpr double kSingular = 1e-14;
@@ -143,6 +159,13 @@ double clampTo(double x, double lo, double hi) {
 bool far(double x, const Interval& r) {
     const double w = r.max - r.min;
     return x < r.min - w || x > r.max + w;
+}
+
+/// Whether @p x lies strictly inside @p r, clear of its ends by more than the rounding of a
+/// parameter there.
+bool inside(double x, const Interval& r) {
+    const double margin = kInsideRounding * (1.0 + std::max(std::abs(r.min), std::abs(r.max)));
+    return x > r.min + margin && x < r.max - margin;
 }
 
 bool settled(double step, double at) {
@@ -570,8 +593,15 @@ private:
                 const Root found = solveCrossing(si, pi, true);
                 record(si, pi, false);
                 if (found != Root::None) continue;
-                // Newton's method did not settle in a pair that holds one crossing at most: look
-                // closer, unless it has looked closer enough.
+                // Newton's method did not settle in a pair that holds one crossing at most. Where
+                // the segment lies within the tolerance all along (beside a crossing at a grazing
+                // angle, the curve stays in the band for tol / angle), the touching rule decides
+                // its stretch from its samples; else look closer, unless it has looked closer
+                // enough.
+                if (lying(si, pi)) {
+                    record(si, pi, true);
+                    continue;
+                }
                 if (task.sinceTransversal >= kTransversalSplits) continue;
                 since = task.sinceTransversal + 1;
             } else if (lying(si, pi)) {
@@ -731,7 +761,12 @@ private:
         if (converged && best <= kRootResidual * tol_.linear) {
             f.rank = kRankCrossing;
             f.crossing = true;
-            f.transversal = transversal;
+            // The cones prove the curve passes through only inside the pair: a root at the end of
+            // the segment or the edge of the patch may be at a corner of the curve (a knot where
+            // it is only continuous) or a crease of the surface, which the pair's cones see from
+            // one side only, and where the curve may touch and not pass through.
+            f.transversal = transversal && inside(bestT, tr) && inside(bestUv.x, box.u) &&
+                            inside(bestUv.y, box.v);
             f.residual = best;
             found_.push_back(f);
             return Root::Found;
@@ -783,19 +818,91 @@ private:
             if (nurbs_ != nullptr && !s_.periodicV()) nv = clampTo(nv, vr.min, vr.max);
             if (!std::isfinite(nu) || !std::isfinite(nv)) return;
             held = nt != t + step.x || nu != u + step.y || nv != v + step.z;
-            done = settled(nt - t, t) && settled(nu - u, u) && settled(nv - v, v);
+            // Settled where the step is rounding, or where it moves the curve's point and the
+            // foot by no more than a small part of the tolerance: near a flat extremum (the
+            // separation's second derivative small) the system is ill-conditioned and its steps
+            // stall at the rounding it amplifies, well short of the rounding of the parameters.
+            const double moved = std::abs(nt - t) * cd.d1.length() +
+                                 std::abs(nu - u) * at.du.length() +
+                                 std::abs(nv - v) * at.dv.length();
+            done = (settled(nt - t, t) && settled(nu - u, u) && settled(nv - v, v)) ||
+                   moved <= kExtremumSettle * tol_.linear;
             t = nt;
             u = nu;
             v = nv;
         }
         if (!done || held) return;  // not an extremum: one held at a bound is that bound
+        // An extremum of the separation is where the curve's nearest point of the surface is the
+        // foot: Newton's method may have settled on a critical point of the distance to another
+        // part of the surface (the far side of a tube, a saddle), or wandered periods away. Its
+        // foot must be near the pair's patch, and no farther from the curve than the surface's
+        // nearest point.
+        Vec2 settledAt{u, v};
+        if (!nearPatch(settledAt, patches_[pi].patch.box)) return;
+        const Vec3 p = c_.evaluate(t);
+        const double distance = (p - s_.evaluate(settledAt.x, settledAt.y)).length();
+        double nearest = 0.0;
+        if (nurbs_ == nullptr) {
+            const auto signedD = signedDistance(s_, p);
+            if (!signedD) return;
+            nearest = std::abs(*signedD);
+        } else {
+            const Vec2 other = footNear(p, patches_[pi].patch.box);
+            nearest = (p - s_.evaluate(other.x, other.y)).length();
+        }
+        const double rounding =
+            kResolutionRounding * (1.0 + std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}));
+        if (!(distance <= nearest + kNearestAgreement * tol_.linear + rounding)) return;
+        if (!resolved(t, settledAt)) return;
         Found f;
         f.t = t;
         f.rank = kRankExtremum;
         f.critical = true;
         f.hasFoot = true;
-        f.foot = {u, v};
+        f.foot = settledAt;
         found_.push_back(f);
+    }
+
+    /// Whether the extremum at @p t (its nearest point @p uv) is resolved: placed by the root of
+    /// the separation's slope along the curve to well inside the tolerance. The slope's rounding
+    /// over the separation's second derivative there is how far the root is uncertain; at a contact
+    /// of the fourth order or more the second derivative vanishes, the extremum is level to
+    /// rounding over a stretch, and Newton's method settles anywhere in it.
+    bool resolved(double t, const Vec2& uv) const {
+        const double h = kCurvatureStep * (1.0 + std::abs(t));
+        const auto slopeAt = [&](double at) {
+            const CurveDerivatives d = c_.derivatives(at);
+            const Vec3 p = d.point;
+            Vec2 foot = uv;
+            if (nurbs_ != nullptr) {
+                const auto f = nurbs_->project(p, uv.x, uv.y);
+                foot = {f.first, f.second};
+            } else {
+                foot = s_.invert(p);
+            }
+            const Vec3 n = s_.normal(foot.x, foot.y);
+            const double speed = d.d1.length();
+            return speed > 0.0 && n.length() > 0.0 ? d.d1.dot(n) / (speed * n.length())
+                                                   : std::numeric_limits<double>::quiet_NaN();
+        };
+        const double second = (slopeAt(t + h) - slopeAt(t - h)) / (2.0 * h);
+        const double speed = c_.derivatives(t).d1.length();
+        if (!std::isfinite(second) || !(std::abs(second) > 0.0)) return false;
+        const double uncertain = kSlopeNoise / std::abs(second) * speed;
+        return uncertain <= kExtremumResolution * tol_.linear;
+    }
+
+    /// Whether the surface parameters @p uv lie near the patch's box: within its width of it in
+    /// each direction, a periodic direction taken round to the box first (and @p uv so moved).
+    bool nearPatch(Vec2& uv, const UvBox& box) const {
+        const auto near = [](double& x, const Interval& b, bool periodic, double period) {
+            const double centre = 0.5 * (b.min + b.max);
+            if (periodic && period > 0.0) x += period * std::round((centre - x) / period);
+            const double w = b.max - b.min;
+            return x >= b.min - w && x <= b.max + w;
+        };
+        return near(uv.x, box.u, s_.periodicU(), s_.uRange().max - s_.uRange().min) &&
+               near(uv.y, box.v, s_.periodicV(), s_.vRange().max - s_.vRange().min);
     }
 
     // --- the nodes -------------------------------------------------------------------------

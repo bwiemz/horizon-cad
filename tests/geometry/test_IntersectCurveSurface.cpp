@@ -1688,3 +1688,148 @@ TEST(CurveSurfaceGeneral, ATouchingAtTheBoxsEdgeMatchesTheClosedForm) {
                     "at the range's start", tally);
     EXPECT_GE(tally.touching, 3);
 }
+
+// ---- Review round 2 --------------------------------------------------------------------------
+
+TEST(CurveSurfaceGeneral, TiltedLinesAlongATorussTopMatchTheClosedForm) {
+    // A line along the top circle of a torus (a contact of the fourth order), tilted up by eps:
+    // a long, flat near-tangency, where Newton's method for the separation's extremum can settle
+    // on a critical point of the distance that is not the nearest point's (on the typed torus, by
+    // the general path), and a node measured from such a point reads the far side (on its NURBS
+    // form).
+    const ModelTolerance tol;
+    const Frame tilt = Frame::fromAxis({0.3, -0.2, 0.1}, {0.2, 0.3, 0.9}, {1, 0, 0});
+    const auto torus = std::make_shared<Torus>(tilt, 3.0, 1.0);
+    const UvBox box{{0.0, kTwoPi}, {0.0, kTwoPi}};
+    const std::shared_ptr<const NurbsSurface> nurbs = torus->toNurbs(0.0, kTwoPi, 0.0, kTwoPi);
+    int compared = 0;
+    // (eps = 0, the contact itself: too flat for any extremum to be placed inside the tolerance,
+    // both paths meet it at its centre.)
+    for (const double eps : {0.0, 1e-6, 1e-5, 1e-4}) {
+        for (const double k : {0.0, -0.5, 0.9, -1.5}) {
+            for (int i = 0; i < 8; ++i) {
+                const double a = 0.7 * i + 0.1;
+                const Vec3 radial = tilt.x * std::cos(a) + tilt.y * std::sin(a);
+                const Vec3 d = tilt.z.cross(radial) + tilt.z * eps;
+                const LineCurve line(tilt.origin + radial * 3.0 + tilt.z * (1.0 + k * tol.linear),
+                                     d * (1.0 / d.length()));
+                const std::string what = "eps " + std::to_string(eps) + " k " + std::to_string(k) +
+                                         " azimuth " + std::to_string(i);
+                const CurveSurfaceIntersection closed =
+                    intersect(line, {-2.0, 2.0}, torus, box, tol);
+                ASSERT_TRUE(closed.problem.empty()) << what << ": " << closed.problem;
+                const CurveSurfaceIntersection typed =
+                    intersect(line, {-2.0, 2.0}, torus, box, tol, generalOnly());
+                const CurveSurfaceIntersection onNurbs =
+                    intersect(line, {-2.0, 2.0}, nurbs, {nurbs->uRange(), nurbs->vRange()}, tol);
+                for (const auto* r : {&typed, &onNurbs}) {
+                    const std::string by = what + (r == &typed ? ", typed" : ", NURBS");
+                    ++compared;
+                    EXPECT_TRUE(r->problem.empty()) << by << ": " << r->problem;
+                    ASSERT_EQ(r->points.size(), closed.points.size()) << by;
+                    for (std::size_t q = 0; q < closed.points.size(); ++q) {
+                        EXPECT_EQ(r->points[q].contact, closed.points[q].contact) << by;
+                        EXPECT_LE((r->points[q].point - closed.points[q].point).length(),
+                                  tol.linear)
+                            << by << " point " << q << ": t " << r->points[q].t << " against "
+                            << closed.points[q].t;
+                    }
+                }
+            }
+        }
+    }
+    EXPECT_EQ(compared, 256);
+}
+
+TEST(CurveSurfaceGeneral, ATouchingAtAKinkOrACreaseIsATouching) {
+    // A curve with a corner that touches a surface at the corner, and a line that touches a
+    // surface's crease: the root there lies at the end of a segment or the edge of a patch, where
+    // the cones prove nothing, and the curve does not pass through.
+    const ModelTolerance tol;
+    const auto plane = std::make_shared<Plane>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}));
+    const UvBox box{{-5.0, 5.0}, {-5.0, 5.0}};
+    const auto touchesAt = [&](const CurveSurfaceIntersection& r, double t,
+                               const std::string& what) {
+        EXPECT_TRUE(r.problem.empty()) << what << ": " << r.problem;
+        ASSERT_EQ(r.points.size(), 1u) << what;
+        EXPECT_EQ(r.points[0].contact, Contact::Touching) << what;
+        EXPECT_NEAR(r.points[0].t, t, 1e-6) << what;
+        EXPECT_LE(r.points[0].tolerance, tol.linear) << what;
+    };
+    for (const double z : {0.0, 1e-9, -1e-9, 0.5 * tol.linear}) {
+        for (const double slope : {1.0, 0.1, 1e-3}) {
+            const NurbsCurve v({{-1, 0.2, z + slope}, {0.3, 0.1, z}, {1, -0.3, z + slope}},
+                               {1, 1, 1}, {0, 0, 1, 2, 2}, 1);
+            touchesAt(intersect(v, v.range(), plane, box, tol), 1.0,
+                      "a V's vertex, z " + std::to_string(z) + " slope " + std::to_string(slope));
+        }
+    }
+    // A cubic with a triple knot: a corner at t = 1, on the plane.
+    const NurbsCurve kinked({{-1, 0, 1},
+                             {-0.6, 0, 0.5},
+                             {-0.3, 0, 0.1},
+                             {0, 0, 0},
+                             {0.3, 0, 0.2},
+                             {0.7, 0, 0.6},
+                             {1, 0, 1}},
+                            {1, 1, 1, 1, 1, 1, 1}, {0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2}, 3);
+    touchesAt(intersect(kinked, kinked.range(), plane, box, tol), 1.0, "a cubic's corner");
+    // A V's vertex on a sphere.
+    const auto sphere = std::make_shared<Sphere>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 2.0);
+    const NurbsCurve onSphere({{-1, 0, 3}, {0, 0, 2}, {1, 0.5, 3}}, {1, 1, 1}, {0, 0, 1, 2, 2}, 1);
+    touchesAt(
+        intersect(onSphere, onSphere.range(), sphere, {{0.0, kTwoPi}, {-kPi / 2, kPi / 2}}, tol),
+        1.0, "a V's vertex on a sphere");
+    // A roof, degree 1 in u with its ridge at u = 1, and a line across the ridge on it, or the
+    // tolerance's half above or below.
+    const auto roof = std::make_shared<NurbsSurface>(
+        std::vector<std::vector<Vec3>>{
+            {{-1, -1, 0}, {-1, 1, 0}}, {{0, -1, 1}, {0, 1, 1}}, {{1, -1, 0}, {1, 1, 0}}},
+        std::vector<std::vector<double>>{{1, 1}, {1, 1}, {1, 1}},
+        std::vector<double>{0, 0, 1, 2, 2}, std::vector<double>{0, 0, 1, 1}, 1, 1);
+    for (const double z : {1.0, 1.0 + 0.5 * tol.linear, 1.0 - 0.5 * tol.linear}) {
+        const Vec3 d{0.3, 1.0, 0.0};
+        const LineCurve ridge({0.0, -0.3, z}, d * (1.0 / d.length()));
+        touchesAt(intersect(ridge, {-1.0, 1.0}, roof, {roof->uRange(), roof->vRange()}, tol), 0.0,
+                  "across a roof's ridge, z " + std::to_string(z));
+    }
+}
+
+TEST(CurveSurfaceGeneral, ACurveWithinTheToleranceForAStretchThenRisingIsAnOverlapThere) {
+    // A cubic along the plane z = 0 within the tolerance (about a height, wiggling) from x = 0 to
+    // about 4.4, then rising away: an overlap of that stretch, not a touching, wiggles or not.
+    const ModelTolerance tol;
+    const auto plane = std::make_shared<Plane>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}));
+    const auto patch = std::make_shared<NurbsSurface>(
+        NurbsSurface::makePlane({-5, -5, 0}, {1, 0, 0}, {0, 1, 0}, 20.0, 10.0));
+    for (const double base : {0.0, 0.3}) {
+        for (const double amplitude : {0.0, 0.01, 0.05, 0.2, 0.4}) {
+            std::vector<Vec3> points;
+            for (int i = 0; i < 40; ++i) {
+                double z = (base + (i % 2 != 0 ? amplitude : -amplitude)) * tol.linear;
+                if (i >= 20) z += 0.01 * (i - 19) * (i - 19);  // rises away
+                points.push_back({10.0 * i / 39.0, 0.0, z});
+            }
+            std::vector<double> knots(4, 0.0);
+            for (int k = 1; k < 37; ++k) knots.push_back(k);
+            for (int k = 0; k < 4; ++k) knots.push_back(37.0);
+            const NurbsCurve c(points, std::vector<double>(40, 1.0), knots, 3);
+            const std::string what =
+                "base " + std::to_string(base) + " amplitude " + std::to_string(amplitude);
+            for (const bool onNurbs : {false, true}) {
+                const CurveSurfaceIntersection r =
+                    onNurbs
+                        ? intersect(c, c.range(), patch, {patch->uRange(), patch->vRange()}, tol)
+                        : intersect(c, c.range(), plane, {{-20.0, 20.0}, {-20.0, 20.0}}, tol);
+                const std::string by = what + (onNurbs ? ", NURBS" : ", typed");
+                ASSERT_TRUE(r.problem.empty()) << by << ": " << r.problem;
+                EXPECT_TRUE(r.points.empty()) << by;
+                ASSERT_EQ(r.overlaps.size(), 1u) << by;
+                EXPECT_DOUBLE_EQ(r.overlaps[0].t0, 0.0) << by;
+                // It ends where the curve rises past the tolerance.
+                EXPECT_NEAR(r.overlaps[0].t1, 17.04, 0.01) << by;
+                EXPECT_LE(r.overlaps[0].tolerance, tol.linear) << by;
+            }
+        }
+    }
+}

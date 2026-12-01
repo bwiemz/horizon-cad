@@ -127,17 +127,24 @@ struct CurveCurveIntersection {
 ///
 /// The points come in increasing t. A point is where the curve crosses the surface, or, by the
 /// touching rule of the library (the curve comes within @p tol.linear of the surface without
-/// crossing, or crosses and comes back within it: one point, at the nearest approach), touches
-/// it. A point outside the box is dropped (with a margin of @p tol.linear over the surface's
-/// speed at the box's edges, a point inside it being put on the edge). A curve that lies on the
-/// surface over a stretch (within @p tol.linear all along it) is an overlap, cut to the range and
-/// the box (several pieces where the box's window is unwrapped), each with its pcurve.
+/// crossing, or crosses and comes back within it: one point, at the extremum of the separation
+/// there, or at the centre of the stretch where a contact is too flat to resolve one), touches it.
+/// A curve that stays within @p tol.linear of the surface is an overlap: all along its range, or
+/// over a stretch where the separation keeps near its least for more than half of it or wiggles
+/// (turns three times or more), the stretch's ends found by bisection on the distance. Contact
+/// and overlaps are decided on the surface as far as it extends (a typed surface everywhere, a
+/// NURBS surface over its domain), then cut to the box: a point outside it is dropped (with a
+/// margin of @p tol.linear over the surface's speed at the box's edges, a point inside it being
+/// put on the edge), and an overlap is cut to the box and to a NURBS surface's edge (several
+/// pieces where the box's window is unwrapped), each with its pcurve.
 ///
 /// A line, circle or ellipse against a Plane, Cylinder, Cone, Sphere or Torus is solved in closed
 /// form (the surface's implicit equation in its frame, substituted into the curve's rational
-/// form, its real roots found). Any other pair, or any pair under Options::closedForms = false
-/// before the general path exists, sets @c problem to "no closed form for <curve> and <surface>".
-/// A torus whose tube reaches its axis is refused. Nothing throws.
+/// form, its real roots found). Every other pair, and every pair under Options::closedForms =
+/// false, takes the general path: curve segments against surface patches by subdivision (each
+/// exact by toNurbs), Newton's method on (t, u, v), and the same touching rule. Work is bounded:
+/// a ceiling reached sets @c problem and keeps what was found. A torus whose tube reaches its
+/// axis is refused, as is a NURBS of degree past 32. Nothing throws.
 CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
                                    std::shared_ptr<const Surface> s, const UvBox& box,
                                    const math::ModelTolerance& tol, const Options& options = {});
