@@ -852,18 +852,21 @@ void Pair::overlap(double a, double b, double /*tolerance*/) {
         kTo = static_cast<long>(std::ceil((hi - rb_.min) / bPeriod_));
     }
     const double rounding = kNodeMerge * (1.0 + std::max(std::abs(lo), std::abs(hi)));
-    bool any = false;
+    // The pieces of the stretch in each window, in order along it: A's [ta, tb], B's [w0, w1]
+    // (unwrapped) and the window's shift.
+    struct Piece {
+        double ta, tb, w0, w1, shift;
+        bool shortPiece;
+    };
+    std::vector<Piece> pieces;
     for (long k = kFrom; k <= kTo; ++k) {
         const double shift = bPeriod_ * static_cast<double>(k);
         const double w0 = std::max(lo, rb_.min + shift);
         const double w1 = std::min(hi, rb_.max + shift);
         if (!(w1 - w0 > rounding)) continue;
-        any = true;
         double ta = w0 == lo ? (forward ? a : b) : where(w0);
         double tb = w1 == hi ? (forward ? b : a) : where(w1);
         if (ta > tb) std::swap(ta, tb);
-        const double sa = std::clamp(w0 - shift, rb_.min, rb_.max);
-        const double sb = std::clamp(w1 - shift, rb_.min, rb_.max);
         // Its length in space: a piece no longer than the tolerance is a point.
         double length = 0.0;
         Vec3 prev = c_.evaluate(ta);
@@ -872,17 +875,56 @@ void Pair::overlap(double a, double b, double /*tolerance*/) {
             length += (q - prev).length();
             prev = q;
         }
+        pieces.push_back({ta, tb, w0, w1, shift, !(length > tol_.linear)});
+    }
+    // A whole turn of B has no ends: its seam cuts the stretch, and a piece it cuts off no longer
+    // than the tolerance joins the piece beside it along the stretch (A runs on through the seam
+    // with B), never a point. Its stretch of A goes to that piece; B's points over it are within
+    // the tolerance of the seam, which ends that piece's stretch of B.
+    if (bClosedTurn() && pieces.size() > 1) {
+        std::vector<Piece> joined;
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            const Piece& piece = pieces[i];
+            if (piece.shortPiece) {
+                Piece* into = nullptr;
+                if (!joined.empty() && !joined.back().shortPiece) {
+                    into = &joined.back();
+                } else if (i + 1 < pieces.size() && !pieces[i + 1].shortPiece) {
+                    into = &pieces[i + 1];
+                }
+                if (into != nullptr) {
+                    into->ta = std::min(into->ta, piece.ta);
+                    into->tb = std::max(into->tb, piece.tb);
+                    continue;
+                }
+            }
+            joined.push_back(piece);
+        }
+        pieces = std::move(joined);
+    }
+    const bool any = !pieces.empty();
+    for (const Piece& piece : pieces) {
+        const double ta = piece.ta;
+        const double tb = piece.tb;
+        const double w0 = piece.w0;
+        const double w1 = piece.w1;
+        const double shift = piece.shift;
+        const double sa = std::clamp(w0 - shift, rb_.min, rb_.max);
+        const double sb = std::clamp(w1 - shift, rb_.min, rb_.max);
         const double mid = 0.5 * (ta + tb);
-        if (!(length > tol_.linear)) {
+        if (piece.shortPiece) {
             emit(mid, std::clamp(alongNear(mid, 0.5 * (w0 + w1)) - shift, rb_.min, rb_.max),
                  Contact::Crossing);
             continue;
         }
-        // Its tolerance: the gap between the two along it, at samples and the peaks between.
+        // Its tolerance: the gap between the two along it, at samples and the peaks between (B's
+        // point round a whole turn wherever it falls, a piece joined across the seam's too).
         std::vector<double> at(kOverlapMeasures);
         std::vector<double> gaps(kOverlapMeasures);
+        const bool wholeTurn = bClosedTurn();
         const auto gapAt = [&](double t) {
-            const double s = std::clamp(alongNear(t, 0.5 * (w0 + w1)) - shift, rb_.min, rb_.max);
+            const double along = alongNear(t, 0.5 * (w0 + w1)) - shift;
+            const double s = wholeTurn ? along : std::clamp(along, rb_.min, rb_.max);
             return (c_.evaluate(t) - b_.evaluate(s)).length();
         };
         double worst = 0.0;

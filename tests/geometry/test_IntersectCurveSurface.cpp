@@ -2400,3 +2400,81 @@ TEST(CurveSurfaceGeneral, AClosedNurbsCurveTouchingAtItsSeamIsOnePoint) {
     }
     EXPECT_EQ(touching, 9 * 2 * 2 * 2 * 2);
 }
+
+TEST(CurveSurfaceGeneral, AFlatTouchingIsTheSamePointHoweverTheCurveIsParametrised) {
+    // Review round 2, Ruling 30 (pflat2): a touching too flat to place at its extremum is met at
+    // the centre of its stretch in the band in space (bandCentre), the rule curve/curve has too,
+    // never at the middle of the curve's parameters there. An ellipse against the cylinder whose
+    // section is its osculating circle at its major vertex (contact of the fourth order), the
+    // cylinder moved k tolerances, on both paths and the ellipse as a NURBS over a range
+    // asymmetric about the vertex; a quartic NURBS y = x^4 + k tol against a plane through its
+    // tangent, and the same curve reweighted (weights c^i: the same points, another parameter).
+    // One Touching each, all at one point within the tolerance.
+    const ModelTolerance tol;
+    for (const double rot : {0.0, 0.7, 2.1}) {
+        const Frame base = Frame::fromAxis({0.3, -0.2, 0.4}, Vec3{0.2, -0.3, 1.0},
+                                           {std::cos(rot), std::sin(rot), 0.0});
+        for (const double k : {0.0, 0.5, -0.5, 0.9}) {
+            const EllipseCurve e(base, 2.0, 1.0);
+            Frame fc = base;
+            fc.origin = base.origin + base.x * (1.5 + k * tol.linear);
+            const auto cylinder = std::make_shared<Cylinder>(fc, 0.5);
+            const UvBox box{{-kPi, kPi}, {-5.0, 5.0}};
+            const Interval re{-0.9, 0.4};
+            const auto en = e.toNurbs(re.min, re.max);
+            const std::string what =
+                "ellipse rot " + std::to_string(rot) + " k " + std::to_string(k);
+            const CurveSurfaceIntersection typed = intersect(e, re, cylinder, box, tol);
+            ASSERT_TRUE(typed.problem.empty()) << what << ": " << typed.problem;
+            ASSERT_EQ(typed.points.size(), 1u) << what;
+            EXPECT_EQ(typed.points[0].contact, Contact::Touching) << what;
+            int form = 0;
+            for (const CurveSurfaceIntersection& r :
+                 {intersect(e, re, cylinder, box, tol, generalOnly()),
+                  intersect(*en, en->range(), cylinder, box, tol)}) {
+                ++form;
+                EXPECT_TRUE(r.problem.empty()) << what << " form " << form << ": " << r.problem;
+                ASSERT_EQ(r.points.size(), 1u) << what << " form " << form;
+                EXPECT_EQ(r.points[0].contact, Contact::Touching) << what << " form " << form;
+                EXPECT_LE((r.points[0].point - typed.points[0].point).length(), tol.linear)
+                    << what << " form " << form;
+            }
+        }
+        Frame fp;
+        fp.origin = base.origin;
+        fp.x = base.x;
+        fp.y = base.z;
+        fp.z = base.x.cross(base.z);
+        const auto plane = std::make_shared<Plane>(fp);
+        const UvBox planeBox{{-10.0, 10.0}, {-10.0, 10.0}};
+        for (const double k : {0.0, 0.5, -0.5}) {
+            const double ys[5] = {1.0, -1.0, 1.0, -1.0, 1.0};
+            const auto quartic = [&](double c) {
+                std::vector<Vec3> cp;
+                std::vector<double> w;
+                for (int i = 0; i < 5; ++i) {
+                    cp.push_back(base.origin + base.x * (-1.0 + 0.5 * i) +
+                                 base.y * (ys[i] + k * tol.linear));
+                    w.push_back(std::pow(c, static_cast<double>(i)));
+                }
+                return NurbsCurve(cp, w, {0, 0, 0, 0, 0, 1, 1, 1, 1, 1}, 4);
+            };
+            const NurbsCurve q = quartic(1.0);
+            const std::string what =
+                "quartic rot " + std::to_string(rot) + " k " + std::to_string(k);
+            const CurveSurfaceIntersection first = intersect(q, {0.0, 1.0}, plane, planeBox, tol);
+            ASSERT_TRUE(first.problem.empty()) << what << ": " << first.problem;
+            ASSERT_EQ(first.points.size(), 1u) << what;
+            EXPECT_EQ(first.points[0].contact, Contact::Touching) << what;
+            for (const double cw : {2.0, 0.6}) {
+                const NurbsCurve qw = quartic(cw);
+                const CurveSurfaceIntersection r = intersect(qw, {0.0, 1.0}, plane, planeBox, tol);
+                EXPECT_TRUE(r.problem.empty()) << what << " c " << cw << ": " << r.problem;
+                ASSERT_EQ(r.points.size(), 1u) << what << " c " << cw;
+                EXPECT_EQ(r.points[0].contact, Contact::Touching) << what << " c " << cw;
+                EXPECT_LE((r.points[0].point - first.points[0].point).length(), tol.linear)
+                    << what << " c " << cw;
+            }
+        }
+    }
+}

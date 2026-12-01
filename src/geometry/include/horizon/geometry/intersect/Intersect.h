@@ -129,7 +129,8 @@ struct CurveCurveIntersection {
 /// The points come in increasing t. A point is where the curve crosses the surface, or, by the
 /// touching rule of the library (the curve comes within @p tol.linear of the surface without
 /// crossing, or crosses and comes back within it: one point, at the extremum of the separation
-/// there, or at the centre of the stretch where a contact is too flat to resolve one), touches it.
+/// there, or at the centre in space of the stretch where a contact is too flat to resolve one: the
+/// same point however the curve is parametrised), touches it.
 /// Where the range ends within @p tol.linear of the surface, the curve meets it at its end, a
 /// crossing, unless the separation has its extremum inside the range and nearer the surface than
 /// the end: then a touching there by the same rule. A whole turn of a closed curve is met across
@@ -175,13 +176,16 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
 ///   the separation in that plane, signed by the side of B it is on, and the library's touching
 ///   rule: a crossing where it changes sign, and one touching point where A crosses B and comes
 ///   back within @p tol.linear, or comes within it without crossing (at the extremum of the
-///   separation, or at the centre of a stretch too flat to resolve one).
+///   separation, or at the centre in space of a stretch too flat to resolve one: in 2D, in the
+///   plane's own coordinates).
 /// - Curves in no common plane are a distance apart, without side: each stretch within the
 ///   tolerance is one point, a crossing where their tangents at the nearest approach are
 ///   transversal and a touching where they are tangent there (curvesTangent, in the library's
 ///   CurveCurve.h, gives the one measure, from the angle, the curvatures and the distance), placed
 ///   at that nearest approach, or, where it is too flat to place, at the centre of the stretch in
 ///   space (the middle of its two ends: the same point however the curves are parametrised).
+///   Where the curves meet in the stretch, the point is where they meet, or, where they meet
+///   twice or more (a dip through and back), at the middle in space of the first and the last.
 /// Where a range ends within the tolerance of the other curve the meeting is at its end, a
 /// crossing (one side cannot show a touch), unless the curves come nearer inside it: one rule for
 /// either curve's range (B's run there decided with B walking). A whole turn of a closed
@@ -190,7 +194,9 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
 /// A stretch where the curves stay within @p tol.linear of each other (all along, or where the
 /// separation keeps near its least for more than half the stretch, or wiggles) is an overlap, its
 /// ends found by bisection on the distance and cut to both ranges, @c sameDirection from the
-/// tangents; one no longer than the tolerance is a point.
+/// tangents; one no longer than the tolerance is a point. A whole turn of a closed curve cuts an
+/// overlap at its seam into two; a piece so cut off no longer than the tolerance joins the other,
+/// never a point.
 ///
 /// A line, circle or ellipse against a line, circle or ellipse is solved in closed form (A's
 /// rational form substituted into B's equation, in their plane, or into the distance from a line

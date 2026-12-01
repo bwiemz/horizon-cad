@@ -191,10 +191,10 @@ private:
     void generalRuns(const std::vector<Node>& nodes, const std::vector<char>& band,
                      std::vector<Raw>& found);
     /// The runs of a separation with no side, both paths' (unsignedRuns' header in
-    /// TouchingRule.cpp): each run one point, at its nearest approach, its contact from
-    /// unsignedContact; one the range starts or ends in a crossing at the range's end where the
-    /// end is its nearest approach; one that lies flat along the other operand an overlap (on the
-    /// general path, as in generalRuns).
+    /// TouchingRule.cpp): each run one point, where the curves meet in it or else at its nearest
+    /// approach (approachOf), its contact from unsignedContact; one the range starts or ends in a
+    /// crossing at the range's end where the end is its nearest approach; one that lies flat
+    /// along the other operand an overlap (on the general path, as in generalRuns).
     void unsignedRuns(const std::vector<Node>& nodes, const std::vector<char>& band, bool general,
                       std::vector<Raw>& found);
     /// The nearest approach of the nodes [from, to) of @p ns, where the separation has no side:
@@ -205,13 +205,39 @@ private:
     /// Whether the curves pass through each other at @p t (a distance within kMeeting of the
     /// tolerance): a root, placed as it is; an extremum is placed only where it can be.
     bool met(double t) const;
+    /// Where the curves meet (met) in [lo, hi], a run's stretch in the band, where the separation
+    /// has no side, in increasing t: the distance's least about each of kMeetingSamples even
+    /// places where it is least among them, by golden section, those that meet kept, one within
+    /// the tolerance of the last in space being that one. The same search on both paths, of the
+    /// band alone: where two curves cross at the small angle theta, every place within kMeeting
+    /// of the tolerance reads as met along a stretch kMeeting tol / theta long (many tolerances
+    /// at theta = 1e-5), and a path's own nodes there are wherever it found them.
+    std::vector<double> meetingsIn(double lo, double hi) const;
+    /// A run's nearest approach where the separation has no side, and where its point is placed.
+    struct Approach {
+        double nearest = 0.0;  ///< the nearest approach (the meeting nearest, where it meets)
+        double at = 0.0;       ///< where the point is placed
+        double least = 0.0;    ///< the distance at the nearest approach
+        Contact contact = Contact::Crossing;
+    };
+    /// The approach of the run of @p ns [from, to), its stretch in the band from @p edgeA to
+    /// @p edgeB (the one decision of unsignedRuns and unsignedEnd, both paths'): where the curves
+    /// meet in the stretch (meetingsIn), at the meeting, or where they meet twice or more (a dip
+    /// through and back) at the middle in space of the first and the last (bandCentre), a
+    /// touching where they meet tangent anywhere (unsignedContact); else at the nodes' nearest
+    /// approach (nearestApproach), placed by placedApproach, its contact decided there.
+    Approach approachOf(const std::vector<Node>& ns, std::size_t from, std::size_t to, Among among,
+                        double edgeA, double edgeB) const;
     /// Where a meeting whose nearest approach is @p t is placed, where the separation has no side:
     /// at @p t where the curves meet there or its extremum can be placed (placeable), else at the
     /// centre of the run's stretch in the band, from @p edgeA to @p edgeB (bandCentre). Its
     /// contact is decided at @p t either way (Ruling 28).
     double placedApproach(double t, double edgeA, double edgeB) const;
     /// The centre of a stretch of the curve from @p a to @p b in space: its point nearest the
-    /// middle of the two ends, the same point however the curve is parametrised (Ruling 28).
+    /// middle of the two ends, the same point however the curve is parametrised (Ruling 28). The
+    /// one place every rule puts a point it cannot put at an extremum (Ruling 30): the signed
+    /// rule's touching too flat to place (touchingAt, endRun, the general path's runs), and the
+    /// rule in space's nearest approach; in 2D the middle in the plane's own coordinates.
     double bandCentre(double a, double b) const;
     /// The point of a run [from, to) the range starts (@p end 0) or ends (@p end the last node)
     /// in, where the separation has no side: a crossing at the end where that is the run's
@@ -235,8 +261,8 @@ private:
     /// says so), or where the end is nearer the surface than the extremum by more than the
     /// rounding; else the touching an inner run's is (touchingAt): the extremum (of the nodes
     /// @p among names, or from the end), polished in (@p lo, @p hi), where it can be placed, else
-    /// the centre of the run's stretch in the band, [@p inA, @p inB], which the range's end bounds
-    /// on its side.
+    /// the centre in space of the run's stretch in the band, [@p inA, @p inB], which the range's
+    /// end bounds on its side (bandCentre).
     Raw endRun(const std::vector<Node>& nodes, std::size_t from, std::size_t to, std::size_t end,
                double side, Among among, double lo, double hi, double inA, double inB) const;
     /// A closed turn's run across its range's two ends, the inner run it is: the nodes from the
@@ -267,8 +293,8 @@ private:
                       Among among) const;
     /// The touching point of the run between the deep nodes @p a and @p b (both paths'): the
     /// extremum of the nodes @p among names (extremumOf), polished to the separation's own, where
-    /// it can be placed (placeable); else the centre of the run's stretch in the band, from
-    /// @p inA to @p inB.
+    /// it can be placed (placeable); else the centre in space of the run's stretch in the band,
+    /// from @p inA to @p inB (bandCentre: the same point however the curve is parametrised).
     double touchingAt(const std::vector<Node>& nodes, std::size_t a, std::size_t b, double side,
                       Among among, double inA, double inB) const;
 

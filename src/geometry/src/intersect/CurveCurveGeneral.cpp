@@ -101,6 +101,10 @@ constexpr int kCriticalSamples = 8;
 /// The points of a segment of B (evenly in its range) the nearest of which a projection onto a
 /// NURBS B starts from.
 constexpr int kFootSamples = 9;
+/// A nearest point of B is square to B there: its offset's cosine with B's tangent within this.
+/// One that is not lies at a corner of B (a closed curve's seam, a knot of full multiplicity) or
+/// at its end, where Newton's method stops and the nearest point may lie on the other side.
+constexpr double kSquareFoot = 1e-6;
 /// A line B is searched as far as A comes near it: over the parameters of A's control net's box,
 /// widened by this many tolerances.
 constexpr double kReachMargin = 2.0;
@@ -221,7 +225,7 @@ class General : public Pair {
 public:
     General(const Curve3& a, Interval ra, const Curve3& b, Interval rb,
             const math::ModelTolerance& tol, const CommonPlane& plane, CurveCurveIntersection& out)
-        : Pair(a, ra, b, rb, tol, plane, out), nurbsB_(nurbsOf(b)) {}
+        : Pair(a, ra, b, rb, tol, plane, out), nurbsB_(nurbsOf(b)), cornersB_(cornersOf()) {}
 
     void run() {
         if (!validateRange() || !validateOperands()) return;
@@ -288,6 +292,41 @@ private:
 
     // --- the separation --------------------------------------------------------------------
 
+    /// cornersB_'s: a NURBS B's knots inside its domain of full multiplicity (its degree or
+    /// more), and a closed B's seam.
+    std::vector<double> cornersOf() const {
+        std::vector<double> corners;
+        if (nurbsB_ == nullptr) return corners;
+        if (bPeriodic_) corners.push_back(bDomain_.min);
+        const std::vector<double>& knots = nurbsB_->knots();
+        const auto degree = static_cast<std::size_t>(std::max(nurbsB_->degree(), 1));
+        for (std::size_t i = 0; i < knots.size();) {
+            std::size_t j = i;
+            while (j < knots.size() && knots[j] == knots[i]) ++j;
+            if (j - i >= degree && knots[i] > bDomain_.min && knots[i] < bDomain_.max) {
+                corners.push_back(knots[i]);
+            }
+            i = j;
+        }
+        return corners;
+    }
+
+    /// Whether a corner of B (cornersB_, round a closed B) lies in [lo, hi].
+    bool cornerIn(double lo, double hi) const {
+        if (cornersB_.empty() || !std::isfinite(lo) || !std::isfinite(hi)) return false;
+        const auto any = [&](double from, double to) {
+            const auto it = std::lower_bound(cornersB_.begin(), cornersB_.end(), from);
+            return it != cornersB_.end() && *it <= to;
+        };
+        if (!(bPeriodic_ && bPeriod_ > 0.0)) return any(lo, hi);
+        if (hi - lo >= bPeriod_) return true;
+        const double shift = bPeriod_ * std::floor((lo - bDomain_.min) / bPeriod_);
+        const double from = lo - shift;
+        const double to = hi - shift;
+        return any(from, std::min(to, bDomain_.max)) ||
+               (to >= bDomain_.max && any(bDomain_.min, to - bPeriod_));
+    }
+
     /// The separation of A's point at @p t, a NURBS B's measured from @p hint.
     Measured separation(double t, double hint) const {
         Measured m;
@@ -296,21 +335,95 @@ private:
         return m;
     }
 
-    /// The parameter to measure a NURBS B's separation at @p t from: its nearest node's. A t past
-    /// a closed turn's end (a run across its seam) is the point a period round.
-    double hintFor(double t) const {
+    /// The feet of the nodes either side of @p t, to measure a NURBS B's separation there from:
+    /// the nearer node's first, the other's second (one node's twice, at the ends). A t past a
+    /// closed turn's end (a run across its seam) is the point a period round.
+    std::pair<double, double> hintsFor(double t) const {
         if (closedTurn()) {
             if (t < t0_) t += period();
             if (t > t1_) t -= period();
         }
-        if (feet_.empty()) return b_.closestParameter(c_.evaluate(t));
+        if (feet_.empty()) {
+            const double s = b_.closestParameter(c_.evaluate(t));
+            return {s, s};
+        }
         const auto after = std::lower_bound(
             feet_.begin(), feet_.end(), t,
             [](const std::pair<double, double>& f, double x) { return f.first < x; });
-        if (after == feet_.end()) return feet_.back().second;
-        if (after == feet_.begin()) return after->second;
+        if (after == feet_.end()) return {feet_.back().second, feet_.back().second};
+        if (after == feet_.begin()) return {after->second, after->second};
         const auto before = after - 1;
-        return t - before->first <= after->first - t ? before->second : after->second;
+        if (t - before->first <= after->first - t) return {before->second, after->second};
+        return {after->second, before->second};
+    }
+
+    /// A NURBS B's nearest point to A's point at @p t, projected from the nearer node's foot of
+    /// @p hints, and checked: B's nearest point moves along B as A's moves along A, so between
+    /// two nodes it lies between their feet (round a closed B, along the shorter way) unless it
+    /// jumps between them, and it is square to B (kSquareFoot) unless it is at a corner of B.
+    /// Where it is not both, or a corner of B (cornersB_: a closed B's seam among them) lies
+    /// between the two feet, B's nearest point between them is found too (nearestBetween), and
+    /// the nearer of the two kept. (Across a closed curve's seam the nearer node's foot can lie
+    /// beyond a corner of B from the point, and the projection descend to a nearest point of the
+    /// corner's far side, or to one at the corner itself: 1.2 tolerances to 0.11 off along a
+    /// loop within half a tolerance of B, nearer than the other node's foot itself, and square
+    /// to B there; Newton's method from that foot, or from B's points between, steps over the
+    /// corner too.)
+    double footFrom(double t, std::pair<double, double> hints) const {
+        const Vec3 p = c_.evaluate(t);
+        const double s = projectOnB(p, hints.first);
+        if (hints.second == hints.first || !std::isfinite(s)) return s;
+        const CurveDerivatives d = b_.derivatives(s);
+        const Vec3 off = d.point - p;
+        const bool square = std::abs(off.dot(d.d1)) <= kSquareFoot * off.length() * d.d1.length();
+        double other = hints.second;
+        double at = s;
+        if (bPeriodic_ && bPeriod_ > 0.0) {
+            other += bPeriod_ * std::round((hints.first - other) / bPeriod_);
+            at += bPeriod_ * std::round((hints.first - at) / bPeriod_);
+        }
+        const double lo = std::min(hints.first, other);
+        const double hi = std::max(hints.first, other);
+        const double slack = kNodeMerge * (1.0 + std::abs(lo) + std::abs(hi));
+        if (square && at >= lo - slack && at <= hi + slack && !cornerIn(lo - slack, hi + slack)) {
+            return s;
+        }
+        const double again = nearestBetween(p, lo, hi);
+        const auto apartFrom = [&](double x) {
+            const double d = (b_.evaluate(x) - p).length();
+            return std::isfinite(d) ? d : std::numeric_limits<double>::infinity();
+        };
+        return apartFrom(again) < apartFrom(s) ? again : s;
+    }
+
+    /// B's nearest point to @p p in [lo, hi]: golden section on the distance (unimodal between
+    /// two neighbouring nodes' feet, across a corner of B too, where Newton's method can step
+    /// over it), then Newton's method held to [lo, hi].
+    double nearestBetween(const Vec3& p, double lo, double hi) const {
+        const auto dist2 = [&](double x) { return (b_.evaluate(x) - p).lengthSquared(); };
+        const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
+        double a = lo;
+        double b = hi;
+        double x1 = b - golden * (b - a);
+        double x2 = a + golden * (b - a);
+        double f1 = dist2(x1);
+        double f2 = dist2(x2);
+        for (int k = 0; k < kBisectionRounds && x2 > x1; ++k) {
+            if (f1 <= f2) {
+                b = x2;
+                x2 = x1;
+                f2 = f1;
+                x1 = b - golden * (b - a);
+                f1 = dist2(x1);
+            } else {
+                a = x1;
+                x1 = x2;
+                f1 = f2;
+                x2 = a + golden * (b - a);
+                f2 = dist2(x2);
+            }
+        }
+        return nearestOn(b_, p, 0.5 * (a + b), lo, hi);
     }
 
     /// The nearest point of B's segment's few points to @p p, projected onto B.
@@ -348,7 +461,7 @@ private:
 
     double footOf(double t) const override {
         if (nurbsB_ == nullptr) return Pair::footOf(t);
-        return projectOnB(c_.evaluate(t), hintFor(t));
+        return footFrom(t, hintsFor(t));
     }
 
     // --- subdivision -----------------------------------------------------------------------
@@ -870,20 +983,32 @@ private:
         std::vector<Measured> measured(kept.size());
         for (std::size_t i = 0; i < kept.size(); ++i) {
             const Found& f = kept[i];
-            measured[i] = separation(f.t, f.hasFoot ? f.foot : hintFor(f.t));
+            if (f.hasFoot || nurbsB_ == nullptr) {
+                measured[i] = separation(f.t, f.foot);
+            } else {
+                measured[i].foot = footFrom(f.t, hintsFor(f.t));
+                measured[i].value = separationAt(f.t, measured[i].foot);
+            }
         }
-        if (nurbsB_ != nullptr) {
+        if (nurbsB_ != nullptr && kept.size() > 1) {
             // Never trust a far foot: a node's nearest point came from the first pair that
             // finished it, whose segment of B may be beside the curve rather than under it (a
             // node of a curve within half a tolerance of B read 0.7 apart). Each is projected
             // again from its neighbours' feet, forwards then back, and the nearest point of B
-            // kept: within a run the neighbours' feet are a hair away.
+            // kept: within a run the neighbours' feet are a hair away. A closed turn's first and
+            // last nodes are one point, each the other's neighbour's neighbour across the seam:
+            // the sweeps start there with the node beyond it (a foot taken from the seam's other
+            // side may lie beyond a corner of B).
             const auto nearer = [&](std::size_t i, double hint) {
                 const Measured m = separation(kept[i].t, hint);
                 if (apart(kept[i].t, m.foot) < apart(kept[i].t, measured[i].foot)) measured[i] = m;
             };
-            for (std::size_t i = 1; i < kept.size(); ++i) nearer(i, measured[i - 1].foot);
-            for (std::size_t i = kept.size(); i-- > 1;) nearer(i - 1, measured[i].foot);
+            const std::size_t n = kept.size();
+            const bool wrapped = closedTurn() && n > 2;
+            if (wrapped) nearer(0, measured[n - 2].foot);
+            for (std::size_t i = 1; i < n; ++i) nearer(i, measured[i - 1].foot);
+            if (wrapped) nearer(n - 1, measured[1].foot);
+            for (std::size_t i = n; i-- > 1;) nearer(i - 1, measured[i].foot);
         }
         std::vector<Node> out;
         out.reserve(kept.size());
@@ -918,6 +1043,9 @@ private:
     /// B's NURBS, where B is one (or an intersection curve's fit): its separation is projected
     /// from hints.
     const NurbsCurve* nurbsB_;
+    /// A NURBS B's corners, in increasing parameter: its knots inside its domain of multiplicity
+    /// its degree or more (where it may turn sharply), and a closed B's seam (its domain's start).
+    std::vector<double> cornersB_;
     /// The model's resolution: the tolerance, or the operands' rounding where that is larger.
     double resolution_ = 0.0;
     std::vector<SegNode> segsA_;
