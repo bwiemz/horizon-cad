@@ -80,9 +80,10 @@ constexpr double kFlatSpread = 1.0 / 64.0;
 constexpr double kFlatHeadroom = 1.0 / 16.0;
 /// Samples over a run's middle half for its flatness, and over its whole for its worst distance.
 constexpr int kFlatSamples = 33;
-/// Rounds of golden section for a run's nearest approach: the bracket shrinks by 0.618 a round, so
-/// 80 rounds take any bracket to the rounding of t.
-constexpr int kGoldenRounds = 80;
+/// The rounding of a separation, in units of the larger coordinate of the point it is measured
+/// at: a few units in the last place of each of the sums it is made of. Critical points whose
+/// separations are within it of each other cannot be told apart.
+constexpr double kSeparationRounding = 64.0 * std::numeric_limits<double>::epsilon();
 
 }  // namespace
 
@@ -178,8 +179,32 @@ bool Placer::placeUv(const Vec2& uv, Vec2& out) const {
 bool Placer::placeExactly(const Vec3& p, Vec2& out) const {
     const Vec2 uv = s_.invert(p);
     if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return false;
-    return fit(uv.x, box_.u, periodU_, periodOfU_, rounding(box_.u), out.x) &&
-           fit(uv.y, box_.v, periodV_, periodOfV_, rounding(box_.v), out.y);
+    if (!fit(uv.x, box_.u, periodU_, periodOfU_, rounding(box_.u), out.x) ||
+        !fit(uv.y, box_.v, periodV_, periodOfV_, rounding(box_.v), out.y)) {
+        return false;
+    }
+    // A NURBS surface ends at its domain's edge where it does not close: a point past the edge
+    // has its nearest point on the edge, off to the side rather than under it, and is not on the
+    // face, however near.
+    if (s_.kind() == SurfaceKind::Nurbs && besideEdge(p, uv)) return false;
+    return true;
+}
+
+bool Placer::besideEdge(const Vec3& p, const Vec2& uv) const {
+    const Interval ur = s_.uRange();
+    const Interval vr = s_.vRange();
+    const bool onEdge =
+        (!periodU_ && (uv.x <= ur.min + rounding(ur) || uv.x >= ur.max - rounding(ur))) ||
+        (!periodV_ && (uv.y <= vr.min + rounding(vr) || uv.y >= vr.max - rounding(vr)));
+    if (!onEdge) return false;
+    const SurfaceDerivatives d = s_.derivatives(uv.x, uv.y);
+    const Vec3 n = d.du.cross(d.dv);
+    const double nl = n.length();
+    if (!(nl > 0.0)) return false;
+    const Vec3 off = p - d.point;
+    const Vec3 sideways = off - n * (off.dot(n) / (nl * nl));
+    const double scale = 1.0 + std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+    return sideways.length() > kParameterRounding * scale;
 }
 
 double Placer::speedU(const Vec2& uv) const {
@@ -345,7 +370,7 @@ double Classifier::crossing(double a, double b, double va) const {
     return std::abs(sd(lo)) <= std::abs(sd(hi)) ? lo : hi;
 }
 
-double Classifier::bandEdge(double deep, double shallow) const {
+double Classifier::bandEdge(double deep, double shallow, double* outside) const {
     // |separation| <= tol at `shallow`, above it at `deep`: the last place inside the band.
     for (int i = 0; i < kBisectionRounds; ++i) {
         const double mid = 0.5 * (deep + shallow);
@@ -356,36 +381,8 @@ double Classifier::bandEdge(double deep, double shallow) const {
             deep = mid;
         }
     }
+    if (outside != nullptr) *outside = deep;
     return shallow;
-}
-
-double Classifier::nearestBetween(double a, double b, double side) const {
-    // The least side * separation on [a, b] by golden section (a run's dip has one).
-    const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
-    const auto f = [&](double t) { return side * sd(t); };
-    double lo = a;
-    double hi = b;
-    double x1 = hi - golden * (hi - lo);
-    double x2 = lo + golden * (hi - lo);
-    double f1 = f(x1);
-    double f2 = f(x2);
-    for (int i = 0; i < kGoldenRounds && hi - lo > 0.0; ++i) {
-        if (f1 <= f2) {
-            hi = x2;
-            x2 = x1;
-            f2 = f1;
-            x1 = hi - golden * (hi - lo);
-            f1 = f(x1);
-        } else {
-            lo = x1;
-            x1 = x2;
-            f1 = f2;
-            x2 = lo + golden * (hi - lo);
-            f2 = f(x2);
-        }
-        if (x1 >= x2) break;
-    }
-    return f1 <= f2 ? x1 : x2;
 }
 
 bool Classifier::flatStretch(double before, double first, double last, double after, double& a,
@@ -417,7 +414,7 @@ bool Classifier::flatStretch(double before, double first, double last, double af
            hi - lo <= kFlatSpread * depth;
 }
 
-void Classifier::classify(std::vector<Node> nodes, bool general) {
+void Classifier::classify(const std::vector<Node>& nodes, bool general) {
     const std::size_t n = nodes.size();
     for (const Node& node : nodes) {
         if (!std::isfinite(node.value)) {
@@ -425,68 +422,67 @@ void Classifier::classify(std::vector<Node> nodes, bool general) {
             return;
         }
     }
-    const auto value = [&](std::size_t i) { return nodes[i].value; };
-    const auto shallow = [&](std::size_t i) { return std::abs(value(i)) <= tol_.linear; };
-
+    // The curve stays within the tolerance of the surface all along: it lies on it.
     bool allShallow = true;
     double worst = 0.0;
-    for (std::size_t i = 0; i < n; ++i) {
-        allShallow = allShallow && shallow(i);
-        worst = std::max(worst, std::abs(value(i)));
+    for (const Node& node : nodes) {
+        allShallow = allShallow && std::abs(node.value) <= tol_.linear;
+        worst = std::max(worst, std::abs(node.value));
     }
     if (allShallow && n > 1) {
-        // The curve stays within the tolerance of the surface all along: it lies on it.
         overlap(t0_, t1_, worst);
         return;
     }
-
     std::vector<Raw> found;
-    // The critical node of smallest |distance| among [from, to), the earliest on a tie; n when
-    // there is none (the general path's run of samples and crossings only).
+    if (general) {
+        generalRuns(nodes, found);
+    } else {
+        closedRuns(nodes, found);
+    }
+    std::stable_sort(found.begin(), found.end(),
+                     [](const Raw& l, const Raw& r) { return l.t < r.t; });
+    for (const Raw& r : found) addPoint(r);
+}
+
+double Classifier::extremumOf(const std::vector<Node>& nodes, std::size_t from, std::size_t to,
+                              double side, bool criticalOnly) const {
+    // The least side * separation, and the nodes within the rounding of it.
+    double least = std::numeric_limits<double>::infinity();
+    for (std::size_t k = from; k < to; ++k) {
+        if (criticalOnly && !nodes[k].critical) continue;
+        least = std::min(least, side * nodes[k].value);
+    }
+    double first = std::numeric_limits<double>::infinity();
+    double last = -first;
+    for (std::size_t k = from; k < to; ++k) {
+        if (criticalOnly && !nodes[k].critical) continue;
+        const Vec3 p = c_.evaluate(nodes[k].t);
+        const double rounding =
+            kSeparationRounding * (1.0 + std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}));
+        if (side * nodes[k].value <= least + rounding) {
+            first = std::min(first, nodes[k].t);
+            last = std::max(last, nodes[k].t);
+        }
+    }
+    return 0.5 * (first + last);
+}
+
+void Classifier::closedRuns(const std::vector<Node>& nodes, std::vector<Raw>& found) {
+    const std::size_t n = nodes.size();
+    const auto value = [&](std::size_t i) { return nodes[i].value; };
+    const auto shallow = [&](std::size_t i) { return std::abs(value(i)) <= tol_.linear; };
+    // The node of smallest |distance| among [from, to), the earliest on a tie.
     const auto nearest = [&](std::size_t from, std::size_t to) {
-        std::size_t best = n;
-        for (std::size_t i = from; i < to; ++i) {
-            if (!nodes[i].critical) continue;
-            if (best == n || std::abs(value(i)) < std::abs(value(best))) best = i;
+        std::size_t best = from;
+        for (std::size_t i = from + 1; i < to; ++i) {
+            if (std::abs(value(i)) < std::abs(value(best))) best = i;
         }
         return best;
     };
-    // A run's one point; the general path's run of no critical node (an inner one: the range's
-    // ends are critical) is met at its extremum between the deep nodes about it.
     const auto addRun = [&](std::size_t from, std::size_t to) {
         const std::size_t i = nearest(from, to);
-        if (i == n) {
-            const std::size_t before = from > 0 ? from - 1 : from;
-            const double side = value(before) < 0.0 ? -1.0 : 1.0;
-            found.push_back({nearestBetween(nodes[before].t, nodes[to < n ? to : n - 1].t, side),
-                             Contact::Touching, false});
-            return;
-        }
         const bool atEnd = i == 0 || i == n - 1;
         found.push_back({nodes[i].t, atEnd ? Contact::Crossing : Contact::Touching, atEnd});
-    };
-    // The general path: a run (from, to) that is flat is an overlap stretch, not a point. Only a
-    // run where the subdivision found the curve lying along the surface can be one.
-    struct Stretch {
-        double a = 0.0, b = 0.0, worst = 0.0;
-    };
-    const auto flatRun = [&](std::size_t from, std::size_t to, Stretch& st) {
-        if (!general) return false;
-        bool lies = false;
-        for (std::size_t k = from; k < to; ++k) lies = lies || nodes[k].lying;
-        if (!lies) return false;
-        const double before = from > 0 ? nodes[from - 1].t : nodes[from].t;
-        const double after = to < n ? nodes[to].t : nodes[to - 1].t;
-        return flatStretch(before, nodes[from].t, nodes[to - 1].t, after, st.a, st.b, st.worst);
-    };
-    // A run's point, or its overlap where it is flat.
-    const auto addRunOrStretch = [&](std::size_t from, std::size_t to) {
-        Stretch st;
-        if (flatRun(from, to, st)) {
-            overlap(st.a, st.b, st.worst);
-        } else {
-            addRun(from, to);
-        }
     };
 
     std::size_t firstDeep = 0;
@@ -496,8 +492,171 @@ void Classifier::classify(std::vector<Node> nodes, bool general) {
     // A closed range's two ends are one point and the curve goes on through it: the shallow run
     // at the end and the one at the start are one run, with one nearest node, and the curve
     // crosses the surface there if the distance has opposite signs either side of the run, and
-    // touches it otherwise. (The general path's joined run that is flat at both ends is the two
-    // stretches of an overlap the range's ends cut.)
+    // touches it otherwise.
+    const bool closedTurn =
+        c_.periodic() && t1_ - t0_ >= (c_.range().max - c_.range().min) * (1.0 - kPeriodSlack);
+    const bool joinedRun = closedTurn && firstDeep > 0 && firstDeep < n && lastDeep < n;
+    if (firstDeep < n) {
+        if (firstDeep > 0 && !joinedRun) addRun(0, firstDeep);  // the curve starts on the surface
+        std::size_t a = firstDeep;
+        while (true) {
+            std::size_t b = a + 1;
+            while (b < n && shallow(b)) ++b;
+            if (b >= n) {
+                if (a + 1 < n && !joinedRun) addRun(a + 1, n);  // and ends on it
+                break;
+            }
+            const bool opposite = (value(a) < 0.0) != (value(b) < 0.0);
+            if (opposite) {
+                found.push_back(
+                    {crossing(nodes[a].t, nodes[b].t, value(a)), Contact::Crossing, false});
+            } else if (b > a + 1) {
+                // Dips into the tolerance and returns: one touching point, at the run's extremum
+                // (extremumOf).
+                found.push_back({extremumOf(nodes, a + 1, b, value(a) < 0.0 ? -1.0 : 1.0, false),
+                                 Contact::Touching, false});
+            }
+            a = b;
+        }
+        if (joinedRun) {
+            // The nearest node of the joined run, the end of the range first on a tie.
+            const std::size_t head = nearest(0, firstDeep);
+            const std::size_t tail = nearest(lastDeep, n);
+            const std::size_t pick = std::abs(value(tail)) < std::abs(value(head)) ? tail : head;
+            const bool sameSide = (value(firstDeep) < 0.0) == (value(lastDeep - 1) < 0.0);
+            found.push_back(
+                {nodes[pick].t, sameSide ? Contact::Touching : Contact::Crossing, false});
+        }
+    } else if (n == 1) {
+        addRun(0, 1);  // a single parameter, on the surface
+    }
+}
+
+void Classifier::generalRuns(const std::vector<Node>& nodes, std::vector<Raw>& found) {
+    const std::size_t n = nodes.size();
+    const auto value = [&](std::size_t i) { return nodes[i].value; };
+    const auto shallow = [&](std::size_t i) { return std::abs(value(i)) <= tol_.linear; };
+    // The critical node of smallest |distance| among [from, to), the earliest on a tie; n when
+    // there is none.
+    const auto nearest = [&](std::size_t from, std::size_t to) {
+        std::size_t best = n;
+        for (std::size_t i = from; i < to; ++i) {
+            if (!nodes[i].critical) continue;
+            if (best == n || std::abs(value(i)) < std::abs(value(best))) best = i;
+        }
+        return best;
+    };
+    // A run's side towards the deep node `deep`, from its node `edge`: the sign of the separation
+    // just outside where the run leaves the band, near the surface.
+    struct Side {
+        double in = 0.0;   ///< the last place inside the band
+        double out = 0.0;  ///< the first outside it
+        double sign = 1.0;
+    };
+    const auto sideOf = [&](std::size_t deep, std::size_t edge) {
+        Side side;
+        side.in = bandEdge(nodes[deep].t, nodes[edge].t, &side.out);
+        side.sign = sd(side.out) < 0.0 ? -1.0 : 1.0;
+        return side;
+    };
+    // A run (from, to) is an overlap stretch, not a point, where the curve lies along the surface
+    // there: where the run is bounded on each side (that is not the range's end) by the surface's
+    // own edge, the curve going on past a NURBS surface that ends (it does not rise away from the
+    // surface anywhere, so it lies on it wherever it is over it), or else where its separation is
+    // flat. Only a run where the subdivision found the curve lying along the surface can be one.
+    struct Stretch {
+        double a = 0.0, b = 0.0, worst = 0.0;
+    };
+    const auto flatRun = [&](std::size_t from, std::size_t to, Stretch& st) {
+        bool lies = false;
+        for (std::size_t k = from; k < to; ++k) lies = lies || nodes[k].lying;
+        if (!lies) return false;
+        if (from > 0 || to < n) {
+            bool edged = true;
+            st.a = t0_;
+            st.b = t1_;
+            if (from > 0) {
+                const Side side = sideOf(from - 1, from);
+                edged = pastEdge(side.out);
+                st.a = side.in;
+            }
+            if (edged && to < n) {
+                const Side side = sideOf(to, to - 1);
+                edged = pastEdge(side.out);
+                st.b = side.in;
+            }
+            if (edged) {
+                st.worst = 0.0;
+                for (std::size_t k = from; k < to; ++k) {
+                    st.worst = std::max(st.worst, std::abs(value(k)));
+                }
+                return true;
+            }
+        }
+        const double before = from > 0 ? nodes[from - 1].t : nodes[from].t;
+        const double after = to < n ? nodes[to].t : nodes[to - 1].t;
+        return flatStretch(before, nodes[from].t, nodes[to - 1].t, after, st.a, st.b, st.worst);
+    };
+    // A run the range starts or ends in: met at its nearest critical node (the range's end is
+    // one), a crossing if that is the end itself, as the closed forms do.
+    const auto endRun = [&](std::size_t from, std::size_t to) {
+        Stretch st;
+        if (flatRun(from, to, st)) {
+            overlap(st.a, st.b, st.worst);
+            return;
+        }
+        const std::size_t i = nearest(from, to);
+        if (i == n) return;  // (the range's ends are critical: not reached)
+        const bool atEnd = i == 0 || i == n - 1;
+        found.push_back({nodes[i].t, atEnd ? Contact::Crossing : Contact::Touching, atEnd});
+    };
+    // A run between the deep nodes a and b.
+    const auto innerRun = [&](std::size_t a, std::size_t b) {
+        Stretch st;
+        if (flatRun(a + 1, b, st)) {
+            overlap(st.a, st.b, st.worst);  // lies along the surface between
+            return;
+        }
+        const Side before = sideOf(a, a + 1);
+        const Side after = sideOf(b, b - 1);
+        std::size_t roots = 0;
+        std::size_t transversal = 0;
+        std::size_t critical = 0;
+        bool lies = false;
+        std::size_t root = a;
+        for (std::size_t k = a + 1; k < b; ++k) {
+            if (nodes[k].crossing) {
+                ++roots;
+                root = k;
+            }
+            if (nodes[k].crossing && nodes[k].transversal) ++transversal;
+            if (nodes[k].critical) ++critical;
+            lies = lies || nodes[k].lying;
+        }
+        // A run whose one feature is a root certified transversal: the curve passes through.
+        const bool through = roots == 1 && transversal == 1 && critical == 0 && !lies;
+        if (through || before.sign != after.sign) {
+            const double t =
+                roots == 1 ? nodes[root].t : crossing(before.out, after.out, before.sign);
+            if (std::abs(sd(t)) <= tol_.linear) found.push_back({t, Contact::Crossing, false});
+            return;
+        }
+        // At the run's extremum, as closedRuns; where Newton's method found none (an extremum too
+        // flat to resolve: a contact of the fourth order or more, the separation level to rounding
+        // over a stretch), at the centre of the band's stretch, the touching region's centre.
+        bool any = false;
+        for (std::size_t k = a + 1; k < b; ++k) any = any || nodes[k].critical;
+        const double t =
+            any ? extremumOf(nodes, a + 1, b, before.sign, true) : 0.5 * (before.in + after.in);
+        found.push_back({t, Contact::Touching, false});
+    };
+
+    std::size_t firstDeep = 0;
+    while (firstDeep < n && shallow(firstDeep)) ++firstDeep;
+    std::size_t lastDeep = n;
+    while (lastDeep > 0 && shallow(lastDeep - 1)) --lastDeep;
+    // A closed range's two ends are one point, as in closedRuns; a joined run that is flat at both
+    // ends is the two stretches of an overlap the range's ends cut.
     const bool closedTurn =
         c_.periodic() && t1_ - t0_ >= (c_.range().max - c_.range().min) * (1.0 - kPeriodSlack);
     const bool joinedRun = closedTurn && firstDeep > 0 && firstDeep < n && lastDeep < n;
@@ -508,68 +667,59 @@ void Classifier::classify(std::vector<Node> nodes, bool general) {
         if (joinedFlat) {
             overlap(head.a, head.b, head.worst);
         } else if (firstDeep > 0 && !joinedRun) {
-            addRunOrStretch(0, firstDeep);  // the curve starts on the surface
+            endRun(0, firstDeep);  // the curve starts on the surface
         }
         std::size_t a = firstDeep;
         while (true) {
             std::size_t b = a + 1;
             while (b < n && shallow(b)) ++b;
             if (b >= n) {
-                if (a + 1 < n && !joinedRun) addRunOrStretch(a + 1, n);  // and ends on it
+                if (a + 1 < n && !joinedRun) endRun(a + 1, n);  // and ends on it
                 break;
             }
-            const bool opposite = (value(a) < 0.0) != (value(b) < 0.0);
-            Stretch st;
-            if (b > a + 1 && flatRun(a + 1, b, st)) {
-                overlap(st.a, st.b, st.worst);  // lies along the surface between
-            } else if (opposite) {
-                // The run's one crossing: the general path's own, where it found exactly one.
-                std::size_t crossings = 0;
-                std::size_t which = a;
-                for (std::size_t k = a + 1; k < b; ++k) {
-                    if (nodes[k].crossing) {
-                        ++crossings;
-                        which = k;
-                    }
-                }
-                const double t = general && crossings == 1
-                                     ? nodes[which].t
-                                     : crossing(nodes[a].t, nodes[b].t, value(a));
-                // A sign change that is not a meeting (the general path's separation jumps where
-                // the nearest point of a NURBS surface leaves its edge, or beside the box) is no
-                // point.
-                if (!general || std::abs(sd(t)) <= tol_.linear) {
-                    found.push_back({t, Contact::Crossing, false});
-                }
-            } else if (b > a + 1) {
-                addRun(a + 1, b);  // dips into the tolerance and returns: one touching point
-                found.back().contact = Contact::Touching;
+            if (b > a + 1) {
+                innerRun(a, b);
+            } else if ((value(a) < 0.0) != (value(b) < 0.0)) {
+                // Two deep nodes of opposite signs with nothing found between: a crossing the
+                // subdivision did not see, or a sign that is not a meeting (a NURBS surface's
+                // nearest point jumping, far off it), which is no point.
+                const double t = crossing(nodes[a].t, nodes[b].t, value(a));
+                if (std::abs(sd(t)) <= tol_.linear) found.push_back({t, Contact::Crossing, false});
             }
             a = b;
         }
         if (joinedFlat) {
             overlap(tail.a, tail.b, tail.worst);
         } else if (joinedRun) {
-            // The nearest node of the joined run, the end of the range first on a tie.
             const std::size_t first = nearest(0, firstDeep);
             const std::size_t last = nearest(lastDeep, n);
-            const std::size_t pick = std::abs(value(last)) < std::abs(value(first)) ? last : first;
-            const bool sameSide = (value(firstDeep) < 0.0) == (value(lastDeep - 1) < 0.0);
-            found.push_back(
-                {nodes[pick].t, sameSide ? Contact::Touching : Contact::Crossing, false});
+            const std::size_t pick =
+                last != n && (first == n || std::abs(value(last)) < std::abs(value(first))) ? last
+                                                                                            : first;
+            const bool sameSide =
+                sideOf(firstDeep, firstDeep - 1).sign == sideOf(lastDeep - 1, lastDeep).sign;
+            if (pick != n) {
+                found.push_back(
+                    {nodes[pick].t, sameSide ? Contact::Touching : Contact::Crossing, false});
+            }
         }
     } else if (n == 1) {
-        addRun(0, 1);  // a single parameter, on the surface
+        endRun(0, 1);  // a single parameter, on the surface
     }
-    std::stable_sort(found.begin(), found.end(),
-                     [](const Raw& l, const Raw& r) { return l.t < r.t; });
-    for (const Raw& r : found) addPoint(r);
+}
+
+Vec2 Classifier::footOf(double t) const {
+    return s_.invert(c_.evaluate(t));
+}
+
+bool Classifier::pastEdge(double /*t*/) const {
+    return false;  // a typed surface has no edge: it runs on without end, or closes
 }
 
 void Classifier::addPoint(const Raw& r) {
     const Vec3 p = c_.evaluate(r.t);
     Vec2 uv;
-    if (!placer_.place(p, uv)) return;  // outside the box
+    if (!placer_.placeUv(footOf(r.t), uv)) return;  // outside the box
     const double off = std::max((p - s_.evaluate(uv.x, uv.y)).length(), std::abs(sd(r.t)));
     CurvePoint cp;
     cp.point = p;
@@ -813,7 +963,9 @@ void Classifier::addStretch(double a, double b, double tolerance) {
     CurveOnSurface co;
     co.t0 = a;
     co.t1 = b;
-    co.tolerance = std::max(tolerance, std::isfinite(pc.deviation) ? pc.deviation : tolerance);
+    // The stretch's own measure (pcurveOn's: samples and the peaks of the gap between them), not
+    // the whole run's, which a stretch the box or a surface's edge cuts may stand nearer than.
+    co.tolerance = std::isfinite(pc.deviation) ? std::max(pc.deviation, pc.standOff) : tolerance;
     co.pcurve = std::move(pc);
     out_.overlaps.push_back(std::move(co));
 }
@@ -1064,7 +1216,7 @@ private:
             measured[i].t = nodes[i];
             measured[i].value = sd(nodes[i]);
         }
-        classify(std::move(measured), false);
+        classify(measured, false);
     }
 
     CurveForm form_;

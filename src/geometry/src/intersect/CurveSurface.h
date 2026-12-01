@@ -71,6 +71,11 @@ public:
     double shift(double x, double want, const Interval& box, bool periodic, double period,
                  double slack) const;
 
+    /// Whether @p p is beside a NURBS surface past its domain's edge where it does not close: its
+    /// nearest point @p uv (the surface's own parameters) on the edge and the offset to it not
+    /// along the normal.
+    bool besideEdge(const math::Vec3& p, const math::Vec2& uv) const;
+
     bool periodicU() const { return periodU_; }
     bool periodicV() const { return periodV_; }
     double periodOfU() const { return periodOfU_; }
@@ -91,15 +96,19 @@ private:
 /// A place along the curve where the separation is measured, for the touching rule.
 struct Node {
     double t = 0.0;
-    /// The separation there: the signed distance to the surface (the general path's is the box's,
-    /// see CurveSurfaceGeneral.cpp).
+    /// The separation there: the signed distance to the surface (see the general path's in
+    /// CurveSurfaceGeneral.cpp).
     double value = 0.0;
     /// A critical point of the separation, or an end of the range: a place a run of shallow nodes
     /// may be met at (the nearest approach of a touching). A node that is only a sample, or a
     /// crossing, is not one: a touching is at its extremum, not where it happens to be sampled.
     bool critical = true;
-    /// A crossing found by Newton's method: where its run crosses, when it is the run's only one.
+    /// A root of C(t) = S(u, v) that Newton's method converged to inside its pair: where its run
+    /// crosses, when it is the run's only one.
     bool crossing = false;
+    /// The root came from a pair whose cones show it meets at most once: the curve passes through
+    /// the surface there, whatever the separation reads farther off.
+    bool transversal = false;
     /// A sample of a stretch the general path found lying within the tolerance: a run with one may
     /// be an overlap of a stretch, and is tested for that.
     bool lying = false;
@@ -141,10 +150,18 @@ protected:
     /// The touching rule over @p nodes (in increasing t, the range's ends among them): each run of
     /// shallow nodes (|separation| <= tol) is one point, a crossing where the separation has
     /// opposite signs either side of it and a touching where it has the same, and nodes all
-    /// shallow are an overlap. With @p general, the general path's additions: a run whose
-    /// separation is flat is an overlap stretch, and a sign change that is not a meeting (the
-    /// separation jumping, beside the box) is no point.
-    void classify(std::vector<Node> nodes, bool general);
+    /// shallow are an overlap. The points and overlaps are then cut to the box. With @p general,
+    /// the general path's runs (generalRuns).
+    void classify(const std::vector<Node>& nodes, bool general);
+
+    /// The surface's own parameters of the curve's point at @p t: where it is placed in the box.
+    /// The closed forms' is Surface::invert; the general path's is its measured foot.
+    virtual math::Vec2 footOf(double t) const;
+
+    /// Whether the curve's point at @p t is past the surface's own edge, beside it (a NURBS
+    /// surface's domain ending, the point farther than the tolerance from it and its nearest point
+    /// on the edge, off to the side). Never, for a typed surface.
+    virtual bool pastEdge(double t) const;
 
     /// The point at @p r.t, placed in the box (dropped outside it), with its measured tolerance.
     void addPoint(const Raw& r);
@@ -167,6 +184,27 @@ protected:
     Placer placer_;
 
 private:
+    /// The closed forms' runs: the sides of a run are the signs of the deep nodes either side of
+    /// it (critical points of the separation, so nothing crosses between them and the run).
+    void closedRuns(const std::vector<Node>& nodes, std::vector<Raw>& found);
+    /// The general path's runs. A run's sides are measured just outside where it leaves the band
+    /// of the tolerance, near the surface, not at the deep nodes (which may be far off it, where a
+    /// NURBS surface's nearest point is not to be trusted); a crossing is placed at the run's one
+    /// root of C = S, or by bisection between those near sides; a touching at its extremum, or by
+    /// golden section inside the band; a run whose separation is flat is an overlap stretch; and
+    /// a run whose one root is certified transversal crosses whatever its sides read.
+    void generalRuns(const std::vector<Node>& nodes, std::vector<Raw>& found);
+    /// The touching point of the run [from, to) whose sides are on @p side (+1 or -1) of the
+    /// surface: its extremum towards the other side, the nearest approach of a dip that stays on
+    /// its side and the deepest point of one that crosses and comes back (Ruling 8: "at that
+    /// extremum"). Where several nodes' separations are equal to their rounding (a contact too
+    /// flat for rounding to tell its critical points apart, which an implicit equation's or a
+    /// fit's own critical points crowd round), the middle of them: their extremum is not to be
+    /// told, and the middle is the touching region's centre. With @p criticalOnly, of the
+    /// critical nodes only.
+    double extremumOf(const std::vector<Node>& nodes, std::size_t from, std::size_t to, double side,
+                      bool criticalOnly) const;
+
     bool inBox(double t) const;
     double edge(double outside, double inside) const;
     bool continuousAt(double t, const math::Vec2& ref, math::Vec2& out) const;
@@ -181,13 +219,9 @@ private:
     /// about the run, if the separation is flat over its middle (an overlap, not a touching).
     bool flatStretch(double before, double first, double last, double after, double& a, double& b,
                      double& worst) const;
-    /// Where |separation| passes the tolerance between @p deep and @p shallow.
-    double bandEdge(double deep, double shallow) const;
-    /// The general path's touching point of a run with no critical node, between the deep nodes
-    /// @p a and @p b on the side @p side (+1 or -1) of the surface: where the separation reaches
-    /// farthest towards the other side (the nearest approach of a dip that stays on its side, the
-    /// deepest point of one that crosses and comes back).
-    double nearestBetween(double a, double b, double side) const;
+    /// Where |separation| passes the tolerance between @p deep and @p shallow: the last place
+    /// inside the band, and (in @p outside, when asked) the first outside it.
+    double bandEdge(double deep, double shallow, double* outside = nullptr) const;
 };
 
 /// The general path (CurveSurfaceGeneral.cpp): any curve against any surface, by subdivision of

@@ -89,6 +89,14 @@ DirectionCone normalCone(const Patch& p);
 /// a normal of the other. Then C(t) - S(u, v) is one to one over the pair (see Bounds.cpp).
 bool atMostOneCrossing(const Segment& s, const Patch& p);
 
+/// True when the segment and the patch stand more than @p gap apart along the patch's normal
+/// axis: the two nets' control points, projected on it, span intervals that far apart. Each
+/// piece lies in its control points' hull, so neither comes within @p gap of the other. Where a
+/// patch is thin along its normal (a small piece of a smooth surface) this separates a curve that
+/// runs a few tolerances off it at a slant, which the boxes along the coordinate axes do not
+/// until both pieces are about a tolerance in size.
+bool apartAlongNormal(const Segment& s, const Patch& p, double gap);
+
 /// The length of the net's control polygon along u (@p alongV false) or v, the longest of its
 /// rows: which way a patch is longer, to split it across that.
 double polygonLength(const NurbsSurface& net, bool alongV);

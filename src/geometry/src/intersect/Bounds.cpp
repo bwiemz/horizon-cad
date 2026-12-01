@@ -439,6 +439,44 @@ bool atMostOneCrossing(const Segment& s, const Patch& p) {
     return std::abs(s.axis.dot(p.axis)) > std::sin(spread);
 }
 
+bool apartAlongNormal(const Segment& s, const Patch& p, double gap) {
+    if (!s.net || !p.net) return false;
+    const auto& pts = p.net->controlPoints();
+    if (pts.empty() || pts.front().empty()) return false;
+    // The normal cone's axis where it bounds the normals; otherwise the net's corners' diagonals
+    // crossed (any direction separates as well as any other: only how well differs).
+    Vec3 axis = p.axis;
+    if (!(p.halfAngle < kHalfPi)) {
+        const Vec3 d1 = pts.back().back() - pts.front().front();
+        const Vec3 d2 = pts.back().front() - pts.front().back();
+        axis = d1.cross(d2);
+        const double len = axis.length();
+        if (!(len > 0.0) || !std::isfinite(len)) return false;
+        axis = axis * (1.0 / len);
+    }
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -lo;
+    for (const auto& row : pts) {
+        for (const Vec3& q : row) {
+            lo = std::min(lo, q.dot(axis));
+            hi = std::max(hi, q.dot(axis));
+        }
+    }
+    double slo = std::numeric_limits<double>::infinity();
+    double shi = -slo;
+    for (const Vec3& q : s.net->controlPoints()) {
+        slo = std::min(slo, q.dot(axis));
+        shi = std::max(shi, q.dot(axis));
+    }
+    if (!std::isfinite(lo) || !std::isfinite(hi) || !std::isfinite(slo) || !std::isfinite(shi)) {
+        return false;
+    }
+    // Apart by the gap and the rounding of the projections.
+    const double rounding = kDifferenceRounding * std::max({std::abs(lo), std::abs(hi),
+                                                            std::abs(slo), std::abs(shi), 1.0});
+    return slo > hi + gap + rounding || shi < lo - gap - rounding;
+}
+
 double polygonLength(const NurbsSurface& net, bool alongV) {
     const auto& pts = net.controlPoints();
     const std::size_t nu = pts.size();

@@ -1176,13 +1176,13 @@ TEST(CurveSurfaceGeneral, AHostileCurveEndsInTime) {
         EXPECT_LE((p.point - curve.evaluate(p.t)).length(), tol.linear);
     }
 #ifdef NDEBUG
-    // 0.087 s here (GCC 16 -O2, 2026-11-30); CI's runners are 2-7x slower, so its worst is about
-    // 0.6 s and 2 s (the plan's bound) is more than twice that.
+    // 0.05 s here (GCC 16 -O2, 2026-11-30); CI's runners are 2-7x slower, so its worst is about
+    // 0.35 s and 2 s (the plan's bound) is more than twice that.
     constexpr double kLimit = 2.0;
 #else
-    // 0.48 s here (Debug, 2026-11-30): CI's worst, at 7x, is about 3.4 s, so the plan's 2 s is
+    // 0.24 s here (Debug, 2026-11-30): CI's worst, at 7x, is about 1.7 s, so the plan's 2 s is
     // raised to more than twice that (Ruling 3).
-    constexpr double kLimit = 8.0 * HZ_UNOPTIMIZED_SLOWDOWN;
+    constexpr double kLimit = 4.0 * HZ_UNOPTIMIZED_SLOWDOWN;
 #endif
     EXPECT_LT(seconds, kLimit);
 }
@@ -1246,8 +1246,9 @@ TEST(CurveSurfaceGeneral, HostileInputsEndWithAProblemOrAResultNeverAnException)
 }
 
 TEST(CurveSurfaceGeneral, ACeilingReachedSaysSoAndKeepsWhatItFound) {
-    // Twice the hostile curve: 4000 control points, some 4000 crossings, more pairs than the
-    // subdivision's ceiling. What was found before it stops is kept, and the problem says so.
+    // Twice the hostile curve, 4000 control points and some 4000 crossings, against a NURBS plane
+    // patch (some 80 pairs a crossing): more pairs than the subdivision's ceiling. What was found
+    // before it stops is kept, and the problem says so.
     constexpr int kCount = 4000;
     constexpr int kDegree = 9;
     std::vector<Vec3> points;
@@ -1256,10 +1257,11 @@ TEST(CurveSurfaceGeneral, ACeilingReachedSaysSoAndKeepsWhatItFound) {
     for (int k = 1; k < kCount - kDegree; ++k) knots.push_back(k);
     for (int k = 0; k <= kDegree; ++k) knots.push_back(kCount - kDegree);
     const NurbsCurve curve(points, std::vector<double>(kCount, 1.0), knots, kDegree);
-    const auto plane = std::make_shared<Plane>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}));
+    const auto plane = std::make_shared<NurbsSurface>(
+        NurbsSurface::makePlane({-1.0, -1.0, 0.0}, {1, 0, 0}, {0, 1, 0}, 42.0, 2.0));
     const ModelTolerance tol;
     const CurveSurfaceIntersection r =
-        intersect(curve, curve.range(), plane, {{-1.0, 41.0}, {-1.0, 1.0}}, tol);
+        intersect(curve, curve.range(), plane, {plane->uRange(), plane->vRange()}, tol);
     EXPECT_NE(r.problem.find("ceiling"), std::string::npos) << r.problem;
     EXPECT_GT(r.points.size(), 1000u);
     for (std::size_t k = 0; k < r.points.size(); ++k) {
@@ -1268,4 +1270,421 @@ TEST(CurveSurfaceGeneral, ACeilingReachedSaysSoAndKeepsWhatItFound) {
             EXPECT_GT(r.points[k].t, r.points[k - 1].t);
         }
     }
+}
+
+// ---- The general path in general position (review round 1) ---------------------------------
+
+namespace {
+
+/// A line touching the typed surface @p s at (u, v), along a tangent direction at @p angle from
+/// du, moved k tolerances along the normal; false where the surface bends too little along that
+/// direction for the contact to be a plain tangency (a generator, an asymptotic direction).
+bool tangentLine(const Surface& s, double u, double v, double angle, double k,
+                 const ModelTolerance& tol, Vec3& origin, Vec3& direction) {
+    const hz::geo::SurfaceDerivatives d = s.derivatives(u, v);
+    Vec3 n = d.du.cross(d.dv);
+    if (n.length() < 1e-9) return false;
+    n = n * (1.0 / n.length());
+    const Vec3 e1 = d.du * (1.0 / d.du.length());
+    const Vec3 e2 = n.cross(e1);
+    const Vec3 t = e1 * std::cos(angle) + e2 * std::sin(angle);
+    // t = a du + b dv, and the normal curvature along it.
+    const double g11 = d.du.dot(d.du);
+    const double g12 = d.du.dot(d.dv);
+    const double g22 = d.dv.dot(d.dv);
+    const double det = g11 * g22 - g12 * g12;
+    const double a = (t.dot(d.du) * g22 - t.dot(d.dv) * g12) / det;
+    const double b = (t.dot(d.dv) * g11 - t.dot(d.du) * g12) / det;
+    const double curvature = (d.duu * (a * a) + d.duv * (2.0 * a * b) + d.dvv * (b * b)).dot(n);
+    if (std::abs(curvature) < 0.2) return false;
+    origin = d.point + n * (k * tol.linear);
+    direction = t;
+    return true;
+}
+
+}  // namespace
+
+TEST(CurveSurfaceGeneral, TangenciesInGeneralPositionMatchTheClosedForms) {
+    const ModelTolerance tol;
+    Agreement tally;
+    const std::vector<double> ks = {0.5, -0.5, 0.9, -0.9, 1.1, -1.1,
+                                    1.5, -1.5, 2.0, -2.0, 5.0, -5.0};
+
+    // Lines through a tilted sphere, r + k tol from its centre: the cases the review found the
+    // general path parting from the closed form on (a touching placed 3000 tolerances off, a
+    // crossing at a near miss, the pair ceiling reached).
+    {
+        const Frame tilt = Frame::fromAxis({0.3, -0.2, 0.1}, {0.2, 0.3, 0.9}, {1, 0, 0});
+        const auto sphere = std::make_shared<Sphere>(tilt, 2.0);
+        const UvBox box{{0.0, kTwoPi}, {-kPi / 2, kPi / 2}};
+        struct Regression {
+            double k;
+            Vec3 normal, direction;
+        };
+        const std::vector<Regression> found = {
+            {-0.5,
+             {-0.072107304299327948, -0.49446686824250941, -0.86620035377338023},
+             {0.71035757724555604, 0.58416923014667044, -0.39260466502535341}},
+            {-0.5,
+             {-0.28272390092480315, -0.29632448738678824, -0.91228229952181972},
+             {-0.95732923747103071, 0.027778477699027325, 0.28766141079376578}},
+            {-0.5,
+             {0.10902386613188267, 0.074420054483807618, 0.99124943990112013},
+             {0.70792975747739839, 0.69421899635947948, -0.12998247409412048}},
+            {-0.5,
+             {-0.38421691981560391, -0.43244954867364038, -0.81569893121137182},
+             {0.25495125647086164, 0.79946196559502225, -0.54393053085010079}},
+            {-0.5,
+             {0.23533672386356094, 0.018298689166718892, 0.97174162428906274},
+             {0.6040130852141079, 0.78054732963570894, -0.16097844293165059}},
+            {0.9,
+             {-0.3072637200711747, -0.29801183526900876, -0.90375768454139294},
+             {-0.76476692838291116, -0.48784764534574321, 0.42087554001436217}},
+            {0.9,
+             {-0.14515400786754429, -0.24848643974265047, -0.95769765754334535},
+             {0.87543838402949015, 0.41876342539273176, -0.24133965550895467}},
+            {-0.9,
+             {0.22962153225686924, 0.48670805700576097, 0.84284590475939569},
+             {-0.47507579072787576, 0.81186129643800731, -0.33938802042836086}},
+            {-0.9,
+             {0.12324856025590353, 0.22623943335961019, 0.96624298765267613},
+             {0.87909564557306141, 0.42686407982054209, -0.21207994552395668}},
+            {-0.9,
+             {0.35949385411455365, 0.30413741276760253, 0.88219306447562429},
+             {-0.73273203240583662, 0.67740077602002202, 0.065053495938988168}},
+            {-1.5,
+             {0.28896803476795058, -0.13706559965808882, 0.94747585524524947},
+             {-0.0031766241102094356, -0.98982942889807801, -0.14222380513320271}},
+            {-1.5,
+             {-0.034755222061709931, -0.68347448754269835, -0.72914655551383301},
+             {-0.44850842565913723, -0.64132335333145429, 0.62253076115519057}},
+            {-1.5,
+             {-0.71568201821483002, -0.21604791884764829, -0.66417056963219001},
+             {-0.55091297452881294, -0.40988585407448702, 0.72697213228943214}},
+            {-1.5,
+             {-0.43302864105325473, -0.42993975354548636, -0.79223607867151435},
+             {-0.22330261442426816, -0.80034858896909711, 0.55639741060366377}},
+            {-1.5,
+             {0.34121868328387955, 0.20694588280502474, 0.91692050460662311},
+             {-0.56720451237731218, -0.73252815389144277, 0.37640609040663842}},
+            {-1.5,
+             {-0.38642076641847595, -0.27713021364779911, -0.87970326585962078},
+             {0.84695530055023704, 0.27100426871456806, -0.45740945028315705}},
+            {-1.5,
+             {-0.41523309646553869, 0.10167005906106309, -0.90401585975587884},
+             {-0.52156560814204855, -0.84079886661989345, 0.14500545608396076}},
+            {-1.5,
+             {0.39913300383029948, 0.54613385430412886, 0.7364989195079098},
+             {-0.88978519473970397, 0.42458439363710782, 0.16736307807230541}},
+            {-1.5,
+             {0.42786780295878923, 0.20655505284747766, 0.87992281100923553},
+             {0.68234280558372717, -0.71226163641550444, -0.16459543419802311}},
+            {-1.5,
+             {-0.042904944954021446, 0.22488884470795478, -0.97343935261751857},
+             {0.39812441826090028, 0.89748281957583942, 0.18979340386488885}},
+            {-1.5,
+             {0.20653332469246885, 0.67668106077736134, 0.70671545035940764},
+             {-0.61492848171200276, -0.4720452578908908, 0.6316931508905993}},
+            {-1.5,
+             {0.078317751418786025, -0.50563295832431521, -0.85918661609041991},
+             {-0.46971875752493186, 0.74146013673306777, -0.47916714668789101}},
+            {-1.5,
+             {0.43625535661600945, 0.36257008362293841, 0.8235436832891706},
+             {-0.77934102807937256, -0.30524216762761242, 0.54722461663761346}},
+            {-1.5,
+             {-0.48053316026103565, -0.38591154084323759, -0.78750248541419843},
+             {0.3006382142198788, 0.77107050251351983, -0.56130824357409037}},
+            {-1.5,
+             {0.31614803176682671, -0.078191881613048089, 0.94548212656811903},
+             {-0.81308063685609366, 0.49116824080585347, 0.31249581948143307}},
+            {-3,
+             {-0.072396307198942828, -0.48800250856081479, -0.86983465459954412},
+             {-0.89123589351825672, -0.35984545274948121, 0.27606128348653958}},
+            {-3,
+             {0.15746792683705355, 0.17312093842872289, 0.97223093588673604},
+             {-0.70336805220627696, -0.67138947831398144, 0.23347280686372859}},
+            {-5,
+             {-0.072107304299327948, -0.49446686824250941, -0.86620035377338023},
+             {0.71035757724555604, 0.58416923014667044, -0.39260466502535341}},
+            {1.5,
+             {0.22962153225686924, 0.48670805700576097, 0.84284590475939569},
+             {-0.47507579072787576, 0.81186129643800731, -0.33938802042836086}},
+            {1.5,
+             {-0.49157337303965798, 0.02410720557286903, -0.87050241904194658},
+             {-0.72576542464411697, -0.56378136995442507, 0.39422723812980781}},
+            {1.5,
+             {-0.513668946228934, -0.21907178096879054, -0.82954913565334942},
+             {-0.47731719894585878, -0.73045875607857913, 0.48846524672551056}},
+            {1.5,
+             {0.043281386426858998, -0.73465749831972804, -0.67705618803136847},
+             {-0.67236693355369603, 0.47983134524381693, -0.56363515396496411}},
+            {1.5,
+             {0.53848732748191031, -0.061933611458043443, 0.84035446444530426},
+             {0.63934111145979156, 0.67966005044102562, -0.35959026548540057}},
+            {1.5,
+             {0.12324856025590353, 0.22623943335961019, 0.96624298765267613},
+             {0.87909564557306141, 0.42686407982054209, -0.21207994552395668}},
+            {1.5,
+             {0.35949385411455365, 0.30413741276760253, 0.88219306447562429},
+             {-0.73273203240583662, 0.67740077602002202, 0.065053495938988168}},
+            {1.5,
+             {0.62824009573454287, 0.13572438943711385, 0.76608959803888144},
+             {-0.77545359860669016, 0.029329385917819414, 0.63072300063468267}},
+            {1.5,
+             {-0.46397673034420045, -0.57207229601555776, -0.67635706681500218},
+             {-0.7377873242493973, -0.17304039565543239, 0.65247749819309941}},
+        };
+        for (const Regression& r : found) {
+            const Vec3 o = tilt.origin + r.normal * (2.0 + r.k * tol.linear);
+            expectAgreement(LineCurve(o - r.direction * 0.37, r.direction), {-3.0, 3.0}, sphere,
+                            box, tol, "sphere regression k = " + std::to_string(r.k), tally);
+        }
+    }
+
+    // Each typed surface touched by lines in seeded directions, k tolerances off; the plane by
+    // standing circles.
+    std::mt19937 rng(20261204u);
+    const hz::test::Uniform unit(0.0, 1.0);
+    for (const Case& c : cases()) {
+        const std::string name = c.name;
+        for (const double k : ks) {
+            int made = 0;
+            for (int attempt = 0; attempt < 40 && made < 3; ++attempt) {
+                const double angle = kTwoPi * unit(rng);
+                if (name == "plane") {
+                    const Frame f = tilted();
+                    const Vec3 at =
+                        f.origin + f.x * (4.0 * unit(rng) - 2.0) + f.y * (4.0 * unit(rng) - 2.0);
+                    const Vec3 dir = f.x * std::cos(angle) + f.y * std::sin(angle);
+                    // du x dv of the plane is along its frame's z.
+                    const Frame standing{at + f.z * (1.0 + k * tol.linear), dir, f.z,
+                                         dir.cross(f.z)};
+                    const double start = kTwoPi * unit(rng);
+                    expectAgreement(CircleCurve(standing, 1.0), {start, start + kTwoPi}, c.surface,
+                                    c.box, tol, "plane, standing circle k = " + std::to_string(k),
+                                    tally);
+                    ++made;
+                    continue;
+                }
+                // A point away from a cone's apex and a sphere's poles.
+                const double u = kTwoPi * unit(rng);
+                double v = 0.0;
+                if (name == "sphere") v = (unit(rng) - 0.5) * 2.4;
+                if (name == "cylinder") v = (unit(rng) - 0.5) * 10.0;
+                if (name == "cone") v = 2.0 + 4.0 * unit(rng);
+                if (name == "torus") v = kTwoPi * unit(rng);
+                Vec3 o;
+                Vec3 d;
+                if (!tangentLine(*c.surface, u, v, angle, k, tol, o, d)) continue;
+                expectAgreement(LineCurve(o, d), {-1.3, 0.9}, c.surface, c.box, tol,
+                                name + " tangent line k = " + std::to_string(k), tally);
+                ++made;
+            }
+            EXPECT_EQ(made, 3) << name << " k = " << k;
+        }
+    }
+
+    // A torus touched along its top circle (parabolic contact: the line stays within the
+    // tolerance over a long stretch) and at its outer equator.
+    {
+        const Frame f = tilted();
+        const auto torus = std::make_shared<Torus>(f, 3.0, 1.0);
+        const UvBox box{{0.0, kTwoPi}, {0.0, kTwoPi}};
+        for (const double k : {0.0, 0.5, -0.5, 2.0, -2.0}) {
+            for (const double a : {0.1, 2.3}) {
+                const Vec3 radial = f.x * std::cos(a) + f.y * std::sin(a);
+                const Vec3 along = f.z.cross(radial);
+                expectAgreement(
+                    LineCurve(f.origin + radial * 3.0 + f.z * (1.0 + k * tol.linear), along),
+                    {-2.0, 2.0}, torus, box, tol, "torus top k = " + std::to_string(k), tally);
+                expectAgreement(LineCurve(f.origin + radial * (4.0 + k * tol.linear), along),
+                                {-2.0, 2.0}, torus, box, tol,
+                                "torus outer k = " + std::to_string(k), tally);
+            }
+        }
+    }
+    EXPECT_GE(tally.touching, 60);
+}
+
+TEST(CurveSurfaceGeneral, NurbsFormsOfTheTypedSurfacesMatchTheClosedForms) {
+    // Each typed surface made a NURBS by toNurbs over its box: the general path on the NURBS
+    // against the typed closed form, point for point in space.
+    const ModelTolerance tol;
+    const Frame tilt = Frame::fromAxis({0.3, -0.2, 0.1}, {0.2, 0.3, 0.9}, {1, 0, 0});
+    struct Typed {
+        const char* name;
+        std::shared_ptr<const Surface> surface;
+        UvBox box;
+    };
+    const std::vector<Typed> list = {
+        {"sphere", std::make_shared<Sphere>(tilt, 2.0), {{0.0, kTwoPi}, {-kPi / 2, kPi / 2}}},
+        {"cylinder", std::make_shared<Cylinder>(tilt, 1.5), {{0.0, kTwoPi}, {-3.0, 3.0}}},
+        {"cone", std::make_shared<Cone>(tilt, 1.0, 0.4), {{0.0, kTwoPi}, {0.5, 3.0}}},
+        {"torus", std::make_shared<Torus>(tilt, 3.0, 1.0), {{0.0, kTwoPi}, {0.0, kTwoPi}}},
+        {"plane", std::make_shared<Plane>(tilt), {{-5.0, 5.0}, {-5.0, 5.0}}}};
+    int compared = 0;
+    int met = 0;
+    const auto compare = [&](const Curve3& curve, Interval range, const Typed& t,
+                             const std::string& what) {
+        const CurveSurfaceIntersection closed = intersect(curve, range, t.surface, t.box, tol);
+        const std::shared_ptr<const NurbsSurface> nurbs =
+            t.surface->toNurbs(t.box.u.min, t.box.u.max, t.box.v.min, t.box.v.max);
+        const CurveSurfaceIntersection general =
+            intersect(curve, range, nurbs, {nurbs->uRange(), nurbs->vRange()}, tol);
+        ++compared;
+        ASSERT_TRUE(closed.problem.empty()) << what << ": " << closed.problem;
+        EXPECT_TRUE(general.problem.empty()) << what << ": " << general.problem;
+        ASSERT_EQ(general.points.size(), closed.points.size()) << what;
+        for (std::size_t k = 0; k < closed.points.size(); ++k) {
+            EXPECT_LE((general.points[k].point - closed.points[k].point).length(), tol.linear)
+                << what << " point " << k;
+            EXPECT_EQ(general.points[k].contact, closed.points[k].contact)
+                << what << " point " << k;
+            EXPECT_LE(general.points[k].tolerance, tol.linear) << what << " point " << k;
+            ++met;
+        }
+        EXPECT_EQ(general.overlaps.size(), closed.overlaps.size()) << what;
+    };
+
+    // The review's line through a NURBS cylinder that lost a crossing to a sign taken from a
+    // nearest point on the far side (case 35 of its probe).
+    compare(LineCurve({0.513220236171686, -0.69174716054216212, -0.76794728627857667},
+                      {0.7364800760210547, 0.65124104348333522, 0.18298142229952716}),
+            {-8.0, 8.0}, list[1], "cylinder, the review's case 35");
+
+    std::mt19937 rng(20261205u);
+    const hz::test::Uniform around(-2.4, 2.4);
+    const hz::test::Uniform unit(-1.0, 1.0);
+    for (const Typed& t : list) {
+        for (int i = 0; i < 24; ++i) {
+            const Vec3 o = tilt.origin + Vec3{around(rng), around(rng), around(rng)};
+            Vec3 d{unit(rng), unit(rng), unit(rng)};
+            if (d.length() < 0.2) continue;
+            d = d * (1.0 / d.length());
+            compare(LineCurve(o, d), {-8.0, 8.0}, t,
+                    std::string(t.name) + " line " + std::to_string(i));
+        }
+    }
+    // Tangencies of the sphere and of the torus's top, by the NURBS forms.
+    const hz::test::Uniform angle(0.0, kTwoPi);
+    for (const double k : {0.5, -0.5, 2.0, -2.0}) {
+        for (int i = 0; i < 3; ++i) {
+            Vec3 o;
+            Vec3 d;
+            if (!tangentLine(*list[0].surface, angle(rng), 0.8 * unit(rng), angle(rng), k, tol, o,
+                             d))
+                continue;
+            compare(LineCurve(o, d), {-1.3, 0.9}, list[0],
+                    "sphere tangent k = " + std::to_string(k));
+        }
+        const Vec3 radial = tilt.x * std::cos(0.1) + tilt.y * std::sin(0.1);
+        compare(LineCurve(tilt.origin + radial * 3.0 + tilt.z * (1.0 + k * tol.linear),
+                          tilt.z.cross(radial)),
+                {-2.0, 2.0}, list[3], "torus top k = " + std::to_string(k));
+    }
+    EXPECT_GT(compared, 100);
+    EXPECT_GT(met, 80);
+}
+
+TEST(CurveSurfaceGeneral, AnOverlapCutByTheBoxOrTheSurfacesEdgeEndsThere) {
+    const ModelTolerance tol;
+    const auto plane = std::make_shared<Plane>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}));
+    // A cubic along the plane z = 0 from x = 0 to 10, wiggling within the tolerance about a
+    // height: an overlap, cut by a box that ends at x = 5 where x = 5 is.
+    const auto wiggle = [](double amplitude, double base) {
+        std::vector<Vec3> points;
+        for (int i = 0; i < 40; ++i) {
+            points.push_back({10.0 * i / 39.0, 0.0, base + (i % 2 != 0 ? amplitude : -amplitude)});
+        }
+        std::vector<double> knots(4, 0.0);
+        for (int k = 1; k < 37; ++k) knots.push_back(k);
+        for (int k = 0; k < 4; ++k) knots.push_back(37.0);
+        return NurbsCurve(points, std::vector<double>(40, 1.0), knots, 3);
+    };
+    for (const double amplitude : {0.0, 0.05, 0.2, 0.4}) {
+        for (const double base : {0.0, 0.3}) {
+            const NurbsCurve c = wiggle(amplitude * tol.linear, base * tol.linear);
+            const std::string what =
+                "amplitude " + std::to_string(amplitude) + " base " + std::to_string(base);
+            for (const bool cut : {false, true}) {
+                const UvBox box{{-20.0, cut ? 5.0 : 20.0}, {-20.0, 20.0}};
+                const CurveSurfaceIntersection r = intersect(c, c.range(), plane, box, tol);
+                ASSERT_TRUE(r.problem.empty()) << what << ": " << r.problem;
+                EXPECT_TRUE(r.points.empty()) << what << (cut ? ", cut" : "");
+                ASSERT_EQ(r.overlaps.size(), 1u) << what << (cut ? ", cut" : "");
+                const auto& ov = r.overlaps[0];
+                EXPECT_DOUBLE_EQ(ov.t0, 0.0) << what;
+                if (cut) {
+                    EXPECT_NEAR(c.evaluate(ov.t1).x, 5.0, 1e-9) << what;
+                } else {
+                    EXPECT_DOUBLE_EQ(ov.t1, 37.0) << what;
+                }
+                EXPECT_LE(ov.tolerance, tol.linear) << what;
+            }
+        }
+    }
+
+    // The same curves against a NURBS plane patch [0, 5] x [-5, 5] that ends at x = 5, the curve
+    // running on past its edge: an overlap of the part over the patch, cut at its edge.
+    const auto patch = std::make_shared<NurbsSurface>(
+        NurbsSurface::makePlane({0, -5, 0}, {1, 0, 0}, {0, 1, 0}, 5.0, 10.0));
+    for (const double amplitude : {0.0, 0.05, 0.2}) {
+        const NurbsCurve c = wiggle(amplitude * tol.linear, 0.3 * tol.linear);
+        const CurveSurfaceIntersection r =
+            intersect(c, c.range(), patch, {patch->uRange(), patch->vRange()}, tol);
+        ASSERT_TRUE(r.problem.empty()) << amplitude << ": " << r.problem;
+        EXPECT_TRUE(r.points.empty()) << amplitude;
+        ASSERT_EQ(r.overlaps.size(), 1u) << amplitude;
+        EXPECT_DOUBLE_EQ(r.overlaps[0].t0, 0.0) << amplitude;
+        EXPECT_NEAR(c.evaluate(r.overlaps[0].t1).x, 5.0, 1e-9) << amplitude;
+        EXPECT_LE(r.overlaps[0].tolerance, tol.linear) << amplitude;
+    }
+
+    // A line on that patch, running on past its edge at x = 5: the overlap ends at the edge, as
+    // against a typed plane boxed to the patch.
+    for (const double z : {0.0, 0.3 * tol.linear, -0.3 * tol.linear}) {
+        const NurbsCurve line({{-2, 0.3, z}, {10, 0.7, z}}, {1, 1}, {0, 0, 1, 1}, 1);
+        const CurveSurfaceIntersection typed =
+            intersect(line, line.range(), plane, {{0.0, 5.0}, {-5.0, 5.0}}, tol);
+        const CurveSurfaceIntersection nurbs =
+            intersect(line, line.range(), patch, {patch->uRange(), patch->vRange()}, tol);
+        ASSERT_TRUE(typed.problem.empty()) << typed.problem;
+        ASSERT_TRUE(nurbs.problem.empty()) << z << ": " << nurbs.problem;
+        ASSERT_EQ(nurbs.overlaps.size(), 1u) << z;
+        ASSERT_EQ(typed.overlaps.size(), 1u) << z;
+        EXPECT_NEAR(nurbs.overlaps[0].t0, 2.0 / 12.0, 1e-9) << z;
+        EXPECT_NEAR(nurbs.overlaps[0].t1, 7.0 / 12.0, 1e-9) << z;
+        EXPECT_NEAR(nurbs.overlaps[0].t0, typed.overlaps[0].t0, 1e-9) << z;
+        EXPECT_NEAR(nurbs.overlaps[0].t1, typed.overlaps[0].t1, 1e-9) << z;
+        EXPECT_LE(nurbs.overlaps[0].tolerance, std::abs(z) + 1e-9) << z;
+    }
+}
+
+TEST(CurveSurfaceGeneral, ATouchingAtTheBoxsEdgeMatchesTheClosedForm) {
+    // A line touching a sphere at u = pi + du, the box ending at u = pi: at the edge, a touching
+    // point on it; outside by more than the margin, none.
+    const ModelTolerance tol;
+    const auto sphere = std::make_shared<Sphere>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 2.0);
+    const UvBox box{{0.0, kPi}, {-kPi / 2, kPi / 2}};
+    Agreement tally;
+    for (const double du : {0.0, 1e-5, 2e-4, 1e-3}) {
+        const double u = kPi + du;
+        const Vec3 at{2.0 * std::cos(u), 2.0 * std::sin(u), 0.0};
+        const Vec3 along{-std::sin(u), std::cos(u), 0.0};
+        for (const double k : {0.0, 0.5, -0.5, 2.0, -2.0}) {
+            expectAgreement(LineCurve(at * (1.0 + k * tol.linear / 2.0), along), {-0.01, 0.01},
+                            sphere, box, tol,
+                            "du = " + std::to_string(du) + ", k = " + std::to_string(k), tally);
+        }
+    }
+    // And a crossing at a plane's box edge, at the range's end and start.
+    const auto plane = std::make_shared<Plane>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}));
+    const LineCurve slant({5.0, 0.3, 0.0}, Vec3{0.3, 0.1, -1.0});
+    expectAgreement(slant, {-1.0, 1.0}, plane, {{0.0, 5.0}, {-1.0, 1.0}}, tol, "at the box's edge",
+                    tally);
+    expectAgreement(slant, {-1.0, 0.0}, plane, {{0.0, 10.0}, {-1.0, 1.0}}, tol,
+                    "at the range's end", tally);
+    expectAgreement(slant, {0.0, 1.0}, plane, {{0.0, 10.0}, {-1.0, 1.0}}, tol,
+                    "at the range's start", tally);
+    EXPECT_GE(tally.touching, 3);
 }

@@ -2,34 +2,44 @@
 // stage 4). It answers every pair the closed forms do not, and every pair under
 // Options::closedForms = false, where it must agree with them.
 //
+// It decides, as the closed forms do, on the surface as far as it extends near the curve (a typed
+// surface everywhere, a NURBS surface over its domain), and only then cuts what it found to the
+// box: a point placed in it, an overlap cut at its edges.
+//
 // - Subdivide. A segment of the curve (Bounds.h, exact by toNurbs over its sub-range) and a patch
 //   of the surface (exact over its sub-box) are split, the larger first (by their control-net
-//   boxes), while their boxes, the segment's inflated by the tolerance, overlap. A pair is done
-//   when the segment's tangent cone and the patch's normal cone show it meets at most once
-//   (atMostOneCrossing), when the segment lies within the tolerance of the surface all along its
-//   samples (it is part of a touching or an overlap, decided below), or when both are below the
-//   model's resolution. Segments and patches are kept in two trees, each made once however many
-//   pairs it is in.
+//   boxes), while they come within the tolerance of each other: their boxes, the segment's
+//   inflated by it, overlap, and along the patch's normal axis the two nets' control points are
+//   not apart by more than it (apartAlongNormal: a curve a few tolerances off a surface at a slant
+//   is seen to be clear of it long before the boxes are). A pair is done when the segment's
+//   tangent cone and the patch's normal cone show it meets at most once (atMostOneCrossing), when
+//   the segment lies within the tolerance of the surface all along its samples (it is part of a
+//   touching or an overlap, decided below), or when both are below the model's resolution.
+//   Segments and patches are kept in two trees, each made once however many pairs it is in.
 // - Solve. In a pair that meets at most once, Newton's method on (t, u, v) for C(t) = S(u, v)
-//   from the pair's centre, held to the pair; where it does not settle, the pair is split again.
-//   Elsewhere, Newton's method on (t, u, v) for an extremum of the separation: (u, v) the foot of
-//   C(t) on the surface and C'(t) square to the normal there.
+//   from the pair's centre, held to the pair. A root it converges to inside the pair is the pair's
+//   crossing, certified transversal; an iteration that ends held at the pair's edge within the
+//   tolerance is a near miss of its neighbour's root, a sample only; one that does not settle
+//   splits the pair again. Elsewhere, Newton's method on (t, u, v) for an extremum of the
+//   separation: (u, v) the foot of C(t) on the surface and C'(t) square to the normal there,
+//   taken only where it converges without being held.
 // - Merge and classify. The crossings, the extrema, the samples of lying segments, the ends of the
 //   pairs' segments and the ends of the range are the nodes, merged where they are one parameter;
 //   between two neighbours within the tolerance a probe looks for the separation leaving the band
-//   (a deep node between them). Classifier::classify, the closed forms' own code, then applies the
-//   touching rule: a run of nodes within the tolerance is one crossing or one touching point (at
-//   its extremum), or an overlap.
+//   (a deep node between them). Classifier::classify then applies the touching rule: a run of
+//   nodes within the tolerance is one crossing or one touching point (at its extremum), or an
+//   overlap. A run's sides are read near the surface, just outside where it leaves the band.
 // - Overlaps. Nodes all within the tolerance are an overlap of the whole range; a run whose
 //   separation is flat is an overlap of the stretch about it, its ends found by bisection on the
-//   distance. Each is cut to the box by the closed forms' code, with its pcurve.
+//   distance. Each is cut to the box (and to a NURBS surface's edge) by the closed forms' code,
+//   with its pcurve.
 //
-// The separation is the signed distance for a typed surface; for a NURBS surface, the distance to
-// its nearest point (NurbsSurface::locate), signed by the normal there. Where the nearest point is
-// beside the box (outside it, past the margin), the curve is not near the face there: the
-// separation is taken as at least twice the tolerance, keeping its sign, so that the touching rule
-// is decided over the box alone, and a sign change outside it (a crossing beside the box) is no
-// point of it.
+// The separation is the signed distance for a typed surface. For a NURBS surface it is the
+// distance to a nearest point found by projecting from a nearby (u, v), signed by the normal
+// there: each node's own (u, v) from the pair it was found in (a root's, an extremum's, or the
+// nearest of a few points of its patch), and a place between nodes from its nearest node's. A
+// search over the whole surface (NurbsSurface::locate) is not trusted for a sign: for a point a
+// radius or more off a closed surface it can settle on the far side.
 
 #include <algorithm>
 #include <cmath>
@@ -45,6 +55,7 @@
 #include "horizon/geometry/curves/IntersectionCurve.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/intersect/Intersect.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/SignedDistance.h"
 
@@ -56,10 +67,10 @@ using math::Vec2;
 using math::Vec3;
 
 /// The most pairs of a segment and a patch the subdivision looks at. A curve that crosses a
-/// surface n times takes some 75 n pairs (a degree-9 curve of 2000 control points zig-zagging
-/// through a plane, 1995 times, takes 151 541); past this the subdivision stops, keeps what it
-/// found, and says so. It bounds the work: about 0.6 s in a Debug build, a tenth of that
-/// optimised.
+/// surface n times takes some 20 to 80 n pairs (a degree-9 curve of 2000 control points zig-zagging
+/// through a plane, 1995 times, takes 36 455 against a typed plane and 151 541 against a NURBS
+/// plane patch); past this the subdivision stops, keeps what it found, and says so. It bounds the
+/// work: about 2 s in a Debug build, a tenth of that optimised.
 constexpr long kMaxPairs = 250000;
 /// The most times a segment's range is halved, and a patch's box (in u and v together). Halving
 /// a range 60 times takes it below the rounding of any parameter, and a box twice that in its two
@@ -69,9 +80,7 @@ constexpr int kMaxPatchDepth = 120;
 /// How many more times a pair that meets at most once is split when Newton's method does not
 /// settle in it. Its map C(t) - S(u, v) is one to one, so a crossing it holds is the only one, and
 /// a pair a 2^-8th of the size in each of t, u and v (24 halvings) is well inside the basin of
-/// Newton's method about it: one that has not settled by then holds none. Without this a pair
-/// whose distance is the tolerance itself to rounding (the curve entering the band at a slant)
-/// would be split to the model's resolution in t and in (u, v), for nothing.
+/// Newton's method about it: one that has not settled by then holds none.
 constexpr int kTransversalSplits = 24;
 /// The model's resolution, below which pieces are not split, is at least this many units in the
 /// last place of the operands' coordinates: a tolerance below their rounding is not a size.
@@ -81,6 +90,9 @@ constexpr double kResolutionRounding = 64.0 * std::numeric_limits<double>::epsil
 constexpr int kNewtonIterations = 40;
 /// A Newton step this small (relative to 1 + |x|, in each of t, u, v) is rounding: settled.
 constexpr double kStepRounding = 4.0 * std::numeric_limits<double>::epsilon();
+/// A root of C = S is one where Newton's method settled to this fraction of the tolerance: at a
+/// simple root it converges quadratically to the rounding of the points, far below it.
+constexpr double kRootResidual = 1e-6;
 /// A 3 x 3 system whose determinant is below this fraction of the product of its columns'
 /// lengths is singular to rounding.
 constexpr double kSingular = 1e-14;
@@ -95,18 +107,19 @@ constexpr double kLyingCone = 0.7853981633974483;
 /// the tolerance between two neighbouring nodes within it.
 constexpr int kProbeSamples = 3;
 constexpr int kProbeRounds = 40;
-/// The separation where the curve's nearest point of the surface is beside the box: at least this
-/// many tolerances, keeping its sign (deep: not near the face).
-constexpr double kBeside = 2.0;
-/// A NURBS surface's nearest point is at its edge, beside it, where the distance to it is not
-/// along the normal to this fraction.
-constexpr double kAlongNormal = 1e-6;
+/// The grid of points of a patch (along u and along v) the nearest of which a projection onto a
+/// NURBS surface starts from.
+constexpr int kFootGrid = 5;
 /// The highest degree taken: a NURBS's work per evaluation grows as its degree squared, and past
 /// this an input is hostile rather than a part's.
 constexpr int kMaxDegree = 32;
 /// How far past a NURBS's domain (relative to its width) a range or box may run: the rounding of
 /// bounds computed from it.
 constexpr double kDomainSlack = 1e-9;
+/// A typed surface that runs on without end is searched as far as the curve comes near it: over
+/// the parameters of its control net's box, widened by this many tolerances (a point of the
+/// surface within the tolerance of the curve has its parameters within it of the curve's).
+constexpr double kReachMargin = 2.0;
 
 bool finite(const Vec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
@@ -145,6 +158,8 @@ struct SegNode {
     bool ends = false;      ///< its ends are nodes
     bool samples = false;   ///< a lying segment's samples are nodes
     bool extremum = false;  ///< Newton's method has looked for an extremum near it
+    /// A lying segment's samples' nearest points on a NURBS surface.
+    std::vector<Vec2> feet;
 };
 
 struct PatchNode {
@@ -168,8 +183,25 @@ struct Found {
     int rank = kRankSample;
     bool critical = false;
     bool crossing = false;
+    bool transversal = false;
     bool lying = false;
     double residual = std::numeric_limits<double>::infinity();  ///< a crossing's |C - S|
+    /// Where on a NURBS surface its separation is measured from (its own nearest point's (u, v)).
+    bool hasFoot = false;
+    Vec2 foot;
+};
+
+/// What Newton's method for C = S found in a pair.
+enum class Root {
+    Found,     ///< a root, converged inside the pair
+    NearMiss,  ///< held at the pair's edge within the tolerance: a neighbour's root
+    None
+};
+
+/// The separation at a place, with the nearest point it was measured to.
+struct Measured {
+    double value = 0.0;
+    Vec2 foot;
 };
 
 class General : public Classifier {
@@ -199,10 +231,18 @@ public:
                  " has no NURBS form over its range, or it is not finite");
             return;
         }
-        PatchNode top = patchNode(patchOf(s_, box_), 0);
+        domain_ = searchDomain(root.seg.bounds);
+        PatchNode top = patchNode(patchOf(s_, domain_), 0);
         if (!top.patch.net) {
             fail(std::string("the ") + surfaceName(s_.kind()) +
-                 " has no NURBS form over the box, or it is not finite");
+                 " has no NURBS form where the curve comes near it, or it is not finite");
+            return;
+        }
+        // A piece whose box cannot be measured (coordinates near the largest double, or a
+        // tolerance that widens the search past it) bounds nothing.
+        if (!std::isfinite(root.seg.bounds.diagonal()) ||
+            !std::isfinite(top.patch.bounds.diagonal())) {
+            fail("the curve or the surface where it comes near is too large to measure");
             return;
         }
         const auto largest = [](const math::BoundingBox& b) {
@@ -289,44 +329,133 @@ private:
         return true;
     }
 
-    // --- the separation --------------------------------------------------------------------
-
-    double sd(double t) const override {
-        const Vec3 p = c_.evaluate(t);
-        if (!finite(p)) return std::numeric_limits<double>::quiet_NaN();
-        double d = 0.0;
-        Vec2 uv;
-        bool beside = false;
-        if (nurbs_ != nullptr) {
-            uv = s_.invert(p);
-            if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) {
-                return std::numeric_limits<double>::quiet_NaN();
+    /// Where the surface is searched: as far as it extends near the curve, whatever the box (what
+    /// is found is cut to the box afterwards). A periodic direction's whole period, a NURBS
+    /// surface's domain and a sphere's latitudes as they are; a plane's u and v, and a cylinder's
+    /// or cone's height, as far as the curve's control net reaches (each an affine function of the
+    /// point, so the net's box's corners bound it), widened by the tolerance.
+    UvBox searchDomain(const math::BoundingBox& curveBox) const {
+        UvBox d{s_.uRange(), s_.vRange()};
+        const double reachTol = kReachMargin * tol_.linear;
+        // The range of the affine function (p - origin) . gradient over the box's corners,
+        // widened.
+        const auto reach = [&](const Vec3& origin, const Vec3& gradient) {
+            double lo = std::numeric_limits<double>::infinity();
+            double hi = -lo;
+            for (unsigned k = 0; k < 8U; ++k) {
+                const Vec3 corner{(k & 1U) != 0U ? curveBox.max().x : curveBox.min().x,
+                                  (k & 2U) != 0U ? curveBox.max().y : curveBox.min().y,
+                                  (k & 4U) != 0U ? curveBox.max().z : curveBox.min().z};
+                const double x = (corner - origin).dot(gradient);
+                lo = std::min(lo, x);
+                hi = std::max(hi, x);
             }
-            const SurfaceDerivatives at = s_.derivatives(uv.x, uv.y);
-            const Vec3 off = p - at.point;
-            const double distance = off.length();
-            const Vec3 n = at.du.cross(at.dv);
-            const double nl = n.length();
-            if (nl > 0.0) {
-                const double along = off.dot(n) / nl;
-                d = along < 0.0 ? -distance : distance;
-                // The nearest point at the surface's edge, the curve beside it.
-                beside =
-                    distance > tol_.linear && std::abs(along) < distance * (1.0 - kAlongNormal);
-            } else {
-                d = distance;  // a degenerate point of the surface: no side to give
+            const double widen = reachTol * gradient.length() + 1e-9 * (1.0 + hi - lo);
+            return Interval{lo - widen, hi + widen};
+        };
+        switch (s_.kind()) {
+            case SurfaceKind::Plane: {
+                const auto& plane = static_cast<const Plane&>(s_);
+                const Frame& f = plane.frame();
+                d.u = reach(f.origin, f.x * (1.0 / plane.scale()));
+                d.v = reach(f.origin, f.y * (1.0 / plane.scale()));
+                break;
             }
-        } else {
-            const auto signedD = signedDistance(s_, p);
-            if (!signedD) return std::numeric_limits<double>::quiet_NaN();
-            d = *signedD;
-            uv = s_.invert(p);
-        }
-        Vec2 placed;
-        if (beside || !placer_.placeUv(uv, placed)) {
-            return (d < 0.0 ? -1.0 : 1.0) * std::max(std::abs(d), kBeside * tol_.linear);
+            case SurfaceKind::Cylinder: {
+                const auto& cyl = static_cast<const Cylinder&>(s_);
+                d.v = reach(cyl.frame().origin, cyl.frame().z * (1.0 / cyl.axialScale()));
+                break;
+            }
+            case SurfaceKind::Cone: {
+                const auto& cone = static_cast<const Cone&>(s_);
+                d.v = reach(cone.frame().origin, cone.frame().z * (1.0 / cone.axialScale()));
+                break;
+            }
+            case SurfaceKind::Sphere:
+            case SurfaceKind::Torus:
+            case SurfaceKind::Nurbs:
+                break;
         }
         return d;
+    }
+
+    // --- the separation --------------------------------------------------------------------
+
+    /// The separation of the curve's point at @p t, a NURBS surface's measured from @p hint.
+    Measured separation(double t, const Vec2& hint) const {
+        Measured m;
+        const Vec3 p = c_.evaluate(t);
+        if (!finite(p)) {
+            m.value = std::numeric_limits<double>::quiet_NaN();
+            return m;
+        }
+        if (nurbs_ == nullptr) {
+            const auto signedD = signedDistance(s_, p);
+            m.value = signedD ? *signedD : std::numeric_limits<double>::quiet_NaN();
+            return m;
+        }
+        const auto uv = nurbs_->project(p, hint.x, hint.y);
+        m.foot = {uv.first, uv.second};
+        if (!std::isfinite(m.foot.x) || !std::isfinite(m.foot.y)) {
+            m.value = std::numeric_limits<double>::quiet_NaN();
+            return m;
+        }
+        const SurfaceDerivatives at = s_.derivatives(m.foot.x, m.foot.y);
+        const Vec3 off = p - at.point;
+        const double distance = off.length();
+        const Vec3 n = at.du.cross(at.dv);
+        m.value = n.length() > 0.0 && off.dot(n) < 0.0 ? -distance : distance;
+        return m;
+    }
+
+    /// The (u, v) to measure a NURBS surface's separation at @p t from: its nearest node's.
+    Vec2 hintFor(double t) const {
+        if (feet_.empty()) {
+            const auto uv = nurbs_->locate(c_.evaluate(t));
+            return {uv.first, uv.second};
+        }
+        const auto after = std::lower_bound(
+            feet_.begin(), feet_.end(), t,
+            [](const std::pair<double, Vec2>& f, double x) { return f.first < x; });
+        if (after == feet_.end()) return feet_.back().second;
+        if (after == feet_.begin()) return after->second;
+        const auto before = after - 1;
+        return t - before->first <= after->first - t ? before->second : after->second;
+    }
+
+    /// The (u, v) of the patch's nearest point of a few to @p p, projected onto the surface.
+    Vec2 footNear(const Vec3& p, const UvBox& box) const {
+        double best = std::numeric_limits<double>::infinity();
+        Vec2 start{0.5 * (box.u.min + box.u.max), 0.5 * (box.v.min + box.v.max)};
+        for (int i = 0; i < kFootGrid; ++i) {
+            for (int j = 0; j < kFootGrid; ++j) {
+                const double u = box.u.min + (box.u.max - box.u.min) * (i + 0.5) / kFootGrid;
+                const double v = box.v.min + (box.v.max - box.v.min) * (j + 0.5) / kFootGrid;
+                const double d = (s_.evaluate(u, v) - p).lengthSquared();
+                if (d < best) {
+                    best = d;
+                    start = {u, v};
+                }
+            }
+        }
+        const auto uv = nurbs_->project(p, start.x, start.y);
+        return {uv.first, uv.second};
+    }
+
+    double sd(double t) const override {
+        if (nurbs_ == nullptr) return separation(t, {}).value;
+        return separation(t, hintFor(t)).value;
+    }
+
+    Vec2 footOf(double t) const override {
+        if (nurbs_ == nullptr) return Classifier::footOf(t);
+        return separation(t, hintFor(t)).foot;
+    }
+
+    bool pastEdge(double t) const override {
+        if (nurbs_ == nullptr) return false;
+        const Measured m = separation(t, hintFor(t));
+        return std::abs(m.value) > tol_.linear && placer_.besideEdge(c_.evaluate(t), m.foot);
     }
 
     // --- subdivision -----------------------------------------------------------------------
@@ -334,7 +463,7 @@ private:
     bool near(const Segment& seg, const Patch& patch) const {
         const Vec3 grow{tol_.linear, tol_.linear, tol_.linear};
         const math::BoundingBox inflated(seg.bounds.min() - grow, seg.bounds.max() + grow);
-        return inflated.intersects(patch.bounds);
+        return inflated.intersects(patch.bounds) && !apartAlongNormal(seg, patch, tol_.linear);
     }
 
     static bool splittable(const Interval& r, int depth, int ceiling) {
@@ -360,7 +489,7 @@ private:
 
     /// A patch node, with the direction it is split across: its longer, by the length of its
     /// control polygon.
-    PatchNode patchNode(Patch patch, int depth) const {
+    static PatchNode patchNode(Patch patch, int depth) {
         PatchNode n;
         n.patch = std::move(patch);
         n.depth = depth;
@@ -438,15 +567,15 @@ private:
             int since = 0;
             if (atMostOneCrossing(segs_[si].seg, patches_[pi].patch)) {
                 // No tangent square to a normal: no extremum of the separation here either.
-                const bool solved = solveCrossing(si, pi);
-                record(si, false);
-                if (solved) continue;
+                const Root found = solveCrossing(si, pi, true);
+                record(si, pi, false);
+                if (found != Root::None) continue;
                 // Newton's method did not settle in a pair that holds one crossing at most: look
                 // closer, unless it has looked closer enough.
                 if (task.sinceTransversal >= kTransversalSplits) continue;
                 since = task.sinceTransversal + 1;
-            } else if (lying(si)) {
-                record(si, true);
+            } else if (lying(si, pi)) {
+                record(si, pi, true);
                 continue;
             }
             const Segment& seg = segs_[si].seg;
@@ -467,8 +596,8 @@ private:
                                                  std::to_string(seg.range.min));
                     tooDeep = true;
                 }
-                solveCrossing(si, pi);
-                record(si, true);
+                solveCrossing(si, pi, false);
+                record(si, pi, true);
                 continue;
             }
             if (canSeg && (segSize >= patchSize || !canPatch)) {
@@ -485,62 +614,82 @@ private:
         }
     }
 
-    /// Whether the segment lies within the tolerance of the surface along its samples.
-    bool lying(int si) {
+    /// Whether the segment lies within the tolerance of the surface along its samples (measured,
+    /// on a NURBS surface, from the patch it is paired with, each from the one before).
+    bool lying(int si, int pi) {
         if (segs_[si].lying >= 0) return segs_[si].lying == 1;
         const Segment& seg = segs_[si].seg;
+        std::vector<Vec2> feet;
         bool all = seg.halfAngle < kLyingCone;
+        Vec2 hint;
         for (int k = 0; all && k < kLyingSamples; ++k) {
             const double t =
                 seg.range.min + (seg.range.max - seg.range.min) * k / (kLyingSamples - 1);
-            all = std::abs(sd(t)) <= tol_.linear;
+            if (nurbs_ != nullptr && k == 0)
+                hint = footNear(c_.evaluate(t), patches_[pi].patch.box);
+            const Measured m = separation(t, hint);
+            hint = m.foot;
+            feet.push_back(m.foot);
+            all = std::abs(m.value) <= tol_.linear;
         }
         segs_[si].lying = all ? 1 : 0;
+        if (all) segs_[si].feet = std::move(feet);
         return all;
     }
 
     /// A finished segment's nodes: its ends, a lying segment's samples, and (with @p extremum,
     /// for a pair where a tangent may be square to a normal) the extremum of the separation near
-    /// it. Each once, however many pairs the segment finishes in.
-    void record(int si, bool extremum) {
-        SegNode& node = segs_[si];
-        const Interval r = node.seg.range;
-        if (!node.ends) {
-            node.ends = true;
-            Found a;
-            a.t = r.min;
-            found_.push_back(a);
-            Found b;
-            b.t = r.max;
-            found_.push_back(b);
+    /// it. Each once, however many pairs the segment finishes in; on a NURBS surface each measured
+    /// from the patch @p pi.
+    void record(int si, int pi, bool extremum) {
+        const Interval r = segs_[si].seg.range;
+        if (!segs_[si].ends) {
+            segs_[si].ends = true;
+            for (const double t : {r.min, r.max}) {
+                Found f;
+                f.t = t;
+                if (nurbs_ != nullptr) {
+                    f.hasFoot = true;
+                    f.foot = footNear(c_.evaluate(t), patches_[pi].patch.box);
+                }
+                found_.push_back(f);
+            }
         }
-        if (node.lying == 1 && !node.samples) {
-            node.samples = true;
+        if (segs_[si].lying == 1 && !segs_[si].samples) {
+            segs_[si].samples = true;
             for (int k = 0; k < kLyingSamples; ++k) {
                 Found f;
                 f.t = r.min + (r.max - r.min) * k / (kLyingSamples - 1);
                 f.lying = true;
+                if (nurbs_ != nullptr && k < static_cast<int>(segs_[si].feet.size())) {
+                    f.hasFoot = true;
+                    f.foot = segs_[si].feet[static_cast<std::size_t>(k)];
+                }
                 found_.push_back(f);
             }
         }
-        if (extremum && !node.extremum) {
-            node.extremum = true;
-            solveExtremum(si);
+        if (extremum && !segs_[si].extremum) {
+            segs_[si].extremum = true;
+            solveExtremum(si, pi);
         }
     }
 
     // --- Newton ----------------------------------------------------------------------------
 
-    /// Newton's method for C(t) = S(u, v) from the pair's centre, held to the pair. A result
-    /// within the tolerance of both is a crossing node.
-    bool solveCrossing(int si, int pi) {
+    /// Newton's method for C(t) = S(u, v) from the pair's centre, held to the pair. A root it
+    /// converges to without being held is a crossing node (@p transversal: the pair's cones show
+    /// it is the pair's only one); an iteration held at the pair's edge within the tolerance is a
+    /// sample (a near miss of a root beyond the edge).
+    Root solveCrossing(int si, int pi, bool transversal) {
         const Interval tr = segs_[si].seg.range;
         const UvBox box = patches_[pi].patch.box;
         double t = 0.5 * (tr.min + tr.max);
         double u = 0.5 * (box.u.min + box.u.max);
         double v = 0.5 * (box.v.min + box.v.max);
         double bestT = t;
+        Vec2 bestUv{u, v};
         double best = std::numeric_limits<double>::infinity();
+        bool converged = false;
         for (int k = 0; k < kNewtonIterations; ++k) {
             const CurveDerivatives cd = c_.derivatives(t);
             const SurfaceDerivatives at = s_.derivatives(u, v);
@@ -550,8 +699,12 @@ private:
             if (residual < best) {
                 best = residual;
                 bestT = t;
+                bestUv = {u, v};
             }
-            if (residual == 0.0) break;
+            if (residual == 0.0) {
+                converged = true;
+                break;
+            }
             Vec3 step;
             if (!solveColumns(cd.d1, at.du * -1.0, at.dv * -1.0, f * -1.0, step)) break;
             // A step that leaves the pair by more than its own size heads for a crossing elsewhere
@@ -560,39 +713,52 @@ private:
             const double nt = clampTo(t + step.x, tr.min, tr.max);
             const double nu = clampTo(u + step.y, box.u.min, box.u.max);
             const double nv = clampTo(v + step.z, box.v.min, box.v.max);
-            const bool done =
-                settled(nt - t, t) && settled(nu - u, u) && settled(nv - v, v) && k > 0;
+            const bool held = nt != t + step.x || nu != u + step.y || nv != v + step.z;
+            const bool done = settled(nt - t, t) && settled(nu - u, u) && settled(nv - v, v);
             t = nt;
             u = nu;
             v = nv;
-            if (done) break;
+            if (done) {
+                converged = !held;
+                break;
+            }
         }
-        if (!(best <= tol_.linear)) return false;
+        if (!(best <= tol_.linear)) return Root::None;
         Found f;
         f.t = bestT;
-        f.rank = kRankCrossing;
-        f.crossing = true;
-        f.residual = best;
-        found_.push_back(f);
-        return true;
+        f.hasFoot = true;
+        f.foot = bestUv;
+        if (converged && best <= kRootResidual * tol_.linear) {
+            f.rank = kRankCrossing;
+            f.crossing = true;
+            f.transversal = transversal;
+            f.residual = best;
+            found_.push_back(f);
+            return Root::Found;
+        }
+        found_.push_back(f);  // near the surface here: a sample
+        return Root::NearMiss;
     }
 
     /// Newton's method for an extremum of the separation near the segment: (u, v) the foot of
     /// C(t), (C - S) . du = (C - S) . dv = 0, and C'(t) square to the normal, C' . (du x dv) = 0.
-    /// From the segment's middle and its point's foot.
-    void solveExtremum(int si) {
+    /// From the segment's middle and its point's foot on the patch @p pi; taken only where it
+    /// converges without being held to the segment's neighbourhood or a NURBS surface's domain.
+    void solveExtremum(int si, int pi) {
         const Interval r = segs_[si].seg.range;
         const double w = r.max - r.min;
         const double lo = std::max(t0_, r.min - w);
         const double hi = std::min(t1_, r.max + w);
         double t = 0.5 * (r.min + r.max);
-        const Vec2 foot = s_.invert(c_.evaluate(t));
+        const Vec2 foot = nurbs_ != nullptr ? footNear(c_.evaluate(t), patches_[pi].patch.box)
+                                            : s_.invert(c_.evaluate(t));
         double u = foot.x;
         double v = foot.y;
         if (!std::isfinite(u) || !std::isfinite(v)) return;
         const Interval ur = s_.uRange();
         const Interval vr = s_.vRange();
         bool done = false;
+        bool held = false;
         for (int k = 0; k < kNewtonIterations && !done; ++k) {
             const CurveDerivatives cd = c_.derivatives(t);
             const SurfaceDerivatives at = s_.derivatives(u, v);
@@ -608,7 +774,7 @@ private:
                            cd.d1.dot(at.duv.cross(at.dv) + at.du.cross(at.dvv))};
             Vec3 step;
             if (!solveColumns(byT, byU, byV, g * -1.0, step)) return;
-            double nt = clampTo(t + step.x, lo, hi);
+            const double nt = clampTo(t + step.x, lo, hi);
             double nu = u + step.y;
             double nv = v + step.z;
             // A NURBS surface is evaluated held to its domain where it does not close: so is the
@@ -616,16 +782,19 @@ private:
             if (nurbs_ != nullptr && !s_.periodicU()) nu = clampTo(nu, ur.min, ur.max);
             if (nurbs_ != nullptr && !s_.periodicV()) nv = clampTo(nv, vr.min, vr.max);
             if (!std::isfinite(nu) || !std::isfinite(nv)) return;
+            held = nt != t + step.x || nu != u + step.y || nv != v + step.z;
             done = settled(nt - t, t) && settled(nu - u, u) && settled(nv - v, v);
             t = nt;
             u = nu;
             v = nv;
         }
-        if (!done) return;
+        if (!done || held) return;  // not an extremum: one held at a bound is that bound
         Found f;
         f.t = t;
         f.rank = kRankExtremum;
         f.critical = true;
+        f.hasFoot = true;
+        f.foot = {u, v};
         found_.push_back(f);
     }
 
@@ -651,25 +820,33 @@ private:
             if (a.t != b.t) return a.t < b.t;
             return a.rank > b.rank;
         });
-        // One parameter, one node: the flags of both, the t of the higher rank.
+        // One parameter, one node: the flags of both, the t (and nearest point) of the higher
+        // rank.
         std::vector<Found> merged;
         for (const Found& f : all) {
             if (!merged.empty() &&
                 std::abs(f.t - merged.back().t) <= kNodeMerge * (1.0 + std::abs(merged.back().t))) {
                 Found& m = merged.back();
-                if (f.rank > m.rank) {
-                    m.t = f.t;
-                    m.rank = f.rank;
+                if (f.rank > m.rank || (!m.hasFoot && f.hasFoot)) {
+                    if (f.rank > m.rank) {
+                        m.t = f.t;
+                        m.rank = f.rank;
+                    }
+                    if (f.hasFoot) {
+                        m.hasFoot = true;
+                        m.foot = f.foot;
+                    }
                 }
                 m.critical = m.critical || f.critical;
                 m.crossing = m.crossing || f.crossing;
+                m.transversal = m.transversal || f.transversal;
                 m.lying = m.lying || f.lying;
                 m.residual = std::min(m.residual, f.residual);
                 continue;
             }
             merged.push_back(f);
         }
-        // Two crossings found within the tolerance of each other are one, the better kept.
+        // Two roots found within the tolerance of each other are one, the better kept.
         std::vector<Found> kept;
         for (const Found& f : merged) {
             if (f.crossing && f.rank == kRankCrossing && !kept.empty() && kept.back().crossing &&
@@ -679,25 +856,41 @@ private:
                 if (f.residual < k.residual) {
                     k.t = f.t;
                     k.residual = f.residual;
+                    k.foot = f.foot;
                 }
                 k.critical = k.critical || f.critical;
+                k.transversal = k.transversal || f.transversal;
                 k.lying = k.lying || f.lying;
                 continue;
             }
             kept.push_back(f);
         }
 
+        // On a NURBS surface each node is measured from its own nearest point where it has one,
+        // the others from their nearest node's.
+        if (nurbs_ != nullptr) {
+            for (const Found& f : kept) {
+                if (f.hasFoot) feet_.emplace_back(f.t, f.foot);
+            }
+        }
         std::vector<Node> out;
         out.reserve(kept.size());
+        std::vector<std::pair<double, Vec2>> measuredFeet;
         for (const Found& f : kept) {
             Node n;
             n.t = f.t;
-            n.value = sd(f.t);
+            const Measured m = nurbs_ == nullptr
+                                   ? separation(f.t, {})
+                                   : separation(f.t, f.hasFoot ? f.foot : hintFor(f.t));
+            n.value = m.value;
             n.critical = f.critical;
             n.crossing = f.crossing;
+            n.transversal = f.transversal;
             n.lying = f.lying;
             out.push_back(n);
+            if (nurbs_ != nullptr) measuredFeet.emplace_back(f.t, m.foot);
         }
+        if (nurbs_ != nullptr) feet_ = std::move(measuredFeet);
         // Between two neighbours within the tolerance, a probe for the separation leaving it.
         std::vector<Node> probed;
         probed.reserve(out.size());
@@ -717,9 +910,10 @@ private:
     /// node.
     bool probe(double a, double b, Node& deep) const {
         if (!(b - a > kNodeMerge * (1.0 + std::abs(a)))) return false;
-        const auto deepAt = [&](double t, double v) {
+        const auto deepAt = [&](double t) {
             deep.t = t;
-            deep.value = v;
+            deep.value =
+                nurbs_ == nullptr ? separation(t, {}).value : separation(t, hintFor(t)).value;
             deep.critical = false;
             deep.crossing = false;
             return true;
@@ -730,7 +924,7 @@ private:
             const double t = a + (b - a) * k / (kProbeSamples + 1);
             const double v = sd(t);
             if (!std::isfinite(v)) return false;
-            if (std::abs(v) > tol_.linear) return deepAt(t, v);
+            if (std::abs(v) > tol_.linear) return deepAt(t);
             if (std::abs(v) > best) {
                 best = std::abs(v);
                 bestK = k;
@@ -745,8 +939,8 @@ private:
         double f1 = std::abs(sd(x1));
         double f2 = std::abs(sd(x2));
         for (int k = 0; k < kProbeRounds; ++k) {
-            if (f1 > tol_.linear) return deepAt(x1, sd(x1));
-            if (f2 > tol_.linear) return deepAt(x2, sd(x2));
+            if (f1 > tol_.linear) return deepAt(x1);
+            if (f2 > tol_.linear) return deepAt(x2);
             if (!(x2 > x1)) break;
             if (f1 >= f2) {
                 hi = x2;
@@ -767,11 +961,15 @@ private:
     }
 
     const NurbsSurface* nurbs_;
+    /// Where the surface is searched: as far as it extends near the curve (searchDomain).
+    UvBox domain_;
     /// The model's resolution: the tolerance, or the operands' rounding where that is larger.
     double resolution_ = 0.0;
     std::vector<SegNode> segs_;
     std::vector<PatchNode> patches_;
     std::vector<Found> found_;
+    /// A NURBS surface's measured nearest points of the nodes, in increasing t.
+    std::vector<std::pair<double, Vec2>> feet_;
 };
 
 }  // namespace
