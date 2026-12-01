@@ -129,6 +129,12 @@ struct CurveCurveIntersection {
 /// touching rule of the library (the curve comes within @p tol.linear of the surface without
 /// crossing, or crosses and comes back within it: one point, at the extremum of the separation
 /// there, or at the centre of the stretch where a contact is too flat to resolve one), touches it.
+/// Where the range ends within @p tol.linear of the surface, the curve meets it at its end, a
+/// crossing, unless the separation has its extremum inside the range and nearer the surface than
+/// the end: then a touching there by the same rule. A whole turn of a closed curve is met across
+/// its range's two ends as anywhere else, at the point's own parameter in the range (t0 where it
+/// is the seam itself). The curve leaves the band of the tolerance only where the separation
+/// passes it by more than its rounding.
 /// A curve that stays within @p tol.linear of the surface is an overlap: all along its range, or
 /// over a stretch where the separation keeps near its least for more than half of it or wiggles
 /// (turns three times or more), the stretch's ends found by bisection on the distance. Contact

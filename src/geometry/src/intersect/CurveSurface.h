@@ -148,10 +148,10 @@ protected:
     bool validateBox();
 
     /// The touching rule over @p nodes (in increasing t, the range's ends among them): each run of
-    /// shallow nodes (|separation| <= tol) is one point, a crossing where the separation has
-    /// opposite signs either side of it and a touching where it has the same, and nodes all
-    /// shallow are an overlap. The points and overlaps are then cut to the box. With @p general,
-    /// the general path's runs (generalRuns).
+    /// shallow nodes (|separation| <= tol, to its rounding: inBand) is one point, a crossing where
+    /// the separation has opposite signs either side of it and a touching where it has the same,
+    /// and nodes all shallow are an overlap. The points and overlaps are then cut to the box. With
+    /// @p general, the general path's runs (generalRuns).
     void classify(const std::vector<Node>& nodes, bool general);
 
     /// The surface's own parameters of the curve's point at @p t: where it is placed in the box.
@@ -175,6 +175,22 @@ protected:
     /// passes a pole.
     void overlap(double a, double b, double tolerance);
 
+    /// The rounding of the separation measured at the curve's point at @p t: a few units in the
+    /// last place of the sums it is made of, in units of the point's larger coordinate. Two
+    /// separations within it of each other cannot be told apart.
+    double separationRounding(double t) const;
+
+    /// Whether a separation @p value at @p t is past the tolerance by more than its rounding: a
+    /// node a run leaves the band of the tolerance at (hysteresis; see inBand).
+    bool beyondBand(double t, double value) const;
+
+    /// A closed turn of a periodic curve (its range a whole period): its range's two ends are one
+    /// point, and the curve goes on through it.
+    bool closedTurn() const;
+
+    /// The curve's period (a closed turn's).
+    double period() const;
+
     const Curve3& c_;
     double t0_, t1_;
     const Surface& s_;
@@ -184,16 +200,51 @@ protected:
     Placer placer_;
 
 private:
+    /// Which nodes extremumOf looks among.
+    enum class Among { All, Critical, Roots };
+    /// Whether @p node is one of those @p among names.
+    static bool counted(const Node& node, Among among);
+    /// Which nodes are in the band of the tolerance, the runs' nodes: those whose separation is
+    /// within it, and those past it by no more than its rounding (beyondBand) that lie between
+    /// such nodes. A run leaves the band only where the separation passes the tolerance by more
+    /// than its rounding: about the band's edge, where the separation changes slowly, nodes read
+    /// above and below the tolerance by turns by rounding alone, and one that read above split a
+    /// run of one node off the touching.
+    std::vector<char> inBand(const std::vector<Node>& nodes) const;
     /// The closed forms' runs: the sides of a run are the signs of the deep nodes either side of
     /// it (critical points of the separation, so nothing crosses between them and the run).
-    void closedRuns(const std::vector<Node>& nodes, std::vector<Raw>& found);
+    void closedRuns(const std::vector<Node>& nodes, const std::vector<char>& band,
+                    std::vector<Raw>& found);
     /// The general path's runs. A run's sides are measured just outside where it leaves the band
     /// of the tolerance, near the surface, not at the deep nodes (which may be far off it, where a
     /// NURBS surface's nearest point is not to be trusted); a crossing is placed at the run's one
     /// root of C = S, or by bisection between those near sides; a touching at its extremum, or by
     /// golden section inside the band; a run whose separation is flat is an overlap stretch; and
     /// a run whose one root is certified transversal crosses whatever its sides read.
-    void generalRuns(const std::vector<Node>& nodes, std::vector<Raw>& found);
+    void generalRuns(const std::vector<Node>& nodes, const std::vector<char>& band,
+                     std::vector<Raw>& found);
+    /// The point of a run the range starts or ends in, both paths': the nodes [from, to), the
+    /// range's end among them at @p end (0, the range's start, or the last node, its end), the
+    /// run's deep side @p side. A crossing at the range's end (Ruling 11: the curve ends on the
+    /// surface) where the run has no extremum inside the range (the separation's slope at the end
+    /// says so), or where the end is nearer the surface than the extremum by more than the
+    /// rounding; else the touching an inner run's is (touchingAt): the extremum (of the nodes
+    /// @p among names, or from the end), polished in (@p lo, @p hi), where it can be placed, else
+    /// the centre of the run's stretch in the band, [@p inA, @p inB], which the range's end bounds
+    /// on its side.
+    Raw endRun(const std::vector<Node>& nodes, std::size_t from, std::size_t to, std::size_t end,
+               double side, Among among, double lo, double hi, double inA, double inB) const;
+    /// A closed turn's run across its range's two ends, the inner run it is: the nodes from the
+    /// deep node before it to the deep node after it (from @p lastDeep - 1 up to the range's end
+    /// t1, all a period back and t1 itself left out; then from t0, which is t1's point, to
+    /// @p firstDeep). Its parameters before t0 lie outside the range; intoRange brings what is
+    /// found there back.
+    std::vector<Node> acrossTheSeam(const std::vector<Node>& nodes, std::size_t firstDeep,
+                                    std::size_t lastDeep) const;
+    /// A parameter of a run across a closed turn's seam brought into the range: one before t0 a
+    /// period on, to t1's end; one at the seam itself (t0 to the merging of nodes) at t0. Both
+    /// paths report a touching or a crossing there at the same end of the range.
+    double intoRange(double t) const;
     /// The separation's slope along the curve at @p t: its unit tangent on the unit normal at its
     /// nearest point.
     double slope(double t) const;
@@ -203,8 +254,6 @@ private:
     /// Whether the separation's extremum at @p t can be placed inside the tolerance: its slope's
     /// rounding over its second derivative, in space. The one decision both paths take.
     bool placeable(double t) const;
-    /// Which nodes extremumOf looks among.
-    enum class Among { All, Critical, Roots };
     /// The touching point of the run [from, to) whose sides are on @p side (+1 or -1) of the
     /// surface: its extremum towards the other side, the nearest approach of a dip that stays on
     /// its side and the deepest point of one that crosses and comes back (Ruling 8: "at that

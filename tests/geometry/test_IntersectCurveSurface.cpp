@@ -807,9 +807,11 @@ struct Agreement {
     int overlaps = 0;
 };
 
+/// With @p within, each point's t is within it of the closed form's too: a point on a closed
+/// curve's seam reported at the same end of the range.
 void expectAgreement(const Curve3& curve, Interval range, const std::shared_ptr<const Surface>& s,
                      const UvBox& box, const ModelTolerance& tol, const std::string& what,
-                     Agreement& tally) {
+                     Agreement& tally, double within = std::numeric_limits<double>::infinity()) {
     const CurveSurfaceIntersection closed = intersect(curve, range, s, box, tol);
     const CurveSurfaceIntersection general = intersect(curve, range, s, box, tol, generalOnly());
     ++tally.compared;
@@ -823,6 +825,7 @@ void expectAgreement(const Curve3& curve, Interval range, const std::shared_ptr<
             << what << " point " << k << ": t " << g.t << " against " << c.t;
         EXPECT_EQ(g.contact, c.contact) << what << " point " << k;
         EXPECT_LE(g.tolerance, tol.linear) << what << " point " << k;
+        EXPECT_LE(std::abs(g.t - c.t), within) << what << " point " << k;
         if (k > 0) {
             EXPECT_GT(g.t, general.points[k - 1].t) << what << " (increasing t)";
         }
@@ -1892,5 +1895,353 @@ TEST(CurveSurfaceGeneral, AContactOfTheSixthOrderIsAPoint) {
         ASSERT_EQ(r.points.size(), 1u) << k;
         EXPECT_EQ(r.points[0].contact, Contact::Touching) << k;
         EXPECT_NEAR(r.points[0].t, 0.5, 1e-2) << k;
+    }
+}
+
+// ---- Review round 4 --------------------------------------------------------------------------
+
+namespace {
+
+/// The tilted cone, torus, sphere and cylinder of the review's sweeps of runs at the range's ends
+/// and across a closed curve's seam, each over the box it was swept with.
+std::vector<Case> sweptSurfaces() {
+    const Frame tilt = Frame::fromAxis({0.3, -0.2, 0.1}, {0.2, 0.3, 0.9}, {1, 0, 0});
+    return {{"cone", std::make_shared<Cone>(tilt, 1.0, 0.4), {{0.0, kTwoPi}, {-50.0, 50.0}}},
+            {"torus", std::make_shared<Torus>(tilt, 3.0, 1.0), {{0.0, kTwoPi}, {0.0, kTwoPi}}},
+            {"sphere", std::make_shared<Sphere>(tilt, 2.0), {{0.0, kTwoPi}, {-kPi / 2, kPi / 2}}},
+            {"cylinder", std::make_shared<Cylinder>(tilt, 1.5), {{0.0, kTwoPi}, {-50.0, 50.0}}}};
+}
+
+/// A point of @p c's surface away from a cone's apex and a sphere's poles, with its unit normal
+/// and a unit tangent at @p angle from du; false at a degenerate point.
+bool touchAt(const Case& c, double u, double v, double angle, Vec3& at, Vec3& normal,
+             Vec3& tangent) {
+    const hz::geo::SurfaceDerivatives d = c.surface->derivatives(u, v);
+    const Vec3 n = d.du.cross(d.dv);
+    if (n.length() < 1e-9) return false;
+    normal = n * (1.0 / n.length());
+    const Vec3 e1 = d.du * (1.0 / d.du.length());
+    tangent = e1 * std::cos(angle) + normal.cross(e1) * std::sin(angle);
+    at = d.point;
+    return true;
+}
+
+/// A parameter (u, v) of the swept surface @p name from two unit draws.
+void sweptPlace(const std::string& name, double a, double b, double& u, double& v) {
+    u = kTwoPi * a;
+    v = 8.0 * b - 4.0;  // a cylinder's height
+    if (name == "cone") v = 1.0 + 4.0 * b;
+    if (name == "torus") v = kTwoPi * b;
+    if (name == "sphere") v = 2.4 * b - 1.2;
+}
+
+}  // namespace
+
+TEST(CurveSurfaceGeneral, ATouchingInARunTheRangeEndsInMatchesTheClosedForm) {
+    // A line tangent to a surface at s = 0, k tolerances off along its normal, over [-1.5, delta],
+    // and the same line run the other way over [-delta, 1.5]: the range ends inside the touching's
+    // band. Both paths decide it by the one rule (a crossing at the range's end where the
+    // separation has no extremum inside the range, or where the end is nearer the surface than
+    // it, else a touching placed as an inner run's is), so they must agree. The review found 189 of
+    // 3600 such cases parting, some in contact: the closed form met a touching at its implicit
+    // equation's critical point, up to 1e-3 from the separation's own extremum on a cone or a
+    // torus, and the general path dropped a found extremum whose foot lay a patch's width beside
+    // its pair's patch and met the range's end instead. 1.8 s here (Debug, 2026-11-30): CI's worst,
+    // about 35 times that, is about 65 s.
+    const ModelTolerance tol;
+    const std::vector<Case> surfaces = sweptSurfaces();
+    Agreement tally;
+    const auto bothWays = [&](const Case& c, const Vec3& origin, const Vec3& direction,
+                              const std::string& what) {
+        for (const double delta : {1e-5, 1e-4, 1e-3}) {
+            expectAgreement(LineCurve(origin, direction), {-1.5, delta}, c.surface, c.box, tol,
+                            what + ", to " + std::to_string(delta), tally);
+            expectAgreement(LineCurve(origin, direction * -1.0), {-delta, 1.5}, c.surface, c.box,
+                            tol, what + ", from " + std::to_string(-delta), tally);
+        }
+    };
+
+    // The review's cases: each line's origin is k tolerances off the surface already.
+    struct Regression {
+        std::size_t surface;
+        double k;
+        Vec3 origin, direction;
+    };
+    const std::vector<Regression> found = {
+        {0,
+         0.9,
+         {3.4778234724781822, -0.18533927363362224, 3.6133341651122324},
+         {-0.37023175231705985, 0.17813831475173361, -0.91169906789118282}},
+        {0,
+         0.9,
+         {-1.6697138916831937, 1.8438171112682962, 5.1094268134523038},
+         {-0.19992466740463916, 0.24682179790600164, 0.9482136507357366}},
+        {0,
+         -0.5,
+         {1.8871259996923211, 0.36999435928014657, 0.68983514002569901},
+         {-0.5636042870660336, -0.33420202689323747, -0.7554198917299173}},
+        {0,
+         0.9,
+         {-0.76011587751473642, 0.89948491009236675, 1.2345561153196274},
+         {-0.34901715867689553, -0.93704987462394906, -0.01116043979187703}},
+        {0,
+         0.5,
+         {-0.58219377085133028, -0.80481066224793951, 5.2212748285660826},
+         {-0.11416509690051943, 0.070181833089033419, 0.99097973791291938}},
+        {0,
+         0.9,
+         {-1.5104757397468831, 0.61405957123370969, 5.1563870094360036},
+         {-0.17711244992706476, 0.21036588369671549, 0.96144546130154096}},
+        {1,
+         -0.5,
+         {2.1441935381928832, -1.2078508123524949, -0.50648146535957028},
+         {-0.063458980937713794, -0.94486601816475746, -0.3212493820318153}},
+        {1,
+         0.5,
+         {1.1134129184672632, -2.1849613680320972, 1.4436668619164181},
+         {0.66827998103853581, 0.43979630962790522, -0.59998422727669276}},
+        {2,
+         0.0,
+         {0.60120201420294439, -0.16899746259774101, -1.8769461776474115},
+         {0.7220243846780855, -0.68470917454916691, 0.099267991912954892}},
+        {2,
+         0.9,
+         {-0.037131160384546169, 0.72332824815034868, 1.8417829620436026},
+         {-0.24192487009560401, -0.87588671698828313, 0.41748630664096298}},
+        {2,
+         0.5,
+         {-1.1497841626235321, -0.51312053245565981, -1.2416712018824394},
+         {0.55946771113321336, -0.70196722777654408, -0.44072428039203504}},
+        {3,
+         0.9,
+         {-0.97211117615227782, 0.30557872943041342, 1.2071441974147772},
+         {-0.019344319446778637, -0.8050356342545103, 0.59291097551451977}},
+        {3,
+         0.0,
+         {-0.95678831187917956, 0.41229035278945725, 1.1781220571707816},
+         {-0.011017236857893716, -0.58448854915403892, 0.81132715744009443}},
+    };
+    for (const Regression& r : found) {
+        const Case& c = surfaces[r.surface];
+        bothWays(c, r.origin, r.direction,
+                 std::string(c.name) + " regression k = " + std::to_string(r.k));
+    }
+
+    // Seeded: tangent lines at random places in random directions, a generator's among them.
+    std::mt19937 rng(20261206u);
+    const hz::test::Uniform unit(0.0, 1.0);
+    const double ks[] = {0.0, 0.5, -0.5, 0.9};
+    for (const Case& c : surfaces) {
+        for (int i = 0; i < 12; ++i) {
+            double u = 0.0;
+            double v = 0.0;
+            sweptPlace(c.name, unit(rng), unit(rng), u, v);
+            const double angle = kTwoPi * unit(rng);
+            Vec3 at;
+            Vec3 normal;
+            Vec3 tangent;
+            if (!touchAt(c, u, v, angle, at, normal, tangent)) continue;
+            const double k = ks[i % 4];
+            bothWays(
+                c, at + normal * (k * tol.linear), tangent,
+                std::string(c.name) + " seeded " + std::to_string(i) + " k = " + std::to_string(k));
+        }
+    }
+    EXPECT_GE(tally.touching, 200);
+}
+
+TEST(CurveSurfaceGeneral, ATouchingAcrossAClosedCurvesSeamMatchesTheClosedForm) {
+    // A circle that touches a surface from outside (its centre on the surface's normal, k
+    // tolerances farther) at the angle -pi/2, over a whole turn that starts there or a little
+    // before or after it: its touching's run joins across the range's two ends. It is the inner run
+    // it would be without the seam, so both paths place it alike, and report it at the same end of
+    // the range: at t1's where its place falls before t0, else at t0's. The review found 24 of 1200
+    // parting, by up to 2e-4 and in one torus case by a whole turn (the touching at t1 on one path
+    // and t0 on the other). 2.0 s here (Debug, 2026-11-30): CI's worst about 70 s.
+    const ModelTolerance tol;
+    const std::vector<Case> surfaces = sweptSurfaces();
+    Agreement tally;
+    const auto aroundTheSeam = [&](const Case& c, const CircleCurve& circle,
+                                   const std::string& what) {
+        for (const double offset : {0.0, 1e-6, -1e-6, 1e-5, -1e-5, 1e-4, -1e-4}) {
+            const double t0 = -kPi / 2 - offset;
+            expectAgreement(circle, {t0, t0 + kTwoPi}, c.surface, c.box, tol,
+                            what + ", seam " + std::to_string(offset), tally, 1e-3);
+        }
+    };
+
+    // The review's cases.
+    struct Regression {
+        std::size_t surface;
+        double k;
+        Vec3 centre, x, y;
+        double radius;
+    };
+    const std::vector<Regression> found = {
+        {0,
+         0.5,
+         {27.673488612850054, -6.4394633640225702, -12.37822886169549},
+         {0.51787543351888032, -0.084836330329480181, 0.85123899840988215},
+         {0.81892848508373239, -0.23850443617619452, -0.5219882855416762},
+         29.497497498966531},
+        {0,
+         0.0,
+         {-4.6941323522182952, 6.5342667472539437, 1.6003847637716015},
+         {0.28725522393107833, -0.35607731020168931, -0.88920941598919001},
+         {-0.70113228818701845, 0.55433128384779695, -0.44847557593395088},
+         5.6406152603405566},
+        {0,
+         0.5,
+         {8.3472886512529385, -21.858647038735654, 1.642509667823302},
+         {-0.03575811701513254, -0.18087829688721074, 0.9828552277841911},
+         {0.27369718235637996, -0.94765421538139605, -0.16444251408941948},
+         21.552713183385055},
+        {0,
+         0.5,
+         {-14.876180663392276, -11.907080111754778, 4.0429416312853457},
+         {0.265256468794557, -0.27047358518834452, -0.92546369214464885},
+         {-0.77333859598625232, -0.63293153405635572, -0.036675457121625822},
+         18.080436190380933},
+        {1,
+         0.5,
+         {5.4752104647542374, 9.4107955568248567, 23.124735019033153},
+         {-0.87996820769587458, -0.2981402925192172, 0.36982201046052676},
+         {0.19578170132990491, 0.48170222956524245, 0.85418527700741975},
+         24.871134880611216},
+        {1,
+         0.0,
+         {3.7121441379934401, 2.3867268936668031, -2.5816465237936748},
+         {-0.50642000799114895, 0.83616149517699256, 0.21064835506032548},
+         {0.69871544415338604, 0.54107797241005828, -0.46800785877392753},
+         7.0160334688227923},
+        {1,
+         0.0,
+         {-13.210900544789236, 0.6389112509840037, 2.2726903876650253},
+         {-0.017859828282344812, 0.88584328698406134, -0.46364069864389473},
+         {-0.98718186894654991, 0.057932254061613037, 0.14871385800434747},
+         9.7128352976478887},
+        {1,
+         -0.5,
+         {2.5756349923815414, 8.9159061809703886, 15.643493734591974},
+         {-0.97247811786362293, -0.13583369791899302, 0.1893027120409991},
+         {0.065019383751720214, 0.62198915851064052, 0.78032170701049453},
+         18.047822017837241},
+        {1,
+         0.5,
+         {-14.883397842178866, -2.3685536637622451, -8.3937558102164758},
+         {0.35003085003683443, 0.66577041373289858, -0.65895990790063719},
+         {-0.7941813047177545, -0.16212151570746733, -0.58565576013689036},
+         14.426352002586123},
+        {2,
+         0.5,
+         {5.6782213956549787, -3.0099663150377189, -27.169087983246648},
+         {-0.35099629560930706, -0.93598104821625339, 0.027222745059014244},
+         {0.19251885694230778, -0.10058557713047976, -0.97612449584822725},
+         25.936075828877012},
+        {2,
+         0.0,
+         {-9.5083603191257069, 6.1136116076365052, 1.8391968948598456},
+         {0.052230985126978491, 0.33981749144058571, -0.93903993349787451},
+         {-0.83166377946178593, 0.53533943705371756, 0.14746879353390968},
+         9.7936605649379391},
+        {2,
+         0.0,
+         {7.712519150344054, -0.1309230042811183, 11.311352703037308},
+         {0.65200610866886577, -0.62639385133491077, -0.42722216383083489},
+         {0.55150986725040096, 0.0051395003461419415, 0.83415253512870002},
+         11.440410753301286},
+        {3,
+         0.5,
+         {14.566614452708349, -16.512126205732823, 2.9037043187590506},
+         {-0.1612063128921066, -0.27349377345042286, -0.94826878076185794},
+         {0.64835866692964772, -0.75375411926632485, 0.107171669326631},
+         20.345693071860211},
+        {3,
+         0.0,
+         {-8.6571950232947508, -5.9771998744888872, 6.5573250714047386},
+         {-0.084737034296459443, -0.45753819341608376, -0.88514317292977318},
+         {-0.77175070664460632, -0.53176243216865626, 0.34875430108835342},
+         10.736839337342005},
+        {3,
+         0.0,
+         {7.9221231195135742, -9.1537979186493477, -0.8957694776557612},
+         {-0.6082377713725361, -0.6451722738140605, -0.4623846348846008},
+         {0.69432640853679728, -0.71474649480913022, 0.083954074150421762},
+         10.108338144017218},
+        {3,
+         0.5,
+         {-18.691999966705556, 5.4364889961226543, 1.6465165030264339},
+         {0.17495407493900519, 0.19476573336346684, 0.96512039703325492},
+         {-0.94875592978771739, 0.29535049129306301, 0.11238448729958285},
+         18.357316795405765},
+    };
+    for (const Regression& r : found) {
+        const Case& c = surfaces[r.surface];
+        aroundTheSeam(c, CircleCurve(Frame{r.centre, r.x, r.y, r.x.cross(r.y)}, r.radius),
+                      std::string(c.name) + " regression k = " + std::to_string(r.k));
+    }
+
+    // Seeded: circles of radius 2 to 30 in random tangent planes.
+    std::mt19937 rng(20261207u);
+    const hz::test::Uniform unit(0.0, 1.0);
+    const double ks[] = {0.0, 0.5, -0.5};
+    for (const Case& c : surfaces) {
+        for (int i = 0; i < 6; ++i) {
+            double u = 0.0;
+            double v = 0.0;
+            sweptPlace(c.name, unit(rng), unit(rng), u, v);
+            const double angle = kTwoPi * unit(rng);
+            const double radius = 2.0 + 28.0 * unit(rng);
+            Vec3 at;
+            Vec3 normal;
+            Vec3 tangent;
+            if (!touchAt(c, u, v, angle, at, normal, tangent)) continue;
+            const double k = ks[i % 3];
+            // x along the tangent and y along the normal: the point at -pi/2 is the nearest.
+            const Frame f{at + normal * (radius + k * tol.linear), tangent, normal,
+                          tangent.cross(normal)};
+            aroundTheSeam(
+                c, CircleCurve(f, radius),
+                std::string(c.name) + " seeded " + std::to_string(i) + " k = " + std::to_string(k));
+        }
+    }
+    EXPECT_GE(tally.touching, 200);
+}
+
+TEST(CurveSurfaceGeneral, ATouchingWhoseBandEdgeReadsTheToleranceItselfIsOnePoint) {
+    // Lines along a torus's top tilted by about 4.62e-8, 0.9 tolerances above it, on the torus's
+    // NURBS form: about the edge of the touching's band the nodes' separations read 1e-7 + 2.2e-17
+    // and 1e-7 - 3.5e-18 by turns, rounding of a separation that changes by 1.5e-6 per unit of t
+    // there. A node that read above the tolerance among nodes that read below split a run of one
+    // node off the touching: a second touching at t = -0.0301 where the closed form has one. A run
+    // leaves the band only where the separation passes the tolerance by more than its rounding
+    // (6.3e-14 there). 0.8 s here (Debug, 2026-11-30): CI's worst about 30 s.
+    const ModelTolerance tol;
+    const Frame tilt = Frame::fromAxis({0.3, -0.2, 0.1}, {0.2, 0.3, 0.9}, {1, 0, 0});
+    const auto torus = std::make_shared<Torus>(tilt, 3.0, 1.0);
+    const UvBox box{{0.0, kTwoPi}, {0.0, kTwoPi}};
+    const std::shared_ptr<const NurbsSurface> nurbs = torus->toNurbs(0.0, kTwoPi, 0.0, kTwoPi);
+    for (const double eps : {4.6e-8, 4.61e-8, 4.62e-8, 4.63e-8, 4.64e-8}) {
+        for (const int i : {0, 3}) {
+            const double a = 0.7 * i + 0.1;
+            const Vec3 radial = tilt.x * std::cos(a) + tilt.y * std::sin(a);
+            const Vec3 d = tilt.z.cross(radial) + tilt.z * eps;
+            const LineCurve line(tilt.origin + radial * 3.0 + tilt.z * (1.0 + 0.9 * tol.linear),
+                                 d * (1.0 / d.length()));
+            char label[64];
+            std::snprintf(label, sizeof label, "eps %g azimuth %d", eps, i);
+            const std::string what = label;
+            const CurveSurfaceIntersection closed = intersect(line, {-2.0, 2.0}, torus, box, tol);
+            const CurveSurfaceIntersection onNurbs =
+                intersect(line, {-2.0, 2.0}, nurbs, {nurbs->uRange(), nurbs->vRange()}, tol);
+            ASSERT_TRUE(closed.problem.empty()) << what << ": " << closed.problem;
+            EXPECT_TRUE(onNurbs.problem.empty()) << what << ": " << onNurbs.problem;
+            ASSERT_EQ(closed.points.size(), 1u) << what;
+            ASSERT_EQ(onNurbs.points.size(), 1u) << what;
+            EXPECT_EQ(onNurbs.points[0].contact, Contact::Touching) << what;
+            EXPECT_EQ(closed.points[0].contact, Contact::Touching) << what;
+            EXPECT_LE((onNurbs.points[0].point - closed.points[0].point).length(), tol.linear)
+                << what << ": t " << onNurbs.points[0].t << " against " << closed.points[0].t;
+        }
     }
 }

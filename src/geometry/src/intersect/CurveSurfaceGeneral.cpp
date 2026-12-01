@@ -425,8 +425,13 @@ private:
         return m;
     }
 
-    /// The (u, v) to measure a NURBS surface's separation at @p t from: its nearest node's.
+    /// The (u, v) to measure a NURBS surface's separation at @p t from: its nearest node's. A t
+    /// past a closed turn's end (a run across its seam) is the point a period round.
     Vec2 hintFor(double t) const {
+        if (closedTurn()) {
+            if (t < t0_) t += period();
+            if (t > t1_) t -= period();
+        }
         if (feet_.empty()) {
             const auto uv = nurbs_->locate(c_.evaluate(t));
             return {uv.first, uv.second};
@@ -828,11 +833,14 @@ private:
         if (!done || held) return;  // not an extremum: one held at a bound is that bound
         // An extremum of the separation is where the curve's nearest point of the surface is the
         // foot: Newton's method may have settled on a critical point of the distance to another
-        // part of the surface (the far side of a tube, a saddle), or wandered periods away. Its
-        // foot must be near the pair's patch, and no farther from the curve than the surface's
-        // nearest point.
+        // part of the surface (the far side of a tube, a saddle). Its foot must be no farther from
+        // the curve than the surface's nearest point. Where on the surface it lies is not asked:
+        // a pair's patch need not hold its segment's nearest point (the subdivision pairs a
+        // segment with every patch it comes near), and an extremum whose foot lies a few patches'
+        // widths beside its pair's is as much the extremum (dropping one lost a touching in a run
+        // the range ends in, which was then met at the range's end).
         Vec2 settledAt{u, v};
-        if (!nearPatch(settledAt, patches_[pi].patch.box)) return;
+        roundToPatch(settledAt, patches_[pi].patch.box);
         const Vec3 p = c_.evaluate(t);
         const double distance = (p - s_.evaluate(settledAt.x, settledAt.y)).length();
         double nearest = 0.0;
@@ -856,17 +864,15 @@ private:
         found_.push_back(f);
     }
 
-    /// Whether the surface parameters @p uv lie near the patch's box: within its width of it in
-    /// each direction, a periodic direction taken round to the box first (and @p uv so moved).
-    bool nearPatch(Vec2& uv, const UvBox& box) const {
-        const auto near = [](double& x, const Interval& b, bool periodic, double period) {
+    /// The surface parameters @p uv taken round a periodic direction to the period about the
+    /// patch's box: the foot where the patch would put it.
+    void roundToPatch(Vec2& uv, const UvBox& box) const {
+        const auto bring = [](double& x, const Interval& b, bool periodic, double period) {
             const double centre = 0.5 * (b.min + b.max);
             if (periodic && period > 0.0) x += period * std::round((centre - x) / period);
-            const double w = b.max - b.min;
-            return x >= b.min - w && x <= b.max + w;
         };
-        return near(uv.x, box.u, s_.periodicU(), s_.uRange().max - s_.uRange().min) &&
-               near(uv.y, box.v, s_.periodicV(), s_.vRange().max - s_.vRange().min);
+        bring(uv.x, box.u, s_.periodicU(), s_.uRange().max - s_.uRange().min);
+        bring(uv.y, box.v, s_.periodicV(), s_.vRange().max - s_.vRange().min);
     }
 
     // --- the nodes -------------------------------------------------------------------------
@@ -962,12 +968,13 @@ private:
             if (nurbs_ != nullptr) measuredFeet.emplace_back(f.t, m.foot);
         }
         if (nurbs_ != nullptr) feet_ = std::move(measuredFeet);
-        // Between two neighbours within the tolerance, a probe for the separation leaving it.
+        // Between two neighbours within the tolerance (to its rounding: see inBand), a probe for
+        // the separation leaving it.
         std::vector<Node> probed;
         probed.reserve(out.size());
         for (std::size_t i = 0; i < out.size(); ++i) {
-            if (i > 0 && std::abs(out[i - 1].value) <= tol_.linear &&
-                std::abs(out[i].value) <= tol_.linear) {
+            if (i > 0 && !beyondBand(out[i - 1].t, out[i - 1].value) &&
+                !beyondBand(out[i].t, out[i].value)) {
                 Node deep;
                 if (probe(out[i - 1].t, out[i].t, deep)) probed.push_back(deep);
             }
@@ -976,9 +983,9 @@ private:
         return probed;
     }
 
-    /// Looks for a place between @p a and @p b where |separation| passes the tolerance: a few
-    /// samples, then golden section about the farthest. True with that place as a (non-critical)
-    /// node.
+    /// Looks for a place between @p a and @p b where |separation| passes the tolerance by more
+    /// than its rounding (beyondBand): a few samples, then golden section about the farthest. True
+    /// with that place as a (non-critical) node.
     bool probe(double a, double b, Node& deep) const {
         if (!(b - a > kNodeMerge * (1.0 + std::abs(a)))) return false;
         const auto deepAt = [&](double t) {
@@ -995,7 +1002,7 @@ private:
             const double t = a + (b - a) * k / (kProbeSamples + 1);
             const double v = sd(t);
             if (!std::isfinite(v)) return false;
-            if (std::abs(v) > tol_.linear) return deepAt(t);
+            if (beyondBand(t, v)) return deepAt(t);
             if (std::abs(v) > best) {
                 best = std::abs(v);
                 bestK = k;
@@ -1010,8 +1017,9 @@ private:
         double f1 = std::abs(sd(x1));
         double f2 = std::abs(sd(x2));
         for (int k = 0; k < kProbeRounds; ++k) {
-            if (f1 > tol_.linear) return deepAt(x1);
-            if (f2 > tol_.linear) return deepAt(x2);
+            if (!std::isfinite(f1) || !std::isfinite(f2)) return false;
+            if (beyondBand(x1, f1)) return deepAt(x1);
+            if (beyondBand(x2, f2)) return deepAt(x2);
             if (!(x2 > x1)) break;
             if (f1 >= f2) {
                 hi = x2;
@@ -1026,7 +1034,6 @@ private:
                 x2 = lo + golden * (hi - lo);
                 f2 = std::abs(sd(x2));
             }
-            if (!std::isfinite(f1) || !std::isfinite(f2)) return false;
         }
         return false;
     }
