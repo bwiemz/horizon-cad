@@ -2055,8 +2055,8 @@ Vec3 turnedAbout(const Vec3& p, const Vec3& origin, const Vec3& axis, double ang
 
 /// The chords @p e is cut into by its exact curve alone: a circle or an arc by stepsFor at equal
 /// angles (by stepsAround where it turns about the resolution's axis, within @p within of it), a
-/// line in one, an ellipse or a NURBS curve by stepsAlong. With no exact curve it is one chord,
-/// straight.
+/// line in one, an ellipse, a NURBS curve or an intersection curve (as its fit) by stepsAlong. With
+/// no exact curve it is one chord, straight.
 int edgeSteps(const Edge& e, const FacetResolution& resolution, double within) {
     if (!e.exactCurve) return 1;
     const double sweep = std::abs(e.curveEnd - e.curveStart);
@@ -2071,7 +2071,9 @@ int edgeSteps(const Edge& e, const FacetResolution& resolution, double within) {
                 return std::min(kMostSteps, resolution.stepsFor(circle->radius(), sweep));
             }
             break;
-        default:
+        case geo::CurveKind::Ellipse:
+        case geo::CurveKind::Nurbs:
+        case geo::CurveKind::Intersection:  // chorded as its fit, which it evaluates as
             break;
     }
     const geo::Curve3& curve = *e.exactCurve;

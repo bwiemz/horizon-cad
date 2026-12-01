@@ -16,6 +16,7 @@ add_executable(hz_fileio_tests
     test_StepFidelity.cpp
     test_StepCurved.cpp
     test_StepExact.cpp
+    test_IntersectionCurveConsumers.cpp
     test_StepAssembly.cpp
     test_AssemblyStepExport.cpp
     test_DocumentUnits.cpp
