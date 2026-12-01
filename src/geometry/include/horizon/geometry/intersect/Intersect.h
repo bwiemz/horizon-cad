@@ -164,9 +164,11 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
 /// past its domain, or an operand that is not finite gives @c problem and nothing else.
 ///
 /// The points come in increasing tA, then tB. Each is the middle of the two curves' points, its
-/// @c tolerance the farthest it stands from either. The meeting is decided along the first curve
-/// A, by the separation of its points from the second, B, as far as B extends (a line without end,
-/// a whole conic, a NURBS over its domain), then cut to @p rb:
+/// @c tolerance the farthest it stands from either. The meeting is decided along one curve, A, by
+/// the separation of its points from the other, B, as far as B extends (a line without end, a
+/// whole conic, a NURBS over its domain), then cut to B's range. Which curve walks does not depend
+/// on the order they are given in (the higher kind: line, circle, ellipse, NURBS; between two of
+/// one kind, by their own numbers), so swapping them swaps tA and tB and changes nothing else:
 /// - Curves that lie in one plane (to a thousandth of the tolerance), and every pair in 2D, take
 ///   the separation in that plane, signed by the side of B it is on, and the library's touching
 ///   rule: a crossing where it changes sign, and one touching point where A crosses B and comes
@@ -177,8 +179,8 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
 ///   transversal and a touching where they are tangent (curvesTangent, in the library's
 ///   CurveCurve.h, gives the one measure, from the angle, the curvatures and the distance).
 /// Where a range ends within the tolerance of the other curve the meeting is at its end, a
-/// crossing (one side cannot show a touch), unless the curves come nearer inside it; a touching
-/// whose point on B lies at or past rb's end is a crossing at rb's end. A whole turn of a closed
+/// crossing (one side cannot show a touch), unless the curves come nearer inside it: one rule for
+/// either curve's range (B's run there decided with B walking). A whole turn of a closed
 /// curve is met across its range's two ends as anywhere else, at one parameter; a NURBS whose
 /// domain's two ends are one point is taken as closed in the same way.
 /// A stretch where the curves stay within @p tol.linear of each other (all along, or where the
@@ -188,7 +190,7 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
 ///
 /// A line, circle or ellipse against a line, circle or ellipse is solved in closed form (A's
 /// rational form substituted into B's equation, in their plane, or into the distance from a line
-/// or a circle in space), except an ellipse B out of A's plane. Every other pair, and every pair
+/// or a circle in space), except two ellipses in no common plane. Every other pair, and every pair
 /// under Options::closedForms = false, takes the general path: segments of the two curves by
 /// subdivision (each exact by toNurbs), Newton's method on (tA, tB), and the same rule. Work is
 /// bounded: a ceiling reached sets @c problem and keeps what was found. Nothing throws.

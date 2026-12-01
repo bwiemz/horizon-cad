@@ -119,6 +119,13 @@ protected:
     /// confirms it; else @p lost is the problem.
     void confirmLying(const std::string& lost);
 
+    /// The point of a run the range starts (@p atStart) or ends in, from its nodes: the range's
+    /// end first (atStart) or last, the run's own between, and a deep node (past the tolerance)
+    /// at the other end. What classify gives such a run on the closed forms (endRun, or the
+    /// unsigned rule's end): the one decision for a range's end, whichever operand's range it is
+    /// (Ruling 27; CurveCurve.h's Pair hands it the end of the other curve's range).
+    Raw endOfRun(const std::vector<Node>& nodes, bool atStart);
+
     /// Looks for a place between @p a and @p b (neighbouring nodes of a general path, both within
     /// the tolerance) where |separation| passes the tolerance: a few samples, then golden section
     /// about the farthest. True with that place as a (non-critical) node.
@@ -190,6 +197,19 @@ private:
     /// general path, as in generalRuns).
     void unsignedRuns(const std::vector<Node>& nodes, const std::vector<char>& band, bool general,
                       std::vector<Raw>& found);
+    /// The nearest approach of the nodes [from, to) of @p ns, where the separation has no side:
+    /// among the nodes @p among names where the run has any, else among them all, a distance
+    /// within kMeeting of the tolerance read as zero (the middle of tied ones: extremumOf).
+    double nearestApproach(const std::vector<Node>& ns, std::size_t from, std::size_t to,
+                           Among among) const;
+    /// Whether the curves pass through each other at @p t (a distance within kMeeting of the
+    /// tolerance): a root, placed as it is; an extremum is placed only where it can be.
+    bool met(double t) const;
+    /// The point of a run [from, to) the range starts (@p end 0) or ends (@p end the last node)
+    /// in, where the separation has no side: a crossing at the end where that is the run's
+    /// nearest approach (to the rounding), else the nearest approach by unsignedContact.
+    Raw unsignedEnd(const std::vector<Node>& nodes, std::size_t from, std::size_t to,
+                    std::size_t end, Among among) const;
     /// The side of the run of @p ns towards its deep node @p deep, from its node @p edge.
     Side sideOf(const std::vector<Node>& ns, std::size_t deep, std::size_t edge) const;
     /// Whether the general path's run of @p nodes [from, to) is an overlap stretch, not a point,

@@ -1145,6 +1145,153 @@ TEST(CurveCurve, ATangencyNearACircleSeamIsOnePoint) {
     }
 }
 
+// ---- Swapping the curves (Ruling 27) ----------------------------------------------------------
+
+namespace {
+
+/// intersect(a, b) and intersect(b, a) give the same points (count, contact, position within the
+/// tolerance, tA and tB swapped) and the same overlaps (onA and onB swapped).
+void expectSwappedAlike(const CurveCurveIntersection& r, const CurveCurveIntersection& s,
+                        double tol, const std::string& what, int& compared) {
+    ++compared;
+    EXPECT_EQ(r.problem.empty(), s.problem.empty())
+        << what << ": " << r.problem << " | " << s.problem;
+    ASSERT_EQ(r.points.size(), s.points.size()) << what;
+    // s is in increasing tB of r's order: put it in r's.
+    std::vector<hz::geo::intersect::CurveCurvePoint> back = s.points;
+    std::stable_sort(back.begin(), back.end(), [](const auto& l, const auto& m) {
+        return l.tB < m.tB || (l.tB == m.tB && l.tA < m.tA);
+    });
+    for (std::size_t k = 0; k < r.points.size(); ++k) {
+        EXPECT_EQ(r.points[k].contact, back[k].contact) << what << " point " << k;
+        EXPECT_LE((r.points[k].point - back[k].point).length(), tol) << what << " point " << k;
+        EXPECT_NEAR(r.points[k].tA, back[k].tB, 1e-9) << what << " point " << k;
+        EXPECT_NEAR(r.points[k].tB, back[k].tA, 1e-9) << what << " point " << k;
+    }
+    ASSERT_EQ(r.overlaps.size(), s.overlaps.size()) << what;
+    std::vector<hz::geo::intersect::CurveCurveOverlap> ov = s.overlaps;
+    std::stable_sort(ov.begin(), ov.end(),
+                     [](const auto& l, const auto& m) { return l.onB.min < m.onB.min; });
+    for (std::size_t k = 0; k < r.overlaps.size(); ++k) {
+        EXPECT_NEAR(r.overlaps[k].onA.min, ov[k].onB.min, 1e-9) << what;
+        EXPECT_NEAR(r.overlaps[k].onA.max, ov[k].onB.max, 1e-9) << what;
+        EXPECT_NEAR(r.overlaps[k].onB.min, ov[k].onA.min, 1e-9) << what;
+        EXPECT_NEAR(r.overlaps[k].onB.max, ov[k].onA.max, 1e-9) << what;
+        EXPECT_EQ(r.overlaps[k].sameDirection, ov[k].sameDirection) << what;
+    }
+}
+
+}  // namespace
+
+TEST(CurveCurve, SwappingTheCurvesNeverChangesTheResult) {
+    // Ruling 27: a range's end is decided by the one rule whichever curve's range it is. The
+    // tangencies in general position (seeded shapes, as the range-end probe drew them), each
+    // curve's range cut at the point of tangency, or 1e-9, 1e-6 or 1e-3 inside or past it, on
+    // either side; then two circles touching in space, cut alike.
+    const ModelTolerance tol;
+    std::mt19937 rng(3u);
+    const hz::test::Uniform u(-1.0, 1.0);
+    const hz::test::Uniform unit(0.0, 1.0);
+    int compared = 0;
+    const std::vector<double> pasts = {0.0, 1e-9, -1e-9, 1e-6, -1e-6, 1e-3, -1e-3};
+    for (const Kind& kind : tangencyKinds()) {
+        for (const double k : {0.5, -0.5, 0.9}) {
+            Vec3 axis{u(rng), u(rng), u(rng)};
+            while (axis.length() < 0.2) axis = {u(rng), u(rng), u(rng)};
+            const Frame f =
+                Frame::fromAxis(Vec3{u(rng), u(rng), u(rng)} * 3.0, axis, {u(rng), u(rng), u(rng)});
+            const double theta = kind.b == Shape::Line ? 2.0 * u(rng) : kPi * (1.0 + 0.8 * u(rng));
+            const Tangency t = tangency(kind.a, kind.b, kind.inside, theta, k * tol.linear, f);
+            for (int which = 0; which < 2; ++which) {
+                const Curve3& cut = which == 0 ? *t.a : *t.b;
+                const Interval whole = which == 0 ? t.ra : t.rb;
+                double tc = cut.closestParameter(t.contact);
+                if (cut.periodic()) {
+                    while (tc < whole.min) tc += kTwoPi;
+                    while (tc > whole.max) tc -= kTwoPi;
+                }
+                const double speed = cut.derivatives(tc).d1.length();
+                for (const double past : pasts) {
+                    for (int side = 0; side < 2; ++side) {
+                        Interval r = whole;
+                        if (side == 0) {
+                            r.max = tc + past / speed;
+                            r.min = cut.periodic() ? r.max - 3.0 : whole.min;
+                        } else {
+                            r.min = tc - past / speed;
+                            r.max = cut.periodic() ? r.min + 3.0 : whole.max;
+                        }
+                        const Interval ra = which == 0 ? r : t.ra;
+                        const Interval rb = which == 0 ? t.rb : r;
+                        const std::string what = t.name + " k " + std::to_string(k) + " cut " +
+                                                 (which == 0 ? "a" : "b") + " side " +
+                                                 std::to_string(side) + " past " +
+                                                 std::to_string(past);
+                        expectSwappedAlike(intersect(*t.a, ra, *t.b, rb, tol),
+                                           intersect(*t.b, rb, *t.a, ra, tol), tol.linear, what,
+                                           compared);
+                        if (past == 0.0 || std::abs(past) == 1e-9) {
+                            expectSwappedAlike(intersect(*t.a, ra, *t.b, rb, tol, generalOnly()),
+                                               intersect(*t.b, rb, *t.a, ra, tol, generalOnly()),
+                                               tol.linear, what + " (general)", compared);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // In space: two circles touching, each cut at the contact (parameter 0) or past it.
+    for (const double k : {0.5, -0.5}) {
+        const SpaceTangency s = spaceTangency(k * tol.linear, 0);
+        for (const double past : pasts) {
+            for (const Interval& r : {Interval{-2.0, past}, Interval{-past, 2.0}}) {
+                const std::string what =
+                    "in space k " + std::to_string(k) + " past " + std::to_string(past);
+                expectSwappedAlike(intersect(*s.a, r, *s.b, {-kPi, kPi}, tol),
+                                   intersect(*s.b, {-kPi, kPi}, *s.a, r, tol), tol.linear, what,
+                                   compared);
+                expectSwappedAlike(intersect(*s.a, {-kPi, kPi}, *s.b, r, tol),
+                                   intersect(*s.b, r, *s.a, {-kPi, kPi}, tol), tol.linear, what,
+                                   compared);
+            }
+        }
+    }
+    // In 2D: a circle and an arc touching a box edge, and a pcurve's lowest point on one, the edge
+    // ending at the point of tangency, or 1e-9, 1e-6 or 1e-3 short of it or past it.
+    const double tol2 = 1e-9;
+    const Circle2D circle({1.2, 0.7}, 0.8);
+    const Arc2D arc({1.2, 0.7}, 0.8, 0.3, 2.9);  // over its top at parameter (pi/2 - 0.3)/2.6
+    const Nurbs2D bump({{0.5, 2.0}, {1.5, 0.0}, {2.5, 2.0}}, {1.0, 1.4, 1.0}, {0, 0, 0, 1, 1, 1},
+                       2);  // its lowest point (1.5, 1 + ...) at 0.5
+    for (const double k : {0.5, -0.5}) {
+        const double top = 0.7 + 0.8 + k * tol2;  // the circle's top, k tolerances above
+        const double low = bump.evaluate(0.5).y - k * tol2;
+        for (const double past : pasts) {
+            for (int side = 0; side < 2; ++side) {
+                // The edge y = level from x = -1 to x = 4, cut at x = 1.2 (+ past).
+                const auto edgeAt = [&](double level, double x) {
+                    return side == 0 ? Line2D({-1.0, level}, {x + past, level})
+                                     : Line2D({4.0, level}, {x - past, level});
+                };
+                const std::string what = "2D k " + std::to_string(k) + " side " +
+                                         std::to_string(side) + " past " + std::to_string(past);
+                const Line2D e1 = edgeAt(top, 1.2);
+                expectSwappedAlike(intersect2d(circle, {0.0, kTwoPi}, e1, {0.0, 1.0}, tol2),
+                                   intersect2d(e1, {0.0, 1.0}, circle, {0.0, kTwoPi}, tol2), tol2,
+                                   what + " circle", compared);
+                expectSwappedAlike(intersect2d(arc, {0.0, 1.0}, e1, {0.0, 1.0}, tol2),
+                                   intersect2d(e1, {0.0, 1.0}, arc, {0.0, 1.0}, tol2), tol2,
+                                   what + " arc", compared);
+                const Line2D e2 = edgeAt(low, bump.evaluate(0.5).x);
+                expectSwappedAlike(intersect2d(bump, {0.0, 1.0}, e2, {0.0, 1.0}, tol2),
+                                   intersect2d(e2, {0.0, 1.0}, bump, {0.0, 1.0}, tol2), tol2,
+                                   what + " pcurve", compared);
+            }
+        }
+    }
+    EXPECT_GT(compared, 1000);
+}
+
 // ---- What it cannot do, and hostile inputs
 // -------------------------------------------------------
 

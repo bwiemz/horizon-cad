@@ -145,6 +145,36 @@ const NurbsCurve* nurbsOf(const Curve3& c) {
     return nullptr;
 }
 
+/// The parameter of @p c in [lo, hi] nearest @p p by Newton's method on (C - p) . C' from
+/// @p hint, held to [lo, hi], each step that does not bring the point nearer halved.
+double nearestOn(const Curve3& c, const Vec3& p, double hint, double lo, double hi) {
+    double t = std::clamp(hint, lo, hi);
+    const auto dist2 = [&](double x) { return (c.evaluate(x) - p).lengthSquared(); };
+    double best = dist2(t);
+    for (int k = 0; k < kNewtonIterations && std::isfinite(best); ++k) {
+        const CurveDerivatives d = c.derivatives(t);
+        const Vec3 off = d.point - p;
+        const double speed2 = d.d1.lengthSquared();
+        double df = speed2 + off.dot(d.d2);
+        if (!(df > 0.0)) df = speed2;
+        if (!(df > 0.0)) break;
+        double step = -off.dot(d.d1) / df;
+        double next = std::clamp(t + step, lo, hi);
+        double there = dist2(next);
+        for (int h = 0; h < kNewtonIterations && !(there <= best); ++h) {
+            step *= 0.5;
+            next = std::clamp(t + step, lo, hi);
+            there = dist2(next);
+        }
+        if (!(there <= best)) break;
+        const bool done = settled(next - t, t);
+        t = next;
+        best = there;
+        if (done) break;
+    }
+    return t;
+}
+
 struct SegNode {
     Segment seg;
     int depth = 0;
@@ -204,7 +234,7 @@ public:
         SegNode rootA;
         rootA.seg = segmentOf(c_, {t0_, t1_});
         if (!rootA.seg.net) {
-            fail(std::string("the first curve, a ") + curveName(c_.kind()) +
+            fail("the " + firstName() + " curve, a " + curveName(c_.kind()) +
                  ", has no NURBS form over its range, or it is not finite");
             return;
         }
@@ -212,7 +242,7 @@ public:
         SegNode rootB;
         if (reach.max > reach.min) rootB.seg = segmentOf(b_, reach);
         if (!rootB.seg.net) {
-            fail(std::string("the second curve, a ") + curveName(b_.kind()) +
+            fail("the " + secondName() + " curve, a " + curveName(b_.kind()) +
                  ", has no NURBS form where the first comes near it, or it is not finite");
             return;
         }
@@ -416,17 +446,17 @@ private:
             const auto bi = static_cast<std::size_t>(task.b);
             if (++pairs > kMaxPairs) {
                 addProblem(problem_, "the subdivision reached its ceiling of " +
-                                         std::to_string(kMaxPairs) +
-                                         " pairs at tA = " + number(segsA_[ai].seg.range.min) +
+                                         std::to_string(kMaxPairs) + " pairs at " + tAName() +
+                                         " = " + number(segsA_[ai].seg.range.min) +
                                          "; what it found before is kept, the rest of the curves "
                                          "is not searched");
                 break;
             }
             if (!segsA_[ai].seg.net || !segsB_[bi].seg.net) {
                 if (!brokenPiece) {
-                    addProblem(problem_,
-                               "a piece of a curve near tA = " + number(segsA_[ai].seg.range.min) +
-                                   " could not be made exact; it is not searched");
+                    addProblem(problem_, "a piece of a curve near " + tAName() + " = " +
+                                             number(segsA_[ai].seg.range.min) +
+                                             " could not be made exact; it is not searched");
                 }
                 brokenPiece = true;
                 continue;
@@ -459,8 +489,8 @@ private:
                 if (!resolved && !tooDeep &&
                     (segsA_[ai].depth >= kMaxSegmentDepth ||
                      segsB_[bi].depth >= kMaxSegmentDepth)) {
-                    addProblem(problem_, "the subdivision reached its depth ceiling near tA = " +
-                                             number(sa.range.min));
+                    addProblem(problem_, "the subdivision reached its depth ceiling near " +
+                                             tAName() + " = " + number(sa.range.min));
                     tooDeep = true;
                 }
                 solveMeeting(task.a, task.b, false);
@@ -542,6 +572,23 @@ private:
         if (extremum && !node.extremum) {
             node.extremum = true;
             solveCritical(ai, bi);
+        }
+        // Where B ends (a NURBS's domain), A may come within the tolerance of it only about its end
+        // point, over a stretch no node finds: A's nearest point to it is one.
+        if (bBounded_) {
+            for (const double d : {bDomain_.min, bDomain_.max}) {
+                if (d < rb.min || d > rb.max) continue;
+                const Vec3 q = b_.evaluate(d);
+                const double t = nearestOn(c_, q, 0.5 * (r.min + r.max), r.min, r.max);
+                if (!std::isfinite(t) || !((c_.evaluate(t) - q).length() <= tol_.linear)) continue;
+                Found f;
+                f.t = t;
+                f.rank = kRankExtremum;
+                f.critical = true;
+                f.hasFoot = true;
+                f.foot = d;
+                found_.push_back(f);
+            }
         }
     }
 
@@ -837,9 +884,10 @@ private:
 }  // namespace
 
 void intersectCurvesGeneral(const Curve3& a, Interval ra, const Curve3& b, Interval rb,
-                            const math::ModelTolerance& tol, const CommonPlane& plane,
+                            const math::ModelTolerance& tol, const CommonPlane& plane, bool swapped,
                             CurveCurveIntersection& out) {
     General general(a, ra, b, rb, tol, plane, out);
+    general.setSwapped(swapped);
     general.run();
     general.finish();
 }

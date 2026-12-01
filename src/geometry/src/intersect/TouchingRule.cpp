@@ -585,46 +585,18 @@ void TouchingRule::unsignedRuns(const std::vector<Node>& nodes, const std::vecto
     const std::size_t n = nodes.size();
     const auto shallow = [&](std::size_t i) { return band[i] != 0; };
     const Among among = general ? Among::Critical : Among::All;
-    // The nearest approach of the nodes [from, to) of `ns`: among the critical ones where the run
-    // has any, else among them all; a meeting's distance read as zero.
-    const auto nearest = [&](const std::vector<Node>& ns, std::size_t from, std::size_t to) {
-        bool any = false;
-        for (std::size_t k = from; k < to; ++k) any = any || counted(ns[k], among);
-        std::vector<Node> met(ns.begin() + static_cast<std::ptrdiff_t>(from),
-                              ns.begin() + static_cast<std::ptrdiff_t>(to));
-        for (Node& node : met) {
-            if (node.value <= kMeeting * tol_.linear) node.value = 0.0;
-        }
-        return extremumOf(met, 0, met.size(), 1.0, any ? among : Among::All);
-    };
-    // Whether the curves pass through each other at t: a root, placed as it is; an extremum of
-    // the distance is placed only where it can be (placeable), else at the band's centre.
-    const auto met = [&](double t) { return std::abs(sd(t)) <= kMeeting * tol_.linear; };
     // The point of the inner run of `ns` between its deep nodes a and b, if it has one.
     const auto inner = [&](const std::vector<Node>& ns, std::size_t a, std::size_t b, Raw& r) {
         if (b == a + 1) return false;
-        double t = nearest(ns, a + 1, b);
+        double t = nearestApproach(ns, a + 1, b, among);
         if (!met(t) && !placeable(t)) {
             t = 0.5 * (bandEdge(ns[a].t, ns[a + 1].t) + bandEdge(ns[b].t, ns[b - 1].t));
         }
         r = {t, unsignedContact(t), false};
         return true;
     };
-    // The point of a run [from, to) the range starts (end 0) or ends (end n - 1) in.
-    const auto endPoint = [&](std::size_t from, std::size_t to, std::size_t end) -> Raw {
-        const double tEnd = nodes[end].t;
-        double t = nearest(nodes, from, to);
-        const double there = sd(t);
-        if (!std::isfinite(there) || t == tEnd ||
-            nodes[end].value <= there + separationRounding(t)) {
-            return {tEnd, Contact::Crossing, true};
-        }
-        if (!met(t) && !placeable(t)) {
-            const double edge = end == 0 ? bandEdge(nodes[to].t, nodes[to - 1].t)
-                                         : bandEdge(nodes[from - 1].t, nodes[from].t);
-            t = 0.5 * (tEnd + edge);
-        }
-        return {t, unsignedContact(t), false};
+    const auto endPoint = [&](std::size_t from, std::size_t to, std::size_t end) {
+        return unsignedEnd(nodes, from, to, end, among);
     };
     // A run the range starts or ends in: an overlap stretch if it lies flat along the operand,
     // else its point.
@@ -684,6 +656,56 @@ void TouchingRule::unsignedRuns(const std::vector<Node>& nodes, const std::vecto
     } else if (n == 1) {
         found.push_back({nodes[0].t, Contact::Crossing, true});  // a single parameter, on it
     }
+}
+
+double TouchingRule::nearestApproach(const std::vector<Node>& ns, std::size_t from, std::size_t to,
+                                     Among among) const {
+    bool any = false;
+    for (std::size_t k = from; k < to; ++k) any = any || counted(ns[k], among);
+    std::vector<Node> zeroed(ns.begin() + static_cast<std::ptrdiff_t>(from),
+                             ns.begin() + static_cast<std::ptrdiff_t>(to));
+    for (Node& node : zeroed) {
+        if (node.value <= kMeeting * tol_.linear) node.value = 0.0;
+    }
+    return extremumOf(zeroed, 0, zeroed.size(), 1.0, any ? among : Among::All);
+}
+
+bool TouchingRule::met(double t) const {
+    return std::abs(sd(t)) <= kMeeting * tol_.linear;
+}
+
+TouchingRule::Raw TouchingRule::unsignedEnd(const std::vector<Node>& nodes, std::size_t from,
+                                            std::size_t to, std::size_t end, Among among) const {
+    const double tEnd = nodes[end].t;
+    double t = nearestApproach(nodes, from, to, among);
+    const double there = sd(t);
+    if (!std::isfinite(there) || t == tEnd || nodes[end].value <= there + separationRounding(t)) {
+        return {tEnd, Contact::Crossing, true};
+    }
+    if (!met(t) && !placeable(t)) {
+        const double edge = end == 0 ? bandEdge(nodes[to].t, nodes[to - 1].t)
+                                     : bandEdge(nodes[from - 1].t, nodes[from].t);
+        t = 0.5 * (tEnd + edge);
+    }
+    return {t, unsignedContact(t), false};
+}
+
+TouchingRule::Raw TouchingRule::endOfRun(const std::vector<Node>& nodes, bool atStart) {
+    // As closedRuns and unsignedRuns meet a run the range starts or ends in, its nodes being the
+    // range's end, the run's own, and the deep node past it.
+    const std::size_t n = nodes.size();
+    if (unsignedSeparation()) {
+        return atStart ? unsignedEnd(nodes, 0, n - 1, 0, Among::All)
+                       : unsignedEnd(nodes, 1, n, n - 1, Among::All);
+    }
+    const auto sign = [](double v) { return v < 0.0 ? -1.0 : 1.0; };
+    if (atStart) {
+        const std::size_t b = n - 1;
+        return endRun(nodes, 0, b, 0, sign(nodes[b].value), Among::All, t0_, nodes[b].t, t0_,
+                      bandEdge(nodes[b].t, nodes[b - 1].t));
+    }
+    return endRun(nodes, 1, n, n - 1, sign(nodes[0].value), Among::All, nodes[0].t, t1_,
+                  bandEdge(nodes[0].t, nodes[1].t), t1_);
 }
 
 TouchingRule::Side TouchingRule::sideOf(const std::vector<Node>& ns, std::size_t deep,

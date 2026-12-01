@@ -2302,3 +2302,101 @@ TEST(CurveSurfaceGeneral, ADipJustPastTheToleranceCrossesTwiceOnEveryPath) {
     }
     EXPECT_GE(tally.points, 30);
 }
+
+// ---- A closed NURBS curve's seam (Ruling 27) ----------------------------------------------------
+
+namespace {
+
+/// A closed NURBS curve in the plane of @p f, its seam (its domain's ends, the one point) where its
+/// tangent runs along f.x: a free-form convex loop, the cubic through control points that turn
+/// left all round, its seam's neighbours on one line through it (tangent there from both sides).
+std::shared_ptr<NurbsCurve> closedLoop(const Frame& f) {
+    const std::vector<std::pair<double, double>> xy = {{0.0, 0.0},  {1.0, 0.0}, {2.0, 0.8},
+                                                       {1.8, 2.2},  {0.0, 2.6}, {-1.8, 2.0},
+                                                       {-1.0, 0.0}, {0.0, 0.0}};
+    std::vector<Vec3> pts;
+    for (const auto& p : xy) pts.push_back(f.origin + f.x * p.first + f.y * p.second);
+    return std::make_shared<NurbsCurve>(
+        pts, std::vector<double>{1, 1.2, 0.9, 1.1, 1, 0.8, 1.3, 1},
+        std::vector<double>{0, 0, 0, 0, 0.2, 0.4, 0.6, 0.8, 1, 1, 1, 1}, 3);
+}
+
+}  // namespace
+
+TEST(CurveSurfaceGeneral, AClosedNurbsCurveTouchingAtItsSeamIsOnePoint) {
+    // A closed NURBS curve (a circle's toNurbs, and a free-form loop) meets a plane and a sphere
+    // tangent to it within {0, +-1e-12, +-1e-9, +-1e-6, +-1e-3} of its seam, k tolerances off:
+    // one touching, on both paths, where the typed circle's closed form has one too.
+    const ModelTolerance tol;
+    const Frame f = tilted();
+    int touching = 0;
+    for (const double eps : {0.0, 1e-12, -1e-12, 1e-9, -1e-9, 1e-6, -1e-6, 1e-3, -1e-3}) {
+        for (const double k : {0.5, -0.5}) {
+            for (int which = 0; which < 2; ++which) {
+                // The curve, its seam's parameter, and the point and outward normal of contact.
+                std::shared_ptr<const Curve3> curve;
+                std::shared_ptr<const Curve3> typed;
+                Interval range;
+                Vec3 at;
+                Vec3 out;
+                if (which == 0) {
+                    // A circle whose seam (its frame's x) is eps (in angle) from the contact.
+                    Frame fc = f;
+                    fc.x = f.x * std::cos(-eps) + f.y * std::sin(-eps);
+                    fc.y = f.z.cross(fc.x);
+                    const auto circle = std::make_shared<CircleCurve>(fc, 1.3);
+                    typed = circle;
+                    curve = circle->toNurbs(0.0, kTwoPi);
+                    range = {0.0, kTwoPi};
+                    at = f.origin + f.x * 1.3;
+                    out = f.x;
+                } else {
+                    const auto loop = closedLoop(f);
+                    curve = loop;
+                    range = {0.0, 1.0};
+                    const double t = eps >= 0.0 ? eps : 1.0 + eps;
+                    const hz::geo::CurveDerivatives d = loop->derivatives(t);
+                    at = d.point;
+                    const Vec3 tangent = d.d1 * (1.0 / d.d1.length());
+                    out = tangent.cross(f.z);  // the loop turns left: its outside is on the right
+                }
+                const Frame fp = Frame::fromAxis(at + out * (k * tol.linear), out, f.z);
+                const auto plane = std::make_shared<Plane>(fp, 1.0);
+                const UvBox planeBox{{-10.0, 10.0}, {-10.0, 10.0}};
+                const Frame fs = Frame::fromAxis(at + out * (0.7 + k * tol.linear), f.z, f.x);
+                const auto sphere = std::make_shared<Sphere>(fs, 0.7);
+                const UvBox sphereBox{{0.0, kTwoPi}, {-kPi / 2, kPi / 2}};
+                for (int s = 0; s < 2; ++s) {
+                    const std::shared_ptr<const Surface> surface =
+                        s == 0 ? std::shared_ptr<const Surface>(plane) : sphere;
+                    const UvBox& box = s == 0 ? planeBox : sphereBox;
+                    const std::string what = std::string(which == 0 ? "NURBS circle" : "loop") +
+                                             (s == 0 ? " on a plane" : " on a sphere") + " eps " +
+                                             std::to_string(eps) + " k " + std::to_string(k);
+                    for (const Options& o : {Options{}, generalOnly()}) {
+                        const CurveSurfaceIntersection r =
+                            intersect(*curve, range, surface, box, tol, o);
+                        ASSERT_TRUE(r.problem.empty()) << what << ": " << r.problem;
+                        EXPECT_TRUE(r.overlaps.empty()) << what;
+                        ASSERT_EQ(r.points.size(), 1u)
+                            << what << (o.closedForms ? "" : " (general)");
+                        EXPECT_EQ(r.points[0].contact, Contact::Touching) << what;
+                        EXPECT_LE((r.points[0].point - at).length(), tol.linear) << what;
+                        EXPECT_GE(r.points[0].t, range.min) << what;
+                        EXPECT_LE(r.points[0].t, range.max) << what;
+                        ++touching;
+                    }
+                    if (typed) {
+                        const CurveSurfaceIntersection c =
+                            intersect(*typed, range, surface, box, tol);
+                        ASSERT_TRUE(c.problem.empty()) << what << " (typed): " << c.problem;
+                        ASSERT_EQ(c.points.size(), 1u) << what << " (typed)";
+                        EXPECT_EQ(c.points[0].contact, Contact::Touching) << what << " (typed)";
+                        EXPECT_LE((c.points[0].point - at).length(), tol.linear) << what;
+                    }
+                }
+            }
+        }
+    }
+    EXPECT_EQ(touching, 9 * 2 * 2 * 2 * 2);
+}

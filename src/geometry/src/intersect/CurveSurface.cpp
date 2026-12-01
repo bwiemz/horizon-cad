@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "ClosedCurve.h"
 #include "Implicit.h"
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/Arc2D.h"
@@ -529,7 +530,9 @@ bool Classifier::pcurveInBox(const Pcurve& pc) const {
 }
 
 void Classifier::addStretch(double a, double b, double tolerance) {
-    Pcurve pc = pcurveOn(s_, c_, a, b, tol_.linear);
+    // A closed NURBS's own form (its stretch lies in its domain): pcurveOn recognises a NURBS's
+    // exact pcurve by its type, which the ClosedCurve wrapping it is not.
+    Pcurve pc = pcurveOn(s_, unwrapped(c_), a, b, tol_.linear);
     const std::string where =
         "the overlap from t = " + std::to_string(a) + " to " + std::to_string(b);
     if (!pc.curve) {
@@ -663,6 +666,12 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
         if (!s) {
             result.problem = "no surface";
             return result;
+        }
+        // A NURBS whose ends meet is the closed curve it is (Ruling 27: one decision, curve/curve's
+        // too): a tangency at its seam is one touching, as a circle's is.
+        if (detail::closes(c)) {
+            const detail::ClosedCurve closed(c);
+            return intersect(closed, range, s, box, tol, options);
         }
         const bool typedCurve = c.kind() == CurveKind::Line || c.kind() == CurveKind::Circle ||
                                 c.kind() == CurveKind::Ellipse;

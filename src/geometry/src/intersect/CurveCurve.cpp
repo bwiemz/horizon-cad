@@ -47,63 +47,6 @@ namespace hz::geo::intersect {
 
 namespace detail {
 
-/// A NURBS's two ends are one point within this many units in the last place of their
-/// coordinates: the rounding of evaluating the two ends of a closed net (a circle's toNurbs).
-constexpr double kClosedRounding = 64.0 * std::numeric_limits<double>::epsilon();
-
-ClosedCurve::ClosedCurve(const Curve3& inner) : inner_(inner), domain_(inner.range()) {}
-
-CurveKind ClosedCurve::kind() const {
-    return inner_.kind();
-}
-
-math::Vec3 ClosedCurve::evaluate(double t) const {
-    return inner_.evaluate(wrap(t));
-}
-
-CurveDerivatives ClosedCurve::derivatives(double t) const {
-    return inner_.derivatives(wrap(t));
-}
-
-Interval ClosedCurve::range() const {
-    return domain_;
-}
-
-bool ClosedCurve::periodic() const {
-    return true;
-}
-
-double ClosedCurve::closestParameter(const math::Vec3& point) const {
-    return inner_.closestParameter(point);
-}
-
-std::unique_ptr<Curve3> ClosedCurve::transformed(const math::Mat4& m) const {
-    return inner_.transformed(m);
-}
-
-std::shared_ptr<NurbsCurve> ClosedCurve::toNurbs(double t0, double t1) const {
-    return inner_.toNurbs(t0, t1);
-}
-
-double ClosedCurve::wrap(double t) const {
-    if (t >= domain_.min && t <= domain_.max) return t;
-    const double period = domain_.max - domain_.min;
-    return domain_.min + std::fmod(std::fmod(t - domain_.min, period) + period, period);
-}
-
-bool closes(const Curve3& c) {
-    if (c.periodic() || (c.kind() != CurveKind::Nurbs && c.kind() != CurveKind::Intersection)) {
-        return false;
-    }
-    const Interval d = c.range();
-    if (!std::isfinite(d.min) || !std::isfinite(d.max) || !(d.max > d.min)) return false;
-    const math::Vec3 first = c.evaluate(d.min);
-    const math::Vec3 last = c.evaluate(d.max);
-    const double scale = 1.0 + std::max({std::abs(first.x), std::abs(first.y), std::abs(first.z),
-                                         std::abs(last.x), std::abs(last.y), std::abs(last.z)});
-    return (first - last).length() <= kClosedRounding * scale;
-}
-
 namespace {
 
 using math::Vec3;
@@ -128,9 +71,14 @@ constexpr double kTangencyFactor = 2.0;
 /// and that measure its tolerance (with the peaks between them).
 constexpr int kOverlapSamples = 64;
 constexpr int kOverlapMeasures = 33;
-/// Places between a touching's point on B and an end of B's range at which B must stay within the
-/// tolerance of A for the end to lie in the touching's run (endCutting).
+/// Places between a meeting's point on B and an end of B's range at which B must stay within the
+/// tolerance of A for the end to lie in the meeting's run (Pair::runReaches).
 constexpr int kEndChecks = 8;
+/// The first step (in tolerances, over B's speed) from a run reaching B's range's end towards
+/// the run's other side, doubled until it is past the band (EndOfRange::decide): at most
+/// kDeepSteps doublings, past which no deep node is found and the end is not decided.
+constexpr double kDeepFirstStep = 4.0;
+constexpr int kDeepSteps = 80;
 bool finite(const Vec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
@@ -377,11 +325,11 @@ Pair::Pair(const Curve3& a, Interval ra, const Curve3& b, Interval rb,
 
 bool Pair::validateOperands() {
     if (!std::isfinite(rb_.min) || !std::isfinite(rb_.max)) {
-        return fail("the second curve's range is not finite");
+        return fail("the " + secondName() + " curve's range is not finite");
     }
-    if (rb_.max < rb_.min) return fail("the second curve's range is empty");
+    if (rb_.max < rb_.min) return fail("the " + secondName() + " curve's range is empty");
     if (bPeriodic_ && rb_.max - rb_.min > bPeriod_ * (1.0 + kPeriodSlack)) {
-        return fail("the second curve's range is wider than its period");
+        return fail("the " + secondName() + " curve's range is wider than its period");
     }
     const auto check = [&](const Curve3& c, Interval r, const char* which) {
         const std::string name = std::string("the ") + which + " curve";
@@ -431,7 +379,7 @@ bool Pair::validateOperands() {
         }
         return fail(name + " is of a kind not known");
     };
-    return check(c_, {t0_, t1_}, "first") && check(b_, rb_, "second");
+    return check(c_, {t0_, t1_}, firstName().c_str()) && check(b_, rb_, secondName().c_str());
 }
 
 // --- Pair: the separation ---------------------------------------------------------------------
@@ -631,66 +579,172 @@ void Pair::meetAtEnd(double hint, bool atMax) {
     if (d <= tol_.linear + separationRounding(tA)) emit(tA, e, Contact::Crossing);
 }
 
-int Pair::endCutting(double tA, double tB) const {
-    const double here = (c_.evaluate(tA) - b_.evaluate(tB)).length();
-    int best = -1;
-    double nearest = std::numeric_limits<double>::infinity();
-    for (int end = 0; end < 2; ++end) {
-        const double e = end == 1 ? rb_.max : rb_.min;
-        const Vec3 q = b_.evaluate(e);
-        double ta = projectOnA(q, tA);
-        const double there = (c_.evaluate(ta) - q).length();
-        if (!(there <= tol_.linear) || !(there < here - separationRounding(tA))) continue;
-        // The run reaches the end: B stays within the tolerance of A all the way from tB.
-        bool within = true;
-        for (int k = 1; k < kEndChecks && within; ++k) {
-            const double s = tB + (e - tB) * k / kEndChecks;
-            const Vec3 bs = b_.evaluate(s);
-            ta = projectOnA(bs, ta);
-            within = (c_.evaluate(ta) - bs).length() <= tol_.linear;
-        }
-        if (within && there < nearest) {
-            nearest = there;
-            best = end;
-        }
+bool Pair::runReaches(double tA, double s, double e) const {
+    const Vec3 q = b_.evaluate(e);
+    double ta = projectOnA(q, tA);
+    if (!((c_.evaluate(ta) - q).length() <= tol_.linear)) return false;
+    // B stays within the tolerance of A all the way from s to the end.
+    for (int k = 1; k < kEndChecks; ++k) {
+        const Vec3 bs = b_.evaluate(s + (e - s) * k / kEndChecks);
+        ta = projectOnA(bs, ta);
+        if (!((c_.evaluate(ta) - bs).length() <= tol_.linear)) return false;
     }
-    return best;
+    return true;
+}
+
+namespace {
+
+/// The second curve B walking the first, A, near an end of B's range: the run another walker
+/// found that reaches that end, decided by B's own range end, TouchingRule::endOfRun, as a walker
+/// B decides it (Ruling 27: one rule for a range's end, whichever curve's range it is).
+class EndOfRange final : public Pair {
+public:
+    EndOfRange(const Curve3& b, Interval rb, const Curve3& a, Interval ra,
+               const math::ModelTolerance& tol, const CommonPlane& plane,
+               CurveCurveIntersection& scratch, double hintOnA)
+        : Pair(b, rb, a, ra, tol, plane, scratch),
+          targetNurbs_(nurbsOf(a) != nullptr),
+          hint_(hintOnA) {}
+
+    /// What the run reaching the end at B's range's max (@p atMax) or min gives, the meeting's
+    /// foot @p inside (NaN for none: the meeting lies at or past the end) among its nodes. False
+    /// where the end stands past the tolerance (the run does not reach it), with @p whole set
+    /// where the run reaches B's other end as well (B lies within the tolerance of A from end to
+    /// end of its range).
+    bool decide(double inside, bool atMax, Raw& out, bool& whole) {
+        whole = false;
+        const double e = atMax ? t1_ : t0_;
+        const double other = atMax ? t0_ : t1_;
+        if (!(std::abs(sd(e)) <= tol_.linear + separationRounding(e))) return false;
+        // The deep node: from the run's inner side, steps doubling away from the end, the first
+        // place past the tolerance.
+        const bool hasInside = std::isfinite(inside) && (atMax ? inside < e : inside > e);
+        const double from = hasInside ? inside : e;
+        const double speed = c_.derivatives(e).d1.length();
+        double step =
+            std::max(std::abs(from - e), speed > 0.0 ? kDeepFirstStep * tol_.linear / speed : 0.0);
+        if (!(step > 0.0) || !std::isfinite(step)) step = kDeepFirstStep * (t1_ - t0_);
+        double deep = std::numeric_limits<double>::quiet_NaN();
+        for (int k = 0; k < kDeepSteps; ++k) {
+            double x = atMax ? from - step : from + step;
+            const bool last = atMax ? x <= other : x >= other;
+            if (last) x = other;
+            if (!(std::abs(sd(x)) <= tol_.linear + separationRounding(x))) {
+                deep = x;
+                break;
+            }
+            if (last) {
+                whole = true;
+                return false;
+            }
+            step *= 2.0;
+        }
+        if (!std::isfinite(deep)) return false;
+        std::vector<Node> nodes;
+        const auto add = [&](double t) {
+            Node node;
+            node.t = t;
+            node.value = sd(t);
+            nodes.push_back(node);
+        };
+        const bool keepInside = hasInside &&
+                                std::abs(inside - e) > kNodeMerge * (1.0 + std::abs(e)) &&
+                                std::abs(inside - deep) > kNodeMerge * (1.0 + std::abs(deep));
+        if (atMax) {
+            add(deep);
+            if (keepInside) add(inside);
+            add(e);
+        } else {
+            add(e);
+            if (keepInside) add(inside);
+            add(deep);
+        }
+        for (const Node& node : nodes) {
+            if (!std::isfinite(node.value)) return false;
+        }
+        out = endOfRun(nodes, !atMax);
+        return true;
+    }
+
+    /// B lies within the tolerance of A over its whole range: an overlap, as a walker B finds it
+    /// with all its nodes in the band.
+    void lies() { overlap(t0_, t1_, tol_.linear); }
+
+protected:
+    double footOf(double t) const override {
+        if (!targetNurbs_) return Pair::footOf(t);
+        hint_ = projectOnB(c_.evaluate(t), hint_);  // from the last: along the run
+        return hint_;
+    }
+
+private:
+    bool targetNurbs_;
+    mutable double hint_;
+};
+
+}  // namespace
+
+void Pair::handOff(double tA, double inside, bool atMax) {
+    CurveCurveIntersection scratch;
+    EndOfRange end(b_, rb_, c_, {t0_, t1_}, tol_, plane_, scratch, tA);
+    Raw r{};
+    bool whole = false;
+    if (end.decide(inside, atMax, r, whole)) {
+        const double tB = std::clamp(r.t, rb_.min, rb_.max);
+        emit(projectOnA(b_.evaluate(tB), tA), tB, r.contact);
+        return;
+    }
+    if (whole) {
+        // As a walker B meets it: B's whole range along A, B's points and overlaps swapped back.
+        end.lies();
+        for (const CurveCurvePoint& p : scratch.points) emit(p.tB, p.tA, p.contact);
+        for (const CurveCurveOverlap& o : scratch.overlaps) {
+            CurveCurveOverlap ov = o;
+            ov.onA = o.onB;
+            ov.onB = o.onA;
+            out_.overlaps.push_back(ov);
+        }
+        if (!scratch.problem.empty()) addProblem(problem_, scratch.problem);
+        return;
+    }
+    // The end stands past the tolerance: the run never reaches it. A meeting inside B's range
+    // stays as it was found (the caller emits it); one at or past the end is none.
 }
 
 void Pair::addPoint(const Raw& r) {
     const double s = along(r.t);
     if (!std::isfinite(s)) {
-        addProblem(problem_, "the second curve's nearest point to the first's at tA = " +
-                                 number(r.t) + " could not be found");
+        addProblem(problem_, "the " + secondName() + " curve's nearest point to the " +
+                                 firstName() + "'s at " + at(r.t, s) + " could not be found");
         return;
     }
     double tB = 0.0;
-    switch (place(s, tB)) {
-        case Place::Inside:
-            if (r.contact == Contact::Touching && !bClosedTurn()) {
-                // B's range ends at the tangency, or in a dip through A before it comes back: one
-                // side of B cannot show the touch (Ruling 11; B's side of the rule's endRun).
-                const int end = endCutting(r.t, tB);
-                if (end >= 0) {
-                    meetAtEnd(r.t, end == 1);
+    const Place where = place(s, tB);
+    if (bClosedTurn()) {
+        emit(r.t, tB, r.contact);  // a whole turn of B has no ends
+        return;
+    }
+    switch (where) {
+        case Place::Inside: {
+            // Where the run reaches an end of B's range, the end decides (B's endRun, as for
+            // A's own range); the nearer end first.
+            const bool maxFirst = rb_.max - tB <= tB - rb_.min;
+            for (const bool atMax : {maxFirst, !maxFirst}) {
+                if (runReaches(r.t, tB, atMax ? rb_.max : rb_.min)) {
+                    handOff(r.t, tB, atMax);
                     return;
                 }
             }
             emit(r.t, tB, r.contact);
             return;
+        }
         case Place::AtMin:
-        case Place::AtMax:
-            if (r.contact == Contact::Crossing) {
-                emit(r.t, tB, Contact::Crossing);
-            } else {
-                meetAtEnd(r.t, tB == rb_.max);  // B's range ends at the tangency
-            }
-            return;
         case Place::PastMin:
-            meetAtEnd(r.t, false);
+            handOff(r.t, std::numeric_limits<double>::quiet_NaN(), false);
             return;
+        case Place::AtMax:
         case Place::PastMax:
-            meetAtEnd(r.t, true);
+            handOff(r.t, std::numeric_limits<double>::quiet_NaN(), true);
             return;
     }
 }
@@ -708,8 +762,9 @@ void Pair::overlap(double a, double b, double /*tolerance*/) {
         ts[k] = i == kOverlapSamples ? b : a + (b - a) * i / kOverlapSamples;
         ss[k] = i == 0 ? along(ts[k]) : alongNear(ts[k], ss[k - 1]);
         if (!std::isfinite(ss[k])) {
-            addProblem(problem_, "the overlap from tA = " + number(a) + " to " + number(b) +
-                                     " could not be followed on the second curve");
+            addProblem(problem_, "the overlap from " + tAName() + " = " + number(a) + " to " +
+                                     number(b) + " could not be followed on the " + secondName() +
+                                     " curve");
             return;
         }
     }
@@ -795,8 +850,9 @@ void Pair::overlap(double a, double b, double /*tolerance*/) {
         ov.sameDirection = forward;
         ov.tolerance = std::max(worst, std::isfinite(peak) ? peak : 0.0);
         if (!(ov.tolerance <= tol_.linear + separationRounding(mid))) {
-            addProblem(problem_, "the overlap from tA = " + number(ta) + " to " + number(tb) +
-                                     " stands " + number(ov.tolerance) + " from the second curve");
+            addProblem(problem_, "the overlap from " + tAName() + " = " + number(ta) + " to " +
+                                     number(tb) + " stands " + number(ov.tolerance) +
+                                     " between the curves");
         }
         out_.overlaps.push_back(ov);
     }
@@ -899,7 +955,7 @@ public:
             return;
         }
         if (!detail::chunksOf(form_, t0_, t1_, chunks_)) {
-            fail("the first curve's range is too wide");
+            fail("the " + firstName() + " curve's range is too wide");
             return;
         }
         if (chunks_.empty()) {
@@ -930,7 +986,7 @@ public:
             }
             if (anyZero && !allZero) {
                 addProblem(problem_,
-                           "the first curve lies on the second over part of its range only: "
+                           "one curve lies on the other over part of its range only: "
                            "rounding in the closed form");
             }
             if (allZero) {
@@ -1126,29 +1182,147 @@ bool typedCurve(const Curve3& c) {
            c.kind() == CurveKind::Ellipse;
 }
 
-/// The closed form where the pair has one, else the general path; a NURBS that closes on itself
-/// (detail::closes) as the periodic curve it is (detail::ClosedCurve).
+/// Which kind walks: the higher, so that the other's separation is the simplest to measure (a
+/// line's, then a circle's, then an ellipse's in closed form; a NURBS's by projection).
+int rankOf(const Curve3& c) {
+    switch (c.kind()) {
+        case CurveKind::Line:
+            return 0;
+        case CurveKind::Circle:
+            return 1;
+        case CurveKind::Ellipse:
+            return 2;
+        case CurveKind::Nurbs:
+        case CurveKind::Intersection:
+            return 3;
+    }
+    return 3;
+}
+
+/// The numbers that define the curve over its range, in a fixed order: what tells two curves of
+/// one kind apart (walksFirst).
+std::vector<double> keyOf(const Curve3& curve, Interval r) {
+    const Curve3& c = detail::unwrapped(curve);
+    std::vector<double> key;
+    const auto vec = [&](const Vec3& v) { key.insert(key.end(), {v.x, v.y, v.z}); };
+    const auto frame = [&](const Frame& f) {
+        vec(f.origin);
+        vec(f.x);
+        vec(f.y);
+        vec(f.z);
+    };
+    switch (c.kind()) {
+        case CurveKind::Line: {
+            const auto& line = static_cast<const LineCurve&>(c);
+            vec(line.origin());
+            vec(line.direction());
+            key.push_back(line.scale());
+            break;
+        }
+        case CurveKind::Circle:
+            frame(static_cast<const CircleCurve&>(c).frame());
+            key.push_back(static_cast<const CircleCurve&>(c).radius());
+            break;
+        case CurveKind::Ellipse: {
+            const auto& e = static_cast<const EllipseCurve&>(c);
+            frame(e.frame());
+            key.insert(key.end(), {e.majorRadius(), e.minorRadius()});
+            break;
+        }
+        case CurveKind::Nurbs:
+        case CurveKind::Intersection:
+            const NurbsCurve* n = dynamic_cast<const NurbsCurve*>(&c);
+            if (const auto* ic = dynamic_cast<const IntersectionCurve*>(&c)) n = ic->fit().get();
+            if (n != nullptr) {
+                key.push_back(static_cast<double>(n->degree()));
+                for (const Vec3& p : n->controlPoints()) vec(p);
+                key.insert(key.end(), n->weights().begin(), n->weights().end());
+                key.insert(key.end(), n->knots().begin(), n->knots().end());
+            }
+            break;
+    }
+    key.insert(key.end(), {r.min, r.max});
+    return key;
+}
+
+/// Whether @p a walks rather than @p b: one choice for the unordered pair, so that the caller's
+/// order of the two never changes what is computed (Ruling 27). The higher kind (rankOf); between
+/// two of one kind the greater key (keyOf, in a total order of doubles, NaN above all).
+bool walksFirst(const Curve3& a, Interval ra, const Curve3& b, Interval rb) {
+    const int rankA = rankOf(a);
+    const int rankB = rankOf(b);
+    if (rankA != rankB) return rankA > rankB;
+    const std::vector<double> ka = keyOf(a, ra);
+    const std::vector<double> kb = keyOf(b, rb);
+    const auto order = [](double x, double y) {
+        if (std::isnan(x) || std::isnan(y)) return std::isnan(x) ? (std::isnan(y) ? 0 : 1) : -1;
+        return x < y ? -1 : (x > y ? 1 : 0);
+    };
+    for (std::size_t i = 0; i < std::min(ka.size(), kb.size()); ++i) {
+        const int c = order(ka[i], kb[i]);
+        if (c != 0) return c > 0;
+    }
+    return ka.size() >= kb.size();
+}
+
+/// The pair in its walking order: the closed form where it has one, else the general path; the
+/// plane @p forced (2D) or the curves' own.
+void solveOrdered(const Curve3& a, Interval ra, const Curve3& b, Interval rb,
+                  const math::ModelTolerance& tol, const CommonPlane* forced,
+                  const Options& options, bool swapped, CurveCurveIntersection& out) {
+    const CommonPlane plane =
+        forced != nullptr ? *forced : detail::commonPlane(a, ra, b, rb, tol.linear);
+    if (options.closedForms && typedCurve(a) && typedCurve(b) &&
+        (plane.coplanar || b.kind() != CurveKind::Ellipse)) {
+        ClosedForm closed(a, ra, b, rb, tol, plane, out);
+        closed.setSwapped(swapped);
+        closed.run();
+        closed.finish();
+    } else {
+        detail::intersectCurvesGeneral(a, ra, b, rb, tol, plane, swapped, out);
+    }
+}
+
+/// The pair as the caller gave it: a NURBS that closes on itself (detail::closes) as the periodic
+/// curve it is (detail::ClosedCurve); the ranges and operands checked in the caller's order; then
+/// solved with the walker walksFirst chooses, and the result put back in the caller's order.
 void solve(const Curve3& a, Interval ra, const Curve3& b, Interval rb,
-           const math::ModelTolerance& tol, const CommonPlane& plane, const Options& options,
+           const math::ModelTolerance& tol, const CommonPlane* forced, const Options& options,
            CurveCurveIntersection& out) {
     if (detail::closes(a)) {
         const detail::ClosedCurve closed(a);
-        solve(closed, ra, b, rb, tol, plane, options, out);
+        solve(closed, ra, b, rb, tol, forced, options, out);
         return;
     }
     if (detail::closes(b)) {
         const detail::ClosedCurve closed(b);
-        solve(a, ra, closed, rb, tol, plane, options, out);
+        solve(a, ra, closed, rb, tol, forced, options, out);
         return;
     }
-    if (options.closedForms && typedCurve(a) && typedCurve(b) &&
-        (plane.coplanar || b.kind() != CurveKind::Ellipse)) {
-        ClosedForm closed(a, ra, b, rb, tol, plane, out);
-        closed.run();
-        closed.finish();
-    } else {
-        detail::intersectCurvesGeneral(a, ra, b, rb, tol, plane, out);
+    {
+        detail::Pair check(a, ra, b, rb, tol, CommonPlane{}, out);
+        if (!check.validate()) return;
     }
+    if (walksFirst(a, ra, b, rb)) {
+        solveOrdered(a, ra, b, rb, tol, forced, options, false, out);
+        return;
+    }
+    CurveCurveIntersection other;
+    solveOrdered(b, rb, a, ra, tol, forced, options, true, other);
+    for (CurveCurvePoint& p : other.points) std::swap(p.tA, p.tB);
+    std::stable_sort(other.points.begin(), other.points.end(),
+                     [](const CurveCurvePoint& l, const CurveCurvePoint& r) {
+                         return l.tA < r.tA || (l.tA == r.tA && l.tB < r.tB);
+                     });
+    for (CurveCurveOverlap& o : other.overlaps) std::swap(o.onA, o.onB);
+    std::stable_sort(other.overlaps.begin(), other.overlaps.end(),
+                     [](const CurveCurveOverlap& l, const CurveCurveOverlap& r) {
+                         return l.onA.min < r.onA.min ||
+                                (l.onA.min == r.onA.min && l.onB.min < r.onB.min);
+                     });
+    out.points = std::move(other.points);
+    out.overlaps = std::move(other.overlaps);
+    if (!other.problem.empty()) addProblem(out.problem, other.problem);
 }
 
 /// A 2D curve as a 3D one in the plane z = 0, and the affine map from its own parameter to the
@@ -1226,8 +1400,7 @@ CurveCurveIntersection intersect(const Curve3& a, Interval ra, const Curve3& b, 
                                  const math::ModelTolerance& tol, const Options& options) {
     CurveCurveIntersection result;
     try {
-        const CommonPlane plane = detail::commonPlane(a, ra, b, rb, tol.linear);
-        solve(a, ra, b, rb, tol, plane, options, result);
+        solve(a, ra, b, rb, tol, nullptr, options, result);
     } catch (const std::exception& e) {
         addProblem(result.problem, std::string("the intersection failed: ") + e.what());
     } catch (...) {
@@ -1255,7 +1428,7 @@ CurveCurveIntersection intersect2d(const Curve2D& a, Interval ra, const Curve2D&
         CommonPlane plane;
         plane.coplanar = true;
         plane.normal = {0.0, 0.0, 1.0};
-        solve(*la.curve, to3(la, ra), *lb.curve, to3(lb, rb), tol, plane, options, result);
+        solve(*la.curve, to3(la, ra), *lb.curve, to3(lb, rb), tol, &plane, options, result);
         // Back to each curve's own parameter, held to its range against the map's rounding.
         const auto back = [](const Lifted& l, double t, Interval r) {
             return std::clamp((t - l.offset) / l.scale, r.min, r.max);

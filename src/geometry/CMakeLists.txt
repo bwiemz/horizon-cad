@@ -25,6 +25,7 @@ add_library(hz_geometry STATIC
     src/intersect/TouchingRule.cpp
     src/intersect/CurveCurve.cpp
     src/intersect/CurveCurveGeneral.cpp
+    src/intersect/ClosedCurve.cpp
 )
 
 target_include_directories(hz_geometry

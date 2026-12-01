@@ -15,6 +15,7 @@
 #include <memory>
 #include <string>
 
+#include "ClosedCurve.h"
 #include "TouchingRule.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/curves/Curve3.h"
@@ -31,35 +32,6 @@ namespace hz::geo::intersect::detail {
 /// a thousandth of the tolerance off the plane stands farther from the other curve than its
 /// in-plane separation says by at most 5e-7 of the tolerance at the band's edge, far inside it.
 inline constexpr double kCoplanar = 1e-3;
-
-/// A NURBS (or an intersection curve) whose domain's two ends are one point, as the periodic curve
-/// it is: its parameter wraps round its domain, so that a run across its seam is one run and the
-/// nearest point of a point near the seam is found on either side of it. Its range() is the
-/// domain, its period the domain's width; a range within the domain is a window of it, the whole
-/// domain a closed turn. NurbsCurve::periodic() is false (its parametrisation does not wrap), so
-/// curve/curve intersection wraps it here.
-class ClosedCurve final : public Curve3 {
-public:
-    explicit ClosedCurve(const Curve3& inner);
-    CurveKind kind() const override;
-    math::Vec3 evaluate(double t) const override;
-    CurveDerivatives derivatives(double t) const override;
-    Interval range() const override;
-    bool periodic() const override;
-    double closestParameter(const math::Vec3& point) const override;
-    std::unique_ptr<Curve3> transformed(const math::Mat4& m) const override;
-    std::shared_ptr<NurbsCurve> toNurbs(double t0, double t1) const override;
-    const Curve3& inner() const { return inner_; }
-
-private:
-    double wrap(double t) const;
-    const Curve3& inner_;
-    Interval domain_;
-};
-
-/// Whether @p c is a NURBS or an intersection curve whose domain's ends are one point (to a few
-/// units in the last place of their coordinates).
-bool closes(const Curve3& c);
 
 /// The plane two curves share, where they lie in one.
 struct CommonPlane {
@@ -99,6 +71,13 @@ public:
     /// range) kept once, and the overlaps in increasing onA.
     void finish();
 
+    /// The ranges and the operands (validateRange, validateOperands): false with the problem set.
+    bool validate() { return validateRange() && validateOperands(); }
+
+    /// The pair is the caller's two curves the other way round (the walker is the caller's
+    /// second): problems name the curves and their parameters in the caller's order.
+    void setSwapped(bool swapped) { swapped_ = swapped; }
+
 protected:
     /// The second curve's range (finite, not empty, a periodic curve's at most a period), and both
     /// curves: a typed one's sizes, a NURBS's degree and its range inside its domain. After
@@ -131,10 +110,21 @@ protected:
     /// beside the end rather than square to it.
     bool atDomainEnd(double s) const;
 
+    /// The caller's names: of A's parameter, of the first and the second curve, and "tA = x,
+    /// tB = y" of A's and B's parameters.
+    std::string tAName() const { return swapped_ ? "tB" : "tA"; }
+    std::string firstName() const { return swapped_ ? "second" : "first"; }
+    std::string secondName() const { return swapped_ ? "first" : "second"; }
+    std::string at(double tA, double tB) const {
+        return swapped_ ? "tA = " + number(tB) + ", tB = " + number(tA)
+                        : "tA = " + number(tA) + ", tB = " + number(tB);
+    }
+
     const Curve3& b_;
     Interval rb_;
     CommonPlane plane_;
     CurveCurveIntersection& out_;
+    bool swapped_ = false;
     /// B closes on itself with a period (a circle, an ellipse).
     bool bPeriodic_ = false;
     double bPeriod_ = 0.0;
@@ -158,12 +148,13 @@ private:
     /// The meeting at B's range's end @p atMax (false: its start) of A near @p hint: a crossing
     /// where the end is within the tolerance of A.
     void meetAtEnd(double hint, bool atMax);
-    /// The end of B's range a touching at (tA, tB) inside it meets B at instead, if any (-1 none,
-    /// 0 its start, 1 its end): one at tB to the merging of nodes (the range ends at the
-    /// tangency), or one the run reaches that stands nearer A than tB does by more than the
-    /// rounding (the range ends in a dip through A before it comes back): B's side of
-    /// TouchingRule's endRun.
-    int endCutting(double tA, double tB) const;
+    /// Whether the run of a meeting whose point on B is at @p s reaches B's range's end @p e: B's
+    /// point there within the tolerance of A, and B within it at kEndChecks places between.
+    bool runReaches(double tA, double s, double e) const;
+    /// The meeting of a run that reaches the end at B's range's max (@p atMax) or min, decided as
+    /// B's own range end (EndOfRange: TouchingRule::endOfRun with B walking), @p inside the
+    /// meeting's point on B where it lies inside B's range (NaN where at or past the end).
+    void handOff(double tA, double inside, bool atMax);
     /// The point (A's at @p tA and B's at @p tB, the middle of the two) with @p contact.
     void emit(double tA, double tB, Contact contact);
     /// B's parameter at @p t of an overlap's stretch, continuous along it (round a periodic B,
@@ -173,8 +164,9 @@ private:
 
 /// The general path (CurveCurveGeneral.cpp): any curve against any curve, by subdivision of the
 /// two into segments, Newton's method on (tA, tB), the touching rule and overlaps.
+/// @p swapped: the pair is the caller's other way round (Pair::setSwapped).
 void intersectCurvesGeneral(const Curve3& a, Interval ra, const Curve3& b, Interval rb,
-                            const math::ModelTolerance& tol, const CommonPlane& plane,
+                            const math::ModelTolerance& tol, const CommonPlane& plane, bool swapped,
                             CurveCurveIntersection& out);
 
 }  // namespace hz::geo::intersect::detail

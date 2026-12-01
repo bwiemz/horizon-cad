@@ -50,6 +50,7 @@
 #include <vector>
 
 #include "Bounds.h"
+#include "ClosedCurve.h"
 #include "CurveSurface.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/IntersectionCurve.h"
@@ -275,9 +276,12 @@ private:
     // --- validation ------------------------------------------------------------------------
 
     bool validateOperands() {
-        switch (c_.kind()) {
+        // A closed NURBS is checked as the NURBS it wraps (its type is cast by its kind below),
+        // its range within its domain.
+        const Curve3& curve = unwrapped(c_);
+        switch (curve.kind()) {
             case CurveKind::Line: {
-                const auto& line = static_cast<const LineCurve&>(c_);
+                const auto& line = static_cast<const LineCurve&>(curve);
                 if (!finite(line.origin()) || !finite(line.direction()) ||
                     !std::isfinite(line.scale()) || line.scale() == 0.0) {
                     return fail("the line is not finite or has no scale");
@@ -285,14 +289,14 @@ private:
                 break;
             }
             case CurveKind::Circle: {
-                const auto& circle = static_cast<const CircleCurve&>(c_);
+                const auto& circle = static_cast<const CircleCurve&>(curve);
                 if (!(circle.radius() > 0.0) || !std::isfinite(circle.radius())) {
                     return fail("the circle is not finite or has no radius");
                 }
                 break;
             }
             case CurveKind::Ellipse: {
-                const auto& ellipse = static_cast<const EllipseCurve&>(c_);
+                const auto& ellipse = static_cast<const EllipseCurve&>(curve);
                 if (!(ellipse.majorRadius() > 0.0) || !(ellipse.minorRadius() > 0.0) ||
                     !std::isfinite(ellipse.majorRadius()) ||
                     !std::isfinite(ellipse.minorRadius())) {
@@ -302,9 +306,10 @@ private:
             }
             case CurveKind::Nurbs:
             case CurveKind::Intersection: {
-                const NurbsCurve* fit = c_.kind() == CurveKind::Nurbs
-                                            ? dynamic_cast<const NurbsCurve*>(&c_)
-                                            : static_cast<const IntersectionCurve&>(c_).fit().get();
+                const NurbsCurve* fit =
+                    curve.kind() == CurveKind::Nurbs
+                        ? dynamic_cast<const NurbsCurve*>(&curve)
+                        : static_cast<const IntersectionCurve&>(curve).fit().get();
                 if (fit == nullptr) return fail("the curve's kind names a type it is not");
                 if (fit->degree() > kMaxDegree) {
                     return fail("the curve's degree " + std::to_string(fit->degree()) +
@@ -314,8 +319,8 @@ private:
                 break;
             }
         }
-        if (!c_.periodic()) {
-            const Interval natural = c_.range();
+        if (!curve.periodic()) {
+            const Interval natural = curve.range();
             const double slack = std::isfinite(natural.max - natural.min)
                                      ? kDomainSlack * (natural.max - natural.min)
                                      : 0.0;
