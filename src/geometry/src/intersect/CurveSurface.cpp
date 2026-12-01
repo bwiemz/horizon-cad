@@ -1,4 +1,5 @@
-// A line, circle or ellipse against an analytic surface, in closed form (exact kernel, stage 4).
+// A line, circle or ellipse against an analytic surface, in closed form (exact kernel, stage 4),
+// and what the closed forms share with the general path (CurveSurfaceGeneral.cpp).
 //
 // The curve's coordinates in the surface's frame are rational in one parameter: linear for a
 // line, and for a conic, quadratic over 1 + w^2 in w = tan(s / 2) (s the angle from the centre of
@@ -6,14 +7,19 @@
 // polynomial in that parameter of degree <= 4 (<= 8 for a torus) whose real roots are the
 // meetings. What those roots are (a crossing, a touching, or one of two that the tolerance
 // merges) is decided by the true signed distance along the curve at the polynomial's critical
-// points, so the library's one touching rule holds here as it does on the general path.
+// points, so the library's one touching rule holds here as it does on the general path: both
+// hand their nodes to Classifier::classify.
+
+#include "CurveSurface.h"
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <numbers>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Implicit.h"
@@ -30,30 +36,15 @@
 
 namespace hz::geo::intersect {
 
+namespace detail {
+
 namespace {
 
-using detail::Poly;
-using detail::RationalCurve;
 using math::Vec2;
 using math::Vec3;
 
 constexpr double kPi = std::numbers::pi;
-constexpr double kTwoPi = 2.0 * std::numbers::pi;
 
-/// What counts as zero for a polynomial's value against the size of its terms, as rootsIn takes
-/// it: a double root of exact coefficients leaves 1e-30, of rounded ones 1e-16; a pair this close
-/// is far inside the model tolerance and is merged by the signed distance anyway.
-constexpr double kRootRelative = 1e-12;
-/// A curve parameter this close to another (relative to 1 + |t|) is the same node: a critical
-/// point found in two neighbouring halves of a conic, or at the end of the range.
-constexpr double kNodeMerge = 1e-10;
-/// A periodic curve's or surface's range may exceed its period by this fraction (rounding in the
-/// ends of a range that was computed as 2 pi), and a closed range's two ends are one point within
-/// it.
-constexpr double kPeriodSlack = 1e-9;
-/// How far past its own ends (in its polynomial's variable, where the whole is [-1, 1]) a chunk
-/// looks for critical points, so that one at a join is found.
-constexpr double kJoinOverlap = 1e-6;
 /// The relative rounding allowed a parameter that is cut at the box's edge.
 constexpr double kParameterRounding = 1e-11;
 /// How many cuts one step between two samples may need (a pole and an edge at once).
@@ -73,14 +64,32 @@ constexpr int kClipSamples = 512;
 /// Rounds of bisection for a stretch's end at the box's edge: the bracket is cut to the rounding of
 /// t.
 constexpr int kClipRounds = 100;
-/// Samples that confirm a polynomial that came out as rounding really is a curve on its surface.
-constexpr int kConfirmSamples = 33;
 /// A stretch of an overlap shorter than this (relative to 1 + |t|) is a point where the curve
 /// grazes the box, not a stretch.
 constexpr double kMinStretch = 1e-12;
-/// The most chunks a conic is cut into: width <= one period, in pieces of half a turn, plus
-/// the two the ends of an unaligned range can need.
-constexpr int kMaxChunks = 4;
+/// The general path's flat run. A run of shallow nodes is a touching (or a crossing) when the
+/// separation dips into the band of the tolerance and leaves it again, and an overlap when the
+/// curve lies along the surface: the separation is flat. Over the middle half of the stretch
+/// between where the curve enters the band and where it leaves it, a dip of the separation's
+/// second order (a tangency) varies by a quarter of its depth below the band's edge, one of the
+/// fourth order by a sixteenth; a curve that lies on the surface varies by its rounding. A run
+/// whose middle half varies by at most a 64th of its depth is flat.
+constexpr double kFlatSpread = 1.0 / 64.0;
+/// A run that comes no deeper into the band than this fraction of the tolerance is a touching at
+/// the band's edge, never an overlap: its depth is too small to tell a flat run by.
+constexpr double kFlatHeadroom = 1.0 / 16.0;
+/// Samples over a run's middle half for its flatness, and over its whole for its worst distance.
+constexpr int kFlatSamples = 33;
+/// Rounds of golden section for a run's nearest approach: the bracket shrinks by 0.618 a round, so
+/// 80 rounds take any bracket to the rounding of t.
+constexpr int kGoldenRounds = 80;
+
+}  // namespace
+
+void addProblem(std::string& problem, const std::string& what) {
+    if (!problem.empty()) problem += "; ";
+    problem += what;
+}
 
 const char* curveName(CurveKind k) {
     switch (k) {
@@ -116,6 +125,724 @@ const char* surfaceName(SurfaceKind k) {
     return "surface";
 }
 
+namespace {
+
+bool finite(const Vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+/// A copy of a pcurve moved by @p by in (u, v), of the same type, or null for a type not known.
+std::shared_ptr<const Curve2D> moved(const Curve2D& c, const Vec2& by) {
+    if (const auto* line = dynamic_cast<const Line2D*>(&c)) {
+        return std::make_shared<Line2D>(line->start() + by, line->end() + by);
+    }
+    if (const auto* circle = dynamic_cast<const Circle2D*>(&c)) {
+        return std::make_shared<Circle2D>(circle->center() + by, circle->radius());
+    }
+    if (const auto* arc = dynamic_cast<const Arc2D*>(&c)) {
+        return std::make_shared<Arc2D>(arc->center() + by, arc->radius(), arc->startAngle(),
+                                       arc->endAngle());
+    }
+    if (const auto* nurbs = dynamic_cast<const Nurbs2D*>(&c)) {
+        std::vector<Vec2> points;
+        for (const Vec3& p : nurbs->curve().controlPoints())
+            points.push_back({p.x + by.x, p.y + by.y});
+        return std::make_shared<Nurbs2D>(std::move(points), nurbs->curve().weights(),
+                                         nurbs->curve().knots(), nurbs->curve().degree());
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+// --- Placer ------------------------------------------------------------------------------------
+
+Placer::Placer(const Surface& s, const UvBox& box, double tol) : s_(s), box_(box), tol_(tol) {
+    periodU_ = s.periodicU();
+    periodV_ = s.periodicV();
+    periodOfU_ = s.uRange().max - s.uRange().min;
+    periodOfV_ = s.vRange().max - s.vRange().min;
+}
+
+bool Placer::place(const Vec3& p, Vec2& out) const {
+    return placeUv(s_.invert(p), out);
+}
+
+bool Placer::placeUv(const Vec2& uv, Vec2& out) const {
+    if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return false;
+    const SurfaceDerivatives d = s_.derivatives(uv.x, uv.y);
+    return fit(uv.x, box_.u, periodU_, periodOfU_, margin(d.du.length()), out.x) &&
+           fit(uv.y, box_.v, periodV_, periodOfV_, margin(d.dv.length()), out.y);
+}
+
+bool Placer::placeExactly(const Vec3& p, Vec2& out) const {
+    const Vec2 uv = s_.invert(p);
+    if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return false;
+    return fit(uv.x, box_.u, periodU_, periodOfU_, rounding(box_.u), out.x) &&
+           fit(uv.y, box_.v, periodV_, periodOfV_, rounding(box_.v), out.y);
+}
+
+double Placer::speedU(const Vec2& uv) const {
+    return s_.derivatives(uv.x, uv.y).du.length();
+}
+
+double Placer::rounding(const Interval& box) {
+    return kParameterRounding * (1.0 + std::max(std::abs(box.min), std::abs(box.max)));
+}
+
+Vec2 Placer::margins(const Vec2& uv) const {
+    const SurfaceDerivatives d = s_.derivatives(uv.x, uv.y);
+    return {margin(d.du.length()), margin(d.dv.length())};
+}
+
+double Placer::shift(double x, double want, const Interval& box, bool periodic, double period,
+                     double slack) const {
+    if (!periodic) return 0.0;
+    if (x >= box.min - slack && x <= box.max + slack) return 0.0;
+    return period * std::round((want - x) / period);
+}
+
+double Placer::margin(double speed) const {
+    return speed > kDegenerateSpeed ? tol_ / speed : std::numeric_limits<double>::infinity();
+}
+
+bool Placer::fit(double x, const Interval& box, bool periodic, double period, double slack,
+                 double& out) {
+    if (periodic) {
+        const double first =
+            x - period * std::floor((x - box.min) / period);  // [min, min + period)
+        if (first <= box.max + slack) {
+            out = std::clamp(first, box.min, box.max);
+            return true;
+        }
+        if (first - period >= box.min - slack) {
+            out = std::clamp(first - period, box.min, box.max);
+            return true;
+        }
+        return false;
+    }
+    if (x < box.min - slack || x > box.max + slack) return false;
+    out = std::clamp(x, box.min, box.max);
+    return true;
+}
+
+// --- Classifier: validation ----------------------------------------------------------------------
+
+Classifier::Classifier(const Curve3& c, Interval range, const Surface& s, const UvBox& box,
+                       const math::ModelTolerance& tol, CurveSurfaceIntersection& out)
+    : c_(c),
+      t0_(range.min),
+      t1_(range.max),
+      s_(s),
+      box_(box),
+      tol_(tol),
+      out_(out),
+      placer_(s, box, tol.linear) {}
+
+double Classifier::sd(double t) const {
+    const auto d = signedDistance(s_, c_.evaluate(t));
+    return d ? *d : std::numeric_limits<double>::quiet_NaN();
+}
+
+bool Classifier::fail(const std::string& why) {
+    addProblem(out_.problem, why);
+    return false;
+}
+
+bool Classifier::validateRange() {
+    if (!(tol_.linear > 0.0) || !std::isfinite(tol_.linear)) {
+        return fail("the tolerance is not positive and finite");
+    }
+    if (!std::isfinite(t0_) || !std::isfinite(t1_)) return fail("the curve's range is not finite");
+    if (t1_ < t0_) return fail("the curve's range is empty");
+    if (c_.periodic()) {
+        const Interval natural = c_.range();
+        if (t1_ - t0_ > (natural.max - natural.min) * (1.0 + kPeriodSlack)) {
+            return fail("the curve's range is wider than its period");
+        }
+    }
+    return true;
+}
+
+bool Classifier::validateSurface() {
+    if (s_.kind() == SurfaceKind::Nurbs) return true;  // the general path checks its net
+    const Frame* f = frameOf(s_);
+    if (f == nullptr || !finite(f->origin) || !finite(f->x) || !finite(f->y) || !finite(f->z)) {
+        return fail("the surface's frame is not finite");
+    }
+    const auto bad = [](double v) { return !std::isfinite(v) || v == 0.0; };
+    switch (s_.kind()) {
+        case SurfaceKind::Plane:
+            if (bad(static_cast<const Plane&>(s_).scale())) return fail("a plane with no scale");
+            break;
+        case SurfaceKind::Cylinder: {
+            const auto& cyl = static_cast<const Cylinder&>(s_);
+            if (bad(cyl.radius()) || bad(cyl.axialScale())) return fail("a degenerate cylinder");
+            break;
+        }
+        case SurfaceKind::Cone: {
+            const auto& cone = static_cast<const Cone&>(s_);
+            const double t = std::tan(cone.halfAngle());
+            if (!std::isfinite(cone.radius()) || !std::isfinite(t) || bad(cone.axialScale()) ||
+                (cone.radius() == 0.0 && t == 0.0) || std::abs(cone.halfAngle()) >= kPi / 2) {
+                return fail("a degenerate cone");
+            }
+            break;
+        }
+        case SurfaceKind::Sphere:
+            if (bad(static_cast<const Sphere&>(s_).radius())) return fail("a degenerate sphere");
+            break;
+        case SurfaceKind::Torus: {
+            const auto& torus = static_cast<const Torus&>(s_);
+            if (!(torus.minorRadius() > 0.0) || !(torus.majorRadius() > torus.minorRadius()) ||
+                !std::isfinite(torus.majorRadius())) {
+                return fail("a torus whose tube reaches its axis is not supported before stage 6");
+            }
+            break;
+        }
+        case SurfaceKind::Nurbs:
+            break;
+    }
+    return true;
+}
+
+bool Classifier::validateBox() {
+    const auto check = [&](const Interval& b, bool periodic, const Interval& natural,
+                           const char* name) {
+        if (!std::isfinite(b.min) || !std::isfinite(b.max)) {
+            return fail(std::string("the box's ") + name + " is not finite");
+        }
+        if (b.max < b.min) return fail(std::string("the box's ") + name + " is empty");
+        if (periodic) {
+            const double period = natural.max - natural.min;
+            if (b.max - b.min > period * (1.0 + kPeriodSlack)) {
+                return fail(std::string("the box's ") + name + " is wider than its period");
+            }
+        }
+        return true;
+    };
+    return check(box_.u, s_.periodicU(), s_.uRange(), "u") &&
+           check(box_.v, s_.periodicV(), s_.vRange(), "v");
+}
+
+// --- Classifier: the touching rule -----------------------------------------------------------
+
+double Classifier::crossing(double a, double b, double va) const {
+    double lo = a;
+    double hi = b;
+    const bool lowNegative = va < 0.0;
+    for (int i = 0; i < kBisectionRounds; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        if (mid <= lo || mid >= hi) break;
+        const double v = sd(mid);
+        if (v == 0.0) return mid;
+        if ((v < 0.0) == lowNegative) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return std::abs(sd(lo)) <= std::abs(sd(hi)) ? lo : hi;
+}
+
+double Classifier::bandEdge(double deep, double shallow) const {
+    // |separation| <= tol at `shallow`, above it at `deep`: the last place inside the band.
+    for (int i = 0; i < kBisectionRounds; ++i) {
+        const double mid = 0.5 * (deep + shallow);
+        if (mid <= std::min(deep, shallow) || mid >= std::max(deep, shallow)) break;
+        if (std::abs(sd(mid)) <= tol_.linear) {
+            shallow = mid;
+        } else {
+            deep = mid;
+        }
+    }
+    return shallow;
+}
+
+double Classifier::nearestBetween(double a, double b, double side) const {
+    // The least side * separation on [a, b] by golden section (a run's dip has one).
+    const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
+    const auto f = [&](double t) { return side * sd(t); };
+    double lo = a;
+    double hi = b;
+    double x1 = hi - golden * (hi - lo);
+    double x2 = lo + golden * (hi - lo);
+    double f1 = f(x1);
+    double f2 = f(x2);
+    for (int i = 0; i < kGoldenRounds && hi - lo > 0.0; ++i) {
+        if (f1 <= f2) {
+            hi = x2;
+            x2 = x1;
+            f2 = f1;
+            x1 = hi - golden * (hi - lo);
+            f1 = f(x1);
+        } else {
+            lo = x1;
+            x1 = x2;
+            f1 = f2;
+            x2 = lo + golden * (hi - lo);
+            f2 = f(x2);
+        }
+        if (x1 >= x2) break;
+    }
+    return f1 <= f2 ? x1 : x2;
+}
+
+bool Classifier::flatStretch(double before, double first, double last, double after, double& a,
+                             double& b, double& worst) const {
+    // The band's edges about the run: where the curve enters it (or the range's start, for a run
+    // the range starts in) and where it leaves it.
+    a = before < first ? bandEdge(before, first) : first;
+    b = after > last ? bandEdge(after, last) : last;
+    if (!(b > a)) return false;
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -lo;
+    double nearest = lo;
+    worst = 0.0;
+    for (int i = 0; i < kFlatSamples; ++i) {
+        const double t = a + (b - a) * i / (kFlatSamples - 1);
+        const double v = sd(t);
+        if (!std::isfinite(v)) return false;
+        worst = std::max(worst, std::abs(v));
+        nearest = std::min(nearest, std::abs(v));
+        const double m = a + (b - a) * (0.25 + 0.5 * i / (kFlatSamples - 1));
+        const double vm = sd(m);
+        if (!std::isfinite(vm)) return false;
+        lo = std::min(lo, vm);
+        hi = std::max(hi, vm);
+        nearest = std::min(nearest, std::abs(vm));
+    }
+    const double depth = tol_.linear - nearest;
+    return worst <= tol_.linear && depth >= kFlatHeadroom * tol_.linear &&
+           hi - lo <= kFlatSpread * depth;
+}
+
+void Classifier::classify(std::vector<Node> nodes, bool general) {
+    const std::size_t n = nodes.size();
+    for (const Node& node : nodes) {
+        if (!std::isfinite(node.value)) {
+            addProblem(out_.problem, "a distance is not finite");
+            return;
+        }
+    }
+    const auto value = [&](std::size_t i) { return nodes[i].value; };
+    const auto shallow = [&](std::size_t i) { return std::abs(value(i)) <= tol_.linear; };
+
+    bool allShallow = true;
+    double worst = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        allShallow = allShallow && shallow(i);
+        worst = std::max(worst, std::abs(value(i)));
+    }
+    if (allShallow && n > 1) {
+        // The curve stays within the tolerance of the surface all along: it lies on it.
+        overlap(t0_, t1_, worst);
+        return;
+    }
+
+    std::vector<Raw> found;
+    // The critical node of smallest |distance| among [from, to), the earliest on a tie; n when
+    // there is none (the general path's run of samples and crossings only).
+    const auto nearest = [&](std::size_t from, std::size_t to) {
+        std::size_t best = n;
+        for (std::size_t i = from; i < to; ++i) {
+            if (!nodes[i].critical) continue;
+            if (best == n || std::abs(value(i)) < std::abs(value(best))) best = i;
+        }
+        return best;
+    };
+    // A run's one point; the general path's run of no critical node (an inner one: the range's
+    // ends are critical) is met at its extremum between the deep nodes about it.
+    const auto addRun = [&](std::size_t from, std::size_t to) {
+        const std::size_t i = nearest(from, to);
+        if (i == n) {
+            const std::size_t before = from > 0 ? from - 1 : from;
+            const double side = value(before) < 0.0 ? -1.0 : 1.0;
+            found.push_back({nearestBetween(nodes[before].t, nodes[to < n ? to : n - 1].t, side),
+                             Contact::Touching, false});
+            return;
+        }
+        const bool atEnd = i == 0 || i == n - 1;
+        found.push_back({nodes[i].t, atEnd ? Contact::Crossing : Contact::Touching, atEnd});
+    };
+    // The general path: a run (from, to) that is flat is an overlap stretch, not a point. Only a
+    // run where the subdivision found the curve lying along the surface can be one.
+    struct Stretch {
+        double a = 0.0, b = 0.0, worst = 0.0;
+    };
+    const auto flatRun = [&](std::size_t from, std::size_t to, Stretch& st) {
+        if (!general) return false;
+        bool lies = false;
+        for (std::size_t k = from; k < to; ++k) lies = lies || nodes[k].lying;
+        if (!lies) return false;
+        const double before = from > 0 ? nodes[from - 1].t : nodes[from].t;
+        const double after = to < n ? nodes[to].t : nodes[to - 1].t;
+        return flatStretch(before, nodes[from].t, nodes[to - 1].t, after, st.a, st.b, st.worst);
+    };
+    // A run's point, or its overlap where it is flat.
+    const auto addRunOrStretch = [&](std::size_t from, std::size_t to) {
+        Stretch st;
+        if (flatRun(from, to, st)) {
+            overlap(st.a, st.b, st.worst);
+        } else {
+            addRun(from, to);
+        }
+    };
+
+    std::size_t firstDeep = 0;
+    while (firstDeep < n && shallow(firstDeep)) ++firstDeep;
+    std::size_t lastDeep = n;
+    while (lastDeep > 0 && shallow(lastDeep - 1)) --lastDeep;
+    // A closed range's two ends are one point and the curve goes on through it: the shallow run
+    // at the end and the one at the start are one run, with one nearest node, and the curve
+    // crosses the surface there if the distance has opposite signs either side of the run, and
+    // touches it otherwise. (The general path's joined run that is flat at both ends is the two
+    // stretches of an overlap the range's ends cut.)
+    const bool closedTurn =
+        c_.periodic() && t1_ - t0_ >= (c_.range().max - c_.range().min) * (1.0 - kPeriodSlack);
+    const bool joinedRun = closedTurn && firstDeep > 0 && firstDeep < n && lastDeep < n;
+    Stretch head;
+    Stretch tail;
+    const bool joinedFlat = joinedRun && flatRun(0, firstDeep, head) && flatRun(lastDeep, n, tail);
+    if (firstDeep < n) {
+        if (joinedFlat) {
+            overlap(head.a, head.b, head.worst);
+        } else if (firstDeep > 0 && !joinedRun) {
+            addRunOrStretch(0, firstDeep);  // the curve starts on the surface
+        }
+        std::size_t a = firstDeep;
+        while (true) {
+            std::size_t b = a + 1;
+            while (b < n && shallow(b)) ++b;
+            if (b >= n) {
+                if (a + 1 < n && !joinedRun) addRunOrStretch(a + 1, n);  // and ends on it
+                break;
+            }
+            const bool opposite = (value(a) < 0.0) != (value(b) < 0.0);
+            Stretch st;
+            if (b > a + 1 && flatRun(a + 1, b, st)) {
+                overlap(st.a, st.b, st.worst);  // lies along the surface between
+            } else if (opposite) {
+                // The run's one crossing: the general path's own, where it found exactly one.
+                std::size_t crossings = 0;
+                std::size_t which = a;
+                for (std::size_t k = a + 1; k < b; ++k) {
+                    if (nodes[k].crossing) {
+                        ++crossings;
+                        which = k;
+                    }
+                }
+                const double t = general && crossings == 1
+                                     ? nodes[which].t
+                                     : crossing(nodes[a].t, nodes[b].t, value(a));
+                // A sign change that is not a meeting (the general path's separation jumps where
+                // the nearest point of a NURBS surface leaves its edge, or beside the box) is no
+                // point.
+                if (!general || std::abs(sd(t)) <= tol_.linear) {
+                    found.push_back({t, Contact::Crossing, false});
+                }
+            } else if (b > a + 1) {
+                addRun(a + 1, b);  // dips into the tolerance and returns: one touching point
+                found.back().contact = Contact::Touching;
+            }
+            a = b;
+        }
+        if (joinedFlat) {
+            overlap(tail.a, tail.b, tail.worst);
+        } else if (joinedRun) {
+            // The nearest node of the joined run, the end of the range first on a tie.
+            const std::size_t first = nearest(0, firstDeep);
+            const std::size_t last = nearest(lastDeep, n);
+            const std::size_t pick = std::abs(value(last)) < std::abs(value(first)) ? last : first;
+            const bool sameSide = (value(firstDeep) < 0.0) == (value(lastDeep - 1) < 0.0);
+            found.push_back(
+                {nodes[pick].t, sameSide ? Contact::Touching : Contact::Crossing, false});
+        }
+    } else if (n == 1) {
+        addRun(0, 1);  // a single parameter, on the surface
+    }
+    std::stable_sort(found.begin(), found.end(),
+                     [](const Raw& l, const Raw& r) { return l.t < r.t; });
+    for (const Raw& r : found) addPoint(r);
+}
+
+void Classifier::addPoint(const Raw& r) {
+    const Vec3 p = c_.evaluate(r.t);
+    Vec2 uv;
+    if (!placer_.place(p, uv)) return;  // outside the box
+    const double off = std::max((p - s_.evaluate(uv.x, uv.y)).length(), std::abs(sd(r.t)));
+    CurvePoint cp;
+    cp.point = p;
+    cp.t = r.t;
+    cp.uv = uv;
+    cp.contact = r.contact;
+    cp.tolerance = off;
+    if (!(off <= tol_.linear)) {
+        addProblem(out_.problem, "a point at t = " + std::to_string(r.t) + " stands " +
+                                     std::to_string(off) + " from the surface");
+    }
+    out_.points.push_back(cp);
+}
+
+// --- Classifier: an overlap --------------------------------------------------------------------
+
+bool Classifier::inBox(double t) const {
+    Vec2 uv;
+    return placer_.placeExactly(c_.evaluate(t), uv);
+}
+
+double Classifier::edge(double outside, double inside) const {
+    for (int i = 0; i < kClipRounds; ++i) {
+        const double mid = 0.5 * (outside + inside);
+        if (mid <= std::min(outside, inside) || mid >= std::max(outside, inside)) break;
+        if (inBox(mid)) {
+            inside = mid;
+        } else {
+            outside = mid;
+        }
+    }
+    return inside;
+}
+
+void Classifier::overlap(double a, double b, double tolerance) {
+    // The stretches of [a, b] inside the box.
+    std::vector<std::pair<double, double>> stretches;
+    if (!(b > a)) return;
+    std::vector<char> in(kClipSamples + 1);
+    const auto at = [&](int i) { return a + (b - a) * i / kClipSamples; };
+    for (int i = 0; i <= kClipSamples; ++i) in[i] = inBox(at(i)) ? 1 : 0;
+    double begin = 0.0;
+    for (int i = 0; i <= kClipSamples; ++i) {
+        if (in[i] != 0 && (i == 0 || in[i - 1] == 0)) {
+            begin = i == 0 ? a : edge(at(i - 1), at(i));
+        }
+        if (in[i] != 0 && (i == kClipSamples || in[i + 1] == 0)) {
+            const double end = i == kClipSamples ? b : edge(at(i + 1), at(i));
+            if (end - begin > kMinStretch * (1.0 + std::abs(begin)))
+                stretches.emplace_back(begin, end);
+        }
+    }
+    for (const auto& st : stretches) splitStretch(st.first, st.second, tolerance);
+}
+
+bool Classifier::continuousAt(double t, const Vec2& ref, Vec2& out) const {
+    out = placer_.raw(c_.evaluate(t));
+    if (!std::isfinite(out.x) || !std::isfinite(out.y)) return false;
+    if (placer_.periodicU()) {
+        out.x += placer_.periodOfU() * std::round((ref.x - out.x) / placer_.periodOfU());
+    }
+    if (placer_.periodicV()) {
+        out.y += placer_.periodOfV() * std::round((ref.y - out.y) / placer_.periodOfV());
+    }
+    return true;
+}
+
+int Classifier::leftU(const Vec2& uv) const {
+    if (!placer_.periodicU()) return 0;
+    const double r = Placer::rounding(box_.u);
+    return uv.x < box_.u.min - r ? -1 : (uv.x > box_.u.max + r ? 1 : 0);
+}
+
+int Classifier::leftV(const Vec2& uv) const {
+    if (!placer_.periodicV()) return 0;
+    const double r = Placer::rounding(box_.v);
+    return uv.y < box_.v.min - r ? -1 : (uv.y > box_.v.max + r ? 1 : 0);
+}
+
+void Classifier::splitStretch(double a, double b, double tolerance) {
+    // Cuts a stretch (inside the box once reduced by the period) where its continuous u or v
+    // passes the box's edge, and where it passes through a pole or an apex: a pcurve is
+    // continuous and must not leave the box, and the reduced point does not tell where it would.
+    Vec2 ref;
+    if (!placer_.placeExactly(c_.evaluate(a), ref)) {
+        addStretch(a, b, tolerance);
+        return;
+    }
+    std::vector<std::pair<double, double>> pieces;
+    double begin = a;
+    double prevT = a;
+    Vec2 prev = ref;
+    // Where the curve's parameters on the surface could not be followed, if they could not: the
+    // pieces before it are kept, the rest of the stretch is the problem's.
+    double lostAt = std::numeric_limits<double>::quiet_NaN();
+    for (int i = 1; i <= kClipSamples && std::isnan(lostAt); ++i) {
+        const double t = i == kClipSamples ? b : a + (b - a) * i / kClipSamples;
+        for (int guard = 0; guard < kMaxCutsPerStep; ++guard) {
+            Vec2 cur;
+            if (!continuousAt(t, prev, cur)) break;
+            // Through a pole: u jumps by half a turn or so between two samples, and the
+            // speed in u is zero between them.
+            if (placer_.periodicU() &&
+                std::abs(cur.x - prev.x) > placer_.periodOfU() / kPoleJumpDivisor) {
+                const double tp = leastSpeedU(prevT, t);
+                if (placer_.speedU(placer_.raw(c_.evaluate(tp))) <= tol_.linear) {
+                    pieces.emplace_back(begin, tp);
+                    begin = tp;
+                    prevT = t;
+                    if (!placer_.placeExactly(c_.evaluate(t), prev)) lostAt = t;
+                    break;
+                }
+            }
+            const int lu = leftU(cur);
+            const int lv = leftV(cur);
+            if (lu == 0 && lv == 0) {
+                prev = cur;
+                prevT = t;
+                break;
+            }
+            // The edge between the last sample and this one, and on from there a period over.
+            double inside = prevT;
+            double outside = t;
+            for (int k = 0; k < kClipRounds; ++k) {
+                const double mid = 0.5 * (inside + outside);
+                if (mid <= inside || mid >= outside) break;
+                Vec2 m;
+                if (continuousAt(mid, prev, m) && leftU(m) == 0 && leftV(m) == 0) {
+                    inside = mid;
+                } else {
+                    outside = mid;
+                }
+            }
+            pieces.emplace_back(begin, inside);
+            begin = inside;
+            Vec2 edgeAt;
+            if (!continuousAt(inside, prev, edgeAt)) {
+                lostAt = inside;
+                break;
+            }
+            if (lu != 0) edgeAt.x -= lu * placer_.periodOfU();
+            if (lv != 0) edgeAt.y -= lv * placer_.periodOfV();
+            prev = edgeAt;
+            prevT = inside;
+        }
+    }
+    if (std::isnan(lostAt)) {
+        pieces.emplace_back(begin, b);
+    } else {
+        addProblem(out_.problem,
+                   "the overlap from t = " + std::to_string(a) + " to " + std::to_string(b) +
+                       " could not be followed on the surface past t = " + std::to_string(lostAt) +
+                       "; only the pieces before it are kept");
+    }
+    for (const auto& piece : pieces) {
+        if (piece.second - piece.first > kMinStretch * (1.0 + std::abs(piece.first))) {
+            addStretch(piece.first, piece.second, tolerance);
+        }
+    }
+}
+
+double Classifier::leastSpeedU(double a, double b) const {
+    // The parameter in [a, b] where the surface moves least with u (golden section).
+    const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
+    const auto speedAt = [&](double t) { return placer_.speedU(placer_.raw(c_.evaluate(t))); };
+    double lo = a;
+    double hi = b;
+    double x1 = hi - golden * (hi - lo);
+    double x2 = lo + golden * (hi - lo);
+    double f1 = speedAt(x1);
+    double f2 = speedAt(x2);
+    for (int i = 0; i < kBisectionRounds && hi - lo > 0.0; ++i) {
+        if (f1 < f2) {
+            hi = x2;
+            x2 = x1;
+            f2 = f1;
+            x1 = hi - golden * (hi - lo);
+            f1 = speedAt(x1);
+        } else {
+            lo = x1;
+            x1 = x2;
+            f1 = f2;
+            x2 = lo + golden * (hi - lo);
+            f2 = speedAt(x2);
+        }
+        if (x1 == x2) break;
+    }
+    return 0.5 * (lo + hi);
+}
+
+bool Classifier::pcurveInBox(const Pcurve& pc) const {
+    // The pcurve lies in the box: at its ends and 64 places between, to the margin of the box's
+    // edges (tol over the surface's speed) and the rounding of a parameter.
+    for (int i = 0; i <= kPcurveChecks; ++i) {
+        const double s = pc.start + (pc.end - pc.start) * i / kPcurveChecks;
+        const Vec2 uv = pc.curve->evaluate(s);
+        const Vec2 m = placer_.margins(uv);
+        const double ru = Placer::rounding(box_.u);
+        const double rv = Placer::rounding(box_.v);
+        if (!(uv.x >= box_.u.min - m.x - ru && uv.x <= box_.u.max + m.x + ru &&
+              uv.y >= box_.v.min - m.y - rv && uv.y <= box_.v.max + m.y + rv)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void Classifier::addStretch(double a, double b, double tolerance) {
+    Pcurve pc = pcurveOn(s_, c_, a, b, tol_.linear);
+    const std::string where =
+        "the overlap from t = " + std::to_string(a) + " to " + std::to_string(b);
+    if (!pc.curve) {
+        addProblem(out_.problem, where + " has no pcurve: " + pc.problem);
+        return;
+    }
+    if (!pc.problem.empty()) addProblem(out_.problem, where + ": " + pc.problem);
+
+    // The pcurve's own window may be a period off the box's: bring it in.
+    const double sMid = 0.5 * (pc.start + pc.end);
+    const Vec2 pm = pc.curve->evaluate(sMid);
+    Vec2 want;
+    Vec2 by{0.0, 0.0};
+    if (placer_.place(c_.evaluate(0.5 * (a + b)), want)) {
+        const Vec2 m = placer_.margins(want);
+        by.x = placer_.shift(pm.x, want.x, box_.u, placer_.periodicU(), placer_.periodOfU(),
+                             std::min(m.x, 1.0));
+        by.y = placer_.shift(pm.y, want.y, box_.v, placer_.periodicV(), placer_.periodOfV(),
+                             std::min(m.y, 1.0));
+    }
+    if (by.x != 0.0 || by.y != 0.0) {
+        const std::shared_ptr<const Curve2D> shifted = moved(*pc.curve, by);
+        if (!shifted) {
+            addProblem(out_.problem, where + ": its pcurve cannot be moved into the box's window");
+        } else {
+            pc.curve = shifted;
+        }
+    }
+    if (!pcurveInBox(pc)) {
+        addProblem(out_.problem, where + ": its pcurve leaves the box");
+    }
+    CurveOnSurface co;
+    co.t0 = a;
+    co.t1 = b;
+    co.tolerance = std::max(tolerance, std::isfinite(pc.deviation) ? pc.deviation : tolerance);
+    co.pcurve = std::move(pc);
+    out_.overlaps.push_back(std::move(co));
+}
+
+}  // namespace detail
+
+namespace {
+
+using detail::addProblem;
+using detail::Node;
+using detail::Poly;
+using detail::RationalCurve;
+using math::Vec3;
+
+constexpr double kPi = std::numbers::pi;
+
+/// What counts as zero for a polynomial's value against the size of its terms, as rootsIn takes
+/// it: a double root of exact coefficients leaves 1e-30, of rounded ones 1e-16; a pair this close
+/// is far inside the model tolerance and is merged by the signed distance anyway.
+constexpr double kRootRelative = 1e-12;
+/// How far past its own ends (in its polynomial's variable, where the whole is [-1, 1]) a chunk
+/// looks for critical points, so that one at a join is found.
+constexpr double kJoinOverlap = 1e-6;
+/// Samples that confirm a polynomial that came out as rounding really is a curve on its surface.
+constexpr int kConfirmSamples = 33;
+/// The most chunks a conic is cut into: width <= one period, in pieces of half a turn, plus
+/// the two the ends of an unaligned range can need.
+constexpr int kMaxChunks = 4;
+
 bool finite(const Vec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
@@ -143,137 +870,9 @@ struct Chunk {
     bool zero = false;          ///< it came out as rounding: the curve lies on the surface
 };
 
-/// How a surface's box is met: the (u, v) of a point in the box's own window, or not at all.
-class Placer {
+class Solver : public detail::Classifier {
 public:
-    Placer(const Surface& s, const UvBox& box, double tol) : s_(s), box_(box), tol_(tol) {
-        periodU_ = s.periodicU();
-        periodV_ = s.periodicV();
-        periodOfU_ = s.uRange().max - s.uRange().min;
-        periodOfV_ = s.vRange().max - s.vRange().min;
-    }
-
-    /// The point's parameters in the box's window, a point within the margin of an edge put on it.
-    bool place(const Vec3& p, Vec2& out) const {
-        const Vec2 uv = s_.invert(p);
-        if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return false;
-        const SurfaceDerivatives d = s_.derivatives(uv.x, uv.y);
-        return fit(uv.x, box_.u, periodU_, periodOfU_, margin(d.du.length()), out.x) &&
-               fit(uv.y, box_.v, periodV_, periodOfV_, margin(d.dv.length()), out.y);
-    }
-
-    /// As place(), but with only the rounding of the parameters as margin: where a stretch of a
-    /// curve enters or leaves the box, the stretch is cut at the edge itself.
-    bool placeExactly(const Vec3& p, Vec2& out) const {
-        const Vec2 uv = s_.invert(p);
-        if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return false;
-        return fit(uv.x, box_.u, periodU_, periodOfU_, rounding(box_.u), out.x) &&
-               fit(uv.y, box_.v, periodV_, periodOfV_, rounding(box_.v), out.y);
-    }
-
-    /// The surface's own parameters of the nearest point (in the surface's window, not the box's).
-    Vec2 raw(const Vec3& p) const { return s_.invert(p); }
-
-    /// How fast the surface moves with u at (u, v): zero at a pole or an apex.
-    double speedU(const Vec2& uv) const { return s_.derivatives(uv.x, uv.y).du.length(); }
-
-    /// The rounding in a parameter near the box's edge: what invert() leaves of a value computed
-    /// from the point (a few units in the last place, scaled by the size of the bounds).
-    static double rounding(const Interval& box) {
-        return kParameterRounding * (1.0 + std::max(std::abs(box.min), std::abs(box.max)));
-    }
-
-    /// The margin in each direction at a place: tol / speed.
-    Vec2 margins(const Vec2& uv) const {
-        const SurfaceDerivatives d = s_.derivatives(uv.x, uv.y);
-        return {margin(d.du.length()), margin(d.dv.length())};
-    }
-
-    /// The whole periods to add to a parameter @p x (a pcurve's, in the surface's own window) so
-    /// that it is in the box's window, given the value @p want the curve has there in the window.
-    double shift(double x, double want, const Interval& box, bool periodic, double period,
-                 double slack) const {
-        if (!periodic) return 0.0;
-        if (x >= box.min - slack && x <= box.max + slack) return 0.0;
-        return period * std::round((want - x) / period);
-    }
-
-    bool periodicU() const { return periodU_; }
-    bool periodicV() const { return periodV_; }
-    double periodOfU() const { return periodOfU_; }
-    double periodOfV() const { return periodOfV_; }
-
-private:
-    double margin(double speed) const {
-        return speed > kDegenerateSpeed ? tol_ / speed : std::numeric_limits<double>::infinity();
-    }
-
-    static bool fit(double x, const Interval& box, bool periodic, double period, double slack,
-                    double& out) {
-        if (periodic) {
-            const double first =
-                x - period * std::floor((x - box.min) / period);  // [min, min + period)
-            if (first <= box.max + slack) {
-                out = std::clamp(first, box.min, box.max);
-                return true;
-            }
-            if (first - period >= box.min - slack) {
-                out = std::clamp(first - period, box.min, box.max);
-                return true;
-            }
-            return false;
-        }
-        if (x < box.min - slack || x > box.max + slack) return false;
-        out = std::clamp(x, box.min, box.max);
-        return true;
-    }
-
-    const Surface& s_;
-    UvBox box_;
-    double tol_;
-    bool periodU_ = false, periodV_ = false;
-    double periodOfU_ = 0.0, periodOfV_ = 0.0;
-};
-
-/// A copy of a pcurve moved by @p by in (u, v), of the same type, or null for a type not known.
-std::shared_ptr<const Curve2D> moved(const Curve2D& c, const Vec2& by) {
-    if (const auto* line = dynamic_cast<const Line2D*>(&c)) {
-        return std::make_shared<Line2D>(line->start() + by, line->end() + by);
-    }
-    if (const auto* circle = dynamic_cast<const Circle2D*>(&c)) {
-        return std::make_shared<Circle2D>(circle->center() + by, circle->radius());
-    }
-    if (const auto* arc = dynamic_cast<const Arc2D*>(&c)) {
-        return std::make_shared<Arc2D>(arc->center() + by, arc->radius(), arc->startAngle(),
-                                       arc->endAngle());
-    }
-    if (const auto* nurbs = dynamic_cast<const Nurbs2D*>(&c)) {
-        std::vector<Vec2> points;
-        for (const Vec3& p : nurbs->curve().controlPoints())
-            points.push_back({p.x + by.x, p.y + by.y});
-        return std::make_shared<Nurbs2D>(std::move(points), nurbs->curve().weights(),
-                                         nurbs->curve().knots(), nurbs->curve().degree());
-    }
-    return nullptr;
-}
-
-void addProblem(std::string& problem, const std::string& what) {
-    if (!problem.empty()) problem += "; ";
-    problem += what;
-}
-
-class Solver {
-public:
-    Solver(const Curve3& c, Interval range, const Surface& s, const UvBox& box,
-           const math::ModelTolerance& tol, CurveSurfaceIntersection& out)
-        : c_(c),
-          t0_(range.min),
-          t1_(range.max),
-          s_(s),
-          box_(box),
-          tol_(tol),
-          out_(out),
-          placer_(s, box, tol.linear) {}
+    using Classifier::Classifier;
 
     void run() {
         if (!validate()) return;
@@ -306,7 +905,7 @@ public:
                            "the closed form of the curve and the surface is lost to rounding");
                 return;
             }
-            overlap(worst);
+            overlap(t0_, t1_, worst);
             return;
         }
         findPoints();
@@ -315,89 +914,8 @@ public:
 private:
     // --- validation ------------------------------------------------------------------------
 
-    bool fail(const std::string& why) {
-        addProblem(out_.problem, why);
-        return false;
-    }
-
-    bool validateSurface() {
-        if (!(tol_.linear > 0.0) || !std::isfinite(tol_.linear)) {
-            return fail("the tolerance is not positive and finite");
-        }
-        const Frame* f = detail::frameOf(s_);
-        if (f == nullptr || !finite(f->origin) || !finite(f->x) || !finite(f->y) || !finite(f->z)) {
-            return fail("the surface's frame is not finite");
-        }
-        const auto bad = [](double v) { return !std::isfinite(v) || v == 0.0; };
-        switch (s_.kind()) {
-            case SurfaceKind::Plane:
-                if (bad(static_cast<const Plane&>(s_).scale()))
-                    return fail("a plane with no scale");
-                break;
-            case SurfaceKind::Cylinder: {
-                const auto& cyl = static_cast<const Cylinder&>(s_);
-                if (bad(cyl.radius()) || bad(cyl.axialScale()))
-                    return fail("a degenerate cylinder");
-                break;
-            }
-            case SurfaceKind::Cone: {
-                const auto& cone = static_cast<const Cone&>(s_);
-                const double t = std::tan(cone.halfAngle());
-                if (!std::isfinite(cone.radius()) || !std::isfinite(t) || bad(cone.axialScale()) ||
-                    (cone.radius() == 0.0 && t == 0.0) || std::abs(cone.halfAngle()) >= kPi / 2) {
-                    return fail("a degenerate cone");
-                }
-                break;
-            }
-            case SurfaceKind::Sphere:
-                if (bad(static_cast<const Sphere&>(s_).radius()))
-                    return fail("a degenerate sphere");
-                break;
-            case SurfaceKind::Torus: {
-                const auto& torus = static_cast<const Torus&>(s_);
-                if (!(torus.minorRadius() > 0.0) || !(torus.majorRadius() > torus.minorRadius()) ||
-                    !std::isfinite(torus.majorRadius())) {
-                    return fail(
-                        "a torus whose tube reaches its axis is not supported before stage 6");
-                }
-                break;
-            }
-            case SurfaceKind::Nurbs:
-                return fail("no closed form");
-        }
-        return true;
-    }
-
-    bool validateBox() {
-        const auto check = [&](const Interval& b, bool periodic, const Interval& natural,
-                               const char* name) {
-            if (!std::isfinite(b.min) || !std::isfinite(b.max)) {
-                return fail(std::string("the box's ") + name + " is not finite");
-            }
-            if (b.max < b.min) return fail(std::string("the box's ") + name + " is empty");
-            if (periodic) {
-                const double period = natural.max - natural.min;
-                if (b.max - b.min > period * (1.0 + kPeriodSlack)) {
-                    return fail(std::string("the box's ") + name + " is wider than its period");
-                }
-            }
-            return true;
-        };
-        return check(box_.u, s_.periodicU(), s_.uRange(), "u") &&
-               check(box_.v, s_.periodicV(), s_.vRange(), "v");
-    }
-
     bool validate() {
-        if (!std::isfinite(t0_) || !std::isfinite(t1_))
-            return fail("the curve's range is not finite");
-        if (t1_ < t0_) return fail("the curve's range is empty");
-        if (!validateSurface() || !validateBox()) return false;
-        if (c_.periodic()) {
-            const Interval natural = c_.range();
-            if (t1_ - t0_ > (natural.max - natural.min) * (1.0 + kPeriodSlack)) {
-                return fail("the curve's range is wider than its period");
-            }
-        }
+        if (!validateRange() || !validateSurface() || !validateBox()) return false;
         switch (c_.kind()) {
             case CurveKind::Line: {
                 const auto& line = static_cast<const LineCurve&>(c_);
@@ -508,41 +1026,7 @@ private:
         return true;
     }
 
-    // --- distances -------------------------------------------------------------------------
-
-    double sd(double t) const {
-        const auto d = signedDistance(s_, c_.evaluate(t));
-        return d ? *d : std::numeric_limits<double>::quiet_NaN();
-    }
-
-    /// The parameter in [a, b] where the signed distance changes sign (it has opposite signs at
-    /// the two ends), to the rounding of t, and the end that is nearer the surface if it ends
-    /// there.
-    double crossing(double a, double b, double va) const {
-        double lo = a;
-        double hi = b;
-        const bool lowNegative = va < 0.0;
-        for (int i = 0; i < kBisectionRounds; ++i) {
-            const double mid = 0.5 * (lo + hi);
-            if (mid <= lo || mid >= hi) break;
-            const double v = sd(mid);
-            if (v == 0.0) return mid;
-            if ((v < 0.0) == lowNegative) {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        return std::abs(sd(lo)) <= std::abs(sd(hi)) ? lo : hi;
-    }
-
     // --- the points ------------------------------------------------------------------------
-
-    struct Raw {
-        double t;
-        Contact contact;
-        bool atEnd;
-    };
 
     void findPoints() {
         // The nodes: the ends of the range and the polynomial's critical points in it.
@@ -567,7 +1051,7 @@ private:
         }
         std::sort(critical.begin(), critical.end());
         const auto same = [](double a, double b) {
-            return std::abs(a - b) <= kNodeMerge * (1.0 + std::abs(a));
+            return std::abs(a - b) <= detail::kNodeMerge * (1.0 + std::abs(a));
         };
         for (const double t : critical) {
             if (same(t, nodes.back()) || same(t, t1_) || t <= nodes.back() || t >= t1_) continue;
@@ -575,346 +1059,14 @@ private:
         }
         if (t1_ > t0_) nodes.push_back(t1_);
 
-        std::vector<double> value(nodes.size());
+        std::vector<Node> measured(nodes.size());
         for (std::size_t i = 0; i < nodes.size(); ++i) {
-            value[i] = sd(nodes[i]);
-            if (!std::isfinite(value[i])) {
-                addProblem(out_.problem, "a distance is not finite");
-                return;
-            }
+            measured[i].t = nodes[i];
+            measured[i].value = sd(nodes[i]);
         }
-        const auto shallow = [&](std::size_t i) { return std::abs(value[i]) <= tol_.linear; };
-
-        bool allShallow = true;
-        double worst = 0.0;
-        for (std::size_t i = 0; i < nodes.size(); ++i) {
-            allShallow = allShallow && shallow(i);
-            worst = std::max(worst, std::abs(value[i]));
-        }
-        if (allShallow && nodes.size() > 1) {
-            // The curve stays within the tolerance of the surface all along: it lies on it.
-            overlap(worst);
-            return;
-        }
-
-        std::vector<Raw> found;
-        const std::size_t n = nodes.size();
-        // The node of smallest |distance| among [from, to), the earliest on a tie.
-        const auto nearest = [&](std::size_t from, std::size_t to) {
-            std::size_t best = from;
-            for (std::size_t i = from + 1; i < to; ++i) {
-                if (std::abs(value[i]) < std::abs(value[best])) best = i;
-            }
-            return best;
-        };
-        const auto addRun = [&](std::size_t from, std::size_t to) {
-            const std::size_t i = nearest(from, to);
-            const bool atEnd = i == 0 || i == n - 1;
-            found.push_back({nodes[i], atEnd ? Contact::Crossing : Contact::Touching, atEnd});
-        };
-
-        std::size_t firstDeep = 0;
-        while (firstDeep < n && shallow(firstDeep)) ++firstDeep;
-        std::size_t lastDeep = n;
-        while (lastDeep > 0 && shallow(lastDeep - 1)) --lastDeep;
-        // A closed range's two ends are one point and the curve goes on through it: the shallow
-        // run at the end and the one at the start are one run, with one nearest node, and the
-        // curve crosses the surface there if the distance has opposite signs either side of the
-        // run, and touches it otherwise.
-        const bool closedTurn =
-            c_.periodic() && t1_ - t0_ >= (c_.range().max - c_.range().min) * (1.0 - kPeriodSlack);
-        const bool joinedRun = closedTurn && firstDeep > 0 && firstDeep < n && lastDeep < n;
-        if (firstDeep < n) {
-            if (firstDeep > 0 && !joinedRun)
-                addRun(0, firstDeep);  // the curve starts on the surface
-            std::size_t a = firstDeep;
-            while (true) {
-                std::size_t b = a + 1;
-                while (b < n && shallow(b)) ++b;
-                if (b >= n) {
-                    if (a + 1 < n && !joinedRun) addRun(a + 1, n);  // and ends on it
-                    break;
-                }
-                const bool opposite = (value[a] < 0.0) != (value[b] < 0.0);
-                if (opposite) {
-                    found.push_back(
-                        {crossing(nodes[a], nodes[b], value[a]), Contact::Crossing, false});
-                } else if (b > a + 1) {
-                    addRun(a + 1, b);  // dips into the tolerance and returns: one touching point
-                    found.back().contact = Contact::Touching;
-                }
-                a = b;
-            }
-            if (joinedRun) {
-                // The nearest node of the joined run, the end of the range first on a tie.
-                const std::size_t head = nearest(0, firstDeep);
-                const std::size_t tail = nearest(lastDeep, n);
-                const std::size_t pick =
-                    std::abs(value[tail]) < std::abs(value[head]) ? tail : head;
-                const bool sameSide = (value[firstDeep] < 0.0) == (value[lastDeep - 1] < 0.0);
-                found.push_back(
-                    {nodes[pick], sameSide ? Contact::Touching : Contact::Crossing, false});
-                std::stable_sort(found.begin(), found.end(),
-                                 [](const Raw& l, const Raw& r) { return l.t < r.t; });
-            }
-        } else if (n == 1) {
-            addRun(0, 1);  // a single parameter, on the surface
-        }
-
-        for (const Raw& r : found) addPoint(r);
+        classify(std::move(measured), false);
     }
 
-    void addPoint(const Raw& r) {
-        const Vec3 p = c_.evaluate(r.t);
-        Vec2 uv;
-        if (!placer_.place(p, uv)) return;  // outside the box
-        const double off = std::max((p - s_.evaluate(uv.x, uv.y)).length(), std::abs(sd(r.t)));
-        CurvePoint cp;
-        cp.point = p;
-        cp.t = r.t;
-        cp.uv = uv;
-        cp.contact = r.contact;
-        cp.tolerance = off;
-        if (!(off <= tol_.linear)) {
-            addProblem(out_.problem, "a point at t = " + std::to_string(r.t) + " stands " +
-                                         std::to_string(off) + " from the surface");
-        }
-        out_.points.push_back(cp);
-    }
-
-    // --- an overlap ------------------------------------------------------------------------
-
-    bool inBox(double t) const {
-        Vec2 uv;
-        return placer_.placeExactly(c_.evaluate(t), uv);
-    }
-
-    /// The edge of the box between @p outside and @p inside (a parameter of each), on the inside.
-    double edge(double outside, double inside) const {
-        for (int i = 0; i < kClipRounds; ++i) {
-            const double mid = 0.5 * (outside + inside);
-            if (mid <= std::min(outside, inside) || mid >= std::max(outside, inside)) break;
-            if (inBox(mid)) {
-                inside = mid;
-            } else {
-                outside = mid;
-            }
-        }
-        return inside;
-    }
-
-    void overlap(double tolerance) {
-        // The stretches of the range inside the box.
-        std::vector<std::pair<double, double>> stretches;
-        if (!(t1_ > t0_)) return;
-        std::vector<char> in(kClipSamples + 1);
-        const auto at = [&](int i) { return t0_ + (t1_ - t0_) * i / kClipSamples; };
-        for (int i = 0; i <= kClipSamples; ++i) in[i] = inBox(at(i)) ? 1 : 0;
-        double begin = 0.0;
-        for (int i = 0; i <= kClipSamples; ++i) {
-            if (in[i] != 0 && (i == 0 || in[i - 1] == 0)) {
-                begin = i == 0 ? t0_ : edge(at(i - 1), at(i));
-            }
-            if (in[i] != 0 && (i == kClipSamples || in[i + 1] == 0)) {
-                const double end = i == kClipSamples ? t1_ : edge(at(i + 1), at(i));
-                if (end - begin > kMinStretch * (1.0 + std::abs(begin)))
-                    stretches.emplace_back(begin, end);
-            }
-        }
-        for (const auto& st : stretches) splitStretch(st.first, st.second, tolerance);
-    }
-
-    /// The parameters of the curve at t, continuous with @p ref: in a periodic direction the
-    /// value nearest to it, not reduced into the window.
-    bool continuousAt(double t, const Vec2& ref, Vec2& out) const {
-        out = placer_.raw(c_.evaluate(t));
-        if (!std::isfinite(out.x) || !std::isfinite(out.y)) return false;
-        if (placer_.periodicU()) {
-            out.x += placer_.periodOfU() * std::round((ref.x - out.x) / placer_.periodOfU());
-        }
-        if (placer_.periodicV()) {
-            out.y += placer_.periodOfV() * std::round((ref.y - out.y) / placer_.periodOfV());
-        }
-        return true;
-    }
-
-    /// Which way a continuous parameter has left the box in a periodic direction: -1 below, +1
-    /// above, 0 not at all (a direction that does not close is cut by the box test instead).
-    int leftU(const Vec2& uv) const {
-        if (!placer_.periodicU()) return 0;
-        const double r = Placer::rounding(box_.u);
-        return uv.x < box_.u.min - r ? -1 : (uv.x > box_.u.max + r ? 1 : 0);
-    }
-    int leftV(const Vec2& uv) const {
-        if (!placer_.periodicV()) return 0;
-        const double r = Placer::rounding(box_.v);
-        return uv.y < box_.v.min - r ? -1 : (uv.y > box_.v.max + r ? 1 : 0);
-    }
-
-    /// Cuts a stretch (inside the box once reduced by the period) where its continuous u or v
-    /// passes the box's edge, and where it passes through a pole or an apex: a pcurve is
-    /// continuous and must not leave the box, and the reduced point does not tell where it would.
-    void splitStretch(double a, double b, double tolerance) {
-        Vec2 ref;
-        if (!placer_.placeExactly(c_.evaluate(a), ref)) {
-            addStretch(a, b, tolerance);
-            return;
-        }
-        std::vector<std::pair<double, double>> pieces;
-        double begin = a;
-        double prevT = a;
-        Vec2 prev = ref;
-        for (int i = 1; i <= kClipSamples; ++i) {
-            const double t = i == kClipSamples ? b : a + (b - a) * i / kClipSamples;
-            for (int guard = 0; guard < kMaxCutsPerStep; ++guard) {
-                Vec2 cur;
-                if (!continuousAt(t, prev, cur)) break;
-                // Through a pole: u jumps by half a turn or so between two samples, and the
-                // speed in u is zero between them.
-                if (placer_.periodicU() &&
-                    std::abs(cur.x - prev.x) > placer_.periodOfU() / kPoleJumpDivisor) {
-                    const double tp = leastSpeedU(prevT, t);
-                    if (placer_.speedU(placer_.raw(c_.evaluate(tp))) <= tol_.linear) {
-                        pieces.emplace_back(begin, tp);
-                        begin = tp;
-                        prevT = t;
-                        if (!placer_.placeExactly(c_.evaluate(t), prev)) return;
-                        break;
-                    }
-                }
-                const int lu = leftU(cur);
-                const int lv = leftV(cur);
-                if (lu == 0 && lv == 0) {
-                    prev = cur;
-                    prevT = t;
-                    break;
-                }
-                // The edge between the last sample and this one, and on from there a period over.
-                double inside = prevT;
-                double outside = t;
-                for (int k = 0; k < kClipRounds; ++k) {
-                    const double mid = 0.5 * (inside + outside);
-                    if (mid <= inside || mid >= outside) break;
-                    Vec2 m;
-                    if (continuousAt(mid, prev, m) && leftU(m) == 0 && leftV(m) == 0) {
-                        inside = mid;
-                    } else {
-                        outside = mid;
-                    }
-                }
-                pieces.emplace_back(begin, inside);
-                begin = inside;
-                Vec2 edgeAt;
-                if (!continuousAt(inside, prev, edgeAt)) return;
-                if (lu != 0) edgeAt.x -= lu * placer_.periodOfU();
-                if (lv != 0) edgeAt.y -= lv * placer_.periodOfV();
-                prev = edgeAt;
-                prevT = inside;
-            }
-        }
-        pieces.emplace_back(begin, b);
-        for (const auto& piece : pieces) {
-            if (piece.second - piece.first > kMinStretch * (1.0 + std::abs(piece.first))) {
-                addStretch(piece.first, piece.second, tolerance);
-            }
-        }
-    }
-
-    /// The parameter in [a, b] where the surface moves least with u (golden section).
-    double leastSpeedU(double a, double b) const {
-        const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
-        const auto speedAt = [&](double t) { return placer_.speedU(placer_.raw(c_.evaluate(t))); };
-        double lo = a;
-        double hi = b;
-        double x1 = hi - golden * (hi - lo);
-        double x2 = lo + golden * (hi - lo);
-        double f1 = speedAt(x1);
-        double f2 = speedAt(x2);
-        for (int i = 0; i < kBisectionRounds && hi - lo > 0.0; ++i) {
-            if (f1 < f2) {
-                hi = x2;
-                x2 = x1;
-                f2 = f1;
-                x1 = hi - golden * (hi - lo);
-                f1 = speedAt(x1);
-            } else {
-                lo = x1;
-                x1 = x2;
-                f1 = f2;
-                x2 = lo + golden * (hi - lo);
-                f2 = speedAt(x2);
-            }
-            if (x1 == x2) break;
-        }
-        return 0.5 * (lo + hi);
-    }
-
-    /// The pcurve lies in the box: at its ends and 64 places between, to the margin of the box's
-    /// edges (tol over the surface's speed) and the rounding of a parameter.
-    bool pcurveInBox(const Pcurve& pc) const {
-        for (int i = 0; i <= kPcurveChecks; ++i) {
-            const double s = pc.start + (pc.end - pc.start) * i / kPcurveChecks;
-            const Vec2 uv = pc.curve->evaluate(s);
-            const Vec2 m = placer_.margins(uv);
-            const double ru = Placer::rounding(box_.u);
-            const double rv = Placer::rounding(box_.v);
-            if (!(uv.x >= box_.u.min - m.x - ru && uv.x <= box_.u.max + m.x + ru &&
-                  uv.y >= box_.v.min - m.y - rv && uv.y <= box_.v.max + m.y + rv)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    void addStretch(double a, double b, double tolerance) {
-        Pcurve pc = pcurveOn(s_, c_, a, b, tol_.linear);
-        const std::string where =
-            "the overlap from t = " + std::to_string(a) + " to " + std::to_string(b);
-        if (!pc.curve) {
-            addProblem(out_.problem, where + " has no pcurve: " + pc.problem);
-            return;
-        }
-        if (!pc.problem.empty()) addProblem(out_.problem, where + ": " + pc.problem);
-
-        // The pcurve's own window may be a period off the box's: bring it in.
-        const double sMid = 0.5 * (pc.start + pc.end);
-        const Vec2 pm = pc.curve->evaluate(sMid);
-        Vec2 want;
-        Vec2 by{0.0, 0.0};
-        if (placer_.place(c_.evaluate(0.5 * (a + b)), want)) {
-            const Vec2 m = placer_.margins(want);
-            by.x = placer_.shift(pm.x, want.x, box_.u, placer_.periodicU(), placer_.periodOfU(),
-                                 std::min(m.x, 1.0));
-            by.y = placer_.shift(pm.y, want.y, box_.v, placer_.periodicV(), placer_.periodOfV(),
-                                 std::min(m.y, 1.0));
-        }
-        if (by.x != 0.0 || by.y != 0.0) {
-            const std::shared_ptr<const Curve2D> shifted = moved(*pc.curve, by);
-            if (!shifted) {
-                addProblem(out_.problem,
-                           where + ": its pcurve cannot be moved into the box's window");
-            } else {
-                pc.curve = shifted;
-            }
-        }
-        if (!pcurveInBox(pc)) {
-            addProblem(out_.problem, where + ": its pcurve leaves the box");
-        }
-        CurveOnSurface co;
-        co.t0 = a;
-        co.t1 = b;
-        co.tolerance = std::max(tolerance, std::isfinite(pc.deviation) ? pc.deviation : tolerance);
-        co.pcurve = std::move(pc);
-        out_.overlaps.push_back(std::move(co));
-    }
-
-    const Curve3& c_;
-    double t0_, t1_;
-    const Surface& s_;
-    UvBox box_;
-    math::ModelTolerance tol_;
-    CurveSurfaceIntersection& out_;
-    Placer placer_;
     CurveForm form_;
     std::vector<Chunk> chunks_;
 };
@@ -932,12 +1084,11 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
         }
         const bool typedCurve = c.kind() == CurveKind::Line || c.kind() == CurveKind::Circle ||
                                 c.kind() == CurveKind::Ellipse;
-        if (!options.closedForms || !typedCurve || s->kind() == SurfaceKind::Nurbs) {
-            result.problem = std::string("no closed form for ") + curveName(c.kind()) + " and " +
-                             surfaceName(s->kind());
-            return result;
+        if (options.closedForms && typedCurve && s->kind() != SurfaceKind::Nurbs) {
+            Solver(c, range, *s, box, tol, result).run();
+        } else {
+            detail::intersectGeneral(c, range, *s, box, tol, result);
         }
-        Solver(c, range, *s, box, tol, result).run();
     } catch (const std::exception& e) {
         addProblem(result.problem, std::string("the intersection failed: ") + e.what());
     } catch (...) {

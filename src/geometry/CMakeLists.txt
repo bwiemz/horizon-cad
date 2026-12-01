@@ -20,6 +20,8 @@ add_library(hz_geometry STATIC
     src/curves/IntersectionCurve.cpp
     src/intersect/Implicit.cpp
     src/intersect/CurveSurface.cpp
+    src/intersect/Bounds.cpp
+    src/intersect/CurveSurfaceGeneral.cpp
 )
 
 target_include_directories(hz_geometry

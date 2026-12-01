@@ -1,8 +1,10 @@
-// A line, circle or ellipse against each typed surface, in closed form (exact kernel, stage 4).
+// A curve against a surface (exact kernel, stage 4): a line, circle or ellipse against each typed
+// surface in closed form, and any curve against any surface by the general path.
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -12,8 +14,10 @@
 #include <vector>
 
 #include "../PortableRandom.h"
+#include "../TimeLimits.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/IsoCurve.h"
@@ -34,6 +38,7 @@ using hz::geo::Frame;
 using hz::geo::Interval;
 using hz::geo::isoCurve;
 using hz::geo::LineCurve;
+using hz::geo::NurbsCurve;
 using hz::geo::NurbsSurface;
 using hz::geo::Plane;
 using hz::geo::signedDistance;
@@ -742,16 +747,22 @@ TEST(CurveSurface, WhatItCannotDoItSaysAndNeverThrows) {
     const double nan = std::nan("");
 
     {
+        // Without the closed forms, and against a NURBS sphere, the general path answers: the
+        // line through the centre meets the sphere at x = -2 and 2.
         Options off;
         off.closedForms = false;
         const auto r = intersect(line, {-5.0, 5.0}, sphere, box, tol, off);
-        EXPECT_EQ(r.problem, "no closed form for line and sphere");
-        EXPECT_TRUE(r.points.empty());
-    }
-    {
+        EXPECT_TRUE(r.problem.empty()) << r.problem;
+        ASSERT_EQ(r.points.size(), 2u);
+        EXPECT_NEAR(r.points[0].t, -2.0, 1e-9);
+        EXPECT_NEAR(r.points[1].t, 2.0, 1e-9);
         const auto nurbs = std::make_shared<NurbsSurface>(NurbsSurface::makeSphere({0, 0, 0}, 2.0));
-        const auto r = intersect(line, {-5.0, 5.0}, nurbs, box, tol);
-        EXPECT_EQ(r.problem, "no closed form for line and NURBS surface");
+        const UvBox domain{nurbs->uRange(), nurbs->vRange()};
+        const auto n = intersect(line, {-5.0, 5.0}, nurbs, domain, tol);
+        EXPECT_TRUE(n.problem.empty()) << n.problem;
+        ASSERT_EQ(n.points.size(), 2u);
+        EXPECT_NEAR(n.points[0].t, -2.0, 1e-9);
+        EXPECT_NEAR(n.points[1].t, 2.0, 1e-9);
     }
     EXPECT_FALSE(intersect(line, {nan, 5.0}, sphere, box, tol).problem.empty());
     EXPECT_FALSE(intersect(line, {0.0, std::numeric_limits<double>::infinity()}, sphere, box, tol)
@@ -773,4 +784,488 @@ TEST(CurveSurface, WhatItCannotDoItSaysAndNeverThrows) {
     // A circle's range past its period.
     const CircleCurve circle(world, 2.0);
     EXPECT_FALSE(intersect(circle, {0.0, 20.0}, sphere, box, tol).problem.empty());
+}
+
+// ---- The general path ------------------------------------------------------------------------
+
+namespace {
+
+/// The general path only.
+Options generalOnly() {
+    Options o;
+    o.closedForms = false;
+    return o;
+}
+
+/// The closed form and the general path give the same points (in order, each within the
+/// tolerance of the other's, with the same contact) and the same overlaps.
+struct Agreement {
+    int compared = 0;
+    int points = 0;
+    int touching = 0;
+    int overlaps = 0;
+};
+
+void expectAgreement(const Curve3& curve, Interval range, const std::shared_ptr<const Surface>& s,
+                     const UvBox& box, const ModelTolerance& tol, const std::string& what,
+                     Agreement& tally) {
+    const CurveSurfaceIntersection closed = intersect(curve, range, s, box, tol);
+    const CurveSurfaceIntersection general = intersect(curve, range, s, box, tol, generalOnly());
+    ++tally.compared;
+    ASSERT_TRUE(closed.problem.empty()) << what << ": the closed form: " << closed.problem;
+    EXPECT_TRUE(general.problem.empty()) << what << ": " << general.problem;
+    ASSERT_EQ(general.points.size(), closed.points.size()) << what;
+    for (std::size_t k = 0; k < closed.points.size(); ++k) {
+        const auto& g = general.points[k];
+        const auto& c = closed.points[k];
+        EXPECT_LE((g.point - c.point).length(), tol.linear)
+            << what << " point " << k << ": t " << g.t << " against " << c.t;
+        EXPECT_EQ(g.contact, c.contact) << what << " point " << k;
+        EXPECT_LE(g.tolerance, tol.linear) << what << " point " << k;
+        if (k > 0) {
+            EXPECT_GT(g.t, general.points[k - 1].t) << what << " (increasing t)";
+        }
+        ++tally.points;
+        if (c.contact == Contact::Touching) ++tally.touching;
+    }
+    ASSERT_EQ(general.overlaps.size(), closed.overlaps.size()) << what;
+    for (std::size_t k = 0; k < closed.overlaps.size(); ++k) {
+        EXPECT_NEAR(general.overlaps[k].t0, closed.overlaps[k].t0, 1e-9) << what;
+        EXPECT_NEAR(general.overlaps[k].t1, closed.overlaps[k].t1, 1e-9) << what;
+        EXPECT_LE(general.overlaps[k].tolerance, tol.linear) << what;
+        ASSERT_TRUE(general.overlaps[k].pcurve.curve != nullptr) << what;
+        ++tally.overlaps;
+    }
+}
+
+/// A bicubic height field over [0, 5] x [0, 5], its heights seeded, its weights not all one.
+std::shared_ptr<NurbsSurface> bicubicPatch() {
+    std::mt19937 rng(20261202u);
+    const hz::test::Uniform height(-0.6, 0.6);
+    const hz::test::Uniform weight(0.7, 1.4);
+    std::vector<std::vector<Vec3>> points(6);
+    std::vector<std::vector<double>> weights(6);
+    for (int i = 0; i < 6; ++i) {
+        for (int j = 0; j < 6; ++j) {
+            points[i].push_back({static_cast<double>(i), static_cast<double>(j), height(rng)});
+            weights[i].push_back(weight(rng));
+        }
+    }
+    const std::vector<double> knots{0, 0, 0, 0, 1, 2, 3, 3, 3, 3};
+    return std::make_shared<NurbsSurface>(std::move(points), std::move(weights), knots, knots, 3,
+                                          3);
+}
+
+/// The patch's separation of @p p: the distance to its nearest point, signed by its normal there;
+/// NaN where that nearest point is on its edge (the point is beside it, not above or below).
+double projectedDistance(const NurbsSurface& s, const Vec3& p) {
+    const auto uv = s.locate(p);
+    const Vec3 q = s.evaluate(uv.first, uv.second);
+    const Vec3 n = s.normal(uv.first, uv.second);
+    const double d = (p - q).length();
+    const double along = (p - q).dot(n);
+    if (d > 1e-9 && std::abs(along) < 0.999 * d) return std::nan("");
+    return along < 0.0 ? -d : d;
+}
+
+}  // namespace
+
+TEST(CurveSurfaceGeneral, MatchesTheClosedForms) {
+    const ModelTolerance tol;
+    Agreement tally;
+
+    // Task 2's random lines against each typed surface.
+    for (const Case& c : cases()) {
+        std::mt19937 rng(20261130u);
+        const hz::test::Uniform around(-6.0, 6.0);
+        const hz::test::Uniform dir(-1.0, 1.0);
+        const Frame f = tilted();
+        for (int i = 0; i < 500; ++i) {
+            const Vec3 o = f.origin + Vec3{around(rng), around(rng), around(rng)};
+            Vec3 d{dir(rng), dir(rng), dir(rng)};
+            if (d.length() < 0.2) continue;
+            d = d * (1.0 / d.length());
+            if (i % 2 != 0) continue;  // half of them: the general path is the slower
+            expectAgreement(LineCurve(o, d), {-40.0, 40.0}, c.surface, c.box, tol,
+                            std::string(c.name) + " line " + std::to_string(i), tally);
+        }
+    }
+
+    // Task 2's random circles and ellipses, in a frame and in its mirror.
+    for (const bool mirrored : {false, true}) {
+        Frame f = tilted();
+        if (mirrored) f = f.transformed(hz::math::Mat4::scale({-1.0, 1.0, 1.0}));
+        const std::vector<Case> surfaces = {
+            {"plane", std::make_shared<Plane>(f, 2.5), {{-400.0, 400.0}, {-400.0, 400.0}}},
+            {"cylinder", std::make_shared<Cylinder>(f, 1.5, 0.4), {{0.0, kTwoPi}, {-400.0, 400.0}}},
+            {"cone", std::make_shared<Cone>(f, 2.0, 0.3, 0.4), {{0.0, kTwoPi}, {-400.0, 400.0}}},
+            {"sphere", std::make_shared<Sphere>(f, 3.0), {{0.0, kTwoPi}, {-kPi / 2, kPi / 2}}},
+            {"torus", std::make_shared<Torus>(f, 5.0, 1.0), {{0.0, kTwoPi}, {0.0, kTwoPi}}}};
+        for (const Case& c : surfaces) {
+            std::mt19937 rng(20261201u);
+            const hz::test::Uniform around(-4.0, 4.0);
+            const hz::test::Uniform radius(0.5, 6.0);
+            const hz::test::Uniform angle(0.0, kTwoPi);
+            for (int i = 0; i < 300; ++i) {
+                Vec3 axis{around(rng), around(rng), around(rng)};
+                if (axis.length() < 0.5) continue;
+                const Frame cf = Frame::fromAxis(
+                    f.origin + Vec3{around(rng), around(rng), around(rng)}, axis, {0.3, 0.5, 0.8});
+                const double a = radius(rng);
+                const bool ellipse = i % 2 == 1;
+                const double start = angle(rng);
+                if (i % 4 >= 2) continue;  // half of them, circles and ellipses alike
+                const std::string what = std::string(c.name) +
+                                         (ellipse ? " ellipse " : " circle ") + std::to_string(i) +
+                                         (mirrored ? " mirrored" : "");
+                if (ellipse) {
+                    expectAgreement(EllipseCurve(cf, a, 0.3 + 0.5 * a), {start, start + kTwoPi},
+                                    c.surface, c.box, tol, what, tally);
+                } else {
+                    expectAgreement(CircleCurve(cf, a), {start, start + kTwoPi}, c.surface, c.box,
+                                    tol, what, tally);
+                }
+            }
+        }
+    }
+
+    // Touching by the one rule: a line at r and r +- 0.5, 2, 100 and 1000 tolerances from a
+    // sphere's centre, and a circle standing on a plane at those lifts, over both its windows.
+    const Frame world = Frame::fromAxis({0, 0, 0}, {0, 0, 1});
+    const auto sphere = std::make_shared<Sphere>(world, 2.0);
+    const UvBox sphereBox{{0.0, kTwoPi}, {-kPi / 2, kPi / 2}};
+    const auto plane = std::make_shared<Plane>(world);
+    const UvBox planeBox{{-10.0, 10.0}, {-10.0, 10.0}};
+    for (const double k : {0.0, 0.5, -0.5, 2.0, -2.0, 100.0, -100.0, 1000.0, -1000.0}) {
+        const double off = k * tol.linear;
+        expectAgreement(LineCurve({2.0 + off, 0.0, 0.0}, {0.0, 0.0, 1.0}), {-5.0, 5.0}, sphere,
+                        sphereBox, tol, "sphere, line at r + " + std::to_string(k) + " tol", tally);
+        for (const Interval range : {Interval{0.0, kTwoPi}, Interval{1.5 * kPi, 3.5 * kPi}}) {
+            const Frame standing{{0.0, 0.0, 2.0 + off}, {1, 0, 0}, {0, 0, 1}, {0, -1, 0}};
+            expectAgreement(CircleCurve(standing, 2.0), range, plane, planeBox, tol,
+                            "circle on a plane lifted " + std::to_string(k) + " tol", tally);
+        }
+    }
+    // A tangency near a closed conic's seam, at a join of the closed form's chunks.
+    {
+        const Frame standing{{0.0, 0.0, 2.0}, {1, 0, 0}, {0, 0, 1}, {0, -1, 0}};
+        for (const double offset : {1e-12, 1e-6, 1e-5, 1e-4, -1e-6, -1e-5, -1e-4}) {
+            const double t0 = 1.5 * kPi - offset;
+            expectAgreement(CircleCurve(standing, 2.0), {t0, t0 + kTwoPi}, plane, planeBox, tol,
+                            "seam tangency " + std::to_string(offset), tally);
+        }
+    }
+
+    // Curves on their surfaces, whole and in unwrapped windows; a circle within the tolerance all
+    // along; ranges and boxes that limit what is found.
+    {
+        const Frame f = tilted();
+        const auto sphereT = std::make_shared<Sphere>(f, 3.0);
+        const auto planeT = std::make_shared<Plane>(f);
+        const auto torus = std::make_shared<Torus>(f, 5.0, 1.0);
+        const auto cylinder = std::make_shared<Cylinder>(f, 1.5, 0.4);
+        const UvBox whole{{0.0, kTwoPi}, {-kPi / 2, kPi / 2}};
+        expectAgreement(*isoCurve(*sphereT, false, 0.5), {0.0, kTwoPi}, sphereT, whole, tol,
+                        "sphere parallel", tally);
+        expectAgreement(*isoCurve(*sphereT, false, 0.5), {0.0, kTwoPi}, sphereT,
+                        {{5.0, 8.0}, {-kPi / 2, kPi / 2}}, tol, "sphere parallel in [5, 8]", tally);
+        expectAgreement(CircleCurve(f, 2.0), {0.0, kTwoPi}, planeT, planeBox, tol,
+                        "circle in a plane", tally);
+        expectAgreement(*isoCurve(*torus, true, 1.0), {0.0, kTwoPi}, torus,
+                        {{0.0, kTwoPi}, {0.0, kTwoPi}}, tol, "torus tube circle", tally);
+        expectAgreement(*isoCurve(*torus, true, 2.0), {0.0, kTwoPi}, torus,
+                        {{1.0, 1.0 + kTwoPi}, {2.0, 2.0 + kTwoPi}}, tol,
+                        "torus tube circle, window", tally);
+        expectAgreement(*isoCurve(*cylinder, true, 1.0), {-3.0, 3.0}, cylinder,
+                        {{0.0, kTwoPi}, {-10.0, 10.0}}, tol, "cylinder generator", tally);
+        const Frame meridian{f.origin, f.x, f.z, f.x.cross(f.z)};
+        expectAgreement(CircleCurve(meridian, 3.0), {0.0, kTwoPi}, sphereT, whole, tol,
+                        "meridian great circle", tally);
+        const Frame lifted{{0.0, 0.0, 0.5 * tol.linear}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        expectAgreement(CircleCurve(lifted, 2.0), {0.0, kTwoPi}, plane, planeBox, tol,
+                        "circle within the tolerance all along", tally);
+
+        const auto upright = std::make_shared<Cylinder>(world, 1.0);
+        const Frame xz{{0, 0, 0}, {1, 0, 0}, {0, 0, 1}, {0, -1, 0}};
+        const CircleCurve circle(xz, 2.0);
+        expectAgreement(circle, {0.0, kTwoPi}, upright, {{0.0, kTwoPi}, {-5.0, 5.0}}, tol,
+                        "circle through a cylinder", tally);
+        expectAgreement(circle, {0.0, kTwoPi}, upright, {{5.0, 8.0}, {-5.0, 5.0}}, tol,
+                        "circle through a cylinder in [5, 8]", tally);
+        expectAgreement(circle, {0.0, 2.0}, upright, {{0.0, kTwoPi}, {-5.0, 5.0}}, tol,
+                        "circle through a cylinder, a short range", tally);
+        expectAgreement(circle, {0.0, kTwoPi}, upright, {{0.0, kTwoPi}, {-1.0, 1.0}}, tol,
+                        "circle through a cylinder, a low box", tally);
+        expectAgreement(LineCurve({0.0, 0.0, 0.2}, {1.0, 0.0, 0.0}), {-10.0, 10.0},
+                        std::make_shared<Torus>(world, 5.0, 1.0), {{0.0, kTwoPi}, {0.0, kTwoPi}},
+                        tol, "line through a torus", tally);
+        expectAgreement(EllipseCurve(world, 3.0, 1.0), {0.0, kTwoPi},
+                        std::make_shared<Cylinder>(world, 2.0), {{0.0, kTwoPi}, {-1.0, 1.0}}, tol,
+                        "ellipse through a cylinder", tally);
+        expectAgreement(LineCurve({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}), {0.0, 2.0}, sphere, sphereBox,
+                        tol, "line ending on a sphere", tally);
+        expectAgreement(LineCurve({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}), {2.0, 2.0}, sphere, sphereBox,
+                        tol, "a single parameter on a sphere", tally);
+    }
+    EXPECT_GT(tally.compared, 2500);
+    EXPECT_GT(tally.points, 2500);
+    EXPECT_GE(tally.touching, 12);
+    EXPECT_GT(tally.overlaps, 8);
+}
+
+TEST(CurveSurfaceGeneral, ANurbsCurveThroughABicubicPatch) {
+    const ModelTolerance tol;
+    const auto patch = bicubicPatch();
+    const UvBox domain{patch->uRange(), patch->vRange()};
+    // A rational cubic wandering over the patch, rising above it and falling below by turns.
+    std::vector<Vec3> points;
+    std::vector<double> weights;
+    std::mt19937 rng(20261203u);
+    const hz::test::Uniform across(0.6, 4.4);
+    const hz::test::Uniform weight(0.6, 1.6);
+    for (int i = 0; i < 12; ++i) {
+        points.push_back({across(rng), across(rng), i % 2 == 0 ? 2.0 : -2.0});
+        weights.push_back(weight(rng));
+    }
+    std::vector<double> knots{0, 0, 0, 0};
+    for (int k = 1; k <= 8; ++k) knots.push_back(k);
+    for (int k = 0; k < 4; ++k) knots.push_back(9);
+    const NurbsCurve curve(points, weights, knots, 3);
+    const Interval range{0.0, 9.0};
+
+    const CurveSurfaceIntersection r = intersect(curve, range, patch, domain, tol);
+    ASSERT_TRUE(r.problem.empty()) << r.problem;
+    EXPECT_TRUE(r.overlaps.empty());
+    for (std::size_t k = 0; k < r.points.size(); ++k) {
+        const auto& p = r.points[k];
+        EXPECT_LE((p.point - curve.evaluate(p.t)).length(), tol.linear) << "on the curve";
+        EXPECT_LE((p.point - patch->evaluate(p.uv.x, p.uv.y)).length(), tol.linear)
+            << "on the patch";
+        EXPECT_LE(p.tolerance, tol.linear);
+        EXPECT_EQ(p.contact, Contact::Crossing);
+        if (k > 0) {
+            EXPECT_GT(p.t, r.points[k - 1].t);
+        }
+    }
+
+    // Completeness: every sign change of the patch's projected signed distance along 2000 samples
+    // of the curve is within 10 tolerances of a point found.
+    constexpr int kSamples = 2000;
+    int changes = 0;
+    double prevT = range.min;
+    double prev = projectedDistance(*patch, curve.evaluate(prevT));
+    for (int k = 1; k <= kSamples; ++k) {
+        const double t = range.min + (range.max - range.min) * k / kSamples;
+        const double d = projectedDistance(*patch, curve.evaluate(t));
+        if (std::isfinite(prev) && std::isfinite(d) && (prev < 0.0) != (d < 0.0)) {
+            ++changes;
+            // Where it changes, to well below the tolerance.
+            double lo = prevT;
+            double hi = t;
+            for (int b = 0; b < 60; ++b) {
+                const double mid = 0.5 * (lo + hi);
+                const double dm = projectedDistance(*patch, curve.evaluate(mid));
+                if (std::isfinite(dm) && (dm < 0.0) == (prev < 0.0)) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            const Vec3 at = curve.evaluate(0.5 * (lo + hi));
+            double nearest = std::numeric_limits<double>::infinity();
+            for (const auto& p : r.points) nearest = std::min(nearest, (p.point - at).length());
+            EXPECT_LE(nearest, 10.0 * tol.linear) << "the sign change at t = " << 0.5 * (lo + hi);
+        }
+        prevT = t;
+        prev = d;
+    }
+    EXPECT_GE(changes, 4) << "the curve must cross the patch";
+    EXPECT_EQ(static_cast<int>(r.points.size()), changes);
+}
+
+TEST(CurveSurfaceGeneral, AnIsoCurveIsAnOverlap) {
+    const ModelTolerance tol;
+    const auto patch = bicubicPatch();
+    const UvBox domain{patch->uRange(), patch->vRange()};
+    for (const bool alongV : {true, false}) {
+        for (const double fixed : {1.3, 2.0, 0.0}) {
+            const auto iso = isoCurve(*patch, alongV, fixed);
+            ASSERT_TRUE(iso != nullptr);
+            const Interval range = iso->range();
+            const CurveSurfaceIntersection r = intersect(*iso, range, patch, domain, tol);
+            const std::string what =
+                std::string(alongV ? "along v" : "along u") + " at " + std::to_string(fixed);
+            ASSERT_TRUE(r.problem.empty()) << what << ": " << r.problem;
+            EXPECT_TRUE(r.points.empty()) << what;
+            ASSERT_EQ(r.overlaps.size(), 1u) << what;
+            const auto& ov = r.overlaps[0];
+            EXPECT_DOUBLE_EQ(ov.t0, range.min) << what;
+            EXPECT_DOUBLE_EQ(ov.t1, range.max) << what;
+            EXPECT_LE(ov.tolerance, tol.linear) << what;
+            ASSERT_TRUE(ov.pcurve.curve != nullptr) << what;
+            EXPECT_TRUE(ov.pcurve.problem.empty()) << what << ": " << ov.pcurve.problem;
+            for (const double s : {ov.pcurve.start, ov.pcurve.end}) {
+                const auto uv = ov.pcurve.curve->evaluate(s);
+                const double t = s == ov.pcurve.start ? ov.t0 : ov.t1;
+                EXPECT_LE((patch->evaluate(uv.x, uv.y) - iso->evaluate(t)).length(), 1e-9) << what;
+                EXPECT_NEAR(alongV ? uv.x : uv.y, fixed, 1e-6) << what;
+            }
+        }
+    }
+}
+
+TEST(CurveSurfaceGeneral, ACurveLyingOnASurfaceForAStretchIsAnOverlapThere) {
+    // A cubic B-spline whose middle span's control points all lie on the plane z = 0: it lies on
+    // the plane over t in [1, 2] and rises from it as (1 - t)^3 and (t - 2)^3 on either side, so
+    // it leaves the tolerance's band where those reach it.
+    const ModelTolerance tol;
+    const auto plane = std::make_shared<Plane>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}));
+    const NurbsCurve curve({{0, 0, 1}, {1, 0, 0}, {2, 0, 0}, {3, 0, 0}, {4, 0, 0}, {5, 0, 1}},
+                           {1, 1, 1, 1, 1, 1}, {0, 0, 0, 0, 1, 2, 3, 3, 3, 3}, 3);
+    const CurveSurfaceIntersection r =
+        intersect(curve, {0.0, 3.0}, plane, {{-10.0, 10.0}, {-10.0, 10.0}}, tol);
+    ASSERT_TRUE(r.problem.empty()) << r.problem;
+    EXPECT_TRUE(r.points.empty());
+    ASSERT_EQ(r.overlaps.size(), 1u);
+    const double edge = std::cbrt(tol.linear);
+    EXPECT_NEAR(r.overlaps[0].t0, 1.0 - edge, 1e-6);
+    EXPECT_NEAR(r.overlaps[0].t1, 2.0 + edge, 1e-6);
+    EXPECT_LE(r.overlaps[0].tolerance, tol.linear);
+    ASSERT_TRUE(r.overlaps[0].pcurve.curve != nullptr);
+
+    // The same curve lowered by half its rise crosses the plane twice, as two points.
+    const NurbsCurve lowered(
+        {{0, 0, 0.5}, {1, 0, -0.5}, {2, 0, -0.5}, {3, 0, -0.5}, {4, 0, -0.5}, {5, 0, 0.5}},
+        {1, 1, 1, 1, 1, 1}, {0, 0, 0, 0, 1, 2, 3, 3, 3, 3}, 3);
+    const CurveSurfaceIntersection two =
+        intersect(lowered, {0.0, 3.0}, plane, {{-10.0, 10.0}, {-10.0, 10.0}}, tol);
+    ASSERT_TRUE(two.problem.empty()) << two.problem;
+    EXPECT_TRUE(two.overlaps.empty());
+    ASSERT_EQ(two.points.size(), 2u);
+    EXPECT_NEAR(two.points[0].t, 1.0 - std::cbrt(0.5), 1e-9);
+    EXPECT_NEAR(two.points[1].t, 2.0 + std::cbrt(0.5), 1e-9);
+}
+
+TEST(CurveSurfaceGeneral, AHostileCurveEndsInTime) {
+    HZ_SKIP_WITHOUT_TIME_LIMITS();
+    // A degree-9 NURBS curve of 2000 control points zig-zagging through the plane z = 0: its
+    // control points alternate 0.1 above and below it, 0.01 apart, and the curve swings about
+    // 0.0022 either side, through the plane about 1990 times.
+    constexpr int kCount = 2000;
+    constexpr int kDegree = 9;
+    std::vector<Vec3> points;
+    for (int i = 0; i < kCount; ++i) points.push_back({0.01 * i, 0.0, i % 2 == 0 ? 0.1 : -0.1});
+    const std::vector<double> weights(kCount, 1.0);
+    std::vector<double> knots(kDegree + 1, 0.0);
+    for (int k = 1; k < kCount - kDegree; ++k) knots.push_back(k);
+    for (int k = 0; k <= kDegree; ++k) knots.push_back(kCount - kDegree);
+    const NurbsCurve curve(points, weights, knots, kDegree);
+    const auto plane = std::make_shared<Plane>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}));
+    const ModelTolerance tol;
+
+    const auto start = std::chrono::steady_clock::now();
+    const CurveSurfaceIntersection r =
+        intersect(curve, curve.range(), plane, {{-1.0, 21.0}, {-1.0, 1.0}}, tol);
+    const double seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+
+    // A result or a problem; a result's points are on both.
+    EXPECT_TRUE(r.points.size() > 1000 || !r.problem.empty()) << r.points.size();
+    for (const auto& p : r.points) {
+        EXPECT_LE(std::abs(p.point.z), tol.linear);
+        EXPECT_LE((p.point - curve.evaluate(p.t)).length(), tol.linear);
+    }
+#ifdef NDEBUG
+    // 0.087 s here (GCC 16 -O2, 2026-11-30); CI's runners are 2-7x slower, so its worst is about
+    // 0.6 s and 2 s (the plan's bound) is more than twice that.
+    constexpr double kLimit = 2.0;
+#else
+    // 0.48 s here (Debug, 2026-11-30): CI's worst, at 7x, is about 3.4 s, so the plan's 2 s is
+    // raised to more than twice that (Ruling 3).
+    constexpr double kLimit = 8.0 * HZ_UNOPTIMIZED_SLOWDOWN;
+#endif
+    EXPECT_LT(seconds, kLimit);
+}
+
+TEST(CurveSurfaceGeneral, HostileInputsEndWithAProblemOrAResultNeverAnException) {
+    // Task 2's sweep, by the general path.
+    const Frame world = Frame::fromAxis({0, 0, 0}, {0, 0, 1});
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::nan("");
+    const std::vector<double> numbers = {0.0, 1e-300, 1e-9, 1.0, 1e9, 1e154, 1e300, inf, nan, -1.0};
+    const std::vector<std::shared_ptr<const Surface>> surfaces = {
+        std::make_shared<Plane>(world), std::make_shared<Cylinder>(world, 2.0),
+        std::make_shared<Cone>(world, 1.0, 0.4), std::make_shared<Sphere>(world, 2.0),
+        std::make_shared<Torus>(world, 5.0, 1.0)};
+    int calls = 0;
+    for (const auto& surface : surfaces) {
+        for (const double a : numbers) {
+            for (const double b : numbers) {
+                const UvBox box{{a, b}, {a, b}};
+                const LineCurve line({a, 0.0, b}, {1.0, 1.0, 0.0}, 1.0);
+                const CircleCurve circle(world,
+                                         std::abs(a) > 0.0 && std::isfinite(a) ? std::abs(a) : 1.0);
+                for (const Curve3* curve :
+                     {static_cast<const Curve3*>(&line), static_cast<const Curve3*>(&circle)}) {
+                    for (const ModelTolerance tol : {ModelTolerance{}, ModelTolerance{a, 1e-10}}) {
+                        const auto r = intersect(*curve, {a, b}, surface, box, tol, generalOnly());
+                        (void)r;
+                        const auto q =
+                            intersect(*curve, {-3.0, 3.0}, surface, box, tol, generalOnly());
+                        (void)q;
+                        ++calls;
+                    }
+                }
+            }
+        }
+    }
+    EXPECT_EQ(calls, 5 * 10 * 10 * 2 * 2);
+
+    // A degree past the ceiling is refused, by name.
+    const ModelTolerance tol;
+    std::vector<Vec3> points;
+    for (int i = 0; i < 41; ++i) points.push_back({0.1 * i, 0.0, i % 2 == 0 ? 1.0 : -1.0});
+    std::vector<double> knots(41, 0.0);
+    for (int k = 0; k < 41; ++k) knots.push_back(1.0);
+    const NurbsCurve high(points, std::vector<double>(41, 1.0), knots, 40);
+    const auto plane = std::make_shared<Plane>(world);
+    const auto refused = intersect(high, {0.0, 1.0}, plane, {{-10.0, 10.0}, {-10.0, 10.0}}, tol);
+    EXPECT_NE(refused.problem.find("degree"), std::string::npos) << refused.problem;
+    EXPECT_TRUE(refused.points.empty());
+    // A range past a NURBS curve's domain, a box past a NURBS surface's.
+    EXPECT_FALSE(
+        intersect(high, {0.0, 2.0}, plane, {{-10.0, 10.0}, {-10.0, 10.0}}, tol).problem.empty());
+    const auto patch = bicubicPatch();
+    const LineCurve down({2.5, 2.5, 5.0}, {0.0, 0.0, -1.0});
+    EXPECT_FALSE(
+        intersect(down, {0.0, 10.0}, patch, {{-1.0, 3.0}, {0.0, 3.0}}, tol).problem.empty());
+    // A line straight down through the patch meets it once.
+    const auto once = intersect(down, {0.0, 10.0}, patch, {patch->uRange(), patch->vRange()}, tol);
+    EXPECT_TRUE(once.problem.empty()) << once.problem;
+    EXPECT_EQ(once.points.size(), 1u);
+}
+
+TEST(CurveSurfaceGeneral, ACeilingReachedSaysSoAndKeepsWhatItFound) {
+    // Twice the hostile curve: 4000 control points, some 4000 crossings, more pairs than the
+    // subdivision's ceiling. What was found before it stops is kept, and the problem says so.
+    constexpr int kCount = 4000;
+    constexpr int kDegree = 9;
+    std::vector<Vec3> points;
+    for (int i = 0; i < kCount; ++i) points.push_back({0.01 * i, 0.0, i % 2 == 0 ? 0.1 : -0.1});
+    std::vector<double> knots(kDegree + 1, 0.0);
+    for (int k = 1; k < kCount - kDegree; ++k) knots.push_back(k);
+    for (int k = 0; k <= kDegree; ++k) knots.push_back(kCount - kDegree);
+    const NurbsCurve curve(points, std::vector<double>(kCount, 1.0), knots, kDegree);
+    const auto plane = std::make_shared<Plane>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}));
+    const ModelTolerance tol;
+    const CurveSurfaceIntersection r =
+        intersect(curve, curve.range(), plane, {{-1.0, 41.0}, {-1.0, 1.0}}, tol);
+    EXPECT_NE(r.problem.find("ceiling"), std::string::npos) << r.problem;
+    EXPECT_GT(r.points.size(), 1000u);
+    for (std::size_t k = 0; k < r.points.size(); ++k) {
+        EXPECT_LE(std::abs(r.points[k].point.z), tol.linear);
+        if (k > 0) {
+            EXPECT_GT(r.points[k].t, r.points[k - 1].t);
+        }
+    }
 }
