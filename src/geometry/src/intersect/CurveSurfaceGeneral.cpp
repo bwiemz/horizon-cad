@@ -968,13 +968,14 @@ private:
             if (nurbs_ != nullptr) measuredFeet.emplace_back(f.t, m.foot);
         }
         if (nurbs_ != nullptr) feet_ = std::move(measuredFeet);
-        // Between two neighbours within the tolerance (to its rounding: see inBand), a probe for
-        // the separation leaving it.
+        // Between two neighbours within the tolerance, a probe for the separation leaving it (a
+        // place past it by no more than its rounding is in the band only at a run's edge: see
+        // inBand).
         std::vector<Node> probed;
         probed.reserve(out.size());
         for (std::size_t i = 0; i < out.size(); ++i) {
-            if (i > 0 && !beyondBand(out[i - 1].t, out[i - 1].value) &&
-                !beyondBand(out[i].t, out[i].value)) {
+            if (i > 0 && std::abs(out[i - 1].value) <= tol_.linear &&
+                std::abs(out[i].value) <= tol_.linear) {
                 Node deep;
                 if (probe(out[i - 1].t, out[i].t, deep)) probed.push_back(deep);
             }
@@ -983,9 +984,9 @@ private:
         return probed;
     }
 
-    /// Looks for a place between @p a and @p b where |separation| passes the tolerance by more
-    /// than its rounding (beyondBand): a few samples, then golden section about the farthest. True
-    /// with that place as a (non-critical) node.
+    /// Looks for a place between @p a and @p b where |separation| passes the tolerance: a few
+    /// samples, then golden section about the farthest. True with that place as a (non-critical)
+    /// node.
     bool probe(double a, double b, Node& deep) const {
         if (!(b - a > kNodeMerge * (1.0 + std::abs(a)))) return false;
         const auto deepAt = [&](double t) {
@@ -1002,7 +1003,7 @@ private:
             const double t = a + (b - a) * k / (kProbeSamples + 1);
             const double v = sd(t);
             if (!std::isfinite(v)) return false;
-            if (beyondBand(t, v)) return deepAt(t);
+            if (std::abs(v) > tol_.linear) return deepAt(t);
             if (std::abs(v) > best) {
                 best = std::abs(v);
                 bestK = k;
@@ -1018,8 +1019,8 @@ private:
         double f2 = std::abs(sd(x2));
         for (int k = 0; k < kProbeRounds; ++k) {
             if (!std::isfinite(f1) || !std::isfinite(f2)) return false;
-            if (beyondBand(x1, f1)) return deepAt(x1);
-            if (beyondBand(x2, f2)) return deepAt(x2);
+            if (f1 > tol_.linear) return deepAt(x1);
+            if (f2 > tol_.linear) return deepAt(x2);
             if (!(x2 > x1)) break;
             if (f1 >= f2) {
                 hi = x2;

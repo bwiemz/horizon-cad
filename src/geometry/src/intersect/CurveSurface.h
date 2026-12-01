@@ -148,9 +148,10 @@ protected:
     bool validateBox();
 
     /// The touching rule over @p nodes (in increasing t, the range's ends among them): each run of
-    /// shallow nodes (|separation| <= tol, to its rounding: inBand) is one point, a crossing where
-    /// the separation has opposite signs either side of it and a touching where it has the same,
-    /// and nodes all shallow are an overlap. The points and overlaps are then cut to the box. With
+    /// shallow nodes (|separation| <= tol, to its rounding at a run's edge: inBand) is one point, a
+    /// crossing where the separation has opposite signs either side of it and a touching where it
+    /// has the same, and nodes all shallow are an overlap. The points and overlaps are then cut to
+    /// the box. With
     /// @p general, the general path's runs (generalRuns).
     void classify(const std::vector<Node>& nodes, bool general);
 
@@ -180,10 +181,6 @@ protected:
     /// separations within it of each other cannot be told apart.
     double separationRounding(double t) const;
 
-    /// Whether a separation @p value at @p t is past the tolerance by more than its rounding: a
-    /// node a run leaves the band of the tolerance at (hysteresis; see inBand).
-    bool beyondBand(double t, double value) const;
-
     /// A closed turn of a periodic curve (its range a whole period): its range's two ends are one
     /// point, and the curve goes on through it.
     bool closedTurn() const;
@@ -205,12 +202,15 @@ private:
     /// Whether @p node is one of those @p among names.
     static bool counted(const Node& node, Among among);
     /// Which nodes are in the band of the tolerance, the runs' nodes: those whose separation is
-    /// within it, and those past it by no more than its rounding (beyondBand) that lie between
-    /// such nodes. A run leaves the band only where the separation passes the tolerance by more
-    /// than its rounding: about the band's edge, where the separation changes slowly, nodes read
-    /// above and below the tolerance by turns by rounding alone, and one that read above split a
-    /// run of one node off the touching.
+    /// within it, and those past it by no more than its rounding (beyondBand) between such nodes,
+    /// at a run's edge (Ruling 24): there the separation passes the tolerance once and changes
+    /// slowly, nodes read above and below the tolerance by turns by rounding alone, and one that
+    /// read above split a run of one node off the touching. Never a dip's bottom, the node
+    /// farthest past the tolerance where the separation passes it at a local extremum, with the
+    /// run deeper in the band on both sides: the curve leaves the band there.
     std::vector<char> inBand(const std::vector<Node>& nodes) const;
+    /// Whether a separation @p value at @p t is past the tolerance by more than its rounding.
+    bool beyondBand(double t, double value) const;
     /// The closed forms' runs: the sides of a run are the signs of the deep nodes either side of
     /// it (critical points of the separation, so nothing crosses between them and the run).
     void closedRuns(const std::vector<Node>& nodes, const std::vector<char>& band,

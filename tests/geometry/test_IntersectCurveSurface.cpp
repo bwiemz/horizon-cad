@@ -2245,3 +2245,60 @@ TEST(CurveSurfaceGeneral, ATouchingWhoseBandEdgeReadsTheToleranceItselfIsOnePoin
         }
     }
 }
+
+TEST(CurveSurfaceGeneral, ADipJustPastTheToleranceCrossesTwiceOnEveryPath) {
+    // Lines through a tilted sphere whose deepest point is (1 + x) tolerances inside it, x from
+    // 1e-8 to 6e-7: the separation passes the tolerance at the dip's bottom by 1e-15 to 6e-14,
+    // within or about the rounding allowed a node at a run's edge (64 units in the last place of
+    // the point's coordinates, about 5e-14 here). The curve leaves the band there, so it crosses
+    // twice: the closed form's lone critical node at the bottom reads past the tolerance. The
+    // general path, whose samples within the tolerance flank the bottom, must not take it into
+    // the band and make one touching of the two (Ruling 24: a node past the tolerance by its
+    // rounding is in the band only at a run's edge, never at a dip's bottom). Lines as far
+    // outside meet it nowhere. 1.3 s here (Debug, 2026-11-30): CI's worst about 45 s.
+    const ModelTolerance tol;
+    const Frame tilt = Frame::fromAxis({0.3, -0.2, 0.1}, {0.2, 0.3, 0.9}, {1, 0, 0});
+    const auto sphere = std::make_shared<Sphere>(tilt, 2.0);
+    const UvBox box{{0.0, kTwoPi}, {-kPi / 2, kPi / 2}};
+    const std::shared_ptr<const NurbsSurface> nurbs =
+        sphere->toNurbs(0.0, kTwoPi, -kPi / 2, kPi / 2);
+    std::mt19937 rng(20261208u);
+    const hz::test::Uniform unit(-1.0, 1.0);
+    Agreement tally;
+    for (const double x : {1e-8, 1e-7, 3e-7, 6e-7}) {
+        for (int i = 0; i < 6; ++i) {
+            Vec3 normal{unit(rng), unit(rng), unit(rng)};
+            Vec3 d = normal.cross(Vec3{unit(rng), unit(rng), unit(rng)});
+            if (normal.length() < 0.2 || d.length() < 0.1) continue;
+            normal = normal * (1.0 / normal.length());
+            d = d * (1.0 / d.length());
+            for (const double sign : {-1.0, 1.0}) {
+                const double k = sign * (1.0 + x);
+                const LineCurve line(tilt.origin + normal * (2.0 + k * tol.linear) - d * 0.37, d);
+                char label[64];
+                std::snprintf(label, sizeof label, "k = %s(1 + %g), line %d",
+                              sign < 0.0 ? "-" : "+", x, i);
+                const std::string what = label;
+                expectAgreement(line, {-3.0, 3.0}, sphere, box, tol, what, tally);
+                const CurveSurfaceIntersection closed =
+                    intersect(line, {-3.0, 3.0}, sphere, box, tol);
+                EXPECT_EQ(closed.points.size(), sign < 0.0 ? 2u : 0u) << what;
+                const CurveSurfaceIntersection onNurbs =
+                    intersect(line, {-3.0, 3.0}, nurbs, {nurbs->uRange(), nurbs->vRange()}, tol);
+                EXPECT_TRUE(onNurbs.problem.empty()) << what << ", NURBS: " << onNurbs.problem;
+                if (onNurbs.points.size() != closed.points.size()) {
+                    ADD_FAILURE() << what << ", NURBS: " << onNurbs.points.size()
+                                  << " points against " << closed.points.size();
+                    continue;
+                }
+                for (std::size_t q = 0; q < closed.points.size(); ++q) {
+                    EXPECT_EQ(onNurbs.points[q].contact, Contact::Crossing) << what << ", NURBS";
+                    EXPECT_LE((onNurbs.points[q].point - closed.points[q].point).length(),
+                              tol.linear)
+                        << what << ", NURBS point " << q;
+                }
+            }
+        }
+    }
+    EXPECT_GE(tally.points, 30);
+}

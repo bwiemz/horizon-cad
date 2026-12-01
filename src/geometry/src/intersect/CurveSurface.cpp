@@ -884,23 +884,63 @@ double Classifier::intoRange(double t) const {
 
 std::vector<char> Classifier::inBand(const std::vector<Node>& nodes) const {
     const std::size_t n = nodes.size();
-    std::vector<char> in(n, 0);
-    for (std::size_t i = 0; i < n; ++i) in[i] = std::abs(nodes[i].value) <= tol_.linear ? 1 : 0;
-    // A stretch of nodes past the tolerance by no more than its rounding, with nodes within the
-    // tolerance either side of it: the run goes on through it. (A line along a NURBS torus's top,
-    // tilted by 4.62e-8 and 0.9 tolerances above it: about the band's edge the separation changes
-    // by 1.5e-6 per unit of t, and two nodes 1.2e-10 apart read 1e-7 - 3.5e-18 and 1e-7 + 2.2e-17;
-    // the rounding allowed there, 64 units in the last place of the point's 3.4, is 6.3e-14.)
-    std::size_t i = 0;
-    while (i < n) {
-        if (in[i] != 0 || beyondBand(nodes[i].t, nodes[i].value)) {
+    std::vector<char> within(n, 0);
+    std::vector<char> beyond(n, 0);
+    std::vector<char> near(n, 0);  // within the separation's rounding of the tolerance, either side
+    for (std::size_t k = 0; k < n; ++k) {
+        const double v = std::abs(nodes[k].value);
+        within[k] = v <= tol_.linear ? 1 : 0;
+        beyond[k] = beyondBand(nodes[k].t, nodes[k].value) ? 1 : 0;
+        near[k] = beyond[k] == 0 && v >= tol_.linear - separationRounding(nodes[k].t) ? 1 : 0;
+    }
+    // A node past the tolerance by no more than its rounding, with the nodes nearest it on each
+    // side that are not such nodes both within the tolerance, may be in the band.
+    std::vector<char> between(n, 0);
+    for (std::size_t i = 0; i < n;) {
+        if (within[i] != 0 || beyond[i] != 0) {
             ++i;
             continue;
         }
         std::size_t j = i;
-        while (j < n && in[j] == 0 && !beyondBand(nodes[j].t, nodes[j].value)) ++j;
-        if (i > 0 && in[i - 1] != 0 && j < n && in[j] != 0) {
-            for (std::size_t k = i; k < j; ++k) in[k] = 1;
+        while (j < n && within[j] == 0 && beyond[j] == 0) ++j;
+        if (i > 0 && within[i - 1] != 0 && j < n && within[j] != 0) {
+            for (std::size_t k = i; k < j; ++k) between[k] = 1;
+        }
+        i = j;
+    }
+    // It is, but at a dip's bottom (Ruling 24). The nodes that read within the rounding of the
+    // tolerance, above or below it, make stretches. One that ends on a side at a node past the
+    // tolerance by more than its rounding, or at the range's end, is at the run's edge, where the
+    // separation passes the tolerance once and its reading flickers about it: its nodes past the
+    // tolerance are in the band. (A line along a NURBS torus's top, tilted by 4.62e-8 and 0.9
+    // tolerances above it: about the band's edge the separation changes by 1.5e-6 per unit of t,
+    // and two nodes 1.2e-10 apart read 1e-7 - 3.5e-18 and 1e-7 + 2.2e-17, with nodes past the
+    // tolerance by 8.7e-14 and more beyond them; the rounding allowed there, 64 units in the last
+    // place of the point's 3.4, is 6.3e-14.) One that ends at nodes deeper in the band on both
+    // sides is a dip's bottom past the tolerance (or a bump between two touchings): the curve
+    // leaves the band there, at its node past the tolerance farthest (the earliest of equals),
+    // as the closed forms' lone critical node at the bottom says, however many samples flank it
+    // on the general path; its other nodes past the tolerance flicker about the bottom's edges.
+    std::vector<char> in = within;
+    for (std::size_t i = 0; i < n;) {
+        if (near[i] == 0) {
+            ++i;
+            continue;
+        }
+        std::size_t j = i;
+        while (j < n && near[j] != 0) ++j;
+        const bool edge = i == 0 || beyond[i - 1] != 0 || j == n || beyond[j] != 0;
+        std::size_t bottom = n;
+        if (!edge) {
+            for (std::size_t k = i; k < j; ++k) {
+                if (within[k] != 0) continue;
+                if (bottom == n || std::abs(nodes[k].value) > std::abs(nodes[bottom].value)) {
+                    bottom = k;
+                }
+            }
+        }
+        for (std::size_t k = i; k < j; ++k) {
+            if (between[k] != 0 && k != bottom) in[k] = 1;
         }
         i = j;
     }
