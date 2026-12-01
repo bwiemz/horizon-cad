@@ -96,12 +96,6 @@ constexpr double kRootResidual = 1e-6;
 /// A parameter this close to the end of its pair's range (relative to 1 + its size) is at the
 /// end: the rounding of a root found there.
 constexpr double kInsideRounding = 1e-12;
-/// An extremum is resolved (placed by its slope's root to this fraction of the tolerance), as
-/// measured by a central difference of the slope this far either side (relative to 1 + |t|),
-/// against the slope's rounding (a unit tangent on a unit normal, a few units in the last place).
-constexpr double kExtremumResolution = 1e-2;
-constexpr double kCurvatureStep = 1e-6;
-constexpr double kSlopeNoise = 64.0 * std::numeric_limits<double>::epsilon();
 /// Newton's method for an extremum has settled where its step moves the points by no more than
 /// this fraction of the tolerance: the extremum is then known far inside it.
 constexpr double kExtremumSettle = 1e-4;
@@ -853,7 +847,6 @@ private:
         const double rounding =
             kResolutionRounding * (1.0 + std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}));
         if (!(distance <= nearest + kNearestAgreement * tol_.linear + rounding)) return;
-        if (!resolved(t, settledAt)) return;
         Found f;
         f.t = t;
         f.rank = kRankExtremum;
@@ -861,35 +854,6 @@ private:
         f.hasFoot = true;
         f.foot = settledAt;
         found_.push_back(f);
-    }
-
-    /// Whether the extremum at @p t (its nearest point @p uv) is resolved: placed by the root of
-    /// the separation's slope along the curve to well inside the tolerance. The slope's rounding
-    /// over the separation's second derivative there is how far the root is uncertain; at a contact
-    /// of the fourth order or more the second derivative vanishes, the extremum is level to
-    /// rounding over a stretch, and Newton's method settles anywhere in it.
-    bool resolved(double t, const Vec2& uv) const {
-        const double h = kCurvatureStep * (1.0 + std::abs(t));
-        const auto slopeAt = [&](double at) {
-            const CurveDerivatives d = c_.derivatives(at);
-            const Vec3 p = d.point;
-            Vec2 foot = uv;
-            if (nurbs_ != nullptr) {
-                const auto f = nurbs_->project(p, uv.x, uv.y);
-                foot = {f.first, f.second};
-            } else {
-                foot = s_.invert(p);
-            }
-            const Vec3 n = s_.normal(foot.x, foot.y);
-            const double speed = d.d1.length();
-            return speed > 0.0 && n.length() > 0.0 ? d.d1.dot(n) / (speed * n.length())
-                                                   : std::numeric_limits<double>::quiet_NaN();
-        };
-        const double second = (slopeAt(t + h) - slopeAt(t - h)) / (2.0 * h);
-        const double speed = c_.derivatives(t).d1.length();
-        if (!std::isfinite(second) || !(std::abs(second) > 0.0)) return false;
-        const double uncertain = kSlopeNoise / std::abs(second) * speed;
-        return uncertain <= kExtremumResolution * tol_.linear;
     }
 
     /// Whether the surface parameters @p uv lie near the patch's box: within its width of it in

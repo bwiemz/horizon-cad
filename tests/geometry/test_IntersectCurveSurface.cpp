@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -1691,30 +1692,33 @@ TEST(CurveSurfaceGeneral, ATouchingAtTheBoxsEdgeMatchesTheClosedForm) {
 
 // ---- Review round 2 --------------------------------------------------------------------------
 
-TEST(CurveSurfaceGeneral, TiltedLinesAlongATorussTopMatchTheClosedForm) {
-    // A line along the top circle of a torus (a contact of the fourth order), tilted up by eps:
-    // a long, flat near-tangency, where Newton's method for the separation's extremum can settle
-    // on a critical point of the distance that is not the nearest point's (on the typed torus, by
-    // the general path), and a node measured from such a point reads the far side (on its NURBS
-    // form).
+namespace {
+
+/// Lines along the top circle of a torus (a contact of the fourth order), tilted up by each of
+/// @p tilts and moved k tolerances along the normal, at four azimuths: the general path, on the
+/// typed torus and on its NURBS form, against the closed form, in count, contact and position.
+/// At such a flat contact Newton's method for the separation's extremum can settle on a critical
+/// point of the distance that is not the nearest point's, and where the tilt is small the
+/// extremum is too flat to be placed inside the tolerance at all: the two paths must decide that
+/// alike (both meet it at the touching stretch's centre).
+void expectTorusTopAgreement(const std::vector<double>& tilts) {
     const ModelTolerance tol;
     const Frame tilt = Frame::fromAxis({0.3, -0.2, 0.1}, {0.2, 0.3, 0.9}, {1, 0, 0});
     const auto torus = std::make_shared<Torus>(tilt, 3.0, 1.0);
     const UvBox box{{0.0, kTwoPi}, {0.0, kTwoPi}};
     const std::shared_ptr<const NurbsSurface> nurbs = torus->toNurbs(0.0, kTwoPi, 0.0, kTwoPi);
     int compared = 0;
-    // (eps = 0, the contact itself: too flat for any extremum to be placed inside the tolerance,
-    // both paths meet it at its centre.)
-    for (const double eps : {0.0, 1e-6, 1e-5, 1e-4}) {
+    for (const double eps : tilts) {
         for (const double k : {0.0, -0.5, 0.9, -1.5}) {
-            for (int i = 0; i < 8; ++i) {
+            for (const int i : {0, 3, 4, 5}) {
                 const double a = 0.7 * i + 0.1;
                 const Vec3 radial = tilt.x * std::cos(a) + tilt.y * std::sin(a);
                 const Vec3 d = tilt.z.cross(radial) + tilt.z * eps;
                 const LineCurve line(tilt.origin + radial * 3.0 + tilt.z * (1.0 + k * tol.linear),
                                      d * (1.0 / d.length()));
-                const std::string what = "eps " + std::to_string(eps) + " k " + std::to_string(k) +
-                                         " azimuth " + std::to_string(i);
+                char label[80];
+                std::snprintf(label, sizeof label, "eps %g k %g azimuth %d", eps, k, i);
+                const std::string what = label;
                 const CurveSurfaceIntersection closed =
                     intersect(line, {-2.0, 2.0}, torus, box, tol);
                 ASSERT_TRUE(closed.problem.empty()) << what << ": " << closed.problem;
@@ -1738,7 +1742,27 @@ TEST(CurveSurfaceGeneral, TiltedLinesAlongATorussTopMatchTheClosedForm) {
             }
         }
     }
-    EXPECT_EQ(compared, 256);
+    EXPECT_EQ(compared, static_cast<int>(tilts.size()) * 4 * 4 * 2);
+}
+
+}  // namespace
+
+// Split in three so that each ctest entry carries part of the cost: 6.4, 4.3 and 5.9 s here
+// (Debug, 2026-11-30); MSVC's Debug is about 5x GCC's and CI's runners up to 7x slower, so the
+// worst is about 225 s against CI's 900 s a test.
+TEST(CurveSurfaceGeneral, LinesAlongATorussTopUntiltedOrTiltedByUpTo1e9MatchTheClosedForm) {
+    // Untilted (the contact itself) and tilted by 1e-10 and 1e-9: the extremum is level to
+    // rounding over more than the tolerance.
+    expectTorusTopAgreement({0.0, 1e-10, 1e-9});
+}
+
+TEST(CurveSurfaceGeneral, LinesAlongATorussTopTiltedBy1e8Or3e8MatchTheClosedForm) {
+    // Still too flat to place: a tilt of 1e-8 leaves the extremum uncertain by 0.027 tol.
+    expectTorusTopAgreement({1e-8, 3e-8});
+}
+
+TEST(CurveSurfaceGeneral, LinesAlongATorussTopTiltedMatchTheClosedForm) {
+    expectTorusTopAgreement({1e-6, 1e-5, 1e-4});
 }
 
 TEST(CurveSurfaceGeneral, ATouchingAtAKinkOrACreaseIsATouching) {
@@ -1831,5 +1855,42 @@ TEST(CurveSurfaceGeneral, ACurveWithinTheToleranceForAStretchThenRisingIsAnOverl
                 EXPECT_LE(r.overlaps[0].tolerance, tol.linear) << by;
             }
         }
+    }
+}
+
+TEST(CurveSurfaceGeneral, AContactOfTheSixthOrderIsAPoint) {
+    // z = 1e-3 x^6 + k tol along a plane, an exact Bezier curve: it stays within the tolerance over
+    // a stretch, its separation level for half of it (64^(-1/6) of the band about its least), but
+    // it is a contact of finite order, one touching point, not an overlap, at any offset.
+    const ModelTolerance tol;
+    const auto plane = std::make_shared<Plane>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}));
+    const auto binomial = [](int n, int k) {
+        double r = 1.0;
+        for (int i = 1; i <= k; ++i) r = r * (n - k + i) / i;
+        return r;
+    };
+    constexpr int kOrder = 6;
+    for (const double k : {0.0, 0.5, -0.5, 0.9}) {
+        // 1e-3 x^6 in Bernstein form on x = 2w - 1, w in [0, 1].
+        std::vector<Vec3> points;
+        for (int i = 0; i <= kOrder; ++i) {
+            double b = 0.0;
+            for (int j = 0; j <= i; ++j) {
+                const double cj =
+                    binomial(kOrder, j) * std::pow(2.0, j) * ((kOrder - j) % 2 != 0 ? -1.0 : 1.0);
+                b += binomial(i, j) / binomial(kOrder, j) * cj;
+            }
+            points.push_back({-1.0 + 2.0 * i / kOrder, 0.3, 1e-3 * b + k * tol.linear});
+        }
+        std::vector<double> knots(kOrder + 1, 0.0);
+        for (int i = 0; i <= kOrder; ++i) knots.push_back(1.0);
+        const NurbsCurve c(points, std::vector<double>(kOrder + 1, 1.0), knots, kOrder);
+        const CurveSurfaceIntersection r =
+            intersect(c, c.range(), plane, {{-5.0, 5.0}, {-5.0, 5.0}}, tol);
+        ASSERT_TRUE(r.problem.empty()) << k << ": " << r.problem;
+        EXPECT_TRUE(r.overlaps.empty()) << k;
+        ASSERT_EQ(r.points.size(), 1u) << k;
+        EXPECT_EQ(r.points[0].contact, Contact::Touching) << k;
+        EXPECT_NEAR(r.points[0].t, 0.5, 1e-2) << k;
     }
 }

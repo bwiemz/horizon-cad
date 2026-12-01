@@ -75,9 +75,12 @@ constexpr double kMinStretch = 1e-12;
 /// - The plateau: where side * separation is within a 64th of the depth of its least. A dip of
 ///   the second order (a tangency) spends an eighth of the stretch there, one of the fourth order
 ///   about 0.35 of it (64^(-1/4)); a curve that lies on the surface, nearly all of it. More than
-///   half is an overlap.
+///   0.55 of it is an overlap.
 constexpr double kPlateauDepth = 1.0 / 64.0;
-constexpr double kPlateauShare = 0.5;
+/// The share is 64^(-1/m) for a contact of order m: 1/8 for order 2, 0.35 for 4, exactly 0.5 for
+/// 6 and about 0.59 for 8. A contact of finite order is a point, so the bound lies strictly
+/// between orders 6 and 8 (Ruling 22): 0.5 itself would flip order 6 with the offset.
+constexpr double kPlateauShare = 0.55;
 /// - The wiggles: a dip turns once (down to its extremum and up again), a crossing not at all; a
 ///   curve that follows the surface within the tolerance turns as often as it wiggles. Three turns
 ///   or more, each beyond the rounding of the separation, is an overlap.
@@ -97,6 +100,17 @@ constexpr double kSlopeRounding = 64.0 * std::numeric_limits<double>::epsilon();
 /// The secant's second point, relative to 1 + |t|, and its most rounds.
 constexpr double kSecantStart = 1e-7;
 constexpr int kPolishRounds = 20;
+/// Whether a touching's extremum can be placed (Ruling 21: one decision, both paths'). The root
+/// of the separation's slope is uncertain by the slope's rounding over its derivative (the
+/// separation's second derivative): placed where that, in space, is within this fraction of the
+/// tolerance. At a contact of the fourth order or more the second derivative vanishes and the
+/// separation is level to rounding over a stretch (a line along a torus's top tilted by 1e-8 has
+/// it at 0.027 of the tolerance): no point of it is the extremum, and the touching is met at the
+/// centre of its stretch in the band.
+constexpr double kExtremumResolution = 1e-2;
+/// The second derivative is a central difference of the slope this far either side (relative to
+/// 1 + |t|).
+constexpr double kCurvatureStep = 1e-6;
 /// The rounding of a separation, in units of the larger coordinate of the point it is measured
 /// at: a few units in the last place of each of the sums it is made of. Critical points whose
 /// separations are within it of each other cannot be told apart.
@@ -541,6 +555,20 @@ double Classifier::slope(double t) const {
     return d.d1.dot(n) / (speed * n.length());
 }
 
+bool Classifier::placeable(double t) const {
+    const double h = kCurvatureStep * (1.0 + std::abs(t));
+    const double second = (slope(t + h) - slope(t - h)) / (2.0 * h);
+    const double speed = c_.derivatives(t).d1.length();
+    if (!std::isfinite(second) || !(std::abs(second) > 0.0) || !std::isfinite(speed)) return false;
+    return kSlopeRounding / std::abs(second) * speed <= kExtremumResolution * tol_.linear;
+}
+
+double Classifier::touchingAt(const std::vector<Node>& nodes, std::size_t a, std::size_t b,
+                              double side, Among among, double inA, double inB) const {
+    const double t = polished(extremumOf(nodes, a + 1, b, side, among), nodes[a].t, nodes[b].t);
+    return placeable(t) ? t : 0.5 * (inA + inB);
+}
+
 double Classifier::polished(double t, double lo, double hi) const {
     // A secant on the slope from t, held to [lo, hi]; taken only where the slope at t is above its
     // rounding and the secant at least halves it.
@@ -606,10 +634,13 @@ void Classifier::closedRuns(const std::vector<Node>& nodes, std::vector<Raw>& fo
                     {crossing(nodes[a].t, nodes[b].t, value(a)), Contact::Crossing, false});
             } else if (b > a + 1) {
                 // Dips into the tolerance and returns: one touching point, at the run's extremum
-                // (extremumOf).
-                const double t =
-                    extremumOf(nodes, a + 1, b, value(a) < 0.0 ? -1.0 : 1.0, Among::All);
-                found.push_back({polished(t, nodes[a].t, nodes[b].t), Contact::Touching, false});
+                // where it can be placed, else at the centre of its stretch in the band
+                // (touchingAt, the general path's own).
+                const double inA = bandEdge(nodes[a].t, nodes[a + 1].t);
+                const double inB = bandEdge(nodes[b].t, nodes[b - 1].t);
+                found.push_back(
+                    {touchingAt(nodes, a, b, value(a) < 0.0 ? -1.0 : 1.0, Among::All, inA, inB),
+                     Contact::Touching, false});
             }
             a = b;
         }
@@ -736,12 +767,12 @@ void Classifier::generalRuns(const std::vector<Node>& nodes, std::vector<Raw>& f
             if (std::abs(sd(t)) <= tol_.linear) found.push_back({t, Contact::Crossing, false});
             return;
         }
-        // At the run's extremum, as closedRuns: among its critical nodes, or, where Newton's
-        // method found none, its roots (a corner of the curve touching the surface, met exactly);
-        // where it has neither (an extremum too flat to resolve: a contact of the fourth order or
-        // more, the separation level to rounding over a stretch), at the centre of the band's
-        // stretch, the touching region's centre.
-        const double t = critical > 0 ? extremumOf(nodes, a + 1, b, before.sign, Among::Critical)
+        // At the run's extremum, by the closed forms' own touchingAt: among its critical nodes
+        // where it can be placed, else at the centre of the band's stretch; where Newton's method
+        // found no extremum, at its roots (a corner of the curve touching the surface, met
+        // exactly), or else at the centre.
+        const double t = critical > 0 ? touchingAt(nodes, a, b, before.sign, Among::Critical,
+                                                   before.in, after.in)
                          : roots > 0  ? extremumOf(nodes, a + 1, b, before.sign, Among::Roots)
                                       : 0.5 * (before.in + after.in);
         found.push_back({t, Contact::Touching, false});

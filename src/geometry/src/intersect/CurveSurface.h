@@ -200,6 +200,9 @@ private:
     /// The closed forms' touching point @p t (a critical point of the implicit equation)
     /// polished, in (lo, hi), to the separation's own extremum, where the two part.
     double polished(double t, double lo, double hi) const;
+    /// Whether the separation's extremum at @p t can be placed inside the tolerance: its slope's
+    /// rounding over its second derivative, in space. The one decision both paths take.
+    bool placeable(double t) const;
     /// Which nodes extremumOf looks among.
     enum class Among { All, Critical, Roots };
     /// The touching point of the run [from, to) whose sides are on @p side (+1 or -1) of the
@@ -211,6 +214,12 @@ private:
     /// told, and the middle is the touching region's centre. Among the nodes @p among names.
     double extremumOf(const std::vector<Node>& nodes, std::size_t from, std::size_t to, double side,
                       Among among) const;
+    /// The touching point of the run between the deep nodes @p a and @p b (both paths'): the
+    /// extremum of the nodes @p among names (extremumOf), polished to the separation's own, where
+    /// it can be placed (placeable); else the centre of the run's stretch in the band, from
+    /// @p inA to @p inB.
+    double touchingAt(const std::vector<Node>& nodes, std::size_t a, std::size_t b, double side,
+                      Among among, double inA, double inB) const;
 
     bool inBox(double t) const;
     double edge(double outside, double inside) const;
