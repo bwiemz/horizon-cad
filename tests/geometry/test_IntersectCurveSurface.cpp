@@ -528,6 +528,147 @@ TEST(CurveSurface, ACircleTouchingFollowsTheSameRule) {
     }
 }
 
+TEST(CurveSurface, ATangencyNearAClosedConicsSeamIsOnePoint) {
+    const Frame world = Frame::fromAxis({0, 0, 0}, {0, 0, 1});
+    const auto plane = std::make_shared<Plane>(world);
+    const UvBox box{{-10.0, 10.0}, {-10.0, 10.0}};
+    const ModelTolerance tol;
+    // Circles of radius 2 touching the plane z = 0 (lowest point at t = lowest): one standing at
+    // a quarter turn (a chunk join), one turned so that the tangency is mid-chunk.
+    struct Touching {
+        const char* name;
+        CircleCurve circle;
+        double lowest;
+    };
+    const double turn = 1.0 + kPi / 2;
+    const hz::math::Vec3 x{std::cos(turn), 0.0, std::sin(turn)};
+    const hz::math::Vec3 y{-std::sin(turn), 0.0, std::cos(turn)};
+    const Frame rotated{{0.0, 0.0, 2.0}, x, y, x.cross(y)};
+    double lowest = 0.0;
+    double lowestZ = 1e9;
+    {
+        const CircleCurve probe(rotated, 2.0);
+        for (int i = 0; i < 200000; ++i) {
+            const double t = kTwoPi * i / 200000.0;
+            if (probe.evaluate(t).z < lowestZ) {
+                lowestZ = probe.evaluate(t).z;
+                lowest = t;
+            }
+        }
+    }
+    const Frame standing{{0.0, 0.0, 2.0}, {1, 0, 0}, {0, 0, 1}, {0, -1, 0}};
+    const std::vector<Touching> list = {{"at a join", CircleCurve(standing, 2.0), 1.5 * kPi},
+                                        {"mid-chunk", CircleCurve(rotated, 2.0), lowest}};
+    for (const Touching& c : list) {
+        // The range starts `offset` before the tangency (negative: after it).
+        for (const double offset : {1e-12, 1e-6, 1e-5, 1e-4, -1e-6, -1e-5, -1e-4}) {
+            const double t0 = c.lowest - offset;
+            const CurveSurfaceIntersection r =
+                intersect(c.circle, {t0, t0 + kTwoPi}, plane, box, tol);
+            ASSERT_TRUE(r.problem.empty()) << c.name << " " << offset << ": " << r.problem;
+            ASSERT_EQ(r.points.size(), 1u) << c.name << " " << offset;
+            EXPECT_EQ(r.points[0].contact, Contact::Touching) << c.name << " " << offset;
+            EXPECT_NEAR(std::remainder(r.points[0].t - c.lowest, kTwoPi), 0.0, 1e-3);
+        }
+    }
+    // A circle crossing the plane near its seam stays two crossings.
+    const Frame low{{0.0, 0.0, 2.0 - 1e-5}, {1, 0, 0}, {0, 0, 1}, {0, -1, 0}};
+    const CircleCurve crossing(low, 2.0);
+    const CurveSurfaceIntersection two =
+        intersect(crossing, {1.5 * kPi - 1e-4, 3.5 * kPi - 1e-4}, plane, box, tol);
+    ASSERT_TRUE(two.problem.empty()) << two.problem;
+    EXPECT_EQ(two.points.size(), 2u);
+}
+
+namespace {
+
+/// Every sample of the pcurve (and its ends) lies in the box, to the rounding of a parameter.
+void expectPcurveInBox(const hz::geo::intersect::CurveOnSurface& ov, const UvBox& box,
+                       const std::string& what) {
+    ASSERT_TRUE(ov.pcurve.curve != nullptr) << what;
+    for (int i = 0; i <= 64; ++i) {
+        const double s = ov.pcurve.start + (ov.pcurve.end - ov.pcurve.start) * i / 64.0;
+        const auto uv = ov.pcurve.curve->evaluate(s);
+        EXPECT_GE(uv.x, box.u.min - 1e-9) << what << " sample " << i;
+        EXPECT_LE(uv.x, box.u.max + 1e-9) << what << " sample " << i;
+        EXPECT_GE(uv.y, box.v.min - 1e-9) << what << " sample " << i;
+        EXPECT_LE(uv.y, box.v.max + 1e-9) << what << " sample " << i;
+    }
+}
+
+}  // namespace
+
+TEST(CurveSurface, AnOverlapsPcurveNeverLeavesTheBox) {
+    const ModelTolerance tol;
+    const Frame f = tilted();
+    // A circle's frame turned about z by `turn`: its t = 0 at u = turn.
+    const auto turned = [](const Frame& base, double turn) {
+        Frame r = base;
+        r.x = base.x * std::cos(turn) + base.y * std::sin(turn);
+        r.y = base.y * std::cos(turn) - base.x * std::sin(turn);
+        return r;
+    };
+    struct Fixture {
+        const char* name;
+        std::shared_ptr<const Surface> surface;
+        UvBox box;
+        std::shared_ptr<const Curve3> curve;
+    };
+    const auto sphere = std::make_shared<Sphere>(f, 3.0);
+    const auto cylinder = std::make_shared<Cylinder>(f, 1.5, 0.4);
+    const auto torus = std::make_shared<Torus>(f, 5.0, 1.0);
+    const auto plane = std::make_shared<Plane>(f);
+    const Frame equator = turned(f, 1.0);
+    const Frame lifted{f.origin + f.z * 0.6, equator.x, equator.y, equator.z};
+    // A great circle through the poles: the xz plane of the sphere's frame.
+    const Frame meridian{f.origin, f.x, f.z, f.x.cross(f.z)};
+    const std::vector<Fixture> list = {
+        {"sphere equator, t=0 at u=1",
+         sphere,
+         {{0.0, kTwoPi}, {-kPi / 2, kPi / 2}},
+         std::make_shared<CircleCurve>(equator, 3.0)},
+        {"cylinder circle, t=0 at u=1",
+         cylinder,
+         {{0.0, kTwoPi}, {-10.0, 10.0}},
+         std::make_shared<CircleCurve>(lifted, 1.5)},
+        {"meridian great circle",
+         sphere,
+         {{0.0, kTwoPi}, {-kPi / 2, kPi / 2}},
+         std::make_shared<CircleCurve>(meridian, 3.0)},
+        {"torus tube circle, offset",
+         torus,
+         {{0.0, kTwoPi}, {0.0, kTwoPi}},
+         isoCurve(*torus, true, 2.0)},
+        {"torus tube circle, window",
+         torus,
+         {{1.0, 1.0 + kTwoPi}, {2.0, 2.0 + kTwoPi}},
+         isoCurve(*torus, true, 2.0)},
+        {"plane circle",
+         plane,
+         {{-10.0, 10.0}, {-10.0, 10.0}},
+         std::make_shared<CircleCurve>(turned(f, 1.0), 2.0)},
+    };
+    for (const Fixture& fx : list) {
+        const Interval range{0.0, kTwoPi};
+        const CurveSurfaceIntersection r = intersect(*fx.curve, range, fx.surface, fx.box, tol);
+        ASSERT_TRUE(r.problem.empty()) << fx.name << ": " << r.problem;
+        ASSERT_FALSE(r.overlaps.empty()) << fx.name;
+        double covered = 0.0;
+        for (const auto& ov : r.overlaps) {
+            expectPcurveInBox(ov, fx.box, fx.name);
+            covered += ov.t1 - ov.t0;
+            // Each end of the pcurve is where the curve's end is.
+            const auto a = ov.pcurve.curve->evaluate(ov.pcurve.start);
+            const auto b = ov.pcurve.curve->evaluate(ov.pcurve.end);
+            EXPECT_LE((fx.surface->evaluate(a.x, a.y) - fx.curve->evaluate(ov.t0)).length(), 1e-9)
+                << fx.name;
+            EXPECT_LE((fx.surface->evaluate(b.x, b.y) - fx.curve->evaluate(ov.t1)).length(), 1e-9)
+                << fx.name;
+        }
+        EXPECT_NEAR(covered, kTwoPi, 1e-9) << fx.name << " (the whole curve is in the box)";
+    }
+}
+
 TEST(CurveSurface, ACurveWithinTheToleranceAllAlongIsAnOverlap) {
     const Frame world = Frame::fromAxis({0, 0, 0}, {0, 0, 1});
     const auto plane = std::make_shared<Plane>(world);

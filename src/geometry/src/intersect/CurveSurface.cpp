@@ -56,6 +56,12 @@ constexpr double kPeriodSlack = 1e-9;
 constexpr double kJoinOverlap = 1e-6;
 /// The relative rounding allowed a parameter that is cut at the box's edge.
 constexpr double kParameterRounding = 1e-11;
+/// How many cuts one step between two samples may need (a pole and an edge at once).
+constexpr int kMaxCutsPerStep = 4;
+/// Between two samples u jumps by more than a period over this when the curve passes a pole.
+constexpr double kPoleJumpDivisor = 4.0;
+/// Where a finished pcurve is tested against the box, besides its ends.
+constexpr int kPcurveChecks = 64;
 /// A surface speed below this is zero: a pole or an apex, where the parameter means nothing, so
 /// any parameter there is within the box's margin.
 constexpr double kDegenerateSpeed = 1e-12;
@@ -165,6 +171,18 @@ public:
                fit(uv.y, box_.v, periodV_, periodOfV_, rounding(box_.v), out.y);
     }
 
+    /// The surface's own parameters of the nearest point (in the surface's window, not the box's).
+    Vec2 raw(const Vec3& p) const { return s_.invert(p); }
+
+    /// How fast the surface moves with u at (u, v): zero at a pole or an apex.
+    double speedU(const Vec2& uv) const { return s_.derivatives(uv.x, uv.y).du.length(); }
+
+    /// The rounding in a parameter near the box's edge: what invert() leaves of a value computed
+    /// from the point (a few units in the last place, scaled by the size of the bounds).
+    static double rounding(const Interval& box) {
+        return kParameterRounding * (1.0 + std::max(std::abs(box.min), std::abs(box.max)));
+    }
+
     /// The margin in each direction at a place: tol / speed.
     Vec2 margins(const Vec2& uv) const {
         const SurfaceDerivatives d = s_.derivatives(uv.x, uv.y);
@@ -186,12 +204,6 @@ public:
     double periodOfV() const { return periodOfV_; }
 
 private:
-    /// The rounding in a parameter near the box's edge: what invert() leaves of a value computed
-    /// from the point (a few units in the last place, scaled by the size of the bounds).
-    static double rounding(const Interval& box) {
-        return kParameterRounding * (1.0 + std::max(std::abs(box.min), std::abs(box.max)));
-    }
-
     double margin(double speed) const {
         return speed > kDegenerateSpeed ? tol_ / speed : std::numeric_limits<double>::infinity();
     }
@@ -603,14 +615,24 @@ private:
 
         std::size_t firstDeep = 0;
         while (firstDeep < n && shallow(firstDeep)) ++firstDeep;
+        std::size_t lastDeep = n;
+        while (lastDeep > 0 && shallow(lastDeep - 1)) --lastDeep;
+        // A closed range's two ends are one point and the curve goes on through it: the shallow
+        // run at the end and the one at the start are one run, with one nearest node, and the
+        // curve crosses the surface there if the distance has opposite signs either side of the
+        // run, and touches it otherwise.
+        const bool closedTurn =
+            c_.periodic() && t1_ - t0_ >= (c_.range().max - c_.range().min) * (1.0 - kPeriodSlack);
+        const bool joinedRun = closedTurn && firstDeep > 0 && firstDeep < n && lastDeep < n;
         if (firstDeep < n) {
-            if (firstDeep > 0) addRun(0, firstDeep);  // the curve starts on the surface
+            if (firstDeep > 0 && !joinedRun)
+                addRun(0, firstDeep);  // the curve starts on the surface
             std::size_t a = firstDeep;
             while (true) {
                 std::size_t b = a + 1;
                 while (b < n && shallow(b)) ++b;
                 if (b >= n) {
-                    if (a + 1 < n) addRun(a + 1, n);  // and ends on it
+                    if (a + 1 < n && !joinedRun) addRun(a + 1, n);  // and ends on it
                     break;
                 }
                 const bool opposite = (value[a] < 0.0) != (value[b] < 0.0);
@@ -623,23 +645,20 @@ private:
                 }
                 a = b;
             }
+            if (joinedRun) {
+                // The nearest node of the joined run, the end of the range first on a tie.
+                const std::size_t head = nearest(0, firstDeep);
+                const std::size_t tail = nearest(lastDeep, n);
+                const std::size_t pick =
+                    std::abs(value[tail]) < std::abs(value[head]) ? tail : head;
+                const bool sameSide = (value[firstDeep] < 0.0) == (value[lastDeep - 1] < 0.0);
+                found.push_back(
+                    {nodes[pick], sameSide ? Contact::Touching : Contact::Crossing, false});
+                std::stable_sort(found.begin(), found.end(),
+                                 [](const Raw& l, const Raw& r) { return l.t < r.t; });
+            }
         } else if (n == 1) {
             addRun(0, 1);  // a single parameter, on the surface
-        }
-
-        // A closed range's two ends are one point, and the curve goes on through it: it crosses
-        // the surface there if the distance has opposite signs either side, and touches otherwise.
-        const bool closedTurn =
-            c_.periodic() && t1_ - t0_ >= (c_.range().max - c_.range().min) * (1.0 - kPeriodSlack);
-        if (closedTurn && found.size() > 1 && found.front().atEnd && found.back().atEnd &&
-            found.front().t == t0_ && found.back().t == t1_) {
-            std::size_t lastDeep = n;
-            while (lastDeep > 0 && shallow(lastDeep - 1)) --lastDeep;
-            if (firstDeep < n && lastDeep > 0) {
-                const bool sameSide = (value[firstDeep] < 0.0) == (value[lastDeep - 1] < 0.0);
-                found.front().contact = sameSide ? Contact::Touching : Contact::Crossing;
-            }
-            found.pop_back();
         }
 
         for (const Raw& r : found) addPoint(r);
@@ -702,7 +721,149 @@ private:
                     stretches.emplace_back(begin, end);
             }
         }
-        for (const auto& st : stretches) addStretch(st.first, st.second, tolerance);
+        for (const auto& st : stretches) splitStretch(st.first, st.second, tolerance);
+    }
+
+    /// The parameters of the curve at t, continuous with @p ref: in a periodic direction the
+    /// value nearest to it, not reduced into the window.
+    bool continuousAt(double t, const Vec2& ref, Vec2& out) const {
+        out = placer_.raw(c_.evaluate(t));
+        if (!std::isfinite(out.x) || !std::isfinite(out.y)) return false;
+        if (placer_.periodicU()) {
+            out.x += placer_.periodOfU() * std::round((ref.x - out.x) / placer_.periodOfU());
+        }
+        if (placer_.periodicV()) {
+            out.y += placer_.periodOfV() * std::round((ref.y - out.y) / placer_.periodOfV());
+        }
+        return true;
+    }
+
+    /// Which way a continuous parameter has left the box in a periodic direction: -1 below, +1
+    /// above, 0 not at all (a direction that does not close is cut by the box test instead).
+    int leftU(const Vec2& uv) const {
+        if (!placer_.periodicU()) return 0;
+        const double r = Placer::rounding(box_.u);
+        return uv.x < box_.u.min - r ? -1 : (uv.x > box_.u.max + r ? 1 : 0);
+    }
+    int leftV(const Vec2& uv) const {
+        if (!placer_.periodicV()) return 0;
+        const double r = Placer::rounding(box_.v);
+        return uv.y < box_.v.min - r ? -1 : (uv.y > box_.v.max + r ? 1 : 0);
+    }
+
+    /// Cuts a stretch (inside the box once reduced by the period) where its continuous u or v
+    /// passes the box's edge, and where it passes through a pole or an apex: a pcurve is
+    /// continuous and must not leave the box, and the reduced point does not tell where it would.
+    void splitStretch(double a, double b, double tolerance) {
+        Vec2 ref;
+        if (!placer_.placeExactly(c_.evaluate(a), ref)) {
+            addStretch(a, b, tolerance);
+            return;
+        }
+        std::vector<std::pair<double, double>> pieces;
+        double begin = a;
+        double prevT = a;
+        Vec2 prev = ref;
+        for (int i = 1; i <= kClipSamples; ++i) {
+            const double t = i == kClipSamples ? b : a + (b - a) * i / kClipSamples;
+            for (int guard = 0; guard < kMaxCutsPerStep; ++guard) {
+                Vec2 cur;
+                if (!continuousAt(t, prev, cur)) break;
+                // Through a pole: u jumps by half a turn or so between two samples, and the
+                // speed in u is zero between them.
+                if (placer_.periodicU() &&
+                    std::abs(cur.x - prev.x) > placer_.periodOfU() / kPoleJumpDivisor) {
+                    const double tp = leastSpeedU(prevT, t);
+                    if (placer_.speedU(placer_.raw(c_.evaluate(tp))) <= tol_.linear) {
+                        pieces.emplace_back(begin, tp);
+                        begin = tp;
+                        prevT = t;
+                        if (!placer_.placeExactly(c_.evaluate(t), prev)) return;
+                        break;
+                    }
+                }
+                const int lu = leftU(cur);
+                const int lv = leftV(cur);
+                if (lu == 0 && lv == 0) {
+                    prev = cur;
+                    prevT = t;
+                    break;
+                }
+                // The edge between the last sample and this one, and on from there a period over.
+                double inside = prevT;
+                double outside = t;
+                for (int k = 0; k < kClipRounds; ++k) {
+                    const double mid = 0.5 * (inside + outside);
+                    if (mid <= inside || mid >= outside) break;
+                    Vec2 m;
+                    if (continuousAt(mid, prev, m) && leftU(m) == 0 && leftV(m) == 0) {
+                        inside = mid;
+                    } else {
+                        outside = mid;
+                    }
+                }
+                pieces.emplace_back(begin, inside);
+                begin = inside;
+                Vec2 edgeAt;
+                if (!continuousAt(inside, prev, edgeAt)) return;
+                if (lu != 0) edgeAt.x -= lu * placer_.periodOfU();
+                if (lv != 0) edgeAt.y -= lv * placer_.periodOfV();
+                prev = edgeAt;
+                prevT = inside;
+            }
+        }
+        pieces.emplace_back(begin, b);
+        for (const auto& piece : pieces) {
+            if (piece.second - piece.first > kMinStretch * (1.0 + std::abs(piece.first))) {
+                addStretch(piece.first, piece.second, tolerance);
+            }
+        }
+    }
+
+    /// The parameter in [a, b] where the surface moves least with u (golden section).
+    double leastSpeedU(double a, double b) const {
+        const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
+        const auto speedAt = [&](double t) { return placer_.speedU(placer_.raw(c_.evaluate(t))); };
+        double lo = a;
+        double hi = b;
+        double x1 = hi - golden * (hi - lo);
+        double x2 = lo + golden * (hi - lo);
+        double f1 = speedAt(x1);
+        double f2 = speedAt(x2);
+        for (int i = 0; i < kBisectionRounds && hi - lo > 0.0; ++i) {
+            if (f1 < f2) {
+                hi = x2;
+                x2 = x1;
+                f2 = f1;
+                x1 = hi - golden * (hi - lo);
+                f1 = speedAt(x1);
+            } else {
+                lo = x1;
+                x1 = x2;
+                f1 = f2;
+                x2 = lo + golden * (hi - lo);
+                f2 = speedAt(x2);
+            }
+            if (x1 == x2) break;
+        }
+        return 0.5 * (lo + hi);
+    }
+
+    /// The pcurve lies in the box: at its ends and 64 places between, to the margin of the box's
+    /// edges (tol over the surface's speed) and the rounding of a parameter.
+    bool pcurveInBox(const Pcurve& pc) const {
+        for (int i = 0; i <= kPcurveChecks; ++i) {
+            const double s = pc.start + (pc.end - pc.start) * i / kPcurveChecks;
+            const Vec2 uv = pc.curve->evaluate(s);
+            const Vec2 m = placer_.margins(uv);
+            const double ru = Placer::rounding(box_.u);
+            const double rv = Placer::rounding(box_.v);
+            if (!(uv.x >= box_.u.min - m.x - ru && uv.x <= box_.u.max + m.x + ru &&
+                  uv.y >= box_.v.min - m.y - rv && uv.y <= box_.v.max + m.y + rv)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     void addStretch(double a, double b, double tolerance) {
@@ -735,6 +896,9 @@ private:
             } else {
                 pc.curve = shifted;
             }
+        }
+        if (!pcurveInBox(pc)) {
+            addProblem(out_.problem, where + ": its pcurve leaves the box");
         }
         CurveOnSurface co;
         co.t0 = a;

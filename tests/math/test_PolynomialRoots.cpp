@@ -70,8 +70,7 @@ TEST(PolynomialRoots, ADegreeEightProductOfQuadraticsIsSolved) {
     const std::vector<PolynomialRoot> roots = rootsIn(poly, 0.0, 10.0, 1e-12);
     ASSERT_EQ(roots.size(), expected.size());
     for (std::size_t i = 0; i < roots.size(); ++i) {
-        // The coefficients are rounded to a double: a root moves by that rounding over |p'|.
-        EXPECT_NEAR(roots[i].x, expected[i], 1e-11 * std::max(1.0, expected[i])) << i;
+        EXPECT_NEAR(roots[i].x, expected[i], 1e-12) << i;
         EXPECT_FALSE(roots[i].multiple) << i;
     }
 }
@@ -127,4 +126,43 @@ TEST(PolynomialRoots, RandomRootsAreAllRecovered) {
             EXPECT_NEAR(found[i].x, roots[i], 1e-8) << "round " << round;
         }
     }
+}
+
+TEST(PolynomialRoots, RootsAtNonDyadicEndsOfTheIntervalAreFound) {
+    // (x - a)(x - b) on [a, b]: both roots are at the ends, which are not exact in binary, so
+    // the polynomial's value there is rounding of the coefficients, found by the compensated
+    // evaluation and not by a conversion whose precision depends on the platform's long double.
+    // Checked once with PolynomialRoots.cpp built with -mlong-double-64 as well (same result).
+    int checked = 0;
+    for (int i = 1; i < 200; ++i) {
+        for (int j = i + 1; j < 200; j += 7) {
+            const double a = i * 0.01;
+            const double b = j * 0.013;
+            if (!(b > a)) continue;
+            const std::vector<double> poly = {a * b, -(a + b), 1.0};
+            const std::vector<PolynomialRoot> roots = rootsIn(poly, a, b, 1e-12);
+            // The coefficients are rounded, so the ends may sit a rounding outside the roots: at
+            // least the roots that are inside are all found, and none is outside.
+            for (const PolynomialRoot& r : roots) {
+                EXPECT_GE(r.x, a);
+                EXPECT_LE(r.x, b);
+                EXPECT_TRUE(std::abs(r.x - a) < 1e-12 || std::abs(r.x - b) < 1e-12)
+                    << a << " " << b;
+            }
+            ++checked;
+            // Which roots of the rounded coefficients are inside [a, b], in extended precision
+            // where the platform has it (where it does not, only the checks above run).
+            if (sizeof(long double) > sizeof(double)) {
+                const long double q = poly[0];  // the rounded coefficients are the polynomial
+                const long double sum = -poly[1];
+                const long double disc = std::sqrt(sum * sum - 4.0L * q);
+                // A root nearer an end than a few units in the last place is not told from it.
+                const long double margin = 4.0L * 2.3e-16L * b;
+                const int expectedInside = ((sum - disc) / 2.0L >= a + margin ? 1 : 0) +
+                                           ((sum + disc) / 2.0L <= b - margin ? 1 : 0);
+                EXPECT_GE(static_cast<int>(roots.size()), expectedInside) << a << " " << b;
+            }
+        }
+    }
+    EXPECT_GT(checked, 500);
 }

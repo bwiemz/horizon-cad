@@ -118,40 +118,45 @@ double polish(const std::vector<double>& p, const std::vector<double>& dp, doubl
     return x;
 }
 
-/// Bernstein coefficients on [0, 1] of q(t) = p(lo + (hi - lo) t), in extended precision so the
-/// conversion's rounding does not decide a sign near a root.
+/// Bernstein coefficients on [0, 1] of q(t) = p(lo + (hi - lo) t). Plain double throughout, so the
+/// same bits come out on every platform (long double is 80 bits on one and 64 on another). The
+/// two end coefficients are the polynomial's values at the ends, evaluated in compensated
+/// arithmetic: a root exactly at an end must not be decided by the rounding of the conversion.
+/// The inner ones only steer the subdivision; every root is polished on the polynomial itself.
 std::vector<double> bernsteinOn(const std::vector<double>& a, double lo, double hi) {
     const std::size_t n = a.size();
     const std::size_t d = n - 1;
-    std::vector<std::vector<long double>> binom(n, std::vector<long double>(n, 0.0L));
+    std::vector<std::vector<double>> binom(n, std::vector<double>(n, 0.0));
     for (std::size_t i = 0; i < n; ++i) {
-        binom[i][0] = 1.0L;
+        binom[i][0] = 1.0;
         for (std::size_t j = 1; j <= i; ++j) {
-            binom[i][j] = binom[i - 1][j - 1] + (j < i ? binom[i - 1][j] : 0.0L);
+            binom[i][j] = binom[i - 1][j - 1] + (j < i ? binom[i - 1][j] : 0.0);
         }
     }
-    const long double length = static_cast<long double>(hi) - static_cast<long double>(lo);
+    const double length = hi - lo;
     // q_j = L^j sum_{i >= j} a_i C(i, j) lo^(i - j)
-    std::vector<long double> q(n, 0.0L);
+    std::vector<double> q(n, 0.0);
     for (std::size_t j = 0; j < n; ++j) {
-        long double sum = 0.0L;
-        long double power = 1.0L;
+        double sum = 0.0;
+        double power = 1.0;
         for (std::size_t i = j; i < n; ++i) {
-            sum += static_cast<long double>(a[i]) * binom[i][j] * power;
-            power *= static_cast<long double>(lo);
+            sum += a[i] * binom[i][j] * power;
+            power *= lo;
         }
-        long double lj = 1.0L;
+        double lj = 1.0;
         for (std::size_t k = 0; k < j; ++k) lj *= length;
         q[j] = sum * lj;
     }
     std::vector<double> b(n);
     for (std::size_t i = 0; i < n; ++i) {
-        long double sum = 0.0L;
+        double sum = 0.0;
         for (std::size_t j = 0; j <= i; ++j) {
             sum += binom[i][j] / binom[d][j] * q[j];
         }
-        b[i] = static_cast<double>(sum);
+        b[i] = sum;
     }
+    b[0] = evaluate(a, lo);
+    b[d] = evaluate(a, hi);
     return b;
 }
 
