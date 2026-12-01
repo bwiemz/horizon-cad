@@ -205,6 +205,14 @@ private:
     /// Whether the curves pass through each other at @p t (a distance within kMeeting of the
     /// tolerance): a root, placed as it is; an extremum is placed only where it can be.
     bool met(double t) const;
+    /// Where a meeting whose nearest approach is @p t is placed, where the separation has no side:
+    /// at @p t where the curves meet there or its extremum can be placed (placeable), else at the
+    /// centre of the run's stretch in the band, from @p edgeA to @p edgeB (bandCentre). Its
+    /// contact is decided at @p t either way (Ruling 28).
+    double placedApproach(double t, double edgeA, double edgeB) const;
+    /// The centre of a stretch of the curve from @p a to @p b in space: its point nearest the
+    /// middle of the two ends, the same point however the curve is parametrised (Ruling 28).
+    double bandCentre(double a, double b) const;
     /// The point of a run [from, to) the range starts (@p end 0) or ends (@p end the last node)
     /// in, where the separation has no side: a crossing at the end where that is the run's
     /// nearest approach (to the rounding), else the nearest approach by unsignedContact.

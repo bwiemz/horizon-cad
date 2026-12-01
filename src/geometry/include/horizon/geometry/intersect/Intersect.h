@@ -161,7 +161,9 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
 /// @p ra and @p rb are the curves' finite parameter ranges (a periodic curve's at most a period,
 /// in a window that may start anywhere: every tA and tB of the result lies in its range's window).
 /// A non-finite or empty range, a periodic curve's range wider than its period, a NURBS's range
-/// past its domain, or an operand that is not finite gives @c problem and nothing else.
+/// past its domain, a curve with no length over its range (a NURBS whose control points there are
+/// one point), or an operand that is not finite gives @c problem and nothing else. (A range of a
+/// single parameter of a curve with length is a point, met or not.)
 ///
 /// The points come in increasing tA, then tB. Each is the middle of the two curves' points, its
 /// @c tolerance the farthest it stands from either. The meeting is decided along one curve, A, by
@@ -175,9 +177,11 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
 ///   back within @p tol.linear, or comes within it without crossing (at the extremum of the
 ///   separation, or at the centre of a stretch too flat to resolve one).
 /// - Curves in no common plane are a distance apart, without side: each stretch within the
-///   tolerance is one point, at their nearest approach, a crossing where their tangents there are
-///   transversal and a touching where they are tangent (curvesTangent, in the library's
-///   CurveCurve.h, gives the one measure, from the angle, the curvatures and the distance).
+///   tolerance is one point, a crossing where their tangents at the nearest approach are
+///   transversal and a touching where they are tangent there (curvesTangent, in the library's
+///   CurveCurve.h, gives the one measure, from the angle, the curvatures and the distance), placed
+///   at that nearest approach, or, where it is too flat to place, at the centre of the stretch in
+///   space (the middle of its two ends: the same point however the curves are parametrised).
 /// Where a range ends within the tolerance of the other curve the meeting is at its end, a
 /// crossing (one side cannot show a touch), unless the curves come nearer inside it: one rule for
 /// either curve's range (B's run there decided with B walking). A whole turn of a closed

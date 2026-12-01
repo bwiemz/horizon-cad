@@ -42,6 +42,7 @@
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
+#include "horizon/math/BoundingBox.h"
 
 namespace hz::geo::intersect {
 
@@ -97,6 +98,20 @@ const NurbsCurve* nurbsOf(const Curve3& c) {
         return ic != nullptr ? ic->fit().get() : nullptr;
     }
     return nullptr;
+}
+
+/// Whether the curve's control net over [r.min, r.max] is one point, to a few units in the last
+/// place of its coordinates: a curve collapsed to a point there.
+bool collapsed(const Curve3& c, Interval r) {
+    try {
+        const std::shared_ptr<NurbsCurve> net = c.toNurbs(r.min, r.max);
+        if (!net) return false;
+        math::BoundingBox box;
+        for (const Vec3& p : net->controlPoints()) box.expand(p);
+        return box.diagonal() <= kPointRounding * (1.0 + largest(box.min()) + largest(box.max()));
+    } catch (const std::exception&) {
+        return false;  // a range toNurbs refuses: the paths say so
+    }
 }
 
 /// The parameter of @p c nearest @p p by Newton's method on (C - p) . C' from @p hint, each step
@@ -374,6 +389,12 @@ bool Pair::validateOperands() {
                 if (!(r.min >= d.min - slack) || !(r.max <= d.max + slack)) {
                     return fail(name + "'s range runs past its domain");
                 }
+                // A NURBS whose control points over its range are one point has no length there:
+                // a problem, as a 2D curve with none is (M1), never a silent empty result. (A
+                // single parameter of a curve with length is a point query, and is answered.)
+                if (r.max > r.min && collapsed(c, r)) {
+                    return fail(name + " has no length over its range");
+                }
                 return true;
             }
         }
@@ -457,6 +478,24 @@ bool Pair::pastEdge(double t) const {
     return outward * off.dot(d.d1) / speed > kPointRounding * (1.0 + largest(d.point));
 }
 
+double Pair::relativeCurvature(double t) const {
+    const double s = footOf(t);
+    const CurveDerivatives da = c_.derivatives(t);
+    const CurveDerivatives db = b_.derivatives(s);
+    const double la = da.d1.length();
+    const double lb = db.d1.length();
+    if (!(la > 0.0) || !(lb > 0.0)) return 0.0;
+    const Vec3 ta = da.d1 * (1.0 / la);
+    const Vec3 tb = db.d1 * (1.0 / lb);
+    // The curvature vectors, and their difference square to A's tangent.
+    const Vec3 ka = (da.d2 - ta * da.d2.dot(ta)) * (1.0 / (la * la));
+    const Vec3 kb = (db.d2 - tb * db.d2.dot(tb)) * (1.0 / (lb * lb));
+    Vec3 k = ka - kb;
+    k = k - ta * k.dot(ta);
+    const double l = k.length();
+    return std::isfinite(l) ? l : 0.0;
+}
+
 Contact Pair::unsignedContact(double t) const {
     const double s = footOf(t);
     const CurveDerivatives da = c_.derivatives(t);
@@ -467,14 +506,9 @@ Contact Pair::unsignedContact(double t) const {
     const Vec3 ta = da.d1 * (1.0 / la);
     const Vec3 tb = db.d1 * (1.0 / lb);
     const double angle = std::atan2(ta.cross(tb).length(), std::abs(ta.dot(tb)));
-    // The curvature vectors, and their difference square to the tangent.
-    const Vec3 ka = (da.d2 - ta * da.d2.dot(ta)) * (1.0 / (la * la));
-    const Vec3 kb = (db.d2 - tb * db.d2.dot(tb)) * (1.0 / (lb * lb));
-    Vec3 k = ka - kb;
-    k = k - ta * k.dot(ta);
     const double distance = (da.point - db.point).length();
-    return curvesTangent(angle, k.length(), distance, tol_.linear) ? Contact::Touching
-                                                                   : Contact::Crossing;
+    return curvesTangent(angle, relativeCurvature(t), distance, tol_.linear) ? Contact::Touching
+                                                                             : Contact::Crossing;
 }
 
 double Pair::slopeNoise(double t) const {
@@ -606,16 +640,22 @@ public:
           targetNurbs_(nurbsOf(a) != nullptr),
           hint_(hintOnA) {}
 
+    /// How the run reaching an end of B's range came out.
+    enum class Outcome {
+        Decided,   ///< by B's own range end
+        EndApart,  ///< the end stands past the tolerance: the run does not reach it
+        Whole,     ///< the run reaches B's other end as well: B lies within the tolerance of A
+        Failed     ///< no deep node, or a separation not finite: the end could not be decided
+    };
+
     /// What the run reaching the end at B's range's max (@p atMax) or min gives, the meeting's
-    /// foot @p inside (NaN for none: the meeting lies at or past the end) among its nodes. False
-    /// where the end stands past the tolerance (the run does not reach it), with @p whole set
-    /// where the run reaches B's other end as well (B lies within the tolerance of A from end to
-    /// end of its range).
-    bool decide(double inside, bool atMax, Raw& out, bool& whole) {
-        whole = false;
+    /// foot @p inside (NaN for none: the meeting lies at or past the end) among its nodes.
+    Outcome decide(double inside, bool atMax, Raw& out) {
         const double e = atMax ? t1_ : t0_;
         const double other = atMax ? t0_ : t1_;
-        if (!(std::abs(sd(e)) <= tol_.linear + separationRounding(e))) return false;
+        const double ve = sd(e);
+        if (!std::isfinite(ve)) return Outcome::Failed;
+        if (!(std::abs(ve) <= tol_.linear + separationRounding(e))) return Outcome::EndApart;
         // The deep node: from the run's inner side, steps doubling away from the end, the first
         // place past the tolerance.
         const bool hasInside = std::isfinite(inside) && (atMax ? inside < e : inside > e);
@@ -633,13 +673,10 @@ public:
                 deep = x;
                 break;
             }
-            if (last) {
-                whole = true;
-                return false;
-            }
+            if (last) return Outcome::Whole;
             step *= 2.0;
         }
-        if (!std::isfinite(deep)) return false;
+        if (!std::isfinite(deep)) return Outcome::Failed;
         std::vector<Node> nodes;
         const auto add = [&](double t) {
             Node node;
@@ -660,10 +697,10 @@ public:
             add(deep);
         }
         for (const Node& node : nodes) {
-            if (!std::isfinite(node.value)) return false;
+            if (!std::isfinite(node.value)) return Outcome::Failed;
         }
         out = endOfRun(nodes, !atMax);
-        return true;
+        return Outcome::Decided;
     }
 
     /// B lies within the tolerance of A over its whole range: an overlap, as a walker B finds it
@@ -684,31 +721,43 @@ private:
 
 }  // namespace
 
-void Pair::handOff(double tA, double inside, bool atMax) {
+void Pair::handOff(double tA, double inside, bool atMax, Contact contact) {
     CurveCurveIntersection scratch;
     EndOfRange end(b_, rb_, c_, {t0_, t1_}, tol_, plane_, scratch, tA);
     Raw r{};
-    bool whole = false;
-    if (end.decide(inside, atMax, r, whole)) {
-        const double tB = std::clamp(r.t, rb_.min, rb_.max);
-        emit(projectOnA(b_.evaluate(tB), tA), tB, r.contact);
-        return;
-    }
-    if (whole) {
-        // As a walker B meets it: B's whole range along A, B's points and overlaps swapped back.
-        end.lies();
-        for (const CurveCurvePoint& p : scratch.points) emit(p.tB, p.tA, p.contact);
-        for (const CurveCurveOverlap& o : scratch.overlaps) {
-            CurveCurveOverlap ov = o;
-            ov.onA = o.onB;
-            ov.onB = o.onA;
-            out_.overlaps.push_back(ov);
+    switch (end.decide(inside, atMax, r)) {
+        case EndOfRange::Outcome::Decided: {
+            const double tB = std::clamp(r.t, rb_.min, rb_.max);
+            emit(projectOnA(b_.evaluate(tB), tA), tB, r.contact);
+            return;
         }
-        if (!scratch.problem.empty()) addProblem(problem_, scratch.problem);
-        return;
+        case EndOfRange::Outcome::Whole:
+            // As a walker B meets it: B's whole range along A, its points and overlaps swapped
+            // back.
+            end.lies();
+            for (const CurveCurvePoint& p : scratch.points) emit(p.tB, p.tA, p.contact);
+            for (const CurveCurveOverlap& o : scratch.overlaps) {
+                CurveCurveOverlap ov = o;
+                ov.onA = o.onB;
+                ov.onB = o.onA;
+                out_.overlaps.push_back(ov);
+            }
+            if (!scratch.problem.empty()) addProblem(problem_, scratch.problem);
+            return;
+        case EndOfRange::Outcome::EndApart:
+            // The run does not reach the end after all: a meeting inside B's range stands as it
+            // was found; one at or past the end is none (B's range ends short of it).
+            if (std::isfinite(inside)) emit(tA, inside, contact);
+            return;
+        case EndOfRange::Outcome::Failed:
+            // Never dropped silently (M3): kept as found where it lies in B's range, and said.
+            addProblem(problem_,
+                       "the meeting at " +
+                           at(tA, std::isfinite(inside) ? inside : (atMax ? rb_.max : rb_.min)) +
+                           " could not be decided at the " + secondName() + " curve's range's end");
+            if (std::isfinite(inside)) emit(tA, inside, contact);
+            return;
     }
-    // The end stands past the tolerance: the run never reaches it. A meeting inside B's range
-    // stays as it was found (the caller emits it); one at or past the end is none.
 }
 
 void Pair::addPoint(const Raw& r) {
@@ -731,7 +780,7 @@ void Pair::addPoint(const Raw& r) {
             const bool maxFirst = rb_.max - tB <= tB - rb_.min;
             for (const bool atMax : {maxFirst, !maxFirst}) {
                 if (runReaches(r.t, tB, atMax ? rb_.max : rb_.min)) {
-                    handOff(r.t, tB, atMax);
+                    handOff(r.t, tB, atMax, r.contact);
                     return;
                 }
             }
@@ -740,11 +789,11 @@ void Pair::addPoint(const Raw& r) {
         }
         case Place::AtMin:
         case Place::PastMin:
-            handOff(r.t, std::numeric_limits<double>::quiet_NaN(), false);
+            handOff(r.t, std::numeric_limits<double>::quiet_NaN(), false, r.contact);
             return;
         case Place::AtMax:
         case Place::PastMax:
-            handOff(r.t, std::numeric_limits<double>::quiet_NaN(), true);
+            handOff(r.t, std::numeric_limits<double>::quiet_NaN(), true, r.contact);
             return;
     }
 }
@@ -913,6 +962,9 @@ constexpr int kSkewSamples = 16;
 /// The finest a closed form in space refines where the curves can come within the tolerance:
 /// this fraction of a near tangency's scale sqrt(tol / kappa).
 constexpr double kClusterDivisions = 32.0;
+/// A relative curvature below this fraction of the curves' own is none: the two keep their
+/// distance there (coaxial circles in parallel planes), and no tangency's scale is to be resolved.
+constexpr double kParallelCurvature = 1e-6;
 /// The most pieces that refinement looks at (about 30 a tangency takes per its 13 levels); past
 /// it, what was found is kept and the problem says so.
 constexpr long kMaxRefinements = 200000;
@@ -1038,17 +1090,31 @@ private:
         };
         merge(grid);
         // Where the two can come within the tolerance, finer, down to a near tangency's own scale
-        // (sqrt(tol / kappa), the spacing of the nearest approaches and the far point between them
-        // that a dip through and back makes): |D'| <= |A'| <= speed, so between t0 and t1 the
-        // distance is at least (D(t0) + D(t1) - speed (t1 - t0)) / 2, and an interval where that is
-        // past the tolerance holds no point of the band.
+        // (sqrt(tol / kappa), kappa the curves' relative curvature there: the spacing of the
+        // nearest approaches and the far point between them that a dip through and back makes):
+        // |D'| <= |A'| <= speed, so between t0 and t1 the distance is at least
+        // (D(t0) + D(t1) - speed (t1 - t0)) / 2, and an interval where that is past the tolerance
+        // holds no point of the band. Not where every node is in the band already: the touching
+        // rule takes such a range as an overlap first (a circle beside a coaxial one; I4), and two
+        // curves that keep their distance have no tangency to resolve (kappa about 0 there).
+        std::vector<double> dist(grid.size());
+        bool allIn = true;
+        for (std::size_t i = 0; i < grid.size(); ++i) {
+            dist[i] = std::abs(sd(grid[i]));
+            allIn = allIn && dist[i] <= tol_.linear + separationRounding(grid[i]);
+        }
         const double kappa = curvatureBound(c_) + curvatureBound(b_);
         const double speed = speedBound(c_);
-        if (kappa > 0.0 && speed > 0.0 && std::isfinite(kappa) && std::isfinite(speed)) {
-            const double finest = std::sqrt(tol_.linear / kappa) / (kClusterDivisions * speed);
+        if (!allIn && kappa > 0.0 && speed > 0.0 && std::isfinite(kappa) && std::isfinite(speed)) {
+            // The finest a piece about t is cut: by the relative curvature there, at most the
+            // curves' own (a parallel pair, kappa near 0, is not cut).
+            const auto finestAt = [&](double t) {
+                const double local = std::min(relativeCurvature(t), kappa);
+                if (!(local > kParallelCurvature * kappa))
+                    return std::numeric_limits<double>::infinity();
+                return std::sqrt(tol_.linear / local) / (kClusterDivisions * speed);
+            };
             std::vector<std::pair<double, double>> stack;
-            std::vector<double> dist(grid.size());
-            for (std::size_t i = 0; i < grid.size(); ++i) dist[i] = std::abs(sd(grid[i]));
             for (std::size_t i = 0; i + 1 < grid.size(); ++i) {
                 if (std::isfinite(dist[i]) && std::isfinite(dist[i + 1]) &&
                     0.5 * (dist[i] + dist[i + 1] - speed * (grid[i + 1] - grid[i])) <=
@@ -1062,7 +1128,7 @@ private:
                 stack.pop_back();
                 ++pieces;
                 const double mid = 0.5 * (piece.first + piece.second);
-                if (!(piece.second - piece.first > finest) || mid <= piece.first ||
+                if (!(piece.second - piece.first > finestAt(mid)) || mid <= piece.first ||
                     mid >= piece.second) {
                     continue;
                 }
@@ -1077,10 +1143,9 @@ private:
                     stack.emplace_back(mid, piece.second);
             }
             if (pieces >= kMaxRefinements) {
-                addProblem(problem_,
-                           "the closed form's search near the second curve reached its "
-                           "ceiling of " +
-                               std::to_string(kMaxRefinements) + " pieces");
+                addProblem(problem_, "the closed form's search near the " + secondName() +
+                                         " curve reached its ceiling of " +
+                                         std::to_string(kMaxRefinements) + " pieces");
             }
             merge(grid);
         }

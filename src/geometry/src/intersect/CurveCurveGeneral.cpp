@@ -181,6 +181,8 @@ struct SegNode {
     int child[2] = {-1, -1};
     /// Whether the segment (of A) lies within the tolerance along its samples: -1 not yet known.
     int lying = -1;
+    /// The segment of B it was last measured against (on a NURBS B), -1 none.
+    int lyingWith = -1;
     bool ends = false;      ///< its ends are nodes
     bool samples = false;   ///< a lying segment's samples are nodes
     bool extremum = false;  ///< Newton's method has looked for a critical point near it
@@ -324,6 +326,24 @@ private:
             }
         }
         return projectOnB(p, start);
+    }
+
+    /// How far A's point at @p t stands from B's at @p s.
+    double apart(double t, double s) const {
+        const double d = (c_.evaluate(t) - b_.evaluate(s)).length();
+        return std::isfinite(d) ? d : std::numeric_limits<double>::infinity();
+    }
+
+    /// The distance from @p p to B's nearest point about B's segment @p bi: projected from the
+    /// nearest of a few points of the segment widened by its width either way (in B's domain).
+    double nearestAbout(const Vec3& p, int bi) const {
+        const Interval r = segsB_[static_cast<std::size_t>(bi)].seg.range;
+        const double w = r.max - r.min;
+        Interval around{r.min - w, r.max + w};
+        if (bBounded_) {
+            around = {std::max(around.min, bDomain_.min), std::min(around.max, bDomain_.max)};
+        }
+        return (b_.evaluate(footNear(p, around)) - p).length();
     }
 
     double footOf(double t) const override {
@@ -515,7 +535,13 @@ private:
     /// B, from the segment of B it is paired with, each from the one before).
     bool lying(int ai, int bi) {
         SegNode& node = segsA_[static_cast<std::size_t>(ai)];
-        if (node.lying >= 0) return node.lying == 1;
+        // Measured on a NURBS B from the paired segment of B: one that is beside the segment of A
+        // rather than under it reads it apart, so a segment found apart is measured again with
+        // another segment of B.
+        if (node.lying == 1 || (node.lying == 0 && (nurbsB_ == nullptr || node.lyingWith == bi))) {
+            return node.lying == 1;
+        }
+        node.lyingWith = bi;
         const Segment& seg = node.seg;
         std::vector<double> feet;
         bool all = seg.halfAngle < kLyingCone;
@@ -731,21 +757,23 @@ private:
                     b = mid;
                 }
             }
-            addCritical(0.5 * (a + b), h);
+            addCritical(0.5 * (a + b), h, bi);
         }
     }
 
     /// A critical point at @p t (B's nearest point projected from @p hint on a NURBS B) as a node,
     /// where B's point is A's nearest.
-    void addCritical(double t, double hint) {
+    void addCritical(double t, double hint, int bi) {
         const Measured m = separation(t, hint);
         if (!std::isfinite(m.value)) return;
         const Vec3 p = c_.evaluate(t);
         const double distance = (p - b_.evaluate(m.foot)).length();
         if (nurbsB_ != nullptr) {
-            // Against a search over the whole curve: a projection from a far hint can settle on a
-            // critical point of the distance to another part of B.
-            const double global = (p - b_.evaluate(b_.closestParameter(p))).length();
+            // A projection from a far hint can settle on a critical point of the distance to
+            // another part of B: B's point must be as near as B's nearest about the pair's segment
+            // of B and its neighbours (not a search over the whole curve, which on a curve of many
+            // wiggles settles on the wrong one).
+            const double global = nearestAbout(p, bi);
             const double rounding = kResolutionRounding *
                                     (1.0 + std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}));
             if (!(distance <= global + kNearestAgreement * tol_.linear + rounding)) return;
@@ -839,20 +867,38 @@ private:
                 if (f.hasFoot) feet_.emplace_back(f.t, f.foot);
             }
         }
+        std::vector<Measured> measured(kept.size());
+        for (std::size_t i = 0; i < kept.size(); ++i) {
+            const Found& f = kept[i];
+            measured[i] = separation(f.t, f.hasFoot ? f.foot : hintFor(f.t));
+        }
+        if (nurbsB_ != nullptr) {
+            // Never trust a far foot: a node's nearest point came from the first pair that
+            // finished it, whose segment of B may be beside the curve rather than under it (a
+            // node of a curve within half a tolerance of B read 0.7 apart). Each is projected
+            // again from its neighbours' feet, forwards then back, and the nearest point of B
+            // kept: within a run the neighbours' feet are a hair away.
+            const auto nearer = [&](std::size_t i, double hint) {
+                const Measured m = separation(kept[i].t, hint);
+                if (apart(kept[i].t, m.foot) < apart(kept[i].t, measured[i].foot)) measured[i] = m;
+            };
+            for (std::size_t i = 1; i < kept.size(); ++i) nearer(i, measured[i - 1].foot);
+            for (std::size_t i = kept.size(); i-- > 1;) nearer(i - 1, measured[i].foot);
+        }
         std::vector<Node> out;
         out.reserve(kept.size());
         std::vector<std::pair<double, double>> measuredFeet;
-        for (const Found& f : kept) {
+        for (std::size_t i = 0; i < kept.size(); ++i) {
+            const Found& f = kept[i];
             Node n;
             n.t = f.t;
-            const Measured m = separation(f.t, f.hasFoot ? f.foot : hintFor(f.t));
-            n.value = m.value;
+            n.value = measured[i].value;
             n.critical = f.critical;
             n.crossing = f.crossing;
             n.transversal = f.transversal;
             n.lying = f.lying;
             out.push_back(n);
-            if (nurbsB_ != nullptr) measuredFeet.emplace_back(f.t, m.foot);
+            if (nurbsB_ != nullptr) measuredFeet.emplace_back(f.t, measured[i].foot);
         }
         if (nurbsB_ != nullptr) feet_ = std::move(measuredFeet);
         // Between two neighbours within the tolerance, a probe for the separation leaving it.

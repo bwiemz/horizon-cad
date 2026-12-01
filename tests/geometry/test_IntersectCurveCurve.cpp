@@ -1292,6 +1292,297 @@ TEST(CurveCurve, SwappingTheCurvesNeverChangesTheResult) {
     EXPECT_GT(compared, 1000);
 }
 
+// ---- Review round 1
+// ------------------------------------------------------------------------------
+
+namespace {
+
+/// Two circles in planes @p angleDeg apart, tangent at a point; B moved by @p k tolerances along
+/// u = cos(phi) dk + sin(phi) w, dk their relative curvature's direction and w square to it and
+/// the tangent. With phi > 0 the two nearest approaches stand k sin(phi) apart and the distance
+/// between them, at the point of tangency, is k: past the tolerance (k > 1) they are two runs.
+struct SpaceDip {
+    std::shared_ptr<const Curve3> a, b;
+    Vec3 contact;
+};
+
+SpaceDip spaceDip(double angleDeg, double phiDeg, double k, double tol, bool ellipses = false,
+                  double circleB = 1.7) {
+    const Vec3 p{0.3, -0.2, 0.5};
+    const Vec3 t = Vec3{1.0, 0.4, -0.3} * (1.0 / Vec3{1.0, 0.4, -0.3}.length());
+    const auto perp = [&](Vec3 v) {
+        v = v - t * v.dot(t);
+        return v * (1.0 / v.length());
+    };
+    const Vec3 na = perp({0.0, 0.0, 1.0});
+    const Vec3 w = t.cross(na);
+    const double ang = angleDeg * kPi / 180.0;
+    const Vec3 nb = na * std::cos(ang) + w * std::sin(ang);
+    // A circle (radius r) or an ellipse (semi-axes a, b, met at its major vertex: curvature a/b^2),
+    // its centre r (or a) along its normal from the point of tangency.
+    const double ra = ellipses ? 1.2 : 1.0;
+    const double rb = ellipses ? 2.0 : circleB;
+    const double ka = ellipses ? 1.2 / (0.8 * 0.8) : 1.0 / ra;
+    const double kb = ellipses ? 2.0 / (1.4 * 1.4) : 1.0 / rb;
+    const Vec3 dk = na * ka - nb * kb;
+    const Vec3 dkh = dk * (1.0 / dk.length());
+    const Vec3 side = t.cross(dkh);
+    const double phi = phiDeg * kPi / 180.0;
+    const Vec3 u = dkh * std::cos(phi) + side * std::sin(phi);
+    SpaceDip d;
+    Frame fa;
+    fa.origin = p + na * ra;
+    fa.x = na * -1.0;
+    fa.y = t;
+    fa.z = fa.x.cross(fa.y);
+    d.a = ellipses ? std::shared_ptr<const Curve3>(std::make_shared<EllipseCurve>(fa, ra, 0.8))
+                   : std::make_shared<CircleCurve>(fa, ra);
+    Frame fb;
+    fb.origin = p + nb * rb + u * (k * tol);
+    fb.x = nb * -1.0;
+    fb.y = t;
+    fb.z = fb.x.cross(fb.y);
+    d.b = ellipses ? std::shared_ptr<const Curve3>(std::make_shared<EllipseCurve>(fb, rb, 1.4))
+                   : std::make_shared<CircleCurve>(fb, rb);
+    d.contact = p;
+    return d;
+}
+
+}  // namespace
+
+TEST(CurveCurve, ADipJustPastTheToleranceInSpaceIsTwoCrossings) {
+    // Review round 1, I1 (pdip): the contact of a meeting in space is decided at its nearest
+    // approach. Two nearest approaches k sin(phi) apart, the distance k between them: k <= 0.9 is
+    // one run, one Touching; k >= 1.05 two runs, each a Crossing (the coplanar dip just past the
+    // tolerance gives two Crossings too). Typed on both paths, and each circle as a NURBS.
+    const ModelTolerance tol;
+    for (const double angle : {30.0, 90.0}) {
+        for (const double phi : {2.0, 10.0, 30.0}) {
+            for (const double k : {0.5, 0.9, 1.05, 1.2}) {
+                const SpaceDip d = spaceDip(angle, phi, k, tol.linear);
+                const Interval ra{-1.0, 1.0};
+                const Interval rb{-1.3, 2.9};
+                const auto an = std::shared_ptr<const Curve3>(d.a->toNurbs(ra.min, ra.max));
+                const auto bn = std::shared_ptr<const Curve3>(d.b->toNurbs(rb.min, rb.max));
+                const std::string what = "angle " + std::to_string(angle) + " phi " +
+                                         std::to_string(phi) + " k " + std::to_string(k);
+                const CurveCurveIntersection results[] = {
+                    intersect(*d.a, ra, *d.b, rb, tol),
+                    intersect(*d.a, ra, *d.b, rb, tol, generalOnly()),
+                    intersect(*an, ra, *d.b, rb, tol), intersect(*d.a, ra, *bn, rb, tol)};
+                for (const auto& r : results) {
+                    ASSERT_TRUE(r.problem.empty()) << what << ": " << r.problem;
+                    if (k < 1.0) {
+                        ASSERT_EQ(r.points.size(), 1u) << what;
+                        EXPECT_EQ(r.points[0].contact, Contact::Touching) << what;
+                    } else {
+                        ASSERT_EQ(r.points.size(), 2u) << what;
+                        for (const auto& p : r.points)
+                            EXPECT_EQ(p.contact, Contact::Crossing) << what;
+                    }
+                    for (const auto& p : r.points) EXPECT_LE(p.tolerance, tol.linear) << what;
+                }
+                for (std::size_t i = 1; i < 4; ++i) {
+                    ASSERT_EQ(results[i].points.size(), results[0].points.size()) << what;
+                    for (std::size_t j = 0; j < results[0].points.size(); ++j) {
+                        EXPECT_LE(
+                            (results[i].points[j].point - results[0].points[j].point).length(),
+                            tol.linear)
+                            << what << " path " << i;
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST(CurveCurve, ADipLiftedOutOfItsPlaneKeepsItsContact) {
+    // Review round 1, I1 (plift): a line cutting a circle k tolerances deep, then lifted out of the
+    // circle's plane by h tolerances (past a thousandth of the tolerance it is in no common plane
+    // with it, and the distance has no side). The geometry moves by h tolerances, so the answer
+    // follows the runs: 1.1 deep, two runs at every lift (two Crossings); 0.5 deep, one run (one
+    // Touching) while the distance at the dip's bottom, sqrt(0.25 + h^2), is within the tolerance,
+    // two runs (two Crossings) once it is not (h = 0.9).
+    const ModelTolerance tol;
+    const Frame f = tilted();
+    const double r = 1.3;
+    const CircleCurve circle(f, r);
+    struct Case {
+        double k, h;
+        int points;
+        Contact contact;
+    };
+    for (const Case& c :
+         {Case{1.1, 0.0, 2, Contact::Crossing}, Case{1.1, 5e-4, 2, Contact::Crossing},
+          Case{1.1, 2e-3, 2, Contact::Crossing}, Case{1.1, 0.01, 2, Contact::Crossing},
+          Case{1.1, 0.1, 2, Contact::Crossing}, Case{1.1, 0.3, 2, Contact::Crossing},
+          Case{1.1, 0.6, 2, Contact::Crossing}, Case{0.5, 0.0, 1, Contact::Touching},
+          Case{0.5, 2e-3, 1, Contact::Touching}, Case{0.5, 0.1, 1, Contact::Touching},
+          Case{0.5, 0.6, 1, Contact::Touching}, Case{0.5, 0.9, 2, Contact::Crossing}}) {
+        const LineCurve line(f.origin + f.y * (r - c.k * tol.linear) + f.z * (c.h * tol.linear),
+                             f.x);
+        const std::string what = "k " + std::to_string(c.k) + " h " + std::to_string(c.h);
+        for (const Options& o : {Options{}, generalOnly()}) {
+            const CurveCurveIntersection res =
+                intersect(line, {-2.0, 2.0}, circle, {0.0, kTwoPi}, tol, o);
+            ASSERT_TRUE(res.problem.empty()) << what << ": " << res.problem;
+            ASSERT_EQ(static_cast<int>(res.points.size()), c.points) << what;
+            for (const auto& p : res.points) {
+                EXPECT_EQ(p.contact, c.contact) << what;
+                EXPECT_LE(p.tolerance, tol.linear) << what;
+            }
+        }
+    }
+}
+
+TEST(CurveCurve, ATouchingInSpaceIsTheSamePointHoweverACurveIsParametrised) {
+    // Review round 1, I2 (ps family 1): where a touching's extremum cannot be placed, it is met at
+    // the centre of its stretch in the band in space (the middle of the band's edge points), not at
+    // the middle of the walker's parameters there: each circle replaced by its NURBS form (another
+    // parameter over the same points) meets the other at the same point, within the tolerance.
+    const ModelTolerance tol;
+    // Circles, ellipses, and two circles of nearly one curvature in nearly parallel planes (radii 1
+    // and 1.05, 3 degrees apart: a long band, 3.4e-3 at half a tolerance, where the parameters'
+    // middle and the middle in space part by many tolerances).
+    for (const int shapes : {0, 1, 2}) {
+        for (const double angle : shapes == 2 ? std::vector<double>{3.0}
+                                              : std::vector<double>{30.0, 60.0, 90.0, 120.0}) {
+            for (const double phi : {10.0, 30.0, 60.0}) {
+                for (const double k : {0.5, 0.9}) {
+                    const bool ellipses = shapes == 1;
+                    const SpaceDip d =
+                        spaceDip(angle, phi, k, tol.linear, ellipses, shapes == 2 ? 1.05 : 1.7);
+                    const Interval ra{-1.3, 2.9};
+                    const Interval rb{-2.1, 1.7};
+                    const auto an = std::shared_ptr<const Curve3>(d.a->toNurbs(ra.min, ra.max));
+                    const auto bn = std::shared_ptr<const Curve3>(d.b->toNurbs(rb.min, rb.max));
+                    const std::string what = "angle " + std::to_string(angle) + " phi " +
+                                             std::to_string(phi) + " k " + std::to_string(k);
+                    const CurveCurveIntersection typed = intersect(*d.a, ra, *d.b, rb, tol);
+                    ASSERT_EQ(typed.points.size(), 1u) << what;
+                    EXPECT_EQ(typed.points[0].contact, Contact::Touching) << what;
+                    for (const CurveCurveIntersection& r :
+                         {intersect(*an, ra, *d.b, rb, tol), intersect(*d.a, ra, *bn, rb, tol),
+                          intersect(*an, ra, *bn, rb, tol)}) {
+                        ASSERT_EQ(r.points.size(), 1u) << what;
+                        EXPECT_EQ(r.points[0].contact, Contact::Touching) << what;
+                        EXPECT_LE((r.points[0].point - typed.points[0].point).length(), tol.linear)
+                            << what
+                            << (shapes == 1 ? " (ellipses)" : (shapes == 2 ? " (near)" : ""));
+                    }
+                }
+            }
+        }
+    }
+}
+
+namespace {
+
+/// A cubic NURBS of @p n control points evenly along x, their heights (and depths, out of a
+/// plane) seeded.
+std::shared_ptr<NurbsCurve> wigglyCurve(std::mt19937& rng, int n, bool planar) {
+    const hz::test::Uniform u(-1.0, 1.0);
+    std::vector<Vec3> pts;
+    std::vector<double> weights;
+    for (int i = 0; i < n; ++i) {
+        const double y = u(rng);
+        const double z = u(rng);
+        pts.push_back({4.0 * i / (n - 1), y, planar ? 0.0 : z});
+        weights.push_back(1.0);
+    }
+    std::vector<double> knots(4, 0.0);
+    for (int i = 1; i < n - 3; ++i) knots.push_back(static_cast<double>(i) / (n - 3));
+    knots.insert(knots.end(), 4, 1.0);
+    return std::make_shared<NurbsCurve>(pts, weights, knots, 3);
+}
+
+}  // namespace
+
+TEST(CurveCurve, ANurbsAgainstANearlyCoincidentCopyIsOneOverlap) {
+    // Review round 1, I3 (pdup): a wiggly NURBS of 20 or 50 control points against its own copy
+    // moved half a tolerance: within the tolerance all along, one overlap of the whole of both, on
+    // every path. (A node measured from a far nearest point once read 0.7 apart and split it.)
+    const ModelTolerance tol;
+    std::mt19937 rng(5u);
+    for (const int n : {20, 50}) {
+        for (const bool planar : {true, false}) {
+            const auto a = wigglyCurve(rng, n, planar);
+            for (const Vec3& dir :
+                 {Vec3{0.0, 1.0, 0.0}, Vec3{0.6, 0.8, 0.0}, Vec3{0.0, 0.6, 0.8}}) {
+                if (planar && dir.z != 0.0) continue;
+                std::vector<Vec3> pts = a->controlPoints();
+                for (Vec3& q : pts) q = q + dir * (0.5 * tol.linear);
+                const NurbsCurve b(pts, a->weights(), a->knots(), a->degree());
+                const std::string what = "n " + std::to_string(n) +
+                                         (planar ? " planar" : " space") + " dir " +
+                                         std::to_string(dir.x) + "," + std::to_string(dir.y) + "," +
+                                         std::to_string(dir.z);
+                const CurveCurveIntersection r = intersect(*a, {0.0, 1.0}, b, {0.0, 1.0}, tol);
+                EXPECT_TRUE(r.problem.empty()) << what << ": " << r.problem;
+                EXPECT_TRUE(r.points.empty()) << what << ": " << r.points.size() << " points";
+                ASSERT_EQ(r.overlaps.size(), 1u) << what;
+                EXPECT_NEAR(r.overlaps[0].onA.min, 0.0, 1e-6) << what;
+                EXPECT_NEAR(r.overlaps[0].onA.max, 1.0, 1e-6) << what;
+                EXPECT_NEAR(r.overlaps[0].onB.min, 0.0, 1e-6) << what;
+                EXPECT_NEAR(r.overlaps[0].onB.max, 1.0, 1e-6) << what;
+                EXPECT_TRUE(r.overlaps[0].sameDirection) << what;
+                EXPECT_LE(r.overlaps[0].tolerance, tol.linear) << what;
+            }
+        }
+    }
+}
+
+TEST(CurveCurve, CoaxialCirclesWithinTheToleranceAreOneOverlap) {
+    // Review round 1, I4 (pcoax): two circles about one axis, in parallel planes a little apart,
+    // their radii equal or 0.3 tol apart: within the tolerance all along, one overlap and no
+    // problem (the closed form once refined everywhere and reached its ceiling).
+    const ModelTolerance tol;
+    const Frame f = Frame::fromAxis({0.3, 0.1, -0.2}, Vec3{0.1, 0.2, 1.0}, {1.0, 0.0, 0.0});
+    for (const double radius : {1.0, 10.0}) {
+        for (const double lift : {2e-3, 0.5, 0.9}) {
+            for (const double dr : {0.0, 0.3}) {
+                for (const double window : {kTwoPi, 1.0}) {
+                    const CircleCurve a(f, radius);
+                    Frame g = f;
+                    g.origin = f.origin + f.z * (lift * tol.linear);
+                    const CircleCurve b(g, radius + dr * tol.linear);
+                    const std::string what = "radius " + std::to_string(radius) + " lift " +
+                                             std::to_string(lift) + " dr " + std::to_string(dr) +
+                                             " window " + std::to_string(window);
+                    for (const Options& o : {Options{}, generalOnly()}) {
+                        const CurveCurveIntersection r =
+                            intersect(a, {0.0, window}, b, {0.0, kTwoPi}, tol, o);
+                        EXPECT_TRUE(r.problem.empty()) << what << ": " << r.problem;
+                        EXPECT_TRUE(r.points.empty()) << what;
+                        ASSERT_EQ(r.overlaps.size(), 1u) << what;
+                        EXPECT_NEAR(r.overlaps[0].onA.min, 0.0, 1e-9) << what;
+                        EXPECT_NEAR(r.overlaps[0].onA.max, window, 1e-9) << what;
+                        EXPECT_LE(r.overlaps[0].tolerance, tol.linear) << what;
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST(CurveCurve, ACurveWithNoLengthIsAProblem) {
+    // Review round 1, M1 (pov): a NURBS whose control points are one point has no length over its
+    // range; it is a problem in 3D as in 2D, whichever argument it is, never a silent empty result.
+    const ModelTolerance tol;
+    const Vec3 at{0.4, 0.4, 0.4};
+    const NurbsCurve point({at, at, at, at}, {1, 1, 1, 1}, {0, 0, 0, 0, 1, 1, 1, 1}, 3);
+    const LineCurve through({0.0, 0.0, 0.0}, Vec3{1.0, 1.0, 1.0});
+    for (const Options& o : {Options{}, generalOnly()}) {
+        EXPECT_FALSE(intersect(point, {0.0, 1.0}, through, {0.0, 3.0}, tol, o).problem.empty());
+        EXPECT_FALSE(intersect(through, {0.0, 3.0}, point, {0.0, 1.0}, tol, o).problem.empty());
+        EXPECT_FALSE(intersect(point, {0.0, 1.0}, point, {0.0, 1.0}, tol, o).problem.empty());
+    }
+    // A single parameter of a curve with length is a point, not a problem: it is met or not.
+    const CurveCurveIntersection one =
+        intersect(through, {1.0, 1.0}, LineCurve(at, {1.0, 0.0, 0.0}), {-1.0, 1.0}, tol);
+    EXPECT_TRUE(one.problem.empty()) << one.problem;
+}
+
 // ---- What it cannot do, and hostile inputs
 // -------------------------------------------------------
 

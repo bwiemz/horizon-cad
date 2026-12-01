@@ -90,6 +90,9 @@ protected:
     bool unsignedSeparation() const override { return !plane_.coplanar; }
     Contact unsignedContact(double t) const override;
     double slopeNoise(double t) const override;
+    /// The length of the difference of the two curves' curvature vectors square to A's tangent, at
+    /// A's point at @p t and its nearest point on B: what curvesTangent weighs the angle by.
+    double relativeCurvature(double t) const;
     void addPoint(const Raw& r) override;
     void overlap(double a, double b, double tolerance) override;
 
@@ -153,8 +156,9 @@ private:
     bool runReaches(double tA, double s, double e) const;
     /// The meeting of a run that reaches the end at B's range's max (@p atMax) or min, decided as
     /// B's own range end (EndOfRange: TouchingRule::endOfRun with B walking), @p inside the
-    /// meeting's point on B where it lies inside B's range (NaN where at or past the end).
-    void handOff(double tA, double inside, bool atMax);
+    /// meeting's point on B where it lies inside B's range (NaN where at or past the end), @p
+    /// contact the walker's for it (kept where the end does not decide it).
+    void handOff(double tA, double inside, bool atMax, Contact contact);
     /// The point (A's at @p tA and B's at @p tB, the middle of the two) with @p contact.
     void emit(double tA, double tB, Contact contact);
     /// B's parameter at @p t of an overlap's stretch, continuous along it (round a periodic B,

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace hz::geo::intersect::detail {
@@ -573,7 +574,10 @@ void TouchingRule::generalRuns(const std::vector<Node>& nodes, const std::vector
 // the tolerance being a meeting (zero: two curves that pass through each other twice in a run, a
 // dip through and back, are met at the middle of the two); where that extremum cannot be placed
 // (placeable: a contact too flat to resolve, as a near miss square to the curves' relative
-// curvature is), at the centre of the run's stretch in the band. Where the range starts or ends
+// curvature is), at the centre of the run's stretch in the band, the middle in space of its two
+// ends (bandCentre: the same point however a curve is parametrised). Its contact is decided at
+// the nearest approach itself (Ruling 28), where the curves are nearest, not where the point is
+// placed: at the band's centre their tangents stand nearer parallel. Where the range starts or ends
 // in the run, the meeting is at the range's end, a crossing (Ruling 11: one side cannot show a
 // touch), unless the run comes nearer inside the range by more than the rounding. A closed turn's
 // run across its seam is the inner run it is. On the general path a run that lies flat along the
@@ -588,11 +592,9 @@ void TouchingRule::unsignedRuns(const std::vector<Node>& nodes, const std::vecto
     // The point of the inner run of `ns` between its deep nodes a and b, if it has one.
     const auto inner = [&](const std::vector<Node>& ns, std::size_t a, std::size_t b, Raw& r) {
         if (b == a + 1) return false;
-        double t = nearestApproach(ns, a + 1, b, among);
-        if (!met(t) && !placeable(t)) {
-            t = 0.5 * (bandEdge(ns[a].t, ns[a + 1].t) + bandEdge(ns[b].t, ns[b - 1].t));
-        }
-        r = {t, unsignedContact(t), false};
+        const double t = nearestApproach(ns, a + 1, b, among);
+        r = {placedApproach(t, bandEdge(ns[a].t, ns[a + 1].t), bandEdge(ns[b].t, ns[b - 1].t)),
+             unsignedContact(t), false};
         return true;
     };
     const auto endPoint = [&](std::size_t from, std::size_t to, std::size_t end) {
@@ -682,12 +684,47 @@ TouchingRule::Raw TouchingRule::unsignedEnd(const std::vector<Node>& nodes, std:
     if (!std::isfinite(there) || t == tEnd || nodes[end].value <= there + separationRounding(t)) {
         return {tEnd, Contact::Crossing, true};
     }
-    if (!met(t) && !placeable(t)) {
-        const double edge = end == 0 ? bandEdge(nodes[to].t, nodes[to - 1].t)
-                                     : bandEdge(nodes[from - 1].t, nodes[from].t);
-        t = 0.5 * (tEnd + edge);
+    const double edge = end == 0 ? bandEdge(nodes[to].t, nodes[to - 1].t)
+                                 : bandEdge(nodes[from - 1].t, nodes[from].t);
+    return {placedApproach(t, tEnd, edge), unsignedContact(t), false};
+}
+
+double TouchingRule::placedApproach(double t, double edgeA, double edgeB) const {
+    if (met(t) || placeable(t)) return t;
+    return bandCentre(edgeA, edgeB);
+}
+
+double TouchingRule::bandCentre(double a, double b) const {
+    // The middle in space of the two ends of the stretch, and the curve's point nearest it (golden
+    // section over the stretch: a short arc of a smooth curve, its distance from a point near its
+    // chord's middle unimodal).
+    if (b < a) std::swap(a, b);
+    const Vec3 m = (c_.evaluate(a) + c_.evaluate(b)) * 0.5;
+    const auto dist = [&](double t) { return (c_.evaluate(t) - m).lengthSquared(); };
+    const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
+    double lo = a;
+    double hi = b;
+    double x1 = hi - golden * (hi - lo);
+    double x2 = lo + golden * (hi - lo);
+    double f1 = dist(x1);
+    double f2 = dist(x2);
+    for (int k = 0; k < kBisectionRounds && x2 > x1; ++k) {
+        if (f1 <= f2) {
+            hi = x2;
+            x2 = x1;
+            f2 = f1;
+            x1 = hi - golden * (hi - lo);
+            f1 = dist(x1);
+        } else {
+            lo = x1;
+            x1 = x2;
+            f1 = f2;
+            x2 = lo + golden * (hi - lo);
+            f2 = dist(x2);
+        }
     }
-    return {t, unsignedContact(t), false};
+    const double t = 0.5 * (lo + hi);
+    return std::isfinite(t) ? t : 0.5 * (a + b);
 }
 
 TouchingRule::Raw TouchingRule::endOfRun(const std::vector<Node>& nodes, bool atStart) {
