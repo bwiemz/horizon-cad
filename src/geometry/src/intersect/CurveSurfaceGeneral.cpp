@@ -113,10 +113,6 @@ constexpr int kLyingSamples = 9;
 /// this of one direction (an eighth of a turn): a curve that turns more could leave the band
 /// between them.
 constexpr double kLyingCone = 0.7853981633974483;
-/// Samples, then rounds of golden section, with which a probe looks for the separation leaving
-/// the tolerance between two neighbouring nodes within it.
-constexpr int kProbeSamples = 3;
-constexpr int kProbeRounds = 40;
 /// The grid of points of a patch (along u and along v) the nearest of which a projection onto a
 /// NURBS surface starts from.
 constexpr int kFootGrid = 5;
@@ -982,61 +978,6 @@ private:
             probed.push_back(out[i]);
         }
         return probed;
-    }
-
-    /// Looks for a place between @p a and @p b where |separation| passes the tolerance: a few
-    /// samples, then golden section about the farthest. True with that place as a (non-critical)
-    /// node.
-    bool probe(double a, double b, Node& deep) const {
-        if (!(b - a > kNodeMerge * (1.0 + std::abs(a)))) return false;
-        const auto deepAt = [&](double t) {
-            deep.t = t;
-            deep.value =
-                nurbs_ == nullptr ? separation(t, {}).value : separation(t, hintFor(t)).value;
-            deep.critical = false;
-            deep.crossing = false;
-            return true;
-        };
-        double best = -1.0;
-        int bestK = 0;
-        for (int k = 1; k <= kProbeSamples; ++k) {
-            const double t = a + (b - a) * k / (kProbeSamples + 1);
-            const double v = sd(t);
-            if (!std::isfinite(v)) return false;
-            if (std::abs(v) > tol_.linear) return deepAt(t);
-            if (std::abs(v) > best) {
-                best = std::abs(v);
-                bestK = k;
-            }
-        }
-        // Golden section for the largest |separation| in the bracket about the best sample.
-        const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
-        double lo = a + (b - a) * (bestK - 1) / (kProbeSamples + 1);
-        double hi = a + (b - a) * (bestK + 1) / (kProbeSamples + 1);
-        double x1 = hi - golden * (hi - lo);
-        double x2 = lo + golden * (hi - lo);
-        double f1 = std::abs(sd(x1));
-        double f2 = std::abs(sd(x2));
-        for (int k = 0; k < kProbeRounds; ++k) {
-            if (!std::isfinite(f1) || !std::isfinite(f2)) return false;
-            if (f1 > tol_.linear) return deepAt(x1);
-            if (f2 > tol_.linear) return deepAt(x2);
-            if (!(x2 > x1)) break;
-            if (f1 >= f2) {
-                hi = x2;
-                x2 = x1;
-                f2 = f1;
-                x1 = hi - golden * (hi - lo);
-                f1 = std::abs(sd(x1));
-            } else {
-                lo = x1;
-                x1 = x2;
-                f1 = f2;
-                x2 = lo + golden * (hi - lo);
-                f2 = std::abs(sd(x2));
-            }
-        }
-        return false;
     }
 
     const NurbsSurface* nurbs_;
