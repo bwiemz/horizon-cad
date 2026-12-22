@@ -5,17 +5,17 @@ These are the decisions taken on the owner's behalf while stage 4, the intersect
 Stage 4 was built in two parts: #254 (Tasks 1–4) and #255 (Tasks 5–11, on top of it).
 
 - **Rulings 1–30 (Tasks 1–4).** The ledger they were made in was never committed. The ones below are those the commits and the code's comments state, in their words shortened, by the ledger's numbers. A number that is missing is a ruling neither mentions. Their costs if wrong were in the ledger and are lost with it.
-- **Rulings 31–55 (Tasks 5–11)** and **56–61 (their review)** are given in full.
+- **Rulings 31–55 (Tasks 5–11)** and **56–62 (their review)** are given in full.
 
 **How it was checked.** Tasks 1–4 each went through rounds of review by a second reader, which found real defects in every one. Tasks 5–11 did not: they were checked by the closed forms against the general path, by an oracle that samples the surfaces and knows nothing of either, by sweeps, by the sanitizers and by the fuzzer. A last sweep in Task 11 placed random pairs on round numbers and along the axes, as models have them and random frames do not, so that seams, poles, apexes and edges fall on the intersection. It found most of what Rulings 48 to 55 settle. At `6b7e644`, of 21 607 such pairs not used in the fixes, 16 were refused, each with its reason, most of them of the kinds the spec lists; in 6 the general path gave a tangent plane's line on a cone and the apex as a point besides, where the closed form gives the line; in 6 the oracle asked for a curve that only passes the corner of a sphere's window at its pole (Ruling 55); and no curve was lost in silence. Task 11 recommended a review before stage 5 builds on it.
 
-**The review of Tasks 5–11.** They were then read once more, with fresh eyes, against faces as solids have them rather than whole surfaces. It found twelve defects, some of them wrong answers with nothing said. Each was reproduced and is fixed, with tests (`test_IntersectFaces.cpp`); Rulings 56 to 61 are what the fixes settle. The sweeps had missed them because their boxes were whole surfaces, or cut at random and never exactly at a contact, a crossing or a corner. The defects:
+**The review of Tasks 5–11.** They were then read once more, with fresh eyes, against faces as solids have them rather than whole surfaces. It found twelve defects, some of them wrong answers with nothing said. A thirteenth turned up while the fixes were being checked. Each was reproduced and is fixed, with tests (`test_IntersectFaces.cpp`); Rulings 56 to 62 are what the fixes settle. The sweeps had missed them because their boxes were whole surfaces, or cut at random and never exactly at a contact, a crossing or a corner. The defects:
 
 1. Two cones on one apex lost lines they cross along there.
 2. A pipe that ended just short of a crossing gained a point it does not reach.
 3. A curve that only touches the plane of a box's edge (half a ball cut through its axis) was refused, or cut twice: up to 344 of 400 placements refused and 58 wrong; now none of 8 400.
 4. Subdivision left slivers beside a knot, and ran into its ceiling.
-5. A branch was not followed round a corner of its surface, as a square tube held as one face has. Mended, one random pair of folded sheets and tubes in some 7 000 still lost a small loop or a short piece, with nothing said, and one in 3 000 was refused; that is mended too, and none of 52 000 is refused or differs from the same facets cut by hand.
+5. A branch was not followed round a corner of its surface, as a square tube held as one face has. Mended, one random pair of folded sheets and tubes in some 7 000 still lost a small loop or a short piece, with nothing said, and one in 3 000 was refused; that is mended too, and none of 34 000 is refused or differs from the same facets cut by hand.
 6. Nearly coincident cones gave made-up branches instead of the refusal of Ruling 37.
 7. A narrow shared region was lost, joined to its neighbour or split: 77 of 1 500 random pairs of windows by one path and 212 by the other; now none of 18 000.
 8. Two surfaces that touch at the very edge of a box, or along a short part of a line in its corner, were passed over.
@@ -23,6 +23,7 @@ Stage 4 was built in two parts: #254 (Tasks 1–4) and #255 (Tasks 5–11, on to
 10. A box more than two turns from its surface's own window was searched without all its knots.
 11. A branch that could not be followed out of a pole or an apex was dropped, unsaid.
 12. A branch that starts at a crossing on a seam did not name the point.
+13. A strip a few thousandths wide, held as a B-spline that ends at its edges, and a wider face of the same surface: 40 of 1 500 random pairs were refused and one came back as sharing nothing, with nothing said. Now 6 of 2 000 are refused, for a reason of their own (the spec lists it), and none is wrong.
 
 ## Rulings 1–30, as the commits and the code state them
 
@@ -70,11 +71,12 @@ Stage 4 was built in two parts: #254 (Tasks 1–4) and #255 (Tasks 5–11, on to
 - Ruling 54 (Task 11): a projection onto a B-spline surface that takes many steps counts against the ceiling of the edges' subdivision, every 16 steps of one as a pair, and a search of the whole surface as 16 pairs. Past the ceiling, and 5 000 pairs' work more, a projection takes 8 steps and the result says so. A patch with a needle in it held CI's fuzz build for 59 s — cost if wrong: an edge that runs beside a sharply bent surface for a long way is refused; the hardest ordinary pair known, an apex on another surface's edge, uses a third of it.
 - Ruling 55 (Task 11): a curve that meets a box at one place of its edge only, a corner or a tangency from outside, is not given, as a touching point past an edge is not (Ruling 38). A piece shorter than the tolerance is such a place — cost if wrong: stage 5 must find a face's corner on another face by its vertices, which it has to place anyway.
 
-## Rulings 56–61 (the review of Tasks 5–11)
+## Rulings 56–62 (the review of Tasks 5–11)
 
 - Ruling 56: at an apex both surfaces have, the branches run along the lines their two cones of directions have in common, found in closed form there and not by marching in. Lines the two touch along are left to the touching rules — cost if wrong: two cones on one apex that cross at a very small angle are decided by those rules, and may be refused.
 - Ruling 57: a curve that comes within rounding (64 units in the last place of its size) of the plane of a box's edge, without passing it, is cut there once, and two cuts nearer than the tolerance are one — cost if wrong: a piece of a curve shorter than the tolerance is not told from the corner beside it (Ruling 55).
 - Ruling 58: the regions two boxes on one surface share are found from where their bounds cross, not from a grid, and a region counts where a place a tolerance inside it is shared — cost if wrong: a strip narrower than two tolerances is no region, and stage 5 must take its edges as one.
 - Ruling 59: a branch ends at a corner line of its surface, and the next begins there; the place is not listed as a point, since nothing branches there. A corner is a knot repeated as often as the degree — cost if wrong: stage 5 joins such branches by their ends, as it does at a seam.
 - Ruling 60: two surfaces touch at a point on a box's edge if the bottom of the bowl is in the box, its margin of a tolerance included; whether what the box holds is a bowl or a level stretch is told by the surfaces past the edge. A bottom outside touches nowhere (Ruling 38) — cost if wrong: a box that ends within a tolerance of a contact counts it or not by its margin.
-- Ruling 61: a box that ends one to three tolerances short of a place where branches cross may be refused, with its reason (13 of 216 pipes so placed). Nearer than that it holds the crossing, and farther off it does not — cost if wrong: a Boolean whose faces end so is refused; moved by a few tolerances it is not.
+- Ruling 61: a box that ends one to three tolerances short of a place where branches cross may be refused, with its reason (2 of 216 pipes so placed). Nearer than that it holds the crossing, and farther off it does not — cost if wrong: a Boolean whose faces end so is refused; moved by a few tolerances it is not.
+- Ruling 62: whether two pieces are one surface is told by the places of each that the other reaches: past the end of a surface that does not close there is nothing to compare. And a slope between two pieces that rises over them by no more than rounding leaves of a height (64 units in the last place of the size) is none, so no branch is looked for by it — cost if wrong: two surfaces that cross at an angle that small are refused, with their reason, or taken for one.

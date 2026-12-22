@@ -1123,6 +1123,9 @@ a user can see. Each is several PRs.
    - a curve that crosses itself exactly on the edge of a torus's window, in
      some placements, and one that crosses itself one to three tolerances past
      the end of a face (Ruling 61);
+   - two faces of one surface that end on the same line, where one, all but
+     closed, leaves a gap narrower than a sample of the other's edge (some 3 in
+     1 000 random strips and windows held as B-splines);
    - a patch folded along a curve or shrunk to a point, and anything else that
      reaches a ceiling. The ceilings are about three times what the hardest
      ordinary case takes, or more (Rulings 40 and 54).
@@ -1162,7 +1165,7 @@ a user can see. Each is several PRs.
    Carried to later stages:
    - *Reviewed after it landed:* Tasks 5 to 11, which had gone without the
      second reader Tasks 1 to 4 had, were read once more before stage 5 builds
-     on them. Twelve defects were found and fixed, most of them where a face
+     on them. Thirteen defects were found and fixed, most of them where a face
      ends exactly at a contact, a crossing or a corner; the notes list them.
    - *Stage 5, what a Boolean must do itself:* find the edges two faces share
      where they lie side by side on one surface (Ruling 38); join the branches
