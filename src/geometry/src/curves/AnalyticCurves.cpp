@@ -203,6 +203,14 @@ double EllipseCurve::closestParameter(const math::Vec3& point) const {
     // on an axis has them mirrored; a single start can settle on the vertex between them.
     constexpr size_t kSamples = 64;
     std::vector<double> starts = {std::atan2(py / minor_, px / major_)};
+    // A point nearer the ellipse than a part of its least radius of curvature (its evolute's
+    // distance from it) has one foot within that distance, the one beside the estimate.
+    constexpr double kNearCurve = 1e-2;
+    const double leastRadius =
+        std::min(major_, minor_) * std::min(major_, minor_) / std::max(major_, minor_);
+    if (dist2(starts[0]) <= kNearCurve * leastRadius * kNearCurve * leastRadius) {
+        return wrapAngle(std::fmod(refine(starts[0]), kTwoPi));
+    }
     // Just inside an evolute cusp the vertex is a stationary maximum that Newton cannot leave
     // and the sample spacing can hide the two feet beside it. For a point on an axis the feet
     // are at cos t = a px / (a^2 - b^2) (major axis) and sin t = b py / (b^2 - a^2) (minor

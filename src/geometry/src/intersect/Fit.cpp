@@ -146,15 +146,17 @@ double standOffOf(const Surface& s, const Curve3& c, double t0, double t1) {
     std::vector<double> at;
     std::vector<double> gaps;
     double reach = 0.0;
-    const auto gap = [&](double t) {
-        const auto d = signedDistance(s, c.evaluate(t));
+    const auto off = [&](const Vec3& p) {
+        const auto d = signedDistance(s, p);
         return d ? std::abs(*d) : std::numeric_limits<double>::infinity();
     };
+    const auto gap = [&](double t) { return off(c.evaluate(t)); };
     for (int i = 0; i <= kStandOffSamples; ++i) {
         const double t = i == kStandOffSamples ? t1 : t0 + (t1 - t0) * i / kStandOffSamples;
         at.push_back(t);
-        gaps.push_back(gap(t));
-        reach = std::max(reach, c.evaluate(t).length());
+        const Vec3 p = c.evaluate(t);
+        gaps.push_back(off(p));
+        reach = std::max(reach, p.length());
     }
     return peakOfGap(at, gaps, gap, 16.0 * std::numeric_limits<double>::epsilon() * (1.0 + reach),
                      0.0);
@@ -234,12 +236,17 @@ Pcurve fitPcurve(const Surface& s, const Placer& placer, const UvBox& box, const
         std::pair<Knot<Vec2>, int>& next = ahead.back();
         Knot<Vec2> from = a;
         settlePole(from, next.first);
-        double off = 0.0;
-        for (const double f : kMeasureAt) off = std::max(off, course.off(from, next.first, f));
         full = full || done.size() + ahead.size() >= kMostKnots;
         const double more =
             std::max(done.size() == 1 ? atStart : 0.0, ahead.size() == 1 ? atEnd : 0.0);
-        if (off - standOff <= allowed + more || next.second >= kMaxHalvings || full) {
+        const auto keeps = [&](double off) { return off - standOff <= allowed + more; };
+        const bool last = next.second >= kMaxHalvings || full;
+        double off = 0.0;
+        for (const double f : kMeasureAt) {
+            off = std::max(off, course.off(from, next.first, f));
+            if (!keeps(off) && !last) break;  // halved whatever the rest of it does
+        }
+        if (keeps(off) || last) {
             worst = std::max(worst, off);
             a = from;
             done.push_back(next.first);

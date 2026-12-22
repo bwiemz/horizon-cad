@@ -158,21 +158,45 @@ bool TouchingRule::validateRange() {
 // --- Classifier: the touching rule -----------------------------------------------------------
 
 double TouchingRule::crossing(double a, double b, double va) const {
-    double lo = a;
-    double hi = b;
-    const bool lowNegative = va < 0.0;
-    for (int i = 0; i < kBisectionRounds; ++i) {
-        const double mid = 0.5 * (lo + hi);
-        if (mid <= lo || mid >= hi) break;
-        const double v = sd(mid);
-        if (v == 0.0) return mid;
-        if ((v < 0.0) == lowNegative) {
-            lo = mid;
-        } else {
-            hi = mid;
+    // The bracket is narrowed to two parameters side by side, where bisection alone would end, but
+    // by the secant through its ends' values (Illinois's rule: an end that stays twice counts for
+    // half its value, so that it moves too), each step kept clear of the ends by a few roundings,
+    // so that one from an end on the root passes it. One round in three halves: that bounds the
+    // work where the secant does badly.
+    constexpr int kHalvingEvery = 3;
+    constexpr double kClearOfEnd = 4.0 * std::numeric_limits<double>::epsilon();
+    struct End {
+        double t = 0.0;
+        double value = 0.0;
+        double weight = 1.0;
+    };
+    End lo{a, sd(a)};
+    End hi{b, sd(b)};
+    const bool lowNegative = va < 0.0;  // va may be the side alone
+    int stayed = 0;                     // the end that stayed last: 1 for hi, -1 for lo
+    for (int i = 1; i <= kHalvingEvery * kBisectionRounds; ++i) {
+        const double mid = 0.5 * (lo.t + hi.t);
+        if (mid <= lo.t || mid >= hi.t) break;
+        double t = mid;
+        const double clear = kClearOfEnd * std::max(std::abs(lo.t), std::abs(hi.t));
+        if (i % kHalvingEvery != 0 && hi.t - lo.t > 2.0 * clear) {
+            const double low = lo.value * lo.weight;
+            const double secant = lo.t + (hi.t - lo.t) * (low / (low - hi.value * hi.weight));
+            if (secant >= lo.t && secant <= hi.t) {
+                t = std::clamp(secant, lo.t + clear, hi.t - clear);
+            }
         }
+        const double v = sd(t);
+        if (v == 0.0) return t;
+        const bool low = (v < 0.0) == lowNegative;
+        End& moves = low ? lo : hi;
+        End& stays = low ? hi : lo;
+        const int side = low ? 1 : -1;
+        if (stayed == side) stays.weight *= 0.5;
+        stayed = side;
+        moves = {t, v, 1.0};
     }
-    return std::abs(sd(lo)) <= std::abs(sd(hi)) ? lo : hi;
+    return std::abs(lo.value) <= std::abs(hi.value) ? lo.t : hi.t;
 }
 
 double TouchingRule::bandEdge(double deep, double shallow, double* outside) const {

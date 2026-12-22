@@ -555,16 +555,17 @@ double Classifier::leastSpeedU(double a, double b) const {
 bool pcurveInBox(const Pcurve& pc, const Placer& placer, const UvBox& box) {
     // The pcurve lies in the box: at its ends and 64 places between, to the margin of the box's
     // edges (tol over the surface's speed) and the rounding of a parameter.
+    const double ru = Placer::rounding(box.u);
+    const double rv = Placer::rounding(box.v);
     for (int i = 0; i <= kPcurveChecks; ++i) {
         const double s = pc.start + (pc.end - pc.start) * i / kPcurveChecks;
         const Vec2 uv = pc.curve->evaluate(s);
-        const Vec2 m = placer.margins(uv);
-        const double ru = Placer::rounding(box.u);
-        const double rv = Placer::rounding(box.v);
-        if (!(uv.x >= box.u.min - m.x - ru && uv.x <= box.u.max + m.x + ru &&
-              uv.y >= box.v.min - m.y - rv && uv.y <= box.v.max + m.y + rv)) {
-            return false;
-        }
+        const auto in = [&](const Vec2& m) {
+            return uv.x >= box.u.min - m.x - ru && uv.x <= box.u.max + m.x + ru &&
+                   uv.y >= box.v.min - m.y - rv && uv.y <= box.v.max + m.y + rv;
+        };
+        // The margin, a surface's evaluation, only for a place past an edge.
+        if (!in({0.0, 0.0}) && !in(placer.margins(uv))) return false;
     }
     return true;
 }
