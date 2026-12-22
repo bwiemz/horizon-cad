@@ -8,6 +8,7 @@ add_executable(hz_math_tests
     test_RTree.cpp
     test_Expression.cpp
     test_ExpressionEdgeCases.cpp
+    test_GridCell.cpp
     test_IdCounter.cpp
     test_Units.cpp
     test_Quantity.cpp

@@ -14,6 +14,7 @@
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/BoundingBox.h"
+#include "horizon/math/GridCell.h"
 #include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
 
@@ -974,9 +975,8 @@ GeometryValidator::Issues GeometryValidator::check(const Solid& solid, double to
         std::map<CellKey, std::vector<const Vertex*>> buckets;
         for (const auto& v : solid.vertices()) {
             if (!v.alive) continue;
-            const CellKey k{static_cast<int64_t>(std::floor(v.point.x / cell)),
-                            static_cast<int64_t>(std::floor(v.point.y / cell)),
-                            static_cast<int64_t>(std::floor(v.point.z / cell))};
+            const CellKey k{math::gridCell(v.point.x, cell), math::gridCell(v.point.y, cell),
+                            math::gridCell(v.point.z, cell)};
             // Probe the 27-cell neighbourhood so a pair straddling a cell wall
             // is still found.
             bool matched = false;

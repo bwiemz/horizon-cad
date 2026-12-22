@@ -19,6 +19,10 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **A file with an absurdly large coordinate is read the same everywhere.** A
+  point more than some 10¹² mm out, as a damaged STEP file can hold, overflowed
+  the count that corners are joined by, and what came of it was up to the
+  machine. Such points are now joined, checked and compared as any others.
 - **Auxiliary views on drawing sheets.** Drawing ▸ Add Auxiliary View: click
   a straight edge of a front, top or side view (a slanted face seen edge-on)
   and the part is drawn seen square to it, so that face shows at its true
