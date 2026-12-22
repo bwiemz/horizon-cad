@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -76,8 +77,13 @@ Spot Side::at(const Vec2& uv, const Vec2& towards) const {
     const double dv = uv.y - v;
     if (towards.x < 0.0) u = std::nextafter(u, u - 1.0);
     if (towards.y < 0.0) v = std::nextafter(v, v - 1.0);
-    SurfaceDerivatives d = s_->derivatives(u, v);
-    if (du != 0.0 || dv != 0.0) {
+    SurfaceDerivatives d;
+    std::optional<SurfaceDerivatives> past;
+    if (du != 0.0 || dv != 0.0) past = static_cast<const NurbsSurface&>(*s_).continued(uv.x, uv.y);
+    if (past) {
+        d = *past;
+    } else {
+        d = s_->derivatives(u, v);
         d.point = d.point + d.du * du + d.dv * dv + d.duu * (0.5 * du * du) + d.duv * (du * dv) +
                   d.dvv * (0.5 * dv * dv);
         d.du = d.du + d.duu * du + d.duv * dv;

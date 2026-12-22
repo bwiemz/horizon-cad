@@ -66,6 +66,11 @@ hz_add_fuzz_target(hz_fuzz_triangulate
     CORPUS ${HZ_FUZZ_CORPUS}/triangulate
     LIBS Horizon::Geometry Horizon::Math
 )
+hz_add_fuzz_target(hz_fuzz_intersect
+    SOURCE fuzz_intersect.cpp
+    CORPUS ${HZ_FUZZ_CORPUS}/intersect
+    LIBS Horizon::Geometry Horizon::Math
+)
 
 # Regenerates corpus/ from the current writers (see generate_seeds.cpp).
 add_executable(hz_fuzz_seedgen generate_seeds.cpp)

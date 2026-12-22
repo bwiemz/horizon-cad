@@ -1443,3 +1443,51 @@ TEST(NurbsSurfaceTest, ASearchFarFromTheOriginStopsAtRoundingsWidth) {
     }
     EXPECT_GT(wandered, 0) << "every step of some searches is rounding's";
 }
+
+// Past the end of its domain a surface is continued on its end spans' own polynomials: a part cut
+// inside a span goes on as the whole does.
+TEST(NurbsSurfaceTyped, ContinuedPastAPartsEdgeIsTheWhole) {
+    std::vector<std::vector<Vec3>> pts(6, std::vector<Vec3>(5));
+    std::vector<std::vector<double>> weights(6, std::vector<double>(5));
+    for (int i = 0; i < 6; ++i) {
+        for (int j = 0; j < 5; ++j) {
+            pts[i][j] = {1.0 * i, 1.0 * j, std::sin(1.7 * i + 0.6 * j * j)};
+            weights[i][j] = 1.0 + 0.3 * std::cos(1.0 * i * j);
+        }
+    }
+    const NurbsSurface whole(pts, weights, clampedKnots(6, 3), clampedKnots(5, 2), 3, 2);
+    // The interior knots are 1/3 and 2/3 along u, and along v too: 0.5 lies in a span of each.
+    const auto [left, right] = whole.splitU(0.5);
+    const auto [below, above] = whole.splitV(0.5);
+    const auto expectSame = [&](const NurbsSurface& part, double u, double v) {
+        const auto got = part.continued(u, v);
+        ASSERT_TRUE(got.has_value()) << u << " " << v;
+        const SurfaceDerivatives want = whole.derivatives(u, v);
+        EXPECT_NEAR(got->point.distanceTo(want.point), 0.0, 1e-11) << u << " " << v;
+        EXPECT_NEAR(got->du.distanceTo(want.du), 0.0, 1e-9) << u << " " << v;
+        EXPECT_NEAR(got->dv.distanceTo(want.dv), 0.0, 1e-9) << u << " " << v;
+        EXPECT_NEAR(got->duu.distanceTo(want.duu), 0.0, 1e-7) << u << " " << v;
+        EXPECT_NEAR(got->duv.distanceTo(want.duv), 0.0, 1e-7) << u << " " << v;
+        EXPECT_NEAR(got->dvv.distanceTo(want.dvv), 0.0, 1e-7) << u << " " << v;
+    };
+    for (const double past : {0.0, 0.01, 0.1}) {
+        for (const double along : {0.0, 0.2, 0.45, 1.0}) {
+            expectSame(left, 0.5 + past, along);
+            expectSame(right, 0.5 - past, along);
+            expectSame(below, along, 0.5 + past);
+            expectSame(above, along, 0.5 - past);
+        }
+    }
+    // Inside the domain it is derivatives().
+    EXPECT_EQ(left.continued(0.3, 0.7)->point.distanceTo(left.derivatives(0.3, 0.7).point), 0.0);
+}
+
+// A weight that passes through nothing past the edge leaves no surface to go on with.
+TEST(NurbsSurfaceTyped, ContinuedStopsWhereAWeightVanishes) {
+    const std::vector<std::vector<Vec3>> pts = {{{0, 0, 0}, {0, 1, 0}}, {{1, 0, 0}, {1, 1, 0}}};
+    const std::vector<std::vector<double>> weights = {{1.0, 1.0}, {0.5, 0.5}};
+    const NurbsSurface s(pts, weights, {0, 0, 1, 1}, {0, 0, 1, 1}, 1, 1);
+    EXPECT_TRUE(s.continued(1.9, 0.5).has_value());
+    EXPECT_FALSE(s.continued(2.0, 0.5).has_value());
+    EXPECT_FALSE(s.continued(2.5, 0.5).has_value());
+}

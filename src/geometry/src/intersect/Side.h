@@ -61,9 +61,11 @@ public:
     double tolerance() const { return tol_; }
 
     /// The surface at @p uv. A NURBS surface is continued past the ends of its domain (where it
-    /// does not close) by its second-order expansion there, so that a search near its edge is not
-    /// stopped by it. @p towards, where a component is not zero, takes the derivatives of the side
-    /// of a knot at @p uv it points to.
+    /// does not close) by its end spans' own polynomials (NurbsSurface::continued; by its
+    /// second-order expansion there where it has none), so that a search near its edge is not
+    /// stopped by it, and two parts of one surface side by side are seen to be one. @p towards,
+    /// where a component is not zero, takes the derivatives of the side of a knot at @p uv it
+    /// points to.
     Spot at(const math::Vec2& uv, const math::Vec2& towards = {0.0, 0.0}) const;
     /// The point at @p uv, continued as at() continues it.
     math::Vec3 point(const math::Vec2& uv) const;

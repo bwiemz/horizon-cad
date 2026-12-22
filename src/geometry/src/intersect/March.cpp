@@ -49,6 +49,9 @@ constexpr double kMostTurn = 0.8775825618903728;
 constexpr double kMostBulge = 0.0625;
 /// Two places of both surfaces this fraction of the tolerance apart are one.
 constexpr double kSamePlace = 0.25;
+/// Two places of a branch nearer than this part of the tolerance are one: its cubic between them
+/// would have rounding's derivatives.
+constexpr double kLeastSpan = 0.01;
 /// A leg's cubic may stray in proportion to the sine of the surfaces' angle, down to this: a
 /// curve that far from both stands the sine's part of it farther from where they meet.
 constexpr double kLeastSine = 0.1;
@@ -798,8 +801,27 @@ bool Tracer::onAny(const std::vector<Trace>& traces, const Station& s) const {
     return false;
 }
 
+void Tracer::thin(Trace& t) const {
+    // A march that starts a hair from a box's edge goes to it in a step of rounding's length, and a
+    // cubic over that has no direction at the branch's end. The two ends stay as they are.
+    std::size_t kept = 1;
+    const std::size_t n = t.stations.size();
+    for (std::size_t i = 1; i < n; ++i) {
+        if (t.at[i] - t.at[kept - 1] <= kLeastSpan * tol_) {
+            if (i + 1 < n) continue;
+            if (kept > 1) --kept;
+        }
+        t.at[kept] = t.at[i];
+        t.stations[kept] = t.stations[i];
+        ++kept;
+    }
+    t.at.resize(kept);
+    t.stations.resize(kept);
+}
+
 void Tracer::keep(Trace t) {
     if (t.stations.size() < 2) return;
+    thin(t);
     double far = 0.0;
     double longest = 0.0;
     for (std::size_t i = 0; i < t.stations.size(); ++i) {

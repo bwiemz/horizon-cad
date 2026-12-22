@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "../PortableRandom.h"
 #include "IntersectOracle.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/intersect/Intersect.h"
@@ -133,7 +134,7 @@ inline void expectSame(const SurfaceIntersection& r, const SurfaceIntersection& 
 
 /// A bicubic patch over the unit square scaled to @p side, its heights random.
 inline Face bumps(std::mt19937& random, int n, double side, double height, double lift) {
-    std::uniform_real_distribution<double> h(-height, height);
+    const Uniform h(-height, height);
     std::vector<std::vector<Vec3>> points;
     std::vector<std::vector<double>> weights;
     for (int i = 0; i < n; ++i) {
@@ -171,7 +172,7 @@ public:
 
 private:
     std::mt19937 random_;
-    std::uniform_real_distribution<double> unit_{-1.0, 1.0};
+    Uniform unit_{-1.0, 1.0};
 };
 
 }  // namespace hz::test

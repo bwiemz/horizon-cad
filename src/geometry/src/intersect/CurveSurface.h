@@ -6,6 +6,7 @@
 // (TouchingRule.h) to the separation at those nodes, and cut an overlap to the box in the same
 // code, so that the two cannot part on what a point, a touching or an overlap is.
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,7 @@
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/intersect/Intersect.h"
+#include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
@@ -33,6 +35,11 @@ std::string surfaceProblem(const Surface& s);
 /// periodic direction; empty where it is.
 std::string boxProblem(const Surface& s, const UvBox& box);
 
+/// The foot of a point beside the next (Placer::foot) where none is known yet: not finite.
+inline math::Vec2 noFoot() {
+    return {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+}
+
 /// How a surface's box is met: the (u, v) of a point in the box's own window, or not at all.
 class Placer {
 public:
@@ -46,8 +53,15 @@ public:
     bool placeUv(const math::Vec2& uv, math::Vec2& out) const;
 
     /// As place(), but with only the rounding of the parameters as margin: where a stretch of a
-    /// curve enters or leaves the box, the stretch is cut at the edge itself.
-    bool placeExactly(const math::Vec3& p, math::Vec2& out) const;
+    /// curve enters or leaves the box, the stretch is cut at the edge itself. @p near, where given,
+    /// is as foot()'s.
+    bool placeExactly(const math::Vec3& p, math::Vec2& out, const math::Vec2* near = nullptr) const;
+
+    /// The surface's own parameters of the nearest point, for one of a run of points along the
+    /// surface: on a NURBS surface, projected from @p near, the foot of the point before it, and
+    /// searched for over the whole surface only where that does not come within the tolerance
+    /// (the search costs a hundred times as much). Without @p near, or on any other surface, raw().
+    math::Vec2 foot(const math::Vec3& p, const math::Vec2* near) const;
 
     /// The surface's own parameters of the nearest point (in the surface's window, not the box's).
     math::Vec2 raw(const math::Vec3& p) const { return s_.invert(p); }
@@ -83,6 +97,8 @@ private:
                     double& out);
 
     const Surface& s_;
+    /// The surface, where it is a NURBS surface.
+    const NurbsSurface* nurbs_;
     UvBox box_;
     double tol_;
     bool periodU_ = false, periodV_ = false;
@@ -137,7 +153,9 @@ protected:
     Placer placer_;
 
 private:
-    bool inBox(double t) const;
+    /// Whether the curve is over the box at @p t. @p at: on entry the foot of a point beside it, or
+    /// noFoot(); on return this one's, where it is over the box.
+    bool inBox(double t, math::Vec2& at) const;
     double edge(double outside, double inside) const;
     bool continuousAt(double t, const math::Vec2& ref, math::Vec2& out) const;
     int leftU(const math::Vec2& uv) const;
@@ -149,7 +167,17 @@ private:
 
 /// The general path (CurveSurfaceGeneral.cpp): any curve against any surface, by subdivision of
 /// curve segments against surface patches, Newton's method, the touching rule and overlaps.
+/// @p pairsLeft, where given, is how many pairs of a segment and a patch it may look at, less those
+/// it does; otherwise it has a ceiling of its own.
 void intersectGeneral(const Curve3& c, Interval range, const Surface& s, const UvBox& box,
-                      const math::ModelTolerance& tol, CurveSurfaceIntersection& out);
+                      const math::ModelTolerance& tol, CurveSurfaceIntersection& out,
+                      long* pairsLeft = nullptr);
+
+/// intersect() of a curve and a surface, the general path of it held to @p pairsLeft as above: for
+/// a caller that meets a surface with several curves in one piece of work.
+CurveSurfaceIntersection intersectWithin(const Curve3& c, Interval range,
+                                         std::shared_ptr<const Surface> s, const UvBox& box,
+                                         const math::ModelTolerance& tol, const Options& options,
+                                         long* pairsLeft);
 
 }  // namespace hz::geo::intersect::detail

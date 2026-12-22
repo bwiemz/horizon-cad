@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "Clip.h"
 #include "ClosedCurve.h"
 #include "Implicit.h"
 #include "horizon/geometry/Pcurve.h"
@@ -32,6 +33,7 @@
 #include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
+#include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/SignedDistance.h"
 
 namespace hz::geo::intersect {
@@ -47,6 +49,8 @@ constexpr double kPi = std::numbers::pi;
 
 /// The relative rounding allowed a parameter that is cut at the box's edge.
 constexpr double kParameterRounding = 1e-11;
+/// A NURBS surface's speed in one direction below this part of the other's is a pole's.
+constexpr double kPoleSpeed = 1e-3;
 /// How many cuts one step between two samples may need (a pole and an edge at once).
 constexpr int kMaxCutsPerStep = 4;
 /// Between two samples u jumps by more than a period over this when the curve passes a pole.
@@ -134,7 +138,8 @@ std::shared_ptr<const Curve2D> moved(const Curve2D& c, const Vec2& by) {
 
 // --- Placer ------------------------------------------------------------------------------------
 
-Placer::Placer(const Surface& s, const UvBox& box, double tol) : s_(s), box_(box), tol_(tol) {
+Placer::Placer(const Surface& s, const UvBox& box, double tol)
+    : s_(s), nurbs_(dynamic_cast<const NurbsSurface*>(&s)), box_(box), tol_(tol) {
     periodU_ = s.periodicU();
     periodV_ = s.periodicV();
     periodOfU_ = s.uRange().max - s.uRange().min;
@@ -152,8 +157,22 @@ bool Placer::placeUv(const Vec2& uv, Vec2& out) const {
            fit(uv.y, box_.v, periodV_, periodOfV_, margin(d.dv.length()), out.y);
 }
 
-bool Placer::placeExactly(const Vec3& p, Vec2& out) const {
-    const Vec2 uv = s_.invert(p);
+Vec2 Placer::foot(const Vec3& p, const Vec2* near) const {
+    if (nurbs_ != nullptr && near != nullptr && std::isfinite(near->x) && std::isfinite(near->y)) {
+        const auto uv = nurbs_->project(p, near->x, near->y);
+        const SurfaceDerivatives d = s_.derivatives(uv.first, uv.second);
+        // At a pole the search cannot turn, and may have stopped short.
+        const double du = d.du.length();
+        const double dv = d.dv.length();
+        if ((d.point - p).length() <= tol_ && std::min(du, dv) > kPoleSpeed * std::max(du, dv)) {
+            return {uv.first, uv.second};
+        }
+    }
+    return s_.invert(p);
+}
+
+bool Placer::placeExactly(const Vec3& p, Vec2& out, const Vec2* near) const {
+    const Vec2 uv = foot(p, near);
     if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return false;
     if (!fit(uv.x, box_.u, periodU_, periodOfU_, rounding(box_.u), out.x) ||
         !fit(uv.y, box_.v, periodV_, periodOfV_, rounding(box_.v), out.y)) {
@@ -346,7 +365,7 @@ void Classifier::addPoint(const Raw& r) {
     cp.uv = uv;
     cp.contact = r.contact;
     cp.tolerance = off;
-    if (!(off <= tol_.linear)) {
+    if (!withinTolerance(off, tol_, std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}))) {
         addProblem(out_.problem, "a point at t = " + std::to_string(r.t) + " stands " +
                                      std::to_string(off) + " from the surface");
     }
@@ -355,16 +374,19 @@ void Classifier::addPoint(const Raw& r) {
 
 // --- Classifier: an overlap --------------------------------------------------------------------
 
-bool Classifier::inBox(double t) const {
+bool Classifier::inBox(double t, Vec2& at) const {
     Vec2 uv;
-    return placer_.placeExactly(c_.evaluate(t), uv);
+    if (!placer_.placeExactly(c_.evaluate(t), uv, &at)) return false;
+    at = uv;
+    return true;
 }
 
 double Classifier::edge(double outside, double inside) const {
+    Vec2 near = noFoot();
     for (int i = 0; i < kClipRounds; ++i) {
         const double mid = 0.5 * (outside + inside);
         if (mid <= std::min(outside, inside) || mid >= std::max(outside, inside)) break;
-        if (inBox(mid)) {
+        if (inBox(mid, near)) {
             inside = mid;
         } else {
             outside = mid;
@@ -379,7 +401,8 @@ void Classifier::overlap(double a, double b, double tolerance) {
     if (!(b > a)) return;
     std::vector<char> in(kClipSamples + 1);
     const auto at = [&](int i) { return a + (b - a) * i / kClipSamples; };
-    for (int i = 0; i <= kClipSamples; ++i) in[i] = inBox(at(i)) ? 1 : 0;
+    Vec2 near = noFoot();
+    for (int i = 0; i <= kClipSamples; ++i) in[i] = inBox(at(i), near) ? 1 : 0;
     double begin = 0.0;
     for (int i = 0; i <= kClipSamples; ++i) {
         if (in[i] != 0 && (i == 0 || in[i - 1] == 0)) {
@@ -395,7 +418,7 @@ void Classifier::overlap(double a, double b, double tolerance) {
 }
 
 bool Classifier::continuousAt(double t, const Vec2& ref, Vec2& out) const {
-    out = placer_.raw(c_.evaluate(t));
+    out = placer_.foot(c_.evaluate(t), &ref);
     if (!std::isfinite(out.x) || !std::isfinite(out.y)) return false;
     if (placer_.periodicU()) {
         out.x += placer_.periodOfU() * std::round((ref.x - out.x) / placer_.periodOfU());
@@ -678,9 +701,10 @@ private:
 
 }  // namespace
 
-CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
-                                   std::shared_ptr<const Surface> s, const UvBox& box,
-                                   const math::ModelTolerance& tol, const Options& options) {
+CurveSurfaceIntersection detail::intersectWithin(const Curve3& c, Interval range,
+                                                 std::shared_ptr<const Surface> s, const UvBox& box,
+                                                 const math::ModelTolerance& tol,
+                                                 const Options& options, long* pairsLeft) {
     CurveSurfaceIntersection result;
     try {
         if (!s) {
@@ -691,14 +715,14 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
         // too): a tangency at its seam is one touching, as a circle's is.
         if (detail::closes(c)) {
             const detail::ClosedCurve closed(c);
-            return intersect(closed, range, s, box, tol, options);
+            return intersectWithin(closed, range, std::move(s), box, tol, options, pairsLeft);
         }
         const bool typedCurve = c.kind() == CurveKind::Line || c.kind() == CurveKind::Circle ||
                                 c.kind() == CurveKind::Ellipse;
         if (options.closedForms && typedCurve && s->kind() != SurfaceKind::Nurbs) {
             Solver(c, range, *s, box, tol, result).run();
         } else {
-            detail::intersectGeneral(c, range, *s, box, tol, result);
+            intersectGeneral(c, range, *s, box, tol, result, pairsLeft);
         }
     } catch (const std::exception& e) {
         addProblem(result.problem, std::string("the intersection failed: ") + e.what());
@@ -706,6 +730,12 @@ CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
         addProblem(result.problem, "the intersection failed");
     }
     return result;
+}
+
+CurveSurfaceIntersection intersect(const Curve3& c, Interval range,
+                                   std::shared_ptr<const Surface> s, const UvBox& box,
+                                   const math::ModelTolerance& tol, const Options& options) {
+    return detail::intersectWithin(c, range, std::move(s), box, tol, options, nullptr);
 }
 
 }  // namespace hz::geo::intersect

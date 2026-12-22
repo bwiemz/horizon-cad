@@ -228,10 +228,39 @@ TEST(IntersectionCurve, ItIsItsFitToEveryCurveQuery) {
     EXPECT_LE((c.evaluate(2.0) - fit.evaluate(2.0)).length(), 0.0);
     EXPECT_LE((c.derivatives(2.0).d1 - fit.derivatives(2.0).d1).length(), 0.0);
     const Vec3 near = fit.evaluate(3.0) + Vec3{0.01, 0.0, 0.02};
-    EXPECT_EQ(c.closestParameter(near), fit.closestPoint(near));
+    EXPECT_NEAR(c.closestParameter(near), fit.closestPoint(near), 1e-7);
     const auto nurbs = c.toNurbs(1.0, 2.0);
     ASSERT_NE(nurbs, nullptr);
     EXPECT_LE((nurbs->evaluate(1.5) - fit.evaluate(1.5)).length(), 1e-12);
+}
+
+TEST(IntersectionCurve, ItsNearestPointIsFoundOnACurveOfManyTurns) {
+    // A course that winds to and fro thirty times, its legs 0.2 apart: more turns than a look at
+    // 21 places can tell apart.
+    std::vector<Vec3> points;
+    std::vector<double> at;
+    std::vector<Vec2> flat;
+    constexpr int kPoints = 360;
+    for (int k = 0; k <= kPoints; ++k) {
+        const double s = 30.0 * kPi * k / kPoints;
+        points.push_back({0.2 * s / kPi, std::sin(s), 0.0});
+        flat.emplace_back(points.back().x, points.back().y);
+        at.push_back(s);
+    }
+    const auto plane = std::make_shared<Plane>(Frame{}, 1.0);
+    const auto uv = interpolate2D(flat, at);
+    const IntersectionCurve c(plane, plane, std::make_shared<NurbsCurve>(interpolate(points, at)),
+                              uv, uv, 1e-7);
+    for (int k = 0; k <= 1000; ++k) {
+        const double t = at.back() * k / 1000.0;
+        EXPECT_NEAR(c.closestParameter(c.evaluate(t)), t, 1e-9);
+        // From beside it, half a way to the next leg at most.
+        const Vec3 p = c.evaluate(t) + Vec3{0.0, 0.0, 0.3};
+        EXPECT_NEAR(c.closestParameter(p), t, 1e-7);
+    }
+    // Past an end, the end.
+    EXPECT_EQ(c.closestParameter({-1.0, 0.0, 0.0}), 0.0);
+    EXPECT_EQ(c.closestParameter({7.0, 0.0, 0.0}), at.back());
 }
 
 TEST(IntersectionCurve, ARefinementThatCannotGoOnReturnsItsBestPoint) {

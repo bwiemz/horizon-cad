@@ -189,6 +189,8 @@ private:
                  std::vector<Leg>& legs) const;
     bool traced(const Station& s) const { return onAny(traces_, s); }
     bool onAny(const std::vector<Trace>& traces, const Station& s) const;
+    /// Leaves out the stations of @p t that are one with the one before.
+    void thin(Trace& t) const;
     void keep(Trace t);
     void trace(const Station& s);
     void onward(const End& e, int d);

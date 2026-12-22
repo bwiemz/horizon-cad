@@ -255,6 +255,12 @@ void expectOnBoth(const SurfaceIntersection& r, const Surface& a, const UvBox& b
         if (br.closed) {
             EXPECT_LE((start - end).length(), tol) << where << " is not closed";
         }
+        // It has a direction at each end.
+        for (const double t : {br.t0, br.t1}) {
+            EXPECT_GT(br.curve->derivatives(t).d1.length() * (br.t1 - br.t0),
+                      1e-3 * (br.curve->evaluate(0.5 * (br.t0 + br.t1)) - start).length())
+                << where << " stands still at t = " << t;
+        }
         for (const auto& [index, p] :
              {std::pair<int, Vec3>{br.startPoint, start}, std::pair<int, Vec3>{br.endPoint, end}}) {
             if (index < 0) continue;

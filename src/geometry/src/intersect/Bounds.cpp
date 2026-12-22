@@ -283,65 +283,148 @@ bool keepsParameter(const Curve3& c) {
 
 using Homogeneous = std::array<double, 4>;
 
-/// The halves of a clamped NURBS curve cut at @p at, strictly inside its domain: @p at inserted
-/// until it is a knot of the degree's multiplicity (Boehm's algorithm in homogeneous coordinates,
-/// NurbsCurve::insertKnot's, each insertion on the one buffer), the control point before its run
-/// of knots the curve's point there, shared by the two. False where @p at is a knot of more than
-/// the degree's multiplicity already, or a half cannot be made.
+/// A net in homogeneous coordinates, cut along one of its directions: rows of @p across points, one
+/// row for each control point along the cut direction (a curve's are of one point).
+struct CutNet {
+    std::vector<Homogeneous> rows;
+    std::size_t across = 1;
+    std::vector<double> knots;
+    /// Where the run of the cut's own knot starts. The row before it is the net's at the cut,
+    /// shared by the two halves.
+    std::size_t first = 0;
+
+    std::vector<double> lowKnots(int p, double at) const {
+        std::vector<double> u(knots.begin(),
+                              knots.begin() + static_cast<std::ptrdiff_t>(first) + p);
+        u.push_back(at);
+        return u;
+    }
+    std::vector<double> highKnots(double at) const {
+        std::vector<double> u{at};
+        u.insert(u.end(), knots.begin() + static_cast<std::ptrdiff_t>(first), knots.end());
+        return u;
+    }
+    std::size_t count() const { return rows.size() / across; }
+};
+
+/// @p net with @p at, strictly inside its domain, made a knot of the degree's multiplicity (Boehm's
+/// algorithm, NurbsCurve::insertKnot's, each insertion on the one buffer). False where @p at is a
+/// knot of more than that already.
+bool cut(CutNet& net, int p, double at) {
+    std::vector<double>& u = net.knots;
+    const std::size_t m = net.across;
+    const auto multiplicity = static_cast<int>(std::count(u.begin(), u.end(), at));
+    if (multiplicity > p) return false;
+    std::vector<Homogeneous> affected(static_cast<std::size_t>(p) * m);
+    for (int r = multiplicity; r < p; ++r) {
+        // knots[k] <= at < knots[k + 1]
+        const int k = static_cast<int>(std::upper_bound(u.begin(), u.end(), at) - u.begin()) - 1;
+        const std::size_t from = static_cast<std::size_t>(k) + 1 - static_cast<std::size_t>(p);
+        for (int i = k - p + 1; i <= k; ++i) {
+            const auto row = static_cast<std::size_t>(i);
+            const double denom = u[row + static_cast<std::size_t>(p)] - u[row];
+            const double alpha = denom > 0.0 ? (at - u[row]) / denom : 0.0;
+            for (std::size_t j = 0; j < m; ++j) {
+                const Homogeneous& a = net.rows[(row - 1) * m + j];
+                const Homogeneous& b = net.rows[row * m + j];
+                Homogeneous& q = affected[(row - from) * m + j];
+                for (std::size_t c = 0; c < 4; ++c) q[c] = (1.0 - alpha) * a[c] + alpha * b[c];
+            }
+        }
+        // The tail moves on by one row.
+        const auto tail =
+            net.rows.begin() + static_cast<std::ptrdiff_t>(k) * static_cast<std::ptrdiff_t>(m);
+        net.rows.insert(tail, m, Homogeneous{});
+        std::copy(affected.begin(), affected.end(),
+                  net.rows.begin() + static_cast<std::ptrdiff_t>(from * m));
+        u.insert(u.begin() + k + 1, at);
+    }
+    net.first = static_cast<std::size_t>(std::lower_bound(u.begin(), u.end(), at) - u.begin());
+    return true;
+}
+
+/// The halves of a clamped NURBS curve cut at @p at. False where @p at is not strictly inside its
+/// domain, or a half cannot be made.
 bool splitNet(const NurbsCurve& c, double at, std::shared_ptr<NurbsCurve>& lo,
               std::shared_ptr<NurbsCurve>& hi) {
     const int p = c.degree();
     if (!(at > c.tMin() && at < c.tMax())) return false;
-    std::vector<double> u = c.knots();
-    std::vector<Homogeneous> pw;
-    pw.reserve(c.controlPointCount() + p);
+    CutNet net;
+    net.knots = c.knots();
+    net.rows.reserve(static_cast<std::size_t>(c.controlPointCount()) + static_cast<std::size_t>(p));
     for (int i = 0; i < c.controlPointCount(); ++i) {
         const Vec3& q = c.controlPoints()[static_cast<std::size_t>(i)];
         const double w = c.weights()[static_cast<std::size_t>(i)];
-        pw.push_back({q.x * w, q.y * w, q.z * w, w});
+        net.rows.push_back({q.x * w, q.y * w, q.z * w, w});
     }
-    const auto multiplicity = [&] { return static_cast<int>(std::count(u.begin(), u.end(), at)); };
-    if (multiplicity() > p) return false;
-    std::vector<Homogeneous> affected(static_cast<std::size_t>(p));
-    for (int r = multiplicity(); r < p; ++r) {
-        // knots[k] <= at < knots[k + 1]
-        const int k = static_cast<int>(std::upper_bound(u.begin(), u.end(), at) - u.begin()) - 1;
-        for (int i = k - p + 1; i <= k; ++i) {
-            const double denom =
-                u[static_cast<std::size_t>(i + p)] - u[static_cast<std::size_t>(i)];
-            const double alpha = denom > 0.0 ? (at - u[static_cast<std::size_t>(i)]) / denom : 0.0;
-            const Homogeneous& a = pw[static_cast<std::size_t>(i - 1)];
-            const Homogeneous& b = pw[static_cast<std::size_t>(i)];
-            Homogeneous& q = affected[static_cast<std::size_t>(i - (k - p + 1))];
-            for (int m = 0; m < 4; ++m) q[m] = (1.0 - alpha) * a[m] + alpha * b[m];
-        }
-        pw.insert(pw.begin() + k, Homogeneous{});  // the tail moves on by one
-        for (int i = k - p + 1; i <= k; ++i) {
-            pw[static_cast<std::size_t>(i)] = affected[static_cast<std::size_t>(i - (k - p + 1))];
-        }
-        u.insert(u.begin() + k + 1, at);
-    }
-    const int first = static_cast<int>(std::lower_bound(u.begin(), u.end(), at) - u.begin());
-    const auto make = [&](int from, int to, std::vector<double> knots) {
+    if (!cut(net, p, at)) return false;
+    const auto make = [&](std::size_t from, std::size_t to, std::vector<double> knots) {
         std::vector<Vec3> points;
         std::vector<double> weights;
-        for (int i = from; i <= to; ++i) {
-            const Homogeneous& q = pw[static_cast<std::size_t>(i)];
+        for (std::size_t i = from; i < to; ++i) {
+            const Homogeneous& q = net.rows[i];
             points.push_back({q[0] / q[3], q[1] / q[3], q[2] / q[3]});
             weights.push_back(q[3]);
         }
         return std::make_shared<NurbsCurve>(std::move(points), std::move(weights), std::move(knots),
                                             p);
     };
-    std::vector<double> loKnots(u.begin(), u.begin() + first + p);
-    loKnots.push_back(at);
-    std::vector<double> hiKnots{at};
-    hiKnots.insert(hiKnots.end(), u.begin() + first, u.end());
     try {
-        lo = make(0, first - 1, std::move(loKnots));
-        hi = make(first - 1, static_cast<int>(pw.size()) - 1, std::move(hiKnots));
+        lo = make(0, net.first, net.lowKnots(p, at));
+        hi = make(net.first - 1, net.count(), net.highKnots(at));
     } catch (const std::exception&) {
         return false;  // a half the constructor refuses (a weight rounded to nothing)
+    }
+    return true;
+}
+
+/// The halves of a clamped NURBS surface cut at u = @p at, or v (@p alongV), as a curve's.
+bool splitNet(const NurbsSurface& s, bool alongV, double at, std::shared_ptr<NurbsSurface>& lo,
+              std::shared_ptr<NurbsSurface>& hi) {
+    const int p = alongV ? s.degreeV() : s.degreeU();
+    if (alongV ? !(at > s.vMin() && at < s.vMax()) : !(at > s.uMin() && at < s.uMax()))
+        return false;
+    const auto countU = static_cast<std::size_t>(s.controlPointCountU());
+    const auto countV = static_cast<std::size_t>(s.controlPointCountV());
+    const std::size_t along = alongV ? countV : countU;
+    CutNet net;
+    net.across = alongV ? countU : countV;
+    net.knots = alongV ? s.knotsV() : s.knotsU();
+    net.rows.reserve((along + static_cast<std::size_t>(p)) * net.across);
+    for (std::size_t i = 0; i < along; ++i) {
+        for (std::size_t j = 0; j < net.across; ++j) {
+            const Vec3& q = alongV ? s.controlPoints()[j][i] : s.controlPoints()[i][j];
+            const double w = alongV ? s.weights()[j][i] : s.weights()[i][j];
+            net.rows.push_back({q.x * w, q.y * w, q.z * w, w});
+        }
+    }
+    if (!cut(net, p, at)) return false;
+    const auto make = [&](std::size_t from, std::size_t to, std::vector<double> knots) {
+        const std::size_t rows = alongV ? net.across : to - from;
+        const std::size_t columns = alongV ? to - from : net.across;
+        std::vector<std::vector<Vec3>> points(rows, std::vector<Vec3>(columns));
+        std::vector<std::vector<double>> weights(rows, std::vector<double>(columns));
+        for (std::size_t i = from; i < to; ++i) {
+            for (std::size_t j = 0; j < net.across; ++j) {
+                const Homogeneous& q = net.rows[i * net.across + j];
+                const std::size_t row = alongV ? j : i - from;
+                const std::size_t column = alongV ? i - from : j;
+                points[row][column] = {q[0] / q[3], q[1] / q[3], q[2] / q[3]};
+                weights[row][column] = q[3];
+            }
+        }
+        std::vector<double> knotsU = s.knotsU();
+        std::vector<double> knotsV = s.knotsV();
+        (alongV ? knotsV : knotsU) = std::move(knots);
+        return std::make_shared<NurbsSurface>(std::move(points), std::move(weights),
+                                              std::move(knotsU), std::move(knotsV), s.degreeU(),
+                                              s.degreeV());
+    };
+    try {
+        lo = make(0, net.first, net.lowKnots(p, at));
+        hi = make(net.first - 1, net.count(), net.highKnots(at));
+    } catch (const std::exception&) {
+        return false;
     }
     return true;
 }
@@ -423,6 +506,26 @@ Patch patchOf(const Patch& parent, const UvBox& box) {
     }
     finish(p);
     return p;
+}
+
+std::pair<Patch, Patch> halves(const Patch& parent, bool alongV, double at) {
+    UvBox low = parent.box;
+    UvBox high = parent.box;
+    (alongV ? low.v : low.u).max = at;
+    (alongV ? high.v : high.u).min = at;
+    if (parent.surface != nullptr && parent.net && parent.surface->kind() == SurfaceKind::Nurbs) {
+        Patch a;
+        Patch b;
+        if (splitNet(*parent.net, alongV, at, a.net, b.net)) {
+            a.surface = b.surface = parent.surface;
+            a.box = low;
+            b.box = high;
+            finish(a);
+            finish(b);
+            return {std::move(a), std::move(b)};
+        }
+    }
+    return {patchOf(parent, low), patchOf(parent, high)};
 }
 
 DirectionCone normalCone(const Patch& p) {

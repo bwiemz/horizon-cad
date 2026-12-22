@@ -110,6 +110,12 @@ public:
     /// either direction the derivatives are differences of evaluate().
     SurfaceDerivatives derivatives(double u, double v) const override;
 
+    /// derivatives(), but past an end of the domain (where the surface does not close) on the end
+    /// span's own polynomials rather than at the edge: two parts of one surface, cut inside a
+    /// span, continue each as the other. Nullopt where a weight passes through nothing out there,
+    /// or beyond degree 15.
+    std::optional<SurfaceDerivatives> continued(double u, double v) const;
+
     Interval uRange() const override { return {uMin(), uMax()}; }
     Interval vRange() const override { return {vMin(), vMax()}; }
     bool periodicU() const override { return m_closedU; }
@@ -270,6 +276,10 @@ public:
     std::optional<NurbsSurface> startingAtV(double v) const;
 
 private:
+    /// The derivatives by the polynomials of the span @p spanU, @p spanV at any (@p u, @p v), and
+    /// the weight there.
+    SurfaceDerivatives onSpan(int spanU, int spanV, double u, double v, double& weightOut) const;
+
     std::vector<std::vector<math::Vec3>> m_controlPoints;  // [row_u][col_v]
     std::vector<std::vector<double>> m_weights;            // same layout
     std::vector<double> m_knotsU;

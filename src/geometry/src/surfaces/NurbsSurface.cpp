@@ -662,7 +662,7 @@ void basisAndSecondDerivatives(const std::vector<double>& knots, int span, int p
     }
     const int top = std::min(2, p);
     for (int r = 0; r <= p; ++r) {
-        double a[2][3];
+        double a[2][3] = {};
         int s1 = 0;
         int s2 = 1;
         a[0][0] = 1.0;
@@ -719,10 +719,30 @@ SurfaceDerivatives NurbsSurface::derivatives(double u, double v) const {
     }
     u = std::clamp(u, uMin(), uMax());
     v = std::clamp(v, vMin(), vMax());
+    double w = 0.0;
+    return onSpan(findSpan(m_knotsU, controlPointCountU(), m_degreeU, u),
+                  findSpan(m_knotsV, controlPointCountV(), m_degreeV, v), u, v, w);
+}
+
+std::optional<SurfaceDerivatives> NurbsSurface::continued(double u, double v) const {
+    if (m_degreeU >= kMaxOrder || m_degreeV >= kMaxOrder) return std::nullopt;
+    if (m_closedU) u = roundTheSeam(u, uMin(), uMax(), m_closedU);
+    if (m_closedV) v = roundTheSeam(v, vMin(), vMax(), m_closedV);
+    const double inU = std::clamp(u, uMin(), uMax());
+    const double inV = std::clamp(v, vMin(), vMax());
+    double w = 0.0;
+    const SurfaceDerivatives d =
+        onSpan(findSpan(m_knotsU, controlPointCountU(), m_degreeU, inU),
+               findSpan(m_knotsV, controlPointCountV(), m_degreeV, inV), u, v, w);
+    // The weights of a rational surface may pass through nothing out there.
+    if (!(w > 0.0)) return std::nullopt;
+    return d;
+}
+
+SurfaceDerivatives NurbsSurface::onSpan(int spanU, int spanV, double u, double v,
+                                        double& weightOut) const {
     const int p = m_degreeU;
     const int q = m_degreeV;
-    const int spanU = findSpan(m_knotsU, controlPointCountU(), p, u);
-    const int spanV = findSpan(m_knotsV, controlPointCountV(), q, v);
     double nu[kMaxOrder], dnu[kMaxOrder], ddnu[kMaxOrder];
     double nv[kMaxOrder], dnv[kMaxOrder], ddnv[kMaxOrder];
     basisAndSecondDerivatives(m_knotsU, spanU, p, u, nu, dnu, ddnu);
@@ -758,6 +778,7 @@ SurfaceDerivatives NurbsSurface::derivatives(double u, double v) const {
             wvv += weight * bvv;
         }
     }
+    weightOut = w;
     const double inv = 1.0 / w;
     const math::Vec3 s = a * inv;
     const math::Vec3 su = (au - s * wu) * inv;

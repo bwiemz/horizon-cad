@@ -4,6 +4,8 @@
 // Usage: hz_fuzz_seedgen <tests/fuzz/corpus>
 // The output is committed; rerun after a format change and commit the diff.
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -128,6 +130,105 @@ std::string assembly() {
     return hz::io::NativeFormat::assemblyToJson(asmDoc, "");
 }
 
+/// The bytes fuzz_intersect.cpp reads two surfaces from.
+class Surfaces {
+public:
+    enum Kind { kPlane, kCylinder, kCone, kSphere, kTorus, kNurbs };
+
+    /// @p general: not by the closed forms. The tolerance is 1e-7 times 10 to the @p coarser.
+    explicit Surfaces(bool general, int coarser = 0) { byte(2 * coarser + (general ? 1 : 0)); }
+
+    /// A typed surface about @p axis over the whole of a turn and @p high of the way along, from
+    /// @p low. @p r2 is a cone's half-angle or a torus's minor radius, as a part.
+    Surfaces& typed(Kind kind, const Vec3& origin, const Vec3& axis, double r1, double r2,
+                    double low, double high) {
+        byte(kind);
+        point(origin);
+        for (const double x : {axis.x, axis.y, axis.z, 1.0, 0.25, 0.0}) {
+            byte(static_cast<int>(std::lround(127.0 * x)));
+        }
+        part(r1 / 4.0);
+        part(r2);
+        coordinate(kind == kPlane ? -2.0 * r1 : 0.0);
+        part(1.0);
+        coordinate(low);
+        part(high);
+        return *this;
+    }
+
+    /// A bicubic patch of 5 x 5 control points a unit apart, @p height(i, j) high.
+    template <typename Height>
+    Surfaces& bicubic(const Height& height) {
+        byte(kNurbs);
+        for (const int b : {2, 2, 1, 1, 0, 127, 127}) byte(b);
+        for (int i = 0; i < 5; ++i) {
+            for (int j = 0; j < 5; ++j) {
+                point({static_cast<double>(i) - 2.0, static_cast<double>(j) - 2.0, height(i, j)});
+            }
+        }
+        for (const double x : {0.0, 1.0, 0.0, 1.0}) part(x);
+        return *this;
+    }
+
+    const std::string& bytes() const { return bytes_; }
+
+private:
+    void byte(int b) { bytes_.push_back(static_cast<char>(static_cast<unsigned char>(b & 0xff))); }
+    void word(long w) {
+        byte(static_cast<int>(w & 0xff));
+        byte(static_cast<int>((w >> 8) & 0xff));
+    }
+    void coordinate(double x) { word(std::lround(4096.0 * x)); }
+    void part(double x) { word(std::max(0L, std::lround(65536.0 * x) - 1)); }
+    void point(const Vec3& p) {
+        coordinate(p.x);
+        coordinate(p.y);
+        coordinate(p.z);
+    }
+
+    std::string bytes_;
+};
+
+bool surfaces(const fs::path& dir) {
+    const Vec3 o(0, 0, 0);
+    const Vec3 x(1, 0, 0);
+    const Vec3 z(0, 0, 1);
+    const auto bump = [](int i, int j) { return i == 2 && j == 2 ? 1.5 : 0.1 * (i - j); };
+    const auto dish = [](int i, int j) { return 0.6 - 0.15 * ((i - 2) * (i - 2) + (j - 2)); };
+    const auto flat = [](int, int) { return 0.0; };
+    using S = Surfaces;
+    bool ok = true;
+    const auto seed = [&](const char* name, const S& s) { ok &= write(dir / name, s.bytes()); };
+    seed("plane-cylinder", S(false)
+                               .typed(S::kPlane, o, Vec3(0.3, 0.2, 0.9), 2.0, 0.5, -4.0, 1.0)
+                               .typed(S::kCylinder, o, z, 1.0, 0.5, -4.0, 1.0));
+    seed("plane-torus", S(false)
+                            .typed(S::kPlane, Vec3(0.5, 0, 0), x, 2.0, 0.5, -4.0, 1.0)
+                            .typed(S::kTorus, o, z, 2.0, 0.25, 0.0, 1.0));
+    seed("pipes", S(true)
+                      .typed(S::kCylinder, o, z, 1.5, 0.5, -4.0, 1.0)
+                      .typed(S::kCylinder, Vec3(0, 0.25, 0), x, 1.0, 0.5, -4.0, 1.0));
+    seed("steinmetz", S(true)
+                          .typed(S::kCylinder, o, z, 1.0, 0.5, -4.0, 1.0)
+                          .typed(S::kCylinder, o, x, 1.0, 0.5, -4.0, 1.0));
+    seed("cone-torus", S(true)
+                           .typed(S::kCone, Vec3(0.5, 0, 0), z, 1.0, 0.25, -4.0, 1.0)
+                           .typed(S::kTorus, o, x, 2.0, 0.25, 0.0, 1.0));
+    seed("sphere-in-cylinder", S(true)
+                                   .typed(S::kSphere, o, x, 1.0, 0.5, -8.0, 1.0)
+                                   .typed(S::kCylinder, o, z, 1.0, 0.5, -4.0, 1.0));
+    seed("touching-cylinder", S(true, 1)
+                                  .typed(S::kPlane, Vec3(1, 0, 0), x, 2.0, 0.5, -4.0, 1.0)
+                                  .typed(S::kCylinder, o, z, 1.0, 0.5, -4.0, 1.0));
+    seed("same-cylinder", S(true)
+                              .typed(S::kCylinder, o, z, 1.0, 0.5, -4.0, 1.0)
+                              .typed(S::kCylinder, o, z, 1.0, 0.5, -2.0, 1.0));
+    seed("bump-dish", S(false).bicubic(bump).bicubic(dish));
+    seed("bump-cylinder", S(false).bicubic(bump).typed(S::kCylinder, o, x, 0.5, 0.5, -4.0, 1.0));
+    seed("flat-plane", S(false, 2).bicubic(flat).typed(S::kPlane, o, z, 0.5, 0.5, -1.0, 0.25));
+    return ok;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -136,7 +237,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     const fs::path root(argv[1]);
-    for (const char* dir : {"native", "dxf", "step", "expression", "binary", "plugin", "pdm"})
+    for (const char* dir :
+         {"native", "dxf", "step", "expression", "binary", "plugin", "pdm", "intersect"})
         fs::create_directories(root / dir);
 
     bool ok = true;
@@ -235,5 +337,8 @@ int main(int argc, char** argv) {
             std::printf("wrote %s\n", (root / "pdm").string().c_str());
         }
     }
+    // Pairs of surfaces that cross, touch, share a singular point and coincide.
+    ok &= surfaces(root / "intersect");
+
     return ok ? 0 : 1;
 }

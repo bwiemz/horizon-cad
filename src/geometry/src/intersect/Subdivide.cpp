@@ -40,9 +40,11 @@ using math::Vec3;
 
 constexpr double kPi = std::numbers::pi;
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
-/// The pairs of cells looked at, at most, and the cells of one surface.
-constexpr std::size_t kMostPairs = 400000;
-constexpr std::size_t kMostCells = 200000;
+/// The pairs of cells looked at, at most, and the cells of one surface: three times and more what
+/// the hardest of the tests' ordinary cases take (two wavy bicubics: 14 400 pairs, 2 400 cells of
+/// each). It bounds the work.
+constexpr std::size_t kMostPairs = 50000;
+constexpr std::size_t kMostCells = 10000;
 /// A pair of cells smaller than this many tolerances is not split.
 constexpr double kLeastCell = 2.0;
 /// Two cells' normals within this of one direction are nearly parallel.
@@ -106,7 +108,10 @@ struct Cell {
 /// A surface's cells, split as they are asked for.
 class Cells {
 public:
-    explicit Cells(const Side& side) : side_(side) { cells_.push_back(make(side.box(), nullptr)); }
+    explicit Cells(const Side& side) : side_(side) {
+        const bool nurbs = side.surface().kind() == SurfaceKind::Nurbs;
+        cells_.push_back(make(side.box(), nurbs ? patchOf(side.surface(), side.box()) : Patch{}));
+    }
     const Cell& operator[](int i) const { return cells_[static_cast<std::size_t>(i)]; }
     std::size_t count() const { return cells_.size(); }
 
@@ -123,11 +128,11 @@ public:
             UvBox hi = c.box;
             (alongU ? lo.u : lo.v).max = at;
             (alongU ? hi.u : hi.v).min = at;
-            const Patch parent = c.patch;
-            const Patch* from = parent.net ? &parent : nullptr;
+            std::pair<Patch, Patch> cut;
+            if (side_.surface().kind() == SurfaceKind::Nurbs) cut = halves(c.patch, !alongU, at);
             const int first = static_cast<int>(cells_.size());
-            cells_.push_back(make(lo, from));
-            cells_.push_back(make(hi, from));
+            cells_.push_back(make(lo, std::move(cut.first)));
+            cells_.push_back(make(hi, std::move(cut.second)));
             cells_[static_cast<std::size_t>(i)].first = first;
             cells_[static_cast<std::size_t>(i)].second = first + 1;
         }
@@ -149,7 +154,7 @@ private:
         }
         return middle(r);
     }
-    Cell make(const UvBox& box, const Patch* parent) const;
+    Cell make(const UvBox& box, Patch patch) const;
     /// The normals' cone of a typed surface's cell.
     DirectionCone coneOf(const UvBox& box, const Vec3& n) const;
 
@@ -274,7 +279,7 @@ DirectionCone Cells::coneOf(const UvBox& box, const Vec3& n) const {
     return c;
 }
 
-Cell Cells::make(const UvBox& box, const Patch* parent) const {
+Cell Cells::make(const UvBox& box, Patch patch) const {
     const Surface& s = side_.surface();
     Cell c;
     c.box = box;
@@ -282,7 +287,7 @@ Cell Cells::make(const UvBox& box, const Patch* parent) const {
     const double du = width(box.u);
     const double dv = width(box.v);
     if (s.kind() == SurfaceKind::Nurbs) {
-        c.patch = parent != nullptr ? patchOf(*parent, box) : patchOf(s, box);
+        c.patch = std::move(patch);
         c.bounds = c.patch.bounds;
         c.cone.axis = c.patch.axis;
         c.cone.halfAngle = c.patch.halfAngle;
@@ -292,22 +297,30 @@ Cell Cells::make(const UvBox& box, const Patch* parent) const {
         }
         // The cone comes from those of its two tangents (Bounds.h), so what narrows it is a split
         // across the direction they turn the more in, though its normals may not turn there at all.
+        Vec3 ways[2][3][3];  // the unit tangents at 3 x 3 places of the cell, nothing for none
+        const double lengths[2] = {c.longU, c.longV};
+        for (int i = 0; i <= 2; ++i) {
+            for (int j = 0; j <= 2; ++j) {
+                const Vec2 uv{box.u.min + du * (0.5 * i), box.v.min + dv * (0.5 * j)};
+                const geo::SurfacePoint d =
+                    static_cast<const NurbsSurface&>(s).evaluateWithDerivatives(uv.x, uv.y);
+                const Vec3 tangents[2] = {d.du * du, d.dv * dv};
+                for (int k = 0; k < 2; ++k) {
+                    // At a pole there is no direction, only rounding's.
+                    const double len = tangents[k].length();
+                    if (len > kNoTangent * lengths[k]) ways[k][i][j] = tangents[k] / len;
+                }
+            }
+        }
         const auto turn = [&](bool alongU) {
             double most = 0.0;
-            for (const double g : {0.0, 0.5, 1.0}) {
+            for (int g = 0; g <= 2; ++g) {
                 Vec3 last[2];
                 double sum = 0.0;
                 for (int i = 0; i <= 2; ++i) {
-                    const double f = 0.5 * i;
-                    const SurfaceDerivatives d = s.derivatives(box.u.min + du * (alongU ? f : g),
-                                                               box.v.min + dv * (alongU ? g : f));
-                    const Vec3 tangents[2] = {d.du * du, d.dv * dv};
-                    const double lengths[2] = {c.longU, c.longV};
                     for (int k = 0; k < 2; ++k) {
-                        // At a pole there is no direction, only rounding's.
-                        const double len = tangents[k].length();
-                        if (!(len > kNoTangent * lengths[k])) continue;
-                        const Vec3 way = tangents[k] / len;
+                        const Vec3& way = alongU ? ways[k][i][g] : ways[k][g][i];
+                        if (!(way.lengthSquared() > 0.0)) continue;
                         if (last[k].lengthSquared() > 0.0) sum += (way - last[k]).length();
                         last[k] = way;
                     }

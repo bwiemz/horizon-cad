@@ -67,7 +67,8 @@ namespace {
 using math::Vec2;
 using math::Vec3;
 
-/// The most pairs of a segment and a patch the subdivision looks at. A curve that crosses a
+/// The most pairs of a segment and a patch the subdivision looks at, for a call of its own (a
+/// surface's box edges share fewer: General.cpp). A curve that crosses a
 /// surface n times takes some 20 to 80 n pairs (a degree-9 curve of 2000 control points zig-zagging
 /// through a plane, 1995 times, takes 36 455 against a typed plane and 151 541 against a NURBS
 /// plane patch); past this the subdivision stops, keeps what it found, and says so. It bounds the
@@ -221,10 +222,10 @@ struct Measured {
 class General : public Classifier {
 public:
     General(const Curve3& c, Interval range, const Surface& s, const UvBox& box,
-            const math::ModelTolerance& tol, CurveSurfaceIntersection& out)
+            const math::ModelTolerance& tol, CurveSurfaceIntersection& out, long& pairsLeft)
         : Classifier(c, range, s, box, tol, out),
-          nurbs_(s.kind() == SurfaceKind::Nurbs ? dynamic_cast<const NurbsSurface*>(&s) : nullptr) {
-    }
+          nurbs_(s.kind() == SurfaceKind::Nurbs ? dynamic_cast<const NurbsSurface*>(&s) : nullptr),
+          pairsLeft_(pairsLeft) {}
 
     void run() {
         if (!validateRange() || !validateSurface() || !validateBox() || !validateOperands()) {
@@ -528,19 +529,10 @@ private:
         if (patches_[i].child[0] < 0) {
             const Patch& p = patches_[i].patch;
             const bool alongV = patches_[i].alongV;
-            UvBox lo = p.box;
-            UvBox hi = p.box;
-            if (alongV) {
-                const double mid = 0.5 * (p.box.v.min + p.box.v.max);
-                lo.v.max = mid;
-                hi.v.min = mid;
-            } else {
-                const double mid = 0.5 * (p.box.u.min + p.box.u.max);
-                lo.u.max = mid;
-                hi.u.min = mid;
-            }
-            PatchNode a = patchNode(patchOf(p, lo), patches_[i].depth + 1);
-            PatchNode b = patchNode(patchOf(p, hi), patches_[i].depth + 1);
+            const Interval& r = alongV ? p.box.v : p.box.u;
+            std::pair<Patch, Patch> cut = halves(p, alongV, 0.5 * (r.min + r.max));
+            PatchNode a = patchNode(std::move(cut.first), patches_[i].depth + 1);
+            PatchNode b = patchNode(std::move(cut.second), patches_[i].depth + 1);
             patches_.push_back(std::move(a));
             patches_[i].child[0] = static_cast<int>(patches_.size()) - 1;
             patches_.push_back(std::move(b));
@@ -559,15 +551,15 @@ private:
 
     void subdivide() {
         std::vector<Task> stack{Task{}};
-        long pairs = 0;
+        const long most = pairsLeft_;
         bool brokenPiece = false;
         bool tooDeep = false;
         while (!stack.empty()) {
             const Task task = stack.back();
             stack.pop_back();
-            if (++pairs > kMaxPairs) {
+            if (--pairsLeft_ < 0) {
                 addProblem(out_.problem,
-                           "the subdivision reached its ceiling of " + std::to_string(kMaxPairs) +
+                           "the subdivision reached its ceiling of " + std::to_string(most) +
                                " pairs at t = " + std::to_string(segs_[task.seg].seg.range.min) +
                                "; what it found before is kept, the rest of the curve is not "
                                "searched");
@@ -986,6 +978,8 @@ private:
     }
 
     const NurbsSurface* nurbs_;
+    /// How many more pairs the subdivision may look at; the caller's.
+    long& pairsLeft_;
     /// Where the surface is searched: as far as it extends near the curve (searchDomain).
     UvBox domain_;
     /// The model's resolution: the tolerance, or the operands' rounding where that is larger.
@@ -1000,8 +994,10 @@ private:
 }  // namespace
 
 void intersectGeneral(const Curve3& c, Interval range, const Surface& s, const UvBox& box,
-                      const math::ModelTolerance& tol, CurveSurfaceIntersection& out) {
-    General(c, range, s, box, tol, out).run();
+                      const math::ModelTolerance& tol, CurveSurfaceIntersection& out,
+                      long* pairsLeft) {
+    long own = kMaxPairs;
+    General(c, range, s, box, tol, out, pairsLeft != nullptr ? *pairsLeft : own).run();
 }
 
 }  // namespace hz::geo::intersect::detail

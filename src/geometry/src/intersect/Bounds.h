@@ -80,6 +80,9 @@ Patch patchOf(const Surface& s, const UvBox& box);
 /// net where that keeps the surface's own parameters (a NURBS surface), from the surface
 /// otherwise.
 Patch patchOf(const Patch& parent, const UvBox& box);
+/// The two parts of @p parent either side of u = @p at, or v (@p alongV), strictly inside its box:
+/// patchOf each, the net cut once for both where it keeps the surface's parameters.
+std::pair<Patch, Patch> halves(const Patch& parent, bool alongV, double at);
 
 /// The patch's normal cone, from its net (what patchOf stores in it); the whole sphere for a
 /// patch with no net.

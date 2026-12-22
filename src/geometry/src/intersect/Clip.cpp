@@ -560,9 +560,14 @@ private:
         math::ModelTolerance tol;
         /// Whether the point at @p uv is beside the other surface's box, or how it stands to it.
         enum class Stands { Beside, On, Off };
+        /// @p there: on entry a foot beside it, where one is known (Placer::foot).
         Stands stands(const Vec2& uv, Vec2& there) const {
             const Vec3 p = s.evaluate(uv.x, uv.y);
-            if (!onOther.placeExactly(p, there)) return Stands::Beside;
+            const Vec2 near = there;
+            if (!onOther.placeExactly(p, there, &near)) {
+                there = near;
+                return Stands::Beside;
+            }
             const double off = (other.evaluate(there.x, there.y) - p).length();
             const double size = std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
             return withinTolerance(off, tol, size) ? Stands::On : Stands::Off;
@@ -577,9 +582,11 @@ private:
         explicit Parts(const Side& side) : box_(side.box), label_(kCells * kCells, -1) {
             std::vector<char> in(label_.size(), 0);
             std::vector<char> off(label_.size(), 0);
+            // Row by row, back and forth, so that each cell is beside the one before it.
+            Vec2 there = noFoot();
             for (int i = 0; i < kCells; ++i) {
-                for (int j = 0; j < kCells; ++j) {
-                    Vec2 there;
+                for (int along = 0; along < kCells; ++along) {
+                    const int j = i % 2 == 0 ? along : kCells - 1 - along;
                     const Side::Stands stands = side.stands(centre(i, j), there);
                     in[index(i, j)] = stands == Side::Stands::On ? 1 : 0;
                     off[index(i, j)] = stands == Side::Stands::Off ? 1 : 0;
@@ -708,6 +715,7 @@ private:
             std::vector<Vec2> there(kEdgeSamples + 1);
             for (int k = 0; k <= kEdgeSamples; ++k) {
                 const auto i = static_cast<std::size_t>(k);
+                there[i] = k > 0 ? there[i - 1] : noFoot();
                 in[i] = add(static_cast<double>(k) / kEdgeSamples, there[i]) ? 1 : 0;
             }
             for (int k = 0; k < kEdgeSamples; ++k) {
@@ -715,7 +723,7 @@ private:
                 if (in[i] == in[i + 1]) continue;
                 double inside = static_cast<double>(in[i] != 0 ? k : k + 1) / kEdgeSamples;
                 double outside = static_cast<double>(in[i] != 0 ? k + 1 : k) / kEdgeSamples;
-                Vec2 uv;
+                Vec2 uv = in[i] != 0 ? there[i] : there[i + 1];
                 for (int r = 0; r < kRounds; ++r) {
                     const double mid = 0.5 * (inside + outside);
                     if (mid == inside || mid == outside) break;
@@ -748,8 +756,8 @@ private:
     static void farthest(const Side& side, const At& at, double lo, double hi, bool alongV,
                          double sign, const Add& add) {
         const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
+        Vec2 uv = noFoot();
         const auto value = [&](double f) {
-            Vec2 uv;
             if (!side.across(at(f), uv)) return -std::numeric_limits<double>::infinity();
             return sign * (alongV ? uv.y : uv.x);
         };
@@ -772,7 +780,6 @@ private:
                 f2 = value(x2);
             }
         }
-        Vec2 uv;
         add(0.5 * (lo + hi), uv);
     }
 

@@ -42,6 +42,10 @@ using math::Vec3;
 /// The cosine by which a direction found by bisection leaves the other surface's tangent plane,
 /// at most.
 constexpr double kInPlane = 1e-6;
+/// The pairs of a segment and a patch looked at for the edges of both boxes together, at most. One
+/// edge along a torus's top, a tilt of 1e-8 from touching it, takes 11 000, the most seen; one that
+/// runs along a crease or beside a point of no size takes what it is given.
+constexpr long kMostEdgePairs = 40000;
 /// The sine of the angle at a pole under which the other surface touches it there.
 constexpr double kTangent = 1e-6;
 /// Two directions this near are one.
@@ -270,11 +274,12 @@ private:
             };
             for (const Stretch& x : stretches(s, run, e.alongV)) {
                 const Interval own{x.on.min - x.shift, x.on.max - x.shift};
-                const CurveSurfaceIntersection met =
-                    intersect(*line, own, other.shared(), other.box(), ops_.tol);
+                const CurveSurfaceIntersection met = intersectWithin(
+                    *line, own, other.shared(), other.box(), ops_.tol, Options{}, &edgePairsLeft_);
                 if (!met.problem.empty()) {
                     addProblem(out_.problem, "a box's edge: " + met.problem);
                 }
+                if (edgePairsLeft_ < 0) return;  // the rest would find nothing more
                 for (const CurvePoint& p : met.points) seed(p.t + x.shift, p.uv);
                 for (const CurveOnSurface& o : met.overlaps) {
                     const double t = 0.5 * (o.t0 + o.t1) + x.shift;
@@ -287,6 +292,7 @@ private:
     const Operands& ops_;
     SurfaceIntersection& out_;
     Side a_, b_;
+    long edgePairsLeft_ = kMostEdgePairs;
     Tracer tracer_;
     std::vector<Known> known_;
 };

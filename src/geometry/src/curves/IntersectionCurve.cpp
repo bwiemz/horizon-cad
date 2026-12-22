@@ -26,6 +26,16 @@ constexpr double kRefineRoundingUnits = 8.0;
 /// direction: the surfaces are tangent, or at a pole, and the step is undefined.
 constexpr double kSingularPivot = 1e-13;
 
+/// How many turns of the curve beside a point closestParameter() looks into: the nearest knots of
+/// each. A curve on a surface comes back beside itself a few times at most.
+constexpr size_t kClosestStarts = 4;
+
+/// Newton's method, or halving where it leaves the bracket, ends in fewer: a ceiling.
+constexpr int kClosestMaxIterations = 60;
+
+/// A step this small a part of the bracket is rounding's.
+constexpr double kClosestStep = 1e-15;
+
 using Matrix4 = std::array<std::array<double, 5>, 4>;  // 4 rows of [J | rhs]
 
 /// Solves the 4 x 4 system in place by Gaussian elimination with partial pivoting; false when it
@@ -74,6 +84,11 @@ IntersectionCurve::IntersectionCurve(std::shared_ptr<const Surface> a,
     if (!a_ || !b_ || !fit_ || !onA_ || !onB_) {
         throw std::invalid_argument(
             "IntersectionCurve needs both surfaces, the fit and both pcurves");
+    }
+    const Interval r = fit_->range();
+    for (const double t : fit_->knots()) {
+        if (t < r.min || t > r.max || (!knots_.empty() && t <= knots_.back().first)) continue;
+        knots_.emplace_back(t, fit_->evaluate(t));
     }
 }
 
@@ -155,7 +170,63 @@ bool IntersectionCurve::periodic() const {
 }
 
 double IntersectionCurve::closestParameter(const math::Vec3& point) const {
-    return fit_->closestPoint(point);
+    // The knots nearer the point than both their neighbours, the nearest kClosestStarts of them:
+    // each has the curve's nearest point in one of the two spans beside it, or none does.
+    std::array<std::pair<double, size_t>, kClosestStarts> starts;
+    starts.fill({std::numeric_limits<double>::infinity(), 0});
+    const auto away = [&](size_t i) { return (knots_[i].second - point).lengthSquared(); };
+    double before = std::numeric_limits<double>::infinity();
+    double here = away(0);
+    for (size_t i = 0; i < knots_.size(); ++i) {
+        const double after =
+            i + 1 < knots_.size() ? away(i + 1) : std::numeric_limits<double>::infinity();
+        if (here <= before && here <= after && here < starts.back().first) {
+            starts.back() = {here, i};
+            std::sort(starts.begin(), starts.end());
+        }
+        before = here;
+        here = after;
+    }
+    double best = knots_[starts.front().second].first;
+    double nearest = starts.front().first;
+    for (const auto& [distance, i] : starts) {
+        if (!std::isfinite(distance)) break;
+        const double t = nearestBetween(point, knots_[i > 0 ? i - 1 : i].first, knots_[i].first,
+                                        knots_[std::min(i + 1, knots_.size() - 1)].first);
+        const double d = (fit_->evaluate(t) - point).lengthSquared();
+        if (d < nearest) {
+            nearest = d;
+            best = t;
+        }
+    }
+    return best;
+}
+
+double IntersectionCurve::nearestBetween(const math::Vec3& point, double lo, double t,
+                                         double hi) const {
+    // The zero of (C(t) - P) . C'(t) in [lo, hi], where it falls before the nearest point and
+    // rises after it: Newton's method, held between the last two places it was seen on either side.
+    for (int i = 0; i < kClosestMaxIterations; ++i) {
+        const CurveDerivatives d = fit_->derivatives(t);
+        const math::Vec3 off = d.point - point;
+        const double slope = off.dot(d.d1);
+        if (slope > 0.0) {
+            hi = t;
+        } else if (slope < 0.0) {
+            lo = t;
+        } else if (d.d1.lengthSquared() > 0.0) {
+            return t;
+        }
+        const double bend = d.d1.dot(d.d1) + off.dot(d.d2);
+        double next = t - slope / bend;
+        if (!(bend > 0.0) || !(next > lo) || !(next < hi)) next = 0.5 * (lo + hi);
+        if (!(next > lo) || !(next < hi) || next == t) return t;
+        const double step = std::abs(next - t);
+        t = next;
+        if (step <= kClosestStep * (hi - lo) + std::numeric_limits<double>::epsilon() * std::abs(t))
+            return t;
+    }
+    return t;
 }
 
 std::unique_ptr<Curve3> IntersectionCurve::transformed(const math::Mat4& m) const {
