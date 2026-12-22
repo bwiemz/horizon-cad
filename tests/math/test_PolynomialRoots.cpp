@@ -166,3 +166,34 @@ TEST(PolynomialRoots, RootsAtNonDyadicEndsOfTheIntervalAreFound) {
     }
     EXPECT_GT(checked, 500);
 }
+
+TEST(PolynomialRoots, ATripleRootBesideASplitIsFound) {
+    // Beside a triple root the coefficients of a part are less than their rounding: where the
+    // interval was split a hair to one side of it, neither part had it. Both polynomials are the
+    // slope of a torus's equation along a circle that is deepest in it at x = 0.
+    const std::vector<double> slope = {0.0, 0.0, 0.0, 8.0000000000000568, 0.0, 0.0, 0.0, -8.0};
+    const std::vector<PolynomialRoot> three = rootsIn(slope, -1.000001, 1.000001, 1e-12);
+    ASSERT_EQ(three.size(), 3u);
+    EXPECT_NEAR(three[1].x, 0.0, 1e-12);
+    EXPECT_TRUE(three[1].multiple);
+    // Two simple roots beside zero, however near, are not one.
+    for (const PolynomialRoot& r : rootsIn(std::vector<double>{0.0, 1e-9, 1.0}, -1.0, 1.1, 1e-12)) {
+        EXPECT_FALSE(r.multiple) << r.x;
+    }
+
+    for (int i = -15; i <= 15; ++i) {
+        // 8 (x - r)^3 (2 + x), exact.
+        const double r = i / 16.0;
+        const std::vector<double> cube = {-r * r * r, 3 * r * r, -3 * r, 1.0};
+        std::vector<double> p(5, 0.0);
+        for (std::size_t k = 0; k < cube.size(); ++k) {
+            p[k] += 16.0 * cube[k];
+            p[k + 1] += 8.0 * cube[k];
+        }
+        for (const double past : {0.0, 1e-6, 1e-3}) {
+            const std::vector<PolynomialRoot> found = rootsIn(p, -1.0 - past, 1.0 + past, 1e-12);
+            ASSERT_FALSE(found.empty()) << r << " " << past;
+            for (const PolynomialRoot& f : found) EXPECT_NEAR(f.x, r, 1e-4) << r << " " << past;
+        }
+    }
+}
