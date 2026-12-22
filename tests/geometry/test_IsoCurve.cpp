@@ -149,6 +149,22 @@ TEST(IsoCurve, TypedSurfacesGiveTypedCurves) {
     EXPECT_EQ(isoCurve(*bicubicRational(), true, 0.3)->kind(), CurveKind::Nurbs);
 }
 
+// Past the apex a cone's radius is negative: the parallel there is the circle of its size, half a
+// turn round, at the surface's own parameter.
+TEST(IsoCurve, AConesParallelPastItsApexIsACircle) {
+    const Frame f = Frame::fromAxis({1.0, -2.0, 0.5}, {1.0, 2.0, 2.0}, {0.0, 0.3, 1.0});
+    const Cone cone(f, 2.0, 0.3, 0.4);
+    const double apexV = -2.0 / (0.4 * std::tan(0.3));
+    const auto past = isoCurve(cone, false, apexV - 3.0);
+    const auto* circle = dynamic_cast<const CircleCurve*>(past.get());
+    ASSERT_NE(circle, nullptr);
+    EXPECT_NEAR(circle->radius(), 3.0 * 0.4 * std::tan(0.3), 1e-12);
+    for (const double u : {0.0, 0.7, 2.5, 4.0, 6.0}) {
+        EXPECT_LE((past->evaluate(u) - cone.evaluate(u, apexV - 3.0)).length(), 1e-12) << u;
+        EXPECT_LE((past->derivatives(u).d1 - cone.derivatives(u, apexV - 3.0).du).length(), 1e-12);
+    }
+}
+
 // At a pole or an apex the parallel has no radius: it is a CircleCurve of radius exactly 0,
 // which evaluates to the point at every parameter.
 TEST(IsoCurve, AParallelAtAPoleOrApexIsAPointAsACircleOfRadiusZero) {

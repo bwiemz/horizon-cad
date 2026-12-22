@@ -308,16 +308,3 @@ TEST(IntersectCoaxial, ATorusWindowPastBothSeams) {
         }
     }
 }
-
-TEST(IntersectCoaxial, WhatHasNoClosedFormSaysSoUntilTheGeneralPath) {
-    // Not coaxial, not parallel: the general path's.
-    const ModelTolerance tol;
-    Frame across = base();
-    across.z = base().x;
-    across.x = base().y;
-    across.y = across.z.cross(across.x);
-    const Face a = cylinder(placed(0), 2.0);
-    const Face b = cylinder(across, 1.0);
-    const SurfaceIntersection out = intersect(a.s, a.box, b.s, b.box, tol);
-    EXPECT_NE(out.problem.find("no closed form"), std::string::npos) << out.problem;
-}

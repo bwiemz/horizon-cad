@@ -39,6 +39,10 @@ V hermite(const Knot<V>& a, const Knot<V>& b, double f) {
            b.value * (f * f * (3.0 - 2.0 * f)) - b.slope * (h * f * f * g);
 }
 
+/// Gives a knot on a pole (its rate of u, or of v, not a number) the rate that makes the parameter
+/// quadratic over the span from @p a to @p b: the rate itself is a quotient of zeros there.
+void settlePole(Knot<math::Vec2>& a, Knot<math::Vec2>& b);
+
 /// The cubics through @p knots (two or more, in increasing t) as one curve on their parameters.
 std::shared_ptr<const NurbsCurve> splineOf(const std::vector<Knot<math::Vec3>>& knots);
 std::shared_ptr<const Nurbs2D> splineOf(const std::vector<Knot<math::Vec2>>& knots);

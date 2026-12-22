@@ -192,10 +192,23 @@ DirectionCone derivativeCone(const NurbsSurface& net, bool alongV) {
     ConeBuilder b;
     const std::size_t nu = pts.size();
     const std::size_t nv = nu > 0 ? pts[0].size() : 0;
-    for (std::size_t i = 0; i < nu; ++i) {
-        for (std::size_t j = 0; j < nv; ++j) {
-            if (alongV ? j + 1 >= nv : i + 1 >= nu) continue;
-            b.add(pts[i][j], alongV ? pts[i][j + 1] : pts[i + 1][j]);
+    const std::size_t rows = alongV ? nu : nv;
+    const std::size_t steps = alongV ? nv : nu;
+    const auto point = [&](std::size_t row, std::size_t k) {
+        return alongV ? pts[row][k] : pts[k][row];
+    };
+    for (std::size_t row = 0; row < rows; ++row) {
+        // An edge the surface collapses to a point (a sphere's pole) in a general position leaves
+        // rounding between its points: the row is one point, with no direction to bound.
+        bool collapsed = true;
+        for (std::size_t k = 0; k + 1 < steps && collapsed; ++k) {
+            const Vec3& p = point(row, k);
+            const Vec3& q = point(row, k + 1);
+            collapsed = (q - p).length() <=
+                        kDifferenceRounding * std::max(largestCoordinate(p), largestCoordinate(q));
+        }
+        for (std::size_t k = 0; k + 1 < steps; ++k) {
+            b.add(point(row, k), collapsed ? point(row, k) : point(row, k + 1));
         }
     }
     DirectionCone c = b.cone();

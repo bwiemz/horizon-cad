@@ -32,6 +32,10 @@ add_library(hz_geometry STATIC
     src/intersect/PlaneWith.cpp
     src/intersect/Coaxial.cpp
     src/intersect/Fit.cpp
+    src/intersect/General.cpp
+    src/intersect/March.cpp
+    src/intersect/Side.cpp
+    src/intersect/Subdivide.cpp
 )
 
 target_include_directories(hz_geometry

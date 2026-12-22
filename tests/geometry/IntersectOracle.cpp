@@ -35,6 +35,8 @@ constexpr int kSamples = 64;
 constexpr int kIsoLines = 64;
 constexpr int kAlongIso = 160;
 constexpr int kBranchSamples = 400;
+/// After a jump of more samples than this a projection looks for its foot afresh.
+constexpr int kNearJump = 16;
 
 double at(const Interval& r, double f) {
     return r.min + (r.max - r.min) * f;
@@ -273,7 +275,7 @@ void expectOnBoth(const SurfaceIntersection& r, const Surface& a, const UvBox& b
 }
 
 int expectComplete(const SurfaceIntersection& r, const Surface& a, const UvBox& boxA,
-                   const Surface& b, const UvBox& boxB, double tol) {
+                   const Surface& b, const UvBox& boxB, double tol, bool onAOnly) {
     std::vector<Course> courses;
     courses.reserve(r.branches.size());
     for (const Branch& br : r.branches) courses.emplace_back(br);
@@ -320,19 +322,52 @@ int expectComplete(const SurfaceIntersection& r, const Surface& a, const UvBox& 
                     const Vec2 uv = uvAt(t);
                     return d(s.evaluate(uv.x, uv.y));
                 };
-                double t0 = run.min;
-                double f0 = value(t0);
+                // The distance changes by no more than the point moves, so the samples nearer to
+                // the last than its distance are on its side: they need no projection.
+                std::vector<Vec3> line;
+                for (int k = 0; k <= kAlongIso; ++k) {
+                    const Vec2 uv = uvAt(at(run, static_cast<double>(k) / kAlongIso));
+                    line.push_back(s.evaluate(uv.x, uv.y));
+                }
+                const auto& points = line;
+                double f0 = d(points[0]);
+                int last = 0;
                 for (int k = 1; k <= kAlongIso; ++k) {
+                    const auto here = static_cast<std::size_t>(k);
+                    if ((points[here] - points[static_cast<std::size_t>(last)]).length() <
+                        0.9 * std::abs(f0)) {
+                        continue;
+                    }
+                    const double t0 = at(run, static_cast<double>(k - 1) / kAlongIso);
                     const double t1 = at(run, static_cast<double>(k) / kAlongIso);
-                    const double f1 = value(t1);
+                    if (k - last > kNearJump) d.restart();
+                    const double f1 = d(points[here]);
+                    last = k;
                     if ((f0 < 0.0) != (f1 < 0.0) && f0 != 0.0 && f1 != 0.0) {
                         double lo = t0;
                         double hi = t1;
                         const bool negative = f0 < 0.0;
+                        // The secant's root where it halves the bracket's values, the middle where
+                        // it does not.
+                        double flo = value(lo);
+                        double fhi = f1;
+                        if (flo == 0.0 || (flo < 0.0) != negative) flo = -f1;
                         for (int n = 0; n < 100; ++n) {
-                            const double mid = 0.5 * (lo + hi);
+                            double mid = lo + (hi - lo) * (flo / (flo - fhi));
+                            if (n % 3 == 2 || !(mid > lo && mid < hi)) mid = 0.5 * (lo + hi);
                             if (mid <= lo || mid >= hi) break;
-                            ((value(mid) < 0.0) == negative ? lo : hi) = mid;
+                            const double f = value(mid);
+                            if ((f < 0.0) == negative) {
+                                lo = mid;
+                                flo = f;
+                            } else {
+                                hi = mid;
+                                fhi = f;
+                            }
+                            if (std::abs(f) <= 1e-13) {
+                                lo = mid;
+                                break;
+                            }
                         }
                         const Vec2 uv = uvAt(lo);
                         const Vec3 w = s.evaluate(uv.x, uv.y);
@@ -356,14 +391,13 @@ int expectComplete(const SurfaceIntersection& r, const Surface& a, const UvBox& 
                             }
                         }
                     }
-                    t0 = t1;
                     f0 = f1;
                 }
             }
         }
     };
     look(a, boxA, b, boxB, false);
-    look(b, boxB, a, boxA, true);
+    if (!onAOnly) look(b, boxB, a, boxA, true);
     EXPECT_EQ(missed, 0) << "of " << witnesses << " places where the surfaces cross, the first "
                          << first;
     return witnesses;

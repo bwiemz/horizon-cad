@@ -41,9 +41,7 @@ SurfaceIntersection solve(const detail::Operands& ops, const Options& options) {
             return out;
         }
     }
-    addProblem(out.problem, std::string("no closed form for a ") +
-                                detail::surfaceName(ops.a->kind()) + " and a " +
-                                detail::surfaceName(ops.b->kind()) + " in this position");
+    detail::intersectGeneral(ops, out);
     return out;
 }
 

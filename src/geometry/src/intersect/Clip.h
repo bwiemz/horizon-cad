@@ -126,4 +126,7 @@ ClosedForm planeWith(const Operands& ops);
 /// Coaxial surfaces of revolution, two spheres and parallel cylinders.
 ClosedForm coaxial(const Operands& ops);
 
+/// The general path (General.cpp): any two surfaces, by subdivision and marching.
+void intersectGeneral(const Operands& ops, SurfaceIntersection& out);
+
 }  // namespace hz::geo::intersect::detail

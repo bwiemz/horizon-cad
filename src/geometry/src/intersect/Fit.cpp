@@ -141,14 +141,6 @@ private:
     double pole_;
 };
 
-/// Gives a knot on a pole the u-rate that makes u quadratic over its span: the rate itself is a
-/// quotient of zeros there.
-void settlePole(Knot<Vec2>& a, Knot<Vec2>& b) {
-    const double mean = (b.value.x - a.value.x) / (b.t - a.t);
-    if (std::isnan(a.slope.x)) a.slope.x = std::isnan(b.slope.x) ? mean : 2.0 * mean - b.slope.x;
-    if (std::isnan(b.slope.x)) b.slope.x = 2.0 * mean - a.slope.x;
-}
-
 /// How far the curve stands from the typed surface, sampled.
 double standOffOf(const Surface& s, const Curve3& c, double t0, double t1) {
     std::vector<double> at;
@@ -169,6 +161,16 @@ double standOffOf(const Surface& s, const Curve3& c, double t0, double t1) {
 }
 
 }  // namespace
+
+void settlePole(Knot<Vec2>& a, Knot<Vec2>& b) {
+    const auto settle = [&](double from, double to, double& ra, double& rb) {
+        const double mean = (to - from) / (b.t - a.t);
+        if (std::isnan(ra)) ra = std::isnan(rb) ? mean : 2.0 * mean - rb;
+        if (std::isnan(rb)) rb = 2.0 * mean - ra;
+    };
+    settle(a.value.x, b.value.x, a.slope.x, b.slope.x);
+    settle(a.value.y, b.value.y, a.slope.y, b.slope.y);
+}
 
 std::shared_ptr<const NurbsCurve> splineOf(const std::vector<Knot<Vec3>>& knots) {
     std::vector<Vec3> points;

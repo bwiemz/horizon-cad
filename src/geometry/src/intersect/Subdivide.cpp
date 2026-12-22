@@ -1,0 +1,557 @@
+// Two boxes subdivided until every pair of their cells is known. See Subdivide.h.
+//
+// The bounds of a typed surface's cell. A surface of revolution is, along any unit direction d,
+//
+//     (P - origin) . d = R(v) rho(u) + h(v) dz,   rho(u) = d . (x cos u + y sin u),
+//
+// with dz = d . z, R the distance from the axis and h the height. rho runs over an interval whose
+// ends are known (its cosine's extremes over the cell), R and h do not depend on u, and the
+// expression is linear in rho: its extremes are at the interval's two ends, where a cylinder's and
+// a cone's is linear in v and a sphere's and a torus's is a sinusoid in v. So a cell's extent
+// along any direction is exact, and so is the angle from the normal at its middle to the farthest
+// of its normals.
+
+#include "Subdivide.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <memory>
+#include <numbers>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "Bounds.h"
+#include "TouchingRule.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
+#include "horizon/geometry/surfaces/NurbsSurface.h"
+#include "horizon/math/BoundingBox.h"
+
+namespace hz::geo::intersect::detail {
+
+namespace {
+
+using math::Vec2;
+using math::Vec3;
+
+constexpr double kPi = std::numbers::pi;
+constexpr double kTwoPi = 2.0 * std::numbers::pi;
+/// The pairs of cells looked at, at most, and the cells of one surface.
+constexpr std::size_t kMostPairs = 400000;
+constexpr std::size_t kMostCells = 200000;
+/// A pair of cells smaller than this many tolerances is not split.
+constexpr double kLeastCell = 2.0;
+/// What is this many tolerances from a pole or a singular point is its own.
+constexpr double kBeside = 8.0;
+/// The arc through a pair turns by its normals' cones over the sine of its surfaces' angle: below
+/// this it is nearly straight.
+constexpr double kStraight = 0.35;
+/// A tangent this short, against the length of its cell, has no direction.
+constexpr double kNoTangent = 1e-9;
+/// The rounding of a cell's extent, relative to its coordinates.
+constexpr double kExtentRounding = 1e-14;
+
+struct Span {
+    double min = std::numeric_limits<double>::infinity();
+    double max = -std::numeric_limits<double>::infinity();
+    void add(double x) {
+        min = std::min(min, x);
+        max = std::max(max, x);
+    }
+};
+
+double width(const Interval& r) {
+    return r.max - r.min;
+}
+double middle(const Interval& r) {
+    return 0.5 * (r.min + r.max);
+}
+
+/// The extremes of a cos x + b sin x over @p r.
+Span sinusoid(double a, double b, const Interval& r) {
+    Span out;
+    out.add(a * std::cos(r.min) + b * std::sin(r.min));
+    out.add(a * std::cos(r.max) + b * std::sin(r.max));
+    const double top = std::atan2(b, a);
+    const double most = std::hypot(a, b);
+    // Its top is at `top`, its bottom half a turn on, each once a turn.
+    const auto passes = [&](double at) {
+        return at + kTwoPi * std::ceil((r.min - at) / kTwoPi) <= r.max;
+    };
+    if (passes(top)) out.add(most);
+    if (passes(top + kPi)) out.add(-most);
+    return out;
+}
+
+struct Cell {
+    UvBox box;
+    math::BoundingBox bounds;
+    DirectionCone cone;
+    Spot middle;
+    double size = 0.0;   ///< its diagonal
+    double turnU = 0.0;  ///< how far its normals turn along u, and along v
+    double turnV = 0.0;
+    double longU = 0.0;  ///< its length along u, and along v
+    double longV = 0.0;
+    int first = -1, second = -1;  ///< its halves; -1 before it is split
+    Patch patch;                  ///< a NURBS surface's
+};
+
+/// A surface's cells, split as they are asked for.
+class Cells {
+public:
+    explicit Cells(const Side& side) : side_(side) { cells_.push_back(make(side.box(), nullptr)); }
+    const Cell& operator[](int i) const { return cells_[static_cast<std::size_t>(i)]; }
+    std::size_t count() const { return cells_.size(); }
+
+    /// The halves of the cell @p i, split across the direction its normals turn the more in, or
+    /// (@p bySize) across its longer one.
+    std::pair<int, int> split(int i, bool bySize) {
+        if (cells_[static_cast<std::size_t>(i)].first < 0) {
+            const Cell& c = cells_[static_cast<std::size_t>(i)];
+            bool alongU = bySize ? c.longU >= c.longV : c.turnU >= c.turnV;
+            if (!bySize && std::max(c.turnU, c.turnV) == 0.0) alongU = c.longU >= c.longV;
+            const Interval& r = alongU ? c.box.u : c.box.v;
+            const double at = splitAt(r, alongU);
+            UvBox lo = c.box;
+            UvBox hi = c.box;
+            (alongU ? lo.u : lo.v).max = at;
+            (alongU ? hi.u : hi.v).min = at;
+            const Patch parent = c.patch;
+            const Patch* from = parent.net ? &parent : nullptr;
+            const int first = static_cast<int>(cells_.size());
+            cells_.push_back(make(lo, from));
+            cells_.push_back(make(hi, from));
+            cells_[static_cast<std::size_t>(i)].first = first;
+            cells_[static_cast<std::size_t>(i)].second = first + 1;
+        }
+        const Cell& c = cells_[static_cast<std::size_t>(i)];
+        return {c.first, c.second};
+    }
+
+    /// The cell's extent along the unit vector @p d.
+    Span along(const Cell& c, const Vec3& d) const;
+
+private:
+    /// Where to split: a cone's apex first, where its normals turn round, then the middle.
+    double splitAt(const Interval& r, bool alongU) const {
+        if (!alongU) {
+            for (const Pole& p : side_.poles()) {
+                const double edge = 1e-9 * width(r);
+                if (!p.alongV && p.value > r.min + edge && p.value < r.max - edge) return p.value;
+            }
+        }
+        return middle(r);
+    }
+    Cell make(const UvBox& box, const Patch* parent) const;
+    /// The normals' cone of a typed surface's cell.
+    DirectionCone coneOf(const UvBox& box, const Vec3& n) const;
+
+    const Side& side_;
+    std::vector<Cell> cells_;
+};
+
+Span Cells::along(const Cell& c, const Vec3& d) const {
+    const Surface& s = side_.surface();
+    Span out;
+    const auto round = [&](const Frame& f, const auto& atRho) {
+        const Span rho = sinusoid(d.dot(f.x), d.dot(f.y), c.box.u);
+        const double dz = d.dot(f.z);
+        const double base = d.dot(f.origin);
+        for (const double r : {rho.min, rho.max}) {
+            const Span at = atRho(r, dz);
+            out.add(base + at.min);
+            out.add(base + at.max);
+        }
+    };
+    const Interval& v = c.box.v;
+    switch (s.kind()) {
+        case SurfaceKind::Plane:
+            for (const double u : {c.box.u.min, c.box.u.max}) {
+                for (const double w : {v.min, v.max}) out.add(s.evaluate(u, w).dot(d));
+            }
+            break;
+        case SurfaceKind::Cylinder: {
+            const auto& y = static_cast<const Cylinder&>(s);
+            round(y.frame(), [&](double rho, double dz) {
+                Span at;
+                for (const double w : {v.min, v.max}) {
+                    at.add(y.radius() * rho + w * y.axialScale() * dz);
+                }
+                return at;
+            });
+            break;
+        }
+        case SurfaceKind::Cone: {
+            const auto& k = static_cast<const Cone&>(s);
+            const double t = std::tan(k.halfAngle());
+            round(k.frame(), [&](double rho, double dz) {
+                Span at;
+                for (const double w : {v.min, v.max}) {
+                    const double z = w * k.axialScale();
+                    at.add((k.radius() + z * t) * rho + z * dz);
+                }
+                return at;
+            });
+            break;
+        }
+        case SurfaceKind::Sphere: {
+            const auto& b = static_cast<const Sphere&>(s);
+            round(b.frame(), [&](double rho, double dz) {
+                return sinusoid(b.radius() * rho, b.radius() * dz, v);
+            });
+            break;
+        }
+        case SurfaceKind::Torus: {
+            const auto& t = static_cast<const Torus&>(s);
+            round(t.frame(), [&](double rho, double dz) {
+                Span at = sinusoid(t.minorRadius() * rho, t.minorRadius() * dz, v);
+                at.min += t.majorRadius() * rho;
+                at.max += t.majorRadius() * rho;
+                return at;
+            });
+            break;
+        }
+        case SurfaceKind::Nurbs:
+            if (c.patch.net) {
+                for (const auto& row : c.patch.net->controlPoints()) {
+                    for (const Vec3& p : row) out.add(p.dot(d));
+                }
+            }
+            break;
+    }
+    return out;
+}
+
+DirectionCone Cells::coneOf(const UvBox& box, const Vec3& n) const {
+    const Surface& s = side_.surface();
+    DirectionCone c;
+    c.axis = n;
+    const double du = 0.5 * width(box.u);
+    switch (s.kind()) {
+        case SurfaceKind::Plane:
+            c.halfAngle = 0.0;
+            break;
+        case SurfaceKind::Cylinder:
+            c.halfAngle = du;
+            break;
+        case SurfaceKind::Cone: {
+            // Its normals make one angle with the axis; the apex inside turns them round.
+            const auto& k = static_cast<const Cone&>(s);
+            const double t = std::tan(k.halfAngle());
+            const double r0 = k.radius() + box.v.min * k.axialScale() * t;
+            const double r1 = k.radius() + box.v.max * k.axialScale() * t;
+            if (std::min(r0, r1) < -1e-12 * std::max(std::abs(r0), std::abs(r1)) &&
+                std::max(r0, r1) > 1e-12 * std::max(std::abs(r0), std::abs(r1))) {
+                c.halfAngle = kWholeSphere;
+                break;
+            }
+            const double ca = std::cos(k.halfAngle());
+            const double sa = std::sin(k.halfAngle());
+            c.halfAngle =
+                std::acos(std::clamp(ca * ca * std::cos(std::min(du, kPi)) + sa * sa, -1.0, 1.0));
+            break;
+        }
+        case SurfaceKind::Sphere:
+        case SurfaceKind::Torus: {
+            // The normal at the angles (u, v) from that at the middle.
+            const double vm = middle(box.v);
+            const double cd = std::cos(std::min(du, kPi));
+            double least = sinusoid(std::cos(vm) * cd, std::sin(vm), box.v).min;
+            least = std::min(least, sinusoid(std::cos(vm), std::sin(vm), box.v).min);
+            c.halfAngle = std::acos(std::clamp(least, -1.0, 1.0));
+            break;
+        }
+        case SurfaceKind::Nurbs:
+            break;
+    }
+    return c;
+}
+
+Cell Cells::make(const UvBox& box, const Patch* parent) const {
+    const Surface& s = side_.surface();
+    Cell c;
+    c.box = box;
+    c.middle = side_.at({middle(box.u), middle(box.v)});
+    const double du = width(box.u);
+    const double dv = width(box.v);
+    if (s.kind() == SurfaceKind::Nurbs) {
+        c.patch = parent != nullptr ? patchOf(*parent, box) : patchOf(s, box);
+        c.bounds = c.patch.bounds;
+        c.cone.axis = c.patch.axis;
+        c.cone.halfAngle = c.patch.halfAngle;
+        if (c.patch.net) {
+            c.longU = polygonLength(*c.patch.net, false);
+            c.longV = polygonLength(*c.patch.net, true);
+        }
+        // The cone comes from those of its two tangents (Bounds.h), so what narrows it is a split
+        // across the direction they turn the more in, though its normals may not turn there at all.
+        const auto turn = [&](bool alongU) {
+            double most = 0.0;
+            for (const double g : {0.0, 0.5, 1.0}) {
+                Vec3 last[2];
+                double sum = 0.0;
+                for (int i = 0; i <= 2; ++i) {
+                    const double f = 0.5 * i;
+                    const SurfaceDerivatives d = s.derivatives(box.u.min + du * (alongU ? f : g),
+                                                               box.v.min + dv * (alongU ? g : f));
+                    const Vec3 tangents[2] = {d.du * du, d.dv * dv};
+                    const double lengths[2] = {c.longU, c.longV};
+                    for (int k = 0; k < 2; ++k) {
+                        // At a pole there is no direction, only rounding's.
+                        const double len = tangents[k].length();
+                        if (!(len > kNoTangent * lengths[k])) continue;
+                        const Vec3 way = tangents[k] / len;
+                        if (last[k].lengthSquared() > 0.0) sum += (way - last[k]).length();
+                        last[k] = way;
+                    }
+                }
+                most = std::max(most, sum);
+            }
+            return most;
+        };
+        c.turnU = turn(true);
+        c.turnV = turn(false);
+    } else {
+        const Span x = along(c, {1.0, 0.0, 0.0});
+        const Span y = along(c, {0.0, 1.0, 0.0});
+        const Span z = along(c, {0.0, 0.0, 1.0});
+        c.bounds.expand({x.min, y.min, z.min});
+        c.bounds.expand({x.max, y.max, z.max});
+        c.cone = coneOf(box, c.middle.n);
+        const Spot& m = c.middle;
+        // Lengths, for a sphere's and a cone's the widest circle of the cell.
+        double speedU = m.d.du.length();
+        for (const double v : {box.v.min, box.v.max}) {
+            speedU = std::max(speedU, s.derivatives(m.uv.x, v).du.length());
+        }
+        c.longU = speedU * du;
+        c.longV = m.d.dv.length() * dv;
+        switch (s.kind()) {
+            case SurfaceKind::Cylinder:
+                c.turnU = du;
+                break;
+            case SurfaceKind::Cone:
+                c.turnU = du * std::cos(static_cast<const Cone&>(s).halfAngle());
+                if (c.cone.halfAngle >= kWholeSphere) c.turnV = kTwoPi;
+                break;
+            case SurfaceKind::Sphere:
+            case SurfaceKind::Torus: {
+                const Span q = sinusoid(1.0, 0.0, box.v);
+                c.turnU = du * std::max(std::abs(q.min), std::abs(q.max));
+                c.turnV = dv;
+                break;
+            }
+            case SurfaceKind::Plane:
+            case SurfaceKind::Nurbs:
+                break;
+        }
+    }
+    c.size = c.bounds.isValid() ? c.bounds.diagonal() : 0.0;
+    return c;
+}
+
+class Subdivider {
+public:
+    Subdivider(const Side& a, const Side& b, const std::vector<Vec3>& known, std::string& problem)
+        : a_(a),
+          b_(b),
+          known_(known),
+          problem_(problem),
+          tol_(a.tolerance()),
+          cellsA_(a),
+          cellsB_(b) {}
+
+    Found run() {
+        std::vector<std::pair<int, int>> stack{{0, 0}};
+        std::size_t pairs = 0;
+        while (!stack.empty()) {
+            const std::pair<int, int> at = stack.back();
+            stack.pop_back();
+            if (++pairs > kMostPairs || cellsA_.count() > kMostCells ||
+                cellsB_.count() > kMostCells) {
+                addProblem(problem_, "the surfaces take more subdivision than is allowed");
+                break;
+            }
+            look(at.first, at.second, stack);
+        }
+        return std::move(found_);
+    }
+
+private:
+    bool apart(const Cell& a, const Cell& b) const {
+        if (!a.bounds.isValid() || !b.bounds.isValid()) return false;
+        const Vec3& lo = a.bounds.min();
+        const Vec3& hi = a.bounds.max();
+        const Vec3& blo = b.bounds.min();
+        const Vec3& bhi = b.bounds.max();
+        const double big = std::max({std::abs(lo.x), std::abs(lo.y), std::abs(lo.z), std::abs(hi.x),
+                                     std::abs(hi.y), std::abs(hi.z)});
+        const double gap = tol_ + kExtentRounding * (1.0 + big);
+        if (lo.x > bhi.x + gap || lo.y > bhi.y + gap || lo.z > bhi.z + gap || blo.x > hi.x + gap ||
+            blo.y > hi.y + gap || blo.z > hi.z + gap) {
+            return true;
+        }
+        for (const Cell* c : {&a, &b}) {
+            if (!c->cone.convex()) continue;
+            const Span sa = cellsA_.along(a, c->cone.axis);
+            const Span sb = cellsB_.along(b, c->cone.axis);
+            if (sa.min > sb.max + gap || sb.min > sa.max + gap) return true;
+        }
+        return false;
+    }
+
+    /// Whether no normal of the one is parallel to one of the other.
+    static bool transversal(const Cell& a, const Cell& b) {
+        if (!a.cone.convex() || !b.cone.convex()) return false;
+        const double across = a.cone.axis.cross(b.cone.axis).length();
+        const double angle = std::asin(std::min(1.0, across));  // to the nearer of +-
+        return angle > (a.cone.halfAngle + b.cone.halfAngle) * (1.0 + 1e-9) + 1e-12;
+    }
+
+    /// Whether @p p is beside a place whose branches are known.
+    bool beside(const Vec3& p) const {
+        return std::any_of(known_.begin(), known_.end(),
+                           [&](const Vec3& k) { return (k - p).length() <= kBeside * tol_; });
+    }
+
+    static bool inBox(const Vec2& uv, const UvBox& box) {
+        const double eu = 1e-9 * width(box.u);
+        const double ev = 1e-9 * width(box.v);
+        return uv.x >= box.u.min - eu && uv.x <= box.u.max + eu && uv.y >= box.v.min - ev &&
+               uv.y <= box.v.max + ev;
+    }
+
+    /// Whether @p uv is in the side's box, past a seam or not.
+    static bool held(const Side& s, Vec2 uv) {
+        for (const Edge& e : s.edges()) {
+            if (e.kind == Edge::Kind::Seam) (e.alongV ? uv.x : uv.y) = e.value;
+        }
+        return inBox(uv, s.box());
+    }
+
+    enum class Through { Yes, No, Unknown };
+    /// Whether the one arc a transversal pair can hold passes through both cells, and where.
+    Through arc(const Cell& a, const Cell& b, Found::Seed& seed) const {
+        Spot sa = a.middle;
+        Spot sb = b.middle;
+        Vec3 p;
+        if (!meetNearest(a_, b_, sa, sb, p)) return Through::Unknown;
+        const Station s = stationAt(a_, b_, p, sa, sb);
+        if (s.sine == 0.0) return Through::Unknown;
+        // Nothing of the pair is farther from that place than this, and an arc whose surfaces'
+        // normals turn by their cones' angles bends from its tangent by no more than that.
+        const double reach = std::max((s.p - a.middle.d.point).length() + a.size,
+                                      (s.p - b.middle.d.point).length() + b.size);
+        const double turn = a.cone.halfAngle + b.cone.halfAngle;
+        const double bend = reach * turn / s.sine + tol_;
+        double lo = -reach;
+        double hi = reach;
+        double wideLo = -reach;
+        double wideHi = reach;
+        const auto clip = [&](double x, double rate, const Interval& r, double speed) {
+            const auto cut = [&](double min, double max, double& from, double& to) {
+                if (rate == 0.0) {
+                    if (x < min || x > max) to = -std::numeric_limits<double>::infinity();
+                    return;
+                }
+                const double s0 = (min - x) / rate;
+                const double s1 = (max - x) / rate;
+                from = std::max(from, std::min(s0, s1));
+                to = std::min(to, std::max(s0, s1));
+            };
+            cut(r.min, r.max, lo, hi);
+            if (speed > 0.0) cut(r.min - bend / speed, r.max + bend / speed, wideLo, wideHi);
+        };
+        for (const double rate : {s.ra.x, s.ra.y, s.rb.x, s.rb.y}) {
+            if (!std::isfinite(rate)) return Through::Unknown;  // at a pole
+        }
+        clip(s.a.uv.x, s.ra.x, a.box.u, s.a.d.du.length());
+        clip(s.a.uv.y, s.ra.y, a.box.v, s.a.d.dv.length());
+        clip(s.b.uv.x, s.rb.x, b.box.u, s.b.d.du.length());
+        clip(s.b.uv.y, s.rb.y, b.box.v, s.b.d.dv.length());
+        if (wideHi < wideLo) return Through::No;
+        const double mid = hi >= lo ? 0.5 * (lo + hi) : 0.5 * (wideLo + wideHi);
+        if (mid != 0.0) {
+            sa = a_.at(a_.follow(s.a, s.p + s.t * mid));
+            sb = b_.at(b_.follow(s.b, s.p + s.t * mid));
+            if (!meet(a_, b_, s.p + s.t * mid, s.t, sa, sb, p)) return Through::Unknown;
+        }
+        if (!inBox(sa.uv, a.box) || !inBox(sb.uv, b.box)) {
+            // Where the arc is nearly straight there is no other near the pair, and any place of
+            // it will do, in these cells or just beside them: an arc along a border of the cells is
+            // not chased down it. One that leaves the boxes there does not close inside them: it
+            // is found where it passes their edges.
+            if (turn > kStraight * s.sine) return Through::Unknown;
+            if (!held(a_, sa.uv) || !held(b_, sb.uv)) return Through::No;
+        }
+        seed = {sa, sb};
+        return Through::Yes;
+    }
+
+    void look(int i, int j, std::vector<std::pair<int, int>>& stack) {
+        const Cell& a = cellsA_[i];
+        const Cell& b = cellsB_[j];
+        if (apart(a, b)) return;
+        const double least = kLeastCell * tol_;
+        const bool small = a.size <= least && b.size <= least;
+        if (small && beside(a.middle.d.point)) return;
+        if (transversal(a, b)) {
+            Found::Seed seed;
+            const Through t = arc(a, b, seed);
+            if (t == Through::Yes && !beside(seed.a.d.point)) found_.seeds.push_back(seed);
+            // One that small and still not known is a corner an arc grazes.
+            if (t != Through::Unknown || small) return;
+            splitLarger(i, j, a.size, b.size, true, stack);
+            return;
+        }
+        if (small) {
+            const Vec3 p = a.middle.d.point;
+            addProblem(problem_, "the surfaces come near touching at (" + std::to_string(p.x) +
+                                     ", " + std::to_string(p.y) + ", " + std::to_string(p.z) + ")");
+            return;
+        }
+        // The cell whose normals turn the more; where neither's do, or neither is
+        // bounded, the larger.
+        const double ta = a.cone.halfAngle;
+        const double tb = b.cone.halfAngle;
+        const bool flat = std::max(ta, tb) < 1e-9 || std::min(ta, tb) >= kWholeSphere;
+        splitLarger(i, j, flat ? a.size : ta, flat ? b.size : tb, false, stack);
+    }
+
+    void splitLarger(int i, int j, double a, double b, bool bySize,
+                     std::vector<std::pair<int, int>>& stack) {
+        const double least = kLeastCell * tol_;
+        const bool splitA =
+            b == 0.0 || cellsB_[j].size <= least || (a >= b && cellsA_[i].size > least);
+        if (splitA) {
+            const std::pair<int, int> halves = cellsA_.split(i, bySize);
+            stack.emplace_back(halves.second, j);
+            stack.emplace_back(halves.first, j);
+        } else {
+            const std::pair<int, int> halves = cellsB_.split(j, bySize);
+            stack.emplace_back(i, halves.second);
+            stack.emplace_back(i, halves.first);
+        }
+    }
+
+    const Side& a_;
+    const Side& b_;
+    const std::vector<Vec3>& known_;
+    std::string& problem_;
+    double tol_;
+    Cells cellsA_, cellsB_;
+    Found found_;
+};
+
+}  // namespace
+
+Found subdivide(const Side& a, const Side& b, const std::vector<Vec3>& known,
+                std::string& problem) {
+    return Subdivider(a, b, known, problem).run();
+}
+
+}  // namespace hz::geo::intersect::detail
