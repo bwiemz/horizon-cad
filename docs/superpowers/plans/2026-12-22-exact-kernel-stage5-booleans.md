@@ -1,0 +1,775 @@
+# Exact Kernel, Stage 5 (Exact Booleans) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+> **Status:** a draft for the owner. Nothing is built until it is approved. The choices that need the owner are at the end, under "Decisions this plan makes", the weightiest first.
+
+**Goal:** Join, Cut, Intersect, holes, Combine Bodies, patterns and mirror work on a part's true faces. A drilled plate keeps one flat top and one round bore instead of a polygon's. A part made of primitives, extrusions, revolves, holes and patterns stays exact to the end, so its mass, its STEP file, its drawings and its display come from true geometry. A Boolean takes the same time whatever the accuracy asked for.
+
+**Architecture:**
+- **One new function,** `model::exact::combine(a, b, type)`. It takes two exact solids and gives the bodies of the result, or a reason. It has five steps:
+  1. *Imprint.* Find every place where a vertex or an edge of one solid meets the other. Each place becomes one shared vertex, and every edge through it is cut there.
+  2. *Section.* Intersect each pair of faces whose boxes meet (`geo::intersect`, stage 4). Cut each branch at the shared vertices and keep the pieces inside both faces.
+  3. *Split.* Lay each face's edges and sections out in its (u, v) and trace the regions they bound. A seam is no boundary: it is left out here, and a new one is laid afterwards where a region still needs it.
+  4. *Classify.* Find each region inside, outside or on the other solid.
+  5. *Assemble.* Keep the regions the operation wants and join them along their shared edges. Pieces that are one face again become one. Name everything and validate it.
+- **Nothing is sewn by distance.** Two faces that meet share an edge because step 1 or 2 made that edge once for both. The tolerance decides only when two places are one, in one rule used by every step.
+- **The build carries the exact part.** Today it drops the exact part at the first Boolean, transform or unconverted feature. After this stage it drops it only at a feature stages 6 and 7 convert (fillet, chamfer, shell, draft, loft, sweep) and at an import with no exact form.
+- **The faceted copy comes from the exact part.** Features not yet converted still read facets. After an exact Boolean those facets are cut from the result (`model::facetExact`) and are made only when something asks for them. The BSP no longer runs on such a part.
+
+**Tech Stack:** C++20, CMake (preset `linux-system-qt` locally), GoogleTest, libFuzzer (CI), OpenCASCADE through `cadquery-ocp` (CI's interop job only).
+
+**Spec:** `docs/superpowers/specs/2026-11-24-exact-kernel-design.md`. This plan covers stage 5 ("Exact Booleans") and every item stages 1, 3 and 4 carried to it ("What is carried here", below). Earlier rulings are in `docs/superpowers/notes/` (stages 2, 3 and 4).
+
+## Where things stand
+
+Measured for this plan at `2c1e905`, Release, best of 3 or 5 runs on this machine. CI's Linux runner is 2 to 7 times slower.
+
+| Today's Boolean (BSP) | 32 facets a turn | 128 | 512 | 2,048 |
+|---|---|---|---|---|
+| plate 20 × 20 × 10 less a pin of r = 4 | 2.2 ms | 9.2 ms | 52 ms | 400 ms |
+| its volume against the true one | 9.2e-4 | 5.8e-5 | 3.6e-6 | 2.3e-7 |
+| rod r = 8 less a crossing rod r = 5 | 4.5 ms | 43 ms | 565 ms | not run |
+
+| Stage 4's library on the same kinds of pair | Pairs of faces | All pairs | Slowest pair |
+|---|---|---|---|
+| plate and pin | 18 | 0.11 ms | 0.09 ms |
+| plate and ball | 6 | 0.07 ms | 0.05 ms |
+| ball and crossing rod | 3 | 0.35 ms | 0.49 ms |
+| rod and crossing rod | 9 | 2.1 ms | 2.7 ms |
+| ring (torus) and plate | 6 | 5.4 ms | 1.5 ms |
+| ring and crossing rod | 3 | 6.5 ms | 7.2 ms |
+
+"All pairs" is the best run; "slowest pair" is the slowest seen in any run. So the intersections leave room for the rest within the spec's 50 ms.
+
+Two flush boxes joined today keep two top faces with an edge between them, and a face with a hole cut in it becomes two pieces. Both change (Decisions 1 and 4).
+
+What that second one means for the features that still read facets can be seen already. Since stage 3 a plate extruded with a hole in its profile has its facets cut from its exact body, as every part of this stage will, while a plate with a hole feature still has the BSP's. A 40 × 30 × 10 plate with a hole of r = 5 in its middle:
+
+| Then | Hole in the profile (one face with a hole) | Hole feature (two pieces) | Hole in the profile, before stage 3 (`6e822892`) |
+|---|---|---|---|
+| fillet an outer edge | builds | builds | builds |
+| chamfer an outer edge | **fails** | builds | builds |
+| fillet the hole's rim | builds | fails | fails |
+| chamfer the hole's rim | fails | fails | fails |
+| shell, top open | builds | fails | fails |
+| draft the sides | builds | fails | fails |
+
+So the new facets let three features work that did not. They also break the chamfer, which does not know faces with holes (`ChamferOp` never reads `Face::innerLoops`). That is a regression of stage 3's, on master now and in no list. It can be mended on its own before this stage. If it is not, Task 11 must, or every drilled plate would lose its chamfers.
+
+## Global Constraints
+
+- C++20, in-house, GPL-3.0-or-later; no new third-party geometry library (spec: Constraints). OpenCASCADE is a test tool in CI and never ships.
+- Every CI gate stays green on the PR: GCC 11, MSVC and Apple clang builds; ASan (`-Werror`) and TSan; clang-tidy-15 with ci.yml's exclusions; clang-format-15 over `src` and `tests`; coverage; fuzzing; the OpenCASCADE interop job.
+- clang 15 rejects a structured binding named inside a lambda. No local `const` returned by value. No gtest macro as the unbraced body of an `if`. Never clang-format a `CMakeLists.txt`.
+- **No fallback** (owner's decision 1; anti-goal "Fallbacks that hide failure"). Where both operands are exact, `exact::combine` alone decides. What it refuses fails the feature with the reason. It never runs the BSP instead.
+- **Never silently wrong.** A result is checked before it is returned: every edge is used exactly twice, the two ways of classifying a region agree, every changed face passes `topo::validateExact`, and each body's volume has the right sign. A result that fails any of these is refused, saying which and where. `exact::combine` never throws and never crashes on any input, finite or not.
+- **One rule for "the same place".** Two places are one when `math::ModelTolerance::coincident` says so, with the tolerance of the two operands together (`ModelTolerance::forExtent(topo::exactExtent({&a, &b}))`) and each entity's own. A merged vertex's or edge's tolerance grows to what it measures, and `topo::ToleranceGrowth` limits the growth. No other distance is compared with a fixed epsilon.
+- **Deterministic.** The same inputs give the same bodies, faces, edges and names in the same order on every platform. No order comes from an unordered container or an address, and nothing is random.
+- **Work is bounded and can be cancelled.** Pairs, pieces and regions have named ceilings. `BooleanWorkLimits`, `BooleanSeries` and `BooleanCancellation` govern the exact Boolean as they do the BSP.
+- **The kernel holds no global mutable state** beyond those thread-local helpers. Builds run on workers.
+- **Failures nobody tracks are not allowed.** Every model that built before a task and fails after it goes into `tests/document/test_RegressionSet.cpp` and the PR body, with its reason. Tests are never skipped, disabled or loosened to pass. A changed expectation is a re-baseline with its cause written beside it.
+
+## Conventions
+
+- **Files.** The public header is `src/modeling/include/horizon/modeling/ExactBoolean.h`. The steps live in `src/modeling/src/exactboolean/` and are private to the module; tests reach them through that directory, as `ExactMass.h` is reached.
+- **What is kept.** Regions of A and B, by where they lie on the other solid:
+
+  | Region | Union | Subtract (A − B) | Intersect |
+  |---|---|---|---|
+  | of A, outside B | keep | keep | drop |
+  | of A, inside B | drop | drop | keep |
+  | of B, outside A | keep | drop | drop |
+  | of B, inside A | drop | keep, turned over | keep |
+  | shared, facing the same way | keep once | drop | keep once |
+  | shared, facing opposite ways | drop | keep A's | drop |
+
+- **Touching makes no edge.** Where two faces touch along a curve or at a point and do not cross, neither is split there, unless an edge of one of them already runs there. So a bore tangent to a plate's side leaves both faces whole, touching along a line, and the volume is right.
+- **Bodies that touch along an edge, a line or at a point are separate bodies** and share nothing, as today (`BooleanRobustnessTest.BoxesMeetingAlongAnEdgeOrAtAPointAreTwoBodies`). Where four faces meet at one edge, each is paired with the next face round the edge through its own material (`SolidSewer`'s rule).
+- **A region too thin to exist** (all of it within the tolerance of its own boundary) is not made. Its two sides become one edge.
+- **Names.**
+  - A face keeps its name while it is in one piece, whatever holes are cut in it.
+  - A face left in several pieces has them named `<face>/piece:<k>`. They are numbered by where they lie on the face (the (u, v) of a point inside each, u first), not by the order the Boolean met them, so an edit elsewhere does not renumber them.
+  - A new edge is `edge:<a>|<b>` after its two faces, and `/piece:<k>` where two faces meet in several.
+  - The bore's face keeps the tool's name (`<hole>/bore`), turned over.
+- **"Exact" in a test** means within 1e-9 of the closed form, relatively, for typed curves, and within what `measureExact` estimates for fitted ones until Task 9 brings those to 1e-9 too.
+
+## What is carried here, and where it goes
+
+| Carried item | Task |
+|---|---|
+| Stage 1: the validator's O(n²) checks, a crossing at a sample point, near-concentric loops, a global orientation check | 9 |
+| Stage 3: mixed exact and faceted solids, the orientation of a faceted subset | none are made (Decision 3) |
+| Stage 3: the faceted copy shaped by `segments`; `removeCollinear` and `mastersCapStarts` | 11, 12; the two workarounds stay for faceted parts until stage 7 |
+| Stage 3: revolves with regions on both sides of the axis | 14 |
+| Stage 3: poles, made by Booleans and by imports | 7 |
+| Stage 3: transforms (Rulings 4 and 5) | 13 |
+| Stage 3: assembly sheets draw faceted components (Ruling 20) | 16 |
+| Stage 3: body or cavity measured by corners (K M10), no ceiling on exact mass (K M11), `kWholeTurn` (K M12), `meshBody`'s cost and doubled mesh memory (#12, #14), one solid named two ways (K M5), untested paths and tidy-ups | 9, 12, 16 |
+| Stage 4: edges side by side on one surface (Ruling 38), branches ending on a corner line (59), ends that are always crossings (11), corners found by their vertices (55), strips under two tolerances (58) | 2, 3, 6 |
+| Stage 4: coincidence bounded by a curve (Ruling 37) | 6: refused, with the reason |
+| Stage 4: two tubes touching along a circle that changes sides | 3 |
+| Stage 4: `IntersectionCurve` edges under a non-similar copy and in seam insertion; nearest points on splines | 8 |
+| Stage 4: a spline copy at exactly one tolerance (Ruling 44); boxes ending one to three tolerances short of a crossing (Ruling 61) | 10 counts how often a Boolean meets them; refused, with the reason |
+| Stage 4: quintic fits, for time (Ruling 45) | only if Task 10's budgets fail |
+| Tori whose tube reaches their axis (R ≤ r) | stage 6; refused, with the reason |
+
+## Review Focus
+
+1. **Faces flush, or nearly.** Two boxes, a pin in a bore of its own radius, and two coaxial cylinders end to end, each off by 0, ±0.5, ±2 and ±1,000 tolerances. Every one gives a valid solid of the right volume or a refusal, and never a sliver face. *(Tasks 6 and 10)*
+2. **Two equal cylinders crossing (Steinmetz).** Four branches meet at each of two points. Union, cut and intersect all close, and the intersection's volume is 16r³/3. *(Task 5)*
+3. **Seams and poles.** A hole across a cylinder's seam, along it and tangent to it; a ball cut flat; a ball drilled at its pole, beside it and with the rim passing through it. No seam shows as an edge of the result where the face does not need one. *(Tasks 4 and 7)*
+4. **Results as operands.** Thirty Booleans in a chain: tolerances do not creep to their ceiling, and the volume still matches. *(Tasks 8 and 10)*
+5. **A saved reference must never move to another face in silence.** An old `/piece:1` either finds the face it meant or is reported. *(Task 15)*
+6. **The feature that failed is the one named.** When a part's exact solid cannot be cut into facets, the message names the feature that made it so, not the last one. *(Task 12)*
+
+## Pull requests
+
+- **Part 1, Tasks 1–10: the Boolean as a library.** Nothing in the application calls it, so nothing a user sees changes. Open the draft after Task 1, so that CI's compilers see the code early.
+- **Part 2, Tasks 11–18: the switch.** Its own draft PR, on top of part 1. It is shippable only as a whole from Task 12 on, and the PR body says so until Task 17 is done.
+- The owner merges green drafts. Each part has a second reader over every task before it is called ready. Stage 4 showed why: thirteen defects were found only when its later tasks were read again.
+
+---
+
+## Part 1: the Boolean as a library
+
+### Task 1: Operands, and whether a point is inside
+
+**Files:**
+- Create: `src/modeling/include/horizon/modeling/ExactBoolean.h`; `src/modeling/src/exactboolean/Operand.{h,cpp}`, `Probe.{h,cpp}`
+- Modify: `src/modeling/CMakeLists.txt`
+- Test: `tests/modeling/test_ExactBooleanProbe.cpp` (new)
+
+**Interfaces:**
+- Consumes: `topo::unwrapLoop`, `topo::loopSense`, `geo::intersect::intersect` (curve with surface), `math::RTree`.
+- Produces:
+  ```cpp
+  namespace hz::model::exact {
+  /// Bounds of an exact solid or face: the bulge of its curved faces is included, which its
+  /// vertices' box leaves out (a cylinder has two vertices).
+  math::BoundingBox boundsOf(const topo::Solid& solid);
+  math::BoundingBox boundsOf(const topo::Face& face);
+  }
+  // Operand.h, private
+  struct FaceDomain {                       // one face, ready to be cut
+      const topo::Face* face;
+      geo::intersect::UvBox box;            // unwrapped, at most one period wide
+      math::BoundingBox bounds;             // of the surface over that box
+      std::vector<topo::LoopPolygon> loops; // outer first
+  };
+  struct Operand { const topo::Solid* solid; std::vector<FaceDomain> faces; math::RTree<std::size_t> index; std::string problem; };
+  Operand prepare(const topo::Solid& solid, const math::ModelTolerance& tolerance);
+  // Probe.h, private
+  enum class Where { Outside, Inside, On };
+  Where pointInFace(const FaceDomain& face, const math::Vec2& uv, double tolerance);
+  struct Probed { Where where; const topo::Face* on; std::string problem; };
+  Probed pointInSolid(const Operand& operand, const math::Vec3& point, const math::ModelTolerance& tolerance);
+  ```
+- A probe is a line cast through the solid along the first of 16 fixed directions that meets no edge, touches no face and passes no pole within the tolerance, counting crossings. If all 16 do, `problem` says so.
+- `prepare` refuses (with `problem`) a solid with a face, edge or half-edge that has no exact form, and a torus with R ≤ r.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ExactBooleanProbe.APrimitiveKnowsItsInside`: box, cylinder, cone, frustum, sphere, torus and sphere sector, each in a seeded random frame. 2,000 seeded points each agree with the closed form for that shape, leaving out points within 2 tolerances of the surface.
+  - `ExactBooleanProbe.APointOnAFaceIsOn`: 200 points on each face, pushed off by 0 and ±0.5 tolerances, are `On` that face; pushed ±3 tolerances, they are not.
+  - `ExactBooleanProbe.ACavityIsOutside`: an exact revolve whose profile has a hole.
+  - `ExactBooleanProbe.LinesThroughEdgesAreCastAgain`: a point on a box's axis lines up with edges, corners and a cylinder's seam in several of the fixed directions, and is still right.
+  - `ExactBooleanProbe.BoundsHoldTheBulge`: `boundsOf` a cylinder r = 5, h = 10 is 10 × 10 × 10 within 1e-9, and holds 10,000 points of each primitive's surface.
+  - `ExactBooleanProbe.ScalesFromAMillimetreToAHundredMetres`: the first test at sizes 1e-3 and 1e5.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [ ] **Step 5: Commit:** `feat(kernel): exact operands and point classification`. Open the draft PR for part 1.
+
+---
+
+### Task 2: Shared vertices, and edges cut at them
+
+**Files:**
+- Create: `src/modeling/src/exactboolean/Imprint.{h,cpp}`
+- Test: `tests/modeling/test_ExactBooleanImprint.cpp` (new)
+
+**Interfaces:**
+- Consumes: Task 1; `geo::intersect::intersect` (curve with surface, curve with curve).
+- Produces:
+  ```cpp
+  struct SharedVertex { math::Vec3 point; double tolerance; };
+  struct EdgePiece {                         // a stretch of an original edge, or of two that coincide
+      std::shared_ptr<const geo::Curve3> curve; double t0, t1;
+      int start, end;                        // into Imprint::vertices
+      double tolerance;
+      const topo::Edge* ofA; const topo::Edge* ofB;     // null where it is no edge of that solid
+      std::vector<std::pair<const topo::Face*, geo::Pcurve>> lyingOn;  // faces it runs along, of the other solid
+  };
+  struct Imprint {
+      std::vector<SharedVertex> vertices; std::vector<EdgePiece> pieces;
+      // Each original edge's pieces, in order along it.
+      std::map<const topo::Edge*, std::vector<int>> ofEdge;
+      // Vertices that lie inside a face of the other solid.
+      std::vector<std::pair<const topo::Face*, int>> inFace;
+      std::string problem;
+  };
+  Imprint imprint(const Operand& a, const Operand& b, const math::ModelTolerance& tolerance);
+  ```
+- Order of work: vertex with vertex, vertex with edge, edge with edge, vertex with face, edge with face. Each later step looks among the vertices already found before it makes one. This is what finds a face's corner on another face, which the library leaves out (Rulings 38 and 55).
+- An edge's ends are crossings by the library's rule (Ruling 11). Here an end is a vertex already, so nothing new is made there.
+- Two edges that coincide over a stretch become one piece with both sources.
+- Vertices are merged in one pass over clusters. A cluster wider than `ToleranceGrowth` allows sets `problem`: "several corners lie within … of each other near (x, y, z)".
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ExactBooleanImprint.TwoBoxesCornerThroughCorner`: 10 mm cubes offset by (5, 5, 5): 6 new vertices, each on one edge of one box and one face of the other; 3 edges of each box cut in two and 9 left whole; positions exact to 1e-12 × size.
+  - `ExactBooleanImprint.APlaceIsOneVertex`: an edge of B through a corner of A, an edge of B through an edge of A, and a corner of B on a face of A: one vertex each, although several pairs find it.
+  - `ExactBooleanImprint.EdgesThatCoincide`: boxes sharing half an edge, a whole edge, and an edge and a corner. Pieces carry both sources, and no two pieces overlap.
+  - `ExactBooleanImprint.AnEdgeLyingOnAFace`: a box standing on a larger box's top: its four bottom edges are `lyingOn` that top with exact pcurves.
+  - `ExactBooleanImprint.CirclesAndSeams`: a pin through a plate cuts its rims nowhere; a rod's circle cutting a crossing rod gives its points on both; a seam is cut like any edge.
+  - `ExactBooleanImprint.TolerancesHold`: each vertex lies within its tolerance of every edge and face it is on, over 500 seeded pairs of primitives.
+  - `ExactBooleanImprint.ACrowdOfCornersIsRefused`: a chain of corners each 0.9 tolerances from the next, 200 long.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [ ] **Step 5: Commit:** `feat(kernel): imprint one exact solid's edges on another`.
+
+---
+
+### Task 3: Sections: where faces cross
+
+**Files:**
+- Create: `src/modeling/src/exactboolean/Section.{h,cpp}`
+- Modify: `src/geometry/src/intersect/` (the point where a touching circle changes sides)
+- Test: `tests/modeling/test_ExactBooleanSection.cpp` (new), `tests/geometry/test_IntersectSingular.cpp`
+
+**Interfaces:**
+- Consumes: Tasks 1 and 2; `geo::intersect::intersect` (surface with surface).
+- Produces:
+  ```cpp
+  struct Section {
+      std::shared_ptr<const geo::Curve3> curve; double t0, t1;
+      int start, end;                       // into Imprint::vertices; equal for a closed one
+      const topo::Face* faceA; const topo::Face* faceB;
+      geo::Pcurve onA, onB; double tolerance;
+  };
+  struct Sections { std::vector<Section> all; std::vector<SharedOverlap> overlaps; std::string problem; };
+  Sections sections(const Operand& a, const Operand& b, Imprint& imprint, const math::ModelTolerance& tolerance);
+  ```
+  (`SharedOverlap` holds a pair of faces with a `geo::intersect::Overlap`. Task 6 uses it.)
+- A crossing branch is cut at every shared vertex that lies on it. A piece is kept when its middle is inside both faces.
+- A piece that runs along an edge already there is that edge's piece, not a new section.
+- A branch's free end must be a shared vertex, a listed meeting point (which becomes one), or another branch's end on a seam or a corner line, where the two are joined (Ruling 59). Any other end inside both faces means a crossing was missed, and sets `problem`.
+- Touching branches and points make nothing (Conventions).
+- Any `problem` of the library's becomes this one's, naming both faces.
+- In the library: where two tubes touch along a circle that changes sides, the place the crossing branch runs through is listed in `SurfaceIntersection::points`, and both branches end there.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ExactBooleanSection.APinThroughAPlate`: two closed circles, r = 4 to 1e-12, at the plate's two faces.
+  - `ExactBooleanSection.APinThroughAPlatesEdge`: the pin's circles become arcs that end on the plate's edges at Task 2's vertices, bit for bit.
+  - `ExactBooleanSection.EqualRodsCrossing`: Steinmetz's four arcs, all ending at the same two vertices.
+  - `ExactBooleanSection.ABranchAcrossASeamIsOneSection`: a hole through a cylinder's seam.
+  - `ExactBooleanSection.ATouchMakesNoSection`: a bore tangent to a plate's side, a ball resting on a plate, parallel cylinders touching.
+  - `ExactBooleanSection.AlongAnEdgeNothingIsNew`: a box whose face passes exactly through another's edge.
+  - `ExactBooleanSection.ALostBranchIsSaid`: an imprint with one vertex removed gives the problem, not a section that ends in the air.
+  - `IntersectSingular.TubesTouchingWhereTheyChangeSides`: both branches name the point.
+  - Property: over 1,000 seeded pairs of primitives, every section lies within its tolerance of both faces and inside both, and no point of either solid's skin where the other's signed distance changes sign is farther than 2 tolerances from a section or an edge piece.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [ ] **Step 5: Commit:** `feat(kernel): sections between exact faces, cut at shared vertices`.
+
+---
+
+### Task 4: Splitting faces
+
+**Files:**
+- Create: `src/modeling/src/exactboolean/Split.{h,cpp}`
+- Test: `tests/modeling/test_ExactBooleanSplit.cpp` (new)
+
+**Interfaces:**
+- Consumes: Tasks 1–3.
+- Produces:
+  ```cpp
+  struct RegionLoop { std::vector<std::pair<int, bool>> sides;  // an edge piece or section, and which way
+                      int windingU, windingV; };
+  struct Region { const topo::Face* source; std::vector<RegionLoop> loops;   // material on the left
+                  math::Vec2 uv; math::Vec3 inside; };       // a point well inside
+  struct Split { std::vector<Region> regions; std::string problem; };
+  Split split(const FaceDomain& face, const Imprint& imprint, const Sections& sections, const math::ModelTolerance& tolerance);
+  ```
+- **Seams are left out.** On a face whose surface closes, the seam's two uses are dropped before the regions are traced, unless the other solid needs that line. Loops are followed by the order of the edges round each vertex, on the surface's tangent plane, so no unwrapping is needed. Each loop then says how often it winds round u and v.
+- **Order round a vertex:** by the angle of each edge's tangent. Where two tangents are the same to 1e-6, by which edge lies to the left a little further on, where they stand more than two tolerances apart. Where none do, they are one edge and should have been merged: `problem`.
+- **Which loops go together:** a loop with no winding and positive area bounds a region. One with negative area is a hole in the smallest region around it. Loops that wind once round pair up, one each way, as the two ends of a band; a pole closes a band that has one end (Task 7). A closed surface with no loops is one region.
+- `inside` is a point far from the region's edges: the best of a few candidates by distance to the boundary, and always more than 4 tolerances from it. A region with none that far is thinner than the tolerance and is not made (Conventions).
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ExactBooleanSplit.AHoleInAFace`: a plate's top by a circle: two regions, the outer with one hole.
+  - `ExactBooleanSplit.AFaceInTwo`: a groove: three regions; the two that remain are apart.
+  - `ExactBooleanSplit.AHoleAcrossASeam`, `.AHoleTangentToASeam` and `.AHoleAwayFromTheSeam`: the side of a rod r = 5, cut by a crossing rod r = 3, with the first rod's seam at 0°, 36.87° and 90° from the crossing rod's axis. Each time the two patches inside the crossing rod and one band with two holes, the same areas to 1e-9, and no seam among the loops.
+  - `ExactBooleanSplit.ABandCutAcross`: a cylinder cut by a plane square to it, one at 30° and one along its axis.
+  - `ExactBooleanSplit.ARingCutFourWays`: a torus by its equator, by a plane through its axis, by an offset plane and by a small bore.
+  - `ExactBooleanSplit.EdgesThatLeaveTogether`: a line and two circles tangent to one another at one vertex, in all orders.
+  - `ExactBooleanSplit.NestedHoles`: an island in a hole in a face.
+  - Property: over 1,000 seeded pairs, the regions' areas add up to the face's to 1e-9, and each random point of a face is in exactly one region.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [ ] **Step 5: Commit:** `feat(kernel): split exact faces along their sections`.
+
+---
+
+### Task 5: Classify, choose, assemble: the Boolean of crossing solids
+
+**Files:**
+- Create: `src/modeling/src/exactboolean/Classify.{h,cpp}`, `Assemble.{h,cpp}`, `src/modeling/src/ExactBoolean.cpp`
+- Test: `tests/modeling/test_ExactBoolean.cpp` (new)
+
+**Interfaces:**
+- Consumes: Tasks 1–4; `insertSeams`; `topo::validateExact`; `Naming.h`.
+- Produces, in `ExactBoolean.h`:
+  ```cpp
+  enum class BooleanOutcome { Made, Empty, Refused, Cancelled };
+  struct BooleanResult {
+      BooleanOutcome outcome = BooleanOutcome::Refused;
+      std::vector<std::unique_ptr<topo::Solid>> bodies;  // each one connected body with its cavities
+      std::string reason;  // Empty: BooleanOp's own words; Refused: what, and between which faces
+  };
+  /// Never throws. Either operand may hold several bodies that do not meet one another.
+  BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType type);
+  ```
+- **Classifying.** Regions joined by an edge that is not a section lie on the same side of the other solid, so each such group is probed once, at its best `inside` point. At each section the angles of the four sheets round it say independently which side each region is on. The two must agree; otherwise the Boolean is refused.
+- **Assembling.**
+  - Kept regions become faces: B's turned over for Subtract.
+  - An edge piece whose two sides are regions of one source face is dissolved, so pieces that are connected are one face. Two pieces of one original edge with nothing else at the vertex between them become one edge again.
+  - Faces that wind round their surface get a seam (`insertSeams`).
+  - Bodies are the connected parts. A body whose volume is negative is a cavity and goes to the body around it, found by a probe.
+- **Fast ways out:** boxes apart, or no imprint, no section and no overlap. Then one probe each way says whether one solid is inside the other or they are apart.
+- `Empty` uses today's sentences ("the cut removes the whole body", "the bodies do not overlap").
+
+- [ ] **Step 1: Write the failing tests.** Each checks the volume and area against the closed form to 1e-9 where the curves are typed, `validateExact` empty, the Euler characteristic, and the face and edge names.
+
+  | Test | Expected |
+  |---|---|
+  | `ExactBoolean.APlateLessAPin` (20 × 20 × 10, r = 4) | volume 3,497.345175425633, area 1,750.79644737231, 7 faces: the plate's 6 names unchanged, and the pin's side |
+  | `ExactBoolean.TwoCubesCornerToCorner` (10, offset 5) | union 1,875, cut 875, intersect 125 |
+  | `ExactBoolean.TwoBalls` (r = 10, 10 apart) | intersect 1,308.996938995747, union 7,068.583470577035 |
+  | `ExactBoolean.EqualRodsCrossing` (r = 5) | intersect 2,000/3 |
+  | `ExactBoolean.UnequalRodsCrossing` (r = 5 and 3) | intersect 269.370327528061, within the estimate |
+  | `ExactBoolean.ABallDrilledOffItsAxis` (Viviani: r = 10, bore r = 5, centre 5 off) | removed 1,205.506213504307, within the estimate |
+  | `ExactBoolean.ARingCutInHalf` (R = 10, r = 3, by a box at its equator) | 888.264396098042 |
+
+  And:
+  - `ExactBoolean.ACavityAndAnIsland`: a ball cut from inside a box is one body with a cavity; a smaller ball joined inside that cavity is a second body.
+  - `ExactBoolean.OneInsideTheOther` and `.Apart`: all three operations, with today's reasons where nothing is left.
+  - `ExactBoolean.ACutThatSplitsABody`: two bodies, and `/piece:0` and `/piece:1` where a face is in two.
+  - `ExactBoolean.PiecesKeepTheirNumbers`: the same groove, after a hole is added elsewhere and after the box grows by 10%.
+  - `ExactBoolean.WhatCannotBeDoneIsSaid`: a face with no exact surface, R ≤ r, and a hand-made pair whose two classifications disagree.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [ ] **Step 5: Commit:** `feat(kernel): exact Booleans of crossing solids`.
+
+---
+
+### Task 6: Coincident and flush faces
+
+**Files:**
+- Modify: `src/modeling/src/exactboolean/Section.cpp`, `Split.cpp`, `Classify.cpp`, `Assemble.cpp`; `src/topology/include/horizon/topology/HalfEdge.h` (`Face`); `src/modeling/include/horizon/modeling/Naming.h`
+- Test: `tests/modeling/test_ExactBooleanCoincident.cpp` (new)
+
+**Interfaces:**
+- Consumes: Tasks 1–5; `SharedOverlap`.
+- Produces:
+  - Two faces on one surface are cut by each other's edges (Task 2's `lyingOn` pieces), and a region both hold is `On`, facing the same way or the opposite one. It is kept once or dropped by the table in Conventions.
+  - Surfaces that are the same but written differently (another origin, a turned frame, an opposite normal, another axial scale) are recognised by measure, not by their fields.
+  - **Flush faces become one.** Where two kept faces of different sources lie on one surface and share an edge, the edge goes and they are one face. It keeps A's name (the part's). The name it took in is remembered: `std::vector<TopologyID> Face::alsoNamed`. Copies of the solid, its facets and its mirror image carry it.
+  - `const topo::Face* findFace(const topo::Solid& solid, const std::string& name)` in `Naming.h`: by its name, then by `alsoNamed`, then, for a `/piece:` of a face now in one piece, by that face's own name. `findEdges` does the same for `edge:<a>|<b>`.
+  - Surfaces that coincide only up to a curve (Ruling 37) are refused in the library's own words, with both faces' names.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ExactBooleanCoincident.BoxesFlushSideBySide` (20 × 20 × 10, moved 20 in x): the union is one box of 6 faces and volume 8,000, and `findFace` finds its top by either name. Moved 10: the same with 6,000.
+  - `ExactBooleanCoincident.ABossOnAPlate`: the shared disc is gone; the plate's top has one hole; the volumes add up.
+  - `ExactBooleanCoincident.CylindersEndToEnd` (r = 5, 10 long, moved 6 and 10): one side face, volumes 1,256.637061435917 and 1,570.796326794897.
+  - `ExactBooleanCoincident.APinInItsOwnHole`: the cut plate joined with the pin is the plate again: 6 faces, 4,000. The pin intersected with the cut plate is `Empty`.
+  - `ExactBooleanCoincident.ConesSpheresAndRings`: the same three checks on a shared cone, sphere and torus.
+  - `ExactBooleanCoincident.IdenticalSolids`: union and intersect give the solid, cut is `Empty`, for each primitive and for a drilled plate, with the second one turned about its axis so that its seam lies elsewhere.
+  - `ExactBooleanCoincident.OffByAFewTolerances` (Review Focus 1): the listed cases at 0, ±0.5, ±2 and ±1,000 tolerances. Within one tolerance they are flush. Past two they are not, and the volume is right to the area × the offset.
+  - `ExactBooleanCoincident.OppositeSensesCancel`: the shared face between two joined boxes is gone, and an intersect of boxes that only share a face is `Empty`.
+  - `ExactBooleanCoincident.AStripUnderTwoTolerances` (Ruling 58): one edge, no face.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [ ] **Step 5: Commit:** `feat(kernel): exact Booleans of solids with coincident faces`.
+
+---
+
+### Task 7: Poles and apexes
+
+**Files:**
+- Modify: `src/modeling/src/exactboolean/Split.cpp`, `Assemble.cpp`; `src/modeling/src/SeamInsertion.cpp`; `src/modeling/src/TrimmedFaceMesher.cpp`; `src/topology/src/LoopUnwrap.cpp`; `src/fileio/src/StepFormat.cpp` (what the reader leaves out)
+- Test: `tests/modeling/test_ExactBooleanPoles.cpp` (new), `tests/modeling/test_SeamInsertion.cpp`, `tests/modeling/test_TrimmedFaceMesher.cpp`, `tests/interop/` (the corpus's expectations)
+
+**Interfaces:**
+- Consumes: Tasks 1–6.
+- Produces:
+  - A region that holds a pole or an apex, bounded by one rim that winds round it, gets a vertex at the pole and a seam from the rim to it, as `exact::makeSphereSector` has.
+  - **A ball's frame is free.** Where a loop passes within a tolerance of a sphere's pole, or a hole lies so near one that its image spreads over more than half a turn, the result's face is given the same sphere in a frame whose poles are away from every loop, and its pcurves are made again (`geo::pcurveOn`). The mesher and the integrator then never meet that case on a sphere.
+  - A cone's apex and a B-spline's pole cannot be moved. There the read point learns a hole that touches the pole, a zero-length edge along it, and an edge a hair past an apex. What still cannot be meshed is refused with its reason.
+  - The STEP reader's faces that hold a pole take the same path, and its list of what is left out is shortened by what now opens.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ExactBooleanPoles.ABallCutFlat` (r = 10, flat 6 above the centre): volume 3,753.156023488606, 2 faces; also square to the seam, at 30°, and through a pole.
+  - `ExactBooleanPoles.ABallDrilled` (bore r = 6 through the centre): 2,144.660584850632 along the pole axis, along x and at 45° to both.
+  - `ExactBooleanPoles.ARimThroughAPole`: a bore whose edge passes exactly through the pole, and 0.5, 2 and 1,000 tolerances to each side.
+  - `ExactBooleanPoles.AConesTip`: cut off, drilled along its axis, drilled across it, cut by a plane through the apex.
+  - `ExactBooleanPoles.EachIsMeshedClosed`: every solid above is watertight at three tolerances, and its mesh's volume converges to the exact one.
+  - The STEP corpus: every body that opens exactly today still does, and the new ones are listed in the commit message.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [ ] **Step 5: Commit:** `feat(kernel): exact Booleans over poles and apexes`.
+
+---
+
+### Task 8: Booleans of Booleans: fitted edges and spline faces
+
+**Files:**
+- Modify: `src/geometry/src/curves/IntersectionCurve.cpp`, `src/geometry/src/curves/NurbsCurve.cpp`, `src/geometry/src/surfaces/NurbsSurface.cpp`; `src/modeling/src/SeamInsertion.cpp`, `src/modeling/src/Pattern.cpp`; `src/modeling/src/exactboolean/`
+- Test: `tests/modeling/test_ExactBooleanChains.cpp` (new), `tests/geometry/test_NurbsSurface.cpp`, `tests/geometry/test_IntersectionCurve.cpp`
+
+**Interfaces:**
+- Consumes: Tasks 1–7.
+- Produces:
+  - An edge on an `IntersectionCurve` can be cut, merged again, given a seam and copied. Cutting keeps the one curve and narrows the range. A copy that is no similarity keeps both surfaces, each as the B-spline it becomes.
+  - Two fits of one curve (the same two surfaces met in two Booleans) are recognised as one edge by measure.
+  - `NurbsCurve::closestPoint` and `NurbsSurface::locate` find the nearest point, not a nearby one: they start from every span that could hold it, bounded by its control points.
+  - Extrusions with spline sides and imports with B-spline faces are operands like any other.
+  - A face untouched by the Boolean is carried over as it is, not rebuilt, so the cost follows what is cut and not the size of the part.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ExactBooleanChains.AHoleThroughAHolesEdge`: a rod with a crossing bore, then a second bore through the first one's rim.
+  - `ExactBooleanChains.ThirtyInARow` (Review Focus 4): seeded boxes, pins and balls joined and cut in turn. At every step V(A ∪ B) + V(A ∩ B) = V(A) + V(B) to 1e-7, the solid is valid, and the largest tolerance at the end is under a tenth of the ceiling.
+  - `ExactBooleanChains.OrderDoesNotMatter`: five separate holes cut in every order give the same faces, names and volume.
+  - `ExactBooleanChains.CutAndPutBack`: a rod less a crossing rod, joined with what was removed, is the rod again: 3 faces.
+  - `ExactBooleanChains.ASplineSidedExtrusionDrilled`: against the faceted answer at 128, 512 and 2,048 facets, which converges to it.
+  - `NurbsSurface.LocateFindsTheNearest` and `NurbsCurve.ClosestPointFindsTheNearest`: 500 strongly bent seeded shapes against a dense sample.
+  - `IntersectionCurve.ACopyThatIsNoSimilarityKeepsItsSurfaces`.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [ ] **Step 5: Commit:** `feat(kernel): exact Booleans of Booleans' results`.
+
+---
+
+### Task 9: Mass on fitted edges, and the validator's carried checks
+
+**Files:**
+- Modify: `src/modeling/src/ExactMass.cpp`, `ExactMass.h`; `src/topology/src/ExactValidator.cpp` and its header; `src/topology/src/LoopUnwrap.cpp`
+- Test: `tests/modeling/test_ExactMass.cpp`, `tests/modeling/test_ExactValidator.cpp`
+
+**Interfaces:**
+- Consumes: Tasks 5–8; `IntersectionCurve::refined`.
+- Produces:
+  - `measureExact` integrates along an `IntersectionCurve` at its refined points, so a fitted edge between typed faces costs no accuracy (spec, goal 6). Where refining does not converge (the surfaces are tangent there) the estimate widens by what it leaves, and says so.
+  - A ceiling on one solid's integration work (K M11), past which the estimate is what was reached and says so.
+  - `validateExact` finds crossings with a sweep instead of every pair, finds a crossing that falls exactly on a sample point, and tells near-concentric loops from crossing ones.
+  - `ExactIssueKind::InsideOut`: a shell whose signed volume is against its role (stage 1's global orientation check). `ExactIssueKind::FacesDisagree`: two faces that use a shared edge the same way.
+  - `LoopUnwrap::kWholeTurn` (K M12) is settled: one constant, with a test at its limit.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ExactMass.UnequalRodsToNineDigits`: 269.370327528061 within 1e-9, and the same solid's area against a quadrature of its own.
+  - `ExactMass.VivianiToNineDigits`: 1,205.506213504307 within 1e-9, with the two surfaces tangent at one point.
+  - `ExactMass.ItsEstimateIsHonest`: over 200 seeded Booleans of primitives, V(A) = V(A − B) + V(A ∩ B) within the sum of the estimates.
+  - `ExactMass.StopsAtItsCeiling`.
+  - `ExactValidator.ACrossingAtASamplePoint`, `.NearConcentricLoops` (0.5, 2 and 1,000 tolerances apart), `.AShellInsideOut`, `.TwoFacesTheSameWayRound`.
+  - `ExactValidator.AFaceOfTenThousandHolesInASecond` (in Release; allowed more in an unoptimized build).
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [ ] **Step 5: Commit:** `feat(kernel): mass to nine digits on fitted edges; the validator's global checks`.
+
+---
+
+### Task 10: Property tests, the fuzzer, OpenCASCADE and the library's budgets
+
+**Files:**
+- Create: `tests/modeling/test_ExactBooleanRobust.cpp`, `tests/modeling/test_ExactBooleanBench.cpp` (tests named `DISABLED_…`), `tests/fuzz/fuzz_boolean.cpp`, `tests/fuzz/corpus/boolean/`, `tests/interop/boolean_cases_main.cpp`, `tools/interop/occt_booleans.py`, `tests/interop/test_occt_booleans.py`
+- Modify: `tests/fuzz/CMakeLists.txt`, `tests/fuzz/generate_seeds.cpp`, `tests/interop/CMakeLists.txt`, `.github/workflows/ci.yml` (the fuzz lists; two steps in the interop job)
+
+**Interfaces:**
+- Consumes: everything above.
+- Produces:
+  - `hz_fuzz_boolean`: two to four solids (primitives, prisms and turned profiles, with placements that snap to round numbers and to one another's faces) and the operations between them. Any may be refused. Otherwise the result is valid, its names are unique, 64 random points are in it exactly when the operands say so, and the volumes add up.
+  - `hz_boolean_cases`: writes 300 cases to a folder, each as its operands and its result in STEP with a JSON summary. `occt_booleans.py` reads the operands with OpenCASCADE, does the same Boolean, and compares volume and area to 1e-6, the number of solids, and the number of faces after `ShapeUpgrade_UnifySameDomain`. It also checks that our result file is a valid closed solid there. A case OpenCASCADE itself gets wrong is listed by name in the script with the closed form that shows it.
+
+  Budgets, in Release:
+
+  | Case | Here | CI's Linux runner |
+  |---|---|---|
+  | a plate less a pin | ≤ 2 ms | < 50 ms |
+  | any two exact primitives, no torus | ≤ 7 ms | < 50 ms |
+  | a torus and any primitive | ≤ 12 ms | < 50 ms |
+  | a hole through a plate in a 500-face part | ≤ 30 ms | < 200 ms |
+  | a plate less 100 pins that are apart, as one tool | ≤ 60 ms | recorded |
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ExactBooleanRobust.TheSameVolumesEitherWay`: 3,000 seeded pairs from 7 primitives in random frames. The volume identities hold; each result agrees with 200 random points asked of the operands' closed forms; refusals are counted and named, and stay under 1 in 1,000.
+  - `ExactBooleanRobust.OnRoundNumbers`: 3,000 pairs placed as models are: on a 1 mm grid, square to the axes, with radii that make faces flush, tangent and concentric. The same checks; under 5 in 1,000 refused, each kind in the PR body. (Stage 4's defects were nearly all here.)
+  - `ExactBooleanRobust.NearlyFlush`: Review Focus 1's sweep over every pair of kinds.
+  - `ExactBooleanRobust.ScalesAndFarFromTheOrigin`: sizes 1e-3 and 1e5, and 1e6 from the origin.
+  - `ExactBooleanRobust.SameInputsSameResult` and `.ConcurrentCallsAgree` (8 threads, under TSan).
+  - `ExactBooleanRobust.StopsWhenCancelled` and `.StopsAtItsLimits`: within 50 ms of the cancel in Release.
+  - `ExactBooleanRobust.FacetsConvergeToIt`: the BSP at 32, 128 and 512 facets approaches the exact volume as the facets do.
+  - `StepExact.EveryImportCanBeDrilled` (in `tests/interop`, with the STEP corpus): each body of the corpus that opens exactly is drilled through its middle and cut in half by a plane. Imported edges carry far larger tolerances than ours, so this is where an exact Boolean is likeliest to refuse what the BSP did. Each refusal is listed with its reason.
+  - The scenarios of `test_BooleanOp`, `test_BooleanRobustness` and `test_AdversarialModels` made from exact solids, against their closed forms.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement** whatever they expose. Fuzz locally for 10 minutes if Clang can build here; otherwise say so and let CI be the run. Each crashing input joins the corpus with its fix. If a budget fails, stage 4's quintic fits (Ruling 45) are the first thing to try.
+- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [ ] **Step 5: Commit:** `test(kernel): property tests, fuzzer, OpenCASCADE and budgets for exact Booleans`. Part 1 is then ready for its second reader.
+
+---
+
+## Part 2: the switch
+
+### Task 11: Facets from any exact solid
+
+**Files:**
+- Modify: `src/modeling/include/horizon/modeling/Faceting.h`, `FacetResolution.h`, `src/modeling/src/Faceting.cpp`, `src/modeling/src/ChamferOp.cpp`
+- Test: `tests/modeling/test_FacetExact.cpp`, `tests/modeling/test_ChamferOp.cpp`
+
+**Interfaces:**
+- Consumes: part 1.
+- Produces:
+  - `facetExact` takes every face an exact Boolean makes. Today it refuses a curved face that has holes or whose outline is no rectangle in (u, v). Such a face keeps its flat strips where no edge crosses them, and is cut into flat triangles beside its holes and slanted edges, every corner on the surface.
+  - **Each face at its own feature's fineness:**
+    ```cpp
+    struct FacetPlan {
+        FacetResolution standard;
+        std::map<std::string, FacetResolution> byFeature;  // the name before a face's first '/'
+    };
+    FacetedSolid facetExact(const topo::Solid& exact, const FacetPlan& plan);
+    ```
+    An edge between two faces is cut to the finer of the two.
+  - A flat face with holes stays one face with inner loops, as stage 3's holed extrusions have.
+  - `ChamferOp` keeps the holes of the faces it changes, as `FilletOp` does.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `FacetExact.ADrilledRod`, `.ASlantedCut`, `.ABallWithABore`, `.ARingWithABore`, `.AConeWithoutItsTip`: watertight, `Solid::isValid`, every face flat to its tolerance, every corner within tolerance of its surface, volumes that converge as the facets are refined, and names `<face>/facet:<k>` and `<edge>/chord:<k>`.
+  - `FacetExact.EachFeatureAtItsOwnFineness`: a 64-segment pin in a 16-segment rod.
+  - `FacetExact.UntouchedFacesAreCutAsBefore`: a face the Boolean left whole has the corners and the facet numbers of its feature's own faceted copy (stage 3's Rulings 44 and 45), for every primitive, extrusion, revolve and hole tool. Any it cannot match is listed, and Task 15 then reports references to it.
+  - `FacetExact.WhatStillReadsFacetsWorks`: chamfer, fillet, shell and draft on a plate with a hole, a bracket with a boss, a drilled rod and a plate with 20 holes. Each builds wherever it builds on today's BSP result, and all six rows of the table above but the rim's chamfer build.
+  - `ChamferOp.AFaceKeepsItsHoles`: the chamfer of the holed extrusion that stage 3 broke, with its volume, and the case added to `RegressionSet`.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [ ] **Step 5: Commit:** `feat(kernel): cut any exact solid into facets, each face at its feature's fineness`.
+
+---
+
+### Task 12: The build carries the exact part: Join, Cut, Intersect and holes
+
+**Files:**
+- Modify: `src/document/src/FeatureTree.cpp`, `src/document/include/horizon/document/FeatureTree.h`, `src/document/src/ExactCounterpart.{h,cpp}`, `src/document/include/horizon/document/Document.h`; `src/modeling/src/FacePlane.cpp`, `EdgeProjection.cpp`
+- Test: `tests/document/test_ExactBuild.cpp` (new), `tests/document/test_BodyOperations.cpp`, `tests/document/test_FeatureTree.cpp`
+
+**Interfaces:**
+- Consumes: Tasks 5–11.
+- Produces:
+  ```cpp
+  /// The part as a build stands: its exact bodies while every feature so far was exact, else its
+  /// facets. Facets of an exact part are made when first asked for, once: by facetExact after an
+  /// exact Boolean, and as today (master's own construction) for bodies no Boolean has touched.
+  class BuiltPart {
+  public:
+      bool exact() const;
+      const std::vector<std::unique_ptr<topo::Solid>>& bodies() const;  // exact ones
+      const topo::Solid* facets(std::string* reason);                   // null, and why, where they cannot be cut
+  };
+  ```
+  - A feature's own faceted copy is made only when asked for as well. Today every one is built, and its cost grows with `segments`.
+  - `applyFeature` takes and gives a `BuiltPart`, and every build path (`build`, `buildBodies`, `buildWithDiagnostics`, `replayUpTo`) goes through it. `BuildContext` gains the part's exact bodies.
+  - Join, Cut and Intersect with an exact tool on an exact part run `exact::combine` body by body: those whose `boundsOf` meet the tool's. The rules of `combineBodyByBody` stay (a cut that empties one body of several is no failure).
+  - **Reads during a build use the exact part:** the plane of a named face, an edge projected into a sketch (a circle as a circle, a fitted curve as a spline), the depth of a through-all cut, the face an extrusion goes up to.
+  - A feature not yet converted takes `facets()`, and the part is faceted from there on, as today.
+  - The final faceted copy is made once, at the end. If it cannot be cut, the features are run again with that check after each, and the first that fails is the one reported (Review Focus 6).
+  - Components of an assembly are built with their exact bodies too (Ruling 20), but not meshed or measured. `BuildOptions::exactCounterpart` then only says whether to mesh.
+  - `ExactFollower` keeps bodies through Booleans. A body whose fingerprint is unchanged keeps its mesh, now also after a rename or a reorder (stage 3's #12); `meshBody` no longer walks every body's vertices for each one.
+  - A failure reads: "Feature 'Extrude' failed: the cut could not be made: <reason>".
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ExactBuild.APlateWithAHoleStaysExact`: `exactSolid()` is not null after a hole, has 7 faces, and its mass is exact to 1e-9 through the properties the window shows.
+  - `ExactBuild.EveryHoleKind`: simple, counterbored and countersunk, blind and through, on a flat face and on a face made by an earlier cut, each to its closed form.
+  - `ExactBuild.JoinCutAndIntersectOfExtrudesAndRevolves`; `.SeveralBodies`: today's `BodyOperationsTest` cases, exact.
+  - `ExactBuild.EveryBuildPathAgrees`: all four paths give the same solid.
+  - `ExactBuild.AFilletAfterAHoleStillBuilds`: the part is faceted from the fillet on, and says so as it does now.
+  - `ExactBuild.ASketchOnACutFace` and `.AProjectedRimIsACircle`: radius to 1e-12, whatever `segments` is.
+  - `ExactBuild.SegmentsDoNotChangeTheResult`: 8 and 512 segments give the same exact solid, and the Boolean takes the same time within a factor of 2 (Release).
+  - `ExactBuild.ARefusalNamesTheFeatureAndTheReason`; `.FacetsThatFailNameTheirFeature`; `.ACancelStopsIt`.
+  - `ExactBuild.NoBspRunsOnAnExactPart`: a counter in `BooleanOp` stays at 0 through a build of extrudes, holes and cuts.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest.** The suites that pin the BSP's numbers fail from here to Task 17. List them in the commit message and change none of them yet.
+- [ ] **Step 5: Commit:** `feat(document): exact Joins, Cuts, Intersects and holes`. Open part 2's draft PR.
+
+---
+
+### Task 13: Combine Bodies, patterns and mirror
+
+**Files:**
+- Modify: `src/document/src/FeatureTree.cpp` (`BooleanFeature`, `PatternFeature`, `MirrorFeature`), `src/modeling/src/Pattern.cpp`, `src/modeling/include/horizon/modeling/Pattern.h`
+- Test: `tests/document/test_ExactBuild.cpp`, `tests/modeling/test_Pattern.cpp`, `tests/modeling/test_ExactTransform.cpp`
+
+**Interfaces:**
+- Consumes: Task 12.
+- Produces:
+  - Combine Bodies folds the exact bodies. `BooleanFeature::executeMulti`, which today drops an operand whose Boolean fails and says nothing, fails with the reason.
+  - A pattern of features copies their exact tools. Instances whose bounds are apart go in as one tool; those that meet are joined first. A pattern of the whole part and a mirror copy the exact bodies and join them.
+  - Copies are named as today (`Pattern`'s instance names, `nameImage`).
+  - `Pattern::transformed` always says why a copy lost its exact form (Rulings 4 and 5), and a sheared sphere keeps one, through Task 7's poles.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `ExactBuild.AGridOfHoles`: 10 × 10 holes of r = 2 in a 200 × 200 × 10 plate: 106 faces, volume 400,000 − 4,000π, in one Boolean.
+  - `ExactBuild.OverlappingHolesInARow`: a slot made of 9 overlapping holes; volume by the closed form for a row of overlapping circles.
+  - `ExactBuild.ABoltCircleOnAFlange`, `.AGridWithInstancesLeftOut`.
+  - `ExactBuild.AMirroredHalfIsOnePart`: a half mirrored in its own cut face is one body with no edge at the plane, and its flush faces are one.
+  - `ExactBuild.MirroredCurvedFaces`: a drilled cone and a ring; valid, the right way out, the same volume.
+  - `ExactBuild.CombineSaysWhichBodyFailed`.
+  - `ExactTransform.ACopyThatLosesItsFormSaysWhy`, `.AShearedBallStaysExact`.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
+- [ ] **Step 5: Commit:** `feat(document): exact Combine Bodies, patterns and mirror`.
+
+---
+
+### Task 14: Revolves on both sides of the axis
+
+**Files:**
+- Modify: `src/modeling/src/Revolve.cpp`, `src/modeling/src/ExactProfile.cpp`
+- Test: `tests/modeling/test_ExactRevolve.cpp`, `tests/document/test_RegressionSet.cpp`
+
+**Interfaces:**
+- Consumes: Task 6.
+- Produces: a profile with regions on both sides of the axis is turned side by side and joined by `exact::combine`. One region that itself crosses the axis is still refused, as today.
+
+- [ ] **Step 1: Write the failing tests.** `RegressionSet.RegionsOnBothSidesOfTheAxisAreRefused` becomes `…AreJoined`. A square at 5 to 8 on one side and one at 6 to 9 on the other, turned 360°, 180° and 90°, each to its closed form; mirror images of each other turned 360° are one ring.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
+- [ ] **Step 5: Commit:** `feat(kernel): revolve regions on both sides of the axis`.
+
+---
+
+### Task 15: Saved references and format 33
+
+**Files:**
+- Modify: `src/fileio/src/NativeFormat.cpp`, `src/fileio/src/Migration.cpp`, `src/fileio/include/horizon/fileio/Migration.h`; every reader that looks a face or an edge up by name (`FeatureTree.cpp`, `MateGeometry.cpp`, `FilletOp.cpp`, `ChamferOp.cpp`, `Shell.cpp`, `OffsetShell.cpp`, `HoleCallout.cpp`, `DrawingDimension.cpp`, `DrawingDocumentIO.cpp`, `DrawingWorkbench.cpp`, `AssemblyWorkbench.cpp`, the AI tools)
+- Test: `tests/fileio/test_Migration.cpp`, `tests/integration/test_PersistentNaming.cpp`, `tests/document/test_ExactBuild.cpp`
+
+**Interfaces:**
+- Consumes: `findFace` and `findEdges` (Task 6).
+- Produces:
+  - All those readers go through `findFace` and `findEdges`, so a flush face is found by either name.
+  - Format 33 says that names after a Boolean are the exact Boolean's. In a file of format 32 or older, each kept reference is judged on the first build:
+
+    | A reference kept as | After the exact build |
+    |---|---|
+    | a whole face or edge | kept |
+    | a `/piece:` of a face that is now one | kept, as the whole face |
+    | a `/piece:` of a face still in several | reported and dropped: the pieces are numbered anew |
+    | a `/facet:`, `/chord:` or `/seam:` of a face or edge that a Boolean made or cut | reported and dropped |
+    | the same, on a face no Boolean touched | kept (Task 11 cuts it as before) |
+
+  - The report is the one stage 3 made ("Not Everything Was Read"), and a part read in part is not saved over its file without asking, as now.
+  - Mates and dimensions kept in assemblies and drawings are found by the same functions. One that is not found is reported, as now.
+
+- [ ] **Step 1: Write the failing tests.**
+  - One file of format 32 and one of 31 for each row of the table, written by hand from today's names, with the feature, mate, dimension, hole callout and GD&T that keep them.
+  - `Migration.APieceNeverMovesToAnother` (Review Focus 5): a grooved plate whose pieces today's build numbers the other way round.
+  - `PersistentNaming.*`: names hold when a hole moves, grows until it breaks an edge, and is suppressed and brought back.
+  - `Migration.AFileOfFormat33IsNotMigrated`; a build of format 32 refuses a file of 33 as it does any newer one.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
+- [ ] **Step 5: Commit:** `feat(fileio): format 33, and references across exact Booleans`.
+
+---
+
+### Task 16: Everything that reads a part
+
+**Files:**
+- Modify: `src/modeling/src/InterferenceChecker.cpp`, `src/modeling/src/Pattern.cpp` (`bodyShells`), `src/fileio/src/StepFormat.cpp`, `AssemblyStepExport.cpp`, `DrawingDocumentIO.cpp`; `src/modeling/src/Extrude.cpp`, `ExactBuild.cpp`; the window's and the AI tools' readers of `exactSolid()`
+- Test: `tests/modeling/test_InterferenceChecker.cpp`, `tests/fileio/test_StepExact.cpp`, `tests/fileio/test_DrawingExact.cpp`, `tests/fileio/test_HoleCallouts.cpp`, `tests/integration/test_Pipeline.cpp`, `tests/interop/`
+
+**Interfaces:**
+- Consumes: Tasks 11–15.
+- Produces:
+  - **Interference** between two exact solids is an exact Intersect: its volume to 1e-9, and touching is not interference. `solidBounds` holds the bulge of curved faces. A Boolean that is refused is reported as "could not be checked", as today. A pair with a faceted solid is checked as today.
+  - **STEP export** of a part with Booleans is written from its exact faces. The note that its bores are facets goes.
+  - **Assembly sheets** are drawn from their components' exact parts (Ruling 20).
+  - **Body or cavity** is told by exact volume, and by a probe where one body lies in another (K M10).
+  - **Drawings:** hole callouts, diameters and centre marks read exact cylinders. A sheet no longer shows an edge between flush faces.
+  - The leftovers of stage 3's list: `Extrude::exact()` and `exactAndBridge().exact` give one naming (K M5), a mesh is held once and not twice (#14), and the kernel paths it lists as untested have tests.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `InterferenceChecker.SharedVolumeIsExact` (two rods crossing: 269.370327528061); `.APinInItsHoleDoesNotInterfere` at equal radii, and does at 1e-3 more.
+  - `StepExact.ADrilledBracketComesBack`: written and read again: the same faces, names of surfaces and volume to 1e-9. The interop job reads it with OpenCASCADE as one valid closed solid.
+  - `StepExact.AFittedEdgeIsWithinItsTolerance`, read back.
+  - `DrawingExact.ComponentsAreDrawnExactly`; `DrawingExact.AFlushFaceHasNoLine`; `HoleCallouts.AfterAnExactCut`.
+  - `Pattern.ACavityIsToldByItsVolume`.
+- [ ] **Step 2: Run them, expect failure.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
+- [ ] **Step 5: Commit:** `feat: interference, export and drawings read exact Boolean results`.
+
+---
+
+### Task 17: The regression set
+
+**Files:**
+- Modify: `tests/document/test_RegressionSet.cpp`, `test_DownstreamNumbering.cpp`; the suites Task 12 listed; `docs/superpowers/specs/2026-11-24-exact-kernel-design.md` (its regression list)
+
+**Interfaces:**
+- Consumes: everything above.
+- Produces: a green ctest, and the list the owner's decision 1 asks for.
+
+- [ ] **Step 1: Run every model there is,** before and after: the samples (`hz_make_samples`), `tests/interop/old_parts`, every part the suites build, and 2,000 seeded feature trees of 3 to 12 features (extrude, revolve, primitive, hole, pattern, mirror, combine, then fillet, chamfer or shell). For each keep whether it builds, its volume against the BSP's at 512 facets, and its failure's reason.
+- [ ] **Step 2: Each model that built and now fails** is fixed, or listed in the spec's regression list and pinned in `RegressionSet` with its reason. A fillet, chamfer or shell that worked on the BSP's facets and fails on the new ones counts.
+- [ ] **Step 3: Re-baseline.** For each changed expectation the comment says what it was and why it moved: a face in one piece, a flush edge gone, a volume no longer from below, a chord numbered by its edge. `DownstreamNumbering`'s tables for joins, cuts and patterns are recorded again. Those for faces no Boolean touches must not change.
+- [ ] **Step 4: Run the full ctest.** Expect PASS, with nothing skipped or disabled.
+- [ ] **Step 5: Commit:** `test: the regression set and re-baselines for exact Booleans`.
+
+---
+
+### Task 18: The stage gate
+
+**Files:**
+- Modify: `docs/superpowers/specs/2026-11-24-exact-kernel-design.md` (stage 5's *Landed* note and carried list), `CHANGELOG.md`, `README.md` (the kernel, Booleans, primitives, STEP and assembly rows), the samples if their names moved
+- Create: `docs/superpowers/notes/<date>-exact-kernel-stage5-rulings.md`
+
+**Interfaces:**
+- Consumes: everything above.
+- Produces: the stage's record.
+
+- [ ] **Step 1: Measure** Task 10's table again, then in the application's build: the bracket sample at 32 facets a turn against `2c1e905` (no slower), the same at 1e-4 relative accuracy (faster), and a plate drilled by 100 separate hole features. The sample is filleted before it is drilled, so its holes are still the BSP's (Decision 3). Measure it with its holes made first as well. Each overshoot is a ruling with its numbers.
+- [ ] **Step 2: See it.** Run the window offscreen and take pictures of a drilled rod, a flush join, a patterned plate and a ball cut flat, each shaded with its edges. Check that no seam, facet or flush edge shows. Put them in the PR.
+- [ ] **Step 3: Second reader** over all of part 2, as part 1 had.
+- [ ] **Step 4: Write the record:** the spec's *Landed* note, with what is refused and what stage 6 inherits; the CHANGELOG in a user's words; README's rows; the rulings.
+- [ ] **Step 5: Run the full ctest and clang-format-15.** Expect PASS and clean.
+- [ ] **Step 6: Commit:** `docs(kernel): stage 5's landed note, budgets and rulings`.
+
+---
+
+## Decisions this plan makes (for the owner to check)
+
+The first four change what a user sees, or what an old file means. They need the owner's word. The rest are the builder's, listed so they can be overruled.
+
+1. **After an exact Boolean, the facets come from the exact result, and the old Boolean no longer runs on such a part.**
+   - *Why:* it follows the owner's decision 1 (each operation replaces the faceted one), and it is the only way a Boolean stops slowing with accuracy. It also lets a drilled plate be shelled, drafted and filleted round its hole, which fails today.
+   - *Cost:* a face with a hole is one face, no longer two pieces, and the facets beside a cut are numbered anew. A saved fillet, sketch or mate that names a whole face or edge is kept. One that names a single piece or facet of a face a Boolean cut may not be; it is then reported when the file opens, never moved (Task 15).
+   - *The other way:* run both Booleans side by side until stage 7. Nothing saved would move. But every cut would cost both, slow with accuracy as now, and fail when either fails.
+2. **What the exact Boolean refuses, fails.** This is the owner's decision 1 again, repeated because Booleans are used far more than anything converted so far. The known refusals are surfaces that coincide only up to a curve, tori whose tube reaches their axis, and a few near-tangent placements. Task 10 measures how often it happens, and Task 17 lists every model that stops building.
+3. **Once a fillet, chamfer, shell, draft, loft or sweep has made a part faceted, later Booleans on it stay faceted, as today,** until stages 6 and 7 convert those. So a hole drilled after a fillet is still a polygon for now, and one drilled before it stays exact only up to the fillet.
+   - *The other way:* let the exact Boolean cut faceted parts too, each facet a small plane. A hole after a fillet would then be round. But a pin put back into a bore made of facets would meet hundreds of nearly coincident slivers, where exact and faceted kernels are both weakest, and the work would be thrown away when stage 6 lands.
+4. **Flush faces of joined bodies become one face,** as the spec's "coincident faces merged" is read here and as SolidWorks does. The part's name stays, and the joined body's name still finds it. Today they stay two, with a line between them.
+5. **Format 33,** so that a file says which Boolean its names came from. Older files are judged once, on opening. Files saved between stages were agreed to be best effort (the owner's decision 2), so this is more than was promised.
+6. **Pieces of a split face are numbered by where they lie on it,** not by the order the Boolean met them.
+7. **Touching is not cutting,** and bodies that only touch stay separate bodies.
+8. **A ball's poles are moved out of the way** rather than handled where they fall.
+9. **Two pull requests,** the first with no change a user can see, each read by a second reader before it is called ready.
+10. **Left out:** several Booleans at once on several cores, faster curve fitting unless a budget fails, tori whose tube reaches their axis (stage 6), and deleting the BSP (stage 7).
