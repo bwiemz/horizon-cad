@@ -1,0 +1,66 @@
+#pragma once
+
+#include <memory>
+
+#include "horizon/geometry/curves/Curve2D.h"
+#include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
+#include "horizon/geometry/surfaces/Surface.h"
+
+namespace hz::geo {
+
+/// A curve where two surfaces meet, found by fitting rather than by a closed form: a NURBS fit
+/// that keeps the two surfaces it came from and its course on each.
+///
+/// As a Curve3 it is its fit: evaluate(), derivatives(), range(), toNurbs() and
+/// closestParameter() are the fit's (kind() is CurveKind::Intersection, not Nurbs, so code that
+/// treats NURBS curves as the kernel's own B-splines does not mistake it for one). What it adds
+/// is the surfaces, and refined(): the exact point of both surfaces that the fit approximates.
+///
+/// The two pcurves are parametrised by the fit's own parameter t: pcurveA()->evaluate(t) is the
+/// (u, v) on surfaceA() of the fit's point at t.
+class IntersectionCurve : public Curve3 {
+public:
+    /// @p tolerance is the farthest the fit stands from either surface (measured by the maker).
+    /// @throws std::invalid_argument for a null surface, fit or pcurve.
+    IntersectionCurve(std::shared_ptr<const Surface> a, std::shared_ptr<const Surface> b,
+                      std::shared_ptr<const NurbsCurve> fit, std::shared_ptr<const Curve2D> onA,
+                      std::shared_ptr<const Curve2D> onB, double tolerance);
+
+    const std::shared_ptr<const Surface>& surfaceA() const { return a_; }
+    const std::shared_ptr<const Surface>& surfaceB() const { return b_; }
+    const std::shared_ptr<const NurbsCurve>& fit() const { return fit_; }
+    const std::shared_ptr<const Curve2D>& pcurveA() const { return onA_; }
+    const std::shared_ptr<const Curve2D>& pcurveB() const { return onB_; }
+    /// The farthest the fit stands from either surface.
+    double tolerance() const { return tolerance_; }
+
+    /// The point on both surfaces nearest the fit's point at @p t (held to range()): Newton's
+    /// method for the (u, v) on each surface that coincide, in the plane through the fit's point
+    /// square to the fit's direction, from the pcurves' (u, v) at @p t. It converges to rounding
+    /// where the surfaces cross. Where they are tangent, or Newton's method cannot go on (a
+    /// singular step, or a non-finite value), it returns the best point reached, which may be the
+    /// fit's own: check against tolerance() where that matters.
+    math::Vec3 refined(double t) const;
+
+    CurveKind kind() const override;
+    math::Vec3 evaluate(double t) const override;
+    CurveDerivatives derivatives(double t) const override;
+    Interval range() const override;
+    bool periodic() const override;
+    double closestParameter(const math::Vec3& point) const override;
+    /// Both surfaces and the fit moved by @p m, keeping every parameter, so the pcurves stay
+    /// as they are. The tolerance is a length, so it is scaled by @p m's scale.
+    std::unique_ptr<Curve3> transformed(const math::Mat4& m) const override;
+    std::shared_ptr<NurbsCurve> toNurbs(double t0, double t1) const override;
+
+private:
+    std::shared_ptr<const Surface> a_;
+    std::shared_ptr<const Surface> b_;
+    std::shared_ptr<const NurbsCurve> fit_;
+    std::shared_ptr<const Curve2D> onA_;
+    std::shared_ptr<const Curve2D> onB_;
+    double tolerance_;
+};
+
+}  // namespace hz::geo

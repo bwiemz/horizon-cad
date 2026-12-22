@@ -313,6 +313,8 @@ std::optional<Form> patchForm(const NurbsSurface& s, const Curve3& c, double t0,
         hull.reserve(arc.size());
         for (const Vec3& p : arc) hull.emplace_back(p.x, p.y);
     } else {
+        // Any other curve, an IntersectionCurve among them (it is no NurbsCurve to dynamic_cast
+        // to, and its kind is its own), has no closed form on a plane: the general path fits it.
         return std::nullopt;
     }
     // Rounding at the domain's edges (an edge along the patch's own edge) is allowed this much.

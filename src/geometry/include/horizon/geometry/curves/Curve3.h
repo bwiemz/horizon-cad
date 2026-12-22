@@ -10,8 +10,10 @@ namespace hz::geo {
 
 class NurbsCurve;
 
-/// The kind of a Curve3, for code that must treat the analytic ones specially.
-enum class CurveKind { Line, Circle, Ellipse, Nurbs };
+/// The kind of a Curve3, for code that must treat the analytic ones specially. Intersection is
+/// an IntersectionCurve: a NURBS fit that also keeps the two surfaces it lies on. It is not a
+/// NurbsCurve (a dynamic_cast to one fails), so code that wants its points asks for its fit().
+enum class CurveKind { Line, Circle, Ellipse, Nurbs, Intersection };
 
 /// A curve point with its first and second derivatives.
 struct CurveDerivatives {

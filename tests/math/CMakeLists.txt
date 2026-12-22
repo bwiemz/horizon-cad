@@ -14,6 +14,7 @@ add_executable(hz_math_tests
     test_CharConv.cpp
     test_ModelTolerance.cpp
     test_RobustPredicates.cpp
+    test_PolynomialRoots.cpp
 )
 
 target_link_libraries(hz_math_tests
