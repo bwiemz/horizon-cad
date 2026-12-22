@@ -26,6 +26,13 @@ const char* curveName(CurveKind k);
 /// "plane", "cylinder", ... for a problem's text.
 const char* surfaceName(SurfaceKind k);
 
+/// Why the surface cannot be intersected (a typed one's frame and sizes; a torus whose tube reaches
+/// its axis is refused); empty where it can. A NURBS surface's net is checked where it is used.
+std::string surfaceProblem(const Surface& s);
+/// Why the box is not one of the surface's: not finite, empty, or wider than a period in a
+/// periodic direction; empty where it is.
+std::string boxProblem(const Surface& s, const UvBox& box);
+
 /// How a surface's box is met: the (u, v) of a point in the box's own window, or not at all.
 class Placer {
 public:
@@ -82,6 +89,14 @@ private:
     double periodOfU_ = 0.0, periodOfV_ = 0.0;
 };
 
+/// Whether the pcurve lies in the box, to the margin of the box's edges.
+bool pcurveInBox(const Pcurve& pc, const Placer& placer, const UvBox& box);
+
+/// The pcurve @p pc of @p c over [@p a, @p b] moved by whole periods into the box's window. What is
+/// wrong with it there is added to @p problem, @p where naming the stretch.
+Pcurve intoWindow(Pcurve pc, const Placer& placer, const UvBox& box, const Curve3& c, double a,
+                  double b, const std::string& where, std::string& problem);
+
 /// The curve, the surface, the box and the output that both paths write to: validation, the
 /// separation along the curve, points placed in the box, and overlaps cut to the box with their
 /// pcurves; the touching rule over nodes is TouchingRule's.
@@ -129,7 +144,6 @@ private:
     int leftV(const math::Vec2& uv) const;
     void splitStretch(double a, double b, double tolerance);
     double leastSpeedU(double a, double b) const;
-    bool pcurveInBox(const Pcurve& pc) const;
     void addStretch(double a, double b, double tolerance);
 };
 

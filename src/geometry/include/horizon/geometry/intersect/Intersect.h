@@ -217,4 +217,10 @@ CurveCurveIntersection intersect(const Curve3& a, Interval ra, const Curve3& b, 
 CurveCurveIntersection intersect2d(const Curve2D& a, Interval ra, const Curve2D& b, Interval rb,
                                    double tolerance, const Options& options = {});
 
+/// Two surfaces over their boxes: the curves they meet in, the points they touch at, and where
+/// they are one surface.
+SurfaceIntersection intersect(std::shared_ptr<const Surface> a, const UvBox& boxA,
+                              std::shared_ptr<const Surface> b, const UvBox& boxB,
+                              const math::ModelTolerance& tol, const Options& options = {});
+
 }  // namespace hz::geo::intersect

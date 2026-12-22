@@ -1524,6 +1524,39 @@ Pcurve generalPcurve(const Surface& s, const Curve3& c, double t0, double t1, do
 
 }  // namespace
 
+namespace {
+
+/// The exact 2D curve of a curve that is a closed form on its surface, measured, where it stands
+/// within @p limit of it (a bounded form, within @p tolerance).
+std::optional<Pcurve> closedForm(const Surface& surface, const Curve3& curve, double t0, double t1,
+                                 double tolerance, double limit) {
+    const std::optional<Form> form = closedFormCandidate(surface, curve, t0, t1, tolerance);
+    if (!form) return std::nullopt;
+    // A bounded form is taken within the tolerance: a curve that stands off its plane by more is
+    // measured on the general path, which finds its gap rather than bounding it.
+    const double dev =
+        form->bound >= 0.0 ? form->bound : measureForm(surface, curve, *form, t0, t1, tolerance);
+    if (!std::isfinite(dev) || dev > (form->bound >= 0.0 ? tolerance : limit)) return std::nullopt;
+    Pcurve pc;
+    pc.curve = form->curve;
+    pc.start = form->start;
+    pc.end = form->end;
+    pc.deviation = dev;
+    pc.standOff = dev;
+    return pc;
+}
+
+}  // namespace
+
+std::optional<Pcurve> exactPcurveOn(const Surface& surface, const Curve3& curve, double t0,
+                                    double t1, double tolerance) {
+    if (!std::isfinite(t0) || !std::isfinite(t1) || !std::isfinite(tolerance) ||
+        !(tolerance > 0.0)) {
+        return std::nullopt;
+    }
+    return closedForm(surface, curve, t0, t1, tolerance, tolerance);
+}
+
 Pcurve pcurveOn(const Surface& surface, const Curve3& curve, double t0, double t1, double tolerance,
                 double standOffLimit, const math::Vec2* startNear) {
     if (!std::isfinite(t0) || !std::isfinite(t1) || !std::isfinite(tolerance)) {
@@ -1535,21 +1568,8 @@ Pcurve pcurveOn(const Surface& surface, const Curve3& curve, double t0, double t
     // How far the curve may stand off the surface and still be taken.
     const double limit =
         std::isfinite(standOffLimit) && standOffLimit > tolerance ? standOffLimit : tolerance;
-    if (const std::optional<Form> form = closedFormCandidate(surface, curve, t0, t1, tolerance)) {
-        // A bounded form is taken within the tolerance: a curve that stands off its plane by
-        // more is measured on the general path, which finds its gap rather than bounding it.
-        const double dev = form->bound >= 0.0
-                               ? form->bound
-                               : measureForm(surface, curve, *form, t0, t1, tolerance);
-        if (std::isfinite(dev) && dev <= (form->bound >= 0.0 ? tolerance : limit)) {
-            Pcurve pc;
-            pc.curve = form->curve;
-            pc.start = form->start;
-            pc.end = form->end;
-            pc.deviation = dev;
-            pc.standOff = dev;
-            return pc;
-        }
+    if (std::optional<Pcurve> exact = closedForm(surface, curve, t0, t1, tolerance, limit)) {
+        return *std::move(exact);
     }
     return generalPcurve(surface, curve, t0, t1, tolerance, limit, startNear);
 }

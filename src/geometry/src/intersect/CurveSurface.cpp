@@ -242,65 +242,82 @@ double Classifier::sd(double t) const {
     return d ? *d : std::numeric_limits<double>::quiet_NaN();
 }
 
-bool Classifier::validateSurface() {
-    if (s_.kind() == SurfaceKind::Nurbs) return true;  // the general path checks its net
-    const Frame* f = frameOf(s_);
+std::string surfaceProblem(const Surface& s) {
+    if (s.kind() == SurfaceKind::Nurbs) return {};  // the general path checks its net
+    const Frame* f = frameOf(s);
     if (f == nullptr || !finite(f->origin) || !finite(f->x) || !finite(f->y) || !finite(f->z)) {
-        return fail("the surface's frame is not finite");
+        return "the surface's frame is not finite";
     }
     const auto bad = [](double v) { return !std::isfinite(v) || v == 0.0; };
-    switch (s_.kind()) {
+    switch (s.kind()) {
         case SurfaceKind::Plane:
-            if (bad(static_cast<const Plane&>(s_).scale())) return fail("a plane with no scale");
+            if (bad(static_cast<const Plane&>(s).scale())) return "a plane with no scale";
             break;
         case SurfaceKind::Cylinder: {
-            const auto& cyl = static_cast<const Cylinder&>(s_);
-            if (bad(cyl.radius()) || bad(cyl.axialScale())) return fail("a degenerate cylinder");
-            break;
-        }
-        case SurfaceKind::Cone: {
-            const auto& cone = static_cast<const Cone&>(s_);
-            const double t = std::tan(cone.halfAngle());
-            if (!std::isfinite(cone.radius()) || !std::isfinite(t) || bad(cone.axialScale()) ||
-                (cone.radius() == 0.0 && t == 0.0) || std::abs(cone.halfAngle()) >= kPi / 2) {
-                return fail("a degenerate cone");
+            const auto& cyl = static_cast<const Cylinder&>(s);
+            // (Of a radius below zero a point's nearest parameters are not to be found: invert()
+            // takes the radius for a distance.)
+            if (bad(cyl.radius()) || cyl.radius() < 0.0 || bad(cyl.axialScale())) {
+                return "a degenerate cylinder";
             }
             break;
         }
-        case SurfaceKind::Sphere:
-            if (bad(static_cast<const Sphere&>(s_).radius())) return fail("a degenerate sphere");
+        case SurfaceKind::Cone: {
+            const auto& cone = static_cast<const Cone&>(s);
+            const double t = std::tan(cone.halfAngle());
+            if (!std::isfinite(cone.radius()) || !std::isfinite(t) || bad(cone.axialScale()) ||
+                (cone.radius() == 0.0 && t == 0.0) || std::abs(cone.halfAngle()) >= kPi / 2) {
+                return "a degenerate cone";
+            }
             break;
+        }
+        case SurfaceKind::Sphere: {
+            const double r = static_cast<const Sphere&>(s).radius();
+            if (bad(r) || r < 0.0) return "a degenerate sphere";
+            break;
+        }
         case SurfaceKind::Torus: {
-            const auto& torus = static_cast<const Torus&>(s_);
+            const auto& torus = static_cast<const Torus&>(s);
             if (!(torus.minorRadius() > 0.0) || !(torus.majorRadius() > torus.minorRadius()) ||
                 !std::isfinite(torus.majorRadius())) {
-                return fail("a torus whose tube reaches its axis is not supported before stage 6");
+                return "a torus whose tube reaches its axis is not supported before stage 6";
             }
             break;
         }
         case SurfaceKind::Nurbs:
             break;
     }
-    return true;
+    return {};
 }
 
-bool Classifier::validateBox() {
-    const auto check = [&](const Interval& b, bool periodic, const Interval& natural,
-                           const char* name) {
+std::string boxProblem(const Surface& s, const UvBox& box) {
+    const auto check = [](const Interval& b, bool periodic, const Interval& natural,
+                          const char* name) -> std::string {
         if (!std::isfinite(b.min) || !std::isfinite(b.max)) {
-            return fail(std::string("the box's ") + name + " is not finite");
+            return std::string("the box's ") + name + " is not finite";
         }
-        if (b.max < b.min) return fail(std::string("the box's ") + name + " is empty");
+        if (b.max < b.min) return std::string("the box's ") + name + " is empty";
         if (periodic) {
             const double period = natural.max - natural.min;
             if (b.max - b.min > period * (1.0 + kPeriodSlack)) {
-                return fail(std::string("the box's ") + name + " is wider than its period");
+                return std::string("the box's ") + name + " is wider than its period";
             }
         }
-        return true;
+        return {};
     };
-    return check(box_.u, s_.periodicU(), s_.uRange(), "u") &&
-           check(box_.v, s_.periodicV(), s_.vRange(), "v");
+    std::string why = check(box.u, s.periodicU(), s.uRange(), "u");
+    if (why.empty()) why = check(box.v, s.periodicV(), s.vRange(), "v");
+    return why;
+}
+
+bool Classifier::validateSurface() {
+    const std::string why = surfaceProblem(s_);
+    return why.empty() || fail(why);
+}
+
+bool Classifier::validateBox() {
+    const std::string why = boxProblem(s_, box_);
+    return why.empty() || fail(why);
 }
 
 double Classifier::slope(double t) const {
@@ -512,58 +529,61 @@ double Classifier::leastSpeedU(double a, double b) const {
     return 0.5 * (lo + hi);
 }
 
-bool Classifier::pcurveInBox(const Pcurve& pc) const {
+bool pcurveInBox(const Pcurve& pc, const Placer& placer, const UvBox& box) {
     // The pcurve lies in the box: at its ends and 64 places between, to the margin of the box's
     // edges (tol over the surface's speed) and the rounding of a parameter.
     for (int i = 0; i <= kPcurveChecks; ++i) {
         const double s = pc.start + (pc.end - pc.start) * i / kPcurveChecks;
         const Vec2 uv = pc.curve->evaluate(s);
-        const Vec2 m = placer_.margins(uv);
-        const double ru = Placer::rounding(box_.u);
-        const double rv = Placer::rounding(box_.v);
-        if (!(uv.x >= box_.u.min - m.x - ru && uv.x <= box_.u.max + m.x + ru &&
-              uv.y >= box_.v.min - m.y - rv && uv.y <= box_.v.max + m.y + rv)) {
+        const Vec2 m = placer.margins(uv);
+        const double ru = Placer::rounding(box.u);
+        const double rv = Placer::rounding(box.v);
+        if (!(uv.x >= box.u.min - m.x - ru && uv.x <= box.u.max + m.x + ru &&
+              uv.y >= box.v.min - m.y - rv && uv.y <= box.v.max + m.y + rv)) {
             return false;
         }
     }
     return true;
 }
 
-void Classifier::addStretch(double a, double b, double tolerance) {
-    // A closed NURBS's own form (its stretch lies in its domain): pcurveOn recognises a NURBS's
-    // exact pcurve by its type, which the ClosedCurve wrapping it is not.
-    Pcurve pc = pcurveOn(s_, unwrapped(c_), a, b, tol_.linear);
-    const std::string where =
-        "the overlap from t = " + std::to_string(a) + " to " + std::to_string(b);
-    if (!pc.curve) {
-        addProblem(out_.problem, where + " has no pcurve: " + pc.problem);
-        return;
-    }
-    if (!pc.problem.empty()) addProblem(out_.problem, where + ": " + pc.problem);
-
+Pcurve intoWindow(Pcurve pc, const Placer& placer, const UvBox& box, const Curve3& c, double a,
+                  double b, const std::string& where, std::string& problem) {
     // The pcurve's own window may be a period off the box's: bring it in.
     const double sMid = 0.5 * (pc.start + pc.end);
     const Vec2 pm = pc.curve->evaluate(sMid);
     Vec2 want;
     Vec2 by{0.0, 0.0};
-    if (placer_.place(c_.evaluate(0.5 * (a + b)), want)) {
-        const Vec2 m = placer_.margins(want);
-        by.x = placer_.shift(pm.x, want.x, box_.u, placer_.periodicU(), placer_.periodOfU(),
-                             std::min(m.x, 1.0));
-        by.y = placer_.shift(pm.y, want.y, box_.v, placer_.periodicV(), placer_.periodOfV(),
-                             std::min(m.y, 1.0));
+    if (placer.place(c.evaluate(0.5 * (a + b)), want)) {
+        const Vec2 m = placer.margins(want);
+        by.x = placer.shift(pm.x, want.x, box.u, placer.periodicU(), placer.periodOfU(),
+                            std::min(m.x, 1.0));
+        by.y = placer.shift(pm.y, want.y, box.v, placer.periodicV(), placer.periodOfV(),
+                            std::min(m.y, 1.0));
     }
     if (by.x != 0.0 || by.y != 0.0) {
         const std::shared_ptr<const Curve2D> shifted = moved(*pc.curve, by);
         if (!shifted) {
-            addProblem(out_.problem, where + ": its pcurve cannot be moved into the box's window");
+            addProblem(problem, where + ": its pcurve cannot be moved into the box's window");
         } else {
             pc.curve = shifted;
         }
     }
-    if (!pcurveInBox(pc)) {
-        addProblem(out_.problem, where + ": its pcurve leaves the box");
+    if (!pcurveInBox(pc, placer, box)) addProblem(problem, where + ": its pcurve leaves the box");
+    return pc;
+}
+
+void Classifier::addStretch(double a, double b, double tolerance) {
+    const std::string where =
+        "the overlap from t = " + std::to_string(a) + " to " + std::to_string(b);
+    // A closed NURBS's own form (its stretch lies in its domain): pcurveOn recognises a NURBS's
+    // exact pcurve by its type, which the ClosedCurve wrapping it is not.
+    Pcurve pc = pcurveOn(s_, unwrapped(c_), a, b, tol_.linear);
+    if (!pc.curve) {
+        addProblem(out_.problem, where + " has no pcurve: " + pc.problem);
+        return;
     }
+    if (!pc.problem.empty()) addProblem(out_.problem, where + ": " + pc.problem);
+    pc = intoWindow(std::move(pc), placer_, box_, c_, a, b, where, out_.problem);
     CurveOnSurface co;
     co.t0 = a;
     co.t1 = b;
