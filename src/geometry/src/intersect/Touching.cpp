@@ -28,11 +28,19 @@ constexpr double kAside = 1.0;
 /// Between two places the separation bends from the line through them by no more than this much of
 /// what its curvature at them says.
 constexpr double kBends = 1.5;
+/// Rounds of the search for the place of a spine that is farthest inside the boxes.
+constexpr int kInsideRounds = 40;
+/// The rounding in a separation, relative to the largest coordinate.
+constexpr double kSeparationRounding = 64.0 * std::numeric_limits<double>::epsilon();
 /// A stretch is flat, and no bowl, where the separation stays within the first part of the
 /// tolerance of its extremum over more than the second part of its length (a parabola does over a
 /// tenth of it).
 constexpr double kLevel = 0.01;
 constexpr double kFlatPart = 0.5;
+/// Past a box's edge a spine is looked at by steps from this part of its length inside, each longer
+/// than the last by this factor.
+constexpr double kPastEdge = 0.25;
+constexpr double kPastGrowth = 1.25;
 /// Two branches that turn into one with a radius under this many tolerances end at the turn.
 constexpr double kSharp = 5.0;
 /// Rounds of the search for that place.
@@ -49,6 +57,60 @@ constexpr int kLegPlaces = 4;
 bool Valleys::inBoxes(const Ridge& r) const {
     Vec2 on;
     return a_.placer().placeUv(r.a.uv, on) && b_.placer().placeUv(r.b.uv, on);
+}
+
+bool Valleys::middleOfBowl(const Ridge& front, const Ridge& back, double length, double* bottom) {
+    const Contacts& contacts = tracer_.contacts();
+    const auto over = [](const Ridge& r) { return r.most > 0.0 ? r.h : -r.h; };
+    double least = std::min(over(front), over(back));
+    const double flat = least + kLevel * a_.tolerance();
+    double level = length;
+    double whole = length;
+    int parted = 0;
+    std::vector<Known> region;
+    for (const double way : {-1.0, 1.0}) {
+        Ridge at = way < 0.0 ? front : back;
+        double aside = contacts.reachAside(at, tracer_.reach());
+        double gone = 0.0;
+        for (double step = kPastEdge * length; gone < tracer_.reach(); step *= kPastGrowth) {
+            const Vec3 along = at.along;
+            Ridge next;
+            if (!contacts.ridge(at.a, at.b, at.p + along * (way * step), along, next)) break;
+            if (!contacts.within(next.h)) {
+                ++parted;
+                break;
+            }
+            gone += step;
+            whole += step;
+            if (over(next) <= flat) level += step;
+            least = std::min(least, over(next));
+            const double after = contacts.reachAside(next, tracer_.reach());
+            region.push_back({at.p, next.p, kRegion * std::max(aside, after)});
+            aside = after;
+            at = next;
+        }
+    }
+    if (parted < 2 || level > kFlatPart * whole) return false;
+    known_.insert(known_.end(), region.begin(), region.end());
+    if (bottom != nullptr) *bottom = least;
+    return true;
+}
+
+double Valleys::outside(const Ridge& r) const {
+    double most = -std::numeric_limits<double>::infinity();
+    for (const bool onB : {false, true}) {
+        const Side& side = onB ? b_ : a_;
+        const Spot& at = onB ? r.b : r.a;
+        const UvBox& box = side.box();
+        const Vec2 middle{0.5 * (box.u.min + box.u.max), 0.5 * (box.v.min + box.v.max)};
+        const Vec2 uv = side.bring(at.uv, middle);
+        for (const Edge& e : side.edges()) {
+            if (e.kind != Edge::Kind::Box) continue;
+            const double past = e.out * ((e.alongV ? uv.x : uv.y) - e.value);
+            most = std::max(most, past * (e.alongV ? at.d.du : at.d.dv).length());
+        }
+    }
+    return most;
 }
 
 bool Valleys::settle(const Critical& v, double size) {
@@ -86,6 +148,7 @@ bool Valleys::settle(const Critical& v, double size) {
         if (s == State::Through && least - bend <= 0.0) return false;
         if (s == State::Within && bend > 0.1 * tol && most + bend > tol) return false;
     }
+    bool inside = false;
     for (const Ridge& r : at) {
         switch (stateOf(r)) {
             case State::Apart:
@@ -94,9 +157,57 @@ bool Valleys::settle(const Critical& v, double size) {
                 branchesBeside(r);
                 break;
             case State::Within:
+                inside = inside || inBoxes(r);
                 if (inBoxes(r) && !beside(known_, r.p) && !tracer_.on(followed_, r)) follow(r);
                 break;
         }
+    }
+    if (inside) return true;
+    // Between two places it may pass through a corner of the boxes, or touch an edge of one: the
+    // place of it that is farthest inside them, where that is not farther off than the next.
+    std::array<double, kLooks> off;
+    std::transform(at.begin(), at.end(), off.begin(), [&](const Ridge& r) { return outside(r); });
+    const auto nearest =
+        static_cast<std::size_t>(std::min_element(off.begin(), off.end()) - off.begin());
+    if (!(off[nearest] <= apart)) return true;
+    const auto placeOf = [&](std::size_t i) {
+        return (static_cast<double>(i) - static_cast<double>(kMiddle)) * apart;
+    };
+    double lo = placeOf(nearest > 0 ? nearest - 1 : nearest);
+    double hi = placeOf(nearest + 1 < kLooks ? nearest + 1 : nearest);
+    Ridge best = at[nearest];
+    const auto look = [&](double s) {
+        Ridge r;
+        if (!contacts.ridge(best.a, best.b, middle + along * s, along, r)) {
+            return std::numeric_limits<double>::infinity();
+        }
+        const double o = outside(r);
+        if (o < outside(best)) best = r;
+        return o;
+    };
+    constexpr double kGolden = 0.6180339887498949;
+    double x0 = hi - kGolden * (hi - lo);
+    double x1 = lo + kGolden * (hi - lo);
+    double o0 = look(x0);
+    double o1 = look(x1);
+    for (int i = 0; i < kInsideRounds && !(outside(best) < 0.0); ++i) {
+        if (o0 < o1) {
+            hi = x1;
+            x1 = x0;
+            o1 = o0;
+            x0 = hi - kGolden * (hi - lo);
+            o0 = look(x0);
+        } else {
+            lo = x0;
+            x0 = x1;
+            o0 = o1;
+            x1 = lo + kGolden * (hi - lo);
+            o1 = look(x1);
+        }
+    }
+    if (stateOf(best) == State::Within && inBoxes(best) && !beside(known_, best.p) &&
+        !tracer_.on(followed_, best)) {
+        follow(best);
     }
     return true;
 }
@@ -247,13 +358,43 @@ void Valleys::follow(const Ridge& r) {
             }
         }
     }
-    if (places.empty()) return;
+    if (places.empty()) {
+        // The boxes hold no more of it than a place: at a bowl's bottom they touch there.
+        const std::size_t known = known_.size();
+        Critical c = contacts.onSpine(r, tol);
+        double bottom = 0.0;
+        if (c.kind != Critical::Kind::Touching && middleOfBowl(r, r, tol, &bottom) &&
+            std::abs(r.h) <= std::abs(bottom) + kSeparationRounding * (1.0 + tracer_.size())) {
+            c.kind = Critical::Kind::Touching;
+            c.a = r.a;
+            c.b = r.b;
+            c.p = r.p;
+            c.separation = r.h;
+        }
+        Vec2 on;
+        if (c.kind == Critical::Kind::Touching && a_.placer().placeUv(c.a.uv, on) &&
+            b_.placer().placeUv(c.b.uv, on)) {
+            // Its own region is known by now, and is no reason against it.
+            const std::vector<Known> before(known_.begin(),
+                                            known_.begin() + static_cast<std::ptrdiff_t>(known));
+            if (!beside(before, c.p)) found_.points.push_back(c);
+            known_.push_back({c.p, c.p, 2.0 * tol});
+        }
+        return;
+    }
     // The extremum, and how much of the spine is level with it.
     const auto over = [](const Place& p) { return p.r.most > 0.0 ? p.r.h : -p.r.h; };
     std::size_t lowest = 0;
     for (std::size_t i = 1; i < places.size(); ++i) {
         if (over(places[i]) < over(places[lowest])) lowest = i;
     }
+    // The middle one of those that rounding makes no difference between.
+    const double same = over(places[lowest]) + kSeparationRounding * (1.0 + tracer_.size());
+    std::vector<std::size_t> low;
+    for (std::size_t i = 0; i < places.size(); ++i) {
+        if (over(places[i]) <= same) low.push_back(i);
+    }
+    lowest = low[low.size() / 2];
     // Where they pass through one another at an end, how much of it is level with none.
     const bool crossed = !spine.crossed.empty();
     double level = 0.0;
@@ -282,7 +423,9 @@ void Valleys::follow(const Ridge& r) {
         }
         before = after;
     }
-    if (spine.parted.empty() || flat) {
+    const bool bowl =
+        flat && !crossed && spine.boxes && middleOfBowl(places.front().r, places.back().r, length);
+    if ((spine.parted.empty() || flat) && !bowl) {
         std::vector<Trace> pieces = spine.pieces;
         for (const Spine::Left& e : spine.crossed) branchesLeave(e, pieces);
         found_.touching.insert(found_.touching.end(), pieces.begin(), pieces.end());

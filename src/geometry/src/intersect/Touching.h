@@ -41,6 +41,14 @@ private:
     void branchesMeet(const Ridge& x, const Ridge& y);
     void addPoint(const Critical& c, double radius);
     bool inBoxes(const Ridge& r) const;
+    /// Whether the spine from @p front to @p back, @p length long and level all along, is the
+    /// middle of a bowl: past the boxes the surfaces part from one another both ways, and soon. Its
+    /// places there are then the bowl's too, and nowhere else is anything found beside them. @p
+    /// bottom: the least separation, where given.
+    bool middleOfBowl(const Ridge& front, const Ridge& back, double length,
+                      double* bottom = nullptr);
+    /// How far the place is outside the boxes, less than nothing inside them.
+    double outside(const Ridge& r) const;
 
     const Side& a_;
     const Side& b_;

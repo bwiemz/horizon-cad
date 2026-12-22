@@ -14,10 +14,13 @@
 #include <vector>
 
 #include "IntersectCases.h"
+#include "horizon/math/Mat4.h"
 
 namespace {
 
+using hz::geo::Interval;
 using hz::geo::intersect::intersect;
+using hz::math::Mat4;
 using namespace hz::test;
 
 const Vec3 kX{1, 0, 0};
@@ -70,6 +73,74 @@ std::vector<Vec3> ring(int sides, double radius) {
     for (int i = 0; i <= sides; ++i) {
         const double a = kTwoPi * (i % sides) / sides + kPi / sides;
         out.push_back(kX * (radius * std::cos(a)) + kY * (radius * std::sin(a)));
+    }
+    return out;
+}
+
+/// Numbers in [from, to), the same with every library.
+class Dice {
+public:
+    explicit Dice(unsigned seed) : bits_(seed) {}
+    double operator()(double from, double to) {
+        return from + (to - from) * (static_cast<double>(bits_()) / 4294967296.0);
+    }
+    bool once(double in) { return (*this)(0.0, in) < 1.0; }
+    /// A stretch of @p whole: all of it, most of it, some, or a hundredth.
+    Interval window(double whole) {
+        const double r = (*this)(0.0, 4.0);
+        const double width = r < 1.0   ? whole
+                             : r < 2.0 ? whole * (*this)(0.95, 1.0)
+                             : r < 3.0 ? whole * (*this)(0.05, 0.95)
+                                       : whole * (*this)(0.001, 0.02);
+        const double from = whole * (*this)(-0.5, 0.5);
+        return {from, from + width};
+    }
+
+private:
+    std::mt19937 bits_;
+};
+
+/// A part of a plane: o + u a + v b.
+struct Facet {
+    Vec3 o, a, b;
+    Interval u, v;
+};
+
+/// The length two facets, not parallel, have in common.
+double shared(const Facet& x, const Facet& y) {
+    const Vec3 nx = x.a.cross(x.b);
+    const Vec3 ny = y.a.cross(y.b);
+    const Vec3 d = nx.cross(ny);
+    const double len = d.length();
+    const Vec3 t = d / len;
+    const Vec3 p = (ny.cross(d) * nx.dot(x.o) + d.cross(nx) * ny.dot(y.o)) / (len * len);
+    double lo = -1e9;
+    double hi = 1e9;
+    for (const Facet* f : {&x, &y}) {
+        const Vec3 n = f->a.cross(f->b);
+        const Vec3 rates[2] = {f->b.cross(n) / n.dot(n), n.cross(f->a) / n.dot(n)};
+        const Interval* ranges[2] = {&f->u, &f->v};
+        for (int k = 0; k < 2; ++k) {
+            const double at = rates[k].dot(p - f->o);
+            const double per = rates[k].dot(t);
+            const double e0 = (ranges[k]->min - at) / per;
+            const double e1 = (ranges[k]->max - at) / per;
+            lo = std::max(lo, std::min(e0, e1));
+            hi = std::min(hi, std::max(e0, e1));
+        }
+    }
+    return std::max(hi - lo, 0.0);
+}
+
+/// The facets of folded(@p at) in the box of @p f.
+std::vector<Facet> facetsOf(const Face& f, const std::vector<Vec3>& at) {
+    std::vector<Facet> out;
+    const int n = static_cast<int>(at.size()) - 1;
+    for (int i = static_cast<int>(std::floor(f.box.u.min)); i < f.box.u.max; ++i) {
+        const auto j = static_cast<std::size_t>(((i % n) + n) % n);
+        const Interval u{std::max(f.box.u.min - i, 0.0), std::min(f.box.u.max - i, 1.0)};
+        if (u.max > u.min)
+            out.push_back({at[j] - kZ * 2.0, at[j + 1] - at[j], kZ * 4.0, u, f.box.v});
     }
     return out;
 }
@@ -237,6 +308,67 @@ TEST(IntersectFaces, ABranchTurnsACornerOfItsSurface) {
     }
 }
 
+TEST(IntersectFaces, FoldedTubesFacetByFacet) {
+    // Tubes of any few sides in any window, through a plane and through one another: every side's
+    // part, against the facets cut by hand, and a branch to each.
+    Dice dice(5);
+    const auto tubeOf = [&](std::vector<Vec3>& points) {
+        const int sides = static_cast<int>(dice(3.0, 9.0));
+        points.clear();
+        for (int i = 0; i < sides; ++i) {
+            const double a = kTwoPi * (i + dice(0.0, 0.7)) / sides;
+            points.push_back(kX * std::cos(a) + kY * (0.8 * std::sin(a)));
+        }
+        points.push_back(points.front());
+        Face f = folded(points);
+        // From a corner or between two, all the way round or not.
+        const double from = dice.once(2.0) ? std::floor(dice(0.0, sides)) : dice(0.0, sides);
+        f.box.u = {from, from + (dice.once(2.0) ? sides : dice(0.3, 1.0) * sides)};
+        return f;
+    };
+    for (int i = 0; i < 60; ++i) {
+        SCOPED_TRACE(i);
+        std::vector<Vec3> ours;
+        std::vector<Vec3> theirs;
+        const Face tube = tubeOf(ours);
+        const Vec3 through = kZ * dice(-0.2, 0.2);
+        const Vec3 square{dice(-0.6, 0.6), dice(-0.6, 0.6), 1.0};
+        Face other = plane(at(through, square), 6.0);
+        std::vector<Facet> cut;
+        if (i % 2 == 0) {
+            const Frame& f = static_cast<const Plane&>(*other.s).frame();
+            cut = {{f.origin, f.x, f.y, other.box.u, other.box.v}};
+        } else {
+            // Lying across it.
+            other = tubeOf(theirs);
+            cut = facetsOf(other, theirs);
+            Mat4 turn = Mat4::rotationX(dice(0.8, 1.6));
+            turn = Mat4::translation({dice(-0.3, 0.3), dice(-0.3, 0.3), dice(-0.3, 0.3)}) * turn;
+            other.s = other.s->transformed(turn);
+            for (Facet& x : cut) {
+                const Vec3 o = turn.transformPoint(x.o);
+                x = {o, turn.transformPoint(x.o + x.a) - o, turn.transformPoint(x.o + x.b) - o, x.u,
+                     x.v};
+            }
+        }
+        double want = 0.0;
+        std::size_t parts = 0;
+        for (const Facet& x : facetsOf(tube, ours)) {
+            for (const Facet& y : cut) {
+                const double length = shared(x, y);
+                want += length;
+                parts += length > 1e-6 ? 1 : 0;
+            }
+        }
+        for (const auto& [p, q] : {std::pair{tube, other}, std::pair{other, tube}}) {
+            const SurfaceIntersection r = intersect(p.s, p.box, q.s, q.box, ModelTolerance{});
+            EXPECT_TRUE(r.problem.empty()) << r.problem;
+            EXPECT_EQ(r.branches.size(), parts);
+            EXPECT_NEAR(lengthOf(r, Contact::Crossing), want, 1e-6);
+        }
+    }
+}
+
 TEST(IntersectFaces, AWindowTurnsAwayFromItsSurfaces) {
     // A surface that closes may be asked for from anywhere: every turn is the first.
     const Face cut = plane(at(kZ * 0.1, {0.2, 0.3, 1.0}), 6.0);
@@ -295,6 +427,38 @@ TEST(IntersectFaces, EveryRegionSharedIsItsOwn) {
                 }
             }
         }
+    }
+}
+
+TEST(IntersectFaces, TwoWindowsOfATorusShareWhatTheirIntervalsDo) {
+    // Whole turns, near whole ones and slivers, from anywhere: the area shared, by both paths.
+    Dice dice(3);
+    const Frame f = at({0.1, 0.2, 0.3}, {0.2, -0.4, 1.0});
+    const auto common = [](const Interval& x, const Interval& y) {
+        double sum = 0.0;
+        for (int turn = -2; turn <= 2; ++turn) {
+            sum += std::max(0.0, std::min(x.max, y.max + turn * kTwoPi) -
+                                     std::max(x.min, y.min + turn * kTwoPi));
+        }
+        return sum;
+    };
+    for (int i = 0; i < 400; ++i) {
+        SCOPED_TRACE(i);
+        Face a = torus(f, 3.0, 1.0);
+        Face b = a;
+        a.box = {dice.window(kTwoPi), dice.window(kTwoPi)};
+        b.box = {dice.window(kTwoPi), dice.window(kTwoPi)};
+        const double want = common(a.box.u, b.box.u) * common(a.box.v, b.box.v);
+        const SurfaceIntersection r = intersect(a.s, a.box, b.s, b.box, ModelTolerance{});
+        EXPECT_TRUE(r.problem.empty()) << r.problem;
+        double onA = 0.0;
+        double onB = 0.0;
+        for (const auto& o : r.overlaps) {
+            onA += (o.onA.u.max - o.onA.u.min) * (o.onA.v.max - o.onA.v.min);
+            onB += (o.onB.u.max - o.onB.u.min) * (o.onB.v.max - o.onB.v.min);
+        }
+        EXPECT_NEAR(onA, want, 1e-6);
+        EXPECT_NEAR(onB, want, 1e-6);
     }
 }
 
@@ -361,6 +525,37 @@ TEST(IntersectFaces, AShortTouchingArcInAWindowsCorner) {
         EXPECT_TRUE(r.problem.empty()) << r.problem;
         EXPECT_NEAR(lengthOf(r, Contact::Touching), lengthOf(want, Contact::Touching), 1e-3);
     }
+}
+
+TEST(IntersectFaces, ATouchingLineInAnyWindow) {
+    // A ball in a ring and a pipe on a pipe, over windows that leave what they like of the line
+    // they touch along: the closed form's length, by the general path.
+    Dice dice(7);
+    int some = 0;
+    for (int i = 0; i < 120; ++i) {
+        SCOPED_TRACE(i);
+        const Vec3 axis{dice(-1.0, 1.0), dice(-1.0, 1.0), 0.7};
+        const Frame f = at({0.4, 0.2, -0.1}, axis);
+        const double r = dice(0.3, 1.2);
+        Face a = torus(f, 2.0, r);
+        Face b = sphere(at(f.origin, {dice(-1.0, 1.0), dice(-1.0, 1.0), 0.6}), 2.0 - r);
+        if (i % 2 != 0) {
+            a = cylinder(f, r);
+            b = cylinder(Frame::fromAxis(f.origin + f.x * (r + 0.5), f.z, f.y), 0.5);
+        }
+        a.box = {dice.window(kTwoPi),
+                 i % 2 != 0 ? Interval{-1.0, dice(-0.9, 1.0)} : dice.window(kTwoPi)};
+        const double low = dice(-1.5, 1.0);
+        b.box = {dice.window(kTwoPi), {low, std::min(low + dice(0.05, 2.0), 1.5)}};
+        const SurfaceIntersection want = intersect(a.s, a.box, b.s, b.box, ModelTolerance{});
+        const SurfaceIntersection got = run(a, b);
+        EXPECT_TRUE(want.problem.empty()) << want.problem;
+        EXPECT_TRUE(got.problem.empty()) << got.problem;
+        const double length = lengthOf(want, Contact::Touching);
+        EXPECT_NEAR(lengthOf(got, Contact::Touching), length, 1e-4 * (1.0 + length));
+        some += length > 0.0 ? 1 : 0;
+    }
+    EXPECT_GT(some, 20);
 }
 
 TEST(IntersectFaces, EveryBranchNamesThePointItLeaves) {

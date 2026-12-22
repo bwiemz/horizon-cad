@@ -799,6 +799,7 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
     Station at = start;
     double h = firstStep(start);
     if (start.sine == 0.0) h = std::min(h, 0.02 * reach_);  // out of a hub, its curvature not known
+    Event last;  // the edge it was last to stop at, and did not
     // It ends at an edge that it started a leg on, or past.
     const auto leave = [&](const Event& e) {
         cutBack(start, e.onB, e.edge, d, legs);
@@ -814,6 +815,12 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
             return end;
         }
         if (!(h > least_)) {
+            // A spine beside a box's edge all along, within its margin, comes to the edge nowhere:
+            // the box holds the place it was found at and no more of it.
+            if (spine_ && legs.empty() && last.kind == Event::Kind::Edge &&
+                last.edge.kind == Edge::Kind::Box) {
+                return leave(last);
+            }
             addProblem(out_.problem, "a branch cannot be followed past " + describePoint(at.p));
             return end;
         }
@@ -918,6 +925,10 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
         }
         Station stop = to;
         if (!bent && !stopAt(at, to, d, length, e, stop)) {
+            // Past the edge already, by less than its margin: that is behind, on a leg taken.
+            const double past = componentOf((e.onB ? at.b : at.a).uv, e.edge.alongV) - e.edge.value;
+            if (e.edge.out * past > kOnEdge * (1.0 + std::abs(e.edge.value))) return leave(e);
+            last = e;
             h *= 0.5;
             continue;
         }
