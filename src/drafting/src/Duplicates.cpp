@@ -16,6 +16,7 @@
 #include "horizon/drafting/DraftRectangle.h"
 #include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/DraftText.h"
+#include "horizon/math/GridCell.h"
 
 namespace hz::draft {
 
@@ -144,7 +145,7 @@ std::vector<uint64_t> duplicateEntities(const std::vector<std::shared_ptr<DraftE
         std::vector<double> shape;
     };
     const double cell = 4.0 * tol;
-    const auto cellOf = [cell](double v) { return static_cast<long long>(std::floor(v / cell)); };
+    const auto cellOf = [cell](double v) -> long long { return math::gridCell(v, cell); };
     const auto fileOf = [](const std::string& exact, long long cx, long long cy) {
         return exact + ' ' + std::to_string(cx) + ' ' + std::to_string(cy);
     };

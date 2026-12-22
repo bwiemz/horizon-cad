@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "horizon/math/GridCell.h"
+
 namespace hz::model {
 
 using math::Vec3;
@@ -91,9 +93,8 @@ private:
         }
     };
     Key cellOf(const Vec3& p) const {
-        return {static_cast<int64_t>(std::floor(p.x / m_cell)),
-                static_cast<int64_t>(std::floor(p.y / m_cell)),
-                static_cast<int64_t>(std::floor(p.z / m_cell))};
+        return {math::gridCell(p.x, m_cell), math::gridCell(p.y, m_cell),
+                math::gridCell(p.z, m_cell)};
     }
 
     double m_tol;
@@ -167,7 +168,7 @@ void resolveTJunctions(EdgeCounts& open, const std::vector<Vec3>& pts, double to
         ends.erase(std::unique(ends.begin(), ends.end()), ends.end());
 
         const double cell = std::max(total / static_cast<double>(edges.size()), tol * 4.0);
-        const auto cellOf = [cell](double v) { return static_cast<int64_t>(std::floor(v / cell)); };
+        const auto cellOf = [cell](double v) { return math::gridCell(v, cell); };
         std::map<std::tuple<int64_t, int64_t, int64_t>, std::vector<int>> grid;
         for (const int id : ends) {
             const Vec3& p = pts[static_cast<size_t>(id)];

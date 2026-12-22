@@ -127,3 +127,23 @@ TEST(SolidSewerTest, ThreeNearCoincidentPointsAreOneVertexWhicheverOrderTheyCome
     EXPECT_EQ(forward, reversed);
     EXPECT_EQ(forward, middleFirst);
 }
+
+// A STEP file with one absurd coordinate brought the welder positions its grid could not count.
+// They are welded as any others: the corners stay apart, and each is one vertex.
+TEST(SolidSewerTest, ABoxPastTheReachOfTheWeldersGridKeepsItsCorners) {
+    const auto box = PrimitiveFactory::makeBox(1.0, 2.0, 3.0);
+    ASSERT_NE(box, nullptr);
+    for (const double scale : {1.0, 1e13, 1e30, 1e129}) {
+        SCOPED_TRACE(scale);
+        auto input = asSewerInput(*box, false);
+        for (auto& face : input) {
+            face.surface = nullptr;
+            face.analyticSurface = nullptr;
+            for (Vec3& p : face.points) p = p * scale;
+        }
+        const auto sewn = SolidSewer::sew(input);
+        ASSERT_NE(sewn, nullptr);
+        EXPECT_EQ(sewn->vertexCount(), 8u);
+        EXPECT_EQ(sewn->faceCount(), 6u);
+    }
+}
