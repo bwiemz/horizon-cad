@@ -55,6 +55,9 @@ constexpr double kSlopeRounding = 64.0 * std::numeric_limits<double>::epsilon();
 /// The secant's second point, relative to 1 + |t|, and its most rounds.
 constexpr double kSecantStart = 1e-7;
 constexpr int kPolishRounds = 20;
+/// Beside a closed form's node that reads this part of the tolerance or more, and not past it, the
+/// separation may peak past it.
+constexpr double kNearlyPast = 0.5;
 /// Whether a touching's extremum can be placed (Ruling 21: one decision, both paths'). The root
 /// of the separation's slope is uncertain by the slope's rounding over its derivative (the
 /// separation's second derivative): placed where that, in space, is within this fraction of the
@@ -413,6 +416,35 @@ double TouchingRule::polished(double t, double lo, double hi) const {
         if (!std::isfinite(fb) || std::abs(fb) <= kSlopeRounding || b == a) break;
     }
     return std::isfinite(fb) && std::abs(fb) <= 0.5 * std::abs(f0) && b > lo && b < hi ? b : t;
+}
+
+void TouchingRule::addPeaks(std::vector<Node>& nodes) const {
+    const auto nearlyPast = [&](const Node& n) {
+        const double off = std::abs(n.value);
+        return off <= tol_.linear && off >= kNearlyPast * tol_.linear;
+    };
+    std::vector<Node> out;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        out.push_back(nodes[i]);
+        if (i + 1 == nodes.size()) break;
+        const Node& a = nodes[i];
+        const Node& b = nodes[i + 1];
+        const bool first = nearlyPast(a);
+        if (!first && !nearlyPast(b)) continue;
+        const double side = (first ? a : b).value < 0.0 ? -1.0 : 1.0;
+        // It rises from the one and falls to the other: the peak is where the slope passes zero.
+        if (!(side * slope(a.t) > 0.0) || !(side * slope(b.t) < 0.0)) continue;
+        double lo = a.t;
+        double hi = b.t;
+        for (int k = 0; k < kBisectionRounds; ++k) {
+            const double mid = 0.5 * (lo + hi);
+            if (mid <= lo || mid >= hi) break;
+            (side * slope(mid) > 0.0 ? lo : hi) = mid;
+        }
+        const Node peak{lo, sd(lo)};
+        if (side * peak.value > tol_.linear) out.push_back(peak);
+    }
+    nodes = std::move(out);
 }
 
 void TouchingRule::closedRuns(const std::vector<Node>& nodes, const std::vector<char>& band,

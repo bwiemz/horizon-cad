@@ -692,6 +692,7 @@ private:
             measured[i].t = nodes[i];
             measured[i].value = sd(nodes[i]);
         }
+        addPeaks(measured);
         classify(measured, false);
     }
 

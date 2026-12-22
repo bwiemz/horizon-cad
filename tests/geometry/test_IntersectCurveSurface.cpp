@@ -47,6 +47,7 @@ using hz::geo::Sphere;
 using hz::geo::Surface;
 using hz::geo::Torus;
 using hz::geo::intersect::Contact;
+using hz::geo::intersect::CurvePoint;
 using hz::geo::intersect::CurveSurfaceIntersection;
 using hz::geo::intersect::intersect;
 using hz::geo::intersect::Options;
@@ -2474,6 +2475,52 @@ TEST(CurveSurfaceGeneral, AFlatTouchingIsTheSamePointHoweverTheCurveIsParametris
                 EXPECT_EQ(r.points[0].contact, Contact::Touching) << what << " c " << cw;
                 EXPECT_LE((r.points[0].point - first.points[0].point).length(), tol.linear)
                     << what << " c " << cw;
+            }
+        }
+    }
+}
+
+TEST(CurveSurface, ADipJustPastTheToleranceOfAConeOrATorusCrossesTwice) {
+    // The closed form's nodes are the critical points of the surface's equation, not quite the
+    // separation's own on a cone or a torus. Lines pushed 1e-6 to 1e-2 of a tolerance past the
+    // tolerance into each, some so flat on it that the equation's critical point is out of the
+    // range: each crosses twice, and says no problem.
+    const ModelTolerance tol;
+    const Frame frame = Frame::fromAxis({0.3, -0.2, 0.5}, {0.2, -0.3, 1.0}, {1.0, 0.4, 0.1});
+    struct Case {
+        std::shared_ptr<const Surface> surface;
+        Interval v;
+        double inside;  // the way in along du x dv
+    };
+    const Case cases[] = {{std::make_shared<Cone>(frame, 1.0, 0.4), {0.5, 1.5}, -1.0},
+                          {std::make_shared<Cone>(frame, 1.0, 1.5), {0.5, 1.5}, -1.0},
+                          {std::make_shared<Torus>(frame, 2.0, 0.5), {-1.2, 1.2}, -1.0}};
+    std::mt19937 rng(20261222u);
+    const hz::test::Uniform unit(0.0, 1.0);
+    for (std::size_t k = 0; k < std::size(cases); ++k) {
+        const Case& c = cases[k];
+        const UvBox box{c.surface->uRange(), k < 2 ? Interval{0.001, 4.0} : c.surface->vRange()};
+        for (int i = 0; i < 200; ++i) {
+            const double u = kTwoPi * unit(rng);
+            const double v = c.v.min + (c.v.max - c.v.min) * unit(rng);
+            const hz::geo::SurfaceDerivatives d = c.surface->derivatives(u, v);
+            const Vec3 n = d.du.cross(d.dv).normalized();
+            const Vec3 x = d.du.normalized();
+            const double turn = kTwoPi * unit(rng);
+            const Vec3 along = x * std::cos(turn) + n.cross(x) * std::sin(turn);
+            const double past = std::pow(10.0, -6.0 + 4.0 * unit(rng));
+            // A line along a cone's own generator keeps its distance: it dips nowhere.
+            const double level = std::abs(std::cos(turn));
+            if (level < 0.01) continue;
+            const LineCurve line(
+                d.point + n * (c.inside * (1.0 + past) * tol.linear) - along * 0.05, along);
+            const CurveSurfaceIntersection r = intersect(line, {0.0, 0.1}, c.surface, box, tol);
+            const std::string what = "surface " + std::to_string(k) + ", line " + std::to_string(i);
+            EXPECT_EQ(r.problem, "") << what;
+            EXPECT_EQ(r.points.size(), 2u) << what;
+            EXPECT_TRUE(r.overlaps.empty()) << what;
+            for (const CurvePoint& p : r.points) {
+                EXPECT_EQ(p.contact, Contact::Crossing) << what;
             }
         }
     }
