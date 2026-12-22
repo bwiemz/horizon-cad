@@ -172,6 +172,14 @@ private:
     void polesOnSpines();
     /// Traces the branch or the spine from the hub at @p s, a place at one of its rays.
     void leave(std::size_t hub, const Station& s, int d);
+    /// The station @p s at a seam's edge, at the edge at its other end.
+    Station shifted(Station s, const Event& e) const;
+    /// Whether the branch leaves a box, or goes on past a seam, right at @p s.
+    bool leaves(const Station& s, int d, Event& e) const;
+    /// @p s as it is inside the boxes, where it is on the edge of one that a surface is bent at.
+    Station withinBoxes(Station s) const;
+    /// Whether the place @p s is at a corner of a surface: a branch leaves it either way.
+    bool atBend(const Station& s, Start& before, Start& after) const;
     /// Goes on past the seams and the creases the traces ended at.
     void onwards();
 
@@ -187,11 +195,19 @@ private:
                      const Station* home) const;
     bool stopAt(const Station& from, const Station& to, int d, double length, const Event& e,
                 Station& at) const;
+    /// The place at a surface's knot, by its derivatives on the side the parameter grows from
+    /// (@p sign -1) or to (1).
+    Station besideKnot(const Station& at, const Event& e, double sign) const;
+    /// @p at from the side @p sign of the edge it is on, where the surface is bent there.
+    Station bentAt(const Station& at, const Event& e, double sign) const;
+    /// A step to the first knot, seam or box's edge ahead no farther than about @p h, where a
+    /// surface may be bent: from this side of it. False where there is none, or it is not met.
+    bool toKnot(const Station& from, int d, double h, Station& to, double& length, Event& e) const;
     /// Follows the branch from @p start, along n_A x n_B (@p d 1) or against it (-1), adding its
     /// legs; @p home, where given, is where a closed one comes round to.
     End march(const Station& start, int d, const Station* home, double slack,
               std::vector<Leg>& legs);
-    /// The leg's own place at an edge it meets, by its cubics.
+    /// The leg's own place at an edge it meets, or at a fraction of it, by its cubics.
     Station onLeg(const Station& from, const Station& to, int d, double length,
                   const Event& e) const;
     void cutBack(const Station& start, bool onB, const Edge& e, int d,

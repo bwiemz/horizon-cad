@@ -43,6 +43,8 @@ constexpr double kNoNormal = 1e-12;
 constexpr double kMostStep = 0.25;
 /// Points along an edge that show it to be one point.
 constexpr int kEdgeSamples = 8;
+/// A place beside a knot is this far from it (relative to 1 + |t|), on a surface that closes.
+constexpr double kBesideKnot = 1e-14;
 
 double width(const Interval& r) {
     return r.max - r.min;
@@ -81,8 +83,13 @@ Spot Side::at(const Vec2& uv, const Vec2& towards) const {
     if (!placer_.periodicV()) v = std::clamp(v, domainV_.min, domainV_.max);
     const double du = uv.x - u;
     const double dv = uv.y - v;
-    if (towards.x < 0.0) u = std::nextafter(u, u - 1.0);
-    if (towards.y < 0.0) v = std::nextafter(v, v - 1.0);
+    // Turns from the domain a knot's own value has rounding in it, and the seam is one too.
+    const auto side = [](double t, double sign, bool periodic) {
+        if (periodic) return t + sign * kBesideKnot * (1.0 + std::abs(t));
+        return sign < 0.0 ? std::nextafter(t, t - 1.0) : t;
+    };
+    if (towards.x != 0.0) u = side(u, towards.x, placer_.periodicU());
+    if (towards.y != 0.0) v = side(v, towards.y, placer_.periodicV());
     SurfaceDerivatives d;
     std::optional<SurfaceDerivatives> past;
     if (du != 0.0 || dv != 0.0) past = static_cast<const NurbsSurface&>(*s_).continued(uv.x, uv.y);

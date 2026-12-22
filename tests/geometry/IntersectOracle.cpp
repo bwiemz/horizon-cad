@@ -69,6 +69,14 @@ public:
         const double d = off.length();
         return off.dot(s_.normal(last_.x, last_.y)) < 0.0 ? -d : d;
     }
+    /// The distance of @p p, which is meant to be on the surface: where the search from the last
+    /// foot does not come within @p most, one that stopped at a crease of it, the whole is searched.
+    double ofOneOn(const Vec3& p, double most) {
+        const double d = std::abs((*this)(p));
+        if (d <= most || nurbs_ == nullptr) return d;
+        has_ = false;
+        return std::abs((*this)(p));
+    }
     /// The foot of @p p on the surface.
     Vec2 foot(const Vec3& p) {
         if (nurbs_ == nullptr) return s_.invert(p);
@@ -244,8 +252,8 @@ void expectOnBoth(const SurfaceIntersection& r, const Surface& a, const UvBox& b
             const double t = br.t0 + (br.t1 - br.t0) * i / kSamples;
             const Vec3 p = br.curve->evaluate(t);
             const double most = br.tolerance + 1e-3 * tol + rounding(p);
-            EXPECT_LE(std::abs(da(p)), most) << where << " off A at t = " << t;
-            EXPECT_LE(std::abs(db(p)), most) << where << " off B at t = " << t;
+            EXPECT_LE(da.ofOneOn(p, most), most) << where << " off A at t = " << t;
+            EXPECT_LE(db.ofOneOn(p, most), most) << where << " off B at t = " << t;
         }
         const Course course(br);
         expectPcurve(br, br.onA, a, boxA, course, tol, where + "'s pcurve on A");

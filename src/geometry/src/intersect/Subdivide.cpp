@@ -153,7 +153,9 @@ private:
             }
         }
         if (!c.patch.net) return middle(r);
-        return splitPoint(r, alongU ? c.patch.net->knotsU() : c.patch.net->knotsV());
+        const NurbsSurface& net = *c.patch.net;
+        return alongU ? splitPoint(r, net.knotsU(), net.degreeU())
+                      : splitPoint(r, net.knotsV(), net.degreeV());
     }
     Cell make(const UvBox& box, Patch patch) const;
     /// The normals' cone of a typed surface's cell.

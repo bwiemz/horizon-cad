@@ -491,11 +491,23 @@ Segment segmentOf(const Segment& parent, Interval range) {
     return s;
 }
 
-double splitPoint(const Interval& r, const std::vector<double>& knots) {
+double splitPoint(const Interval& r, const std::vector<double>& knots, int degree) {
     const double mid = 0.5 * (r.min + r.max);
+    // A knot as often as the degree is may be a corner, and no part of one that holds it narrows
+    // the net's directions: at the one nearest the middle, first. One beside an end waits until
+    // the part it is in is as small.
+    const double beside = kNearKnot * (r.max - r.min);
+    const auto last = std::lower_bound(knots.begin(), knots.end(), r.max - beside);
+    double corner = std::numeric_limits<double>::infinity();
+    for (auto k = std::upper_bound(knots.begin(), knots.end(), r.min + beside); k < last;) {
+        const auto next = std::upper_bound(k, knots.end(), *k);
+        if (next - k >= degree && std::abs(*k - mid) < std::abs(corner - mid)) corner = *k;
+        k = next;
+    }
+    if (std::isfinite(corner)) return corner;
     const auto above = std::lower_bound(knots.begin(), knots.end(), mid);
     double best = mid;
-    double least = kNearKnot * (r.max - r.min);
+    double least = beside;
     for (const auto& k : {above, above == knots.begin() ? above : above - 1}) {
         if (k == knots.end() || !(std::abs(*k - mid) <= least)) continue;
         least = std::abs(*k - mid);
@@ -506,7 +518,7 @@ double splitPoint(const Interval& r, const std::vector<double>& knots) {
 
 std::pair<Segment, Segment> halves(const Segment& parent) {
     const bool keeps = parent.curve != nullptr && parent.net && keepsParameter(*parent.curve);
-    const double mid = keeps ? splitPoint(parent.range, parent.net->knots())
+    const double mid = keeps ? splitPoint(parent.range, parent.net->knots(), parent.net->degree())
                              : 0.5 * (parent.range.min + parent.range.max);
     const Interval left{parent.range.min, mid};
     const Interval right{mid, parent.range.max};

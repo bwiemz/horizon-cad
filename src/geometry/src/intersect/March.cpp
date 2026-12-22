@@ -69,6 +69,8 @@ constexpr std::size_t kMostSteps = 400000;
 constexpr double kMostBesideSeam = 1e-6;
 /// A hub ahead within this many steps is stepped to directly.
 constexpr double kHubAhead = 2.0;
+/// A knot looked for where a step fails is no farther ahead than this many steps.
+constexpr double kKnotAhead = 1.5;
 /// A parameter this near an edge's value (relative to it) is on it.
 constexpr double kOnEdge = 1e-12;
 /// The turn of a branch at a knot of a surface that is a corner of it.
@@ -135,6 +137,14 @@ bool solve(const Side& sideA, const Side& sideB, Spot& a, Spot& b, Vec3& p, cons
         last = length;
     }
     return false;
+}
+
+/// Whether two stations at one place, on either side of a knot, are those of a corner there.
+bool differ(const Station& x, const Station& y) {
+    const auto apart = [](const Vec2& a, const Vec2& b) {
+        return (a - b).length() > kCorner * std::max(a.length(), b.length());
+    };
+    return (x.t - y.t).length() > kCorner || apart(x.ra, y.ra) || apart(x.rb, y.rb);
 }
 
 /// The first place in (0, 1] where the cubic from @p g0 (slope @p s0) to @p g1 (slope @p s1), the
@@ -588,6 +598,52 @@ bool Tracer::stopAt(const Station& from, const Station& to, int d, double length
     return at.sine > 0.0;
 }
 
+Station Tracer::besideKnot(const Station& at, const Event& e, double sign) const {
+    const Side& side = e.onB ? b_ : a_;
+    const Vec2 towards = e.edge.alongV ? Vec2{sign, 0.0} : Vec2{0.0, sign};
+    const Spot s = side.at((e.onB ? at.b : at.a).uv, towards);
+    return stationAt(a_, b_, at.p, e.onB ? at.a : s, e.onB ? s : at.b);
+}
+
+Station Tracer::bentAt(const Station& at, const Event& e, double sign) const {
+    const Station s = besideKnot(at, e, sign);
+    return s.sine > 0.0 && differ(s, at) ? s : at;
+}
+
+bool Tracer::toKnot(const Station& from, int d, double h, Station& to, double& length,
+                    Event& e) const {
+    double nearest = kKnotAhead * h;
+    double sign = 0.0;
+    for (const bool onB : {false, true}) {
+        const Vec2& uv = (onB ? from.b : from.a).uv;
+        const Vec2 rates = (onB ? from.rb : from.ra) * d;
+        for (const Edge& k : (onB ? b_ : a_).edges()) {
+            const double off = k.value - componentOf(uv, k.alongV);
+            const double rate = componentOf(rates, k.alongV);
+            if (k.out != 0 && !(rate * k.out > 0.0)) continue;
+            if (std::abs(off) <= kOnEdge * (1.0 + std::abs(k.value))) continue;
+            const double away = off / rate;
+            if (!(away > 0.0) || !(away < nearest)) continue;
+            nearest = away;
+            sign = rate > 0.0 ? 1.0 : -1.0;
+            e.kind = Event::Kind::Edge;
+            e.f = 1.0;
+            e.onB = onB;
+            e.edge = k;
+        }
+    }
+    if (sign == 0.0) return false;
+    Station there = from;
+    there.p = from.p + from.t * (d * nearest);
+    if (!stopAt(from, there, d, nearest, e, to)) return false;
+    to = besideKnot(to, e, -sign);
+    const double turn = to.t.dot(from.t);
+    if (to.sine == 0.0 || !(turn > kMostTurn)) return false;
+    const double chord = (to.p - from.p).length();
+    length = chord * (1.0 + std::max(0.0, 1.0 - turn) / 12.0);
+    return chord > 0.0;
+}
+
 Station Tracer::onLeg(const Station& from, const Station& to, int d, double length,
                       const Event& e) const {
     Station at = e.f < 0.5 ? from : to;
@@ -599,7 +655,9 @@ Station Tracer::onLeg(const Station& from, const Station& to, int d, double leng
         Knot<Vec2> k1{length, (onB ? to.b : to.a).uv, (onB ? to.rb : to.ra) * d};
         settlePole(k0, k1);
         Vec2 uv = hermite(k0, k1, e.f);
-        if (onB == e.onB) (e.edge.alongV ? uv.x : uv.y) = e.edge.value;
+        if (e.kind == Event::Kind::Edge && onB == e.onB) {
+            (e.edge.alongV ? uv.x : uv.y) = e.edge.value;
+        }
         Spot& s = onB ? at.b : at.a;
         s = side.at(uv);
         (onB ? at.rb : at.ra) = side.rates(s, at.t);
@@ -650,28 +708,105 @@ void Tracer::cutBack(const Station& start, bool onB, const Edge& e, int d,
     }
 }
 
+Station Tracer::shifted(Station s, const Event& e) const {
+    const Side& side = e.onB ? b_ : a_;
+    Spot& spot = e.onB ? s.b : s.a;
+    const double period = e.edge.alongV ? side.placer().periodOfU() : side.placer().periodOfV();
+    const Edge& there = *std::find_if(side.edges().begin(), side.edges().end(), [&](const Edge& o) {
+        return o.alongV == e.edge.alongV && o.out == -e.edge.out;
+    });
+    double& x = e.edge.alongV ? spot.uv.x : spot.uv.y;
+    if (period > 0.0) {
+        // On the seam it is on it at the other end; a start just past it stays where it is.
+        x -= e.edge.out * period;
+        if (std::abs(x - there.value) <= kOnEdge * (1.0 + std::abs(there.value))) {
+            x = there.value;
+        }
+    }
+    if (spine_ || e.edge.kind != Edge::Kind::Seam) return s;
+    Event other = e;
+    other.edge = there;
+    return bentAt(s, other, e.edge.out);
+}
+
+bool Tracer::leaves(const Station& s, int d, Event& e) const {
+    for (const bool onB : {false, true}) {
+        const Vec2& uv = (onB ? s.b : s.a).uv;
+        const Vec2 rates = (onB ? s.rb : s.ra) * d;
+        for (const Edge& k : (onB ? b_ : a_).edges()) {
+            if (k.out == 0 || !(componentOf(rates, k.alongV) * k.out > 0.0)) continue;
+            if (std::abs(componentOf(uv, k.alongV) - k.value) >
+                kOnEdge * (1.0 + std::abs(k.value))) {
+                continue;
+            }
+            e.kind = Event::Kind::Edge;
+            e.f = 0.0;
+            e.onB = onB;
+            e.edge = k;
+            return true;
+        }
+    }
+    return false;
+}
+
+Station Tracer::withinBoxes(Station s) const {
+    for (const bool onB : {false, true}) {
+        for (const Edge& k : (onB ? b_ : a_).edges()) {
+            const double off = componentOf((onB ? s.b : s.a).uv, k.alongV) - k.value;
+            if (k.kind != Edge::Kind::Box || std::abs(off) > kOnEdge * (1.0 + std::abs(k.value))) {
+                continue;
+            }
+            Event e;
+            e.kind = Event::Kind::Edge;
+            e.onB = onB;
+            e.edge = k;
+            s = bentAt(s, e, -k.out);
+        }
+    }
+    return s;
+}
+
+bool Tracer::atBend(const Station& s, Start& before, Start& after) const {
+    for (const bool onB : {false, true}) {
+        const Vec2& uv = (onB ? s.b : s.a).uv;
+        for (const Edge& k : (onB ? b_ : a_).edges()) {
+            if (k.kind == Edge::Kind::Box ||
+                std::abs(componentOf(uv, k.alongV) - k.value) > kOnEdge * (1.0 + std::abs(k.value)))
+                continue;
+            Event e;
+            e.kind = Event::Kind::Edge;
+            e.onB = onB;
+            e.edge = k;
+            const double sign = k.out != 0 ? k.out : 1.0;
+            before.s = besideKnot(s, e, -sign);
+            after.s = k.out != 0 ? shifted(before.s, e) : besideKnot(s, e, sign);
+            if (!differ(before.s, after.s)) continue;
+            // Each leaves the knot on its own side, however the branch runs there.
+            const auto away = [&](const Station& at, double way) {
+                return way * componentOf(onB ? at.rb : at.ra, k.alongV) > 0.0 ? 1 : -1;
+            };
+            before.d = away(before.s, -sign);
+            after.d = away(after.s, sign);
+            return true;
+        }
+    }
+    return false;
+}
+
 Tracer::End Tracer::march(const Station& start, int d, const Station* home, double slack,
                           std::vector<Leg>& legs) {
     End end;
     Station at = start;
     double h = firstStep(start);
     if (start.sine == 0.0) h = std::min(h, 0.02 * reach_);  // out of a hub, its curvature not known
-    const auto shifted = [&](Station s, const Event& e) {
-        const Side& side = e.onB ? b_ : a_;
-        Spot& spot = e.onB ? s.b : s.a;
-        const double period = e.edge.alongV ? side.placer().periodOfU() : side.placer().periodOfV();
-        const Edge& there = *std::find_if(
-            side.edges().begin(), side.edges().end(),
-            [&](const Edge& o) { return o.alongV == e.edge.alongV && o.out == -e.edge.out; });
-        double& x = e.edge.alongV ? spot.uv.x : spot.uv.y;
-        if (period > 0.0) {
-            // On the seam it is on it at the other end; a start just past it stays where it is.
-            x -= e.edge.out * period;
-            if (std::abs(x - there.value) <= kOnEdge * (1.0 + std::abs(there.value))) {
-                x = there.value;
-            }
-        }
-        return s;
+    // It ends at an edge that it started a leg on, or past.
+    const auto leave = [&](const Event& e) {
+        cutBack(start, e.onB, e.edge, d, legs);
+        end.kind = e.edge.kind == Edge::Kind::Seam ? End::Kind::Seam : End::Kind::Box;
+        end.next = shifted(legs.empty() ? start : legs.back().to, e);
+        end.onB = e.onB;
+        end.edge = e.edge;
+        return end;
     };
     while (true) {
         if (++steps_ > kMostSteps || legs.size() > kMostLegs) {
@@ -698,14 +833,29 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
             h = std::max(std::min(h, 0.5 * dist), 1.01 * least_);
         }
         double grown = 1.0;
+        Event bend;
         if (hub < 0) {
-            if (!step(at, d, h, to, length)) {
+            const auto allowedTo = [&](const Station& s) {
+                return target_ * std::clamp(std::min(at.sine, s.sine), kLeastSine, 1.0) +
+                       (legs.empty() ? slack : 0.0);
+            };
+            // Where the way ahead cannot be stepped along, a surface may be bent at a knot: up to
+            // that it can.
+            const auto toBend = [&] {
+                if (spine_ || !toKnot(at, d, h, to, length, bend) ||
+                    stray(at, to, d, length, 0.5) > allowedTo(to)) {
+                    bend = {};
+                    return false;
+                }
+                return true;
+            };
+            if (!step(at, d, h, to, length) && !toBend()) {
+                Event out;
+                if (!spine_ && leaves(at, d, out)) return leave(out);
                 h *= 0.5;
                 continue;
             }
-            const double allowed =
-                target_ * std::clamp(std::min(at.sine, to.sine), kLeastSine, 1.0) +
-                (legs.empty() ? slack : 0.0);
+            const double allowed = allowedTo(to);
             if (spine_ && !contacts_.within(to.h)) {
                 const bool apart = (to.h > 0.0) == (to.most > 0.0);
                 end.kind = apart ? End::Kind::Parted : End::Kind::Crossed;
@@ -722,7 +872,7 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
                 off = std::max(off, offSpine(at, to, d, length));
             }
             grown = off > 0.0 ? kSafety * std::pow(allowed / off, 0.25) : kMostGrowth;
-            if (!(off <= allowed)) {
+            if (!(off <= allowed) && !toBend()) {
                 end.kind = End::Kind::Stuck;
                 h *= std::isfinite(grown) ? std::clamp(grown, kLeastCut, kSafety) : kLeastCut;
                 continue;
@@ -733,6 +883,8 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
         // An edge that runs through the hub is met at the hub, whichever side of it the last of the
         // leg is by rounding.
         if (hub >= 0 && (1.0 - e.f) * length <= kSamePlace * tol_) e.kind = Event::Kind::None;
+        const bool bent = bend.kind != Event::Kind::None && e.kind == Event::Kind::None;
+        if (bent) e = bend;
         if (e.kind == Event::Kind::None) {
             legs.push_back({to, length});
             if (hub >= 0) {
@@ -760,21 +912,17 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
             h = 0.5 * std::min(h, (hubs_[static_cast<std::size_t>(e.hub)].p - at.p).length());
             continue;
         }
-        const bool knot = e.edge.kind == Edge::Kind::Knot;
-        if (!knot && !(e.f > 0.0)) {
+        if (e.edge.kind != Edge::Kind::Knot && !(e.f > 0.0)) {
             // It started this leg on the edge or past it.
-            cutBack(start, e.onB, e.edge, d, legs);
-            end.kind = e.edge.kind == Edge::Kind::Seam ? End::Kind::Seam : End::Kind::Box;
-            end.next = shifted(legs.empty() ? start : legs.back().to, e);
-            end.onB = e.onB;
-            end.edge = e.edge;
-            return end;
+            return leave(e);
         }
-        Station stop;
-        if (!stopAt(at, to, d, length, e, stop)) {
+        Station stop = to;
+        if (!bent && !stopAt(at, to, d, length, e, stop)) {
             h *= 0.5;
             continue;
         }
+        const bool knot = e.edge.kind == Edge::Kind::Knot;
+        if (!spine_ && !knot) stop = bentAt(stop, e, -e.edge.out);
         const double turn = std::clamp(stop.t.dot(at.t), -1.0, 1.0);
         const double part = (stop.p - at.p).length() * (1.0 + (1.0 - turn) / 12.0);
         if (part > 0.0) legs.push_back({stop, part});
@@ -786,21 +934,11 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
             return end;
         }
         // At a knot the branch goes on by the surface's derivatives on its other side.
-        const Side& side = e.onB ? b_ : a_;
-        const Spot& spot = e.onB ? stop.b : stop.a;
-        const double way = componentOf((e.onB ? to.b : to.a).uv, e.edge.alongV) - e.edge.value;
-        const auto beside = [&](double sign) {
-            const Vec2 towards = e.edge.alongV ? Vec2{sign, 0.0} : Vec2{0.0, sign};
-            const Spot s = side.at(spot.uv, towards);
-            return stationAt(a_, b_, stop.p, e.onB ? stop.a : s, e.onB ? s : stop.b);
-        };
-        const Station in = beside(way > 0.0 ? -1.0 : 1.0);
-        const Station onto = beside(way > 0.0 ? 1.0 : -1.0);
-        const auto differs = [](const Vec2& x, const Vec2& y) {
-            return (x - y).length() > kCorner * std::max(x.length(), y.length());
-        };
-        if ((in.t - onto.t).length() > kCorner || differs(in.ra, onto.ra) ||
-            differs(in.rb, onto.rb)) {
+        const double way =
+            componentOf((e.onB ? at.b : at.a).uv, e.edge.alongV) < e.edge.value ? 1.0 : -1.0;
+        const Station in = besideKnot(stop, e, -way);
+        const Station onto = besideKnot(stop, e, way);
+        if (differ(in, onto)) {
             if (!legs.empty()) legs.back().to = in;
             end.kind = End::Kind::Crease;
             end.next = onto;
@@ -977,9 +1115,19 @@ void Tracer::from(const Station& found) {
     };
     inside(a_, s.a);
     inside(b_, s.b);
-    if (s.sine == 0.0 || traced(s)) return;
+    if (s.sine == 0.0) return;
+    if (!spine_) s = withinBoxes(s);
     pending_.clear();
-    trace(s);
+    Start before;
+    Start after;
+    if (atBend(s, before, after)) {
+        // One traced already that ends here says nothing of the other side: onwards() looks at
+        // each.
+        pending_ = {before, after};
+    } else {
+        if (traced(s)) return;
+        trace(s);
+    }
     onwards();
 }
 
@@ -993,7 +1141,17 @@ void Tracer::onwards() {
         // One that comes round to where it started is closed: it only touched the seam.
         const End end = march(next.s, next.d, &next.s, hub != nullptr ? hub->slack : 0.0, legs);
         if (!legs.empty()) {
-            const Station& probe = legs[legs.size() / 2].to;
+            // Not at its end: that may be a corner, where another ends.
+            Station probe = legs[(legs.size() - 1) / 2].to;
+            if (legs.size() == 1) {
+                Event half;
+                half.f = 0.5;
+                const Station on = onLeg(next.s, probe, next.d, legs[0].length, half);
+                Spot a = on.a;
+                Spot b = on.b;
+                Vec3 p;
+                if (meetNearest(a_, b_, a, b, p)) probe = stationAt(a_, b_, p, a, b);
+            }
             if (traced(probe)) continue;
         }
         Trace t;

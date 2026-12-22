@@ -588,7 +588,8 @@ private:
             const Patch& p = patches_[i].patch;
             const bool alongV = patches_[i].alongV;
             const Interval& r = alongV ? p.box.v : p.box.u;
-            const double at = splitPoint(r, alongV ? p.net->knotsV() : p.net->knotsU());
+            const double at = alongV ? splitPoint(r, p.net->knotsV(), p.net->degreeV())
+                                     : splitPoint(r, p.net->knotsU(), p.net->degreeU());
             std::pair<Patch, Patch> cut = halves(p, alongV, at);
             PatchNode a = patchNode(std::move(cut.first), patches_[i].depth + 1);
             PatchNode b = patchNode(std::move(cut.second), patches_[i].depth + 1);
