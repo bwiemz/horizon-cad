@@ -490,6 +490,44 @@ TEST(IntersectFaces, TwoWindowsOfATorusShareWhatTheirIntervalsDo) {
     }
 }
 
+TEST(IntersectFaces, ASliverOfABSplineSharesWhatItHoldsOfACylinder) {
+    // A strip a few thousandths high, as a B-spline that ends at its edges, and a window on the
+    // same cylinder that reaches past them.
+    Dice dice(11);
+    const Frame f = at({0.1, 0.2, 0.3}, {0.2, -0.4, 1.0});
+    for (int i = 0; i < 8; ++i) {
+        SCOPED_TRACE(i);
+        Face typed = cylinder(f, 1.0, 5.0);
+        Face strip = typed;
+        // The first is a window all but none of the strip's pieces lie wholly in.
+        const Interval turn = i == 0 ? Interval{0.0, kTwoPi} : dice.window(kTwoPi);
+        const double low = i == 0 ? 2.295274 : dice(0.5, 3.0);
+        const double high = low + (i == 0 ? 0.004026 : dice(0.001, 0.012));
+        strip.box = {turn, {low, high}};
+        strip.s = strip.s->toNurbs(turn.min, turn.max, low, high);
+        typed.box.u = i == 0 ? Interval{0.0, 0.08119} : dice.window(kTwoPi);
+        typed.box.v = {low - dice(0.1, 2.0), high + dice(0.1, 2.0)};
+        double want = 0.0;
+        for (int k = -2; k <= 2; ++k) {
+            want += std::max(0.0, std::min(turn.max, typed.box.u.max + k * kTwoPi) -
+                                      std::max(turn.min, typed.box.u.min + k * kTwoPi));
+        }
+        want *= high - low;
+        for (const bool swapped : {false, true}) {
+            const Face& a = swapped ? typed : strip;
+            const Face& b = swapped ? strip : typed;
+            const SurfaceIntersection r = intersect(a.s, a.box, b.s, b.box, ModelTolerance{});
+            EXPECT_TRUE(r.problem.empty()) << r.problem;
+            double area = 0.0;
+            for (const auto& o : r.overlaps) {
+                const auto& on = swapped ? o.onA : o.onB;
+                area += (on.u.max - on.u.min) * (on.v.max - on.v.min);
+            }
+            EXPECT_NEAR(area, want, 1e-6);
+        }
+    }
+}
+
 TEST(IntersectFaces, AThinStripAcrossAPlaneIsOneRegion) {
     // Wherever it lies and however thin.
     const Face floor = plane(Frame::fromAxis({}, kZ, kX), 10.0);

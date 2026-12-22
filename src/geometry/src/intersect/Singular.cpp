@@ -202,10 +202,17 @@ bool Contacts::coincident(const Piece& a, const Piece& b, Critical& out) const {
                 const Spot t = land(to, other.middle, s.d.point);
                 const Vec3 off = t.d.point - s.d.point;
                 const double h = off.dot(t.n);
-                // What lies past the other's box has nothing to coincide with.
+                // What lies past the other's box, or past the end of a surface that ends, has
+                // nothing to coincide with.
                 Vec2 placed;
                 if (!to.placer().placeUv(t.uv, placed)) continue;
-                if ((off - t.n * h).length() > kOnNormal * a_->tolerance()) return false;
+                if ((off - t.n * h).length() > kOnNormal * a_->tolerance()) {
+                    if (to.surface().kind() == SurfaceKind::Nurbs &&
+                        to.placer().besideEdge(s.d.point, t.uv)) {
+                        continue;
+                    }
+                    return false;
+                }
                 if (!within(h)) return false;
                 any = true;
                 if (out.shared) continue;
@@ -277,7 +284,9 @@ Critical Contacts::find(const Piece& a, const Piece& b) const {
         out.kind = Critical::Kind::Apart;
         return out;
     }
-    if (slope > kClearOf * most * far && c.off <= kOnNormal * tol) {
+    // A slope that rises by no more over the piece than rounding leaves of a height is none.
+    if (slope > kClearOf * most * far && slope * far > kSeparationRounding * size_ &&
+        c.off <= kOnNormal * tol) {
         out.kind = Critical::Kind::Clear;
         out.turn = most * far / slope;
         return out;

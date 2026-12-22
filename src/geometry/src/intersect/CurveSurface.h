@@ -64,6 +64,10 @@ public:
     /// searched for over the whole surface only where that does not come within the tolerance
     /// (the search costs a hundred times as much). Without @p near, or on any other surface, raw().
     math::Vec2 foot(const math::Vec3& p, const math::Vec2* near) const;
+    /// The same from @p near, the foot of a point close by: where the search from there ends,
+    /// whether or not @p p is on the surface. (foot() looks over all of a NURBS surface for one
+    /// that is not.)
+    math::Vec2 footBeside(const math::Vec3& p, const math::Vec2& near) const;
     /// How many searches of a whole B-spline surface foot() has made.
     long searches() const { return searches_; }
 

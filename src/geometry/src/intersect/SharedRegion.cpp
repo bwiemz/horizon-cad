@@ -54,11 +54,19 @@ struct OneSide {
     /// @p there: on entry a foot beside it, where one is known (Placer::foot).
     Stands stands(const Vec2& uv, Vec2& there) const {
         const Vec3 p = s.evaluate(uv.x, uv.y);
-        const Vec2 near = there;
-        if (!onOther.placeExactly(p, there, &near)) {
-            there = near;
-            return Stands::Beside;
-        }
+        return standsBy(p, onOther.foot(p, &there), there);
+    }
+    /// The same where @p there is the foot of a place close by: nothing farther off is looked for.
+    Stands standsBeside(const Vec2& uv, Vec2& there) const {
+        const Vec3 p = s.evaluate(uv.x, uv.y);
+        return standsBy(p, onOther.footBeside(p, there), there);
+    }
+    /// The point @p p by its foot on the other surface; @p there stays where that is no place of
+    /// it.
+    Stands standsBy(const Vec3& p, const Vec2& foot, Vec2& there) const {
+        Vec2 at;
+        if (!onOther.placeExactly(p, foot, at)) return Stands::Beside;
+        there = at;
         const double off = (other.evaluate(there.x, there.y) - p).length();
         const double size = std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
         return withinTolerance(off, tol, size) ? Stands::On : Stands::Off;
@@ -222,17 +230,24 @@ private:
     /// (@p bounds, too) and the middle between them, and one between each two of these. Between two
     /// of them it enters or leaves the other box once at most, however narrow that is.
     static std::vector<double> looksAlong(const OneSide& s, const BoxEdge& e,
+                                          const std::vector<Vec2>& feet,
                                           std::vector<double>& bounds) {
-        std::vector<Vec2> feet(kEdgeSamples + 1);
-        Vec2 near = noFoot();
-        for (std::size_t i = 0; i < feet.size(); ++i) {
-            const Vec2 uv = e.at(static_cast<double>(i) / kEdgeSamples);
-            near = s.onOther.foot(s.s.evaluate(uv.x, uv.y), &near);
-            feet[i] = near;
-        }
         std::vector<double> looks;
         for (int i = 0; i <= kEdgeSamples; ++i) {
             looks.push_back(static_cast<double>(i) / kEdgeSamples);
+        }
+        // Where it is off the surface, and not past the end of one that ends.
+        std::vector<char> clear;
+        for (std::size_t i = 0; i < feet.size(); ++i) {
+            const Vec2 uv = e.at(static_cast<double>(i) / kEdgeSamples);
+            const Vec3 p = s.s.evaluate(uv.x, uv.y);
+            const double off = (s.other.evaluate(feet[i].x, feet[i].y) - p).length();
+            const double size = std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+            clear.push_back(
+                !withinTolerance(off, s.tol, size) &&
+                        !(s.other.kind() == SurfaceKind::Nurbs && s.onOther.besideEdge(p, feet[i]))
+                    ? 1
+                    : 0);
         }
         for (const bool alongV : {false, true}) {
             const Interval& r = alongV ? s.otherBox.v : s.otherBox.u;
@@ -254,18 +269,27 @@ private:
                 };
                 std::vector<double> at(feet.size());
                 for (std::size_t i = 0; i < at.size(); ++i) at[i] = past(feet[i]);
-                everyRoot(
-                    at, 0.0, 1.0, false, rounding,
-                    [&](double f) {
-                        const Vec2 uv = e.at(f);
-                        const Vec2 beside =
-                            feet[static_cast<std::size_t>(std::lround(f * kEdgeSamples))];
-                        return past(s.onOther.foot(s.s.evaluate(uv.x, uv.y), &beside));
-                    },
-                    [&](double f) {
-                        looks.push_back(f);
-                        if (bound != middle) bounds.push_back(f);
-                    });
+                const auto value = [&](double f) {
+                    const Vec2 uv = e.at(f);
+                    return past(s.onOther.footBeside(s.s.evaluate(uv.x, uv.y), near(feet, f)));
+                };
+                const auto found = [&](double f) {
+                    looks.push_back(f);
+                    if (bound != middle) bounds.push_back(f);
+                };
+                for (std::size_t i = 0; i < kEdgeSamples;) {
+                    // A step that stands clear of the surface at both its ends has no bound in it.
+                    std::size_t to = i;
+                    while (to < kEdgeSamples && !(clear[to] && clear[to + 1])) ++to;
+                    if (to > i) {
+                        everyRoot({at.begin() + static_cast<std::ptrdiff_t>(i),
+                                   at.begin() + static_cast<std::ptrdiff_t>(to) + 1},
+                                  static_cast<double>(i) / kEdgeSamples,
+                                  static_cast<double>(to) / kEdgeSamples, false, rounding, value,
+                                  found);
+                    }
+                    i = to + 1;
+                }
             }
         }
         std::sort(looks.begin(), looks.end());
@@ -281,18 +305,34 @@ private:
         return looks;
     }
 
+    /// The foot of the sample nearest the place @p f along an edge.
+    static const Vec2& near(const std::vector<Vec2>& feet, double f) {
+        return feet[static_cast<std::size_t>(std::lround(f * kEdgeSamples))];
+    }
+
     void findBreaks(const OneSide& s, BoxEdge& e, std::array<BoxEdge, 4>& others) const {
+        // The whole of the other surface is searched for the feet of these places only: of any
+        // between them, from the nearest of theirs.
+        std::vector<Vec2> feet(kEdgeSamples + 1);
+        for (std::size_t i = 0; i < feet.size(); ++i) {
+            const Vec2 uv = e.at(static_cast<double>(i) / kEdgeSamples);
+            const Vec2 before = i > 0 ? feet[i - 1] : noFoot();
+            feet[i] = s.onOther.foot(s.s.evaluate(uv.x, uv.y), &before);
+        }
+        const auto across = [&](double f, Vec2& there) {
+            return s.standsBeside(e.at(f), there) == OneSide::Stands::On;
+        };
         std::vector<double> bounds;
-        const std::vector<double> looks = looksAlong(s, e, bounds);
+        const std::vector<double> looks = looksAlong(s, e, feet, bounds);
         for (const double f : bounds) {
-            Vec2 there = noFoot();
-            if (s.across(e.at(f), there)) breakAt(s, e, f, there, others);
+            Vec2 there = near(feet, f);
+            if (across(f, there)) breakAt(s, e, f, there, others);
         }
         std::vector<char> in(looks.size(), 0);
         std::vector<Vec2> there(looks.size());
         for (std::size_t i = 0; i < in.size(); ++i) {
-            there[i] = i > 0 ? there[i - 1] : noFoot();
-            in[i] = s.across(e.at(looks[i]), there[i]) ? 1 : 0;
+            there[i] = near(feet, looks[i]);
+            in[i] = across(looks[i], there[i]) ? 1 : 0;
         }
         // Between a place in the other box and one outside it.
         const auto edgeOf = [&](double inside, double outside, Vec2 uv) {
@@ -300,7 +340,7 @@ private:
                 const double mid = 0.5 * (inside + outside);
                 if (mid == inside || mid == outside) break;
                 Vec2 at = uv;
-                if (s.across(e.at(mid), at)) {
+                if (across(mid, at)) {
                     inside = mid;
                     uv = at;
                 } else {

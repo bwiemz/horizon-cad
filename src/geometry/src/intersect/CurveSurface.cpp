@@ -172,6 +172,19 @@ Vec2 Placer::foot(const Vec3& p, const Vec2* near) const {
     return s_.invert(p);
 }
 
+Vec2 Placer::footBeside(const Vec3& p, const Vec2& near) const {
+    if (nurbs_ == nullptr || !std::isfinite(near.x) || !std::isfinite(near.y)) {
+        return foot(p, &near);
+    }
+    const auto uv = nurbs_->project(p, near.x, near.y);
+    const SurfaceDerivatives d = s_.derivatives(uv.first, uv.second);
+    const double du = d.du.length();
+    const double dv = d.dv.length();
+    // At a pole the search cannot turn, and may have stopped short.
+    if (!(std::min(du, dv) > kPoleSpeed * std::max(du, dv))) return foot(p, &near);
+    return {uv.first, uv.second};
+}
+
 bool Placer::placeExactly(const Vec3& p, Vec2& out, const Vec2* near) const {
     return placeExactly(p, foot(p, near), out);
 }

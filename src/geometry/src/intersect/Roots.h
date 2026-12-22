@@ -91,6 +91,11 @@ double everyRoot(const std::vector<double>& at, double from, double to, bool clo
             return !none(g) && (g < 0.0) == (at[i] < 0.0) && std::abs(at[i]) <= std::abs(g);
         };
         if (!beyond(before) || !beyond(after)) continue;
+        // Level all about: it comes no nearer between.
+        if (none(before - at[i]) && none(after - at[i])) {
+            miss = std::min(miss, std::abs(at[i]));
+            continue;
+        }
         if (i > 0) dip(place(i - 1), place(i), at[i]);
         if (i < n) dip(place(i), place(i + 1), at[i]);
     }
