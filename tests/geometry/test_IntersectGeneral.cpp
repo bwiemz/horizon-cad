@@ -6,95 +6,19 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <functional>
 #include <memory>
-#include <numbers>
-#include <random>
 #include <string>
 #include <vector>
 
 #include "../TimeLimits.h"
-#include "IntersectOracle.h"
-#include "horizon/geometry/Frame.h"
+#include "IntersectCases.h"
 #include "horizon/geometry/curves/IntersectionCurve.h"
-#include "horizon/geometry/intersect/Intersect.h"
-#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
-#include "horizon/geometry/surfaces/NurbsSurface.h"
-#include "horizon/math/ModelTolerance.h"
-#include "horizon/math/Vec3.h"
 
 namespace {
 
-using hz::geo::Cone;
 using hz::geo::CurveKind;
-using hz::geo::Cylinder;
-using hz::geo::Frame;
-using hz::geo::NurbsSurface;
-using hz::geo::Plane;
-using hz::geo::Sphere;
-using hz::geo::Surface;
-using hz::geo::Torus;
-using hz::geo::intersect::Branch;
 using hz::geo::intersect::intersect;
-using hz::geo::intersect::Options;
-using hz::geo::intersect::SurfaceIntersection;
-using hz::geo::intersect::UvBox;
-using hz::math::ModelTolerance;
-using hz::math::Vec3;
-
-constexpr double kPi = std::numbers::pi;
-constexpr double kTwoPi = 2.0 * std::numbers::pi;
-
-struct Face {
-    std::shared_ptr<const Surface> s;
-    UvBox box;
-};
-
-struct Case {
-    std::string name;
-    Face a, b;
-};
-
-Options general() {
-    Options o;
-    o.closedForms = false;
-    return o;
-}
-
-Vec3 perpendicularTo(const Vec3& z) {
-    const Vec3 other = std::abs(z.x) < 0.8 ? Vec3{1.0, 0.0, 0.0} : Vec3{0.0, 1.0, 0.0};
-    const Vec3 x = z.cross(other);
-    return x / x.length();
-}
-
-Frame at(const Vec3& origin, const Vec3& axis) {
-    return Frame::fromAxis(origin, axis, perpendicularTo(axis / axis.length()));
-}
-
-Face plane(const Frame& f, double half = 10.0) {
-    return {std::make_shared<Plane>(f), {{-half, half}, {-half, half}}};
-}
-Face cylinder(const Frame& f, double r, double h = 5.0) {
-    return {std::make_shared<Cylinder>(f, r), {{0.0, kTwoPi}, {-h, h}}};
-}
-Face cone(const Frame& f, double r, double a, double v0 = -2.0, double v1 = 5.0) {
-    return {std::make_shared<Cone>(f, r, a), {{0.0, kTwoPi}, {v0, v1}}};
-}
-Face sphere(const Frame& f, double r) {
-    return {std::make_shared<Sphere>(f, r), {{0.0, kTwoPi}, {-kPi / 2, kPi / 2}}};
-}
-Face torus(const Frame& f, double major, double minor) {
-    return {std::make_shared<Torus>(f, major, minor), {{0.0, kTwoPi}, {0.0, kTwoPi}}};
-}
-Face asNurbs(const Face& f) {
-    return {f.s->toNurbs(f.box.u.min, f.box.u.max, f.box.v.min, f.box.v.max), f.box};
-}
-
-SurfaceIntersection run(const Face& a, const Face& b, const ModelTolerance& tol = {}) {
-    SurfaceIntersection r = intersect(a.s, a.box, b.s, b.box, tol, general());
-    hz::test::expectSound(r, *a.s, a.box, *b.s, b.box, tol.linear);
-    return r;
-}
+using namespace hz::test;
 
 /// The crossing cases of the closed forms: every pair, in a general frame.
 std::vector<Case> crossingCases() {
@@ -131,62 +55,6 @@ std::vector<Case> crossingCases() {
     add("sphere, sphere", sphere(at(local(1.4, 0.7, 1), dir(1, 2, 3)), 2.0), sphere(f, 3.0));
     add("parallel cylinders", cylinder(at(local(1.5, 0.4, 0), f.z), 1.2, 3.0), cylinder(f, 2.0));
     return out;
-}
-
-/// The two results name the same branches: as many, each within @p tol of its match, closed as it
-/// is and running the same way.
-void expectSame(const SurfaceIntersection& r, const SurfaceIntersection& want, double tol) {
-    ASSERT_EQ(r.branches.size(), want.branches.size());
-    std::vector<char> used(r.branches.size(), 0);
-    for (const Branch& w : want.branches) {
-        double best = 1e300;
-        std::size_t which = 0;
-        for (std::size_t i = 0; i < r.branches.size(); ++i) {
-            if (used[i] != 0) continue;
-            const double d = hz::test::hausdorff(r.branches[i], w);
-            if (d < best) {
-                best = d;
-                which = i;
-            }
-        }
-        used[which] = 1;
-        const Branch& got = r.branches[which];
-        EXPECT_LE(best, tol);
-        EXPECT_EQ(got.closed, w.closed);
-        EXPECT_NEAR(hz::test::lengthOf(got), hz::test::lengthOf(w), 1e-3);
-        // The same way: at a third of its length the other's tangent agrees.
-        const auto here = got.curve->derivatives(got.t0 + (got.t1 - got.t0) / 3.0);
-        double least = 1e300;
-        Vec3 along;
-        for (int i = 0; i <= 2000; ++i) {
-            const auto d = w.curve->derivatives(w.t0 + (w.t1 - w.t0) * i / 2000.0);
-            const double off = (d.point - here.point).length();
-            if (off < least) {
-                least = off;
-                along = d.d1;
-            }
-        }
-        EXPECT_GT(along.dot(here.d1) / (along.length() * here.d1.length()), 0.99);
-    }
-}
-
-/// A bicubic patch over the unit square scaled to @p side, its heights random.
-Face bumps(std::mt19937& random, int n, double side, double height, double lift) {
-    std::uniform_real_distribution<double> h(-height, height);
-    std::vector<std::vector<Vec3>> points;
-    std::vector<std::vector<double>> weights;
-    for (int i = 0; i < n; ++i) {
-        points.emplace_back();
-        weights.emplace_back(static_cast<std::size_t>(n), 1.0);
-        for (int j = 0; j < n; ++j) {
-            points.back().push_back({side * i / (n - 1), side * j / (n - 1), lift + h(random)});
-        }
-    }
-    std::vector<double> knots(4, 0.0);
-    for (int i = 1; i < n - 3; ++i) knots.push_back(static_cast<double>(i) / (n - 3));
-    knots.insert(knots.end(), 4, 1.0);
-    return {std::make_shared<NurbsSurface>(points, weights, knots, knots, 3, 3),
-            {{0.0, 1.0}, {0.0, 1.0}}};
 }
 
 }  // namespace
@@ -327,30 +195,6 @@ TEST(IntersectGeneral, APeriodicWindowPastTheSeam) {
     }
 }
 
-/// Places primitives at random.
-class Placing {
-public:
-    explicit Placing(unsigned seed) : random_(seed) {}
-    std::mt19937& engine() { return random_; }
-    double unit() { return unit_(random_); }
-    Frame frame(double far) {
-        const double x = far * unit();
-        const double y = far * unit();
-        const double z = far * unit();
-        Vec3 d;
-        do {
-            d.x = unit();
-            d.y = unit();
-            d.z = unit();
-        } while (d.length() < 0.2 || d.length() > 1.0);
-        return at({x, y, z}, d);
-    }
-
-private:
-    std::mt19937 random_;
-    std::uniform_real_distribution<double> unit_{-1.0, 1.0};
-};
-
 TEST(IntersectGeneral, RandomCylinders) {
     Placing place(7);
     std::size_t crossed = 0;
@@ -387,8 +231,8 @@ TEST(IntersectGeneral, RandomBumpsAndPlanes) {
         const ModelTolerance tol;
         const SurfaceIntersection r = intersect(a.s, a.box, b.s, b.box, tol, general());
         EXPECT_TRUE(r.problem.empty()) << r.problem;
-        hz::test::expectOnBoth(r, *a.s, a.box, *b.s, b.box, tol.linear);
-        hz::test::expectComplete(r, *a.s, a.box, *b.s, b.box, tol.linear, true);
+        expectOnBoth(r, *a.s, a.box, *b.s, b.box, tol.linear);
+        expectComplete(r, *a.s, a.box, *b.s, b.box, tol.linear, true);
         crossed += r.branches.size();
     }
     EXPECT_GT(crossed, 200u);

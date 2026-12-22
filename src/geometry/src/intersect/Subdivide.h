@@ -13,6 +13,8 @@
 //   (Sederberg and Meyers): along the cross product of the cones' axes the common curve of the
 //   two pieces, continued, only goes forward. Its curve is one arc, nearly straight in a small
 //   pair, and where it passes through both cells is found by a line and one Newton's search.
+// - A pair of nearly parallel cells whose separation has one critical point at most, near them, is
+//   what that point is (Singular.h).
 // - Every other pair is split, the cell whose normals turn the more.
 
 #include <string>
@@ -20,6 +22,7 @@
 
 #include "March.h"
 #include "Side.h"
+#include "Singular.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/math/Vec3.h"
 
@@ -32,11 +35,23 @@ struct Found {
         Spot a, b;
     };
     std::vector<Seed> seeds;
+    /// The points where the surfaces touch, and those where branches cross.
+    std::vector<Critical> points;
 };
 
-/// Subdivides both boxes. The branches at the places @p known (poles, apexes) are known. What it
-/// could not finish is added to @p problem.
-Found subdivide(const Side& a, const Side& b, const std::vector<math::Vec3>& known,
+/// A place whose branches are known, or have none: what lies within @c radius of it is its own.
+struct Known {
+    math::Vec3 p;
+    double radius = 0.0;
+};
+/// The radius of a pole, an apex or a crossing, in tolerances.
+inline constexpr double kBeside = 8.0;
+/// Whether @p p is beside one of @p known.
+bool beside(const std::vector<Known>& known, const math::Vec3& p);
+
+/// Subdivides both boxes. The branches at the places @p known (poles, apexes) are known; the points
+/// found are added to them. What it could not finish is added to @p problem.
+Found subdivide(const Side& a, const Side& b, double size, std::vector<Known>& known,
                 std::string& problem);
 
 }  // namespace hz::geo::intersect::detail

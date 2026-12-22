@@ -44,8 +44,11 @@ constexpr std::size_t kMostPairs = 400000;
 constexpr std::size_t kMostCells = 200000;
 /// A pair of cells smaller than this many tolerances is not split.
 constexpr double kLeastCell = 2.0;
-/// What is this many tolerances from a pole or a singular point is its own.
-constexpr double kBeside = 8.0;
+/// Two cells' normals within this of one direction are nearly parallel.
+constexpr double kFlat = 0.35;
+/// A touching's region, where the surfaces are within the tolerance of one another on either side,
+/// is this much of what its Hessian says.
+constexpr double kRegion = 1.2;
 /// The arc through a pair turns by its normals' cones over the sine of its surfaces' angle: below
 /// this it is nearly straight.
 constexpr double kStraight = 0.35;
@@ -356,10 +359,12 @@ Cell Cells::make(const UvBox& box, const Patch* parent) const {
 
 class Subdivider {
 public:
-    Subdivider(const Side& a, const Side& b, const std::vector<Vec3>& known, std::string& problem)
+    Subdivider(const Side& a, const Side& b, double size, std::vector<Known>& known,
+               std::string& problem)
         : a_(a),
           b_(b),
           known_(known),
+          contacts_(a, b, size),
           problem_(problem),
           tol_(a.tolerance()),
           cellsA_(a),
@@ -410,12 +415,6 @@ private:
         const double across = a.cone.axis.cross(b.cone.axis).length();
         const double angle = std::asin(std::min(1.0, across));  // to the nearer of +-
         return angle > (a.cone.halfAngle + b.cone.halfAngle) * (1.0 + 1e-9) + 1e-12;
-    }
-
-    /// Whether @p p is beside a place whose branches are known.
-    bool beside(const Vec3& p) const {
-        return std::any_of(known_.begin(), known_.end(),
-                           [&](const Vec3& k) { return (k - p).length() <= kBeside * tol_; });
     }
 
     static bool inBox(const Vec2& uv, const UvBox& box) {
@@ -492,34 +491,87 @@ private:
         return Through::Yes;
     }
 
+    /// Whether the pair lies in what a known place owns.
+    bool owned(const Cell& a, const Cell& b) const {
+        const Cell& c = a.size <= b.size ? a : b;
+        return std::any_of(known_.begin(), known_.end(), [&](const Known& k) {
+            return (k.p - c.middle.d.point).length() + 0.5 * c.size <= k.radius;
+        });
+    }
+
+    void add(const Found::Seed& seed) {
+        if (!beside(known_, seed.a.d.point)) found_.seeds.push_back(seed);
+    }
+
+    /// Whether the nearly parallel pair is known from its critical point, and what that holds is
+    /// added.
+    bool flat(const Cell& a, const Cell& b) {
+        const Critical c = contacts_.find({a.box, a.middle, a.size}, {b.box, b.middle, b.size});
+        switch (c.kind) {
+            case Critical::Kind::Unknown:
+            case Critical::Kind::None:
+                return false;
+            case Critical::Kind::Apart:
+                return true;
+            case Critical::Kind::Touching:
+            case Critical::Kind::Crossing: {
+                const bool touching = c.kind == Critical::Kind::Touching;
+                const double radius =
+                    touching ? kRegion * 2.0 * std::sqrt(tol_ / c.least) : kBeside * tol_;
+                // Every pair beside it finds it.
+                if (std::any_of(known_.begin(), known_.end(), [&](const Known& k) {
+                        return (k.p - c.p).length() <= std::max(tol_, 0.5 * radius);
+                    })) {
+                    return true;
+                }
+                known_.push_back({c.p, radius});
+                found_.points.push_back(c);
+                return true;
+            }
+            case Critical::Kind::Beside:
+                break;
+        }
+        for (std::size_t i = 0; i < c.out.size(); ++i) {
+            const Vec3 p = c.p + c.out[i] * c.at[i];
+            Found::Seed s{a_.at(a_.follow(c.a, p)), b_.at(b_.follow(c.b, p))};
+            Vec3 on;
+            if (!meetNearest(a_, b_, s.a, s.b, on)) return false;
+            if (held(a_, s.a.uv) && held(b_, s.b.uv)) add(s);
+        }
+        return true;
+    }
+
     void look(int i, int j, std::vector<std::pair<int, int>>& stack) {
         const Cell& a = cellsA_[i];
         const Cell& b = cellsB_[j];
         if (apart(a, b)) return;
         const double least = kLeastCell * tol_;
         const bool small = a.size <= least && b.size <= least;
-        if (small && beside(a.middle.d.point)) return;
+        if (owned(a, b)) return;
         if (transversal(a, b)) {
             Found::Seed seed;
             const Through t = arc(a, b, seed);
-            if (t == Through::Yes && !beside(seed.a.d.point)) found_.seeds.push_back(seed);
+            if (t == Through::Yes) add(seed);
             // One that small and still not known is a corner an arc grazes.
             if (t != Through::Unknown || small) return;
             splitLarger(i, j, a.size, b.size, true, stack);
             return;
         }
+        const bool parallel = a.cone.halfAngle + b.cone.halfAngle <= kFlat;
+        if (parallel && flat(a, b)) return;
         if (small) {
             const Vec3 p = a.middle.d.point;
             addProblem(problem_, "the surfaces come near touching at (" + std::to_string(p.x) +
                                      ", " + std::to_string(p.y) + ", " + std::to_string(p.z) + ")");
             return;
         }
-        // The cell whose normals turn the more; where neither's do, or neither is
-        // bounded, the larger.
+        // Nearly parallel, the larger, across its longer side: a cylinder's sliver along its
+        // generators is no piece to know a critical point by. Otherwise the cell whose normals turn
+        // the more, and where neither's do, or neither is bounded, the larger.
         const double ta = a.cone.halfAngle;
         const double tb = b.cone.halfAngle;
-        const bool flat = std::max(ta, tb) < 1e-9 || std::min(ta, tb) >= kWholeSphere;
-        splitLarger(i, j, flat ? a.size : ta, flat ? b.size : tb, false, stack);
+        const bool larger = parallel || std::max(ta, tb) < 1e-9 || std::min(ta, tb) >= kWholeSphere;
+        splitLarger(i, j, larger ? a.size : ta, larger ? b.size : tb, parallel, stack);
     }
 
     void splitLarger(int i, int j, double a, double b, bool bySize,
@@ -540,7 +592,8 @@ private:
 
     const Side& a_;
     const Side& b_;
-    const std::vector<Vec3>& known_;
+    std::vector<Known>& known_;
+    Contacts contacts_;
     std::string& problem_;
     double tol_;
     Cells cellsA_, cellsB_;
@@ -549,9 +602,14 @@ private:
 
 }  // namespace
 
-Found subdivide(const Side& a, const Side& b, const std::vector<Vec3>& known,
+bool beside(const std::vector<Known>& known, const Vec3& p) {
+    return std::any_of(known.begin(), known.end(),
+                       [&](const Known& k) { return (k.p - p).length() <= k.radius; });
+}
+
+Found subdivide(const Side& a, const Side& b, double size, std::vector<Known>& known,
                 std::string& problem) {
-    return Subdivider(a, b, known, problem).run();
+    return Subdivider(a, b, size, known, problem).run();
 }
 
 }  // namespace hz::geo::intersect::detail

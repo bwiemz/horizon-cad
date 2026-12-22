@@ -92,6 +92,8 @@ public:
     bool inside(const Spot& at) const;
 
 private:
+    /// The normal at a place where all of u (@p collapsedU), or all of v, is one point.
+    math::Vec3 normalAtPole(double u, double v, bool collapsedU) const;
     void findEdges();
     void findPoles();
 

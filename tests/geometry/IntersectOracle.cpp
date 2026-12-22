@@ -61,7 +61,10 @@ public:
         const std::pair<double, double> uv =
             has_ ? nurbs_->project(p, last_.x, last_.y) : nurbs_->locate(p);
         last_ = {uv.first, uv.second};
-        has_ = true;
+        // From a pole there is no way on: one of its tangents is nothing. The next starts afresh.
+        const geo::SurfaceDerivatives d1 = s_.derivatives(last_.x, last_.y);
+        has_ = std::min(d1.du.length(), d1.dv.length()) >
+               1e-3 * std::max(d1.du.length(), d1.dv.length());
         const Vec3 off = p - s_.evaluate(last_.x, last_.y);
         const double d = off.length();
         return off.dot(s_.normal(last_.x, last_.y)) < 0.0 ? -d : d;

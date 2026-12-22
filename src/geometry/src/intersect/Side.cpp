@@ -3,6 +3,7 @@
 #include "Side.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -22,6 +23,12 @@ using math::Vec3;
 /// A box within this fraction of a period of a whole one is one: its two ends are one line.
 constexpr double kWholePeriod = 1e-9;
 /// du x dv under this fraction of |du| |dv|, or du under this fraction of dv (each over its range),
+/// The lines into a pole its tangent plane is taken from, by the fraction round it.
+constexpr std::array<double, 4> kLinesAt = {0.05, 0.15, 0.3, 0.45};
+/// Two normals this near are a smooth surface's one.
+constexpr double kOneNormal = 1e-4;
+/// How far off a pole its curvature is taken, in the domain.
+constexpr double kOffPole = 1e-3;
 /// is none.
 constexpr double kNoNormal = 1e-12;
 /// One step of a NURBS's parameters is held to this fraction of its domain.
@@ -78,9 +85,34 @@ Spot Side::at(const Vec2& uv, const Vec2& towards) const {
     out.d = d;
     const Vec3 n = d.du.cross(d.dv);
     const double len = n.length();
-    out.n =
-        len > kNoNormal * d.du.length() * d.dv.length() && len > 0.0 ? n / len : s_->normal(u, v);
+    const double alongU = d.du.length() * width(domainU_);
+    const double alongV = d.dv.length() * width(domainV_);
+    const bool regular = std::min(alongU, alongV) > kNoNormal * std::max(alongU, alongV) &&
+                         len > kNoNormal * d.du.length() * d.dv.length();
+    out.n = regular ? n / len : normalAtPole(u, v, alongU < alongV);
     return out;
+}
+
+Vec3 Side::normalAtPole(double u, double v, bool collapsedU) const {
+    // The surface's own is that of a step into it. Where the surface is smooth the lines that run
+    // into the pole lie in its tangent plane there, and two of them give it exactly.
+    const Vec3 near = s_->normal(u, v);
+    const Interval& round = collapsedU ? domainU_ : domainV_;
+    const auto line = [&](double f) {
+        const double t = round.min + f * width(round);
+        return collapsedU ? s_->derivatives(t, v).dv : s_->derivatives(u, t).du;
+    };
+    Vec3 best;
+    const Vec3 first = line(kLinesAt.front());
+    for (const double f : kLinesAt) {
+        const Vec3 l = line(f);
+        const Vec3 n = first.cross(l);
+        if (n.length() > best.length()) best = n;
+    }
+    const double len = best.length();
+    if (!(len > 0.0)) return near;
+    const Vec3 n = best / (best.dot(near) < 0.0 ? -len : len);
+    return (n - near).length() <= kOneNormal ? n : near;
 }
 
 Vec3 Side::point(const Vec2& uv) const {
@@ -179,6 +211,15 @@ double Side::bend(const Spot& at, const Vec3& s, const Vec3& t) const {
     }
     const Vec2 a = rates(at, s);
     const Vec2 b = rates(at, t);
+    if (!std::isfinite(a.x + a.y + b.x + b.y)) {
+        // At a pole the parameters say nothing of it: a little way off it they do.
+        const Vec2 in{at.uv.x + kOffPole * (0.5 * (domainU_.min + domainU_.max) - at.uv.x),
+                      at.uv.y + kOffPole * (0.5 * (domainV_.min + domainV_.max) - at.uv.y)};
+        const Spot off = this->at(in);
+        const Vec2 c = rates(off, s);
+        if (!std::isfinite(c.x + c.y)) return std::numeric_limits<double>::quiet_NaN();
+        return bend(off, s, t);
+    }
     return at.n.dot(at.d.duu) * a.x * b.x + at.n.dot(at.d.duv) * (a.x * b.y + a.y * b.x) +
            at.n.dot(at.d.dvv) * a.y * b.y;
 }

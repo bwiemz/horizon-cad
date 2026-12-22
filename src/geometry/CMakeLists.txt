@@ -35,6 +35,7 @@ add_library(hz_geometry STATIC
     src/intersect/General.cpp
     src/intersect/March.cpp
     src/intersect/Side.cpp
+    src/intersect/Singular.cpp
     src/intersect/Subdivide.cpp
 )
 

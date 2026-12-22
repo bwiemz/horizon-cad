@@ -84,6 +84,9 @@ public:
     /// none near.
     bool from(Spot a, Spot b);
 
+    /// The largest coordinate of the two boxes' surfaces.
+    double size() const { return size_; }
+
     const std::vector<Trace>& traces() const { return traces_; }
 
     /// The traces as branches, added to the result.
