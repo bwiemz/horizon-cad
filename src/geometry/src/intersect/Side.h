@@ -5,6 +5,7 @@
 // curvatures, a parameter followed from one point to the next, and the lines of its parameters a
 // branch must stop at.
 
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -106,5 +107,45 @@ private:
     std::vector<Edge> edges_;
     std::vector<Pole> poles_;
 };
+
+/// The direction the surface leaves its pole by at the fraction @p f of the way round it (away from
+/// the pole on the side of larger parameters), and the parameters there.
+math::Vec3 outward(const Side& s, const Pole& p, double f, math::Vec2& uv);
+
+/// The parameters a curve leaves the place @p at by along @p out: those of the place, but at a pole
+/// the u of the line it leaves along.
+math::Vec2 leaving(const Side& s, const Spot& at, const math::Vec3& out);
+
+/// The places round a pole a function of the direction is looked at in.
+inline constexpr int kRoundPole = 72;
+/// A direction's sine no larger than this is zero as it is.
+inline constexpr double kAtRoot = 1e-13;
+
+/// Calls @p found at every root of @p value round a pole.
+template <typename Value, typename FoundAt>
+void roundPole(const Value& value, const FoundAt& found) {
+    double f0 = 0.0;
+    double g0 = value(f0);
+    if (std::abs(g0) <= kAtRoot) found(f0);
+    for (int i = 1; i <= kRoundPole; ++i) {
+        const double f1 = static_cast<double>(i) / kRoundPole;
+        const double g1 = value(f1);
+        if (std::abs(g1) <= kAtRoot) {
+            found(f1);
+        } else if (std::abs(g0) > kAtRoot && (g0 < 0.0) != (g1 < 0.0)) {
+            double lo = f0;
+            double hi = f1;
+            const bool below = g0 < 0.0;
+            for (int k = 0; k < 60; ++k) {
+                const double mid = 0.5 * (lo + hi);
+                if (mid <= lo || mid >= hi) break;
+                ((value(mid) < 0.0) == below ? lo : hi) = mid;
+            }
+            found(0.5 * (lo + hi));
+        }
+        f0 = f1;
+        g0 = g1;
+    }
+}
 
 }  // namespace hz::geo::intersect::detail

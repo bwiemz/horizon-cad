@@ -1,0 +1,53 @@
+#pragma once
+
+// Internal to the geometry library: surfaces that touch along a curve (exact kernel, stage 4).
+//
+// Where only one of the eigenvalues of the separation's Hessian is held over a pair of pieces
+// (Singular.h), the separation has one extremum across that eigenvector everywhere on it: a valley.
+// Along the valley's spine that extremum says all there is to say:
+// - on the side the surfaces curve apart to, past the tolerance: they do not meet;
+// - on the other, past the tolerance: a branch passes on each side of the spine;
+// - within the tolerance: they touch, by the touching rule, and the stretch is followed to where
+//   that ends. If the surfaces pass through one another past an end of it, what is there is a
+//   crossing whose two branches turn into one, or cross (a turn sharper than the tolerance is a
+//   point both end at). If the separation is one bowl along the spine too, ending inside both
+//   boxes, they touch at its point. Otherwise they touch along it, and where they pass through one
+//   another past an end of it two branches leave that end.
+
+#include <vector>
+
+#include "March.h"
+#include "Side.h"
+#include "Singular.h"
+#include "Subdivide.h"
+
+namespace hz::geo::intersect::detail {
+
+class Valleys {
+public:
+    Valleys(const Side& a, const Side& b, Tracer& tracer, std::vector<Known>& known, Found& found)
+        : a_(a), b_(b), tracer_(tracer), known_(known), found_(found) {}
+
+    /// Adds what a pair of pieces of @p size holds whose separation has the valley @p v. False
+    /// where it cannot be said and the pair is to be split.
+    bool settle(const Critical& v, double size);
+
+private:
+    void follow(const Ridge& r);
+    void branchesBeside(const Ridge& r);
+    /// Adds the end of a curve the surfaces touch along that two branches leave.
+    void branchesLeave(const Spine::Left& end, std::vector<Trace>& pieces);
+    /// Adds the points a spine's two branches meet at between the places @p x and @p y.
+    void branchesMeet(const Ridge& x, const Ridge& y);
+    void addPoint(const Critical& c, double radius);
+    bool inBoxes(const Ridge& r) const;
+
+    const Side& a_;
+    const Side& b_;
+    Tracer& tracer_;
+    std::vector<Known>& known_;
+    Found& found_;
+    std::vector<Trace> followed_;  ///< every spine's pieces, whatever they came to
+};
+
+}  // namespace hz::geo::intersect::detail

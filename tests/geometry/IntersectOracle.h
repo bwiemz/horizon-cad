@@ -23,8 +23,9 @@ void expectOnBoth(const geo::intersect::SurfaceIntersection& r, const geo::Surfa
 
 /// Along 64 iso-lines of each box in each direction, every place where the other surface's
 /// signed distance changes sign inside its box (found by bisection) lies within 10 tol of a
-/// branch, a point or an overlap, or in the region of a touching: joined to one by a stretch of
-/// the surface within the tolerance of the other. Returns how many such places there were. With
+/// branch, a point or an overlap, or in the region of a branch or a touching point: joined to it by
+/// a stretch of the surface within the tolerance of the other. Returns how many such places there
+/// were. With
 /// @p onAOnly, along A's iso-lines only: a NURBS surface A against a typed B needs no projection.
 int expectComplete(const geo::intersect::SurfaceIntersection& r, const geo::Surface& a,
                    const geo::intersect::UvBox& boxA, const geo::Surface& b,

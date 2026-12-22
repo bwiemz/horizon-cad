@@ -118,8 +118,9 @@ void finishClosedForm(const Operands& ops, const ClosedForm& found, SurfaceInter
 
 /// The overlaps of two surfaces that coincide wherever both boxes reach: the shared region's
 /// connected parts, each with its bounds in both boxes, a part no wider than the tolerance left
-/// out.
-void addOverlaps(const Operands& ops, SurfaceIntersection& out);
+/// out. False, and nothing added, where they part from one another inside both boxes: the region is
+/// bounded by a curve there, and not by the boxes' edges.
+bool addOverlaps(const Operands& ops, SurfaceIntersection& out);
 
 /// A plane with any typed surface, in closed form where it has one in its position.
 ClosedForm planeWith(const Operands& ops);

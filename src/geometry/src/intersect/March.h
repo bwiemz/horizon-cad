@@ -8,13 +8,19 @@
 // finds the direction turned round and is taken shorter. A step is as long as the cubic through
 // its two ends (their points, tangents and rates of (u, v), all exact) keeps to both surfaces:
 // what bounds the step is the error of the curve the branch becomes.
+//
+// A valley's spine (Singular.h) is followed in the same way, by its own places: midway between the
+// surfaces where their separation is least across the valley, and no farther than they stay within
+// the tolerance of one another. Which way it runs is its start's to say.
 
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Fit.h"
 #include "Side.h"
+#include "Singular.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Vec2.h"
@@ -28,7 +34,12 @@ struct Station {
     math::Vec3 t;       ///< the unit tangent, along n_A x n_B
     Spot a, b;          ///< the place on each surface
     math::Vec2 ra, rb;  ///< the rates of its (u, v) along t
-    double sine = 0.0;  ///< the sine of the angle the surfaces cross at
+    double sine = 0.0;  ///< the sine of the angle the surfaces cross at (1 on a spine)
+    // On a spine:
+    double h = 0.0;      ///< the separation, B's height over A
+    double slope = 0.0;  ///< its rate along t
+    double most = 0.0;   ///< its curvature across the spine, and along it
+    double least = 0.0;
 };
 
 /// A place branches start from and end at exactly: a singular point, a pole or an apex.
@@ -44,6 +55,7 @@ struct Hub {
     std::vector<Ray> rays;
     int point = -1;      ///< its index among the result's points; -1 for a pole passed through
     double slack = 0.0;  ///< how far a branch that ends at it may pass from it
+    Ridge ridge;         ///< a pole's on a spine
 };
 
 /// A branch, from its start to its end along n_A x n_B.
@@ -53,6 +65,20 @@ struct Trace {
     int startPoint = -1, endPoint = -1;
     bool closed = false;
     math::BoundingBox bounds;
+    Contact contact = Contact::Crossing;
+};
+
+/// A valley's spine as far as the surfaces stay within the tolerance of one another.
+struct Spine {
+    /// In pieces where a seam or a pole parts it.
+    std::vector<Trace> pieces;
+    bool boxes = false;  ///< it ends at a box's edge
+    /// An end where the surfaces leave the tolerance: its last place, and one past it.
+    struct Left {
+        Station last, past;
+    };
+    /// Where they part from one another, and where they pass through one another.
+    std::vector<Left> parted, crossed;
 };
 
 /// The place both surfaces and the plane through @p o square to @p m have in common, by Newton's
@@ -72,6 +98,15 @@ Station stationAt(const Side& sideA, const Side& sideB, const math::Vec3& p, con
 class Tracer {
 public:
     Tracer(const Side& a, const Side& b, SurfaceIntersection& out);
+
+    /// The spine through the place of the surfaces next to @p r.
+    Spine spine(const Ridge& r);
+    /// Whether the place is on one of the traces.
+    bool on(const std::vector<Trace>& traces, const Ridge& r);
+    /// Adds a trace to the result's.
+    void add(Trace t) { traces_.push_back(std::move(t)); }
+
+    const Contacts& contacts() const { return contacts_; }
 
     /// The hubs, to be set before anything is traced.
     std::vector<Hub>& hubs() { return hubs_; }
@@ -98,11 +133,12 @@ private:
         double length = 0.0;
     };
     struct End {
-        enum class Kind { Box, Seam, Hub, Closed, Crease, Stuck };
+        enum class Kind { Box, Seam, Hub, Closed, Crease, Parted, Crossed, Stuck };
         Kind kind = Kind::Stuck;
         int hub = -1;
         int ray = -1;
         Station next;  ///< where the branch goes on, for a seam or a crease
+        Station last;  ///< the last place of a spine that leaves the tolerance, @c next past it
     };
     /// Something on the way from one station to the next.
     struct Event {
@@ -117,6 +153,21 @@ private:
         Station s;
         int d = 1;
     };
+
+    static Station stationOf(const Side& a, const Side& b, const Ridge& r, const math::Vec3& t);
+    /// The spine's place in the plane through @p through square to the station's tangent.
+    bool spineAt(const Station& near, const math::Vec3& through, Station& out) const;
+    /// How far, scaled to the target, the leg's cubic is from the spine at its middle; infinite
+    /// where the surfaces are not within the tolerance there.
+    double offSpine(const Station& from, const Station& to, int d, double length) const;
+    /// Cuts the step from @p from short where the surfaces leave the tolerance.
+    bool cutShort(const Station& from, int d, double h, Station& to, double& length) const;
+    /// Makes hubs of the poles the spines of the surfaces' valleys pass through.
+    void polesOnSpines();
+    /// Traces the branch or the spine from the hub at @p s, a place at one of its rays.
+    void leave(std::size_t hub, const Station& s, int d);
+    /// Goes on past the seams and the creases the traces ended at.
+    void onwards();
 
     double stray(const Station& from, const Station& to, int d, double length, double f) const;
     bool step(const Station& from, int d, double h, Station& to, double& length) const;
@@ -136,7 +187,8 @@ private:
               std::vector<Leg>& legs);
     void cutBack(const Station& start, bool onB, const Edge& e, int d,
                  std::vector<Leg>& legs) const;
-    bool traced(const Station& s) const;
+    bool traced(const Station& s) const { return onAny(traces_, s); }
+    bool onAny(const std::vector<Trace>& traces, const Station& s) const;
     void keep(Trace t);
     void trace(const Station& s);
     void onward(const End& e, int d);
@@ -153,6 +205,9 @@ private:
     std::vector<Trace> traces_;
     std::vector<Start> pending_;
     std::size_t steps_ = 0;
+    Contacts contacts_;
+    bool spine_ = false;  ///< a spine is followed, not a branch
+    Spine found_;         ///< the ends of the one followed
 };
 
 }  // namespace hz::geo::intersect::detail

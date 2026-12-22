@@ -62,12 +62,23 @@ constexpr double kLeastStep = 1e-4;
 /// The legs of one branch and of one intersection, at most.
 constexpr std::size_t kMostLegs = 20000;
 constexpr std::size_t kMostSteps = 400000;
+/// A singular point no farther from a seam than this part of the period may be on it.
+constexpr double kMostBesideSeam = 1e-6;
 /// A hub ahead within this many steps is stepped to directly.
 constexpr double kHubAhead = 2.0;
 /// A parameter this near an edge's value (relative to it) is on it.
 constexpr double kOnEdge = 1e-12;
 /// The turn of a branch at a knot of a surface that is a corner of it.
 constexpr double kCorner = 1e-7;
+/// A spine's first step, and how far its cubic may stand from it: it lies in a region the surfaces
+/// are within the tolerance of one another in, wider than that by far.
+constexpr double kSpineStep = 0.05;
+constexpr double kOffSpine = 0.25;
+/// A spine runs through a pole where that takes it no farther from the surfaces than this part of
+/// the tolerance.
+constexpr double kPoleShare = 0.9;
+/// Rounds of a search for where a spine passes a line of a parameter, or leaves the tolerance.
+constexpr int kSpineRounds = 40;
 /// A finished leg is measured at these places.
 constexpr std::array<double, 5> kMeasureAt = {0.15, 0.3, 0.5, 0.7, 0.85};
 
@@ -219,7 +230,12 @@ Station stationAt(const Side& sideA, const Side& sideB, const Vec3& p, const Spo
 }
 
 Tracer::Tracer(const Side& a, const Side& b, SurfaceIntersection& out)
-    : a_(a), b_(b), out_(out), tol_(a.tolerance()), target_(kFitShare * a.tolerance()) {
+    : a_(a),
+      b_(b),
+      out_(out),
+      tol_(a.tolerance()),
+      target_(kFitShare * a.tolerance()),
+      contacts_(a, b, 0.0) {
     const auto extent = [&](const Side& s) {
         math::BoundingBox box;
         for (const double f : {0.0, 0.25, 0.5, 0.75, 1.0}) {
@@ -238,6 +254,61 @@ Tracer::Tracer(const Side& a, const Side& b, SurfaceIntersection& out)
     const double rounding = std::numeric_limits<double>::epsilon() * (1.0 + size_);
     target_ = std::max(target_, 16.0 * rounding);
     least_ = std::max(kLeastStep * tol_, 64.0 * rounding);
+    contacts_ = Contacts(a, b, size_);
+}
+
+Station Tracer::stationOf(const Side& a, const Side& b, const Ridge& r, const Vec3& t) {
+    Station s;
+    const double sign = r.along.dot(t) < 0.0 ? -1.0 : 1.0;
+    s.p = r.p;
+    s.t = r.along * sign;
+    s.a = r.a;
+    s.b = r.b;
+    s.ra = a.rates(s.a, s.t);
+    s.rb = b.rates(s.b, s.t);
+    s.sine = 1.0;
+    s.h = r.h;
+    s.slope = r.slope * sign;
+    s.most = r.most;
+    s.least = r.least;
+    return s;
+}
+
+bool Tracer::spineAt(const Station& near, const Vec3& through, Station& out) const {
+    const Spot a = a_.at(a_.follow(near.a, through));
+    const Spot b = b_.at(b_.follow(near.b, through));
+    Ridge r;
+    if (!contacts_.ridge(a, b, through, near.t, r)) return false;
+    out = stationOf(a_, b_, r, near.t);
+    return true;
+}
+
+double Tracer::offSpine(const Station& from, const Station& to, int d, double length) const {
+    const Vec3 on =
+        hermite(Knot<Vec3>{0.0, from.p, from.t * d}, Knot<Vec3>{length, to.p, to.t * d}, 0.5);
+    Station mid;
+    if (!spineAt(from, on, mid) || !contacts_.within(mid.h)) {
+        return std::numeric_limits<double>::infinity();
+    }
+    return (mid.p - on).length() * target_ / (kOffSpine * tol_);
+}
+
+bool Tracer::cutShort(const Station& from, int d, double h, Station& to, double& length) const {
+    double in = 0.0;
+    double out = h;
+    for (int i = 0; i < kSpineRounds && out - in > least_; ++i) {
+        const double mid = 0.5 * (in + out);
+        Station at;
+        double run = 0.0;
+        if (step(from, d, mid, at, run) && contacts_.within(at.h)) {
+            in = mid;
+            to = at;
+            length = run;
+        } else {
+            out = mid;
+        }
+    }
+    return in > 0.0;
 }
 
 double Tracer::stray(const Station& from, const Station& to, int d, double length, double f) const {
@@ -255,6 +326,7 @@ double Tracer::stray(const Station& from, const Station& to, int d, double lengt
 }
 
 double Tracer::firstStep(const Station& s) const {
+    if (spine_) return kSpineStep * reach_;
     // The branch's curvature: n_A . C'' and n_B . C'' are the surfaces' own.
     const double ka = a_.bend(s.a, s.t, s.t);
     const double kb = b_.bend(s.b, s.t, s.t);
@@ -271,6 +343,12 @@ double Tracer::firstStep(const Station& s) const {
 
 bool Tracer::step(const Station& from, int d, double h, Station& to, double& length) const {
     const Vec3 t = from.t * d;
+    if (spine_) {
+        if (!spineAt(from, from.p + t * h, to) || !(to.t.dot(from.t) > kMostTurn)) return false;
+        const double chord = (to.p - from.p).length();
+        length = chord * (1.0 + std::max(0.0, 1.0 - to.t.dot(from.t)) / 12.0);
+        return chord > 0.5 * h && chord < 2.0 * h;
+    }
     // Along the tangent and its curvature.
     Vec3 guess = from.p + t * h;
     if (from.sine > 0.0) {
@@ -310,6 +388,7 @@ bool Tracer::landing(const Station& from, int d, std::size_t hub, Station& to, d
     }
     if (ray < 0 || from.t.dot(way) * d < kMostTurn * dist) return false;
     const Hub::Ray& r = h.rays[static_cast<std::size_t>(ray)];
+    if (spine_) to = stationOf(a_, b_, h.ridge, r.out * static_cast<double>(-d));
     to.p = h.p;
     to.t = r.out * static_cast<double>(-d);
     to.a = h.a;
@@ -320,12 +399,14 @@ bool Tracer::landing(const Station& from, int d, std::size_t hub, Station& to, d
     to.b.d = b_.at(to.b.uv).d;
     to.ra = a_.rates(to.a, to.t);
     to.rb = b_.rates(to.b, to.t);
-    to.sine = 0.0;
+    if (!spine_) to.sine = 0.0;
     const double turn = std::clamp(to.t.dot(from.t), -1.0, 1.0);
     if (!(turn > kMostTurn)) return false;
     length = dist * (1.0 + (1.0 - turn) / 12.0);
+    // A spine stands midway between the surfaces, half their separation from each.
+    const double midway = spine_ ? 0.5 * std::max(std::abs(from.h), std::abs(to.h)) : 0.0;
     for (const double f : {0.5, 0.25, 0.75}) {
-        if (!(stray(from, to, d, length, f) <= target_ + h.slack)) return false;
+        if (!(stray(from, to, d, length, f) <= target_ + h.slack + midway)) return false;
     }
     return true;
 }
@@ -368,6 +449,10 @@ bool Tracer::passes(const Station& from, const Station& to, int d, double length
     // that from where they meet: the branch itself is met there, and is this one or another.
     const Vec3 on = hermite(p0, p1, f);
     if ((on - s.p).length() <= kSamePlace * tol_) return true;
+    if (spine_) {
+        Station at;
+        return spineAt(f < 0.5 ? from : to, s.p, at) && (at.p - s.p).length() <= kSamePlace * tol_;
+    }
     Spot a = a_.at(ua);
     Spot b = b_.at(ub);
     Vec3 p;
@@ -402,6 +487,8 @@ Tracer::Event Tracer::firstEvent(const Station& from, const Station& to, int d, 
                 const double margin = side.margin(y, !e.alongV);
                 found.f = firstPast(e.out * g0, e.out * s0, e.out * g1, e.out * s1, margin, on);
             } else {
+                // A spine's kink at a knot is stepped up to.
+                if (spine_) continue;
                 // A knot is passed where the parameter goes from one side of it to the other.
                 if (std::abs(g0) <= on || std::abs(g1) <= on || (g0 < 0.0) == (g1 < 0.0)) continue;
                 const double sign = g0 < 0.0 ? 1.0 : -1.0;
@@ -452,6 +539,27 @@ bool Tracer::stopAt(const Station& from, const Station& to, int d, double length
     const Knot<Vec3> p1{length, to.p, to.t * d};
     const Vec3 guess = hermite(p0, p1, e.f);
     const Side& held = e.onB ? b_ : a_;
+    if (spine_) {
+        // The spine's place where its parameter is the edge's, by its rate.
+        const Station& near = e.f < 0.5 ? from : to;
+        Vec3 through = guess;
+        for (int i = 0; i < kSpineRounds; ++i) {
+            if (!spineAt(near, through, at)) return false;
+            const double off = e.edge.value - componentOf((e.onB ? at.b : at.a).uv, e.edge.alongV);
+            const double rate = componentOf(e.onB ? at.rb : at.ra, e.edge.alongV);
+            const double move = off / rate;
+            if (!std::isfinite(move) || std::abs(move) > length) return false;
+            if (std::abs(move) <= least_) {
+                Spot& s = e.onB ? at.b : at.a;
+                (e.edge.alongV ? s.uv.x : s.uv.y) = e.edge.value;
+                s = held.at(s.uv);
+                at.p = (at.a.d.point + at.b.d.point) * 0.5;
+                return true;
+            }
+            through = at.p + at.t * move;
+        }
+        return false;
+    }
     Spot a = a_.at(a_.follow(e.f < 0.5 ? from.a : to.a, guess));
     Spot b = b_.at(b_.follow(e.f < 0.5 ? from.b : to.b, guess));
     const auto hold = [&](Spot& s) {
@@ -570,21 +678,43 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
             const double allowed =
                 target_ * std::clamp(std::min(at.sine, to.sine), kLeastSine, 1.0) +
                 (legs.empty() ? slack : 0.0);
-            const double off = stray(at, to, d, length, 0.5);
+            if (spine_ && !contacts_.within(to.h)) {
+                const bool apart = (to.h > 0.0) == (to.most > 0.0);
+                end.kind = apart ? End::Kind::Parted : End::Kind::Crossed;
+                end.next = to;
+                end.last = at;
+                if (!cutShort(at, d, h, to, length)) return end;
+            }
+            double off = stray(at, to, d, length, 0.5);
+            // A spine stands midway between the surfaces, half their separation from each.
+            // Its leg may pass a knot, where its pcurves bend on either side of the middle.
+            if (spine_) {
+                for (const double f : {0.2, 0.8}) off = std::max(off, stray(at, to, d, length, f));
+                off -= 0.5 * std::max(std::abs(at.h), std::abs(to.h));
+                off = std::max(off, offSpine(at, to, d, length));
+            }
             grown = off > 0.0 ? kSafety * std::pow(allowed / off, 0.25) : kMostGrowth;
             if (!(off <= allowed)) {
+                end.kind = End::Kind::Stuck;
                 h *= std::isfinite(grown) ? std::clamp(grown, kLeastCut, kSafety) : kLeastCut;
                 continue;
             }
         }
-        const Event e =
+        Event e =
             firstEvent(at, to, d, length, home != nullptr && legs.size() >= 2 ? home : nullptr);
+        // An edge that runs through the hub is met at the hub, whichever side of it the last of the
+        // leg is by rounding.
+        if (hub >= 0 && (1.0 - e.f) * length <= kSamePlace * tol_) e.kind = Event::Kind::None;
         if (e.kind == Event::Kind::None) {
             legs.push_back({to, length});
             if (hub >= 0) {
                 end.kind = End::Kind::Hub;
                 end.hub = hub;
                 end.ray = ray;
+                return end;
+            }
+            if (end.kind != End::Kind::Stuck) {
+                end.last = to;  // a spine left the tolerance
                 return end;
             }
             at = to;
@@ -649,8 +779,8 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
     }
 }
 
-bool Tracer::traced(const Station& s) const {
-    for (const Trace& t : traces_) {
+bool Tracer::onAny(const std::vector<Trace>& traces, const Station& s) const {
+    for (const Trace& t : traces) {
         const Vec3& lo = t.bounds.min();
         const Vec3& hi = t.bounds.max();
         if (s.p.x < lo.x - tol_ || s.p.x > hi.x + tol_ || s.p.y < lo.y - tol_ ||
@@ -692,6 +822,9 @@ void Tracer::onward(const End& e, int d) {
     if (e.kind == End::Kind::Hub) {
         hubs_[static_cast<std::size_t>(e.hub)].rays[static_cast<std::size_t>(e.ray)].used = true;
     }
+    if (e.kind == End::Kind::Box) found_.boxes = true;
+    if (e.kind == End::Kind::Parted) found_.parted.push_back({e.last, e.next});
+    if (e.kind == End::Kind::Crossed) found_.crossed.push_back({e.last, e.next});
 }
 
 void Tracer::trace(const Station& s) {
@@ -741,7 +874,11 @@ void Tracer::from(const Station& found) {
     if (s.sine == 0.0 || traced(s)) return;
     pending_.clear();
     trace(s);
-    // Past a seam or a corner of a surface it goes on.
+    onwards();
+}
+
+void Tracer::onwards() {
+    // Past a seam or a corner of a surface a branch goes on.
     for (std::size_t i = 0; i < pending_.size() && i < kMostLegs; ++i) {
         const Start next = pending_[i];
         // Whether the way on has been traced: a leg along it.
@@ -801,13 +938,20 @@ void Tracer::fromHubs() {
             s.b.n = hub.b.n;
             // Which way n_A x n_B runs along it: a little way out. Along a seam that is also which
             // of its two ends the branch bends in from.
-            const auto side = [](const Side& on, const Vec2& there, Spot& at) {
+            // The point is known to within the tolerance's fraction, and may be just short of it.
+            const auto side = [&](const Side& on, const Vec2& there, Spot& at) {
                 for (const Edge& e : on.edges()) {
                     if (e.kind != Edge::Kind::Seam) continue;
                     const double past = e.out * (componentOf(there, e.alongV) - e.value);
                     double& x = e.alongV ? at.uv.x : at.uv.y;
-                    if (past > 0.0 && std::abs(x - e.value) <= kOnEdge * (1.0 + std::abs(x))) {
-                        x -= e.out * (e.alongV ? on.placer().periodOfU() : on.placer().periodOfV());
+                    const double period =
+                        e.alongV ? on.placer().periodOfU() : on.placer().periodOfV();
+                    const double speed = (e.alongV ? at.d.du : at.d.dv).length();
+                    const double beside =
+                        std::min(kSamePlace * tol_ / speed, kMostBesideSeam * period);
+                    if (past > 0.0 &&
+                        std::abs(x - e.value) <= std::max(beside, kOnEdge * (1.0 + std::abs(x)))) {
+                        x -= e.out * period;
                         break;
                     }
                 }
@@ -830,36 +974,130 @@ void Tracer::fromHubs() {
             s.t = ray.out * static_cast<double>(d);
             s.ra = a_.rates(s.a, s.t);
             s.rb = b_.rates(s.b, s.t);
-            pending_.clear();
-            std::vector<Leg> legs;
-            const End end = march(s, d, nullptr, hub.slack, legs);
-            Trace t;
-            double at = 0.0;
-            if (d > 0) {
-                t.stations.push_back(s);
-                t.at.push_back(0.0);
-                for (const Leg& l : legs) {
-                    at += l.length;
-                    t.stations.push_back(l.to);
-                    t.at.push_back(at);
-                }
-            } else {
-                for (std::size_t j = legs.size(); j-- > 0;) {
-                    t.stations.push_back(legs[j].to);
-                    t.at.push_back(at);
-                    at += legs[j].length;
-                }
-                t.stations.push_back(s);
-                t.at.push_back(at);
-            }
-            const int far =
-                end.kind == End::Kind::Hub ? hubs_[static_cast<std::size_t>(end.hub)].point : -1;
-            (d > 0 ? t.startPoint : t.endPoint) = hub.point;
-            (d > 0 ? t.endPoint : t.startPoint) = far;
-            keep(std::move(t));
-            onward(end, d);
+            leave(i, s, d);
         }
     }
+}
+
+void Tracer::leave(std::size_t from, const Station& s, int d) {
+    pending_.clear();
+    std::vector<Leg> legs;
+    const End end = march(s, d, nullptr, hubs_[from].slack, legs);
+    Trace t;
+    double at = 0.0;
+    if (d > 0) {
+        t.stations.push_back(s);
+        t.at.push_back(0.0);
+        for (const Leg& l : legs) {
+            at += l.length;
+            t.stations.push_back(l.to);
+            t.at.push_back(at);
+        }
+    } else {
+        for (std::size_t j = legs.size(); j-- > 0;) {
+            t.stations.push_back(legs[j].to);
+            t.at.push_back(at);
+            at += legs[j].length;
+        }
+        t.stations.push_back(s);
+        t.at.push_back(at);
+    }
+    const int far =
+        end.kind == End::Kind::Hub ? hubs_[static_cast<std::size_t>(end.hub)].point : -1;
+    (d > 0 ? t.startPoint : t.endPoint) = hubs_[from].point;
+    (d > 0 ? t.endPoint : t.startPoint) = far;
+    keep(std::move(t));
+    onward(end, d);
+    onwards();
+}
+
+void Tracer::polesOnSpines() {
+    for (const bool onB : {false, true}) {
+        const Side& side = onB ? b_ : a_;
+        const Side& other = onB ? a_ : b_;
+        for (const Pole& p : side.poles()) {
+            Vec2 there;
+            if (!p.smooth || !other.placer().place(p.point, there)) continue;
+            const Spot on = other.at(there);
+            if ((on.d.point - p.point).length() > tol_ + kSamePlace * tol_) continue;
+            Vec2 uv;
+            outward(side, p, 0.5, uv);
+            const Spot here = side.at(uv);
+            Ridge r;
+            if (!contacts_.ridgeNear(onB ? on : here, onB ? here : on, r) ||
+                !contacts_.within(r.h)) {
+                continue;
+            }
+            const double off = ((onB ? r.b : r.a).d.point - p.point).length();
+            if (off > kPoleReach * tol_ || off + 0.5 * std::abs(r.h) > kPoleShare * tol_) continue;
+            Hub hub;
+            hub.a = onB ? r.a : here;
+            hub.b = onB ? here : r.b;
+            hub.p = (hub.a.d.point + hub.b.d.point) * 0.5;
+            hub.slack = off;
+            hub.ridge = r;
+            for (const double sign : {1.0, -1.0}) {
+                const Vec3 out = r.along * sign;
+                hub.rays.push_back({out, leaving(a_, hub.a, out), leaving(b_, hub.b, out), false});
+            }
+            hubs_.push_back(std::move(hub));
+        }
+    }
+}
+
+Spine Tracer::spine(const Ridge& r) {
+    // The spine is traced as a branch is, among none.
+    std::vector<Trace> traces;
+    std::vector<Hub> hubs;
+    std::swap(traces, traces_);
+    std::swap(hubs, hubs_);
+    spine_ = true;
+    found_ = Spine{};
+    polesOnSpines();
+    const auto beside = [&](const Hub& h) { return (h.p - r.p).length() <= kSamePlace * tol_; };
+    if (std::none_of(hubs_.begin(), hubs_.end(), beside)) {
+        from(stationOf(a_, b_, r, r.along));
+    } else {
+        for (Hub& h : hubs_) h.rays[0].used = beside(h);
+    }
+    // On from every pole it has come to.
+    for (bool more = true; more;) {
+        more = false;
+        for (std::size_t i = 0; i < hubs_.size(); ++i) {
+            for (const std::size_t k : {std::size_t{0}, std::size_t{1}}) {
+                if (hubs_[i].rays[k].used || !hubs_[i].rays[1 - k].used) continue;
+                hubs_[i].rays[k].used = true;
+                // One it started at is left both ways.
+                if (beside(hubs_[i]) && k == 1) hubs_[i].rays[0].used = false;
+                const Hub& hub = hubs_[i];
+                const Hub::Ray& ray = hub.rays[k];
+                Station s = stationOf(a_, b_, hub.ridge, ray.out);
+                s.p = hub.p;
+                s.t = ray.out;
+                s.a = a_.at(ray.a);
+                s.b = b_.at(ray.b);
+                s.a.n = hub.a.n;
+                s.b.n = hub.b.n;
+                s.ra = a_.rates(s.a, s.t);
+                s.rb = b_.rates(s.b, s.t);
+                leave(i, s, 1);
+                more = true;
+            }
+        }
+    }
+    for (Trace& t : traces_) t.contact = Contact::Touching;
+    found_.pieces = std::move(traces_);
+    traces_ = std::move(traces);
+    hubs_ = std::move(hubs);
+    spine_ = false;
+    return std::move(found_);
+}
+
+bool Tracer::on(const std::vector<Trace>& traces, const Ridge& r) {
+    spine_ = true;
+    const bool is = onAny(traces, stationOf(a_, b_, r, r.along));
+    spine_ = false;
+    return is;
 }
 
 void Tracer::finish() {
@@ -911,6 +1149,7 @@ void Tracer::finish() {
                                                        br.onA.curve, br.onB.curve, br.tolerance);
         // It closes where it ends where it starts.
         br.closed = t.closed || (t.stations.back().p - t.stations.front().p).length() <= tol_;
+        br.contact = t.contact;
         br.startPoint = t.startPoint;
         br.endPoint = t.endPoint;
         out_.branches.push_back(std::move(br));

@@ -5,11 +5,11 @@
 // point; one that does not closes on itself. So the places branches are traced from are:
 // - the places where the four edges of each box meet the other surface (curve/surface
 //   intersection), and the middles of the stretches where an edge lies on it;
-// - the poles and the apexes the other surface passes through, and the points where the surfaces
-// are
+// - the poles and the apexes the other surface passes through, and the points where the two are
 //   tangent and branches cross (hubs, March.h);
 // - a place on each arc through a loop-free pair of cells of the two surfaces (Subdivide.h),
 //   which holds one on every branch that closes.
+// Where the surfaces touch along a curve or coincide the subdivision finds that too (Touching.h).
 // Each branch is traced once, on the true surfaces, both ways (March.h), and becomes a spline
 // through exact points and tangents with its two pcurves on one parameter (Fit.h).
 
@@ -20,6 +20,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Clip.h"
@@ -38,13 +39,9 @@ namespace {
 using math::Vec2;
 using math::Vec3;
 
-/// The places round a pole looked at for the directions the other surface leaves it by.
-constexpr int kRound = 72;
 /// The cosine by which a direction found by bisection leaves the other surface's tangent plane,
 /// at most.
 constexpr double kInPlane = 1e-6;
-/// One that leaves it by no more than this lies in it as it is.
-constexpr double kAtRoot = 1e-13;
 /// The sine of the angle at a pole under which the other surface touches it there.
 constexpr double kTangent = 1e-6;
 /// Two directions this near are one.
@@ -62,100 +59,83 @@ public:
     void run() {
         poles(a_, b_, false);
         poles(b_, a_, true);
-        for (const Hub& h : tracer_.hubs()) known_.push_back({h.p, kBeside * ops_.tol.linear});
-        const Found found = subdivide(a_, b_, tracer_.size(), known_, out_.problem);
-        for (const Critical& c : found.points) singular(c);
+        for (const Hub& h : tracer_.hubs()) {
+            known_.push_back({h.p, h.p, kBeside * ops_.tol.linear});
+        }
+        bool partly = false;
+        const Found found = subdivide(
+            a_, b_, tracer_, known_,
+            [&] {
+                SurfaceIntersection shared;
+                partly = !addOverlaps(ops_, shared);
+                out_.overlaps = shared.overlaps;
+                return partly;
+            },
+            out_.problem);
+        if (partly || !std::all_of(found.shared.begin(), found.shared.end(),
+                                   [&](const Critical& c) { return overlaps(c.a.uv, c.b.uv); })) {
+            // Its region is found, and its boundary is not: what else there is ends at that.
+            out_ = SurfaceIntersection{};
+            out_.problem = "the surfaces coincide over part of the boxes, bounded by a curve";
+            return;
+        }
+        std::vector<int> listed;
+        listed.reserve(found.points.size());
+        for (const Critical& c : found.points) listed.push_back(singular(c));
+        for (Trace t : found.touching) {
+            for (int* end : {&t.startPoint, &t.endPoint}) {
+                if (*end >= 0) *end = listed[static_cast<std::size_t>(*end)];
+            }
+            tracer_.add(std::move(t));
+        }
         tracer_.fromHubs();
-        edges(a_, b_, false);
-        edges(b_, a_, true);
-        for (const Found::Seed& s : found.seeds) tracer_.from(s.a, s.b);
+        edges(a_, b_, false, found.one);
+        edges(b_, a_, true, found.one);
+        for (const Found::Seed& s : found.seeds) {
+            // One found before the point beside it was.
+            if (!beside(known_, s.a.d.point)) tracer_.from(s.a, s.b);
+        }
         tracer_.finish();
     }
 
 private:
+    /// Whether a place of both surfaces is in one of the regions they coincide in.
+    bool overlaps(const Vec2& onA, const Vec2& onB) const {
+        return std::any_of(out_.overlaps.begin(), out_.overlaps.end(), [&](const Overlap& o) {
+            return in(a_, o.onA, onA) && in(b_, o.onB, onB);
+        });
+    }
+    static bool in(const Side& s, const UvBox& box, const Vec2& uv) {
+        const Vec2 margin = s.placer().margins(uv);
+        return uv.x >= box.u.min - margin.x && uv.x <= box.u.max + margin.x &&
+               uv.y >= box.v.min - margin.y && uv.y <= box.v.max + margin.y;
+    }
+
     /// Lists a point where the surfaces touch or branches cross, and makes a hub of the latter.
-    void singular(const Critical& c) {
+    /// Its index in the result's points; -1 where it is not in both boxes.
+    int singular(const Critical& c) {
         SurfacePoint sp;
-        if (!a_.placer().placeUv(c.a.uv, sp.onA) || !b_.placer().placeUv(c.b.uv, sp.onB)) return;
+        if (!a_.placer().placeUv(c.a.uv, sp.onA) || !b_.placer().placeUv(c.b.uv, sp.onB)) {
+            return -1;
+        }
         sp.point = c.p;
         sp.tolerance = 0.5 * std::abs(c.separation);
         const bool crossing = c.kind == Critical::Kind::Crossing;
         sp.contact = crossing ? Contact::Crossing : Contact::Touching;
         const int index = static_cast<int>(out_.points.size());
         out_.points.push_back(sp);
-        if (!crossing) return;
+        if (!crossing) return index;
         Hub hub;
         hub.p = c.p;
         hub.a = a_.at(sp.onA);
         hub.b = b_.at(sp.onB);
         hub.point = index;
+        hub.slack = c.reach;
         for (const Vec3& out : c.out) {
-            hub.rays.push_back({out, leaving(a_, hub.a, out), leaving(b_, hub.b, out), false});
+            hub.rays.push_back({out, leaving(a_, hub.a, out), leaving(b_, hub.b, out), c.ends});
         }
         tracer_.hubs().push_back(std::move(hub));
-    }
-
-    /// The parameters a branch leaves the place @p at by along @p out: those of the place, but at a
-    /// pole the u of the line it leaves along.
-    static Vec2 leaving(const Side& s, const Spot& at, const Vec3& out) {
-        for (const Pole& p : s.poles()) {
-            if ((p.point - at.d.point).length() > kPoleReach * s.tolerance()) continue;
-            const Interval& across = p.alongV ? s.box().u : s.box().v;
-            const double sign = p.value < 0.5 * (across.min + across.max) ? 1.0 : -1.0;
-            Vec2 best = at.uv;
-            double most = 0.0;
-            Vec2 uv;
-            const auto aside = [&](double f) {
-                return (outward(s, p, f, uv) * sign).cross(out).dot(at.n);
-            };
-            roundPole(aside, [&](double f) {
-                const double along = (outward(s, p, f, uv) * sign).dot(out);
-                if (along > most) {
-                    most = along;
-                    best = uv;
-                }
-            });
-            return best;
-        }
-        return at.uv;
-    }
-
-    /// Calls @p found at every root of @p value round a pole.
-    template <typename Value, typename FoundAt>
-    static void roundPole(const Value& value, const FoundAt& found) {
-        double f0 = 0.0;
-        double g0 = value(f0);
-        if (std::abs(g0) <= kAtRoot) found(f0);
-        for (int i = 1; i <= kRound; ++i) {
-            const double f1 = static_cast<double>(i) / kRound;
-            const double g1 = value(f1);
-            if (std::abs(g1) <= kAtRoot) {
-                found(f1);
-            } else if (std::abs(g0) > kAtRoot && (g0 < 0.0) != (g1 < 0.0)) {
-                double lo = f0;
-                double hi = f1;
-                const bool below = g0 < 0.0;
-                for (int k = 0; k < 60; ++k) {
-                    const double mid = 0.5 * (lo + hi);
-                    if (mid <= lo || mid >= hi) break;
-                    ((value(mid) < 0.0) == below ? lo : hi) = mid;
-                }
-                found(0.5 * (lo + hi));
-            }
-            f0 = f1;
-            g0 = g1;
-        }
-    }
-
-    /// The direction the surface leaves its pole by at the place @p f round it.
-    static Vec3 outward(const Side& s, const Pole& p, double f, Vec2& uv) {
-        const Interval& run = p.alongV ? s.box().v : s.box().u;
-        const double t = run.min + (run.max - run.min) * f;
-        uv = p.alongV ? Vec2{p.value, t} : Vec2{t, p.value};
-        const Spot at = s.at(uv);
-        const Vec3 d = p.alongV ? at.d.du : at.d.dv;
-        const double len = d.length();
-        return len > 0.0 ? d / len : Vec3{};
+        return index;
     }
 
     /// Makes a hub of each pole of @p s the other surface passes through, with the directions the
@@ -259,8 +239,10 @@ private:
         return out;
     }
 
-    /// Traces the branches that meet the edges of the box of @p s.
-    void edges(const Side& s, const Side& other, bool swapped) {
+    /// Traces the branches that meet the edges of the box of @p s, not those within a pair of cells
+    /// that are @p one surface.
+    void edges(const Side& s, const Side& other, bool swapped,
+               const std::vector<std::pair<UvBox, UvBox>>& one) {
         for (const Edge& e : s.edges()) {
             // A seam's branches go on past it, and are found inside.
             if (e.kind != Edge::Kind::Box) continue;
@@ -275,7 +257,16 @@ private:
                 const Spot here = s.at(e.alongV ? Vec2{e.value, t} : Vec2{t, e.value});
                 if (beside(known_, here.d.point)) return;
                 const Spot on = other.at(there);
-                tracer_.from(swapped ? on : here, swapped ? here : on);
+                const Spot& a = swapped ? on : here;
+                const Spot& b = swapped ? here : on;
+                if (overlaps(a.uv, b.uv)) return;
+                // Side by side on one surface, their boxes share an edge and no region.
+                if (std::any_of(one.begin(), one.end(), [&](const auto& cells) {
+                        return in(a_, cells.first, a.uv) && in(b_, cells.second, b.uv);
+                    })) {
+                    return;
+                }
+                tracer_.from(a, b);
             };
             for (const Stretch& x : stretches(s, run, e.alongV)) {
                 const Interval own{x.on.min - x.shift, x.on.max - x.shift};

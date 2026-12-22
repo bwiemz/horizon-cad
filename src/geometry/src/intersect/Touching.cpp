@@ -1,0 +1,302 @@
+// Valleys of the separation, and what the surfaces do along their spines. See Touching.h.
+
+#include "Touching.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <utility>
+#include <vector>
+
+#include "Fit.h"
+
+namespace hz::geo::intersect::detail {
+
+namespace {
+
+using math::Vec2;
+using math::Vec3;
+
+/// A spine is looked at in this many places over a pair of pieces, this far either way from the
+/// middle in the smaller piece's size.
+constexpr std::size_t kLooks = 5;
+constexpr double kAlong = 0.6;
+/// A spine farther than this from the middle, in the piece's size, is another pair's.
+constexpr double kAside = 1.0;
+/// Between two places the separation bends from the line through them by no more than this much of
+/// what its curvature at them says.
+constexpr double kBends = 1.5;
+/// A stretch is flat, and no bowl, where the separation stays within the first part of the
+/// tolerance of its extremum over more than the second part of its length (a parabola does over a
+/// tenth of it).
+constexpr double kLevel = 0.01;
+constexpr double kFlatPart = 0.5;
+/// Two branches that turn into one with a radius under this many tolerances end at the turn.
+constexpr double kSharp = 5.0;
+/// Rounds of the search for that place.
+constexpr int kTurnRounds = 40;
+/// The branches that leave the end of a touching curve start as far apart as the surfaces are
+/// within the tolerance there, and end at it by legs no farther than this part of the tolerance
+/// from either.
+constexpr double kLeaves = 0.9;
+/// The places of a leg of a stretch it is measured at.
+constexpr int kLegPlaces = 4;
+
+}  // namespace
+
+bool Valleys::inBoxes(const Ridge& r) const {
+    Vec2 on;
+    return a_.placer().placeUv(r.a.uv, on) && b_.placer().placeUv(r.b.uv, on);
+}
+
+bool Valleys::settle(const Critical& v, double size) {
+    const Contacts& contacts = tracer_.contacts();
+    const double tol = a_.tolerance();
+    const Vec3 along = v.out[1];
+    const Vec3 middle = v.a.d.point;
+    std::array<Ridge, kLooks> at;
+    constexpr std::size_t kMiddle = kLooks / 2;
+    if (!contacts.ridge(v.a, v.b, middle, along, at[kMiddle])) return false;
+    if ((at[kMiddle].a.d.point - middle).length() > kAside * size) return false;
+    const double apart = kAlong * size / static_cast<double>(kMiddle);
+    for (std::size_t i = 1; i <= kMiddle; ++i) {
+        for (const bool on : {true, false}) {
+            const Ridge& from = at[on ? kMiddle + i - 1 : kMiddle - i + 1];
+            Ridge& to = at[on ? kMiddle + i : kMiddle - i];
+            const Vec3 through = middle + along * (static_cast<double>(i) * (on ? apart : -apart));
+            if (!contacts.ridge(from.a, from.b, through, along, to)) return false;
+        }
+    }
+    enum class State { Apart, Within, Through };
+    const auto stateOf = [&](const Ridge& r) {
+        if (contacts.within(r.h)) return State::Within;
+        return (r.h > 0.0) == (r.most > 0.0) ? State::Apart : State::Through;
+    };
+    // What may hide between two places.
+    for (std::size_t i = 0; i + 1 < kLooks; ++i) {
+        const State s = stateOf(at[i]);
+        if (s != stateOf(at[i + 1])) continue;
+        const double bend = kBends * 0.125 * apart * apart *
+                            std::max(std::abs(at[i].least), std::abs(at[i + 1].least));
+        const double least = std::min(std::abs(at[i].h), std::abs(at[i + 1].h));
+        const double most = std::max(std::abs(at[i].h), std::abs(at[i + 1].h));
+        if (s == State::Apart && least - bend <= tol) return false;
+        if (s == State::Through && least - bend <= 0.0) return false;
+        if (s == State::Within && bend > 0.1 * tol && most + bend > tol) return false;
+    }
+    for (const Ridge& r : at) {
+        switch (stateOf(r)) {
+            case State::Apart:
+                break;
+            case State::Through:
+                branchesBeside(r);
+                break;
+            case State::Within:
+                if (inBoxes(r) && !beside(known_, r.p) && !tracer_.on(followed_, r)) follow(r);
+                break;
+        }
+    }
+    return true;
+}
+
+void Valleys::branchesBeside(const Ridge& r) {
+    const double aside = std::sqrt(2.0 * std::abs(r.h / r.most));
+    for (const double side : {aside, -aside}) {
+        const Vec3 p = r.p + r.across * side;
+        Found::Seed s{a_.at(a_.follow(r.a, p)), b_.at(b_.follow(r.b, p))};
+        Vec3 on;
+        if (!meetNearest(a_, b_, s.a, s.b, on)) continue;
+        Vec2 placed;
+        if (!a_.placer().placeUv(s.a.uv, placed) || !b_.placer().placeUv(s.b.uv, placed)) continue;
+        if (!beside(known_, on)) found_.seeds.push_back(s);
+    }
+}
+
+void Valleys::addPoint(const Critical& c, double radius) {
+    if (beside(known_, c.p)) return;
+    known_.push_back({c.p, c.p, radius});
+    found_.points.push_back(c);
+}
+
+void Valleys::branchesLeave(const Spine::Left& end, std::vector<Trace>& pieces) {
+    const Station& at = end.last;
+    const int index = static_cast<int>(found_.points.size());
+    bool any = false;
+    for (Trace& t : pieces) {
+        const auto is = [&](const Station& s) { return (s.p - at.p).length() <= a_.tolerance(); };
+        if (t.startPoint < 0 && is(t.stations.front())) {
+            t.startPoint = index;
+            any = true;
+        } else if (t.endPoint < 0 && is(t.stations.back())) {
+            t.endPoint = index;
+            any = true;
+        }
+        if (any) break;
+    }
+    if (!any) return;
+    Critical c;
+    c.kind = Critical::Kind::Crossing;
+    c.ends = true;
+    c.reach = kLeaves * a_.tolerance();
+    c.a = at.a;
+    c.b = at.b;
+    c.p = at.p;
+    c.separation = at.h;
+    c.out.push_back(at.t * ((end.past.p - at.p).dot(at.t) < 0.0 ? -1.0 : 1.0));
+    found_.points.push_back(c);
+}
+
+void Valleys::branchesMeet(const Ridge& x, const Ridge& y) {
+    const Contacts& contacts = tracer_.contacts();
+    const double tol = a_.tolerance();
+    const double run = (y.p - x.p).length();
+    // They cross where the separation turns at zero.
+    if ((x.slope < 0.0) != (y.slope < 0.0)) {
+        const Critical c = contacts.onSpine(x, 2.0 * run + tol);
+        if (c.kind == Critical::Kind::Crossing) addPoint(c, kBeside * tol);
+    }
+    // They turn into one where it passes zero, round a circle of its slope over its curvature.
+    if ((x.h < 0.0) == (y.h < 0.0)) return;
+    if (std::min(std::abs(x.slope / x.most), std::abs(y.slope / y.most)) > kSharp * tol) return;
+    Ridge at = x;
+    double lo = 0.0;
+    double hi = run;
+    for (int i = 0; i < kTurnRounds; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        if (mid <= lo || mid >= hi) break;
+        const Vec3 through = x.p + (y.p - x.p) * (mid / run);
+        if (!contacts.ridge(at.a, at.b, through, x.along, at)) return;
+        ((at.h < 0.0) == (x.h < 0.0) ? lo : hi) = mid;
+    }
+    if (std::abs(at.slope / at.most) > kSharp * tol) return;
+    Critical c;
+    c.kind = Critical::Kind::Crossing;
+    c.ends = true;
+    c.a = at.a;
+    c.b = at.b;
+    c.p = at.p;
+    c.separation = at.h;
+    // Toward where the one passes through the other.
+    c.out.push_back(at.along * ((at.slope > 0.0) == (at.most > 0.0) ? -1.0 : 1.0));
+    addPoint(c, kBeside * tol);
+}
+
+void Valleys::follow(const Ridge& r) {
+    const Contacts& contacts = tracer_.contacts();
+    const double tol = a_.tolerance();
+    Ridge start = r;
+    if (!a_.placer().placeUv(r.a.uv, start.a.uv) || !b_.placer().placeUv(r.b.uv, start.b.uv)) {
+        return;
+    }
+    start.a = a_.at(start.a.uv);
+    start.b = b_.at(start.b.uv);
+    const Spine spine = tracer_.spine(start);
+    followed_.insert(followed_.end(), spine.pieces.begin(), spine.pieces.end());
+    const auto ridgeOf = [](const Station& s) {
+        Ridge x;
+        x.a = s.a;
+        x.b = s.b;
+        x.p = s.p;
+        x.along = s.t;
+        x.across = s.a.n.cross(s.t);
+        x.h = s.h;
+        x.slope = s.slope;
+        x.most = s.most;
+        x.least = s.least;
+        return x;
+    };
+    // The spine's places, legs' ends and between them, with the length each stands for.
+    struct Place {
+        Ridge r;
+        double length = 0.0;
+        std::size_t piece = 0;
+    };
+    std::vector<Place> places;
+    double length = 0.0;
+    for (std::size_t n = 0; n < spine.pieces.size(); ++n) {
+        const Trace& t = spine.pieces[n];
+        for (std::size_t i = 0; i + 1 < t.stations.size(); ++i) {
+            const Station& x = t.stations[i];
+            const Station& y = t.stations[i + 1];
+            const double leg = t.at[i + 1] - t.at[i];
+            length += leg;
+            const Knot<Vec3> k0{0.0, x.p, x.t};
+            const Knot<Vec3> k1{leg, y.p, y.t};
+            for (int k = 0; k <= kLegPlaces; ++k) {
+                const double f = static_cast<double>(k) / kLegPlaces;
+                Place p;
+                p.piece = n;
+                const bool end = k == 0 || k == kLegPlaces;
+                p.length = leg / kLegPlaces * (end ? 0.5 : 1.0);
+                if (end) {
+                    p.r = ridgeOf(k == 0 ? x : y);
+                } else {
+                    const Station& near = f < 0.5 ? x : y;
+                    const Vec3 on = hermite(k0, k1, f);
+                    if (!contacts.ridge(a_.at(a_.follow(near.a, on)), b_.at(b_.follow(near.b, on)),
+                                        on, near.t, p.r)) {
+                        continue;
+                    }
+                }
+                places.push_back(p);
+            }
+        }
+    }
+    if (places.empty()) return;
+    // The extremum, and how much of the spine is level with it.
+    const auto over = [](const Place& p) { return p.r.most > 0.0 ? p.r.h : -p.r.h; };
+    std::size_t lowest = 0;
+    for (std::size_t i = 1; i < places.size(); ++i) {
+        if (over(places[i]) < over(places[lowest])) lowest = i;
+    }
+    // Where they pass through one another at an end, how much of it is level with none.
+    const bool crossed = !spine.crossed.empty();
+    double level = 0.0;
+    for (const Place& p : places) {
+        const double off = crossed ? std::abs(p.r.h) : over(p) - over(places[lowest]);
+        if (off <= kLevel * tol) level += p.length;
+    }
+    const bool flat = level > kFlatPart * length;
+    if (crossed) {
+        for (const Spine::Left& e : spine.crossed) branchesBeside(ridgeOf(e.past));
+        if (!flat) {
+            for (std::size_t i = 0; i + 1 < places.size(); ++i) {
+                if (places[i].piece != places[i + 1].piece) continue;
+                branchesMeet(places[i].r, places[i + 1].r);
+            }
+            return;
+        }
+    }
+    double most = std::numeric_limits<double>::infinity();
+    for (const Place& p : places) most = std::min(most, std::abs(p.r.most));
+    // On either side of it the surfaces are within the tolerance of one another this far.
+    const double radius = kRegion * 2.0 * std::sqrt(tol / most);
+    for (std::size_t i = 0; i + 1 < places.size(); ++i) {
+        if ((places[i + 1].r.p - places[i].r.p).length() > 0.0) {
+            known_.push_back({places[i].r.p, places[i + 1].r.p, radius});
+        }
+    }
+    if (spine.parted.empty() || flat) {
+        std::vector<Trace> pieces = spine.pieces;
+        for (const Spine::Left& e : spine.crossed) branchesLeave(e, pieces);
+        found_.touching.insert(found_.touching.end(), pieces.begin(), pieces.end());
+        return;
+    }
+    // A bowl: they touch at its bottom. One whose bottom is past a box's edge touches nowhere.
+    Critical c = contacts.onSpine(places[lowest].r, length);
+    if (c.kind != Critical::Kind::Touching) {
+        const bool atEnd = spine.boxes && (lowest == 0 || lowest + 1 == places.size());
+        if (atEnd) return;
+        const Ridge& bottom = places[lowest].r;
+        c.kind = Critical::Kind::Touching;
+        c.a = bottom.a;
+        c.b = bottom.b;
+        c.p = bottom.p;
+        c.separation = bottom.h;
+    }
+    found_.points.push_back(c);
+}
+
+}  // namespace hz::geo::intersect::detail

@@ -296,8 +296,9 @@ int expectComplete(const SurfaceIntersection& r, const Surface& a, const UvBox& 
             if (p.contact == Contact::Touching && sameRegion(s, other, w, p.point, tol))
                 return true;
         }
+        // Where the surfaces cross at a small angle a curve within the tolerance of both is as much
+        // farther aside as the angle's sine is under one.
         for (std::size_t k = 0; k < r.branches.size(); ++k) {
-            if (r.branches[k].contact != Contact::Touching) continue;
             const auto& pts = courses[k].points();
             const auto near =
                 std::min_element(pts.begin(), pts.end(), [&](const Vec3& x, const Vec3& y) {

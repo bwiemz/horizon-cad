@@ -528,11 +528,12 @@ public:
           onA_(*ops.a, ops.boxA, ops.tol.linear),
           onB_(*ops.b, ops.boxB, ops.tol.linear) {}
 
-    void run() {
-        const Side a{*ops_.a, ops_.boxA, *ops_.b, onB_};
-        const Side b{*ops_.b, ops_.boxB, *ops_.a, onA_};
+    bool run() {
+        const Side a{*ops_.a, ops_.boxA, *ops_.b, onB_, ops_.tol};
+        const Side b{*ops_.b, ops_.boxB, *ops_.a, onA_, ops_.tol};
         const Parts partsA(a);
         const Parts partsB(b);
+        if (partsA.curved() || partsB.curved()) return false;
         // The region's boundary is made of the edges of each box inside the other: its bounds are
         // reached on them.
         trace(a, false, partsA, partsB);
@@ -546,6 +547,7 @@ public:
                 out_.overlaps.push_back(o);
             }
         }
+        return true;
     }
 
 private:
@@ -555,10 +557,18 @@ private:
         UvBox box;
         const Surface& other;
         const Placer& onOther;
-        /// The (u, v) on the other surface of the point at @p uv; false outside its box.
-        bool across(const Vec2& uv, Vec2& there) const {
-            return onOther.placeExactly(s.evaluate(uv.x, uv.y), there);
+        math::ModelTolerance tol;
+        /// Whether the point at @p uv is beside the other surface's box, or how it stands to it.
+        enum class Stands { Beside, On, Off };
+        Stands stands(const Vec2& uv, Vec2& there) const {
+            const Vec3 p = s.evaluate(uv.x, uv.y);
+            if (!onOther.placeExactly(p, there)) return Stands::Beside;
+            const double off = (other.evaluate(there.x, there.y) - p).length();
+            const double size = std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+            return withinTolerance(off, tol, size) ? Stands::On : Stands::Off;
         }
+        /// The (u, v) on the other surface of the point at @p uv; false outside its box.
+        bool across(const Vec2& uv, Vec2& there) const { return stands(uv, there) == Stands::On; }
     };
 
     /// The connected parts of the shared region in one box, by its cells.
@@ -566,10 +576,22 @@ private:
     public:
         explicit Parts(const Side& side) : box_(side.box), label_(kCells * kCells, -1) {
             std::vector<char> in(label_.size(), 0);
+            std::vector<char> off(label_.size(), 0);
             for (int i = 0; i < kCells; ++i) {
                 for (int j = 0; j < kCells; ++j) {
                     Vec2 there;
-                    in[index(i, j)] = side.across(centre(i, j), there) ? 1 : 0;
+                    const Side::Stands stands = side.stands(centre(i, j), there);
+                    in[index(i, j)] = stands == Side::Stands::On ? 1 : 0;
+                    off[index(i, j)] = stands == Side::Stands::Off ? 1 : 0;
+                }
+            }
+            const auto parts = [&](std::size_t x, std::size_t y) {
+                return (in[x] != 0 && off[y] != 0) || (in[y] != 0 && off[x] != 0);
+            };
+            for (int i = 0; i < kCells; ++i) {
+                for (int j = 0; j < kCells; ++j) {
+                    if (i + 1 < kCells) curved_ |= parts(index(i, j), index(i + 1, j));
+                    if (j + 1 < kCells) curved_ |= parts(index(i, j), index(i, j + 1));
                 }
             }
             int next = 0;
@@ -580,6 +602,8 @@ private:
             }
             count_ = next;
         }
+        /// Whether the surfaces part from one another inside both boxes.
+        bool curved() const { return curved_; }
         /// The part a place on the region's boundary belongs to: its nearest cell's.
         int of(const Vec2& uv) const {
             if (count_ <= 1) return 0;
@@ -603,7 +627,9 @@ private:
         }
 
     private:
-        static std::size_t index(int i, int j) { return static_cast<std::size_t>(i * kCells + j); }
+        static std::size_t index(int i, int j) {
+            return static_cast<std::size_t>(i) * kCells + static_cast<std::size_t>(j);
+        }
         Vec2 centre(int i, int j) const {
             return {box_.u.min + (box_.u.max - box_.u.min) * (i + 0.5) / kCells,
                     box_.v.min + (box_.v.max - box_.v.min) * (j + 0.5) / kCells};
@@ -629,6 +655,7 @@ private:
         UvBox box_;
         std::vector<int> label_;
         int count_ = 0;
+        bool curved_ = false;
     };
 
     struct Shared {
@@ -823,8 +850,8 @@ void finishClosedForm(const Operands& ops, const ClosedForm& found, SurfaceInter
     Finisher(ops, out).run(found);
 }
 
-void addOverlaps(const Operands& ops, SurfaceIntersection& out) {
-    SharedRegion(ops, out).run();
+bool addOverlaps(const Operands& ops, SurfaceIntersection& out) {
+    return SharedRegion(ops, out).run();
 }
 
 }  // namespace hz::geo::intersect::detail

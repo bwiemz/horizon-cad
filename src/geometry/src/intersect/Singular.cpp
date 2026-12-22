@@ -1,9 +1,11 @@
 // The critical point of two nearly parallel pieces' separation. See Singular.h.
 //
-// At a place p of A with the unit normal n, B is the graph z(x) over A's tangent plane there. With
-// c = n_B . n, z's gradient is g_i = -(n_B . e_i) / c, its tangents are T_i = e_i + g_i n, and
-// n_B . S_ij = z_ij c gives z_ij = II_B(T_i, T_j) / c. A's own graph has no gradient there and the
-// Hessian II_A(e_i, e_j).
+// Over the place x of A, with the unit normal n there, B is at x + h n. With c = n_B . n the
+// gradient of h is g_i = -(n_B . e_i) / c, to the second order in h's own size, and that place of B
+// moves by T_i = (1 - h S) e_i + g_i n, S being A's shape operator (n_i = -S e_i). The second
+// derivatives along n, where n . n_ij = -III_A, the square of S, give at a critical point
+//     h_ij = II_B(T_i, T_j) / c - II_A(e_i, e_j) + h III_A(e_i, e_j),
+// zero for a surface and its offset. Away from one it is that to the order of g.
 
 #include "Singular.h"
 
@@ -42,8 +44,24 @@ constexpr int kNewton = 12;
 /// Steps along a NURBS surface to below a point, at most, and how near, in tolerances, is there.
 constexpr int kLandings = 3;
 constexpr double kLanded = 1e-4;
+/// A search from across a pole stops within this many times the point's distance from the pole.
+constexpr double kPastPole = 2.0;
+/// The lines out of the pole one is chosen from.
+constexpr int kPoleLines = 8;
 /// How far, in tolerances, B's place may stand from A's normal at a critical point.
 constexpr double kOnNormal = 1e-2;
+/// Within this much of the piece's size from its middle lies all of it.
+constexpr double kOfPiece = 0.6;
+/// The gradient is clear of zero where it is this many times what the Hessian takes from it.
+constexpr double kClearOf = 1.25;
+/// A critical point is a point where the separation leaves the tolerance within its piece: its
+/// smaller eigenvalue times the piece's size squared is at least this many tolerances.
+constexpr double kResolved = 8.0;
+/// Two pieces are one surface to be looked at place by place where the larger eigenvalue times the
+/// size squared is under this many tolerances: between the places looked at (kPlaces a side) the
+/// separation then moves by a twentieth of it at most.
+constexpr double kOneSurface = 3.2;
+constexpr int kPlaces = 4;
 /// The cosine under which two normals are not near one direction.
 constexpr double kNearNormal = 0.5;
 
@@ -89,7 +107,33 @@ Spot Contacts::land(const Side& s, Spot from, const Vec3& p) {
         if (beside(from) <= kLanded * s.tolerance()) return from;
     }
     const Spot foot = s.at(s.foot(p, from.uv));
-    return beside(foot) < beside(from) ? foot : from;
+    if (beside(foot) < beside(from)) from = foot;
+    if (beside(from) <= kLanded * s.tolerance()) return from;
+    // From across a pole the search runs into it and stops: it starts again on one of the pole's
+    // lines that leaves it towards the point.
+    for (const Pole& pole : s.poles()) {
+        const Vec3 out = p - pole.point;
+        if ((from.d.point - pole.point).length() > kPastPole * out.length()) continue;
+        const Interval& across = pole.alongV ? s.box().u : s.box().v;
+        const double way = pole.value < 0.5 * (across.min + across.max) ? 1.0 : -1.0;
+        Vec2 start;
+        double most = 0.0;
+        for (int i = 0; i < kPoleLines; ++i) {
+            Vec2 uv;
+            const double along = way * outward(s, pole, (i + 0.5) / kPoleLines, uv).dot(out);
+            if (along > most) {
+                most = along;
+                start = uv;
+            }
+        }
+        if (!(most > 0.0)) continue;
+        const Spot at = s.at(start);
+        const double speed = (pole.alongV ? at.d.du : at.d.dv).length();
+        (pole.alongV ? start.x : start.y) += way * most / speed;
+        const Spot past = s.at(s.foot(p, start));
+        if (beside(past) < beside(from)) from = past;
+    }
+    return from;
 }
 
 Contacts::Height Contacts::heightAt(const Spot& a, const Spot& near, const Vec3& ex) const {
@@ -109,26 +153,74 @@ Contacts::Height Contacts::heightAt(const Spot& a, const Spot& near, const Vec3&
         const bool nearer = now < 0.7 * off;
         off = std::min(off, now);
         if (now <= kSeparationRounding * size_ || !nearer) break;
-        out.b = land(b_, out.b, a.d.point + n * out.h);
+        out.b = land(*b_, out.b, a.d.point + n * out.h);
     }
     out.off = off;
     const double c = out.b.n.dot(n);
     if (!(std::abs(c) > kNearNormal)) return out;
     out.g = {-out.b.n.dot(out.e[0]) / c, -out.b.n.dot(out.e[1]) / c};
-    const Vec3 t0 = out.e[0] + n * out.g.x;
-    const Vec3 t1 = out.e[1] + n * out.g.y;
-    out.xx = b_.bend(out.b, t0, t0) / c - a_.bend(a, out.e[0], out.e[0]);
-    out.xy = b_.bend(out.b, t0, t1) / c - a_.bend(a, out.e[0], out.e[1]);
-    out.yy = b_.bend(out.b, t1, t1) / c - a_.bend(a, out.e[1], out.e[1]);
+    const double a00 = a_->bend(a, out.e[0], out.e[0]);
+    const double a01 = a_->bend(a, out.e[0], out.e[1]);
+    const double a11 = a_->bend(a, out.e[1], out.e[1]);
+    const Vec3 t0 = out.e[0] - (out.e[0] * a00 + out.e[1] * a01) * out.h + n * out.g.x;
+    const Vec3 t1 = out.e[1] - (out.e[0] * a01 + out.e[1] * a11) * out.h + n * out.g.y;
+    out.xx = b_->bend(out.b, t0, t0) / c - a00 + out.h * (a00 * a00 + a01 * a01);
+    out.xy = b_->bend(out.b, t0, t1) / c - a01 + out.h * a01 * (a00 + a11);
+    out.yy = b_->bend(out.b, t1, t1) / c - a11 + out.h * (a01 * a01 + a11 * a11);
     out.good = std::isfinite(out.h) && std::isfinite(sizeOf(out.xx, out.xy, out.yy));
     return out;
+}
+
+bool Contacts::within(double h) const {
+    return withinTolerance(h, math::ModelTolerance{a_->tolerance()}, size_);
+}
+
+bool Contacts::coincident(const Piece& a, const Piece& b, Critical& out) const {
+    bool any = false;
+    for (const bool overA : {true, false}) {
+        const Piece& piece = overA ? a : b;
+        const Piece& other = overA ? b : a;
+        const Side& on = overA ? *a_ : *b_;
+        const Side& to = overA ? *b_ : *a_;
+        for (int i = 0; i <= kPlaces; ++i) {
+            for (int j = 0; j <= kPlaces; ++j) {
+                const Interval& u = piece.box.u;
+                const Interval& v = piece.box.v;
+                const Spot s = on.at(
+                    {u.min + (u.max - u.min) * i / kPlaces, v.min + (v.max - v.min) * j / kPlaces});
+                const Spot t = land(to, other.middle, s.d.point);
+                const Vec3 off = t.d.point - s.d.point;
+                const double h = off.dot(t.n);
+                // What lies past the other's box has nothing to coincide with.
+                Vec2 placed;
+                if (!to.placer().placeUv(t.uv, placed)) continue;
+                if ((off - t.n * h).length() > kOnNormal * a_->tolerance()) return false;
+                if (!within(h)) return false;
+                any = true;
+                if (out.shared) continue;
+                const auto inner = [](const Vec2& uv, const Interval& ru, const Interval& rv,
+                                      const Vec2& margin) {
+                    return uv.x > ru.min + margin.x && uv.x < ru.max - margin.x &&
+                           uv.y > rv.min + margin.y && uv.y < rv.max - margin.y;
+                };
+                if (!inner(placed, to.box().u, to.box().v, to.placer().margins(placed)) ||
+                    !inner(s.uv, on.box().u, on.box().v, on.placer().margins(s.uv))) {
+                    continue;
+                }
+                out.shared = true;
+                (overA ? out.a : out.b) = s;
+                (overA ? out.b : out.a) = to.at(placed);
+            }
+        }
+    }
+    return any;
 }
 
 Critical Contacts::find(const Piece& a, const Piece& b) const {
     Critical out;
     const bool overA = a.size <= b.size;
     const Piece& piece = overA ? a : b;
-    const Side& on = overA ? a_ : b_;
+    const Side& on = overA ? *a_ : *b_;
     const double reach = piece.size * kReach;
     if (!(reach > 0.0)) return out;
     // At a pole either tangent may be nothing.
@@ -136,27 +228,59 @@ Critical Contacts::find(const Piece& a, const Piece& b) const {
                                                                             : piece.middle.d.dv;
     // The separation over a place of the smaller piece.
     const auto over = [&](const Spot& s) {
-        return overA ? heightAt(s, b.middle, ex) : heightAt(land(a_, a.middle, s.d.point), s, ex);
+        return overA ? heightAt(s, b.middle, ex) : heightAt(land(*a_, a.middle, s.d.point), s, ex);
     };
     const Height c = over(piece.middle);
     if (!c.good) return out;
     const Eigen at = eigen(c.xx, c.xy, c.yy);
-    const double allowed = kMostVariation * std::abs(at.least);
     // Over the piece and as much again round it, the Hessian.
-    const auto within = [](double x, const Interval& r) { return std::clamp(x, r.min, r.max); };
+    const auto kept = [](double x, const Interval& r) { return std::clamp(x, r.min, r.max); };
     const Interval ur = on.surface().uRange();
     const Interval vr = on.surface().vRange();
+    double most = sizeOf(c.xx, c.xy, c.yy);
+    double variation = 0.0;
     const double du = piece.box.u.max - piece.box.u.min;
     const double dv = piece.box.v.max - piece.box.v.min;
     for (const double fu : {-1.0, 0.0, 1.0}) {
         for (const double fv : {-1.0, 0.0, 1.0}) {
             if (fu == 0.0 && fv == 0.0) continue;
             Vec2 uv{piece.middle.uv.x + fu * du, piece.middle.uv.y + fv * dv};
-            if (!on.placer().periodicU()) uv.x = within(uv.x, ur);
-            if (!on.placer().periodicV()) uv.y = within(uv.y, vr);
+            if (!on.placer().periodicU()) uv.x = kept(uv.x, ur);
+            if (!on.placer().periodicV()) uv.y = kept(uv.y, vr);
             const Height s = over(on.at(uv));
-            if (!s.good || !(sizeOf(s.xx - c.xx, s.xy - c.xy, s.yy - c.yy) <= allowed)) return out;
+            if (!s.good) return out;
+            most = std::max(most, sizeOf(s.xx, s.xy, s.yy));
+            variation = std::max(variation, sizeOf(s.xx - c.xx, s.xy - c.xy, s.yy - c.yy));
         }
+    }
+    const double tol = a_->tolerance();
+    const double larger = std::max(a.size, b.size);
+    if (within(c.h) && most * larger * larger <= kOneSurface * tol && coincident(a, b, out)) {
+        out.kind = Critical::Kind::Same;
+        return out;
+    }
+    const double far = kOfPiece * piece.size;
+    const double slope = c.g.length();
+    if (std::abs(c.h) > tol + (slope + most * far) * far) {
+        out.kind = Critical::Kind::Apart;
+        return out;
+    }
+    if (slope > kClearOf * most * far && c.off <= kOnNormal * tol) {
+        out.kind = Critical::Kind::Clear;
+        out.turn = most * far / slope;
+        return out;
+    }
+    const double square = piece.size * piece.size;
+    if (!(variation <= kMostVariation * std::abs(at.least)) ||
+        !(std::abs(at.least) * square > kResolved * tol)) {
+        if (variation <= kMostVariation * std::abs(at.most) &&
+            std::abs(at.most) * square > kResolved * tol) {
+            out.kind = Critical::Kind::Valley;
+            out.a = c.a;
+            out.b = c.b;
+            out.out = {c.e[0] * at.x.x + c.e[1] * at.x.y, c.e[0] * at.y.x + c.e[1] * at.y.y};
+        }
+        return out;
     }
     // Newton's method, held near the piece.
     Height x = c;
@@ -175,14 +299,19 @@ Critical Contacts::find(const Piece& a, const Piece& b) const {
         if (length <= kSeparationRounding * size_ || (i > 3 && !(length < 0.5 * last))) break;
         if (i == kNewton) return out;
         last = length;
-        x = heightAt(land(a_, x.a, x.a.d.point + x.e[0] * step.x + x.e[1] * step.y), x.b, ex);
+        x = heightAt(land(*a_, x.a, x.a.d.point + x.e[0] * step.x + x.e[1] * step.y), x.b, ex);
         if (!x.good) return out;
     }
-    if (!(x.off <= kOnNormal * a_.tolerance())) return out;
+    if (!(x.off <= kOnNormal * tol)) return out;
     if ((x.a.d.point - c.a.d.point).length() > 1.5 * reach) {
         out.kind = Critical::Kind::None;
         return out;
     }
+    return classify(x, reach);
+}
+
+Critical Contacts::classify(const Height& x, double reach) const {
+    Critical out;
     const Eigen e = eigen(x.xx, x.xy, x.yy);
     out.a = x.a;
     out.b = x.b;
@@ -190,10 +319,10 @@ Critical Contacts::find(const Piece& a, const Piece& b) const {
     out.separation = x.h;
     out.least = std::abs(e.least);
     const auto way = [&](const Vec2& v) { return x.e[0] * v.x + x.e[1] * v.y; };
-    const double tol = a_.tolerance();
+    const double tol = a_->tolerance();
     const bool definite = (e.most > 0.0) == (e.least > 0.0);
     if (definite) {
-        if (withinTolerance(x.h, math::ModelTolerance{tol}, size_)) {
+        if (within(x.h)) {
             out.kind = Critical::Kind::Touching;
             return out;
         }
@@ -228,6 +357,69 @@ Critical Contacts::find(const Piece& a, const Piece& b) const {
         }
     }
     return out;
+}
+
+bool Contacts::ridge(const Spot& a, const Spot& b, const Vec3& through, const Vec3& along,
+                     Ridge& out) const {
+    Height x = heightAt(a, b, along);
+    double last = std::numeric_limits<double>::infinity();
+    for (int i = 0; i <= kNewton; ++i) {
+        if (!x.good) return false;
+        const Eigen e = eigen(x.xx, x.xy, x.yy);
+        const Vec3 across = x.e[0] * e.x.x + x.e[1] * e.x.y;
+        Vec3 way = x.e[0] * e.y.x + x.e[1] * e.y.y;
+        double slope = x.g.dot(e.y);
+        if (way.dot(along) < 0.0) {
+            way = way * -1.0;
+            slope = -slope;
+        }
+        const double with = way.dot(along);
+        if (!(with > kNearNormal) || !(std::abs(e.most) > 0.0)) return false;
+        const double s = -x.g.dot(e.x) / e.most;
+        const double t = ((through - x.a.d.point).dot(along) - s * across.dot(along)) / with;
+        const double length = std::hypot(s, t);
+        if (!std::isfinite(length)) return false;
+        const double rounding = kSeparationRounding * (1.0 + size_);
+        if (length <= rounding || (length <= kLanded * a_->tolerance() && !(length < 0.5 * last))) {
+            if (!(x.off <= kOnNormal * a_->tolerance())) return false;
+            out.a = x.a;
+            out.b = x.b;
+            out.p = (x.a.d.point + x.b.d.point) * 0.5;
+            out.across = across;
+            out.along = way;
+            out.h = x.h;
+            out.slope = slope;
+            out.most = e.most;
+            out.least = e.least;
+            return true;
+        }
+        last = length;
+        x = heightAt(land(*a_, x.a, x.a.d.point + across * s + way * t), x.b, along);
+    }
+    return false;
+}
+
+bool Contacts::ridgeNear(const Spot& a, const Spot& b, Ridge& out) const {
+    const Vec3 ex = a.d.du.length() > a.d.dv.length() ? a.d.du : a.d.dv;
+    const Height x = heightAt(a, b, ex);
+    if (!x.good) return false;
+    const Eigen e = eigen(x.xx, x.xy, x.yy);
+    return ridge(x.a, x.b, x.a.d.point, x.e[0] * e.y.x + x.e[1] * e.y.y, out);
+}
+
+Critical Contacts::onSpine(const Ridge& r, double reach) const {
+    Critical none;
+    Ridge at = r;
+    for (int i = 0; i < kNewton; ++i) {
+        const double step = -at.slope / at.least;
+        if (!std::isfinite(step)) return none;
+        const Vec3 to = at.a.d.point + at.along * step;
+        if ((to - r.a.d.point).length() > reach) return none;
+        const bool there = std::abs(step) <= kLanded * a_->tolerance();
+        if (!ridge(at.a, at.b, to, at.along, at)) return none;
+        if (there) return classify(heightAt(at.a, at.b, at.along), reach);
+    }
+    return none;
 }
 
 }  // namespace hz::geo::intersect::detail

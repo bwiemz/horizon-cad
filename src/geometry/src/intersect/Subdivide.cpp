@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "Bounds.h"
+#include "Touching.h"
 #include "TouchingRule.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
@@ -46,9 +47,8 @@ constexpr std::size_t kMostCells = 200000;
 constexpr double kLeastCell = 2.0;
 /// Two cells' normals within this of one direction are nearly parallel.
 constexpr double kFlat = 0.35;
-/// A touching's region, where the surfaces are within the tolerance of one another on either side,
-/// is this much of what its Hessian says.
-constexpr double kRegion = 1.2;
+/// Places of a region the surfaces coincide in that are kept, at most.
+constexpr std::size_t kMostShared = 64;
 /// The arc through a pair turns by its normals' cones over the sine of its surfaces' angle: below
 /// this it is nearly straight.
 constexpr double kStraight = 0.35;
@@ -359,12 +359,14 @@ Cell Cells::make(const UvBox& box, const Patch* parent) const {
 
 class Subdivider {
 public:
-    Subdivider(const Side& a, const Side& b, double size, std::vector<Known>& known,
-               std::string& problem)
+    Subdivider(const Side& a, const Side& b, Tracer& tracer, std::vector<Known>& known,
+               const std::function<bool()>& partly, std::string& problem)
         : a_(a),
           b_(b),
           known_(known),
-          contacts_(a, b, size),
+          contacts_(tracer.contacts()),
+          valleys_(a, b, tracer, known, found_),
+          partly_(partly),
           problem_(problem),
           tol_(a.tolerance()),
           cellsA_(a),
@@ -382,6 +384,7 @@ public:
                 break;
             }
             look(at.first, at.second, stack);
+            if (stop_) break;
         }
         return std::move(found_);
     }
@@ -433,8 +436,10 @@ private:
     }
 
     enum class Through { Yes, No, Unknown };
-    /// Whether the one arc a transversal pair can hold passes through both cells, and where.
-    Through arc(const Cell& a, const Cell& b, Found::Seed& seed) const {
+    /// Whether the one arc a pair without a critical point can hold passes through both cells, and
+    /// where. It turns by @p bends at most, or where that is negative by the cells' cones over the
+    /// sine its surfaces cross at.
+    Through arc(const Cell& a, const Cell& b, double bends, Found::Seed& seed) const {
         Spot sa = a.middle;
         Spot sb = b.middle;
         Vec3 p;
@@ -445,8 +450,8 @@ private:
         // normals turn by their cones' angles bends from its tangent by no more than that.
         const double reach = std::max((s.p - a.middle.d.point).length() + a.size,
                                       (s.p - b.middle.d.point).length() + b.size);
-        const double turn = a.cone.halfAngle + b.cone.halfAngle;
-        const double bend = reach * turn / s.sine + tol_;
+        const double turn = bends >= 0.0 ? bends : (a.cone.halfAngle + b.cone.halfAngle) / s.sine;
+        const double bend = reach * turn + tol_;
         double lo = -reach;
         double hi = reach;
         double wideLo = -reach;
@@ -484,7 +489,7 @@ private:
             // it will do, in these cells or just beside them: an arc along a border of the cells is
             // not chased down it. One that leaves the boxes there does not close inside them: it
             // is found where it passes their edges.
-            if (turn > kStraight * s.sine) return Through::Unknown;
+            if (turn > kStraight) return Through::Unknown;
             if (!held(a_, sa.uv) || !held(b_, sb.uv)) return Through::No;
         }
         seed = {sa, sb};
@@ -495,7 +500,7 @@ private:
     bool owned(const Cell& a, const Cell& b) const {
         const Cell& c = a.size <= b.size ? a : b;
         return std::any_of(known_.begin(), known_.end(), [&](const Known& k) {
-            return (k.p - c.middle.d.point).length() + 0.5 * c.size <= k.radius;
+            return k.distance(c.middle.d.point) + 0.5 * c.size <= k.radius;
         });
     }
 
@@ -513,6 +518,22 @@ private:
                 return false;
             case Critical::Kind::Apart:
                 return true;
+            case Critical::Kind::Same:
+                found_.one.emplace_back(a.box, b.box);
+                if (!found_.same || (c.shared && found_.shared.empty())) {
+                    found_.same = true;
+                    stop_ = partly_();
+                }
+                if (c.shared && found_.shared.size() < kMostShared) found_.shared.push_back(c);
+                return true;
+            case Critical::Kind::Clear: {
+                Found::Seed seed;
+                const Through t = arc(a, b, c.turn, seed);
+                if (t == Through::Yes) add(seed);
+                return t != Through::Unknown;
+            }
+            case Critical::Kind::Valley:
+                return valleys_.settle(c, std::min(a.size, b.size));
             case Critical::Kind::Touching:
             case Critical::Kind::Crossing: {
                 const bool touching = c.kind == Critical::Kind::Touching;
@@ -520,11 +541,11 @@ private:
                     touching ? kRegion * 2.0 * std::sqrt(tol_ / c.least) : kBeside * tol_;
                 // Every pair beside it finds it.
                 if (std::any_of(known_.begin(), known_.end(), [&](const Known& k) {
-                        return (k.p - c.p).length() <= std::max(tol_, 0.5 * radius);
+                        return k.distance(c.p) <= std::max(tol_, 0.5 * radius);
                     })) {
                     return true;
                 }
-                known_.push_back({c.p, radius});
+                known_.push_back({c.p, c.p, radius});
                 found_.points.push_back(c);
                 return true;
             }
@@ -550,7 +571,7 @@ private:
         if (owned(a, b)) return;
         if (transversal(a, b)) {
             Found::Seed seed;
-            const Through t = arc(a, b, seed);
+            const Through t = arc(a, b, -1.0, seed);
             if (t == Through::Yes) add(seed);
             // One that small and still not known is a corner an arc grazes.
             if (t != Through::Unknown || small) return;
@@ -593,23 +614,33 @@ private:
     const Side& a_;
     const Side& b_;
     std::vector<Known>& known_;
-    Contacts contacts_;
+    const Contacts& contacts_;
+    Found found_;
+    Valleys valleys_;
+    const std::function<bool()>& partly_;
+    bool stop_ = false;
     std::string& problem_;
     double tol_;
     Cells cellsA_, cellsB_;
-    Found found_;
 };
 
 }  // namespace
 
 bool beside(const std::vector<Known>& known, const Vec3& p) {
     return std::any_of(known.begin(), known.end(),
-                       [&](const Known& k) { return (k.p - p).length() <= k.radius; });
+                       [&](const Known& k) { return k.distance(p) <= k.radius; });
 }
 
-Found subdivide(const Side& a, const Side& b, double size, std::vector<Known>& known,
-                std::string& problem) {
-    return Subdivider(a, b, size, known, problem).run();
+double Known::distance(const Vec3& x) const {
+    const Vec3 run = q - p;
+    const double l2 = run.lengthSquared();
+    const double f = l2 > 0.0 ? std::clamp((x - p).dot(run) / l2, 0.0, 1.0) : 0.0;
+    return (x - p - run * f).length();
+}
+
+Found subdivide(const Side& a, const Side& b, Tracer& tracer, std::vector<Known>& known,
+                const std::function<bool()>& partly, std::string& problem) {
+    return Subdivider(a, b, tracer, known, partly, problem).run();
 }
 
 }  // namespace hz::geo::intersect::detail

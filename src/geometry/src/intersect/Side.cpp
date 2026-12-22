@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "Clip.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 
@@ -22,13 +23,13 @@ using math::Vec3;
 
 /// A box within this fraction of a period of a whole one is one: its two ends are one line.
 constexpr double kWholePeriod = 1e-9;
-/// du x dv under this fraction of |du| |dv|, or du under this fraction of dv (each over its range),
 /// The lines into a pole its tangent plane is taken from, by the fraction round it.
 constexpr std::array<double, 4> kLinesAt = {0.05, 0.15, 0.3, 0.45};
 /// Two normals this near are a smooth surface's one.
 constexpr double kOneNormal = 1e-4;
 /// How far off a pole its curvature is taken, in the domain.
 constexpr double kOffPole = 1e-3;
+/// du x dv under this fraction of |du| |dv|, or du under this fraction of dv (each over its range),
 /// is none.
 constexpr double kNoNormal = 1e-12;
 /// One step of a NURBS's parameters is held to this fraction of its domain.
@@ -323,6 +324,39 @@ void Side::findPoles() {
             poles_.push_back({p, alongV, value, turn < 1e-4});
         }
     }
+}
+
+Vec3 outward(const Side& s, const Pole& p, double f, Vec2& uv) {
+    const Interval& run = p.alongV ? s.box().v : s.box().u;
+    const double t = run.min + (run.max - run.min) * f;
+    uv = p.alongV ? Vec2{p.value, t} : Vec2{t, p.value};
+    const Spot at = s.at(uv);
+    const Vec3 d = p.alongV ? at.d.du : at.d.dv;
+    const double len = d.length();
+    return len > 0.0 ? d / len : Vec3{};
+}
+
+Vec2 leaving(const Side& s, const Spot& at, const Vec3& out) {
+    for (const Pole& p : s.poles()) {
+        if ((p.point - at.d.point).length() > kPoleReach * s.tolerance()) continue;
+        const Interval& across = p.alongV ? s.box().u : s.box().v;
+        const double sign = p.value < 0.5 * (across.min + across.max) ? 1.0 : -1.0;
+        Vec2 best = at.uv;
+        double most = 0.0;
+        Vec2 uv;
+        const auto aside = [&](double f) {
+            return (outward(s, p, f, uv) * sign).cross(out).dot(at.n);
+        };
+        roundPole(aside, [&](double f) {
+            const double along = (outward(s, p, f, uv) * sign).dot(out);
+            if (along > most) {
+                most = along;
+                best = uv;
+            }
+        });
+        return best;
+    }
+    return at.uv;
 }
 
 }  // namespace hz::geo::intersect::detail
