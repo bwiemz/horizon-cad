@@ -45,6 +45,10 @@ constexpr double kMostStep = 0.25;
 constexpr int kEdgeSamples = 8;
 /// A place beside a knot is this far from it (relative to 1 + |t|), on a surface that closes.
 constexpr double kBesideKnot = 1e-14;
+/// Two knots no farther apart than this (relative to 1 + |t|) are one.
+constexpr double kSameKnot = 1e-12;
+/// A surface is bent at a knot where its normals on either side are this far apart, as a sine.
+constexpr double kBent = 1e-6;
 
 double width(const Interval& r) {
     return r.max - r.min;
@@ -67,6 +71,7 @@ Side::Side(std::shared_ptr<const Surface> s, const UvBox& box, double tol)
       domainV_(s_->vRange()) {
     findEdges();
     findPoles();
+    findBends();
 }
 
 Spot Side::at(const Vec2& uv, const Vec2& towards) const {
@@ -294,6 +299,58 @@ void Side::findEdges() {
     };
     knots(true, n.knotsU(), domainU_, box_.u, placer_.periodicU());
     knots(false, n.knotsV(), domainV_, box_.v, placer_.periodicV());
+}
+
+void Side::findBends() {
+    if (!nurbs_) return;
+    const auto& n = static_cast<const NurbsSurface&>(*s_);
+    // A knot as often as the degree is may be a corner, or as smooth as any: a cylinder's quarters.
+    // Its normals on either side tell, in each span along it.
+    const auto bent = [&](const Edge& e) {
+        const std::vector<double>& along = e.alongV ? n.knotsV() : n.knotsU();
+        const Vec2 before = e.alongV ? Vec2{-1.0, 0.0} : Vec2{0.0, -1.0};
+        for (std::size_t i = 0; i + 1 < along.size(); ++i) {
+            if (!(along[i] < along[i + 1])) continue;
+            for (const double f : {0.1, 0.5, 0.9}) {
+                const double x = along[i] + (along[i + 1] - along[i]) * f;
+                const Vec2 uv = e.alongV ? Vec2{e.value, x} : Vec2{x, e.value};
+                if (at(uv, before).n.cross(at(uv, before * -1.0).n).length() > kBent) return true;
+            }
+        }
+        return false;
+    };
+    for (const Edge& e : edges_) {
+        if (e.kind == Edge::Kind::Box) continue;
+        const std::vector<double>& ks = e.alongV ? n.knotsU() : n.knotsV();
+        const Interval& domain = e.alongV ? domainU_ : domainV_;
+        const bool periodic = e.alongV ? placer_.periodicU() : placer_.periodicV();
+        double k = e.value;
+        if (periodic) k -= width(domain) * std::floor((k - domain.min) / width(domain));
+        const double close = kSameKnot * (1.0 + std::abs(e.value));
+        // The end of a domain that closes is a knot more than the degree, and its start.
+        const auto often = std::count_if(ks.begin(), ks.end(), [&](double x) {
+            return std::abs(x - k) <= close ||
+                   (periodic && std::abs(x - k - width(domain)) <= close);
+        });
+        if (often >= (e.alongV ? n.degreeU() : n.degreeV()) && bent(e)) bends_.push_back(e);
+    }
+}
+
+bool Side::bentAlong(bool alongV, double value) const {
+    return std::any_of(bends_.begin(), bends_.end(), [&](const Edge& e) {
+        return e.alongV == alongV &&
+               std::abs(e.value - value) <= kSameKnot * (1.0 + std::abs(value));
+    });
+}
+
+bool Side::bentBetween(const UvBox& box, const Vec2& uv) const {
+    return std::any_of(bends_.begin(), bends_.end(), [&](const Edge& e) {
+        const Interval& r = e.alongV ? box.u : box.v;
+        const double x = e.alongV ? uv.x : uv.y;
+        const double close = kSameKnot * (1.0 + std::abs(e.value));
+        return (e.value >= r.max - close && x > e.value + close) ||
+               (e.value <= r.min + close && x < e.value - close);
+    });
 }
 
 void Side::findPoles() {

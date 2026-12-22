@@ -308,6 +308,34 @@ TEST(IntersectFaces, ABranchTurnsACornerOfItsSurface) {
     }
 }
 
+TEST(IntersectFaces, ALoopRoundAFoldBesideALongBranch) {
+    // A ridge and, farther on, a slope, in a valley across them: the valley's sides cut the ridge
+    // off in a loop of four, with the long branch up the slope in line with two of them.
+    for (const double height : {0.02, 0.05, 0.1, 0.4}) {
+        for (const double steep : {0.3, 1.0}) {
+            for (const double bottom : {-0.2, 0.0, 0.15}) {
+                SCOPED_TRACE(std::to_string(height) + ", " + std::to_string(steep) + ", " +
+                             std::to_string(bottom));
+                // folded() runs along z: the ridge's lines along y, the valley's along x.
+                Face ridge = folded({{-1, height, 0},
+                                     {0, -height, 0},
+                                     {1, height, 0},
+                                     {1.5, height, 0},
+                                     {2.5, -1, 0}});
+                ridge.s = ridge.s->transformed(Mat4::rotationX(-0.5 * kPi));
+                Face valley = folded({{-steep, -2, 0}, {0, 0, 0}, {-steep, 2, 0}});
+                valley.s = valley.s->transformed(Mat4::translation({0, bottom, 0}) *
+                                                 Mat4::rotationY(0.5 * kPi));
+                for (const auto& [p, q] : {std::pair{ridge, valley}, std::pair{valley, ridge}}) {
+                    const SurfaceIntersection r = found(p, q);
+                    EXPECT_TRUE(r.problem.empty()) << r.problem;
+                    EXPECT_EQ(r.branches.size(), 6u);
+                }
+            }
+        }
+    }
+}
+
 TEST(IntersectFaces, FoldedTubesFacetByFacet) {
     // Tubes of any few sides in any window, through a plane and through one another: every side's
     // part, against the facets cut by hand, and a branch to each.

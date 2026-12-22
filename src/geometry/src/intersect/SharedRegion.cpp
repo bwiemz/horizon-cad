@@ -462,7 +462,7 @@ private:
             for (std::size_t i = 0; i < n; ++i) out[i] = in.of(i);
             return out;
         };
-        const std::vector<std::size_t> first = labels(sets);
+        std::vector<std::size_t> first = labels(sets);
         if (std::all_of(first.begin(), first.end(), [&](std::size_t l) { return l == first[0]; })) {
             return first;
         }

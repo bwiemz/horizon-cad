@@ -89,6 +89,11 @@ public:
 
     /// The lines a branch is stopped at.
     const std::vector<Edge>& edges() const { return edges_; }
+    /// Whether the surface is bent along the line where u (or, where not @p alongV, v) is
+    /// @p value: a branch turns there.
+    bool bentAlong(bool alongV, double value) const;
+    /// Whether it is bent along a line between @p box and the place @p uv, which is out of it.
+    bool bentBetween(const UvBox& box, const math::Vec2& uv) const;
     /// The places the box's u means nothing at.
     const std::vector<Pole>& poles() const { return poles_; }
     /// The margin of a parameter at a place: what moves its point by the tolerance.
@@ -103,6 +108,7 @@ private:
     math::Vec3 normalAtPole(double u, double v, bool collapsedU) const;
     void findEdges();
     void findPoles();
+    void findBends();
 
     std::shared_ptr<const Surface> s_;
     UvBox box_;
@@ -111,6 +117,7 @@ private:
     bool nurbs_ = false;
     Interval domainU_, domainV_;
     std::vector<Edge> edges_;
+    std::vector<Edge> bends_;  ///< the knots and seams the surface is bent along
     std::vector<Pole> poles_;
 };
 

@@ -70,7 +70,8 @@ public:
         return off.dot(s_.normal(last_.x, last_.y)) < 0.0 ? -d : d;
     }
     /// The distance of @p p, which is meant to be on the surface: where the search from the last
-    /// foot does not come within @p most, one that stopped at a crease of it, the whole is searched.
+    /// foot does not come within @p most, one that stopped at a crease of it, the whole is
+    /// searched.
     double ofOneOn(const Vec3& p, double most) {
         const double d = std::abs((*this)(p));
         if (d <= most || nurbs_ == nullptr) return d;

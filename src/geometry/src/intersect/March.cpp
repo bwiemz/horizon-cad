@@ -458,6 +458,20 @@ bool Tracer::passes(const Station& from, const Station& to, int d, double length
                (!on.periodicV() || std::abs(uv.y - at.y) < 0.5 * on.periodOfV());
     };
     if (!near(a_, ua, s.a.uv) || !near(b_, ub, s.b.uv)) return false;
+    // A leg ends at every knot it comes to, and one past it, round a corner of the surface perhaps,
+    // is another: the search below could go round it.
+    const auto pastKnot = [&](const Side& side, const Spot& x, const Spot& y, const Spot& at) {
+        return std::any_of(side.edges().begin(), side.edges().end(), [&](const Edge& k) {
+            if (k.kind != Edge::Kind::Knot) return false;
+            const double leg = 0.5 * (componentOf(x.uv, k.alongV) + componentOf(y.uv, k.alongV));
+            const double past = componentOf(at.uv, k.alongV) - k.value;
+            return past * (leg - k.value) < 0.0 &&
+                   std::abs(past) * (k.alongV ? at.d.du : at.d.dv).length() > kSamePlace * tol_;
+        });
+    };
+    if (!spine_ && (pastKnot(a_, from.a, to.a, s.a) || pastKnot(b_, from.b, to.b, s.b))) {
+        return false;
+    }
     // The cubic keeps to the surfaces, but where they cross at a small angle it stands farther than
     // that from where they meet: the branch itself is met there, and is this one or another.
     const Vec3 on = hermite(p0, p1, f);
@@ -601,7 +615,11 @@ bool Tracer::stopAt(const Station& from, const Station& to, int d, double length
 Station Tracer::besideKnot(const Station& at, const Event& e, double sign) const {
     const Side& side = e.onB ? b_ : a_;
     const Vec2 towards = e.edge.alongV ? Vec2{sign, 0.0} : Vec2{0.0, sign};
-    const Spot s = side.at((e.onB ? at.b : at.a).uv, towards);
+    Vec2 uv = (e.onB ? at.b : at.a).uv;
+    // A few roundings short of the knot is on it: the sides are the knot's own.
+    double& x = e.edge.alongV ? uv.x : uv.y;
+    if (std::abs(x - e.edge.value) <= kOnEdge * (1.0 + std::abs(e.edge.value))) x = e.edge.value;
+    const Spot s = side.at(uv, towards);
     return stationAt(a_, b_, at.p, e.onB ? at.a : s, e.onB ? s : at.b);
 }
 

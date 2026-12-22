@@ -180,7 +180,8 @@ class Facing {
 public:
     explicit Facing(const Vec3& n) : n_(n) {}
     explicit Facing(Fan fan) : fan_(std::move(fan)) {}
-    const std::optional<Fan>& fan() const { return fan_; }
+    /// The fan it is; null for a plane's side.
+    const Fan* fan() const { return fan_ ? &*fan_ : nullptr; }
 
     /// The angle from it, to one side or the other; and what is nearest.
     double off(const Vec3& d, Line* near = nullptr) const {
@@ -309,7 +310,7 @@ CommonLines commonLines(const Side& s, const Pole& p, const Side& other, const S
     double ends = std::numeric_limits<double>::infinity();
     for (const Fan& f : fans) ends = std::min(ends, f.shortest());
     for (const Facing& f : facing) {
-        if (f.fan()) ends = std::min(ends, f.fan()->shortest());
+        if (f.fan() != nullptr) ends = std::min(ends, f.fan()->shortest());
     }
     double gap = 1.0;    // how far the directions between two lines come from the other surface
     double cross = 1.0;  // the least sine the surfaces cross at
@@ -341,7 +342,7 @@ CommonLines commonLines(const Side& s, const Pole& p, const Side& other, const S
                 line.on = r.on.uv;
                 line.other = r.other.uv;
                 // The place may be a smooth pole of the other's.
-                if (!f.fan() && !leaving(other, on, line.out, line.other)) continue;
+                if (f.fan() == nullptr && !leaving(other, on, line.out, line.other)) continue;
                 cross = std::min(cross, r.sine);
                 out.lines.push_back(line);
             }
@@ -357,7 +358,8 @@ CommonLines commonLines(const Side& s, const Pole& p, const Side& other, const S
         return std::all_of(fans.begin(), fans.end(),
                            [&](const Fan& f) { return f.bend(region) <= straight; }) &&
                std::all_of(facing.begin(), facing.end(), [&](const Facing& f) {
-                   return (f.fan() ? f.fan()->bend(region) : bendOf(other, on, region)) <= straight;
+                   return (f.fan() != nullptr ? f.fan()->bend(region)
+                                              : bendOf(other, on, region)) <= straight;
                });
     };
     // As far as the surfaces are straight: there are as many cells at every scale.

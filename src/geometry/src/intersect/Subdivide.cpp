@@ -451,11 +451,29 @@ private:
         return inBox(uv, s.box());
     }
 
+    /// Whether an arc that turns by @p turn at most, and at @p at runs at @p rates, passes each
+    /// corner line that bounds the cell once at most. Where it leaves the cell by one the branch
+    /// turns away from it, and one that comes back to the cell is another.
+    static bool passesOnce(const Side& side, const Cell& c, const Spot& at, const Vec2& rates,
+                           double turn) {
+        const double area = at.d.du.cross(at.d.dv).length();
+        for (const bool alongV : {true, false}) {
+            const Interval& r = alongV ? c.box.u : c.box.v;
+            if (!side.bentAlong(alongV, r.min) && !side.bentAlong(alongV, r.max)) continue;
+            const double line = (alongV ? at.d.dv : at.d.du).length();
+            const double sine = std::abs(alongV ? rates.x : rates.y) * area / line;
+            const double most = turn + (alongV ? c.turnV : c.turnU);
+            if (!(std::asin(std::min(1.0, sine)) > most)) return false;
+        }
+        return true;
+    }
+
     enum class Through { Yes, No, Unknown };
     /// Whether the one arc a pair without a critical point can hold passes through both cells, and
     /// where. It turns by @p bends at most, or where that is negative by the cells' cones over the
-    /// sine its surfaces cross at.
-    Through arc(const Cell& a, const Cell& b, double bends, Found::Seed& seed) const {
+    /// sine its surfaces cross at. @p whole: whether a branch through that place takes in all of it
+    /// the cells hold.
+    Through arc(const Cell& a, const Cell& b, double bends, Found::Seed& seed, bool& whole) const {
         Spot sa = a.middle;
         Spot sb = b.middle;
         Vec3 p;
@@ -463,10 +481,20 @@ private:
         const Station s = stationAt(a_, b_, p, sa, sb);
         if (s.sine == 0.0) return Through::Unknown;
         // Nothing of the pair is farther from that place than this, and an arc whose surfaces'
-        // normals turn by their cones' angles bends from its tangent by no more than that.
+        // normals turn by their cones' angles bends from its tangent by no more than that; where
+        // the place is round a corner of a surface from the cells, by as much more as the normals
+        // there are out of the cones.
         const double reach = std::max((s.p - a.middle.d.point).length() + a.size,
                                       (s.p - b.middle.d.point).length() + b.size);
-        const double turn = bends >= 0.0 ? bends : (a.cone.halfAngle + b.cone.halfAngle) / s.sine;
+        const auto beyond = [](const Side& side, const Cell& c, const Spot& at) {
+            if (!side.bentBetween(c.box, at.uv)) return 0.0;
+            const Vec3& axis = c.cone.axis;
+            const double off = std::atan2(axis.cross(at.n).length(), axis.dot(at.n));
+            return std::max(off - c.cone.halfAngle, 0.0);
+        };
+        const double more = (beyond(a_, a, s.a) + beyond(b_, b, s.b)) / s.sine;
+        const double turn =
+            more + (bends >= 0.0 ? bends : (a.cone.halfAngle + b.cone.halfAngle) / s.sine);
         const double bend = reach * turn + tol_;
         double lo = -reach;
         double hi = reach;
@@ -509,6 +537,7 @@ private:
             if (!held(a_, sa.uv) || !held(b_, sb.uv)) return Through::No;
         }
         seed = {sa, sb};
+        whole = passesOnce(a_, a, s.a, s.ra, turn) && passesOnce(b_, b, s.b, s.rb, turn);
         return Through::Yes;
     }
 
@@ -544,9 +573,10 @@ private:
                 return true;
             case Critical::Kind::Clear: {
                 Found::Seed seed;
-                const Through t = arc(a, b, c.turn, seed);
+                bool whole = true;
+                const Through t = arc(a, b, c.turn, seed, whole);
                 if (t == Through::Yes) add(seed);
-                return t != Through::Unknown;
+                return t != Through::Unknown && whole;
             }
             case Critical::Kind::Valley:
                 return valleys_.settle(c, std::min(a.size, b.size));
@@ -587,10 +617,11 @@ private:
         if (owned(a, b)) return;
         if (transversal(a, b)) {
             Found::Seed seed;
-            const Through t = arc(a, b, -1.0, seed);
+            bool whole = true;
+            const Through t = arc(a, b, -1.0, seed, whole);
             if (t == Through::Yes) add(seed);
             // One that small and still not known is a corner an arc grazes.
-            if (t != Through::Unknown || small) return;
+            if ((t != Through::Unknown && whole) || small) return;
             splitLarger(i, j, a.size, b.size, true, stack);
             return;
         }

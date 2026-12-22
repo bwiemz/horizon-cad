@@ -1121,7 +1121,8 @@ a user can see. Each is several PRs.
      is answered, the place where the two branches meet is not listed as a
      point;
    - a curve that crosses itself exactly on the edge of a torus's window, in
-     some placements;
+     some placements, and one that crosses itself one to three tolerances past
+     the end of a face (Ruling 61);
    - a patch folded along a curve or shrunk to a point, and anything else that
      reaches a ceiling. The ceilings are about three times what the hardest
      ordinary case takes, or more (Rulings 40 and 54).
@@ -1159,14 +1160,16 @@ a user can see. Each is several PRs.
    20 pairs of faces, most of them planes, so its 50 ms stands.
 
    Carried to later stages:
-   - *Stage 5, before it builds on this:* a review of Tasks 5 to 11, which
-     went without the second reader Tasks 1 to 4 had. The tests, the oracle
-     and the fuzzer stood in.
+   - *Reviewed after it landed:* Tasks 5 to 11, which had gone without the
+     second reader Tasks 1 to 4 had, were read once more before stage 5 builds
+     on them. Twelve defects were found and fixed, most of them where a face
+     ends exactly at a contact, a crossing or a corner; the notes list them.
    - *Stage 5, what a Boolean must do itself:* find the edges two faces share
-     where they lie side by side on one surface (Ruling 38); trim edges at
-     their ends, where a meeting is always a crossing (Ruling 11); and refuse
-     a Boolean whose faces coincide over a region a curve bounds, or find the
-     curve (Ruling 37).
+     where they lie side by side on one surface (Ruling 38); join the branches
+     that end at a surface's corner line, which no point is given for (Ruling
+     59); trim edges at their ends, where a meeting is always a crossing
+     (Ruling 11); and refuse a Boolean whose faces coincide over a region a
+     curve bounds, or find the curve (Ruling 37).
    - *Stage 5, two tubes that touch along a circle which changes sides:* the
      place where a crossing branch runs through the circle should be a point
      both end at. A Boolean of two overlapping pipes needs it.
