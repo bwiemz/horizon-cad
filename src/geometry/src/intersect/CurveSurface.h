@@ -56,12 +56,16 @@ public:
     /// curve enters or leaves the box, the stretch is cut at the edge itself. @p near, where given,
     /// is as foot()'s.
     bool placeExactly(const math::Vec3& p, math::Vec2& out, const math::Vec2* near = nullptr) const;
+    /// The same of a point whose foot() is @p uv.
+    bool placeExactly(const math::Vec3& p, const math::Vec2& uv, math::Vec2& out) const;
 
     /// The surface's own parameters of the nearest point, for one of a run of points along the
     /// surface: on a NURBS surface, projected from @p near, the foot of the point before it, and
     /// searched for over the whole surface only where that does not come within the tolerance
     /// (the search costs a hundred times as much). Without @p near, or on any other surface, raw().
     math::Vec2 foot(const math::Vec3& p, const math::Vec2* near) const;
+    /// How many searches of a whole B-spline surface foot() has made.
+    long searches() const { return searches_; }
 
     /// The surface's own parameters of the nearest point (in the surface's window, not the box's).
     math::Vec2 raw(const math::Vec3& p) const { return s_.invert(p); }
@@ -103,6 +107,7 @@ private:
     double tol_;
     bool periodU_ = false, periodV_ = false;
     double periodOfU_ = 0.0, periodOfV_ = 0.0;
+    mutable long searches_ = 0;
 };
 
 /// Whether the pcurve lies in the box, to the margin of the box's edges.
@@ -154,7 +159,7 @@ protected:
 
 private:
     /// Whether the curve is over the box at @p t. @p at: on entry the foot of a point beside it, or
-    /// noFoot(); on return this one's, where it is over the box.
+    /// noFoot(); on return this one's.
     bool inBox(double t, math::Vec2& at) const;
     double edge(double outside, double inside) const;
     bool continuousAt(double t, const math::Vec2& ref, math::Vec2& out) const;
@@ -168,7 +173,8 @@ private:
 /// The general path (CurveSurfaceGeneral.cpp): any curve against any surface, by subdivision of
 /// curve segments against surface patches, Newton's method, the touching rule and overlaps.
 /// @p pairsLeft, where given, is how many pairs of a segment and a patch it may look at, less those
-/// it does; otherwise it has a ceiling of its own.
+/// it does (a projection onto a B-spline that takes long counts as some); otherwise it has a
+/// ceiling of its own.
 void intersectGeneral(const Curve3& c, Interval range, const Surface& s, const UvBox& box,
                       const math::ModelTolerance& tol, CurveSurfaceIntersection& out,
                       long* pairsLeft = nullptr);

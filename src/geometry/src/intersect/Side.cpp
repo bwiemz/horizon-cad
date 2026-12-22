@@ -129,11 +129,12 @@ Vec3 Side::normalAtPole(double u, double v, bool collapsedU) const {
 }
 
 Vec3 Side::point(const Vec2& uv) const {
-    if (nurbs_ && ((!placer_.periodicU() && (uv.x < domainU_.min || uv.x > domainU_.max)) ||
-                   (!placer_.periodicV() && (uv.y < domainV_.min || uv.y > domainV_.max)))) {
-        return at(uv).d.point;
-    }
-    return s_->evaluate(uv.x, uv.y);
+    return pastEnd(uv) ? at(uv).d.point : s_->evaluate(uv.x, uv.y);
+}
+
+bool Side::pastEnd(const Vec2& uv) const {
+    return nurbs_ && ((!placer_.periodicU() && (uv.x < domainU_.min || uv.x > domainU_.max)) ||
+                      (!placer_.periodicV() && (uv.y < domainV_.min || uv.y > domainV_.max)));
 }
 
 Vec2 Side::bring(Vec2 uv, const Vec2& near) const {

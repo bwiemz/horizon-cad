@@ -1230,13 +1230,19 @@ void Tracer::finish() {
         }
         const auto measured = [&](const Side& side, const std::vector<Knot<Vec2>>& ks) {
             double off = 0.0;
+            const auto measure = [&](const Vec2& uv, const Vec3& p) {
+                off = std::max(off, (side.point(uv) - p).length());
+                // A box's margin may leave a place past the end of a B-spline surface: there is
+                // none of it there.
+                if (side.pastEnd(uv)) {
+                    off = std::max(off, (side.surface().evaluate(uv.x, uv.y) - p).length());
+                }
+            };
             for (std::size_t i = 0; i < ks.size(); ++i) {
-                off = std::max(off, (side.point(ks[i].value) - ps[i].value).length());
+                measure(ks[i].value, ps[i].value);
                 if (i + 1 == ks.size()) break;
                 for (const double f : kMeasureAt) {
-                    off = std::max(off, (side.point(hermite(ks[i], ks[i + 1], f)) -
-                                         hermite(ps[i], ps[i + 1], f))
-                                            .length());
+                    measure(hermite(ks[i], ks[i + 1], f), hermite(ps[i], ps[i + 1], f));
                 }
             }
             return off;

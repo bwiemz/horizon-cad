@@ -121,6 +121,19 @@ constexpr int kFootGrid = 5;
 /// A place where one parameter over its whole range moves the point by less than this part of what
 /// the other does is beside a pole.
 constexpr double kBesidePole = 1e-2;
+/// There a projection stopped short where the point stands aside of it by more than this part of
+/// the surface's size.
+constexpr double kStoppedShort = 1e-10;
+/// A projection takes a few steps; beside a needle's tip it creeps along for all it may. Every so
+/// many of one's steps are counted as a pair of the subdivision's, and a search of the whole
+/// surface as so many pairs.
+constexpr int kMostSteps = 100;
+constexpr int kStepsAPair = 16;
+constexpr long kPairsASearch = 16;
+/// Once the subdivision is done the curve's runs are looked at with what it left of its ceiling,
+/// and this many pairs' work at least. Past that a projection takes this many steps.
+constexpr long kLeastForRuns = 5000;
+constexpr int kStepsWhenSpent = 8;
 /// The highest degree taken: a NURBS's work per evaluation grows as its degree squared, and past
 /// this an input is hostile rather than a part's.
 constexpr int kMaxDegree = 32;
@@ -273,7 +286,13 @@ public:
         segs_.push_back(std::move(root));
         patches_.push_back(std::move(top));
         subdivide();
+        least_ = std::min(0L, pairsLeft_ - kLeastForRuns);
         classify(nodes(), true);
+        if (pairsLeft_ < least_) {
+            addProblem(out_.problem,
+                       "the search for the surface's nearest points reached its ceiling; where the "
+                       "curve runs beside the surface is roughly told");
+        }
     }
 
 private:
@@ -469,14 +488,28 @@ private:
 
     /// The (u, v) of the NURBS's point nearest @p p, searched for from @p near.
     Vec2 projected(const Vec3& p, const Vec2& near) const {
-        const auto uv = nurbs_->project(p, near.x, near.y);
+        const bool spent = pairsLeft_ < least_;
+        int steps = spent ? kStepsWhenSpent : kMostSteps;
+        const auto uv = nurbs_->project(p, near.x, near.y, nullptr, &steps);
+        pairsLeft_ -= steps / kStepsAPair;
         const Vec2 found{uv.first, uv.second};
         if (!std::isfinite(found.x) || !std::isfinite(found.y)) return found;
         const SurfaceDerivatives d = s_.derivatives(found.x, found.y);
         const double alongU = d.du.length() * (s_.uRange().max - s_.uRange().min);
         const double alongV = d.dv.length() * (s_.vRange().max - s_.vRange().min);
-        if (std::min(alongU, alongV) > kBesidePole * std::max(alongU, alongV)) return found;
-        // Beside a pole the search cannot turn, and may have stopped short: from everywhere, then.
+        if (spent || std::min(alongU, alongV) > kBesidePole * std::max(alongU, alongV)) {
+            return found;
+        }
+        // Beside a pole the search cannot turn, and may have stopped short: from everywhere, then,
+        // unless what is left is square to the surface.
+        const Vec3 left = p - d.point;
+        const Vec3 n = d.du.cross(d.dv);
+        const double most = kStoppedShort * std::max(alongU, alongV);
+        if (left.length() <= most ||
+            (n.length() > 0.0 && (left - n * (left.dot(n) / n.dot(n))).length() <= most)) {
+            return found;
+        }
+        pairsLeft_ -= kPairsASearch;
         const Vec2 anywhere = s_.invert(p);
         if (!std::isfinite(anywhere.x) || !std::isfinite(anywhere.y)) return found;
         const double off = (s_.evaluate(anywhere.x, anywhere.y) - p).length();
@@ -486,6 +519,14 @@ private:
     double sd(double t) const override {
         if (nurbs_ == nullptr) return separation(t, {}).value;
         return separation(t, hintFor(t)).value;
+    }
+
+    /// Counts the searches it takes; past the ceiling an overlap is not looked at.
+    void overlap(double a, double b, double tolerance) override {
+        if (pairsLeft_ < least_) return;
+        const long before = placer_.searches();
+        Classifier::overlap(a, b, tolerance);
+        pairsLeft_ -= kPairsASearch * (placer_.searches() - before);
     }
 
     Vec2 footOf(double t) const override {
@@ -995,8 +1036,10 @@ private:
     }
 
     const NurbsSurface* nurbs_;
-    /// How many more pairs the subdivision may look at; the caller's.
+    /// How many more pairs the subdivision may look at; the caller's. A long projection counts too.
     long& pairsLeft_;
+    /// Below this many pairs left, its work is cut short.
+    long least_ = 0;
     /// Where the surface is searched: as far as it extends near the curve (searchDomain).
     UvBox domain_;
     /// The model's resolution: the tolerance, or the operands' rounding where that is larger.

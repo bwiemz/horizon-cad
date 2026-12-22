@@ -186,9 +186,12 @@ public:
     /// step is taken from it rather than evaluating the surface there again,
     /// where (@p u, @p v) lies in the domain as given (elsewhere it is
     /// evaluated where the search starts), so the result is the same to the
-    /// last bit.
+    /// last bit. @p steps, where given, holds the most steps it may take (100
+    /// otherwise) and is set to how many it took: a few beside a smooth
+    /// surface, very many beside one bent sharply for the point's distance
+    /// from it. A caller with a ceiling on its work counts them.
     std::pair<double, double> project(const math::Vec3& point, double u, double v,
-                                      const SurfacePoint* at = nullptr) const;
+                                      const SurfacePoint* at = nullptr, int* steps = nullptr) const;
 
     /// The (u, v) of the point of the surface nearest @p point, searched for
     /// over the whole surface: a grid of starts, the middles of its cells

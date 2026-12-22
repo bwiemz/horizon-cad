@@ -947,6 +947,34 @@ TEST(NurbsSurfaceTest, APointProjectsToItsFoot) {
     EXPECT_LT((sphere.evaluate(su, sv) - nearPole).length(), 1e-9);
 }
 
+// A point past an edge projects to a place on it, and the search stops there: the edge held its
+// steps back while it counted them as made, and it took all 100, to stand still. (The steps are
+// also the caller's to bound.)
+TEST(NurbsSurfaceTest, AProjectionHeldAtAnEdgeStops) {
+    const auto pipe = NurbsSurface::makeCylinder(Vec3(), Vec3(0, 0, 1), 2.0, 3.0);
+    for (const double z : {-0.5, 3.5}) {
+        for (int k = 0; k < 16; ++k) {
+            const double angle = 2.0 * kPi * (k + 0.3) / 16.0;
+            const Vec3 beside(2.1 * std::cos(angle), 2.1 * std::sin(angle), z);
+            const auto near = pipe.locate(beside);
+            const Vec3 foot(2.0 * std::cos(angle), 2.0 * std::sin(angle), z < 0 ? 0.0 : 3.0);
+            // From the edge, where the last of a run of points left it; and from the middle, half
+            // way to the edge at every step.
+            const double edge = z < 0 ? pipe.vMin() : pipe.vMax();
+            for (const double start : {edge, 1.5}) {
+                int steps = 100;
+                const auto uv = pipe.project(beside, near.first + 0.01, start, nullptr, &steps);
+                EXPECT_LE(steps, start == edge ? 20 : 60) << z << " " << k;
+                EXPECT_LT((pipe.evaluate(uv.first, uv.second) - foot).length(), 1e-9)
+                    << z << " " << k;
+            }
+            int steps = 2;
+            pipe.project(beside, near.first + 0.3, 1.5, nullptr, &steps);
+            EXPECT_EQ(steps, 2);
+        }
+    }
+}
+
 // ===========================================================================
 // Exact normals; refused inputs; a tolerance too fine for an int
 // ===========================================================================

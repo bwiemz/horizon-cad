@@ -314,6 +314,46 @@ TEST(IntersectAligned, AnApexOnAnEdge) {
     EXPECT_LE((r.points[0].point - Vec3{2, 2, 0}).length(), 1e-7);
 }
 
+TEST(IntersectAligned, ABallInTheEndOfAnElbow) {
+    // The elbow's end circle lies on the ball and passes both its poles, at places that divide it
+    // evenly: it is cut there and nowhere beside. The ball touches the elbow along that circle.
+    const ModelTolerance tol;
+    const Face ball = sphere(Frame::fromAxis({0, 0, 0}, kZ, kX), 0.5);
+    const Face elbow =
+        window(torus(Frame::fromAxis({-1, 0, 0}, kZ, kX * -1.0), 1.0, 0.5), kPi, kPi);
+    for (const Face& b : {ball, asNurbs(ball)}) {
+        for (const Face& e : {elbow, asNurbs(elbow)}) {
+            const auto end = hz::geo::isoCurve(*e.s, true, kPi);
+            ASSERT_TRUE(end);
+            const auto r = intersect(*end, e.box.v, b.s, b.box, tol);
+            EXPECT_TRUE(r.problem.empty()) << r.problem;
+            EXPECT_TRUE(r.points.empty());
+            double length = 0.0;
+            for (const auto& o : r.overlaps) {
+                EXPECT_GT(o.t1 - o.t0, 0.1);
+                length += o.t1 - o.t0;
+            }
+            EXPECT_NEAR(length, kTwoPi, 1e-9);
+            EXPECT_NEAR(totalOf(run(b, e), Contact::Touching).length, kPi, 1e-4);
+        }
+    }
+}
+
+TEST(IntersectAligned, ACornerTheCurveGrazes) {
+    // The small pipe's window ends where it touches the plane of the large one's end: their curve
+    // passes the corner there within the tolerance of both edges. What is given of it, if any, is
+    // no farther from either surface than it says, where a B-spline surface ends too.
+    const Face large = asNurbs(cylinder(Frame::fromAxis({1, 1.5, -0.5}, kZ * -1.0, kY), 2.0, 2.0));
+    const Face small =
+        asNurbs(window(cylinder(Frame::fromAxis({-1, 2, 2}, (kX + kY) * std::sqrt(0.5),
+                                                (kY - kX) * std::sqrt(0.5)),
+                                0.5, 2.0),
+                       0.5 * kPi, kPi));
+    const SurfaceIntersection r = run(large, small);
+    EXPECT_LE(r.branches.size(), 1u);
+    for (const Branch& b : r.branches) EXPECT_LE(lengthOf(b), 1e-6);
+}
+
 TEST(IntersectAligned, ACirclesPcurveBesideAPoleKeepsToTheTolerance) {
     // Two spheres whose circle passes a pole of one of them.
     const ModelTolerance tol;

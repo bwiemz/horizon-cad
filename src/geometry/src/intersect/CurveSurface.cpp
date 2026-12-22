@@ -168,11 +168,15 @@ Vec2 Placer::foot(const Vec3& p, const Vec2* near) const {
             return {uv.first, uv.second};
         }
     }
+    if (nurbs_ != nullptr) ++searches_;
     return s_.invert(p);
 }
 
 bool Placer::placeExactly(const Vec3& p, Vec2& out, const Vec2* near) const {
-    const Vec2 uv = foot(p, near);
+    return placeExactly(p, foot(p, near), out);
+}
+
+bool Placer::placeExactly(const Vec3& p, const Vec2& uv, Vec2& out) const {
     if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) return false;
     if (!fit(uv.x, box_.u, periodU_, periodOfU_, rounding(box_.u), out.x) ||
         !fit(uv.y, box_.v, periodV_, periodOfV_, rounding(box_.v), out.y)) {
@@ -375,10 +379,11 @@ void Classifier::addPoint(const Raw& r) {
 // --- Classifier: an overlap --------------------------------------------------------------------
 
 bool Classifier::inBox(double t, Vec2& at) const {
+    // The next place is looked for from this one's foot, in the box or not.
+    const Vec3 p = c_.evaluate(t);
+    at = placer_.foot(p, &at);
     Vec2 uv;
-    if (!placer_.placeExactly(c_.evaluate(t), uv, &at)) return false;
-    at = uv;
-    return true;
+    return placer_.placeExactly(p, at, uv);
 }
 
 double Classifier::edge(double outside, double inside) const {
@@ -462,6 +467,8 @@ void Classifier::splitStretch(double a, double b, double tolerance) {
         for (int guard = 0; guard < kMaxCutsPerStep; ++guard) {
             Vec2 cur;
             if (!continuousAt(t, prev, cur)) break;
+            // At a pole itself u means nothing: the one before it, until the curve is past it.
+            if (placer_.periodicU() && placer_.speedU(cur) <= tol_.linear) cur.x = prev.x;
             // Through a pole: u jumps by half a turn or so between two samples, and the
             // speed in u is zero between them.
             if (placer_.periodicU() &&

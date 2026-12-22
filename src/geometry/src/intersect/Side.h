@@ -69,6 +69,8 @@ public:
     Spot at(const math::Vec2& uv, const math::Vec2& towards = {0.0, 0.0}) const;
     /// The point at @p uv, continued as at() continues it.
     math::Vec3 point(const math::Vec2& uv) const;
+    /// Whether @p uv is past the end of a NURBS surface, where only the continued one is.
+    bool pastEnd(const math::Vec2& uv) const;
 
     /// The parameters of the surface's place nearest @p to, followed from the nearby @p from: exact
     /// on a typed surface (in the period of @p from's), one Gauss-Newton step on a NURBS.
