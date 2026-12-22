@@ -30,6 +30,7 @@ add_library(hz_geometry STATIC
     src/intersect/Clip.cpp
     src/intersect/Conic.cpp
     src/intersect/PlaneWith.cpp
+    src/intersect/Coaxial.cpp
     src/intersect/Fit.cpp
 )
 

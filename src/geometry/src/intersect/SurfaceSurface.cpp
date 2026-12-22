@@ -1,5 +1,5 @@
 // Surface against surface (exact kernel, stage 4): the entry point. The operands are checked, a
-// pair with a closed form in its position is solved by it (PlaneWith.cpp) and cut to
+// pair with a closed form in its position is solved by it (PlaneWith.cpp, Coaxial.cpp) and cut to
 // both boxes (Clip.cpp), and every other pair takes the general path.
 
 #include <cmath>
@@ -34,7 +34,8 @@ std::string operandProblem(const std::shared_ptr<const Surface>& s, const UvBox&
 SurfaceIntersection solve(const detail::Operands& ops, const Options& options) {
     SurfaceIntersection out;
     if (options.closedForms) {
-        const detail::ClosedForm found = detail::planeWith(ops);
+        detail::ClosedForm found = detail::planeWith(ops);
+        if (!found.solved) found = detail::coaxial(ops);
         if (found.solved) {
             detail::finishClosedForm(ops, found, out);
             return out;

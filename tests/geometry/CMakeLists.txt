@@ -15,6 +15,7 @@ add_executable(hz_geometry_tests
     test_IntersectCurveCurve.cpp
     IntersectOracle.cpp
     test_IntersectPlane.cpp
+    test_IntersectCoaxial.cpp
 )
 
 target_link_libraries(hz_geometry_tests

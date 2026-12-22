@@ -123,5 +123,7 @@ void addOverlaps(const Operands& ops, SurfaceIntersection& out);
 
 /// A plane with any typed surface, in closed form where it has one in its position.
 ClosedForm planeWith(const Operands& ops);
+/// Coaxial surfaces of revolution, two spheres and parallel cylinders.
+ClosedForm coaxial(const Operands& ops);
 
 }  // namespace hz::geo::intersect::detail
