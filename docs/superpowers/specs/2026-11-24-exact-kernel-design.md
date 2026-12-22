@@ -1073,6 +1073,120 @@ a user can see. Each is several PRs.
 4. **Exact intersection.** The intersection library, analytic pairs first,
    then NURBS marching with tangencies and overlaps; property tests and
    fuzzing. Library only.
+   *Landed:* `geo::intersect` (`src/geometry/.../intersect/Intersect.h`), four
+   functions: a surface against a surface, a curve against a surface, a curve
+   against a curve, and two curves in a surface's parameters. Each takes its
+   operands with their boxes or ranges and the part's `ModelTolerance`, and
+   gives points, curves and overlaps, each with the farthest it was measured
+   to stand from either operand. Nothing in the application calls it yet. The
+   rulings named in this entry are stage 4's
+   (`docs/superpowers/notes/2026-12-22-exact-kernel-stage4-rulings.md`).
+
+   In closed form: a plane with any analytic surface (a torus where it is
+   square to its axis or holds it), surfaces of revolution about one axis, two
+   spheres, parallel cylinders, two of one kind that are one surface, and a
+   line, circle or ellipse against any analytic surface or one another. The
+   curves are lines, circles, ellipses and exact rational conics. Every other
+   pair takes the general path: both surfaces are cut into cells, each made
+   exact by `toNurbs`, until each pair of cells is apart, holds one nearly
+   straight arc, or is known from the one critical point of the separation
+   near it. The arcs are marched on the true surfaces, their steps held by the
+   error of the cubic they become (Ruling 31), and each branch is an
+   `IntersectionCurve`, which keeps both its surfaces and can be refined on
+   them. Where the surfaces are parallel the difference of their second
+   fundamental forms says whether they touch at a point, touch along a curve,
+   cross in branches that end exactly at the point, or pass. Coincident
+   surfaces, NURBS among them, give the region they share. The general path
+   answers the closed forms' cases too (`Options::closedForms`), and the two
+   agree; an oracle that samples the surfaces, and knows neither path, checks
+   both.
+
+   Three rules hold on every path. Surfaces that cross and come back without
+   standing the tolerance apart touch; they do not cross twice. The same
+   inputs give the same results in the same order, however many threads call
+   at once. A result that could not be finished says so in `problem`, with
+   what was found.
+
+   Refused, each with its reason:
+   - a torus whose tube reaches its axis (stage 6), a cylinder or a sphere of
+     negative radius, and a B-spline curve of degree past 32;
+   - two surfaces that are one over a region a curve bounds, not the boxes'
+     edges (Ruling 37);
+   - a B-spline cone whose face runs through its apex onto the other nappe, or
+     that touches a plane along a line through its apex (the typed cone is
+     answered);
+   - two tubes that touch along a circle which changes sides, where another
+     branch runs through it: an elbow and its pipe, overlapping rather than end
+     to end, in some placements (end to end they share their circle). Where one
+     is answered, the place where the two branches meet is not listed as a
+     point;
+   - a curve that crosses itself exactly on the edge of a torus's window, in
+     some placements;
+   - a patch folded along a curve or shrunk to a point, and anything else that
+     reaches a ceiling. The ceilings are about three times what the hardest
+     ordinary case takes, or more (Rulings 40 and 54).
+
+   *Budgets,* in Release, at `6b7e644`, by `IntersectBench` in
+   `hz_geometry_tests` (disabled in ctest; run with
+   `--gtest_also_run_disabled_tests`). Each run takes the median of ten calls;
+   the table has the median of twelve runs. They were taken on a shared machine
+   whose speed varied by a factor of two, so the range matters as much:
+
+   | Case                                     | Target | Measured | Fastest – slowest run |
+   | ---------------------------------------- | ------ | -------- | --------------------- |
+   | two planes                               | 20 µs  | 8.9 µs   | 5.7 – 11 µs           |
+   | plane square to a cylinder               | 20 µs  | 24 µs    | 16 – 30 µs            |
+   | plane along a cylinder, two lines        | 20 µs  | 24 µs    | 16 – 29 µs            |
+   | plane square to a cone                   | 20 µs  | 26 µs    | 18 – 34 µs            |
+   | parallel cylinders, two lines            | 20 µs  | 29 µs    | 18 – 36 µs            |
+   | plane square to a torus, two circles     | 20 µs  | 40 µs    | 35 – 65 µs            |
+   | sphere on a cylinder's axis, two circles | 20 µs  | 40 µs    | 34 – 65 µs            |
+   | torus on a cylinder's axis, two circles  | 20 µs  | 46 µs    | 36 – 67 µs            |
+   | plane across a cylinder, an ellipse      | 20 µs  | 103 µs   | 77 – 136 µs           |
+   | plane across a cone, an ellipse          | 20 µs  | 146 µs   | 99 – 196 µs           |
+   | plane and sphere, a circle               | 20 µs  | 144 µs   | 112 – 210 µs          |
+   | two spheres, a circle cut by a seam      | 20 µs  | 621 µs   | 506 – 950 µs          |
+   | a line through a torus, four points      | 5 µs   | 8.5 µs   | 6.2 – 10 µs           |
+   | perpendicular pipes                      | 5 ms   | 4.5 ms   | 3.9 – 6.8 ms          |
+   | two 8 x 8 bicubics, two loops            | 20 ms  | 11.2 ms  | 8.8 – 16.8 ms         |
+
+   The general path keeps its budgets, and goes past the pipes' in a slow run.
+   Seven closed forms are over 20 µs in every run, the four before them in a
+   slow one, and a line through a torus takes 6 to 10 µs, not 5. The slowest are
+   those whose curve has no exact image in a surface's (u, v): the image is
+   fitted, by a hundred cubics or more, to a twentieth of the tolerance (Ruling
+   45). CI's runner is 2 to 7 times slower. A Boolean of two primitives has some
+   20 pairs of faces, most of them planes, so its 50 ms stands.
+
+   Carried to later stages:
+   - *Stage 5, before it builds on this:* a review of Tasks 5 to 11, which
+     went without the second reader Tasks 1 to 4 had. The tests, the oracle
+     and the fuzzer stood in.
+   - *Stage 5, what a Boolean must do itself:* find the edges two faces share
+     where they lie side by side on one surface (Ruling 38); trim edges at
+     their ends, where a meeting is always a crossing (Ruling 11); and refuse
+     a Boolean whose faces coincide over a region a curve bounds, or find the
+     curve (Ruling 37).
+   - *Stage 5, two tubes that touch along a circle which changes sides:* the
+     place where a crossing branch runs through the circle should be a point
+     both end at. A Boolean of two overlapping pipes needs it.
+   - *Stage 5, `IntersectionCurve` edges:* a copy under a transform that is no
+     similarity turns one into a plain spline, which loses its surfaces, and
+     seam insertion does not take this kind of curve. Nothing makes such an
+     edge before stage 5.
+   - *Stage 5, nearest points on splines:* `NurbsSurface::locate` and
+     `NurbsCurve::closestPoint` can settle on a local minimum of the distance
+     on a strongly bent shape. The library projects from a place it knows; the
+     validator's pcurve measure, faceting and seam insertion do not, and will
+     meet such shapes once Booleans make them.
+   - *Stage 5, a spline copy at one tolerance exactly:* a line level along a
+     torus's top between 1 and 1.0002 tolerances from it takes the general
+     path to its ceiling when the torus is a spline (Ruling 44).
+   - *Stage 5, time:* a quintic through the second derivatives, which are
+     known, would take far fewer spans than the cubics the fits use now
+     (Ruling 45).
+   - *Stage 6:* tori whose tube reaches their axis; `Torus::invert` takes a
+     ring for granted.
 5. **Exact Booleans.** Face/face intersection into edges on both faces,
    splitting faces in parameter space, classifying pieces in, out or on, and
    sewing within tolerance; coincident faces (co-planar, co-cylindrical)

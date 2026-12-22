@@ -74,6 +74,14 @@ work, not "post-1.0".
   forms and the assistant are both refused a letter in use, and told the
   next free one.
 
+- **Exact kernel, stage 4: exact intersection.** The exact kernel's
+  intersection library (no user-visible change yet): the curves, points and
+  shared regions where two surfaces meet, in closed form for planes,
+  cylinders, cones, spheres and tori where one exists, and by marching for
+  every other pair, B-spline surfaces among them. The exact Booleans of stage
+  5 will be built on it. See
+  [the exact kernel spec](docs/superpowers/specs/2026-11-24-exact-kernel-design.md).
+
 - **Exact kernel, stage 3: exact construction.** A part built of
   primitives, extrusions, revolves and sheet-metal base flanges, each a new
   body, is exact: a cylinder is three faces, not 34, and a part's volume,
