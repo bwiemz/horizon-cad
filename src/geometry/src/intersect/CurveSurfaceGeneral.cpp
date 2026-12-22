@@ -67,7 +67,8 @@ namespace {
 using math::Vec2;
 using math::Vec3;
 
-/// The most pairs of a segment and a patch the subdivision looks at. A curve that crosses a
+/// The most pairs of a segment and a patch the subdivision looks at, for a call of its own (a
+/// surface's box edges share fewer: General.cpp). A curve that crosses a
 /// surface n times takes some 20 to 80 n pairs (a degree-9 curve of 2000 control points zig-zagging
 /// through a plane, 1995 times, takes 36 455 against a typed plane and 151 541 against a NURBS
 /// plane patch); past this the subdivision stops, keeps what it found, and says so. It bounds the
@@ -117,6 +118,22 @@ constexpr double kLyingCone = 0.7853981633974483;
 /// The grid of points of a patch (along u and along v) the nearest of which a projection onto a
 /// NURBS surface starts from.
 constexpr int kFootGrid = 5;
+/// A place where one parameter over its whole range moves the point by less than this part of what
+/// the other does is beside a pole.
+constexpr double kBesidePole = 1e-2;
+/// There a projection stopped short where the point stands aside of it by more than this part of
+/// the surface's size.
+constexpr double kStoppedShort = 1e-10;
+/// A projection takes a few steps; beside a needle's tip it creeps along for all it may. Every so
+/// many of one's steps are counted as a pair of the subdivision's, and a search of the whole
+/// surface as so many pairs.
+constexpr int kMostSteps = 100;
+constexpr int kStepsAPair = 16;
+constexpr long kPairsASearch = 16;
+/// Once the subdivision is done the curve's runs are looked at with what it left of its ceiling,
+/// and this many pairs' work at least. Past that a projection takes this many steps.
+constexpr long kLeastForRuns = 5000;
+constexpr int kStepsWhenSpent = 8;
 /// The highest degree taken: a NURBS's work per evaluation grows as its degree squared, and past
 /// this an input is hostile rather than a part's.
 constexpr int kMaxDegree = 32;
@@ -221,10 +238,10 @@ struct Measured {
 class General : public Classifier {
 public:
     General(const Curve3& c, Interval range, const Surface& s, const UvBox& box,
-            const math::ModelTolerance& tol, CurveSurfaceIntersection& out)
+            const math::ModelTolerance& tol, CurveSurfaceIntersection& out, long& pairsLeft)
         : Classifier(c, range, s, box, tol, out),
-          nurbs_(s.kind() == SurfaceKind::Nurbs ? dynamic_cast<const NurbsSurface*>(&s) : nullptr) {
-    }
+          nurbs_(s.kind() == SurfaceKind::Nurbs ? dynamic_cast<const NurbsSurface*>(&s) : nullptr),
+          pairsLeft_(pairsLeft) {}
 
     void run() {
         if (!validateRange() || !validateSurface() || !validateBox() || !validateOperands()) {
@@ -269,7 +286,13 @@ public:
         segs_.push_back(std::move(root));
         patches_.push_back(std::move(top));
         subdivide();
+        least_ = std::min(0L, pairsLeft_ - kLeastForRuns);
         classify(nodes(), true);
+        if (pairsLeft_ < least_) {
+            addProblem(out_.problem,
+                       "the search for the surface's nearest points reached its ceiling; where the "
+                       "curve runs beside the surface is roughly told");
+        }
     }
 
 private:
@@ -412,8 +435,7 @@ private:
             m.value = signedD ? *signedD : std::numeric_limits<double>::quiet_NaN();
             return m;
         }
-        const auto uv = nurbs_->project(p, hint.x, hint.y);
-        m.foot = {uv.first, uv.second};
+        m.foot = projected(p, hint);
         if (!std::isfinite(m.foot.x) || !std::isfinite(m.foot.y)) {
             m.value = std::numeric_limits<double>::quiet_NaN();
             return m;
@@ -461,13 +483,50 @@ private:
                 }
             }
         }
-        const auto uv = nurbs_->project(p, start.x, start.y);
-        return {uv.first, uv.second};
+        return projected(p, start);
+    }
+
+    /// The (u, v) of the NURBS's point nearest @p p, searched for from @p near.
+    Vec2 projected(const Vec3& p, const Vec2& near) const {
+        const bool spent = pairsLeft_ < least_;
+        int steps = spent ? kStepsWhenSpent : kMostSteps;
+        const auto uv = nurbs_->project(p, near.x, near.y, nullptr, &steps);
+        pairsLeft_ -= steps / kStepsAPair;
+        const Vec2 found{uv.first, uv.second};
+        if (!std::isfinite(found.x) || !std::isfinite(found.y)) return found;
+        const SurfaceDerivatives d = s_.derivatives(found.x, found.y);
+        const double alongU = d.du.length() * (s_.uRange().max - s_.uRange().min);
+        const double alongV = d.dv.length() * (s_.vRange().max - s_.vRange().min);
+        if (spent || std::min(alongU, alongV) > kBesidePole * std::max(alongU, alongV)) {
+            return found;
+        }
+        // Beside a pole the search cannot turn, and may have stopped short: from everywhere, then,
+        // unless what is left is square to the surface.
+        const Vec3 left = p - d.point;
+        const Vec3 n = d.du.cross(d.dv);
+        const double most = kStoppedShort * std::max(alongU, alongV);
+        if (left.length() <= most ||
+            (n.length() > 0.0 && (left - n * (left.dot(n) / n.dot(n))).length() <= most)) {
+            return found;
+        }
+        pairsLeft_ -= kPairsASearch;
+        const Vec2 anywhere = s_.invert(p);
+        if (!std::isfinite(anywhere.x) || !std::isfinite(anywhere.y)) return found;
+        const double off = (s_.evaluate(anywhere.x, anywhere.y) - p).length();
+        return off < (d.point - p).length() ? anywhere : found;
     }
 
     double sd(double t) const override {
         if (nurbs_ == nullptr) return separation(t, {}).value;
         return separation(t, hintFor(t)).value;
+    }
+
+    /// Counts the searches it takes; past the ceiling an overlap is not looked at.
+    void overlap(double a, double b, double tolerance) override {
+        if (pairsLeft_ < least_) return;
+        const long before = placer_.searches();
+        Classifier::overlap(a, b, tolerance);
+        pairsLeft_ -= kPairsASearch * (placer_.searches() - before);
     }
 
     Vec2 footOf(double t) const override {
@@ -528,19 +587,12 @@ private:
         if (patches_[i].child[0] < 0) {
             const Patch& p = patches_[i].patch;
             const bool alongV = patches_[i].alongV;
-            UvBox lo = p.box;
-            UvBox hi = p.box;
-            if (alongV) {
-                const double mid = 0.5 * (p.box.v.min + p.box.v.max);
-                lo.v.max = mid;
-                hi.v.min = mid;
-            } else {
-                const double mid = 0.5 * (p.box.u.min + p.box.u.max);
-                lo.u.max = mid;
-                hi.u.min = mid;
-            }
-            PatchNode a = patchNode(patchOf(p, lo), patches_[i].depth + 1);
-            PatchNode b = patchNode(patchOf(p, hi), patches_[i].depth + 1);
+            const Interval& r = alongV ? p.box.v : p.box.u;
+            const double at = alongV ? splitPoint(r, p.net->knotsV(), p.net->degreeV())
+                                     : splitPoint(r, p.net->knotsU(), p.net->degreeU());
+            std::pair<Patch, Patch> cut = halves(p, alongV, at);
+            PatchNode a = patchNode(std::move(cut.first), patches_[i].depth + 1);
+            PatchNode b = patchNode(std::move(cut.second), patches_[i].depth + 1);
             patches_.push_back(std::move(a));
             patches_[i].child[0] = static_cast<int>(patches_.size()) - 1;
             patches_.push_back(std::move(b));
@@ -559,15 +611,15 @@ private:
 
     void subdivide() {
         std::vector<Task> stack{Task{}};
-        long pairs = 0;
+        const long most = pairsLeft_;
         bool brokenPiece = false;
         bool tooDeep = false;
         while (!stack.empty()) {
             const Task task = stack.back();
             stack.pop_back();
-            if (++pairs > kMaxPairs) {
+            if (--pairsLeft_ < 0) {
                 addProblem(out_.problem,
-                           "the subdivision reached its ceiling of " + std::to_string(kMaxPairs) +
+                           "the subdivision reached its ceiling of " + std::to_string(most) +
                                " pairs at t = " + std::to_string(segs_[task.seg].seg.range.min) +
                                "; what it found before is kept, the rest of the curve is not "
                                "searched");
@@ -986,6 +1038,10 @@ private:
     }
 
     const NurbsSurface* nurbs_;
+    /// How many more pairs the subdivision may look at; the caller's. A long projection counts too.
+    long& pairsLeft_;
+    /// Below this many pairs left, its work is cut short.
+    long least_ = 0;
     /// Where the surface is searched: as far as it extends near the curve (searchDomain).
     UvBox domain_;
     /// The model's resolution: the tolerance, or the operands' rounding where that is larger.
@@ -1000,8 +1056,10 @@ private:
 }  // namespace
 
 void intersectGeneral(const Curve3& c, Interval range, const Surface& s, const UvBox& box,
-                      const math::ModelTolerance& tol, CurveSurfaceIntersection& out) {
-    General(c, range, s, box, tol, out).run();
+                      const math::ModelTolerance& tol, CurveSurfaceIntersection& out,
+                      long* pairsLeft) {
+    long own = kMaxPairs;
+    General(c, range, s, box, tol, out, pairsLeft != nullptr ? *pairsLeft : own).run();
 }
 
 }  // namespace hz::geo::intersect::detail

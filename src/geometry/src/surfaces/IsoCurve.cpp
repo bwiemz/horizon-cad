@@ -66,7 +66,9 @@ Curve coneIso(const Cone& s, bool alongV, double fixed) {
     }
     const double term = fixed * slope;
     const double rho = snapped(s.radius() + term, std::max(std::abs(s.radius()), std::abs(term)));
-    return circle(f.origin + f.z * (fixed * s.axialScale()), f.x, f.y, rho);
+    // Past the apex the parallel at u is half a turn round.
+    const double side = rho < 0.0 ? -1.0 : 1.0;
+    return circle(f.origin + f.z * (fixed * s.axialScale()), f.x * side, f.y * side, std::abs(rho));
 }
 
 Curve sphereIso(const Sphere& s, bool alongV, double fixed) {

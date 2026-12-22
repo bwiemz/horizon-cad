@@ -1040,9 +1040,11 @@ jobs:
             ninja-build \
             pkg-config ${{ env.EXTRA_PACKAGES }}
 
+      # Optimised a little: ten times the inputs a minute, and the geometry kernel's
+      # hardest, a few tenths of a second in a release build, within the time allowed.
       - name: Configure with Clang, libFuzzer and ASan + UBSan
         run: >
-          cmake --preset linux-debug -B build/fuzz
+          cmake --preset linux-debug -B build/fuzz "-DCMAKE_CXX_FLAGS_DEBUG=-g -O1"
           -DCMAKE_C_COMPILER=clang-15 -DCMAKE_CXX_COMPILER=clang++-15
           -DHZ_BUILD_FUZZERS=ON -DHZ_ENABLE_SANITIZERS=ON -DHZ_WARNINGS_AS_ERRORS=OFF
 
@@ -1051,6 +1053,7 @@ jobs:
           cmake --build build/fuzz --config Debug --target
           hz_fuzz_native_json hz_fuzz_step hz_fuzz_dxf hz_fuzz_expression
           hz_fuzz_binary hz_fuzz_plugin_manifest hz_fuzz_pdm hz_fuzz_triangulate
+          hz_fuzz_intersect
 
       # A minute each, from the committed seeds. A crash leaves its input in
       # fuzz-artifacts/, kept below: add it to the target's corpus directory
@@ -1060,7 +1063,8 @@ jobs:
           mkdir -p fuzz-artifacts
           status=0
           for pair in native_json:native step:step dxf:dxf expression:expression \
-                      binary:binary plugin_manifest:plugin pdm:pdm triangulate:triangulate; do
+                      binary:binary plugin_manifest:plugin pdm:pdm triangulate:triangulate \
+                      intersect:intersect; do
             target=${pair%%:*}
             corpus=${pair#*:}
             work="fuzz-work/${target}"

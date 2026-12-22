@@ -225,8 +225,11 @@ std::vector<PolynomialRoot> rootsIn(std::span<const double> coefficients, double
     const auto vanishesAt = [&](double x) {
         return std::abs(evaluate(p, x)) <= rel * magnitude(p, x);
     };
+    // A root is known to about kSameRoot, and at zero the derivative's terms are no larger than it
+    // is: they are measured as far off as that.
+    const double scale = std::max({1.0, std::abs(lo), std::abs(hi)});
     const auto isMultiple = [&](double x) {
-        return std::abs(evaluate(dp, x)) <= rel * magnitude(dp, x);
+        return std::abs(evaluate(dp, x)) <= rel * magnitude(dp, std::abs(x) + kSameRoot * scale);
     };
 
     if (lo == hi) {
@@ -278,9 +281,20 @@ std::vector<PolynomialRoot> rootsIn(std::span<const double> coefficients, double
         stack.pop_back();
         ++visited;
         const int changes = signChanges(cur.b);
-        if (changes == 0) continue;  // the convex hull excludes a root
         const double xa = lo + (hi - lo) * cur.ta;
         const double xb = lo + (hi - lo) * cur.tb;
+        if (changes == 0) {
+            // The convex hull excludes a root, but beside a triple one, a hair to one side of a
+            // split, the coefficients are less than their rounding: the polynomial's own values at
+            // the ends say whether it passes zero between them.
+            const double fb = evaluate(p, xb);
+            if (signOf(evaluate(p, xa)) * signOf(fb) < 0) {
+                found.push_back({polish(p, dp, xa, xb), false});
+            } else if (fb == 0.0) {
+                found.push_back({xb, false});
+            }
+            continue;
+        }
         if (changes == 1) {
             const double fa = evaluate(p, xa);
             const double fb = evaluate(p, xb);
@@ -304,7 +318,6 @@ std::vector<PolynomialRoot> rootsIn(std::span<const double> coefficients, double
 
     std::sort(found.begin(), found.end(),
               [](const PolynomialRoot& l, const PolynomialRoot& r) { return l.x < r.x; });
-    const double scale = std::max({1.0, std::abs(lo), std::abs(hi)});
     for (const PolynomialRoot& r : found) {
         if (r.x < lo || r.x > hi) continue;
         if (!result.empty() && r.x - result.back().x <= kSameRoot * scale) {

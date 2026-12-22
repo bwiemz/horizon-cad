@@ -43,6 +43,9 @@ constexpr int kFoldedTurns = 2;
 /// A run that comes no deeper into the band than this fraction of the tolerance is a touching at
 /// the band's edge for the plateau: its depth is too small to tell a plateau by.
 constexpr double kFlatHeadroom = 1.0 / 16.0;
+/// A run no longer than this many tolerances is a point, whatever the separation does over it: a
+/// curve that crosses at 15 degrees is in the band as long.
+constexpr double kLeastOverlap = 8.0;
 /// Samples of the separation over a run's stretch in the band, for its plateau and its wiggles.
 constexpr int kRunSamples = 129;
 /// The closed forms' touching point is a critical point of the implicit equation's polynomial,
@@ -55,6 +58,9 @@ constexpr double kSlopeRounding = 64.0 * std::numeric_limits<double>::epsilon();
 /// The secant's second point, relative to 1 + |t|, and its most rounds.
 constexpr double kSecantStart = 1e-7;
 constexpr int kPolishRounds = 20;
+/// Beside a closed form's node that reads this part of the tolerance or more, and not past it, the
+/// separation may peak past it.
+constexpr double kNearlyPast = 0.5;
 /// Whether a touching's extremum can be placed (Ruling 21: one decision, both paths'). The root
 /// of the separation's slope is uncertain by the slope's rounding over its derivative (the
 /// separation's second derivative): placed where that, in space, is within this fraction of the
@@ -155,21 +161,45 @@ bool TouchingRule::validateRange() {
 // --- Classifier: the touching rule -----------------------------------------------------------
 
 double TouchingRule::crossing(double a, double b, double va) const {
-    double lo = a;
-    double hi = b;
-    const bool lowNegative = va < 0.0;
-    for (int i = 0; i < kBisectionRounds; ++i) {
-        const double mid = 0.5 * (lo + hi);
-        if (mid <= lo || mid >= hi) break;
-        const double v = sd(mid);
-        if (v == 0.0) return mid;
-        if ((v < 0.0) == lowNegative) {
-            lo = mid;
-        } else {
-            hi = mid;
+    // The bracket is narrowed to two parameters side by side, where bisection alone would end, but
+    // by the secant through its ends' values (Illinois's rule: an end that stays twice counts for
+    // half its value, so that it moves too), each step kept clear of the ends by a few roundings,
+    // so that one from an end on the root passes it. One round in three halves: that bounds the
+    // work where the secant does badly.
+    constexpr int kHalvingEvery = 3;
+    constexpr double kClearOfEnd = 4.0 * std::numeric_limits<double>::epsilon();
+    struct End {
+        double t = 0.0;
+        double value = 0.0;
+        double weight = 1.0;
+    };
+    End lo{a, sd(a)};
+    End hi{b, sd(b)};
+    const bool lowNegative = va < 0.0;  // va may be the side alone
+    int stayed = 0;                     // the end that stayed last: 1 for hi, -1 for lo
+    for (int i = 1; i <= kHalvingEvery * kBisectionRounds; ++i) {
+        const double mid = 0.5 * (lo.t + hi.t);
+        if (mid <= lo.t || mid >= hi.t) break;
+        double t = mid;
+        const double clear = kClearOfEnd * std::max(std::abs(lo.t), std::abs(hi.t));
+        if (i % kHalvingEvery != 0 && hi.t - lo.t > 2.0 * clear) {
+            const double low = lo.value * lo.weight;
+            const double secant = lo.t + (hi.t - lo.t) * (low / (low - hi.value * hi.weight));
+            if (secant >= lo.t && secant <= hi.t) {
+                t = std::clamp(secant, lo.t + clear, hi.t - clear);
+            }
         }
+        const double v = sd(t);
+        if (v == 0.0) return t;
+        const bool low = (v < 0.0) == lowNegative;
+        End& moves = low ? lo : hi;
+        End& stays = low ? hi : lo;
+        const int side = low ? 1 : -1;
+        if (stayed == side) stays.weight *= 0.5;
+        stayed = side;
+        moves = {t, v, 1.0};
     }
-    return std::abs(sd(lo)) <= std::abs(sd(hi)) ? lo : hi;
+    return std::abs(lo.value) <= std::abs(hi.value) ? lo.t : hi.t;
 }
 
 double TouchingRule::bandEdge(double deep, double shallow, double* outside) const {
@@ -205,6 +235,8 @@ bool TouchingRule::flatStretch(double before, double first, double last, double 
     std::vector<double> along(kRunSamples);
     double least = std::numeric_limits<double>::infinity();
     double scale = 1.0;
+    double length = 0.0;
+    Vec3 from;
     worst = 0.0;
     for (int i = 0; i < kRunSamples; ++i) {
         const double t = a + (b - a) * i / (kRunSamples - 1);
@@ -215,8 +247,10 @@ bool TouchingRule::flatStretch(double before, double first, double last, double 
         worst = std::max(worst, std::abs(v));
         const Vec3 p = c_.evaluate(t);
         scale = std::max({scale, 1.0 + std::abs(p.x), 1.0 + std::abs(p.y), 1.0 + std::abs(p.z)});
+        if (i > 0) length += (p - from).length();
+        from = p;
     }
-    if (worst > tol_.linear) return false;
+    if (worst > tol_.linear || length <= kLeastOverlap * tol_.linear) return false;
     // The plateau.
     const double depth = tol_.linear - least;
     if (depth >= kFlatHeadroom * tol_.linear) {
@@ -413,6 +447,35 @@ double TouchingRule::polished(double t, double lo, double hi) const {
         if (!std::isfinite(fb) || std::abs(fb) <= kSlopeRounding || b == a) break;
     }
     return std::isfinite(fb) && std::abs(fb) <= 0.5 * std::abs(f0) && b > lo && b < hi ? b : t;
+}
+
+void TouchingRule::addPeaks(std::vector<Node>& nodes) const {
+    const auto nearlyPast = [&](const Node& n) {
+        const double off = std::abs(n.value);
+        return off <= tol_.linear && off >= kNearlyPast * tol_.linear;
+    };
+    std::vector<Node> out;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        out.push_back(nodes[i]);
+        if (i + 1 == nodes.size()) break;
+        const Node& a = nodes[i];
+        const Node& b = nodes[i + 1];
+        const bool first = nearlyPast(a);
+        if (!first && !nearlyPast(b)) continue;
+        const double side = (first ? a : b).value < 0.0 ? -1.0 : 1.0;
+        // It rises from the one and falls to the other: the peak is where the slope passes zero.
+        if (!(side * slope(a.t) > 0.0) || !(side * slope(b.t) < 0.0)) continue;
+        double lo = a.t;
+        double hi = b.t;
+        for (int k = 0; k < kBisectionRounds; ++k) {
+            const double mid = 0.5 * (lo + hi);
+            if (mid <= lo || mid >= hi) break;
+            (side * slope(mid) > 0.0 ? lo : hi) = mid;
+        }
+        const Node peak{lo, sd(lo)};
+        if (side * peak.value > tol_.linear) out.push_back(peak);
+    }
+    nodes = std::move(out);
 }
 
 void TouchingRule::closedRuns(const std::vector<Node>& nodes, const std::vector<char>& band,

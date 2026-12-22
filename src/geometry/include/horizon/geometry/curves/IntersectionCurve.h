@@ -1,21 +1,27 @@
 #pragma once
 
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/math/Vec3.h"
 
 namespace hz::geo {
 
 /// A curve where two surfaces meet, found by fitting rather than by a closed form: a NURBS fit
 /// that keeps the two surfaces it came from and its course on each.
 ///
-/// As a Curve3 it is its fit: evaluate(), derivatives(), range(), toNurbs() and
-/// closestParameter() are the fit's (kind() is CurveKind::Intersection, not Nurbs, so code that
-/// treats NURBS curves as the kernel's own B-splines does not mistake it for one). What it adds
-/// is the surfaces, and refined(): the exact point of both surfaces that the fit approximates.
+/// As a Curve3 it is its fit: evaluate(), derivatives(), range() and toNurbs() are the fit's
+/// (kind() is CurveKind::Intersection, not Nurbs, so code that treats NURBS curves as the kernel's
+/// own B-splines does not mistake it for one). closestParameter() is searched for from the fit's
+/// knots, which lie closer together where the curve bends more: the fit's own search looks at 21
+/// places however long the curve is, and missed the nearer of two turns of one that comes back
+/// beside itself. What it adds is the surfaces, and refined(): the exact point of both surfaces
+/// that the fit approximates.
 ///
 /// The two pcurves are parametrised by the fit's own parameter t: pcurveA()->evaluate(t) is the
 /// (u, v) on surfaceA() of the fit's point at t.
@@ -55,12 +61,17 @@ public:
     std::shared_ptr<NurbsCurve> toNurbs(double t0, double t1) const override;
 
 private:
+    /// The parameter in [@p lo, @p hi] of the fit's point nearest @p point, from @p t.
+    double nearestBetween(const math::Vec3& point, double lo, double t, double hi) const;
+
     std::shared_ptr<const Surface> a_;
     std::shared_ptr<const Surface> b_;
     std::shared_ptr<const NurbsCurve> fit_;
     std::shared_ptr<const Curve2D> onA_;
     std::shared_ptr<const Curve2D> onB_;
     double tolerance_;
+    /// The fit at its knots, in order: where closestParameter() starts.
+    std::vector<std::pair<double, math::Vec3>> knots_;
 };
 
 }  // namespace hz::geo

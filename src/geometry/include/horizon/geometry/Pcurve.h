@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -86,6 +87,11 @@ struct Pcurve {
 /// range along a direction that closes, as the search's is.
 Pcurve pcurveOn(const Surface& surface, const Curve3& curve, double t0, double t1, double tolerance,
                 double standOffLimit = 0.0, const math::Vec2* startNear = nullptr);
+
+/// The exact 2D curve pcurveOn gives a curve that is a closed form on its surface, and nothing
+/// where it has none or stands more than @p tolerance off it: for a caller with a fit of its own.
+std::optional<Pcurve> exactPcurveOn(const Surface& surface, const Curve3& curve, double t0,
+                                    double t1, double tolerance);
 
 /// The largest of a gap sampled along a curve and of its peaks between the samples: how pcurveOn
 /// and the exact validator find a gap's peak, so that a tolerance grown to what the one measures

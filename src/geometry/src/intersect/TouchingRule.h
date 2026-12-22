@@ -121,6 +121,13 @@ protected:
     /// @p general, the general path's runs (generalRuns).
     void classify(const std::vector<Node>& nodes, bool general);
 
+    /// Adds to a closed form's nodes the separation's own peak beside one that reads just within
+    /// the tolerance, where it is past it. The nodes are critical points of the surface's equation,
+    /// which on a cone or a torus are not quite the separation's: where the separation is flat they
+    /// read short of the peak, and a dip just past the tolerance would have no node outside it, to
+    /// be called a touching or an overlap that stands too far off.
+    void addPeaks(std::vector<Node>& nodes) const;
+
     /// A closed form whose polynomial came out as rounding all along: the curve lies on the other
     /// operand, an overlap of the whole range where its separation at kConfirmSamples places
     /// confirms it; else @p lost is the problem.

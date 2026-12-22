@@ -217,4 +217,45 @@ CurveCurveIntersection intersect(const Curve3& a, Interval ra, const Curve3& b, 
 CurveCurveIntersection intersect2d(const Curve2D& a, Interval ra, const Curve2D& b, Interval rb,
                                    double tolerance, const Options& options = {});
 
+/// Two surfaces over their boxes: the curves they meet in, the points they touch or cross at, and
+/// where they are one surface. A box is closed and finite, at most a period wide in a periodic
+/// direction, where it may start anywhere; every (u, v) given lies in it, in its own window, or
+/// past its edge by less than the tolerance.
+///
+/// Each branch is one curve inside both boxes. It ends at a box's edge, at a seam or a pole it
+/// passes (where its (u, v) on that surface jumps), at a corner line of a NURBS surface (a knot
+/// repeated as often as its degree), where the next branch begins and no point is given, or at a
+/// point where branches cross, which @c startPoint and @c endPoint name and it meets exactly; one
+/// that comes back to where it started without any of these is closed, once round. A crossing
+/// branch runs along n_A x n_B, n = du x dv of each surface (not a face's sense). Its pcurves share
+/// its parameter or are the exact 2D form, and its @c tolerance is the farthest it and they were
+/// measured to stand from either surface. The points are those where branches cross and those where
+/// the surfaces touch and part. A curve that meets a box at one place of its edge only is not
+/// given.
+///
+/// Where the surfaces come within @p tol.linear of one another without crossing, or cross and come
+/// back without standing farther apart than that, they touch: at one point (the separation's
+/// extremum), or along one curve midway between them, where the separation is level along it. A
+/// touching branch has no direction. A stretch of near touching past whose end the surfaces pass
+/// through one another is a crossing, unless more than half of it is level.
+/// Where they lie within @p tol.linear of one another over an area they are one surface: an
+/// overlap for each connected part of the boxes' common region, by its bounds. Such a region that
+/// a curve bounds, rather than the boxes' edges, is refused.
+///
+/// In closed form: a plane with a plane, a cylinder, a cone, a sphere, and a torus square to it or
+/// with its axis in it; surfaces of revolution about one axis; two spheres; parallel cylinders;
+/// and two of one kind that are one surface. The curves are then a line, a circle, an ellipse, or
+/// a parabola's, a hyperbola's or a very long ellipse's exact rational arcs. Every other pair, and
+/// every pair under Options::closedForms = false, takes the general path: subdivision until each
+/// pair of cells is apart or holds one nearly straight arc or one known contact, then marching on
+/// the true surfaces, each branch an IntersectionCurve. The same inputs give the same results in
+/// the same order.
+///
+/// Work is bounded: a ceiling reached sets @c problem and keeps what was found. A torus whose tube
+/// reaches its axis, a cylinder or a sphere of negative radius, and a box not finite, empty or
+/// wider than a period are refused. Nothing throws.
+SurfaceIntersection intersect(std::shared_ptr<const Surface> a, const UvBox& boxA,
+                              std::shared_ptr<const Surface> b, const UvBox& boxB,
+                              const math::ModelTolerance& tol, const Options& options = {});
+
 }  // namespace hz::geo::intersect

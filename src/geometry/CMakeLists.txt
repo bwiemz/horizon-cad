@@ -20,12 +20,26 @@ add_library(hz_geometry STATIC
     src/curves/IntersectionCurve.cpp
     src/intersect/Implicit.cpp
     src/intersect/CurveSurface.cpp
+    src/intersect/Apex.cpp
     src/intersect/Bounds.cpp
     src/intersect/CurveSurfaceGeneral.cpp
     src/intersect/TouchingRule.cpp
     src/intersect/CurveCurve.cpp
     src/intersect/CurveCurveGeneral.cpp
     src/intersect/ClosedCurve.cpp
+    src/intersect/SurfaceSurface.cpp
+    src/intersect/Clip.cpp
+    src/intersect/Conic.cpp
+    src/intersect/PlaneWith.cpp
+    src/intersect/Coaxial.cpp
+    src/intersect/Fit.cpp
+    src/intersect/General.cpp
+    src/intersect/March.cpp
+    src/intersect/SharedRegion.cpp
+    src/intersect/Side.cpp
+    src/intersect/Singular.cpp
+    src/intersect/Touching.cpp
+    src/intersect/Subdivide.cpp
 )
 
 target_include_directories(hz_geometry

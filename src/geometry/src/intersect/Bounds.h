@@ -69,8 +69,13 @@ Segment segmentOf(const Curve3& c, Interval range);
 /// net where that keeps the curve's own parameter (a NURBS curve, an intersection curve's fit), so
 /// that a long curve is not cut from the whole again at each level; from the curve otherwise.
 Segment segmentOf(const Segment& parent, Interval range);
-/// The two halves of @p parent, at the middle of its range: segmentOf each, the net cut once for
-/// both where it keeps the curve's parameter (every knot inserted on one buffer, rather than a
+/// Where to split @p r in two, of a net of @p degree whose knots are @p knots: at a knot where it
+/// may have a corner, and with none left at its middle, but on a knot that is near that. One a
+/// rounding away would leave a span of no size, whose control points differ by rounding and say
+/// nothing of which way the net runs.
+double splitPoint(const Interval& r, const std::vector<double>& knots, int degree);
+/// The two halves of @p parent, at the splitPoint of its range: segmentOf each, the net cut once
+/// for both where it keeps the curve's parameter (every knot inserted on one buffer, rather than a
 /// copy of the net per knot as cutting each half by toNurbs would make).
 std::pair<Segment, Segment> halves(const Segment& parent);
 
@@ -80,6 +85,9 @@ Patch patchOf(const Surface& s, const UvBox& box);
 /// net where that keeps the surface's own parameters (a NURBS surface), from the surface
 /// otherwise.
 Patch patchOf(const Patch& parent, const UvBox& box);
+/// The two parts of @p parent either side of u = @p at, or v (@p alongV), strictly inside its box:
+/// patchOf each, the net cut once for both where it keeps the surface's parameters.
+std::pair<Patch, Patch> halves(const Patch& parent, bool alongV, double at);
 
 /// The patch's normal cone, from its net (what patchOf stores in it); the whole sphere for a
 /// patch with no net.

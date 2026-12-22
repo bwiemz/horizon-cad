@@ -482,7 +482,7 @@ SurfacePoint NurbsSurface::evaluateWithDerivatives(double u, double v) const {
 }
 
 std::pair<double, double> NurbsSurface::project(const math::Vec3& point, double u, double v,
-                                                const SurfacePoint* at) const {
+                                                const SurfacePoint* at, int* steps) const {
     const double u0 = uMin(), u1 = uMax();
     const double v0 = vMin(), v1 = vMax();
     // Round a seam, or stopped at an edge.
@@ -514,7 +514,9 @@ std::pair<double, double> NurbsSurface::project(const math::Vec3& point, double 
         if (t + d < lo && t > lo) alpha = std::min(alpha, 0.5 * (t - lo) / -d);
         if (t + d > hi && t < hi) alpha = std::min(alpha, 0.5 * (hi - t) / d);
     };
-    for (int iter = 0; iter < 100; ++iter) {
+    const int most = steps != nullptr ? *steps : 100;
+    for (int iter = 0; iter < most; ++iter) {
+        if (steps != nullptr) *steps = iter + 1;
         const SurfacePoint s = iter == 0 && at != nullptr ? *at : evaluateWithDerivatives(u, v);
         const math::Vec3 r = s.point - point;
         // Gauss-Newton on |S - point|^2, damped a little so a pole (where
@@ -535,28 +537,33 @@ std::pair<double, double> NurbsSurface::project(const math::Vec3& point, double 
         shorten(v, dv, v0, v1, m_closedV, alphaV);
         du *= alphaU;
         dv *= alphaV;
+        const double uWas = u;
+        const double vWas = v;
+        u = keep(u + du, u0, u1, m_closedU);
+        v = keep(v + dv, v0, v1, m_closedV);
         // Still by the step, not by where it lands: on a seam a step of
-        // 1e-17 lands a period away. Still too where the surface is regular
-        // and the step moves the point by no more than rounding makes of the
-        // gap it is taken from (a few units in the last place of the points
-        // it is computed from): a step that small is rounding's, and the
-        // search would only wander in rounding's width after it, its point no
-        // nearer. Far from the origin that width is above the step in u and v
-        // above (a quarter of a rational circle's span, its speed changing at
-        // the knot, was crossed back and forth all 100 steps), and the search
-        // stops there. Near a pole or an apex, where one direction's speed
-        // vanishes beside the other's, a step moves the point by far more
-        // than its first order says, and the step in u and v decides alone.
+        // 1e-17 lands a period away. An edge holds a step that leads out of
+        // it: what is left of it counts (held in one direction, the other in
+        // rounding's width, the search took all 100 steps). Still too where
+        // the surface is regular and the step moves the point by no more than
+        // rounding makes of the gap it is taken from (a few units in the last
+        // place of the points it is computed from): a step that small is
+        // rounding's, and the search would only wander in rounding's width
+        // after it, its point no nearer. Far from the origin that width is
+        // above the step in u and v above (a quarter of a rational circle's
+        // span, its speed changing at the knot, was crossed back and forth all
+        // 100 steps), and the search stops there. Near a pole or an apex,
+        // where one direction's speed vanishes beside the other's, a step
+        // moves the point by far more than its first order says, and the step
+        // in u and v decides alone.
+        if (!m_closedU) du = u - uWas;
+        if (!m_closedV) dv = v - vWas;
         const bool regular = s.du.cross(s.dv).length() > kRegular * (a + c);
         const double moved = (s.du * du + s.dv * dv).length();
         const double rounding = kStepUlps * std::numeric_limits<double>::epsilon() *
                                 (s.point.length() + point.length());
-        const bool still =
-            (std::abs(du) <= 1e-15 * (u1 - u0) && std::abs(dv) <= 1e-15 * (v1 - v0)) ||
-            (regular && moved <= rounding);
-        u = keep(u + du, u0, u1, m_closedU);
-        v = keep(v + dv, v0, v1, m_closedV);
-        if (still) break;
+        if (std::abs(du) <= 1e-15 * (u1 - u0) && std::abs(dv) <= 1e-15 * (v1 - v0)) break;
+        if (regular && moved <= rounding) break;
     }
     return {u, v};
 }
@@ -662,7 +669,7 @@ void basisAndSecondDerivatives(const std::vector<double>& knots, int span, int p
     }
     const int top = std::min(2, p);
     for (int r = 0; r <= p; ++r) {
-        double a[2][3];
+        double a[2][3] = {};
         int s1 = 0;
         int s2 = 1;
         a[0][0] = 1.0;
@@ -719,10 +726,30 @@ SurfaceDerivatives NurbsSurface::derivatives(double u, double v) const {
     }
     u = std::clamp(u, uMin(), uMax());
     v = std::clamp(v, vMin(), vMax());
+    double w = 0.0;
+    return onSpan(findSpan(m_knotsU, controlPointCountU(), m_degreeU, u),
+                  findSpan(m_knotsV, controlPointCountV(), m_degreeV, v), u, v, w);
+}
+
+std::optional<SurfaceDerivatives> NurbsSurface::continued(double u, double v) const {
+    if (m_degreeU >= kMaxOrder || m_degreeV >= kMaxOrder) return std::nullopt;
+    if (m_closedU) u = roundTheSeam(u, uMin(), uMax(), m_closedU);
+    if (m_closedV) v = roundTheSeam(v, vMin(), vMax(), m_closedV);
+    const double inU = std::clamp(u, uMin(), uMax());
+    const double inV = std::clamp(v, vMin(), vMax());
+    double w = 0.0;
+    const SurfaceDerivatives d =
+        onSpan(findSpan(m_knotsU, controlPointCountU(), m_degreeU, inU),
+               findSpan(m_knotsV, controlPointCountV(), m_degreeV, inV), u, v, w);
+    // The weights of a rational surface may pass through nothing out there.
+    if (!(w > 0.0)) return std::nullopt;
+    return d;
+}
+
+SurfaceDerivatives NurbsSurface::onSpan(int spanU, int spanV, double u, double v,
+                                        double& weightOut) const {
     const int p = m_degreeU;
     const int q = m_degreeV;
-    const int spanU = findSpan(m_knotsU, controlPointCountU(), p, u);
-    const int spanV = findSpan(m_knotsV, controlPointCountV(), q, v);
     double nu[kMaxOrder], dnu[kMaxOrder], ddnu[kMaxOrder];
     double nv[kMaxOrder], dnv[kMaxOrder], ddnv[kMaxOrder];
     basisAndSecondDerivatives(m_knotsU, spanU, p, u, nu, dnu, ddnu);
@@ -758,6 +785,7 @@ SurfaceDerivatives NurbsSurface::derivatives(double u, double v) const {
             wvv += weight * bvv;
         }
     }
+    weightOut = w;
     const double inv = 1.0 / w;
     const math::Vec3 s = a * inv;
     const math::Vec3 su = (au - s * wu) * inv;

@@ -26,8 +26,9 @@ struct PolynomialRoot {
 /// as one root, @c multiple, if the polynomial vanishes at it within @p tolerance.
 ///
 /// @p tolerance is relative: a value counts as zero when it is within @p tolerance of the
-/// magnitude of the terms that make it (sum |a_i| |x|^i). It decides @c multiple and whether a
-/// near-double root is a root. @p zero, when given, is set true exactly when every coefficient
+/// magnitude of the terms that make it (sum |a_i| |x|^i; for the derivative's, at the farthest the
+/// root may stand from x by rounding). It decides @c multiple and whether a near-double root is a
+/// root. @p zero, when given, is set true exactly when every coefficient
 /// is zero (the polynomial is zero everywhere: no roots are returned); a caller that has
 /// rounding in its coefficients decides that itself, and passes the polynomial cleaned.
 ///
