@@ -75,6 +75,12 @@ constexpr double kDifferenceRounding = 8.0 * std::numeric_limits<double>::epsilo
 /// product of factors (an analytic surface's weights are a u factor times a v factor, and
 /// w_{i+1,j} / w_ij then differs between columns by the rounding of the products only).
 constexpr double kWeightRounding = 1e-12;
+/// How near the middle of a range, in its length, a knot takes the split: no piece is then left
+/// with a span much shorter than itself but where a box starts beside a knot.
+constexpr double kNearKnot = 1e-2;
+/// A net's first or last span is no longer than this, in the larger of its parameters: a box's
+/// edge meant to lie on a knot, and beside it by rounding.
+constexpr double kNoSpan = 1e-13;
 
 bool finite(const Vec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
@@ -429,6 +435,32 @@ bool splitNet(const NurbsSurface& s, bool alongV, double at, std::shared_ptr<Nur
     return true;
 }
 
+/// @p r without a span of no size at either end, where @p knots are its net's. What is left out
+/// is smaller than the rounding every bound allows for, and its control points, that far apart,
+/// would say the net runs any way at all.
+Interval withoutSlivers(Interval r, const std::vector<double>& knots) {
+    const double no = kNoSpan * std::max(std::abs(r.min), std::abs(r.max));
+    const auto first = std::upper_bound(knots.begin(), knots.end(), r.min);
+    const auto last = std::lower_bound(knots.begin(), knots.end(), r.max);
+    if (first == knots.end() || last == knots.begin()) return r;
+    const Interval inner{*first - r.min <= no ? *first : r.min,
+                         r.max - *(last - 1) <= no ? *(last - 1) : r.max};
+    return inner.max - inner.min > no ? inner : r;
+}
+
+std::shared_ptr<NurbsSurface> withoutSlivers(std::shared_ptr<NurbsSurface> net) {
+    std::shared_ptr<NurbsSurface> lo;
+    std::shared_ptr<NurbsSurface> hi;
+    for (const bool alongV : {false, true}) {
+        const Interval whole =
+            alongV ? Interval{net->vMin(), net->vMax()} : Interval{net->uMin(), net->uMax()};
+        const Interval inner = withoutSlivers(whole, alongV ? net->knotsV() : net->knotsU());
+        if (inner.min > whole.min && splitNet(*net, alongV, inner.min, lo, hi)) net = hi;
+        if (inner.max < whole.max && splitNet(*net, alongV, inner.max, lo, hi)) net = lo;
+    }
+    return net;
+}
+
 }  // namespace
 
 Segment segmentOf(const Curve3& c, Interval range) {
@@ -459,11 +491,26 @@ Segment segmentOf(const Segment& parent, Interval range) {
     return s;
 }
 
+double splitPoint(const Interval& r, const std::vector<double>& knots) {
+    const double mid = 0.5 * (r.min + r.max);
+    const auto above = std::lower_bound(knots.begin(), knots.end(), mid);
+    double best = mid;
+    double least = kNearKnot * (r.max - r.min);
+    for (const auto& k : {above, above == knots.begin() ? above : above - 1}) {
+        if (k == knots.end() || !(std::abs(*k - mid) <= least)) continue;
+        least = std::abs(*k - mid);
+        best = *k;
+    }
+    return best;
+}
+
 std::pair<Segment, Segment> halves(const Segment& parent) {
-    const double mid = 0.5 * (parent.range.min + parent.range.max);
+    const bool keeps = parent.curve != nullptr && parent.net && keepsParameter(*parent.curve);
+    const double mid = keeps ? splitPoint(parent.range, parent.net->knots())
+                             : 0.5 * (parent.range.min + parent.range.max);
     const Interval left{parent.range.min, mid};
     const Interval right{mid, parent.range.max};
-    if (parent.curve != nullptr && parent.net && keepsParameter(*parent.curve)) {
+    if (keeps) {
         Segment a;
         Segment b;
         if (splitNet(*parent.net, mid, a.net, b.net)) {
@@ -483,7 +530,7 @@ Patch patchOf(const Surface& s, const UvBox& box) {
     p.surface = &s;
     p.box = box;
     try {
-        p.net = s.toNurbs(box.u.min, box.u.max, box.v.min, box.v.max);
+        p.net = withoutSlivers(s.toNurbs(box.u.min, box.u.max, box.v.min, box.v.max));
     } catch (const std::exception&) {
         p.net = nullptr;  // a box toNurbs refuses: the caller says so
     }

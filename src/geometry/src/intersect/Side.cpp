@@ -276,10 +276,12 @@ void Side::findEdges() {
             last = k;
             // The end of a domain that closes is its start a period on.
             if (periodic && k == domain.max) continue;
-            for (const int turn : {-2, -1, 0, 1, 2}) {
-                if (turn != 0 && !periodic) continue;
-                const double at = k + turn * width(domain);
-                if (at > r.min && at < r.max) edges_.push_back({alongV, at, 0, Edge::Kind::Knot});
+            const double period = width(domain);
+            double at = k;
+            if (periodic) at += period * std::floor((r.min - k) / period);
+            for (; at < r.max; at += period) {
+                if (at > r.min) edges_.push_back({alongV, at, 0, Edge::Kind::Knot});
+                if (!periodic) break;
             }
         }
     };

@@ -16,6 +16,7 @@
 
 #include "CurveSurface.h"
 #include "Fit.h"
+#include "Roots.h"
 #include "TouchingRule.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/Pcurve.h"
@@ -38,10 +39,17 @@ constexpr double kSeparationUlps = 64.0 * std::numeric_limits<double>::epsilon()
 constexpr double kInPlane = 1e-15;
 /// A trigonometric equation whose amplitude is below this fraction of its terms is all rounding.
 constexpr double kNoAmplitude = 1e-14;
-/// A cosine this far past 1 is 1 with rounding: a double root.
-constexpr double kCosineRounding = 1e-12;
+/// The rounding in a trigonometric equation, relative to its terms: its curve passes zero, or stops
+/// short of it, by no more than this where it touches it, and its two roots are one.
+constexpr double kTouchRounding = 64.0 * std::numeric_limits<double>::epsilon();
 /// Two cuts this close (relative to 1 + |s|) are one.
 constexpr double kSameCut = 1e-12;
+/// So are two whose places are no farther apart than this in the tolerance, or than rounding, of
+/// those no farther apart than the other along the curve.
+constexpr double kSameCutPlace = 1e-2;
+constexpr double kNearCut = 1e-3;
+/// Two meetings with an edge's plane this near along a circle: it nearly touches the plane.
+constexpr double kNearlyTouching = 1e-2;
 /// How far from a cut (as a fraction of the interval beside it) the parameters on either side of
 /// it are compared for a jump: near enough that they have not moved far of themselves, and, where
 /// that would be under kClearOfPole tolerances (a pole passed by less than one turns u half round
@@ -54,13 +62,6 @@ constexpr double kClearOfPole = 100.0;
 constexpr double kJump = 0.25;
 /// Where in a piece its direction is compared with n_A x n_B: where the two normals part most.
 constexpr std::array<double, 7> kDirectionSamples = {0.5, 0.25, 0.75, 0.125, 0.875, 0.05, 0.95};
-/// Samples along a box's edge for the bounds of a shared region, and of a box's cells for its
-/// connected parts.
-constexpr int kEdgeSamples = 64;
-constexpr int kCells = 24;
-/// Rounds of bisection for where an edge enters the other box, and of golden section for the
-/// farthest an edge reaches.
-constexpr int kRounds = 80;
 
 double largest(const Vec3& v) {
     return std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
@@ -103,7 +104,7 @@ public:
     }
     void meetPlane(const Vec3& o, const Vec3& n, std::vector<double>& out) const override {
         trigonometricRoots(a_ * x_.dot(n), b_ * y_.dot(n), (c_ - o).dot(n),
-                           n.length() * (std::max(a_, b_) + largest(c_ - o)), out);
+                           n.length() * (std::max(a_, b_) + largest(c_) + largest(o)), out);
     }
     double nearest(const Vec3& p) const override {
         if (circle_) {
@@ -144,6 +145,10 @@ struct EdgePlane {
     /// any other edge.
     const Surface* seam = nullptr;
     double u = 0.0;  ///< the seam's
+    /// The surface whose edge in v this is, where that turns away from the plane: a sphere's or a
+    /// torus's. Null for any other edge.
+    const Surface* turning = nullptr;
+    double v = 0.0;
 };
 
 /// The planes that hold the edges of a typed surface's box.
@@ -186,6 +191,8 @@ void edgePlanes(const Surface& s, const UvBox& box, std::vector<EdgePlane>& out)
             for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
             for (const double v : {box.v.min, box.v.max}) {
                 across(c.frame(), c.radius() * std::sin(v));
+                out.back().turning = &s;
+                out.back().v = v;
             }
             break;
         }
@@ -194,6 +201,8 @@ void edgePlanes(const Surface& s, const UvBox& box, std::vector<EdgePlane>& out)
             for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
             for (const double v : {box.v.min, box.v.max}) {
                 across(c.frame(), c.minorRadius() * std::sin(v));
+                out.back().turning = &s;
+                out.back().v = v;
             }
             break;
         }
@@ -281,12 +290,45 @@ private:
         return static_cast<int>(out_.points.size()) - 1;
     }
 
+    /// Where the curve passes the edge @p e in v itself, for the places @p at it meets the edge's
+    /// plane in. Where it all but touches that plane the parameter tells what the plane cannot: a
+    /// torus's circle goes on through the edge at the top of the tube, and turns back in the plane.
+    void onEdge(const Carrier& c, const EdgePlane& e, std::vector<double>& at) const {
+        if (e.turning == nullptr || at.empty() || at.size() > 2) return;
+        double apart = at.back() - at.front();
+        apart -= kTwoPi * std::round(apart / kTwoPi);
+        if (std::abs(apart) > kNearlyTouching) return;
+        const double middle = at.front() + 0.5 * apart;
+        const auto past = [&](double s) {
+            const double g = e.turning->invert(c.evaluate(s)).y - e.v;
+            return g - kTwoPi * std::round(g / kTwoPi);
+        };
+        const double lo = middle - 2.0 * kNearlyTouching;
+        const double hi = middle + 2.0 * kNearlyTouching;
+        const bool below = past(lo) < 0.0;
+        at.clear();
+        if (below != (past(hi) < 0.0)) {
+            at.push_back(bisected(past, lo, hi, below));
+            return;
+        }
+        const double top = past(middle);
+        const Vec2 uv = e.turning->invert(c.evaluate(middle));
+        const double off = std::abs(top) * e.turning->derivatives(uv.x, uv.y).dv.length();
+        if (below != (top < 0.0) && off > kSameCutPlace * ops_.tol.linear) {
+            at.push_back(bisected(past, lo, middle, below));
+            at.push_back(bisected(past, middle, hi, !below));
+            return;
+        }
+        at.push_back(middle);
+    }
+
     std::vector<Cut> cutsOf(const Carrier& c) const {
         std::vector<Cut> cuts;
         std::vector<double> at;
         for (std::size_t i = 0; i < edges_.size(); ++i) {
             at.clear();
             c.meetPlane(edges_[i].o, edges_[i].n, at);
+            onEdge(c, edges_[i], at);
             const unsigned seam = edges_[i].seam != nullptr ? 1U << i : 0U;
             for (const double s : at) cuts.push_back({s, -1, false, seam});
         }
@@ -312,12 +354,19 @@ private:
         std::stable_sort(cuts.begin(), cuts.end(),
                          [](const Cut& a, const Cut& b) { return a.s < b.s; });
         std::vector<Cut> merged;
-        const auto same = [](double a, double b) {
-            return std::abs(a - b) <= kSameCut * (1.0 + std::abs(a));
+        const auto same = [&](double a, double b) {
+            const double apart = std::abs(a - b);
+            if (apart <= kSameCut * (1.0 + std::abs(a))) return true;
+            if (apart > kNearCut * (1.0 + std::abs(a))) return false;
+            const Vec3 p = c.evaluate(a);
+            return (c.evaluate(b) - p).length() <=
+                   std::max(kSameCutPlace * ops_.tol.linear, kTouchRounding * largest(p));
         };
         const auto join = [](Cut& into, const Cut& k) {
             if (k.meeting >= 0) {
                 into.meeting = k.meeting;
+                into.s = k.s;
+            } else if (k.pole && into.meeting < 0) {
                 into.s = k.s;
             }
             into.pole = into.pole || k.pole;
@@ -517,302 +566,6 @@ private:
     std::vector<Meeting> meetings_;
 };
 
-// --- overlaps ------------------------------------------------------------------------------------
-
-/// The region two coincident surfaces share: on each, the box less what the other's box leaves.
-class SharedRegion {
-public:
-    SharedRegion(const Operands& ops, SurfaceIntersection& out)
-        : ops_(ops),
-          out_(out),
-          onA_(*ops.a, ops.boxA, ops.tol.linear),
-          onB_(*ops.b, ops.boxB, ops.tol.linear) {}
-
-    bool run() {
-        const Side a{*ops_.a, ops_.boxA, *ops_.b, onB_, ops_.tol};
-        const Side b{*ops_.b, ops_.boxB, *ops_.a, onA_, ops_.tol};
-        const Parts partsA(a);
-        const Parts partsB(b);
-        if (partsA.curved() || partsB.curved()) return false;
-        // The region's boundary is made of the edges of each box inside the other: its bounds are
-        // reached on them.
-        trace(a, false, partsA, partsB);
-        trace(b, true, partsA, partsB);
-        for (const Shared& s : shared_) {
-            if (wide(*ops_.a, s.onA) && wide(*ops_.b, s.onB)) {
-                Overlap o;
-                o.onA = s.onA;
-                o.onB = s.onB;
-                o.sameSense = sameSense(s.onA);
-                out_.overlaps.push_back(o);
-            }
-        }
-        return true;
-    }
-
-private:
-    /// One surface and its box, with how a point of it is placed on the other.
-    struct Side {
-        const Surface& s;
-        UvBox box;
-        const Surface& other;
-        const Placer& onOther;
-        math::ModelTolerance tol;
-        /// Whether the point at @p uv is beside the other surface's box, or how it stands to it.
-        enum class Stands { Beside, On, Off };
-        /// @p there: on entry a foot beside it, where one is known (Placer::foot).
-        Stands stands(const Vec2& uv, Vec2& there) const {
-            const Vec3 p = s.evaluate(uv.x, uv.y);
-            const Vec2 near = there;
-            if (!onOther.placeExactly(p, there, &near)) {
-                there = near;
-                return Stands::Beside;
-            }
-            const double off = (other.evaluate(there.x, there.y) - p).length();
-            const double size = std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
-            return withinTolerance(off, tol, size) ? Stands::On : Stands::Off;
-        }
-        /// The (u, v) on the other surface of the point at @p uv; false outside its box.
-        bool across(const Vec2& uv, Vec2& there) const { return stands(uv, there) == Stands::On; }
-    };
-
-    /// The connected parts of the shared region in one box, by its cells.
-    class Parts {
-    public:
-        explicit Parts(const Side& side) : box_(side.box), label_(kCells * kCells, -1) {
-            std::vector<char> in(label_.size(), 0);
-            std::vector<char> off(label_.size(), 0);
-            // Row by row, back and forth, so that each cell is beside the one before it.
-            Vec2 there = noFoot();
-            for (int i = 0; i < kCells; ++i) {
-                for (int along = 0; along < kCells; ++along) {
-                    const int j = i % 2 == 0 ? along : kCells - 1 - along;
-                    const Side::Stands stands = side.stands(centre(i, j), there);
-                    in[index(i, j)] = stands == Side::Stands::On ? 1 : 0;
-                    off[index(i, j)] = stands == Side::Stands::Off ? 1 : 0;
-                }
-            }
-            const auto parts = [&](std::size_t x, std::size_t y) {
-                return (in[x] != 0 && off[y] != 0) || (in[y] != 0 && off[x] != 0);
-            };
-            for (int i = 0; i < kCells; ++i) {
-                for (int j = 0; j < kCells; ++j) {
-                    if (i + 1 < kCells) curved_ |= parts(index(i, j), index(i + 1, j));
-                    if (j + 1 < kCells) curved_ |= parts(index(i, j), index(i, j + 1));
-                }
-            }
-            int next = 0;
-            for (int i = 0; i < kCells; ++i) {
-                for (int j = 0; j < kCells; ++j) {
-                    if (in[index(i, j)] != 0 && label_[index(i, j)] < 0) flood(in, i, j, next++);
-                }
-            }
-            count_ = next;
-        }
-        /// Whether the surfaces part from one another inside both boxes.
-        bool curved() const { return curved_; }
-        /// The part a place on the region's boundary belongs to: its nearest cell's.
-        int of(const Vec2& uv) const {
-            if (count_ <= 1) return 0;
-            double best = std::numeric_limits<double>::infinity();
-            int which = 0;
-            for (int i = 0; i < kCells; ++i) {
-                for (int j = 0; j < kCells; ++j) {
-                    if (label_[index(i, j)] < 0) continue;
-                    const double du =
-                        (centre(i, j).x - uv.x) / std::max(box_.u.max - box_.u.min, 1e-300);
-                    const double dv =
-                        (centre(i, j).y - uv.y) / std::max(box_.v.max - box_.v.min, 1e-300);
-                    const double d = du * du + dv * dv;
-                    if (d < best) {
-                        best = d;
-                        which = label_[index(i, j)];
-                    }
-                }
-            }
-            return which;
-        }
-
-    private:
-        static std::size_t index(int i, int j) {
-            return static_cast<std::size_t>(i) * kCells + static_cast<std::size_t>(j);
-        }
-        Vec2 centre(int i, int j) const {
-            return {box_.u.min + (box_.u.max - box_.u.min) * (i + 0.5) / kCells,
-                    box_.v.min + (box_.v.max - box_.v.min) * (j + 0.5) / kCells};
-        }
-        void flood(const std::vector<char>& in, int i, int j, int label) {
-            std::vector<std::pair<int, int>> stack{{i, j}};
-            label_[index(i, j)] = label;
-            while (!stack.empty()) {
-                const std::pair<int, int> at = stack.back();
-                stack.pop_back();
-                constexpr std::array<std::pair<int, int>, 4> kNext = {
-                    {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
-                for (const std::pair<int, int>& step : kNext) {
-                    const int a = at.first + step.first;
-                    const int b = at.second + step.second;
-                    if (a < 0 || b < 0 || a >= kCells || b >= kCells) continue;
-                    if (in[index(a, b)] == 0 || label_[index(a, b)] >= 0) continue;
-                    label_[index(a, b)] = label;
-                    stack.emplace_back(a, b);
-                }
-            }
-        }
-        UvBox box_;
-        std::vector<int> label_;
-        int count_ = 0;
-        bool curved_ = false;
-    };
-
-    struct Shared {
-        int partA = 0, partB = 0;
-        UvBox onA, onB;
-    };
-
-    void record(const Vec2& onA, const Vec2& onB, const Parts& partsA, const Parts& partsB) {
-        const int pa = partsA.of(onA);
-        const int pb = partsB.of(onB);
-        for (Shared& s : shared_) {
-            if (s.partA != pa || s.partB != pb) continue;
-            const auto grow = [](UvBox& b, const Vec2& uv) {
-                b.u.min = std::min(b.u.min, uv.x);
-                b.u.max = std::max(b.u.max, uv.x);
-                b.v.min = std::min(b.v.min, uv.y);
-                b.v.max = std::max(b.v.max, uv.y);
-            };
-            grow(s.onA, onA);
-            grow(s.onB, onB);
-            return;
-        }
-        shared_.push_back(
-            {pa, pb, {{onA.x, onA.x}, {onA.y, onA.y}}, {{onB.x, onB.x}, {onB.y, onB.y}}});
-    }
-
-    /// The four edges of @p side's box, where they lie in the other's.
-    void trace(const Side& side, bool swapped, const Parts& partsA, const Parts& partsB) {
-        const UvBox& b = side.box;
-        const std::array<std::pair<Vec2, Vec2>, 4> edges = {
-            {{{b.u.min, b.v.min}, {b.u.max, b.v.min}},
-             {{b.u.min, b.v.max}, {b.u.max, b.v.max}},
-             {{b.u.min, b.v.min}, {b.u.min, b.v.max}},
-             {{b.u.max, b.v.min}, {b.u.max, b.v.max}}}};
-        for (const std::pair<Vec2, Vec2>& e : edges) {
-            const auto at = [&](double f) {
-                // An edge's end is the box's corner to the last bit.
-                return f >= 1.0 ? e.second : e.first + (e.second - e.first) * f;
-            };
-            const auto add = [&](double f, Vec2& there) {
-                if (!side.across(at(f), there)) return false;
-                if (swapped) {
-                    record(there, at(f), partsA, partsB);
-                } else {
-                    record(at(f), there, partsA, partsB);
-                }
-                return true;
-            };
-            std::vector<char> in(kEdgeSamples + 1, 0);
-            std::vector<Vec2> there(kEdgeSamples + 1);
-            for (int k = 0; k <= kEdgeSamples; ++k) {
-                const auto i = static_cast<std::size_t>(k);
-                there[i] = k > 0 ? there[i - 1] : noFoot();
-                in[i] = add(static_cast<double>(k) / kEdgeSamples, there[i]) ? 1 : 0;
-            }
-            for (int k = 0; k < kEdgeSamples; ++k) {
-                const auto i = static_cast<std::size_t>(k);
-                if (in[i] == in[i + 1]) continue;
-                double inside = static_cast<double>(in[i] != 0 ? k : k + 1) / kEdgeSamples;
-                double outside = static_cast<double>(in[i] != 0 ? k + 1 : k) / kEdgeSamples;
-                Vec2 uv = in[i] != 0 ? there[i] : there[i + 1];
-                for (int r = 0; r < kRounds; ++r) {
-                    const double mid = 0.5 * (inside + outside);
-                    if (mid == inside || mid == outside) break;
-                    if (side.across(at(mid), uv)) {
-                        inside = mid;
-                    } else {
-                        outside = mid;
-                    }
-                }
-                add(inside, uv);
-            }
-            // The farthest the edge reaches on the other surface may lie between two samples.
-            for (int k = 1; k < kEdgeSamples; ++k) {
-                const auto i = static_cast<std::size_t>(k);
-                if (in[i - 1] == 0 || in[i] == 0 || in[i + 1] == 0) continue;
-                for (const bool alongV : {false, true}) {
-                    const auto value = [&](const Vec2& uv) { return alongV ? uv.y : uv.x; };
-                    const double before = value(there[i]) - value(there[i - 1]);
-                    const double after = value(there[i + 1]) - value(there[i]);
-                    if (!(before * after < 0.0)) continue;
-                    farthest(side, at, static_cast<double>(k - 1) / kEdgeSamples,
-                             static_cast<double>(k + 1) / kEdgeSamples, alongV,
-                             before > 0.0 ? 1.0 : -1.0, add);
-                }
-            }
-        }
-    }
-
-    template <class At, class Add>
-    static void farthest(const Side& side, const At& at, double lo, double hi, bool alongV,
-                         double sign, const Add& add) {
-        const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
-        Vec2 uv = noFoot();
-        const auto value = [&](double f) {
-            if (!side.across(at(f), uv)) return -std::numeric_limits<double>::infinity();
-            return sign * (alongV ? uv.y : uv.x);
-        };
-        double x1 = hi - golden * (hi - lo);
-        double x2 = lo + golden * (hi - lo);
-        double f1 = value(x1);
-        double f2 = value(x2);
-        for (int r = 0; r < kRounds && x1 < x2; ++r) {
-            if (f1 > f2) {
-                hi = x2;
-                x2 = x1;
-                f2 = f1;
-                x1 = hi - golden * (hi - lo);
-                f1 = value(x1);
-            } else {
-                lo = x1;
-                x1 = x2;
-                f1 = f2;
-                x2 = lo + golden * (hi - lo);
-                f2 = value(x2);
-            }
-        }
-        add(0.5 * (lo + hi), uv);
-    }
-
-    /// Whether the region is wider than the tolerance both ways on @p s.
-    bool wide(const Surface& s, const UvBox& b) const {
-        double alongU = 0.0;
-        double alongV = 0.0;
-        for (const double f : {0.25, 0.5, 0.75}) {
-            const SurfaceDerivatives d =
-                s.derivatives(b.u.min + f * (b.u.max - b.u.min), b.v.min + f * (b.v.max - b.v.min));
-            alongU = std::max(alongU, d.du.length() * (b.u.max - b.u.min));
-            alongV = std::max(alongV, d.dv.length() * (b.v.max - b.v.min));
-        }
-        return alongU > ops_.tol.linear && alongV > ops_.tol.linear;
-    }
-
-    bool sameSense(const UvBox& onA) const {
-        double sum = 0.0;
-        for (const double f : {0.5, 0.3, 0.7}) {
-            const Vec2 uv{onA.u.min + f * (onA.u.max - onA.u.min),
-                          onA.v.min + f * (onA.v.max - onA.v.min)};
-            const Vec2 there = ops_.b->invert(ops_.a->evaluate(uv.x, uv.y));
-            sum += ops_.a->normal(uv.x, uv.y).dot(ops_.b->normal(there.x, there.y));
-        }
-        return sum >= 0.0;
-    }
-
-    const Operands& ops_;
-    SurfaceIntersection& out_;
-    Placer onA_, onB_;
-    std::vector<Shared> shared_;
-};
-
 }  // namespace
 
 bool withinTolerance(double separation, const math::ModelTolerance& tol, double size) {
@@ -836,10 +589,13 @@ std::shared_ptr<const Carrier> ellipseCarrier(const Vec3& c, const Vec3& x, cons
 void trigonometricRoots(double a, double b, double c, double size, std::vector<double>& out) {
     const double amplitude = std::hypot(a, b);
     if (!(amplitude > kNoAmplitude * size) || !std::isfinite(c)) return;
-    const double cosine = -c / amplitude;
-    if (std::abs(cosine) > 1.0 + kCosineRounding) return;
+    double cosine = std::clamp(-c / amplitude, -1.0, 1.0);
+    const double past = std::abs(c) - amplitude;
+    const double rounding = kTouchRounding * size;
+    if (past > rounding) return;
+    if (past > -rounding) cosine = std::copysign(1.0, cosine);
     const double phase = std::atan2(b, a);
-    const double half = std::acos(std::clamp(cosine, -1.0, 1.0));
+    const double half = std::acos(cosine);
     const auto add = [&](double s) {
         s -= kTwoPi * std::floor(s / kTwoPi);
         out.push_back(s >= kTwoPi ? 0.0 : s);
@@ -851,14 +607,10 @@ void trigonometricRoots(double a, double b, double c, double size, std::vector<d
 void finishClosedForm(const Operands& ops, const ClosedForm& found, SurfaceIntersection& out) {
     if (!found.problem.empty()) addProblem(out.problem, found.problem);
     if (found.coincident) {
-        addOverlaps(ops, out);
+        if (!addOverlaps(ops, out)) addProblem(out.problem, kSharedByCurve);
         return;
     }
     Finisher(ops, out).run(found);
-}
-
-bool addOverlaps(const Operands& ops, SurfaceIntersection& out) {
-    return SharedRegion(ops, out).run();
 }
 
 }  // namespace hz::geo::intersect::detail

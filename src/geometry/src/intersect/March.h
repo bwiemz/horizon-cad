@@ -157,6 +157,7 @@ private:
     struct Start {
         Station s;
         int d = 1;
+        int hub = -1;  ///< the one it is at: it left that along a seam, or on the seam's other side
     };
 
     static Station stationOf(const Side& a, const Side& b, const Ridge& r, const math::Vec3& t);
@@ -199,12 +200,12 @@ private:
     bool onAny(const std::vector<Trace>& traces, const Station& s) const;
     /// Leaves out the stations of @p t that are one with the one before.
     void thin(Trace& t) const;
-    void keep(Trace t);
+    bool keep(Trace t);
     void trace(const Station& s, bool again = false);
     /// Whether all of a branch between two meetings with one seam is within the tolerance of it.
     bool onlyBeside(const End& end, const End& begin, const std::vector<Leg>& ahead,
                     const std::vector<Leg>& behind) const;
-    void onward(const End& e, int d);
+    void onward(const End& e, int d, int hub = -1);
 
     const Side& a_;
     const Side& b_;

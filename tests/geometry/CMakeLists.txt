@@ -21,6 +21,7 @@ add_executable(hz_geometry_tests
     test_IntersectTouching.cpp
     test_IntersectRobust.cpp
     test_IntersectAligned.cpp
+    test_IntersectFaces.cpp
     test_IntersectBench.cpp
 )
 

@@ -121,6 +121,9 @@ void finishClosedForm(const Operands& ops, const ClosedForm& found, SurfaceInter
 /// out. False, and nothing added, where they part from one another inside both boxes: the region is
 /// bounded by a curve there, and not by the boxes' edges.
 bool addOverlaps(const Operands& ops, SurfaceIntersection& out);
+/// What a result says where addOverlaps cannot.
+inline constexpr const char* kSharedByCurve =
+    "the surfaces coincide over part of the boxes, bounded by a curve";
 
 /// A plane with any typed surface, in closed form where it has one in its position.
 ClosedForm planeWith(const Operands& ops);

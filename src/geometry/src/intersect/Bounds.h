@@ -69,7 +69,11 @@ Segment segmentOf(const Curve3& c, Interval range);
 /// net where that keeps the curve's own parameter (a NURBS curve, an intersection curve's fit), so
 /// that a long curve is not cut from the whole again at each level; from the curve otherwise.
 Segment segmentOf(const Segment& parent, Interval range);
-/// The two halves of @p parent, at the middle of its range: segmentOf each, the net cut once for
+/// Where to split @p r in two, of a net whose knots are @p knots: at its middle, but on a knot
+/// that is near it. One a rounding away would leave a span of no size, whose control points
+/// differ by rounding and say nothing of which way the net runs.
+double splitPoint(const Interval& r, const std::vector<double>& knots);
+/// The two halves of @p parent, at the splitPoint of its range: segmentOf each, the net cut once for
 /// both where it keeps the curve's parameter (every knot inserted on one buffer, rather than a
 /// copy of the net per knot as cutting each half by toNurbs would make).
 std::pair<Segment, Segment> halves(const Segment& parent);

@@ -123,7 +123,7 @@ public:
             bool alongU = bySize ? c.longU >= c.longV : c.turnU >= c.turnV;
             if (!bySize && std::max(c.turnU, c.turnV) == 0.0) alongU = c.longU >= c.longV;
             const Interval& r = alongU ? c.box.u : c.box.v;
-            const double at = splitAt(r, alongU);
+            const double at = splitAt(c, r, alongU);
             UvBox lo = c.box;
             UvBox hi = c.box;
             (alongU ? lo.u : lo.v).max = at;
@@ -145,14 +145,15 @@ public:
 
 private:
     /// Where to split: a cone's apex first, where its normals turn round, then the middle.
-    double splitAt(const Interval& r, bool alongU) const {
+    double splitAt(const Cell& c, const Interval& r, bool alongU) const {
         if (!alongU) {
             for (const Pole& p : side_.poles()) {
                 const double edge = 1e-9 * width(r);
                 if (!p.alongV && p.value > r.min + edge && p.value < r.max - edge) return p.value;
             }
         }
-        return middle(r);
+        if (!c.patch.net) return middle(r);
+        return splitPoint(r, alongU ? c.patch.net->knotsU() : c.patch.net->knotsV());
     }
     Cell make(const UvBox& box, Patch patch) const;
     /// The normals' cone of a typed surface's cell.

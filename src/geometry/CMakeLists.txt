@@ -20,6 +20,7 @@ add_library(hz_geometry STATIC
     src/curves/IntersectionCurve.cpp
     src/intersect/Implicit.cpp
     src/intersect/CurveSurface.cpp
+    src/intersect/Apex.cpp
     src/intersect/Bounds.cpp
     src/intersect/CurveSurfaceGeneral.cpp
     src/intersect/TouchingRule.cpp
@@ -34,6 +35,7 @@ add_library(hz_geometry STATIC
     src/intersect/Fit.cpp
     src/intersect/General.cpp
     src/intersect/March.cpp
+    src/intersect/SharedRegion.cpp
     src/intersect/Side.cpp
     src/intersect/Singular.cpp
     src/intersect/Touching.cpp

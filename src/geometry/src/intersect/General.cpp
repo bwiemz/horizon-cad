@@ -23,9 +23,11 @@
 #include <utility>
 #include <vector>
 
+#include "Apex.h"
 #include "Clip.h"
 #include "CurveSurface.h"
 #include "March.h"
+#include "Roots.h"
 #include "Side.h"
 #include "Singular.h"
 #include "Subdivide.h"
@@ -39,31 +41,16 @@ namespace {
 using math::Vec2;
 using math::Vec3;
 
-/// The cosine by which a direction found by bisection leaves the other surface's tangent plane,
-/// at most.
-constexpr double kInPlane = 1e-6;
 /// The pairs of a segment and a patch looked at for the edges of both boxes together, at most. One
 /// edge along a torus's top, a tilt of 1e-8 from touching it, takes 11 000, the most seen; one that
 /// runs along a crease or beside a point of no size takes what it is given.
 constexpr long kMostEdgePairs = 40000;
+/// The places a stretch of an edge that keeps to the other surface is looked at in.
+constexpr int kAlongEdge = 32;
+/// The rounding of a place's distance from a surface, relative to its coordinates.
+constexpr double kOffRounding = 4e-14;
 /// The sine of the angle at a pole under which the other surface touches it there.
 constexpr double kTangent = 1e-6;
-/// Two directions this near are one.
-constexpr double kOneRay = 1e-9;
-
-/// Round an apex that is cut cleanly nothing is looked for within this many tolerances: cells of a
-/// few of them do not tell two lines that leave it at a small angle.
-constexpr double kRoundTip = 256.0;
-/// A cone's lines and the other's plane bend by no more than this over that region, and cross at no
-/// less than this angle.
-constexpr double kStraight = 0.01;
-constexpr double kCleanly = 0.05;
-
-/// A unit vector square to the unit vector @p n.
-Vec3 perpendicular(const Vec3& n) {
-    const Vec3 v = n.cross(std::abs(n.x) < 0.7 ? Vec3{1.0, 0.0, 0.0} : Vec3{0.0, 1.0, 0.0});
-    return v / v.length();
-}
 
 class General {
 public:
@@ -80,9 +67,9 @@ public:
             poles(a_, b_, false, smooth);
             poles(b_, a_, true, smooth);
         }
-        for (const Hub& h : tracer_.hubs()) {
-            const bool clean = std::find(tips_.begin(), tips_.end(), h.point) != tips_.end();
-            known_.push_back({h.p, h.p, (clean ? kRoundTip : kBeside) * ops_.tol.linear});
+        for (std::size_t i = 0; i < clear_.size(); ++i) {
+            const Vec3& p = tracer_.hubs()[i].p;
+            known_.push_back({p, p, std::max(clear_[i], kBeside * ops_.tol.linear)});
         }
         bool partly = false;
         const Found found = subdivide(
@@ -98,7 +85,7 @@ public:
                                    [&](const Critical& c) { return overlaps(c.a.uv, c.b.uv); })) {
             // Its region is found, and its boundary is not: what else there is ends at that.
             out_ = SurfaceIntersection{};
-            out_.problem = "the surfaces coincide over part of the boxes, bounded by a curve";
+            out_.problem = kSharedByCurve;
             return;
         }
         std::vector<int> listed;
@@ -151,8 +138,10 @@ private:
         if (!crossing) return index;
         Hub hub;
         hub.p = c.p;
-        hub.a = a_.at(sp.onA);
-        hub.b = b_.at(sp.onB);
+        // Where it is, though that be past the box's edge by less than the tolerance: held to the
+        // edge the branches would start as far from the point.
+        hub.a = a_.at(a_.bring(c.a.uv, sp.onA));
+        hub.b = b_.at(b_.bring(c.b.uv, sp.onB));
         hub.point = index;
         hub.slack = c.reach;
         for (const Vec3& out : c.out) {
@@ -169,9 +158,8 @@ private:
     }
 
     /// Makes a hub of each pole of @p s (the @p smooth ones, or the apexes) the other surface
-    /// passes through, unless one is there already: a pole of both. With the directions the
-    /// common branches leave it by: those of the surface's lines that run into the pole which lie
-    /// in the other's tangent plane.
+    /// passes through, unless one is there already: a pole of both, or an apex of both. With the
+    /// lines the common branches leave it along (Apex.h).
     void poles(const Side& s, const Side& other, bool swapped, bool smooth) {
         for (const Pole& p : s.poles()) {
             if (p.smooth != smooth) continue;
@@ -185,6 +173,7 @@ private:
             const Spot on = other.at(placed);
             const double off = (on.d.point - p.point).length();
             if (off > kPoleReach * other.tolerance()) continue;
+            if (swapped && !smooth && apexAt(other, p.point) != nullptr) continue;
             const std::vector<Hub>& hubs = tracer_.hubs();
             if (smooth && std::any_of(hubs.begin(), hubs.end(), [&](const Hub& h) {
                     return (h.p - p.point).length() <= kPoleReach * other.tolerance();
@@ -207,34 +196,13 @@ private:
             if (!p.smooth) here.n = Vec3{};
             (swapped ? hub.b : hub.a) = here;
             (swapped ? hub.a : hub.b) = on;
-            // Which way the pole's lines run away from it, inside the box.
-            const Interval& across = p.alongV ? s.box().u : s.box().v;
-            const auto leaves = [&](double sign, double f, Vec3& d) {
-                d = outward(s, p, f, uv) * sign;
-                return d.dot(on.n);
-            };
-            const double slackV = 1e-9 * (across.max - across.min);
-            for (const double sign : {1.0, -1.0}) {
-                if (sign > 0.0 ? !(across.max > p.value + slackV)
-                               : !(across.min < p.value - slackV)) {
-                    continue;
-                }
-                Vec3 d;
-                roundPole([&](double f) { return leaves(sign, f, d); },
-                          [&](double f) {
-                              Hub::Ray ray;
-                              const double off = leaves(sign, f, ray.out);
-                              // One along the seam is met at both ends of the turn.
-                              const bool known = std::any_of(
-                                  hub.rays.begin(), hub.rays.end(), [&](const Hub::Ray& r) {
-                                      return (r.out - ray.out).length() <= kOneRay;
-                                  });
-                              if (known || std::abs(off) > kInPlane) return;
-                              (swapped ? ray.b : ray.a) = uv;
-                              // The place may be a pole of the other's too.
-                              if (!leaving(other, on, ray.out, swapped ? ray.a : ray.b)) return;
-                              hub.rays.push_back(ray);
-                          });
+            const CommonLines common = commonLines(s, p, other, on);
+            for (const CommonLine& l : common.lines) {
+                Hub::Ray ray;
+                ray.out = l.out;
+                ray.a = swapped ? l.other : l.on;
+                ray.b = swapped ? l.on : l.other;
+                hub.rays.push_back(ray);
             }
             if (!p.smooth) {
                 // An apex is a singular point: the surfaces meet there whatever leaves it.
@@ -246,43 +214,10 @@ private:
                 sp.tolerance = off;
                 hub.point = static_cast<int>(out_.points.size());
                 out_.points.push_back(sp);
-                if (cleanTip(s, p, other, on)) tips_.push_back(hub.point);
             }
             tracer_.hubs().push_back(std::move(hub));
+            clear_.push_back(common.clear);
         }
-    }
-
-    /// Whether nothing but the branches that leave the apex @p p of @p s is near it: over the
-    /// region round it the surface is a cone and @p other, there at @p on, a plane that cuts it
-    /// cleanly.
-    static bool cleanTip(const Side& s, const Pole& p, const Side& other, const Spot& on) {
-        const double region = kRoundTip * s.tolerance();
-        const Vec3 x = perpendicular(on.n);
-        const Vec3 y = on.n.cross(x);
-        const double bend =
-            std::max({std::abs(other.bend(on, x, x)), std::abs(other.bend(on, x, y)),
-                      std::abs(other.bend(on, y, y))});
-        if (!(bend * region <= kStraight)) return false;
-        const Interval& across = p.alongV ? s.box().u : s.box().v;
-        for (const double sign : {1.0, -1.0}) {
-            if (sign > 0.0 ? !(across.max > p.value) : !(across.min < p.value)) continue;
-            for (int i = 0; i < kRoundPole; ++i) {
-                Vec2 uv;
-                const Vec3 d = outward(s, p, (i + 0.5) / kRoundPole, uv) * sign;
-                const Spot at = s.at(uv);
-                const double speed = (p.alongV ? at.d.du : at.d.dv).length();
-                double& run = p.alongV ? uv.x : uv.y;
-                run += sign * std::min(region / speed, across.max - across.min);
-                const Spot off = s.at(uv);
-                const Vec3 way = off.d.point - p.point;
-                if (!((way / way.length() - d).length() <= kStraight)) return false;
-                // Beside a line the other holds, the surfaces cross at more than a small angle.
-                if (std::abs(d.dot(on.n)) < kCleanly && off.n.cross(on.n).length() < kCleanly) {
-                    return false;
-                }
-            }
-        }
-        return true;
     }
 
     /// A stretch of a box's edge, and how far past the edge's own parameter it runs.
@@ -348,14 +283,64 @@ private:
                 if (!met.problem.empty()) {
                     addProblem(out_.problem, "a box's edge: " + met.problem);
                 }
-                if (edgePairsLeft_ < 0) return;  // the rest would find nothing more
-                for (const CurvePoint& p : met.points) seed(p.t + x.shift, p.uv);
+                for (const CurvePoint& p : met.points) {
+                    crossings(s, other, e, run, {p.t + x.shift, p.t + x.shift}, p.uv, seed);
+                }
                 for (const CurveOnSurface& o : met.overlaps) {
-                    const double t = 0.5 * (o.t0 + o.t1) + x.shift;
-                    seed(t, o.pcurve.curve->evaluate(0.5 * (o.pcurve.start + o.pcurve.end)));
+                    const Vec2 there =
+                        o.pcurve.curve->evaluate(0.5 * (o.pcurve.start + o.pcurve.end));
+                    crossings(s, other, e, run, {o.t0 + x.shift, o.t1 + x.shift}, there, seed);
                 }
             }
         }
+    }
+
+    /// Calls @p seed for the branches at the place, or the stretch, @p on of the edge @p e of @p s,
+    /// that meets @p other or keeps to it, its middle at @p near there: at the middle where a
+    /// branch is there, or runs along the edge. Otherwise the surfaces are nearly tangent, and the
+    /// middle is only where the edge is nearest the other: it passes through that beside there,
+    /// twice as a rule or not at all.
+    template <typename Seed>
+    static void crossings(const Side& s, const Side& other, const Edge& e, const Interval& run,
+                          const Interval& on, const Vec2& near, const Seed& seed) {
+        const auto place = [&](double t) { return e.alongV ? Vec2{e.value, t} : Vec2{t, e.value}; };
+        const auto foot = [&](double t) { return other.foot(s.point(place(t)), near); };
+        const auto off = [&](double t) {
+            const Spot there = other.at(foot(t));
+            return (s.point(place(t)) - there.d.point).dot(there.n);
+        };
+        const double tol = s.tolerance();
+        const double middle = 0.5 * (on.min + on.max);
+        const Vec2 there = foot(middle);
+        const Spot here = s.at(place(middle));
+        // The branch is as far from it as the surfaces are apart, over the sine they cross at.
+        const double sine = here.n.cross(other.at(there).n).length();
+        if (std::abs(off(middle)) <= tol * sine) {
+            seed(middle, there);
+            return;
+        }
+        // As far as the edge keeps to the other, and past that.
+        const double speed = (e.alongV ? here.d.dv : here.d.du).length();
+        const auto past = [&](double t, double sign) {
+            for (double step = tol / speed; std::isfinite(step); step *= 2.0) {
+                const double end = t + sign * step;
+                if (end <= run.min || end >= run.max) break;
+                if (std::abs(off(end)) > tol) return end;
+            }
+            return sign < 0.0 ? run.min : run.max;
+        };
+        const double lo = past(on.min, -1.0);
+        const double hi = past(on.max, 1.0);
+        std::vector<double> at;
+        for (int i = 0; i <= kAlongEdge; ++i) at.push_back(off(lo + (hi - lo) * i / kAlongEdge));
+        const double none = kOffRounding * (1.0 + largest(here.d.point));
+        const auto noise =
+            std::count_if(at.begin(), at.end(), [&](double g) { return std::abs(g) <= none; });
+        if (noise > kAlongEdge / 4) return;  // they touch along it
+        everyRoot(at, lo, hi, false, none, off, [&](double t) { seed(t, foot(t)); });
+    }
+    static double largest(const Vec3& p) {
+        return std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
     }
 
     const Operands& ops_;
@@ -364,7 +349,8 @@ private:
     long edgePairsLeft_ = kMostEdgePairs;
     Tracer tracer_;
     std::vector<Known> known_;
-    std::vector<int> tips_;  ///< the points that are apexes only branches from them are near
+    /// How far round each hub that is a pole nothing but the branches from it is.
+    std::vector<double> clear_;
 };
 
 }  // namespace

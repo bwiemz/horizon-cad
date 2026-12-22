@@ -874,8 +874,8 @@ void Tracer::thin(Trace& t) const {
     t.stations.resize(kept);
 }
 
-void Tracer::keep(Trace t) {
-    if (t.stations.size() < 2) return;
+bool Tracer::keep(Trace t) {
+    if (t.stations.size() < 2) return false;
     thin(t);
     double far = 0.0;
     double longest = 0.0;
@@ -890,12 +890,16 @@ void Tracer::keep(Trace t) {
     t.bounds = {t.bounds.min() - Vec3{bulge, bulge, bulge},
                 t.bounds.max() + Vec3{bulge, bulge, bulge}};
     // One no longer than the tolerance is a corner the branch grazes.
-    if (far <= tol_) return;
+    if (far <= tol_) return false;
     traces_.push_back(std::move(t));
+    return true;
 }
 
-void Tracer::onward(const End& e, int d) {
-    if (e.kind == End::Kind::Seam || e.kind == End::Kind::Crease) pending_.push_back({e.next, d});
+void Tracer::onward(const End& e, int d, int hub) {
+    if (e.kind == End::Kind::Seam || e.kind == End::Kind::Crease) {
+        pending_.push_back({e.next, d, hub});
+        if (hub >= 0) pending_.back().s.p = hubs_[static_cast<std::size_t>(hub)].p;
+    }
     if (e.kind == End::Kind::Hub) {
         hubs_[static_cast<std::size_t>(e.hub)].rays[static_cast<std::size_t>(e.ray)].used = true;
     }
@@ -983,10 +987,11 @@ void Tracer::onwards() {
     // Past a seam or a corner of a surface a branch goes on.
     for (std::size_t i = 0; i < pending_.size() && i < kMostLegs; ++i) {
         const Start next = pending_[i];
+        const Hub* const hub = next.hub >= 0 ? &hubs_[static_cast<std::size_t>(next.hub)] : nullptr;
         // Whether the way on has been traced: a leg along it.
         std::vector<Leg> legs;
         // One that comes round to where it started is closed: it only touched the seam.
-        const End end = march(next.s, next.d, &next.s, 0.0, legs);
+        const End end = march(next.s, next.d, &next.s, hub != nullptr ? hub->slack : 0.0, legs);
         if (!legs.empty()) {
             const Station& probe = legs[legs.size() / 2].to;
             if (traced(probe)) continue;
@@ -1014,15 +1019,18 @@ void Tracer::onwards() {
             (next.d > 0 ? t.endPoint : t.startPoint) =
                 hubs_[static_cast<std::size_t>(end.hub)].point;
         }
+        if (hub != nullptr) (next.d > 0 ? t.startPoint : t.endPoint) = hub->point;
         t.closed = end.kind == End::Kind::Closed;
-        keep(std::move(t));
-        onward(end, next.d);
+        const bool kept = keep(std::move(t));
+        onward(end, next.d, kept ? -1 : next.hub);
     }
 }
 
 bool Tracer::from(Spot a, Spot b) {
-    Vec3 p;
-    if (!meetNearest(a_, b_, a, b, p)) return false;
+    // One on both surfaces stays where it was found: at a box's edge, and beside a point where they
+    // are tangent the nearest place of both may be well past it.
+    Vec3 p = (a.d.point + b.d.point) * 0.5;
+    if ((a.d.point - b.d.point).length() > target_ && !meetNearest(a_, b_, a, b, p)) return false;
     from(stationAt(a_, b_, p, a, b));
     return true;
 }
@@ -1074,7 +1082,11 @@ void Tracer::fromHubs() {
                 side(a_, a.uv, s.a);
                 side(b_, b.uv, s.b);
             }
-            if (d == 0) continue;
+            if (d == 0) {
+                addProblem(out_.problem,
+                           "a branch cannot be followed out of " + describePoint(hub.p));
+                continue;
+            }
             s.t = ray.out * static_cast<double>(d);
             s.ra = a_.rates(s.a, s.t);
             s.rb = b_.rates(s.b, s.t);
@@ -1110,8 +1122,8 @@ void Tracer::leave(std::size_t from, const Station& s, int d) {
         end.kind == End::Kind::Hub ? hubs_[static_cast<std::size_t>(end.hub)].point : -1;
     (d > 0 ? t.startPoint : t.endPoint) = hubs_[from].point;
     (d > 0 ? t.endPoint : t.startPoint) = far;
-    keep(std::move(t));
-    onward(end, d);
+    const bool kept = keep(std::move(t));
+    onward(end, d, kept ? -1 : static_cast<int>(from));
     onwards();
 }
 
