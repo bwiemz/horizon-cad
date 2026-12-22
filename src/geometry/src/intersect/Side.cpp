@@ -28,8 +28,14 @@ constexpr double kWholePeriod = 1e-9;
 constexpr std::array<double, 4> kLinesAt = {0.05, 0.15, 0.3, 0.45};
 /// Two normals this near are a smooth surface's one.
 constexpr double kOneNormal = 1e-4;
-/// How far off a pole its curvature is taken, in the domain.
-constexpr double kOffPole = 1e-3;
+/// How far off a pole its curvature is taken, in the domain. Rounding's part of a curvature grows
+/// as the square of the nearness, and the curvature's own change as the distance.
+constexpr double kOffPole = 1e-4;
+/// The place is so near a pole where one parameter over its whole range moves the point by no more
+/// than this part of what the other does.
+constexpr double kBesidePole = 1e-4;
+/// A line of a box's edge this near a direction (its sine) leaves a pole along it.
+constexpr double kAlongEdge = 1e-6;
 /// du x dv under this fraction of |du| |dv|, or du under this fraction of dv (each over its range),
 /// is none.
 constexpr double kNoNormal = 1e-12;
@@ -216,17 +222,22 @@ double Side::bend(const Spot& at, const Vec3& s, const Vec3& t) const {
         case SurfaceKind::Nurbs:
             break;
     }
-    const Vec2 a = rates(at, s);
-    const Vec2 b = rates(at, t);
-    if (!std::isfinite(a.x + a.y + b.x + b.y)) {
-        // At a pole the parameters say nothing of it: a little way off it they do.
+    const double spanU = at.d.du.length() * width(domainU_);
+    const double spanV = at.d.dv.length() * width(domainV_);
+    if (!(std::min(spanU, spanV) > kBesidePole * std::max(spanU, spanV))) {
+        // At a pole, and right beside it, the parameters say nothing of it: a little way off it
+        // they do.
         const Vec2 in{at.uv.x + kOffPole * (0.5 * (domainU_.min + domainU_.max) - at.uv.x),
                       at.uv.y + kOffPole * (0.5 * (domainV_.min + domainV_.max) - at.uv.y)};
-        const Spot off = this->at(in);
-        const Vec2 c = rates(off, s);
-        if (!std::isfinite(c.x + c.y)) return std::numeric_limits<double>::quiet_NaN();
-        return bend(off, s, t);
+        return bendOf(this->at(in), s, t);
     }
+    return bendOf(at, s, t);
+}
+
+double Side::bendOf(const Spot& at, const Vec3& s, const Vec3& t) const {
+    const Vec2 a = rates(at, s);
+    const Vec2 b = rates(at, t);
+    if (!std::isfinite(a.x + a.y + b.x + b.y)) return std::numeric_limits<double>::quiet_NaN();
     return at.n.dot(at.d.duu) * a.x * b.x + at.n.dot(at.d.duv) * (a.x * b.y + a.y * b.x) +
            at.n.dot(at.d.dvv) * a.y * b.y;
 }
@@ -342,27 +353,32 @@ Vec3 outward(const Side& s, const Pole& p, double f, Vec2& uv) {
     return len > 0.0 ? d / len : Vec3{};
 }
 
-Vec2 leaving(const Side& s, const Spot& at, const Vec3& out) {
+bool leaving(const Side& s, const Spot& at, const Vec3& out, Vec2& from) {
+    from = at.uv;
     for (const Pole& p : s.poles()) {
         if ((p.point - at.d.point).length() > kPoleReach * s.tolerance()) continue;
         const Interval& across = p.alongV ? s.box().u : s.box().v;
         const double sign = p.value < 0.5 * (across.min + across.max) ? 1.0 : -1.0;
-        Vec2 best = at.uv;
         double most = 0.0;
         Vec2 uv;
         const auto aside = [&](double f) {
             return (outward(s, p, f, uv) * sign).cross(out).dot(at.n);
         };
-        roundPole(aside, [&](double f) {
-            const double along = (outward(s, p, f, uv) * sign).dot(out);
-            if (along > most) {
-                most = along;
-                best = uv;
+        const auto along = [&](double f) {
+            const double with = (outward(s, p, f, uv) * sign).dot(out);
+            if (with > most) {
+                most = with;
+                from = uv;
             }
-        });
-        return best;
+        };
+        roundPole(aside, along);
+        // One along the box's edge may be just outside it by rounding.
+        for (const double f : {0.0, 1.0}) {
+            if (!(most > 0.0) && std::abs(aside(f)) <= kAlongEdge) along(f);
+        }
+        return most > 0.0;
     }
-    return at.uv;
+    return true;
 }
 
 }  // namespace hz::geo::intersect::detail

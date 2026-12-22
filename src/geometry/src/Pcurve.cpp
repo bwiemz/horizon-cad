@@ -616,6 +616,12 @@ bool sameBits(const Vec2& a, const Vec2& b) {
            std::signbit(a.y) == std::signbit(b.y);
 }
 
+/// Where one parameter over its whole range moves the point by less than this part of what the
+/// other does the place is beside a pole; a point placed there that is farther than this (relative
+/// to its size) from its curve's is searched for again.
+constexpr double kBesidePole = 1e-2;
+constexpr double kOffPole = 1e-9;
+
 /// A (u, v) a pcurve's first sample is placed from (pcurveOn's startNear), and how near its point
 /// it must land to be taken.
 struct StartNear {
@@ -665,16 +671,24 @@ public:
             uv = s_.invert(p);
         }
         if (prev != nullptr) {
-            if (s_.periodicU()) {
-                const Interval r = s_.uRange();
-                uv.x = nearestRepresentative(uv.x, prev->uv.x, r.max - r.min);
-            }
-            if (s_.periodicV()) {
-                const Interval r = s_.vRange();
-                uv.y = nearestRepresentative(uv.y, prev->uv.y, r.max - r.min);
-            }
+            if (s_.periodicU()) uv.x = nearestRepresentative(uv.x, prev->uv.x, periodU());
+            if (s_.periodicV()) uv.y = nearestRepresentative(uv.y, prev->uv.y, periodV());
         }
         Local here = local(uv);
+        if (nurbs_ != nullptr && prev != nullptr && besidePole(here) &&
+            (here.point - p).length() > kOffPole * std::max(1.0, p.length())) {
+            // Newton's method cannot turn beside a pole, and may have stopped short: from
+            // everywhere, then.
+            const Vec2 found = s_.invert(p);
+            const Local there = local(found);
+            if ((there.point - p).length() < (here.point - p).length()) {
+                uv = Vec2(s_.periodicU() ? nearestRepresentative(found.x, prev->uv.x, periodU())
+                                         : found.x,
+                          s_.periodicV() ? nearestRepresentative(found.y, prev->uv.y, periodV())
+                                         : found.y);
+                here = local(uv);
+            }
+        }
         // At a pole or an apex u means nothing: take the neighbour's.
         smp.singular = here.du.length() <= 1e-9 * std::max(1.0, p.length());
         if (smp.singular && prev != nullptr && uv.x != prev->uv.x) {
@@ -705,6 +719,17 @@ private:
         Vec3 du;
         Vec3 dv;
     };
+
+    double periodU() const { return s_.uRange().max - s_.uRange().min; }
+    double periodV() const { return s_.vRange().max - s_.vRange().min; }
+
+    /// Whether one parameter over its whole range moves the point by next to nothing of what the
+    /// other does there.
+    bool besidePole(const Local& at) const {
+        const double alongU = at.du.length() * periodU();
+        const double alongV = at.dv.length() * periodV();
+        return std::min(alongU, alongV) <= kBesidePole * std::max(alongU, alongV);
+    }
 
     /// Whether Newton's method from @p near's (u, v) lands within its tolerance of @p p, the
     /// (u, v) it lands on in @p uv.

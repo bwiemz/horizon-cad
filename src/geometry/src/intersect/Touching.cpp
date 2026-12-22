@@ -152,9 +152,12 @@ void Valleys::branchesMeet(const Ridge& x, const Ridge& y) {
     const Contacts& contacts = tracer_.contacts();
     const double tol = a_.tolerance();
     const double run = (y.p - x.p).length();
-    // They cross where the separation turns at zero.
-    if ((x.slope < 0.0) != (y.slope < 0.0)) {
-        const Critical c = contacts.onSpine(x, 2.0 * run + tol);
+    // They cross where the separation turns at zero. A seam that runs through that place parts the
+    // spine there: of an end that is on it, the slope is rounding.
+    const auto toTurn = [](const Ridge& r) { return std::abs(r.slope / r.least); };
+    const Ridge& nearest = toTurn(y) < toTurn(x) ? y : x;
+    if ((x.slope < 0.0) != (y.slope < 0.0) || toTurn(nearest) <= tol) {
+        const Critical c = contacts.onSpine(nearest, 2.0 * run + tol);
         if (c.kind == Critical::Kind::Crossing) addPoint(c, kBeside * tol);
     }
     // They turn into one where it passes zero, round a circle of its slope over its curvature.
@@ -269,14 +272,15 @@ void Valleys::follow(const Ridge& r) {
             return;
         }
     }
-    double most = std::numeric_limits<double>::infinity();
-    for (const Place& p : places) most = std::min(most, std::abs(p.r.most));
-    // On either side of it the surfaces are within the tolerance of one another this far.
-    const double radius = kRegion * 2.0 * std::sqrt(tol / most);
+    // On either side of it the surfaces are within the tolerance of one another so far.
+    const double size = tracer_.reach();
+    double before = contacts.reachAside(places.front().r, size);
     for (std::size_t i = 0; i + 1 < places.size(); ++i) {
+        const double after = contacts.reachAside(places[i + 1].r, size);
         if ((places[i + 1].r.p - places[i].r.p).length() > 0.0) {
-            known_.push_back({places[i].r.p, places[i + 1].r.p, radius});
+            known_.push_back({places[i].r.p, places[i + 1].r.p, kRegion * std::max(before, after)});
         }
+        before = after;
     }
     if (spine.parted.empty() || flat) {
         std::vector<Trace> pieces = spine.pieces;

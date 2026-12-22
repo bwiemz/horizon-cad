@@ -239,7 +239,11 @@ Pcurve fitPcurve(const Surface& s, const Placer& placer, const UvBox& box, const
         full = full || done.size() + ahead.size() >= kMostKnots;
         const double more =
             std::max(done.size() == 1 ? atStart : 0.0, ahead.size() == 1 ? atEnd : 0.0);
-        const auto keeps = [&](double off) { return off - standOff <= allowed + more; };
+        // What is let pass beside a pole is not let past the tolerance.
+        const auto keeps = [&](double off) {
+            return off - standOff <= allowed ||
+                   (off - standOff <= allowed + more && off <= tolerance);
+        };
         const bool last = next.second >= kMaxHalvings || full;
         double off = 0.0;
         for (const double f : kMeasureAt) {

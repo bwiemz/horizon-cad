@@ -50,6 +50,8 @@ constexpr double kPastPole = 2.0;
 constexpr int kPoleLines = 8;
 /// How far, in tolerances, B's place may stand from A's normal at a critical point.
 constexpr double kOnNormal = 1e-2;
+/// A critical point is found where Newton's last step is under this part of the tolerance.
+constexpr double kSettledAt = 0.25;
 /// Within this much of the piece's size from its middle lies all of it.
 constexpr double kOfPiece = 0.6;
 /// The gradient is clear of zero where it is this many times what the Hessian takes from it.
@@ -61,7 +63,16 @@ constexpr double kResolved = 8.0;
 /// size squared is under this many tolerances: between the places looked at (kPlaces a side) the
 /// separation then moves by a twentieth of it at most.
 constexpr double kOneSurface = 3.2;
+/// Pieces no larger than this many tolerances say nothing by it: any two that cross at a small
+/// angle, as beside an apex, are within the tolerance over all of one.
+constexpr double kLeastSurface = 32.0;
 constexpr int kPlaces = 4;
+/// A touching curve's surfaces part by its curvature's square law this far from it, in the boxes'
+/// size, and by more than twice the tolerance (and what they stand apart at the curve) at the
+/// distance that gives; farther, they are measured until they are within as much.
+constexpr double kFarAside = 0.01;
+constexpr double kAsideTolerances = 3.5;
+constexpr int kAsideRounds = 60;
 /// The cosine under which two normals are not near one direction.
 constexpr double kNearNormal = 0.5;
 
@@ -255,7 +266,8 @@ Critical Contacts::find(const Piece& a, const Piece& b) const {
     }
     const double tol = a_->tolerance();
     const double larger = std::max(a.size, b.size);
-    if (within(c.h) && most * larger * larger <= kOneSurface * tol && coincident(a, b, out)) {
+    if (within(c.h) && larger > kLeastSurface * tol &&
+        most * larger * larger <= kOneSurface * tol && coincident(a, b, out)) {
         out.kind = Critical::Kind::Same;
         return out;
     }
@@ -282,13 +294,34 @@ Critical Contacts::find(const Piece& a, const Piece& b) const {
         }
         return out;
     }
+    const auto stepFrom = [](const Height& x) {
+        const double det = x.xx * x.yy - x.xy * x.xy;
+        return Vec2{-(x.yy * x.g.x - x.xy * x.g.y) / det, -(x.xx * x.g.y - x.xy * x.g.x) / det};
+    };
+    // A B-spline's pole may be the point. From beside it no step along the parameters leads to it.
+    for (const bool onB : {false, true}) {
+        const Side& side = onB ? *b_ : *a_;
+        const Side& other = onB ? *a_ : *b_;
+        if (side.surface().kind() != SurfaceKind::Nurbs) continue;
+        for (const Pole& pole : side.poles()) {
+            if (!pole.smooth || (pole.point - c.a.d.point).length() > 1.5 * reach) continue;
+            Vec2 uv;
+            outward(side, pole, 0.5, uv);
+            const Spot own = side.at(uv);
+            const Spot across = land(other, onB ? c.a : c.b, pole.point);
+            const Height x = heightAt(onB ? across : own, onB ? own : across, ex);
+            if (x.good && x.off <= kOnNormal * tol && stepFrom(x).length() <= kPoleReach * tol) {
+                return classify(x, reach);
+            }
+        }
+    }
     // Newton's method, held near the piece.
     Height x = c;
     double last = std::numeric_limits<double>::infinity();
+    double length = 0.0;
     for (int i = 0;; ++i) {
-        const double det = x.xx * x.yy - x.xy * x.xy;
-        const Vec2 step{-(x.yy * x.g.x - x.xy * x.g.y) / det, -(x.xx * x.g.y - x.xy * x.g.x) / det};
-        const double length = step.length();
+        const Vec2 step = stepFrom(x);
+        length = step.length();
         if (!std::isfinite(length)) return out;
         // The gradient grows by at least half the smaller eigenvalue a unit: too much of it is
         // farther than the reach.
@@ -302,7 +335,7 @@ Critical Contacts::find(const Piece& a, const Piece& b) const {
         x = heightAt(land(*a_, x.a, x.a.d.point + x.e[0] * step.x + x.e[1] * step.y), x.b, ex);
         if (!x.good) return out;
     }
-    if (!(x.off <= kOnNormal * tol)) return out;
+    if (!(x.off <= kOnNormal * tol) || !(length <= kSettledAt * tol)) return out;
     if ((x.a.d.point - c.a.d.point).length() > 1.5 * reach) {
         out.kind = Critical::Kind::None;
         return out;
@@ -405,6 +438,26 @@ bool Contacts::ridgeNear(const Spot& a, const Spot& b, Ridge& out) const {
     if (!x.good) return false;
     const Eigen e = eigen(x.xx, x.xy, x.yy);
     return ridge(x.a, x.b, x.a.d.point, x.e[0] * e.y.x + x.e[1] * e.y.y, out);
+}
+
+double Contacts::reachAside(const Ridge& r, double most) const {
+    const double tol = a_->tolerance();
+    double x = 2.0 * std::sqrt(tol / std::abs(r.most));
+    if (x <= kFarAside * most) return x;
+    // Where the touching changes sides the curvature is nothing, and the separation grows with a
+    // higher power of the distance.
+    x = std::min(x, most);
+    for (int i = 0; i < kAsideRounds; ++i) {
+        double h = 0.0;
+        for (const double side : {x, -x}) {
+            const Vec3 to = r.a.d.point + r.across * side;
+            const Height at = heightAt(land(*a_, r.a, to), r.b, r.along);
+            h = at.good ? std::max(h, std::abs(at.h)) : std::numeric_limits<double>::infinity();
+        }
+        if (h <= kAsideTolerances * tol) break;
+        x *= 0.7;
+    }
+    return x;
 }
 
 Critical Contacts::onSpine(const Ridge& r, double reach) const {

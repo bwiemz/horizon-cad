@@ -102,3 +102,20 @@ TEST(SignedDistance, NoDistanceWhereNoneIsGiven) {
     EXPECT_FALSE(signedDistance(Plane(f), {std::nan(""), 0, 0}).has_value());
     EXPECT_FALSE(signedDistance(NurbsSurface::makeSphere({0, 0, 0}, 1.0), {3, 0, 0}).has_value());
 }
+
+TEST(SignedDistance, OnAConesAxis) {
+    // On the axis every ruling is as near as the next: past the apex too the point is inside the
+    // nappe it stands in, as the points beside it are. In a frame along the axes a point is on the
+    // axis exactly.
+    const Frame straight = Frame::fromAxis({1.0, 2.0, 0.0}, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0});
+    for (const Frame& f : {straight, tilted(false)}) {
+        const Cone cone(f, 2.0, 0.3);
+        const double apex = -2.0 / std::tan(0.3);
+        for (const double h : {apex - 4.0, apex - 0.5, apex + 0.5, 0.0, 3.0}) {
+            const Vec3 on = f.origin + f.z * h;
+            const double d = signedDistance(cone, on).value();
+            EXPECT_NEAR(d, -std::abs(h - apex) * std::sin(0.3), 1e-12) << h;
+            EXPECT_NEAR(signedDistance(cone, on + f.x * 1e-9).value(), d, 2e-9) << h;
+        }
+    }
+}

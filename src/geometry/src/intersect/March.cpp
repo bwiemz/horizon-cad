@@ -588,6 +588,26 @@ bool Tracer::stopAt(const Station& from, const Station& to, int d, double length
     return at.sine > 0.0;
 }
 
+Station Tracer::onLeg(const Station& from, const Station& to, int d, double length,
+                      const Event& e) const {
+    Station at = e.f < 0.5 ? from : to;
+    at.t = from.t * (1.0 - e.f) + to.t * e.f;
+    at.t = at.t / at.t.length();
+    for (const bool onB : {false, true}) {
+        const Side& side = onB ? b_ : a_;
+        Knot<Vec2> k0{0.0, (onB ? from.b : from.a).uv, (onB ? from.rb : from.ra) * d};
+        Knot<Vec2> k1{length, (onB ? to.b : to.a).uv, (onB ? to.rb : to.ra) * d};
+        settlePole(k0, k1);
+        Vec2 uv = hermite(k0, k1, e.f);
+        if (onB == e.onB) (e.edge.alongV ? uv.x : uv.y) = e.edge.value;
+        Spot& s = onB ? at.b : at.a;
+        s = side.at(uv);
+        (onB ? at.rb : at.ra) = side.rates(s, at.t);
+    }
+    at.p = (at.a.d.point + at.b.d.point) * 0.5;
+    return at;
+}
+
 void Tracer::cutBack(const Station& start, bool onB, const Edge& e, int d,
                      std::vector<Leg>& legs) const {
     // The last station still inside the edge itself, then where the leg from it passes the edge.
@@ -617,7 +637,12 @@ void Tracer::cutBack(const Station& start, bool onB, const Edge& e, int d,
             return ev;
         }();
         Station at;
-        if (found.f > 0.0 && found.f <= 1.0 && stopAt(from, last.to, d, last.length, found, at)) {
+        if (found.f > 0.0 && found.f <= 1.0) {
+            // Where the edge is not to be stopped at (a touching curve's edge through a place it
+            // changes sides at), the leg's own place there: it kept to the surfaces.
+            if (!stopAt(from, last.to, d, last.length, found, at)) {
+                at = onLeg(from, last.to, d, last.length, found);
+            }
             const double turn = std::clamp(at.t.dot(from.t), -1.0, 1.0);
             legs.push_back({at, (at.p - from.p).length() * (1.0 + (1.0 - turn) / 12.0)});
         }
@@ -741,6 +766,8 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
             cutBack(start, e.onB, e.edge, d, legs);
             end.kind = e.edge.kind == Edge::Kind::Seam ? End::Kind::Seam : End::Kind::Box;
             end.next = shifted(legs.empty() ? start : legs.back().to, e);
+            end.onB = e.onB;
+            end.edge = e.edge;
             return end;
         }
         Station stop;
@@ -754,6 +781,8 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
         if (!knot) {
             end.kind = e.edge.kind == Edge::Kind::Seam ? End::Kind::Seam : End::Kind::Box;
             end.next = shifted(stop, e);
+            end.onB = e.onB;
+            end.edge = e.edge;
             return end;
         }
         // At a knot the branch goes on by the surface's derivatives on its other side.
@@ -783,6 +812,28 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
 }
 
 bool Tracer::onAny(const std::vector<Trace>& traces, const Station& s) const {
+    // A place on a seam has two places in the parameters, a period apart, and a branch that runs
+    // along the seam is traced at one of them.
+    std::vector<Station> places{s};
+    for (const bool onB : {false, true}) {
+        const Side& side = onB ? b_ : a_;
+        for (const Edge& e : side.edges()) {
+            if (e.kind != Edge::Kind::Seam) continue;
+            const Spot& at = onB ? s.b : s.a;
+            const double speed = (e.alongV ? at.d.du : at.d.dv).length();
+            if (std::abs(componentOf(at.uv, e.alongV) - e.value) * speed > kSamePlace * tol_) {
+                continue;
+            }
+            const std::size_t known = places.size();
+            for (std::size_t i = 0; i < known; ++i) {
+                Station other = places[i];
+                Vec2& uv = onB ? other.b.uv : other.a.uv;
+                const Placer& on = side.placer();
+                (e.alongV ? uv.x : uv.y) -= e.out * (e.alongV ? on.periodOfU() : on.periodOfV());
+                places.push_back(other);
+            }
+        }
+    }
     for (const Trace& t : traces) {
         const Vec3& lo = t.bounds.min();
         const Vec3& hi = t.bounds.max();
@@ -795,7 +846,11 @@ bool Tracer::onAny(const std::vector<Trace>& traces, const Station& s) const {
             const Station& y = t.stations[i + 1];
             const double length = t.at[i + 1] - t.at[i];
             double f = 0.0;
-            if (passes(x, y, 1, length, s, f)) return true;
+            if (std::any_of(places.begin(), places.end(), [&](const Station& place) {
+                    return passes(x, y, 1, length, place, f);
+                })) {
+                return true;
+            }
         }
     }
     return false;
@@ -849,12 +904,34 @@ void Tracer::onward(const End& e, int d) {
     if (e.kind == End::Kind::Crossed) found_.crossed.push_back({e.last, e.next});
 }
 
-void Tracer::trace(const Station& s) {
+bool Tracer::onlyBeside(const End& end, const End& begin, const std::vector<Leg>& ahead,
+                        const std::vector<Leg>& behind) const {
+    if (begin.kind != End::Kind::Seam || begin.onB != end.onB ||
+        begin.edge.alongV != end.edge.alongV || begin.edge.value != end.edge.value) {
+        return false;
+    }
+    const Side& side = end.onB ? b_ : a_;
+    const auto beside = [&](const Leg& l) {
+        const Spot& at = end.onB ? l.to.b : l.to.a;
+        return std::abs(componentOf(at.uv, end.edge.alongV) - end.edge.value) <=
+               side.margin(at, !end.edge.alongV);
+    };
+    return std::all_of(ahead.begin(), ahead.end(), beside) &&
+           std::all_of(behind.begin(), behind.end(), beside);
+}
+
+void Tracer::trace(const Station& s, bool again) {
     std::vector<Leg> ahead;
     const End end = march(s, 1, &s, 0.0, ahead);
     std::vector<Leg> behind;
     End begin;
     if (end.kind != End::Kind::Closed) begin = march(s, -1, nullptr, 0.0, behind);
+    if (!again && end.kind == End::Kind::Seam && onlyBeside(end, begin, ahead, behind)) {
+        // Found on a seam that it touches from the other end: what there is of it here is
+        // rounding's, and from there it passes the seam by.
+        trace(end.next, true);
+        return;
+    }
     Trace t;
     // The legs behind lead back from the station: each one's far end first.
     double at = 0.0;
@@ -882,13 +959,16 @@ void Tracer::trace(const Station& s) {
 }
 
 void Tracer::from(const Station& found) {
-    // A place just past a seam is just inside its other end.
+    // A place just past a seam is just inside its other end; one followed across a pole may be more
+    // than a turn past it.
     Station s = found;
     const auto inside = [](const Side& on, Spot& at) {
         for (const Edge& e : on.edges()) {
             double& x = e.alongV ? at.uv.x : at.uv.y;
-            if (e.kind != Edge::Kind::Seam || e.out * (x - e.value) <= 0.0) continue;
-            x -= e.out * (e.alongV ? on.placer().periodOfU() : on.placer().periodOfV());
+            const double past = e.out * (x - e.value);
+            if (e.kind != Edge::Kind::Seam || !(past > 0.0)) continue;
+            const double period = e.alongV ? on.placer().periodOfU() : on.placer().periodOfV();
+            x -= e.out * period * std::ceil(past / period);
         }
     };
     inside(a_, s.a);
@@ -905,7 +985,8 @@ void Tracer::onwards() {
         const Start next = pending_[i];
         // Whether the way on has been traced: a leg along it.
         std::vector<Leg> legs;
-        const End end = march(next.s, next.d, nullptr, 0.0, legs);
+        // One that comes round to where it started is closed: it only touched the seam.
+        const End end = march(next.s, next.d, &next.s, 0.0, legs);
         if (!legs.empty()) {
             const Station& probe = legs[legs.size() / 2].to;
             if (traced(probe)) continue;
@@ -933,6 +1014,7 @@ void Tracer::onwards() {
             (next.d > 0 ? t.endPoint : t.startPoint) =
                 hubs_[static_cast<std::size_t>(end.hub)].point;
         }
+        t.closed = end.kind == End::Kind::Closed;
         keep(std::move(t));
         onward(end, next.d);
     }
@@ -1060,7 +1142,12 @@ void Tracer::polesOnSpines() {
             hub.ridge = r;
             for (const double sign : {1.0, -1.0}) {
                 const Vec3 out = r.along * sign;
-                hub.rays.push_back({out, leaving(a_, hub.a, out), leaving(b_, hub.b, out), false});
+                Hub::Ray ray;
+                ray.out = out;
+                const bool insideA = leaving(a_, hub.a, out, ray.a);
+                const bool insideB = leaving(b_, hub.b, out, ray.b);
+                ray.outside = !insideA || !insideB;
+                hub.rays.push_back(ray);
             }
             hubs_.push_back(std::move(hub));
         }
@@ -1091,6 +1178,11 @@ Spine Tracer::spine(const Ridge& r) {
                 hubs_[i].rays[k].used = true;
                 // One it started at is left both ways.
                 if (beside(hubs_[i]) && k == 1) hubs_[i].rays[0].used = false;
+                more = true;
+                if (hubs_[i].rays[k].outside) {
+                    found_.boxes = true;
+                    continue;
+                }
                 const Hub& hub = hubs_[i];
                 const Hub::Ray& ray = hub.rays[k];
                 Station s = stationOf(a_, b_, hub.ridge, ray.out);
@@ -1103,7 +1195,6 @@ Spine Tracer::spine(const Ridge& r) {
                 s.ra = a_.rates(s.a, s.t);
                 s.rb = b_.rates(s.b, s.t);
                 leave(i, s, 1);
-                more = true;
             }
         }
     }

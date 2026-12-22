@@ -49,13 +49,14 @@ struct Hub {
         math::Vec3 out;
         math::Vec2 a, b;  ///< the (u, v) on each surface as the hub is reached along the ray
         bool used = false;
+        bool outside = false;  ///< a spine's: it leaves a box as soon as it leaves the hub
     };
     math::Vec3 p;
     Spot a, b;
     std::vector<Ray> rays;
     int point = -1;      ///< its index among the result's points; -1 for a pole passed through
     double slack = 0.0;  ///< how far a branch that ends at it may pass from it
-    Ridge ridge;         ///< a pole's on a spine
+    Ridge ridge;         ///< a pole's on a spine, whose two rays are the spine's two ways
 };
 
 /// A branch, from its start to its end along n_A x n_B.
@@ -107,6 +108,8 @@ public:
     void add(Trace t) { traces_.push_back(std::move(t)); }
 
     const Contacts& contacts() const { return contacts_; }
+    /// The smaller box's size.
+    double reach() const { return reach_; }
 
     /// The hubs, to be set before anything is traced.
     std::vector<Hub>& hubs() { return hubs_; }
@@ -137,8 +140,10 @@ private:
         Kind kind = Kind::Stuck;
         int hub = -1;
         int ray = -1;
-        Station next;  ///< where the branch goes on, for a seam or a crease
-        Station last;  ///< the last place of a spine that leaves the tolerance, @c next past it
+        Station next;      ///< where the branch goes on, for a seam or a crease
+        Station last;      ///< the last place of a spine that leaves the tolerance, @c next past it
+        bool onB = false;  ///< which surface's a seam or a box's edge is
+        Edge edge;
     };
     /// Something on the way from one station to the next.
     struct Event {
@@ -185,6 +190,9 @@ private:
     /// legs; @p home, where given, is where a closed one comes round to.
     End march(const Station& start, int d, const Station* home, double slack,
               std::vector<Leg>& legs);
+    /// The leg's own place at an edge it meets, by its cubics.
+    Station onLeg(const Station& from, const Station& to, int d, double length,
+                  const Event& e) const;
     void cutBack(const Station& start, bool onB, const Edge& e, int d,
                  std::vector<Leg>& legs) const;
     bool traced(const Station& s) const { return onAny(traces_, s); }
@@ -192,7 +200,10 @@ private:
     /// Leaves out the stations of @p t that are one with the one before.
     void thin(Trace& t) const;
     void keep(Trace t);
-    void trace(const Station& s);
+    void trace(const Station& s, bool again = false);
+    /// Whether all of a branch between two meetings with one seam is within the tolerance of it.
+    bool onlyBeside(const End& end, const End& begin, const std::vector<Leg>& ahead,
+                    const std::vector<Leg>& behind) const;
     void onward(const End& e, int d);
 
     const Side& a_;

@@ -43,6 +43,9 @@ constexpr int kFoldedTurns = 2;
 /// A run that comes no deeper into the band than this fraction of the tolerance is a touching at
 /// the band's edge for the plateau: its depth is too small to tell a plateau by.
 constexpr double kFlatHeadroom = 1.0 / 16.0;
+/// A run no longer than this many tolerances is a point, whatever the separation does over it: a
+/// curve that crosses at 15 degrees is in the band as long.
+constexpr double kLeastOverlap = 8.0;
 /// Samples of the separation over a run's stretch in the band, for its plateau and its wiggles.
 constexpr int kRunSamples = 129;
 /// The closed forms' touching point is a critical point of the implicit equation's polynomial,
@@ -232,6 +235,8 @@ bool TouchingRule::flatStretch(double before, double first, double last, double 
     std::vector<double> along(kRunSamples);
     double least = std::numeric_limits<double>::infinity();
     double scale = 1.0;
+    double length = 0.0;
+    Vec3 from;
     worst = 0.0;
     for (int i = 0; i < kRunSamples; ++i) {
         const double t = a + (b - a) * i / (kRunSamples - 1);
@@ -242,8 +247,10 @@ bool TouchingRule::flatStretch(double before, double first, double last, double 
         worst = std::max(worst, std::abs(v));
         const Vec3 p = c_.evaluate(t);
         scale = std::max({scale, 1.0 + std::abs(p.x), 1.0 + std::abs(p.y), 1.0 + std::abs(p.z)});
+        if (i > 0) length += (p - from).length();
+        from = p;
     }
-    if (worst > tol_.linear) return false;
+    if (worst > tol_.linear || length <= kLeastOverlap * tol_.linear) return false;
     // The plateau.
     const double depth = tol_.linear - least;
     if (depth >= kFlatHeadroom * tol_.linear) {

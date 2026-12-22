@@ -44,15 +44,14 @@ double cylinderDistance(const Cylinder& s, const math::Vec3& p) {
 
 double coneDistance(const Cone& s, const math::Vec3& p) {
     // The meridian half-plane holds both nappes as the generator line q = r + w t (w the height,
-    // t = tan a) and its mirror in q = 0: the distance to the whole cone is the nearer one's.
+    // t = tan a) and its mirror in q = 0: the distance to the whole cone is the nearer one's, the
+    // one at the radius |r + w t| on this side of the axis. (Compared by their distances the two
+    // tie on the axis itself, and past the apex the first is on the other side.)
     // Positive is away from the axis on either nappe, which is where du x dv points (it is
     // s rho (e - t z), and rho changes sign through the apex with the radial direction e).
     const Meridian m = meridianOf(s.frame(), p);
     const double t = std::tan(s.halfAngle());
-    const double norm = std::sqrt(1.0 + t * t);
-    const double onFirst = (m.radial - s.radius() - m.height * t) / norm;
-    const double onSecond = (m.radial + s.radius() + m.height * t) / norm;
-    const double d = std::abs(onSecond) < std::abs(onFirst) ? onSecond : onFirst;
+    const double d = (m.radial - std::abs(s.radius() + m.height * t)) / std::sqrt(1.0 + t * t);
     return handedness(s.frame()) * signOf(s.axialScale()) * d;
 }
 

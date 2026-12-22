@@ -90,6 +90,10 @@ public:
                Ridge& out) const;
     /// The same, the valley's own way at the spots taken.
     bool ridgeNear(const Spot& a, const Spot& b, Ridge& out) const;
+    /// How far to either side of a touching curve, at its place @p r, the surfaces are within the
+    /// tolerance of one another: by its curvature, or, where that says farther than @p most, by
+    /// measuring.
+    double reachAside(const Ridge& r, double most) const;
     /// What the surfaces do at the critical point next to @p r on its spine: Unknown where there
     /// is none within @p reach.
     Critical onSpine(const Ridge& r, double reach) const;

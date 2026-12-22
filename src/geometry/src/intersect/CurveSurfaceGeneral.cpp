@@ -118,6 +118,9 @@ constexpr double kLyingCone = 0.7853981633974483;
 /// The grid of points of a patch (along u and along v) the nearest of which a projection onto a
 /// NURBS surface starts from.
 constexpr int kFootGrid = 5;
+/// A place where one parameter over its whole range moves the point by less than this part of what
+/// the other does is beside a pole.
+constexpr double kBesidePole = 1e-2;
 /// The highest degree taken: a NURBS's work per evaluation grows as its degree squared, and past
 /// this an input is hostile rather than a part's.
 constexpr int kMaxDegree = 32;
@@ -413,8 +416,7 @@ private:
             m.value = signedD ? *signedD : std::numeric_limits<double>::quiet_NaN();
             return m;
         }
-        const auto uv = nurbs_->project(p, hint.x, hint.y);
-        m.foot = {uv.first, uv.second};
+        m.foot = projected(p, hint);
         if (!std::isfinite(m.foot.x) || !std::isfinite(m.foot.y)) {
             m.value = std::numeric_limits<double>::quiet_NaN();
             return m;
@@ -462,8 +464,23 @@ private:
                 }
             }
         }
-        const auto uv = nurbs_->project(p, start.x, start.y);
-        return {uv.first, uv.second};
+        return projected(p, start);
+    }
+
+    /// The (u, v) of the NURBS's point nearest @p p, searched for from @p near.
+    Vec2 projected(const Vec3& p, const Vec2& near) const {
+        const auto uv = nurbs_->project(p, near.x, near.y);
+        const Vec2 found{uv.first, uv.second};
+        if (!std::isfinite(found.x) || !std::isfinite(found.y)) return found;
+        const SurfaceDerivatives d = s_.derivatives(found.x, found.y);
+        const double alongU = d.du.length() * (s_.uRange().max - s_.uRange().min);
+        const double alongV = d.dv.length() * (s_.vRange().max - s_.vRange().min);
+        if (std::min(alongU, alongV) > kBesidePole * std::max(alongU, alongV)) return found;
+        // Beside a pole the search cannot turn, and may have stopped short: from everywhere, then.
+        const Vec2 anywhere = s_.invert(p);
+        if (!std::isfinite(anywhere.x) || !std::isfinite(anywhere.y)) return found;
+        const double off = (s_.evaluate(anywhere.x, anywhere.y) - p).length();
+        return off < (d.point - p).length() ? anywhere : found;
     }
 
     double sd(double t) const override {

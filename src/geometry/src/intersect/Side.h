@@ -95,6 +95,8 @@ public:
     bool inside(const Spot& at) const;
 
 private:
+    /// The curvature of a NURBS by its derivatives.
+    double bendOf(const Spot& at, const math::Vec3& s, const math::Vec3& t) const;
     /// The normal at a place where all of u (@p collapsedU), or all of v, is one point.
     math::Vec3 normalAtPole(double u, double v, bool collapsedU) const;
     void findEdges();
@@ -114,9 +116,9 @@ private:
 /// the pole on the side of larger parameters), and the parameters there.
 math::Vec3 outward(const Side& s, const Pole& p, double f, math::Vec2& uv);
 
-/// The parameters a curve leaves the place @p at by along @p out: those of the place, but at a pole
-/// the u of the line it leaves along.
-math::Vec2 leaving(const Side& s, const Spot& at, const math::Vec3& out);
+/// The parameters @p uv a curve leaves the place @p at by along @p out: those of the place, but at
+/// a pole the u of the line it leaves along. False at a pole where no line of the box leaves so.
+bool leaving(const Side& s, const Spot& at, const math::Vec3& out, math::Vec2& uv);
 
 /// The places round a pole a function of the direction is looked at in.
 inline constexpr int kRoundPole = 72;
