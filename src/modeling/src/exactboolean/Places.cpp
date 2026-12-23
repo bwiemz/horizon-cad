@@ -11,6 +11,13 @@ namespace hz::model::exact {
 using math::BoundingBox;
 using math::Vec3;
 
+namespace {
+
+/// How far past the distance it has to reach a vertex's tolerance is set, in resolutions.
+constexpr double kMargin = 1e-3;
+
+}  // namespace
+
 Places::Places(std::vector<SharedVertex>& vertices, const Operand& a, const Operand& b,
                const math::ModelTolerance& tolerance)
     : vertices_(vertices),
@@ -60,7 +67,13 @@ void Places::grow(int v, double distance) {
                       " stands too far apart to be one corner"};
     }
     vertex.tolerance = distance;
-    widest_ = std::max(widest_, distance);
+    if (distance > tolerance_.linear) {
+        // What it grew for is within it by more than rounding: the same distance may be measured
+        // again, and comes out the other side of it on one machine and not on another.
+        const double past = std::min(distance + kMargin * tolerance_.linear, growth_.limit);
+        vertex.tolerance = std::max(distance, past);
+    }
+    widest_ = std::max(widest_, vertex.tolerance);
 }
 
 }  // namespace hz::model::exact

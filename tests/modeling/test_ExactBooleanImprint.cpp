@@ -15,6 +15,7 @@
 #include "ExactBooleanCases.h"
 #include "exactboolean/Imprint.h"
 #include "exactboolean/Operand.h"
+#include "exactboolean/Places.h"
 #include "exactboolean/Probe.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/surfaces/Surface.h"
@@ -515,6 +516,30 @@ TEST(ExactBooleanImprint, SolidsNearlyOnAGrid) {
             if (got.imprint.problem.empty()) expectComplete(got);
             if (HasFailure()) return;
         }
+    }
+}
+
+// What a vertex grew to reach is within its reach however rounding falls when it is measured
+// again: a hair farther or nearer is the same place.
+TEST(ExactBooleanImprint, AVertexReachesWhatItGrewForWhateverTheRounding) {
+    const SolidPtr a = exact::makeBox(hz::geo::Frame{}, 2, 2, 2);
+    const SolidPtr b = exact::makeBox(hz::geo::Frame{}, 1, 1, 1);
+    const ModelTolerance tolerance = toleranceOf(*a, *b);
+    const exact::Operand first = exact::prepare(*a, tolerance);
+    const exact::Operand second = exact::prepare(*b, tolerance);
+    std::mt19937 rng(20261223);
+    for (int i = 0; i < 200; ++i) {
+        std::vector<exact::SharedVertex> vertices;
+        exact::Places places(vertices, first, second, tolerance);
+        const Vec3 at(uniform(rng, -1, 1), uniform(rng, -1, 1), uniform(rng, -1, 1));
+        const Vec3 off(uniform(rng, -1, 1), uniform(rng, -1, 1), uniform(rng, -1, 1));
+        const Vec3 beside = at + off * (3.0 * tolerance.linear / off.length());
+        const int v = places.add(at, 0.0);
+        places.grow(v, (beside - at).length());
+        EXPECT_EQ(places.near(beside + off * 1e-15, 0.0), v);
+        EXPECT_EQ(places.near(beside, 0.0), v);
+        // And no more than that.
+        EXPECT_EQ(places.near(beside + off * (0.1 * tolerance.linear / off.length()), 0.0), -1);
     }
 }
 
