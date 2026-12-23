@@ -197,6 +197,9 @@ bool unwrapLoop(const std::vector<const HalfEdge*>& ring, int samples, const geo
             a = b;
         }
         prevEnd = a;
+        const auto there = surface.derivatives(a.x, a.y);
+        const double speed = std::max(there.du.length(), there.dv.length());
+        if (speed > 0.0 && samples > 1) out.back().join = joinAllowance[k] / speed;
     }
     if (out.empty()) return true;
     const auto d = surface.derivatives(prevEnd.x, prevEnd.y);

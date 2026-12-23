@@ -9,6 +9,7 @@
 #include <memory>
 #include <numbers>
 #include <random>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -123,6 +124,35 @@ void expectCross(const LoopPolygon& p, const LoopPolygon& q, bool cross) {
 void expectItself(const LoopPolygon& p, bool cross) {
     EXPECT_EQ(detail::selfIntersects(p, tolerance), cross);
     EXPECT_EQ(detail::LoopIndex(p).selfIntersects(tolerance), cross);
+}
+
+TEST(ExactLoopGeometry, SidesThatOverrunTheirCorner) {
+    // Two sides whose ends run past one another at the corner they meet in: no crossing where the
+    // corner is no better known than that, and one where it is, or where they cross elsewhere.
+    const double over = 100.0 * tolerance({0.0, 0.0});
+    const std::vector<std::pair<Vec2, Vec2>> sides = {
+        {{0, 0}, {3.0 + over, 0}}, {{3.0, -over}, {3.0, 3.0}}, {{3.0, 3.0}, {0, 0}}};
+    for (std::size_t first = 0; first < sides.size(); ++first) {
+        for (const double join : {0.0, 0.1 * over, over}) {
+            SCOPED_TRACE(std::to_string(first) + ", " + std::to_string(join / over));
+            std::vector<std::shared_ptr<const hz::geo::Curve2D>> curves;
+            LoopPolygon loop;
+            for (std::size_t k = 0; k < sides.size(); ++k) {
+                const auto& [from, to] = sides[(first + k) % sides.size()];
+                curves.push_back(std::make_shared<hz::geo::Line2D>(from, to));
+                const auto& line = *curves.back();
+                hz::topo::LoopSegment side{&line, line.tMin(), line.tMax(), {}, from, to};
+                side.join = join;
+                loop.push_back(side);
+            }
+            expectItself(loop, join < over);
+            // The corner across from it says nothing of this one.
+            for (std::size_t k = 0; k < sides.size(); ++k) {
+                loop[k].join = (first + k) % sides.size() == 0 ? 0.0 : over;
+            }
+            expectItself(loop, true);
+        }
+    }
 }
 
 TEST(ExactLoopGeometry, CirclesThatTouch) {

@@ -36,6 +36,9 @@ struct LoopSegment {
     math::Vec2 shift;
     math::Vec2 a;
     math::Vec2 b;
+    /// Where it is the last of its half-edge: how far, in (u, v), its end and the start of the
+    /// next one may be from one another and still be one corner.
+    double join = 0.0;
 };
 
 /// A loop as a closed run of chords, continuous in unwrapped (u, v).

@@ -137,9 +137,12 @@ std::optional<Vec2> leaves(const LoopPolygon& loop, std::size_t from, double t, 
     return std::nullopt;
 }
 
-/// How wide what @p loop goes round is on average, from parameter @p t of its chord @p i on to
-/// @p u of its chord @p j, where it is back: its area to half its length.
-double widthBetween(const LoopPolygon& loop, std::size_t i, double t, std::size_t j, double u) {
+/// Whether what @p loop goes round, from parameter @p t of its chord @p i on to @p u of its chord
+/// @p j, where it is back, has no width: on average, its area to half its length, no more than
+/// @p least. Where it is two half-edges' ends about the corner they meet in, no more than that
+/// corner's own tolerance allows (LoopSegment::join).
+bool hasNoWidth(const LoopPolygon& loop, std::size_t i, double t, std::size_t j, double u,
+                double least) {
     constexpr std::array<double, 5> kAt{0.0, 0.5384693101056831, -0.5384693101056831,
                                         0.9061798459386640, -0.9061798459386640};
     constexpr std::array<double, 5> kWeight{0.5688888888888889, 0.4786286704993665,
@@ -148,6 +151,8 @@ double widthBetween(const LoopPolygon& loop, std::size_t i, double t, std::size_
     const Vec2 centre = loop[i].curve->evaluate(t) + loop[i].shift;
     double twice = 0.0;
     double length = 0.0;
+    int corners = 0;
+    double join = 0.0;
     for (std::size_t k = i;; k = (k + 1) % loop.size()) {
         const LoopSegment& s = loop[k];
         const double from = k == i ? t : s.t0;
@@ -161,13 +166,17 @@ double widthBetween(const LoopPolygon& loop, std::size_t i, double t, std::size_
             length += kWeight[g] * step.length();
         }
         if (k == j) break;
+        if (s.join > 0.0) {
+            ++corners;
+            join = s.join;
+        }
         // The run along a pole from one chord's end to the next one's start.
         const Vec2 end = s.b - centre;
         const Vec2 next = loop[(k + 1) % loop.size()].a - centre;
         twice += end.cross(next);
         length += (next - end).length();
     }
-    return length > 0.0 ? std::fabs(twice) / length : 0.0;
+    return std::fabs(twice) <= length * (corners == 1 ? std::max(least, join) : least);
 }
 
 /// Whether chord @p i of @p p and chord @p j of @p q, which may be of one loop, cross where their
@@ -188,7 +197,7 @@ bool crossesForReal(const LoopPolygon& p, std::size_t i, const LoopPolygon& q, s
     const double least = kClear * tol(centre);
     // A loop's own two sides, which run into a corner of no width, lie across one another there.
     if (&p == &q &&
-        (widthBetween(p, i, t, j, other) <= least || widthBetween(p, j, other, i, t) <= least)) {
+        (hasNoWidth(p, i, t, j, other, least) || hasNoWidth(p, j, other, i, t, least))) {
         return false;
     }
     const double widest = kWidest * std::min(widthOf(p), widthOf(q));
