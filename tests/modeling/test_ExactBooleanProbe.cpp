@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "exactboolean/Extents.h"
 #include "exactboolean/Operand.h"
 #include "exactboolean/Probe.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -23,6 +24,7 @@
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/geometry/Frame.h"
+#include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/BoundingBox.h"
@@ -471,4 +473,38 @@ TEST(ExactBooleanProbe, WhatCannotBeCutIsSaid) {
     box->vertices().front().point.x = std::nan("");
     EXPECT_NE(problem(*box), "");
     EXPECT_NE(problem(topo::Solid{}), "");
+}
+
+TEST(ExactBooleanProbe, ACourseIsBoxedAsCloselyAlongEachAxis) {
+    // An angle along u and a length along v: what is little of the one is many times the other.
+    const std::vector<double> knots = {0, 0, 0, 0, 0.5, 1, 1, 1, 1};
+    const std::vector<double> weights(5, 1.0);
+    for (const double height : {1.0, 1e3, 1e6}) {
+        SCOPED_TRACE(height);
+        const std::vector<Vec2> control = {{1.0, 0.0},
+                                           {3.0, 0.4 * height},
+                                           {-1.0, 0.2 * height},
+                                           {2.0, 0.9 * height},
+                                           {1.5, height}};
+        const geo::Nurbs2D course(control, weights, knots, 3);
+        for (const double slack : {exact::UvPiece::kRoughly, exact::UvPiece::kClosely}) {
+            exact::ParameterBox box;
+            box.add(course.evaluate(0.1));
+            box.add(course.evaluate(0.7));
+            exact::ParameterBox seen = box;
+            exact::addStretch(box, course, 0.1, 0.7, {}, slack);
+            for (int i = 0; i <= 10000; ++i) seen.add(course.evaluate(0.1 + 0.6 * i / 10000.0));
+            EXPECT_LE(box.min.x, seen.min.x);
+            EXPECT_LE(box.min.y, seen.min.y);
+            EXPECT_GE(box.max.x, seen.max.x);
+            EXPECT_GE(box.max.y, seen.max.y);
+            // Once for how far its control points may stand out of it, and once to be sure; and
+            // what the places looked at may miss.
+            const double most = 2.0 * slack + 1e-7;
+            EXPECT_LE(seen.min.x - box.min.x, most * 4.0);
+            EXPECT_LE(box.max.x - seen.max.x, most * 4.0);
+            EXPECT_LE(seen.min.y - box.min.y, most * height);
+            EXPECT_LE(box.max.y - seen.max.y, most * height);
+        }
+    }
 }

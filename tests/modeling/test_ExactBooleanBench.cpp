@@ -108,6 +108,28 @@ TEST(ExactBooleanBench, DISABLED_AnyTwoPrimitives) {
     }
 }
 
+TEST(ExactBooleanBench, DISABLED_AnySizeTakesAsLong) {
+    // An edge's course is an angle one way and a length the other: at 1e5 one was once lost in the
+    // other, and a Boolean took sixty times as long.
+    for (const double size : {1e-3, 1.0, 1e5}) {
+        std::vector<ShapePair> pairs;
+        for (unsigned seed = 0; seed < 100; ++seed) {
+            std::mt19937 rng(seed);
+            pairs.push_back(randomPair(rng, size));
+        }
+        const double took = milliseconds(
+            [&] {
+                for (const ShapePair& pair : pairs) {
+                    (void)exact::combine(*pair.a.made(), *pair.b.made(), BooleanType::Union);
+                }
+            },
+            1);
+        char name[64];
+        std::snprintf(name, sizeof name, "one pair of a hundred, %g in size", size);
+        expectWithin(name, took / 100.0, 7);
+    }
+}
+
 TEST(ExactBooleanBench, DISABLED_AHoleInAPartOf500Faces) {
     // A plate with 256 round bosses, and a hole between them.
     const SolidPtr plate = renamed(block({0, 0, 0}, {64, 64, 2}), "plate");

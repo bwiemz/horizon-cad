@@ -702,6 +702,9 @@ STEP holds no pcurves as we write it, so each reader lays the edges out for itse
 | a torus and any primitive | 12 ms | **12.4 ms** with a sector of a ball; 6.4 at most with the rest |
 | a hole in a part of 500 faces | 30 ms | **32 ms** |
 | a plate less 100 pins | 60 ms | 23 ms |
+| a random pair, 0.001, 1 and 100,000 in size | 7 ms | 3 ms on average, at each |
+
+The last row is there for a fault of this task's own. A box may be a little too large where it only tells what is clear of an edge, and how much was taken from the whole of the edge's course: an angle one way, a length the other. At 100,000 mm that boxed out nothing, and a Boolean took sixty times as long, with the right result. It is taken along each axis now. Every test had passed; only how long one took showed it.
 
 *Ruling 1 (this stage).* A ring with a sector of a ball misses its budget by 3 %, and the hole in 500 faces by 5 to 9 %. That is accepted. They stood at 13.3 and 39 ms, and what could be had without tangling the parts of the Boolean has been. Half of the first goes on laying fitted edges out on their faces, which quintic fits (stage 4's Ruling 45) would shorten; they would change every fitted edge there is, for half a millisecond. In the second nothing stands out: a third is the validator and a quarter the volume, over all 500 faces for one new one. Checking only what changed is the next thing to do there, and part 2's builds will show whether it matters.
 

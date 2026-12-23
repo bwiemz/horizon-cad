@@ -40,6 +40,11 @@ void eachExtreme(double at, double t0, double t1, const F& f) {
     for (double t = at + std::ceil((lo - at) / half) * half; t <= hi; t += half) f(t);
 }
 
+/// @p box grown by @p by along each axis.
+BoundingBox grownBy(const BoundingBox& box, const Vec3& by) {
+    return {box.min() - by, box.max() + by};
+}
+
 BoundingBox hullOf(const geo::NurbsCurve& c) {
     BoundingBox box;
     for (const Vec3& p : c.controlPoints()) box.expand(p);
@@ -47,14 +52,15 @@ BoundingBox hullOf(const geo::NurbsCurve& c) {
 }
 
 /// Grows @p box to hold @p c, which it may already hold a part of: halved where its control
-/// points reach out of the box by more than @p slack, until they do not or it cannot be halved.
-void addSpline(const geo::NurbsCurve& c, double slack, int halvings, BoundingBox& box) {
+/// points reach out of the box by more than @p slack along an axis, until they do not or it cannot
+/// be halved.
+void addSpline(const geo::NurbsCurve& c, const Vec3& slack, int halvings, BoundingBox& box) {
     const double t0 = c.tMin();
     const double t1 = c.tMax();
     box.expand(c.evaluate(t0));
     box.expand(c.evaluate(t1));
     const BoundingBox hull = hullOf(c);
-    if (grown(box, slack).contains(hull)) return;
+    if (grownBy(box, slack).contains(hull)) return;
     const double middle = 0.5 * (t0 + t1);
     if (halvings == 0 || !(middle > t0 && middle < t1)) {
         box.expand(hull);
@@ -64,9 +70,10 @@ void addSpline(const geo::NurbsCurve& c, double slack, int halvings, BoundingBox
     addSpline(c.segment(middle, t1), slack, halvings - 1, box);
 }
 
-/// The box of @p c between two of its parameters, too large by @p fraction of the size of its
-/// control points at most.
-BoundingBox splineBounds(const geo::NurbsCurve& c, double t0, double t1, double fraction) {
+/// The box of @p c between two of its parameters. @p slackFor gives how much too large it may be
+/// along each axis, for the box of its control points.
+template <typename F>
+BoundingBox splineBounds(const geo::NurbsCurve& c, double t0, double t1, const F& slackFor) {
     const double lo = std::clamp(std::min(t0, t1), c.tMin(), c.tMax());
     const double hi = std::clamp(std::max(t0, t1), c.tMin(), c.tMax());
     BoundingBox box;
@@ -75,13 +82,21 @@ BoundingBox splineBounds(const geo::NurbsCurve& c, double t0, double t1, double 
     if (!(hi > lo)) return box;
     const geo::NurbsCurve part = c.segment(lo, hi);
     const BoundingBox hull = hullOf(part);
-    const double slack = fraction * hull.diagonal();
-    if (!std::isfinite(slack)) {
+    const Vec3 slack = slackFor(hull);
+    if (!isFinite(slack)) {
         box.expand(hull);
         return box;
     }
     addSpline(part, slack, kMaxHalvings, box);
-    return grown(box, slack);
+    return grownBy(box, slack);
+}
+
+/// The box of a B-spline in space, where one length is as long along every axis.
+BoundingBox splineBounds(const geo::NurbsCurve& c, double t0, double t1) {
+    return splineBounds(c, t0, t1, [](const BoundingBox& hull) {
+        const double slack = kSplineSlack * hull.diagonal();
+        return Vec3(slack, slack, slack);
+    });
 }
 
 /// The box of centre + cos t @p x + sin t @p y.
@@ -152,12 +167,12 @@ BoundingBox curveBounds(const geo::Curve3& curve, double t0, double t1) {
             break;
         case geo::CurveKind::Nurbs:
             if (const auto* spline = dynamic_cast<const geo::NurbsCurve*>(&curve)) {
-                box = splineBounds(*spline, t0, t1, kSplineSlack);
+                box = splineBounds(*spline, t0, t1);
             }
             break;
         case geo::CurveKind::Intersection:
             if (const auto* section = dynamic_cast<const geo::IntersectionCurve*>(&curve)) {
-                box = splineBounds(*section->fit(), t0, t1, kSplineSlack);
+                box = splineBounds(*section->fit(), t0, t1);
             }
             break;
     }
@@ -167,7 +182,10 @@ BoundingBox curveBounds(const geo::Curve3& curve, double t0, double t1) {
 void addStretch(ParameterBox& box, const geo::Curve2D& curve, double t0, double t1,
                 const Vec2& shift, double slack) {
     if (const auto* spline = dynamic_cast<const geo::Nurbs2D*>(&curve)) {
-        const BoundingBox flat = splineBounds(spline->curve(), t0, t1, slack);
+        // Along each axis by itself: one may be an angle and the other a length of thousands.
+        const BoundingBox flat = splineBounds(
+            spline->curve(), t0, t1,
+            [&](const BoundingBox& hull) { return (hull.max() - hull.min()) * slack; });
         if (flat.isValid()) {
             box.add(Vec2(flat.min().x, flat.min().y) + shift);
             box.add(Vec2(flat.max().x, flat.max().y) + shift);

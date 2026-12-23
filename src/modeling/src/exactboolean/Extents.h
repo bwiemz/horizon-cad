@@ -31,8 +31,8 @@ struct ParameterBox {
 math::BoundingBox curveBounds(const geo::Curve3& curve, double t0, double t1);
 
 /// Grows @p box, which holds the ends of the stretch of @p curve between @p t0 and @p t1 (either
-/// way round) moved by @p shift, to hold all of that. A B-spline's may reach past it by @p slack of
-/// the size of its control points: the less, the longer it takes.
+/// way round) moved by @p shift, to hold all of that. A B-spline's may reach past it along each
+/// axis by @p slack of how far its control points reach along it: the less, the longer it takes.
 void addStretch(ParameterBox& box, const geo::Curve2D& curve, double t0, double t1,
                 const math::Vec2& shift, double slack);
 
