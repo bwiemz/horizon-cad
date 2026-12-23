@@ -746,9 +746,20 @@ void Pair::handOff(double tA, double inside, bool atMax, Contact contact) {
     switch (end.decide(inside, atMax, r)) {
         case EndOfRange::Outcome::Decided: {
             const double tB = std::clamp(r.t, rb_.min, rb_.max);
-            emit(placeOnA(b_.evaluate(tB), tA), tB, r.contact);
-            return;
+            const Vec3 place = b_.evaluate(tB);
+            const double there = placeOnA(place, tA);
+            if ((c_.evaluate(there) - place).length() <= tol_.linear + separationRounding(there)) {
+                emit(there, tB, r.contact);
+                return;
+            }
+            // The end is that near A's curve past the end of A's range, not A over its range.
+            [[fallthrough]];
         }
+        case EndOfRange::Outcome::EndApart:
+            // The run does not reach the end after all: a meeting inside B's range stands as it
+            // was found; one at or past the end is none (B's range ends short of it).
+            if (std::isfinite(inside)) emit(tA, inside, contact);
+            return;
         case EndOfRange::Outcome::Whole:
             // As a walker B meets it: B's whole range along A, its points and overlaps swapped
             // back.
@@ -761,11 +772,6 @@ void Pair::handOff(double tA, double inside, bool atMax, Contact contact) {
                 out_.overlaps.push_back(ov);
             }
             if (!scratch.problem.empty()) addProblem(problem_, scratch.problem);
-            return;
-        case EndOfRange::Outcome::EndApart:
-            // The run does not reach the end after all: a meeting inside B's range stands as it
-            // was found; one at or past the end is none (B's range ends short of it).
-            if (std::isfinite(inside)) emit(tA, inside, contact);
             return;
         case EndOfRange::Outcome::Failed:
             // Never dropped silently (M3): kept as found where it lies in B's range, and said.

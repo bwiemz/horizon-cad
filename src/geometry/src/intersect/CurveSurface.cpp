@@ -60,9 +60,15 @@ constexpr int kPcurveChecks = 64;
 /// A surface speed below this is zero: a pole or an apex, where the parameter means nothing, so
 /// any parameter there is within the box's margin.
 constexpr double kDegenerateSpeed = 1e-12;
-/// How finely an overlap is sampled for where it enters and leaves the box. A stretch inside the
-/// box narrower than a 512th of the range, between two samples that both miss it, is not seen.
+/// How finely an overlap is sampled for where it enters and leaves the box, besides the places
+/// where it meets the box's edges (edgeMeetings). Those are not looked for on a NURBS surface,
+/// whose edges lie in no plane: a stretch inside its box narrower than a 512th of the range,
+/// between two samples that both miss it, is not seen.
 constexpr int kClipSamples = 512;
+/// How finely a curve is sampled for how far it reaches from a plane's origin, and how many times
+/// that far the plane it is met with extends.
+constexpr int kReachSamples = 64;
+constexpr double kReachSlack = 4.0;
 /// Rounds of bisection for a stretch's end at the box's edge: the bracket is cut to the rounding of
 /// t.
 constexpr int kClipRounds = 100;
@@ -375,14 +381,19 @@ void Classifier::addPoint(const Raw& r) {
     const Vec3 p = c_.evaluate(r.t);
     Vec2 uv;
     if (!placer_.placeUv(footOf(r.t), uv)) return;  // outside the box
-    const double off = std::max((p - s_.evaluate(uv.x, uv.y)).length(), std::abs(sd(r.t)));
+    const double size = std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+    const double apart = std::abs(sd(r.t));
+    const double off = std::max((p - s_.evaluate(uv.x, uv.y)).length(), apart);
+    // Within the tolerance of the surface, and of the box's edge along it, but not of the place on
+    // the edge: past the edge after all.
+    if (!withinTolerance(off, tol_, size) && withinTolerance(apart, tol_, size)) return;
     CurvePoint cp;
     cp.point = p;
     cp.t = r.t;
     cp.uv = uv;
     cp.contact = r.contact;
     cp.tolerance = off;
-    if (!withinTolerance(off, tol_, std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}))) {
+    if (!withinTolerance(off, tol_, size)) {
         addProblem(out_.problem, "a point at t = " + std::to_string(r.t) + " stands " +
                                      std::to_string(off) + " from the surface");
     }
@@ -413,26 +424,79 @@ double Classifier::edge(double outside, double inside) const {
     return inside;
 }
 
+std::vector<double> Classifier::edgeMeetings(double a, double b) const {
+    std::vector<EdgePlane> planes;
+    edgePlanes(s_, box_, planes);
+    std::vector<double> meetings;
+    for (const EdgePlane& p : planes) {
+        double reach = tol_.linear;
+        for (int i = 0; i <= kReachSamples; ++i) {
+            const Vec3 at = c_.evaluate(a + (b - a) * i / kReachSamples);
+            reach = std::max(reach, (at - p.o).length());
+        }
+        reach *= kReachSlack;
+        const Vec3 hint = std::abs(p.n.z) < 0.5 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
+        const auto plane = std::make_shared<Plane>(Frame::fromAxis(p.o, p.n, hint));
+        const CurveSurfaceIntersection met = intersectWithin(
+            c_, {a, b}, plane, {{-reach, reach}, {-reach, reach}}, tol_, Options{}, nullptr);
+        if (!met.problem.empty()) {
+            addProblem(out_.problem, "where the overlap from t = " + std::to_string(a) + " to " +
+                                         std::to_string(b) +
+                                         " meets the box's edge: " + met.problem);
+        }
+        for (const CurvePoint& m : met.points) meetings.push_back(m.t);
+        for (const CurveOnSurface& o : met.overlaps) {
+            meetings.push_back(o.t0);
+            meetings.push_back(o.t1);
+        }
+    }
+    std::sort(meetings.begin(), meetings.end());
+    return meetings;
+}
+
+std::vector<double> Classifier::clipPlaces(double a, double b,
+                                           const std::vector<double>& meetings) {
+    std::vector<double> places;
+    places.reserve(kClipSamples + 2 * meetings.size() + 2);
+    for (int i = 0; i <= kClipSamples; ++i) {
+        places.push_back(i == kClipSamples ? b : a + (b - a) * i / kClipSamples);
+    }
+    // Between two meetings that follow one another the curve is over the box or off it all the way:
+    // its middle tells which.
+    double before = a;
+    for (const double m : meetings) {
+        if (!(m > a && m < b)) continue;
+        places.push_back(0.5 * (before + m));
+        places.push_back(m);
+        before = m;
+    }
+    if (before > a) places.push_back(0.5 * (before + b));
+    std::sort(places.begin(), places.end());
+    places.erase(std::unique(places.begin(), places.end()), places.end());
+    return places;
+}
+
 void Classifier::overlap(double a, double b, double tolerance) {
     // The stretches of [a, b] inside the box.
     std::vector<std::pair<double, double>> stretches;
     if (!(b > a)) return;
-    std::vector<char> in(kClipSamples + 1);
-    const auto at = [&](int i) { return a + (b - a) * i / kClipSamples; };
+    const std::vector<double> meetings = edgeMeetings(a, b);
+    const std::vector<double> at = clipPlaces(a, b, meetings);
+    std::vector<char> in(at.size());
     Vec2 near = noFoot();
-    for (int i = 0; i <= kClipSamples; ++i) in[i] = inBox(at(i), near) ? 1 : 0;
+    for (std::size_t i = 0; i < at.size(); ++i) in[i] = inBox(at[i], near) ? 1 : 0;
     double begin = 0.0;
-    for (int i = 0; i <= kClipSamples; ++i) {
+    for (std::size_t i = 0; i < at.size(); ++i) {
         if (in[i] != 0 && (i == 0 || in[i - 1] == 0)) {
-            begin = i == 0 ? a : edge(at(i - 1), at(i));
+            begin = i == 0 ? a : edge(at[i - 1], at[i]);
         }
-        if (in[i] != 0 && (i == kClipSamples || in[i + 1] == 0)) {
-            const double end = i == kClipSamples ? b : edge(at(i + 1), at(i));
+        if (in[i] != 0 && (i + 1 == at.size() || in[i + 1] == 0)) {
+            const double end = i + 1 == at.size() ? b : edge(at[i + 1], at[i]);
             if (end - begin > kMinStretch * (1.0 + std::abs(begin)))
                 stretches.emplace_back(begin, end);
         }
     }
-    for (const auto& st : stretches) splitStretch(st.first, st.second, tolerance);
+    for (const auto& st : stretches) splitStretch(st.first, st.second, meetings, tolerance);
 }
 
 bool Classifier::continuousAt(double t, const Vec2& ref, Vec2& out) const {
@@ -459,7 +523,8 @@ int Classifier::leftV(const Vec2& uv) const {
     return uv.y < box_.v.min - r ? -1 : (uv.y > box_.v.max + r ? 1 : 0);
 }
 
-void Classifier::splitStretch(double a, double b, double tolerance) {
+void Classifier::splitStretch(double a, double b, const std::vector<double>& meetings,
+                              double tolerance) {
     // Cuts a stretch (inside the box once reduced by the period) where its continuous u or v
     // passes the box's edge, and where it passes through a pole or an apex: a pcurve is
     // continuous and must not leave the box, and the reduced point does not tell where it would.
@@ -475,8 +540,9 @@ void Classifier::splitStretch(double a, double b, double tolerance) {
     // Where the curve's parameters on the surface could not be followed, if they could not: the
     // pieces before it are kept, the rest of the stretch is the problem's.
     double lostAt = std::numeric_limits<double>::quiet_NaN();
-    for (int i = 1; i <= kClipSamples && std::isnan(lostAt); ++i) {
-        const double t = i == kClipSamples ? b : a + (b - a) * i / kClipSamples;
+    const std::vector<double> places = clipPlaces(a, b, meetings);
+    for (std::size_t i = 1; i < places.size() && std::isnan(lostAt); ++i) {
+        const double t = places[i];
         for (int guard = 0; guard < kMaxCutsPerStep; ++guard) {
             Vec2 cur;
             if (!continuousAt(t, prev, cur)) break;

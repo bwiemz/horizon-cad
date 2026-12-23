@@ -169,7 +169,13 @@ private:
     bool continuousAt(double t, const math::Vec2& ref, math::Vec2& out) const;
     int leftU(const math::Vec2& uv) const;
     int leftV(const math::Vec2& uv) const;
-    void splitStretch(double a, double b, double tolerance);
+    /// Where the curve over [a, b] meets the planes of a typed surface's box's edges, in order:
+    /// crosses them, or comes within the tolerance of one and turns back.
+    std::vector<double> edgeMeetings(double a, double b) const;
+    /// The places along [a, b] an overlap is looked at to be cut: even ones, the @p meetings with
+    /// the box's edges, and a place between each two of those.
+    static std::vector<double> clipPlaces(double a, double b, const std::vector<double>& meetings);
+    void splitStretch(double a, double b, const std::vector<double>& meetings, double tolerance);
     double leastSpeedU(double a, double b) const;
     void addStretch(double a, double b, double tolerance);
 };

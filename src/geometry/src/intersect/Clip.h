@@ -113,6 +113,22 @@ struct ClosedForm {
     std::string problem;
 };
 
+/// A plane that holds an edge of a typed surface's box.
+struct EdgePlane {
+    math::Vec3 o, n;
+    /// The surface whose seam in u this is: its window is a whole period and starts here. Null for
+    /// any other edge.
+    const Surface* seam = nullptr;
+    double u = 0.0;  ///< the seam's
+    /// The surface whose edge in v this is, where that turns away from the plane: a sphere's or a
+    /// torus's. Null for any other edge.
+    const Surface* turning = nullptr;
+    double v = 0.0;
+};
+
+/// The planes that hold the edges of a typed surface's box; none of a NURBS surface's.
+void edgePlanes(const Surface& s, const UvBox& box, std::vector<EdgePlane>& out);
+
 /// Cuts @p found to both boxes and adds the branches, points and overlaps to @p out.
 void finishClosedForm(const Operands& ops, const ClosedForm& found, SurfaceIntersection& out);
 

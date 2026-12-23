@@ -137,79 +137,7 @@ private:
     bool circle_;
 };
 
-// --- the edges of a box ------------------------------------------------------------------------
-
-struct EdgePlane {
-    Vec3 o, n;
-    /// The surface whose seam in u this is: its window is a whole period and starts here. Null for
-    /// any other edge.
-    const Surface* seam = nullptr;
-    double u = 0.0;  ///< the seam's
-    /// The surface whose edge in v this is, where that turns away from the plane: a sphere's or a
-    /// torus's. Null for any other edge.
-    const Surface* turning = nullptr;
-    double v = 0.0;
-};
-
-/// The planes that hold the edges of a typed surface's box.
-void edgePlanes(const Surface& s, const UvBox& box, std::vector<EdgePlane>& out) {
-    const auto across = [&](const Frame& f, double height) {
-        out.push_back({f.origin + f.z * height, f.z});
-    };
-    const bool whole = s.periodicU() && box.u.max - box.u.min >= kTwoPi * (1.0 - kPeriodSlack);
-    const auto through = [&](const Frame& f, double u) {
-        const bool seam = whole && u == box.u.min;
-        if (whole && !seam) return;  // the same line again
-        out.push_back({f.origin, f.y * std::cos(u) - f.x * std::sin(u), seam ? &s : nullptr, u});
-    };
-    switch (s.kind()) {
-        case SurfaceKind::Plane: {
-            const auto& p = static_cast<const Plane&>(s);
-            const Frame& f = p.frame();
-            for (const double u : {box.u.min, box.u.max}) {
-                out.push_back({f.origin + f.x * (p.scale() * u), f.x});
-            }
-            for (const double v : {box.v.min, box.v.max}) {
-                out.push_back({f.origin + f.y * (p.scale() * v), f.y});
-            }
-            break;
-        }
-        case SurfaceKind::Cylinder: {
-            const auto& c = static_cast<const Cylinder&>(s);
-            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
-            for (const double v : {box.v.min, box.v.max}) across(c.frame(), c.axialScale() * v);
-            break;
-        }
-        case SurfaceKind::Cone: {
-            const auto& c = static_cast<const Cone&>(s);
-            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
-            for (const double v : {box.v.min, box.v.max}) across(c.frame(), c.axialScale() * v);
-            break;
-        }
-        case SurfaceKind::Sphere: {
-            const auto& c = static_cast<const Sphere&>(s);
-            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
-            for (const double v : {box.v.min, box.v.max}) {
-                across(c.frame(), c.radius() * std::sin(v));
-                out.back().turning = &s;
-                out.back().v = v;
-            }
-            break;
-        }
-        case SurfaceKind::Torus: {
-            const auto& c = static_cast<const Torus&>(s);
-            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
-            for (const double v : {box.v.min, box.v.max}) {
-                across(c.frame(), c.minorRadius() * std::sin(v));
-                out.back().turning = &s;
-                out.back().v = v;
-            }
-            break;
-        }
-        case SurfaceKind::Nurbs:
-            break;  // no closed form has one
-    }
-}
+// --- a surface's poles -------------------------------------------------------------------------
 
 /// The points where a typed surface's u means nothing: a sphere's poles, a cone's apex.
 void poles(const Surface& s, std::vector<Vec3>& out) {
@@ -567,6 +495,65 @@ private:
 };
 
 }  // namespace
+
+void edgePlanes(const Surface& s, const UvBox& box, std::vector<EdgePlane>& out) {
+    const auto across = [&](const Frame& f, double height) {
+        out.push_back({f.origin + f.z * height, f.z});
+    };
+    const bool whole = s.periodicU() && box.u.max - box.u.min >= kTwoPi * (1.0 - kPeriodSlack);
+    const auto through = [&](const Frame& f, double u) {
+        const bool seam = whole && u == box.u.min;
+        if (whole && !seam) return;  // the same line again
+        out.push_back({f.origin, f.y * std::cos(u) - f.x * std::sin(u), seam ? &s : nullptr, u});
+    };
+    switch (s.kind()) {
+        case SurfaceKind::Plane: {
+            const auto& p = static_cast<const Plane&>(s);
+            const Frame& f = p.frame();
+            for (const double u : {box.u.min, box.u.max}) {
+                out.push_back({f.origin + f.x * (p.scale() * u), f.x});
+            }
+            for (const double v : {box.v.min, box.v.max}) {
+                out.push_back({f.origin + f.y * (p.scale() * v), f.y});
+            }
+            break;
+        }
+        case SurfaceKind::Cylinder: {
+            const auto& c = static_cast<const Cylinder&>(s);
+            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
+            for (const double v : {box.v.min, box.v.max}) across(c.frame(), c.axialScale() * v);
+            break;
+        }
+        case SurfaceKind::Cone: {
+            const auto& c = static_cast<const Cone&>(s);
+            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
+            for (const double v : {box.v.min, box.v.max}) across(c.frame(), c.axialScale() * v);
+            break;
+        }
+        case SurfaceKind::Sphere: {
+            const auto& c = static_cast<const Sphere&>(s);
+            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
+            for (const double v : {box.v.min, box.v.max}) {
+                across(c.frame(), c.radius() * std::sin(v));
+                out.back().turning = &s;
+                out.back().v = v;
+            }
+            break;
+        }
+        case SurfaceKind::Torus: {
+            const auto& c = static_cast<const Torus&>(s);
+            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
+            for (const double v : {box.v.min, box.v.max}) {
+                across(c.frame(), c.minorRadius() * std::sin(v));
+                out.back().turning = &s;
+                out.back().v = v;
+            }
+            break;
+        }
+        case SurfaceKind::Nurbs:
+            break;  // no closed form has one
+    }
+}
 
 bool withinTolerance(double separation, const math::ModelTolerance& tol, double size) {
     return std::abs(separation) <= tol.linear + kSeparationUlps * size;

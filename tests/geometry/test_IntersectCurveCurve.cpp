@@ -1149,6 +1149,30 @@ TEST(CurveCurve, ALineThatStopsOnACircleMeetsItOnlyThere) {
     }
 }
 
+// Two lines whose ends are each within the tolerance of the other's line past its end, and that far
+// again along it: they meet where the ends are within the tolerance of one another.
+TEST(CurveCurve, EndsPastOneAnotherMeetWithinTheToleranceOnly) {
+    const ModelTolerance tol;
+    const Frame f = tilted();
+    const LineCurve a(f.origin, f.x);
+    for (const double off : {0.0, 0.5, 0.7, 0.72, 0.8, 0.99}) {
+        const double d = off * tol.linear;
+        const bool within = std::hypot(d, d) <= tol.linear;
+        for (const Vec3& way : {f.y, (f.x + f.y).normalized(), (f.y + f.z).normalized()}) {
+            for (const Options& o : {Options{}, generalOnly()}) {
+                SCOPED_TRACE("off " + std::to_string(off) + (o.closedForms ? "" : ", general"));
+                const LineCurve b(f.origin + f.x * (10.0 + d) + f.y * d, way);
+                const auto one = intersect(a, {0.0, 10.0}, b, {0.0, 5.0}, tol, o);
+                EXPECT_EQ(one.problem, "");
+                EXPECT_EQ(one.points.size(), within ? 1u : 0u);
+                const auto two = intersect(b, {0.0, 5.0}, a, {0.0, 10.0}, tol, o);
+                EXPECT_EQ(two.problem, "");
+                EXPECT_EQ(two.points.size(), within ? 1u : 0u);
+            }
+        }
+    }
+}
+
 TEST(CurveCurve, ATangencyNearACircleSeamIsOnePoint) {
     // A whole circle touched by a line within 1e-12 to 1e-3 of its seam, either side: one point
     // in its range, the same on both paths; crossed there, two.

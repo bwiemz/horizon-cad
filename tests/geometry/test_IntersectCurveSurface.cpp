@@ -676,6 +676,115 @@ TEST(CurveSurface, AnOverlapsPcurveNeverLeavesTheBox) {
     }
 }
 
+namespace {
+
+/// How long the overlaps are together, along the curve.
+double lengthOf(const CurveSurfaceIntersection& r, const Curve3& c) {
+    double length = 0.0;
+    for (const auto& o : r.overlaps) {
+        constexpr int kChords = 2000;
+        for (int i = 0; i < kChords; ++i) {
+            const auto at = [&](int k) { return c.evaluate(o.t0 + (o.t1 - o.t0) * k / kChords); };
+            length += (at(i + 1) - at(i)).length();
+        }
+    }
+    return length;
+}
+
+}  // namespace
+
+// A large circle in a face's plane comes over the face's edge by a hair: the stretch over it is
+// short beside the circle, and is found wherever along the circle it falls. So is the short stretch
+// where a circle over the face leaves it.
+TEST(CurveSurface, AShortStretchOverTheBoxIsFoundWhereverItFalls) {
+    const ModelTolerance tol;
+    const Frame f = tilted();
+    const double scale = 2.5;
+    const auto plane = std::make_shared<Plane>(f, scale);
+    const double r = 1000.0;
+    for (const double dip : {1e-5, 1e-3, 1e-1}) {
+        const double stretch = 2.0 * r * std::acos(1.0 - dip / r);
+        for (int i = 0; i < 20; ++i) {
+            const double seam = 0.003 + 0.3 * i;
+            // The circle's lowest place is dip below y = 0.
+            const Vec3 centre = f.origin + f.x * 7.0 + f.y * (r - dip);
+            const Vec3 toSeam = f.x * std::cos(seam) + f.y * std::sin(seam);
+            const CircleCurve circle(Frame::fromAxis(centre, f.z, toSeam), r);
+            const std::shared_ptr<const Curve3> net = circle.toNurbs(0.0, kTwoPi);
+            for (const Curve3* c : {static_cast<const Curve3*>(&circle), net.get()}) {
+                SCOPED_TRACE("dip " + std::to_string(dip) + ", seam " + std::to_string(seam) +
+                             (c == net.get() ? ", a NURBS" : ""));
+                const UvBox below{{-3e3 / scale, 3e3 / scale}, {-3e3 / scale, 0.0}};
+                const auto in = intersect(*c, c->range(), plane, below, tol);
+                ASSERT_EQ(in.problem, "");
+                // A box's edge is met to the rounding of its bounds: 3e-8 of a box this large.
+                EXPECT_NEAR(lengthOf(in, *c), stretch, 3e-3 * stretch);
+                const UvBox above{{-3e3 / scale, 3e3 / scale}, {0.0, 3e3 / scale}};
+                const auto out = intersect(*c, c->range(), plane, above, tol);
+                ASSERT_EQ(out.problem, "");
+                EXPECT_NEAR(kTwoPi * r - lengthOf(out, *c), stretch, 3e-3 * stretch + 1e-2);
+                EXPECT_GE(out.overlaps.size(), 1u);
+            }
+        }
+    }
+}
+
+// The same on faces that curve: a cylinder's, a thousandth of a radian wide, and one that an
+// ellipse on the cylinder only just rises over; and a sphere's.
+TEST(CurveSurface, AShortStretchOverACurvedFacesBoxIsFound) {
+    const ModelTolerance tol;
+    const Frame f = tilted();
+    const auto cylinder = std::make_shared<Cylinder>(f, 5.0);
+    const auto ball = std::make_shared<Sphere>(f, 5.0);
+    for (int i = 0; i < 20; ++i) {
+        const double u = 0.007 + 0.31 * i;
+        SCOPED_TRACE("u " + std::to_string(u));
+        const CircleCurve rim(f, 5.0);
+        const auto across = intersect(rim, {0.0, kTwoPi}, cylinder, {{u, u + 1e-3}, {-1, 1}}, tol);
+        ASSERT_EQ(across.problem, "");
+        EXPECT_NEAR(lengthOf(across, rim), 5e-3, 1e-7);
+        const auto round = intersect(rim, {0.0, kTwoPi}, ball, {{u, u + 1e-3}, {-1, 1}}, tol);
+        ASSERT_EQ(round.problem, "");
+        EXPECT_NEAR(lengthOf(round, rim), 5e-3, 1e-7);
+        // The cylinder's cut by a plane at 45 degrees, highest (z = 5) at u: over z = 5 - 1e-6 for
+        // the stretch within acos(1 - 2e-7) of there.
+        const Vec3 up = f.x * std::cos(u) + f.y * std::sin(u);
+        const Vec3 side = f.y * std::cos(u) - f.x * std::sin(u);
+        const Frame cut{f.origin, (up + f.z) * std::sqrt(0.5), side,
+                        ((up + f.z) * std::sqrt(0.5)).cross(side)};
+        const EllipseCurve ellipse(cut, 5.0 * std::sqrt(2.0), 5.0);
+        const auto top =
+            intersect(ellipse, {0.0, kTwoPi}, cylinder, {{0.0, kTwoPi}, {5.0 - 1e-6, 6.0}}, tol);
+        ASSERT_EQ(top.problem, "");
+        EXPECT_NEAR(lengthOf(top, ellipse), 2.0 * 5.0 * std::acos(1.0 - 2e-7), 1e-5);
+    }
+}
+
+// A line that starts over a face's plane and past the face's edge, each by less than the tolerance:
+// it meets the face where it is within the tolerance of the face, and not where it is only that
+// near the plane and the edge's line taken one at a time.
+TEST(CurveSurface, AnEndPastTheBoxsEdgeMeetsItWithinTheToleranceOnly) {
+    const ModelTolerance tol;
+    const Frame f = tilted();
+    const auto plane = std::make_shared<Plane>(f);
+    const UvBox box{{0.0, 10.0}, {0.0, 10.0}};
+    for (const double off : {0.0, 0.5, 0.7, 0.72, 0.8, 0.99}) {
+        const double d = off * tol.linear;
+        const bool within = std::hypot(d, d) <= tol.linear;
+        for (const bool flip : {false, true}) {
+            SCOPED_TRACE("off " + std::to_string(off) + (flip ? ", ending there" : ""));
+            const Vec3 end = f.origin + f.x * -d + f.y * 5.0 + f.z * d;
+            const Vec3 away = (f.z - f.x).normalized();
+            const LineCurve line(end, flip ? away * -1.0 : away);
+            const Interval range = flip ? Interval{-5.0, 0.0} : Interval{0.0, 5.0};
+            const auto r = intersect(line, range, plane, box, tol);
+            EXPECT_EQ(r.problem, "");
+            ASSERT_EQ(r.points.size(), within ? 1u : 0u);
+            for (const auto& p : r.points) EXPECT_LE(p.tolerance, tol.linear);
+        }
+    }
+}
+
 TEST(CurveSurface, ACurveWithinTheToleranceAllAlongIsAnOverlap) {
     const Frame world = Frame::fromAxis({0, 0, 0}, {0, 0, 1});
     const auto plane = std::make_shared<Plane>(world);
