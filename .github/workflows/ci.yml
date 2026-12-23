@@ -1053,7 +1053,7 @@ jobs:
           cmake --build build/fuzz --config Debug --target
           hz_fuzz_native_json hz_fuzz_step hz_fuzz_dxf hz_fuzz_expression
           hz_fuzz_binary hz_fuzz_plugin_manifest hz_fuzz_pdm hz_fuzz_triangulate
-          hz_fuzz_intersect
+          hz_fuzz_intersect hz_fuzz_boolean
 
       # A minute each, from the committed seeds. A crash leaves its input in
       # fuzz-artifacts/, kept below: add it to the target's corpus directory
@@ -1064,7 +1064,7 @@ jobs:
           status=0
           for pair in native_json:native step:step dxf:dxf expression:expression \
                       binary:binary plugin_manifest:plugin pdm:pdm triangulate:triangulate \
-                      intersect:intersect; do
+                      intersect:intersect boolean:boolean; do
             target=${pair%%:*}
             corpus=${pair#*:}
             work="fuzz-work/${target}"
