@@ -33,35 +33,6 @@ using hz::math::ModelTolerance;
 using hz::math::Vec2;
 using hz::math::Vec3;
 
-/// Two solids with their sections.
-struct Sectioned {
-    SolidPtr a, b;
-    ModelTolerance tolerance;
-    exact::Operand first, second;
-    exact::Imprint imprint;
-    exact::Sections sections;
-
-    Sectioned(SolidPtr one, SolidPtr two)
-        : a(std::move(one)), b(std::move(two)), tolerance(toleranceOf(*a, *b)) {
-        first = exact::prepare(*a, tolerance);
-        second = exact::prepare(*b, tolerance);
-        EXPECT_EQ(first.problem, "");
-        EXPECT_EQ(second.problem, "");
-        imprint = exact::imprint(first, second, tolerance);
-        EXPECT_EQ(imprint.problem, "");
-        if (imprint.problem.empty()) {
-            sections = exact::sections(first, second, imprint, tolerance);
-        }
-    }
-    const exact::Operand& solid(int s) const { return s == exact::kFirst ? first : second; }
-    std::string nameA(const exact::Section& s) const {
-        return exact::nameOf(*first.faces[s.faceA].face);
-    }
-    const exact::SharedVertex& vertex(int v) const {
-        return imprint.vertices[static_cast<std::size_t>(v)];
-    }
-};
-
 double lengthOf(const exact::Section& s) {
     double length = 0.0;
     constexpr int kChords = 256;
@@ -74,6 +45,22 @@ double lengthOf(const exact::Section& s) {
 /// its tolerance of them, and its courses follow it.
 void expectSound(const Sectioned& got) {
     ASSERT_EQ(got.sections.problem, "");
+    // No stretch of a curve is there twice.
+    for (std::size_t i = 0; i < got.sections.all.size(); ++i) {
+        for (std::size_t k = 0; k < i; ++k) {
+            const exact::Section& s = got.sections.all[i];
+            const exact::Section& o = got.sections.all[k];
+            if (s.faceA != o.faceA || s.faceB != o.faceB) continue;
+            // At two places: two curves may touch at one.
+            double off = 0.0;
+            for (const double part : {0.4, 0.5}) {
+                const Vec3 p = s.curve->evaluate(s.t0 + part * (s.t1 - s.t0));
+                off = std::max(off, exact::nearestOn(*o.curve, o.t0, o.t1, p).distance);
+            }
+            EXPECT_GT(off, exact::reachOf(got.tolerance, s.tolerance, o.tolerance))
+                << "sections " << k << " and " << i;
+        }
+    }
     for (const exact::Section& s : got.sections.all) {
         ASSERT_LT(s.t0, s.t1);
         ASSERT_GE(s.start, 0);

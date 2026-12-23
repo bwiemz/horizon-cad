@@ -2,6 +2,8 @@
 
 // Solids and random placings shared by the exact Boolean's tests.
 
+#include <gtest/gtest.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,8 +12,12 @@
 #include <numbers>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "exactboolean/Imprint.h"
+#include "exactboolean/Operand.h"
+#include "exactboolean/Section.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/drafting/DraftLine.h"
@@ -191,5 +197,36 @@ inline SolidPtr prism(const std::vector<math::Vec2>& corners, double z, double h
     std::string why;
     return model::Extrude::exact(profile, plane, {0, 0, 1}, height, name, &why);
 }
+
+/// Two solids with their sections.
+struct Sectioned {
+    SolidPtr a, b;
+    math::ModelTolerance tolerance;
+    model::exact::Operand first, second;
+    model::exact::Imprint imprint;
+    model::exact::Sections sections;
+
+    Sectioned(SolidPtr one, SolidPtr two)
+        : a(std::move(one)), b(std::move(two)), tolerance(toleranceOf(*a, *b)) {
+        first = model::exact::prepare(*a, tolerance);
+        second = model::exact::prepare(*b, tolerance);
+        EXPECT_EQ(first.problem, "");
+        EXPECT_EQ(second.problem, "");
+        imprint = model::exact::imprint(first, second, tolerance);
+        EXPECT_EQ(imprint.problem, "");
+        if (imprint.problem.empty()) {
+            sections = model::exact::sections(first, second, imprint, tolerance);
+        }
+    }
+    const model::exact::Operand& solid(int s) const {
+        return s == model::exact::kFirst ? first : second;
+    }
+    std::string nameA(const model::exact::Section& s) const {
+        return model::exact::nameOf(*first.faces[s.faceA].face);
+    }
+    const model::exact::SharedVertex& vertex(int v) const {
+        return imprint.vertices[static_cast<std::size_t>(v)];
+    }
+};
 
 }  // namespace hz::boolean_cases

@@ -23,12 +23,6 @@ using math::Vec3;
 
 namespace {
 
-/// A shared vertex on an edge, and where along the edge's curve.
-struct Mark {
-    double t = 0.0;
-    int vertex = -1;
-};
-
 /// Two edges running together: the first solid's edge @c a over @c onA, the second's @c b.
 struct Together {
     int a = 0, b = 0;
@@ -72,6 +66,7 @@ public:
         shareEdges();
         layAlongFaces();
         gather();
+        out_.marksOf = std::move(marks_);
     }
 
 private:
@@ -192,7 +187,7 @@ private:
         const EdgeDomain& domain = edge(s, e);
         const SharedVertex& vertex = out_.vertices[at(v)];
         const double reach = reachOf(tolerance_, domain.edge->tolerance, vertex.tolerance);
-        for (const Mark& m : marks_[at(s)][at(e)]) {
+        for (const EdgeMark& m : marks_[at(s)][at(e)]) {
             if (m.vertex != v) continue;
             if (m.t == t || keepsNear(domain, m.t, t, reach,
                                       [&](const Vec3& p) { return (p - vertex.point).length(); })) {
@@ -281,7 +276,7 @@ private:
         if (given_.empty()) return;
         for (const int s : {kFirst, kSecond}) {
             for (std::size_t e = 0; e < solid(s).edges.size(); ++e) {
-                const std::vector<Mark> marks = inOrder(s, e);
+                const std::vector<EdgeMark> marks = inOrder(s, e);
                 for (std::size_t k = 0; k + 1 < marks.size(); ++k) {
                     if (!isGiven(marks[k].vertex) && !isGiven(marks[k + 1].vertex)) continue;
                     if (s == kFirst) runsWithEdges(static_cast<int>(e), marks[k], marks[k + 1]);
@@ -291,19 +286,19 @@ private:
         }
     }
 
-    std::vector<Mark> inOrder(int s, std::size_t e) const {
-        std::vector<Mark> marks = marks_[at(s)][e];
+    std::vector<EdgeMark> inOrder(int s, std::size_t e) const {
+        std::vector<EdgeMark> marks = marks_[at(s)][e];
         std::stable_sort(marks.begin(), marks.end(),
-                         [](const Mark& x, const Mark& y) { return x.t < y.t; });
+                         [](const EdgeMark& x, const EdgeMark& y) { return x.t < y.t; });
         return marks;
     }
 
     /// Edge @p a of the first solid between two of its marks, against the second's edges.
-    void runsWithEdges(int a, const Mark& from, const Mark& to) {
+    void runsWithEdges(int a, const EdgeMark& from, const EdgeMark& to) {
         const EdgeDomain& ea = edge(kFirst, a);
         for (const std::size_t b : nearEdges(kSecond, ea.bounds, 0.0)) {
             const EdgeDomain& eb = solid(kSecond).edges[b];
-            const std::vector<Mark> marks = inOrder(kSecond, b);
+            const std::vector<EdgeMark> marks = inOrder(kSecond, b);
             for (std::size_t k = 0; k + 1 < marks.size(); ++k) {
                 const int lo = marks[k].vertex;
                 const int hi = marks[k + 1].vertex;
@@ -324,7 +319,7 @@ private:
     }
 
     /// Edge @p e of solid @p s between two of its marks, against the other's faces.
-    void runsAlongFaces(int s, int e, const Mark& from, const Mark& to) {
+    void runsAlongFaces(int s, int e, const EdgeMark& from, const EdgeMark& to) {
         const int other = 1 - s;
         const EdgeDomain& domain = edge(s, e);
         for (const std::size_t f : nearFaces(other, domain.bounds, 0.0)) {
@@ -400,10 +395,10 @@ private:
         const EdgeDomain& eb = edge(kSecond, b);
         // A vertex on both already, with the first edge within reach of the second all the way
         // from there: the same meeting.
-        for (const Mark& m : marks_[at(kFirst)][at(a)]) {
+        for (const EdgeMark& m : marks_[at(kFirst)][at(a)]) {
             const auto& onB = marks_[at(kSecond)][at(b)];
             const auto twin = std::find_if(onB.begin(), onB.end(),
-                                           [&](const Mark& n) { return n.vertex == m.vertex; });
+                                           [&](const EdgeMark& n) { return n.vertex == m.vertex; });
             if (twin == onB.end()) continue;
             const double span = (point - out_.vertices[at(m.vertex)].point).length();
             if (span <= reachOf(tolerance_, reach, out_.vertices[at(m.vertex)].tolerance) ||
@@ -455,7 +450,7 @@ private:
         return std::any_of(edges.begin(), edges.end(), [&](int e) {
             const auto& marks = marks_[at(s)][at(e)];
             return std::any_of(marks.begin(), marks.end(),
-                               [&](const Mark& m) { return m.vertex == v; });
+                               [&](const EdgeMark& m) { return m.vertex == v; });
         });
     }
 
@@ -532,7 +527,7 @@ private:
         if (where == Where::Outside) return;
         // A vertex on both already, with the edge within reach of the surface all the way from
         // there: the same meeting.
-        for (const Mark& m : marks_[at(s)][at(e)]) {
+        for (const EdgeMark& m : marks_[at(s)][at(e)]) {
             if (!isIn(other, f, m.vertex)) continue;
             const double span = (point - out_.vertices[at(m.vertex)].point).length();
             if (span <= reachOf(tolerance_, reach, out_.vertices[at(m.vertex)].tolerance) ||
@@ -568,9 +563,9 @@ private:
             const Operand& o = solid(s);
             for (std::size_t e = 0; e < o.edges.size(); ++e) {
                 const EdgeDomain& domain = o.edges[e];
-                std::vector<Mark>& marks = marks_[at(s)][e];
+                std::vector<EdgeMark>& marks = marks_[at(s)][e];
                 std::stable_sort(marks.begin(), marks.end(),
-                                 [](const Mark& x, const Mark& y) { return x.t < y.t; });
+                                 [](const EdgeMark& x, const EdgeMark& y) { return x.t < y.t; });
                 std::vector<int> pieces;
                 for (std::size_t k = 0; k + 1 < marks.size(); ++k) {
                     if (!(marks[k + 1].t > marks[k].t)) {
@@ -753,7 +748,7 @@ private:
             for (std::size_t f = 0; f < o.faces.size(); ++f) {
                 std::vector<int> on;
                 for (const int e : o.edgesOf[f]) {
-                    for (const Mark& m : marks_[at(s)][at(e)]) on.push_back(m.vertex);
+                    for (const EdgeMark& m : marks_[at(s)][at(e)]) on.push_back(m.vertex);
                 }
                 std::sort(on.begin(), on.end());
                 on.erase(std::unique(on.begin(), on.end()), on.end());
@@ -776,8 +771,8 @@ private:
     const std::vector<Vec3>& also_;
     Imprint& out_;
     Places places_;
-    std::array<std::vector<std::vector<Mark>>, 2> marks_;    ///< of each edge
-    std::array<std::vector<std::vector<int>>, 2> insideOf_;  ///< each face's
+    std::array<std::vector<std::vector<EdgeMark>>, 2> marks_;  ///< of each edge
+    std::array<std::vector<std::vector<int>>, 2> insideOf_;    ///< each face's
     std::vector<Together> together_;
     std::vector<Along> along_;
     std::vector<int> given_;  ///< the vertices of also_

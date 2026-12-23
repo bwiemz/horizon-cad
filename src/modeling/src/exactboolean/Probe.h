@@ -39,6 +39,10 @@ struct Probed {
 Probed pointInSolid(const Operand& operand, const math::Vec3& point,
                     const math::ModelTolerance& tolerance);
 
+/// The turns @p piece, one of a closed run of them, adds round @p p, by the ray from @p p along u:
+/// +1 where it crosses the ray upward, -1 downward. @p on is set where @p p is on it.
+int turnsAround(const UvPiece& piece, const math::Vec2& p, bool& on);
+
 /// The unit directions a point's lines are tried along, in order.
 const std::array<math::Vec3, 16>& probeDirections();
 

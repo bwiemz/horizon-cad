@@ -357,15 +357,11 @@ private:
         if (off <= kCourseSlack * tolerance_.linear) return part;
         const double reach = reachOf(tolerance_, branch.tolerance);
         geo::Pcurve fitted = geo::pcurveOn(surface, *branch.curve, s.t0, s.t1, reach);
-        if (fitted.problem.empty()) return fitted;
-        // One that comes to a pole is not always to be fitted again: the branch's own then, where
-        // it keeps to the curve as nearly as anything has to.
-        if (off > reach) {
+        if (!fitted.problem.empty()) {
             throw Refusal{"the curve where " + bothNames(f, g) +
                           " cross has no course on one of them: " + fitted.problem};
         }
-        part.deviation = std::max(part.deviation, off);
-        return part;
+        return fitted;
     }
 
     std::array<const Operand*, 2> operand_;

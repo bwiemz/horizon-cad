@@ -41,6 +41,12 @@ struct EdgePiece {
     std::vector<LyingOn> lyingOn;
 };
 
+/// A shared vertex on an edge, and where along the edge's curve.
+struct EdgeMark {
+    double t = 0.0;
+    int vertex = -1;
+};
+
 /// Both solids' corners and edges, cut where they meet the other.
 struct Imprint {
     /// First every corner of the first solid, then of the second (corners in one place once),
@@ -51,6 +57,9 @@ struct Imprint {
     std::array<std::vector<int>, 2> vertexOf;
     /// Each operand's edges as pieces, in order along the edge's curve.
     std::array<std::vector<std::vector<int>>, 2> piecesOf;
+    /// Where each operand's edges are cut, in order along the edge's curve, both its ends among
+    /// them: its pieces run from each to the next.
+    std::array<std::vector<std::vector<EdgeMark>>, 2> marksOf;
     /// Each operand's faces' shared vertices: on their edges, and inside them.
     std::array<std::vector<std::vector<int>>, 2> onEdgesOf, insideOf;
     std::string problem;  ///< why the solids cannot be imprinted on one another; else empty

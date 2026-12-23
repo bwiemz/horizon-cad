@@ -324,6 +324,7 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
         if (!outer) topo::alignLoop(loop, domain.loops.front(), periodU, periodV);
         addPieces(loop, domain);
         domain.loops.push_back(std::move(loop));
+        domain.rings.push_back(std::move(ring));
     }
     ParameterBox extent;
     for (const UvPiece& piece : domain.pieces) extent.add(piece.box);

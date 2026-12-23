@@ -39,6 +39,7 @@ add_executable(hz_modeling_tests
     test_ExactBooleanProbe.cpp
     test_ExactBooleanImprint.cpp
     test_ExactBooleanSection.cpp
+    test_ExactBooleanSplit.cpp
     test_FacetExact.cpp
     test_Measure.cpp
     test_DrawingProjection.cpp

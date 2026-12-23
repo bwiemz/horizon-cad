@@ -61,8 +61,10 @@ struct FaceDomain {
     /// Around the face itself (exact::boundsOf).
     math::BoundingBox bounds;
     std::vector<topo::LoopPolygon> loops;  ///< outer first, all in one window
-    std::vector<UvPiece> pieces;           ///< the loops again, as winding numbers are taken of
-    std::vector<FaceSide> sides;           ///< each edge once, a seam too
+    /// The half-edges of each of the loops, in the order its chords follow them.
+    std::vector<std::vector<const topo::HalfEdge*>> rings;
+    std::vector<UvPiece> pieces;  ///< the loops again, as winding numbers are taken of
+    std::vector<FaceSide> sides;  ///< each edge once, a seam too
 };
 
 /// One solid of a Boolean.

@@ -182,9 +182,13 @@ Where pointInFace(const FaceDomain& face, const Vec2& uv, double tolerance) {
                  intoWindow(uv.y, face.box.v.min, topo::vPeriod(surface)));
     int turns = 0;
     bool on = false;
-    for (const UvPiece& piece : face.pieces) turns += turnsOf(piece, p, kMaxHalvings, on);
+    for (const UvPiece& piece : face.pieces) turns += turnsAround(piece, p, on);
     if (on) return Where::On;
     return turns != 0 ? Where::Inside : Where::Outside;
+}
+
+int turnsAround(const UvPiece& piece, const Vec2& p, bool& on) {
+    return turnsOf(piece, p, kMaxHalvings, on);
 }
 
 const std::array<Vec3, 16>& probeDirections() {

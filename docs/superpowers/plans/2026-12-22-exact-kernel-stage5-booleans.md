@@ -317,7 +317,7 @@ What is still refused, with the faces named: no pair in 25,000 of boxes and rods
 - **Which loops go together:** a loop with no winding and positive area bounds a region. One with negative area is a hole in the smallest region around it. Loops that wind once round pair up, one each way, as the two ends of a band; a pole closes a band that has one end (Task 7). A closed surface with no loops is one region.
 - `inside` is a point far from the region's edges: the best of a few candidates by distance to the boundary, and always more than 4 tolerances from it. A region with none that far is thinner than the tolerance and is not made (Conventions).
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `ExactBooleanSplit.AHoleInAFace`: a plate's top by a circle: two regions, the outer with one hole.
   - `ExactBooleanSplit.AFaceInTwo`: a groove: three regions; the two that remain are apart.
   - `ExactBooleanSplit.AHoleAcrossASeam`, `.AHoleTangentToASeam` and `.AHoleAwayFromTheSeam`: the side of a rod r = 5, cut by a crossing rod r = 3, with the first rod's seam at 0°, 36.87° and 90° from the crossing rod's axis. Each time the two patches inside the crossing rod and one band with two holes, the same areas to 1e-9, and no seam among the loops.
@@ -326,10 +326,21 @@ What is still refused, with the faces named: no pair in 25,000 of boxes and rods
   - `ExactBooleanSplit.EdgesThatLeaveTogether`: a line and two circles tangent to one another at one vertex, in all orders.
   - `ExactBooleanSplit.NestedHoles`: an island in a hole in a face.
   - Property: over 1,000 seeded pairs, the regions' areas add up to the face's to 1e-9, and each random point of a face is in exactly one region.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
-- [ ] **Step 5: Commit:** `feat(kernel): split exact faces along their sections`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [x] **Step 5: Commit:** `feat(kernel): split exact faces along their sections`.
+
+**As built.** `split` takes a whole solid and gives its faces' regions by number, as Tasks 2 and 3 do. Four things differ from the plan:
+
+- **Order round a vertex.** Two edges that leave within a tenth of a radian of each other, not 1e-6, are ordered by which lies to the left where they first stand clear, and where they never do by the farthest they stand apart. An edge's direction is read a few tolerances out from its vertex: closer in, a fitted curve may run any way. At a pole the order is by the parameter that turns round it.
+- **Thin regions** (no point of them more than four tolerances from an edge) are returned apart from the others, for Task 5 to leave out.
+- **A face that nothing divides** keeps its own loops, its seams among them, and is marked `undivided`.
+- **What divides nothing is dropped**: a piece of the other solid's edges with one region on both its sides. A section like that does not close, and the solids are refused.
+
+The point inside a region is found by crossing it from the middles of its sides, on the curves themselves; between two arcs side by side their chords cross.
+
+Its tests found two more faults in earlier stages, fixed here: the intersection library gave one curve twice where it had come upon it from two places, and a curve that starts or ends at a ball's pole could not be laid out on the ball (`pcurveOn`).
 
 ---
 
