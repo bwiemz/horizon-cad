@@ -675,12 +675,6 @@ constexpr double kOnTheCurve = 1e-8;
 /// By how much of its distance another point must be nearer for closestPoint to take it instead.
 constexpr double kNoNearer = 1e-9;
 
-/// How many even steps nearestParameter looks at a span of the curve in.
-constexpr int kSpanSteps = 16;
-
-/// How often nearestParameter narrows the stretch round a place it found by a third.
-constexpr int kNarrowings = 30;
-
 }  // namespace
 
 std::array<math::Vec3, NurbsCurve::kClosestScan> NurbsCurve::closestScan() const {
@@ -789,68 +783,6 @@ double NurbsCurve::closestPoint(const math::Vec3& point,
 
 double NurbsCurve::nearestParameter(const math::Vec3& point) const {
     return nearerThan(point, tMin(), (evaluate(tMin()) - point).length());
-}
-
-double NurbsCurve::nearerThan(const math::Vec3& point, double best, double least) const {
-    struct Span {
-        double from, to;
-        double atLeast;  // no point of the span is nearer
-    };
-    std::vector<Span> spans;
-    for (size_t k = static_cast<size_t>(m_degree); k < m_controlPoints.size(); ++k) {
-        if (!(m_knots[k + 1] > m_knots[k])) continue;
-        math::BoundingBox box;
-        for (size_t i = k - static_cast<size_t>(m_degree); i <= k; ++i) {
-            box.expand(m_controlPoints[i]);
-        }
-        const math::Vec3 lo = box.min();
-        const math::Vec3 hi = box.max();
-        const math::Vec3 off{std::max({lo.x - point.x, 0.0, point.x - hi.x}),
-                             std::max({lo.y - point.y, 0.0, point.y - hi.y}),
-                             std::max({lo.z - point.z, 0.0, point.z - hi.z})};
-        const double atLeast = off.length();
-        if (atLeast < least) spans.push_back({m_knots[k], m_knots[k + 1], atLeast});
-    }
-    std::stable_sort(spans.begin(), spans.end(),
-                     [](const Span& a, const Span& b) { return a.atLeast < b.atLeast; });
-    const auto offer = [&](double t) {
-        const double d = (evaluate(t) - point).length();
-        if (d < least) {
-            least = d;
-            best = t;
-        }
-        return d;
-    };
-    for (const Span& span : spans) {
-        if (!(span.atLeast < least)) break;
-        const auto at = [&](int i) {
-            return span.from + (span.to - span.from) * static_cast<double>(i) / kSpanSteps;
-        };
-        std::array<double, kSpanSteps + 1> gaps{};
-        for (int i = 0; i <= kSpanSteps; ++i) gaps[static_cast<size_t>(i)] = offer(at(i));
-        // From each place nearer than those beside it.
-        for (int i = 0; i <= kSpanSteps; ++i) {
-            const double here = gaps[static_cast<size_t>(i)];
-            if (i > 0 && gaps[static_cast<size_t>(i - 1)] < here) continue;
-            if (i < kSpanSteps && gaps[static_cast<size_t>(i + 1)] < here) continue;
-            // Narrowed down first: uneven weights crowd a span's points to one of its ends, and
-            // Newton's method alone goes past them.
-            double lo = i > 0 ? at(i - 1) : span.from;
-            double hi = i < kSpanSteps ? at(i + 1) : span.to;
-            const double from = lo;
-            const double to = hi;
-            for (int n = 0; n < kNarrowings; ++n) {
-                const double third = (hi - lo) / 3.0;
-                if (offer(lo + third) <= offer(hi - third)) {
-                    hi -= third;
-                } else {
-                    lo += third;
-                }
-            }
-            offer(refineClosest(point, lo + 0.5 * (hi - lo), from, to, 1e-14));
-        }
-    }
-    return best;
 }
 
 // ---------------------------------------------------------------------------

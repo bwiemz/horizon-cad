@@ -497,16 +497,29 @@ double Contacts::reachAside(const Ridge& r, double most) const {
     double x = 2.0 * std::sqrt(tol / std::abs(r.most));
     if (x <= kFarAside * most) return x;
     // Where the touching changes sides the curvature is nothing, and the separation grows with a
-    // higher power of the distance.
+    // higher power of the distance. Straight across it need not grow at all: another curve the
+    // surfaces touch along may cross this one there. Between the two it does.
     x = std::min(x, most);
+    constexpr double kDiagonal = 0.7071067811865476;
+    const std::array<Vec3, 6> ways{r.across,
+                                   r.across * -1.0,
+                                   (r.across + r.along) * kDiagonal,
+                                   (r.across - r.along) * kDiagonal,
+                                   (r.across + r.along) * -kDiagonal,
+                                   (r.along - r.across) * kDiagonal};
+    const auto together = [&](const Vec3& way) {
+        const Vec3 to = r.a.d.point + way * x;
+        const Height at = heightAt(land(*a_, r.a, to), r.b, r.along);
+        return at.good && std::abs(at.h) <= kAsideTolerances * tol;
+    };
+    // The way they part most is likely the same a little nearer: it is looked at first, and where
+    // they have parted there the others are not looked at.
+    std::size_t first = 0;
     for (int i = 0; i < kAsideRounds; ++i) {
-        double h = 0.0;
-        for (const double side : {x, -x}) {
-            const Vec3 to = r.a.d.point + r.across * side;
-            const Height at = heightAt(land(*a_, r.a, to), r.b, r.along);
-            h = at.good ? std::max(h, std::abs(at.h)) : std::numeric_limits<double>::infinity();
-        }
-        if (h <= kAsideTolerances * tol) break;
+        std::size_t looked = 0;
+        while (looked < ways.size() && together(ways[(first + looked) % ways.size()])) ++looked;
+        if (looked == ways.size()) break;
+        first = (first + looked) % ways.size();
         x *= 0.7;
     }
     return x;
@@ -561,12 +574,15 @@ Critical Contacts::changingSides(const Spot& a, const Spot& b, const Vec3& along
     // across it (t) at the place: about that it is
     //     h = m s t^2 / 2 + c t^3 / 6,
     // m and c the curvature's rates along and across. That is nothing where s = -c t / (3 m).
-    const auto rate = [&](const Vec3& way) {
-        const auto bendAt = [&](double off) {
-            return bendAcross(land(*a_, a, a.d.point + way * off), x.b, along);
-        };
-        return (bendAt(step) - bendAt(-step)) / (2.0 * step);
+    const auto bendAt = [&](const Vec3& way, double off) {
+        return bendAcross(land(*a_, a, a.d.point + way * off), x.b, along);
     };
+    const auto rate = [&](const Vec3& way) {
+        return (bendAt(way, step) - bendAt(way, -step)) / (2.0 * step);
+    };
+    // One that comes to nothing and back changes no sides: two rings that touch along two circles
+    // have it where the circles cross.
+    if (!(bendAt(x.e[0], step) * bendAt(x.e[0], -step) < 0.0)) return out;
     const Vec3 way = x.e[0] * -rate(x.e[1]) + x.e[1] * (3.0 * rate(x.e[0]));
     const double length = way.length();
     if (!(length > 0.0) || !std::isfinite(length)) return out;

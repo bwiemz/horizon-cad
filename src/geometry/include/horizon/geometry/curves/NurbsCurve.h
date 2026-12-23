@@ -95,8 +95,10 @@ public:
 
     /// The parameter of the nearest point of the whole curve to @p point, found span by span: a
     /// span whose control points' box is farther than the nearest point found is passed over (the
-    /// curve lies in their hull, its weights being positive), the others are looked at closely.
-    /// closestPoint finds the same place, to its tolerance; this finds it closer.
+    /// curve lies in their hull, its weights being positive), the others are looked at closely and
+    /// then halved until none of their parts can hold a point nearer by a billionth of the
+    /// distance, or by a ten-billionth of the curve's size. closestPoint finds the same place, to
+    /// its tolerance; this finds it closer.
     double nearestParameter(const math::Vec3& point) const;
 
     /// How many points closestPoint's first look along the curve takes.

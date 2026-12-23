@@ -4,6 +4,7 @@
 // curve/curve. This header holds the result types every overload returns; each task adds its
 // functions below them.
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -36,6 +37,10 @@ struct Options {
     /// False: the general path only, never a closed form (for tests that pin the two against
     /// each other).
     bool closedForms = true;
+    /// Set, on any thread, to stop two surfaces' intersection: it ends soon after with the problem
+    /// "cancelled". Surfaces that all but coincide may take it seconds. Null where nothing stops
+    /// it.
+    const std::atomic<bool>* cancelled = nullptr;
 };
 
 /// A point where two surfaces meet and a branch begins, ends or touches.

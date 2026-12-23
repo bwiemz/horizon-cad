@@ -16,6 +16,7 @@
 // - Finishing. A piece becomes a typed curve (or an exact rational conic) running along
 //   n_A x n_B, with its pcurves in the boxes' windows and its measured tolerance.
 
+#include <atomic>
 #include <limits>
 #include <memory>
 #include <string>
@@ -51,6 +52,7 @@ struct Operands {
     std::shared_ptr<const Surface> a, b;
     UvBox boxA, boxB;
     math::ModelTolerance tol;
+    const std::atomic<bool>* cancelled = nullptr;  ///< Options::cancelled
 };
 
 /// A piece of a carrier as a curve.

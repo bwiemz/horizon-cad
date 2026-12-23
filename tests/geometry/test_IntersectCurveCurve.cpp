@@ -2217,6 +2217,95 @@ TEST(CurveCurve, AHostileCurveEndsInTime) {
 #endif
 }
 
+// An arc and a line that end at one point, all but along one another there: the nearest place of
+// the two lies a hair short of the line's end and, with it, past the arc's. The end is a meeting.
+TEST(CurveCurve, CurvesThatEndAtOnePointMeetThere) {
+    const ModelTolerance tol;
+    const Frame frame = Frame::fromAxis({0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}, {0.6, 0.8, 0.0});
+    for (const double radius : {0.5, 1.0, 2.5, 10.0}) {
+        for (const double ratio : {1.0, 0.4, 0.2}) {
+            const std::shared_ptr<Curve3> arc =
+                ratio == 1.0 ? std::shared_ptr<Curve3>(std::make_shared<CircleCurve>(frame, radius))
+                             : std::make_shared<EllipseCurve>(frame, radius, ratio * radius);
+            for (const double at : {-0.25 * kPi, 0.0, 0.3, 1.0, 2.0}) {
+                for (const double off : {0.0, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-2}) {
+                    for (const double side : {1.0, -1.0}) {
+                        for (const bool starts : {true, false}) {
+                            SCOPED_TRACE("radius " + std::to_string(radius) + ", ratio " +
+                                         std::to_string(ratio) + ", at " + std::to_string(at) +
+                                         ", off by " + std::to_string(1e8 * side * off) + "e-8" +
+                                         (starts ? "" : ", its end"));
+                            const auto d = arc->derivatives(at);
+                            const Vec3 along = d.d1.normalized();
+                            const Vec3 across = Vec3{0.0, 0.0, 1.0}.cross(along);
+                            const LineCurve line(
+                                d.point, along * std::cos(off) + across * (side * std::sin(off)));
+                            // The one ends where the other begins.
+                            const Interval onArc =
+                                starts ? Interval{at, at + 2.7} : Interval{at - 2.7, at};
+                            const Interval onLine =
+                                starts ? Interval{-0.75, 0.0} : Interval{0.0, 0.75};
+                            for (const bool swapped : {false, true}) {
+                                const CurveCurveIntersection met =
+                                    swapped ? intersect(line, onLine, *arc, onArc, tol)
+                                            : intersect(*arc, onArc, line, onLine, tol);
+                                EXPECT_EQ(met.problem, "");
+                                ASSERT_EQ(met.points.size() + met.overlaps.size(), 1U);
+                                if (met.points.empty()) continue;
+                                // Within the tolerance of both all the way from their ends to it.
+                                EXPECT_LT((met.points[0].point - d.point).length(),
+                                          4.0 * std::sqrt(2.0 * radius * tol.linear));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Two arcs of one circle may meet at both ends of the one, and may run together along a part and
+// meet again where their other ends are.
+TEST(CurveCurve, ArcsOfOneCircleMeetAtEveryEndTheyShare) {
+    const ModelTolerance tol;
+    const CircleCurve circle(tilted(), 1.5);
+    struct Pair {
+        Interval a, b;
+        std::vector<double> points;  // where they meet, on the circle
+        std::size_t overlaps;
+    };
+    const std::vector<Pair> pairs = {
+        {{0.0, kPi}, {kPi, kTwoPi}, {0.0, kPi}, 0},
+        {{0.0, 1.0}, {1.0, kTwoPi}, {0.0, 1.0}, 0},
+        {{0.5, 5.0}, {5.0, kTwoPi + 0.5}, {0.5, 5.0}, 0},
+        {{0.0, 2.0}, {1.0, kTwoPi}, {0.0}, 1},
+        {{1.0, 4.0}, {0.0, 1.0}, {1.0}, 0},
+        {{0.0, 5.0}, {1.0, 2.0}, {}, 1},
+        {{0.0, 4.0}, {3.0, kTwoPi + 1.0}, {}, 2},
+    };
+    for (std::size_t k = 0; k < pairs.size(); ++k) {
+        const Pair& pair = pairs[k];
+        for (int way = 0; way < 6; ++way) {
+            SCOPED_TRACE("pair " + std::to_string(k) + ", way " + std::to_string(way));
+            // Either first; as they are, by the general path, and the one a B-spline.
+            const Interval a = way % 2 == 0 ? pair.a : pair.b;
+            const Interval b = way % 2 == 0 ? pair.b : pair.a;
+            const std::shared_ptr<NurbsCurve> spline = circle.toNurbs(a.min, a.max);
+            const CurveCurveIntersection met =
+                way < 4 ? intersect(circle, a, circle, b, tol, way < 2 ? Options{} : generalOnly())
+                        : intersect(*spline, spline->range(), circle, b, tol);
+            EXPECT_EQ(met.problem, "");
+            EXPECT_EQ(met.overlaps.size(), pair.overlaps);
+            ASSERT_EQ(met.points.size(), pair.points.size());
+            for (const double at : pair.points) {
+                EXPECT_TRUE(std::any_of(met.points.begin(), met.points.end(), [&](const auto& p) {
+                    return (p.point - circle.evaluate(at)).length() <= tol.linear;
+                })) << at;
+            }
+        }
+    }
+}
+
 // ---- In a surface's parameters ------------------------------------------------------------------
 
 namespace {

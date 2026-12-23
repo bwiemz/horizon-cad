@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "../PortableRandom.h"
 #include "horizon/geometry/curves/Circle2D.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/math/Constants.h"
@@ -634,6 +635,36 @@ TEST(Circle2DTest, DerivativeOfOrderZeroIsThePoint) {
     const Vec2 first = circle.derivative(0.7, 1);
     EXPECT_NEAR(fifth.x, first.x, 1e-15);
     EXPECT_NEAR(fifth.y, first.y, 1e-15);
+}
+
+// A curve of high degree may turn between two of the places a span is looked at in, or run from
+// one end of it to the other between them. Its own points are the nearest to themselves.
+TEST(NurbsCurveTest, NearestParameterMissesNoSharpTurn) {
+    std::mt19937 rng(483);
+    const hz::test::Uniform any(0.0, 1.0);
+    for (int k = 0; k < 400; ++k) {
+        const int degree = 1 + static_cast<int>(7.0 * any(rng));
+        const int extra = static_cast<int>(4.0 * any(rng));
+        const double uneven = k % 3 == 1 ? std::pow(10.0, 3.0 * any(rng)) : 1.0;
+        std::vector<Vec3> points;
+        std::vector<double> weights;
+        for (int i = 0; i <= degree + extra; ++i) {
+            points.push_back(
+                {10.0 * any(rng), 10.0 * any(rng), k % 2 == 0 ? 0.0 : 10.0 * any(rng)});
+            weights.push_back(std::pow(uneven, 2.0 * any(rng) - 1.0));
+        }
+        std::vector<double> knots(static_cast<std::size_t>(degree) + 1, 0.0);
+        for (int i = 1; i <= extra; ++i) knots.push_back(i);
+        knots.insert(knots.end(), static_cast<std::size_t>(degree) + 1, extra + 1.0);
+        const NurbsCurve curve(points, weights, knots, degree);
+        for (int i = 0; i < 40; ++i) {
+            const double t = (extra + 1.0) * any(rng);
+            const Vec3 p = curve.evaluate(t);
+            SCOPED_TRACE("curve " + std::to_string(k) + " at " + std::to_string(t));
+            EXPECT_LE((curve.evaluate(curve.nearestParameter(p)) - p).length(), 2e-9);
+            EXPECT_LE((curve.evaluate(curve.closestPoint(p)) - p).length(), 2e-7);
+        }
+    }
 }
 
 TEST(NurbsCurveTest, ClosestPointFindsTheNearest) {

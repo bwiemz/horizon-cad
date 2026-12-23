@@ -5,12 +5,17 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
+#include "../TimeLimits.h"
 #include "IntersectCases.h"
 
 namespace {
@@ -147,6 +152,30 @@ TEST(IntersectTouching, ATorusOnAPlaneAndInItsCylinder) {
         const SurfaceIntersection r = run(ring, other);
         for (const Branch& b : r.branches) EXPECT_EQ(b.contact, Contact::Touching);
         expectSameCurves(r, want, kTol);
+    }
+}
+
+TEST(IntersectTouching, TwoRingsThatTouchAlongTwoCircles) {
+    // Two tori with tubes and holes of one size, linked. The circles cross, and the surfaces do
+    // not change sides there: they part as the square of the distance from both. Where a seam ends
+    // the one at that place, or runs along the other, both are found, and touch.
+    const Vec3 middle{0.5, -1.0, 2.0};
+    for (const double first : {0.0, 45.0, 90.0, 180.0}) {
+        for (const double second : {0.0, 60.0, 180.0}) {
+            const Face one = torus(turned(middle, {1, 0, 0}, first * kTwoPi / 360.0), 2.0, 1.0);
+            const Face two =
+                torus(turned(middle + Vec3{0, 2, 0}, {0, 0, 1}, second * kTwoPi / 360.0), 2.0, 1.0);
+            for (const bool swapped : {false, true}) {
+                SCOPED_TRACE(first);
+                SCOPED_TRACE(second);
+                SCOPED_TRACE(swapped);
+                const SurfaceIntersection r = swapped ? run(two, one) : run(one, two);
+                EXPECT_EQ(r.problem, "");
+                for (const Branch& b : r.branches) EXPECT_EQ(b.contact, Contact::Touching);
+                EXPECT_TRUE(r.points.empty());
+                EXPECT_NEAR(length(r), 2.0 * kTwoPi, 1e-3);
+            }
+        }
     }
 }
 
@@ -351,4 +380,60 @@ TEST(IntersectTouching, PartlyCoincidentIsRefused) {
             EXPECT_TRUE(r.overlaps.empty());
         }
     }
+}
+
+/// Two rings a part of the tolerance from sharing a circle of their tubes: they lie within it of
+/// one another along more than can be traced. Boxed to @p reach to either side of the circle.
+std::pair<Face, Face> ringsThatAllButShareACircle(double reach) {
+    const auto one =
+        std::make_shared<Torus>(Frame::fromAxis({0, -2, 0}, {0, 0, 1}, {0, 1, 0}), 2.0, 0.5);
+    const auto two = std::make_shared<Torus>(
+        Frame::fromAxis(Vec3{0, 0, 3} + Vec3{0.6, 0.48, 0.64} * 3e-7, {0, 1, 0}, {0, 0, -1}), 3.0,
+        0.5);
+    const UvBox box{{-reach, reach}, {0.0, kTwoPi}};
+    return {Face{one, box}, Face{two, box}};
+}
+
+// It is said in the time a person waits, not a minute and a half: a step along a trace does not go
+// over all of it, and no more are taken than any pair that comes out needs.
+TEST(IntersectTouching, SurfacesTooNearToTraceAreRefusedInTime) {
+#ifndef NDEBUG
+    GTEST_SKIP() << "its limit holds in a Release build";
+#else
+    HZ_SKIP_WITHOUT_TIME_LIMITS();
+    const auto [one, two] = ringsThatAllButShareACircle(0.02);
+    ModelTolerance tol;
+    tol.linear = 7e-7;
+    const auto start = std::chrono::steady_clock::now();
+    const auto met = intersect(one.s, one.box, two.s, two.box, tol);
+    const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+    EXPECT_NE(met.problem, "");
+    EXPECT_LT(took.count(), 20.0);
+#endif
+}
+
+// And it stops when told to.
+TEST(IntersectTouching, StopsWhenCancelled) {
+    const auto [one, two] = ringsThatAllButShareACircle(0.05);
+    std::atomic<bool> cancelled{true};
+    Options options;
+    options.cancelled = &cancelled;
+    const auto before = intersect(one.s, one.box, two.s, two.box, ModelTolerance{}, options);
+    EXPECT_EQ(before.problem, "cancelled");
+    EXPECT_TRUE(before.branches.empty());
+
+    cancelled = false;
+    std::chrono::steady_clock::time_point told;
+    std::thread other([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        told = std::chrono::steady_clock::now();
+        cancelled = true;
+    });
+    const auto stopped = intersect(one.s, one.box, two.s, two.box, ModelTolerance{}, options);
+    const auto done = std::chrono::steady_clock::now();
+    other.join();
+    EXPECT_EQ(stopped.problem, "cancelled");
+#if HZ_TIME_LIMITS
+    EXPECT_LT(std::chrono::duration<double>(done - told).count(), 0.5 * HZ_UNOPTIMIZED_SLOWDOWN);
+#endif
 }

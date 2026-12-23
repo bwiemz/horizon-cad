@@ -976,8 +976,16 @@ TouchingRule::Raw TouchingRule::endRun(const std::vector<Node>& nodes, std::size
     bool any = false;
     for (std::size_t k = a; k < b; ++k) any = any || counted(nodes[k], among);
     const double t = polished(any ? extremumOf(nodes, a, b, side, among) : tEnd, inA, inB);
-    // Too flat to polish from the end: the extremum cannot be placed.
-    if (t == tEnd) return {bandCentre(inA, inB), Contact::Touching, false};
+    if (t == tEnd) {
+        // Too flat to polish from the end: the extremum cannot be placed. Unless the end is the
+        // nearer: beside a cone's apex the separation comes to a corner, not to rest, and the
+        // middle of the band may lie past it, on the cone's other half.
+        const double centre = bandCentre(inA, inB);
+        if (std::abs(nodes[end].value) < std::abs(sd(centre)) - separationRounding(centre)) {
+            return atEnd;
+        }
+        return {centre, Contact::Touching, false};
+    }
     // The end is the nearer only past the rounding (a dip through the surface that the range ends
     // in before it comes back).
     const double there = std::abs(sd(t));

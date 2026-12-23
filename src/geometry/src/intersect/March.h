@@ -13,6 +13,7 @@
 // surfaces where their separation is least across the valley, and no farther than they stay within
 // the tolerance of one another. Which way it runs is its start's to say.
 
+#include <atomic>
 #include <cstddef>
 #include <limits>
 #include <span>
@@ -99,10 +100,19 @@ bool meetNearest(const Side& sideA, const Side& sideB, Spot& a, Spot& b, math::V
 Station stationAt(const Side& sideA, const Side& sideB, const math::Vec3& p, const Spot& a,
                   const Spot& b);
 
+/// Thrown out of an intersection that Options::cancelled stops.
+struct Cancelled {};
+
 /// The branches two surfaces' boxes hold, traced from the places found on them.
 class Tracer {
 public:
-    Tracer(const Side& a, const Side& b, SurfaceIntersection& out);
+    Tracer(const Side& a, const Side& b, SurfaceIntersection& out,
+           const std::atomic<bool>* cancelled = nullptr);
+
+    /// Throws Cancelled once it is to stop.
+    void stopIfCancelled() const {
+        if (cancelled_ != nullptr && cancelled_->load(std::memory_order_relaxed)) throw Cancelled{};
+    }
 
     /// The spine through the place of the surfaces next to @p r.
     Spine spine(const Ridge& r);
@@ -152,6 +162,8 @@ private:
         std::vector<Knot<math::Vec2>> a, b;
     };
     static Knots knotsOf(const Trace& t);
+    /// The same of its stations from @p first to before @p last only.
+    static Knots knotsOf(const Trace& t, std::size_t first, std::size_t last);
 
     struct Leg {
         Station to;
@@ -266,6 +278,7 @@ private:
     std::vector<Start> pending_;
     std::size_t steps_ = 0;
     Contacts contacts_;
+    const std::atomic<bool>* cancelled_ = nullptr;
     bool spine_ = false;  ///< a spine is followed, not a branch
     Spine found_;         ///< the ends of the one followed
 };

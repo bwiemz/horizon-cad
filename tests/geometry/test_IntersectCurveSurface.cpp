@@ -2692,3 +2692,55 @@ TEST(CurveSurface, ACircleThroughAConesApexMeetsItThereOnce) {
         }
     }
 }
+
+// A line or a circle that starts at a cone's apex but for its last digits, and leaves the cone at
+// any angle: the separation comes to a corner there, and the end is where they meet.
+TEST(CurveSurface, ACurveThatEndsAHairOffAConesApexMeetsItThere) {
+    const ModelTolerance tol;
+    std::mt19937 rng(3);
+    const hz::test::Uniform any(-1.0, 1.0);
+    for (const double half : {0.3, 0.25 * kPi, 1.1}) {
+        const auto cone = std::make_shared<Cone>(tilted(), 0.5, half);
+        const Frame& f = cone->frame();
+        const double tip = -0.5 / std::tan(half);
+        const Vec3 apex = f.origin + f.z * tip;
+        const Vec3 generator = f.z * std::cos(half) + f.x * std::sin(half);
+        const Vec3 normal = f.x * std::cos(half) - f.z * std::sin(half);
+        for (const UvBox& box :
+             {UvBox{{0.0, kTwoPi}, {tip, tip + 2.0}}, UvBox{{0.0, kTwoPi}, {tip - 2.0, tip}},
+              UvBox{{0.0, kTwoPi}, {tip - 2.0, tip + 2.0}}}) {
+            for (const double off : {0.1, -0.1, 0.5, -0.5, 1.0, -1.0}) {
+                for (const double hair : {1e-16, 1e-13, 1e-12, 1e-11, 1e-10}) {
+                    for (const double radius : {0.0, 0.5, 3.0}) {
+                        for (const double way : {1.0, -1.0}) {
+                            const Vec3 from = apex + Vec3{any(rng), any(rng), any(rng)} * hair;
+                            const Vec3 along =
+                                (generator * std::cos(off) + normal * std::sin(off)) * way;
+                            const Vec3 bend = normal * std::cos(off) - generator * std::sin(off);
+                            std::shared_ptr<Curve3> curve =
+                                std::make_shared<LineCurve>(from, along);
+                            if (radius > 0.0) {
+                                curve = std::make_shared<CircleCurve>(
+                                    Frame::fromAxis(from + bend * radius, along.cross(bend),
+                                                    bend * -1.0),
+                                    radius);
+                            }
+                            SCOPED_TRACE("half " + std::to_string(half) + ", from v " +
+                                         std::to_string(box.v.min - tip) + ", off by " +
+                                         std::to_string(off) + ", hair " +
+                                         std::to_string(1e12 * hair) + "e-12, radius " +
+                                         std::to_string(radius) + ", way " + std::to_string(way));
+                            const auto got = intersect(*curve, {0.0, 1.0}, cone, box, tol);
+                            EXPECT_EQ(got.problem, "");
+                            double nearest = std::numeric_limits<double>::infinity();
+                            for (const CurvePoint& p : got.points) {
+                                nearest = std::min(nearest, (p.point - apex).length());
+                            }
+                            EXPECT_LE(nearest, 1.5 * tol.linear);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

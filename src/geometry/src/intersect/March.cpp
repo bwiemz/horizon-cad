@@ -64,9 +64,11 @@ constexpr double kMostGrowth = 2.5;
 constexpr double kLeastCut = 0.2;
 /// The shortest step, in tolerances.
 constexpr double kLeastStep = 1e-4;
-/// The legs of one branch and of one intersection, at most.
-constexpr std::size_t kMostLegs = 20000;
-constexpr std::size_t kMostSteps = 400000;
+/// The legs of one branch and the steps of one intersection, at most: some eight times what the
+/// hardest known to come out takes (2,500). Surfaces that all but coincide take any number, and
+/// would take many seconds to come to a higher one.
+constexpr std::size_t kMostLegs = 10000;
+constexpr std::size_t kMostSteps = 20000;
 /// A singular point no farther from a seam than this part of the period may be on it.
 constexpr double kMostBesideSeam = 1e-6;
 /// A hub ahead within this many steps is stepped to directly.
@@ -252,13 +254,15 @@ Station stationAt(const Side& sideA, const Side& sideB, const Vec3& p, const Spo
     return s;
 }
 
-Tracer::Tracer(const Side& a, const Side& b, SurfaceIntersection& out)
+Tracer::Tracer(const Side& a, const Side& b, SurfaceIntersection& out,
+               const std::atomic<bool>* cancelled)
     : a_(a),
       b_(b),
       out_(out),
       tol_(a.tolerance()),
       target_(kFitShare * a.tolerance()),
-      contacts_(a, b, 0.0) {
+      contacts_(a, b, 0.0),
+      cancelled_(cancelled) {
     const auto extent = [&](const Side& s) {
         math::BoundingBox box;
         for (const double f : {0.0, 0.25, 0.5, 0.75, 1.0}) {
@@ -850,6 +854,7 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
         return end;
     };
     while (true) {
+        stopIfCancelled();
         if (++steps_ > kMostSteps || legs.size() > kMostLegs) {
             addProblem(out_.problem, "a branch takes more steps than are allowed");
             return end;
@@ -1435,14 +1440,21 @@ bool Tracer::on(const std::vector<Trace>& traces, const Ridge& r) {
 }
 
 Tracer::Knots Tracer::knotsOf(const Trace& t) {
+    return knotsOf(t, 0, t.stations.size());
+}
+
+Tracer::Knots Tracer::knotsOf(const Trace& t, std::size_t first, std::size_t last) {
     Knots k;
-    for (std::size_t i = 0; i < t.stations.size(); ++i) {
+    k.p.reserve(last - first);
+    k.a.reserve(last - first);
+    k.b.reserve(last - first);
+    for (std::size_t i = first; i < last; ++i) {
         const Station& s = t.stations[i];
         k.p.push_back({t.at[i], s.p, s.t});
         k.a.push_back({t.at[i], s.a.uv, s.ra});
         k.b.push_back({t.at[i], s.b.uv, s.rb});
     }
-    for (std::size_t i = 0; i + 1 < t.stations.size(); ++i) {
+    for (std::size_t i = 0; i + 1 < k.p.size(); ++i) {
         settlePole(k.a[i], k.a[i + 1]);
         settlePole(k.b[i], k.b[i + 1]);
     }
@@ -1453,15 +1465,20 @@ Station Tracer::stationAlong(const Trace& t, double at) const {
     const auto next = std::upper_bound(t.at.begin() + 1, t.at.end() - 1, at);
     const auto i = static_cast<std::size_t>(next - t.at.begin()) - 1;
     const double f = std::clamp((at - t.at[i]) / (t.at[i + 1] - t.at[i]), 0.0, 1.0);
-    const Knots k = knotsOf(t);
+    // The knots at its two ends, as the whole trace's are: what settles one at a pole is the
+    // segment on either side of it. All of them here would make a trace looked at all along take
+    // the square of its length.
+    const std::size_t first = i < 2 ? 0 : i - 2;
+    const Knots k = knotsOf(t, first, std::min(t.stations.size(), i + 4));
+    const std::size_t j = i - first;
     // Its slopes are the cubics' own: a knot put in here leaves them as they are.
     Station s = t.stations[f < 0.5 ? i : i + 1];
-    s.p = hermite(k.p[i], k.p[i + 1], f);
-    s.t = hermiteSlope(k.p[i], k.p[i + 1], f);
-    s.a = a_.at(hermite(k.a[i], k.a[i + 1], f));
-    s.b = b_.at(hermite(k.b[i], k.b[i + 1], f));
-    s.ra = hermiteSlope(k.a[i], k.a[i + 1], f);
-    s.rb = hermiteSlope(k.b[i], k.b[i + 1], f);
+    s.p = hermite(k.p[j], k.p[j + 1], f);
+    s.t = hermiteSlope(k.p[j], k.p[j + 1], f);
+    s.a = a_.at(hermite(k.a[j], k.a[j + 1], f));
+    s.b = b_.at(hermite(k.b[j], k.b[j + 1], f));
+    s.ra = hermiteSlope(k.a[j], k.a[j + 1], f);
+    s.rb = hermiteSlope(k.b[j], k.b[j + 1], f);
     return s;
 }
 
@@ -1580,6 +1597,7 @@ void Tracer::finish() {
     dropCovered();
     countAtHubs();
     for (const Trace& t : traces_) {
+        stopIfCancelled();
         const Knots knots = knotsOf(t);
         const std::vector<Knot<Vec3>>& ps = knots.p;
         const std::vector<Knot<Vec2>>& as = knots.a;

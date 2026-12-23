@@ -382,6 +382,7 @@ public:
           b_(b),
           known_(known),
           contacts_(tracer.contacts()),
+          tracer_(tracer),
           valleys_(a, b, tracer, known, found_),
           partly_(partly),
           problem_(problem),
@@ -397,6 +398,7 @@ public:
         while (!queue.empty()) {
             const std::pair<int, int> at = queue.front();
             queue.pop_front();
+            tracer_.stopIfCancelled();
             if (++pairs > kMostPairs || cellsA_.count() > kMostCells ||
                 cellsB_.count() > kMostCells) {
                 addProblem(problem_, "the surfaces take more subdivision than is allowed");
@@ -666,6 +668,7 @@ private:
     std::vector<Known>& known_;
     const Contacts& contacts_;
     Found found_;
+    const Tracer& tracer_;
     Valleys valleys_;
     const std::function<bool()>& partly_;
     bool stop_ = false;

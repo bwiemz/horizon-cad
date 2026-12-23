@@ -61,7 +61,7 @@ public:
           out_(out),
           a_(ops.a, ops.boxA, ops.tol.linear),
           b_(ops.b, ops.boxB, ops.tol.linear),
-          tracer_(a_, b_, out) {}
+          tracer_(a_, b_, out, ops.cancelled) {}
 
     void run() {
         // The apexes first: one that is also a pole of the other surface is a point of the two.
