@@ -266,7 +266,7 @@ A test of solids on a grid (every kind of coincidence, askew, from 1e-3 to 1e4 i
 - Any `problem` of the library's becomes this one's, naming both faces.
 - In the library: where two tubes touch along a circle that changes sides, the place the crossing branch runs through is listed in `SurfaceIntersection::points`, and both branches end there.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `ExactBooleanSection.APinThroughAPlate`: two closed circles, r = 4 to 1e-12, at the plate's two faces.
   - `ExactBooleanSection.APinThroughAPlatesEdge`: the pin's circles become arcs that end on the plate's edges at Task 2's vertices, bit for bit.
   - `ExactBooleanSection.EqualRodsCrossing`: Steinmetz's four arcs, all ending at the same two vertices.
@@ -276,10 +276,22 @@ A test of solids on a grid (every kind of coincidence, askew, from 1e-3 to 1e4 i
   - `ExactBooleanSection.ALostBranchIsSaid`: an imprint with one vertex removed gives the problem, not a section that ends in the air.
   - `IntersectSingular.TubesTouchingWhereTheyChangeSides`: both branches name the point.
   - Property: over 1,000 seeded pairs of primitives, every section lies within its tolerance of both faces and inside both, and no point of either solid's skin where the other's signed distance changes sign is farther than 2 tolerances from a section or an edge piece.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
-- [ ] **Step 5: Commit:** `feat(kernel): sections between exact faces, cut at shared vertices`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [x] **Step 5: Commit:** `feat(kernel): sections between exact faces, cut at shared vertices`.
+
+**As built.** `sections` may ask for a place the imprint missed. Where a curve comes to an edge that has no vertex there (the two touch, and each met the face a little way from the other), the imprint is made again with that place given, four times at most. A stretch that keeps within the tolerance of an edge all the way makes no section, since that edge divides the faces already. A curve's end within four tolerances of a vertex of both faces is that vertex: where a curve grazes an edge, the two solvers find their meeting that far apart. Faces are named by number, as in Task 2.
+
+In the library, the place where a touching circle changes sides is a point: the touching is cut there, and the branch through it leaves by the direction the curvature's rates give. The larger pairs of cells are looked at first now, so that the touching is known before the many small cells about such a place.
+
+Solids on a grid, random tubes through one circle and random freeform patches found these faults in stage 4's library, fixed here with tests of their own:
+- A circle through a cone's apex was refused.
+- A piece of a touching circle between two seams close together was given twice.
+- A branch that grazes a box's edge to the fourth order was cut off behind its last station and ran back over itself; one that ends where the surfaces are tangent took its direction there from rounding.
+- A circle that touches a ball's seam at the middle of a piece was placed a whole turn off.
+
+What is still refused, with the faces named: no pair in 25,000 of boxes and rods on a grid, 3 where one solid is a ball, a cone or a ring, and 8 where both are. These are cones that share a generator or an apex, and rings that graze one another to a high order. Freeform patches that touch along a curve and cross at a small angle to it run out of subdivision, about one in four of the random ones. None of these gave a wrong result.
 
 ---
 
