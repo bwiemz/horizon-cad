@@ -11,11 +11,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <ostream>
 #include <random>
 #include <set>
 #include <sstream>
@@ -24,10 +22,13 @@
 #include <utility>
 #include <vector>
 
+#include "Corpus.h"
 #include "StepAcceptance.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/modeling/PrimitiveFactory.h"
 
+using hz::interop::corpus;
+using hz::interop::corpusDir;
 using hz::interop::CorpusEntry;
 using hz::interop::SolidReading;
 using hz::interop::StepSummary;
@@ -35,18 +36,6 @@ using json = nlohmann::json;
 namespace fs = std::filesystem;
 
 namespace {
-
-/// The corpus's folder (a function, not a static path: constructing one
-/// can throw, and nothing would catch it before main).
-fs::path corpusDir() {
-    return fs::path(HZ_STEP_CORPUS_DIR);
-}
-
-const std::vector<CorpusEntry>& corpus() {
-    static const std::vector<CorpusEntry> entries =
-        hz::interop::readManifest(corpusDir() / "manifest.json");
-    return entries;
-}
 
 /// A folder of the test's own, removed after it. CTest runs each case in a
 /// process of its own, in parallel: the name is random, not a count or a
@@ -71,14 +60,6 @@ private:
     fs::path m_path;
 };
 
-std::string testName(const ::testing::TestParamInfo<CorpusEntry>& info) {
-    std::string name = fs::path(info.param.file).stem().string();
-    std::replace_if(
-        name.begin(), name.end(),
-        [](char c) { return std::isalnum(static_cast<unsigned char>(c)) == 0; }, '_');
-    return name;
-}
-
 /// Whether the manifest lists @p check among what the file still fails.
 bool knownGap(const json& manifest, const char* check) {
     return manifest.contains("known_gaps") && manifest["known_gaps"].contains(check);
@@ -89,13 +70,6 @@ bool near(double value, double expected, double relative) {
 }
 
 }  // namespace
-
-namespace hz::interop {
-/// A test's name for gtest's messages: its file's.
-void PrintTo(const CorpusEntry& entry, std::ostream* out) {
-    *out << entry.file;
-}
-}  // namespace hz::interop
 
 class StepCorpus : public ::testing::TestWithParam<CorpusEntry> {};
 
@@ -225,7 +199,7 @@ TEST_P(StepCorpus, IsReadAsItsManifestSaysAndComesThroughUnchanged) {
     for (const std::string& problem : hz::interop::checkReadBack(s)) ADD_FAILURE() << problem;
 }
 
-INSTANTIATE_TEST_SUITE_P(Corpus, StepCorpus, ::testing::ValuesIn(corpus()), testName);
+INSTANTIATE_TEST_SUITE_P(Corpus, StepCorpus, ::testing::ValuesIn(corpus()), hz::interop::testName);
 
 // Every file in the corpus is in its manifest, with where it came from and
 // under what licence: a file whose provenance is not recorded cannot stay.

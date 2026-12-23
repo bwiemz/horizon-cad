@@ -26,7 +26,11 @@ target_link_libraries(hz_boolean_cases
         nlohmann_json::nlohmann_json
 )
 
-add_executable(hz_interop_tests test_StepAcceptance.cpp test_OldParts.cpp)
+add_executable(hz_interop_tests test_StepAcceptance.cpp test_StepExact.cpp test_OldParts.cpp)
+target_include_directories(hz_interop_tests
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/modeling/src
+        ${CMAKE_SOURCE_DIR}/tests/modeling)
 target_compile_definitions(hz_interop_tests
     PRIVATE
         HZ_STEP_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/step"

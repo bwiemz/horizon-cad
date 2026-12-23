@@ -161,6 +161,8 @@ private:
                 marks_[at(s)][e] = {{domain.lo, lo}, {domain.hi, hi}};
                 places_.grow(lo, distanceAt(domain, domain.lo, lo));
                 places_.grow(hi, distanceAt(domain, domain.hi, hi));
+                reachFaces(domain, lo);
+                reachFaces(domain, hi);
             }
         }
     }
@@ -203,7 +205,22 @@ private:
     void mark(int s, int e, double t, int v) {
         if (markedNear(s, e, t, v)) return;
         places_.grow(v, distanceAt(edge(s, e), t, v));
+        reachFaces(edge(s, e), v);
         marks_[at(s)][at(e)].push_back({t, v});
+    }
+
+    /// Vertex @p v, on edge @p e, reaches the faces on both its sides. An edge from another system
+    /// may stand off them by far more than the resolution, and says so; what crosses those faces
+    /// ends at the edge there, not on its curve.
+    void reachFaces(const EdgeDomain& e, int v) {
+        if (!(e.edge->tolerance > tolerance_.linear)) return;
+        for (const topo::HalfEdge* h : {e.edge->halfEdge, e.edge->halfEdge->twin}) {
+            if (h == nullptr || h->face == nullptr) continue;
+            const geo::Surface& surface = *h->face->exactSurface;
+            const Vec3& point = out_.vertices[at(v)].point;
+            const Vec2 uv = surface.invert(point);
+            places_.grow(v, (surface.evaluate(uv.x, uv.y) - point).length());
+        }
     }
 
     void putInside(int s, std::size_t f, int v) {

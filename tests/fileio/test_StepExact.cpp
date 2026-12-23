@@ -20,6 +20,7 @@
 #include "horizon/fileio/ImportReport.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/Frame.h"
+#include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
@@ -363,6 +364,22 @@ TEST(StepExact, EachSurfaceKindKeepsItsKind) {
     EXPECT_EQ(spline->degreeV(), 1);
     ASSERT_EQ(spline->controlPoints().size(), 9u) << "the file's own net";
     EXPECT_NEAR(spline->weights()[1][0], std::sqrt(0.5), 1e-15);
+}
+
+// A seam's other side is a curve of a kind the kernel knows, however the reader lays it out: one of
+// a kind of the reader's own, which nothing could bound, kept a whole ball out of every Boolean.
+TEST(StepExact, EveryCourseIsOfAKindTheKernelKnows) {
+    for (const std::string& text : {sphere(), seamedHemisphere(), cone(), torus(), splineCylinder(),
+                                    externalStyleCylinder(), vertexLoopBall()}) {
+        const auto solids = StepFormat::fromString(text, nullptr, nullptr, inMillimetres());
+        ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
+        for (const topo::Edge& e : solids[0]->edges()) {
+            for (const topo::HalfEdge* h : {e.halfEdge, e.halfEdge->twin}) {
+                ASSERT_NE(h->pcurve, nullptr) << e.topoId.tag();
+                EXPECT_NE(geo::shiftedPcurve(*h->pcurve, {}), nullptr) << e.topoId.tag();
+            }
+        }
+    }
 }
 
 // The bottom cap's PLANE faces into the cylinder and its face says so (same_sense .F.): the

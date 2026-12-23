@@ -62,7 +62,7 @@ int Places::near(const Vec3& point, double own) const {
 void Places::grow(int v, double distance) {
     SharedVertex& vertex = vertices_[static_cast<std::size_t>(v)];
     if (distance <= vertex.tolerance) return;
-    if (distance > tolerance_.linear && distance > growth_.limit) {
+    if (!(distance <= tolerance_.linear) && !(distance <= growth_.limit)) {  // nor is a NaN near
         throw Refusal{"what meets near " + placeOf(vertex.point) +
                       " stands too far apart to be one corner"};
     }

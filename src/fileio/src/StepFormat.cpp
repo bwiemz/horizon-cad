@@ -4279,25 +4279,6 @@ bool parseText(StepParser& parser, const std::atomic<bool>* cancelled) {
 // The exact form (exact kernel, stage 2)
 // ===========================================================================
 
-/// A pcurve moved a whole period along its surface: a seam's other side.
-class ShiftedCurve2D final : public geo::Curve2D {
-public:
-    ShiftedCurve2D(std::shared_ptr<const geo::Curve2D> base, const math::Vec2& shift)
-        : m_base(std::move(base)), m_shift(shift) {}
-
-    math::Vec2 evaluate(double t) const override { return m_base->evaluate(t) + m_shift; }
-    math::Vec2 derivative(double t, int order) const override {
-        return m_base->derivative(t, order);
-    }
-    double tMin() const override { return m_base->tMin(); }
-    double tMax() const override { return m_base->tMax(); }
-    bool isClosed() const override { return m_base->isClosed(); }
-
-private:
-    std::shared_ptr<const geo::Curve2D> m_base;
-    math::Vec2 m_shift;
-};
-
 /// Where in its file @p id names, for a report: "face #27", "the seam of face #27" (one the
 /// reader made) or "edge #18". Empty for another name.
 std::string fileEntity(const topo::TopologyID& id) {
@@ -4532,8 +4513,8 @@ std::string layOutSeams(topo::Face& face, const math::ModelTolerance& tolerance,
                     return "seam layout gave up after " + std::to_string(kSeamTries) + " tries";
                 }
                 ++tries;
-                h->pcurve = std::make_shared<ShiftedCurve2D>(original, shift);
-                laid = runsRight();
+                h->pcurve = geo::shiftedPcurve(*original, shift);
+                laid = h->pcurve != nullptr && runsRight();
                 if (laid) break;
             }
             if (!laid) h->pcurve = original;

@@ -23,12 +23,16 @@
 #include "ExactBooleanOracle.h"
 #include "ExactBooleanResults.h"
 #include "ExactShapes.h"
+#include "StepTestText.h"
+#include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/Frame.h"
+#include "horizon/math/Units.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/FacetResolution.h"
 #include "horizon/modeling/Faceting.h"
+#include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/Solid.h"
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
@@ -490,6 +494,46 @@ TEST(ExactBooleanRobust, FacetsConvergeToIt) {
                 }
                 last = off;
             }
+        }
+    }
+}
+
+// An edge of another system's may stand off its faces by far more than the resolution. A cut
+// through it ends at the edge on every face that comes to it, and says so of its corners: here a
+// band's upper rim, a tilted circle that is not quite on the cylinder.
+TEST(ExactBooleanRobust, ACutThroughALooseEdgeEndsAtIt) {
+    hz::io::StepReadOptions inMillimetres;
+    inMillimetres.unknownLengthUnit = hz::math::LengthUnit::Millimetre;
+    for (const double tilt : {8e-4, 2e-3}) {
+        SCOPED_TRACE(tilt);
+        const auto read = hz::io::StepFormat::fromString(
+            hz::step_text::bandWithATiltedRim(tilt, 0.27, 6.06), nullptr, nullptr, inMillimetres);
+        ASSERT_EQ(read.size(), 1u) << hz::io::StepFormat::lastError();
+        const hz::topo::Solid& band = *read[0];
+        const double resolution = hz::topo::exactTolerance(band).linear;
+        double loosest = 0.0;
+        for (const auto& edge : band.edges()) loosest = std::max(loosest, edge.tolerance);
+        ASSERT_GT(loosest, 5.0 * resolution);
+        const Measure whole = measure(band);
+        constexpr int kCuts = 20;
+        for (int i = 0; i < kCuts; ++i) {
+            SCOPED_TRACE(i);
+            const double turn = 2.0 * kPi * i / kCuts + 0.013;
+            const Vec3 way(std::cos(turn), std::sin(turn), 0);
+            const Vec3 across(-way.y, way.x, 0);
+            const SolidPtr half = renamed(
+                exact::makeBox(
+                    Frame::fromAxis(way * 0.3 - across * 3.0 - Vec3(0, 0, 3), {0, 0, 1}, way), 6, 6,
+                    6),
+                "half");
+            const auto less = exact::combine(band, *half, BooleanType::Subtract);
+            const auto common = exact::combine(band, *half, BooleanType::Intersect);
+            expectSound(less, 1);
+            expectSound(common, 1);
+            const Measure left = measure(less);
+            const Measure taken = measure(common);
+            const double error = std::max({whole.error, left.error, taken.error});
+            EXPECT_NEAR(left.volume + taken.volume, whole.volume, (kFitted + error) * whole.volume);
         }
     }
 }

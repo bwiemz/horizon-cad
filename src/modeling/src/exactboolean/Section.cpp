@@ -28,6 +28,10 @@ constexpr int kStretchSamples = 15;
 /// between the two could not be told from a point.
 constexpr double kEndReach = 4.0;
 
+/// The least sine of the angle two faces cross at for how far a place is off them to say how far it
+/// may be from their crossing.
+constexpr double kLeastSine = 0.05;
+
 /// How often the imprint is made again for the places the sections end at.
 constexpr int kRounds = 4;
 
@@ -107,6 +111,7 @@ private:
                 out_.touch[static_cast<std::size_t>(facing)] = true;
                 if (touches_ != facing) continue;
             }
+            reachVertices(branch, f, g);
             for (const Stretch& s : cut(branch, marksOn(branch, f, g, met), f, g)) {
                 keep(branch, s, f, g);
             }
@@ -142,6 +147,35 @@ private:
         std::vector<int> both;
         std::set_intersection(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(both));
         return both;
+    }
+
+    /// Lets each vertex of both faces that stands off them by more than the resolution, as those on
+    /// an edge from another system do, reach @p branch where it may be on it. What is a and b off
+    /// two surfaces is no farther than (a + b) / sin(angle) from where they cross at that angle.
+    void reachVertices(const geo::intersect::Branch& branch, std::size_t f, std::size_t g) {
+        const geo::Surface& a = *face(kFirst, f).face->exactSurface;
+        const geo::Surface& b = *face(kSecond, g).face->exactSurface;
+        for (const int v : verticesOfBoth(f, g)) {
+            const SharedVertex& vertex = imprint_.vertices[at(v)];
+            if (!(vertex.tolerance > tolerance_.linear)) continue;
+            const Nearest nearest = nearestOn(*branch.curve, branch.t0, branch.t1, vertex.point);
+            const double reach = reachOf(tolerance_, branch.tolerance, vertex.tolerance);
+            if (nearest.distance <= reach) continue;
+            const Vec3 p = branch.curve->evaluate(nearest.t);
+            double off = 0.0;
+            std::array<Vec3, 2> normals;
+            for (const geo::Surface* surface : {&a, &b}) {
+                const Vec2 uv = surface->invert(vertex.point);
+                off += (surface->evaluate(uv.x, uv.y) - vertex.point).length();
+                const Vec2 there = surface->invert(p);
+                normals[surface == &a ? 0 : 1] = surface->normal(there.x, there.y);
+            }
+            const double sine = normals[0].cross(normals[1]).length();
+            if (sine < kLeastSine) continue;
+            if ((nearest.distance - reachOf(tolerance_, branch.tolerance)) * sine <= off) {
+                places_.grow(v, nearest.distance);
+            }
+        }
     }
 
     /// Whether the branch between @p t and @p s keeps within reach of vertex @p v.
