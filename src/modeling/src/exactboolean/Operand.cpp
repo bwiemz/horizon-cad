@@ -32,7 +32,7 @@ constexpr double kCourseFit = 0.1;
 constexpr std::size_t kMostHalfEdges = 1'000'000;
 
 /// How far past a surface's range, or a period's width, a loop may lie by rounding, against its
-/// size.
+/// size. (A fitted course may be off by its tolerance.)
 constexpr double kParameterSlack = 1e-9;
 
 /// A B-spline surface with fewer spans than this along a direction is boxed in that many parts of
@@ -71,18 +71,44 @@ void addPieces(const topo::LoopPolygon& loop, FaceDomain& domain) {
     }
 }
 
-/// @p extent as the window of a face: held to a direction's range where it does not wrap, and to
-/// one period where it does. False where it runs past either by more than rounding.
-bool window(double lo, double hi, const geo::Interval& range, bool periodic, geo::Interval& out) {
-    const double slack = kParameterSlack * std::max(1.0, hi - lo);
-    if (periodic) {
-        const double period = range.max - range.min;
-        if (hi - lo > period + slack) return false;
-        out = {lo, std::min(hi, lo + period)};
-        return true;
+/// The extent of @p loops along u, or along v, as it is known for certain: each point is where it
+/// is to within half of @p allowance, a distance on @p surface, so at a pole not at all.
+geo::Interval surely(const std::vector<topo::LoopPolygon>& loops, const geo::Surface& surface,
+                     bool alongU, double allowance) {
+    geo::Interval sure{std::numeric_limits<double>::infinity(),
+                       -std::numeric_limits<double>::infinity()};
+    for (const topo::LoopPolygon& loop : loops) {
+        for (const topo::LoopSegment& chord : loop) {
+            const geo::SurfaceDerivatives here = surface.derivatives(chord.a.x, chord.a.y);
+            const double speed = (alongU ? here.du : here.dv).length();
+            if (!(speed > 0.0)) continue;
+            const double x = alongU ? chord.a.x : chord.a.y;
+            sure.min = std::min(sure.min, x + 0.5 * allowance / speed);
+            sure.max = std::max(sure.max, x - 0.5 * allowance / speed);
+        }
     }
-    if (lo < range.min - slack || hi > range.max + slack) return false;
-    out = {std::max(lo, range.min), std::min(hi, range.max)};
+    return sure;
+}
+
+/// The window of a face whose loops reach from @p lo to @p hi along u, or along v: held to that
+/// direction's range where it does not wrap, and to one period where it does. False where they run
+/// past either by more than @p allowance, a distance on @p surface.
+bool window(double lo, double hi, const std::vector<topo::LoopPolygon>& loops,
+            const geo::Surface& surface, bool alongU, double allowance, geo::Interval& out) {
+    const geo::Interval range = alongU ? surface.uRange() : surface.vRange();
+    const bool periodic = alongU ? surface.periodicU() : surface.periodicV();
+    const double period = range.max - range.min;
+    const auto fits = [&](const geo::Interval& extent) {
+        const double slack = kParameterSlack * std::max(1.0, hi - lo);
+        if (periodic) return !(extent.max - extent.min > period + slack);
+        return !(extent.min < range.min - slack) && !(extent.max > range.max + slack);
+    };
+    if (!fits({lo, hi}) && !fits(surely(loops, surface, alongU, allowance))) return false;
+    if (periodic) {
+        out = {lo, std::min(hi, lo + period)};
+    } else {
+        out = {std::max(lo, range.min), std::min(hi, range.max)};
+    }
     return true;
 }
 
@@ -304,6 +330,7 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
     if (face.outerLoop == nullptr) return refuse("it has no loop");
     std::vector<const topo::Wire*> wires{face.outerLoop};
     wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
+    double allowance = 0.0;  // how far its loops may be from where they are
     for (const topo::Wire* wire : wires) {
         const bool outer = wire == face.outerLoop;
         std::vector<const topo::HalfEdge*> ring;
@@ -317,6 +344,7 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
             const std::string why = problemOf(*h);
             if (!why.empty()) return refuse(why);
             allowances.push_back(topo::joinAllowance(*h, tolerance));
+            allowance = std::max(allowance, allowances.back());
         }
         if (!addSides(ring, domain.sides)) return refuse("an edge of it is not finite");
         topo::LoopPolygon loop;
@@ -339,8 +367,9 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
     if (!finite(extent.min) || !finite(extent.max)) {
         return refuse("an edge's course on it is not finite");
     }
-    if (!window(extent.min.x, extent.max.x, surface.uRange(), surface.periodicU(), domain.box.u) ||
-        !window(extent.min.y, extent.max.y, surface.vRange(), surface.periodicV(), domain.box.v)) {
+    if (!window(extent.min.x, extent.max.x, domain.loops, surface, true, allowance, domain.box.u) ||
+        !window(extent.min.y, extent.max.y, domain.loops, surface, false, allowance,
+                domain.box.v)) {
         return refuse("a loop of it runs past the end of its surface or more than once round it");
     }
     domain.bounds = boundsOfDomain(domain);

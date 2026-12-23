@@ -803,8 +803,7 @@ private:
                 continue;
             }
             if (!rest) {
-                if (std::any_of(arcs_.begin(), arcs_.end(),
-                                [](const Arc& arc) { return arc.border(); })) {
+                if (!ends.empty() || !goesAllRound()) {
                     throw Refusal{
                         "a loop on it is in no part of it, near " +
                         placeOf(imprint_.vertices[at(startOf(walks_[at(h)].darts.front()))].point)};
@@ -815,6 +814,18 @@ private:
             bounds[*rest].holes.push_back(h);
         }
         return bounds;
+    }
+
+    /// Whether the face goes on round its surface past everything on it, as a ball does with
+    /// nothing on it or with holes alone: its outer loop is a seam's two sides, or there is none.
+    bool goesAllRound() const {
+        if (std::none_of(arcs_.begin(), arcs_.end(), [](const Arc& arc) { return arc.border(); })) {
+            return true;
+        }
+        const std::vector<const topo::HalfEdge*>& outer = domain_.rings.front();
+        return std::all_of(outer.begin(), outer.end(), [](const topo::HalfEdge* h) {
+            return h->twin != nullptr && h->twin->face == h->face;
+        });
     }
 
     /// The loops @p ends, which wind, as bands.

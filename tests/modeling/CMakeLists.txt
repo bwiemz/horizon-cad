@@ -38,6 +38,7 @@ add_executable(hz_modeling_tests
     test_ExactMass.cpp
     test_ExactTransform.cpp
     test_ExactBoolean.cpp
+    test_ExactBooleanChains.cpp
     test_ExactBooleanCoincident.cpp
     test_ExactBooleanProbe.cpp
     test_ExactBooleanImprint.cpp
