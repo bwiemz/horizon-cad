@@ -146,6 +146,27 @@ TEST(ExactTransform, StretchedPolesAndApexesStayExact) {
     }
 }
 
+// A part of a ball between two meridians, of any angle, stretched: its B-spline does not close, and
+// each meridian starts at a pole, whose own u says nothing of which side of the gap it goes up.
+TEST(ExactTransform, StretchedSectorsOfABallStayExact) {
+    const Mat4 stretch = Mat4::scale({1.2, 0.8, 1.1});
+    for (int k = 1; k < 32; ++k) {
+        const double angle = 0.2 * k;
+        SCOPED_TRACE(angle);
+        const auto sector = hz::model::exact::makeSphereSector(hz::geo::Frame{}, 5.0, angle);
+        ASSERT_NE(sector, nullptr);
+        std::string problem;
+        const auto copy = Pattern::transformed(*sector, stretch, &problem);
+        EXPECT_EQ(problem, "");
+        ASSERT_TRUE(topo::hasExactFaces(*copy));
+        EXPECT_EQ(firstIssue(*copy), "");
+        const MassProperties props = MassPropertiesCalculator::compute(*copy);
+        ASSERT_TRUE(props.valid) << props.problem;
+        const double volume = 2.0 / 3.0 * angle * 125.0 * stretch.determinant3();
+        EXPECT_NEAR(props.volume, volume, 1e-9 * volume);
+    }
+}
+
 // Each tolerance scales by the most the matrix stretches a length (its largest singular value),
 // as a similarity's scale them by its scale: a shear of a half stretches by 1.2808.
 TEST(ExactTransform, TolerancesScaleByTheMostTheMatrixStretches) {

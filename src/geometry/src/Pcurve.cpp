@@ -622,6 +622,9 @@ bool sameBits(const Vec2& a, const Vec2& b) {
 /// to its size) from its curve's is searched for again.
 constexpr double kBesidePole = 1e-2;
 constexpr double kOffPole = 1e-9;
+/// One at an edge of the surface is, too, where it stands off this many times as far as the one
+/// before it.
+constexpr double kSuddenly = 10.0;
 
 /// A (u, v) a pcurve's first sample is placed from (pcurveOn's startNear), and how near its point
 /// it must land to be taken.
@@ -676,10 +679,8 @@ public:
             if (s_.periodicV()) uv.y = nearestRepresentative(uv.y, prev->uv.y, periodV());
         }
         Local here = local(uv);
-        if (nurbs_ != nullptr && prev != nullptr && besidePole(here) &&
-            (here.point - p).length() > kOffPole * std::max(1.0, p.length())) {
-            // Newton's method cannot turn beside a pole, and may have stopped short: from
-            // everywhere, then.
+        if (nurbs_ != nullptr && prev != nullptr && mayBeStuck(here, uv, p, prev->gap)) {
+            // From everywhere, then.
             const Vec2 found = s_.invert(p);
             const Local there = local(found);
             if ((there.point - p).length() < (here.point - p).length()) {
@@ -730,6 +731,22 @@ private:
         const double alongU = at.du.length() * periodU();
         const double alongV = at.dv.length() * periodV();
         return std::min(alongU, alongV) <= kBesidePole * std::max(alongU, alongV);
+    }
+
+    /// Whether Newton's method may have stopped short at @p uv, where the surface is @p at, of the
+    /// place of @p p, the sample before it standing @p before off: beside a pole, where it cannot
+    /// turn, or held by an edge of the surface that it met on its way (from a pole, whose u means
+    /// nothing, it may set out the wrong way round a surface that does not close).
+    bool mayBeStuck(const Local& at, const Vec2& uv, const Vec3& p, double before) const {
+        const double off = (at.point - p).length();
+        if (!(off > kOffPole * std::max(1.0, p.length()))) return false;
+        const auto atEdge = [](double t, const Interval& range, bool closed) {
+            const double near = 1e-9 * (range.max - range.min);
+            return !closed && (t <= range.min + near || t >= range.max - near);
+        };
+        return besidePole(at) ||
+               (off > kSuddenly * before && (atEdge(uv.x, s_.uRange(), s_.periodicU()) ||
+                                             atEdge(uv.y, s_.vRange(), s_.periodicV())));
     }
 
     /// Whether Newton's method from @p near's (u, v) lands within its tolerance of @p p, the
