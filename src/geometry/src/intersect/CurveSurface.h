@@ -68,8 +68,10 @@ public:
     /// whether or not @p p is on the surface. (foot() looks over all of a NURBS surface for one
     /// that is not.)
     math::Vec2 footBeside(const math::Vec3& p, const math::Vec2& near) const;
-    /// How many searches of a whole B-spline surface foot() has made.
-    long searches() const { return searches_; }
+    /// The work foot() has done on searches of a whole B-spline surface, counted as the halvings
+    /// of its parts (NurbsSurface::locate): a search from nowhere in particular is kALook of them.
+    long halvings() const { return halvings_; }
+    static constexpr int kALook = 32;
 
     /// The surface's own parameters of the nearest point (in the surface's window, not the box's).
     math::Vec2 raw(const math::Vec3& p) const { return s_.invert(p); }
@@ -111,7 +113,7 @@ private:
     double tol_;
     bool periodU_ = false, periodV_ = false;
     double periodOfU_ = 0.0, periodOfV_ = 0.0;
-    mutable long searches_ = 0;
+    mutable long halvings_ = 0;
 };
 
 /// Whether the pcurve lies in the box, to the margin of the box's edges.

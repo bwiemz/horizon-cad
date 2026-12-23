@@ -202,6 +202,17 @@ public:
     /// nearer one by more than a millionth is looked at (nearerThan).
     std::pair<double, double> locate(const math::Vec3& point) const;
 
+    /// The same from @p near, the (u, v) of a place where a search stopped that may have been
+    /// stuck: the nearest place beside it, or one elsewhere that is nearer by a thousandth of the
+    /// distance. (What is nearer by a millionth can take a thousand times as long to rule out,
+    /// where a whole valley of the surface is about as near.) It halves parts of the surface, the
+    /// likeliest first, until none can hold such a place: @p halvings, where given, is on entry
+    /// how many it may halve, kMostHalvings else, and on return how many it did.
+    std::pair<double, double> locate(const math::Vec3& point, const std::pair<double, double>& near,
+                                     int* halvings = nullptr) const;
+
+    static constexpr int kMostHalvings = 512;
+
     /// Extract an iso-parametric curve at constant U (returns a curve along V).
     /// The result is a degree-1 polyline through sampled surface points.
     NurbsCurve isoCurveU(double u, int numSamples = 32) const;
@@ -293,10 +304,11 @@ private:
     /// The (u, v) of the nearest point of the surface to @p point, or @p best, which is @p least
     /// from it, where none is nearer. By halving the surface's parts, the likeliest first, until
     /// one is found within @p onIt, or the control points of each part show that none is nearer by
-    /// more than a millionth of the distance; bounded, where half the surface is as near as another
-    /// (a ball's from its centre).
+    /// more than @p byPart of the distance, or @p halvings are made, which it leaves at how many
+    /// were: half the surface may be as near as the other (a ball's from its centre).
     std::pair<double, double> nearerThan(const math::Vec3& point, std::pair<double, double> best,
-                                         double least, double onIt) const;
+                                         double least, double onIt, double byPart,
+                                         int& halvings) const;
 
     std::vector<std::vector<math::Vec3>> m_controlPoints;  // [row_u][col_v]
     std::vector<std::vector<double>> m_weights;            // same layout

@@ -470,6 +470,30 @@ TEST(Pcurve, ASphereMeridianLeavingAPoleStaysInRange) {
     }
 }
 
+// One that may stand off the ball need start no nearer the pole than that: half a tolerance short
+// of it, on the far side, its latitude ran on past the pole's for the whole of the arc.
+TEST(Pcurve, ASphereMeridianLeavingAPlaceNearAPoleStaysInRange) {
+    const Sphere sphere(Frame{}, 3.0);
+    constexpr double kLimit = 1e-6;
+    for (const double by : {-0.5, -0.2, 0.2, 0.5}) {
+        SCOPED_TRACE(by);
+        // In the xz plane, moved along x: its top is that far from the north pole.
+        const CircleCurve circle(Frame::fromAxis({by * kLimit, 0, 0}, {0, 1, 0}, {0, 0, 1}), 3.0);
+        for (const double turn : {-2.0, -1.0, 1.0, 2.0}) {
+            SCOPED_TRACE(turn);
+            const Pcurve pc = pcurveOn(sphere, circle, 0.0, turn, 0.1 * kLimit, kLimit);
+            ASSERT_EQ(pc.problem, "");
+            EXPECT_LE(pc.deviation, kLimit);
+            for (int i = 0; i <= 8; ++i) {
+                const math::Vec2 uv = pc.curve->evaluate(pc.start + (pc.end - pc.start) * i / 8);
+                EXPECT_LE(uv.y, 0.5 * kPi + kLimit);
+                EXPECT_LE((sphere.evaluate(uv.x, uv.y) - circle.evaluate(turn * i / 8)).length(),
+                          kLimit + 1e-12);
+            }
+        }
+    }
+}
+
 // A curve that starts or ends at a pole comes to it along one meridian, whose u it has there: with
 // its neighbour's instead it would swing round the pole over the last step, however short.
 TEST(Pcurve, ACurveThatEndsAtAPoleIsFitted) {

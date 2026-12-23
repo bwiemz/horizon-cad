@@ -458,9 +458,10 @@ std::optional<Form> planeForm(const Plane& s, const Curve3& c, double t0, double
 }
 
 /// A circle on a surface of revolution: a parallel (its axis is the surface's) or, on a sphere
-/// or a torus, a meridian (its plane holds the surface's axis).
+/// or a torus, a meridian (its plane holds the surface's axis). It may stand off the surface by
+/// @p limit.
 std::optional<Form> circleOnRevolved(const Surface& s, const Frame& fr, const CircleCurve& cc,
-                                     double t0, double t1, double tolerance) {
+                                     double t0, double t1, double limit) {
     // The axis the circle turns about: x cross y, which is -z in a left-handed frame.
     const Vec3 n = cc.frame().x.cross(cc.frame().y);
     const double d = n.dot(fr.z);
@@ -484,9 +485,9 @@ std::optional<Form> circleOnRevolved(const Surface& s, const Frame& fr, const Ci
     const Vec3 h = n.cross(fr.z);
     Vec3 ref = (sphere != nullptr ? start : cc.frame().origin) - fr.origin;
     const double scaleRef = sphere != nullptr ? sphere->radius() : torus->majorRadius();
-    if (sphere != nullptr && onAxis(fr, start, tolerance)) {
-        // The arc leaves a pole: it goes the way its middle is, which keeps v in range for an
-        // arc that does not cross a pole.
+    if (sphere != nullptr && onAxis(fr, start, limit)) {
+        // The arc leaves a pole, or a place as near one as the arc may stand off the ball: it goes
+        // the way its middle is, which keeps v in range for an arc that does not cross a pole.
         ref = cc.evaluate(0.5 * (t0 + t1)) - fr.origin;
     }
     const double ra = ref.dot(fr.x);
@@ -512,9 +513,10 @@ std::optional<Form> circleOnRevolved(const Surface& s, const Frame& fr, const Ci
     return f;
 }
 
-/// The closed form @p c has on @p s, if any (still to be measured or bounded).
+/// The closed form @p c has on @p s, if any (still to be measured or bounded), where it may stand
+/// off it by @p limit.
 std::optional<Form> closedFormCandidate(const Surface& s, const Curve3& c, double t0, double t1,
-                                        double tolerance) {
+                                        double tolerance, double limit) {
     switch (s.kind()) {
         case SurfaceKind::Plane:
             return planeForm(static_cast<const Plane&>(s), c, t0, t1, tolerance);
@@ -528,7 +530,7 @@ std::optional<Form> closedFormCandidate(const Surface& s, const Curve3& c, doubl
                 if (std::abs(cc->frame().z.dot(fr.z)) < 1.0 - kParallel * kParallel) {
                     return std::nullopt;
                 }
-                return circleOnRevolved(s, fr, *cc, t0, t1, tolerance);
+                return circleOnRevolved(s, fr, *cc, t0, t1, limit);
             }
             return std::nullopt;
         }
@@ -538,7 +540,7 @@ std::optional<Form> closedFormCandidate(const Surface& s, const Curve3& c, doubl
                                   ? static_cast<const Sphere&>(s).frame()
                                   : static_cast<const Torus&>(s).frame();
             if (const auto* cc = dynamic_cast<const CircleCurve*>(&c)) {
-                return circleOnRevolved(s, fr, *cc, t0, t1, tolerance);
+                return circleOnRevolved(s, fr, *cc, t0, t1, limit);
             }
             return std::nullopt;
         }
@@ -1625,7 +1627,7 @@ namespace {
 /// within @p limit of it (a bounded form, within @p tolerance).
 std::optional<Pcurve> closedForm(const Surface& surface, const Curve3& curve, double t0, double t1,
                                  double tolerance, double limit) {
-    const std::optional<Form> form = closedFormCandidate(surface, curve, t0, t1, tolerance);
+    const std::optional<Form> form = closedFormCandidate(surface, curve, t0, t1, tolerance, limit);
     if (!form) return std::nullopt;
     // A bounded form is taken within the tolerance: a curve that stands off its plane by more is
     // measured on the general path, which finds its gap rather than bounding it.

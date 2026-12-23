@@ -151,8 +151,14 @@ Vec2 Placer::foot(const Vec3& p, const Vec2* near) const {
         if ((d.point - p).length() <= tol_ && std::min(du, dv) > kPoleSpeed * std::max(du, dv)) {
             return {uv.first, uv.second};
         }
+        if (std::isfinite(uv.first) && std::isfinite(uv.second)) {
+            int halvings = NurbsSurface::kMostHalvings;
+            const auto best = nurbs_->locate(p, uv, &halvings);
+            halvings_ += 1 + halvings;
+            return {best.first, best.second};
+        }
     }
-    if (nurbs_ != nullptr) ++searches_;
+    if (nurbs_ != nullptr) halvings_ += kALook;
     return s_.invert(p);
 }
 

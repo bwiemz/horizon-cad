@@ -256,6 +256,7 @@ std::vector<std::size_t> spansOf(const std::vector<double>& knots, std::size_t d
 std::pair<double, double> NurbsSurface::downTo(const math::Vec3& point, double u, double v) const {
     constexpr int kSteps = 60;
     constexpr int kHalvings = 40;
+    constexpr double kRounding = 8.0 * std::numeric_limits<double>::epsilon();
     // A step past an edge stops at it, and an edge holds what leads out of it.
     const auto keep = [](double t, double lo, double hi, bool closed) {
         if (!closed) return std::clamp(t, lo, hi);
@@ -274,29 +275,32 @@ std::pair<double, double> NurbsSurface::downTo(const math::Vec3& point, double u
         const double a = at.du.dot(at.du);
         const double b = at.du.dot(at.dv);
         const double c = at.dv.dot(at.dv);
-        // Newton's step where the distance bends up every way, and otherwise Gauss's, which leads
-        // down wherever it is.
+        const bool heldU = held(u, gu, uMin(), uMax(), m_closedU);
+        const bool heldV = held(v, gv, vMin(), vMax(), m_closedV);
+        if (heldU) gu = 0.0;
+        if (heldV) gv = 0.0;
+        // Newton's step where the distance bends up every way left to it, and otherwise Gauss's,
+        // which leads down wherever it is. Each parameter is measured by its own speed: where one's
+        // dies out, as along an edge that comes to rest at its corner, the other's would leave it
+        // no step at all.
+        constexpr double kBends = 1e-6;
+        constexpr double kDamping = 1e-9;
         double huu = a + r.dot(at.duu);
-        double huv = b + r.dot(at.duv);
+        double huv = heldU || heldV ? 0.0 : b + r.dot(at.duv);
         double hvv = c + r.dot(at.dvv);
-        const double least = 1e-6 * (a + c);
-        if (!(huu > least) || !(hvv > least) || !(huu * hvv - huv * huv > least * (huu + hvv))) {
-            const double damping = 1e-9 * (a + c) + 1e-300;
-            huu = a + damping;
-            huv = b;
-            hvv = c + damping;
-        }
-        if (held(u, gu, uMin(), uMax(), m_closedU)) {
-            gu = 0.0;
-            huv = 0.0;
-        }
-        if (held(v, gv, vMin(), vMax(), m_closedV)) {
-            gv = 0.0;
-            huv = 0.0;
+        if (!(heldU || huu > kBends * a) || !(heldV || hvv > kBends * c) ||
+            !(heldU || heldV || huu * hvv - huv * huv > kBends * huu * hvv)) {
+            const double none = 1e-30 * (a + c) + 1e-300;
+            huu = (1.0 + kDamping) * a + none;
+            huv = heldU || heldV ? 0.0 : b;
+            hvv = (1.0 + kDamping) * c + none;
         }
         const double det = huu * hvv - huv * huv;
-        const double du = (huv * gv - hvv * gu) / det;
-        const double dv = (huv * gu - huu * gv) / det;
+        const double du = heldU ? 0.0 : heldV ? -gu / huu : (huv * gv - hvv * gu) / det;
+        const double dv = heldV ? 0.0 : heldU ? -gv / hvv : (huv * gu - huu * gv) / det;
+        // A step that promises less than rounding makes of the distance is the last, taken whole:
+        // whether it leads down cannot be told, and no part of it would show it better.
+        const bool last = !(-(gu * du + gv * dv) > kRounding * here);
         double part = 1.0;
         bool down = false;
         for (int k = 0; !down && k < kHalvings; ++k, part *= 0.5) {
@@ -304,6 +308,8 @@ std::pair<double, double> NurbsSurface::downTo(const math::Vec3& point, double u
             const double toV = keep(v + part * dv, vMin(), vMax(), m_closedV);
             const SurfaceDerivatives there = derivatives(toU, toV);
             const double gap = (there.point - point).lengthSquared();
+            if (last && gap <= (1.0 + kRounding) * here) return {toU, toV};
+            if (last) return {u, v};
             if (!(gap < here)) continue;
             down = true;
             u = toU;
@@ -318,13 +324,14 @@ std::pair<double, double> NurbsSurface::downTo(const math::Vec3& point, double u
 
 std::pair<double, double> NurbsSurface::nearerThan(const math::Vec3& point,
                                                    std::pair<double, double> best, double least,
-                                                   double onIt) const {
-    constexpr std::size_t kMostParts = 4096;
-    constexpr double kNoNearer = 1e-6;  // of the distance: a part that much nearer is looked at
+                                                   double onIt, double byPart,
+                                                   int& halvings) const {
+    const int most = halvings;
+    halvings = 0;
     const auto p = static_cast<std::size_t>(m_degreeU);
     const auto q = static_cast<std::size_t>(m_degreeV);
     const auto near = [&](double atLeast) {
-        return least > onIt && atLeast < (1.0 - kNoNearer) * least;
+        return least > onIt && atLeast < (1.0 - byPart) * least;
     };
     const auto settle = [&](double u, double v) {
         best = downTo(point, u, v);
@@ -383,19 +390,20 @@ std::pair<double, double> NurbsSurface::nearerThan(const math::Vec3& point,
             add(std::move(part));
         }
     }
-    while (!parts.empty() && near(parts.front().atLeast) && made < kMostParts) {
+    while (!parts.empty() && near(parts.front().atLeast) && halvings < most) {
         std::pop_heap(parts.begin(), parts.end());
         Part part = std::move(parts.back());
         parts.pop_back();
         const bool holdsBest = part.u0 <= best.first && best.first <= part.u1 &&
                                part.v0 <= best.second && best.second <= part.v1;
-        if (holdsBest && isLowestIn(part, point, best, least, kNoNearer, p, q)) continue;
+        if (holdsBest && isLowestIn(part, point, best, least, byPart, p, q)) continue;
         const double u = 0.5 * (part.u0 + part.u1);
         const double v = 0.5 * (part.v0 + part.v1);
         if ((evaluate(u, v) - point).length() < least) {
             settle(u, v);
             if (!near(part.atLeast)) continue;
         }
+        ++halvings;
         const bool alongV = longest(part.net, true, p, q) > longest(part.net, false, p, q);
         auto [first, second] = halvesOf(std::move(part), alongV, p, q);
         add(std::move(first));

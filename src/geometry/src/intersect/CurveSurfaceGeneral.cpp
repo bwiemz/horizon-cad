@@ -125,11 +125,11 @@ constexpr double kBesidePole = 1e-2;
 /// the surface's size.
 constexpr double kStoppedShort = 1e-10;
 /// A projection takes a few steps; beside a needle's tip it creeps along for all it may. Every so
-/// many of one's steps are counted as a pair of the subdivision's, and a search of the whole
-/// surface as so many pairs.
+/// many of one's steps are counted as a pair of the subdivision's, and so many halvings of the
+/// surface's parts in a search of the whole of it.
 constexpr int kMostSteps = 100;
 constexpr int kStepsAPair = 16;
-constexpr long kPairsASearch = 16;
+constexpr long kHalvingsAPair = 2;
 /// Once the subdivision is done the curve's runs are looked at with what it left of its ceiling,
 /// and this many pairs' work at least. Past that a projection takes this many steps.
 constexpr long kLeastForRuns = 5000;
@@ -509,8 +509,10 @@ private:
             (n.length() > 0.0 && (left - n * (left.dot(n) / n.dot(n))).length() <= most)) {
             return found;
         }
-        pairsLeft_ -= kPairsASearch;
-        const Vec2 anywhere = s_.invert(p);
+        int halvings = NurbsSurface::kMostHalvings;
+        const auto best = nurbs_->locate(p, uv, &halvings);
+        pairsLeft_ -= 1 + halvings / kHalvingsAPair;
+        const Vec2 anywhere{best.first, best.second};
         if (!std::isfinite(anywhere.x) || !std::isfinite(anywhere.y)) return found;
         const double off = (s_.evaluate(anywhere.x, anywhere.y) - p).length();
         return off < (d.point - p).length() ? anywhere : found;
@@ -521,12 +523,12 @@ private:
         return separation(t, hintFor(t)).value;
     }
 
-    /// Counts the searches it takes; past the ceiling an overlap is not looked at.
+    /// Counts the work of its searches; past the ceiling an overlap is not looked at.
     void overlap(double a, double b, double tolerance) override {
         if (pairsLeft_ < least_) return;
-        const long before = placer_.searches();
+        const long before = placer_.halvings();
         Classifier::overlap(a, b, tolerance);
-        pairsLeft_ -= kPairsASearch * (placer_.searches() - before);
+        pairsLeft_ -= (placer_.halvings() - before) / kHalvingsAPair;
     }
 
     Vec2 footOf(double t) const override {
@@ -611,7 +613,7 @@ private:
 
     void subdivide() {
         std::vector<Task> stack{Task{}};
-        const long most = pairsLeft_;
+        const long most = std::max(0L, pairsLeft_);
         bool brokenPiece = false;
         bool tooDeep = false;
         while (!stack.empty()) {

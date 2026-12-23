@@ -1587,6 +1587,11 @@ TEST(NurbsSurfaceTest, LocateFindsTheNearest) {
             const auto [a, b] = surface.locate(asked[k]);
             EXPECT_LE((surface.evaluate(a, b) - asked[k]).length(), least[k] + 1e-9)
                 << "point " << k;
+            // From a place that is of no help, too: nearer by a thousandth is not looked for.
+            const auto [c, d] =
+                surface.locate(asked[k], {uniform(u.min, u.max), uniform(v.min, v.max)});
+            EXPECT_LE((surface.evaluate(c, d) - asked[k]).length(), 1.0011 * least[k] + 1e-6)
+                << "point " << k;
         }
     }
 }
