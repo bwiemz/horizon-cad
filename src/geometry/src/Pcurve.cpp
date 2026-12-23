@@ -1292,20 +1292,70 @@ void fixSingularStart(std::vector<Sample>& samples) {
     }
 }
 
+/// How far from an end that is at a pole its u is taken, as a part of the curve, and as far again.
+constexpr double kOffTheEnd = 1e-4;
+
+/// The u with which the curve comes to a pole or an apex where it starts or ends at one: there it
+/// has none of its own, and a fit that kept its neighbour's would swing the curve round the pole
+/// over its last step, however short that is.
+class PoleEnds {
+public:
+    PoleEnds(const Surface& s, const Curve3& c, double t0, double t1) : s_(s), c_(c) {
+        t_ = {t0, t1};
+    }
+
+    /// Gives the first and the last of @p samples their u, where they are at a pole: the
+    /// representative nearest their neighbour's.
+    void settle(std::vector<Sample>& samples) const {
+        if (samples.size() < 2) return;
+        settle(samples.front(), samples[1], 0);
+        settle(samples.back(), samples[samples.size() - 2], 1);
+    }
+
+private:
+    void settle(Sample& end, const Sample& beside, size_t which) const {
+        if (!end.singular || beside.singular) return;
+        if (!known_[which]) {
+            // Straight on from the u at two places beside it.
+            const double step = (t_[1 - which] - t_[which]) * kOffTheEnd;
+            const double near = s_.invert(c_.evaluate(t_[which] + step)).x;
+            const double far = s_.invert(c_.evaluate(t_[which] + 2.0 * step)).x;
+            u_[which] =
+                2.0 * near - (s_.periodicU() ? nearestRepresentative(far, near, period()) : far);
+            known_[which] = true;
+        }
+        const double u =
+            s_.periodicU() ? nearestRepresentative(u_[which], beside.uv.x, period()) : u_[which];
+        // One that keeps to a meridian has its neighbour's own.
+        if (!(std::abs(u - beside.uv.x) > 1e-9 * (1.0 + std::abs(u)))) return;
+        end.uv.x = u;
+        end.placedFrom = Vec2(std::numeric_limits<double>::quiet_NaN(),
+                              std::numeric_limits<double>::quiet_NaN());  // moved since
+    }
+    double period() const { return s_.uRange().max - s_.uRange().min; }
+
+    const Surface& s_;
+    const Curve3& c_;
+    std::array<double, 2> t_{};
+    mutable std::array<double, 2> u_{};
+    mutable std::array<bool, 2> known_{};
+};
+
 /// Places every sample again in order, each from the one before it, so that u and v stay
-/// continuous with the samples between them, and gives a pole or an apex at the start the first
-/// regular u. A sample is placed again only where the one before it is not the (u, v) it was
+/// continuous with the samples between them, and gives a pole or an apex at an end the u the curve
+/// comes to it with. A sample is placed again only where the one before it is not the (u, v) it was
 /// placed from (a sample new before it, or one placed again with other bits, or moved): a
 /// placement reads nothing but its point and that (u, v), so the rest would be placed where they
 /// are, to the last bit. Each sample is projected once, and again only where what it was
 /// projected from has changed.
-void rechain(const Inverter& inv, std::vector<Sample>& samples) {
+void rechain(const Inverter& inv, const PoleEnds& ends, std::vector<Sample>& samples) {
     for (size_t i = 1; i < samples.size(); ++i) {
         if (!sameBits(samples[i].placedFrom, samples[i - 1].uv)) {
             inv.place(samples[i], &samples[i - 1]);
         }
     }
     fixSingularStart(samples);
+    ends.settle(samples);
 }
 
 /// The most fit-and-measure rounds the general method takes.
@@ -1359,8 +1409,10 @@ Pcurve generalPcurve(const Surface& s, const Curve3& c, double t0, double t1, do
         samples.push_back(inv.at(t, d, prev, k == 0 ? first : nullptr));
     }
     // Each was placed from the one before it, as rechain would place it again: only a pole at
-    // the start is left to give its u.
+    // an end is left to give its u.
+    const PoleEnds ends(s, c, t0, t1);
     fixSingularStart(samples);
+    ends.settle(samples);
 
     // Subdivide where the curve or the surface turns, or a periodic parameter steps far.
     for (int pass = 0; pass < 16 && samples.size() < kMaxCriteriaSamples; ++pass) {
@@ -1378,7 +1430,7 @@ Pcurve generalPcurve(const Surface& s, const Curve3& c, double t0, double t1, do
         samples = std::move(next);
         if (!split) break;
         // The new samples show how far the old ones really stepped: unwrap them all again.
-        rechain(inv, samples);
+        rechain(inv, ends, samples);
     }
 
     double baseGap = 0.0;

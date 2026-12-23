@@ -469,6 +469,31 @@ TEST(Pcurve, ASphereMeridianLeavingAPoleStaysInRange) {
     }
 }
 
+// A curve that starts or ends at a pole comes to it along one meridian, whose u it has there: with
+// its neighbour's instead it would swing round the pole over the last step, however short.
+TEST(Pcurve, ACurveThatEndsAtAPoleIsFitted) {
+    for (const double radius : {0.05, 5.0, 500.0}) {
+        const Sphere ball(Frame::fromAxis({0, 0, 0}, {0, 0, 1}, {1, 0, 0}), radius);
+        for (int i = 1; i < 20; ++i) {
+            // The circle where a plane through the pole, tilted from the level, cuts the ball.
+            const double tilt = 0.075 * i;
+            const double turn = 0.7 * i;
+            const math::Vec3 normal(std::sin(tilt) * std::cos(turn),
+                                    std::sin(tilt) * std::sin(turn), std::cos(tilt));
+            const math::Vec3 pole(0, 0, i % 2 == 0 ? radius : -radius);
+            const math::Vec3 centre = normal * pole.dot(normal);
+            const CircleCurve circle(Frame::fromAxis(centre, normal, pole - centre),
+                                     (pole - centre).length());
+            for (const auto& [t0, t1] : {std::pair{0.0, kTwoPi}, std::pair{0.0, 1.3},
+                                         std::pair{kTwoPi - 1.1, kTwoPi}, std::pair{1.3, 0.0}}) {
+                SCOPED_TRACE(std::to_string(radius) + ", " + std::to_string(i) + ", " +
+                             std::to_string(t0) + " to " + std::to_string(t1));
+                expectFollows(ball, circle, t0, t1, pcurveOn(ball, circle, t0, t1, 1e-7), 1.01e-7);
+            }
+        }
+    }
+}
+
 TEST(Pcurve, AConeGeneratorFromTheApexIsALine) {
     const double tol = 1e-6;
     const Frame f = tilted();
