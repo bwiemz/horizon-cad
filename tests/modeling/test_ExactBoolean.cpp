@@ -601,6 +601,59 @@ TEST(ExactBoolean, BodiesThatTouchShareNothing) {
     EXPECT_EQ(namesOf(both).faces.size(), 9U);
 }
 
+TEST(ExactBoolean, ACutThatLeavesNothingAlongALinePartsTheBody) {
+    // A round channel just as deep as its plate, wherever the cutter's own seam lies.
+    const SolidPtr plate = renamed(block({0, 0, 0}, {6, 4, 2}), "plate");
+    for (const Vec3& seam : {Vec3(0, 0, 1), Vec3(0, 0, -1), Vec3(1, 0, 0), Vec3(1, 0, -2)}) {
+        const SolidPtr cutter = renamed(rod({3, -1, 2}, {3, 5, 2}, 2, seam), "cutter");
+        const BooleanResult cut = exact::combine(*plate, *cutter, kCut);
+        expectBodies(cut, 2, 48 - 8 * kPi, 72 + 4 * kPi);
+        for (const auto& body : cut.bodies) EXPECT_EQ(body->faceCount(), 6U);
+        // What the hollow of a larger plate leaves of this one is the same.
+        const SolidPtr large = renamed(block({-1, -1, -1}, {7, 5, 5}), "large");
+        const BooleanResult hollow = exact::combine(*large, *cutter, kCut);
+        expectSound(hollow, 1);
+        ASSERT_EQ(hollow.bodies.size(), 1U);
+        expectBodies(exact::combine(*plate, *hollow.bodies[0], kCommon), 2, 48 - 8 * kPi,
+                     72 + 4 * kPi);
+        expectBodies(exact::combine(*hollow.bodies[0], *plate, kCommon), 2, 48 - 8 * kPi,
+                     72 + 4 * kPi);
+    }
+    // A ball as wide as the pin it is cut from, all round.
+    const SolidPtr post = renamed(pin({3, 2, 0}, 2, 4), "post");
+    const SolidPtr ball = renamed(exact::makeSphere(frameAt({3, 2, 2}), 2), "ball");
+    expectBodies(exact::combine(*post, *ball, kCut), 2, 16 * kPi / 3, 40 * kPi);
+    // A ring as thick as the plate it runs in: what is within it comes free.
+    const SolidPtr wide = renamed(block({0, 0, 0}, {20, 20, 4}), "wide");
+    const SolidPtr ring = renamed(exact::makeTorus(frameAt({10, 10, 2}), 6, 2), "ring");
+    expectBodies(exact::combine(*wide, *ring, kCut), 2, 1600 - 48 * kPi * kPi,
+                 1120 + 48 * kPi * kPi);
+}
+
+TEST(ExactBoolean, ACutThatLeavesNothingAlongALineAndPartsNothing) {
+    // A hole that comes to the plate's side, and a ring that comes to its floor: no face is
+    // divided where they touch.
+    const SolidPtr plate = renamed(block({0, 0, 0}, {20, 20, 10}), "plate");
+    const BooleanResult drilled =
+        exact::combine(*plate, *renamed(pin({3, 10, -1}, 3, 12), "hole"), kCut);
+    expectBodies(drilled, 1, 4000 - 90 * kPi, 1600 - 18 * kPi + 60 * kPi);
+    EXPECT_EQ(namesOf(drilled).faces.size(), 7U);
+    const BooleanResult hollow = exact::combine(
+        *plate, *renamed(exact::makeTorus(frameAt({10, 10, 2}), 6, 2), "ring"), kCut);
+    expectBodies(hollow, 1, 4000 - 48 * kPi * kPi, 1600 + 48 * kPi * kPi);
+    EXPECT_EQ(namesOf(hollow).faces.size(), 7U);
+
+    // Where one touch parts the plate, another that does not still divides nothing.
+    const SolidPtr thick = renamed(block({-5, 0, 0}, {25, 20, 10}), "plate");
+    std::vector<SolidPtr> tools;
+    tools.push_back(renamed(rod({10, -1, 10}, {10, 21, 10}, 10, {0, 0, 1}), "channel"));
+    tools.push_back(renamed(pin({-3, 10, -1}, 2, 12), "hole"));
+    const BooleanResult both = exact::combine(*thick, *exact::gather(tools), kCut);
+    expectBodies(both, 2, 6000 - 1000 * kPi - 40 * kPi,
+                 1200 - 400 + 600 - 100 * kPi + 400 + 200 * kPi - 8 * kPi + 40 * kPi);
+    EXPECT_EQ(namesOf(both).faces.count("plate/left"), 1U);
+}
+
 TEST(ExactBoolean, ABallAtRestInTheMiddle) {
     // It touches the plate's top, and the pin's end, just where each is asked where it lies.
     const SolidPtr ball = renamed(exact::makeSphere(frameAt({10, 10, 13}), 3), "ball");

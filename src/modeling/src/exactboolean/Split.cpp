@@ -86,6 +86,7 @@ Vec3 unit(const Vec3& v) {
 /// inside.
 struct Arc {
     bool section = false;
+    bool touch = false;  ///< a section in which the faces only touch
     int place = -1;
     const geo::Curve3* curve = nullptr;
     double t0 = 0.0, t1 = 0.0;
@@ -204,6 +205,7 @@ public:
             const geo::Pcurve& course = which == kFirst ? section.onA : section.onB;
             Arc arc;
             arc.section = true;
+            arc.touch = section.touch;
             arc.place = s;
             arc.curve = section.curve.get();
             arc.t0 = section.t0;
@@ -654,7 +656,7 @@ private:
         for (std::size_t a = 0; a < arcs_.size(); ++a) {
             if (!nothing(a)) {
                 kept.push_back(arcs_[a]);
-            } else if (arcs_[a].section) {
+            } else if (arcs_[a].section && !arcs_[a].touch) {
                 throw Refusal{"a curve where the other solid crosses it does not close, near " +
                               placeOf(arcs_[a].along(0.5))};
             } else if (arcs_[a].border()) {

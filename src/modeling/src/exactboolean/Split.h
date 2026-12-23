@@ -105,7 +105,8 @@ struct Split {
 /// region on both its sides, which touches the face and divides nothing.
 ///
 /// Refused, with the reason: a section with one region on both its sides, whose curve therefore
-/// does not close (a crossing goes in on one side of it and out on the other); edges round a
+/// does not close (a crossing goes in on one side of it and out on the other; one in which the
+/// faces only touch need not, and is left out); edges round a
 /// vertex that cannot be ordered; and a loop that closes on neither side of its band.
 Split split(const Operand& solid, int which, const Imprint& imprint, const Sections& sections,
             const math::ModelTolerance& tolerance);

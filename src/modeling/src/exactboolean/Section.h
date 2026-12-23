@@ -3,8 +3,10 @@
 // Where the faces of one solid cross those of the other: the new edges of a Boolean, cut at the
 // shared vertices (stage 5, Task 3).
 
+#include <array>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,7 +20,8 @@
 namespace hz::model::exact {
 
 /// A stretch of the curve in which a face of the first solid crosses one of the second, inside
-/// both. It runs along n_A x n_B, n = du x dv of each surface (not the face's sense).
+/// both. It runs along n_A x n_B, n = du x dv of each surface (not the face's sense); one in which
+/// they touch, either way.
 struct Section {
     std::shared_ptr<const geo::Curve3> curve;
     double t0 = 0.0,
@@ -27,6 +30,7 @@ struct Section {
     std::size_t faceA = 0, faceB = 0;  ///< places in the operands' faces
     geo::Pcurve onA, onB;              ///< its course on each, in any period
     double tolerance = 0.0;            ///< the farthest it and its courses stand from either
+    bool touch = false;                ///< the faces touch there and do not cross
 };
 
 /// Two faces that lie on one another over a region.
@@ -35,8 +39,13 @@ struct SharedOverlap {
     geo::intersect::Overlap region;
 };
 
+/// Faces that touch: with their solids on the same side of them, or on opposite sides.
+enum class Facing { SameWay, OppositeWays };
+
 struct Sections {
     std::vector<Section> all;
+    /// Whether any touch along a curve without crossing, by Facing.
+    std::array<bool, 2> touch{};
     std::vector<SharedOverlap> overlaps;
     std::string problem;  ///< why the faces' crossings could not be found; else empty
 };
@@ -47,7 +56,8 @@ struct Sections {
 /// and a stretch between two of those is a section where it is inside both faces. A stretch within
 /// the tolerance of an edge of either all the way is none: that edge divides the faces there
 /// already, and what is between the two is thinner than the tolerance. Faces that touch, along a
-/// curve or at a point, have no section there.
+/// curve or at a point, have no section there; with @p touches, those that touch along a curve and
+/// face as it says have one, Section::touch.
 ///
 /// New vertices are added to @p imprint, inside both faces, only where a section needs one: a
 /// place where several of the curves meet, the place where one ends and the next begins with no
@@ -64,6 +74,7 @@ struct Sections {
 /// would end inside both faces, or cross a border, at no vertex, which says that a meeting was
 /// missed.
 Sections sections(const Operand& a, const Operand& b, Imprint& imprint,
-                  const math::ModelTolerance& tolerance);
+                  const math::ModelTolerance& tolerance,
+                  std::optional<Facing> touches = std::nullopt);
 
 }  // namespace hz::model::exact

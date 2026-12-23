@@ -1,6 +1,8 @@
 #include "horizon/modeling/ExactBoolean.h"
 
+#include <array>
 #include <exception>
+#include <optional>
 #include <utility>
 
 #include "exactboolean/Assemble.h"
@@ -24,12 +26,15 @@ BooleanResult refused(std::string why) {
     return result;
 }
 
-/// What the operation leaves of two solids laid out.
-BooleanResult attempt(const Operand& first, const Operand& second, BooleanType type,
-                      const math::ModelTolerance& tolerance) {
+/// What the operation leaves of two solids laid out. With @p touches, the faces are divided where
+/// they touch too, if they face as it says. @p touched, by Facing, tells whether any do.
+BooleanResult once(const Operand& first, const Operand& second, BooleanType type,
+                   const math::ModelTolerance& tolerance, std::optional<Facing> touches,
+                   std::array<bool, 2>& touched) {
     Imprint imprinted = imprint(first, second, tolerance);
     if (!imprinted.problem.empty()) return refused(imprinted.problem);
-    const Sections crossed = sections(first, second, imprinted, tolerance);
+    const Sections crossed = sections(first, second, imprinted, tolerance, touches);
+    touched = crossed.touch;
     if (!crossed.problem.empty()) return refused(crossed.problem);
     const Split one = split(first, kFirst, imprinted, crossed, tolerance);
     if (!one.problem.empty()) return refused(one.problem);
@@ -48,6 +53,23 @@ BooleanResult attempt(const Operand& first, const Operand& second, BooleanType t
                                                       : "the bodies do not overlap";
     }
     return result;
+}
+
+/// The same, with what only touches itself along a curve parted there where that makes it more
+/// bodies than one: a channel as deep as its plate leaves two.
+BooleanResult attempt(const Operand& first, const Operand& second, BooleanType type,
+                      const math::ModelTolerance& tolerance) {
+    std::array<bool, 2> touched{};
+    BooleanResult made = once(first, second, type, tolerance, std::nullopt, touched);
+    // Nothing is left between two faces that touch where the cut comes to the body's skin from
+    // within, or where a hollow of one body comes to the other's skin. Joining thins nothing.
+    if (made.outcome != BooleanOutcome::Made || type == BooleanType::Union) return made;
+    const Facing facing = type == BooleanType::Subtract ? Facing::SameWay : Facing::OppositeWays;
+    if (!touched[static_cast<std::size_t>(facing)]) return made;
+    BooleanResult parted = once(first, second, type, tolerance, facing, touched);
+    const bool more =
+        parted.outcome == BooleanOutcome::Made && parted.bodies.size() > made.bodies.size();
+    return more ? std::move(parted) : std::move(made);
 }
 
 BooleanResult combineOrThrow(const topo::Solid& a, const topo::Solid& b, BooleanType type) {

@@ -58,9 +58,10 @@ struct Stretch {
 class Sectioner {
 public:
     Sectioner(const Operand& a, const Operand& b, Imprint& imprint,
-              const math::ModelTolerance& tolerance, Sections& out)
+              const math::ModelTolerance& tolerance, std::optional<Facing> touches, Sections& out)
         : operand_{&a, &b},
           tolerance_(tolerance),
+          touches_(touches),
           imprint_(imprint),
           places_(imprint.vertices, a, b, tolerance),
           out_(out) {}
@@ -101,11 +102,27 @@ private:
             const bool fitted = met.branches[i].curve->kind() == geo::CurveKind::Intersection;
             charge(fitted ? kWorkPerFit : kWorkPerBranch);
             const geo::intersect::Branch& branch = met.branches[i];
-            if (branch.contact != geo::intersect::Contact::Crossing) continue;
+            if (branch.contact != geo::intersect::Contact::Crossing) {
+                const Facing facing = facingAlong(branch, a, b);
+                out_.touch[static_cast<std::size_t>(facing)] = true;
+                if (touches_ != facing) continue;
+            }
             for (const Stretch& s : cut(branch, marksOn(branch, f, g, met), f, g)) {
                 keep(branch, s, f, g);
             }
         }
+    }
+
+    /// How two faces that touch along @p branch face there.
+    static Facing facingAlong(const geo::intersect::Branch& branch, const FaceDomain& a,
+                              const FaceDomain& b) {
+        const Vec3 p = branch.curve->evaluate(0.5 * (branch.t0 + branch.t1));
+        const auto outOf = [&](const FaceDomain& domain) {
+            const geo::Surface& surface = *domain.face->exactSurface;
+            const Vec2 uv = surface.invert(p);
+            return surface.normal(uv.x, uv.y) * (domain.face->reversed ? -1.0 : 1.0);
+        };
+        return outOf(a).dot(outOf(b)) > 0.0 ? Facing::SameWay : Facing::OppositeWays;
     }
 
     // --- Cutting a branch -----------------------------------------------------------------
@@ -306,6 +323,7 @@ private:
         section.onB = course(branch, branch.onB, *face(kSecond, g).face->exactSurface, s, f, g);
         section.tolerance =
             std::max({branch.tolerance, section.onA.deviation, section.onB.deviation});
+        section.touch = branch.contact != geo::intersect::Contact::Crossing;
         out_.all.push_back(std::move(section));
     }
 
@@ -372,6 +390,7 @@ private:
 
     std::array<const Operand*, 2> operand_;
     math::ModelTolerance tolerance_;
+    std::optional<Facing> touches_;
     Imprint& imprint_;
     Places places_;
     Sections& out_;
@@ -381,7 +400,7 @@ private:
 }  // namespace
 
 Sections sections(const Operand& a, const Operand& b, Imprint& imprint,
-                  const math::ModelTolerance& tolerance) {
+                  const math::ModelTolerance& tolerance, std::optional<Facing> touches) {
     Sections out;
     if (!imprint.problem.empty()) {
         out.problem = imprint.problem;
@@ -390,7 +409,7 @@ Sections sections(const Operand& a, const Operand& b, Imprint& imprint,
     try {
         std::vector<Vec3> also;
         for (int round = 0;; ++round) {
-            Sectioner sectioner(a, b, imprint, tolerance, out);
+            Sectioner sectioner(a, b, imprint, tolerance, touches, out);
             sectioner.run();
             if (sectioner.wanted().empty()) break;
             if (round == kRounds) {
