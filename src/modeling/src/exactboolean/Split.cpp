@@ -729,11 +729,7 @@ private:
             piece.shift = shift;
             piece.a = arc.course->evaluate(piece.t0) + shift;
             piece.b = arc.course->evaluate(piece.t1) + shift;
-            const ParameterBox own = curveBounds(*arc.course, piece.t0, piece.t1);
-            piece.box.add(own.min + shift);
-            piece.box.add(own.max + shift);
-            piece.box.add(piece.a);
-            piece.box.add(piece.b);
+            piece.bound(UvPiece::kRoughly);
             pieces.push_back(piece);
         }
     }

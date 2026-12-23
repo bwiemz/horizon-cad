@@ -25,8 +25,8 @@ namespace {
 
 constexpr double kTurn = 2.0 * std::numbers::pi;
 
-/// How finely a B-spline is boxed, against the size of its control points, and how many times a
-/// stretch is halved for it at most.
+/// How finely a B-spline in space is boxed, against the size of its control points, and how many
+/// times a stretch is halved for it at most.
 constexpr double kSplineSlack = 1e-9;
 constexpr int kMaxHalvings = 40;
 
@@ -64,8 +64,9 @@ void addSpline(const geo::NurbsCurve& c, double slack, int halvings, BoundingBox
     addSpline(c.segment(middle, t1), slack, halvings - 1, box);
 }
 
-/// The box of @p c between two of its parameters.
-BoundingBox splineBounds(const geo::NurbsCurve& c, double t0, double t1) {
+/// The box of @p c between two of its parameters, too large by @p fraction of the size of its
+/// control points at most.
+BoundingBox splineBounds(const geo::NurbsCurve& c, double t0, double t1, double fraction) {
     const double lo = std::clamp(std::min(t0, t1), c.tMin(), c.tMax());
     const double hi = std::clamp(std::max(t0, t1), c.tMin(), c.tMax());
     BoundingBox box;
@@ -74,7 +75,7 @@ BoundingBox splineBounds(const geo::NurbsCurve& c, double t0, double t1) {
     if (!(hi > lo)) return box;
     const geo::NurbsCurve part = c.segment(lo, hi);
     const BoundingBox hull = hullOf(part);
-    const double slack = kSplineSlack * hull.diagonal();
+    const double slack = fraction * hull.diagonal();
     if (!std::isfinite(slack)) {
         box.expand(hull);
         return box;
@@ -151,31 +152,29 @@ BoundingBox curveBounds(const geo::Curve3& curve, double t0, double t1) {
             break;
         case geo::CurveKind::Nurbs:
             if (const auto* spline = dynamic_cast<const geo::NurbsCurve*>(&curve)) {
-                box = splineBounds(*spline, t0, t1);
+                box = splineBounds(*spline, t0, t1, kSplineSlack);
             }
             break;
         case geo::CurveKind::Intersection:
             if (const auto* section = dynamic_cast<const geo::IntersectionCurve*>(&curve)) {
-                box = splineBounds(*section->fit(), t0, t1);
+                box = splineBounds(*section->fit(), t0, t1, kSplineSlack);
             }
             break;
     }
     return isFinite(box) ? box : kNoBox;
 }
 
-ParameterBox curveBounds(const geo::Curve2D& curve, double t0, double t1) {
-    ParameterBox box;
+void addStretch(ParameterBox& box, const geo::Curve2D& curve, double t0, double t1,
+                const Vec2& shift, double slack) {
     if (const auto* spline = dynamic_cast<const geo::Nurbs2D*>(&curve)) {
-        const BoundingBox flat = splineBounds(spline->curve(), t0, t1);
+        const BoundingBox flat = splineBounds(spline->curve(), t0, t1, slack);
         if (flat.isValid()) {
-            box.add({flat.min().x, flat.min().y});
-            box.add({flat.max().x, flat.max().y});
+            box.add(Vec2(flat.min().x, flat.min().y) + shift);
+            box.add(Vec2(flat.max().x, flat.max().y) + shift);
         }
-        return box;
+        return;
     }
-    box.add(curve.evaluate(t0));
-    box.add(curve.evaluate(t1));
-    const auto extreme = [&](double t) { box.add(curve.evaluate(t)); };
+    const auto extreme = [&](double t) { box.add(curve.evaluate(t) + shift); };
     if (dynamic_cast<const geo::Circle2D*>(&curve) != nullptr) {
         eachExtreme(0.0, t0, t1, extreme);
         eachExtreme(0.25 * kTurn, t0, t1, extreme);
@@ -183,18 +182,16 @@ ParameterBox curveBounds(const geo::Curve2D& curve, double t0, double t1) {
         // Its angle runs evenly from the first of its angles to the second.
         const double from = arc->startAngle();
         const double sweep = arc->endAngle() - from;
-        if (sweep != 0.0) {
-            const auto atAngle = [&](double angle) { extreme((angle - from) / sweep); };
-            eachExtreme(0.0, from + t0 * sweep, from + t1 * sweep, atAngle);
-            eachExtreme(0.25 * kTurn, from + t0 * sweep, from + t1 * sweep, atAngle);
-        }
+        if (sweep == 0.0) return;
+        const auto atAngle = [&](double angle) { extreme((angle - from) / sweep); };
+        eachExtreme(0.0, from + t0 * sweep, from + t1 * sweep, atAngle);
+        eachExtreme(0.25 * kTurn, from + t0 * sweep, from + t1 * sweep, atAngle);
     } else if (dynamic_cast<const geo::Line2D*>(&curve) == nullptr) {
         // A kind not known here bounds nothing it can prove.
         constexpr double kEverywhere = std::numeric_limits<double>::infinity();
         box.add({-kEverywhere, -kEverywhere});
         box.add({kEverywhere, kEverywhere});
     }
-    return box;
 }
 
 }  // namespace hz::model::exact

@@ -70,12 +70,7 @@ int turnsOf(const UvPiece& piece, const Vec2& p, int halvings, bool& on) {
         part.t1 = t1;
         part.a = a;
         part.b = b;
-        const ParameterBox own = curveBounds(*piece.curve, t0, t1);
-        part.box = {};
-        part.box.add(own.min + piece.shift);
-        part.box.add(own.max + piece.shift);
-        part.box.add(a);
-        part.box.add(b);
+        part.bound(UvPiece::kRoughly);
         return turnsOf(part, p, halvings - 1, on);
     };
     const Vec2 at = piece.curve->evaluate(middle) + piece.shift;

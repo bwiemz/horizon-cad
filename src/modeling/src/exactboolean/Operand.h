@@ -33,6 +33,12 @@ struct UvPiece {
     math::Vec2 shift;
     math::Vec2 a, b;   ///< its ends, moved
     ParameterBox box;  ///< holds the whole stretch, moved
+
+    /// Sets the box by the rest. Where it only tells what is clear of the piece it may be kRoughly
+    /// too large; where a face's extent is taken from it, not.
+    void bound(double slack);
+    static constexpr double kRoughly = 0.05;  ///< of a B-spline's size
+    static constexpr double kClosely = 1e-9;
 };
 
 /// One edge, ready to be cut.

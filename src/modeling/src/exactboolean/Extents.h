@@ -30,8 +30,11 @@ struct ParameterBox {
 /// is not finite.
 math::BoundingBox curveBounds(const geo::Curve3& curve, double t0, double t1);
 
-/// The box of @p curve in its plane between @p t0 and @p t1 (either way round).
-ParameterBox curveBounds(const geo::Curve2D& curve, double t0, double t1);
+/// Grows @p box, which holds the ends of the stretch of @p curve between @p t0 and @p t1 (either
+/// way round) moved by @p shift, to hold all of that. A B-spline's may reach past it by @p slack of
+/// the size of its control points: the less, the longer it takes.
+void addStretch(ParameterBox& box, const geo::Curve2D& curve, double t0, double t1,
+                const math::Vec2& shift, double slack);
 
 /// @p box grown by @p by on every side; a box that is not valid stays so.
 math::BoundingBox grown(const math::BoundingBox& box, double by);

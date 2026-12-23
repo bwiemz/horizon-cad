@@ -55,19 +55,14 @@ void addPieces(const topo::LoopPolygon& loop, FaceDomain& domain) {
         piece.shift = chord.shift;
         piece.a = chord.a;
         piece.b = chord.b;
-        const ParameterBox own = curveBounds(*chord.curve, chord.t0, chord.t1);
-        piece.box.add(own.min + chord.shift);
-        piece.box.add(own.max + chord.shift);
-        piece.box.add(chord.a);
-        piece.box.add(chord.b);
+        piece.bound(UvPiece::kClosely);
         const Vec2 next = loop[(i + 1) % loop.size()].a;
         domain.pieces.push_back(piece);
         if (next.x == chord.b.x && next.y == chord.b.y) continue;
         UvPiece jump;
         jump.a = chord.b;
         jump.b = next;
-        jump.box.add(jump.a);
-        jump.box.add(jump.b);
+        jump.bound(UvPiece::kClosely);
         domain.pieces.push_back(jump);
     }
 }
@@ -267,6 +262,13 @@ void addEdges(Operand& operand) {
 }
 
 }  // namespace
+
+void UvPiece::bound(double slack) {
+    box = {};
+    box.add(a);
+    box.add(b);
+    if (curve != nullptr) addStretch(box, *curve, t0, t1, shift, slack);
+}
 
 Nearest nearestOn(const geo::Curve3& curve, double lo, double hi, const Vec3& point) {
     Nearest nearest{lo, (curve.evaluate(lo) - point).length()};
