@@ -435,10 +435,11 @@ TEST(StepExact, EdgesOffTheirSurfaceWithinTheFileTolerance) {
 // stand off its side by a gap within the limit, the cylinder of any size and anywhere, seamed or
 // a band: each reads exact, every pcurve lies within its edge's tolerance by the validator's own
 // measure (topo::pcurveGaps), and how exact the solid is, is its gap, to 16 units in the last
-// place of where it lies. Grown to the reader's own measure of the gap (pcurveOn's, at other
-// points and by another route), the tolerance came out a last bit short of the validator's for
-// 154 of these 960 cylinders on Linux, and on macOS, whose sin, cos and atan2 round differently,
-// for the cylinder of the test above; that last bit is rounding, and is taken up (Ruling 64).
+// place of where it lies and the thousandth of the resolution a tolerance is grown past its gap.
+// Grown to the reader's own measure of the gap (pcurveOn's, at other points and by another route),
+// the tolerance came out a last bit short of the validator's for 154 of these 960 cylinders on
+// Linux, and on macOS, whose sin, cos and atan2 round differently, for the cylinder of the test
+// above; that last bit is rounding, and is taken up (Ruling 64).
 TEST(StepExact, RimsOffTheirSideAnywhereAreCoveredByTheirEdgesTolerance) {
     int read = 0;
     for (const bool band : {false, true}) {
@@ -473,8 +474,9 @@ TEST(StepExact, RimsOffTheirSideAnywhereAreCoveredByTheirEdgesTolerance) {
                         // (Sterbenz), and each measure of it rounds where the rims lie.
                         const double ulp =
                             std::numeric_limits<double>::epsilon() * (where.length() + radius);
-                        EXPECT_NEAR(largestEdgeTolerance(solid), std::abs(surfaceRadius - radius),
-                                    16.0 * ulp)
+                        const double gap = std::abs(surfaceRadius - radius);
+                        EXPECT_NEAR(largestEdgeTolerance(solid), gap,
+                                    1e-3 * tolerance.linear + 16.0 * ulp)
                             << what;
                     }
                 }
@@ -536,7 +538,7 @@ TEST(StepExact, ARimTiltedOffItsBandIsExactToThePeakOfItsGap) {
         if (e.alive) largest = std::max(largest, e.tolerance);
     }
     EXPECT_GE(largest, 0.0015046632) << "the peak, not the samples' 0.0015042933";
-    EXPECT_LE(largest, 0.0015046634);
+    EXPECT_LE(largest, 0.0015046634 + 1e-3 * topo::exactTolerance(*solids[0]).linear);
     EXPECT_TRUE(topo::validateExact(*solids[0], topo::exactTolerance(*solids[0])).empty());
     const bool said =
         std::any_of(report.converted.begin(), report.converted.end(), [](const std::string& line) {

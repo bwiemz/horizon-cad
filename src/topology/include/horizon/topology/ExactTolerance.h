@@ -41,7 +41,9 @@ struct ToleranceGrowth {
     double limit = 0.0;               ///< the most a tolerance grows to
 
     /// Grows @p tolerance to cover @p gap: true where it is covered (within the resolution, or
-    /// grown to it), false where the gap is past the limit (nothing is grown).
+    /// grown to it), false where the gap is past the limit (nothing is grown). It is grown a
+    /// thousandth of the resolution past the gap, so that the solid turned or moved, whose gaps
+    /// are the same but for rounding, is as sound as it was.
     bool grow(double& tolerance, double gap) const;
 };
 

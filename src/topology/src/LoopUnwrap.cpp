@@ -59,19 +59,6 @@ bool runsRoundPoint(const Join& join, const geo::Surface& surface, bool alongU, 
            runsAlongPoint(surface, join.last.b, join.first.a, join.allowance);
 }
 
-/// Whether @p loop runs the way @p counterClockwise says round more than a sliver, kWholeTurn wide.
-bool runsRound(const LoopPolygon& loop, bool counterClockwise, double periodU, double periodV) {
-    Vec2 lo = loop.front().a;
-    Vec2 hi = lo;
-    for (const LoopSegment& s : loop) {
-        lo = {std::min(lo.x, s.a.x), std::min(lo.y, s.a.y)};
-        hi = {std::max(hi.x, s.a.x), std::max(hi.y, s.a.y)};
-    }
-    const double sliver = kWholeTurn * std::max(periodU * (hi.y - lo.y), periodV * (hi.x - lo.x));
-    const double area = signedArea(loop);
-    return (counterClockwise ? area : -area) > sliver;
-}
-
 /// Lays each run of @p out, the loop of @p ring, along a pole or an apex round it the way
 /// @p counterClockwise says, within a period, where the changes cancel (the loop still closes) and
 /// the loop then runs that way; otherwise leaves @p out as it was.
@@ -85,6 +72,8 @@ void turnPoleRuns(LoopPolygon& out, const std::vector<const HalfEdge*>& ring, st
         if (!(period > 0.0)) continue;
         std::vector<double> change(joins, 0.0);
         double total = 0.0;
+        // Runs from a place near the pole to the same place, which may be no turn round it.
+        std::vector<std::pair<std::size_t, double>> perhaps;
         for (std::size_t k = 0; k < joins; ++k) {
             const Join join = joinAt(out, k, perEdge, joinAllowance);
             if (!runsRoundPoint(join, surface, alongU, period)) continue;
@@ -94,24 +83,42 @@ void turnPoleRuns(LoopPolygon& out, const std::vector<const HalfEdge*>& ring, st
             const Vec2 start = first.a;
             // The side of the pole's line the face lies on: where the chords beside the join go.
             const double line = alongU ? 0.5 * (end.y + start.y) : 0.5 * (end.x + start.x);
-            const double inBefore = (alongU ? last.a.y : last.a.x) - line;
-            const double inAfter = (alongU ? first.b.y : first.b.x) - line;
-            if (!(inBefore * inAfter > 0.0)) continue;
-            const double side = inBefore > 0.0 ? 1.0 : -1.0;
+            // One that runs along the line, round the pole itself, says nothing of it.
+            const auto d = surface.derivatives(end.x, end.y);
+            const double speed = (alongU ? d.dv : d.du).length();
+            const auto in = [&](double x) {
+                return speed > 0.0 && std::fabs(x - line) * speed <= join.allowance ? 0.0
+                                                                                    : x - line;
+            };
+            const double inBefore = in(alongU ? last.a.y : last.a.x);
+            const double inAfter = in(alongU ? first.b.y : first.b.x);
+            if (inBefore * inAfter < 0.0 || (inBefore == 0.0 && inAfter == 0.0)) continue;
+            const double side = inBefore + inAfter > 0.0 ? 1.0 : -1.0;
             // Counter-clockwise, the face is on the run's left: a run along u goes toward +u
             // with the face above it (+v), a run along v toward +v with the face before it (-u).
             const double way = (alongU ? side : -side) * (counterClockwise ? 1.0 : -1.0);
             const double run = alongU ? start.x - end.x : start.y - end.y;
             const double whole = std::round(run / period) * period;
             double laid = 0.0;
-            if (turnsBack(ring, k) || std::fabs(run - whole) <= kWholeTurn * period) {
+            const bool back = turnsBack(ring, k);
+            if (back || std::fabs(run - whole) <= kWholeTurn * period) {
                 laid = way * period;  // a whole turn round the pole
+                if (!back) perhaps.emplace_back(k, way * period);
             } else {
                 laid = way > 0.0 ? run - std::floor(run / period) * period
                                  : run - std::ceil(run / period) * period;
             }
             change[k] = std::round((laid - run) / period) * period;
             total += change[k];
+        }
+        // They are none where the loop closes without them all: a seam that starts a hair off an
+        // apex, and what goes round that between the seam's two sides.
+        double turns = 0.0;
+        for (const auto& [k, turn] : perhaps) turns += turn;
+        if (!perhaps.empty() && std::round(total / period) != 0.0 &&
+            std::round((total - turns) / period) == 0.0) {
+            for (const auto& [k, turn] : perhaps) change[k] -= turn;
+            total -= turns;
         }
         if (std::round(total / period) != 0.0) continue;  // the loop would no longer close
         // Each join's change moves every chord after it; the closing join (k = 0) takes the rest.
@@ -125,7 +132,7 @@ void turnPoleRuns(LoopPolygon& out, const std::vector<const HalfEdge*>& ring, st
             }
         }
     }
-    if (!runsRound(out, counterClockwise, periodU, periodV)) out = before;
+    if (loopTurn(out, periodU, periodV) != (counterClockwise ? 1 : -1)) out = before;
 }
 
 /// Whether the loop of @p ring, laid out as @p out, comes to a pole or an apex along one side of an
@@ -165,6 +172,23 @@ bool runsAlongPoint(const geo::Surface& surface, const Vec2& from, const Vec2& t
         if (!((x - p).length() <= allowance) || !((x - q).length() <= allowance)) return false;
     }
     return true;
+}
+
+bool joins(const geo::Surface& surface, const Vec2& a, const Vec2& b, double allowance) {
+    const auto d = surface.derivatives(a.x, a.y);
+    const auto close = [&](double x, double y, double speed, double period) {
+        double diff = std::fabs(x - y);
+        if (period > 0.0) {
+            diff = std::fmod(diff, period);
+            diff = std::min(diff, period - diff);
+        }
+        return speed <= 0.0 || diff * speed <= allowance;
+    };
+    if (close(a.x, b.x, d.du.length(), uPeriod(surface)) &&
+        close(a.y, b.y, d.dv.length(), vPeriod(surface))) {
+        return true;
+    }
+    return runsAlongPoint(surface, a, b, allowance);
 }
 
 std::optional<double> pointBeyond(const geo::Surface& surface, bool alongU, bool up,
@@ -300,7 +324,7 @@ bool unwrapLoop(const std::vector<const HalfEdge*>& ring, int samples, const geo
     if (sense != LoopSense::Either) {
         const bool counterClockwise = sense == LoopSense::CounterClockwise;
         const double most = *std::max_element(joinAllowance.begin(), joinAllowance.end());
-        if (!runsRound(out, counterClockwise, periodU, periodV) ||
+        if (loopTurn(out, periodU, periodV) != (counterClockwise ? 1 : -1) ||
             spansPastPeriod(out, surface, most, periodU, periodV) ||
             missesATurn(out, ring, perEdge, surface, periodU, periodV, joinAllowance)) {
             turnPoleRuns(out, ring, perEdge, surface, periodU, periodV, joinAllowance,
@@ -362,6 +386,21 @@ bool spansPastPeriod(const LoopPolygon& loop, const geo::Surface& surface, doubl
            spans(periodV, &Vec2::y, &geo::SurfaceDerivatives::dv);
 }
 
+bool leavesRange(const LoopPolygon& loop, const geo::Surface& surface, double allowance) {
+    const geo::Interval u = surface.uRange();
+    const geo::Interval v = surface.vRange();
+    const double pastU = surface.periodicU() ? 0.0 : 1.0;
+    const double pastV = surface.periodicV() ? 0.0 : 1.0;
+    return std::any_of(loop.begin(), loop.end(), [&](const LoopSegment& s) {
+        const Vec2 inside(std::clamp(s.a.x, u.min, u.max), std::clamp(s.a.y, v.min, v.max));
+        const Vec2 past((s.a.x - inside.x) * pastU, (s.a.y - inside.y) * pastV);
+        if (past.x == 0.0 && past.y == 0.0) return false;
+        const auto d = surface.derivatives(inside.x, inside.y);
+        return std::fabs(past.x) * d.du.length() > allowance ||
+               std::fabs(past.y) * d.dv.length() > allowance;
+    });
+}
+
 double signedArea(const LoopPolygon& loop) {
     if (loop.empty()) return 0.0;
     // About the first point: far from the origin the products would lose their precision.
@@ -377,6 +416,24 @@ double signedArea(const LoopPolygon& loop) {
         twice += q.x * r.y - r.x * q.y;
     }
     return twice / 2.0;
+}
+
+int loopTurn(const LoopPolygon& loop, double periodU, double periodV) {
+    if (loop.empty()) return 0;
+    Vec2 lo = loop.front().a;
+    Vec2 hi = lo;
+    for (const LoopSegment& s : loop) {
+        lo = {std::min(lo.x, s.a.x), std::min(lo.y, s.a.y)};
+        hi = {std::max(hi.x, s.a.x), std::max(hi.y, s.a.y)};
+    }
+    const double u = hi.x - lo.x;
+    const double v = hi.y - lo.y;
+    constexpr double kOfItsBox = 1e-12;
+    const double sliver =
+        std::max({kWholeTurn * periodU * v, kWholeTurn * periodV * u, kOfItsBox * u * v});
+    const double area = signedArea(loop);
+    // Written so that an area that is not a number says nothing either.
+    return area > sliver ? 1 : area < -sliver ? -1 : 0;
 }
 
 }  // namespace hz::topo

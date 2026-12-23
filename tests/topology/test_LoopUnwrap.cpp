@@ -219,4 +219,108 @@ TEST(LoopUnwrap, APointAtAnApexSpansNothing) {
     EXPECT_TRUE(topo::spansPastPeriod(loopTo(0.99 * tip, 0.5), cone, 1e-7, kTurn, 0.0));
 }
 
+/// The chords through @p corners and back to the first.
+topo::LoopPolygon through(const std::vector<Vec2>& corners) {
+    topo::LoopPolygon loop;
+    for (std::size_t k = 0; k < corners.size(); ++k) {
+        topo::LoopSegment& side = loop.emplace_back();
+        side.a = corners[k];
+        side.b = corners[(k + 1) % corners.size()];
+    }
+    return loop;
+}
+
+// Which way a loop runs is its area's sign, and that of a sliver, rounding's, says nothing: a
+// ball's seam up and back by one line, its ends beside the poles, or a loop with a number in it
+// that is none. A face as thin as its surface's rounding lets it be, or as small, still runs.
+TEST(LoopUnwrap, ALoopOfNoAreaRunsNeitherWay) {
+    const double pole = 0.5 * std::numbers::pi;
+    const std::vector<Vec2> square{{1.0, 0.0}, {2.0, 0.0}, {2.0, 1.0}, {1.0, 1.0}};
+    EXPECT_EQ(topo::loopTurn(through(square), kTurn, 0.0), 1);
+    EXPECT_EQ(topo::loopTurn(through({square.rbegin(), square.rend()}), kTurn, 0.0), -1);
+
+    EXPECT_EQ(topo::loopTurn(through({{0.0, -pole}, {0.0, pole}}), kTurn, 0.0), 0);
+    for (const double wide : {1e-16, -1e-16, 1e-10, -1e-10}) {
+        EXPECT_EQ(topo::loopTurn(through({{0.0, -pole}, {wide, pole}, {0.0, pole}}), kTurn, 0.0), 0)
+            << wide;
+    }
+    EXPECT_EQ(
+        topo::loopTurn(through({{0.0, 0.0}, {1e-6, 0.0}, {1e-6, 1.0}, {0.0, 1.0}}), kTurn, 0.0), 1);
+    EXPECT_EQ(topo::loopTurn(through({{0.0, 0.0}, {1e-7, 0.0}, {1e-7, 1e-7}}), 0.0, 0.0), 1);
+    EXPECT_EQ(topo::loopTurn(through({{0.0, 0.0}, {std::nan(""), 0.0}, {1.0, 1.0}}), kTurn, 0.0),
+              0);
+    EXPECT_EQ(topo::loopTurn({}, kTurn, 0.0), 0);
+}
+
+// A ball's v ends at its poles, and a loop that goes past one is over the ball twice; its u, which
+// closes, has no end to pass.
+TEST(LoopUnwrap, ALoopPastAPoleLeavesItsSurface) {
+    const geo::Sphere ball(geo::Frame{}, 2.0);
+    const double pole = 0.5 * std::numbers::pi;
+    const auto upTo = [](double v) {
+        return through({{0.0, 0.0}, {kTurn + 1.0, 0.0}, {kTurn + 1.0, v}, {0.0, v}});
+    };
+    EXPECT_FALSE(topo::leavesRange(upTo(pole), ball, 1e-6));
+    EXPECT_FALSE(topo::leavesRange(upTo(pole + 0.4e-6), ball, 1e-6));
+    EXPECT_TRUE(topo::leavesRange(upTo(pole + 0.6e-6), ball, 1e-6));
+    EXPECT_TRUE(topo::leavesRange(upTo(-pole - 0.1), ball, 1e-6));
+}
+
+// A cone's side less a cut that comes to within a hair of its apex, its seam from where the cut
+// ends there: the seam's two sides are each a whole turn from the cut's courses as they may be
+// written, and neither goes round the apex. The cut's own run beside the apex does, in part.
+TEST(LoopUnwrap, ASeamThatStartsAHairOffAnApex) {
+    const geo::Cone cone(geo::Frame{}, 1.0, std::atan(0.5));
+    const double tip = topo::pointBeyond(cone, true, false, {0.0, 0.0}, 0.0).value_or(0.0);
+    ASSERT_LT(tip, 0.0);
+    const double near = tip + 1e-8;
+    const double seam = 4.45;
+    std::vector<Vec2> corners = {{seam - kTurn, 0.0}, {seam, 0.0},      {seam, near},
+                                 {2.9, 0.5 * tip},    {0.5, 0.5 * tip}, {0.0, tip + 0.01},
+                                 {0.0, tip},          {-1.57, near},    {seam - kTurn, near}};
+    std::reverse(corners.begin(), corners.end());
+    const double area = topo::signedArea(through(corners));
+    ASSERT_GT(area, 0.0);
+    for (const bool backwards : {false, true}) {
+        // Every course but the jump at the apex, which has none.
+        std::vector<std::pair<Vec2, Vec2>> walk;
+        for (std::size_t k = 0; k < corners.size(); ++k) {
+            if (k != 1) walk.emplace_back(corners[k], corners[(k + 1) % corners.size()]);
+        }
+        if (backwards) {
+            std::reverse(walk.begin(), walk.end());
+            for (auto& [from, to] : walk) std::swap(from, to);
+        }
+        for (int windows = 0; windows < 6561; windows += 7) {
+            SCOPED_TRACE(std::to_string(windows) + (backwards ? " backwards" : ""));
+            Laid loop;
+            int rest = windows;
+            for (const auto& [from, to] : walk) {
+                loop.add(from, to, rest % 3 - 1);
+                rest /= 3;
+            }
+            const std::vector<double> allowances(walk.size(), 1e-7);
+            topo::LoopPolygon chain;
+            ASSERT_TRUE(topo::unwrapLoop(
+                loop.ring, topo::kLoopSamples, cone, topo::uPeriod(cone), topo::vPeriod(cone),
+                allowances, chain,
+                backwards ? topo::LoopSense::Clockwise : topo::LoopSense::CounterClockwise));
+            EXPECT_NEAR(topo::signedArea(chain), backwards ? -area : area, 1e-6);
+            EXPECT_FALSE(topo::spansPastPeriod(chain, cone, 1e-7, topo::uPeriod(cone), 0.0));
+        }
+    }
+}
+
+// Two courses that end and start at one place join, whole turns apart too, and at a pole at any
+// two longitudes; a step apart they do not.
+TEST(LoopUnwrap, CoursesThatMeetAtAPlaceJoin) {
+    const geo::Sphere ball(geo::Frame{}, 2.0);
+    const double pole = 0.5 * std::numbers::pi;
+    EXPECT_TRUE(topo::joins(ball, {1.0, 0.3}, {1.0 + kTurn, 0.3}, 1e-6));
+    EXPECT_TRUE(topo::joins(ball, {1.0, 0.3}, {1.0 + 0.4e-6, 0.3}, 1e-6));
+    EXPECT_FALSE(topo::joins(ball, {1.0, 0.3}, {1.0 + 0.6e-6, 0.3}, 1e-6));
+    EXPECT_FALSE(topo::joins(ball, {1.0, 0.3}, {2.0, 0.3}, 1e-6));
+    EXPECT_TRUE(topo::joins(ball, {1.0, pole}, {2.5, pole}, 1e-6));
+}
+
 }  // namespace

@@ -464,31 +464,6 @@ struct Checker {
         LoopPolygon poly;
     };
 
-    /// True when two (u, v) points are the same point of the surface within @p allowance
-    /// (a distance): each parameter difference, taken modulo the period on a periodic axis,
-    /// times the surface's derivative magnitude along it. Where that derivative vanishes (a
-    /// pole) every value of the parameter is the same point. Where the surface comes to a point
-    /// between them (a pole or an apex, a pcurve ending on it or a hair off it, where the
-    /// derivative at one end alone would part them), the run from one to the other is measured
-    /// along the way, as unwrapLoop measures it (runsAlongPoint).
-    static bool sameUv(const geo::Surface& s, const Vec2& a, const Vec2& b, double allowance) {
-        const auto d = s.derivatives(a.x, a.y);
-        const auto close = [&](double x, double y, double speed, bool periodic, geo::Interval r) {
-            double diff = std::fabs(x - y);
-            if (periodic) {
-                const double period = r.max - r.min;
-                diff = std::fmod(diff, period);
-                diff = std::min(diff, period - diff);
-            }
-            return speed <= 0.0 || diff * speed <= allowance;
-        };
-        if (close(a.x, b.x, d.du.length(), s.periodicU(), s.uRange()) &&
-            close(a.y, b.y, d.dv.length(), s.periodicV(), s.vRange())) {
-            return true;
-        }
-        return runsAlongPoint(s, a, b, allowance);
-    }
-
     LoopInfo checkLoop(const Face& f, const Wire* w, bool outer) {
         LoopInfo info;
         info.wire = w;
@@ -511,7 +486,7 @@ struct Checker {
         for (const HalfEdge* h : ring) {
             const double allowance = joinAllowance(*h, tol);
             allowances.push_back(allowance);
-            if (!sameUv(s, sample(*h, kSamples - 1), sample(*h->next, 0), allowance)) {
+            if (!joins(s, sample(*h, kSamples - 1), sample(*h->next, 0), allowance)) {
                 joined = false;
                 report(ExactIssueKind::LoopNotClosed, &f, h->edge,
                        "pcurve does not join the next one in (u, v)");
@@ -528,18 +503,21 @@ struct Checker {
             return info;
         }
         info.usable = true;
-        if (spansPastPeriod(info.poly, s, *std::max_element(allowances.begin(), allowances.end()),
-                            uPeriod(s), vPeriod(s))) {
+        const double most = *std::max_element(allowances.begin(), allowances.end());
+        if (spansPastPeriod(info.poly, s, most, uPeriod(s), vPeriod(s))) {
             report(ExactIssueKind::RangeTooLong, &f, w->halfEdge->edge,
                    "loop spans more than one period of the surface");
         }
-        const double area = signedArea(info.poly);
+        if (leavesRange(info.poly, s, most)) {
+            report(ExactIssueKind::RangeTooLong, &f, w->halfEdge->edge,
+                   "loop runs past the end of the surface");
+        }
         // Outer loops run counter-clockwise unless the face is reversed; inner loops the
         // other way.
-        const bool wantPositive = outer != f.reversed;
-        if ((area > 0.0) != wantPositive) {
+        const int wanted = outer != f.reversed ? 1 : -1;
+        if (loopTurn(info.poly, uPeriod(s), vPeriod(s)) != wanted) {
             report(ExactIssueKind::LoopWrongOrientation, &f, w->halfEdge->edge,
-                   "loop has signed area " + num(area) + " in (u, v)");
+                   "loop has signed area " + num(signedArea(info.poly)) + " in (u, v)");
         }
         const detail::LoopChart chart(s, {&info.poly});
         const LoopPolygon laidOut = chart.inLengths(info.poly);

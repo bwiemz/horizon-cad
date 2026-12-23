@@ -97,6 +97,12 @@ LoopSense loopSense(const Face& face, bool outer);
 bool runsAlongPoint(const geo::Surface& surface, const math::Vec2& from, const math::Vec2& to,
                     double allowance);
 
+/// Whether a pcurve that ends at @p a joins one that starts at @p b, both as written, within
+/// @p allowance (a distance on the surface): as near along u and along v, whole periods apart or
+/// not, or where the surface comes to a point between them (runsAlongPoint). Where a parameter has
+/// no speed (u at a pole) every value of it is the same point.
+bool joins(const geo::Surface& surface, const math::Vec2& a, const math::Vec2& b, double allowance);
+
 /// Where @p surface comes to a point beyond @p from, going along v where @p alongU (from a loop
 /// that winds round it along u), else along u: up that parameter where @p up, else down it. The
 /// value of that parameter at a sphere's or a B-spline's pole, a point to within @p allowance, or
@@ -128,7 +134,9 @@ std::optional<double> pointBeyond(const geo::Surface& surface, bool alongU, bool
 /// windows its pcurves are written in happen to put them), each run along a pole, or along an apex,
 /// is laid round the pole the way that keeps the face on the side its sense says (no more than a
 /// period), provided the runs' changes cancel, so the loop still closes; a loop they cannot turn is
-/// left as it was. Every half-edge must carry a pcurve.
+/// left as it was. A run between two ends at one place there is a whole turn or none, as the loop
+/// closes: a seam that starts a hair off an apex has one at each side, and neither goes round it.
+/// Every half-edge must carry a pcurve.
 bool unwrapLoop(const std::vector<const HalfEdge*>& ring, int samples, const geo::Surface& surface,
                 double periodU, double periodV, const std::vector<double>& joinAllowance,
                 LoopPolygon& out, LoopSense sense = LoopSense::Either);
@@ -144,6 +152,12 @@ void alignLoop(LoopPolygon& loop, const LoopPolygon& reference, double periodU, 
 bool spansPastPeriod(const LoopPolygon& loop, const geo::Surface& surface, double allowance,
                      double periodU, double periodV);
 
+/// Whether an unwrapped loop goes past the end of @p surface along a direction it does not close
+/// in, by more than @p allowance, a distance on the surface at that end. A ball's v ends at its
+/// poles: past one, a meridian is already on its other side, half a turn on, and a loop that goes
+/// there covers part of the ball twice.
+bool leavesRange(const LoopPolygon& loop, const geo::Surface& surface, double allowance);
+
 /// The signed area (positive counter-clockwise) of an unwrapped loop's chords, with the jump
 /// from each pcurve's end to the next one's start included: the area the exact validator judges
 /// a loop's orientation by. A jump along a pole or an apex is closed along the run unwrapLoop
@@ -152,5 +166,12 @@ bool spansPastPeriod(const LoopPolygon& loop, const geo::Surface& surface, doubl
 /// agree with it (the STEP reader's face sense, the seams model::insertSeams lays) measures
 /// through this one function.
 double signedArea(const LoopPolygon& loop);
+
+/// Which way @p loop, unwrapped on a surface of these periods, runs: 1 counter-clockwise, -1
+/// clockwise, and 0 where its area is no more than a sliver, whose sign is rounding's and says
+/// nothing. A sliver is a billionth of a turn wide, or a trillionth of the box round the loop. A
+/// ball's seam that goes up and back by one line, its ends beside the poles and not at them, is
+/// one: it bounds nothing, whichever way its face is said to face.
+int loopTurn(const LoopPolygon& loop, double periodU, double periodV);
 
 }  // namespace hz::topo

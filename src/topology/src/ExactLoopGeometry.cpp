@@ -285,7 +285,8 @@ private:
         const auto along = [&](double part) {
             const Vec2 point = s.a + (s.b - s.a) * part;
             const double at = parameterBeside(s, point, tol_(point) / 16.0);
-            return static_cast<double>(chords_[k]) + (at - all.t0) / (all.t1 - all.t0);
+            const double length = all.t1 - all.t0;  // 0 where a course stands still
+            return static_cast<double>(chords_[k]) + (length != 0.0 ? (at - all.t0) / length : 0.0);
         };
         const LoopPart part{along(from), along(to)};
         near_[k].all.push_back(part);

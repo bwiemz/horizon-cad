@@ -316,6 +316,152 @@ TEST(ExactMass, ARationalSplineCylinderIsExact) {
     expectIdealIsTheSame(*cyl, props);
 }
 
+/// block(false) with its plane of number @p which (from 0) a B-spline surface over the control
+/// points @p rows, of knots 0 and 1 alone; with @p weights, one a row, rational.
+std::string blockWithASpline(int which, const std::vector<std::vector<Vec3>>& rows,
+                             const std::vector<double>& weights = {}) {
+    std::string text = hz::step_text::block(false);
+    std::size_t plane = 0;
+    for (int k = 0; k <= which; ++k) plane = text.find("= PLANE(", plane + 1);
+    const std::size_t from = text.rfind('#', plane);
+    const std::string id = text.substr(from, plane - from);
+    std::string points;
+    std::string net;
+    std::string weighed;
+    int next = 900;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        net += i == 0 ? "(" : ",(";
+        weighed += i == 0 ? "(" : ",(";
+        for (std::size_t j = 0; j < rows[i].size(); ++j) {
+            const Vec3& p = rows[i][j];
+            points += "#" + std::to_string(next) + " = CARTESIAN_POINT('',(" +
+                      hz::step_text::real(p.x) + "," + hz::step_text::real(p.y) + "," +
+                      hz::step_text::real(p.z) + "));\n";
+            net += (j == 0 ? "#" : ",#") + std::to_string(next++);
+            if (!weights.empty()) {
+                weighed += (j == 0 ? "" : ",") + hz::step_text::real(weights[i]);
+            }
+        }
+        net += ")";
+        weighed += ")";
+    }
+    const auto degrees = std::to_string(rows.size() - 1) + "," + std::to_string(rows[0].size() - 1);
+    const auto ends = "(" + std::to_string(rows.size()) + "," + std::to_string(rows.size()) +
+                      "),(" + std::to_string(rows[0].size()) + "," +
+                      std::to_string(rows[0].size()) + "),(0.,1.),(0.,1.),.UNSPECIFIED.)";
+    const std::string surface =
+        weights.empty() ? "B_SPLINE_SURFACE_WITH_KNOTS(''," + degrees + ",(" + net +
+                              "),.UNSPECIFIED.,.F.,.F.,.F.," + ends
+                        : "( BOUNDED_SURFACE() B_SPLINE_SURFACE(" + degrees + ",(" + net +
+                              "),.UNSPECIFIED.,.F.,.F.,.F.) B_SPLINE_SURFACE_WITH_KNOTS(" + ends +
+                              " GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE((" +
+                              weighed + ")) REPRESENTATION_ITEM('') SURFACE() )";
+    return text.replace(from, text.find(";\n", plane) - from, points + id + "= " + surface);
+}
+
+// A block one of whose flat sides is a rational B-spline whose weights grow along it: the same
+// points at another pace, however uneven, so the same block. Across it the integrands are
+// quotients, which no rule of so many points integrates: once, weights of 1 to 10 left the volume
+// out by 0.03 %, and of 1 to 100 by 14 %, with an estimate of 1e-14.
+TEST(ExactMass, ARationalPatchIsExactHoweverUnevenItsWeights) {
+    for (const double weight : {1.0, 2.0, 10.0, 100.0, 1e4}) {
+        SCOPED_TRACE(weight);
+        const auto solid = readOne(
+            blockWithASpline(5, {{{4, 0, 0}, {4, 0, 4}}, {{4, 4, 0}, {4, 4, 4}}}, {1.0, weight}));
+        ASSERT_NE(solid, nullptr) << StepFormat::lastError();
+        const IdealMassProperties ideal = MassPropertiesCalculator::computeIdeal(*solid);
+        ASSERT_TRUE(ideal.properties.valid) << ideal.properties.problem;
+        EXPECT_TRUE(ideal.withinTolerance);
+        expectRelative(ideal.properties.volume, 64.0, 1e-10, "its volume");
+        expectRelative(ideal.properties.surfaceArea, 96.0, 1e-10, "its area");
+        EXPECT_NEAR((ideal.properties.centerOfMass - Vec3{2, 2, 2}).length(), 0.0, 1e-9);
+    }
+}
+
+// A block whose top is a dome, z = 4 + 9 h u (1 - u) v (1 - v) over x = 4 u, y = 4 v: 4 h more
+// than the block, and an area that has no closed form, found here by Gauss's rule on parts of it.
+TEST(ExactMass, ADomesAreaIsWithinItsEstimateHoweverSteep) {
+    const double node = std::sqrt(0.6);
+    for (const double h : {1.0, 5.0, 20.0, 100.0}) {
+        SCOPED_TRACE(h);
+        std::vector<std::vector<Vec3>> rows(4, std::vector<Vec3>(4));
+        for (int i = 0; i < 4; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                const bool inside = i % 3 != 0 && j % 3 != 0;
+                rows[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] = {
+                    4.0 * i / 3.0, 4.0 * j / 3.0, inside ? 4.0 + h : 4.0};
+            }
+        }
+        const auto solid = readOne(blockWithASpline(1, rows));
+        ASSERT_NE(solid, nullptr) << StepFormat::lastError();
+        const IdealMassProperties ideal = MassPropertiesCalculator::computeIdeal(*solid);
+        ASSERT_TRUE(ideal.properties.valid) << ideal.properties.problem;
+        EXPECT_TRUE(ideal.withinTolerance);
+        expectRelative(ideal.properties.volume, 64.0 + 4.0 * h, 1e-10, "its volume");
+        constexpr int kParts = 400;
+        double dome = 0.0;
+        for (int i = 0; i < 3 * kParts; ++i) {
+            const double u = (i / 3 + 0.5 + 0.5 * node * (i % 3 - 1)) / kParts;
+            for (int j = 0; j < 3 * kParts; ++j) {
+                const double v = (j / 3 + 0.5 + 0.5 * node * (j % 3 - 1)) / kParts;
+                const double weight = (i % 3 == 1 ? 8.0 : 5.0) * (j % 3 == 1 ? 8.0 : 5.0) / 324.0;
+                const double alongX = 2.25 * h * (1.0 - 2.0 * u) * v * (1.0 - v);
+                const double alongY = 2.25 * h * (1.0 - 2.0 * v) * u * (1.0 - u);
+                dome += weight * std::sqrt(1.0 + alongX * alongX + alongY * alongY);
+            }
+        }
+        dome *= 16.0 / kParts / kParts;
+        expectRelative(ideal.properties.surfaceArea, 80.0 + dome, 1e-10, "its area");
+    }
+}
+
+// An hourglass, its side one face of a cone that goes through its tip, between a rim on either
+// side of it: the radius turns at the tip, and the area with it.
+TEST(ExactMass, AConeThroughItsTipHasTheAreaOfBothSides) {
+    for (const auto& [above, below] : {std::pair{2.0, 1.0}, std::pair{3.0, 3.0}}) {
+        SCOPED_TRACE(above);
+        hz::step_text::Data d;
+        const auto ref = hz::step_text::Data::ref;
+        const auto real = hz::step_text::real;
+        const Vec3 up{0, 0, 1};
+        const Vec3 x{1, 0, 0};
+        const int cone = d.add("CONICAL_SURFACE(''," + ref(d.placement(up, up, x)) + ",1.," +
+                               real(kPi / 4) + ")");
+        const int over = d.placement(up * above, up, x);
+        const int under = d.placement(up * -below, up, x);
+        const int top = d.point({above, 0, above});
+        const int foot = d.point({-below, 0, -below});
+        const int topVertex = d.add("VERTEX_POINT(''," + ref(top) + ")");
+        const int footVertex = d.add("VERTEX_POINT(''," + ref(foot) + ")");
+        const auto edge = [&](int from, int to, int curve) {
+            return d.add("EDGE_CURVE(''," + ref(from) + "," + ref(to) + "," + ref(curve) + ",.T.)");
+        };
+        const int upper =
+            edge(topVertex, topVertex, d.add("CIRCLE(''," + ref(over) + "," + real(above) + ")"));
+        const int lower = edge(footVertex, footVertex,
+                               d.add("CIRCLE(''," + ref(under) + "," + real(below) + ")"));
+        const int along = d.direction(Vec3{1, 0, 1}.normalized());
+        const int vector = d.add("VECTOR(''," + ref(along) + ",1.)");
+        const int seam =
+            edge(footVertex, topVertex, d.add("LINE(''," + ref(foot) + "," + ref(vector) + ")"));
+        const int side = d.face({{lower, true}, {seam, true}, {upper, false}, {seam, false}}, cone);
+        const int lid = d.face({{upper, true}}, d.add("PLANE(''," + ref(over) + ")"));
+        const int base = d.face({{lower, false}}, d.add("PLANE(''," + ref(under) + ")"), false);
+        const int shell =
+            d.add("CLOSED_SHELL('',(" + ref(side) + "," + ref(lid) + "," + ref(base) + "))");
+        d.add("MANIFOLD_SOLID_BREP('hourglass'," + ref(shell) + ")");
+        const auto solid = readOne(hz::step_text::stepFile(d.text));
+        ASSERT_NE(solid, nullptr) << StepFormat::lastError();
+        const MassProperties props = MassPropertiesCalculator::compute(*solid);
+        ASSERT_TRUE(props.valid) << props.problem;
+        const double squares = above * above + below * below;
+        expectRelative(props.volume, kPi / 3.0 * (above * above * above + below * below * below),
+                       1e-10, "its volume");
+        expectRelative(props.surfaceArea, kPi * squares * (1.0 + std::sqrt(2.0)), 1e-10,
+                       "its area");
+    }
+}
+
 // An exact face whose boundary has lost a pcurve cannot be integrated: the solid's mass is not
 // valid and says which face and why. It is never measured some other way (a mesh, its corners).
 TEST(ExactMass, AFaceItCannotIntegrateGivesWhy) {

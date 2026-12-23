@@ -582,7 +582,7 @@ TEST(ExactRevolve, ASketchsLooseEndsAreItsCornersTolerances) {
         for (const auto& v : solid->vertices()) {
             if (v.tolerance > 0.0) {
                 ++looseCorners;
-                EXPECT_NEAR(v.tolerance, gap, 1e-12);
+                EXPECT_NEAR(v.tolerance, gap, 1e-3 * tolerance.linear + 1e-12);
             }
         }
         EXPECT_EQ(looseCorners, angle == kTwoPi ? 1 : 2) << "the corner, at 0 and at the angle";

@@ -28,6 +28,7 @@
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/BoundingBox.h"
@@ -75,6 +76,9 @@ constexpr int kNearestSteps = 20;
 /// Newton steps putting one point of an edge on its surface; it converges in two or three from
 /// the march, and a point that has not settled by then is no nearer for more.
 constexpr int kInversionSteps = 12;
+
+/// What a search of the whole surface for a point counts as, in evaluations of it.
+constexpr std::size_t kSearchEvaluations = 100;
 
 /// What finding a point where two surfaces meet beside a fit's counts as, in evaluations of a
 /// surface: two or three steps from the fit, each on both.
@@ -165,6 +169,12 @@ constexpr std::array<double, 2> kGauss3Weights = {0.5555555555555555555555555555
 /// accuracy, relative to the face's size, it integrates each face to.
 constexpr int kCoarsePieces = 4;
 constexpr double kCoarseAccuracy = 1e-4;
+
+/// An integral across a B-spline surface, from a loop's reference to one point of its boundary, is
+/// taken until it is out by this part of what the face's whole integral may be, and cut in no more
+/// than so many pieces beyond its knots' own: what is left then is counted in the face's error.
+constexpr double kInnerShare = 0.1;
+constexpr int kMostInnerHalvings = 200;
 
 struct GaussRule {
     std::vector<double> nodes;  ///< in [-1, 1]
@@ -309,13 +319,25 @@ struct Breaks {
 /// How a face's surface is integrated in its inner direction, from the reference to a point.
 struct InnerRule {
     enum class Kind {
-        Polynomial,  ///< one Gauss–Legendre rule over the whole stretch, exact for the integrands
+        Polynomial,  ///< a Gauss–Legendre rule between each pair of breaks, exact for the
+                     ///< integrands
         Angle,       ///< a trigonometric polynomial: as many points as the stretch's length needs
-        Spans,       ///< piecewise (a B-spline): a rule between each pair of knots
+        Spans,       ///< piecewise (a B-spline): two rules between each pair of knots, halved
+                     ///< where they differ, for a quotient or an area's root is no polynomial
     };
     Kind kind = Kind::Polynomial;
-    int points = 3;
-    Breaks breaks;  ///< Spans: the knots in the inner direction
+    int points = 3;       ///< Polynomial: the rule's
+    bool coarse = false;  ///< Spans: whether 7 points a span will do to begin with, not 15
+    Breaks breaks;        ///< the knots in the inner direction; a cone's tip
+};
+
+/// A piece of an inner integral, by one rule, and how far another's is from it.
+struct InnerPiece {
+    double a = 0.0;
+    double b = 0.0;
+    Terms value{};
+    Terms error{};
+    double worst = 0.0;  ///< the most of the errors
 };
 
 /// One face's surface, and the integrands it gives.
@@ -440,7 +462,8 @@ struct Span {
     Terms error{};
     Terms magnitude{};   ///< the integral of the absolute value
     Terms strip{};       ///< that of its strip alone (Strip)
-    Terms rounding{};    ///< what of the error is the rounding of points, which no halving lessens
+    Terms rounding{};    ///< what of the error is the rounding of points and what the integrals
+                         ///< across the surface leave, which no halving lessens
     double worst = 0.0;  ///< the most of the rest
 
     /// Whether its error is no more than what its strip comes to.
@@ -545,6 +568,12 @@ private:
                 alongV_ = true;  // degree 3 (a cylinder) or 4 (a cone) along the axis
                 rule_.kind = InnerRule::Kind::Polynomial;
                 rule_.points = 3;
+                if (const auto* cone = dynamic_cast<const geo::Cone*>(&s)) {
+                    // The area is of the radius's size, which turns at the tip.
+                    const double tip =
+                        -cone->radius() / (cone->axialScale() * std::tan(cone->halfAngle()));
+                    if (std::isfinite(tip)) rule_.breaks.knots = {tip};
+                }
                 break;
             case geo::SurfaceKind::Sphere:
             case geo::SurfaceKind::Torus:
@@ -566,12 +595,10 @@ private:
                 }
                 alongV_ = n->degreeV() < n->degreeU();
                 const int degree = alongV_ ? n->degreeV() : n->degreeU();
-                // Non-rational, the integrands are of degree 5q - 1 along a direction of degree
-                // q, which ceil(5q / 2) points integrate exactly; one more for the area's root,
-                // and four more for a rational surface's quotients.
+                // Non-rational, the integrands but the area's are of degree 5q - 1 along a
+                // direction of degree q: to 11 the 7-point rule integrates exactly.
                 rule_.kind = InnerRule::Kind::Spans;
-                rule_.points =
-                    std::clamp((5 * degree + 1) / 2 + 1 + (rational ? 4 : 0), 3, kMaxGaussPoints);
+                rule_.coarse = !rational && degree <= 2;
                 rule_.breaks = breaksOf(!alongV_);
                 otherBreaks_ = breaksOf(alongV_);
                 budget_ = budgetFor(rule_.breaks, otherBreaks_);
@@ -641,14 +668,14 @@ private:
                 problem = "a loop of it closes only after winding round its surface";
                 return false;
             }
-            const double area = topo::signedArea(poly);
-            const bool wantPositive = outer != face_.reversed;
-            if (!(std::isfinite(area) && area != 0.0 && (area > 0.0) == wantPositive)) {
+            const int turn = topo::loopTurn(poly, periodU, periodV);
+            if (turn != (outer != face_.reversed ? 1 : -1)) {
                 problem = std::string(outer ? "its outer loop" : "an inner loop of it") +
-                          " runs against its sense (signed area " + num(area) + " in (u, v))";
+                          " runs against its sense (signed area " + num(topo::signedArea(poly)) +
+                          " in (u, v))";
                 return false;
             }
-            if (outer) sense_ = area > 0.0 ? 1.0 : -1.0;
+            if (outer) sense_ = turn;
             if (!addLoop(ring, poly, problem)) return false;
         }
         return true;
@@ -680,6 +707,8 @@ private:
         std::vector<Vec2> ends;
         starts.reserve(ring.size());
         ends.reserve(ring.size());
+        // Its pcurve's own ends, of an edge with a tolerance of its own that is followed itself.
+        std::vector<std::optional<std::pair<Vec2, Vec2>>> own(ring.size());
         for (std::size_t k = 0; k < ring.size(); ++k) {
             const HalfEdge& h = *ring[k];
             const Vec2 shift = poly[k * perEdge].shift;
@@ -709,6 +738,7 @@ private:
                 }
             }
             if (followed) {
+                if (loose) own[k] = {starts.back(), ends.back()};
                 starts.back() = stretch.march.front().uv;
                 ends.back() = stretch.march.back().uv;
                 if (!addSpans(stretch, stretch.t0, stretch.t1, problem)) return false;
@@ -721,17 +751,25 @@ private:
             }
         }
         for (std::size_t k = 0; k < ring.size(); ++k) {
-            const Vec2 from = ends[k];
-            const Vec2 to = starts[(k + 1) % ring.size()];
-            // A jump that moves the outer parameter by a part of the face's extent adds as much of
-            // the face: nothing where that is rounding.
-            const double moves = alongV_ ? to.x - from.x : to.y - from.y;
-            if (!(std::fabs(moves) > 1e-15 * outerExtent)) continue;
-            Stretch jump;
-            jump.from = from;
-            jump.to = to;
-            jump.reference = reference;
-            if (!addSpans(jump, 0.0, 1.0, problem)) return false;
+            // The way from one edge's end to the next one's start, by its pcurve's end where it has
+            // one of its own: that is where the loop closes. An edge may come to a pole a little
+            // beside it, and the face is all round the pole.
+            const std::size_t next = (k + 1) % ring.size();
+            std::vector<Vec2> way{ends[k]};
+            if (const auto& last = own[k]) way.push_back(last->second);
+            if (const auto& first = own[next]) way.push_back(first->first);
+            way.push_back(starts[next]);
+            for (std::size_t i = 0; i + 1 < way.size(); ++i) {
+                // A jump that moves the outer parameter by a part of the face's extent adds as much
+                // of the face: nothing where that is rounding.
+                const double moves = alongV_ ? way[i + 1].x - way[i].x : way[i + 1].y - way[i].y;
+                if (!(std::fabs(moves) > 1e-15 * outerExtent)) continue;
+                Stretch jump;
+                jump.from = way[i];
+                jump.to = way[i + 1];
+                jump.reference = reference;
+                if (!addSpans(jump, 0.0, 1.0, problem)) return false;
+            }
         }
         return true;
     }
@@ -916,18 +954,10 @@ private:
         return a.uv * (1.0 - w) + b.uv * w;
     }
 
-    /// Puts @p p, a point of @p edge, on the surface: Gauss–Newton from @p uv, no step taken that
-    /// leaves the surface farther, each solved on the surface's metric (solveMetric). With @p d,
-    /// also how the nearest point's (u, v) moves as @p p moves by @p tangent; with @p found, the
-    /// surface there. False (and why_) where the surface is not finite, or where the point is left
-    /// farther off the surface than twice the edge's effective tolerance: an edge that lies on its
-    /// surface is never that far, the reader having measured its gap at samples, which may read it
-    /// short between them.
-    bool putOnSurface(const topo::Edge& edge, const Vec3& p, const Vec3& tangent, Vec2& uv, Vec2* d,
-                      geo::SurfaceDerivatives* found = nullptr) {
-        const double allowed = 2.0 * tolerance_.effective(edge.tolerance);
-        geo::SurfaceDerivatives here = surface_.derivativesAt(uv);
-        double gap = (here.point - p).length();
+    /// Steps from @p uv, with the surface there @p here and @p gap from it, to the point of the
+    /// surface nearest @p p, as putOnSurface says.
+    void settleOn(const Vec3& p, double allowed, Vec2& uv, geo::SurfaceDerivatives& here,
+                  double& gap) {
         for (int step = 0; step < kInversionSteps && std::isfinite(gap); ++step) {
             const Vec3 r = here.point - p;
             Vec2 move = solveMetric(here, -here.du.dot(r), -here.dv.dot(r));
@@ -947,6 +977,42 @@ private:
             here = there;
             gap = nextGap;
             if (settled) break;
+        }
+    }
+
+    /// @p uv, moved by whole periods to the turn nearest @p to.
+    Vec2 nearestTurn(Vec2 uv, const Vec2& to) const {
+        const double u = topo::uPeriod(*face_.exactSurface);
+        const double v = topo::vPeriod(*face_.exactSurface);
+        if (u > 0.0) uv.x += std::round((to.x - uv.x) / u) * u;
+        if (v > 0.0) uv.y += std::round((to.y - uv.y) / v) * v;
+        return uv;
+    }
+
+    /// Puts @p p, a point of @p edge, on the surface: Gauss–Newton from @p uv, no step taken that
+    /// leaves the surface farther, each solved on the surface's metric (solveMetric), and where
+    /// that leaves it too far off, again from the surface's own search. With @p d,
+    /// also how the nearest point's (u, v) moves as @p p moves by @p tangent; with @p found, the
+    /// surface there. False (and why_) where the surface is not finite, or where the point is left
+    /// farther off the surface than twice the edge's effective tolerance: an edge that lies on its
+    /// surface is never that far, the reader having measured its gap at samples, which may read it
+    /// short between them.
+    bool putOnSurface(const topo::Edge& edge, const Vec3& p, const Vec3& tangent, Vec2& uv, Vec2* d,
+                      geo::SurfaceDerivatives* found = nullptr) {
+        const double allowed = 2.0 * tolerance_.effective(edge.tolerance);
+        const Vec2 from = uv;
+        geo::SurfaceDerivatives here = surface_.derivativesAt(uv);
+        double gap = (here.point - p).length();
+        settleOn(p, allowed, uv, here, gap);
+        if (std::isfinite(gap) && gap > allowed) {
+            // Beside a pole the edge may have gone half round it since the march's last point, and
+            // the way to its other side leads over the pole, where no step leads on. The surface
+            // is asked where the point is.
+            surface_.evaluations += kSearchEvaluations;
+            uv = nearestTurn(face_.exactSurface->invert(p), from);
+            here = surface_.derivativesAt(uv);
+            gap = (here.point - p).length();
+            settleOn(p, allowed, uv, here, gap);
         }
         if (!std::isfinite(gap) || !finite(uv)) {
             why_ = notFiniteAt(uv);
@@ -1140,9 +1206,122 @@ private:
         return true;
     }
 
-    /// The integral from the loop's reference to (u, v) along the inner direction, into @p out.
-    bool inner(const Vec2& uv, double reference, Terms& out) {
+    /// One piece of a B-spline's inner integral at @p across: by the 15-point Kronrod rule, or
+    /// with @p coarse the 7-point one, its error by QUADPACK's estimate from the Gauss rule within
+    /// it. Adds the integrals of the absolute values to @p magnitude.
+    bool measurePiece(double across, bool coarse, InnerPiece& piece, Terms& magnitude) {
+        if (surface_.evaluations >= budget_) {
+            why_ = overBudget();
+            return false;
+        }
+        const std::size_t centre = coarse ? 3 : 7;
+        const double* nodes = coarse ? kKronrod7Nodes.data() : kKronrodNodes.data();
+        const double* weights = coarse ? kKronrod7Weights.data() : kKronrodWeights.data();
+        const double* gaussWeights = coarse ? kGauss3Weights.data() : kGaussWeights.data();
+        const double half = 0.5 * (piece.b - piece.a);
+        const double mid = 0.5 * (piece.a + piece.b);
+        std::array<Terms, 15> f{};
+        const std::size_t count = 2 * centre + 1;
+        Terms kronrod{};
+        Terms gauss{};
+        Terms absolute{};
+        for (std::size_t j = 0; j < count; ++j) {
+            const std::size_t n = std::min(j, count - 1 - j);
+            const double at = j < centre ? mid - half * nodes[n] : mid + half * nodes[n];
+            if (!(alongV_ ? surface_.terms(across, at, f[j]) : surface_.terms(at, across, f[j]))) {
+                why_ = notFiniteAt(alongV_ ? Vec2(across, at) : Vec2(at, across));
+                return false;
+            }
+            for (std::size_t k = 0; k < kTerms; ++k) {
+                kronrod[k] += weights[n] * f[j][k];
+                absolute[k] += weights[n] * std::fabs(f[j][k]);
+                if (n % 2 == 1) gauss[k] += gaussWeights[n / 2] * f[j][k];
+            }
+        }
+        piece.worst = 0.0;
+        for (std::size_t k = 0; k < kTerms; ++k) {
+            const double mean = 0.5 * kronrod[k];
+            double spread = 0.0;
+            for (std::size_t j = 0; j < count; ++j) {
+                spread += weights[std::min(j, count - 1 - j)] * std::fabs(f[j][k] - mean);
+            }
+            spread *= half;
+            double error = std::fabs((kronrod[k] - gauss[k]) * half);
+            if (spread != 0.0 && error != 0.0) {
+                error = spread * std::min(1.0, std::pow(200.0 * error / spread, 1.5));
+            }
+            piece.value[k] = kronrod[k] * half;
+            piece.error[k] = error;
+            piece.worst = std::max(piece.worst, error);
+            magnitude[k] += absolute[k] * half;
+        }
+        return true;
+    }
+
+    /// A B-spline's inner integral at @p across from @p lo to @p hi, between the breaks_ of its
+    /// knots, signed by @p sign into @p out: the piece whose two rules differ most is halved until
+    /// all of them differ by less than the face's integral is to be out by. What is left of the
+    /// difference goes to @p off.
+    bool spansOf(double across, double lo, double hi, double sign, Terms& out, Terms& off) {
+        pieces_.clear();
+        Terms magnitude{};
+        const auto add = [&](double a, double b, bool coarse) {
+            InnerPiece piece;
+            piece.a = a;
+            piece.b = b;
+            if (!measurePiece(across, coarse, piece, magnitude)) return false;
+            pieces_.push_back(piece);
+            return true;
+        };
+        double from = lo;
+        for (double b : breaks_) {
+            if (!add(from, b, rule_.coarse)) return false;
+            from = b;
+        }
+        if (!add(from, hi, rule_.coarse)) return false;
+        const double size = *std::max_element(magnitude.begin(), magnitude.end());
+        const double allowed = std::max(kInnerShare * (coarse_ ? kCoarseAccuracy : accuracy_),
+                                        50.0 * std::numeric_limits<double>::epsilon()) *
+                               size;
+        for (int halving = 0; halving < kMostInnerHalvings; ++halving) {
+            double total = 0.0;
+            std::size_t worst = 0;
+            for (std::size_t i = 0; i < pieces_.size(); ++i) {
+                total += pieces_[i].worst;
+                if (pieces_[i].worst > pieces_[worst].worst) worst = i;
+            }
+            if (total <= allowed) break;
+            const InnerPiece whole = pieces_[worst];
+            const double mid = 0.5 * (whole.a + whole.b);
+            if (!(mid > whole.a && mid < whole.b)) break;
+            Terms unused{};
+            InnerPiece left;
+            left.a = whole.a;
+            left.b = mid;
+            InnerPiece right;
+            right.a = mid;
+            right.b = whole.b;
+            if (!measurePiece(across, false, left, unused) ||
+                !measurePiece(across, false, right, unused)) {
+                return false;
+            }
+            pieces_[worst] = left;
+            pieces_.push_back(right);
+        }
+        for (const InnerPiece& piece : pieces_) {
+            for (std::size_t k = 0; k < kTerms; ++k) {
+                out[k] += sign * piece.value[k];
+                off[k] += piece.error[k];
+            }
+        }
+        return true;
+    }
+
+    /// The integral from the loop's reference to (u, v) along the inner direction, into @p out,
+    /// and into @p off how far it may be out.
+    bool inner(const Vec2& uv, double reference, Terms& out, Terms& off) {
         out.fill(0.0);
+        off.fill(0.0);
         const double to = alongV_ ? uv.y : uv.x;
         const double across = alongV_ ? uv.x : uv.y;
         if (to == reference) return true;
@@ -1179,9 +1358,17 @@ private:
             return false;
         };
         switch (rule_.kind) {
-            case InnerRule::Kind::Polynomial:
-                add(lo, hi, rule_.points);
+            case InnerRule::Kind::Polynomial: {
+                double from = lo;
+                for (double b : rule_.breaks.knots) {
+                    if (b > from && b < hi) {
+                        add(from, b, rule_.points);
+                        from = b;
+                    }
+                }
+                add(from, hi, rule_.points);
                 break;
+            }
             case InnerRule::Kind::Angle: {
                 const double length = hi - lo;
                 if (!(length <= kMaxPeriods * math::kTwoPi)) return tooFar();
@@ -1206,13 +1393,7 @@ private:
                            std::to_string(kMaxStretches) + " of its knots";
                     return false;
                 }
-                double from = lo;
-                for (double b : breaks_) {
-                    add(from, b, rule_.points);
-                    from = b;
-                }
-                add(from, hi, rule_.points);
-                break;
+                return spansOf(across, lo, hi, sign, out, off);
             }
         }
         return ok;
@@ -1228,6 +1409,7 @@ private:
         Terms kronrod{};
         Terms gauss{};
         Terms absolute{};
+        Terms missed{};  // by the inner integrals
         for (std::size_t j = 0; j < 7; ++j) {
             // Nodes -x0, -x1, -x2, 0, x2, x1, x0: the middle is j = 3.
             const std::size_t n = j < 4 ? j : 6 - j;
@@ -1243,7 +1425,8 @@ private:
             }
             if (multiplier == 0.0) continue;
             Terms g{};
-            if (!inner(uv, stretch.reference, g)) return false;
+            Terms off{};
+            if (!inner(uv, stretch.reference, g, off)) return false;
             const double gaussWeight =
                 n == 1 ? kGauss3Weights[0] : (n == 3 ? kGauss3Weights[1] : 0);
             for (std::size_t k = 0; k < kTerms; ++k) {
@@ -1251,13 +1434,14 @@ private:
                 kronrod[k] += kKronrod7Weights[n] * f;
                 gauss[k] += gaussWeight * f;
                 absolute[k] += kKronrod7Weights[n] * std::fabs(f);
+                missed[k] += kKronrod7Weights[n] * off[k] * std::fabs(multiplier);
             }
         }
         const double width = std::fabs(half);
         s.worst = 0.0;
         for (std::size_t k = 0; k < kTerms; ++k) {
             s.value[k] = kronrod[k] * half;
-            s.rounding[k] = grain_ * absolute[kArea] * width;
+            s.rounding[k] = (grain_ * absolute[kArea] + missed[k]) * width;
             s.error[k] = std::fabs((kronrod[k] - gauss[k]) * half) + s.rounding[k] +
                          50.0 * std::numeric_limits<double>::epsilon() * absolute[k] * width;
             s.magnitude[k] = absolute[k] * width;
@@ -1279,6 +1463,7 @@ private:
         std::array<Terms, 15> f{};
         double length = 0.0;  // of the edge, where it is the edge that is followed
         Terms rounding{};
+        Terms missed{};  // by the inner integrals
         for (std::size_t j = 0; j < 15; ++j) {
             const double x = j < 8 ? -kKronrodNodes[j] : kKronrodNodes[14 - j];
             const double t = centre + half * x;
@@ -1300,9 +1485,11 @@ private:
             }
             if (multiplier == 0.0) continue;
             Terms g{};
-            if (!inner(uv, stretch.reference, g)) return false;
+            Terms off{};
+            if (!inner(uv, stretch.reference, g, off)) return false;
             for (std::size_t k = 0; k < kTerms; ++k) {
                 f[j][k] += g[k] * multiplier;
+                missed[k] += weight * off[k] * std::fabs(multiplier);
                 rounding[k] += weight * strip.rounding * std::fabs(g[k]);
             }
         }
@@ -1347,10 +1534,10 @@ private:
             if (difference <= s.strip[k]) error = std::min(error, s.strip[k]);
             error = std::max(error, 50.0 * std::numeric_limits<double>::epsilon() * absolute);
             s.value[k] = kronrod * half;
-            s.error[k] = std::max(error, rounding[k]);
-            s.rounding[k] = rounding[k];
+            s.error[k] = std::max(error, rounding[k]) + missed[k];
+            s.rounding[k] = rounding[k] + missed[k];
             s.magnitude[k] = absolute;
-            s.worst = std::max(s.worst, s.error[k] - rounding[k]);
+            s.worst = std::max(s.worst, s.error[k] - s.rounding[k]);
         }
         if (!std::isfinite(s.worst)) {
             why_ = "its integral is not finite";
@@ -1535,6 +1722,7 @@ private:
     std::vector<Pending> pending_;
     std::vector<Span> spans_;
     std::vector<double> breaks_;
+    std::vector<InnerPiece> pieces_;
     std::string why_;                       ///< why measure() or inner() failed
     std::size_t budget_ = kMaxEvaluations;  ///< the evaluations of its surface it may make
 };
