@@ -41,8 +41,8 @@ struct Refused {
     const char* reason;
 };
 constexpr Refused kRefused[] = {
-    // One solid that is two bodies: a pin stands on the floor of a cup, disc on disc, and the drill
-    // goes through both at once.
+    // Four solids in the file, read as one part. One stands on the floor of another, disc on disc,
+    // where the drill goes through both, and a Boolean takes bodies that do not meet one another.
     {"kicad_kicon2019_pcb.step", 1, "drilled", "two edges run together"},
 };
 
