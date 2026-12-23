@@ -31,6 +31,15 @@ work, not "post-1.0".
   import before. A hole beside a ball's pole no longer reads as lying outside
   its face, nor one that touches its face's edge, or another hole, at a point
   as crossing it.
+- **Parts cut at the tip of a cone or the pole of a ball.** A face of a STEP
+  file whose edge comes to a cone's tip, or a ball's pole, more than once (a
+  notch cut down to the tip, a hole whose edge touches it) could come in as
+  the inside of that hole, and the part with a volume far too small, with
+  nothing said. It now comes in as it is; where the file writes the hole as
+  a loop of its own, the part was left out, and now opens. So do parts with an
+  edge that passes a few thousandths of a millimetre from a cone's tip. Such
+  edges are shaded with short steps at the tip alone, not all along, and the
+  volume of a part with one is found where it had been given up.
 - **Edges that cross by a hair are found.** The check that an exact part is
   sound could miss two edges of a face that cross between the points it looked
   at. A body of a STEP file with such a face came in as sound, and could be

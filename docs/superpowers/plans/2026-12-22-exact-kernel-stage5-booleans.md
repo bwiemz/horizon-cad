@@ -492,17 +492,38 @@ What it then found: `insertSeams` knew a loop by its samples too, and could lay 
   - A cone's apex and a B-spline's pole cannot be moved. There the read point learns a hole that touches the pole, a zero-length edge along it, and an edge a hair past an apex. What still cannot be meshed is refused with its reason.
   - The STEP reader's faces that hold a pole take the same path, and its list of what is left out is shortened by what now opens.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `ExactBooleanPoles.ABallCutFlat` (r = 10, flat 6 above the centre): volume 3,753.156023488606, 2 faces; also square to the seam, at 30°, and through a pole.
   - `ExactBooleanPoles.ABallDrilled` (bore r = 6 through the centre): 2,144.660584850632 along the pole axis, along x and at 45° to both.
   - `ExactBooleanPoles.ARimThroughAPole`: a bore whose edge passes exactly through the pole, and 0.5, 2 and 1,000 tolerances to each side.
   - `ExactBooleanPoles.AConesTip`: cut off, drilled along its axis, drilled across it, cut by a plane through the apex.
   - `ExactBooleanPoles.EachIsMeshedClosed`: every solid above is watertight at three tolerances, and its mesh's volume converges to the exact one.
   - The STEP corpus: every body that opens exactly today still does, and the new ones are listed in the commit message.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
-- [ ] **Step 5: Commit:** `feat(kernel): exact Booleans over poles and apexes`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [x] **Step 5: Commit:** `feat(kernel): exact Booleans over poles and apexes`.
+
+**As built.** Five things differ from the plan:
+
+- **A ball is turned only where it has to be** (`exactboolean/Poles`). A face of the result with an edge too near a pole is laid on the same ball with its poles clear of every edge. Where the Boolean is refused, it is made once more with the balls of both solids turned first.
+- **A hole that touches a pole or an apex** is joined to the face's outer loop there by `insertSeams`, so that the Boolean and the STEP reader take one path. A body that comes to the point in several parts gets a vertex for each.
+- **The volume beside a pole.** An edge that passes a hair from a pole turns half round it in almost no length. The integrator followed the edge in even steps, and could take a point near the pole for one across it. It now follows the edge's own course on the face, whose points stand closest together where it turns. This settles `ExactMass.AnEdgeThatWhipsPastAPole` of Task 9 (grid seeds 365, 1173 and 1176).
+- **The mesh beside a pole.** An edge there is sampled in steps graded towards the pole, and in step with its course on the face.
+- **The corpus.** Every body of it is read as it was: none is lost and none newly opens. `StepExact.AHoleAtAConesApexComesInWithTheVolumeItHas` and `StepExact.ConesCutAtAndBesideTheirApexesComeBackAsTheyWere` stand for such files.
+
+These faults were found on the way, in code already released, and are fixed here with tests of their own:
+
+- A face of a STEP file whose edge comes to an apex or a pole more than once could be read as the inside of its hole, and the part came in with a volume far too small and no warning.
+- A B-spline's nearest point was looked for from 21 even places, which miss a sharp turn between two of them. A sound face beside an apex was refused for a gap that was not there. `NurbsCurve::nearestParameter` looks at every span.
+- A loop that starts at a pole was never found to run past a whole turn.
+- A seam that met a rim at one of the rim's sampled points was put in the wrong place.
+
+What is still refused, with its reason: an edge within a few tolerances of a cone's tip, in some positions; the mesh of a ring whose tube is fatter than it is wide, where it is bored exactly through one of its poles (the body itself is right); and, on reading it back from STEP, a ball bored one tolerance from its pole.
+
+Three guards in `Assemble.cpp` have no test that fails without them: putting the loops of a face on a cone in order, keeping the second vertex of a body that touches itself at a pole, and laying a merged edge's course where the edge's was. They cost nothing where they are not needed.
+
+On a grid, 3,600 operations in each of six modes, 21,600 in all, with balls, cones and rings among the solids: none refused, none wrong. Before this task about one in forty was refused.
 
 ---
 

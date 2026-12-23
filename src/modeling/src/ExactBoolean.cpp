@@ -7,6 +7,7 @@
 #include "exactboolean/Classify.h"
 #include "exactboolean/Imprint.h"
 #include "exactboolean/Operand.h"
+#include "exactboolean/Poles.h"
 #include "exactboolean/Section.h"
 #include "exactboolean/Split.h"
 #include "horizon/math/ModelTolerance.h"
@@ -22,16 +23,12 @@ BooleanResult refused(std::string why) {
     return result;
 }
 
-BooleanResult combineOrThrow(const topo::Solid& a, const topo::Solid& b, BooleanType type) {
-    const math::ModelTolerance tolerance =
-        math::ModelTolerance::forExtent(topo::exactExtent({&a, &b}));
+/// What the operation leaves of two solids laid out.
+BooleanResult attempt(const Operand& first, const Operand& second, BooleanType type,
+                      const math::ModelTolerance& tolerance) {
     BooleanResult cancelled;
     cancelled.outcome = BooleanOutcome::Cancelled;
     cancelled.reason = "cancelled";
-    const Operand first = prepare(a, tolerance);
-    if (!first.problem.empty()) return refused(first.problem);
-    const Operand second = prepare(b, tolerance);
-    if (!second.problem.empty()) return refused(second.problem);
     if (BooleanCancellation::requested()) return cancelled;
     Imprint imprinted = imprint(first, second, tolerance);
     if (!imprinted.problem.empty()) return refused(imprinted.problem);
@@ -59,6 +56,28 @@ BooleanResult combineOrThrow(const topo::Solid& a, const topo::Solid& b, Boolean
                                                       : "the bodies do not overlap";
     }
     return result;
+}
+
+BooleanResult combineOrThrow(const topo::Solid& a, const topo::Solid& b, BooleanType type) {
+    const math::ModelTolerance tolerance =
+        math::ModelTolerance::forExtent(topo::exactExtent({&a, &b}));
+    const Operand first = prepare(a, tolerance);
+    if (!first.problem.empty()) return refused(first.problem);
+    const Operand second = prepare(b, tolerance);
+    if (!second.problem.empty()) return refused(second.problem);
+    BooleanResult made = attempt(first, second, type, tolerance);
+    if (made.outcome != BooleanOutcome::Refused) return made;
+    // It may be only for where a ball's poles are, which is nobody's choice: an edge that passes
+    // within a tolerance or two of one goes half round it in no length. With them elsewhere there
+    // is none.
+    const auto otherFirst = withPolesClear(first, second, tolerance);
+    const auto otherSecond = withPolesClear(second, first, tolerance);
+    if (otherFirst == nullptr && otherSecond == nullptr) return made;
+    const Operand one = prepare(otherFirst != nullptr ? *otherFirst : a, tolerance);
+    const Operand two = prepare(otherSecond != nullptr ? *otherSecond : b, tolerance);
+    if (!one.problem.empty() || !two.problem.empty()) return made;
+    BooleanResult again = attempt(one, two, type, tolerance);
+    return again.outcome == BooleanOutcome::Refused ? std::move(made) : std::move(again);
 }
 
 }  // namespace

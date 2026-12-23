@@ -62,6 +62,10 @@ Assembled assemble(const Operand& a, const Operand& b, const Imprint& imprint,
                    const Classified& classified, BooleanType type,
                    const math::ModelTolerance& tolerance);
 
+/// Puts the loop that goes round @p face first, by its loops' courses on its surface: one that
+/// winds round that, or has the face on its inner side. There is none first where each is a hole.
+void orderLoops(topo::Face& face, const math::ModelTolerance& tolerance);
+
 /// Adds a copy of every live shell of @p from to @p to, and what it is made of, in @p from's
 /// order.
 void append(topo::Solid& to, const topo::Solid& from);

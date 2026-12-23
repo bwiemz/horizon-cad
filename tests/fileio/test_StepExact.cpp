@@ -29,6 +29,7 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BoundaryMesh.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MassProperties.h"
@@ -1865,6 +1866,136 @@ TEST(StepExact, ARoundTripChangesNoSurface) {
         const auto back = writtenAndRead(*solid);
         ASSERT_NE(back, nullptr);
         expectUnchanged(*solid, *back);
+    }
+}
+
+namespace {
+
+/// A cone of radius 1 and height 2 about z, its point up at the origin, with a notch cut in the
+/// point down to z = -1 between the angles 0 and 1.1 about its axis: in its side a hole with a
+/// corner at the apex. As Alibre writes one, the side is bounded by its rim and the hole, with no
+/// seam. One of the notch's edges lies along x, where the side's (u, v) begins.
+std::string notchedCone() {
+    Data d;
+    const auto vertex = [&](const Vec3& p) {
+        return std::pair{p, d.add("VERTEX_POINT(''," + Data::ref(d.point(p)) + ")")};
+    };
+    using Corner = std::pair<Vec3, int>;
+    const auto edge = [&](const Corner& from, const Corner& to, int curve) {
+        return d.add("EDGE_CURVE(''," + Data::ref(from.second) + "," + Data::ref(to.second) + "," +
+                     Data::ref(curve) + ",.T.)");
+    };
+    const auto line = [&](const Corner& from, const Corner& to) {
+        const int way = d.direction((to.first - from.first).normalized());
+        const int vector = d.add("VECTOR(''," + Data::ref(way) + ",1.)");
+        const int start = d.point(from.first);
+        return edge(from, to, d.add("LINE(''," + Data::ref(start) + "," + Data::ref(vector) + ")"));
+    };
+    const auto arc = [&](const Corner& from, const Corner& to, double z, double radius) {
+        const int place = d.placement({0, 0, z}, {0, 0, 1}, {1, 0, 0});
+        return edge(from, to, d.add("CIRCLE(''," + Data::ref(place) + "," + real(radius) + ")"));
+    };
+    const auto plane = [&](const Vec3& at, const Vec3& out, const Vec3& x) {
+        return d.add("PLANE(''," + Data::ref(d.placement(at, out, x)) + ")");
+    };
+    const Vec3 round{std::cos(1.1), std::sin(1.1), 0.0};
+    const Vec3 across{-round.y, round.x, 0.0};
+    const Corner apex = vertex({0, 0, 0});
+    const Corner root = vertex({0, 0, -1});
+    const Corner one = vertex({0.5, 0, -1});
+    const Corner two = vertex(round * 0.5 + Vec3{0, 0, -1});
+    const Corner foot = vertex({0, 1, -2});
+    const int rim = arc(foot, foot, -2.0, 1.0);
+    const int floor = arc(one, two, -1.0, 0.5);
+    const int up1 = line(one, apex);
+    const int up2 = line(two, apex);
+    const int out1 = line(root, one);
+    const int out2 = line(root, two);
+    const int axis = line(root, apex);
+
+    // The side: its rim and the hole.
+    std::string bounds;
+    for (const auto& loop : {std::vector<std::pair<int, bool>>{{rim, true}},
+                             {{floor, false}, {up1, true}, {up2, false}}}) {
+        std::string uses;
+        for (const auto& [e, along] : loop) {
+            uses +=
+                (uses.empty() ? "" : ",") + Data::ref(d.add("ORIENTED_EDGE('',*,*," + Data::ref(e) +
+                                                            (along ? ",.T.)" : ",.F.)")));
+        }
+        const int around = d.add("EDGE_LOOP('',(" + uses + "))");
+        bounds += (bounds.empty() ? "" : ",") +
+                  Data::ref(d.add("FACE_BOUND(''," + Data::ref(around) + ",.T.)"));
+    }
+    const int place = d.placement({0, 0, -2}, {0, 0, -1}, {1, 0, 0});
+    const int cone =
+        d.add("CONICAL_SURFACE(''," + Data::ref(place) + ",1.," + real(std::atan(0.5)) + ")");
+    std::string faces =
+        Data::ref(d.add("ADVANCED_FACE('',(" + bounds + ")," + Data::ref(cone) + ",.T.)"));
+    for (const int face : {d.face({{rim, false}}, plane({0, 0, -2}, {0, 0, -1}, {1, 0, 0})),
+                           d.face({{out1, true}, {floor, true}, {out2, false}},
+                                  plane({0, 0, -1}, {0, 0, 1}, {1, 0, 0})),
+                           d.face({{axis, true}, {up1, false}, {out1, false}},
+                                  plane({0, 0, -1}, {0, 1, 0}, {1, 0, 0})),
+                           d.face({{out2, true}, {up2, true}, {axis, false}},
+                                  plane({0, 0, -1}, across * -1.0, round))}) {
+        faces += "," + Data::ref(face);
+    }
+    const int shell = d.add("CLOSED_SHELL('',(" + faces + "))");
+    d.add("MANIFOLD_SOLID_BREP('notched'," + Data::ref(shell) + ")");
+    return hz::step_text::stepFile(d.text);
+}
+
+/// The volume of @p solid, integrated on its exact faces.
+double volumeOf(const topo::Solid& solid) {
+    return hz::model::MassPropertiesCalculator::compute(solid).volume;
+}
+
+}  // namespace
+
+// A cone's side with a hole that has a corner at the apex. Its loop comes to the apex twice, by the
+// seam and by the hole, and which way round the apex it goes between the two is its sense's to
+// say: read by the window its courses are written in, it came in as the hole's own inside, and the
+// part with the volume of a splinter.
+TEST(StepExact, AHoleAtAConesApexComesInWithTheVolumeItHas) {
+    const auto solids = StepFormat::fromString(notchedCone(), nullptr, nullptr, inMillimetres());
+    ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
+    const topo::Solid& cone = *solids[0];
+    EXPECT_EQ(firstIssue(cone), "");
+    const double volume =
+        2.0 * hz::math::kPi / 3.0 - 1.1 / (2.0 * hz::math::kPi) * hz::math::kPi * 0.25 / 3.0;
+    EXPECT_NEAR(volumeOf(cone), volume, 1e-9);
+    const auto back = writtenAndRead(cone);
+    ASSERT_NE(back, nullptr);
+    expectUnchanged(cone, *back);
+    EXPECT_NEAR(volumeOf(*back), volume, 1e-9);
+}
+
+// What the exact Booleans make of a cone and a bore whose rim touches its apex, goes past it by a
+// hair, or takes the point off: written and read back, each is the body it was.
+TEST(StepExact, ConesCutAtAndBesideTheirApexesComeBackAsTheyWere) {
+    const auto cone = hz::model::exact::makeCone(geo::Frame{}, 5.0, 0.0, 10.0);
+    ASSERT_NE(cone, nullptr);
+    const double resolution = topo::exactTolerance(*cone).linear;
+    for (const double turn : {0.0, 0.7, hz::math::kPi / 2, hz::math::kPi, 4.0}) {
+        for (const double past : {0.0, 10.0, -10.0, 100.0, 1000.0}) {
+            SCOPED_TRACE(std::to_string(turn) + ", " + std::to_string(past));
+            const double off = 3.0 + past * resolution;
+            const auto bore = hz::model::exact::makeCylinder(
+                geo::Frame::fromAxis({off * std::cos(turn), off * std::sin(turn), -20}, {0, 0, 1},
+                                     {0.3, 0.5, 0}),
+                3.0, 40.0);
+            const auto cut =
+                hz::model::exact::combine(*cone, *bore, hz::model::BooleanType::Subtract);
+            ASSERT_EQ(cut.bodies.size(), 1u) << cut.reason;
+            const auto back = writtenAndRead(*cut.bodies[0]);
+            ASSERT_NE(back, nullptr);
+            EXPECT_EQ(firstIssue(*back), "");
+            EXPECT_EQ(back->faceCount(), cut.bodies[0]->faceCount());
+            const double volume = volumeOf(*cut.bodies[0]);
+            ASSERT_GT(volume, 0.0);
+            EXPECT_NEAR(volumeOf(*back), volume, 1e-6 * volume);
+        }
     }
 }
 

@@ -45,6 +45,7 @@ add_library(hz_modeling STATIC
     src/exactboolean/Split.cpp
     src/exactboolean/Classify.cpp
     src/exactboolean/Flush.cpp
+    src/exactboolean/Poles.cpp
     src/exactboolean/Assemble.cpp
     src/ExactBoolean.cpp
     src/IdealMassProperties.cpp

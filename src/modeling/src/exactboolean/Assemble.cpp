@@ -19,11 +19,13 @@
 #include "../ExactMass.h"
 #include "Flush.h"
 #include "Places.h"
+#include "Poles.h"
 #include "Probe.h"
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/IntersectionCurve.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
@@ -178,6 +180,9 @@ private:
         bool ordered = true;  ///< its outer loop is known to be the first, or it has none
         bool bounded = true;  ///< it has one
         bool thin = true;     ///< all of it is too thin to exist
+        bool whole = false;   ///< it is one of a solid's faces as it was, with its seams
+        /// The first one's surface, but for a ball's in a frame of its own (clearOfPoles).
+        std::shared_ptr<const geo::Surface> surface;
         std::string name;
         std::vector<topo::TopologyID> alsoNamed;
     };
@@ -542,6 +547,7 @@ private:
                     // A face as it was keeps its seams, and so its corners twice.
                     const bool whole = regions_[r].region->undivided &&
                                        alone_[at(oneFace_.firstOf(static_cast<int>(r)))];
+                    made.whole = made.whole || whole;
                     if (whole || !partWhereItTouches(loop, made.loops)) {
                         made.loops.push_back(std::move(loop));
                     } else {
@@ -665,6 +671,7 @@ private:
             edge->tolerance = toleranceOf(half.edge);
             edge->topoId = topo::TopologyID::fromTag(kMark + std::to_string(half.edge));
         }
+        for (const int f : faces) faces_[at(f)].surface = surfaceFor(faces_[at(f)]);
         for (const int h : halves) layCourse(halves_[at(h)], *madeOf[h]);
         for (const int f : faces) {
             const Made& made = faces_[at(f)];
@@ -673,7 +680,7 @@ private:
             face->alsoNamed = made.alsoNamed;
             face->shell = shell;
             shell->faces.push_back(face);
-            face->exactSurface = surfaceOf(made);
+            face->exactSurface = made.surface;
             face->reversed = made.reversed;
             face->topoId = topo::TopologyID::fromTag(made.name);
             for (const auto& loop : made.loops) {
@@ -686,7 +693,14 @@ private:
                     face->innerLoops.push_back(wire);
                 }
             }
-            if (!made.ordered) orderLoops(*face);
+            // Where a surface comes to a point a loop through it may wind round or bound a hole, as
+            // its run there is taken; and a ball's loops go round it otherwise when its poles are
+            // elsewhere.
+            const auto kind = made.surface->kind();
+            if (!made.ordered || kind == geo::SurfaceKind::Sphere ||
+                kind == geo::SurfaceKind::Cone || kind == geo::SurfaceKind::Nurbs) {
+                orderLoops(*face, tolerance_);
+            }
         }
         for (std::size_t r = 0; r < regions_.size(); ++r) {
             const int f = faceOfRegion_[r];
@@ -700,14 +714,33 @@ private:
         return part;
     }
 
-    const std::shared_ptr<const geo::Surface>& surfaceOf(const Made& made) const {
-        return domainOf(made.sources.front()).face->exactSurface;
+    /// The surface @p made is to be on.
+    std::shared_ptr<const geo::Surface> surfaceFor(const Made& made) const {
+        const auto& own = domainOf(made.sources.front()).face->exactSurface;
+        const auto* ball = dynamic_cast<const geo::Sphere*>(own.get());
+        if (ball == nullptr || made.whole) return own;
+        std::vector<BallEdge> edges;
+        for (const std::vector<int>& loop : made.loops) {
+            for (const int h : loop) {
+                const Half& half = halves_[at(h)];
+                BallEdge& edge = edges.emplace_back();
+                const LoopSide& side = *half.side;
+                edge.parallel = faceOf(half.region).exactSurface == own &&
+                                isParallel(*side.course, side.from, side.to);
+                const auto [from, to] = rangeOf(half.edge);
+                edge.points = pointsAlong(*curveOf(half.edge), from, to);
+            }
+        }
+        auto turned = clearOfPoles(*ball, edges);
+        return turned != nullptr ? turned : own;
     }
 
     /// Gives @p made, which is @p half, its course on its face: the one it has, or where the face
-    /// has taken in the half's own and lies on another surface, one on that.
+    /// lies on another surface than the half's own (it has taken that in, or is on a ball whose
+    /// poles are elsewhere), one on that.
     void layCourse(const Half& half, topo::HalfEdge& made) const {
-        const auto& surface = surfaceOf(faces_[at(faceOfRegion_[at(half.region)])]);
+        const Made& on = faces_[at(faceOfRegion_[at(half.region)])];
+        const std::shared_ptr<const geo::Surface>& surface = on.surface;
         const topo::Face& own = faceOf(half.region);
         if (own.exactSurface == surface) {
             made.pcurve = half.side->course;
@@ -721,8 +754,13 @@ private:
         const double most = 2.0 * reachOf(tolerance_, toleranceOf(half.edge));
         geo::Pcurve course = courseOn(*surface, *curveOf(half.edge), from, to, tolerance_, most);
         if (!course.problem.empty()) {
-            throw Refusal{"face " + nameOf(own) + " is flush with another whose surface its edges" +
-                          " could not be laid on: " + course.problem};
+            const bool flush = sourceOf(half.region) != on.sources.front();
+            throw Refusal{"face " + nameOf(own) +
+                          (flush
+                               ? " is flush with another whose surface its edges could not be" +
+                                     std::string(" laid on: ")
+                               : ": its edges could not be laid on it with its poles elsewhere: ") +
+                          course.problem};
         }
         made.pcurve = std::move(course.curve);
         made.pcurveStart = course.start;
@@ -768,42 +806,10 @@ private:
         for (const int h : halves) madeOf[h]->origin = vertexOf[seen[h]];
     }
 
-    /// Puts the loop that goes round @p face first, where edges that went have changed its loops.
-    void orderLoops(topo::Face& face) const {
-        const geo::Surface& surface = *face.exactSurface;
-        std::vector<topo::Wire*> wires{face.outerLoop};
-        wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
-        const auto roundIt = [&](const topo::Wire* wire) {
-            if (wire == nullptr) return false;
-            std::vector<const topo::HalfEdge*> ring;
-            const topo::HalfEdge* h = wire->halfEdge;
-            do {
-                ring.push_back(h);
-                h = h->next;
-            } while (h != wire->halfEdge);
-            std::vector<double> allowances;
-            allowances.reserve(ring.size());
-            for (const topo::HalfEdge* k : ring) {
-                allowances.push_back(topo::joinAllowance(*k, tolerance_));
-            }
-            topo::LoopPolygon chain;
-            // One that winds round its surface is an end of it.
-            if (!topo::unwrapLoop(ring, topo::kLoopSamples, surface, topo::uPeriod(surface),
-                                  topo::vPeriod(surface), allowances, chain)) {
-                return true;
-            }
-            return (topo::signedArea(chain) > 0.0) != face.reversed;
-        };
-        const auto first = std::find_if(wires.begin(), wires.end(), roundIt);
-        face.outerLoop = first == wires.end() ? nullptr : *first;
-        if (first != wires.end()) wires.erase(first);
-        wires.erase(std::remove(wires.begin(), wires.end(), nullptr), wires.end());
-        face.innerLoops = std::move(wires);
-    }
-
     void laySeams(Part& part) const {
         topo::Solid& solid = *part.solid;
         const std::size_t count = solid.faces().size();
+        const std::size_t corners = solid.vertices().size();
         for (std::size_t f = 0; f < count; ++f) {
             topo::Face& face = solid.faces()[f];
             const std::size_t before = solid.faces().size();
@@ -814,6 +820,17 @@ private:
                 part.made[&solid.faces()[g]] = part.made[&face];
             }
         }
+        // One more vertex where the body touches itself at a pole is one such too.
+        std::vector<const topo::Vertex*> more;
+        for (std::size_t v = corners; v < solid.vertices().size(); ++v) {
+            const topo::Vertex& corner = solid.vertices()[v];
+            if (std::any_of(part.touching.begin(), part.touching.end(), [&](const auto* other) {
+                    return (other->point - corner.point).lengthSquared() == 0.0;
+                })) {
+                more.push_back(&corner);
+            }
+        }
+        part.touching.insert(more.begin(), more.end());
         // Which edge each part of one cut is of, by the name it was given.
         for (topo::Edge& edge : solid.edges()) {
             const std::string& tag = edge.topoId.tag();
@@ -831,7 +848,7 @@ private:
     void mend(Part& part) const {
         auto& vertices = part.solid->vertices();
         for (auto v = vertices.rbegin(); v != vertices.rend(); ++v) {
-            if (part.touching.count(&*v) != 0) continue;
+            if (!v->alive || part.touching.count(&*v) != 0) continue;
             topo::HalfEdge* out = v->halfEdge;
             topo::HalfEdge* on = out->twin->next;
             if (on == out || on->twin->next != out || on->edge == out->edge) continue;
@@ -909,6 +926,21 @@ private:
         return Course{std::move(fitted.curve), fitted.start, fitted.end, fitted.deviation};
     }
 
+    /// Moves @p course, which starts where @p was does, by whole periods to where that one's is: a
+    /// loop through a pole has its place there. False where it cannot be moved.
+    static bool layWhere(const topo::HalfEdge& was, Course& course) {
+        const geo::Surface& surface = *was.face->exactSurface;
+        const Vec2 off =
+            was.pcurve->evaluate(was.pcurveStart) - course.curve->evaluate(course.from);
+        const auto whole = [](double x, double period) {
+            return period > 0.0 ? std::round(x / period) * period : 0.0;
+        };
+        const Vec2 by(whole(off.x, topo::uPeriod(surface)), whole(off.y, topo::vPeriod(surface)));
+        if (by.x == 0.0 && by.y == 0.0) return true;
+        course.curve = geo::shiftedPcurve(*course.curve, by);
+        return course.curve != nullptr;
+    }
+
     /// The stretch @p in and then @p on make, which leaves the vertex it comes to: of the curve
     /// they are both on, or of one made of the two they are on, where each ends there. Nothing
     /// where it is no one stretch.
@@ -968,9 +1000,11 @@ private:
         const double last = run->to;
         topo::HalfEdge& back = *in.twin;
         topo::HalfEdge& backOn = *on.twin;
-        const auto course = courseOf(in, on, *run->curve, first, last);
-        const auto courseBack = courseOf(backOn, back, *run->curve, last, first);
-        if (!course || !courseBack) return;
+        auto course = courseOf(in, on, *run->curve, first, last);
+        auto courseBack = courseOf(backOn, back, *run->curve, last, first);
+        if (!course || !courseBack || !layWhere(in, *course) || !layWhere(backOn, *courseBack)) {
+            return;
+        }
 
         topo::Vertex* gone = on.origin;
         topo::Vertex* far = backOn.origin;
@@ -1313,6 +1347,40 @@ Assembled assemble(const Operand& a, const Operand& b, const Imprint& imprint,
         out.problem = std::string("the faces could not be joined: ") + e.what();
     }
     return out;
+}
+
+void orderLoops(topo::Face& face, const math::ModelTolerance& tolerance) {
+    const geo::Surface& surface = *face.exactSurface;
+    std::vector<topo::Wire*> wires{face.outerLoop};
+    wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
+    const auto roundIt = [&](const topo::Wire* wire) {
+        if (wire == nullptr) return false;
+        std::vector<const topo::HalfEdge*> ring;
+        const topo::HalfEdge* h = wire->halfEdge;
+        do {
+            ring.push_back(h);
+            h = h->next;
+        } while (h != wire->halfEdge);
+        std::vector<double> allowances;
+        allowances.reserve(ring.size());
+        for (const topo::HalfEdge* k : ring) {
+            allowances.push_back(topo::joinAllowance(*k, tolerance));
+        }
+        topo::LoopPolygon chain;
+        // One that winds round its surface is an end of it. One through both its poles bounds what
+        // is on either side of it: the face's, if it can.
+        if (!topo::unwrapLoop(ring, topo::kLoopSamples, surface, topo::uPeriod(surface),
+                              topo::vPeriod(surface), allowances, chain,
+                              topo::loopSense(face, true))) {
+            return true;
+        }
+        return (topo::signedArea(chain) > 0.0) != face.reversed;
+    };
+    const auto first = std::find_if(wires.begin(), wires.end(), roundIt);
+    face.outerLoop = first == wires.end() ? nullptr : *first;
+    if (first != wires.end()) wires.erase(first);
+    wires.erase(std::remove(wires.begin(), wires.end(), nullptr), wires.end());
+    face.innerLoops = std::move(wires);
 }
 
 void append(topo::Solid& to, const topo::Solid& from) {
