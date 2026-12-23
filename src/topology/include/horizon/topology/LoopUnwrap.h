@@ -39,6 +39,19 @@ struct LoopSegment {
     /// Where it is the last of its half-edge: how far, in (u, v), its end and the start of the
     /// next one may be from one another and still be one corner.
     double join = 0.0;
+    /// What the curve's u and v are multiplied by before they are shifted: 1 but where a loop is
+    /// laid out in lengths (the validator's LoopChart).
+    math::Vec2 scale{1.0, 1.0};
+
+    /// Where it is at the curve's parameter @p t, and which way it runs there.
+    math::Vec2 at(double t) const {
+        const math::Vec2 p = curve->evaluate(t);
+        return math::Vec2(p.x * scale.x, p.y * scale.y) + shift;
+    }
+    math::Vec2 wayAt(double t) const {
+        const math::Vec2 d = curve->derivative(t, 1);
+        return {d.x * scale.x, d.y * scale.y};
+    }
 };
 
 /// A loop as a closed run of chords, continuous in unwrapped (u, v).

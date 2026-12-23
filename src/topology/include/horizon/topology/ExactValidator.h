@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -43,8 +44,9 @@ struct ExactIssue {
 /// topo::exactTolerance(solid) (horizon/topology/ExactTolerance.h): the validator then lays the
 /// loops out in parameter space exactly as the mesher does. That is not a promise that the mesher
 /// succeeds: it has a triangle cap and a refinement limit, and loops touching at one point pass
-/// here but are reported by the mesher.
-std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelTolerance& tolerance);
+/// here but are reported by the mesher. Once @p cancelled is set it stops, with what it has found.
+std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelTolerance& tolerance,
+                                      const std::atomic<bool>* cancelled = nullptr);
 
 /// The distances validateExact measures on a half-edge's pcurve and compares with its edge's
 /// tolerance.

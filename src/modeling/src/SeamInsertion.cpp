@@ -1824,7 +1824,8 @@ bool spansMoreThanAPeriod(const Loop& loop, const geo::Surface& s, int dir) {
     return speed > 0.0 && hi - lo > period + allowance / speed;
 }
 
-/// Whether @p loop, moved by some whole periods, lies in the region @p around goes round.
+/// Whether @p loop, moved by some whole periods, lies in the region @p around goes round. Most of a
+/// few points of it say so: a hole may touch the edge of the region it is in, or of the one beside.
 bool liesIn(const Loop& loop, const Loop& around, const geo::Surface& s) {
     std::vector<Vec2> corners;
     for (std::size_t i = 0; i < around.chain.size(); ++i) {
@@ -1833,9 +1834,8 @@ bool liesIn(const Loop& loop, const Loop& around, const geo::Surface& s) {
         const Vec2& next = around.chain[(i + 1) % around.chain.size()].a;
         if (end.x != next.x || end.y != next.y) corners.push_back(end);
     }
-    const Vec2 p = loop.chain.front().a;
-    // Every copy of the point within the region's span.
-    const auto copies = [&](int dir) {
+    // Every copy of a point within the region's span.
+    const auto copies = [&](const Vec2& p, int dir) {
         const double period = periodOf(s, dir);
         const double x = coord(p, dir);
         if (!(period > 0.0)) return std::vector<double>{x};
@@ -1846,12 +1846,23 @@ bool liesIn(const Loop& loop, const Loop& around, const geo::Surface& s) {
         }
         return all;
     };
-    for (const double u : copies(0)) {
-        for (const double v : copies(1)) {
-            if (math::classifyPoint(corners, {u, v}) == math::Containment::Inside) return true;
+    const auto isIn = [&](const Vec2& p) {
+        const std::vector<double> all = copies(p, 1);
+        for (const double u : copies(p, 0)) {
+            if (std::any_of(all.begin(), all.end(), [&](double v) {
+                    return math::classifyPoint(corners, {u, v}) == math::Containment::Inside;
+                })) {
+                return true;
+            }
         }
+        return false;
+    };
+    constexpr std::size_t kPoints = 5;
+    std::size_t in = 0;
+    for (std::size_t k = 0; k < kPoints; ++k) {
+        in += isIn(loop.chain[k * loop.chain.size() / kPoints].a) ? 1 : 0;
     }
-    return false;
+    return 2 * in > kPoints;
 }
 
 /// Cuts @p face, whose loop spans more than a period in parameter @p dir (a band whose loops

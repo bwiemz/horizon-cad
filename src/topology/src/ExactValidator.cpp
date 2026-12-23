@@ -464,17 +464,6 @@ struct Checker {
         LoopPolygon poly;
     };
 
-    /// A parametric tolerance on @p s at a point: the model tolerance over the larger of the
-    /// surface's derivative magnitudes there, so it is a distance on the surface whichever way
-    /// the point is displaced.
-    detail::UvTolerance uvTolerance(const geo::Surface& s) const {
-        return [&s, this](const Vec2& p) {
-            const auto d = s.derivatives(p.x, p.y);
-            const double speed = std::max(d.du.length(), d.dv.length());
-            return speed > 0.0 ? tol.linear / speed : std::numeric_limits<double>::infinity();
-        };
-    }
-
     /// True when two (u, v) points are the same point of the surface within @p allowance
     /// (a distance): each parameter difference, taken modulo the period on a periodic axis,
     /// times the surface's derivative magnitude along it. Where that derivative vanishes (a
@@ -552,7 +541,9 @@ struct Checker {
             report(ExactIssueKind::LoopWrongOrientation, &f, w->halfEdge->edge,
                    "loop has signed area " + num(area) + " in (u, v)");
         }
-        if (detail::LoopIndex(info.poly).selfIntersects(uvTolerance(s))) {
+        const detail::LoopChart chart(s, {&info.poly});
+        const LoopPolygon laidOut = chart.inLengths(info.poly);
+        if (detail::LoopIndex(laidOut).selfIntersects(chart.tolerance(tol.linear))) {
             report(ExactIssueKind::LoopSelfIntersects, &f, w->halfEdge->edge,
                    "loop crosses itself");
         }
@@ -561,7 +552,6 @@ struct Checker {
 
     void checkLoopRelations(const Face& f, std::vector<LoopInfo>& loops) {
         const geo::Surface& surface = *f.exactSurface;
-        const auto uvTol = uvTolerance(surface);
         // Each loop was unwrapped from its own first pcurve, so a loop may sit a period away
         // from the others: bring them into the window of the first usable one (the outer loop
         // when it is) before comparing, so that a broken outer loop hides nothing between
@@ -577,13 +567,21 @@ struct Checker {
             if (!j->usable || j == ref) continue;
             alignLoop(j->poly, ref->poly, uPeriod(surface), vPeriod(surface));
         }
-        // Each usable loop indexed once, for the pairs below.
+        std::vector<const LoopPolygon*> usable;
+        for (const LoopInfo& loop : loops) {
+            if (loop.usable) usable.push_back(&loop.poly);
+        }
+        const detail::LoopChart chart(surface, usable);
+        const detail::UvTolerance uvTol = chart.tolerance(tol.linear);
+        // Each usable loop laid out and indexed once, for the pairs below.
+        std::vector<LoopPolygon> laidOut(loops.size());
         std::vector<std::unique_ptr<detail::LoopIndex>> index(loops.size());
         std::vector<std::size_t> holes;
         std::vector<detail::UvExtent> extents;
         for (std::size_t k = 0; k < loops.size(); ++k) {
             if (!loops[k].usable) continue;
-            index[k] = std::make_unique<detail::LoopIndex>(loops[k].poly);
+            laidOut[k] = chart.inLengths(loops[k].poly);
+            index[k] = std::make_unique<detail::LoopIndex>(laidOut[k]);
             if (k == 0) continue;
             holes.push_back(k);
             extents.push_back(index[k]->extent());
@@ -594,7 +592,7 @@ struct Checker {
             for (const std::size_t j : holes) {
                 if (index[0]->crosses(*index[j], uvTol)) {
                     found[{0, j}] = {ExactIssueKind::LoopsCross, "two loops of the face cross"};
-                } else if (anySample(loops[j].poly, math::Containment::Outside, *index[0], uvTol)) {
+                } else if (anySample(laidOut[j], math::Containment::Outside, *index[0], uvTol)) {
                     found[{0, j}] = {ExactIssueKind::HoleOutsideOuterLoop,
                                      "inner loop lies outside the outer loop"};
                 }
@@ -607,8 +605,8 @@ struct Checker {
             const std::size_t j = holes[two];
             if (index[i]->crosses(*index[j], uvTol)) {
                 found[{i, j}] = {ExactIssueKind::LoopsCross, "two loops of the face cross"};
-            } else if (anySample(loops[j].poly, math::Containment::Inside, *index[i], uvTol) ||
-                       anySample(loops[i].poly, math::Containment::Inside, *index[j], uvTol)) {
+            } else if (anySample(laidOut[j], math::Containment::Inside, *index[i], uvTol) ||
+                       anySample(laidOut[i], math::Containment::Inside, *index[j], uvTol)) {
                 found[{i, j}] = {ExactIssueKind::HoleInsideHole,
                                  "inner loops " + std::to_string(i - 1) + " and " +
                                      std::to_string(j - 1) + " lie one inside the other"};
@@ -630,12 +628,18 @@ struct Checker {
 
 }  // namespace
 
-std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelTolerance& tolerance) {
+std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelTolerance& tolerance,
+                                      const std::atomic<bool>* cancelled) {
+    const auto stop = [cancelled] {
+        return cancelled != nullptr && cancelled->load(std::memory_order_relaxed);
+    };
     Checker c{solid, tolerance, {}};
     for (const Edge& e : solid.edges()) {
+        if (stop()) break;
         if (e.alive && e.halfEdge && e.halfEdge->twin) c.checkEdge(e);
     }
     for (const Face& f : solid.faces()) {
+        if (stop()) break;
         if (f.alive) c.checkFace(f);
     }
     std::vector<ExactIssue> out = std::move(c.issues);

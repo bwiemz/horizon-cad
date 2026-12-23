@@ -22,6 +22,27 @@ namespace hz::topo::detail {
 /// given point.
 using UvTolerance = std::function<double(const math::Vec2&)>;
 
+/// The loops of a face laid out in lengths: u and v each multiplied by the most a point of the
+/// surface goes for it, anywhere along them. Raw, a radian of a wide cylinder's u is as much as a
+/// millimetre of its v, and no one distance is the tolerance both ways.
+class LoopChart {
+public:
+    /// The chart for @p loops, unwrapped on @p surface, which must outlive it and what it gives.
+    LoopChart(const geo::Surface& surface, const std::vector<const LoopPolygon*>& loops);
+
+    /// @p loop in the chart. a and b are the curves' own points there, to rounding.
+    LoopPolygon inLengths(const LoopPolygon& loop) const;
+
+    /// The model tolerance @p linear at a point of the chart: over how far the surface goes there
+    /// for either coordinate, the more, so that it is a distance on the surface whichever way a
+    /// point is displaced.
+    UvTolerance tolerance(double linear) const;
+
+private:
+    const geo::Surface& surface_;
+    math::Vec2 scale_{1.0, 1.0};
+};
+
 /// A chord of a loop with the curve it stands for; or, with no curve, the straight way from one
 /// chord's end to the next one's start (a rounding, or a run along a pole or an apex).
 struct Stretch {

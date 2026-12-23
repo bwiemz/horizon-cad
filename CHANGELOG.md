@@ -19,6 +19,13 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Wide round faces and parts far from the origin.** The check that an exact
+  part is sound could take the edge of a wide round face, from about 100 mm in
+  radius up, for one that crosses itself, and the part was then left out of an
+  import. The volume of an exact part a kilometre from the origin was good to
+  fewer digits than the same part's at it, and could be given up; it now
+  measures the same. A curved face with a hole that touches its border is
+  opened in the right place.
 - **A file with an absurdly large coordinate is read the same everywhere.** A
   point more than some 10¹² mm out, as a damaged STEP file can hold, overflowed
   the count that corners are joined by, and what came of it was up to the

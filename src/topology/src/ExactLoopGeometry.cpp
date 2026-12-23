@@ -42,7 +42,7 @@ bool chordsCross(const LoopSegment& s, const LoopSegment& t) {
 Stretch stretchOf(const LoopSegment& chord, const Vec2& middle) {
     constexpr double kMore = 1.25;  // than at the places looked at, elsewhere
     const auto along = [&](double part) {
-        return chord.curve->evaluate(chord.t0 + part * (chord.t1 - chord.t0)) + chord.shift;
+        return chord.at(chord.t0 + part * (chord.t1 - chord.t0));
     };
     Stretch s{chord, {along(0.25), middle, along(0.75)}, 0.0};
     for (const Vec2& p : s.at) {
@@ -54,7 +54,7 @@ Stretch stretchOf(const LoopSegment& chord, const Vec2& middle) {
 }
 
 Stretch stretchOf(const LoopSegment& chord) {
-    return stretchOf(chord, chord.curve->evaluate(0.5 * (chord.t0 + chord.t1)) + chord.shift);
+    return stretchOf(chord, chord.at(0.5 * (chord.t0 + chord.t1)));
 }
 
 /// Whether the curves of @p s and @p t cannot come within @p touch of one another: their chords are
@@ -146,7 +146,7 @@ double parameterBeside(const LoopSegment& s, const Vec2& point, double near) {
     Vec2 to = s.b;
     for (int i = 0; i < kHalvings && (to - from).length() > near; ++i) {
         const double mid = 0.5 * (before + after);
-        const Vec2 here = s.curve->evaluate(mid) + s.shift;
+        const Vec2 here = s.at(mid);
         const bool isBefore = (here - point).dot(along) < 0.0;
         (isBefore ? before : after) = mid;
         (isBefore ? from : to) = here;
@@ -226,10 +226,21 @@ private:
     static constexpr int kLooksEach = 1 << 14;   ///< at pairs of stretches, for each two chords
     static constexpr int kLooksInAll = 1 << 20;  ///< and for all
 
-    static bool samePlace(const Vec2& a, const Vec2& b) { return a.x == b.x && a.y == b.y; }
+    /// Whether a chord that starts at @p b goes on from one that ends at @p a: a circle comes back
+    /// to its start but for a rounding.
+    bool samePlace(const Vec2& a, const Vec2& b) const {
+        return (a.x == b.x && a.y == b.y) || (b - a).length() <= 1e-3 * tol_(a);
+    }
 
-    /// Whether @p t follows @p s the same way on, with no corner sharper than square between them.
-    static bool goOn(const Stretch& s, const Stretch& t) {
+    /// Whether @p t follows @p s the same way on, with no corner sharper than square between them;
+    /// of two straight ones, which meet nowhere else, than half as sharp again.
+    bool goOn(const Stretch& s, const Stretch& t) const {
+        const double tolerance = tol_(t.chord.a);
+        if (s.band <= tolerance && t.band <= tolerance) {
+            const Vec2 one = s.chord.b - s.chord.a;
+            const Vec2 two = t.chord.b - t.chord.a;
+            return one.dot(two) > -0.5 * one.length() * two.length();
+        }
         if (!((s.chord.b - s.at[2]).dot(t.at[0] - t.chord.a) > 0.0)) return false;
         const Vec2 way = t.chord.b - s.chord.a;
         const auto along = [&](const Stretch& x) {
@@ -356,8 +367,8 @@ private:
         const LoopSegment& s = loop[static_cast<std::size_t>(part.from) % loop.size()];
         const double along = 0.5 * (part.from + part.to) - std::floor(part.from);
         const double t = s.t0 + along * (s.t1 - s.t0);
-        const Vec2 at = s.curve->evaluate(t) + s.shift;
-        const Vec2 way = s.curve->derivative(t, 1);
+        const Vec2 at = s.at(t);
+        const Vec2 way = s.wayAt(t);
         const double tolerance = tol_(at);
         const Vec2 aside = Vec2(-way.y, way.x) * (kBeside * tolerance / way.length());
         return isCrossed(at + aside, kPointClear * tolerance) ||
@@ -418,7 +429,51 @@ UvExtent boxOfTouch(const Stretch& s, const UvTolerance& tolerance) {
 constexpr std::size_t kMaxBuckets = 1024;
 constexpr std::size_t kEntriesPerStretch = 16;
 
+/// How far a point of a surface goes, at the most, for how far it goes in a chart of @p scale, its
+/// derivatives there being @p d.
+double speedIn(const geo::SurfaceDerivatives& d, const Vec2& scale) {
+    return std::max(d.du.length() / scale.x, d.dv.length() / scale.y);
+}
+
 }  // namespace
+
+LoopChart::LoopChart(const geo::Surface& surface, const std::vector<const LoopPolygon*>& loops)
+    : surface_(surface) {
+    if (surface.kind() == geo::SurfaceKind::Plane) return;
+    Vec2 most;
+    for (const LoopPolygon* loop : loops) {
+        for (const LoopSegment& s : *loop) {
+            const geo::SurfaceDerivatives d = surface.derivatives(s.a.x, s.a.y);
+            most = {std::max(most.x, d.du.length()), std::max(most.y, d.dv.length())};
+        }
+    }
+    if (most.x > 0.0 && std::isfinite(most.x)) scale_.x = most.x;
+    if (most.y > 0.0 && std::isfinite(most.y)) scale_.y = most.y;
+}
+
+LoopPolygon LoopChart::inLengths(const LoopPolygon& loop) const {
+    const auto scaled = [this](const Vec2& p) { return Vec2(p.x * scale_.x, p.y * scale_.y); };
+    LoopPolygon out = loop;
+    for (LoopSegment& s : out) {
+        if (s.join > 0.0) {
+            const geo::SurfaceDerivatives d = surface_.derivatives(s.b.x, s.b.y);
+            const double speed = speedIn(d, scale_);
+            if (speed > 0.0) s.join *= speedIn(d, {1.0, 1.0}) / speed;
+        }
+        s.scale = scale_;
+        s.shift = scaled(s.shift);
+        s.a = scaled(s.a);
+        s.b = scaled(s.b);
+    }
+    return out;
+}
+
+UvTolerance LoopChart::tolerance(double linear) const {
+    return [surface = &surface_, scale = scale_, linear](const Vec2& p) {
+        const double speed = speedIn(surface->derivatives(p.x / scale.x, p.y / scale.y), scale);
+        return speed > 0.0 ? linear / speed : std::numeric_limits<double>::infinity();
+    };
+}
 
 LoopIndex::LoopIndex(const LoopPolygon& loop) : loop_(loop) {
     const std::size_t n = loop.size();

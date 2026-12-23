@@ -1163,6 +1163,44 @@ TEST(ExactMass, ItsEstimateIsHonest) {
     EXPECT_LT(most, 1e-9);
 }
 
+// A solid far from the origin measures as it does at it, and settles: there a point is rounded by a
+// ten-millionth of a millimetre and more, and what it was measured to was coarser by far.
+TEST(ExactMass, FarFromTheOriginItMeasuresTheSame) {
+    std::mt19937 rng(2654);
+    int fitted = 0;
+    for (int turn = 0; turn < 40; ++turn) {
+        SCOPED_TRACE(turn);
+        const auto one =
+            hz::boolean_cases::randomPrimitive(rng, static_cast<unsigned>(turn), 10, 4);
+        const auto two =
+            hz::boolean_cases::randomPrimitive(rng, static_cast<unsigned>(rng()), 10, 4);
+        const auto made = hz::model::exact::combine(*one, *two, hz::model::BooleanType::Union);
+        ASSERT_FALSE(made.bodies.empty()) << made.reason;
+        const auto away = hz::boolean_cases::randomDirection(rng) * 1e6;
+        for (const topo::Solid* solid : {one.get(), made.bodies.front().get()}) {
+            const auto near = hz::model::detail::measureExact(*solid, nullptr, nullptr);
+            ASSERT_TRUE(near.properties.valid) << near.properties.problem;
+            const auto moved =
+                hz::model::Pattern::transformed(*solid, hz::math::Mat4::translation(away));
+            ASSERT_NE(moved, nullptr);
+            const auto far = hz::model::detail::measureExact(*moved, nullptr, nullptr);
+            ASSERT_TRUE(far.properties.valid) << far.properties.problem;
+            EXPECT_EQ(far.note, "");
+            // The points themselves have moved by their rounding there.
+            const double within = 1e-9 + near.estimatedError + far.estimatedError;
+            expectRelative(far.properties.volume, near.properties.volume, within, "volume");
+            expectRelative(far.properties.surfaceArea, near.properties.surfaceArea, within, "area");
+            EXPECT_LT((far.properties.centerOfMass - near.properties.centerOfMass - away).length(),
+                      1e-8);
+            EXPECT_LT(far.estimatedError, 1e-8);
+            for (const topo::Edge& edge : solid->edges()) {
+                fitted += edge.exactCurve->kind() == geo::CurveKind::Intersection ? 1 : 0;
+            }
+        }
+    }
+    EXPECT_GT(fitted, 20);
+}
+
 // A solid's integrals are refined with so much work and no more, whatever its faces would take
 // between them: past it the estimate is what was come to, and says so.
 TEST(ExactMass, StopsAtItsCeiling) {

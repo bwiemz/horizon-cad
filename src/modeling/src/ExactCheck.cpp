@@ -115,7 +115,7 @@ std::vector<std::size_t> shellsInsideOut(const topo::Solid& solid, const std::ve
 std::vector<topo::ExactIssue> checkExact(const topo::Solid& solid,
                                          const math::ModelTolerance& tolerance,
                                          const std::atomic<bool>* cancelled) {
-    std::vector<topo::ExactIssue> issues = topo::validateExact(solid, tolerance);
+    std::vector<topo::ExactIssue> issues = topo::validateExact(solid, tolerance, cancelled);
     if (!issues.empty()) return issues;
     const std::vector<std::optional<bool>> roles = voidsOf(solid, tolerance, cancelled);
     std::vector<bool> voids;
