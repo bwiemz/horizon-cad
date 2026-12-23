@@ -109,6 +109,13 @@ struct Work {
 };
 constexpr int kMaxHalvings = 48;
 
+/// Where two surfaces all but touch, where they meet is lost in rounding: by up to what an edge
+/// that is a fit of it was fitted within, whichever way at each point, and no refining finds it.
+/// So a stretch of such an edge is halved this often without its error falling to a quarter, where
+/// that error is no more than what lies between the fit and the meeting, and then kept: its error
+/// is its share of the estimate.
+constexpr int kMaxIdle = 4;
+
 /// An unwrapped loop lies within one period of its surface; a parameter this many periods from
 /// its loop's start is no loop of the face, and is not integrated.
 constexpr double kMaxPeriods = 4.0;
@@ -416,10 +423,20 @@ struct Span {
     double t0 = 0.0;
     double t1 = 0.0;
     int halvings = 0;
+    int idle = 0;  ///< those of them that gained little on an error of its strip's size
     Terms value{};
     Terms error{};
     Terms magnitude{};  ///< the integral of the absolute value
+    Terms strip{};      ///< that of its strip alone (Strip)
     double worst = 0.0;
+
+    /// Whether its error is no more than what its strip comes to.
+    bool ofTheStrip() const {
+        for (std::size_t k = 0; k < kTerms; ++k) {
+            if (!(error[k] <= strip[k])) return false;
+        }
+        return true;
+    }
 };
 
 /// A point of an edge's course on the surface.
@@ -1240,6 +1257,8 @@ private:
             f[j].fill(0.0);
             if (stretch.meeting != nullptr) {
                 surface_.stripTerms(strip.point, strip.area, strip.normal, f[j]);
+                const double weight = kKronrodWeights[std::min(j, 14 - j)] * std::fabs(half);
+                for (std::size_t k = 0; k < kTerms; ++k) s.strip[k] += weight * std::fabs(f[j][k]);
             }
             if (multiplier == 0.0) continue;
             Terms g{};
@@ -1327,12 +1346,16 @@ private:
         Terms value{};
         Terms error{};
         Terms magnitude{};
+        Terms lost{};  // the part of the error that no refining lessens
         const auto take = [&](Span& s) {
+            const bool idle = s.idle >= kMaxIdle;
             for (std::size_t k = 0; k < kTerms; ++k) {
                 value[k] += s.value[k];
                 error[k] += s.error[k];
                 magnitude[k] += s.magnitude[k];
+                if (idle) lost[k] += s.error[k];
             }
+            if (idle) s.worst = 0.0;
             spans_.push_back(s);
             std::push_heap(spans_.begin(), spans_.end(), worse);
         };
@@ -1358,7 +1381,8 @@ private:
         }
         const auto settled = [&] {
             const double size = *std::max_element(magnitude.begin(), magnitude.end());
-            const double worst = *std::max_element(error.begin(), error.end());
+            double worst = 0.0;
+            for (std::size_t k = 0; k < kTerms; ++k) worst = std::max(worst, error[k] - lost[k]);
             return worst <= (coarse_ ? kCoarseAccuracy : accuracy_) * size;
         };
         std::size_t rounds = 0;
@@ -1404,6 +1428,8 @@ private:
             right.t0 = mid;
             right.t1 = worst.t1;
             if (!measure(left) || !measure(right)) return failed();
+            const bool gained = left.worst + right.worst < 0.25 * worst.worst;
+            left.idle = right.idle = worst.idle + (!gained && worst.ofTheStrip() ? 1 : 0);
             take(left);
             take(right);
         }

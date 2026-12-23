@@ -1095,6 +1095,33 @@ TEST(ExactMass, VivianiToNineDigits) {
     }
 }
 
+// A ring's flat side against a rod's side: from where they touch their edges leave along one
+// another, and the angle between the two falls with the square of the way from there, so that a
+// thousandth of the rod off it where they meet is lost in rounding by a ten-millionth. No halving
+// of the edge settled that.
+TEST(ExactMass, ARingsFlatSideAgainstARod) {
+    std::mt19937 rng(159);
+    for (int k = 0; k < 6; ++k) {
+        SCOPED_TRACE(k);
+        const geo::Frame f = hz::boolean_cases::randomFrame(rng, 1.0);
+        const auto rod = hz::model::exact::makeCylinder(f, 4.0, 3.0);
+        const Vec3 middle = f.origin - f.x * 2.0 - f.y * 3.0 + f.z * 2.0;
+        const auto ring =
+            hz::model::exact::makeTorus(geo::Frame::fromAxis(middle, f.x * -1.0, f.y), 3.0, 2.0);
+        const auto common =
+            measured(hz::model::exact::combine(*rod, *ring, hz::model::BooleanType::Intersect));
+        const auto less =
+            measured(hz::model::exact::combine(*rod, *ring, hz::model::BooleanType::Subtract));
+        ASSERT_TRUE(common.properties.valid) << common.properties.problem;
+        ASSERT_TRUE(less.properties.valid) << less.properties.problem;
+        const double whole = 48.0 * kPi;
+        const double within = common.estimatedError * common.properties.volume +
+                              less.estimatedError * less.properties.volume + 1e-14 * whole;
+        EXPECT_NEAR(common.properties.volume + less.properties.volume, whole, within);
+        EXPECT_LT(within, 1e-8);
+    }
+}
+
 // What a cut leaves and what it takes come to the whole, within what the three say they are off.
 TEST(ExactMass, ItsEstimateIsHonest) {
     const auto measure = [](const topo::Solid& solid) {
