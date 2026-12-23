@@ -1,0 +1,266 @@
+#include "Probe.h"
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <memory>
+#include <sstream>
+
+#include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/curves/Line2D.h"
+#include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/math/BoundingBox.h"
+#include "horizon/math/RobustPredicates.h"
+
+namespace hz::model::exact {
+
+using math::BoundingBox;
+using math::Vec2;
+using math::Vec3;
+
+namespace {
+
+/// How many times a piece of a loop is halved about a point before the point is taken to be on it.
+constexpr int kMaxHalvings = 60;
+
+/// A line that crosses a face at less than this (the sine of the angle) may be running along it.
+constexpr double kGrazing = 1e-6;
+
+/// How far @p point lies from @p edge.
+double distanceTo(const topo::Edge& edge, const Vec3& point) {
+    const geo::Curve3& curve = *edge.exactCurve;
+    const double lo = std::min(edge.curveStart, edge.curveEnd);
+    const double hi = std::max(edge.curveStart, edge.curveEnd);
+    double nearest =
+        std::min((curve.evaluate(lo) - point).length(), (curve.evaluate(hi) - point).length());
+    double t = curve.closestParameter(point);
+    if (curve.periodic()) {
+        const geo::Interval range = curve.range();
+        const double period = range.max - range.min;
+        t += std::ceil((lo - t) / period) * period;
+    }
+    if (t > lo && t < hi) nearest = std::min(nearest, (curve.evaluate(t) - point).length());
+    return nearest;
+}
+
+/// The turns the straight line from @p a to @p b adds round @p p, by the ray from @p p along u:
+/// +1 where it crosses it upward, -1 downward. @p on is set where @p p is on the line.
+int turnsOf(const Vec2& a, const Vec2& b, const Vec2& p, bool& on) {
+    const bool up = a.y <= p.y && b.y > p.y;
+    const bool down = b.y <= p.y && a.y > p.y;
+    if (!up && !down) {
+        // Level with it, a horizontal line may still run through it.
+        if (a.y == p.y && b.y == p.y && std::min(a.x, b.x) <= p.x && p.x <= std::max(a.x, b.x)) {
+            on = true;
+        }
+        return 0;
+    }
+    const int side = math::orient2d(a, b, p);
+    if (side == 0) on = true;
+    if (up) return side > 0 ? 1 : 0;
+    return side < 0 ? -1 : 0;
+}
+
+/// The same of @p piece: of the chord between its ends where @p p is outside its box, for the
+/// piece can then be drawn straight without passing over @p p; else of its halves.
+int turnsOf(const UvPiece& piece, const Vec2& p, int halvings, bool& on) {
+    if (on) return 0;
+    const bool straight =
+        piece.curve == nullptr || dynamic_cast<const geo::Line2D*>(piece.curve) != nullptr;
+    if (straight || !piece.box.holds(p)) return turnsOf(piece.a, piece.b, p, on);
+    const double middle = 0.5 * (piece.t0 + piece.t1);
+    if (halvings == 0 || middle == piece.t0 || middle == piece.t1) {
+        on = true;
+        return 0;
+    }
+    const auto half = [&](double t0, double t1, const Vec2& a, const Vec2& b) {
+        UvPiece part = piece;
+        part.t0 = t0;
+        part.t1 = t1;
+        part.a = a;
+        part.b = b;
+        const ParameterBox own = curveBounds(*piece.curve, t0, t1);
+        part.box = {};
+        part.box.add(own.min + piece.shift);
+        part.box.add(own.max + piece.shift);
+        part.box.add(a);
+        part.box.add(b);
+        return turnsOf(part, p, halvings - 1, on);
+    };
+    const Vec2 at = piece.curve->evaluate(middle) + piece.shift;
+    return half(piece.t0, middle, piece.a, at) + half(middle, piece.t1, at, piece.b);
+}
+
+/// @p x moved by whole periods to at or above @p from.
+double intoWindow(double x, double from, double period) {
+    return period > 0.0 ? x + std::ceil((from - x) / period) * period : x;
+}
+
+/// Whether the line from @p from along @p direction, @p reach long, passes through @p box.
+bool passes(const BoundingBox& box, const Vec3& from, const Vec3& direction, double reach) {
+    double lo = 0.0;
+    double hi = reach;
+    const auto slab = [&](double p, double d, double low, double high) {
+        if (d == 0.0) return p >= low && p <= high;
+        const double a = (low - p) / d;
+        const double b = (high - p) / d;
+        lo = std::max(lo, std::min(a, b));
+        hi = std::min(hi, std::max(a, b));
+        return lo <= hi;
+    };
+    return slab(from.x, direction.x, box.min().x, box.max().x) &&
+           slab(from.y, direction.y, box.min().y, box.max().y) &&
+           slab(from.z, direction.z, box.min().z, box.max().z);
+}
+
+/// What one line said.
+struct Cast {
+    bool clear = false;   ///< it met nothing doubtful
+    int leaves = 0;       ///< how often it leaves the solid, less how often it enters
+    std::string problem;  ///< what the intersection library could not do
+};
+
+Cast castLine(const Operand& operand, const Vec3& point, const Vec3& direction, double reach,
+              const math::ModelTolerance& tolerance) {
+    Cast cast;
+    const geo::LineCurve line(point, direction);
+    for (const FaceDomain& face : operand.faces) {
+        if (!passes(grown(face.bounds, tolerance.linear), point, direction, reach)) continue;
+        const geo::Surface& surface = *face.face->exactSurface;
+        const auto met = geo::intersect::intersect(line, {0.0, reach}, face.face->exactSurface,
+                                                   face.box, tolerance);
+        if (!met.problem.empty()) {
+            cast.problem = "face " + nameOf(*face.face) + ": " + met.problem;
+            return cast;
+        }
+        if (!met.overlaps.empty()) return cast;
+        for (const auto& at : met.points) {
+            const Where where = pointInFace(face, at.uv, tolerance.linear);
+            if (where == Where::Outside) continue;
+            if (where == Where::On || at.contact != geo::intersect::Contact::Crossing) return cast;
+            const double across = surface.normal(at.uv.x, at.uv.y).dot(direction);
+            if (std::abs(across) < kGrazing) return cast;
+            cast.leaves += (across > 0.0) != face.face->reversed ? 1 : -1;
+        }
+    }
+    cast.clear = true;
+    return cast;
+}
+
+/// The face @p point is on: one it is inside of, or else the first it is at the edge of; null
+/// where it is on none.
+const topo::Face* faceAt(const Operand& operand, const Vec3& point,
+                         const math::ModelTolerance& tolerance) {
+    const topo::Face* atEdge = nullptr;
+    BoundingBox here;
+    here.expand(point);
+    std::vector<std::size_t> near = operand.index.query(grown(here, tolerance.linear));
+    std::sort(near.begin(), near.end());
+    for (const std::size_t i : near) {
+        const FaceDomain& face = operand.faces[i];
+        for (const FaceSide& side : face.sides) {
+            const double own = tolerance.effective(side.edge->tolerance);
+            if (atEdge == nullptr && grown(side.bounds, own).contains(point) &&
+                distanceTo(*side.edge, point) <= own) {
+                atEdge = face.face;
+            }
+        }
+        const geo::Surface& surface = *face.face->exactSurface;
+        const Vec2 uv = surface.invert(point);
+        if (!((surface.evaluate(uv.x, uv.y) - point).length() <= tolerance.linear)) continue;
+        const Where where = pointInFace(face, uv, tolerance.linear);
+        if (where == Where::Inside) return face.face;
+        if (where == Where::On && atEdge == nullptr) atEdge = face.face;
+    }
+    return atEdge;
+}
+
+}  // namespace
+
+Where pointInFace(const FaceDomain& face, const Vec2& uv, double tolerance) {
+    const geo::Surface& surface = *face.face->exactSurface;
+    const Vec3 point = surface.evaluate(uv.x, uv.y);
+    for (const FaceSide& side : face.sides) {
+        const double own = std::max(tolerance, side.edge->tolerance);
+        if (!grown(side.bounds, own).contains(point)) continue;
+        if (distanceTo(*side.edge, point) <= own) return Where::On;
+        const topo::HalfEdge* one = side.edge->halfEdge;
+        if (one == nullptr) continue;
+        for (const topo::HalfEdge* h : {one, static_cast<const topo::HalfEdge*>(one->twin)}) {
+            if (h == nullptr || h->origin == nullptr) continue;
+            if ((h->origin->point - point).length() <= std::max(tolerance, h->origin->tolerance)) {
+                return Where::On;
+            }
+        }
+    }
+    const Vec2 p(intoWindow(uv.x, face.box.u.min, topo::uPeriod(surface)),
+                 intoWindow(uv.y, face.box.v.min, topo::vPeriod(surface)));
+    int turns = 0;
+    bool on = false;
+    for (const UvPiece& piece : face.pieces) turns += turnsOf(piece, p, kMaxHalvings, on);
+    if (on) return Where::On;
+    return turns != 0 ? Where::Inside : Where::Outside;
+}
+
+const std::array<Vec3, 16>& probeDirections() {
+    // Spread over a half-space, none along an axis, a diagonal or a simple angle; made unit by one
+    // square root each, which every platform rounds alike.
+    static const std::array<Vec3, 16> directions = [] {
+        std::array<Vec3, 16> made = {
+            Vec3(523, 317, 791),   Vec3(-611, 283, 739),  Vec3(197, -683, 701),
+            Vec3(-149, -521, 839), Vec3(883, 443, 157),   Vec3(-907, 397, 139),
+            Vec3(431, 887, 167),   Vec3(-389, 911, 131),  Vec3(853, -127, 503),
+            Vec3(-821, -211, 529), Vec3(113, 829, 547),   Vec3(-71, 349, 937),
+            Vec3(673, -727, 137),  Vec3(-647, -751, 127), Vec3(293, -109, 953),
+            Vec3(79, -941, 331),
+        };
+        for (Vec3& d : made) d = d * (1.0 / std::sqrt(d.dot(d)));
+        return made;
+    }();
+    return directions;
+}
+
+Probed pointInSolid(const Operand& operand, const Vec3& point,
+                    const math::ModelTolerance& tolerance) {
+    Probed probed;
+    try {
+        if (!isFinite(point)) {
+            probed.problem = "the point is not finite";
+            return probed;
+        }
+        if (!grown(operand.bounds, 2.0 * tolerance.linear).contains(point)) return probed;
+        if (const topo::Face* on = faceAt(operand, point, tolerance)) {
+            probed.where = Where::On;
+            probed.on = on;
+            return probed;
+        }
+        // Past the far side of the solid from anywhere inside its box.
+        const double reach = 1.25 * operand.bounds.diagonal() + 16.0 * tolerance.linear;
+        bool facesIn = false;
+        for (const Vec3& direction : probeDirections()) {
+            ++probed.lines;
+            Cast cast = castLine(operand, point, direction, reach, tolerance);
+            if (!cast.problem.empty()) probed.problem = std::move(cast.problem);
+            if (!cast.clear) continue;
+            if (cast.leaves < 0) {
+                facesIn = true;
+                continue;
+            }
+            probed.problem.clear();
+            probed.where = cast.leaves > 0 ? Where::Inside : Where::Outside;
+            return probed;
+        }
+        std::ostringstream why;
+        why << "it could not be told whether (" << point.x << ", " << point.y << ", " << point.z
+            << ") is inside: "
+            << (facesIn ? "the solid's faces face into it" : "every line from it meets an edge");
+        if (!probed.problem.empty()) why << " (" << probed.problem << ")";
+        probed.problem = why.str();
+    } catch (const std::exception& e) {
+        probed.problem = std::string("it could not be told whether a point is inside: ") + e.what();
+    }
+    return probed;
+}
+
+}  // namespace hz::model::exact

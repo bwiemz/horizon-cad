@@ -1,0 +1,325 @@
+#include "Operand.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <exception>
+#include <utility>
+
+#include "Probe.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
+#include "horizon/geometry/surfaces/NurbsSurface.h"
+#include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/math/Vec3.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/Naming.h"
+#include "horizon/topology/ExactTolerance.h"
+
+namespace hz::model::exact {
+
+using math::BoundingBox;
+using math::Vec2;
+using math::Vec3;
+
+namespace {
+
+/// The most half-edges one loop is followed for.
+constexpr std::size_t kMostHalfEdges = 1'000'000;
+
+/// How far past a surface's range, or a period's width, a loop may lie by rounding, against its
+/// size.
+constexpr double kParameterSlack = 1e-9;
+
+/// A B-spline surface with fewer spans than this along a direction is boxed in that many parts of
+/// it, whose control points stand nearer it than the whole's do.
+constexpr int kPatches = 4;
+
+bool finite(const Vec2& p) {
+    return std::isfinite(p.x) && std::isfinite(p.y);
+}
+
+/// The pieces of @p loop, whose half-edges are @p ring, added to @p domain's.
+void addPieces(const topo::LoopPolygon& loop, FaceDomain& domain) {
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const topo::LoopSegment& chord = loop[i];
+        UvPiece piece;
+        piece.curve = chord.curve;
+        piece.t0 = chord.t0;
+        piece.t1 = chord.t1;
+        piece.shift = chord.shift;
+        piece.a = chord.a;
+        piece.b = chord.b;
+        const ParameterBox own = curveBounds(*chord.curve, chord.t0, chord.t1);
+        piece.box.add(own.min + chord.shift);
+        piece.box.add(own.max + chord.shift);
+        piece.box.add(chord.a);
+        piece.box.add(chord.b);
+        const Vec2 next = loop[(i + 1) % loop.size()].a;
+        domain.pieces.push_back(piece);
+        if (next.x == chord.b.x && next.y == chord.b.y) continue;
+        UvPiece jump;
+        jump.a = chord.b;
+        jump.b = next;
+        jump.box.add(jump.a);
+        jump.box.add(jump.b);
+        domain.pieces.push_back(jump);
+    }
+}
+
+/// @p extent as the window of a face: held to a direction's range where it does not wrap, and to
+/// one period where it does. False where it runs past either by more than rounding.
+bool window(double lo, double hi, const geo::Interval& range, bool periodic, geo::Interval& out) {
+    const double slack = kParameterSlack * std::max(1.0, hi - lo);
+    if (periodic) {
+        const double period = range.max - range.min;
+        if (hi - lo > period + slack) return false;
+        out = {lo, std::min(hi, lo + period)};
+        return true;
+    }
+    if (lo < range.min - slack || hi > range.max + slack) return false;
+    out = {std::max(lo, range.min), std::min(hi, range.max)};
+    return true;
+}
+
+/// Grows @p box by the control points of @p surface over @p uv, in a few parts.
+void addSpline(const geo::NurbsSurface& surface, const geo::intersect::UvBox& uv,
+               BoundingBox& box) {
+    if (!(uv.u.max > uv.u.min) || !(uv.v.max > uv.v.min)) return;
+    const int spansU = surface.controlPointCountU() - surface.degreeU();
+    const int spansV = surface.controlPointCountV() - surface.degreeV();
+    const int partsU = spansU < kPatches ? kPatches : 1;
+    const int partsV = spansV < kPatches ? kPatches : 1;
+    const auto at = [](const geo::Interval& r, int i, int n) {
+        return i == n ? r.max : r.min + (r.max - r.min) * i / n;
+    };
+    for (int i = 0; i < partsU; ++i) {
+        for (int j = 0; j < partsV; ++j) {
+            const auto part = surface.toNurbs(at(uv.u, i, partsU), at(uv.u, i + 1, partsU),
+                                              at(uv.v, j, partsV), at(uv.v, j + 1, partsV));
+            for (const auto& row : part->controlPoints()) {
+                for (const Vec3& p : row) box.expand(p);
+            }
+        }
+    }
+}
+
+/// Grows @p box by where the inside of @p domain, on a sphere or a torus, reaches furthest along
+/// an axis: where the surface's normal lies along it. On a plane, a cylinder and a cone the
+/// furthest points are on the edges: each point of those lies on a straight line of the surface,
+/// and one of the line's two ends within the face is as far.
+void addBulge(const FaceDomain& domain, BoundingBox& box) {
+    const geo::Surface& surface = *domain.face->exactSurface;
+    const auto reaches = [&](const Vec2& uv) {
+        if (pointInFace(domain, uv, 0.0) != Where::Outside)
+            box.expand(surface.evaluate(uv.x, uv.y));
+    };
+    const std::array<Vec3, 6> axes = {Vec3(1, 0, 0),  Vec3(-1, 0, 0), Vec3(0, 1, 0),
+                                      Vec3(0, -1, 0), Vec3(0, 0, 1),  Vec3(0, 0, -1)};
+    if (const auto* sphere = dynamic_cast<const geo::Sphere*>(&surface)) {
+        for (const Vec3& axis : axes) {
+            reaches(surface.invert(sphere->frame().origin + axis * std::abs(sphere->radius())));
+        }
+    } else if (const auto* torus = dynamic_cast<const geo::Torus*>(&surface)) {
+        const geo::Frame& f = torus->frame();
+        for (const Vec3& axis : axes) {
+            const Vec3 d(axis.dot(f.x), axis.dot(f.y), axis.dot(f.z));
+            const double across = std::hypot(d.x, d.y);
+            // Along the torus's own axis a whole circle is as far, and an edge crosses it: a line
+            // across a loop's inside leaves it by its edges.
+            if (across > 0.0) reaches({std::atan2(d.y, d.x), std::atan2(d.z, across)});
+        }
+    }
+}
+
+/// The box around @p domain's face, its loops laid out.
+BoundingBox boundsOfDomain(const FaceDomain& domain) {
+    BoundingBox box;
+    for (const FaceSide& side : domain.sides) box.expand(side.bounds);
+    if (const auto* spline =
+            dynamic_cast<const geo::NurbsSurface*>(domain.face->exactSurface.get())) {
+        addSpline(*spline, domain.box, box);
+    } else {
+        addBulge(domain, box);
+    }
+    return box;
+}
+
+/// The edges of @p ring, a seam once, added to @p sides with their boxes; false where one is not
+/// finite.
+bool addSides(const std::vector<const topo::HalfEdge*>& ring, std::vector<FaceSide>& sides) {
+    for (const topo::HalfEdge* h : ring) {
+        const topo::Edge* edge = h->edge;
+        // A seam is walked twice, once each way.
+        if (h->twin != nullptr && h->twin->face == h->face && edge->halfEdge != h) continue;
+        BoundingBox bounds = curveBounds(*edge->exactCurve, edge->curveStart, edge->curveEnd);
+        if (!bounds.isValid()) return false;
+        double own = edge->tolerance;
+        for (const topo::Vertex* end : {h->origin, h->next->origin}) {
+            if (!isFinite(end->point)) return false;
+            bounds.expand(end->point);
+            own = std::max(own, end->tolerance);
+        }
+        if (!std::isfinite(own)) return false;
+        sides.push_back({edge, grown(bounds, std::max(0.0, own))});
+    }
+    return true;
+}
+
+/// Why @p h cannot be cut; empty when it can.
+std::string problemOf(const topo::HalfEdge& h) {
+    if (h.edge == nullptr || h.origin == nullptr || h.next == nullptr ||
+        h.next->origin == nullptr || h.next->edge == nullptr) {
+        return "a loop of it is broken";
+    }
+    const std::string edge =
+        h.edge->topoId.isValid() ? " " + logicalEdge(h.edge->topoId.tag()) : std::string();
+    if (!h.edge->exactCurve) return "its edge" + edge + " has no exact curve";
+    if (!h.pcurve) return "its edge" + edge + " has no course on it";
+    return {};
+}
+
+}  // namespace
+
+std::string nameOf(const topo::Face& face) {
+    return face.topoId.isValid() ? logicalFace(face.topoId.tag())
+                                 : "number " + std::to_string(face.id);
+}
+
+FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
+                  std::string& problem) {
+    FaceDomain domain;
+    domain.face = &face;
+    const auto refuse = [&](const std::string& why) {
+        problem = "face " + nameOf(face) + ": " + why;
+        return domain;
+    };
+    if (!face.exactSurface) return refuse("it has no exact surface");
+    const geo::Surface& surface = *face.exactSurface;
+    if (const auto* torus = dynamic_cast<const geo::Torus*>(&surface)) {
+        if (!(torus->majorRadius() - std::abs(torus->minorRadius()) > tolerance.linear)) {
+            return refuse("it is a torus whose tube reaches its axis");
+        }
+    }
+    const double periodU = topo::uPeriod(surface);
+    const double periodV = topo::vPeriod(surface);
+    if (face.outerLoop == nullptr) return refuse("it has no loop");
+    std::vector<const topo::Wire*> wires{face.outerLoop};
+    wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
+    for (const topo::Wire* wire : wires) {
+        const bool outer = wire == face.outerLoop;
+        std::vector<const topo::HalfEdge*> ring;
+        if (wire == nullptr || wire->halfEdge == nullptr ||
+            !topo::loopHalfEdges(face, *wire, kMostHalfEdges, ring)) {
+            return refuse("a loop of it is broken");
+        }
+        std::vector<double> allowances;
+        allowances.reserve(ring.size());
+        for (const topo::HalfEdge* h : ring) {
+            const std::string why = problemOf(*h);
+            if (!why.empty()) return refuse(why);
+            allowances.push_back(topo::joinAllowance(*h, tolerance));
+        }
+        if (!addSides(ring, domain.sides)) return refuse("an edge of it is not finite");
+        topo::LoopPolygon loop;
+        if (!topo::unwrapLoop(ring, topo::kLoopSamples, surface, periodU, periodV, allowances, loop,
+                              topo::loopSense(face, outer))) {
+            return refuse("a loop of it closes only after winding round its surface");
+        }
+        if (!std::all_of(loop.begin(), loop.end(), [](const topo::LoopSegment& s) {
+                return finite(s.a) && finite(s.b) && std::isfinite(s.t0) && std::isfinite(s.t1);
+            })) {
+            return refuse("an edge's course on it is not finite");
+        }
+        if (!outer) topo::alignLoop(loop, domain.loops.front(), periodU, periodV);
+        addPieces(loop, domain);
+        domain.loops.push_back(std::move(loop));
+    }
+    ParameterBox extent;
+    for (const UvPiece& piece : domain.pieces) extent.add(piece.box);
+    if (!finite(extent.min) || !finite(extent.max)) {
+        return refuse("an edge's course on it is not finite");
+    }
+    if (!window(extent.min.x, extent.max.x, surface.uRange(), surface.periodicU(), domain.box.u) ||
+        !window(extent.min.y, extent.max.y, surface.vRange(), surface.periodicV(), domain.box.v)) {
+        return refuse("a loop of it runs past the end of its surface or more than once round it");
+    }
+    domain.bounds = boundsOfDomain(domain);
+    if (!isFinite(domain.bounds)) return refuse("its surface is not finite");
+    return domain;
+}
+
+Operand prepare(const topo::Solid& solid, const math::ModelTolerance& tolerance) {
+    Operand operand;
+    operand.solid = &solid;
+    try {
+        std::vector<std::pair<std::size_t, BoundingBox>> entries;
+        for (const topo::Face& face : solid.faces()) {
+            if (!face.alive) continue;
+            FaceDomain domain = layOut(face, tolerance, operand.problem);
+            if (!operand.problem.empty()) return operand;
+            operand.bounds.expand(domain.bounds);
+            entries.emplace_back(operand.faces.size(), domain.bounds);
+            operand.faces.push_back(std::move(domain));
+        }
+        if (operand.faces.empty()) {
+            operand.problem = "it has no faces";
+            return operand;
+        }
+        operand.index.load(std::move(entries));
+    } catch (const std::exception& e) {
+        operand.problem = std::string("it could not be read: ") + e.what();
+    }
+    return operand;
+}
+
+BoundingBox boundsOf(const topo::Face& face) {
+    BoundingBox box;
+    try {
+        if (face.exactSurface) {
+            std::string problem;
+            // The tolerance only joins the loop's ends here: the face's own size gives it.
+            std::vector<const topo::HalfEdge*> ring;
+            BoundingBox rough;
+            if (face.outerLoop != nullptr &&
+                topo::loopHalfEdges(face, *face.outerLoop, kMostHalfEdges, ring)) {
+                for (const topo::HalfEdge* h : ring) {
+                    if (h->origin != nullptr) rough.expand(h->origin->point);
+                    if (h->edge == nullptr || !h->edge->exactCurve) continue;
+                    rough.expand(
+                        curveBounds(*h->edge->exactCurve, h->edge->curveStart, h->edge->curveEnd));
+                }
+            }
+            const FaceDomain domain =
+                layOut(face, math::ModelTolerance::forExtent(rough.diagonal()), problem);
+            return problem.empty() ? domain.bounds : BoundingBox();
+        }
+        std::vector<const topo::Wire*> wires{face.outerLoop};
+        for (const topo::Wire* wire : wires) {
+            std::vector<const topo::HalfEdge*> ring;
+            if (wire == nullptr || wire->halfEdge == nullptr ||
+                !topo::loopHalfEdges(face, *wire, kMostHalfEdges, ring)) {
+                return {};
+            }
+            for (const topo::HalfEdge* h : ring) {
+                if (h->origin == nullptr || !isFinite(h->origin->point)) return {};
+                box.expand(h->origin->point);
+            }
+        }
+    } catch (const std::exception&) {
+        return {};
+    }
+    return box;
+}
+
+BoundingBox boundsOf(const topo::Solid& solid) {
+    BoundingBox box;
+    for (const topo::Face& face : solid.faces()) {
+        if (!face.alive) continue;
+        const BoundingBox own = boundsOf(face);
+        if (!own.isValid()) return {};
+        box.expand(own);
+    }
+    return box;
+}
+
+}  // namespace hz::model::exact

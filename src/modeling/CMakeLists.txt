@@ -36,6 +36,9 @@ add_library(hz_modeling STATIC
     src/InterferenceChecker.cpp
     src/MassProperties.cpp
     src/ExactMass.cpp
+    src/exactboolean/Extents.cpp
+    src/exactboolean/Operand.cpp
+    src/exactboolean/Probe.cpp
     src/IdealMassProperties.cpp
     src/Measure.cpp
     src/DrawingProjection.cpp

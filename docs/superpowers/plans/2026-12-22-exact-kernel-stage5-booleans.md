@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Status:** a draft for the owner. Nothing is built until it is approved. The choices that need the owner are at the end, under "Decisions this plan makes", the weightiest first.
+> **Status:** approved by the owner on 2026-12-23, with the four choices at the end ("Decisions this plan makes"). Part 1 is being built; a ticked box is done.
 
 **Goal:** Join, Cut, Intersect, holes, Combine Bodies, patterns and mirror work on a part's true faces. A drilled plate keeps one flat top and one round bore instead of a polygon's. A part made of primitives, extrusions, revolves, holes and patterns stays exact to the end, so its mass, its STEP file, its drawings and its display come from true geometry. A Boolean takes the same time whatever the accuracy asked for.
 
@@ -55,7 +55,7 @@ What that second one means for the features that still read facets can be seen a
 | shell, top open | builds | fails | fails |
 | draft the sides | builds | fails | fails |
 
-So the new facets let three features work that did not. They also break the chamfer, which does not know faces with holes (`ChamferOp` never reads `Face::innerLoops`). That is a regression of stage 3's, on master now and in no list. It can be mended on its own before this stage. If it is not, Task 11 must, or every drilled plate would lose its chamfers.
+So the new facets let three features work that did not. They also break the chamfer, which does not know faces with holes (`ChamferOp` never reads `Face::innerLoops`): a regression of stage 3's that was in no list. It is mended on its own in #258.
 
 ## Global Constraints
 
@@ -136,7 +136,7 @@ So the new facets let three features work that did not. They also break the cham
 ### Task 1: Operands, and whether a point is inside
 
 **Files:**
-- Create: `src/modeling/include/horizon/modeling/ExactBoolean.h`; `src/modeling/src/exactboolean/Operand.{h,cpp}`, `Probe.{h,cpp}`
+- Create: `src/modeling/include/horizon/modeling/ExactBoolean.h`; `src/modeling/src/exactboolean/Extents.{h,cpp}` (boxes around curves), `Operand.{h,cpp}`, `Probe.{h,cpp}`
 - Modify: `src/modeling/CMakeLists.txt`
 - Test: `tests/modeling/test_ExactBooleanProbe.cpp` (new)
 
@@ -168,17 +168,17 @@ So the new facets let three features work that did not. They also break the cham
 - A probe is a line cast through the solid along the first of 16 fixed directions that meets no edge, touches no face and passes no pole within the tolerance, counting crossings. If all 16 do, `problem` says so.
 - `prepare` refuses (with `problem`) a solid with a face, edge or half-edge that has no exact form, and a torus with R ≤ r.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `ExactBooleanProbe.APrimitiveKnowsItsInside`: box, cylinder, cone, frustum, sphere, torus and sphere sector, each in a seeded random frame. 2,000 seeded points each agree with the closed form for that shape, leaving out points within 2 tolerances of the surface.
   - `ExactBooleanProbe.APointOnAFaceIsOn`: 200 points on each face, pushed off by 0 and ±0.5 tolerances, are `On` that face; pushed ±3 tolerances, they are not.
   - `ExactBooleanProbe.ACavityIsOutside`: an exact revolve whose profile has a hole.
   - `ExactBooleanProbe.LinesThroughEdgesAreCastAgain`: a point on a box's axis lines up with edges, corners and a cylinder's seam in several of the fixed directions, and is still right.
   - `ExactBooleanProbe.BoundsHoldTheBulge`: `boundsOf` a cylinder r = 5, h = 10 is 10 × 10 × 10 within 1e-9, and holds 10,000 points of each primitive's surface.
   - `ExactBooleanProbe.ScalesFromAMillimetreToAHundredMetres`: the first test at sizes 1e-3 and 1e5.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
-- [ ] **Step 5: Commit:** `feat(kernel): exact operands and point classification`. Open the draft PR for part 1.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [x] **Step 5: Commit:** `feat(kernel): exact operands and point classification`. Open the draft PR for part 1.
 
 ---
 
@@ -553,7 +553,7 @@ So the new facets let three features work that did not. They also break the cham
   - `FacetExact.EachFeatureAtItsOwnFineness`: a 64-segment pin in a 16-segment rod.
   - `FacetExact.UntouchedFacesAreCutAsBefore`: a face the Boolean left whole has the corners and the facet numbers of its feature's own faceted copy (stage 3's Rulings 44 and 45), for every primitive, extrusion, revolve and hole tool. Any it cannot match is listed, and Task 15 then reports references to it.
   - `FacetExact.WhatStillReadsFacetsWorks`: chamfer, fillet, shell and draft on a plate with a hole, a bracket with a boss, a drilled rod and a plate with 20 holes. Each builds wherever it builds on today's BSP result, and all six rows of the table above but the rim's chamfer build.
-  - `ChamferOp.AFaceKeepsItsHoles`: the chamfer of the holed extrusion that stage 3 broke, with its volume, and the case added to `RegressionSet`.
+  - The chamfer of the holed extrusion that stage 3 broke is mended and pinned already (#258).
 - [ ] **Step 2: Run them, expect failure.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
