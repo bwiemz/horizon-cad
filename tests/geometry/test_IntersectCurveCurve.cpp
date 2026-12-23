@@ -1102,6 +1102,53 @@ TEST(CurveCurve, ATouchingAtARangesEndIsACrossingThere) {
     }
 }
 
+// A line that stops on a circle, aimed at any place inside it: its extension leaves by the far
+// side, and that crossing, past the line's end, is not the line's. Aimed at the centre, the far
+// crossing is the place on the circle farthest from the end, from where no step along the circle
+// leads nearer to it.
+TEST(CurveCurve, ALineThatStopsOnACircleMeetsItOnlyThere) {
+    const ModelTolerance tol;
+    const Frame f = tilted();
+    const double r = 2.0;
+    const CircleCurve circle(f, r);
+    const EllipseCurve ellipse(f, r, r);
+    const std::shared_ptr<const Curve3> net = circle.toNurbs(0.0, kTwoPi);
+    for (int i = 0; i < 24; ++i) {
+        const double angle = kTwoPi * i / 24.0;
+        for (const double off : {0.0, 1e-9, -1e-4, 0.3, -0.9}) {
+            // From outside to the circle at @p angle, along the radius turned by off.
+            const Vec3 end = circle.evaluate(angle);
+            const double way = angle + off;
+            const Vec3 out = f.x * std::cos(way) + f.y * std::sin(way);
+            const LineCurve line(end + out * 3.0, out * -1.0);
+            for (const Curve3* c : {static_cast<const Curve3*>(&circle),
+                                    static_cast<const Curve3*>(&ellipse), net.get()}) {
+                for (const Options& o : {Options{}, generalOnly()}) {
+                    SCOPED_TRACE("angle " + std::to_string(angle) + ", off " + std::to_string(off) +
+                                 ", kind " + std::to_string(static_cast<int>(c->kind())) +
+                                 (o.closedForms ? "" : ", general"));
+                    const Interval turn = c->range();
+                    const auto one = intersect(*c, turn, line, {0.0, 3.0}, tol, o);
+                    ASSERT_EQ(one.problem, "");
+                    ASSERT_EQ(one.points.size(), 1u);
+                    EXPECT_LE((one.points[0].point - end).length(), 1e-9);
+                    EXPECT_LE((c->evaluate(one.points[0].tA) - end).length(), 1e-9);
+                    EXPECT_NEAR(one.points[0].tB, 3.0, 1e-9);
+                    const auto two = intersect(line, {0.0, 3.0}, *c, turn, tol, o);
+                    ASSERT_EQ(two.problem, "");
+                    ASSERT_EQ(two.points.size(), 1u);
+                    EXPECT_NEAR(two.points[0].tA, 3.0, 1e-9);
+                    if (i == 0) {
+                        // At the seam, which is the turn's start.
+                        EXPECT_NEAR(one.points[0].tA, turn.min, 1e-9);
+                        EXPECT_NEAR(two.points[0].tB, turn.min, 1e-9);
+                    }
+                }
+            }
+        }
+    }
+}
+
 TEST(CurveCurve, ATangencyNearACircleSeamIsOnePoint) {
     // A whole circle touched by a line within 1e-12 to 1e-3 of its seam, either side: one point
     // in its range, the same on both paths; crossed there, two.

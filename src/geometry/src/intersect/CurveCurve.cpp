@@ -587,7 +587,25 @@ double Pair::projectOnA(const Vec3& p, double hint) const {
     return nearestOn(c_, p, hint, t0_, t1_, true);
 }
 
+double Pair::placeOnA(const Vec3& p, double hint) const {
+    const double near = projectOnA(p, hint);
+    const double apart = (c_.evaluate(near) - p).length();
+    if (apart <= tol_.linear + separationRounding(near)) return near;
+    // The steps from the hint did not lead to it: they began at the place farthest from it, where
+    // they have no direction, or were held at a closed curve's seam. Then the nearest of all A.
+    double nearest = c_.closestParameter(p);
+    if (c_.periodic()) {
+        const Interval turn = c_.range();
+        const double period = turn.max - turn.min;
+        if (period > 0.0) nearest += period * std::ceil((t0_ - nearest) / period);
+    }
+    nearest = projectOnA(p, nearest);
+    return (c_.evaluate(nearest) - p).length() < apart ? nearest : near;
+}
+
 void Pair::emit(double tA, double tB, Contact contact) {
+    // A whole turn's seam is at its start, on A as on B (place).
+    if (closedTurn() && tA >= t1_ - kNodeMerge * (1.0 + std::abs(t1_))) tA = t0_;
     const Vec3 pa = c_.evaluate(tA);
     const Vec3 pb = b_.evaluate(tB);
     CurveCurvePoint p;
@@ -728,7 +746,7 @@ void Pair::handOff(double tA, double inside, bool atMax, Contact contact) {
     switch (end.decide(inside, atMax, r)) {
         case EndOfRange::Outcome::Decided: {
             const double tB = std::clamp(r.t, rb_.min, rb_.max);
-            emit(projectOnA(b_.evaluate(tB), tA), tB, r.contact);
+            emit(placeOnA(b_.evaluate(tB), tA), tB, r.contact);
             return;
         }
         case EndOfRange::Outcome::Whole:

@@ -177,6 +177,9 @@ private:
     double along(double t) const;
     /// A's parameter nearest to @p p by Newton's method from @p hint, held to A's range.
     double projectOnA(const math::Vec3& p, double hint) const;
+    /// The place on A at @p p, which is within the tolerance of A somewhere: the one the steps from
+    /// @p hint lead to, or the nearest of all where they lead to none.
+    double placeOnA(const math::Vec3& p, double hint) const;
     /// The meeting at B's range's end @p atMax (false: its start) of A near @p hint: a crossing
     /// where the end is within the tolerance of A.
     void meetAtEnd(double hint, bool atMax);
