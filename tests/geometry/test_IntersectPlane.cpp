@@ -669,6 +669,61 @@ TEST(IntersectPlane, OneThatTouchesABoxEdgeFromOutsideIsNotThere) {
     }
 }
 
+TEST(IntersectPlane, ALineThatLeavesBesideACornerOrAlongAnEdge) {
+    // Two rectangles whose planes cross along a line that leaves one at a slant, from square across
+    // its edge to all but along it, within a few tolerances of where it leaves the other.
+    const ModelTolerance tol;
+    const double unit = tol.linear;
+    std::mt19937 rng(20261223);
+    std::uniform_real_distribution<double> any(-1.0, 1.0);
+    int cut = 0;
+    for (int turn = 0; turn < 3000; ++turn) {
+        SCOPED_TRACE(turn);
+        const Frame f = Frame::fromAxis(Vec3{any(rng), any(rng), any(rng)} * 5.0,
+                                        {any(rng), any(rng), 1.5}, {1.5, any(rng), any(rng)});
+        // Each: the line's angle to its edge v = v0, and how far before that the line leaves it.
+        const auto rectangle = [&](const Vec3& normal, double leaves) {
+            const double angle = std::pow(10.0, -4.0 * (1.0 + any(rng))) * 1.5;
+            const Vec3 across = normal.cross(f.x);
+            Frame g;
+            g.origin = f.origin;
+            g.x = f.x * std::cos(angle) - across * std::sin(angle);
+            g.y = f.x * std::sin(angle) + across * std::cos(angle);
+            g.z = normal;
+            // The line runs along x: at s it is at v = s sin(angle), which it leaves by growing.
+            const double v = leaves * std::sin(angle);
+            return Cutter{std::make_shared<Plane>(g), {{-10.0, 10.0}, {v - 20.0, v}}};
+        };
+        const double tilt = 0.6 + 0.9 * std::abs(any(rng));
+        const Cutter a = rectangle(f.z, 5.0 * unit * any(rng));
+        const Cutter b = rectangle(f.z * std::cos(tilt) + f.y * std::sin(tilt),
+                                   turn % 2 == 0 ? 5.0 * unit * any(rng) : 3.0 * any(rng));
+        const SurfaceIntersection r = intersect(a.plane, a.box, b.plane, b.box, tol);
+        ASSERT_EQ(r.problem, "");
+        ASSERT_EQ(r.branches.size(), 1u);
+        expectSound(r, *a.plane, a.box, *b.plane, b.box, unit);
+        // It covers where the line is in both, and nothing farther out than the tolerance.
+        const auto isIn = [&](const Cutter& c, double s, double margin) {
+            const Vec2 uv = c.plane->invert(f.origin + f.x * s);
+            return uv.x > c.box.u.min - margin && uv.x < c.box.u.max + margin &&
+                   uv.y > c.box.v.min - margin && uv.y < c.box.v.max + margin;
+        };
+        const Branch& branch = r.branches.front();
+        double from = (branch.curve->evaluate(branch.t0) - f.origin).dot(f.x);
+        double to = (branch.curve->evaluate(branch.t1) - f.origin).dot(f.x);
+        if (from > to) std::swap(from, to);
+        for (const Cutter* c : {&a, &b}) {
+            EXPECT_TRUE(isIn(*c, from, 2.0 * unit));
+            EXPECT_TRUE(isIn(*c, to, 2.0 * unit));
+        }
+        for (const double past : {from - 3.0 * unit, to + 3.0 * unit}) {
+            EXPECT_FALSE(isIn(a, past, 0.0) && isIn(b, past, 0.0)) << past;
+        }
+        cut += to < 9.0 ? 1 : 0;
+    }
+    EXPECT_GT(cut, 2000);
+}
+
 TEST(IntersectPlane, AnEdgeAlongATangentOfAnOpenConic) {
     // The plane's box ends along a tangent of the hyperbola, or of the parabola: all of it is on
     // the one side, in one piece, and none on the other.

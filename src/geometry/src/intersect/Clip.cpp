@@ -45,6 +45,9 @@ constexpr double kSameCut = 1e-12;
 /// those no farther apart than the other along the curve.
 constexpr double kSameCutPlace = 1e-2;
 constexpr double kNearCut = 1e-3;
+/// A stretch whose middle and end are no farther apart than this many tolerances is a corner's.
+constexpr double kShort = 2.0;
+constexpr int kHalvings = 60;
 /// Two meetings with an edge's plane this near along a circle: it nearly touches the plane.
 constexpr double kNearlyTouching = 1e-2;
 /// How far from a cut (as a fraction of the interval beside it) the parameters on either side of
@@ -372,10 +375,44 @@ private:
         return jump(onA_, *ops_.a, ops_.boxA) || jump(onB_, *ops_.b, ops_.boxB);
     }
 
+    /// Cuts the curve too where it goes farther out of the boxes than the tolerance between two of
+    /// @p cuts, though it is within it midway: beside an edge it slowly leaves.
+    void cutWhereItLeaves(const Carrier& c, std::vector<Cut>& cuts) const {
+        const double period = c.period();
+        const std::size_t n = cuts.size();
+        std::vector<Cut> more;
+        for (std::size_t i = 0; i + 1 < n || (period > 0.0 && i < n); ++i) {
+            const double from = cuts[i].to;
+            const double to = i + 1 < n ? cuts[i + 1].from : cuts[0].from + period;
+            const double middle = 0.5 * (from + to);
+            const Vec3 p = c.evaluate(middle);
+            if (!inside(p)) continue;
+            for (const double end : {from, to}) {
+                const Vec3 q = c.evaluate(end);
+                if (inside(q) || (q - p).length() <= kShort * ops_.tol.linear) continue;
+                double in = middle;
+                double out = end;
+                for (int k = 0; k < kHalvings; ++k) {
+                    const double mid = 0.5 * (in + out);
+                    (inside(c.evaluate(mid)) ? in : out) = mid;
+                }
+                // Short of there by rounding's worth, and more.
+                in += (middle - in) * kSameCutPlace * ops_.tol.linear / (q - p).length();
+                if (period > 0.0) in -= period * std::floor(in / period);
+                more.push_back({in, in, in, -1, false, 0U});
+            }
+        }
+        if (more.empty()) return;
+        cuts.insert(cuts.end(), more.begin(), more.end());
+        std::stable_sort(cuts.begin(), cuts.end(),
+                         [](const Cut& a, const Cut& b) { return a.s < b.s; });
+    }
+
     std::vector<Piece> cut(const Carrier& c) const {
         std::vector<Piece> pieces;
         const double period = c.period();
-        const std::vector<Cut> cuts = cutsOf(c);
+        std::vector<Cut> cuts = cutsOf(c);
+        cutWhereItLeaves(c, cuts);
         if (cuts.empty()) {
             // It meets no edge: a closed curve is all inside or all outside; one without end runs
             // out of any box.
@@ -395,9 +432,19 @@ private:
             return (i + 1 < n ? cuts[i + 1].from : cuts[0].from + period) - cuts[i].to;
         };
         std::vector<char> kept(intervals, 0);
-        for (std::size_t i = 0; i < intervals; ++i) {
-            kept[i] = inside(c.evaluate(cuts[i].to + 0.5 * clearOf(i))) ? 1 : 0;
-        }
+        // One of a few tolerances that goes farther out than the tolerance is past the corner that
+        // a piece ends at, and no part of it.
+        const auto keeps = [&](std::size_t i) {
+            const double wide = clearOf(i);
+            const Vec3 middle = c.evaluate(cuts[i].to + 0.5 * wide);
+            if (!inside(middle)) return false;
+            const Vec3 p = c.evaluate(cuts[i].to);
+            const Vec3 q = c.evaluate(cuts[i].to + wide);
+            return std::max((p - middle).length(), (q - middle).length()) >
+                       kShort * ops_.tol.linear ||
+                   (inside(p) && inside(q));
+        };
+        for (std::size_t i = 0; i < intervals; ++i) kept[i] = keeps(i) ? 1 : 0;
         const auto before = [&](std::size_t i) -> std::ptrdiff_t {
             if (i > 0) return static_cast<std::ptrdiff_t>(i) - 1;
             return period > 0.0 ? static_cast<std::ptrdiff_t>(intervals) - 1 : -1;
