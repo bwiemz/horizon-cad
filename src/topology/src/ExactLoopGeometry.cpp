@@ -5,11 +5,11 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <utility>
 #include <vector>
 
-#include "horizon/math/Constants.h"
 #include "horizon/math/RobustPredicates.h"
 
 namespace hz::topo::detail {
@@ -19,8 +19,10 @@ namespace {
 using math::Vec2;
 
 constexpr int kMaxRefinement = 30;
-/// Within this many tolerances of one another curves touch.
+/// Within this many tolerances of a loop a point is not said to be on either side of it.
 constexpr double kClear = 4.0;
+/// Within this many tolerances of one another curves touch.
+constexpr double kTouch = 5.0;
 
 double distanceToSegment(const Vec2& p, const Vec2& a, const Vec2& b) {
     const Vec2 ab = b - a;
@@ -29,13 +31,10 @@ double distanceToSegment(const Vec2& p, const Vec2& a, const Vec2& b) {
     return (p - (a + ab * t)).length();
 }
 
-bool properlyCross(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2& d) {
-    return math::orient2d(a, b, c) * math::orient2d(a, b, d) < 0 &&
-           math::orient2d(c, d, a) * math::orient2d(c, d, b) < 0;
-}
-
+/// Whether each of two chords goes from one side of the other to the other side.
 bool chordsCross(const LoopSegment& s, const LoopSegment& t) {
-    return properlyCross(s.a, s.b, t.a, t.b);
+    return math::orient2d(s.a, s.b, t.a) * math::orient2d(s.a, s.b, t.b) < 0 &&
+           math::orient2d(t.a, t.b, s.a) * math::orient2d(t.a, t.b, s.b) < 0;
 }
 
 /// The stretch that @p chord stands for, the curve at whose middle is @p middle. A curve that goes
@@ -58,11 +57,12 @@ Stretch stretchOf(const LoopSegment& chord) {
     return stretchOf(chord, chord.curve->evaluate(0.5 * (chord.t0 + chord.t1)) + chord.shift);
 }
 
-/// Whether the curves of @p s and @p t cannot meet: their chords are farther apart than both stray.
-bool apart(const Stretch& s, const Stretch& t) {
+/// Whether the curves of @p s and @p t cannot come within @p touch of one another: their chords are
+/// farther apart than that and both stray.
+bool apart(const Stretch& s, const Stretch& t, double touch) {
     const LoopSegment& p = s.chord;
     const LoopSegment& q = t.chord;
-    const double most = s.band + t.band;
+    const double most = s.band + t.band + touch;
     const auto beside = [&](double a, double b, double c, double d) {
         return std::min(a, b) - std::max(c, d) > most || std::min(c, d) - std::max(a, b) > most;
     };
@@ -82,175 +82,155 @@ Stretch halfOf(const Stretch& s, bool second) {
     return stretchOf(half, s.at[second ? 2 : 0]);
 }
 
-/// The greater of the width and the height of @p loop's corners.
-double widthOf(const LoopPolygon& loop) {
-    Vec2 lo = loop.front().a;
-    Vec2 hi = lo;
-    for (const LoopSegment& s : loop) {
-        lo = {std::min(lo.x, s.a.x), std::min(lo.y, s.a.y)};
-        hi = {std::max(hi.x, s.a.x), std::max(hi.y, s.a.y)};
+/// The part of chord @p s, from 0 at its start to 1 at its end, that is within @p touch of chord
+/// @p t; the second less than the first where none is.
+std::pair<double, double> partBeside(const LoopSegment& s, const LoopSegment& t, double touch) {
+    const Vec2 along = s.b - s.a;
+    const Vec2 other = t.b - t.a;
+    const double length2 = along.dot(along);
+    const double other2 = other.dot(other);
+    std::pair<double, double> part{1.0, 0.0};
+    // What is within touch of a chord is a disc about either end and the oblong between them,
+    // and of a line as much as all three are.
+    const auto add = [&part](double from, double to) {
+        from = std::max(from, 0.0);
+        to = std::min(to, 1.0);
+        if (!(from <= to)) return;
+        part = part.second < part.first
+                   ? std::make_pair(from, to)
+                   : std::make_pair(std::min(part.first, from), std::max(part.second, to));
+    };
+    for (const Vec2& end : {t.a, t.b}) {
+        const Vec2 off = s.a - end;
+        if (!(length2 > 0.0)) {
+            if (off.length() <= touch) add(0.0, 1.0);
+            continue;
+        }
+        const double middle = -off.dot(along) / length2;
+        const double left = touch * touch - (off + along * middle).dot(off + along * middle);
+        if (left >= 0.0)
+            add(middle - std::sqrt(left / length2), middle + std::sqrt(left / length2));
     }
-    return std::max(hi.x - lo.x, hi.y - lo.y);
+    if (!(other2 > 0.0)) return part;
+    double from = 0.0;
+    double to = 1.0;
+    // Where lo <= start + x * rate <= hi.
+    const auto within = [&](double start, double rate, double lo, double hi) {
+        if (rate == 0.0) {
+            if (!(start >= lo && start <= hi)) to = -1.0;
+            return;
+        }
+        const double one = (lo - start) / rate;
+        const double two = (hi - start) / rate;
+        from = std::max(from, std::min(one, two));
+        to = std::min(to, std::max(one, two));
+    };
+    const double wide = touch * std::sqrt(other2);
+    within(other.cross(s.a - t.a), other.cross(along), -wide, wide);
+    within(other.dot(s.a - t.a), other.dot(along), 0.0, other2);
+    add(from, to);
+    return part;
 }
 
 constexpr int kHalvings = 50;
 
-/// The parameter of the curve of @p s, which its chord is all but on, beside @p point of the chord.
-double parameterBeside(const LoopSegment& s, const Vec2& point) {
+/// The parameter of the curve of @p s, which its chord is all but on, beside @p point of the chord,
+/// to within @p near.
+double parameterBeside(const LoopSegment& s, const Vec2& point, double near) {
     const Vec2 along = s.b - s.a;
+    if (!((point - s.a).dot(along) > 0.0)) return s.t0;
+    if (!((point - s.b).dot(along) < 0.0)) return s.t1;
     double before = s.t0;
     double after = s.t1;
-    for (int i = 0; i < kHalvings; ++i) {
+    Vec2 from = s.a;
+    Vec2 to = s.b;
+    for (int i = 0; i < kHalvings && (to - from).length() > near; ++i) {
         const double mid = 0.5 * (before + after);
         const Vec2 here = s.curve->evaluate(mid) + s.shift;
-        ((here - point).dot(along) < 0.0 ? before : after) = mid;
+        const bool isBefore = (here - point).dot(along) < 0.0;
+        (isBefore ? before : after) = mid;
+        (isBefore ? from : to) = here;
     }
     return 0.5 * (before + after);
 }
 
-/// Where @p loop, followed from parameter @p t of its chord @p from, forward or back, first is
-/// @p radius from @p centre. Nothing where it comes round without.
-std::optional<Vec2> leaves(const LoopPolygon& loop, std::size_t from, double t, bool forward,
-                           const Vec2& centre, double radius) {
-    constexpr int kSteps = 8;
-    const std::size_t n = loop.size();
-    for (std::size_t k = 0; k < n; ++k) {
-        const LoopSegment& s = loop[(forward ? from + k : from + n - k) % n];
-        const double end = forward ? s.t1 : s.t0;
-        const double start = k == 0 ? t : (forward ? s.t0 : s.t1);
-        const auto offset = [&](double x) { return s.curve->evaluate(x) + s.shift - centre; };
-        double before = start;
-        for (int i = 1; i <= kSteps; ++i) {
-            const double here = i == kSteps ? end : start + (end - start) * i / kSteps;
-            if (offset(here).length() < radius) {
-                before = here;
-                continue;
-            }
-            double out = here;
-            for (int j = 0; j < kHalvings; ++j) {
-                const double mid = 0.5 * (before + out);
-                (offset(mid).length() < radius ? before : out) = mid;
-            }
-            return offset(out);
-        }
-    }
-    return std::nullopt;
-}
-
-/// Whether what @p loop goes round, from parameter @p t of its chord @p i on to @p u of its chord
-/// @p j, where it is back, has no width: on average, its area to half its length, no more than
-/// @p least. Where it is two half-edges' ends about the corner they meet in, no more than that
-/// corner's own tolerance allows (LoopSegment::join).
-bool hasNoWidth(const LoopPolygon& loop, std::size_t i, double t, std::size_t j, double u,
-                double least) {
-    constexpr std::array<double, 5> kAt{0.0, 0.5384693101056831, -0.5384693101056831,
-                                        0.9061798459386640, -0.9061798459386640};
-    constexpr std::array<double, 5> kWeight{0.5688888888888889, 0.4786286704993665,
-                                            0.4786286704993665, 0.2369268850561891,
-                                            0.2369268850561891};
-    const Vec2 centre = loop[i].curve->evaluate(t) + loop[i].shift;
-    double twice = 0.0;
-    double length = 0.0;
-    int corners = 0;
+/// How far apart, by the corner between them, chord @p i of @p loop and chord @p j may lie across
+/// one another: the corner's own tolerance (LoopSegment::join), where there is one and no other;
+/// two half-edges run into it, and may end past one another. Else 0.
+double cornerBetween(const LoopPolygon& loop, std::size_t i, std::size_t j) {
     double join = 0.0;
-    for (std::size_t k = i;; k = (k + 1) % loop.size()) {
-        const LoopSegment& s = loop[k];
-        const double from = k == i ? t : s.t0;
-        const double to = k == j ? u : s.t1;
-        const double half = 0.5 * (to - from);
-        for (std::size_t g = 0; g < kAt.size(); ++g) {
-            const double at = from + half * (1.0 + kAt[g]);
-            const Vec2 here = s.curve->evaluate(at) + s.shift - centre;
-            const Vec2 step = s.curve->derivative(at) * half;
-            twice += kWeight[g] * here.cross(step);
-            length += kWeight[g] * step.length();
-        }
-        if (k == j) break;
-        if (s.join > 0.0) {
-            ++corners;
-            join = s.join;
-        }
-        // The run along a pole from one chord's end to the next one's start.
-        const Vec2 end = s.b - centre;
-        const Vec2 next = loop[(k + 1) % loop.size()].a - centre;
-        twice += end.cross(next);
-        length += (next - end).length();
+    int corners = 0;
+    for (std::size_t k = i; k != j; k = (k + 1) % loop.size()) {
+        if (!(loop[k].join > 0.0)) continue;
+        if (++corners > 1) return 0.0;
+        join = loop[k].join;
     }
-    return std::fabs(twice) <= length * (corners == 1 ? std::max(least, join) : least);
+    return join;
 }
 
-/// Whether chord @p i of @p p and chord @p j of @p q, which may be of one loop, cross where their
-/// stretches @p one and @p two do, each as good as its chord: their curves go to the other side of
-/// one another by more than the tolerance. Curves that touch, or that lie across one another by no
-/// more than the points of either may be off, do not.
-bool crossesForReal(const LoopPolygon& p, std::size_t i, const LoopPolygon& q, std::size_t j,
-                    const LoopSegment& one, const LoopSegment& two, const UvTolerance& tol) {
-    // Which way each runs from there, in and out, on circles round it: on the first where the one
-    // is clear of the other, they cross where the ends of the one part the ends of the other.
-    constexpr double kWidest = 0.5;  // of the smaller loop
-    const Vec2 along = one.b - one.a;
-    const double part =
-        (two.a - one.a).cross(two.b - two.a) / along.cross(two.b - two.a);  // they cross: not 0
-    const Vec2 centre = one.a + along * part;
-    const double t = parameterBeside(one, centre);
-    const double other = parameterBeside(two, centre);
-    const double least = kClear * tol(centre);
-    // A loop's own two sides, which run into a corner of no width, lie across one another there.
-    if (&p == &q &&
-        (hasNoWidth(p, i, t, j, other, least) || hasNoWidth(p, j, other, i, t, least))) {
-        return false;
-    }
-    const double widest = kWidest * std::min(widthOf(p), widthOf(q));
-    for (double radius = 2.0 * least; radius <= widest; radius *= 2.0) {
-        const auto in = leaves(p, i, t, false, centre, radius);
-        const auto out = leaves(p, i, t, true, centre, radius);
-        const auto otherIn = leaves(q, j, other, false, centre, radius);
-        const auto otherOut = leaves(q, j, other, true, centre, radius);
-        if (!in || !out || !otherIn || !otherOut) return true;
-        const double gap = std::min({(*in - *otherIn).length(), (*in - *otherOut).length(),
-                                     (*out - *otherIn).length(), (*out - *otherOut).length()});
-        if (!(gap > least)) continue;
-        const auto turn = [&](const Vec2& way) {
-            const double angle = std::atan2(in->cross(way), in->dot(way));
-            return angle < 0.0 ? angle + 2.0 * math::kPi : angle;
-        };
-        const double to = turn(*out);
-        return (turn(*otherIn) < to) != (turn(*otherOut) < to);
-    }
-    return true;
+/// What the straight line from @p a to @p b adds to the turns round @p p, by the ray from @p p
+/// along u: 1 where it crosses the ray upward, -1 downward.
+int turnsOf(const Vec2& a, const Vec2& b, const Vec2& p) {
+    if (a.y <= p.y) return b.y > p.y && math::orient2d(a, b, p) > 0 ? 1 : 0;
+    return b.y <= p.y && math::orient2d(a, b, p) < 0 ? -1 : 0;
 }
 
-/// Looks for where chords of two loops, or of one, cross for real: wherever their curves may meet,
-/// by the bands round their chords, halved until each is as good as its chord. What crosses there
-/// crosses, however shallowly, unless it only touches (crossesForReal). Bounded: two curves that
-/// lie along one another are looked at in so many places and no more.
-class CrossingSearch {
+/// The same of the curve of @p s; nothing where it passes within @p clear of @p p. Its chord goes
+/// round a point farther from it than the curve strays as the curve does.
+std::optional<int> turnsOf(const Stretch& s, const Vec2& p, double clear, int halvings) {
+    const double off = distanceToSegment(p, s.chord.a, s.chord.b);
+    if (off > s.band + clear) return turnsOf(s.chord.a, s.chord.b, p);
+    if (off + s.band <= clear || halvings == 0) return std::nullopt;
+    const auto one = turnsOf(halfOf(s, false), p, clear, halvings - 1);
+    if (!one) return std::nullopt;
+    const auto two = turnsOf(halfOf(s, true), p, clear, halvings - 1);
+    if (!two) return std::nullopt;
+    return *one + *two;
+}
+
+/// Looks for the parts of two loops, or of one and itself, that are within a touch of one another,
+/// by the bands round their chords, halved until each is as good as its chord. Bounded: two curves
+/// that lie along one another are looked at in so many places and no more.
+class NearSearch {
 public:
-    CrossingSearch(const LoopPolygon& p, const LoopPolygon& q, const UvTolerance& tolerance)
-        : p_(p), q_(q), tol_(tolerance) {}
+    NearSearch(const LoopPolygon& p, const LoopPolygon& q, const UvTolerance& tolerance)
+        : loops_{&p, &q}, itself_(&p == &q), tol_(tolerance) {}
 
-    /// Whether chord @p i of the one, @p s, and chord @p j of the other, @p t, cross. Of one loop
-    /// the later is given second.
-    bool cross(std::size_t i, const Stretch& s, std::size_t j, const Stretch& t) {
-        i_ = i;
-        j_ = j;
-        looks_ = kLooks;
-        if (&p_ == &q_) {
+    /// Looks at chord @p i of the one, @p s, and chord @p j of the other, @p t. Of one loop the
+    /// later is given second.
+    void add(std::size_t i, const Stretch& s, std::size_t j, const Stretch& t) {
+        chords_ = {i, j};
+        corner_ = 0.0;
+        if (itself_) {
             // Two that follow one another and go on one way do not come back to one another.
+            const LoopPolygon& loop = *loops_[0];
             const bool after = j == i + 1 && samePlace(s.chord.b, t.chord.a);
-            const bool before = i == 0 && j + 1 == p_.size() && samePlace(s.chord.a, t.chord.b);
-            if (after != before && (after ? goOn(s, t) : goOn(t, s))) return false;
+            const bool before = i == 0 && j + 1 == loop.size() && samePlace(s.chord.a, t.chord.b);
+            if (after != before && (after ? goOn(s, t) : goOn(t, s))) return;
+            corner_ = std::max(cornerBetween(loop, i, j), cornerBetween(loop, j, i));
         }
-        return look(s, t, 0);
+        looks_ = std::min(kLooksEach, left_);
+        left_ -= looks_;
+        longest_ = {};
+        look(s, t, 0);
+        left_ += looks_;
+        for (const std::size_t k : {0U, 1U}) {
+            if (longest_[k].to > longest_[k].from) near_[k].longest.push_back(longest_[k]);
+        }
     }
+
+    /// The parts of the first loop and of the second.
+    std::array<NearParts, 2> take() { return std::move(near_); }
 
 private:
-    static constexpr int kLooks = 4096;  ///< at pairs of stretches, for each two chords
-    static constexpr int kJudged = 256;  ///< places where chords cross and curves only touch
+    static constexpr int kLooksEach = 1 << 14;   ///< at pairs of stretches, for each two chords
+    static constexpr int kLooksInAll = 1 << 20;  ///< and for all
 
     static bool samePlace(const Vec2& a, const Vec2& b) { return a.x == b.x && a.y == b.y; }
 
+    /// Whether @p t follows @p s the same way on, with no corner sharper than square between them.
     static bool goOn(const Stretch& s, const Stretch& t) {
+        if (!((s.chord.b - s.at[2]).dot(t.at[0] - t.chord.a) > 0.0)) return false;
         const Vec2 way = t.chord.b - s.chord.a;
         const auto along = [&](const Stretch& x) {
             Vec2 at = x.chord.a;
@@ -263,332 +243,340 @@ private:
         return along(s) && along(t);
     }
 
-    bool look(const Stretch& s, const Stretch& t, int depth) {
-        if (apart(s, t)) return false;
-        const bool flatS = s.band <= tol_(s.chord.a);
-        const bool flatT = t.band <= tol_(t.chord.a);
+    void look(const Stretch& s, const Stretch& t, int depth) {
+        const double tolerance = tol_(s.chord.a);
+        const double touch = std::max(kTouch * tolerance, corner_);
+        if (apart(s, t, touch)) return;
+        const bool flatS = s.band <= tolerance;
+        const bool flatT = t.band <= tolerance;
         if ((flatS && flatT) || depth >= 2 * kMaxRefinement) {
-            // Two that follow one another meet at a corner of both, which is no crossing.
-            if (!chordsCross(s.chord, t.chord) || judged_ == kJudged) return false;
-            ++judged_;
-            return crossesForReal(p_, i_, q_, j_, s.chord, t.chord, tol_);
+            note(0, s.chord, t.chord, touch);
+            note(1, t.chord, s.chord, touch);
+            return;
         }
-        if (--looks_ < 0) return false;
+        if (--looks_ < 0) {
+            looks_ = 0;
+            return;
+        }
         const bool first = flatT || (!flatS && s.band >= t.band);
         for (const bool second : {false, true}) {
             const Stretch half = halfOf(first ? s : t, second);
-            if (look(first ? half : s, first ? t : half, depth + 1)) return true;
+            look(first ? half : s, first ? t : half, depth + 1);
         }
-        return false;
     }
 
-    const LoopPolygon& p_;
-    const LoopPolygon& q_;
+    /// Notes the part of @p s, a piece of the chord looked at of loop @p k, that is within
+    /// @p touch of @p t, of the other.
+    void note(std::size_t k, const LoopSegment& s, const LoopSegment& t, double touch) {
+        const auto [from, to] = partBeside(s, t, touch);
+        if (to < from) return;
+        const LoopSegment& all = (*loops_[k])[chords_[k]];
+        const auto along = [&](double part) {
+            const Vec2 point = s.a + (s.b - s.a) * part;
+            const double at = parameterBeside(s, point, tol_(point) / 16.0);
+            return static_cast<double>(chords_[k]) + (at - all.t0) / (all.t1 - all.t0);
+        };
+        const LoopPart part{along(from), along(to)};
+        near_[k].all.push_back(part);
+        if (part.to - part.from > longest_[k].to - longest_[k].from) longest_[k] = part;
+    }
+
+    std::array<const LoopPolygon*, 2> loops_;
+    const bool itself_;
     const UvTolerance& tol_;
-    std::size_t i_ = 0;
-    std::size_t j_ = 0;
+    std::array<NearParts, 2> near_;
+    std::array<std::size_t, 2> chords_{};  ///< those looked at
+    double corner_ = 0.0;                  ///< how far apart the corner between them lets them lie
+    std::array<LoopPart, 2> longest_{};    ///< the longest part of each that is near the other
     int looks_ = 0;
-    int judged_ = 0;
+    int left_ = kLooksInAll;
 };
 
-std::vector<Stretch> stretchesOf(const LoopPolygon& loop) {
-    std::vector<Stretch> all;
-    all.reserve(loop.size());
-    for (const LoopSegment& s : loop) all.push_back(stretchOf(s));
-    return all;
-}
+/// Tells whether two loops, or one and itself, cross, by points beside them.
+///
+/// Along a loop, between one part that is near the other, or near the loop itself, and the next,
+/// nothing comes near it: so that what lies to its left is one place throughout, for how often the
+/// loops go round it, and so is what lies to its right. One point on either side says which. Where
+/// loops run along one another it is what lies to the outer side of each.
+///
+/// The points that lie where none does unless the loops cross are a proof that they do: a loop
+/// that does not cross itself goes round no point twice, nor round one the wrong way, and of two
+/// that do not cross either one is within the other, or neither has a part of the other in it.
+/// Curves that touch, or lie across one another by no more than the points of either may be off,
+/// leave no such point.
+class BesideSearch {
+public:
+    BesideSearch(LoopIndex& p, LoopIndex& q, const UvTolerance& tolerance)
+        : p_(p), q_(q), itself_(&p == &q), tol_(tolerance) {}
 
-}  // namespace
-
-bool selfIntersects(const LoopPolygon& loop, const UvTolerance& tolerance) {
-    const auto stretches = stretchesOf(loop);
-    CrossingSearch search(loop, loop, tolerance);
-    for (std::size_t i = 0; i < loop.size(); ++i) {
-        for (std::size_t j = i + 1; j < loop.size(); ++j) {
-            if (search.cross(i, stretches[i], j, stretches[j])) return true;
+    /// Whether a point beside @p loop, one of the two, says that they cross, with those before it.
+    /// @p near are the parts of it that are near the other or itself.
+    bool crossesBeside(const LoopPolygon& loop, NearParts near) {
+        std::vector<LoopPart>& all = near.all;
+        if (all.empty()) return false;
+        std::sort(all.begin(), all.end(),
+                  [](const LoopPart& a, const LoopPart& b) { return a.from < b.from; });
+        double from = all.front().to;
+        all.push_back({all.front().from + static_cast<double>(loop.size()), 0.0});
+        for (const LoopPart& part : all) {
+            if (part.from > from && besideStretch(loop, {from, part.from})) return true;
+            from = std::max(from, part.to);
         }
+        return std::any_of(near.longest.begin(), near.longest.end(),
+                           [&](const LoopPart& part) { return besidePlace(loop, part); });
     }
-    return false;
-}
 
-bool loopsCross(const LoopPolygon& p, const LoopPolygon& q, const UvTolerance& tolerance) {
-    const auto one = stretchesOf(p);
-    const auto two = stretchesOf(q);
-    CrossingSearch search(p, q, tolerance);
-    for (std::size_t i = 0; i < p.size(); ++i) {
-        for (std::size_t j = 0; j < q.size(); ++j) {
-            if (search.cross(i, one[i], j, two[j])) return true;
+private:
+    /// How far beside a loop a point is taken, and how clear of both it must be, in tolerances:
+    /// one beside a stretch where nothing touches it is clear of the other too. Loops that lie
+    /// across one another by no more than twice that leave no such point.
+    static constexpr double kBeside = 2.5;
+    static constexpr double kPointClear = 2.0;
+
+    /// Beside a stretch of @p loop that nothing is near: midway along the longest chord in it, or
+    /// the longest part of one, where a corner is furthest.
+    bool besideStretch(const LoopPolygon& loop, const LoopPart& stretch) {
+        LoopPart longest;
+        double length = 0.0;
+        for (LoopPart part = stretch; part.from < stretch.to; part.from = part.to) {
+            part.to = std::min(stretch.to, std::floor(part.from) + 1.0);
+            const LoopSegment& chord = loop[static_cast<std::size_t>(part.from) % loop.size()];
+            const double size = (part.to - part.from) * (chord.b - chord.a).length();
+            if (size > length) {
+                length = size;
+                longest = part;
+            }
         }
+        return length > 0.0 && besidePlace(loop, longest);
     }
-    return false;
-}
 
-namespace {
-
-/// The corners of @p loop: where each chord starts, and where one ends elsewhere than the next
-/// starts (a run along a pole or an apex, which may be a whole period long), that end too.
-std::vector<Vec2> cornersOf(const LoopPolygon& loop) {
-    std::vector<Vec2> corners;
-    corners.reserve(loop.size());
-    for (std::size_t i = 0; i < loop.size(); ++i) {
-        corners.push_back(loop[i].a);
-        const Vec2& end = loop[i].b;
-        const Vec2& next = loop[(i + 1) % loop.size()].a;
-        if (end.x != next.x || end.y != next.y) corners.push_back(end);
+    /// Whether a point beside @p loop midway along @p part of a chord, to its left or its right,
+    /// says that they cross.
+    bool besidePlace(const LoopPolygon& loop, const LoopPart& part) {
+        const LoopSegment& s = loop[static_cast<std::size_t>(part.from) % loop.size()];
+        const double along = 0.5 * (part.from + part.to) - std::floor(part.from);
+        const double t = s.t0 + along * (s.t1 - s.t0);
+        const Vec2 at = s.curve->evaluate(t) + s.shift;
+        const Vec2 way = s.curve->derivative(t, 1);
+        const double tolerance = tol_(at);
+        const Vec2 aside = Vec2(-way.y, way.x) * (kBeside * tolerance / way.length());
+        return isCrossed(at + aside, kPointClear * tolerance) ||
+               isCrossed(at - aside, kPointClear * tolerance);
     }
-    return corners;
+
+    /// Whether @p point says that they cross, with those before it. One that is not @p clear of
+    /// both loops says nothing.
+    bool isCrossed(const Vec2& point, double clear) {
+        const std::optional<int> one = p_.winding(point, clear);
+        if (!one) return false;
+        if (itself_) return *one != 0 && *one != p_.way();
+        const std::optional<int> other = q_.winding(point, clear);
+        if (!other) return false;
+        inBoth_ = inBoth_ || (*one != 0 && *other != 0);
+        inOne_ = inOne_ || (*one != 0 && *other == 0);
+        inOther_ = inOther_ || (*one == 0 && *other != 0);
+        return inBoth_ && inOne_ && inOther_;
+    }
+
+    LoopIndex& p_;
+    LoopIndex& q_;
+    const bool itself_;
+    const UvTolerance& tol_;
+    /// Points clear of both loops have been found in both of them, or in one alone.
+    bool inBoth_ = false, inOne_ = false, inOther_ = false;
+};
+
+void addTo(NearParts& all, const NearParts& more) {
+    all.all.insert(all.all.end(), more.all.begin(), more.all.end());
+    all.longest.insert(all.longest.end(), more.longest.begin(), more.longest.end());
 }
-
-/// Whether @p point may be on one of @p loop's curves, or on the other side of it than of its
-/// chord. Each chord has its own band, as far as its curve strays from it, and a point that
-/// touches it may be the tolerance from that. One margin for the whole loop would let a big arc
-/// hide holes beside every other side.
-bool touches(const LoopPolygon& loop, const Vec2& point, const UvTolerance& tolerance) {
-    const double near = kClear * tolerance(point);
-    return std::any_of(loop.begin(), loop.end(), [&](const LoopSegment& s) {
-        return distanceToSegment(point, s.a, s.b) <= stretchOf(s).band + near;
-    });
-}
-
-/// True when @p point lies on the @p side of @p loop's chords and beyond every chord's band.
-bool clearly(math::Containment side, const LoopPolygon& loop, const Vec2& point,
-             const UvTolerance& tolerance) {
-    if (math::classifyPoint(cornersOf(loop), point) != side) return false;
-    return !touches(loop, point, tolerance);
-}
-
-}  // namespace
-
-bool clearlyOutside(const LoopPolygon& outer, const Vec2& point, const UvTolerance& tolerance) {
-    return clearly(math::Containment::Outside, outer, point, tolerance);
-}
-
-bool clearlyInside(const LoopPolygon& loop, const Vec2& point, const UvTolerance& tolerance) {
-    return clearly(math::Containment::Inside, loop, point, tolerance);
-}
-
-// ---------------------------------------------------------------------------------------------
-// LoopIndex
-// ---------------------------------------------------------------------------------------------
-
-namespace {
 
 bool finitePoint(const Vec2& p) {
     return std::isfinite(p.x) && std::isfinite(p.y);
 }
 
-/// The most buckets an index uses, and how many registrations per item it allows before it
-/// uses fewer (long items, such as an outer loop's long sides, span many).
-constexpr int kMaxBuckets = 1024;
-constexpr std::size_t kRegistrationsPerItem = 16;
-
-/// What a point must be beyond a chord's box grown by its band before it is not looked at:
-/// distanceToSegment rounds by a few units in the last place of the coordinates it is given,
-/// and this is a thousand times more.
-double bandMargin(const Stretch& s) {
-    const LoopSegment& c = s.chord;
-    return 1e-12 * (1.0 + std::abs(c.a.x) + std::abs(c.a.y) + std::abs(c.b.x) + std::abs(c.b.y) +
-                    std::abs(s.band));
+/// The box round the curve of @p s: its chord's, grown by as far as it strays, and by a thousand
+/// times what distanceToSegment rounds by.
+UvExtent boxOf(const Stretch& s) {
+    const Vec2& a = s.chord.a;
+    const Vec2& b = s.chord.b;
+    const double most =
+        s.band + 1e-12 * (1.0 + std::abs(a.x) + std::abs(a.y) + std::abs(b.x) + std::abs(b.y));
+    return {std::min(a.x, b.x) - most, std::min(a.y, b.y) - most, std::max(a.x, b.x) + most,
+            std::max(a.y, b.y) + most};
 }
+
+/// The box round the curve of @p s and all that may touch it.
+UvExtent boxOfTouch(const Stretch& s, const UvTolerance& tolerance) {
+    const UvExtent box = boxOf(s);
+    const double touch = kTouch * tolerance(s.chord.a);
+    return {box.x0 - touch, box.y0 - touch, box.x1 + touch, box.y1 + touch};
+}
+
+/// The most heights an index is parted into, and how many entries for each stretch it allows
+/// before it is parted into fewer (long ones, such as an outer loop's sides, span many).
+constexpr std::size_t kMaxBuckets = 1024;
+constexpr std::size_t kEntriesPerStretch = 16;
 
 }  // namespace
 
-int LoopIndex::Buckets::of(double y) const {
-    const double f = std::floor((y - lo) * scale);
-    // Monotone in y (a difference and a product by a positive constant never reorder), and
-    // whatever it is past the ends, the end bucket: so a box spanning y is in y's bucket.
-    if (!(f > 0.0)) return 0;
-    if (!(f < static_cast<double>(count - 1))) return count - 1;
-    return static_cast<int>(f);
-}
-
-void LoopIndex::Buckets::build(double ylo, double yhi, std::size_t items) {
-    count = static_cast<int>(std::clamp<std::size_t>(items / 2, 1, kMaxBuckets));
-    lo = ylo;
-    scale = yhi > ylo ? count / (yhi - ylo) : 0.0;
-    members.assign(static_cast<std::size_t>(count), {});
-}
-
-void LoopIndex::Buckets::add(int item, double ylo, double yhi) {
-    const int last = of(yhi);
-    for (int b = of(ylo); b <= last; ++b) members[static_cast<std::size_t>(b)].push_back(item);
-}
-
-void LoopIndex::Buckets::fill(double ylo, double yhi,
-                              const std::vector<std::pair<double, double>>& ranges) {
-    const std::size_t n = ranges.size();
-    const auto registered = [](const std::pair<double, double>& r) { return r.first <= r.second; };
-    build(ylo, yhi, n);
-    for (int tries = 0; tries < 16; ++tries) {
-        std::size_t total = 0;
-        for (const auto& r : ranges) {
-            if (registered(r)) total += static_cast<std::size_t>(of(r.second) - of(r.first) + 1);
-        }
-        if (total <= kRegistrationsPerItem * n + kMaxBuckets || count == 1) break;
-        build(ylo, yhi, std::max<std::size_t>(2, static_cast<std::size_t>(count)));
-    }
-    for (std::size_t i = 0; i < n; ++i) {
-        if (registered(ranges[i])) add(static_cast<int>(i), ranges[i].first, ranges[i].second);
-    }
-}
-
 LoopIndex::LoopIndex(const LoopPolygon& loop) : loop_(loop) {
     const std::size_t n = loop.size();
-    if (n == 0) return;
-    for (const LoopSegment& s : loop) {
-        if (!finitePoint(s.a) || !finitePoint(s.b)) {
-            finite_ = false;
-            return;
-        }
-    }
-    corners_ = cornersOf(loop);
-    extent_ = {loop[0].a.x, loop[0].a.y, loop[0].a.x, loop[0].a.y};
-    for (const Vec2& c : corners_) {
-        extent_ = {std::min(extent_.x0, c.x), std::min(extent_.y0, c.y), std::max(extent_.x1, c.x),
-                   std::max(extent_.y1, c.y)};
-    }
-    layBands();
-    std::vector<std::pair<double, double>> ranges(corners_.size());
-    for (std::size_t i = 0; i < corners_.size(); ++i) {
-        const Vec2& a = corners_[i];
-        const Vec2& b = corners_[(i + 1) % corners_.size()];
-        ranges[i] = {std::min(a.y, b.y), std::max(a.y, b.y)};
-    }
-    edges_.fill(extent_.y0, extent_.y1, ranges);
-}
-
-void LoopIndex::layBands() {
-    const std::size_t n = loop_.size();
-    stretches_ = stretchesOf(loop_);
-    bandBox_.reserve(n);
-    double ylo = std::numeric_limits<double>::infinity();
-    double yhi = -ylo;
-    for (const Stretch& s : stretches_) {
-        const double r = s.band + bandMargin(s);
-        const auto [x0, x1] = std::minmax(s.chord.a.x, s.chord.b.x);
-        const auto [y0, y1] = std::minmax(s.chord.a.y, s.chord.b.y);
-        // One whose band has no end is always looked at.
-        const Box grown = std::isfinite(r) ? Box{x0 - r, y0 - r, x1 + r, y1 + r}
-                                           : Box{-std::numeric_limits<double>::infinity(),
-                                                 -std::numeric_limits<double>::infinity(),
-                                                 std::numeric_limits<double>::infinity(),
-                                                 std::numeric_limits<double>::infinity()};
-        bandBox_.push_back(grown);
-        if (std::isfinite(r)) {
-            ylo = std::min(ylo, grown.y0);
-            yhi = std::max(yhi, grown.y1);
-        }
-    }
-    if (!(ylo <= yhi)) {
-        ylo = 0.0;
-        yhi = 0.0;
-    }
-    std::vector<std::pair<double, double>> ranges(n);
+    stretches_.reserve(n);
+    for (const LoopSegment& s : loop) stretches_.push_back(stretchOf(s));
     for (std::size_t i = 0; i < n; ++i) {
-        const Box& g = bandBox_[i];
-        if (std::isfinite(g.y0) && std::isfinite(g.y1)) {
-            ranges[i] = {g.y0, g.y1};
-        } else {
-            ranges[i] = {1.0, 0.0};  // registered nowhere: always looked at
-            alwaysBand_.push_back(static_cast<int>(i));
-        }
+        const Vec2& end = loop[i].b;
+        const Vec2& next = loop[(i + 1) % n].a;
+        if (end.x == next.x && end.y == next.y) continue;
+        LoopSegment way;
+        way.a = end;
+        way.b = next;
+        stretches_.push_back({way, {end, (end + next) * 0.5, next}, 0.0});
     }
-    bands_.fill(ylo, yhi, ranges);
+    finite_ = std::all_of(stretches_.begin(), stretches_.end(), [](const Stretch& s) {
+        return finitePoint(s.chord.a) && finitePoint(s.chord.b) && std::isfinite(s.band);
+    });
+    if (!finite_ || stretches_.empty()) return;
+    boxes_.reserve(stretches_.size());
+    for (const Stretch& s : stretches_) boxes_.push_back(boxOf(s));
+    extent_ = boxes_.front();
+    for (const UvExtent& box : boxes_) {
+        extent_ = {std::min(extent_.x0, box.x0), std::min(extent_.y0, box.y0),
+                   std::max(extent_.x1, box.x1), std::max(extent_.y1, box.y1)};
+    }
+    way_ = signedArea(loop) < 0.0 ? -1 : 1;
+    fillBuckets();
+    seen_.assign(stretches_.size(), 0);
 }
 
-math::Containment LoopIndex::classify(const Vec2& point) const {
-    const std::size_t n = corners_.size();
-    if (n == 0) return math::Containment::Outside;
-    // A point beyond the polygon's box is on no edge and wound round by none.
-    if (point.x < extent_.x0 || point.x > extent_.x1 || point.y < extent_.y0 ||
-        point.y > extent_.y1) {
-        return math::Containment::Outside;
-    }
-    // math::classifyPoint, edge for edge, over the edges whose heights span the point's: the
-    // others are not on it and add nothing to its winding.
-    int winding = 0;
-    for (const int i : edges_.members[static_cast<std::size_t>(edges_.of(point.y))]) {
-        const Vec2& a = corners_[static_cast<std::size_t>(i)];
-        const Vec2& b = corners_[(static_cast<std::size_t>(i) + 1) % n];
-        const int side = math::orient2d(a, b, point);
-        if (side == 0 && point.x >= std::min(a.x, b.x) && point.x <= std::max(a.x, b.x) &&
-            point.y >= std::min(a.y, b.y) && point.y <= std::max(a.y, b.y)) {
-            return math::Containment::OnBoundary;
-        }
-        if (a.y <= point.y) {
-            if (b.y > point.y && side > 0) ++winding;
-        } else if (b.y <= point.y && side < 0) {
-            --winding;
-        }
-    }
-    return winding != 0 ? math::Containment::Inside : math::Containment::Outside;
+int LoopIndex::bucketOf(double y) const {
+    const double f = std::floor((y - extent_.y0) * perHeight_);
+    const auto last = static_cast<double>(buckets_.size() - 1);
+    // Monotone in y, whatever the rounding; past the ends, the end one.
+    return f > 0.0 ? static_cast<int>(std::min(f, last)) : 0;
 }
 
-bool LoopIndex::inBand(const Vec2& point) const {
-    for (const int i : bands_.members[static_cast<std::size_t>(bands_.of(point.y))]) {
-        const auto k = static_cast<std::size_t>(i);
-        const Box& g = bandBox_[k];
-        if (point.x < g.x0 || point.x > g.x1 || point.y < g.y0 || point.y > g.y1) continue;
-        if (distanceToSegment(point, loop_[k].a, loop_[k].b) <= stretches_[k].band) return true;
+void LoopIndex::fillBuckets() {
+    const double height = extent_.y1 - extent_.y0;
+    std::size_t count = std::clamp<std::size_t>(stretches_.size() / 2, 1, kMaxBuckets);
+    for (;; count = (count + 1) / 2) {
+        buckets_.assign(count, {});
+        perHeight_ = static_cast<double>(count) / height;
+        std::size_t entries = 0;
+        for (const UvExtent& box : boxes_) {
+            entries += static_cast<std::size_t>(bucketOf(box.y1) - bucketOf(box.y0) + 1);
+        }
+        if (entries <= kEntriesPerStretch * boxes_.size() || count == 1) break;
     }
-    for (const int i : alwaysBand_) {
-        const auto k = static_cast<std::size_t>(i);
-        if (distanceToSegment(point, loop_[k].a, loop_[k].b) <= stretches_[k].band) return true;
+    for (std::size_t i = 0; i < boxes_.size(); ++i) {
+        const int last = bucketOf(boxes_[i].y1);
+        for (int b = bucketOf(boxes_[i].y0); b <= last; ++b) {
+            buckets_[static_cast<std::size_t>(b)].push_back(static_cast<int>(i));
+        }
+    }
+}
+
+template <class Look>
+bool LoopIndex::anyBeside(const UvExtent& box, const Look& look) {
+    if (!box.meets(extent_)) return false;
+    const int search = ++searches_;
+    const int last = bucketOf(box.y1);
+    for (int b = bucketOf(box.y0); b <= last; ++b) {
+        for (const int item : buckets_[static_cast<std::size_t>(b)]) {
+            const auto k = static_cast<std::size_t>(item);
+            if (seen_[k] == search) continue;
+            seen_[k] = search;
+            if (box.meets(boxes_[k]) && look(k)) return true;
+        }
     }
     return false;
+}
+
+std::optional<int> LoopIndex::winding(const Vec2& point, double clear) {
+    if (!finite_ || !finitePoint(point)) return std::nullopt;
+    if (stretches_.empty()) return 0;
+    // What lies on the ray from the point along u, or within its clearance.
+    const UvExtent ray = {point.x - clear, point.y - clear, std::numeric_limits<double>::infinity(),
+                          point.y + clear};
+    int turns = 0;
+    const bool near = anyBeside(ray, [&](std::size_t k) {
+        const auto own = turnsOf(stretches_[k], point, clear, kMaxRefinement);
+        turns += own.value_or(0);
+        return !own;
+    });
+    if (near) return std::nullopt;
+    return turns;
 }
 
 bool LoopIndex::clearly(math::Containment side, const Vec2& point, const UvTolerance& tolerance) {
-    if (!finite_ || !finitePoint(point)) return detail::clearly(side, loop_, point, tolerance);
-    if (classify(point) != side) return false;
-    return !inBand(point) && !touches(loop_, point, tolerance);
+    const std::optional<int> round = winding(point, kClear * tolerance(point));
+    return round && (*round != 0 ? math::Containment::Inside : math::Containment::Outside) == side;
 }
 
-/// Calls @p look with each chord whose band's box meets @p box, once; true as soon as one is.
-template <class Look>
-bool LoopIndex::anyBeside(const Box& box, std::vector<int>& seen, int turn,
-                          const Look& look) const {
-    const auto lookAt = [&](int k) {
-        const auto kk = static_cast<std::size_t>(k);
-        if (seen[kk] == turn) return false;
-        seen[kk] = turn;
-        const Box& b = bandBox_[kk];
-        if (box.x0 > b.x1 || b.x0 > box.x1 || box.y0 > b.y1 || b.y0 > box.y1) return false;
-        return look(kk);
-    };
-    const int last = bands_.of(box.y1);
-    for (int bucket = bands_.of(box.y0); bucket <= last; ++bucket) {
-        const auto& members = bands_.members[static_cast<std::size_t>(bucket)];
-        if (std::any_of(members.begin(), members.end(), lookAt)) return true;
+const NearParts& LoopIndex::nearItself(const UvTolerance& tolerance) {
+    if (own_) return *own_;
+    NearSearch search(loop_, loop_, tolerance);
+    for (std::size_t i = 0; finite_ && i < loop_.size(); ++i) {
+        anyBeside(boxOfTouch(stretches_[i], tolerance), [&](std::size_t k) {
+            if (k > i && k < loop_.size()) search.add(i, stretches_[i], k, stretches_[k]);
+            return false;
+        });
     }
-    return std::any_of(alwaysBand_.begin(), alwaysBand_.end(), lookAt);
+    std::array<NearParts, 2> found = search.take();
+    addTo(found[0], found[1]);
+    return own_.emplace(std::move(found[0]));
 }
 
-bool LoopIndex::crosses(const LoopIndex& other, const UvTolerance& tolerance) const {
-    if (!finite_ || !other.finite_) return loopsCross(loop_, other.loop_, tolerance);
-    if (loop_.empty() || other.loop_.empty()) return false;
-    CrossingSearch search(loop_, other.loop_, tolerance);
-    std::vector<int> seen(other.loop_.size(), -1);
+bool LoopIndex::selfIntersects(const UvTolerance& tolerance) {
+    return BesideSearch(*this, *this, tolerance).crossesBeside(loop_, nearItself(tolerance));
+}
+
+bool LoopIndex::crosses(LoopIndex& other, const UvTolerance& tolerance) {
+    if (!finite_ || !other.finite_) return false;
+    // The one of fewer chords is gone through, and the other searched.
+    if (other.loop_.size() < loop_.size()) return other.crosses(*this, tolerance);
+    NearSearch search(loop_, other.loop_, tolerance);
     for (std::size_t i = 0; i < loop_.size(); ++i) {
-        const auto look = [&](std::size_t k) {
-            return search.cross(i, stretches_[i], k, other.stretches_[k]);
-        };
-        if (other.anyBeside(bandBox_[i], seen, static_cast<int>(i), look)) return true;
+        other.anyBeside(boxOfTouch(stretches_[i], tolerance), [&](std::size_t k) {
+            if (k < other.loop_.size()) search.add(i, stretches_[i], k, other.stretches_[k]);
+            return false;
+        });
     }
-    return false;
+    std::array<NearParts, 2> near = search.take();
+    if (near[0].all.empty()) return false;
+    addTo(near[0], nearItself(tolerance));
+    addTo(near[1], other.nearItself(tolerance));
+    BesideSearch beside(*this, other, tolerance);
+    return beside.crossesBeside(loop_, std::move(near[0])) ||
+           beside.crossesBeside(other.loop_, std::move(near[1]));
 }
 
-bool LoopIndex::selfIntersects(const UvTolerance& tolerance) const {
-    if (!finite_) return detail::selfIntersects(loop_, tolerance);
-    CrossingSearch search(loop_, loop_, tolerance);
-    std::vector<int> seen(loop_.size(), -1);
-    for (std::size_t i = 0; i < loop_.size(); ++i) {
-        const auto look = [&](std::size_t k) {
-            return k > i && search.cross(i, stretches_[i], k, stretches_[k]);
-        };
-        if (anyBeside(bandBox_[i], seen, static_cast<int>(i), look)) return true;
+void eachMeeting(const std::vector<UvExtent>& boxes,
+                 const std::function<void(std::size_t, std::size_t)>& look) {
+    if (boxes.empty()) return;
+    // Swept along the way in which they are the narrower, for the whole they take up.
+    double wide = 0.0;
+    double high = 0.0;
+    UvExtent all = boxes.front();
+    for (const UvExtent& b : boxes) {
+        wide += b.x1 - b.x0;
+        high += b.y1 - b.y0;
+        all = {std::min(all.x0, b.x0), std::min(all.y0, b.y0), std::max(all.x1, b.x1),
+               std::max(all.y1, b.y1)};
     }
-    return false;
+    const bool alongX = wide * (all.y1 - all.y0) <= high * (all.x1 - all.x0);
+    const auto from = [&](std::size_t i) { return alongX ? boxes[i].x0 : boxes[i].y0; };
+    const auto to = [&](std::size_t i) { return alongX ? boxes[i].x1 : boxes[i].y1; };
+    std::vector<std::size_t> order(boxes.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t i, std::size_t j) { return from(i) < from(j); });
+    for (std::size_t a = 0; a < order.size(); ++a) {
+        for (std::size_t b = a + 1; b < order.size() && from(order[b]) <= to(order[a]); ++b) {
+            if (!boxes[order[a]].meets(boxes[order[b]])) continue;
+            look(std::min(order[a], order[b]), std::max(order[a], order[b]));
+        }
+    }
 }
 
 }  // namespace hz::topo::detail

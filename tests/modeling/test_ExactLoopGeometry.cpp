@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -117,12 +118,12 @@ void everyWay(const Check& check) {
 }
 
 void expectCross(const LoopPolygon& p, const LoopPolygon& q, bool cross) {
-    EXPECT_EQ(detail::loopsCross(p, q, tolerance), cross);
-    EXPECT_EQ(detail::loopsCross(q, p, tolerance), cross);
-    EXPECT_EQ(detail::LoopIndex(p).crosses(detail::LoopIndex(q), tolerance), cross);
+    detail::LoopIndex one(p);
+    detail::LoopIndex two(q);
+    EXPECT_EQ(one.crosses(two, tolerance), cross);
+    EXPECT_EQ(two.crosses(one, tolerance), cross);
 }
 void expectItself(const LoopPolygon& p, bool cross) {
-    EXPECT_EQ(detail::selfIntersects(p, tolerance), cross);
     EXPECT_EQ(detail::LoopIndex(p).selfIntersects(tolerance), cross);
 }
 
@@ -297,10 +298,8 @@ TEST(ExactLoopGeometry, ACornerThatTouchesASide) {
             for (const Containment side : {Containment::Inside, Containment::Outside}) {
                 EXPECT_FALSE(index.clearly(side, corner, tolerance));
             }
-            EXPECT_FALSE(detail::clearlyInside(outer, corner, tolerance));
-            EXPECT_FALSE(detail::clearlyOutside(outer, corner, tolerance));
-            EXPECT_TRUE(detail::clearlyInside(outer, hole.placed({at, 5}), tolerance));
-            EXPECT_TRUE(detail::clearlyOutside(outer, hole.placed({at, -0.01}), tolerance));
+            EXPECT_TRUE(index.clearly(Containment::Inside, hole.placed({at, 5}), tolerance));
+            EXPECT_TRUE(index.clearly(Containment::Outside, hole.placed({at, -0.01}), tolerance));
         }
     });
 }
@@ -343,6 +342,256 @@ TEST(ExactLoopGeometry, ACornerOfNoWidth) {
         bow.polygon({{0, 0}, {5 + beyond, beyond}, {5 + beyond, -beyond}, {0, 10}});
         expectItself(bow.loop(), true);
     });
+}
+
+/// A straight side run at an uneven pace: slow at its start, fast at its end.
+class Hurried : public hz::geo::Curve2D {
+public:
+    Hurried(const Vec2& from, const Vec2& to) : from_(from), way_(to - from) {}
+    Vec2 evaluate(double t) const override { return from_ + way_ * (t * t * t); }
+    Vec2 derivative(double t, int /*order*/) const override { return way_ * (3.0 * t * t); }
+    double tMin() const override { return 0.0; }
+    double tMax() const override { return 1.0; }
+    bool isClosed() const override { return false; }
+
+private:
+    Vec2 from_, way_;
+};
+
+TEST(ExactLoopGeometry, SidesRunAtAnUnevenPace) {
+    // A corner pushed through a side by from a tenth down to ten tolerances: where along either
+    // they meet is not where a chord of theirs would have it by its parameter.
+    std::vector<std::shared_ptr<const hz::geo::Curve2D>> curves;
+    const auto triangle = [&](const Vec2& a, const Vec2& b, const Vec2& c) {
+        const std::array<Vec2, 3> corners{a, b, c};
+        LoopPolygon loop;
+        for (std::size_t k = 0; k < 3; ++k) {
+            curves.push_back(std::make_shared<Hurried>(corners[k], corners[(k + 1) % 3]));
+            const auto& side = *curves.back();
+            loop.push_back({&side, 0.0, 1.0, {}, side.evaluate(0.0), side.evaluate(1.0)});
+        }
+        return loop;
+    };
+    for (const double deep : {1e-1, 1e-2, 1e-3, 1e-4, 1e-5}) {
+        for (const double at : {1.0, 3.3, 5.0, 8.7}) {
+            SCOPED_TRACE(std::to_string(deep) + " at " + std::to_string(at));
+            const LoopPolygon side = triangle({0, 0}, {10, 0}, {5, 8});
+            for (const std::array<double, 2>& feet :
+                 {std::array{-4.0, 1.0}, std::array{-0.5, 6.0}}) {
+                const Vec2 left(at + feet[0], -3), right(at + feet[1], -3);
+                expectCross(side, triangle({at, deep}, left, right), true);
+                expectCross(side, triangle(left, right, {at, deep}), true);
+                expectCross(side, triangle({at, -deep}, left, right), false);
+            }
+        }
+    }
+}
+
+TEST(ExactLoopGeometry, WhatEndsJustBeyondASide) {
+    everyWay([](const auto& drawing, const auto& uniform) {
+        Drawing wall = drawing();
+        wall.polygon({{-5, 0}, {5, 0}, {5, 10}, {-5, 10}});
+        const double at = uniform(-2.0, 2.0);
+        // A peg whose end is eight tolerances out, where only its end is clear of its corners.
+        const double out = 8 * kTolerance;
+        Drawing peg = drawing();
+        peg.polygon({{at, -out}, {at + 2, -out}, {at + 2, 4}, {at, 4}});
+        expectCross(wall.loop(), peg.loop(), true);
+        // A needle whose point is a chord and a half out, and ten tolerances wide at the wall:
+        // too narrow to look within beside the chords at the point itself.
+        const double chord = 3.0 / (hz::topo::kLoopSamples - 1);
+        const double half = 5 * kTolerance * 3.0 / (1.5 * chord);
+        Drawing needle = drawing();
+        needle.polygon(
+            {{at, -1.5 * chord}, {at + half, 3 - 1.5 * chord}, {at - half, 3 - 1.5 * chord}});
+        expectCross(wall.loop(), needle.loop(), true);
+        // Two whose shared part is ten tolerances high and has a corner six from either end, by
+        // which there is no room beside them.
+        const Vec2 end = Vec2(0.5, std::sqrt(0.75)) * (6 * kTolerance);
+        const auto trough = [&](double up) {
+            Drawing d = drawing();
+            d.polygon({{-1, up * 2 * std::sqrt(0.75)},
+                       {end.x, -up * end.y},
+                       {3 - end.x, -up * end.y},
+                       {4, up * 2 * std::sqrt(0.75)}});
+            return d;
+        };
+        const Drawing below = trough(1), above = trough(-1);
+        expectCross(below.loop(), above.loop(), true);
+    });
+}
+
+TEST(ExactLoopGeometry, ALoopThatGoesRoundTwice) {
+    // Over itself all the way, so that nowhere along it is it alone.
+    everyWay([](const auto& drawing, const auto& uniform) {
+        const double r = uniform(0.5, 5.0);
+        Drawing twice = drawing();
+        twice.arc({{0, 0}, r, 0.0, 4.0 * kPi});
+        expectItself(twice.loop(), true);
+        Drawing again = drawing();
+        for (int k = 0; k < 2; ++k) again.arc({{0, 0}, r, 2.0 * kPi, 0.0});
+        expectItself(again.loop(), true);
+        // Two that run along one another, and beside each other or one within the other there.
+        Drawing one = drawing();
+        one.arc({{0, 0}, r, 0.0, kPi});
+        one.line({-r, 0}, {r, 0});
+        Drawing other = drawing();
+        other.arc({{0, 0}, r, 0.0, kPi});
+        other.arc({{0, 0}, r, kPi, 2.0 * kPi});
+        expectCross(one.loop(), other.loop(), false);
+        Drawing below = drawing();
+        below.arc({{0, 0}, r, kPi, 2.0 * kPi});
+        below.line({r, 0}, {-r, 0});
+        expectCross(one.loop(), below.loop(), false);
+    });
+}
+
+/// How often the polygon of @p corners goes round @p p, counter-clockwise.
+int turnsRound(const std::vector<Vec2>& corners, const Vec2& p) {
+    int turns = 0;
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const Vec2& a = corners[i];
+        const Vec2& b = corners[(i + 1) % corners.size()];
+        const double side = (b - a).cross(p - a);
+        if (a.y <= p.y && b.y > p.y && side > 0.0) ++turns;
+        if (a.y > p.y && b.y <= p.y && side < 0.0) --turns;
+    }
+    return turns;
+}
+
+/// A place in each of the parts that the sides of @p polygons, drawn on as lines, cut the plane
+/// into: each part has a corner where two of the lines meet, and is between two of them there.
+std::vector<Vec2> placeInEachPart(const std::vector<std::vector<Vec2>>& polygons) {
+    std::vector<std::pair<Vec2, Vec2>> lines;
+    std::vector<double> ways;
+    for (const std::vector<Vec2>& corners : polygons) {
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const Vec2 along = corners[(i + 1) % corners.size()] - corners[i];
+            lines.emplace_back(corners[i], along);
+            const double way = std::atan2(along.y, along.x);
+            ways.push_back(way);
+            ways.push_back(way > 0.0 ? way - kPi : way + kPi);
+        }
+    }
+    std::sort(ways.begin(), ways.end());
+    ways.push_back(ways.front() + 2.0 * kPi);
+    std::vector<Vec2> places;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        for (std::size_t j = 0; j < i; ++j) {
+            const double across = lines[i].second.cross(lines[j].second);
+            if (across == 0.0) continue;
+            const double part = (lines[j].first - lines[i].first).cross(lines[j].second) / across;
+            const Vec2 at = lines[i].first + lines[i].second * part;
+            for (std::size_t k = 0; k + 1 < ways.size(); ++k) {
+                if (ways[k + 1] - ways[k] < 1e-9) continue;
+                const double way = 0.5 * (ways[k] + ways[k + 1]);
+                places.push_back(at + Vec2(std::cos(way), std::sin(way)) * 1e-4);
+            }
+        }
+    }
+    return places;
+}
+
+// Corners on a few whole numbers put corners on sides and on one another, sides along sides and
+// crossings on samples. A loop that crosses itself goes round a place twice or the wrong way, and
+// two that cross share some places and have others each to itself.
+TEST(ExactLoopGeometry, PolygonsWithWholeNumberedCorners) {
+    std::mt19937 rng(9);
+    const auto polygon = [&] {
+        std::vector<Vec2> corners(3 + rng() % 4);
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            do {
+                corners[i] = {static_cast<double>(rng() % 7), static_cast<double>(rng() % 7)};
+            } while ((i > 0 && (corners[i] - corners[i - 1]).length() == 0.0) ||
+                     (i + 1 == corners.size() && (corners[i] - corners[0]).length() == 0.0));
+        }
+        return corners;
+    };
+    const auto areaOf = [](const std::vector<Vec2>& corners) {
+        double twice = 0.0;
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            twice += corners[i].cross(corners[(i + 1) % corners.size()]);
+        }
+        return twice;
+    };
+    // Its corners off by up to half the tolerance, and started from the @p start of them.
+    const auto drawn = [&](const std::vector<Vec2>& corners, std::size_t start) {
+        const auto off = [&] {
+            return (static_cast<double>(rng()) / 4294967296.0 - 0.5) * kTolerance;
+        };
+        std::vector<Vec2> moved;
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const Vec2 by = start == 0 ? Vec2(0.0, 0.0) : Vec2(off(), off());
+            moved.push_back(corners[(start + i) % corners.size()] + by);
+        }
+        Drawing drawing(0.0, {0.0, 0.0}, 0);
+        drawing.polygon(moved);
+        return drawing;
+    };
+    const auto check = [&](const std::vector<Vec2>& one, const std::vector<Vec2>& two) {
+        std::string trace;
+        for (const auto* all : {&one, &two}) {
+            for (const Vec2& c : *all) {
+                trace += " (" + std::to_string(static_cast<int>(c.x)) + ", " +
+                         std::to_string(static_cast<int>(c.y)) + ")";
+            }
+            trace += ";";
+        }
+        SCOPED_TRACE(trace);
+        bool sound = true;
+        for (const auto* all : {&one, &two}) {
+            const int way = areaOf(*all) > 0.0 ? 1 : -1;
+            const std::vector<Vec2> places = placeInEachPart({*all});
+            const bool crosses = std::any_of(places.begin(), places.end(), [&](const Vec2& p) {
+                const int turns = turnsRound(*all, p);
+                return turns != 0 && turns != way;
+            });
+            for (std::size_t start = 0; start < 3; ++start) {
+                const Drawing drawing = drawn(*all, start);
+                expectItself(drawing.loop(), crosses);
+            }
+            sound = sound && !crosses;
+        }
+        if (!sound) return false;
+        bool both = false, first = false, second = false;
+        for (const Vec2& p : placeInEachPart({one, two})) {
+            const bool inOne = turnsRound(one, p) != 0;
+            const bool inTwo = turnsRound(two, p) != 0;
+            both = both || (inOne && inTwo);
+            first = first || (inOne && !inTwo);
+            second = second || (!inOne && inTwo);
+        }
+        for (std::size_t start = 0; start < 3; ++start) {
+            const Drawing a = drawn(one, start);
+            const Drawing b = drawn(two, start);
+            expectCross(a.loop(), b.loop(), both && first && second);
+        }
+        return true;
+    };
+    // A side along another that crosses at one of its ends, where only that end tells; loops whose
+    // sides meet on samples of both; one with a sharp corner midway between two crossings; one
+    // that goes round twice; and two that each run back along themselves, so that what is beside
+    // them changes where the other is not near.
+    const std::vector<Vec2> square = {{0, 0}, {6, 0}, {6, 6}, {0, 6}};
+    check({{2, 4}, {4, 2}, {2, 5}, {5, 1}, {0, 6}, {3, 1}}, square);
+    check({{6, 6}, {4, 0}, {0, 0}, {2, 5}}, {{3, 3}, {1, 3}, {0, 0}, {0, 3}, {4, 3}, {4, 2}});
+    check({{2, 3}, {0, 4}, {0, 2}, {1, 2}, {2, 2}, {0, 3}},
+          {{5, 5}, {0, 4}, {0, 3}, {2, 3}, {5, 1}});
+    check({{3, 1}, {3, 6}, {0, 0}, {4, 3}, {6, 0}}, square);
+    check({{5, 5}, {2, 1}, {5, 1}, {5, 5}, {2, 1}, {5, 1}}, square);
+    check({{0, 1}, {2, 0}, {3, 2}, {2, 2}, {4, 2}, {1, 3}},
+          {{6, 0}, {0, 1}, {4, 5}, {0, 5}, {1, 5}, {5, 5}});
+    check({{2, 2}, {2, 3}, {4, 2}, {0, 4}, {0, 1}, {0, 2}},
+          {{1, 3}, {2, 2}, {1, 3}, {3, 5}, {4, 4}, {3, 0}});
+    std::vector<Vec2> last = square;
+    int pairs = 0;
+    for (int k = 0; k < 1500; ++k) {
+        const std::vector<Vec2> next = polygon();
+        if (areaOf(next) == 0.0) continue;
+        if (check(next, last)) ++pairs;
+        last = next;
+    }
+    EXPECT_GT(pairs, 300);
 }
 
 }  // namespace

@@ -187,6 +187,20 @@ Where pointInFace(const FaceDomain& face, const Vec2& uv, double tolerance) {
     return turns != 0 ? Where::Inside : Where::Outside;
 }
 
+std::vector<Vec3> placesIn(const FaceDomain& face, const math::ModelTolerance& tolerance) {
+    constexpr int kAcross = 5;
+    std::vector<Vec3> places;
+    for (int i = 0; i < kAcross; ++i) {
+        for (int j = 0; j < kAcross; ++j) {
+            const Vec2 uv(face.box.u.min + (face.box.u.max - face.box.u.min) * (i + 0.5) / kAcross,
+                          face.box.v.min + (face.box.v.max - face.box.v.min) * (j + 0.5) / kAcross);
+            if (pointInFace(face, uv, tolerance.linear) != Where::Inside) continue;
+            places.push_back(face.face->exactSurface->evaluate(uv.x, uv.y));
+        }
+    }
+    return places;
+}
+
 int turnsAround(const UvPiece& piece, const Vec2& p, bool& on) {
     return turnsOf(piece, p, kMaxHalvings, on);
 }
@@ -225,23 +239,24 @@ Probed pointInSolid(const Operand& operand, const Vec3& point,
         }
         // Past the far side of the solid from anywhere inside its box.
         const double reach = 1.25 * operand.bounds.diagonal() + 16.0 * tolerance.linear;
-        bool facesIn = false;
         for (const Vec3& direction : probeDirections()) {
             ++probed.lines;
             Cast cast = castLine(operand, point, direction, reach, tolerance);
             if (!cast.problem.empty()) probed.problem = std::move(cast.problem);
             if (!cast.clear) continue;
             if (cast.leaves < 0) {
-                facesIn = true;
+                probed.facesIn = true;
                 continue;
             }
             probed.problem.clear();
+            probed.facesIn = false;
             probed.where = cast.leaves > 0 ? Where::Inside : Where::Outside;
             return probed;
         }
         std::ostringstream why;
         why << "it could not be told whether " << placeOf(point) << " is inside: "
-            << (facesIn ? "the solid's faces face into it" : "every line from it meets an edge");
+            << (probed.facesIn ? "the solid's faces face into it"
+                               : "every line from it meets an edge");
         if (!probed.problem.empty()) why << " (" << probed.problem << ")";
         probed.problem = why.str();
     } catch (const std::exception& e) {

@@ -110,21 +110,6 @@ Fate fateOf(BooleanType type, const RegionAt& region) {
     return inside ? Fate::TurnOver : Fate::Drop;
 }
 
-/// Places in @p face, here and there.
-std::vector<Vec3> placesIn(const FaceDomain& face, const math::ModelTolerance& tolerance) {
-    constexpr int kAcross = 5;
-    std::vector<Vec3> places;
-    for (int i = 0; i < kAcross; ++i) {
-        for (int j = 0; j < kAcross; ++j) {
-            const Vec2 uv(face.box.u.min + (face.box.u.max - face.box.u.min) * (i + 0.5) / kAcross,
-                          face.box.v.min + (face.box.v.max - face.box.v.min) * (j + 0.5) / kAcross);
-            if (pointInFace(face, uv, tolerance.linear) != Where::Inside) continue;
-            places.push_back(face.face->exactSurface->evaluate(uv.x, uv.y));
-        }
-    }
-    return places;
-}
-
 class Assembler {
 public:
     Assembler(const Operand& a, const Operand& b, const Imprint& imprint, const Sections& sections,

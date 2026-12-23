@@ -1,10 +1,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "StepTestText.h"
@@ -19,6 +22,8 @@
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/TrimmedFaceMesher.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -48,6 +53,47 @@ void expectKinds(const topo::Solid& s, ExactIssueKind expected,
     for (const auto k : kinds) {
         EXPECT_TRUE(k == expected || allowed.count(k) == 1) << "unexpected kind " << int(k);
     }
+}
+
+/// Turns @p f to face the other way, by itself: its loops run the other way round, over the same
+/// surface, curves and corners.
+void turnOver(topo::Face& f) {
+    std::vector<topo::Wire*> wires{f.outerLoop};
+    wires.insert(wires.end(), f.innerLoops.begin(), f.innerLoops.end());
+    for (topo::Wire* wire : wires) {
+        std::vector<topo::HalfEdge*> ring;
+        topo::HalfEdge* h = wire->halfEdge;
+        do {
+            ring.push_back(h);
+            h = h->next;
+        } while (h != wire->halfEdge);
+        std::vector<topo::Vertex*> ends;
+        for (const topo::HalfEdge* r : ring) ends.push_back(r->next->origin);
+        for (std::size_t i = 0; i < ring.size(); ++i) {
+            topo::HalfEdge& r = *ring[i];
+            std::swap(r.next, r.prev);
+            std::swap(r.pcurveStart, r.pcurveEnd);
+            r.origin = ends[i];
+            r.origin->halfEdge = &r;
+            // An edge's curve runs as its own half-edge does.
+            if (r.edge->halfEdge == &r) std::swap(r.edge->curveStart, r.edge->curveEnd);
+        }
+    }
+    f.reversed = !f.reversed;
+}
+
+/// @p s with every face turned over: it is all around a hollow of its shape.
+std::unique_ptr<topo::Solid> turnedOver(std::unique_ptr<topo::Solid> s) {
+    for (topo::Face& f : s->faces()) turnOver(f);
+    return s;
+}
+
+/// One solid of @p shells, in their order.
+template <class... Shells>
+std::unique_ptr<topo::Solid> together(Shells... shells) {
+    std::vector<std::unique_ptr<topo::Solid>> all;
+    (all.push_back(std::move(shells)), ...);
+    return model::exact::gather(all);
 }
 
 }  // namespace
@@ -217,6 +263,104 @@ TEST(ExactValidator, ARimCurveRunningTheWrongWayIsOffItsPcurves) {
     }
     ASSERT_TRUE(done);
     expectKinds(*cyl, ExactIssueKind::PcurveOffCurve);
+}
+
+TEST(ExactValidator, TwoFacesTheSameWayRound) {
+    // A face turned over by itself runs along each of its edges as its neighbour does: an open edge
+    // is told by its corners, a closed one, which has one, by the ways its pcurves run round it.
+    const geo::Frame up = geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1});
+    const auto disagreeing = [](const topo::Solid& s) {
+        std::size_t edges = 0;
+        for (const topo::ExactIssue& issue : topo::validateExact(s, kTol)) {
+            EXPECT_EQ(issue.kind, ExactIssueKind::FacesDisagree) << issue.detail;
+            EXPECT_NE(issue.edge, nullptr);
+            ++edges;
+        }
+        return edges;
+    };
+    for (std::size_t face = 0; face < 6; ++face) {
+        auto block = model::exact::makeBlock({0, 0, 0}, {2, 3, 4});
+        turnOver(block->faces()[face]);
+        EXPECT_EQ(disagreeing(*block), 4u) << face;
+        // And the one across from it, or beside it: the edge between two turned over agrees.
+        turnOver(block->faces()[(face + 1) % 6]);
+        const std::size_t both = disagreeing(*block);
+        EXPECT_TRUE(both == 8u || both == 6u) << both;
+    }
+    for (std::size_t face = 0; face < 3; ++face) {
+        auto cylinder = model::exact::makeCylinder(up, 5.0, 10.0);
+        turnOver(cylinder->faces()[face]);
+        const bool side =
+            cylinder->faces()[face].exactSurface->kind() == geo::SurfaceKind::Cylinder;
+        EXPECT_EQ(disagreeing(*cylinder), side ? 2u : 1u) << face;
+    }
+    // A face with a hole: its loops all turn with it.
+    auto plate = model::exact::makePlateWithHole({0, 0, 0}, {40, 30, 10}, {15, 12}, 5.0);
+    for (topo::Face& f : plate->faces()) {
+        if (f.innerLoops.empty()) continue;
+        turnOver(f);
+        EXPECT_EQ(disagreeing(*plate), 5u);
+        turnOver(f);
+        EXPECT_EQ(disagreeing(*plate), 0u);
+    }
+}
+
+TEST(ExactValidator, AShellInsideOut) {
+    const auto up = [](const Vec3& at) { return geo::Frame::fromAxis(at, {0, 0, 1}); };
+    // The faces of each shell found inside out, by the shell's place in the solid.
+    const auto wrong = [](const std::unique_ptr<topo::Solid>& s) {
+        EXPECT_TRUE(topo::validateExact(*s, kTol).empty()) << "its faces agree with one another";
+        std::vector<std::size_t> shells;
+        for (const topo::ExactIssue& issue : model::checkExact(*s, kTol)) {
+            EXPECT_EQ(issue.kind, ExactIssueKind::InsideOut) << issue.detail;
+            if (issue.face == nullptr) continue;
+            std::size_t place = 0;
+            while (&s->shells()[place] != issue.face->shell) ++place;
+            shells.push_back(place);
+        }
+        return shells;
+    };
+    using Places = std::vector<std::size_t>;
+    const auto block = [&](double half) {
+        return model::exact::makeBlock({-half, -half, -half}, {half, half, half});
+    };
+    const auto ball = [&](double r) { return model::exact::makeSphere(up({0, 0, 0}), r); };
+    EXPECT_EQ(wrong(block(5)), Places{});
+    EXPECT_EQ(wrong(turnedOver(block(5))), Places{0});
+    EXPECT_EQ(wrong(turnedOver(ball(5))), Places{0});
+    EXPECT_EQ(wrong(turnedOver(model::exact::makeCylinder(up({1, 2, 3}), 5, 10))), Places{0});
+    // Bodies side by side, whichever comes first.
+    const auto aside = [&] { return model::exact::makeBlock({20, 0, 0}, {30, 10, 10}); };
+    EXPECT_EQ(wrong(together(block(5), aside())), Places{});
+    EXPECT_EQ(wrong(together(block(5), turnedOver(aside()))), Places{1});
+    EXPECT_EQ(wrong(together(turnedOver(aside()), block(5))), Places{0});
+    // A void faces into itself, and a body in it out again: what is right turns with each shell
+    // round it, whichever way those face.
+    EXPECT_EQ(wrong(together(block(9), turnedOver(ball(5)))), Places{});
+    EXPECT_EQ(wrong(together(block(9), ball(5))), Places{1});
+    EXPECT_EQ(wrong(together(turnedOver(block(9)), ball(5))), (Places{0, 1}));
+    EXPECT_EQ(wrong(together(turnedOver(ball(5)), turnedOver(block(9)))), Places{1});
+    EXPECT_EQ(wrong(together(block(9), turnedOver(ball(5)), block(1), aside())), Places{});
+    EXPECT_EQ(wrong(together(aside(), block(1), ball(5), block(9))), Places{2});
+    EXPECT_EQ(wrong(together(block(9), turnedOver(ball(5)), turnedOver(block(1)))), Places{2});
+    // A ball that touches the skin of the body it is a void of.
+    EXPECT_EQ(wrong(together(block(5), turnedOver(ball(5)))), Places{});
+    EXPECT_EQ(wrong(together(block(5), ball(5))), Places{1});
+    // One in a corner of the body, with three faces in the body's own: the others tell.
+    const auto corner = [] { return model::exact::makeBlock({-5, -5, -5}, {0, 0, 0}); };
+    EXPECT_EQ(wrong(together(block(5), turnedOver(corner()))), Places{});
+    EXPECT_EQ(wrong(together(block(5), corner())), Places{1});
+    // Of two that are one place it cannot be told which is in the other: neither is judged.
+    EXPECT_EQ(wrong(together(block(5), turnedOver(block(5)))), Places{});
+    // Stopped, it finds nothing.
+    const std::atomic<bool> stop{true};
+    EXPECT_TRUE(model::checkExact(*turnedOver(block(5)), kTol, &stop).empty());
+    // What is not sound is said first, and is not measured.
+    auto broken = turnedOver(block(5));
+    turnOver(broken->faces()[0]);
+    for (const topo::ExactIssue& issue : model::checkExact(*broken, kTol)) {
+        EXPECT_EQ(issue.kind, ExactIssueKind::FacesDisagree);
+    }
 }
 
 TEST(ExactValidator, ABulgingPcurveMakesALoopCrossItself) {
@@ -1323,4 +1467,120 @@ TEST(ExactValidator, APeakBetweenSamplesStrays) {
         ASSERT_NE(i.halfEdge, nullptr);
         EXPECT_GE(topo::pcurveGaps(*i.halfEdge, resolution).strays - kAtSamples, 3.69e-7);
     }
+}
+
+namespace {
+
+/// A planar face bounded by straight sides: @p loops' corners, the outer loop's first. Each side
+/// runs over a parameter of 0 to 1, so its samples stand at its sixteenths.
+struct Polygons {
+    topo::Solid solid;
+    explicit Polygons(const std::vector<std::vector<math::Vec2>>& loops) {
+        topo::Face* f = solid.allocFace();
+        f->exactSurface = std::make_shared<geo::Plane>(geo::Frame::fromAxis({}, {0, 0, 1}));
+        for (const std::vector<math::Vec2>& corners : loops) {
+            topo::Wire* w = solid.allocWire();
+            if (f->outerLoop == nullptr) {
+                f->outerLoop = w;
+            } else {
+                f->innerLoops.push_back(w);
+            }
+            std::vector<topo::Vertex*> v;
+            std::vector<topo::HalfEdge*> h;
+            for (const math::Vec2& c : corners) {
+                v.push_back(solid.allocVertex());
+                v.back()->point = {c.x, c.y, 0};
+                h.push_back(solid.allocHalfEdge());
+            }
+            w->halfEdge = h.front();
+            const std::size_t n = corners.size();
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::size_t j = (i + 1) % n;
+                topo::HalfEdge* twin = solid.allocHalfEdge();
+                topo::Edge* e = solid.allocEdge();
+                h[i]->origin = v[i];
+                h[i]->next = h[j];
+                h[j]->prev = h[i];
+                h[i]->face = f;
+                h[i]->twin = twin;
+                twin->twin = h[i];
+                twin->origin = v[j];
+                h[i]->edge = twin->edge = e;
+                e->halfEdge = v[i]->halfEdge = h[i];
+                h[i]->pcurve = std::make_shared<geo::Line2D>(corners[i], corners[j]);
+                h[i]->pcurveStart = 0.0;
+                h[i]->pcurveEnd = 1.0;
+                const Vec3 along = v[j]->point - v[i]->point;
+                e->exactCurve = std::make_shared<geo::LineCurve>(v[i]->point, along.normalized());
+                e->curveStart = 0.0;
+                e->curveEnd = along.length();
+            }
+        }
+    }
+};
+
+}  // namespace
+
+// Two sides that cross at a sample of theirs cross as much as two that cross between samples. One
+// that only comes to the other there, or turns back from it, does not.
+TEST(ExactValidator, ACrossingAtASamplePoint) {
+    // The first side is sampled at (8, 8), and so is the third, which crosses it there; or the
+    // third crosses it a third of its own way along, between two samples.
+    Polygons both({{{0, 0}, {16, 16}, {12, 4}, {-4, 20}}});
+    expectKinds(both.solid, ExactIssueKind::LoopSelfIntersects);
+    Polygons one({{{0, 0}, {16, 16}, {12, 4}, {0, 16}}});
+    expectKinds(one.solid, ExactIssueKind::LoopSelfIntersects);
+    const std::vector<math::Vec2> plate = {{-32, -32}, {32, -32}, {32, 32}, {-32, 32}};
+    // Two holes, the sides of the one crossing a side of the other at (16, 4) and (16, 12).
+    const std::vector<math::Vec2> square = {{0, 0}, {0, 16}, {16, 16}, {16, 0}};
+    Polygons holes({plate, square, {{8, 4}, {8, 12}, {24, 12}, {24, 4}}});
+    expectKinds(holes.solid, ExactIssueKind::LoopsCross);
+    // Holes that touch: corner to corner, a corner at the middle of a side, and along a side. The
+    // mesher refuses them in its own words.
+    for (const std::vector<math::Vec2>& other :
+         {std::vector<math::Vec2>{{16, 16}, {16, 24}, {24, 24}, {24, 16}},
+          std::vector<math::Vec2>{{16, 8}, {24, 16}, {24, 0}},
+          std::vector<math::Vec2>{{16, 4}, {16, 12}, {24, 12}, {24, 4}}}) {
+        Polygons touching({plate, square, other});
+        EXPECT_TRUE(topo::validateExact(touching.solid, kTol).empty()) << other[1].x;
+    }
+}
+
+// Two circles that lie side by side all the way round do not cross, however near one another
+// they run, and two that do are told by how far each goes to the other side.
+TEST(ExactValidator, NearConcentricLoops) {
+    for (const double phase : {0.0, math::kPi / 16.0, 1.0}) {
+        for (const double apart : {0.5, 2.0, 1000.0}) {
+            Annulus thin(10.0, 10.0 - apart * kTol.linear, {0, 0}, phase);
+            EXPECT_TRUE(topo::validateExact(thin.solid, kTol).empty()) << apart << " " << phase;
+        }
+        for (const double over : {10.0, 100.0, 1000.0}) {
+            // As far past the outer circle on the one side as short of it on the other.
+            Annulus crossing(10.0, 10.0, {over * kTol.linear, 0}, phase);
+            expectKinds(crossing.solid, ExactIssueKind::LoopsCross);
+        }
+    }
+}
+
+// A face's holes are looked at beside those near them, not beside every other, which took 20 s for
+// ten thousand of them.
+TEST(ExactValidator, AFaceOfTenThousandHolesInASecond) {
+    std::vector<CircleWithHoles::Hole> grid;
+    for (int i = 0; i < 100; ++i) {
+        for (int j = 0; j < 100; ++j) grid.push_back({{-148.5 + 3.0 * i, -148.5 + 3.0 * j}, 1.2});
+    }
+    grid.push_back({{149.7, 0.0}, 1.2});  // over the last column's fiftieth and fifty-first
+    CircleWithHoles face(300.0, grid);
+    const auto start = std::chrono::steady_clock::now();
+    const auto issues = topo::validateExact(face.solid, kTol);
+    const double took =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    ASSERT_EQ(issues.size(), 2u);
+    EXPECT_EQ(issues[0].kind, ExactIssueKind::LoopsCross);
+    EXPECT_EQ(issues[1].kind, ExactIssueKind::LoopsCross);
+#ifdef NDEBUG
+    EXPECT_LT(took, 1.0);
+#else
+    EXPECT_LT(took, 20.0);
+#endif
 }

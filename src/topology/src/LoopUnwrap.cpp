@@ -22,18 +22,63 @@ double periodOf(bool periodic, geo::Interval r) {
     return periodic && std::isfinite(p) ? p : 0.0;
 }
 
-/// How near a pole run must come to a whole number of periods to be taken for one: a seam's two
-/// sides written at one longitude, a run of 0 that is a whole turn round the pole. A guard on
-/// parameter arithmetic (the runs are differences of pcurve ends), not a geometric tolerance.
+/// A run along a pole or an apex this near a whole number of turns, in turns, is a whole turn: a
+/// run of 0, between two edges that come to the point at one longitude, goes all the way round it,
+/// for between them there is no face. So is a loop no wider than this no face as it is laid. A
+/// guard on parameter arithmetic (the runs are differences of pcurve ends), not a geometric
+/// tolerance, and far below one: across a ball it is a thirtieth of the resolution of a model of
+/// that size.
 constexpr double kWholeTurn = 1e-9;
 
-/// Lays each run of @p out along a pole or an apex round it the way @p counterClockwise says,
-/// within a period, where the changes cancel (the loop still closes) and the loop then runs that
-/// way; otherwise leaves @p out as it was. @p joins is the ring's size, each join k running from
-/// the end of half-edge k - 1 (the last for k = 0) to the start of half-edge k.
-void turnPoleRuns(LoopPolygon& out, std::size_t joins, std::size_t perEdge,
+/// Whether the ring comes to join @p k along one side of an edge and leaves it along the other: a
+/// seam's two sides, or a slit's. Where the join is at a pole or an apex the face is all round
+/// that, however its pcurves are written.
+bool turnsBack(const std::vector<const HalfEdge*>& ring, std::size_t k) {
+    const Edge* edge = ring[k]->edge;
+    return edge != nullptr && ring.size() > 1 && ring[(k == 0 ? ring.size() : k) - 1]->edge == edge;
+}
+
+/// The join @p k of a ring laid out as @p out: from the end of half-edge k - 1 (the last for k = 0)
+/// to the start of half-edge k.
+struct Join {
+    const LoopSegment& last;
+    const LoopSegment& first;
+    double allowance;
+};
+Join joinAt(const LoopPolygon& out, std::size_t k, std::size_t perEdge,
+            const std::vector<double>& joinAllowance) {
+    return {k == 0 ? out.back() : out[k * perEdge - 1], out[k * perEdge],
+            joinAllowance[(k == 0 ? joinAllowance.size() : k) - 1]};
+}
+
+/// Whether @p join runs along a pole or an apex, u (or else v) running round it: the surface is one
+/// point along the whole period line through the join, and the join moves along it.
+bool runsRoundPoint(const Join& join, const geo::Surface& surface, bool alongU, double period) {
+    const Vec2 turn = alongU ? Vec2(period, 0.0) : Vec2(0.0, period);
+    return runsAlongPoint(surface, join.last.b, join.last.b + turn, join.allowance) &&
+           runsAlongPoint(surface, join.last.b, join.first.a, join.allowance);
+}
+
+/// Whether @p loop runs the way @p counterClockwise says round more than a sliver, kWholeTurn wide.
+bool runsRound(const LoopPolygon& loop, bool counterClockwise, double periodU, double periodV) {
+    Vec2 lo = loop.front().a;
+    Vec2 hi = lo;
+    for (const LoopSegment& s : loop) {
+        lo = {std::min(lo.x, s.a.x), std::min(lo.y, s.a.y)};
+        hi = {std::max(hi.x, s.a.x), std::max(hi.y, s.a.y)};
+    }
+    const double sliver = kWholeTurn * std::max(periodU * (hi.y - lo.y), periodV * (hi.x - lo.x));
+    const double area = signedArea(loop);
+    return (counterClockwise ? area : -area) > sliver;
+}
+
+/// Lays each run of @p out, the loop of @p ring, along a pole or an apex round it the way
+/// @p counterClockwise says, within a period, where the changes cancel (the loop still closes) and
+/// the loop then runs that way; otherwise leaves @p out as it was.
+void turnPoleRuns(LoopPolygon& out, const std::vector<const HalfEdge*>& ring, std::size_t perEdge,
                   const geo::Surface& surface, double periodU, double periodV,
                   const std::vector<double>& joinAllowance, bool counterClockwise) {
+    const std::size_t joins = ring.size();
     const LoopPolygon before = out;
     for (const bool alongU : {true, false}) {
         const double period = alongU ? periodU : periodV;
@@ -41,18 +86,12 @@ void turnPoleRuns(LoopPolygon& out, std::size_t joins, std::size_t perEdge,
         std::vector<double> change(joins, 0.0);
         double total = 0.0;
         for (std::size_t k = 0; k < joins; ++k) {
-            const LoopSegment& last = k == 0 ? out.back() : out[k * perEdge - 1];
-            const LoopSegment& first = out[k * perEdge];
+            const Join join = joinAt(out, k, perEdge, joinAllowance);
+            if (!runsRoundPoint(join, surface, alongU, period)) continue;
+            const LoopSegment& last = join.last;
+            const LoopSegment& first = join.first;
             const Vec2 end = last.b;
             const Vec2 start = first.a;
-            const double allowance = joinAllowance[k == 0 ? joins - 1 : k - 1];
-            // A run along a pole: the surface is one point along the whole period line through
-            // the join, and the join moves along it.
-            const Vec2 turn = alongU ? Vec2(period, 0.0) : Vec2(0.0, period);
-            if (!runsAlongPoint(surface, end, end + turn, allowance) ||
-                !runsAlongPoint(surface, end, start, allowance)) {
-                continue;
-            }
             // The side of the pole's line the face lies on: where the chords beside the join go.
             const double line = alongU ? 0.5 * (end.y + start.y) : 0.5 * (end.x + start.x);
             const double inBefore = (alongU ? last.a.y : last.a.x) - line;
@@ -65,7 +104,7 @@ void turnPoleRuns(LoopPolygon& out, std::size_t joins, std::size_t perEdge,
             const double run = alongU ? start.x - end.x : start.y - end.y;
             const double whole = std::round(run / period) * period;
             double laid = 0.0;
-            if (std::fabs(run - whole) <= kWholeTurn * period) {
+            if (turnsBack(ring, k) || std::fabs(run - whole) <= kWholeTurn * period) {
                 laid = way * period;  // a whole turn round the pole
             } else {
                 laid = way > 0.0 ? run - std::floor(run / period) * period
@@ -86,8 +125,27 @@ void turnPoleRuns(LoopPolygon& out, std::size_t joins, std::size_t perEdge,
             }
         }
     }
-    const double area = signedArea(out);
-    if (!(area != 0.0 && (area > 0.0) == counterClockwise)) out = before;
+    if (!runsRound(out, counterClockwise, periodU, periodV)) out = before;
+}
+
+/// Whether the loop of @p ring, laid out as @p out, comes to a pole or an apex along one side of an
+/// edge and leaves it along the other without having gone round it.
+bool missesATurn(const LoopPolygon& out, const std::vector<const HalfEdge*>& ring,
+                 std::size_t perEdge, const geo::Surface& surface, double periodU, double periodV,
+                 const std::vector<double>& joinAllowance) {
+    for (std::size_t k = 0; k < ring.size(); ++k) {
+        if (!turnsBack(ring, k)) continue;
+        const Join join = joinAt(out, k, perEdge, joinAllowance);
+        const Vec2 run = join.first.a - join.last.b;
+        for (const bool alongU : {true, false}) {
+            const double period = alongU ? periodU : periodV;
+            if (period > 0.0 && std::fabs(alongU ? run.x : run.y) < 0.5 * period &&
+                runsRoundPoint(join, surface, alongU, period)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 }  // namespace
@@ -241,11 +299,11 @@ bool unwrapLoop(const std::vector<const HalfEdge*>& ring, int samples, const geo
     if (winds(left.y, periodV, d.dv.length()) && !takeAtSingularJoin(false)) return false;
     if (sense != LoopSense::Either) {
         const bool counterClockwise = sense == LoopSense::CounterClockwise;
-        const double area = signedArea(out);
         const double most = *std::max_element(joinAllowance.begin(), joinAllowance.end());
-        if (!(area != 0.0 && (area > 0.0) == counterClockwise) ||
-            spansPastPeriod(out, surface, most, periodU, periodV)) {
-            turnPoleRuns(out, ring.size(), perEdge, surface, periodU, periodV, joinAllowance,
+        if (!runsRound(out, counterClockwise, periodU, periodV) ||
+            spansPastPeriod(out, surface, most, periodU, periodV) ||
+            missesATurn(out, ring, perEdge, surface, periodU, periodV, joinAllowance)) {
+            turnPoleRuns(out, ring, perEdge, surface, periodU, periodV, joinAllowance,
                          counterClockwise);
         }
     }

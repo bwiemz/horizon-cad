@@ -19,7 +19,9 @@ enum class ExactIssueKind {
     LoopsCross,            ///< Two loops of one face cross.
     HoleOutsideOuterLoop,  ///< An inner loop lies outside the face's outer loop.
     HoleInsideHole,        ///< An inner loop lies inside another inner loop of the face.
-    RangeTooLong  ///< An edge's curve range, or a loop's unwrapped extent, exceeds one period.
+    RangeTooLong,   ///< An edge's curve range, or a loop's unwrapped extent, exceeds one period.
+    FacesDisagree,  ///< The two faces of an edge run along it the same way: one faces inward.
+    InsideOut  ///< A shell's faces all face the wrong way (model::checkExact, which can measure).
 };
 
 struct ExactIssue {

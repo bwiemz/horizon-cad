@@ -4,8 +4,9 @@
 // unwrapped (horizon/topology/LoopUnwrap.h).
 
 #include <array>
+#include <cstddef>
 #include <functional>
-#include <utility>
+#include <optional>
 #include <vector>
 
 #include "horizon/geometry/curves/Curve2D.h"
@@ -21,87 +22,90 @@ namespace hz::topo::detail {
 /// given point.
 using UvTolerance = std::function<double(const math::Vec2&)>;
 
-/// A chord of a loop with the curve it stands for.
+/// A chord of a loop with the curve it stands for; or, with no curve, the straight way from one
+/// chord's end to the next one's start (a rounding, or a run along a pole or an apex).
 struct Stretch {
     LoopSegment chord;
     std::array<math::Vec2, 3> at;  ///< the curve a quarter, half and three quarters along
     double band = 0.0;             ///< the farthest it strays from the chord
 };
 
-/// True when two chords of the loop cross for real: their curves do, looked for wherever these
-/// may meet and not only where the chords do, so that neither the sag of a coarse sampling makes
-/// a crossing nor hides one; and they are then on either side of one another round it by more
-/// than the tolerance, so that touching does not count.
-bool selfIntersects(const LoopPolygon& loop, const UvTolerance& tolerance);
+/// A box in (u, v).
+struct UvExtent {
+    double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
+    bool meets(const UvExtent& other) const {
+        return x0 <= other.x1 && other.x0 <= x1 && y0 <= other.y1 && other.y0 <= y1;
+    }
+};
 
-/// True when a chord of @p p and one of @p q cross for real (confirmed as above).
-bool loopsCross(const LoopPolygon& p, const LoopPolygon& q, const UvTolerance& tolerance);
+/// A part of a loop, in chords from its start.
+struct LoopPart {
+    double from = 0.0, to = 0.0;
+};
 
-/// True when @p point lies outside @p outer by more than each chord's band there and the
-/// tolerance, so that neither the chord approximation nor the loop's touching the point can be
-/// what puts it there.
-bool clearlyOutside(const LoopPolygon& outer, const math::Vec2& point,
-                    const UvTolerance& tolerance);
+/// Where a loop is near another, or near itself.
+struct NearParts {
+    std::vector<LoopPart> all;      ///< in no order, and overlapping
+    std::vector<LoopPart> longest;  ///< of each two chords that are near one another
+};
 
-/// True when @p point lies inside @p loop by more than that.
-bool clearlyInside(const LoopPolygon& loop, const math::Vec2& point, const UvTolerance& tolerance);
-
-/// One loop, indexed for the questions the validator asks of it many times: its chords and its
-/// polygon's edges (from corner to corner, as clearlyInside's polygon) bucketed by
-/// height, and each chord's band, once. Every answer is the one the plain functions above give:
-/// curves whose chords' boxes, grown by their bands, do not meet cannot cross, a polygon edge that
-/// does not span a point's height adds nothing to its winding, and a point outside such a box (and
-/// a margin far above rounding) is outside the band; only those are skipped.
-/// A loop with a coordinate that is not finite is asked plainly. It refers to @p loop, which
+/// One loop, ready for what the validator asks of it, each stretch found by the heights it spans.
+///
+/// What it says of the loop it says of the curves themselves, however coarsely they are sampled,
+/// and holds beyond the tolerance: curves that touch, or lie across one another by no more than
+/// four tolerances, do not cross. Of a loop with a coordinate that is not finite it says nothing
+/// (such a loop's pcurves do not join, or stray from their edges). It refers to @p loop, which
 /// must outlive it unchanged.
 class LoopIndex {
 public:
     explicit LoopIndex(const LoopPolygon& loop);
 
-    /// selfIntersects(loop, tolerance).
-    bool selfIntersects(const UvTolerance& tolerance) const;
-    /// loopsCross(loop, other's loop, tolerance).
-    bool crosses(const LoopIndex& other, const UvTolerance& tolerance) const;
-    /// clearlyInside(loop, point, tolerance) for Inside, clearlyOutside(...) for Outside.
+    /// Whether the loop crosses itself.
+    bool selfIntersects(const UvTolerance& tolerance);
+    /// Whether the loop and @p other's cross.
+    bool crosses(LoopIndex& other, const UvTolerance& tolerance);
+    /// Whether @p point is on the @p side of the loop, Inside or Outside, and clear of it.
     bool clearly(math::Containment side, const math::Vec2& point, const UvTolerance& tolerance);
 
-private:
-    /// Indices of boxes, bucketed by the heights they span.
-    struct Buckets {
-        double lo = 0.0;
-        double scale = 0.0;
-        int count = 1;
-        std::vector<std::vector<int>> members;
-        /// The bucket of height @p y: monotone in y, so a box spanning y is in its bucket.
-        int of(double y) const;
-        void build(double ylo, double yhi, std::size_t items);
-        void add(int item, double ylo, double yhi);
-        /// Each item i registered over its heights ranges[i] (an empty or NaN range: none), in
-        /// as many buckets of [ylo, yhi] as keeps the registrations a few per item, whatever
-        /// the items' spans (a hostile file's long chords cannot fill memory).
-        void fill(double ylo, double yhi, const std::vector<std::pair<double, double>>& ranges);
-    };
-    struct Box {
-        double x0, y0, x1, y1;
-    };
+    /// How often the loop goes round @p point, counter-clockwise; nothing where it passes within
+    /// @p clear of it.
+    std::optional<int> winding(const math::Vec2& point, double clear);
 
-    math::Containment classify(const math::Vec2& point) const;
-    bool inBand(const math::Vec2& point) const;
-    void layBands();
+    /// Where the loop is near itself: along a part that comes back beside another, and at corners
+    /// sharper than square.
+    const NearParts& nearItself(const UvTolerance& tolerance);
+
+    const LoopPolygon& loop() const { return loop_; }
+    /// Which way it runs, by its area: 1 counter-clockwise, -1 clockwise.
+    int way() const { return way_; }
+    /// Around the loop's curves.
+    const UvExtent& extent() const { return extent_; }
+
+private:
+    int bucketOf(double y) const;
+    void fillBuckets();
+    /// Calls @p look with each stretch whose box meets @p box, once, until it returns true.
     template <class Look>
-    bool anyBeside(const Box& box, std::vector<int>& seen, int turn, const Look& look) const;
+    bool anyBeside(const UvExtent& box, const Look& look);
 
     const LoopPolygon& loop_;
     bool finite_ = true;
-    std::vector<math::Vec2> corners_;  ///< the polygon's: the chords' starts, and where a run along
-                                       ///< a pole leaves one's end, that end
-    Box extent_{};                     ///< of the corners
-    Buckets edges_;
-    std::vector<Stretch> stretches_;
-    std::vector<Box> bandBox_;
-    Buckets bands_;
-    /// The chords whose band has no end: each is always looked at.
-    std::vector<int> alwaysBand_;
+    int way_ = 1;
+    std::vector<Stretch>
+        stretches_;                ///< the loop's chords, in its order, and then the ways between
+    std::vector<UvExtent> boxes_;  ///< around each of them
+    UvExtent extent_;
+    /// The stretches by the heights they span: evenly spaced ones, from extent_.y0 up.
+    std::vector<std::vector<int>> buckets_;
+    double perHeight_ = 0.0;
+    std::optional<NearParts> own_;  ///< nearItself's, once asked for
+    std::vector<int> seen_;         ///< of each stretch, the last search that met it
+    int searches_ = 0;
 };
+
+/// Calls @p look with every two of @p boxes that meet (their places, the lower first), once and in
+/// no order of note. Boxes far apart are never compared.
+void eachMeeting(const std::vector<UvExtent>& boxes,
+                 const std::function<void(std::size_t, std::size_t)>& look);
 
 }  // namespace hz::topo::detail

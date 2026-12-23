@@ -39,8 +39,8 @@
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/Faceting.h"
-#include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/SeamInsertion.h"
@@ -4809,43 +4809,6 @@ ExactRead finishExact(topo::Solid& solid, const std::atomic<bool>* cancelled) {
     return read;
 }
 
-/// How many times its estimated error a shell's coarse volume must be, the way its role wants it
-/// (an outer shell's positive, a void's negative), for the coarse pass to settle it.
-constexpr double kSignMargin = 4.0;
-
-/// The shells of @p solid, by their index in its shell order, that face the wrong way for what
-/// they are, by the signed volume each encloses integrated on its exact faces: an outer shell
-/// whose faces face into it (written inside out, as a careless writer may: Horizon's own wrote
-/// its kernel's box so), or a void's whose faces face out of the void. @p voids says which
-/// shells are voids. A coarse integral settles each shell its volume leaves beyond doubt the way
-/// its role wants; the solid is integrated as mass properties integrate it only where one is not
-/// (a shell facing the wrong way, or too thin for the coarse pass to tell), and only that
-/// integral turns a shell. None where the volumes cannot be measured: the mass properties of
-/// such a solid say why when asked.
-std::vector<std::size_t> shellsInsideOut(const topo::Solid& solid, const std::vector<bool>& voids,
-                                         const std::atomic<bool>* cancelled) {
-    using model::MassPropertiesCalculator;
-    const auto coarse = MassPropertiesCalculator::shellVolumes(solid, true, nullptr, cancelled);
-    // The shells the coarse pass leaves in doubt (all, where it could not be made), alone.
-    std::vector<bool> doubtful(voids.size(), coarse.size() != voids.size());
-    for (std::size_t i = 0; i < coarse.size() && i < voids.size(); ++i) {
-        const double way = voids[i] ? -coarse[i].volume : coarse[i].volume;
-        doubtful[i] = !(way > kSignMargin * coarse[i].error);
-    }
-    if (std::none_of(doubtful.begin(), doubtful.end(), [](bool d) { return d; })) return {};
-    const auto exact =
-        MassPropertiesCalculator::shellVolumes(solid, false, nullptr, cancelled, doubtful);
-    if (exact.size() != voids.size()) return {};
-    // Turned only where it faces the wrong way beyond its error: one that encloses next to
-    // nothing is left as it is.
-    std::vector<std::size_t> wrong;
-    for (std::size_t i = 0; i < exact.size(); ++i) {
-        const double way = voids[i] ? -exact[i].volume : exact[i].volume;
-        if (doubtful[i] && way < 0.0 && -way > exact[i].error) wrong.push_back(i);
-    }
-    return wrong;
-}
-
 /// @p solid without its exact form, as master reads it: every exact field cleared, so nothing
 /// half-exact survives a solid kept though its exact form failed part way.
 void clearExact(topo::Solid& solid) {
@@ -4963,8 +4926,9 @@ BuiltSolids buildSolids(const StepParser& parser, const std::vector<SolidGroup>&
                 // measures the wrong way: built again with its loops run the other way and its
                 // faces reversed, and made exact again. A void stays facing into itself.
                 const std::vector<std::size_t> inside =
-                    exact.problem.empty() ? shellsInsideOut(*solid, builder.voidShells(), cancelled)
-                                          : std::vector<std::size_t>{};
+                    exact.problem.empty()
+                        ? model::shellsInsideOut(*solid, builder.voidShells(), cancelled)
+                        : std::vector<std::size_t>{};
                 if (!inside.empty()) {
                     std::string why;
                     auto again = builder.turned(inside, why);

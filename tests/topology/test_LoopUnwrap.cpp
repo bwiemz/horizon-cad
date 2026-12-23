@@ -120,6 +120,64 @@ TEST(LoopUnwrap, ALoopThatComesToAnApexMoreThanOnce) {
     }
 }
 
+// A ball in one face: up a seam to the one pole and down it to the other. The seam's two sides are
+// one edge, so the face goes all round either pole, though they are written at one longitude, or
+// all but, or either of them at the far one.
+TEST(LoopUnwrap, ASeamsTwoSidesAreATurnApart) {
+    const geo::Sphere ball(geo::Frame{}, 1.0);
+    const double pole = 0.5 * std::numbers::pi;
+    for (const double off : {0.0, 1e-15, 1e-12, 1e-8, 1e-5}) {
+        for (const double sign : {1.0, -1.0}) {
+            for (const auto& [up, down] : {std::pair{0, 0}, std::pair{0, 1}, std::pair{1, 0}}) {
+                for (const topo::LoopSense sense :
+                     {topo::LoopSense::CounterClockwise, topo::LoopSense::Clockwise}) {
+                    SCOPED_TRACE(std::to_string(sign * off) + ", " + std::to_string(up) + ", " +
+                                 std::to_string(down));
+                    topo::Edge seam;
+                    Laid loop;
+                    loop.add({0.0, -pole}, {0.0, pole}, up);
+                    loop.add({sign * off, pole}, {sign * off, -pole}, down);
+                    for (const auto& h : loop.edges) h->edge = &seam;
+                    topo::LoopPolygon chain;
+                    ASSERT_TRUE(topo::unwrapLoop(loop.ring, topo::kLoopSamples, ball, kTurn, 0.0,
+                                                 {1e-7, 1e-7}, chain, sense));
+                    const double way = sense == topo::LoopSense::Clockwise ? -1.0 : 1.0;
+                    EXPECT_NEAR(topo::signedArea(chain), way * kTurn * 2.0 * pole,
+                                1.0001 * off * 2.0 * pole + 1e-12);
+                }
+            }
+        }
+    }
+}
+
+// The face between two edges from pole to pole is what is between them, one way round or the
+// other; but where they are no more than a billionth of a turn apart it is all round, for the rest
+// is no face. Whichever windows they are written in, and to a tolerance finer than that.
+TEST(LoopUnwrap, TwoEdgesAtOneLongitudeAreATurnApart) {
+    const geo::Sphere ball(geo::Frame{}, 1.0);
+    const double pole = 0.5 * std::numbers::pi;
+    for (const double turns : {0.0, 0.9e-9, -0.9e-9, 1.1e-9, -1.1e-9, 0.25, -0.25}) {
+        for (const auto& [up, down] : {std::pair{0, 0}, std::pair{0, 1}, std::pair{1, 0}}) {
+            SCOPED_TRACE(std::to_string(turns * 1e9) + "e-9, " + std::to_string(up) + ", " +
+                         std::to_string(down));
+            topo::Edge one;
+            topo::Edge other;
+            Laid loop;
+            loop.add({0.0, -pole}, {0.0, pole}, up);
+            loop.add({turns * kTurn, pole}, {turns * kTurn, -pole}, down);
+            loop.edges[0]->edge = &one;
+            loop.edges[1]->edge = &other;
+            topo::LoopPolygon chain;
+            ASSERT_TRUE(topo::unwrapLoop(loop.ring, topo::kLoopSamples, ball, kTurn, 0.0,
+                                         {1e-12, 1e-12}, chain, topo::LoopSense::CounterClockwise));
+            // Counter-clockwise, what is up the first is its right side: the face is to its left.
+            double wanted = 1.0;
+            if (std::fabs(turns) > 1e-9) wanted = turns > 0.0 ? 1.0 - turns : -turns;
+            EXPECT_NEAR(topo::signedArea(chain) / (kTurn * 2.0 * pole), wanted, 1e-9);
+        }
+    }
+}
+
 // A loop spans more than a period when its extent passes one by more than the allowance, as a
 // distance where it is.
 TEST(LoopUnwrap, ALoopThatSpansPastAPeriod) {

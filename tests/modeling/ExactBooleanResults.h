@@ -16,6 +16,7 @@
 #include "ExactBooleanCases.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -82,7 +83,7 @@ inline void expectSound(const BooleanResult& result, std::size_t count) {
     for (const auto& body : result.bodies) {
         EXPECT_TRUE(body->isValid()) << body->validationReport();
         EXPECT_TRUE(body->checkEulerFormula());
-        for (const auto& issue : topo::validateExact(*body, topo::exactTolerance(*body))) {
+        for (const auto& issue : model::checkExact(*body, topo::exactTolerance(*body))) {
             ADD_FAILURE() << issue.detail;
         }
         for (const auto& face : body->faces()) EXPECT_TRUE(face.alive);

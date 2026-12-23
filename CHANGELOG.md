@@ -53,6 +53,11 @@ work, not "post-1.0".
   shaded or measured wrongly. It is now left out of the import with the
   reason, as other unsound bodies are. The seam laid on a curved face with
   many holes could itself cut across the edge of one, and no longer does.
+- **Plates with thousands of holes open sooner.** Checking a face of a STEP
+  file with ten thousand holes in it took twenty seconds, and takes a fraction
+  of one. The same check no longer takes two edges that run side by side a
+  hair apart for edges that cross, as it did at times, and finds two that
+  cross exactly where it looks at them.
 - **Auxiliary views on drawing sheets.** Drawing ▸ Add Auxiliary View: click
   a straight edge of a front, top or side view (a slanted face seen edge-on)
   and the part is drawn seen square to it, so that face shows at its true

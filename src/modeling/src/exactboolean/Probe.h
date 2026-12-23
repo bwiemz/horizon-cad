@@ -4,6 +4,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 #include "Operand.h"
 #include "horizon/math/ModelTolerance.h"
@@ -21,12 +22,18 @@ enum class Where { Outside, Inside, On };
 /// period.
 Where pointInFace(const FaceDomain& face, const math::Vec2& uv, double tolerance);
 
+/// Places in @p face, here and there: up to 25, none within the tolerance of an edge of it, and
+/// none at all where the face is too narrow for its grid.
+std::vector<math::Vec3> placesIn(const FaceDomain& face, const math::ModelTolerance& tolerance);
+
 /// What pointInSolid found.
 struct Probed {
     Where where = Where::Outside;
     const topo::Face* on = nullptr;  ///< the face the point is on, when On
     int lines = 0;                   ///< how many lines it took
     std::string problem;             ///< why it could not be told; where means nothing then
+    /// Set, with a problem, where the solid is round the point but its faces face into it.
+    bool facesIn = false;
 };
 
 /// Whether @p point is inside the solid of @p operand, on its skin (within the tolerance of a

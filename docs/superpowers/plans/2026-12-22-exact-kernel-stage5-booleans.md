@@ -601,7 +601,7 @@ For part 2: `ExactCounterpart` tells one curve from another by its definition, b
   - `ExactIssueKind::InsideOut`: a shell whose signed volume is against its role (stage 1's global orientation check). `ExactIssueKind::FacesDisagree`: two faces that use a shared edge the same way.
   - `LoopUnwrap::kWholeTurn` (K M12) is settled: one constant, with a test at its limit.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `ExactMass.UnequalRodsToNineDigits`: 269.370327528061 within 1e-9, and the same solid's area against a quadrature of its own.
   - `ExactMass.VivianiToNineDigits`: 1,205.506213504307 within 1e-9, with the two surfaces tangent at one point.
   - `ExactMass.ItsEstimateIsHonest`: over 200 seeded Booleans of primitives, V(A) = V(A − B) + V(A ∩ B) within the sum of the estimates.
@@ -609,10 +609,28 @@ For part 2: `ExactCounterpart` tells one curve from another by its definition, b
   - `ExactMass.StopsAtItsCeiling`.
   - `ExactValidator.ACrossingAtASamplePoint`, `.NearConcentricLoops` (0.5, 2 and 1,000 tolerances apart), `.AShellInsideOut`, `.TwoFacesTheSameWayRound`.
   - `ExactValidator.AFaceOfTenThousandHolesInASecond` (in Release; allowed more in an unoptimized build).
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
-- [ ] **Step 5: Commit:** `feat(kernel): mass to nine digits on fitted edges; the validator's global checks`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [x] **Step 5: Commit:** `feat(kernel): mass to nine digits on fitted edges; the validator's global checks`.
+
+**As built.** Three commits: two for the mass, one for the validator. What was asked for, with these to add:
+
+- **The strip between a fitted edge and the meeting it stands for** is integrated along with the edge, so the volumes come out to 12 digits and more where they had 7 or 8. Points are not moved to their refined places, as the plan had it: the edge stays where the solid has it, and what it leaves out is added. An edge with a tolerance of its own is followed on whichever of its two surfaces it lies on.
+- **Where two surfaces all but touch along an edge**, where they meet is lost in rounding, by up to what the edge was fitted within. Halving does not settle that, so a stretch whose error is no more than its strip is halved four times to no gain and then kept, its error in the estimate. One body in 21,600 of the grid had no volume for want of it.
+- **One ceiling for a solid**, 200 million evaluations of its surfaces (half a minute at most in an optimized build). Past it each face is integrated once and no finer, and the estimate is what that comes to.
+- **Crossing loops are told by winding numbers.** A loop that does not cross itself goes round no point twice, and round none the wrong way. Two loops that do not cross are apart, or one is in the other. The validator finds the parts of each loop that come within 5 tolerances of the other or of the loop itself. Between two such parts nothing is near, so what lies beside the loop there is one place, and one point on either side tells which. A point that lies where none can unless the loops cross is a proof that they do. The rule it replaces compared the order of the edges round each place: it called a fifth of nearly concentric circles crossing, and missed a crossing exactly at a sample.
+- **How sure that is.** Checked against winding numbers worked out apart from it, with no crossing missed and none made up:
+  - 110,000 polygons with whole-numbered corners and 66,000 pairs of them, and all again with their corners moved by up to half a tolerance. No answer changed by the move, by where a loop starts, or by which of the two is asked.
+  - 5,400 loops of lines, quarter and half circles, and 2,900 pairs.
+  - 56,000 polygons and 33,000 pairs with corners 3 to 40 tolerances apart. Every overlap with room for a circle of 4 tolerances' radius was found.
+  - 5,400 pairs of nearly concentric circles, 30 to 100 million tolerances in radius. None of the 1,800 that are apart is called crossing, nor any that lie across one another by 4 tolerances or less. Every one that does by more than 8 is.
+- **A sweep over the holes** looks only at those whose boxes meet. A face with 10,000 took 20 s, and takes 0.12 s.
+- **`FacesDisagree`** tells an open edge by its corners and a closed one, which has one corner, by the ways its two courses run. It is reported once, where such an edge had been reported as off its corner or its course.
+- **`InsideOut` is `model::checkExact`'s**, not `validateExact`'s, which cannot measure a volume from where it is. What a shell should be, a body's or a void's, is told by how many of the others it lies in, whichever way those face. The STEP reader, which knows what each shell should be, finds its shells written inside out by the same code. The Boolean tests check every body with it.
+- **Whole turns.** A face that has both sides of one edge at a pole goes all round it, by topology and not by a number. A ball whose seam was written with its two sides a hundred-millionth of a turn apart had been a sliver. `kWholeTurn` is left for two different edges at one longitude, and is tested on both sides of its limit.
+
+For part 2: `ExactCounterpart` has its own check that a body faces outward, by its whole volume. `checkExact` finds one shell among several.
 
 ---
 
