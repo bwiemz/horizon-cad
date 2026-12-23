@@ -74,4 +74,17 @@ private:
     std::vector<std::pair<double, math::Vec3>> knots_;
 };
 
+/// The part of @p first from @p from to its end, and then the part of @p second from its start to
+/// @p to, as one curve of the same two surfaces, with @p first's parameters, and @p second's moved
+/// on to follow them; its courses run on past the end of a surface that closes. For a curve that
+/// was found in parts, as one over a face's seam is, and for one that closes and is wanted from
+/// another place than it starts at (@p first and @p second are then the same).
+///
+/// Null where the two are not of the same surfaces, where @p second does not start within
+/// @p tolerance of @p first's end, and where the curve turns there (by more than a fit may: the
+/// two are then branches that meet, not one).
+std::shared_ptr<const IntersectionCurve> joined(const IntersectionCurve& first, double from,
+                                                const IntersectionCurve& second, double to,
+                                                double tolerance);
+
 }  // namespace hz::geo

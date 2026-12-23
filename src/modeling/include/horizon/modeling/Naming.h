@@ -66,6 +66,11 @@ std::string logicalFace(const std::string& faceTag);
 /// kept, as `logicalFace` keeps it.
 std::string logicalEdge(const std::string& edgeTag);
 
+/// The name of an edge between the faces named @p faceA and @p faceB, in either order, after the
+/// logical face of each: `<src>/edge:<a'>|<b'>` or `edge:<a>|<b>` (as `nameEdgesByFaces` has them),
+/// or `<face>/seam` where they are one logical face. What tells several such apart is left to add.
+std::string edgeNameBetween(const std::string& faceA, const std::string& faceB);
+
 /// Name every edge of @p solid as the Stable scheme does: after the logical
 /// faces it parts (as `nameEdgesByFaces` does after the faces). An edge
 /// between two facets of one face is a seam of it, `<face>/seam:<n>`;

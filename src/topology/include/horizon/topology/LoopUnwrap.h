@@ -5,6 +5,7 @@
 // two agree on every face: a face the validator calls clean unwraps the same way for both.
 
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "horizon/geometry/curves/Curve2D.h"
@@ -79,6 +80,13 @@ LoopSense loopSense(const Face& face, bool outer);
 /// on it at another longitude.
 bool runsAlongPoint(const geo::Surface& surface, const math::Vec2& from, const math::Vec2& to,
                     double allowance);
+
+/// Where @p surface comes to a point beyond @p from, going along v where @p alongU (from a loop
+/// that winds round it along u), else along u: up that parameter where @p up, else down it. The
+/// value of that parameter at a sphere's or a B-spline's pole, a point to within @p allowance, or
+/// at a cone's apex; nothing where the surface has none that way.
+std::optional<double> pointBeyond(const geo::Surface& surface, bool alongU, bool up,
+                                  const math::Vec2& from, double allowance);
 
 /// Samples each half-edge's pcurve at @p samples parameters (both ends included, either way
 /// round) and chains them, shifting each by whole periods (periodU, periodV; 0 where the surface

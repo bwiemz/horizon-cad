@@ -15,7 +15,6 @@
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
-#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
 #include "horizon/topology/LoopUnwrap.h"
 
@@ -55,7 +54,7 @@ constexpr int kCrossingSteps = 60;
 /// How many of a region's sides are looked from first.
 constexpr int kFirstLooks = 8;
 
-/// How finely the regions of a face are told apart in the order of their points inside.
+/// How finely places on a face are told apart in their order.
 constexpr double kCells = 1e6;
 
 /// How much farther from the edges, in proportion, a place must be to be taken before one that was
@@ -236,20 +235,10 @@ public:
                 out_.thin.push_back(std::move(region));
             }
         }
-        // By their points inside, to a millionth of the face: no nearer, so that two that lie
-        // level do not change places by a rounding, nor one at a seam between first and last.
-        const auto cell = [](double x, const geo::Interval& range, double period) {
-            const double width = period > 0.0 ? period : range.max - range.min;
-            const double steps = std::floor((x - range.min) / width * kCells + 0.5);
-            return period > 0.0 && steps >= kCells ? 0.0 : steps;
-        };
-        const auto placeOf = [&](const FaceRegion& region) {
-            return std::make_pair(cell(region.uv.x, domain_.box.u, periodU_),
-                                  cell(region.uv.y, domain_.box.v, periodV_));
-        };
-        std::stable_sort(
-            out_.regions.begin(), out_.regions.end(),
-            [&](const FaceRegion& a, const FaceRegion& b) { return placeOf(a) < placeOf(b); });
+        std::stable_sort(out_.regions.begin(), out_.regions.end(),
+                         [&](const FaceRegion& a, const FaceRegion& b) {
+                             return placeInOrder(domain_, a.uv) < placeInOrder(domain_, b.uv);
+                         });
     }
 
 private:
@@ -787,27 +776,6 @@ private:
         std::optional<Vec2> pole;  ///< the end of a joint to the pole it closes at
     };
 
-    /// Where the surface comes to a point at the end of a band whose loops wind along u
-    /// (@p alongU) or v: past the largest of the other parameter (@p top) or before the least.
-    std::optional<double> pointAt(bool alongU, bool top, const Vec2& from) const {
-        if (const auto* cone = dynamic_cast<const geo::Cone*>(&surface_)) {
-            const double rate = std::tan(cone->halfAngle()) * cone->axialScale();
-            if (!alongU || rate == 0.0) return std::nullopt;
-            const double apex = -cone->radius() / rate;
-            return (apex > from.y) == top ? std::make_optional(apex) : std::nullopt;
-        }
-        if (surface_.kind() != geo::SurfaceKind::Sphere &&
-            surface_.kind() != geo::SurfaceKind::Nurbs) {
-            return std::nullopt;
-        }
-        const geo::Interval range = alongU ? surface_.vRange() : surface_.uRange();
-        const double end = top ? range.max : range.min;
-        const Vec2 a = alongU ? Vec2(from.x, end) : Vec2(end, from.y);
-        const Vec2 b = a + (alongU ? Vec2(periodU_, 0.0) : Vec2(0.0, periodV_));
-        return topo::runsAlongPoint(surface_, a, b, tolerance_.linear) ? std::make_optional(end)
-                                                                       : std::nullopt;
-    }
-
     /// The walks grouped into regions.
     std::vector<Bound> group() const {
         std::vector<Bound> bounds;
@@ -929,9 +897,12 @@ private:
         std::optional<double> point;
         const bool alongU = walk.turnsV == 0 && std::abs(walk.turnsU) == 1;
         const bool alongV = walk.turnsU == 0 && std::abs(walk.turnsV) == 1;
+        const auto pointBeyond = [&](bool along, bool up) {
+            return topo::pointBeyond(surface_, along, up, walk.start, tolerance_.linear);
+        };
         // Left of +u is +v; left of +v is -u.
-        if (alongU) point = pointAt(true, walk.turnsU > 0, walk.start);
-        if (alongV) point = pointAt(false, walk.turnsV < 0, walk.start);
+        if (alongU) point = pointBeyond(true, walk.turnsU > 0);
+        if (alongV) point = pointBeyond(false, walk.turnsV < 0);
         if (!point) {
             throw Refusal{"a loop round it closes on nothing, near " +
                           placeOf(imprint_.vertices[at(startOf(walk.darts.front()))].point)};
@@ -1393,6 +1364,17 @@ Split split(const Operand& solid, int which, const Imprint& imprint, const Secti
         if (!out.problem.empty()) break;
     }
     return out;
+}
+
+std::pair<double, double> placeInOrder(const FaceDomain& face, const Vec2& uv) {
+    const geo::Surface& surface = *face.face->exactSurface;
+    const auto cell = [](double x, const geo::Interval& range, double period) {
+        const double width = period > 0.0 ? period : range.max - range.min;
+        const double steps = std::floor((x - range.min) / width * kCells + 0.5);
+        return period > 0.0 && steps >= kCells ? 0.0 : steps;
+    };
+    return {cell(uv.x, face.box.u, topo::uPeriod(surface)),
+            cell(uv.y, face.box.v, topo::vPeriod(surface))};
 }
 
 bool holds(const FaceRegion& region, const geo::Surface& surface, const Vec2& uv) {

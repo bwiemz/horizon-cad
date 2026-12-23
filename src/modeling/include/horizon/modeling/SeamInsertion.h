@@ -27,19 +27,32 @@ namespace hz::model {
 ///   its pieces, `<face>/piece:0` and `/piece:1`, so a reference to the band takes both; the seam
 ///   along u and the cut, `<face>/seam:0` and `/seam:1`, each lie between them. Such a band
 ///   with a hole is refused, with why.
+/// - **Past where it started.** A face whose loops wind neither way but run over more than a
+///   period (a strip round a cylinder whose slanted ends pass one another) is cut across likewise,
+///   along u or v, until each piece spans less than one: `<face>/piece:<k>` with `<face>/seam:<0
+///   for u, 1 for v>` between them, the holes with the piece they are in.
+/// - **To a point.** A face one of whose loops winds round it, and no other, where its surface
+///   comes to a point beyond (a sphere's pole, a cone's apex, a B-spline closed to a point): the
+///   seam runs from the loop to a new vertex there.
+/// - **With nothing round it.** A face with no outer loop, the whole of a closed surface but for
+///   its holes: a sphere (a B-spline between two such points) gets a seam from pole to pole, and a
+///   torus (a B-spline closed both ways) one each way round.
 /// - **The seam's curve** is the surface's own iso-curve, parametrised by the other parameter:
 ///   a LineCurve on a cylinder or a cone, a CircleCurve meridian on a sphere or a torus (a
 ///   parallel for a torus's v seam), and on a B-spline the NurbsCurve it gives exactly. Where
 ///   none is exact, no seam is laid, and why says so.
 /// - **Where it runs.** u0 is tried first. Where u0 runs through another loop of the face (a
 ///   hole), or a winding loop crosses it more than once, the seam takes the middle of one of the
-///   widest gaps between the loops' vertices and holes instead, up to 16 lines in all.
+///   widest gaps between the loops' vertices and holes instead, up to 16 lines in all. Where each
+///   of those runs through a hole (a tube pierced all round), the seam is in pieces along the one
+///   that runs through the fewest, from each hole to the next: `<face>/seam:<0 or 1>/piece:<k>`.
 /// - **Which way round.** On a surface periodic in the seam's direction too (a torus), a seam
 ///   between two loops can run either way round; it runs the way that keeps the face on the side
 ///   its `reversed` says.
-/// - **What it needs.** Exactly two loops wind round, once each and opposite ways. A face that
-///   already has a seam is untouched, as is one without an exact surface, or with a loop that
-///   does not close or a half-edge without a pcurve: the exact validator says why of those.
+/// - **What it needs.** But for those two, exactly two loops that wind round, once each and
+///   opposite ways. A face that already has a seam is untouched, as is one without an exact
+///   surface, or with a loop that does not close or a half-edge without a pcurve: the exact
+///   validator says why of those.
 /// - **Loops that wind the same way** are refused, with why: no seam closes them. Where one is a
 ///   rim read the wrong way round, turnBackwardRims, run first, turns it.
 /// - **The splits.** Each new vertex lies on its edge's exact curve. Both of the edge's

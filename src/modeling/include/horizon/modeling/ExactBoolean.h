@@ -3,7 +3,12 @@
 // Booleans of solids with exact geometry (exact kernel, stage 5): on their true faces, with no
 // facets.
 
+#include <memory>
+#include <string>
+#include <vector>
+
 #include "horizon/math/BoundingBox.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 
@@ -20,5 +25,41 @@ math::BoundingBox boundsOf(const topo::Face& face);
 
 /// The box around @p solid: its live faces' together. Not valid when one of them has none.
 math::BoundingBox boundsOf(const topo::Solid& solid);
+
+enum class BooleanOutcome {
+    Made,      ///< there are bodies
+    Empty,     ///< the operation leaves nothing, and @c reason says so
+    Refused,   ///< it could not be done, and @c reason says why, and between which faces
+    Cancelled  ///< BooleanCancellation asked it to stop
+};
+
+/// What combine() gives.
+struct BooleanResult {
+    BooleanOutcome outcome = BooleanOutcome::Refused;
+    /// Each one connected body with its cavities. Bodies that touch along an edge or at a point
+    /// are two, and share nothing.
+    std::vector<std::unique_ptr<topo::Solid>> bodies;
+    std::string reason;
+};
+
+/// @p a and @p b joined, @p b cut from @p a, or what they have in common, on their true faces:
+/// nothing is faceted, and nothing is done another way where it cannot be done so. Either may hold
+/// several bodies that do not meet one another. Never throws.
+///
+/// The faces of the result lie on the operands' own surfaces, with their names; the edges where
+/// the two cross are new, on the curves the surfaces cross in. Each edge is used once each way,
+/// each body is valid all over (topo::validateExact) and encloses a volume, or the operation is
+/// refused.
+///
+/// The names. A face keeps its name while it is in one piece, whatever is cut out of it; one in
+/// several is `<face>/piece:<k>`, numbered by where they lie on it, u first, so that an edit
+/// elsewhere does not renumber them. So with an edge, along it. A new edge is
+/// `edge:<face>|<face>`, and `/piece:<k>` where the two faces meet in several. An operand's edge
+/// with no name is named so too.
+BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType type);
+
+/// One solid that holds a copy of each of @p solids, in their order; what is not there is passed
+/// over. Null for none.
+std::unique_ptr<topo::Solid> gather(const std::vector<std::unique_ptr<topo::Solid>>& solids);
 
 }  // namespace hz::model::exact

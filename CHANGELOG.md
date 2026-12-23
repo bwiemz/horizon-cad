@@ -23,6 +23,13 @@ work, not "post-1.0".
   point more than some 10¹² mm out, as a damaged STEP file can hold, overflowed
   the count that corners are joined by, and what came of it was up to the
   machine. Such points are now joined, checked and compared as any others.
+- **More curved faces of a STEP file stay exact.** A dome or a cone's tip that
+  the file closes at its pole or apex without an edge there, a ball or a ring
+  with nothing but holes in it, a strip that goes round its cylinder more than
+  once, and a tube pierced all round are now opened by seams of their own, as
+  a plain cylinder's side is, where a part that held one was left out of the
+  import before. A hole beside a ball's pole no longer reads as lying outside
+  its face.
 - **Auxiliary views on drawing sheets.** Drawing ▸ Add Auxiliary View: click
   a straight edge of a front, top or side view (a slanted face seen edge-on)
   and the part is drawn seen square to it, so that face shows at its true

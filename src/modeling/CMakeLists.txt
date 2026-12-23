@@ -43,6 +43,9 @@ add_library(hz_modeling STATIC
     src/exactboolean/Imprint.cpp
     src/exactboolean/Section.cpp
     src/exactboolean/Split.cpp
+    src/exactboolean/Classify.cpp
+    src/exactboolean/Assemble.cpp
+    src/ExactBoolean.cpp
     src/IdealMassProperties.cpp
     src/Measure.cpp
     src/DrawingProjection.cpp

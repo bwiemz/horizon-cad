@@ -21,6 +21,7 @@
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Constants.h"
+#include "horizon/math/RobustPredicates.h"
 #include "horizon/topology/EulerOps.h"
 #include "horizon/topology/LoopUnwrap.h"
 
@@ -114,14 +115,14 @@ std::array<double, 2> windingOf(const topo::LoopPolygon& chain, const geo::Surfa
     return winds;
 }
 
-/// @p face's loops, its outer loop first; nullopt where one cannot be read (a cycle that does
-/// not close, a half-edge without a pcurve), which the validator reports.
+/// @p face's loops, its outer loop first where it has one; nullopt where one cannot be read (a
+/// cycle that does not close, a half-edge without a pcurve), which the validator reports.
 std::optional<std::vector<Loop>> loopsOf(const Solid& solid, const Face& face,
                                          const math::ModelTolerance& tolerance) {
     const geo::Surface& s = *face.exactSurface;
     const std::size_t limit = 2 * solid.edges().size() + 1;
-    std::vector<Wire*> wires{face.outerLoop};
-    wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
+    std::vector<Wire*> wires = face.innerLoops;
+    if (face.outerLoop != nullptr) wires.insert(wires.begin(), face.outerLoop);
     std::vector<Loop> loops;
     for (Wire* w : wires) {
         if (w == nullptr || w->halfEdge == nullptr) return std::nullopt;
@@ -197,7 +198,7 @@ constexpr std::size_t kNotARim = std::numeric_limits<std::size_t>::max();
 /// face that is no band is not held: its face takes its sense from it, or says it runs against it.
 void tiesOf(const Solid& solid, const Face& face, const math::ModelTolerance& tolerance,
             const std::function<std::size_t(const Loop&)>& rimOf, std::vector<Tie>& ties) {
-    if (!face.alive || !face.exactSurface) return;
+    if (!face.alive || !face.exactSurface || face.outerLoop == nullptr) return;
     std::optional<std::vector<Loop>> read;
     try {
         read = loopsOf(solid, face, tolerance);
@@ -278,26 +279,29 @@ std::vector<Crossing> crossingsOf(const Loop& loop, const geo::Surface& s, int d
     }
     for (std::size_t k = 0; k < n && found.size() <= kEnough; ++k) {
         const HalfEdge& h = *loop.ring[k];
+        // In periods from c, so that a line is a whole number of them, and a vertex on one is that
+        // number and no rounding more: past it, the line would be met again beside it.
         std::array<double, kChords + 1> x{};
         for (int i = 0; i < kChords; ++i) {
-            x[static_cast<std::size_t>(i)] = coord(loop.chain[k * kChords + i].a, dir);
+            x[static_cast<std::size_t>(i)] =
+                (coord(loop.chain[k * kChords + i].a, dir) - c) / period;
         }
-        x[kChords] = coord(loop.chain[k * kChords + kChords - 1].b, dir);
-        if (onLine[k] != 0) x[0] = nearest(x[0]);
-        if (onLine[(k + 1) % n] != 0) x[kChords] = nearest(x[kChords]);
+        x[kChords] = (coord(loop.chain[k * kChords + kChords - 1].b, dir) - c) / period;
+        if (onLine[k] != 0) x[0] = std::round(x[0]);
+        if (onLine[(k + 1) % n] != 0) x[kChords] = std::round(x[kChords]);
         for (int i = 0; i < kChords; ++i) {
             const double a = x[static_cast<std::size_t>(i)];
             const double b = x[static_cast<std::size_t>(i) + 1];
             const double ta = topo::loopSampleParameter(h, i, topo::kLoopSamples);
             const double tb = topo::loopSampleParameter(h, i + 1, topo::kLoopSamples);
-            if (!std::isfinite(a) || !std::isfinite(b) || std::fabs(b - a) > 2.0 * period) {
+            if (!std::isfinite(a) || !std::isfinite(b) || std::fabs(b - a) > 2.0) {
                 return std::vector<Crossing>(kEnough + 1);  // not a chain that tells anything
             }
-            if (i > 0 && a == nearest(a)) found.push_back({k, false, ta, ta, a});
+            if (i > 0 && a == std::round(a)) found.push_back({k, false, ta, ta, c + a * period});
             // The lines strictly between the two samples.
-            const double from = (std::min(a, b) - c) / period;
-            const double to = (std::max(a, b) - c) / period;
-            for (double j = std::floor(from) + 1.0; j < to && found.size() <= kEnough; j += 1.0) {
+            const double to = std::max(a, b);
+            for (double j = std::floor(std::min(a, b)) + 1.0; j < to && found.size() <= kEnough;
+                 j += 1.0) {
                 found.push_back({k, false, ta, tb, c + j * period});
             }
         }
@@ -318,17 +322,17 @@ std::pair<double, double> spanOf(const Loop& loop, int dir) {
     return {lo, hi};
 }
 
-/// The lines of parameter @p dir a seam joining @p a and @p b may take, in the order tried: the
-/// value at @p a's first vertex (u0), then the middles of the gaps between the two loops'
-/// vertices and the ends of the other loops' spans, widest first; kLines at most.
-std::vector<double> seamLines(const Loop& a, const Loop& b, const std::vector<const Loop*>& others,
-                              int dir, double period) {
-    std::vector<double> lines{coord(a.chain.front().a, dir)};
+/// The lines of parameter @p dir a seam joining the loops @p joined may take, in the order tried:
+/// @p first, then the middles of the gaps between those loops' vertices and the ends of the other
+/// loops' spans, widest first; kLines at most.
+std::vector<double> seamLines(double first, const std::vector<const Loop*>& joined,
+                              const std::vector<const Loop*>& others, int dir, double period) {
+    std::vector<double> lines{first};
     std::vector<double> marks;
     const auto mark = [&](double x) {
         if (std::isfinite(x)) marks.push_back(x - period * std::floor(x / period));
     };
-    for (const Loop* l : {&a, &b}) {
+    for (const Loop* l : joined) {
         for (std::size_t k = 0; k < l->ring.size(); ++k) mark(coord(l->chain[k * kChords].a, dir));
     }
     for (const Loop* o : others) {
@@ -872,10 +876,166 @@ std::vector<double> allowancesOf(const std::vector<const HalfEdge*>& ring,
     return out;
 }
 
-/// Lays the seam of @p face along parameter @p dir, joining @p a and @p b where they cross its
-/// line, as @p xa and @p xb find. Empty on success; else why.
+/// The wire of @p face whose loop is @p ring; null where it has none.
+Wire* wireOf(const Face& face, const std::vector<HalfEdge*>& ring) {
+    std::vector<Wire*> wires = face.innerLoops;
+    if (face.outerLoop != nullptr) wires.push_back(face.outerLoop);
+    for (Wire* wire : wires) {
+        if (std::find(ring.begin(), ring.end(), wire->halfEdge) != ring.end()) return wire;
+    }
+    return nullptr;
+}
+
+/// Where a seam along parameter dir runs: from @c from to @c to of the other parameter, with dir
+/// at @c upAt on its side that runs so, and at @c downAt on the one that runs back.
+struct SeamRun {
+    double upAt = 0.0, downAt = 0.0;
+    double from = 0.0, to = 0.0;
+};
+
+/// Joins the loops of @p face through @p ha and @p hb by a seam along parameter @p dir, from
+/// @p ha's origin to @p hb's, or, where there is no @p hb, to @p vb, a new vertex at a pole or an
+/// apex. The two loops are one; where it was one loop, it is two. Empty on success; else why.
+std::string sewSeam(Solid& solid, Face& face, int dir, const SeamRun& run, HalfEdge* ha,
+                    HalfEdge* hb, Vertex* vb, const topo::TopologyID& name,
+                    const math::ModelTolerance& tolerance) {
+    const geo::Surface& s = *face.exactSurface;
+    Vertex* va = ha->origin;
+    const std::size_t limit = 2 * solid.edges().size() + 1;
+    const std::vector<HalfEdge*> ringA = ringFrom(face, ha, limit);
+    const std::vector<HalfEdge*> ringB =
+        hb != nullptr ? ringFrom(face, hb, limit) : std::vector<HalfEdge*>();
+    Wire* wireA = wireOf(face, ringA);
+    Wire* wireB = hb != nullptr ? wireOf(face, ringB) : nullptr;
+    if (wireA == nullptr || (hb != nullptr && wireB == nullptr)) {
+        return kNoSeam + "a loop it joins does not close";
+    }
+    const auto curve = isoCurve(s, dir, run.downAt);
+    if (curve == nullptr) return kNoSeam + "its surface gives no exact curve along a seam";
+
+    // A B-spline's iso-curve runs over its knots, not round: the seam's range must lie in them.
+    double from = run.from;
+    double to = run.to;
+    if (const auto* nurbs = dynamic_cast<const geo::NurbsCurve*>(curve.get()); nurbs != nullptr) {
+        const double slop = 1e-9 * (nurbs->tMax() - nurbs->tMin());
+        const double otherPeriod = periodOf(s, 1 - dir);
+        if (otherPeriod > 0.0) {
+            const double shift =
+                otherPeriod * std::ceil((nurbs->tMin() - slop - std::min(from, to)) / otherPeriod);
+            from += shift;
+            to += shift;
+        }
+        if (std::min(from, to) < nurbs->tMin() - slop ||
+            std::max(from, to) > nurbs->tMax() + slop) {
+            return kNoSeam + "its seam would cross where its surface closes";
+        }
+        from = std::clamp(from, nurbs->tMin(), nurbs->tMax());
+        to = std::clamp(to, nurbs->tMin(), nurbs->tMax());
+    }
+    // The curve is the surface's own iso-curve, to rounding, all along the seam.
+    for (int k = 0; k <= 8; ++k) {
+        const double w = from + (to - from) * k / 8.0;
+        const Vec2 uv = isoPoint(dir, run.downAt, w);
+        if (!((curve->evaluate(w) - s.evaluate(uv.x, uv.y)).length() <= tolerance.linear)) {
+            return kNoSeam + "its surface gives no exact curve along a seam";
+        }
+    }
+    auto carrier = seamCarrier(*curve, from, to, va->point, vb->point);
+
+    // Its sides' pcurves, and its tolerance: how far their ends, sampled where the validator
+    // samples them, and its curve's ends lie from the vertices it joins.
+    const std::shared_ptr<const geo::Curve2D> upCurve =
+        std::make_shared<geo::Line2D>(isoPoint(dir, run.upAt, from), isoPoint(dir, run.upAt, to));
+    const std::shared_ptr<const geo::Curve2D> downCurve = std::make_shared<geo::Line2D>(
+        isoPoint(dir, run.downAt, to), isoPoint(dir, run.downAt, from));
+    double gap = std::max((curve->evaluate(from) - va->point).length(),
+                          (curve->evaluate(to) - vb->point).length());
+    const auto endsOf = [&](const std::shared_ptr<const geo::Curve2D>& pcurve, const Vertex& first,
+                            const Vertex& last) {
+        HalfEdge side;
+        side.pcurve = pcurve;
+        side.pcurveEnd = 1.0;
+        for (const int i : {0, topo::kLoopSamples - 1}) {
+            const Vec2 uv =
+                pcurve->evaluate(topo::loopSampleParameter(side, i, topo::kLoopSamples));
+            const Vertex& v = i == 0 ? first : last;
+            gap = std::max(gap, (s.evaluate(uv.x, uv.y) - v.point).length());
+        }
+    };
+    endsOf(upCurve, *va, *vb);
+    endsOf(downCurve, *vb, *va);
+
+    // Joined: a from its crossing round to it, up the seam's far side to b, b round, and down
+    // its near side back to a's start.
+    HalfEdge* up = solid.allocHalfEdge();
+    HalfEdge* down = solid.allocHalfEdge();
+    Edge* seam = solid.allocEdge();
+    seam->topoId = name;
+    seam->halfEdge = up;
+    seam->exactCurve = curve;
+    seam->curveStart = from;
+    seam->curveEnd = to;
+    seam->tolerance = gap > tolerance.linear ? gap : 0.0;
+    seam->curve = std::move(carrier);
+    up->origin = va;
+    down->origin = vb;
+    up->twin = down;
+    down->twin = up;
+    up->edge = down->edge = seam;
+    up->face = down->face = &face;
+    up->pcurve = upCurve;
+    up->pcurveEnd = 1.0;
+    down->pcurve = downCurve;
+    down->pcurveEnd = 1.0;
+    HalfEdge* beforeA = ha->prev;
+    HalfEdge* beforeB = hb != nullptr ? hb->prev : nullptr;
+    beforeA->next = up;
+    up->prev = beforeA;
+    down->next = ha;
+    ha->prev = down;
+    if (hb != nullptr) {
+        up->next = hb;
+        hb->prev = up;
+        beforeB->next = down;
+        down->prev = beforeB;
+    } else {
+        up->next = down;
+        down->prev = up;
+        vb->halfEdge = down;
+    }
+
+    for (const std::vector<HalfEdge*>* ring : {&ringA, &ringB}) {
+        for (HalfEdge* h : *ring) carrierWithItsEdge(*h->edge);
+    }
+
+    auto& inner = face.innerLoops;
+    Wire* outer = face.outerLoop;
+    std::erase(inner, wireA);
+    if (wireB != wireA) std::erase(inner, wireB);
+    if (outer != nullptr && outer != wireA && outer != wireB) inner.push_back(outer);
+    face.outerLoop = wireA;
+    wireA->halfEdge = ha;
+    if (wireB == wireA) {
+        // Both its ends were on one loop, which is now two.
+        Wire* rest = solid.allocWire();
+        rest->halfEdge = hb;
+        inner.push_back(rest);
+    }
+    return {};
+}
+
+/// The far end of a seam: another loop of the face and where it crosses the seam's line, or a pole
+/// or an apex, at @c pole of the parameter the seam runs along.
+struct FarEnd {
+    Loop* loop = nullptr;
+    Crossing crossing;
+    double pole = 0.0;
+};
+
+/// Lays the seam of @p face along parameter @p dir, from where @p a crosses its line, as @p xa
+/// finds, to @p far. Empty on success; else why.
 std::string laySeam(Solid& solid, Face& face, int dir, double period, Loop& a, const Crossing& xa,
-                    Loop& b, const Crossing& xb, const math::ModelTolerance& tolerance) {
+                    const FarEnd& far, const math::ModelTolerance& tolerance) {
     const geo::Surface& s = *face.exactSurface;
     HalfEdge* ha = nullptr;
     HalfEdge* hb = nullptr;
@@ -886,29 +1046,51 @@ std::string laySeam(Solid& solid, Face& face, int dir, double period, Loop& a, c
     if (std::string why = placeCrossing(a, xa, dir, tolerance, ha, splitA); !why.empty()) {
         return why;
     }
-    if (std::string why = placeCrossing(b, xb, dir, tolerance, hb, splitB); !why.empty()) {
-        return why;
+    if (far.loop != nullptr) {
+        if (std::string why = placeCrossing(*far.loop, far.crossing, dir, tolerance, hb, splitB);
+            !why.empty()) {
+            return why;
+        }
     }
+    // The two sides of a seam the other way round are split together.
+    const bool sides = splitA && splitB && splitA->h->twin == splitB->h;
     if (splitA) ha = applySplit(solid, *splitA);
-    if (splitB) hb = applySplit(solid, *splitB);
+    if (sides) {
+        hb = ha->prev->twin;
+    } else if (splitB) {
+        hb = applySplit(solid, *splitB);
+    }
     Vertex* va = ha->origin;
-    Vertex* vb = hb->origin;
-    if (va == vb || (va->point - vb->point).length() <=
-                        tolerance.effective(std::max(va->tolerance, vb->tolerance))) {
+    Vertex* vb = nullptr;
+    if (hb != nullptr) {
+        vb = hb->origin;
+    } else {
+        const Vec2 uv = isoPoint(dir, levelA, far.pole);
+        vb = solid.allocVertex();
+        vb->point = s.evaluate(uv.x, uv.y);
+    }
+    // Where the face has a seam the other way round, this one leaves it and comes back to it.
+    const bool round = va == vb && periodOf(s, 1 - dir) > 0.0 &&
+                       (ha->twin->face == &face || ha->prev->twin->face == &face);
+    if (!round && (va->point - vb->point).length() <=
+                      tolerance.effective(std::max(va->tolerance, vb->tolerance))) {
         return kNoSeam + "its two loops meet where its seam would run";
     }
 
     const std::size_t limit = 2 * solid.edges().size() + 1;
     const std::vector<HalfEdge*> ringA = ringFrom(face, ha, limit);
-    const std::vector<HalfEdge*> ringB = ringFrom(face, hb, limit);
-    if (ringA.empty() || ringB.empty()) return kNoSeam + "a loop it joins does not close";
+    const std::vector<HalfEdge*> ringB =
+        hb != nullptr ? ringFrom(face, hb, limit) : std::vector<HalfEdge*>();
+    if (ringA.empty() || (hb != nullptr && ringB.empty())) {
+        return kNoSeam + "a loop it joins does not close";
+    }
 
     // The seam's line, at the crossing's value where it leaves a's start, and a's winding on.
     const double atNear = levelA;
     const double atFar = levelA + a.winds[static_cast<std::size_t>(dir)] * period;
     const int other = 1 - dir;
     const double w0 = coord(ha->pcurve->evaluate(ha->pcurveStart), other);
-    double w1 = coord(hb->pcurve->evaluate(hb->pcurveStart), other);
+    double w1 = hb != nullptr ? coord(hb->pcurve->evaluate(hb->pcurveStart), other) : far.pole;
     const auto curve = isoCurve(s, dir, atNear);
     if (curve == nullptr) return kNoSeam + "its surface gives no exact curve along a seam";
 
@@ -921,8 +1103,9 @@ std::string laySeam(Solid& solid, Face& face, int dir, double period, Loop& a, c
     const double gapA = (onLine(w0) - va->point).length();
     const double gapB = (onLine(w1) - vb->point).length();
     double near = std::max(va->tolerance, vb->tolerance);
-    for (const HalfEdge* h : {ha, ha->prev, hb, hb->prev})
-        near = std::max(near, h->edge->tolerance);
+    for (const HalfEdge* h : {ha, hb}) {
+        if (h != nullptr) near = std::max({near, h->edge->tolerance, h->prev->edge->tolerance});
+    }
     // How far the line may miss: it becomes the seam's own tolerance (probe, below), measured and
     // then validated with the face, so this bound is what a seam may take on: no more than four
     // times the largest tolerance already at its ends (the vertices' and the edges' that meet
@@ -939,7 +1122,9 @@ std::string laySeam(Solid& solid, Face& face, int dir, double period, Loop& a, c
     // a to b, and runs the way that leaves the face on the side its sense says.
     const double otherPeriod = periodOf(s, other);
     std::vector<double> ends{w1};
-    if (otherPeriod > 0.0) {
+    if (round) {
+        ends = {w0 + otherPeriod, w0 - otherPeriod};
+    } else if (otherPeriod > 0.0 && hb != nullptr) {
         const double up = w1 + otherPeriod * std::ceil((w0 - w1) / otherPeriod);
         ends = {up == w0 ? up + otherPeriod : up, (up == w0 ? up + otherPeriod : up) - otherPeriod};
     }
@@ -979,107 +1164,250 @@ std::string laySeam(Solid& solid, Face& face, int dir, double period, Loop& a, c
     }
     w1 = *chosen;
 
-    // A B-spline's iso-curve runs over its knots, not round: the seam's range must lie in them.
-    double from = w0;
-    double to = w1;
-    if (const auto* nurbs = dynamic_cast<const geo::NurbsCurve*>(curve.get()); nurbs != nullptr) {
-        const double slop = 1e-9 * (nurbs->tMax() - nurbs->tMin());
-        if (otherPeriod > 0.0) {
-            const double shift =
-                otherPeriod * std::ceil((nurbs->tMin() - slop - std::min(from, to)) / otherPeriod);
-            from += shift;
-            to += shift;
-        }
-        if (std::min(from, to) < nurbs->tMin() - slop ||
-            std::max(from, to) > nurbs->tMax() + slop) {
-            return kNoSeam + "its seam would cross where its surface closes";
-        }
-        from = std::clamp(from, nurbs->tMin(), nurbs->tMax());
-        to = std::clamp(to, nurbs->tMin(), nurbs->tMax());
-    }
-    // The curve is the surface's own iso-curve, to rounding, all along the seam.
-    for (int k = 0; k <= 8; ++k) {
-        const double w = from + (to - from) * k / 8.0;
-        const Vec2 uv = isoPoint(dir, atNear, w);
-        if (!((curve->evaluate(w) - s.evaluate(uv.x, uv.y)).length() <= tolerance.linear)) {
-            return kNoSeam + "its surface gives no exact curve along a seam";
-        }
-    }
-    auto carrier = seamCarrier(*curve, from, to, va->point, vb->point);
+    return sewSeam(solid, face, dir, {atFar, atNear, w0, w1}, ha, hb, vb,
+                   face.topoId.child("seam", dir), tolerance);
+}
 
-    // Its sides' pcurves, and its tolerance: how far their ends, sampled where the validator
-    // samples them, and its curve's ends lie from the vertices it joins.
-    const std::shared_ptr<const geo::Curve2D> upCurve =
-        std::make_shared<geo::Line2D>(isoPoint(dir, atFar, from), isoPoint(dir, atFar, to));
-    const std::shared_ptr<const geo::Curve2D> downCurve =
-        std::make_shared<geo::Line2D>(isoPoint(dir, atNear, to), isoPoint(dir, atNear, from));
-    double gap = std::max((curve->evaluate(from) - va->point).length(),
-                          (curve->evaluate(to) - vb->point).length());
-    const auto endsOf = [&](const std::shared_ptr<const geo::Curve2D>& pcurve, const Vertex& first,
-                            const Vertex& last) {
-        HalfEdge side;
-        side.pcurve = pcurve;
-        side.pcurveEnd = 1.0;
-        for (const int i : {0, topo::kLoopSamples - 1}) {
-            const Vec2 uv =
-                pcurve->evaluate(topo::loopSampleParameter(side, i, topo::kLoopSamples));
-            const Vertex& v = i == 0 ? first : last;
-            gap = std::max(gap, (s.evaluate(uv.x, uv.y) - v.point).length());
+/// The other parameter than @p dir, in @p loop's unwrapped chain, of where it meets a line of
+/// @p dir at @p x: at a vertex, its value there; inside a pcurve, the pcurve's at the split
+/// @p split plans; at an end vertex the split fell on (@p leaving, from placeCrossing), that
+/// vertex's.
+double crossingAlong(const Loop& loop, const Crossing& x, int dir,
+                     const std::optional<Split>& split, const HalfEdge* leaving) {
+    const int other = 1 - dir;
+    const std::size_t first = x.index * kChords;
+    if (split) {
+        return coord(loop.ring[x.index]->pcurve->evaluate(split->sOwn), other) +
+               coord(loop.chain[first].shift, other);
+    }
+    if (x.atOrigin || leaving == loop.ring[x.index]) return coord(loop.chain[first].a, other);
+    return coord(loop.chain[first + kChords - 1].b, other);
+}
+
+/// What a seam that runs from hole to hole starts and ends at.
+struct Ends {
+    const Loop* first = nullptr;   ///< the loop it starts at; else the pole @c low, or a hole
+    const Loop* second = nullptr;  ///< the loop it ends at; else the pole @c high, or that hole
+    std::optional<double> low, high;
+    bool up = true;  ///< it runs along the other parameter, not against it
+};
+
+/// A stretch of such a seam's line inside the face, by the other parameter where it starts and
+/// ends, as the loops there have it. A loop is where its wire is; none is a pole.
+struct Stretch {
+    const Wire* fromLoop = nullptr;
+    const Wire* toLoop = nullptr;
+    double from = 0.0, to = 0.0;
+    double length = 0.0;
+};
+
+/// The other parameter than @p dir where @p loop crosses the line @p c of it, each time, as the
+/// loop's chain has it; nothing where one cannot be placed, or they lie on two copies of the line.
+std::optional<std::vector<double>> placesOn(Loop& loop, const geo::Surface& s, int dir, double c,
+                                            double period, const math::ModelTolerance& tolerance) {
+    const std::vector<Crossing> xs = crossingsOf(loop, s, dir, c, period);
+    std::vector<double> places;
+    for (const Crossing& x : xs) {
+        HalfEdge* leaving = nullptr;
+        std::optional<Split> split;
+        if (std::abs(x.level - xs.front().level) > 0.5 * period ||
+            !placeCrossing(loop, x, dir, tolerance, leaving, split).empty()) {
+            return std::nullopt;
         }
+        places.push_back(crossingAlong(loop, x, dir, split, leaving));
+    }
+    std::sort(places.begin(), places.end());
+    return places;
+}
+
+/// The stretches of the line @p c of parameter @p dir from one end to the other, between the
+/// holes among @p loops it runs through: each once in and once out. Nothing where it meets one
+/// otherwise, or meets an end other than once.
+std::optional<std::vector<Stretch>> stretchesOn(std::vector<Loop>& loops, const Ends& ends,
+                                                const geo::Surface& s, int dir, double c,
+                                                const math::ModelTolerance& tolerance) {
+    const double period = periodOf(s, dir);
+    const double other = periodOf(s, 1 - dir);
+    // Measured the way the seam runs. A hole is from where the line enters it to where it leaves.
+    const double way = ends.up ? 1.0 : -1.0;
+    struct Hole {
+        const Wire* wire = nullptr;
+        double in = 0.0, out = 0.0;
     };
-    endsOf(upCurve, *va, *vb);
-    endsOf(downCurve, *vb, *va);
-
-    // Joined: a from its crossing round to it, up the seam's far side to b, b round, and down
-    // its near side back to a's start.
-    HalfEdge* up = solid.allocHalfEdge();
-    HalfEdge* down = solid.allocHalfEdge();
-    Edge* seam = solid.allocEdge();
-    seam->topoId = face.topoId.child("seam", dir);
-    seam->halfEdge = up;
-    seam->exactCurve = curve;
-    seam->curveStart = from;
-    seam->curveEnd = to;
-    seam->tolerance = gap > tolerance.linear ? gap : 0.0;
-    seam->curve = std::move(carrier);
-    up->origin = va;
-    down->origin = vb;
-    up->twin = down;
-    down->twin = up;
-    up->edge = down->edge = seam;
-    up->face = down->face = &face;
-    up->pcurve = upCurve;
-    up->pcurveEnd = 1.0;
-    down->pcurve = downCurve;
-    down->pcurveEnd = 1.0;
-    HalfEdge* beforeA = ringA.back();
-    HalfEdge* beforeB = ringB.back();
-    beforeA->next = up;
-    up->prev = beforeA;
-    up->next = hb;
-    hb->prev = up;
-    beforeB->next = down;
-    down->prev = beforeB;
-    down->next = ha;
-    ha->prev = down;
-
-    for (const std::vector<HalfEdge*>* ring : {&ringA, &ringB}) {
-        for (HalfEdge* h : *ring) carrierWithItsEdge(*h->edge);
+    std::vector<Hole> holes;
+    std::optional<double> start;
+    std::optional<double> end;
+    if (ends.low) start = way * *ends.low;
+    if (ends.high) end = way * *ends.high;
+    for (Loop& loop : loops) {
+        const auto places = placesOn(loop, s, dir, c, period, tolerance);
+        if (!places) return std::nullopt;
+        if (&loop == ends.first || &loop == ends.second) {
+            if (places->size() != 1) return std::nullopt;
+            (&loop == ends.first ? start : end) = way * places->front();
+            continue;
+        }
+        if (places->empty()) continue;
+        if (places->size() != 2) return std::nullopt;
+        const double one = way * places->front();
+        const double two = way * places->back();
+        holes.push_back({loop.wire, std::min(one, two), std::max(one, two)});
     }
+    const Wire* firstWire = ends.first != nullptr ? ends.first->wire : nullptr;
+    const Wire* lastWire = ends.second != nullptr ? ends.second->wire : nullptr;
+    if (!start) {
+        // Round from one hole to itself.
+        if (holes.empty() || !(other > 0.0)) return std::nullopt;
+        firstWire = lastWire = holes.front().wire;
+        start = holes.front().out;
+        end = holes.front().in + other;
+        holes.erase(holes.begin());
+    }
+    if (!end) return std::nullopt;
+    const auto onFrom = [&](double x) {
+        return other > 0.0 ? x + std::ceil((*start - x) / other) * other : x;
+    };
+    end = onFrom(*end);
+    // The two sides of a seam the other way round are one place: from the one all round to the
+    // other.
+    if (other > 0.0 && *end - *start < 1e-9 * other) *end += other;
+    std::vector<Stretch> stretches;
+    for (Hole& hole : holes) {
+        const double in = onFrom(hole.in);
+        hole.out += in - hole.in;
+        hole.in = in;
+    }
+    std::sort(holes.begin(), holes.end(), [](const Hole& a, const Hole& b) { return a.in < b.in; });
+    double at = *start;
+    const Wire* on = firstWire;
+    holes.push_back({lastWire, *end, *end});
+    for (const Hole& hole : holes) {
+        if (!(hole.in > at)) return std::nullopt;
+        stretches.push_back({on, hole.wire, way * at, way * hole.in, hole.in - at});
+        at = hole.out;
+        on = hole.wire;
+    }
+    return stretches;
+}
 
-    Wire* outer = face.outerLoop;
-    a.wire->halfEdge = ha;
-    face.outerLoop = a.wire;
-    auto& inner = face.innerLoops;
-    inner.erase(std::remove_if(inner.begin(), inner.end(),
-                               [&](const Wire* w) { return w == a.wire || w == b.wire; }),
-                inner.end());
-    if (outer != nullptr && outer != a.wire) inner.push_back(outer);
+/// The vertex where the loop of @p wire crosses the line @p c of parameter @p dir nearest
+/// @p place of the other, its edge split there where it has none. Null where it cannot be split.
+Vertex* vertexOn(Solid& solid, Face& face, const Wire* wire, int dir, double c, double place,
+                 const math::ModelTolerance& tolerance) {
+    const geo::Surface& s = *face.exactSurface;
+    auto loops = loopsOf(solid, face, tolerance);
+    if (!loops) return nullptr;
+    const auto loop =
+        std::find_if(loops->begin(), loops->end(), [&](const Loop& l) { return l.wire == wire; });
+    if (loop == loops->end()) return nullptr;
+    const double other = periodOf(s, 1 - dir);
+    HalfEdge* nearest = nullptr;
+    std::optional<Split> splitThere;
+    double least = std::numeric_limits<double>::infinity();
+    for (const Crossing& x : crossingsOf(*loop, s, dir, c, periodOf(s, dir))) {
+        HalfEdge* leaving = nullptr;
+        std::optional<Split> split;
+        if (!placeCrossing(*loop, x, dir, tolerance, leaving, split).empty()) return nullptr;
+        double off = crossingAlong(*loop, x, dir, split, leaving) - place;
+        if (other > 0.0) off -= std::round(off / other) * other;
+        if (!(std::abs(off) < least)) continue;
+        least = std::abs(off);
+        nearest = leaving;
+        splitThere = split;
+    }
+    if (splitThere) nearest = applySplit(solid, *splitThere);
+    return nearest != nullptr ? nearest->origin : nullptr;
+}
+
+/// The half-edge of @p face's loop @p wire that leaves @p v; null where there is none, or more
+/// than one.
+HalfEdge* leavingOn(const Face& face, const Wire* wire, const Vertex* v, std::size_t limit) {
+    HalfEdge* found = nullptr;
+    for (HalfEdge* h : ringFrom(face, wire->halfEdge, limit)) {
+        if (h->origin != v) continue;
+        if (found != nullptr) return nullptr;
+        found = h;
+    }
+    return found;
+}
+
+/// Lays a seam of @p face along parameter @p dir through its holes, where no line is clear of
+/// them (a tube pierced all round): on the one of @p lines that runs through the fewest, in a
+/// piece from each to the next. Empty on success; else why.
+std::string seamThrough(Solid& solid, Face& face, int dir, std::vector<Loop>& loops,
+                        const Ends& ends, const std::vector<double>& lines,
+                        const math::ModelTolerance& tolerance) {
+    const geo::Surface& s = *face.exactSurface;
+    std::vector<Stretch> best;
+    double line = 0.0;
+    for (const double c : lines) {
+        auto stretches = stretchesOn(loops, ends, s, dir, c, tolerance);
+        if (!stretches || (!best.empty() && stretches->size() >= best.size())) continue;
+        best = std::move(*stretches);
+        line = c;
+    }
+    if (best.empty()) {
+        return kNoSeam +
+               "every line round it a seam could take crosses one of its loops more than once, "
+               "or a hole more than twice";
+    }
+    // Into the surface's own window: a B-spline has nothing past its knots.
+    const geo::Interval range = dir == 0 ? s.uRange() : s.vRange();
+    const double period = periodOf(s, dir);
+    line -= std::floor((line - range.min) / period) * period;
+    const auto poleAt = [&](double w) {
+        Vertex* v = solid.allocVertex();
+        const Vec2 uv = isoPoint(dir, line, w);
+        v->point = s.evaluate(uv.x, uv.y);
+        return v;
+    };
+    std::vector<std::array<Vertex*, 2>> joins;
+    for (const Stretch& stretch : best) {
+        std::array<Vertex*, 2> join{};
+        if (stretch.fromLoop != nullptr) {
+            join[0] = vertexOn(solid, face, stretch.fromLoop, dir, line, stretch.from, tolerance);
+            if (join[0] == nullptr) return kNoSeam + "a hole it runs to cannot be cut";
+        }
+        if (stretch.toLoop != nullptr) {
+            join[1] = vertexOn(solid, face, stretch.toLoop, dir, line, stretch.to, tolerance);
+            if (join[1] == nullptr) return kNoSeam + "a hole it runs to cannot be cut";
+        }
+        joins.push_back(join);
+    }
+    // What is joined so far is one loop, the first one's.
+    const Wire* sewn = best.front().fromLoop != nullptr ? best.front().fromLoop : best[0].toLoop;
+    for (std::size_t k = 0; k < best.size(); ++k) {
+        // From a loop, always: the first piece from a pole is laid from the hole to it.
+        const bool turned = joins[k][0] == nullptr;
+        Vertex* from = joins[k][turned ? 1 : 0];
+        Vertex* to = joins[k][turned ? 0 : 1];
+        const double w0 = turned ? best[k].to : best[k].from;
+        const double w1 = w0 + (ends.up != turned ? 1.0 : -1.0) * best[k].length;
+        if (to == nullptr) to = poleAt(w1);
+        const std::size_t limit = 2 * solid.edges().size() + 1;
+        HalfEdge* ha = leavingOn(face, sewn, from, limit);
+        const bool toPole = (turned ? best[k].fromLoop : best[k].toLoop) == nullptr;
+        HalfEdge* hb = toPole ? nullptr : leavingOn(face, best[k].toLoop, to, limit);
+        if (ha == nullptr || (!toPole && hb == nullptr)) {
+            return kNoSeam + "a loop it joins does not close";
+        }
+        const double least = tolerance.effective(std::max(from->tolerance, to->tolerance));
+        if (from == to || (from->point - to->point).length() <= least) {
+            return kNoSeam + "two of its loops meet where its seam would run";
+        }
+        topo::TopologyID name = face.topoId.child("seam", dir);
+        if (best.size() > 1) name = name.child("piece", static_cast<int>(k));
+        if (std::string why =
+                sewSeam(solid, face, dir, {line, line, w0, w1}, ha, hb, to, name, tolerance);
+            !why.empty()) {
+            return why;
+        }
+    }
     return {};
 }
 
 /// Gives @p face, whose @p loops wind round its surface along parameter @p dir only, a seam that
-/// way, joining the two that wind.
+/// way, joining the two that wind, or the one that does to the pole or the apex it goes round.
 std::string seamAlong(Solid& solid, Face& face, int dir, std::vector<Loop>& loops,
                       const math::ModelTolerance& tolerance) {
     const geo::Surface& s = *face.exactSurface;
@@ -1089,113 +1417,366 @@ std::string seamAlong(Solid& solid, Face& face, int dir, std::vector<Loop>& loop
         if (loops[k].winds[static_cast<std::size_t>(dir)] != 0.0) winding.push_back(k);
     }
     if (winding.empty()) return {};
-    if (winding.size() == 1) {
-        return kNoSeam +
-               "one of its loops winds round it and no other does, so a seam has "
-               "nothing to join it to";
-    }
     if (winding.size() > 2) {
         return kNoSeam + std::to_string(winding.size()) +
                " of its loops wind round it, and a seam joins two";
     }
     // a is the outer loop where it winds (u0 is its first vertex's), else the first that does.
     Loop& a = loops[winding[0]];
-    Loop& b = loops[winding[1]];
+    FarEnd far;
+    if (winding.size() == 2) far.loop = &loops[winding[1]];
     const double wa = a.winds[static_cast<std::size_t>(dir)];
-    const double wb = b.winds[static_cast<std::size_t>(dir)];
+    const double wb = far.loop != nullptr ? far.loop->winds[static_cast<std::size_t>(dir)] : -wa;
     if (std::fabs(wa) != 1.0 || std::fabs(wb) != 1.0) {
         return kNoSeam + "a loop winds round it more than once";
     }
     if (wa == wb) return kNoSeam + "its two loops wind round it the same way";
-    std::vector<const Loop*> others;
-    for (std::size_t k = 0; k < loops.size(); ++k) {
-        if (k != winding[0] && k != winding[1]) others.push_back(&loops[k]);
+    // A loop along +u has the face above it, one along +v before it, seen against du x dv.
+    const bool up = ((dir == 0) == (wa > 0.0)) != face.reversed;
+    if (far.loop == nullptr) {
+        const auto pole = topo::pointBeyond(s, dir == 0, up, a.chain.front().a, tolerance.linear);
+        if (!pole) {
+            return kNoSeam +
+                   "one of its loops winds round it and no other does, so a seam has "
+                   "nothing to join it to";
+        }
+        far.pole = *pole;
     }
-    for (const double c : seamLines(a, b, others, dir, period)) {
+    std::vector<const Loop*> joined{&a};
+    if (far.loop != nullptr) joined.push_back(far.loop);
+    std::vector<const Loop*> others;
+    for (const Loop& loop : loops) {
+        if (std::find(joined.begin(), joined.end(), &loop) == joined.end()) others.push_back(&loop);
+    }
+    const std::vector<double> lines =
+        seamLines(coord(a.chain.front().a, dir), joined, others, dir, period);
+    for (const double c : lines) {
         if (!clearOf(c, others, dir, period)) continue;
         const auto xa = crossingsOf(a, s, dir, c, period);
-        const auto xb = crossingsOf(b, s, dir, c, period);
-        if (xa.size() != 1 || xb.size() != 1) continue;
-        return laySeam(solid, face, dir, period, a, xa.front(), b, xb.front(), tolerance);
+        if (xa.size() != 1) continue;
+        if (far.loop != nullptr) {
+            const auto xb = crossingsOf(*far.loop, s, dir, c, period);
+            if (xb.size() != 1) continue;
+            far.crossing = xb.front();
+        }
+        return laySeam(solid, face, dir, period, a, xa.front(), far, tolerance);
     }
-    return kNoSeam +
-           "every line round it a seam could take crosses one of its loops more than "
-           "once, or runs through a hole";
+    Ends ends;
+    ends.first = &a;
+    ends.second = far.loop;
+    if (far.loop == nullptr) ends.high = far.pole;
+    ends.up = up;
+    return seamThrough(solid, face, dir, loops, ends, lines, tolerance);
 }
 
-/// The u, in @p loop's unwrapped chain, of where it meets a line of v at @p x: at a vertex, its
-/// value there; inside a pcurve, the pcurve's at the split @p split plans; at an end vertex the
-/// split fell on (@p leaving, from placeCrossing), that vertex's.
-double crossingU(const Loop& loop, const Crossing& x, const std::optional<Split>& split,
-                 const HalfEdge* leaving) {
-    const std::size_t first = x.index * kChords;
-    if (split) {
-        return loop.ring[x.index]->pcurve->evaluate(split->sOwn).x + loop.chain[first].shift.x;
+/// A seam of @p face by itself: an edge along the surface's iso-curve where parameter @p dir is
+/// @p line, from @p from to @p to of the other, between @p start and @p end, with the course of the
+/// half-edge that runs forward where @p dir is @p atForward, and of the other at @p atBack. Null
+/// where the surface has no exact curve there.
+Edge* ownSeam(Solid& solid, Face& face, int dir, double line, double from, double to, Vertex* start,
+              Vertex* end, double atForward, double atBack) {
+    const auto curve = isoCurve(*face.exactSurface, dir, line);
+    if (curve == nullptr) return nullptr;
+    if (const auto* nurbs = dynamic_cast<const geo::NurbsCurve*>(curve.get());
+        nurbs != nullptr && (from < nurbs->tMin() || to > nurbs->tMax())) {
+        return nullptr;  // it runs over its knots, not round
     }
-    if (x.atOrigin || leaving == loop.ring[x.index]) return loop.chain[first].a.x;
-    return loop.chain[first + kChords - 1].b.x;
+    Edge* seam = solid.allocEdge();
+    seam->topoId = face.topoId.child("seam", dir);
+    seam->exactCurve = curve;
+    seam->curveStart = from;
+    seam->curveEnd = to;
+    seam->curve = seamCarrier(*curve, from, to, start->point, end->point);
+    HalfEdge* forward = solid.allocHalfEdge();
+    HalfEdge* back = solid.allocHalfEdge();
+    seam->halfEdge = forward;
+    forward->origin = start;
+    back->origin = end;
+    forward->twin = back;
+    back->twin = forward;
+    forward->edge = back->edge = seam;
+    forward->face = back->face = &face;
+    forward->pcurve =
+        std::make_shared<geo::Line2D>(isoPoint(dir, atForward, from), isoPoint(dir, atForward, to));
+    back->pcurve =
+        std::make_shared<geo::Line2D>(isoPoint(dir, atBack, to), isoPoint(dir, atBack, from));
+    forward->pcurveEnd = back->pcurveEnd = 1.0;
+    if (start->halfEdge == nullptr) start->halfEdge = forward;
+    if (end->halfEdge == nullptr) end->halfEdge = back;
+    return seam;
 }
 
-/// Cuts @p face, a band whose loops wound round its surface both ways, seamed along u (its loop
-/// spans a period in u and more than one in v), in two along the iso-curve v = c that halves its
-/// span in v: each piece then spans less than a period each way, as every face's region must.
-/// The cut is a new edge between the two (topo::euler::makeEdgeFace), on the surface's own
-/// iso-curve, as a seam is; the pieces share the band's surfaces and sense, and are its pieces,
-/// `<face>/piece:0` and `/piece:1`; the cut is `<face>/seam:1`. Empty on success; else why.
-std::string cutAcross(Solid& solid, Face& face, const math::ModelTolerance& tolerance) {
+/// Gives @p face, the whole of a closed surface but for its holes, @p loops, the seams it has an
+/// outer loop by: a sphere's (or a B-spline's between two poles) from pole to pole, a torus's (or
+/// a B-spline's closed both ways) both ways round; each clear of the holes where a line is, else
+/// from hole to hole.
+std::string seamsRound(Solid& solid, Face& face, std::vector<Loop>& loops,
+                       const math::ModelTolerance& tolerance) {
     const geo::Surface& s = *face.exactSurface;
-    const double vPeriod = periodOf(s, 1);
-    auto read = loopsOf(solid, face, tolerance);
-    if (!read || read->size() != 1) return kNoSeam + "its loop does not close with its seam";
-    Loop& loop = read->front();
-    const std::pair<double, double> span = spanOf(loop, 1);
-    const double c = (span.first + span.second) / 2.0;
-    const std::vector<Crossing> xs = crossingsOf(loop, s, 1, c, vPeriod);
+    std::vector<const Loop*> holes;
+    holes.reserve(loops.size());
+    for (const Loop& hole : loops) holes.push_back(&hole);
+    const auto linesOf = [&](int dir) {
+        const double first = dir == 0 ? s.uRange().min : s.vRange().min;
+        return seamLines(first, {}, holes, dir, periodOf(s, dir));
+    };
+    // The first line along parameter dir that no hole touches.
+    const auto clearLine = [&](int dir) -> std::optional<double> {
+        for (const double c : linesOf(dir)) {
+            if (clearOf(c, holes, dir, periodOf(s, dir))) return c;
+        }
+        return std::nullopt;
+    };
+    const auto vertexAt = [&](const Vec2& uv) {
+        Vertex* v = solid.allocVertex();
+        v->point = s.evaluate(uv.x, uv.y);
+        return v;
+    };
+    const auto close = [&](const std::vector<HalfEdge*>& ring) {
+        for (std::size_t k = 0; k < ring.size(); ++k) {
+            ring[k]->next = ring[(k + 1) % ring.size()];
+            ring[k]->next->prev = ring[k];
+        }
+        Wire* wire = solid.allocWire();
+        wire->halfEdge = ring.front();
+        return wire;
+    };
+    std::string noCurve = kNoSeam + "its surface gives no exact curve along a seam";
+    const std::array<double, 2> periods{periodOf(s, 0), periodOf(s, 1)};
+
+    if (periods[0] > 0.0 && periods[1] > 0.0) {
+        // One seam round, which leaves a band between its two sides, and then the band's own.
+        int dir = 1;
+        std::optional<double> line = clearLine(1);
+        if (!line) {
+            line = clearLine(0);
+            if (line) dir = 0;
+        }
+        if (line) {
+            const geo::Interval range = dir == 0 ? s.vRange() : s.uRange();
+            Vertex* v = vertexAt(isoPoint(dir, *line, range.min));
+            const Edge* seam =
+                ownSeam(solid, face, dir, *line, range.min, range.max, v, v, *line, *line);
+            if (seam == nullptr) return noCurve;
+            face.outerLoop = close({seam->halfEdge});
+            face.innerLoops.push_back(close({seam->halfEdge->twin}));
+        } else {
+            std::string why = seamThrough(solid, face, 1, loops, {}, linesOf(1), tolerance);
+            if (!why.empty()) return why;
+        }
+        auto band = loopsOf(solid, face, tolerance);
+        if (!band) return kNoSeam + "a loop it joins does not close";
+        return seamAlong(solid, face, 1 - dir, *band, tolerance);
+    }
+
+    const int dir = periods[0] > 0.0 ? 0 : 1;
+    const geo::Interval across = dir == 0 ? s.vRange() : s.uRange();
+    const auto poleAt = [&](double line, bool high) {
+        return topo::pointBeyond(s, dir == 0, high,
+                                 isoPoint(dir, line, 0.5 * (across.min + across.max)),
+                                 tolerance.linear);
+    };
+    const auto line = clearLine(dir);
+    const auto low = poleAt(line.value_or(0.0), false);
+    const auto high = poleAt(line.value_or(0.0), true);
+    if (!low || !high) return kNoSeam + "it has nothing round it, and does not close";
+    if (!line) {
+        Ends ends;
+        ends.low = low;
+        ends.high = high;
+        return seamThrough(solid, face, dir, loops, ends, linesOf(dir), tolerance);
+    }
+    // Up the far side and down the near one has the face on its left seen against du x dv
+    // where the line is one of u, and on its right where it is one of v.
+    const bool farUp = (dir == 0) != face.reversed;
+    const double far = *line + periods[static_cast<std::size_t>(dir)];
+    const Edge* seam =
+        ownSeam(solid, face, dir, *line, *low, *high, vertexAt(isoPoint(dir, *line, *low)),
+                vertexAt(isoPoint(dir, *line, *high)), farUp ? far : *line, farUp ? *line : far);
+    if (seam == nullptr) return noCurve;
+    face.outerLoop = close({seam->halfEdge, seam->halfEdge->twin});
+    return {};
+}
+
+/// Where a face is cut in two across: from one place on its loop to another.
+struct Across {
+    double line = 0.0;    ///< of the parameter the cut keeps
+    bool closed = false;  ///< its two places are one, on a seam of the face the cut goes round from
+    std::array<HalfEdge*, 2> leaving{};
+    std::array<std::optional<Split>, 2> splits;
+    std::array<double, 2> at{};  ///< the other parameter, at each
+};
+
+/// Works out the cut of @p face, whose outer loop is @p loop, along the line @p c of parameter
+/// @p dir. Empty on success; else why it cannot go there.
+std::string planAcross(const Face& face, Loop& loop, int dir, double c,
+                       const math::ModelTolerance& tolerance, Across& out) {
+    out = Across{};
+    out.line = c;
+    // This one line, and not its copies a period away, which the loop may meet too.
+    const std::pair<double, double> span = spanOf(loop, dir);
+    const std::vector<Crossing> xs =
+        crossingsOf(loop, *face.exactSurface, dir, c, 4.0 * (span.second - span.first));
     if (xs.size() != 2) {
         return kNoSeam + "the line across it that halves it meets its loop " +
                (xs.size() < 2 ? "less" : "more") + " than twice";
     }
-    std::array<HalfEdge*, 2> leaving{};
-    std::array<std::optional<Split>, 2> splits;
-    std::array<double, 2> at{};
-    for (std::size_t k = 0; k < 2; ++k) {
-        if (loop.ring[xs[k].index]->twin->face == &face) {
-            return kNoSeam + "the line across it that halves it runs along its seam";
-        }
-        if (std::string why = placeCrossing(loop, xs[k], 1, tolerance, leaving[k], splits[k]);
+    const std::array<const HalfEdge*, 2> on{loop.ring[xs[0].index], loop.ring[xs[1].index]};
+    if (on[0]->twin == on[1] && !xs[0].atOrigin && !xs[1].atOrigin) {
+        // It leaves the face's own seam and comes back to it from the other side.
+        out.closed = true;
+        if (std::string why =
+                placeCrossing(loop, xs[0], dir, tolerance, out.leaving[0], out.splits[0]);
             !why.empty()) {
             return why;
         }
-        at[k] = crossingU(loop, xs[k], splits[k], leaving[k]);
+        if (!out.splits[0]) {
+            return kNoSeam + "the line across it that halves it meets an end of its seam";
+        }
+        for (std::size_t k = 0; k < 2; ++k) {
+            out.at[k] = coord(loop.chain[xs[k].index * kChords].a, 1 - dir);
+        }
+        return {};
+    }
+    for (std::size_t k = 0; k < 2; ++k) {
+        if (on[k]->twin->face == &face) {
+            return kNoSeam + "the line across it that halves it runs along its seam";
+        }
+        if (std::string why =
+                placeCrossing(loop, xs[k], dir, tolerance, out.leaving[k], out.splits[k]);
+            !why.empty()) {
+            return why;
+        }
+        out.at[k] = crossingAlong(loop, xs[k], dir, out.splits[k], out.leaving[k]);
     }
     // Each read through a reference: an element of an array of optionals is not one the
     // unchecked-optional-access check can tie a test to.
-    const std::optional<Split>& first = splits[0];
-    const std::optional<Split>& second = splits[1];
+    const std::optional<Split>& first = out.splits[0];
+    const std::optional<Split>& second = out.splits[1];
     if (first && second && first->h->edge == second->h->edge) {
         return kNoSeam + "the line across it that halves it meets one edge twice";
     }
+    std::array<const Vertex*, 2> ends{};
+    std::array<Vec3, 2> points;
     for (std::size_t k = 0; k < 2; ++k) {
-        const std::optional<Split>& split = splits[k];
-        if (split) leaving[k] = applySplit(solid, *split);
+        const std::optional<Split>& split = out.splits[k];
+        ends[k] = split ? nullptr : out.leaving[k]->origin;
+        points[k] = split ? split->point : ends[k]->point;
     }
-    Vertex* va = leaving[0]->origin;
-    Vertex* vb = leaving[1]->origin;
-    if (va == vb || (va->point - vb->point).length() <=
-                        tolerance.effective(std::max(va->tolerance, vb->tolerance))) {
+    const double near = std::max(first ? first->vertexTolerance : ends[0]->tolerance,
+                                 second ? second->vertexTolerance : ends[1]->tolerance);
+    if ((points[0] - points[1]).length() <= tolerance.effective(near)) {
         return kNoSeam + "its two loops meet where it would be cut";
     }
+    return {};
+}
+
+/// Whether @p loop's chain spans more than a period in parameter @p dir, as the validator has it:
+/// by more than the loop's own joins are allowed.
+bool spansMoreThanAPeriod(const Loop& loop, const geo::Surface& s, int dir) {
+    const double period = periodOf(s, dir);
+    if (!(period > 0.0) || loop.chain.empty()) return false;
+    const double speed = speedAlong(s, dir, loop.chain.front().a);
+    const auto [lo, hi] = spanOf(loop, dir);
+    const double allowance = *std::max_element(loop.allowances.begin(), loop.allowances.end());
+    return speed > 0.0 && hi - lo > period + allowance / speed;
+}
+
+/// Whether @p loop, moved by some whole periods, lies in the region @p around goes round.
+bool liesIn(const Loop& loop, const Loop& around, const geo::Surface& s) {
+    std::vector<Vec2> corners;
+    for (std::size_t i = 0; i < around.chain.size(); ++i) {
+        corners.push_back(around.chain[i].a);
+        const Vec2& end = around.chain[i].b;
+        const Vec2& next = around.chain[(i + 1) % around.chain.size()].a;
+        if (end.x != next.x || end.y != next.y) corners.push_back(end);
+    }
+    const Vec2 p = loop.chain.front().a;
+    // Every copy of the point within the region's span.
+    const auto copies = [&](int dir) {
+        const double period = periodOf(s, dir);
+        const double x = coord(p, dir);
+        if (!(period > 0.0)) return std::vector<double>{x};
+        const auto [lo, hi] = spanOf(around, dir);
+        std::vector<double> all;
+        for (double c = x + std::ceil((lo - x) / period) * period; c <= hi; c += period) {
+            all.push_back(c);
+        }
+        return all;
+    };
+    for (const double u : copies(0)) {
+        for (const double v : copies(1)) {
+            if (math::classifyPoint(corners, {u, v}) == math::Containment::Inside) return true;
+        }
+    }
+    return false;
+}
+
+/// Cuts @p face, whose loop spans more than a period in parameter @p dir (a band whose loops
+/// wound round its surface both ways, seamed along u; a strip that runs on past where it
+/// started), in two along an iso-curve of that parameter: the one that halves its span, or where
+/// that will not do another that leaves each piece less than a period, as every face's region must
+/// be. The cut is a new edge between the two (topo::euler::makeEdgeFace), on the surface's own
+/// iso-curve, as a seam is; the pieces share the face's surfaces and sense, and are its pieces,
+/// `<face>/piece:0` and `/piece:1`; the cut is `<face>/seam:<dir>`. Its holes go to the piece they
+/// are in. Empty on success; else why.
+std::string cutAcross(Solid& solid, Face& face, int dir, const math::ModelTolerance& tolerance) {
+    const geo::Surface& s = *face.exactSurface;
+    const double period = periodOf(s, dir);
+    auto read = loopsOf(solid, face, tolerance);
+    if (!read) return kNoSeam + "its loop does not close with its seam";
+    Loop& loop = read->front();
+    std::vector<const Loop*> holes;
+    for (std::size_t k = 1; k < read->size(); ++k) holes.push_back(&(*read)[k]);
+    const std::pair<double, double> span = spanOf(loop, dir);
+    // The lines that leave less than a period on each side, or, where it is longer than two, on
+    // the near side: the middle one, and then the others from there out.
+    const double low = std::max(span.first, span.second - period);
+    const double high = std::min(span.second, span.first + period);
+    const auto [from0, to0] =
+        low <= high ? std::make_pair(low, high) : std::make_pair(span.first, span.first + period);
+    Across cutAt;
+    std::string why;
+    for (std::size_t k = 0; k < kLines; ++k) {
+        const std::size_t steps = (k + 1) / 2;
+        const double off = static_cast<double>(steps) / static_cast<double>(kLines + 1);
+        const double part = 0.5 + (k % 2 == 0 ? off : -off);
+        const double c = from0 + (to0 - from0) * part;
+        std::string whyNot =
+            clearOf(c, holes, dir, period)
+                ? planAcross(face, loop, dir, c, tolerance, cutAt)
+                : kNoSeam + "every line across it that halves it runs through a hole";
+        if (whyNot.empty()) {
+            why.clear();
+            break;
+        }
+        if (k == 0) why = std::move(whyNot);
+    }
+    if (!why.empty()) return why;
+    const double c = cutAt.line;
+    std::array<HalfEdge*, 2>& leaving = cutAt.leaving;
+    const std::array<double, 2>& at = cutAt.at;
+    for (std::size_t k = 0; k < 2; ++k) {
+        const std::optional<Split>& split = cutAt.splits[k];
+        if (split) leaving[k] = applySplit(solid, *split);
+    }
+    // The other side of a seam leaves the place it is split at the other way.
+    if (cutAt.closed) leaving[1] = leaving[0]->prev->twin;
+    Vertex* va = leaving[0]->origin;
+    Vertex* vb = leaving[1]->origin;
 
     // The cut's curve, the surface's own iso-curve all along it (a B-spline's within its knots).
-    const auto curve = isoCurve(s, 1, c);
+    const auto curve = isoCurve(s, dir, c);
     if (curve == nullptr) return kNoSeam + "its surface gives no exact curve across it";
     double from = at[0];
     double to = at[1];
     if (const auto* nurbs = dynamic_cast<const geo::NurbsCurve*>(curve.get()); nurbs != nullptr) {
-        const double uPeriod = periodOf(s, 0);
+        const double otherPeriod = periodOf(s, 1 - dir);
         const double slop = 1e-9 * (nurbs->tMax() - nurbs->tMin());
         const double shift =
-            uPeriod * std::ceil((nurbs->tMin() - slop - std::min(from, to)) / uPeriod);
+            otherPeriod > 0.0
+                ? otherPeriod * std::ceil((nurbs->tMin() - slop - std::min(from, to)) / otherPeriod)
+                : 0.0;
         from += shift;
         to += shift;
         if (std::max(from, to) > nurbs->tMax() + slop) {
@@ -1205,9 +1786,9 @@ std::string cutAcross(Solid& solid, Face& face, const math::ModelTolerance& tole
         to = std::clamp(to, nurbs->tMin(), nurbs->tMax());
     }
     for (int k = 0; k <= 8; ++k) {
-        const double u = at[0] + (at[1] - at[0]) * k / 8.0;
+        const Vec2 uv = isoPoint(dir, c, at[0] + (at[1] - at[0]) * k / 8.0);
         const double w = from + (to - from) * k / 8.0;
-        if (!((curve->evaluate(w) - s.evaluate(u, c)).length() <= tolerance.linear)) {
+        if (!((curve->evaluate(w) - s.evaluate(uv.x, uv.y)).length() <= tolerance.linear)) {
             return kNoSeam + "its surface gives no exact curve across it";
         }
     }
@@ -1215,13 +1796,15 @@ std::string cutAcross(Solid& solid, Face& face, const math::ModelTolerance& tole
     // Its sides' pcurves, and its tolerance: how far their ends, sampled where the validator
     // samples them, and its curve's ends lie from the vertices it joins.
     const std::shared_ptr<const geo::Curve2D> along =
-        std::make_shared<geo::Line2D>(Vec2{at[0], c}, Vec2{at[1], c});
+        std::make_shared<geo::Line2D>(isoPoint(dir, c, at[0]), isoPoint(dir, c, at[1]));
     const std::shared_ptr<const geo::Curve2D> back =
-        std::make_shared<geo::Line2D>(Vec2{at[1], c}, Vec2{at[0], c});
+        std::make_shared<geo::Line2D>(isoPoint(dir, c, at[1]), isoPoint(dir, c, at[0]));
     double gap = std::max((curve->evaluate(from) - va->point).length(),
                           (curve->evaluate(to) - vb->point).length());
-    gap = std::max({gap, (s.evaluate(at[0], c) - va->point).length(),
-                    (s.evaluate(at[1], c) - vb->point).length()});
+    for (const auto& [value, end] : {std::make_pair(at[0], va), std::make_pair(at[1], vb)}) {
+        const Vec2 uv = isoPoint(dir, c, value);
+        gap = std::max(gap, (s.evaluate(uv.x, uv.y) - end->point).length());
+    }
     double near = std::max(va->tolerance, vb->tolerance);
     for (const HalfEdge* h : {leaving[0], leaving[0]->prev, leaving[1], leaving[1]->prev}) {
         near = std::max(near, h->edge->tolerance);
@@ -1238,7 +1821,7 @@ std::string cutAcross(Solid& solid, Face& face, const math::ModelTolerance& tole
     const topo::MEFResult made = topo::euler::makeEdgeFace(solid, leaving[0], leaving[1]);
     Edge* cut = made.edge;
     Face* piece = made.newFace;
-    if (whole.isValid()) cut->topoId = whole.child("seam", 1);
+    if (whole.isValid()) cut->topoId = whole.child("seam", dir);
     cut->exactCurve = curve;
     cut->curveStart = from;
     cut->curveEnd = to;
@@ -1258,6 +1841,38 @@ std::string cutAcross(Solid& solid, Face& face, const math::ModelTolerance& tole
     if (whole.isValid()) {
         face.topoId = whole.child("piece", 0);
         piece->topoId = whole.child("piece", 1);
+    }
+    if (holes.empty()) return {};
+    const auto rest = loopsOf(solid, *piece, tolerance);
+    if (!rest) return kNoSeam + "a piece of it does not close where it was cut";
+    for (const Loop* hole : holes) {
+        if (!liesIn(*hole, rest->front(), s)) continue;
+        std::erase(face.innerLoops, hole->wire);
+        piece->innerLoops.push_back(hole->wire);
+        for (HalfEdge* h : hole->ring) h->face = piece;
+    }
+    return {};
+}
+
+/// Cuts @p face across (cutAcross) until no piece of it spans more than a period, either way.
+/// Empty on success, or where it spans less; else why.
+std::string cutToPeriods(Solid& solid, Face& face, const math::ModelTolerance& tolerance) {
+    std::vector<Face*> pieces{&face};
+    while (!pieces.empty()) {
+        Face& piece = *pieces.back();
+        const auto loops = loopsOf(solid, piece, tolerance);
+        if (!loops) return kNoSeam + "a piece of it does not close where it was cut";
+        const geo::Surface& s = *piece.exactSurface;
+        const bool wide = spansMoreThanAPeriod(loops->front(), s, 0);
+        if (!wide && !spansMoreThanAPeriod(loops->front(), s, 1)) {
+            pieces.pop_back();
+            continue;
+        }
+        const std::size_t count = solid.faces().size();
+        if (std::string why = cutAcross(solid, piece, wide ? 0 : 1, tolerance); !why.empty()) {
+            return why;
+        }
+        pieces.push_back(&solid.faces()[count]);
     }
     return {};
 }
@@ -1284,7 +1899,7 @@ std::string seamAndCut(Solid& solid, Face& face, std::vector<Loop>& loops,
         return kNoSeam + "its two loops do not each wind once round it both ways, opposite ways";
     }
     if (std::string why = seamAlong(solid, face, 0, loops, tolerance); !why.empty()) return why;
-    return cutAcross(solid, face, tolerance);
+    return cutAcross(solid, face, 1, tolerance);
 }
 
 }  // namespace
@@ -1313,9 +1928,16 @@ std::string insertSeams(Solid& solid, Face& face, const math::ModelTolerance& to
             dir = way;
             both = way == 2;
         }
-        if (dir < 0) return {};
+        if (face.outerLoop == nullptr) {
+            if (dir >= 0) return kNoSeam + "a loop winds round it, and it has no outer loop";
+            return seamsRound(solid, face, *loops, tolerance);
+        }
+        if (dir < 0) return cutToPeriods(solid, face, tolerance);
         if (both) return seamAndCut(solid, face, *loops, tolerance);
-        return seamAlong(solid, face, dir, *loops, tolerance);
+        if (std::string why = seamAlong(solid, face, dir, *loops, tolerance); !why.empty()) {
+            return why;
+        }
+        return cutToPeriods(solid, face, tolerance);
     } catch (const std::exception& e) {
         return kNoSeam + e.what();
     }

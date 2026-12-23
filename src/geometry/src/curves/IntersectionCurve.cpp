@@ -3,9 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <stdexcept>
 #include <utility>
+#include <vector>
+
+#include "horizon/geometry/curves/Nurbs2D.h"
 
 namespace hz::geo {
 
@@ -35,6 +39,10 @@ constexpr int kClosestMaxIterations = 60;
 
 /// A step this small a part of the bracket is rounding's.
 constexpr double kClosestStep = 1e-15;
+
+/// The cosine of the greatest turn (a hundredth of a radian) between the ends of two fits that
+/// are parts of one curve: far more than what a fit's direction is off by at its end.
+constexpr double kSameWay = 0.99995;
 
 using Matrix4 = std::array<std::array<double, 5>, 4>;  // 4 rows of [J | rhs]
 
@@ -66,6 +74,69 @@ bool solve(Matrix4& m, std::array<double, 4>& x) {
         if (!std::isfinite(x[i])) return false;
     }
     return true;
+}
+
+/// The control points, weights and knots of a spline.
+template <typename Point>
+struct Spline {
+    std::vector<Point> points;
+    std::vector<double> weights;
+    std::vector<double> knots;
+};
+
+/// @p first and then @p second, clamped splines of one @p degree, with @p second's parameters
+/// moved on by @p on: the one's last control point is the other's first.
+template <typename Point>
+Spline<Point> endToEnd(Spline<Point> first, const Spline<Point>& second, int degree, double on) {
+    const auto p = static_cast<std::ptrdiff_t>(degree);
+    first.points.insert(first.points.end(), second.points.begin() + 1, second.points.end());
+    first.weights.insert(first.weights.end(), second.weights.begin() + 1, second.weights.end());
+    first.knots.pop_back();
+    for (auto k = second.knots.begin() + p + 1; k != second.knots.end(); ++k) {
+        first.knots.push_back(*k + on);
+    }
+    return first;
+}
+
+/// Whether @p c is a clamped spline whose weights are one, as the library's fits are.
+bool isPlain(const NurbsCurve& c) {
+    const std::vector<double>& k = c.knots();
+    const auto p = static_cast<std::ptrdiff_t>(c.degree());
+    return std::all_of(c.weights().begin(), c.weights().end(), [](double w) { return w == 1.0; }) &&
+           std::all_of(k.begin(), k.begin() + p + 1, [&](double x) { return x == k.front(); }) &&
+           std::all_of(k.end() - p - 1, k.end(), [&](double x) { return x == k.back(); });
+}
+
+/// The course on @p surface of two curves end to end: @p first from @p from, and then @p second to
+/// @p to, moved by whole periods to where the first ends. Null where they cannot be put so.
+std::shared_ptr<const Nurbs2D> courseEndToEnd(const Surface& surface, const Curve2D& first,
+                                              double from, const Curve2D& second, double to,
+                                              int degree, double on) {
+    const auto* one = dynamic_cast<const Nurbs2D*>(&first);
+    const auto* two = dynamic_cast<const Nurbs2D*>(&second);
+    if (one == nullptr || two == nullptr || one->curve().degree() != degree ||
+        two->curve().degree() != degree || !isPlain(one->curve()) || !isPlain(two->curve())) {
+        return nullptr;
+    }
+    const auto turns = [](bool periodic, const Interval& range, double x, double onto) {
+        const double period = range.max - range.min;
+        return periodic ? std::round((onto - x) / period) * period : 0.0;
+    };
+    const auto splineOf = [](const NurbsCurve& c, double du, double dv) {
+        Spline<math::Vec2> s{{}, c.weights(), c.knots()};
+        for (const math::Vec3& q : c.controlPoints()) s.points.emplace_back(q.x + du, q.y + dv);
+        return s;
+    };
+    const math::Vec2 end = one->evaluate(one->tMax());
+    const math::Vec2 start = two->evaluate(two->tMin());
+    Spline<math::Vec2> all =
+        endToEnd(splineOf(one->curve().segment(from, one->tMax()), 0.0, 0.0),
+                 splineOf(two->curve().segment(two->tMin(), to),
+                          turns(surface.periodicU(), surface.uRange(), start.x, end.x),
+                          turns(surface.periodicV(), surface.vRange(), start.y, end.y)),
+                 degree, on);
+    return std::make_shared<Nurbs2D>(std::move(all.points), std::move(all.weights),
+                                     std::move(all.knots), degree);
 }
 
 }  // namespace
@@ -243,6 +314,42 @@ std::unique_ptr<Curve3> IntersectionCurve::transformed(const math::Mat4& m) cons
 
 std::shared_ptr<NurbsCurve> IntersectionCurve::toNurbs(double t0, double t1) const {
     return fit_->toNurbs(t0, t1);
+}
+
+std::shared_ptr<const IntersectionCurve> joined(const IntersectionCurve& first, double from,
+                                                const IntersectionCurve& second, double to,
+                                                double tolerance) {
+    if (first.surfaceA() != second.surfaceA() || first.surfaceB() != second.surfaceB()) {
+        return nullptr;
+    }
+    const NurbsCurve& one = *first.fit();
+    const NurbsCurve& two = *second.fit();
+    const int degree = one.degree();
+    if (two.degree() != degree || !isPlain(one) || !isPlain(two)) return nullptr;
+    if (!(from >= one.tMin() && from < one.tMax() && to > two.tMin() && to <= two.tMax())) {
+        return nullptr;
+    }
+    const double gap = (one.evaluate(one.tMax()) - two.evaluate(two.tMin())).length();
+    if (!(gap <= tolerance)) return nullptr;
+    const math::Vec3 before = one.derivative(one.tMax());
+    const math::Vec3 after = two.derivative(two.tMin());
+    if (!(before.dot(after) > kSameWay * before.length() * after.length())) return nullptr;
+    const double on = one.tMax() - two.tMin();
+    auto onA = courseEndToEnd(*first.surfaceA(), *first.pcurveA(), from, *second.pcurveA(), to,
+                              degree, on);
+    auto onB = courseEndToEnd(*first.surfaceB(), *first.pcurveB(), from, *second.pcurveB(), to,
+                              degree, on);
+    if (onA == nullptr || onB == nullptr) return nullptr;
+    const NurbsCurve head = one.segment(from, one.tMax());
+    const NurbsCurve tail = two.segment(two.tMin(), to);
+    Spline<math::Vec3> all =
+        endToEnd<math::Vec3>({head.controlPoints(), head.weights(), head.knots()},
+                             {tail.controlPoints(), tail.weights(), tail.knots()}, degree, on);
+    auto fit = std::make_shared<NurbsCurve>(std::move(all.points), std::move(all.weights),
+                                            std::move(all.knots), degree);
+    return std::make_shared<IntersectionCurve>(
+        first.surfaceA(), first.surfaceB(), std::move(fit), std::move(onA), std::move(onB),
+        std::max(first.tolerance(), second.tolerance()) + gap);
 }
 
 }  // namespace hz::geo

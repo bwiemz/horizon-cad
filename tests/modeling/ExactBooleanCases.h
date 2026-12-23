@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -58,6 +59,18 @@ inline geo::Frame randomFrame(std::mt19937& rng, double reach) {
     const math::Vec3 axis = randomDirection(rng);
     const math::Vec3 hint = randomDirection(rng);
     return geo::Frame::fromAxis({x, y, z}, axis, hint);
+}
+
+/// @p f with the last digits of its numbers moved a little: what another machine's rounding makes
+/// of it. What is built in it must come out the same.
+inline geo::Frame nudged(geo::Frame f, std::mt19937& rng) {
+    for (math::Vec3* v : {&f.origin, &f.x, &f.y, &f.z}) {
+        for (double* x : {&v->x, &v->y, &v->z}) {
+            const int steps = static_cast<int>(rng() % 9U) - 4;
+            for (int i = 0; i < std::abs(steps); ++i) *x = std::nextafter(*x, steps * 1e9);
+        }
+    }
+    return f;
 }
 
 /// The frame at @p origin, its axes the world's.

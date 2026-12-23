@@ -372,7 +372,7 @@ Its tests found two more faults in earlier stages, fixed here: the intersection 
 - **Fast ways out:** boxes apart, or no imprint, no section and no overlap. Then one probe each way says whether one solid is inside the other or they are apart.
 - `Empty` uses today's sentences ("the cut removes the whole body", "the bodies do not overlap").
 
-- [ ] **Step 1: Write the failing tests.** Each checks the volume and area against the closed form to 1e-9 where the curves are typed, `validateExact` empty, the Euler characteristic, and the face and edge names.
+- [x] **Step 1: Write the failing tests.** Each checks the volume and area against the closed form to 1e-9 where the curves are typed, `validateExact` empty, the Euler characteristic, and the face and edge names.
 
   | Test | Expected |
   |---|---|
@@ -390,10 +390,38 @@ Its tests found two more faults in earlier stages, fixed here: the intersection 
   - `ExactBoolean.ACutThatSplitsABody`: two bodies, and `/piece:0` and `/piece:1` where a face is in two.
   - `ExactBoolean.PiecesKeepTheirNumbers`: the same groove, after a hole is added elsewhere and after the box grows by 10%.
   - `ExactBoolean.WhatCannotBeDoneIsSaid`: a face with no exact surface, R ≤ r, and a hand-made pair whose two classifications disagree.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
-- [ ] **Step 5: Commit:** `feat(kernel): exact Booleans of crossing solids`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [x] **Step 5: Commit:** `feat(kernel): exact Booleans of crossing solids`.
+
+**As built.** Four things differ from the plan:
+
+- **Edges made whole.** A curve over a face's seam is found in two or three stretches, each fitted by itself. `geo::joined` makes one curve of two that follow one another, so a hole's rim is one edge wherever the seam lies.
+- **Seams.** `insertSeams` had to learn four kinds of face, all of which an import can hold too: a loop that winds round a pole or an apex with nothing beyond it (from Task 7), a ball or a ring with nothing but holes in it, a strip that goes round more than once, and a face pierced all round, whose seam goes from hole to hole.
+- **Fast ways out** are left to Task 10, with the budgets: the general path gives the same answers.
+- **Cancelling** is asked between the steps and between the bodies, through `BooleanCancellation`, as the faceted Boolean does it.
+
+Its tests found a fault in the exact validator, fixed here: a hole near a ball's pole read as lying outside its face, since the polygon the hole is looked for in left out a corner at the pole.
+
+In 4,650 random operations on boxes, rods, cones, balls and rings none is refused and none is wrong. On a grid, where faces lie flush and surfaces touch, none of 7,200 is wrong. What is refused there is named, and goes to:
+
+| Refused | Task |
+|---|---|
+| a face that lies on another | 6 |
+| a face with a loop that touches itself or another at one point (a rod tangent inside another's end, a ring that rests on a face) | 6 |
+| a section that passes through or beside a pole or an apex | 7 |
+
+One result on the grid is right but cannot be measured: a ball whose pole is a thousandth from a ring's skin (cones, balls and rings, seed 365). The integrator loses the edge where it whips past the pole. Task 9 has it.
+
+**The last digit.** A failure on macOS alone led to a new kind of check: each grid pair again with the last digits of its frame moved, in both kinds of arithmetic (with and without fused multiply-add). It found four places where rounding alone decided, three fixed here and tested by `TheLastDigitDecidesNothing`:
+
+- a curve that grazes a box's edge where it passes a seam was not always parted at the seam;
+- a plane that touches an open conic could leave a sliver inside the box, or throw a root far off;
+- a seam did not always start at the corner it could have started from, since a loop's end counted as a second crossing of the line it began on (196 of 720 angles).
+
+The fourth is a face whose loop touches itself at a point, which the validator passes or refuses by rounding: Task 6. Its pairs, in `gridSolid`/`gridRound` with a random frame: with one round solid seed 107, with two seeds 29, 55, 62, 65 and 138.
+
 
 ---
 
@@ -411,6 +439,7 @@ Its tests found two more faults in earlier stages, fixed here: the intersection 
   - **Flush faces become one.** Where two kept faces of different sources lie on one surface and share an edge, the edge goes and they are one face. It keeps A's name (the part's). The name it took in is remembered: `std::vector<TopologyID> Face::alsoNamed`. Copies of the solid, its facets and its mirror image carry it.
   - `const topo::Face* findFace(const topo::Solid& solid, const std::string& name)` in `Naming.h`: by its name, then by `alsoNamed`, then, for a `/piece:` of a face now in one piece, by that face's own name. `findEdges` does the same for `edge:<a>|<b>`.
   - Surfaces that coincide only up to a curve (Ruling 37) are refused in the library's own words, with both faces' names.
+  - **A loop that touches itself or another at one point** (from Task 5) is two loops with a vertex each, as bodies that touch at a point are two bodies. `TheLastDigitDecidesNothing` then takes in every pair of the grid.
 
 - [ ] **Step 1: Write the failing tests.**
   - `ExactBooleanCoincident.BoxesFlushSideBySide` (20 × 20 × 10, moved 20 in x): the union is one box of 6 faces and volume 8,000, and `findFace` finds its top by either name. Moved 10: the same with 6,000.
@@ -477,6 +506,7 @@ Its tests found two more faults in earlier stages, fixed here: the intersection 
   - `ExactBooleanChains.ThirtyInARow` (Review Focus 4): seeded boxes, pins and balls joined and cut in turn. At every step V(A ∪ B) + V(A ∩ B) = V(A) + V(B) to 1e-7, the solid is valid, and the largest tolerance at the end is under a tenth of the ceiling.
   - `ExactBooleanChains.OrderDoesNotMatter`: five separate holes cut in every order give the same faces, names and volume.
   - `ExactBooleanChains.CutAndPutBack`: a rod less a crossing rod, joined with what was removed, is the rod again: 3 faces.
+  - `ExactBooleanChains.ASplineRingPiercedAllRound` (from Task 5): a closed B-spline ring with holes that leave no straight line round it. Its seam runs from hole to hole, and has to be brought into the surface's own knots, which no typed surface shows.
   - `ExactBooleanChains.ASplineSidedExtrusionDrilled`: against the faceted answer at 128, 512 and 2,048 facets, which converges to it.
   - `NurbsSurface.LocateFindsTheNearest` and `NurbsCurve.ClosestPointFindsTheNearest`: 500 strongly bent seeded shapes against a dense sample.
   - `IntersectionCurve.ACopyThatIsNoSimilarityKeepsItsSurfaces`.
@@ -506,6 +536,7 @@ Its tests found two more faults in earlier stages, fixed here: the intersection 
   - `ExactMass.UnequalRodsToNineDigits`: 269.370327528061 within 1e-9, and the same solid's area against a quadrature of its own.
   - `ExactMass.VivianiToNineDigits`: 1,205.506213504307 within 1e-9, with the two surfaces tangent at one point.
   - `ExactMass.ItsEstimateIsHonest`: over 200 seeded Booleans of primitives, V(A) = V(A − B) + V(A ∩ B) within the sum of the estimates.
+  - `ExactMass.AnEdgeThatWhipsPastAPole` (from Task 5): a ball of 3 at (3, 1, 0) and a ring of 5 and 4 about (1, 0, 4), whose skin passes 0.0012 from the ball's pole.
   - `ExactMass.StopsAtItsCeiling`.
   - `ExactValidator.ACrossingAtASamplePoint`, `.NearConcentricLoops` (0.5, 2 and 1,000 tolerances apart), `.AShellInsideOut`, `.TwoFacesTheSameWayRound`.
   - `ExactValidator.AFaceOfTenThousandHolesInASecond` (in Release; allowed more in an unoptimized build).

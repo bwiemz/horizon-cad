@@ -37,7 +37,7 @@ bool clearlyOutside(const LoopPolygon& outer, const math::Vec2& point);
 bool clearlyInside(const LoopPolygon& loop, const math::Vec2& point);
 
 /// One loop, indexed for the questions the validator asks of it many times: its chords and its
-/// polygon's edges (from chord start to chord start, as clearlyInside's polygon) bucketed by
+/// polygon's edges (from corner to corner, as clearlyInside's polygon) bucketed by
 /// height, and each chord's sag, once. Every answer is the one the plain functions above give:
 /// a chord pair whose boxes do not meet cannot cross properly, a polygon edge that does not
 /// span a point's height adds nothing to its winding, and a point outside a chord's box grown
@@ -81,7 +81,9 @@ private:
 
     const LoopPolygon& loop_;
     bool finite_ = true;
-    Box extent_{};  ///< of the polygon's vertices (the chords' starts)
+    std::vector<math::Vec2> corners_;  ///< the polygon's: the chords' starts, and where a run along
+                                       ///< a pole leaves one's end, that end
+    Box extent_{};                     ///< of the corners
     std::vector<Box> chordBox_;
     Buckets chords_;
     Buckets edges_;

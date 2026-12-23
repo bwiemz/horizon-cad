@@ -99,14 +99,47 @@ std::string logicalEdge(const std::string& edgeTag) {
     return without(edgeTag, "/chord:");
 }
 
+std::string edgeNameBetween(const std::string& faceA, const std::string& faceB) {
+    const std::string* a = &faceA;
+    const std::string* b = &faceB;
+    if (*b < *a) std::swap(a, b);
+    std::string bufferA;
+    std::string bufferB;
+    // A facet's logical face: its name less its `/facet:<k>`; any other face's is its name.
+    const auto logical = [](const std::string& tag, std::string& buffer) -> const std::string& {
+        if (tag.find("/facet:") == std::string::npos) return tag;
+        buffer = logicalFace(tag);
+        return buffer;
+    };
+    const std::string& la = logical(*a, bufferA);
+    const std::string& lb = logical(*b, bufferB);
+    std::string name;
+    if (la == lb) {
+        name.reserve(la.size() + 5);
+        name.append(la).append("/seam");  // between two facets of one face
+        return name;
+    }
+    const size_t slash = la.find('/');
+    if (slash != std::string::npos && lb.compare(0, slash + 1, la, 0, slash + 1) == 0) {
+        name.reserve(la.size() + lb.size() + 7);
+        name.append(la, 0, slash)
+            .append("/edge:")
+            .append(la, slash + 1)
+            .append("|")
+            .append(lb, slash + 1);
+    } else {
+        name.reserve(la.size() + lb.size() + 6);
+        name.append("edge:").append(la).append("|").append(lb);
+    }
+    return name;
+}
+
 void nameEdgesLogically(topo::Solid& solid) {
     // Each edge's base name, from its logical faces; how many share it. Hashed, and the faces'
     // names read where they are, not copied: a prism of 50,000 sides has 150,000 edges to name.
     std::vector<std::string> base(solid.edges().size());
     std::unordered_map<std::string_view, int> count;
     count.reserve(solid.edges().size());
-    std::string bufferA;
-    std::string bufferB;
     size_t i = 0;
     for (const auto& edge : solid.edges()) {
         std::string& name = base[i++];
@@ -116,34 +149,7 @@ void nameEdgesLogically(topo::Solid& solid) {
             !he->twin->face->topoId.isValid()) {
             continue;
         }
-        const std::string* a = &he->face->topoId.tag();
-        const std::string* b = &he->twin->face->topoId.tag();
-        if (*b < *a) std::swap(a, b);
-        // A facet's logical face: its name less its `/facet:<k>`; any other face's is its name.
-        const auto logical = [](const std::string& tag, std::string& buffer) -> const std::string& {
-            if (tag.find("/facet:") == std::string::npos) return tag;
-            buffer = logicalFace(tag);
-            return buffer;
-        };
-        const std::string& la = logical(*a, bufferA);
-        const std::string& lb = logical(*b, bufferB);
-        if (la == lb) {
-            name.reserve(la.size() + 5);
-            name.append(la).append("/seam");  // between two facets of one face
-        } else {
-            const size_t slash = la.find('/');
-            if (slash != std::string::npos && lb.compare(0, slash + 1, la, 0, slash + 1) == 0) {
-                name.reserve(la.size() + lb.size() + 7);
-                name.append(la, 0, slash)
-                    .append("/edge:")
-                    .append(la, slash + 1)
-                    .append("|")
-                    .append(lb, slash + 1);
-            } else {
-                name.reserve(la.size() + lb.size() + 6);
-                name.append("edge:").append(la).append("|").append(lb);
-            }
-        }
+        name = edgeNameBetween(he->face->topoId.tag(), he->twin->face->topoId.tag());
     }
     for (const std::string& name : base) {
         if (!name.empty()) ++count[name];

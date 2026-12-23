@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
+
 namespace hz::topo {
 
 namespace {
@@ -103,6 +105,24 @@ bool runsAlongPoint(const geo::Surface& surface, const Vec2& from, const Vec2& t
         if (!((x - p).length() <= allowance) || !((x - q).length() <= allowance)) return false;
     }
     return true;
+}
+
+std::optional<double> pointBeyond(const geo::Surface& surface, bool alongU, bool up,
+                                  const Vec2& from, double allowance) {
+    if (const auto* cone = dynamic_cast<const geo::Cone*>(&surface)) {
+        const double rate = std::tan(cone->halfAngle()) * cone->axialScale();
+        if (!alongU || rate == 0.0) return std::nullopt;
+        const double apex = -cone->radius() / rate;
+        return (apex > from.y) == up ? std::make_optional(apex) : std::nullopt;
+    }
+    if (surface.kind() != geo::SurfaceKind::Sphere && surface.kind() != geo::SurfaceKind::Nurbs) {
+        return std::nullopt;
+    }
+    const geo::Interval range = alongU ? surface.vRange() : surface.uRange();
+    const double end = up ? range.max : range.min;
+    const Vec2 a = alongU ? Vec2(from.x, end) : Vec2(end, from.y);
+    const Vec2 b = a + (alongU ? Vec2(uPeriod(surface), 0.0) : Vec2(0.0, vPeriod(surface)));
+    return runsAlongPoint(surface, a, b, allowance) ? std::make_optional(end) : std::nullopt;
 }
 
 double loopSampleParameter(const HalfEdge& h, int i, int samples) {

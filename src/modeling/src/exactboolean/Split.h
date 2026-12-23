@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Extents.h"
@@ -108,6 +109,11 @@ struct Split {
 /// vertex that cannot be ordered; and a loop that closes on neither side of its band.
 Split split(const Operand& solid, int which, const Imprint& imprint, const Sections& sections,
             const math::ModelTolerance& tolerance);
+
+/// Where @p uv, a place on @p face in its window, comes among others there: by u and then by v, to
+/// a millionth of the face. No nearer, so that two that lie level do not change places by a
+/// rounding, nor one at a seam between first and last.
+std::pair<double, double> placeInOrder(const FaceDomain& face, const math::Vec2& uv);
 
 /// Whether @p region, one of a face on @p surface, holds the point at @p uv, in any period. A
 /// point on its edge may read either way.

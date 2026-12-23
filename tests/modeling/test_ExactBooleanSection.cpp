@@ -618,3 +618,23 @@ TEST(ExactBooleanSection, RoundSolidsOnAGrid) {
     expectGridPairs(20261230, 500, 2, 1.0, 0.002);
     for (const double unit : {1e-3, 1e4}) expectGridPairs(20261231, 150, 1, unit, 0.0);
 }
+
+TEST(ExactBooleanSection, TheLastDigitDecidesNothing) {
+    // Pairs whose curves graze an edge, at a seam or from outside: found or refused by rounding
+    // alone (on one machine and not on another), before the intersection library told these places
+    // apart by more than that.
+    for (const auto& [round, seed] : {std::make_pair(1, 90U), std::make_pair(2, 99U),
+                                      std::make_pair(2, 107U), std::make_pair(2, 128U)}) {
+        std::mt19937 nudges(seed);
+        for (int k = 0; k < 100; ++k) {
+            SCOPED_TRACE("seed " + std::to_string(seed) + ", nudge " + std::to_string(k));
+            std::mt19937 rng(seed);
+            hz::geo::Frame f = randomFrame(rng, 5.0);
+            if (k > 0) f = nudged(f, nudges);
+            SolidPtr a = round == 2 ? gridRound(rng, f) : gridSolid(rng, f);
+            SolidPtr b = gridRound(rng, f);
+            const Sectioned got(std::move(a), std::move(b));
+            ASSERT_EQ(got.sections.problem, "");
+        }
+    }
+}

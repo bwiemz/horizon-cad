@@ -282,6 +282,100 @@ TEST(IntersectionCurve, ARefinementThatCannotGoOnReturnsItsBestPoint) {
     EXPECT_LE((p - c.evaluate(0.5)).length(), 1e-8);
 }
 
+/// The part of @p c from @p t0 to @p t1, with its parameters from @p start, and its course on the
+/// second surface @p turn on in u: as a part found by itself would come.
+IntersectionCurve partOf(const IntersectionCurve& c, double t0, double t1, double start,
+                         double turn) {
+    const auto movedKnots = [&](std::vector<double> knots) {
+        for (double& k : knots) k += start - t0;
+        return knots;
+    };
+    const auto course = [&](const hz::geo::Curve2D& of, double du) {
+        const NurbsCurve part = dynamic_cast<const Nurbs2D&>(of).curve().segment(t0, t1);
+        std::vector<Vec2> controls;
+        for (const Vec3& q : part.controlPoints()) controls.emplace_back(q.x + du, q.y);
+        return std::make_shared<Nurbs2D>(std::move(controls), part.weights(),
+                                         movedKnots(part.knots()), part.degree());
+    };
+    const NurbsCurve part = c.fit()->segment(t0, t1);
+    return {c.surfaceA(),
+            c.surfaceB(),
+            std::make_shared<NurbsCurve>(part.controlPoints(), part.weights(),
+                                         movedKnots(part.knots()), part.degree()),
+            course(*c.pcurveA(), 0.0),
+            course(*c.pcurveB(), turn),
+            c.tolerance()};
+}
+
+TEST(IntersectionCurve, TwoPartsOfACurveAreJoined) {
+    const EllipseFixture fx = ellipseFixture();
+    const IntersectionCurve first = partOf(*fx.curve, 1.0, 4.0, 1.0, 0.0);
+    // Found in another window of the cylinder's u, and from another parameter.
+    const IntersectionCurve second = partOf(*fx.curve, 4.0, 6.0, -7.0, -2.0 * kPi);
+    // From a little after the one's start to a little before the other's end.
+    const auto whole = joined(first, 1.25, second, -5.5, 1e-9);
+    ASSERT_NE(whole, nullptr);
+    EXPECT_DOUBLE_EQ(whole->range().min, 1.25);
+    EXPECT_DOUBLE_EQ(whole->range().max, 5.5);
+    EXPECT_NEAR(whole->tolerance(), fx.curve->tolerance(), 1e-12);
+    for (int i = 0; i <= 100; ++i) {
+        const double t = 1.25 + 4.25 * i / 100.0;
+        EXPECT_LT((whole->evaluate(t) - fx.curve->evaluate(t)).length(), 1e-12) << t;
+        const Vec2 a = whole->pcurveA()->evaluate(t) - fx.curve->pcurveA()->evaluate(t);
+        const Vec2 b = whole->pcurveB()->evaluate(t) - fx.curve->pcurveB()->evaluate(t);
+        EXPECT_LT(a.length(), 1e-12) << t;
+        EXPECT_LT(b.length(), 1e-12) << t;
+    }
+}
+
+TEST(IntersectionCurve, OneThatClosesIsStartedElsewhere) {
+    const EllipseFixture fx = ellipseFixture();
+    const double start = 2.0;
+    const auto whole = joined(*fx.curve, start, *fx.curve, start, 1e-6);
+    ASSERT_NE(whole, nullptr);
+    EXPECT_DOUBLE_EQ(whole->range().min, start);
+    EXPECT_DOUBLE_EQ(whole->range().max, start + 2.0 * kPi);
+    for (int i = 0; i <= 100; ++i) {
+        const double t = start + 2.0 * kPi * i / 100.0;
+        const double own = t > 2.0 * kPi ? t - 2.0 * kPi : t;
+        EXPECT_LT((whole->evaluate(t) - fx.curve->evaluate(own)).length(), 1e-12) << t;
+        // Its course on the cylinder runs on.
+        EXPECT_NEAR(whole->pcurveB()->evaluate(t).x, t, 1e-9) << t;
+    }
+}
+
+TEST(IntersectionCurve, WhatIsNotOneCurveIsNotJoined) {
+    const EllipseFixture fx = ellipseFixture();
+    const IntersectionCurve first = partOf(*fx.curve, 1.0, 4.0, 1.0, 0.0);
+    // They do not meet: a thousandth too far on, and the other way round.
+    const IntersectionCurve later = partOf(*fx.curve, 4.001, 6.0, 0.0, 0.0);
+    EXPECT_EQ(joined(first, 1.0, later, later.range().max, 1e-9), nullptr);
+    EXPECT_NE(joined(first, 1.0, later, later.range().max, 1e-2), nullptr);
+    EXPECT_EQ(joined(partOf(*fx.curve, 4.0, 6.0, 4.0, 0.0), 4.0, first, 4.0, 1e-9), nullptr);
+    // They meet at a corner: the second turned a quarter about where the first ends.
+    const Vec3 at = fx.curve->evaluate(4.0);
+    const IntersectionCurve second = partOf(*fx.curve, 4.0, 6.0, 4.0, 0.0);
+    std::vector<Vec3> turned;
+    for (const Vec3& q : second.fit()->controlPoints()) {
+        const Vec3 off = q - at;
+        turned.push_back(at + Vec3{-off.y, off.x, off.z});
+    }
+    const IntersectionCurve corner(
+        second.surfaceA(), second.surfaceB(),
+        std::make_shared<NurbsCurve>(turned, second.fit()->weights(), second.fit()->knots(), 3),
+        second.pcurveA(), second.pcurveB(), second.tolerance());
+    EXPECT_EQ(joined(first, 1.0, corner, 6.0, 1e-9), nullptr);
+    // They are of two pairs of surfaces.
+    const IntersectionCurve elsewhere(second.surfaceA(), std::make_shared<Cylinder>(*fx.cylinder),
+                                      second.fit(), second.pcurveA(), second.pcurveB(),
+                                      second.tolerance());
+    EXPECT_EQ(joined(first, 1.0, elsewhere, 6.0, 1e-9), nullptr);
+    // Nothing is left of one of them.
+    EXPECT_NE(joined(first, 1.0, second, 6.0, 1e-9), nullptr);
+    EXPECT_EQ(joined(first, 4.0, second, 6.0, 1e-9), nullptr);
+    EXPECT_EQ(joined(first, 1.0, second, 4.0, 1e-9), nullptr);
+}
+
 TEST(IntersectionCurve, ItNeedsItsSurfacesFitAndPcurves) {
     const Frame f = Frame::fromAxis({0, 0, 0}, {0, 0, 1});
     const auto plane = std::make_shared<Plane>(f);

@@ -91,12 +91,23 @@ bool loopsCross(const LoopPolygon& p, const LoopPolygon& q, const UvTolerance& t
 
 namespace {
 
+/// The corners of @p loop: where each chord starts, and where one ends elsewhere than the next
+/// starts (a run along a pole or an apex, which may be a whole period long), that end too.
+std::vector<Vec2> cornersOf(const LoopPolygon& loop) {
+    std::vector<Vec2> corners;
+    corners.reserve(loop.size());
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        corners.push_back(loop[i].a);
+        const Vec2& end = loop[i].b;
+        const Vec2& next = loop[(i + 1) % loop.size()].a;
+        if (end.x != next.x || end.y != next.y) corners.push_back(end);
+    }
+    return corners;
+}
+
 /// True when @p point lies on the @p side of @p loop's chords and beyond every chord's band.
 bool clearly(math::Containment side, const LoopPolygon& loop, const Vec2& point) {
-    std::vector<Vec2> poly;
-    poly.reserve(loop.size());
-    for (const auto& s : loop) poly.push_back(s.a);
-    if (math::classifyPoint(poly, point) != side) return false;
+    if (math::classifyPoint(cornersOf(loop), point) != side) return false;
     // Each chord has its own band: the curve it stands for may lie that far (its sag) from it.
     // A point within a chord's band might be on the other side of the true curve; one margin for
     // the whole loop would let a big arc hide holes beside every other side.
@@ -189,12 +200,15 @@ LoopIndex::LoopIndex(const LoopPolygon& loop) : loop_(loop) {
             return;
         }
     }
+    corners_ = cornersOf(loop);
     extent_ = {loop[0].a.x, loop[0].a.y, loop[0].a.x, loop[0].a.y};
+    for (const Vec2& c : corners_) {
+        extent_ = {std::min(extent_.x0, c.x), std::min(extent_.y0, c.y), std::max(extent_.x1, c.x),
+                   std::max(extent_.y1, c.y)};
+    }
     Box all = extent_;
     chordBox_.reserve(n);
     for (const LoopSegment& s : loop) {
-        extent_ = {std::min(extent_.x0, s.a.x), std::min(extent_.y0, s.a.y),
-                   std::max(extent_.x1, s.a.x), std::max(extent_.y1, s.a.y)};
         const Box b{std::min(s.a.x, s.b.x), std::min(s.a.y, s.b.y), std::max(s.a.x, s.b.x),
                     std::max(s.a.y, s.b.y)};
         chordBox_.push_back(b);
@@ -204,9 +218,10 @@ LoopIndex::LoopIndex(const LoopPolygon& loop) : loop_(loop) {
     std::vector<std::pair<double, double>> ranges(n);
     for (std::size_t i = 0; i < n; ++i) ranges[i] = {chordBox_[i].y0, chordBox_[i].y1};
     chords_.fill(all.y0, all.y1, ranges);
-    for (std::size_t i = 0; i < n; ++i) {
-        const Vec2& a = loop[i].a;
-        const Vec2& b = loop[(i + 1) % n].a;
+    ranges.resize(corners_.size());
+    for (std::size_t i = 0; i < corners_.size(); ++i) {
+        const Vec2& a = corners_[i];
+        const Vec2& b = corners_[(i + 1) % corners_.size()];
         ranges[i] = {std::min(a.y, b.y), std::max(a.y, b.y)};
     }
     edges_.fill(extent_.y0, extent_.y1, ranges);
@@ -256,7 +271,7 @@ void LoopIndex::prepareBands() {
 }
 
 math::Containment LoopIndex::classify(const Vec2& point) const {
-    const std::size_t n = loop_.size();
+    const std::size_t n = corners_.size();
     if (n == 0) return math::Containment::Outside;
     // A point beyond the polygon's box is on no edge and wound round by none.
     if (point.x < extent_.x0 || point.x > extent_.x1 || point.y < extent_.y0 ||
@@ -267,8 +282,8 @@ math::Containment LoopIndex::classify(const Vec2& point) const {
     // others are not on it and add nothing to its winding.
     int winding = 0;
     for (const int i : edges_.members[static_cast<std::size_t>(edges_.of(point.y))]) {
-        const Vec2& a = loop_[static_cast<std::size_t>(i)].a;
-        const Vec2& b = loop_[(static_cast<std::size_t>(i) + 1) % n].a;
+        const Vec2& a = corners_[static_cast<std::size_t>(i)];
+        const Vec2& b = corners_[(static_cast<std::size_t>(i) + 1) % n];
         const int side = math::orient2d(a, b, point);
         if (side == 0 && point.x >= std::min(a.x, b.x) && point.x <= std::max(a.x, b.x) &&
             point.y >= std::min(a.y, b.y) && point.y <= std::max(a.y, b.y)) {
