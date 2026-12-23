@@ -422,4 +422,33 @@ inline Shape gridRoundShape(std::mt19937& rng, const geo::Frame& f = {}, double 
     }
 }
 
+struct ShapePair {
+    Shape a, b;
+};
+
+/// Any two of the seven kinds, @p size across, turned and placed at random @p from the origin.
+inline ShapePair randomPair(std::mt19937& rng, double size = 1.0, const math::Vec3& from = {}) {
+    ShapePair pair;
+    for (Shape* shape : {&pair.a, &pair.b}) {
+        const auto kind = static_cast<unsigned>(rng());
+        *shape = randomShape(rng, kind, 10.0 * size, 4.0 * size);
+        shape->frame.origin += from;
+    }
+    return pair;
+}
+
+/// Two whose every size and place is a whole number of @p unit along the axes of @p f, the second
+/// moved by @p by.
+inline ShapePair pairOnGrid(std::mt19937& rng, const geo::Frame& f = {}, double unit = 1.0,
+                            const math::Vec3& by = {}) {
+    const auto pick = [&](const math::Vec3& moved) {
+        return rng() % 2 == 0 ? gridShape(rng, f, unit, moved)
+                              : gridRoundShape(rng, f, unit, moved);
+    };
+    ShapePair pair;
+    pair.a = pick({});
+    pair.b = pick(by);
+    return pair;
+}
+
 }  // namespace hz::boolean_cases

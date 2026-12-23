@@ -67,10 +67,6 @@ std::string kindOf(std::string text) {
     return text;
 }
 
-struct Pair {
-    Shape a, b;
-};
-
 /// What came of so many operations: what was refused, and of what kind.
 struct Tally {
     int operations = 0;
@@ -88,7 +84,8 @@ struct Tally {
 /// The three Booleans of @p pair, each asked about @p points points about each solid against their
 /// closed forms, and their volumes to add up to within @p within of the solids' and what they are
 /// estimated to be off by.
-void check(const Pair& pair, std::mt19937& rng, Tally& tally, int points, double within = 1e-9) {
+void check(const ShapePair& pair, std::mt19937& rng, Tally& tally, int points,
+           double within = 1e-9) {
     const SolidPtr a = renamed(pair.a.made(), "a");
     const SolidPtr b = renamed(pair.b.made(), "b");
     const auto tolerance = toleranceOf(*a, *b);
@@ -125,31 +122,6 @@ void check(const Pair& pair, std::mt19937& rng, Tally& tally, int points, double
     EXPECT_NEAR(volume[1] + volume[2], one, most);
 }
 
-/// A pair of any two of the seven kinds, @p size across, turned and placed at random @p from the
-/// origin.
-Pair anyPair(std::mt19937& rng, double size = 1.0, const Vec3& from = {}) {
-    Pair pair;
-    for (Shape* shape : {&pair.a, &pair.b}) {
-        const auto kind = static_cast<unsigned>(rng());
-        *shape = randomShape(rng, kind, 10.0 * size, 4.0 * size);
-        shape->frame.origin += from;
-    }
-    return pair;
-}
-
-/// A pair whose every size and place is a whole number of @p unit along the axes of @p f, the
-/// second of them moved by @p by.
-Pair gridPair(std::mt19937& rng, const Frame& f = {}, double unit = 1.0, const Vec3& by = {}) {
-    const auto pick = [&](const Vec3& moved) {
-        return rng() % 2 == 0 ? gridShape(rng, f, unit, moved)
-                              : gridRoundShape(rng, f, unit, moved);
-    };
-    Pair pair;
-    pair.a = pick({});
-    pair.b = pick(by);
-    return pair;
-}
-
 /// Several blocks of pairs, for them to be run beside one another.
 class ExactBooleanRobustBlocks : public ::testing::TestWithParam<int> {
 protected:
@@ -169,7 +141,7 @@ TEST_P(ExactBooleanRobustBlocks, TheSameVolumesEitherWay) {
     for (int seed = GetParam() * 300; seed < GetParam() * 300 + kPairs; ++seed) {
         SCOPED_TRACE(seed);
         std::mt19937 rng(static_cast<unsigned>(seed));
-        check(anyPair(rng), rng, tally, 50);
+        check(randomPair(rng), rng, tally, 50);
     }
     expectFew(tally, 1);
 }
@@ -181,7 +153,7 @@ TEST_P(ExactBooleanRobustBlocks, OnRoundNumbers) {
         std::mt19937 rng(static_cast<unsigned>(seed));
         // Every other one turned, so that no round number stays one to the last bit.
         const Frame f = seed % 2 == 0 ? Frame{} : randomFrame(rng, 0.0);
-        check(gridPair(rng, f), rng, tally, 50);
+        check(pairOnGrid(rng, f), rng, tally, 50);
     }
     expectFew(tally, 5);
 }
@@ -201,7 +173,7 @@ TEST(ExactBooleanRobust, NearlyFlush) {
         std::mt19937 rng(static_cast<unsigned>(seed));
         const Vec3 by = randomDirection(rng) * (kOff[static_cast<std::size_t>(seed) % 10] * 1e-6);
         // Within the tolerance they are flush: what is between them is no volume of the result's.
-        check(gridPair(rng, {}, 1.0, by), rng, tally, 20, 2e-5);
+        check(pairOnGrid(rng, {}, 1.0, by), rng, tally, 20, 2e-5);
     }
     // What is thinner than can be told is refused, with the reason.
     RecordProperty("refused", tally.refused);
@@ -215,8 +187,8 @@ TEST(ExactBooleanRobust, ScalesAndFarFromTheOrigin) {
         for (int seed = 0; seed < pairs; ++seed) {
             SCOPED_TRACE(::testing::Message() << "size " << size << ", seed " << seed);
             std::mt19937 rng(static_cast<unsigned>(seed));
-            check(anyPair(rng, size), rng, tally, 20);
-            check(gridPair(rng, {}, size), rng, tally, 20);
+            check(randomPair(rng, size), rng, tally, 20);
+            check(pairOnGrid(rng, {}, size), rng, tally, 20);
         }
         EXPECT_EQ(tally.refused, 0) << tally.text();
     }
@@ -226,10 +198,10 @@ TEST(ExactBooleanRobust, ScalesAndFarFromTheOrigin) {
         SCOPED_TRACE(::testing::Message() << "far off, seed " << seed);
         std::mt19937 rng(static_cast<unsigned>(seed));
         const Vec3 from = randomDirection(rng) * 1e6;
-        check(anyPair(rng, 1.0, from), rng, tally, 20);
+        check(randomPair(rng, 1.0, from), rng, tally, 20);
         Frame f;
         f.origin = from;
-        check(gridPair(rng, f), rng, tally, 20);
+        check(pairOnGrid(rng, f), rng, tally, 20);
     }
     EXPECT_LE(tally.refused * 100, tally.operations) << tally.text();
 }
@@ -240,18 +212,18 @@ TEST(ExactBooleanRobust, WideRoundFacesDoNotCrossThemselves) {
     // wide for one of them by the radius.
     for (const double size : {1e-3, 1.0, 100.0, 1e3, 1e4, 1e5}) {
         SCOPED_TRACE(size);
-        const Pair pair = {{Shape::Kind::Cylinder,
-                            Frame::fromAxis(Vec3(4, 2, 0) * size, {0, 0, 1}, {1, 0, 0}),
-                            2.0 * size,
-                            0.0,
-                            4.0 * size,
-                            {}},
-                           {Shape::Kind::Cylinder,
-                            Frame::fromAxis(Vec3(2, 0, 3) * size, {0, 1, 0}, {1, 0, 0}),
-                            3.0 * size,
-                            0.0,
-                            3.0 * size,
-                            {}}};
+        const ShapePair pair = {{Shape::Kind::Cylinder,
+                                 Frame::fromAxis(Vec3(4, 2, 0) * size, {0, 0, 1}, {1, 0, 0}),
+                                 2.0 * size,
+                                 0.0,
+                                 4.0 * size,
+                                 {}},
+                                {Shape::Kind::Cylinder,
+                                 Frame::fromAxis(Vec3(2, 0, 3) * size, {0, 1, 0}, {1, 0, 0}),
+                                 3.0 * size,
+                                 0.0,
+                                 3.0 * size,
+                                 {}}};
         std::mt19937 rng(1);
         Tally tally;
         check(pair, rng, tally, 50);
@@ -263,7 +235,7 @@ TEST(ExactBooleanRobust, AHoleThatTouchesTheBorderOfItsPart) {
     // A ring's patch that a rod's side goes through, in two, where the rod's end touches the
     // border between them: which of the two holds the hole was asked of the one place it shares
     // with both.
-    const Pair pair = {
+    const ShapePair pair = {
         {Shape::Kind::Cylinder,
          Frame::fromAxis({3, 1, 2}, {1, 0, 0}, {0, 0, 1}),
          2.0,
@@ -300,11 +272,11 @@ std::string inFull(const BooleanResult& result) {
     return out.str();
 }
 
-std::vector<Pair> somePairs(int count) {
-    std::vector<Pair> pairs;
+std::vector<ShapePair> somePairs(int count) {
+    std::vector<ShapePair> pairs;
     for (int seed = 0; seed < count; ++seed) {
         std::mt19937 rng(static_cast<unsigned>(seed));
-        pairs.push_back(seed % 2 == 0 ? anyPair(rng) : gridPair(rng));
+        pairs.push_back(seed % 2 == 0 ? randomPair(rng) : pairOnGrid(rng));
     }
     return pairs;
 }
@@ -312,7 +284,7 @@ std::vector<Pair> somePairs(int count) {
 }  // namespace
 
 TEST(ExactBooleanRobust, SameInputsSameResult) {
-    for (const Pair& pair : somePairs(kOptimised ? 60 : 12)) {
+    for (const ShapePair& pair : somePairs(kOptimised ? 60 : 12)) {
         const SolidPtr a = renamed(pair.a.made(), "a");
         const SolidPtr b = renamed(pair.b.made(), "b");
         const SolidPtr c = renamed(pair.a.made(), "a");  // at another address
@@ -327,7 +299,7 @@ TEST(ExactBooleanRobust, ConcurrentCallsAgree) {
     // The same solids, read by eight threads at once.
     std::vector<std::pair<SolidPtr, SolidPtr>> solids;
     std::vector<std::string> alone;
-    for (const Pair& pair : somePairs(kOptimised ? 24 : 6)) {
+    for (const ShapePair& pair : somePairs(kOptimised ? 24 : 6)) {
         solids.emplace_back(renamed(pair.a.made(), "a"), renamed(pair.b.made(), "b"));
         for (const BooleanType type : kAll) {
             alone.push_back(
