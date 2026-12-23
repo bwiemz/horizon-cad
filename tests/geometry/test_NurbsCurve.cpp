@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <random>
 #include <stdexcept>
@@ -582,8 +583,8 @@ static NurbsCurve spiked() {
 TEST(NurbsCurveTest, NearestParameterMissesNoPartOfTheCurve) {
     const NurbsCurve spike = spiked();
     const Vec3 above(10.5, 3.5, 0.0);
-    EXPECT_GT((spike.evaluate(spike.closestPoint(above)) - above).length(), 0.9)
-        << "it is 0.5 away, and its look along the curve goes past the spike";
+    EXPECT_NEAR(spike.closestPoint(above), 0.525, 1e-9)
+        << "its first look along the curve goes past the spike";
     EXPECT_NEAR(spike.nearestParameter(above), 0.525, 1e-9);
     EXPECT_NEAR(spike.nearestParameter({-5, 1, 0}), 0.0, 1e-9) << "past its start";
     EXPECT_NEAR(spike.nearestParameter({25, 1, 0}), 1.0, 1e-9) << "past its end";
@@ -633,4 +634,48 @@ TEST(Circle2DTest, DerivativeOfOrderZeroIsThePoint) {
     const Vec2 first = circle.derivative(0.7, 1);
     EXPECT_NEAR(fifth.x, first.x, 1e-15);
     EXPECT_NEAR(fifth.y, first.y, 1e-15);
+}
+
+TEST(NurbsCurveTest, ClosestPointFindsTheNearest) {
+    // Strongly bent cubics, with uneven weights and knots, and points on them, near them and far
+    // off, each against a dense look along the curve.
+    std::mt19937 rng(20261223);
+    const auto uniform = [&](double lo, double hi) {
+        return lo + (hi - lo) * (static_cast<double>(rng()) / 4294967296.0);
+    };
+    for (int shape = 0; shape < 500; ++shape) {
+        SCOPED_TRACE(shape);
+        const int n = 4 + static_cast<int>(rng() % 60);
+        std::vector<Vec3> points;
+        std::vector<double> weights;
+        points.reserve(static_cast<std::size_t>(n));
+        weights.reserve(static_cast<std::size_t>(n));
+        for (int i = 0; i < n; ++i) {
+            points.emplace_back(uniform(-10, 10), uniform(-10, 10), uniform(-10, 10));
+            weights.push_back(std::exp(uniform(-1.0, 1.0)));
+        }
+        std::vector<double> knots(4, 0.0);
+        for (int i = 4; i < n; ++i) knots.push_back(knots.back() + uniform(0.05, 1.0));
+        knots.insert(knots.end(), 4, knots.back() + uniform(0.05, 1.0));
+        const NurbsCurve curve(points, weights, knots, 3);
+        const double from = curve.tMin();
+        const double to = curve.tMax();
+        std::vector<Vec3> asked;
+        asked.push_back(curve.evaluate(uniform(from, to)));
+        asked.push_back(asked.back() + Vec3(uniform(-1, 1), uniform(-1, 1), uniform(-1, 1)) * 0.1);
+        asked.emplace_back(uniform(-12, 12), uniform(-12, 12), uniform(-12, 12));
+        constexpr int kLooks = 20000;
+        std::vector<double> least(asked.size(), std::numeric_limits<double>::infinity());
+        for (int i = 0; i <= kLooks; ++i) {
+            const Vec3 here = curve.evaluate(from + (to - from) * i / kLooks);
+            for (std::size_t k = 0; k < asked.size(); ++k) {
+                least[k] = std::min(least[k], (here - asked[k]).length());
+            }
+        }
+        for (std::size_t k = 0; k < asked.size(); ++k) {
+            const double found = (curve.evaluate(curve.closestPoint(asked[k])) - asked[k]).length();
+            EXPECT_LE(found, least[k] + 1e-9) << "point " << k;
+        }
+        EXPECT_EQ(curve.closestPoints(asked)[2], curve.closestPoint(asked[2]));
+    }
 }

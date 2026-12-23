@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <limits>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -1518,4 +1521,66 @@ TEST(NurbsSurfaceTyped, ContinuedStopsWhereAWeightVanishes) {
     EXPECT_TRUE(s.continued(1.9, 0.5).has_value());
     EXPECT_FALSE(s.continued(2.0, 0.5).has_value());
     EXPECT_FALSE(s.continued(2.5, 0.5).has_value());
+}
+
+TEST(NurbsSurfaceTest, LocateFindsTheNearest) {
+    // Strongly bent patches, with uneven weights and knots, and points on them, near them and far
+    // off, each against a dense look over the surface.
+    std::mt19937 rng(20261223);
+    const auto uniform = [&](double lo, double hi) {
+        return lo + (hi - lo) * (static_cast<double>(rng()) / 4294967296.0);
+    };
+    const auto knotsOf = [&](int n, int degree) {
+        const auto ends = static_cast<std::size_t>(degree + 1);
+        std::vector<double> knots(ends, 0.0);
+        for (int i = degree + 1; i < n; ++i) knots.push_back(knots.back() + uniform(0.05, 1.0));
+        knots.insert(knots.end(), ends, knots.back() + uniform(0.05, 1.0));
+        return knots;
+    };
+    for (int shape = 0; shape < 500; ++shape) {
+        SCOPED_TRACE(shape);
+        const int p = 2 + static_cast<int>(rng() % 2);
+        const int q = 1 + static_cast<int>(rng() % 3);
+        const int n = p + 1 + static_cast<int>(rng() % 18);
+        const int m = q + 1 + static_cast<int>(rng() % 5);
+        // A sheet folded along u, a few of its points pulled far out.
+        std::vector<std::vector<Vec3>> points;
+        std::vector<std::vector<double>> weights;
+        for (int i = 0; i < n; ++i) {
+            std::vector<Vec3> row;
+            std::vector<double> heavy;
+            for (int j = 0; j < m; ++j) {
+                const double out = rng() % 6 == 0 ? 6.0 : 1.5;
+                row.emplace_back(2.0 * i + uniform(-out, out), 2.0 * j + uniform(-out, out),
+                                 (i % 2 == 0 ? 3.0 : -3.0) + uniform(-out, out));
+                heavy.push_back(std::exp(uniform(-1.0, 1.0)));
+            }
+            points.push_back(std::move(row));
+            weights.push_back(std::move(heavy));
+        }
+        const NurbsSurface surface(points, weights, knotsOf(n, p), knotsOf(m, q), p, q);
+        const auto u = surface.uRange();
+        const auto v = surface.vRange();
+        std::vector<Vec3> asked;
+        asked.push_back(surface.evaluate(uniform(u.min, u.max), uniform(v.min, v.max)));
+        asked.push_back(asked.back() + Vec3(uniform(-1, 1), uniform(-1, 1), uniform(-1, 1)) * 0.1);
+        asked.emplace_back(uniform(-3, 2.0 * n), uniform(-3, 2.0 * m), uniform(-8, 8));
+        constexpr int kLooks = 160;
+        std::vector<double> least(asked.size(), std::numeric_limits<double>::infinity());
+        for (int i = 0; i <= kLooks; ++i) {
+            for (int j = 0; j <= kLooks; ++j) {
+                const Vec3 here = surface.evaluate(u.min + (u.max - u.min) * i / kLooks,
+                                                   v.min + (v.max - v.min) * j / kLooks);
+                for (std::size_t k = 0; k < asked.size(); ++k) {
+                    least[k] = std::min(least[k], (here - asked[k]).length());
+                }
+            }
+        }
+        least[0] = 0.0;
+        for (std::size_t k = 0; k < asked.size(); ++k) {
+            const auto [a, b] = surface.locate(asked[k]);
+            EXPECT_LE((surface.evaluate(a, b) - asked[k]).length(), least[k] + 1e-9)
+                << "point " << k;
+        }
+    }
 }

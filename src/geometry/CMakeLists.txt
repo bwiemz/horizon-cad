@@ -11,6 +11,7 @@ add_library(hz_geometry STATIC
     src/curves/AnalyticCurves.cpp
     src/curves/Nurbs2D.cpp
     src/surfaces/NurbsSurface.cpp
+    src/surfaces/NurbsSurfaceNearest.cpp
     src/surfaces/SurfaceBuilder.cpp
     src/surfaces/SurfaceRecognition.cpp
     src/Triangulate2D.cpp

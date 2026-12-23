@@ -197,7 +197,9 @@ public:
     /// over the whole surface: a grid of starts, the middles of its cells
     /// (never a pole or an apex, where project() cannot turn), then project()
     /// from the best few. What closestPoint() does, a hundred times faster:
-    /// it evaluates exactly, without allocating.
+    /// it evaluates exactly, without allocating. Where that finds no point of
+    /// the surface at @p point, every part of it whose control points allow a
+    /// nearer one by more than a millionth is looked at (nearerThan).
     std::pair<double, double> locate(const math::Vec3& point) const;
 
     /// Extract an iso-parametric curve at constant U (returns a curve along V).
@@ -282,6 +284,18 @@ private:
     /// The derivatives by the polynomials of the span @p spanU, @p spanV at any (@p u, @p v), and
     /// the weight there.
     SurfaceDerivatives onSpan(int spanU, int spanV, double u, double v, double& weightOut) const;
+
+    /// Down from (@p u, @p v) to where no point of the surface beside is nearer @p point, however
+    /// far off that is: each step is nearer than the last, which project()'s, made for a point
+    /// near the surface, need not be.
+    std::pair<double, double> downTo(const math::Vec3& point, double u, double v) const;
+
+    /// The (u, v) of the nearest point of the surface to @p point, or @p best, which is @p least
+    /// from it, where none is nearer. By halving the surface's parts, the likeliest first, until
+    /// the control points of each show that none is nearer by more than a millionth of the
+    /// distance; bounded, where half the surface is as near as another (a ball's from its centre).
+    std::pair<double, double> nearerThan(const math::Vec3& point, std::pair<double, double> best,
+                                         double least) const;
 
     std::vector<std::vector<math::Vec3>> m_controlPoints;  // [row_u][col_v]
     std::vector<std::vector<double>> m_weights;            // same layout

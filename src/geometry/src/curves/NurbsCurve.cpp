@@ -669,6 +669,12 @@ namespace {
 /// How many even steps closestPoint's first look along the curve takes (21 points).
 constexpr int kClosestSamples = 20;
 
+/// How near the curve, to its size, closestPoint looks no further than the place it found.
+constexpr double kOnTheCurve = 1e-8;
+
+/// By how much of its distance another point must be nearer for closestPoint to take it instead.
+constexpr double kNoNearer = 1e-9;
+
 /// How many even steps nearestParameter looks at a span of the curve in.
 constexpr int kSpanSteps = 16;
 
@@ -765,12 +771,27 @@ double NurbsCurve::closestPoint(const math::Vec3& point,
     if (std::isfinite(bestDistSq[1])) {
         const double other = refineClosest(point, bestT[1], tLo, tHi, tol);
         const double otherDist = (evaluate(other) - point).lengthSquared();
-        if (otherDist < bestDist) best = other;
+        if (otherDist < bestDist) {
+            best = other;
+            bestDist = otherDist;
+        }
     }
-    return best;
+    // Where that is no point of the curve, or not all but one, a part that turns sharply between
+    // two of those places, or a second one nearer than theirs, may be nearer still.
+    math::BoundingBox places;
+    for (const math::Vec3& p : scan) places.expand(p);
+    const double found = std::sqrt(bestDist);
+    if (found <= kOnTheCurve * (places.max() - places.min()).length()) return best;
+    const double nearer = nearerThan(point, best, found);
+    const double by = found - (evaluate(nearer) - point).length();
+    return by > kNoNearer * found ? nearer : best;
 }
 
 double NurbsCurve::nearestParameter(const math::Vec3& point) const {
+    return nearerThan(point, tMin(), (evaluate(tMin()) - point).length());
+}
+
+double NurbsCurve::nearerThan(const math::Vec3& point, double best, double least) const {
     struct Span {
         double from, to;
         double atLeast;  // no point of the span is nearer
@@ -787,12 +808,11 @@ double NurbsCurve::nearestParameter(const math::Vec3& point) const {
         const math::Vec3 off{std::max({lo.x - point.x, 0.0, point.x - hi.x}),
                              std::max({lo.y - point.y, 0.0, point.y - hi.y}),
                              std::max({lo.z - point.z, 0.0, point.z - hi.z})};
-        spans.push_back({m_knots[k], m_knots[k + 1], off.length()});
+        const double atLeast = off.length();
+        if (atLeast < least) spans.push_back({m_knots[k], m_knots[k + 1], atLeast});
     }
     std::stable_sort(spans.begin(), spans.end(),
                      [](const Span& a, const Span& b) { return a.atLeast < b.atLeast; });
-    double best = tMin();
-    double least = (evaluate(best) - point).length();
     const auto offer = [&](double t) {
         const double d = (evaluate(t) - point).length();
         if (d < least) {
