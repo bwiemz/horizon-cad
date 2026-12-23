@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 
@@ -10,6 +11,7 @@ namespace hz::topo {
 namespace {
 
 using math::Vec2;
+using math::Vec3;
 
 Vec2 sampleAt(const HalfEdge& h, int i, int samples) {
     return h.pcurve->evaluate(loopSampleParameter(h, i, samples));
@@ -237,7 +239,9 @@ bool unwrapLoop(const std::vector<const HalfEdge*>& ring, int samples, const geo
     if (sense != LoopSense::Either) {
         const bool counterClockwise = sense == LoopSense::CounterClockwise;
         const double area = signedArea(out);
-        if (!(area != 0.0 && (area > 0.0) == counterClockwise)) {
+        const double most = *std::max_element(joinAllowance.begin(), joinAllowance.end());
+        if (!(area != 0.0 && (area > 0.0) == counterClockwise) ||
+            spansPastPeriod(out, surface, most, periodU, periodV)) {
             turnPoleRuns(out, ring.size(), perEdge, surface, periodU, periodV, joinAllowance,
                          counterClockwise);
         }
@@ -265,6 +269,36 @@ void alignLoop(LoopPolygon& loop, const LoopPolygon& reference, double periodU, 
         s.a = s.a + delta;
         s.b = s.b + delta;
     }
+}
+
+bool spansPastPeriod(const LoopPolygon& loop, const geo::Surface& surface, double allowance,
+                     double periodU, double periodV) {
+    const auto spans = [&](double period, double Vec2::*along, Vec3 geo::SurfaceDerivatives::*way) {
+        if (!(period > 0.0) || loop.empty()) return false;
+        double lo = loop.front().a.*along;
+        double hi = lo;
+        for (const LoopSegment& s : loop) {
+            for (const Vec2& p : {s.a, s.b}) {
+                lo = std::min(lo, p.*along);
+                hi = std::max(hi, p.*along);
+            }
+        }
+        if (!(hi - lo > period)) return false;
+        // Each point is known to within half the allowance where it is, so at a pole not at all.
+        lo = std::numeric_limits<double>::infinity();
+        hi = -lo;
+        for (const LoopSegment& s : loop) {
+            for (const Vec2& p : {s.a, s.b}) {
+                const double speed = (surface.derivatives(p.x, p.y).*way).length();
+                if (!(speed > 0.0)) continue;
+                lo = std::min(lo, p.*along + 0.5 * allowance / speed);
+                hi = std::max(hi, p.*along - 0.5 * allowance / speed);
+            }
+        }
+        return hi - lo > period;
+    };
+    return spans(periodU, &Vec2::x, &geo::SurfaceDerivatives::du) ||
+           spans(periodV, &Vec2::y, &geo::SurfaceDerivatives::dv);
 }
 
 double signedArea(const LoopPolygon& loop) {

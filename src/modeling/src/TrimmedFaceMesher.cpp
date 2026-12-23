@@ -446,6 +446,8 @@ private:
             same[t.boundaryVertex[i]] = at;
         }
         const bool poled = !b.poles.empty();  // a face with no pole pays for none
+        std::vector<Pole> discs = b.poles;
+        if (planned->tip) discs.push_back(*planned->tip);
         const auto vanishes = [&same](const std::array<std::uint32_t, 3>& tri) {
             return same[tri[0]] == same[tri[1]] || same[tri[1]] == same[tri[2]] ||
                    same[tri[2]] == same[tri[0]];
@@ -467,10 +469,10 @@ private:
                      std::fabs(p.z - q.z) >= floor);
         };
         const char* const kBelowFloor = "refining the face would go below the model's resolution";
-        // Whether a triangle lies in a pole's disc, where no normal is judged.
+        // Whether a triangle lies in the disc of a pole or a cone's tip, where no normal is judged.
         const auto inDisc = [&](const std::array<std::uint32_t, 3>& tri) {
             const std::array<Vec3, 3> q = {xyz[tri[0]], xyz[tri[1]], xyz[tri[2]]};
-            return inPoleDisc(b.poles, q.data(), q.size());
+            return inPoleDisc(discs, q.data(), q.size());
         };
         // Triangles found to fit. A triangle's verdict depends on its vertices alone (they fix
         // which of its edges are boundary segments), so one that refinement leaves in place is
@@ -505,7 +507,7 @@ private:
                 for (std::size_t k = 0; k < 3; ++k) {
                     onBoundary[k] = walls.count(edgeKey(tri[k], tri[(k + 1) % 3])) != 0;
                 }
-                const int m = misfit(s, tuv, txyz, onBoundary, b.poles);
+                const int m = misfit(s, tuv, txyz, onBoundary, discs);
                 if (m == kFits) {
                     fits.insert(key);
                     continue;
@@ -527,9 +529,11 @@ private:
             }
             // Triangles that share an edge turn by no more than maxAngle. Two that turn more are
             // each made smaller by splitting their longest edge (the edge they share may be
-            // short). A boundary segment is split by halving its edge for both its faces: a
-            // face cannot split its boundary alone, and refining beside a curved chord instead
-            // only makes slivers that lean towards the curve's osculating plane.
+            // short), as (u, v) has it, but not one with no length in space (beside a cone's tip,
+            // where a loop turns half round the cone in none). A boundary segment is split by
+            // halving its edge for both its faces: a face cannot split its boundary alone, and
+            // refining beside a curved chord instead only makes slivers that lean towards the
+            // curve's osculating plane.
             std::vector<Vec3> normals;
             normals.reserve(t.triangles.size());
             for (const auto& tri : t.triangles) {
@@ -551,7 +555,7 @@ private:
                         sides.emplace(poled ? edgeKey(same[a], same[c]) : key, i);
                     if (!first &&
                         angleBetween(normals[other->second], normals[i]) > opt_.maxAngle &&
-                        !(poled && (inDisc(tri) || inDisc(t.triangles[other->second])))) {
+                        !inDisc(tri) && !inDisc(t.triangles[other->second])) {
                         turned[other->second] = turned[i] = true;
                     }
                 }
@@ -562,16 +566,14 @@ private:
                 double longest = -1.0;
                 std::uint64_t pick = 0;
                 for (std::size_t k = 0; k < 3; ++k) {
+                    if (shortSide(tri[k], tri[(k + 1) % 3])) continue;
                     const double length = (t.points[tri[k]] - t.points[tri[(k + 1) % 3]]).length();
                     if (length > longest) {
                         longest = length;
                         pick = edgeKey(tri[k], tri[(k + 1) % 3]);
                     }
                 }
-                if (shortSide(static_cast<std::uint32_t>(pick >> 32),
-                              static_cast<std::uint32_t>(pick & 0xFFFFFFFFULL))) {
-                    return kBelowFloor;
-                }
+                if (longest < 0.0) return kBelowFloor;
                 const auto wall = walls.find(pick);
                 if (wall != walls.end()) {
                     // A pole's stretch is no edge's to halve; only a triangle that vanishes

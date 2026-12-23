@@ -2,6 +2,7 @@ add_executable(hz_topology_tests
     test_TopologyID.cpp
     test_EulerOps.cpp
     test_GeometryValidator.cpp
+    test_LoopUnwrap.cpp
     test_Queries.cpp
 )
 

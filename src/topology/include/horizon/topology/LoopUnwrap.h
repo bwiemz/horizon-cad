@@ -108,11 +108,11 @@ std::optional<double> pointBeyond(const geo::Surface& surface, bool alongU, bool
 /// A loop that runs round a pole between two pcurves without a seam (a lune between two
 /// meridians, a ball split by them) does not fix which way round the pole it runs: the two
 /// meridians bound two regions, and its face's sense picks one. With @p sense given, where the
-/// loop as unwrapped runs the other way (its pole runs laid as the windows its pcurves are
-/// written in happen to put them), each run along a pole, or along an apex, is laid round the
-/// pole the way that keeps the face on the side its sense says (no more than a period), provided
-/// the runs' changes cancel, so the loop still closes; a loop they cannot turn is left as it was.
-/// Every half-edge must carry a pcurve.
+/// loop as unwrapped runs the other way, or spans more than a period (its pole runs laid as the
+/// windows its pcurves are written in happen to put them), each run along a pole, or along an apex,
+/// is laid round the pole the way that keeps the face on the side its sense says (no more than a
+/// period), provided the runs' changes cancel, so the loop still closes; a loop they cannot turn is
+/// left as it was. Every half-edge must carry a pcurve.
 bool unwrapLoop(const std::vector<const HalfEdge*>& ring, int samples, const geo::Surface& surface,
                 double periodU, double periodV, const std::vector<double>& joinAllowance,
                 LoopPolygon& out, LoopSense sense = LoopSense::Either);
@@ -120,6 +120,13 @@ bool unwrapLoop(const std::vector<const HalfEdge*>& ring, int samples, const geo
 /// Shifts @p loop by whole periods so it lies in the window of @p reference (nearest by the
 /// middle of its extent), for loops of one face that were each unwrapped from their own start.
 void alignLoop(LoopPolygon& loop, const LoopPolygon& reference, double periodU, double periodV);
+
+/// Whether an unwrapped loop spans more than one period along a direction @p surface is periodic in
+/// (periodU, periodV; 0 where it is not) by more than @p allowance, a distance on the surface where
+/// the loop's points are: at a pole, where that direction has no length, a point says nothing. No
+/// loop of a sound face does.
+bool spansPastPeriod(const LoopPolygon& loop, const geo::Surface& surface, double allowance,
+                     double periodU, double periodV);
 
 /// The signed area (positive counter-clockwise) of an unwrapped loop's chords, with the jump
 /// from each pcurve's end to the next one's start included: the area the exact validator judges

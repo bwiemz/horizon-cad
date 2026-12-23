@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
@@ -743,7 +744,8 @@ std::string placeCrossing(Loop& loop, const Crossing& x, int dir,
     double lo = x.lo;
     double hi = x.hi;
     if (lo != hi) {
-        const bool rising = value(lo) < 0.0;
+        // By both ends: where the line is a rounding from one of them, that may read as past it.
+        const bool rising = value(lo) < value(hi);
         for (int i = 0; i < kSteps; ++i) {
             const double mid = lo + (hi - lo) / 2.0;
             if (mid == lo || mid == hi) break;
@@ -2019,9 +2021,207 @@ std::string seamAndCut(Solid& solid, Face& face, std::vector<Loop>& loops,
     return cutAcross(solid, face, 1, tolerance);
 }
 
-}  // namespace
+/// Where a loop comes to a pole or an apex and leaves it again.
+struct AtPole {
+    std::size_t join = 0;  ///< the half-edge that leaves it, in its loop's ring
+    int dir = 0;           ///< the parameter that runs along it
+    Vec2 comes, leaves;    ///< where, as the loop's chain has it
+};
 
-std::string insertSeams(Solid& solid, Face& face, const math::ModelTolerance& tolerance) {
+/// Where @p loop comes to a pole or an apex of @p s.
+std::vector<AtPole> polesOn(const Loop& loop, const geo::Surface& s) {
+    std::vector<AtPole> found;
+    const std::size_t n = loop.ring.size();
+    const std::size_t perEdge = loop.chain.size() / n;
+    for (std::size_t k = 0; k < n; ++k) {
+        const std::size_t before = k == 0 ? n - 1 : k - 1;
+        const Vec2 comes = loop.chain[(before + 1) * perEdge - 1].b;
+        const Vec2 leaves = loop.chain[k * perEdge].a;
+        for (const int dir : {0, 1}) {
+            const double period = periodOf(s, dir);
+            if (!(period > 0.0)) continue;
+            const double allowance = loop.allowances[before];
+            if (topo::runsAlongPoint(s, comes, comes + isoPoint(dir, period, 0.0), allowance) &&
+                topo::runsAlongPoint(s, comes, leaves, allowance)) {
+                found.push_back({k, dir, comes, leaves});
+                break;
+            }
+        }
+    }
+    return found;
+}
+
+/// @p loop's chain again from its half-edge @p first, the way round @p sense says.
+topo::LoopPolygon chainFrom(const Loop& loop, std::size_t first, const geo::Surface& s,
+                            topo::LoopSense sense) {
+    std::vector<const HalfEdge*> walk(loop.ring.begin(), loop.ring.end());
+    std::vector<double> allowances = loop.allowances;
+    const auto by = static_cast<std::ptrdiff_t>(first);
+    std::rotate(walk.begin(), walk.begin() + by, walk.end());
+    std::rotate(allowances.begin(), allowances.begin() + by, allowances.end());
+    topo::LoopPolygon chain;
+    topo::unwrapLoop(walk, topo::kLoopSamples, s, topo::uPeriod(s), topo::vPeriod(s), allowances,
+                     chain, sense);
+    return chain;
+}
+
+/// A hole of a face that comes to a pole its outer loop comes to.
+struct HoleAtPole {
+    std::vector<HalfEdge*> ring;  ///< from the half-edge that leaves the pole
+    std::vector<Vec2> shifts;     ///< how far each one's pcurve is to be moved
+    double along = 0.0;           ///< how far along the outer loop's run it is
+};
+
+/// Gives each fan of faces at a pole its own vertex: @p out are the half-edges that leave it,
+/// @p corners the vertices they had, those of the holes joined there first. The fan of @p leaving,
+/// which the outer loop left the pole by, is given its vertex last: where there are fans enough it
+/// is the outer loop's own.
+void giveCorners(Solid& solid, const std::vector<HalfEdge*>& out,
+                 const std::vector<Vertex*>& corners, const HalfEdge* leaving) {
+    std::vector<std::vector<HalfEdge*>> fans;
+    std::unordered_set<const HalfEdge*> placed;
+    for (HalfEdge* start : out) {
+        if (placed.count(start) != 0) continue;
+        std::vector<HalfEdge*> fan;
+        for (HalfEdge* h = start; placed.insert(h).second; h = h->prev->twin) fan.push_back(h);
+        fans.push_back(std::move(fan));
+    }
+    std::stable_partition(fans.begin(), fans.end(), [&](const std::vector<HalfEdge*>& fan) {
+        return std::find(fan.begin(), fan.end(), leaving) == fan.end();
+    });
+    std::vector<Vertex*> own;
+    double tolerance = 0.0;
+    for (Vertex* v : corners) {
+        tolerance = std::max(tolerance, v->tolerance);
+        if (std::find(own.begin(), own.end(), v) == own.end()) own.push_back(v);
+    }
+    while (own.size() < fans.size()) {
+        Vertex* v = solid.allocVertex();
+        v->point = own.front()->point;
+        v->topoId = own.front()->topoId;
+        own.push_back(v);
+    }
+    for (std::size_t k = 0; k < own.size(); ++k) {
+        own[k]->tolerance = tolerance;
+        own[k]->alive = k < fans.size();
+        if (k >= fans.size()) continue;
+        own[k]->halfEdge = fans[k].front();
+        for (HalfEdge* h : fans[k]) h->origin = own[k];
+    }
+}
+
+/// Makes each hole of @p face that comes to a pole or an apex where the outer loop does part of
+/// that loop: there the two are one point, and in (u, v) the hole stands on the outer loop's run
+/// along the pole. Empty on success; else why.
+std::string joinHolesAtPoles(Solid& solid, Face& face, const math::ModelTolerance& tolerance) {
+    if (face.outerLoop == nullptr || face.innerLoops.empty()) return {};
+    const geo::Surface& s = *face.exactSurface;
+    const auto kind = s.kind();
+    if (kind != geo::SurfaceKind::Sphere && kind != geo::SurfaceKind::Cone &&
+        kind != geo::SurfaceKind::Nurbs) {
+        return {};
+    }
+    auto loops = loopsOf(solid, face, tolerance);
+    if (!loops) return {};
+    Loop& outer = loops->front();
+    const topo::LoopSense sense = topo::loopSense(face, true);
+    outer.chain = chainFrom(outer, 0, s, sense);
+    for (const AtPole& pole : polesOn(outer, s)) {
+        const double period = periodOf(s, pole.dir);
+        const double run = coord(pole.leaves - pole.comes, pole.dir);
+        const double way = run < 0.0 ? -1.0 : 1.0;
+        HalfEdge* leaving = outer.ring[pole.join];
+        std::vector<HoleAtPole> holes;
+        for (std::size_t l = 1; l < loops->size(); ++l) {
+            const Loop& loop = (*loops)[l];
+            for (const AtPole& at : polesOn(loop, s)) {
+                const double allowance =
+                    loop.allowances[at.join == 0 ? loop.ring.size() - 1 : at.join - 1];
+                if (at.dir != pole.dir ||
+                    !topo::runsAlongPoint(s, pole.comes, at.comes, allowance)) {
+                    continue;
+                }
+                const topo::LoopPolygon chain =
+                    chainFrom(loop, at.join, s, topo::loopSense(face, false));
+                const double from = coord(chain.front().a, pole.dir);
+                const double wide = (coord(chain.back().b, pole.dir) - from) * way;
+                double along = std::fmod((from - coord(pole.comes, pole.dir)) * way, period);
+                if (along < 0.0) along += period;
+                if (!(wide >= 0.0 && along + wide <= std::fabs(run))) continue;
+                HoleAtPole hole;
+                hole.along = along;
+                hole.ring = loop.ring;
+                std::rotate(hole.ring.begin(),
+                            hole.ring.begin() + static_cast<std::ptrdiff_t>(at.join),
+                            hole.ring.end());
+                const double move =
+                    std::round((coord(pole.comes, pole.dir) + along * way - from) / period);
+                const std::size_t perEdge = chain.size() / hole.ring.size();
+                for (std::size_t k = 0; k < hole.ring.size(); ++k) {
+                    hole.shifts.push_back(chain[k * perEdge].shift +
+                                          isoPoint(pole.dir, move * period, 0.0));
+                }
+                holes.push_back(std::move(hole));
+                break;
+            }
+        }
+        std::sort(holes.begin(), holes.end(),
+                  [](const HoleAtPole& a, const HoleAtPole& b) { return a.along < b.along; });
+        if (holes.empty()) continue;
+        // All of it in one window, so that nothing about it has to be told again.
+        std::vector<std::pair<HalfEdge*, Vec2>> moves;
+        const std::size_t perEdge = outer.chain.size() / outer.ring.size();
+        for (std::size_t k = 0; k < outer.ring.size(); ++k) {
+            moves.emplace_back(outer.ring[k], outer.chain[k * perEdge].shift);
+        }
+        for (const HoleAtPole& hole : holes) {
+            for (std::size_t k = 0; k < hole.ring.size(); ++k) {
+                moves.emplace_back(hole.ring[k], hole.shifts[k]);
+            }
+        }
+        for (const auto& [h, by] : moves) {
+            if (by.x == 0.0 && by.y == 0.0) continue;
+            auto moved = geo::shiftedPcurve(*h->pcurve, by);
+            if (moved == nullptr) return kNoSeam + "a hole at its pole could not be laid there";
+            h->pcurve = std::move(moved);
+        }
+        std::vector<Vertex*> corners;
+        corners.reserve(holes.size() + 1);
+        for (const HoleAtPole& hole : holes) corners.push_back(hole.ring.front()->origin);
+        corners.push_back(leaving->origin);
+        std::vector<HalfEdge*> out;  // every half-edge that leaves the pole
+        for (const topo::Edge& e : solid.edges()) {
+            if (!e.alive) continue;
+            for (HalfEdge* h : {e.halfEdge, e.halfEdge->twin}) {
+                if (std::find(corners.begin(), corners.end(), h->origin) != corners.end()) {
+                    out.push_back(h);
+                }
+            }
+        }
+        for (const HoleAtPole& hole : holes) {
+            HalfEdge* last = hole.ring.back();
+            HalfEdge* first = hole.ring.front();
+            first->prev = leaving->prev;
+            leaving->prev->next = first;
+            last->next = leaving;
+            leaving->prev = last;
+            const auto its = [&](const Wire* w) {
+                return std::find(hole.ring.begin(), hole.ring.end(), w->halfEdge) !=
+                       hole.ring.end();
+            };
+            face.innerLoops.erase(
+                std::remove_if(face.innerLoops.begin(), face.innerLoops.end(), its),
+                face.innerLoops.end());
+        }
+        giveCorners(solid, out, corners, leaving);
+        // The other pole's holes are looked for in the loops as they are now.
+        return joinHolesAtPoles(solid, face, tolerance);
+    }
+    return {};
+}
+
+/// insertSeams for @p face, but for the holes that touch a pole.
+std::string layItsSeams(Solid& solid, Face& face, const math::ModelTolerance& tolerance) {
     if (!face.alive || !face.exactSurface) return {};
     const geo::Surface& s = *face.exactSurface;
     if (!(topo::uPeriod(s) > 0.0) && !(topo::vPeriod(s) > 0.0)) return {};
@@ -2055,6 +2255,24 @@ std::string insertSeams(Solid& solid, Face& face, const math::ModelTolerance& to
             return why;
         }
         return cutToPeriods(solid, face, tolerance);
+    } catch (const std::exception& e) {
+        return kNoSeam + e.what();
+    }
+}
+
+}  // namespace
+
+std::string insertSeams(Solid& solid, Face& face, const math::ModelTolerance& tolerance) {
+    if (!face.alive || !face.exactSurface) return {};
+    const std::size_t before = solid.faces().size();
+    if (std::string why = layItsSeams(solid, face, tolerance); !why.empty()) return why;
+    try {
+        std::string why = joinHolesAtPoles(solid, face, tolerance);
+        // A face that had to be cut across has pieces, at the end.
+        for (std::size_t f = before; why.empty() && f < solid.faces().size(); ++f) {
+            why = joinHolesAtPoles(solid, solid.faces()[f], tolerance);
+        }
+        return why;
     } catch (const std::exception& e) {
         return kNoSeam + e.what();
     }

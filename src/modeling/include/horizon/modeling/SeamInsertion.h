@@ -37,6 +37,10 @@ namespace hz::model {
 /// - **With nothing round it.** A face with no outer loop, the whole of a closed surface but for
 ///   its holes: a sphere (a B-spline between two such points) gets a seam from pole to pole, and a
 ///   torus (a B-spline closed both ways) one each way round.
+/// - **A hole that touches the point.** Where a hole of a face comes to a pole or an apex that the
+///   face's outer loop comes to as well (by its seam, whether laid here or there already), the two
+///   are one loop: the hole becomes part of the outer loop, on its way round the point. A body
+///   that then touches itself there, coming to the point in several parts, gets a vertex for each.
 /// - **The seam's curve** is the surface's own iso-curve, parametrised by the other parameter:
 ///   a LineCurve on a cylinder or a cone, a CircleCurve meridian on a sphere or a torus (a
 ///   parallel for a torus's v seam), and on a B-spline the NurbsCurve it gives exactly. Where
@@ -50,9 +54,9 @@ namespace hz::model {
 ///   between two loops can run either way round; it runs the way that keeps the face on the side
 ///   its `reversed` says.
 /// - **What it needs.** But for those two, exactly two loops that wind round, once each and
-///   opposite ways. A face that already has a seam is untouched, as is one without an exact
-///   surface, or with a loop that does not close or a half-edge without a pcurve: the exact
-///   validator says why of those.
+///   opposite ways. A face that already has a seam is given no other, and only a hole that
+///   touches its pole is changed. A face without an exact surface, or with a loop that does not
+///   close or a half-edge without a pcurve, is untouched: the exact validator says why of those.
 /// - **Loops that wind the same way** are refused, with why: no seam closes them. Where one is a
 ///   rim read the wrong way round, turnBackwardRims, run first, turns it.
 /// - **The splits.** Each new vertex lies on its edge's exact curve. Both of the edge's

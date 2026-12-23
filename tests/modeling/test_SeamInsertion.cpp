@@ -1129,6 +1129,196 @@ TEST(SeamInsertion, ASeamKeepsClearOfABulgeBetweenSamples) {
     }
 }
 
+// A flat whose rim passes through one of its ball's poles: the seam from pole to pole ends where
+// the hole's own loop is, so the hole is part of the loop the seam makes, and the ball has one
+// corner there, not two.
+TEST(SeamInsertion, AHoleThatTouchesAPoleIsPartOfTheFacesLoop) {
+    const auto ball = std::make_shared<geo::Sphere>(frameAt({0, 0, 0}, kZ), 2.0);
+    for (const double up : {1.0, -1.0}) {
+        for (int k = 0; k < 8; ++k) {
+            SCOPED_TRACE(std::to_string(up) + ", " + std::to_string(k));
+            const double turn = 0.1 + kTwoPi / 8 * k;
+            const Vec3 pole = kZ * (2.0 * up);
+            const Vec3 out = Vec3{std::cos(turn), std::sin(turn), 0.0} * (std::sqrt(3.0) / 2.0) +
+                             kZ * (0.5 * up);
+            Builder b;
+            topo::Edge* rim = b.rim(frameAt(out, out, pole - out), std::sqrt(3.0), 0.0, true);
+            topo::Face* round = b.face(ball, false, {{{rim, false}}}, "ball/round");
+            b.face(plane(out, out), std::nullopt, {{{rim, true}}}, "ball/flat");
+            const auto solid = b.take();
+            ASSERT_NE(solid, nullptr);
+            round->innerLoops.insert(round->innerLoops.begin(), round->outerLoop);
+            round->outerLoop = nullptr;
+            ASSERT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
+            EXPECT_EQ(firstIssue(*solid), "");
+            EXPECT_TRUE(solid->isValid()) << solid->validationReport();
+            EXPECT_TRUE(solid->checkEulerFormula());
+            EXPECT_NE(round->outerLoop, nullptr);
+            EXPECT_TRUE(round->innerLoops.empty());
+            EXPECT_EQ(seamsOf(*round).size(), 1u);
+            EXPECT_EQ(solid->edgeCount(), 2u);
+            EXPECT_EQ(solid->vertexCount(), 2u) << "the poles";
+            EXPECT_NEAR(exactVolume(*solid), 9 * kPi, 1e-6);
+            EXPECT_EQ(meshProblem(*solid), "");
+        }
+    }
+}
+
+// A cone's point with one or two notches cut in it down to its axis: a hole each in its side, with
+// a corner at the apex. The side's loop goes into each on its way round the apex. With one the
+// cone comes to a point still; with two its two halves do, each to a point of its own.
+TEST(SeamInsertion, HolesThatTouchAnApexArePartOfTheFacesLoop) {
+    // Its radius grows along its axis, from the apex at z = -2 to 1 at z = 0.
+    const auto cone = std::make_shared<geo::Cone>(frameAt({0, 0, 0}, kZ), 1.0, std::atan(0.5));
+    for (const int notches : {1, 2}) {
+        for (int k = 0; k < 6; ++k) {
+            SCOPED_TRACE(std::to_string(notches) + " notches, " + std::to_string(k));
+            const double from = 0.2 + k;
+            constexpr double kWide = 1.1;  // each notch, as an angle
+            Builder b;
+            topo::Vertex* const apex = b.vertex({0, 0, -2});
+            topo::Vertex* const root = b.vertex({0, 0, -1});  // the notches' floor, on the axis
+            const auto line = [&](topo::Vertex* start, topo::Vertex* end) {
+                const Vec3 along = end->point - start->point;
+                return b.edge(start, end, std::make_shared<geo::LineCurve>(start->point, along),
+                              0.0, along.length(), nullptr);
+            };
+            struct Notch {
+                double from;
+                topo::Edge *first, *second;       // up the side from the apex, at either end
+                topo::Edge *arc, *wall1, *wall2;  // along the floor, round and out from the axis
+            };
+            std::vector<Notch> cut;
+            for (int n = 0; n < notches; ++n) {
+                const double start = from + kPi * n;
+                const auto corner = [&](double angle) {
+                    return b.vertex({0.5 * std::cos(angle), 0.5 * std::sin(angle), -1.0});
+                };
+                topo::Vertex* const one = corner(start);
+                topo::Vertex* const two = corner(start + kWide);
+                const auto circle =
+                    std::make_shared<geo::CircleCurve>(frameAt({0, 0, -1}, kZ), 0.5);
+                cut.push_back({start, line(apex, one), line(apex, two),
+                               b.edge(one, two, circle, start, start + kWide, nullptr),
+                               line(root, one), line(root, two)});
+            }
+            topo::Edge* const rim = b.rim(frameAt({0, 0, 0}, kZ), 1.0, 0.0, true);
+            std::vector<Loop> sides = {{{rim, false}}};
+            for (const Notch& n : cut) {
+                sides.push_back({{n.arc, true}, {n.second, false}, {n.first, true}});
+            }
+            topo::Face* const side = b.face(cone, false, sides, "cone/side");
+            b.face(plane({0, 0, 0}, kZ), false, {{{rim, true}}}, "cone/base");
+            // From each notch's second wall to the first of the next the cone is whole.
+            for (std::size_t n = 0; n < cut.size(); ++n) {
+                const Notch& before = cut[n];
+                const Notch& after = cut[(n + 1) % cut.size()];
+                topo::Edge* const axis = line(root, apex);
+                const auto facing = [](double angle, double way) {
+                    return Vec3{-std::sin(angle), std::cos(angle), 0.0} * way;
+                };
+                const std::string name = "cone/notch" + std::to_string(n);
+                b.face(plane({0, 0, -1}, facing(before.from + kWide, -1.0)), std::nullopt,
+                       {{{before.second, true}, {before.wall2, false}, {axis, true}}},
+                       name + "/wall2");
+                b.face(plane({0, 0, -1}, facing(after.from, 1.0)), std::nullopt,
+                       {{{after.first, false}, {axis, false}, {after.wall1, true}}},
+                       name + "/wall1");
+                b.face(plane({0, 0, -1}, kZ * -1.0), std::nullopt,
+                       {{{before.arc, false}, {before.wall1, false}, {before.wall2, true}}},
+                       name + "/floor");
+            }
+            const auto solid = b.take();
+            ASSERT_NE(solid, nullptr);
+            ASSERT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
+            EXPECT_EQ(firstIssue(*solid), "");
+            EXPECT_TRUE(solid->isValid()) << solid->validationReport();
+            EXPECT_TRUE(solid->checkEulerFormula());
+            EXPECT_TRUE(side->innerLoops.empty());
+            EXPECT_EQ(seamsOf(*side).size(), 1u);
+            int tips = 0;
+            for (const auto& v : solid->vertices()) {
+                if (v.alive && (v.point - Vec3{0, 0, -2}).length() < 1e-9) ++tips;
+            }
+            EXPECT_EQ(tips, notches);
+            const double gone = notches * kWide / kTwoPi * kPi * 0.25 / 3.0;
+            EXPECT_NEAR(exactVolume(*solid), 2.0 * kPi / 3.0 - gone, 1e-9);
+            EXPECT_EQ(meshProblem(*solid), "");
+        }
+    }
+}
+
+// A rod with a step cut in its top, whose wall meets its side along the line tried first: the seam
+// runs from the middle of the high part's rim, which is one of the places the rim is sampled at, or
+// a rounding to either side of it.
+TEST(SeamInsertion, ASeamMeetsARimWhereItIsSampled) {
+    constexpr double kLow = 1.0;
+    constexpr double kHigh = 2.0;
+    for (int k = 0; k < 288; ++k) {
+        SCOPED_TRACE(k);
+        const double from = 0.13 * (k / 6);
+        const double round = std::array<double, 3>{3.4, 4.1, 5.2}[static_cast<std::size_t>(k % 3)];
+        const double to = from + round;
+        // The step at its top or its foot: every loop runs the other way then.
+        const bool top = k % 6 < 3;
+        const double way = top ? 1.0 : -1.0;
+        Builder b;
+        const auto cornerAt = [&](double angle, double z) {
+            return b.vertex({std::cos(angle), std::sin(angle), way * z});
+        };
+        const auto arc = [&](topo::Vertex* start, topo::Vertex* end, double z, double t0,
+                             double t1) {
+            const auto circle =
+                std::make_shared<geo::CircleCurve>(frameAt({0, 0, way * z}, kZ), 1.0);
+            return b.edge(start, end, circle, t0, t1, nullptr);
+        };
+        const auto line = [&](topo::Vertex* start, topo::Vertex* end) {
+            const Vec3 along = end->point - start->point;
+            return b.edge(start, end, std::make_shared<geo::LineCurve>(start->point, along), 0.0,
+                          along.length(), nullptr);
+        };
+        topo::Vertex* const lowFrom = cornerAt(from, kLow);
+        topo::Vertex* const highFrom = cornerAt(from, kHigh);
+        topo::Vertex* const lowTo = cornerAt(to, kLow);
+        topo::Vertex* const highTo = cornerAt(to, kHigh);
+        topo::Edge* const rim = b.rim(frameAt({0, 0, 0}, kZ), 1.0, from, true);
+        topo::Edge* const high = arc(highFrom, highTo, kHigh, from, to);
+        topo::Edge* const low = arc(lowTo, lowFrom, kLow, to, from + kTwoPi);
+        topo::Edge* const up = line(lowFrom, highFrom);
+        topo::Edge* const down = line(highTo, lowTo);
+        topo::Edge* const across = line(highTo, highFrom);
+        topo::Edge* const foot = line(lowTo, lowFrom);
+        const auto loop = [&](Loop of) {
+            if (top) return of;
+            // The same one last, so that it is a turn on from where the line is.
+            std::reverse(of.begin(), of.end());
+            std::rotate(of.begin(), of.begin() + 1, of.end());
+            for (auto& [edge, forward] : of) forward = !forward;
+            return of;
+        };
+        topo::Face* const side = b.face(
+            std::make_shared<geo::Cylinder>(frameAt({0, 0, 0}, kZ), 1.0), false,
+            {loop({{rim, true}}), loop({{up, false}, {low, false}, {down, false}, {high, false}})},
+            "rod/side");
+        const Vec3 wall = (highTo->point - highFrom->point).cross(kZ).normalized();
+        b.face(plane({0, 0, 0}, kZ), std::nullopt, {loop({{rim, false}})}, "rod/end");
+        b.face(plane({0, 0, way * kHigh}, kZ), std::nullopt, {loop({{high, true}, {across, true}})},
+               "rod/high");
+        b.face(plane({0, 0, way * kLow}, kZ), std::nullopt, {loop({{low, true}, {foot, false}})},
+               "rod/low");
+        b.face(plane(highFrom->point, wall), std::nullopt,
+               {loop({{up, true}, {across, false}, {down, true}, {foot, true}})}, "rod/wall");
+        const auto solid = b.take();
+        ASSERT_NE(solid, nullptr);
+        ASSERT_EQ(firstIssue(*solid).find("loop closes only after winding"), 0u);
+        ASSERT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
+        EXPECT_EQ(firstIssue(*solid), "");
+        EXPECT_EQ(seamsOf(*side).size(), 1u);
+        const double highPart = (round - std::sin(round)) / 2;
+        EXPECT_NEAR(exactVolume(*solid), kLow * kPi + (kHigh - kLow) * highPart, 1e-8);
+    }
+}
+
 // A face no seam can join says why, and is left as it was: a cylinder's side with a rim at one end
 // alone, which has no pole to run a seam to, and a band whose two loops run round the same way in
 // (u, v), which no seam closes, where turnBackwardRims cannot tell which of its rims reads the

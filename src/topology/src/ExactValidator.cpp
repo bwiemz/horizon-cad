@@ -344,27 +344,6 @@ struct Checker {
         }
     }
 
-    /// True when an unwrapped loop spans more than one period plus @p allowance (a distance) on
-    /// a periodic axis; where the surface's derivative along it vanishes, nothing bounds it.
-    static bool exceedsPeriod(const LoopPolygon& poly, const geo::Surface& s, double allowance,
-                              double periodU, double periodV) {
-        if (poly.empty()) return false;
-        Vec2 lo = poly.front().a;
-        Vec2 hi = lo;
-        for (const LoopSegment& seg : poly) {
-            for (const Vec2& p : {seg.a, seg.b}) {
-                lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
-                hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
-            }
-        }
-        const auto d = s.derivatives(poly.front().a.x, poly.front().a.y);
-        const auto over = [&](double extent, double period, double speed) {
-            return period > 0.0 && speed > 0.0 && extent > period + allowance / speed;
-        };
-        return over(hi.x - lo.x, periodU, d.du.length()) ||
-               over(hi.y - lo.y, periodV, d.dv.length());
-    }
-
     /// @p h's pcurve's ends at its vertices, and, @p whole, how far it strays from its edge's
     /// curve and whether it runs with it (which read the edge's own tolerance alone).
     void checkPcurve(const Edge& e, const HalfEdge& h, bool whole) {
@@ -516,8 +495,8 @@ struct Checker {
             return info;
         }
         info.usable = true;
-        if (exceedsPeriod(info.poly, s, *std::max_element(allowances.begin(), allowances.end()),
-                          uPeriod(s), vPeriod(s))) {
+        if (spansPastPeriod(info.poly, s, *std::max_element(allowances.begin(), allowances.end()),
+                            uPeriod(s), vPeriod(s))) {
             report(ExactIssueKind::RangeTooLong, &f, w->halfEdge->edge,
                    "loop spans more than one period of the surface");
         }

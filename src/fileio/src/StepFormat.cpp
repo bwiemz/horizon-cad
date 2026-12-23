@@ -4442,7 +4442,9 @@ bool loopsDetermineRegion(const geo::Surface& s, double near) {
 /// A loop that runs round a pole between two pcurves without a seam (a lune between two
 /// meridians) does not fix its region: which way round the pole it runs is the file's sense's,
 /// not the window its next pcurve is written in, so its area is taken again with its runs laid
-/// as that sense says (topo::unwrapLoop) before the face is refused.
+/// as that sense says (topo::unwrapLoop) before the face is refused. So is that of a loop that
+/// uses a seam: one that comes to a pole more than once (a hole that touches it) runs either way
+/// as its runs there are laid, and its file's sense says which.
 ///
 /// An outer loop with no seam that closes only after winding round the surface (a band) says so
 /// in the validator's words, kWindsRound, and leaves the face as it was: finishExact gives it its
@@ -4464,15 +4466,15 @@ std::string faceSense(topo::Face& face, const math::ModelTolerance& tolerance, s
     }
     if (!std::isfinite(*area) || *area == 0.0) return {};
     const bool loopsSayReversed = *area < 0.0;
-    if (seamed || loopsDetermineRegion(*face.exactSurface, near)) {
-        face.reversed = loopsSayReversed;
-        return {};
-    }
     if (loopsSayReversed == face.reversed) return {};
     const auto laid =
         loopArea(ring, *face.exactSurface, tolerance,
                  face.reversed ? topo::LoopSense::Clockwise : topo::LoopSense::CounterClockwise);
     if (laid && std::isfinite(*laid) && *laid != 0.0 && (*laid < 0.0) == face.reversed) return {};
+    if (seamed || loopsDetermineRegion(*face.exactSurface, near)) {
+        face.reversed = loopsSayReversed;
+        return {};
+    }
     return "its loops run against its same_sense: either the face is the surface outside its "
            "loop (it holds a pole or wraps the surface), which this stage cannot represent, or "
            "the file's same_sense is wrong";
