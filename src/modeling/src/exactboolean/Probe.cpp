@@ -55,9 +55,10 @@ int turnsOf(const Vec2& a, const Vec2& b, const Vec2& p, bool& on) {
 /// piece can then be drawn straight without passing over @p p; else of its halves.
 int turnsOf(const UvPiece& piece, const Vec2& p, int halvings, bool& on) {
     if (on) return 0;
-    const bool straight =
-        piece.curve == nullptr || dynamic_cast<const geo::Line2D*>(piece.curve) != nullptr;
-    if (straight || !piece.box.holds(p)) return turnsOf(piece.a, piece.b, p, on);
+    if (!piece.box.holds(p) || piece.curve == nullptr ||
+        dynamic_cast<const geo::Line2D*>(piece.curve) != nullptr) {
+        return turnsOf(piece.a, piece.b, p, on);
+    }
     const double middle = 0.5 * (piece.t0 + piece.t1);
     if (halvings == 0 || middle == piece.t0 || middle == piece.t1) {
         on = true;
@@ -81,14 +82,15 @@ int turnsOf(const UvPiece& piece, const Vec2& p, int halvings, bool& on) {
     return half(piece.t0, middle, piece.a, at) + half(middle, piece.t1, at, piece.b);
 }
 
-/// Whether the line from @p from along @p direction, @p reach long, passes through @p box.
-bool passes(const BoundingBox& box, const Vec3& from, const Vec3& direction, double reach) {
+/// Whether the line from @p from along @p direction, @p reach long, passes within @p by of @p box.
+bool passes(const BoundingBox& box, double by, const Vec3& from, const Vec3& direction,
+            double reach) {
     double lo = 0.0;
     double hi = reach;
     const auto slab = [&](double p, double d, double low, double high) {
-        if (d == 0.0) return p >= low && p <= high;
-        const double a = (low - p) / d;
-        const double b = (high - p) / d;
+        if (d == 0.0) return p >= low - by && p <= high + by;
+        const double a = (low - by - p) / d;
+        const double b = (high + by - p) / d;
         lo = std::max(lo, std::min(a, b));
         hi = std::min(hi, std::max(a, b));
         return lo <= hi;
@@ -110,7 +112,7 @@ Cast castLine(const Operand& operand, const Vec3& point, const Vec3& direction, 
     Cast cast;
     const geo::LineCurve line(point, direction);
     for (const FaceDomain& face : operand.faces) {
-        if (!passes(grown(face.bounds, tolerance.linear), point, direction, reach)) continue;
+        if (!passes(face.bounds, tolerance.linear, point, direction, reach)) continue;
         const geo::Surface& surface = *face.face->exactSurface;
         const auto met = geo::intersect::intersect(line, {0.0, reach}, face.face->exactSurface,
                                                    face.box, tolerance);

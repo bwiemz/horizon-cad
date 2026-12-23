@@ -119,6 +119,10 @@ public:
     /// cancel in a debug build, to stop at too.
     [[nodiscard]] static bool requested();
 
+    /// What is set to cancel it, for what takes that itself; null where
+    /// nothing can.
+    [[nodiscard]] static const std::atomic<bool>* flag();
+
 private:
     const std::atomic<bool>* m_saved;
 };

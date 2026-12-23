@@ -13,6 +13,7 @@
 #include "Extents.h"
 #include "Places.h"
 #include "Probe.h"
+#include "Work.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
@@ -225,12 +226,12 @@ public:
         dropWhatDividesNothing();
         if (std::all_of(arcs_.begin(), arcs_.end(), [](const Arc& a) { return a.border(); })) {
             FaceRegion region = asItWas();
-            const bool wide = findInside(region);
+            const bool wide = findInside(region, false);
             (wide ? out_.regions : out_.thin).push_back(std::move(region));
             return;
         }
         for (FaceRegion& region : regions()) {
-            if (findInside(region)) {
+            if (findInside(region, true)) {
                 out_.regions.push_back(std::move(region));
             } else {
                 out_.thin.push_back(std::move(region));
@@ -798,6 +799,7 @@ private:
         for (std::size_t b = 0; b < bounds.size(); ++b) outlineOf(bounds[b], outlines[b]);
         std::optional<std::size_t> rest;
         for (const int h : holes) {
+            stopIfCancelled();
             const std::optional<std::size_t> around = regionAround(h, bounds, outlines);
             if (around) {
                 bounds[*around].holes.push_back(h);
@@ -938,9 +940,11 @@ private:
     std::optional<std::size_t> regionAround(int h, const std::vector<Bound>& bounds,
                                             const std::vector<FaceRegion>& outlines) const {
         const Walk& hole = walks_[at(h)];
+        const bool wraps = periodU_ > 0.0 || periodV_ > 0.0;
         std::optional<std::size_t> smallest;
         for (std::size_t b = 0; b < outlines.size(); ++b) {
             const Bound& bound = bounds[b];
+            if (!wraps && !outlines[b].box.holds(hole.start)) continue;
             if ((smallest && bound.area >= bounds[*smallest].area) ||
                 std::any_of(bound.outer.begin(), bound.outer.end(),
                             [&](int w) { return walks_[at(w)].component == hole.component; })) {
@@ -1170,7 +1174,7 @@ private:
         };
         within(from.x, way.x, periodU_, domain_.box.u);
         within(from.y, way.y, periodV_, domain_.box.v);
-        if (!std::isfinite(reach)) return std::nullopt;
+        if (!(reach > 0.0) || !std::isfinite(reach)) return std::nullopt;
         const Vec2 whole = way * reach;
         const double whole2 = whole.lengthSquared();
         double least = 1.0;
@@ -1294,8 +1298,10 @@ private:
         return false;
     }
 
-    /// Finds a point well inside @p region; false where it is too thin to have one.
-    bool findInside(FaceRegion& region) const {
+    /// Finds a point well inside @p region; false where it is too thin to have one. A region that
+    /// was @p cut out is of any shape, and more of its places are looked at before one is taken.
+    bool findInside(FaceRegion& region, bool cut) const {
+        stopIfCancelled();
         const std::vector<Drawn> drawn = draw(region);
         if (drawn.empty()) {
             region.uv = {0.5 * (domain_.box.u.min + domain_.box.u.max),
@@ -1313,7 +1319,7 @@ private:
         for (std::size_t k = 0; k < first; ++k) {
             const std::size_t s = k * n / first;
             for (const int chord : {8, 3, 12}) {
-                if (chord == 8 || 2 * n <= at(kFirstLooks)) lookFrom(s, chord);
+                if (chord == 8 || (cut && 2 * n <= at(kFirstLooks))) lookFrom(s, chord);
             }
         }
         if (take(region, drawn, looks)) return true;
@@ -1415,8 +1421,16 @@ bool holds(const FaceRegion& region, const geo::Surface& surface, const Vec2& uv
     const auto [n0, n1] = copies(uv.y, box.min.y - bow, box.max.y + bow, periodV);
     std::vector<Vec2> places;
     for (int m = m0; m <= m1; ++m) {
-        for (int n = n0; n <= n1; ++n) places.emplace_back(uv.x + m * periodU, uv.y + n * periodV);
+        for (int n = n0; n <= n1; ++n) {
+            const Vec2 p(uv.x + m * periodU, uv.y + n * periodV);
+            // What is outside the box the region goes round no times.
+            if (p.x >= box.min.x - bow && p.x <= box.max.x + bow && p.y >= box.min.y - bow &&
+                p.y <= box.max.y + bow) {
+                places.push_back(p);
+            }
+        }
     }
+    if (places.empty()) return region.everywhere;
     const auto beside = [&](const Vec2& a, const Vec2& b) {
         return std::any_of(places.begin(), places.end(), [&](const Vec2& p) {
             const Vec2 along = b - a;

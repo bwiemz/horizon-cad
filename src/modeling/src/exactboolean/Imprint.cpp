@@ -9,6 +9,7 @@
 
 #include "Places.h"
 #include "Probe.h"
+#include "Work.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/BoundingBox.h"
@@ -55,6 +56,7 @@ public:
           places_(out.vertices, a, b, tolerance) {}
 
     void run() {
+        charge(0);  // what the solids alone come to may be too much
         joinCorners();
         cornersOnEdges();
         givenPlaces();
@@ -363,8 +365,10 @@ private:
     void edgesWithEdges() {
         const Operand& a = solid(kFirst);
         for (std::size_t i = 0; i < a.edges.size(); ++i) {
+            stopIfCancelled();
             const EdgeDomain& ea = a.edges[i];
             for (const std::size_t j : nearEdges(kSecond, ea.bounds, 0.0)) {
+                charge(kWorkPerPair);
                 const EdgeDomain& eb = solid(kSecond).edges[j];
                 const double reach = reachOf(tolerance_, ea.edge->tolerance, eb.edge->tolerance);
                 const auto met = geo::intersect::intersect(curve(ea), {ea.lo, ea.hi}, curve(eb),
@@ -482,9 +486,11 @@ private:
         for (const int s : {kFirst, kSecond}) {
             const int other = 1 - s;
             for (std::size_t i = 0; i < solid(s).edges.size(); ++i) {
+                stopIfCancelled();
                 const EdgeDomain& domain = solid(s).edges[i];
                 const int number = static_cast<int>(i);
                 for (const std::size_t f : nearFaces(other, domain.bounds, 0.0)) {
+                    charge(kWorkPerPair);
                     edgeWithFace(s, number, other, f);
                 }
             }
@@ -562,6 +568,7 @@ private:
         for (const int s : {kFirst, kSecond}) {
             const Operand& o = solid(s);
             for (std::size_t e = 0; e < o.edges.size(); ++e) {
+                stopIfCancelled();
                 const EdgeDomain& domain = o.edges[e];
                 std::vector<EdgeMark>& marks = marks_[at(s)][e];
                 std::stable_sort(marks.begin(), marks.end(),

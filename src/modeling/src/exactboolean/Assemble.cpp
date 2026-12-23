@@ -21,6 +21,7 @@
 #include "Places.h"
 #include "Poles.h"
 #include "Probe.h"
+#include "Work.h"
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
@@ -130,7 +131,7 @@ public:
         dissolve();
         makeFaces();
         for (const std::vector<int>& faces : shells()) {
-            if (BooleanCancellation::requested()) return {};
+            stopIfCancelled();
             parts_.push_back(build(faces));
         }
         nameEdges();
@@ -1034,7 +1035,9 @@ private:
             return gap <= most && growth.grow(tolerance, gap);
         };
         for (int round = 0;; ++round) {
-            const std::vector<topo::ExactIssue> issues = topo::validateExact(solid, own);
+            const std::vector<topo::ExactIssue> issues =
+                topo::validateExact(solid, own, BooleanCancellation::flag());
+            stopIfCancelled();
             if (issues.empty()) break;
             bool grown = round < kGrowings;
             for (const topo::ExactIssue& issue : issues) {
@@ -1072,7 +1075,9 @@ private:
             if (vertex.tolerance <= own.linear) vertex.tolerance = 0.0;
         }
         for (const bool coarse : {true, false}) {
-            const detail::ShellVolumes found = detail::measureShellVolumes(solid, coarse, nullptr);
+            const detail::ShellVolumes found =
+                detail::measureShellVolumes(solid, coarse, BooleanCancellation::flag());
+            stopIfCancelled();
             if (!found.problem.empty()) {
                 throw Refusal{"a body's volume could not be measured: " + found.problem};
             }

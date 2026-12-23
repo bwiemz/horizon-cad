@@ -10,6 +10,7 @@
 #include "exactboolean/Poles.h"
 #include "exactboolean/Section.h"
 #include "exactboolean/Split.h"
+#include "exactboolean/Work.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/topology/ExactTolerance.h"
 
@@ -26,27 +27,18 @@ BooleanResult refused(std::string why) {
 /// What the operation leaves of two solids laid out.
 BooleanResult attempt(const Operand& first, const Operand& second, BooleanType type,
                       const math::ModelTolerance& tolerance) {
-    BooleanResult cancelled;
-    cancelled.outcome = BooleanOutcome::Cancelled;
-    cancelled.reason = "cancelled";
-    if (BooleanCancellation::requested()) return cancelled;
     Imprint imprinted = imprint(first, second, tolerance);
     if (!imprinted.problem.empty()) return refused(imprinted.problem);
-    if (BooleanCancellation::requested()) return cancelled;
     const Sections crossed = sections(first, second, imprinted, tolerance);
     if (!crossed.problem.empty()) return refused(crossed.problem);
-    if (BooleanCancellation::requested()) return cancelled;
     const Split one = split(first, kFirst, imprinted, crossed, tolerance);
     if (!one.problem.empty()) return refused(one.problem);
     const Split two = split(second, kSecond, imprinted, crossed, tolerance);
     if (!two.problem.empty()) return refused(two.problem);
-    if (BooleanCancellation::requested()) return cancelled;
     const Classified classified = classify(first, second, imprinted, crossed, one, two, tolerance);
     if (!classified.problem.empty()) return refused(classified.problem);
-    if (BooleanCancellation::requested()) return cancelled;
     Assembled made =
         assemble(first, second, imprinted, crossed, one, two, classified, type, tolerance);
-    if (BooleanCancellation::requested()) return cancelled;
     if (!made.problem.empty()) return refused(made.problem);
     BooleanResult result;
     result.bodies = std::move(made.bodies);
@@ -65,8 +57,9 @@ BooleanResult combineOrThrow(const topo::Solid& a, const topo::Solid& b, Boolean
     if (!first.problem.empty()) return refused(first.problem);
     const Operand second = prepare(b, tolerance);
     if (!second.problem.empty()) return refused(second.problem);
+    const WorkScope work(first.faces.size() + second.faces.size());
     BooleanResult made = attempt(first, second, type, tolerance);
-    if (made.outcome != BooleanOutcome::Refused) return made;
+    if (made.outcome != BooleanOutcome::Refused || BooleanCancellation::requested()) return made;
     // It may be only for where a ball's poles are, which is nobody's choice: an edge that passes
     // within a tolerance or two of one goes half round it in no length. With them elsewhere there
     // is none.
@@ -83,11 +76,17 @@ BooleanResult combineOrThrow(const topo::Solid& a, const topo::Solid& b, Boolean
 }  // namespace
 
 BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType type) {
+    BooleanResult result;
     try {
-        return combineOrThrow(a, b, type);
+        result = combineOrThrow(a, b, type);
     } catch (const std::exception& e) {
-        return refused(std::string("the bodies could not be combined: ") + e.what());
+        result = refused(std::string("the bodies could not be combined: ") + e.what());
     }
+    if (!BooleanCancellation::requested()) return result;
+    BooleanResult cancelled;
+    cancelled.outcome = BooleanOutcome::Cancelled;
+    cancelled.reason = "cancelled";
+    return cancelled;
 }
 
 std::unique_ptr<topo::Solid> gather(const std::vector<std::unique_ptr<topo::Solid>>& solids) {

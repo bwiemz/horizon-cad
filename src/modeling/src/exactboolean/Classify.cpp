@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Places.h"
+#include "Work.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec2.h"
@@ -231,6 +232,7 @@ private:
 
     /// Where the regions @p group, which lie on one side of the other solid, lie.
     Where ask(std::vector<int> group) const {
+        stopIfCancelled();
         std::stable_sort(group.begin(), group.end(), [&](int r, int s) {
             return out_.regions[at(r)].region->clear > out_.regions[at(s)].region->clear;
         });

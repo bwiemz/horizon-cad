@@ -9,6 +9,7 @@
 
 #include "Places.h"
 #include "Probe.h"
+#include "Work.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
@@ -73,7 +74,10 @@ public:
             std::vector<std::size_t> near =
                 operand_[1]->index.query(grown(a.faces[f].bounds, tolerance_.linear));
             std::sort(near.begin(), near.end());
-            for (const std::size_t g : near) facesMeet(f, g);
+            for (const std::size_t g : near) {
+                charge(kWorkPerPair);
+                facesMeet(f, g);
+            }
         }
     }
 
@@ -94,6 +98,8 @@ private:
         }
         for (const auto& o : met.overlaps) out_.overlaps.push_back({f, g, o});
         for (std::size_t i = 0; i < met.branches.size(); ++i) {
+            const bool fitted = met.branches[i].curve->kind() == geo::CurveKind::Intersection;
+            charge(fitted ? kWorkPerFit : kWorkPerBranch);
             const geo::intersect::Branch& branch = met.branches[i];
             if (branch.contact != geo::intersect::Contact::Crossing) continue;
             for (const Stretch& s : cut(branch, marksOn(branch, f, g, met), f, g)) {

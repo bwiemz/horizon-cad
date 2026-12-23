@@ -13,6 +13,7 @@
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -384,6 +385,10 @@ Operand prepare(const topo::Solid& solid, const math::ModelTolerance& tolerance)
         std::vector<std::pair<std::size_t, BoundingBox>> entries;
         for (const topo::Face& face : solid.faces()) {
             if (!face.alive) continue;
+            if (BooleanCancellation::requested()) {
+                operand.problem = "cancelled";
+                return operand;
+            }
             FaceDomain domain = layOut(face, tolerance, operand.problem);
             if (!operand.problem.empty()) return operand;
             operand.bounds.expand(domain.bounds);
