@@ -425,13 +425,14 @@ bool TouchingRule::placeable(double t) const {
 
 double TouchingRule::touchingAt(const std::vector<Node>& nodes, std::size_t a, std::size_t b,
                                 double side, Among among, double inA, double inB) const {
-    const double t = polished(extremumOf(nodes, a + 1, b, side, among), nodes[a].t, nodes[b].t);
+    const double t = polished(extremumOf(nodes, a + 1, b, side, among), inA, inB);
     return placeable(t) ? t : bandCentre(inA, inB);
 }
 
 double TouchingRule::polished(double t, double lo, double hi) const {
     // A secant on the slope from t, held to [lo, hi]; taken only where the slope at t is above its
-    // rounding and the secant at least halves it.
+    // rounding and the secant at least halves it. (At a cone's apex the separation has a corner,
+    // and its slope no zero: the secant would find the separation's next peak, however far off.)
     const double f0 = slope(t);
     if (!std::isfinite(f0) || std::abs(f0) <= kSlopeRounding) return t;
     double a = t;
@@ -512,7 +513,7 @@ void TouchingRule::closedRuns(const std::vector<Node>& nodes, const std::vector<
         if (firstDeep > 0 && !joinedRun) {
             // The curve starts on the surface.
             const std::size_t b = firstDeep;
-            found.push_back(endRun(nodes, 0, b, 0, sign(value(b)), Among::All, t0_, nodes[b].t, t0_,
+            found.push_back(endRun(nodes, 0, b, 0, sign(value(b)), Among::All, t0_,
                                    bandEdge(nodes[b].t, nodes[b - 1].t)));
         }
         std::size_t a = firstDeep;
@@ -523,8 +524,7 @@ void TouchingRule::closedRuns(const std::vector<Node>& nodes, const std::vector<
                 if (a + 1 < n && !joinedRun) {
                     // And ends on it.
                     found.push_back(endRun(nodes, a + 1, n, n - 1, sign(value(a)), Among::All,
-                                           nodes[a].t, t1_, bandEdge(nodes[a].t, nodes[a + 1].t),
-                                           t1_));
+                                           bandEdge(nodes[a].t, nodes[a + 1].t), t1_));
                 }
                 break;
             }
@@ -560,12 +560,11 @@ void TouchingRule::generalRuns(const std::vector<Node>& nodes, const std::vector
         }
         if (from == 0) {
             const Side after = sideOf(nodes, to, to - 1);
-            found.push_back(endRun(nodes, from, to, 0, after.sign, Among::Critical, t0_,
-                                   nodes[to].t, t0_, after.in));
+            found.push_back(endRun(nodes, from, to, 0, after.sign, Among::Critical, t0_, after.in));
         } else {
             const Side before = sideOf(nodes, from - 1, from);
-            found.push_back(endRun(nodes, from, to, n - 1, before.sign, Among::Critical,
-                                   nodes[from - 1].t, t1_, before.in, t1_));
+            found.push_back(
+                endRun(nodes, from, to, n - 1, before.sign, Among::Critical, before.in, t1_));
         }
     };
     // The point of the run of `ns` between its deep nodes a and b, if it has one.
@@ -880,10 +879,10 @@ TouchingRule::Raw TouchingRule::endOfRun(const std::vector<Node>& nodes, bool at
     const auto sign = [](double v) { return v < 0.0 ? -1.0 : 1.0; };
     if (atStart) {
         const std::size_t b = n - 1;
-        return endRun(nodes, 0, b, 0, sign(nodes[b].value), Among::All, t0_, nodes[b].t, t0_,
+        return endRun(nodes, 0, b, 0, sign(nodes[b].value), Among::All, t0_,
                       bandEdge(nodes[b].t, nodes[b - 1].t));
     }
-    return endRun(nodes, 1, n, n - 1, sign(nodes[0].value), Among::All, nodes[0].t, t1_,
+    return endRun(nodes, 1, n, n - 1, sign(nodes[0].value), Among::All,
                   bandEdge(nodes[0].t, nodes[1].t), t1_);
 }
 
@@ -955,7 +954,7 @@ bool TouchingRule::counted(const Node& node, Among among) {
 
 TouchingRule::Raw TouchingRule::endRun(const std::vector<Node>& nodes, std::size_t from,
                                        std::size_t to, std::size_t end, double side, Among among,
-                                       double lo, double hi, double inA, double inB) const {
+                                       double inA, double inB) const {
     const double tEnd = nodes[end].t;
     const Raw atEnd{tEnd, Contact::Crossing, true};
     // Whether the run has an extremum inside the range: the separation, signed towards the run's
@@ -976,7 +975,7 @@ TouchingRule::Raw TouchingRule::endRun(const std::vector<Node>& nodes, std::size
     const std::size_t b = atStart ? to : to - 1;
     bool any = false;
     for (std::size_t k = a; k < b; ++k) any = any || counted(nodes[k], among);
-    const double t = polished(any ? extremumOf(nodes, a, b, side, among) : tEnd, lo, hi);
+    const double t = polished(any ? extremumOf(nodes, a, b, side, among) : tEnd, inA, inB);
     // Too flat to polish from the end: the extremum cannot be placed.
     if (t == tEnd) return {bandCentre(inA, inB), Contact::Touching, false};
     // The end is the nearer only past the rounding (a dip through the surface that the range ends

@@ -2634,3 +2634,61 @@ TEST(CurveSurface, ADipJustPastTheToleranceOfAConeOrATorusCrossesTwice) {
         }
     }
 }
+
+// A circle through a cone's apex, in a plane through its axis, meets it there and again where the
+// circle crosses a generator, and nowhere between. (At the apex the distance to the cone has a
+// corner, its slope no zero, and the search for one ran on to the distance's next peak: a touching
+// that far off the cone.)
+TEST(CurveSurface, ACircleThroughAConesApexMeetsItThereOnce) {
+    const ModelTolerance tol;
+    const Vec3 apex{2.0, 3.0, 3.0};
+    const Vec3 axis{0.0, 0.0, 1.0};
+    const Vec3 across{1.0, 0.0, 0.0};
+    for (const double slope : {0.5, 1.0, 2.0}) {
+        const auto cone =
+            std::make_shared<Cone>(Frame::fromAxis(apex, axis, across), 0.0, std::atan(slope));
+        const UvBox box{{0.0, kTwoPi}, {0.0, 2.0}};
+        for (const Vec3& centre : {axis, axis * -1.0, across, across * -1.0}) {
+            for (const double radius : {1.0, 3.0}) {
+                for (const double start : {0.0, 0.5 * kPi, kPi, 1.5 * kPi}) {
+                    SCOPED_TRACE("slope " + std::to_string(slope) + ", centre toward " +
+                                 std::to_string(centre.x) + " " + std::to_string(centre.z) +
+                                 ", radius " + std::to_string(radius) + ", apex at " +
+                                 std::to_string(start));
+                    // The circle's x turned back from the apex by `start`.
+                    const Vec3 toApex = centre * -1.0;
+                    const Vec3 normal{0.0, 1.0, 0.0};
+                    const Vec3 x =
+                        toApex * std::cos(start) - normal.cross(toApex) * std::sin(start);
+                    const CircleCurve circle(Frame::fromAxis(apex + centre * radius, normal, x),
+                                             radius);
+                    ASSERT_LT((circle.evaluate(start) - apex).length(), 1e-12);
+
+                    // Where it meets the nappe above the apex again, by hand: along the generator
+                    // (slope, 1) and its mirror, at 2 r (c . g) / (g . g) of it.
+                    int expected = 1;
+                    for (const double side : {1.0, -1.0}) {
+                        const Vec3 generator = across * (side * slope) + axis;
+                        const double v =
+                            2.0 * radius * centre.dot(generator) / generator.dot(generator);
+                        if (v > 1e-9 && v < 2.0) ++expected;
+                    }
+                    for (const bool closedForms : {true, false}) {
+                        Options options;
+                        options.closedForms = closedForms;
+                        const CurveSurfaceIntersection got =
+                            intersect(circle, {0.0, kTwoPi}, cone, box, tol, options);
+                        EXPECT_EQ(got.problem, "");
+                        EXPECT_EQ(static_cast<int>(got.points.size()), expected);
+                        int atApex = 0;
+                        for (const CurvePoint& p : got.points) {
+                            EXPECT_LE(p.tolerance, tol.linear);
+                            if ((p.point - apex).length() <= tol.linear) ++atApex;
+                        }
+                        EXPECT_EQ(atApex, 1);
+                    }
+                }
+            }
+        }
+    }
+}
