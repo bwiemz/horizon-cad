@@ -1039,7 +1039,7 @@ TEST(SeamInsertion, ABallWithOnlyHolesIsSeamedPoleToPole) {
     const auto ball = std::make_shared<geo::Sphere>(frameAt({0, 0, 0}, kZ), 2.0);
     const double cap = 5 * kPi / 3;  // each flat, 1 from the middle, takes this
     // Smaller ones, 55 degrees across: three at each of three heights, each height turned from the
-    // last, leave no line between them.
+    // last, leave no line between them, nor one that crosses fewer than two.
     const double reach = 2.0 * std::cos(kPi / 6.5);
     const double small = kPi * (2.0 - reach) * (2.0 - reach) * (4.0 + reach) / 3.0;
     for (const bool allRound : {false, true}) {
@@ -1080,7 +1080,9 @@ TEST(SeamInsertion, ABallWithOnlyHolesIsSeamedPoleToPole) {
         EXPECT_EQ(firstIssue(*solid), "");
         const auto seams = seamsOf(*round);
         if (allRound) {
-            EXPECT_EQ(seams.size(), 2u) << "there is a line through one hole alone";
+            // Each line passes the holes of one height, and by less than a degree one of those of
+            // the others: its bulge, between two of the samples it is known by, counts too.
+            EXPECT_EQ(seams.size(), 3u) << "every line crosses two of them";
             for (std::size_t k = 0; k < seams.size(); ++k) {
                 EXPECT_EQ(std::count_if(seams.begin(), seams.end(),
                                         [&](const topo::Edge* seam) {
@@ -1096,6 +1098,34 @@ TEST(SeamInsertion, ABallWithOnlyHolesIsSeamedPoleToPole) {
         }
         const double volume = 32 * kPi / 3 - (allRound ? 9 * small : cap);
         EXPECT_NEAR(exactVolume(*solid), volume, 1e-6 * volume);
+    }
+}
+
+// A flat whose rim comes past the first line tried by less than it bulges between two of its
+// samples, however these fall: the seam is laid on another line, and crosses nothing.
+TEST(SeamInsertion, ASeamKeepsClearOfABulgeBetweenSamples) {
+    const auto ball = std::make_shared<geo::Sphere>(frameAt({0, 0, 0}, kZ), 2.0);
+    for (const double past : {-1.0, -0.3, -0.05, 0.05, 0.3, 1.0}) {
+        for (int turned = 0; turned < 8; ++turned) {
+            SCOPED_TRACE(std::to_string(past) + ", " + std::to_string(turned));
+            // Seen from the ball's axis it reaches 60 degrees either way.
+            const double way = (past > 0.0 ? 60.0 - past : -60.0 - past) * kPi / 180.0;
+            const Vec3 out(std::cos(way), std::sin(way), 0.0);
+            const double turn = kTwoPi / 15 * turned / 8;
+            const Vec3 start = kZ * std::cos(turn) + out.cross(kZ) * std::sin(turn);
+            Builder b;
+            topo::Edge* rim = b.rim(frameAt(out, out, start), std::sqrt(3.0), 0.0, true);
+            topo::Face* round = b.face(ball, false, {{{rim, false}}}, "ball/round");
+            b.face(plane(out, out), std::nullopt, {{{rim, true}}}, "ball/flat");
+            const auto solid = b.take();
+            ASSERT_NE(solid, nullptr);
+            round->innerLoops.insert(round->innerLoops.begin(), round->outerLoop);
+            round->outerLoop = nullptr;
+            ASSERT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
+            EXPECT_EQ(firstIssue(*solid), "");
+            EXPECT_EQ(seamsOf(*round).size(), 1u);
+            EXPECT_EQ(solid->edgeCount(), 2u) << "the rim is whole";
+        }
     }
 }
 

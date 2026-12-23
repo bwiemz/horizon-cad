@@ -77,6 +77,13 @@ Vec3 pointOf(const geo::Surface& s, const HalfEdge& h, double t) {
 
 // ---- a face's loops, as the validator reads them ----
 
+/// Where a loop turns back in u or in v between two samples: by how much it goes past them.
+struct Turn {
+    std::size_t chord = 0;  ///< of the chain
+    double t = 0.0;         ///< the pcurve parameter
+    double at = 0.0;        ///< the chain's u or v there
+};
+
 /// One loop of a face: its half-edges from its wire's first, and its chain in (u, v), unwrapped
 /// as the validator unwraps it (kChords chords for each half-edge, in ring order).
 struct Loop {
@@ -85,7 +92,32 @@ struct Loop {
     std::vector<double> allowances;  ///< each half-edge's join to the next, as joinAllowance
     topo::LoopPolygon chain;
     std::array<double, 2> winds{};  ///< whole periods its chain ends from its start, in u and v
+    std::array<std::vector<Turn>, 2> turns;  ///< in u and in v, along the chain
 };
+
+/// Where @p chain's curves turn back in parameter @p dir, but for turns at its samples.
+std::vector<Turn> turnsOf(const topo::LoopPolygon& chain, int dir) {
+    std::vector<Turn> turns;
+    for (std::size_t k = 0; k < chain.size(); ++k) {
+        const topo::LoopSegment& seg = chain[k];
+        const auto rate = [&](double t) { return coord(seg.curve->derivative(t, 1), dir); };
+        const double mid = 0.5 * (seg.t0 + seg.t1);
+        const std::array<double, 3> ends{seg.t0, mid, seg.t1};
+        for (std::size_t half = 0; half < 2; ++half) {
+            double before = ends[half];
+            double after = ends[half + 1];
+            const double way = rate(before);
+            if (!(way * rate(after) < 0.0)) continue;
+            for (int i = 0; i < kSteps; ++i) {
+                const double t = 0.5 * (before + after);
+                if (t == before || t == after) break;
+                (way * rate(t) > 0.0 ? before : after) = t;
+            }
+            turns.push_back({k, before, coord(seg.curve->evaluate(before) + seg.shift, dir)});
+        }
+    }
+    return turns;
+}
 
 /// The half-edges of the loop through @p first, following next; empty where the cycle leaves
 /// @p face or does not come back within @p limit half-edges.
@@ -146,6 +178,9 @@ std::optional<std::vector<Loop>> loopsOf(const Solid& solid, const Face& face,
         topo::unwrapLoop(walk, topo::kLoopSamples, s, topo::uPeriod(s), topo::vPeriod(s),
                          loop.allowances, loop.chain);
         loop.winds = windingOf(loop.chain, s, loop.allowances.back());
+        for (const int dir : {0, 1}) {
+            loop.turns[static_cast<std::size_t>(dir)] = turnsOf(loop.chain, dir);
+        }
         loops.push_back(std::move(loop));
     }
     return loops;
@@ -264,7 +299,8 @@ struct Crossing {
 
 /// Where @p loop's chain meets the lines @p c + j @p period of parameter @p dir: at a vertex
 /// whose value is within its join's allowance of one, otherwise inside a pcurve where it passes
-/// a line between two of its samples (or lands on one). Past two, more are not looked for.
+/// a line between two of its samples, or a sample and a turn (or lands on one). One that turns
+/// back within its allowance of a line only touches it. Past two, more are not looked for.
 std::vector<Crossing> crossingsOf(const Loop& loop, const geo::Surface& s, int dir, double c,
                                   double period) {
     constexpr std::size_t kEnough = 2;
@@ -281,6 +317,8 @@ std::vector<Crossing> crossingsOf(const Loop& loop, const geo::Surface& s, int d
             found.push_back({k, true, 0.0, 0.0, nearest(x)});
         }
     }
+    const std::vector<Turn>& turns = loop.turns[static_cast<std::size_t>(dir)];
+    auto turn = turns.begin();
     for (std::size_t k = 0; k < n && found.size() <= kEnough; ++k) {
         const HalfEdge& h = *loop.ring[k];
         // In periods from c, so that a line is a whole number of them, and a vertex on one is that
@@ -302,18 +340,35 @@ std::vector<Crossing> crossingsOf(const Loop& loop, const geo::Surface& s, int d
                 return std::vector<Crossing>(kEnough + 1);  // not a chain that tells anything
             }
             if (i > 0 && a == std::round(a)) found.push_back({k, false, ta, ta, c + a * period});
-            // The lines strictly between the two samples.
-            const double to = std::max(a, b);
-            for (double j = std::floor(std::min(a, b)) + 1.0; j < to && found.size() <= kEnough;
-                 j += 1.0) {
-                found.push_back({k, false, ta, tb, c + j * period});
+            // The lines strictly between one place and the next.
+            const auto between = [&](double from, double to, double tFrom, double tTo) {
+                const double most = std::max(from, to);
+                for (double j = std::floor(std::min(from, to)) + 1.0;
+                     j < most && found.size() <= kEnough; j += 1.0) {
+                    found.push_back({k, false, tFrom, tTo, c + j * period});
+                }
+            };
+            double at = a;
+            double tAt = ta;
+            const std::size_t chord = k * kChords + static_cast<std::size_t>(i);
+            for (; turn != turns.end() && turn->chord <= chord; ++turn) {
+                if (turn->chord < chord) continue;
+                double x1 = (turn->at - c) / period;
+                const double speed = speedAlong(s, dir, h.pcurve->evaluate(turn->t));
+                if (std::fabs(x1 - std::round(x1)) * period * speed <= loop.allowances[k]) {
+                    x1 = std::round(x1);
+                }
+                between(at, x1, tAt, turn->t);
+                at = x1;
+                tAt = turn->t;
             }
+            between(at, b, tAt, tb);
         }
     }
     return found;
 }
 
-/// The range of parameter @p dir that @p loop's chain covers.
+/// The range of parameter @p dir that @p loop covers.
 std::pair<double, double> spanOf(const Loop& loop, int dir) {
     double lo = std::numeric_limits<double>::infinity();
     double hi = -lo;
@@ -322,6 +377,10 @@ std::pair<double, double> spanOf(const Loop& loop, int dir) {
             lo = std::min(lo, coord(p, dir));
             hi = std::max(hi, coord(p, dir));
         }
+    }
+    for (const Turn& turn : loop.turns[static_cast<std::size_t>(dir)]) {
+        lo = std::min(lo, turn.at);
+        hi = std::max(hi, turn.at);
     }
     return {lo, hi};
 }
