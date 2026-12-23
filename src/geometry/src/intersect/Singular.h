@@ -64,6 +64,9 @@ struct Critical {
     /// Of Crossing: branches end here, and are not to be started from here: where two turn into one
     /// too sharply to follow, or leave the end of a curve the surfaces touch along.
     bool ends = false;
+    /// Of Crossing: two branches leave it each way nearly as one, and part by their bends alone.
+    /// They are followed to it, from where they are apart, and counted.
+    bool together = false;
     double reach = 0.0;  ///< how far a branch that ends here may pass from the surfaces
 };
 
@@ -97,6 +100,11 @@ public:
     /// What the surfaces do at the critical point next to @p r on its spine: Unknown where there
     /// is none within @p reach.
     Critical onSpine(const Ridge& r, double reach) const;
+    /// Whether the branches to either side of the spine cannot be told apart at its place @p r, nor
+    /// turn into one there: past it the surfaces pass through one another.
+    bool together(const Ridge& r) const;
+    /// The crossing at such a place, of two branches that run along the spine.
+    Critical crossingAt(const Ridge& r) const;
     /// The separation's curvature across @p along, a direction the surfaces touch along, at a
     /// place. Not a number where there is none.
     double bendAcross(const Spot& a, const Spot& b, const math::Vec3& along) const;
@@ -127,6 +135,8 @@ private:
     Height heightAt(const Spot& a, const Spot& near, const math::Vec3& ex) const;
     static Spot land(const Side& s, Spot from, const math::Vec3& p);
     Critical classify(const Height& x, double reach) const;
+    /// How far apart the surfaces may be where two branches of a separation this curved cross.
+    double neck(double curvature) const;
     /// The Hessian's eigenvalues and vectors at a place of a spine that runs along @p along nearly:
     /// @c y the vector along it. False where neither runs near it.
     bool axesAt(const Height& x, const math::Vec3& along, Axes& out) const;

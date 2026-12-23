@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,8 @@ constexpr double kBends = 1.5;
 constexpr int kInsideRounds = 40;
 /// The rounding in a separation, relative to the largest coordinate.
 constexpr double kSeparationRounding = 64.0 * std::numeric_limits<double>::epsilon();
+/// What rounding does leave of one between surfaces that touch: a few last places.
+constexpr double kLastPlaces = 4.0 * std::numeric_limits<double>::epsilon();
 /// A stretch is flat, and no bowl, where the separation stays within the first part of the
 /// tolerance of its extremum over more than the second part of its length (a parabola does over a
 /// tenth of it).
@@ -45,6 +48,14 @@ constexpr double kPastGrowth = 1.25;
 constexpr double kSharp = 5.0;
 /// Rounds of the search for that place.
 constexpr int kTurnRounds = 40;
+/// Rounds of the search for the ends of the stretch rounding hides two branches along.
+constexpr int kStretchRounds = 10;
+/// Two branches this many times as far from their middle as they are as one at are clear of one
+/// another.
+constexpr double kClear = 8.0;
+/// Such a place is looked for by steps that start as this part of the way to where rounding hides
+/// them no more.
+constexpr double kClearStep = 0.25;
 /// The branches that leave the end of a touching curve start as far apart as the surfaces are
 /// within the tolerance there, and end at it by legs no farther than this part of the tolerance
 /// from either.
@@ -329,9 +340,114 @@ void Valleys::changesSides(const Trace& t, double from, double to, std::vector<T
     found_.points.push_back(std::move(c));
 }
 
+bool Valleys::branchesTogether(const Ridge& r) {
+    const Contacts& contacts = tracer_.contacts();
+    const double tol = a_.tolerance();
+    if (!contacts.together(r)) return false;
+    // How far either branch is from the spine, and how far it is as the other for all one can tell.
+    const auto aside = [](const Ridge& at) { return std::sqrt(2.0 * std::abs(at.h / at.most)); };
+    const double unseen = 2.0 * kLastPlaces * (1.0 + tracer_.size()) / std::abs(r.most);
+    const double asOne = std::max(0.5 * tol, std::sqrt(unseen));
+    // The next place of the spine, a step on or back from one.
+    const auto next = [&](const Ridge& from, double step, Ridge& to) {
+        return contacts.ridge(from.a, from.b, from.p + from.along * step, from.along, to);
+    };
+    const auto through = [](const Ridge& at) { return (at.h > 0.0) != (at.most > 0.0); };
+    // Rounding hides the separation this far either way.
+    std::array<Ridge, 2> hidden;
+    for (const bool on : {false, true}) {
+        Ridge in = r;
+        Ridge past;
+        double step = on ? tol : -tol;
+        while (true) {
+            if (!(std::abs(step) < tracer_.reach()) || !next(in, step, past)) return false;
+            if (!contacts.together(past)) break;
+            in = past;
+            step *= 2.0;
+        }
+        // Past it they pass through one another, or it is no crossing.
+        if (!through(past)) return false;
+        for (int i = 0; i < kStretchRounds; ++i) {
+            step *= 0.5;
+            Ridge half;
+            if (!next(in, step, half)) return false;
+            if (contacts.together(half)) in = half;
+        }
+        hidden[on ? 1 : 0] = in;
+    }
+    // Which of its places they cross at is rounding's too: the middle one; where a box ends or a
+    // seam parts them while they are as one, that.
+    Ridge middle;
+    if (!contacts.ridge(r.a, r.b, (hidden[0].p + hidden[1].p) * 0.5, r.along, middle)) return false;
+    Ridge at = middle;
+    const auto put = [&](const auto& past) {
+        const double before = past(hidden[0]);
+        const double after = past(hidden[1]);
+        if (!(std::min(std::abs(before), std::abs(after)) > kAtEnd * tol) ||
+            (before > 0.0) == (after > 0.0)) {
+            return false;
+        }
+        Ridge in = before > 0.0 ? hidden[1] : hidden[0];
+        Vec3 out = before > 0.0 ? hidden[0].p : hidden[1].p;
+        for (int i = 0; i < kTurnRounds; ++i) {
+            Ridge half;
+            if (!contacts.ridge(in.a, in.b, (in.p + out) * 0.5, r.along, half)) break;
+            if (past(half) > 0.0) {
+                out = half.p;
+            } else {
+                in = half;
+            }
+        }
+        if (aside(in) > asOne) return false;
+        at = in;
+        return true;
+    };
+    bool placed = put([&](const Ridge& on) { return outside(on); });
+    for (const bool onB : {false, true}) {
+        const Side& side = onB ? b_ : a_;
+        for (const Edge& e : side.edges()) {
+            if (placed || e.kind != Edge::Kind::Seam) continue;
+            placed = put([&](const Ridge& on) {
+                const Spot& spot = onB ? on.b : on.a;
+                const Vec2 uv = side.bring(
+                    spot.uv, e.alongV ? Vec2{e.value, spot.uv.y} : Vec2{spot.uv.x, e.value});
+                return ((e.alongV ? uv.x : uv.y) - e.value) *
+                       (e.alongV ? spot.d.du : spot.d.dv).length();
+            });
+        }
+    }
+    if (beside(known_, at.p)) return true;
+    found_.points.push_back(contacts.crossingAt(at));
+    // Each is traced from where it is clear of the other: at a box's edge near by one place may
+    // stand for both.
+    Known region{at.p, at.p, kBeside * tol};
+    std::array<std::optional<Ridge>, 2> clear;
+    for (const std::size_t way : {0u, 1u}) {
+        const double first = std::max(kClearStep * (hidden[way].p - at.p).length(), tol);
+        double step = way == 0 ? -first : first;
+        Ridge from = at;
+        for (Ridge to; next(from, step, to) && !(outside(to) > 0.0); from = to) {
+            if (aside(to) <= 2.0 * asOne) {
+                (way == 0 ? region.p : region.q) = to.p;
+            } else {
+                if (!through(to)) break;
+                clear[way] = to;
+                if (aside(to) > kClear * asOne) break;
+            }
+            step *= kPastGrowth;
+        }
+    }
+    known_.push_back(region);
+    for (const std::optional<Ridge>& place : clear) {
+        if (place) branchesBeside(*place);
+    }
+    return true;
+}
+
 void Valleys::branchesMeet(const Ridge& x, const Ridge& y) {
     const Contacts& contacts = tracer_.contacts();
     const double tol = a_.tolerance();
+    if (branchesTogether(x) || branchesTogether(y)) return;
     const double run = (y.p - x.p).length();
     // They cross where the separation turns at zero. A seam that runs through that place parts the
     // spine there: of an end that is on it, the slope is rounding.
@@ -339,7 +455,11 @@ void Valleys::branchesMeet(const Ridge& x, const Ridge& y) {
     const Ridge& nearest = toTurn(y) < toTurn(x) ? y : x;
     if ((x.slope < 0.0) != (y.slope < 0.0) || toTurn(nearest) <= tol) {
         const Critical c = contacts.onSpine(nearest, 2.0 * run + tol);
-        if (c.kind == Critical::Kind::Crossing) addPoint(c, kBeside * tol);
+        Ridge at;
+        if (c.kind == Critical::Kind::Crossing) {
+            if (contacts.ridge(c.a, c.b, c.p, x.along, at) && branchesTogether(at)) return;
+            addPoint(c, kBeside * tol);
+        }
     }
     // They turn into one where it passes zero, round a circle of its slope over its curvature.
     if ((x.h < 0.0) == (y.h < 0.0)) return;

@@ -14,6 +14,7 @@
 // the tolerance of one another. Which way it runs is its start's to say.
 
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <string>
 #include <utility>
@@ -55,7 +56,9 @@ struct Hub {
     math::Vec3 p;
     Spot a, b;
     std::vector<Ray> rays;
-    int point = -1;      ///< its index among the result's points; -1 for a pole passed through
+    int point = -1;  ///< its index among the result's points; -1 for a pole passed through
+    /// How many branches end at it, at the least and at the most, where that is to be so.
+    int fewest = 0, most = std::numeric_limits<int>::max();
     double slack = 0.0;  ///< how far a branch that ends at it may pass from it
     Ridge ridge;         ///< a pole's on a spine, whose two rays are the spine's two ways
 };
@@ -242,6 +245,8 @@ private:
     bool keep(Trace t);
     /// Leaves out the branches that are part of another.
     void dropCovered();
+    /// Says so where a hub has not the branches it is to have.
+    void countAtHubs();
     void trace(const Station& s, bool again = false);
     /// Whether all of a branch between two meetings with one seam is within the tolerance of it.
     bool onlyBeside(const End& end, const End& begin, const std::vector<Leg>& ahead,

@@ -1562,8 +1562,23 @@ void Tracer::dropCovered() {
     }
 }
 
+void Tracer::countAtHubs() {
+    for (const Hub& h : hubs_) {
+        int count = 0;
+        for (const Trace& t : traces_) {
+            count += h.point >= 0 && t.startPoint == h.point ? 1 : 0;
+            count += h.point >= 0 && t.endPoint == h.point ? 1 : 0;
+        }
+        if (count < h.fewest || count > h.most) {
+            addProblem(out_.problem,
+                       "the branches that meet at " + describePoint(h.p) + " cannot be told apart");
+        }
+    }
+}
+
 void Tracer::finish() {
     dropCovered();
+    countAtHubs();
     for (const Trace& t : traces_) {
         const Knots knots = knotsOf(t);
         const std::vector<Knot<Vec3>>& ps = knots.p;

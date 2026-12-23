@@ -37,6 +37,9 @@ constexpr double kReach = 1.0;
 constexpr double kBranchReach = 2.5;
 /// Two branches whose neck is narrower than this part of the tolerance cross.
 constexpr double kNeck = 0.5;
+/// Two branches that cross at an angle under twice this (as its tangent) leave the point nearly as
+/// one: what tells them apart beside it is how they bend.
+constexpr double kOneWay = 1e-2;
 /// What rounding leaves of a separation, in units of the last place of the coordinates.
 constexpr double kSeparationRounding = 64.0 * std::numeric_limits<double>::epsilon();
 /// Newton's steps, at most; it is quadratic from within the piece.
@@ -360,6 +363,12 @@ Critical Contacts::find(const Piece& a, const Piece& b) const {
     return classify(x, reach);
 }
 
+double Contacts::neck(double curvature) const {
+    const double across = kNeck * a_->tolerance();
+    return std::max(0.125 * std::abs(curvature) * across * across,
+                    kSeparationRounding * (1.0 + size_));
+}
+
 Critical Contacts::classify(const Height& x, double reach) const {
     Critical out;
     const Eigen e = eigen(x.xx, x.xy, x.yy);
@@ -369,7 +378,6 @@ Critical Contacts::classify(const Height& x, double reach) const {
     out.separation = x.h;
     out.least = std::abs(e.least);
     const auto way = [&](const Vec2& v) { return x.e[0] * v.x + x.e[1] * v.y; };
-    const double tol = a_->tolerance();
     const bool definite = (e.most > 0.0) == (e.least > 0.0);
     if (definite) {
         if (within(x.h)) {
@@ -381,8 +389,7 @@ Critical Contacts::classify(const Height& x, double reach) const {
             return out;
         }
     } else {
-        const double narrow = 0.125 * std::abs(e.least) * kNeck * kNeck * tol * tol;
-        if (std::abs(x.h) <= std::max(narrow, kSeparationRounding * (1.0 + size_))) {
+        if (std::abs(x.h) <= neck(e.least)) {
             // most cos^2 + least sin^2 = 0 along the branches.
             out.kind = Critical::Kind::Crossing;
             const double angle = std::atan(std::sqrt(-e.most / e.least));
@@ -518,6 +525,26 @@ Critical Contacts::onSpine(const Ridge& r, double reach) const {
         if (there) return classify(heightAt(at.a, at.b, at.along), reach);
     }
     return none;
+}
+
+bool Contacts::together(const Ridge& r) const {
+    return std::abs(r.h) <= neck(r.most) &&
+           std::abs(r.least) < kOneWay * kOneWay * std::abs(r.most);
+}
+
+Critical Contacts::crossingAt(const Ridge& r) const {
+    Critical out;
+    out.kind = Critical::Kind::Crossing;
+    out.a = r.a;
+    out.b = r.b;
+    out.p = r.p;
+    out.separation = r.h;
+    out.least = std::abs(r.least);
+    out.out = {r.along, r.along * -1.0, r.along, r.along * -1.0};
+    out.at = {0.0, 0.0, 0.0, 0.0};
+    out.ends = true;
+    out.together = true;
+    return out;
 }
 
 double Contacts::bendAcross(const Spot& a, const Spot& b, const Vec3& along) const {

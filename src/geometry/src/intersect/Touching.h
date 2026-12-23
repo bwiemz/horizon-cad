@@ -44,6 +44,9 @@ private:
     /// Adds the place between @p from and @p to on a piece of a touching where the surfaces change
     /// sides, and the cut it makes.
     void changesSides(const Trace& t, double from, double to, std::vector<Tracer::Cut>& cuts);
+    /// Of a spine two branches run along, so near one another at its place @p r that rounding hides
+    /// them: the point where they cross, if they do. False if not.
+    bool branchesTogether(const Ridge& r);
     void addPoint(const Critical& c, double radius);
     bool inBoxes(const Ridge& r) const;
     /// Whether the spine from @p front to @p back, @p length long and level all along, is the
