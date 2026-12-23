@@ -1524,21 +1524,27 @@ TEST(NurbsSurfaceTyped, ContinuedStopsWhereAWeightVanishes) {
 }
 
 TEST(NurbsSurfaceTest, LocateFindsTheNearest) {
-    // Strongly bent patches, with uneven weights and knots, and points on them, near them and far
-    // off, each against a dense look over the surface.
+    // Strongly bent patches, with uneven weights and knots, some creased where a knot is repeated,
+    // and points on them, near them and far off, each against a dense look over the surface.
     std::mt19937 rng(20261223);
     const auto uniform = [&](double lo, double hi) {
         return lo + (hi - lo) * (static_cast<double>(rng()) / 4294967296.0);
     };
+    bool creased = false;
     const auto knotsOf = [&](int n, int degree) {
         const auto ends = static_cast<std::size_t>(degree + 1);
         std::vector<double> knots(ends, 0.0);
         for (int i = degree + 1; i < n; ++i) knots.push_back(knots.back() + uniform(0.05, 1.0));
+        if (creased && degree > 1 && n > 2 * degree) {
+            const auto first = knots.begin() + degree + 1;
+            std::fill(first, first + degree, *first);
+        }
         knots.insert(knots.end(), ends, knots.back() + uniform(0.05, 1.0));
         return knots;
     };
-    for (int shape = 0; shape < 500; ++shape) {
+    for (int shape = 0; shape < 700; ++shape) {
         SCOPED_TRACE(shape);
+        creased = shape >= 500;
         const int p = 2 + static_cast<int>(rng() % 2);
         const int q = 1 + static_cast<int>(rng() % 3);
         const int n = p + 1 + static_cast<int>(rng() % 18);
@@ -1583,4 +1589,16 @@ TEST(NurbsSurfaceTest, LocateFindsTheNearest) {
                 << "point " << k;
         }
     }
+}
+
+TEST(NurbsSurfaceTest, LocateFindsTheNearerOfTwoAcrossThePatch) {
+    // Two places the distance comes to rest at, one across the patch from the other: along u and
+    // along v alone it bends up all over, and only the two together say that there is another. The
+    // look over the patch ends at the one that is half a unit farther.
+    const NurbsSurface patch({{{-10, 10, 9}, {6, -1, -4}, {-2, -1, 8}},  //
+                              {{8, -4, -2}, {-3, -3, 9}, {-9, 0, -10}}},
+                             {{1, 1, 1}, {1, 1, 1}}, {0, 0, 1, 1}, {0, 0, 0, 1, 1, 1}, 1, 2);
+    const Vec3 point(-7.0, -1.25, -3.75);
+    const auto [u, v] = patch.locate(point);
+    EXPECT_NEAR((patch.evaluate(u, v) - point).length(), 0.50171528149950, 1e-9);
 }

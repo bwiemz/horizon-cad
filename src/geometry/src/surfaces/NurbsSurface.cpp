@@ -644,9 +644,9 @@ std::pair<double, double> NurbsSurface::locate(const math::Vec3& point) const {
     // Where that is no point of the surface, or not all but one, a part that turns sharply between
     // the grid's places, or a second one nearer than theirs, may be nearer still.
     const double found = std::sqrt(bestDistance);
-    const math::Vec3 across = grid.max() - grid.min();
-    if (found <= kOnIt * across.length()) return best;
-    const auto nearer = nearerThan(point, best, found);
+    const double onIt = kOnIt * (grid.max() - grid.min()).length();
+    if (found <= onIt) return best;
+    const auto nearer = nearerThan(point, best, found, onIt);
     const double by = found - (pointAt(nearer.first, nearer.second) - point).length();
     return by > kNoNearer * found ? nearer : best;
 }

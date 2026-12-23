@@ -292,10 +292,11 @@ private:
 
     /// The (u, v) of the nearest point of the surface to @p point, or @p best, which is @p least
     /// from it, where none is nearer. By halving the surface's parts, the likeliest first, until
-    /// the control points of each show that none is nearer by more than a millionth of the
-    /// distance; bounded, where half the surface is as near as another (a ball's from its centre).
+    /// one is found within @p onIt, or the control points of each part show that none is nearer by
+    /// more than a millionth of the distance; bounded, where half the surface is as near as another
+    /// (a ball's from its centre).
     std::pair<double, double> nearerThan(const math::Vec3& point, std::pair<double, double> best,
-                                         double least) const;
+                                         double least, double onIt) const;
 
     std::vector<std::vector<math::Vec3>> m_controlPoints;  // [row_u][col_v]
     std::vector<std::vector<double>> m_weights;            // same layout

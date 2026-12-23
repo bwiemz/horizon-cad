@@ -5,11 +5,15 @@
 // round it. No point of a part is nearer than the box of its control points, nor than the plane
 // square to the way to it that all of them lie beyond. The plane is what makes this quick: where
 // a part faces the point, the hull is thinner than the part is wide by the square of its width.
+//
+// Neither tells the nearest point found from the ones beside it but in parts far smaller than it is
+// off the surface. There the square of the distance does (isLowestIn), which is a polynomial over
+// the square of the weight.
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <queue>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -41,7 +45,7 @@ struct Part {
     double atLeast = 0.0;    // no point of it is nearer
     std::size_t number = 0;  // which of two as likely is looked at first
 
-    bool operator<(const Part& other) const {  // a queue's first is its greatest
+    bool operator<(const Part& other) const {  // a heap's first is its greatest
         if (atLeast != other.atLeast) return atLeast > other.atLeast;
         return number > other.number;
     }
@@ -100,10 +104,10 @@ std::vector<Weighted> bezierOver(const std::vector<double>& knots, std::size_t k
 }
 
 /// The two halves of @p part, along u or v.
-std::pair<Part, Part> halvesOf(const Part& part, bool alongV, std::size_t p, std::size_t q) {
-    Part first = part;
-    Part second = part;
+std::pair<Part, Part> halvesOf(Part&& part, bool alongV, std::size_t p, std::size_t q) {
     const double middle = alongV ? 0.5 * (part.v0 + part.v1) : 0.5 * (part.u0 + part.u1);
+    Part first = part;
+    Part second = std::move(part);
     (alongV ? first.v1 : first.u1) = middle;
     (alongV ? second.v0 : second.u0) = middle;
     const std::size_t lines = alongV ? p + 1 : q + 1;
@@ -121,6 +125,105 @@ std::pair<Part, Part> halvesOf(const Part& part, bool alongV, std::size_t p, std
         }
     }
     return {std::move(first), std::move(second)};
+}
+
+/// The binomial coefficients of @p n.
+std::vector<double> binomials(std::size_t n) {
+    std::vector<double> c(n + 1, 1.0);
+    for (std::size_t k = 1; k <= n; ++k) {
+        c[k] = c[k - 1] * static_cast<double>(n + 1 - k) / static_cast<double>(k);
+    }
+    return c;
+}
+
+/// The value and the slope at @p t, from 0 to 1, of the polynomial with the Bernstein coefficients
+/// @p c, two or more.
+std::pair<double, double> valueAndSlope(std::vector<double> c, double t) {
+    const std::size_t degree = c.size() - 1;
+    for (std::size_t r = degree; r > 1; --r) {
+        for (std::size_t k = 0; k < r; ++k) c[k] = c[k] * (1.0 - t) + c[k + 1] * t;
+    }
+    return {c[0] * (1.0 - t) + c[1] * t, static_cast<double>(degree) * (c[1] - c[0])};
+}
+
+/// Whether no point of the surface over @p part is nearer @p point than the one at @p found, in it,
+/// which is @p least from it, but by less than @p slack of that. The surface being A / w, g =
+/// |A - w point|^2 - (least w)^2 is below nothing where it is nearer: where g bends up every way
+/// over the part it is nowhere lower than its slope at @p found lets it fall, which is nothing
+/// where the distance comes to rest there. Its second differences, from its Bernstein coefficients
+/// of twice the degrees, bound how it bends. False says only that they do not show it.
+bool isLowestIn(const Part& part, const Vec3& point, std::pair<double, double> found, double least,
+                double slack, std::size_t p, std::size_t q) {
+    const std::vector<double> inU = binomials(p);
+    const std::vector<double> inV = binomials(q);
+    const std::vector<double> inUU = binomials(2 * p);
+    const std::vector<double> inVV = binomials(2 * q);
+    std::vector<std::vector<double>> g(2 * p + 1, std::vector<double>(2 * q + 1, 0.0));
+    std::vector<Vec3> off;
+    off.reserve(part.net.size());
+    double largest = 0.0;
+    double lightest = std::numeric_limits<double>::infinity();
+    for (const Weighted& c : part.net) {
+        off.push_back(c.at - point * c.weight);
+        largest = std::max(largest, off.back().lengthSquared());
+        lightest = std::min(lightest, c.weight);
+    }
+    for (std::size_t a = 0; a < off.size(); ++a) {
+        const std::size_t i = a / (q + 1);
+        const std::size_t j = a % (q + 1);
+        for (std::size_t b = a; b < off.size(); ++b) {
+            const std::size_t k = b / (q + 1);
+            const std::size_t l = b % (q + 1);
+            const double both =
+                off[a].dot(off[b]) - least * least * part.net[a].weight * part.net[b].weight;
+            g[i + k][j + l] += (a == b ? 1.0 : 2.0) * both * inU[i] * inU[k] / inUU[i + k] *
+                               inV[j] * inV[l] / inVV[j + l];
+        }
+    }
+    // The least it bends along u and along v, and the most it twists, to rounding, over the part
+    // from 0 to 1 each way.
+    const double rounding = 64.0 * std::numeric_limits<double>::epsilon() * largest;
+    double bendU = std::numeric_limits<double>::infinity();
+    double bendV = bendU;
+    double twist = 0.0;
+    for (std::size_t i = 0; i <= 2 * p; ++i) {
+        for (std::size_t j = 0; j <= 2 * q; ++j) {
+            if (i >= 2) bendU = std::min(bendU, g[i][j] - 2.0 * g[i - 1][j] + g[i - 2][j]);
+            if (j >= 2) bendV = std::min(bendV, g[i][j] - 2.0 * g[i][j - 1] + g[i][j - 2]);
+            if (i >= 1 && j >= 1) {
+                twist = std::max(twist,
+                                 std::fabs(g[i][j] - g[i - 1][j] - g[i][j - 1] + g[i - 1][j - 1]));
+            }
+        }
+    }
+    const auto m = static_cast<double>(2 * p);
+    const auto n = static_cast<double>(2 * q);
+    bendU = m * (m - 1.0) * (bendU - rounding);
+    bendV = n * (n - 1.0) * (bendV - rounding);
+    twist = m * n * (twist + rounding);
+    const double both = bendU * bendV - twist * twist;
+    if (!(bendU > 0.0) || !(bendV > 0.0) || !(both > 0.0)) return false;
+    const double s = (found.first - part.u0) / (part.u1 - part.u0);
+    const double t = (found.second - part.v0) / (part.v1 - part.v0);
+    std::vector<double> values;
+    std::vector<double> slopes;
+    values.reserve(g.size());
+    slopes.reserve(g.size());
+    for (const std::vector<double>& row : g) {
+        const auto [value, slope] = valueAndSlope(row, t);
+        values.push_back(value);
+        slopes.push_back(slope);
+    }
+    const auto [here, slopeU] = valueAndSlope(std::move(values), s);
+    const double slopeV = valueAndSlope(std::move(slopes), s).first;
+    // How far the slope one way lets it fall: no farther than there is room for in the part, nor
+    // than half of what it bends by at least that way, whatever it does the other, leaves it.
+    const auto falls = [both](double slope, double from, double otherBend) {
+        const double room = slope > 0.0 ? from : 1.0 - from;
+        return std::min(std::fabs(slope) * room, slope * slope * otherBend / both);
+    };
+    const double lowest = here - falls(slopeU, s, bendV) - falls(slopeV, t, bendU) - rounding;
+    return lowest >= -2.0 * slack * least * least * lightest * lightest;
 }
 
 /// The longest row of @p net's control polygon along v, or along u.
@@ -214,24 +317,28 @@ std::pair<double, double> NurbsSurface::downTo(const math::Vec3& point, double u
 }
 
 std::pair<double, double> NurbsSurface::nearerThan(const math::Vec3& point,
-                                                   std::pair<double, double> best,
-                                                   double least) const {
+                                                   std::pair<double, double> best, double least,
+                                                   double onIt) const {
     constexpr std::size_t kMostParts = 4096;
     constexpr double kNoNearer = 1e-6;  // of the distance: a part that much nearer is looked at
     const auto p = static_cast<std::size_t>(m_degreeU);
     const auto q = static_cast<std::size_t>(m_degreeV);
-    const auto near = [&](double atLeast) { return atLeast < (1.0 - kNoNearer) * least; };
+    const auto near = [&](double atLeast) {
+        return least > onIt && atLeast < (1.0 - kNoNearer) * least;
+    };
     const auto settle = [&](double u, double v) {
         best = downTo(point, u, v);
         least = (evaluate(best.first, best.second) - point).length();
     };
     settle(best.first, best.second);
-    std::priority_queue<Part> parts;
+    std::vector<Part> parts;  // a heap, the likeliest first
     std::size_t made = 0;
     const auto add = [&](Part part) {
         part.atLeast = std::max(part.atLeast, leastFrom(point, part.net));
         part.number = made++;
-        if (near(part.atLeast)) parts.push(std::move(part));
+        if (!near(part.atLeast)) return;
+        parts.push_back(std::move(part));
+        std::push_heap(parts.begin(), parts.end());
     };
     // First by the boxes of the surface's own control points, each row's over each span in v and
     // then the rows of each span in u, then by the hull of each part's Bezier ones.
@@ -276,9 +383,13 @@ std::pair<double, double> NurbsSurface::nearerThan(const math::Vec3& point,
             add(std::move(part));
         }
     }
-    while (!parts.empty() && near(parts.top().atLeast) && made < kMostParts) {
-        const Part part = parts.top();
-        parts.pop();
+    while (!parts.empty() && near(parts.front().atLeast) && made < kMostParts) {
+        std::pop_heap(parts.begin(), parts.end());
+        Part part = std::move(parts.back());
+        parts.pop_back();
+        const bool holdsBest = part.u0 <= best.first && best.first <= part.u1 &&
+                               part.v0 <= best.second && best.second <= part.v1;
+        if (holdsBest && isLowestIn(part, point, best, least, kNoNearer, p, q)) continue;
         const double u = 0.5 * (part.u0 + part.u1);
         const double v = 0.5 * (part.v0 + part.v1);
         if ((evaluate(u, v) - point).length() < least) {
@@ -286,7 +397,7 @@ std::pair<double, double> NurbsSurface::nearerThan(const math::Vec3& point,
             if (!near(part.atLeast)) continue;
         }
         const bool alongV = longest(part.net, true, p, q) > longest(part.net, false, p, q);
-        auto [first, second] = halvesOf(part, alongV, p, q);
+        auto [first, second] = halvesOf(std::move(part), alongV, p, q);
         add(std::move(first));
         add(std::move(second));
     }
