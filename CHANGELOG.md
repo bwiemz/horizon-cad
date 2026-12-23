@@ -19,6 +19,12 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **A plate extruded with a hole in its sketch can be chamfered again.** Any
+  chamfer of such a part failed with "Chamfer produced non-manifold topology"
+  since extrusions became exact: the chamfer left the holes out of the faces
+  it rewrote. A chamfer also keeps what its other faces are now, so a round
+  hole elsewhere on the part still measures as round, has an axis to mate to
+  and is written to STEP as one bore, not as 32 flats.
 - **A file with an absurdly large coordinate is read the same everywhere.** A
   point more than some 10¹² mm out, as a damaged STEP file can hold, overflowed
   the count that corners are joined by, and what came of it was up to the

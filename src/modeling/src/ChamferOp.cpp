@@ -346,62 +346,74 @@ static ChamferResult chamferImpl(const Solid& inputSolid, const std::vector<Topo
         // Chamfers cut a face's corners inside its own plane, so every
         // original face keeps its carrier — only its boundary changes.
         fd.surface = face.surface;
+        fd.analyticSurface = face.analyticSurface;
 
-        HalfEdge* start = face.outerLoop->halfEdge;
-        HalfEdge* cur = start;
-        do {
-            Vertex* v = cur->origin;
-            auto it = vertexChamfers.find(v->id);
-            if (it == vertexChamfers.end()) {
-                fd.points.push_back(v->point);
-                cur = cur->next;
-                continue;
-            }
-
-            // The corner wedge, listed in loop order: in from the previous
-            // vertex, through v, out toward the next.
-            const Vec3 prevP = cur->prev->origin->point;
-            const Vec3 nextP = cur->next->origin->point;
-            Vec3 dirIn = prevP - v->point;
-            Vec3 dirOut = nextP - v->point;
-            const double lenIn = dirIn.length();
-            const double lenOut = dirOut.length();
-            if (lenIn < 1e-12 || lenOut < 1e-12) {
-                fd.points.push_back(v->point);
-                cur = cur->next;
-                continue;
-            }
-            const double reach = 64.0 * maxOffset;
-            dirIn = dirIn * (reach / lenIn);
-            dirOut = dirOut * (reach / lenOut);
-
-            std::vector<Vec3> wedge = {v->point + dirIn, v->point, v->point + dirOut};
-            for (size_t ci : it->second) {
-                wedge = clipToHalfSpace(wedge, chamferEdges[ci].planePoint,
-                                        chamferEdges[ci].planeNormal, clipEps);
-                if (wedge.size() < 3) {
-                    break;
+        // Each loop rewritten the same way: the outline, then each hole.
+        const auto rewrite = [&](const HalfEdge* start, std::vector<Vec3>& points) {
+            const HalfEdge* cur = start;
+            do {
+                const Vertex* v = cur->origin;
+                auto it = vertexChamfers.find(v->id);
+                if (it == vertexChamfers.end()) {
+                    points.push_back(v->point);
+                    cur = cur->next;
+                    continue;
                 }
-            }
 
-            // Keep the points near the apex; the rest are the wedge's own
-            // far boundary, which stands in for the untouched face beyond
-            // this corner.
-            const double nearRadius = reach * 0.5;
-            bool emitted = false;
-            for (const auto& p : wedge) {
-                if (p.distanceTo(v->point) <= nearRadius) {
-                    fd.points.push_back(p);
-                    emitted = true;
+                // The corner wedge, listed in loop order: in from the previous
+                // vertex, through v, out toward the next.
+                const Vec3 prevP = cur->prev->origin->point;
+                const Vec3 nextP = cur->next->origin->point;
+                Vec3 dirIn = prevP - v->point;
+                Vec3 dirOut = nextP - v->point;
+                const double lenIn = dirIn.length();
+                const double lenOut = dirOut.length();
+                if (lenIn < 1e-12 || lenOut < 1e-12) {
+                    points.push_back(v->point);
+                    cur = cur->next;
+                    continue;
                 }
-            }
-            if (!emitted) {
-                // Over-chamfered past this corner: nothing of it survives.
-                // Leave the vertex out; the geometric gate below reports the
-                // damage rather than this loop guessing at a repair.
-            }
-            cur = cur->next;
-        } while (cur != start);
+                const double reach = 64.0 * maxOffset;
+                dirIn = dirIn * (reach / lenIn);
+                dirOut = dirOut * (reach / lenOut);
+
+                std::vector<Vec3> wedge = {v->point + dirIn, v->point, v->point + dirOut};
+                for (size_t ci : it->second) {
+                    wedge = clipToHalfSpace(wedge, chamferEdges[ci].planePoint,
+                                            chamferEdges[ci].planeNormal, clipEps);
+                    if (wedge.size() < 3) {
+                        break;
+                    }
+                }
+
+                // Keep the points near the apex; the rest are the wedge's own
+                // far boundary, which stands in for the untouched face beyond
+                // this corner.
+                const double nearRadius = reach * 0.5;
+                bool emitted = false;
+                for (const auto& p : wedge) {
+                    if (p.distanceTo(v->point) <= nearRadius) {
+                        points.push_back(p);
+                        emitted = true;
+                    }
+                }
+                if (!emitted) {
+                    // Over-chamfered past this corner: nothing of it survives.
+                    // Leave the vertex out; the geometric gate below reports the
+                    // damage rather than this loop guessing at a repair.
+                }
+                cur = cur->next;
+            } while (cur != start);
+        };
+        rewrite(face.outerLoop->halfEdge, fd.points);
+        // Its holes go with it (a plate extruded with a hole in its profile): left out, their
+        // walls had no face to meet at the rim. One a chamfer runs into crosses the outline or
+        // lies outside it, which the geometric gate below refuses.
+        for (const Wire* inner : face.innerLoops) {
+            std::vector<Vec3> hole;
+            if (inner != nullptr && inner->halfEdge != nullptr) rewrite(inner->halfEdge, hole);
+            if (hole.size() >= 3) fd.holes.push_back(std::move(hole));
+        }
 
         if (fd.points.size() >= 3) {
             sewFaces.push_back(std::move(fd));

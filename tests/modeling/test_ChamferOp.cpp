@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/math/Constants.h"
@@ -580,4 +581,169 @@ TEST(ChamferOpTest, AChamferMeetsAnObliqueEndFace) {
     // The triangle's area 1/2, its first moment in a: 1/6.
     EXPECT_NEAR(500.0 - MassPropertiesCalculator::compute(*result.solid).volume,
                 0.5 * 10.0 * std::sqrt(2.0) - 2.0 / 6.0, 1e-9);
+}
+
+// ---------------------------------------------------------------------------
+// Faces with holes
+// ---------------------------------------------------------------------------
+
+namespace {
+
+using hz::math::Vec2;
+using hz::math::Vec3;
+using Profile = std::vector<std::shared_ptr<hz::draft::DraftEntity>>;
+
+/// A plate 40 by 30 and 10 thick with @p holes in its profile, built as the application builds
+/// it: its caps are single faces with holes in them.
+std::unique_ptr<hz::topo::Solid> plateWith(const std::vector<Profile>& holes) {
+    Profile profile = loopOf({{0, 0}, {40, 0}, {40, 30}, {0, 30}});
+    for (const auto& hole : holes) profile.insert(profile.end(), hole.begin(), hole.end());
+    std::string reason;
+    auto plate =
+        hz::model::Extrude::execute(profile, hz::draft::SketchPlane(), Vec3(0, 0, 1), 10.0, "plate",
+                                    32, 0.0, &reason, hz::model::NamingScheme::Stable);
+    EXPECT_NE(plate, nullptr) << reason;
+    return plate;
+}
+
+Profile circle(Vec2 centre, double radius) {
+    return {std::make_shared<hz::draft::DraftCircle>(centre, radius)};
+}
+
+/// The edge from @p a to @p b, either way round.
+TopologyID edgeBetween(const hz::topo::Solid& solid, const Vec3& a, const Vec3& b) {
+    for (const auto& e : solid.edges()) {
+        const Vec3 p = e.halfEdge->origin->point;
+        const Vec3 q = e.halfEdge->twin->origin->point;
+        if ((p.distanceTo(a) < 1e-9 && q.distanceTo(b) < 1e-9) ||
+            (p.distanceTo(b) < 1e-9 && q.distanceTo(a) < 1e-9)) {
+            return e.topoId;
+        }
+    }
+    ADD_FAILURE() << "no such edge";
+    return {};
+}
+
+std::size_t holesIn(const hz::topo::Solid& solid) {
+    std::size_t holes = 0;
+    for (const auto& face : solid.faces()) holes += face.innerLoops.size();
+    return holes;
+}
+
+/// @p edges of @p plate chamfered by @p distance: sound, @p genus holes through it, its caps'
+/// holes all there, and @p change more (or less) volume than before.
+void expectChamfered(const hz::topo::Solid& plate, const std::vector<TopologyID>& edges,
+                     double distance, int genus, double change) {
+    auto result = ChamferOp::executeEqual(plate, edges, distance, "c");
+    ASSERT_NE(result.solid, nullptr) << result.errorMessage;
+    EXPECT_TRUE(result.solid->isValid()) << result.solid->validationReport();
+    EXPECT_TRUE(hz::topo::GeometryValidator::isGeometricallyValid(*result.solid))
+        << hz::topo::GeometryValidator::report(*result.solid);
+    EXPECT_EQ(result.solid->genus(), genus);
+    EXPECT_EQ(holesIn(*result.solid), holesIn(plate));
+    EXPECT_NEAR(MassPropertiesCalculator::compute(*result.solid).volume -
+                    MassPropertiesCalculator::compute(plate).volume,
+                change, 1e-8);
+}
+
+}  // namespace
+
+// A plate extruded with a hole in its profile: its caps are faces with holes since stage 3 of the
+// exact kernel (they were cut in two before), and the chamfer left the holes out, so every
+// chamfer of such a plate failed as "non-manifold topology".
+TEST(ChamferOpTest, AHoledPlatesEdgesChamfer) {
+    const auto plate = plateWith({circle({20, 15}, 5.0)});
+    ASSERT_NE(plate, nullptr);
+    ASSERT_EQ(holesIn(*plate), 2u);
+    const TopologyID front = edgeBetween(*plate, {0, 0, 10}, {40, 0, 10});
+    const TopologyID right = edgeBetween(*plate, {40, 0, 10}, {40, 30, 10});
+    const TopologyID back = edgeBetween(*plate, {40, 30, 10}, {0, 30, 10});
+    const TopologyID left = edgeBetween(*plate, {0, 30, 10}, {0, 0, 10});
+    const TopologyID corner = edgeBetween(*plate, {0, 0, 0}, {0, 0, 10});
+    expectChamfered(*plate, {front}, 1.0, 1, -0.5 * 40.0);
+    expectChamfered(*plate, {corner}, 2.0, 1, -2.0 * 10.0);
+    // All round the top: the triangle swept along each side, less a pyramid of d^3 / 3 at each
+    // corner that two sides both count.
+    expectChamfered(*plate, {front, right, back, left}, 1.0, 1, -0.5 * 140.0 + 4.0 / 3.0);
+}
+
+TEST(ChamferOpTest, AFaceKeepsEveryHole) {
+    const auto plate = plateWith({circle({10, 15}, 3.0), circle({20, 15}, 4.0),
+                                  loopOf({{28, 12}, {34, 12}, {34, 18}, {28, 18}})});
+    ASSERT_NE(plate, nullptr);
+    ASSERT_EQ(holesIn(*plate), 6u);
+    expectChamfered(*plate, {edgeBetween(*plate, {0, 0, 10}, {40, 0, 10})}, 1.5, 3, -1.125 * 40.0);
+}
+
+// The facets of a bore a chamfer does not touch still say which cylinder they are of, so the
+// part is measured, mated and exported as designed.
+TEST(ChamferOpTest, FacesKeepTheSurfaceTheyAreOf) {
+    const auto plate = plateWith({circle({20, 15}, 5.0)});
+    ASSERT_NE(plate, nullptr);
+    const auto result =
+        ChamferOp::executeEqual(*plate, {edgeBetween(*plate, {0, 0, 10}, {40, 0, 10})}, 1.0, "c");
+    ASSERT_NE(result.solid, nullptr) << result.errorMessage;
+    std::size_t round = 0;
+    for (const auto& face : result.solid->faces()) round += face.analyticSurface ? 1 : 0;
+    EXPECT_EQ(round, 32u);
+    const auto ideal = MassPropertiesCalculator::computeIdeal(*result.solid);
+    EXPECT_TRUE(ideal.onIdealSurfaces);
+    EXPECT_NEAR(ideal.properties.volume, 12000.0 - 250.0 * kPi - 20.0, 1e-6);
+}
+
+// The corners of a square hole, which the caps' holes turn at: each chamfer adds material.
+TEST(ChamferOpTest, AHolesOwnCornersChamfer) {
+    const auto plate = plateWith({loopOf({{15, 10}, {25, 10}, {25, 20}, {15, 20}})});
+    ASSERT_NE(plate, nullptr);
+    const std::vector<TopologyID> corners = {
+        edgeBetween(*plate, {15, 10, 0}, {15, 10, 10}),
+        edgeBetween(*plate, {25, 10, 0}, {25, 10, 10}),
+        edgeBetween(*plate, {25, 20, 0}, {25, 20, 10}),
+        edgeBetween(*plate, {15, 20, 0}, {15, 20, 10}),
+    };
+    expectChamfered(*plate, {corners[0]}, 2.0, 1, 2.0 * 10.0);
+    expectChamfered(*plate, corners, 2.0, 1, 4.0 * 2.0 * 10.0);
+}
+
+// A chamfer as wide as the land beside the hole, or wider, would cut into the bore: refused, not
+// built with the hole left out or hanging over the edge.
+TEST(ChamferOpTest, AChamferThatRunsIntoAHoleIsRefused) {
+    const auto plate = plateWith({loopOf({{10, 3}, {30, 3}, {30, 15}, {10, 15}})});
+    ASSERT_NE(plate, nullptr);
+    const TopologyID front = edgeBetween(*plate, {0, 0, 10}, {40, 0, 10});
+    expectChamfered(*plate, {front}, 2.9, 1, -0.5 * 2.9 * 2.9 * 40.0);
+    for (const double distance : {3.0, 3.1, 9.0}) {
+        SCOPED_TRACE(distance);
+        const auto result = ChamferOp::executeEqual(*plate, {front}, distance, "c");
+        EXPECT_EQ(result.solid, nullptr);
+        EXPECT_FALSE(result.errorMessage.empty());
+    }
+}
+
+// A hole's rim, where the material wraps round each corner between two chamfers, is refused as it
+// was before the caps had holes.
+TEST(ChamferOpTest, AHolesRimIsRefused) {
+    const auto square = plateWith({loopOf({{15, 10}, {25, 10}, {25, 20}, {15, 20}})});
+    ASSERT_NE(square, nullptr);
+    const std::vector<TopologyID> rim = {edgeBetween(*square, {15, 10, 10}, {25, 10, 10}),
+                                         edgeBetween(*square, {25, 10, 10}, {25, 20, 10}),
+                                         edgeBetween(*square, {25, 20, 10}, {15, 20, 10}),
+                                         edgeBetween(*square, {15, 20, 10}, {15, 10, 10})};
+    EXPECT_EQ(ChamferOp::executeEqual(*square, rim, 1.0, "c").solid, nullptr);
+    EXPECT_EQ(ChamferOp::executeEqual(*square, {rim[0]}, 1.0, "c").solid, nullptr);
+
+    const auto round = plateWith({circle({20, 15}, 5.0)});
+    ASSERT_NE(round, nullptr);
+    std::vector<TopologyID> circleRim;
+    for (const auto& e : round->edges()) {
+        const Vec3 p = e.halfEdge->origin->point;
+        const Vec3 q = e.halfEdge->twin->origin->point;
+        const auto onRim = [](const Vec3& at) {
+            return std::abs(at.z - 10.0) < 1e-9 &&
+                   std::abs(std::hypot(at.x - 20.0, at.y - 15.0) - 5.0) < 1e-9;
+        };
+        if (onRim(p) && onRim(q)) circleRim.push_back(e.topoId);
+    }
+    ASSERT_EQ(circleRim.size(), 32u);
+    EXPECT_EQ(ChamferOp::executeEqual(*round, circleRim, 1.0, "c").solid, nullptr);
 }
