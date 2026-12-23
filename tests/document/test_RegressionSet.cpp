@@ -24,7 +24,9 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
+#include "horizon/topology/Solid.h"
 
 using hz::doc::Document;
 using hz::doc::DocumentType;
@@ -176,4 +178,44 @@ TEST(RegressionSet, ACuspAtAPoleIsShownFromItsFacets) {
     const auto clear = revolved(apple(0.86), 2 * kPi, hz::model::NamingScheme::Stable);
     ASSERT_TRUE(clear->built) << clear->part.lastBuildMessage();
     EXPECT_NE(clear->part.exactSolid(), nullptr) << clear->part.exactNote();
+}
+
+// Not refused, and lost for a while: a plate extruded with a hole in its profile, an outer edge of
+// it chamfered. Its caps are faces with holes in them since stage 3, where master cut each in two,
+// and the chamfer left the holes out: "Chamfer produced non-manifold topology".
+TEST(RegressionSet, AHoledExtrusionChamfersAsOnMaster) {
+    for (const auto naming :
+         {hz::model::NamingScheme::FromGeometry, hz::model::NamingScheme::Stable}) {
+        SCOPED_TRACE(naming == hz::model::NamingScheme::Stable ? "exact" : "master's");
+        Document part;
+        part.setType(DocumentType::Part);
+        auto sketch = std::make_shared<hz::doc::Sketch>();
+        for (const auto& entity : rectangle(0, 0, 40, 30)) sketch->addEntity(entity);
+        sketch->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(20, 15), 5.0));
+        part.addSketch(sketch);
+        auto extrude = std::make_unique<hz::doc::ExtrudeFeature>(sketch, Vec3(0, 0, 1), 10.0);
+        extrude->setNaming(naming);
+        part.featureTree().addFeature(std::move(extrude));
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        const double before = hz::model::MassPropertiesCalculator::compute(*part.solid()).volume;
+
+        // The top edge at the front, by its name.
+        std::vector<hz::topo::TopologyID> front;
+        for (const auto& e : part.solid()->edges()) {
+            const Vec3 a = e.halfEdge->origin->point;
+            const Vec3 b = e.halfEdge->twin->origin->point;
+            if (std::abs(a.y) < 1e-9 && std::abs(b.y) < 1e-9 && std::abs(a.z - 10) < 1e-9 &&
+                std::abs(b.z - 10) < 1e-9) {
+                front.push_back(e.topoId);
+            }
+        }
+        ASSERT_EQ(front.size(), 1u);
+        auto chamfer = std::make_unique<hz::doc::ChamferFeature>(front, 1.0);
+        chamfer->setNaming(naming);
+        part.featureTree().addFeature(std::move(chamfer));
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume,
+                    before - 20.0, 1e-8);
+        EXPECT_EQ(part.solid()->genus(), 1) << "the hole is still there";
+    }
 }
