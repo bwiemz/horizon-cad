@@ -433,7 +433,8 @@ TEST(IntersectTouching, StopsWhenCancelled) {
     const auto done = std::chrono::steady_clock::now();
     other.join();
     EXPECT_EQ(stopped.problem, "cancelled");
-#if HZ_TIME_LIMITS
-    EXPECT_LT(std::chrono::duration<double>(done - told).count(), 0.5 * HZ_UNOPTIMIZED_SLOWDOWN);
-#endif
+    if (HZ_TIME_LIMITS) {
+        EXPECT_LT(std::chrono::duration<double>(done - told).count(),
+                  0.5 * HZ_UNOPTIMIZED_SLOWDOWN);
+    }
 }
