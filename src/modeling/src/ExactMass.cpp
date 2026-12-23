@@ -61,11 +61,13 @@ using Terms = std::array<double, kTerms>;
 constexpr double kRelativeAccuracy = 1e-11;
 constexpr double kFinestAccuracy = 1e-13;
 
-/// An edge's march: the points of its exact curve put on the face's surface, one after another,
-/// from which each quadrature point's Newton step starts. Twice as many as its fitted pcurve has
-/// spans, within these.
+/// An edge's march: points along its course on the face's surface, from which each quadrature
+/// point's Newton step starts. Each of its fitted pcurve's spans in two or more, at least so many
+/// points in all; of a pcurve with more spans than so many, every second, third... knot is taken.
 constexpr int kFewestMarchSteps = 16;
-constexpr int kMostMarchSteps = 256;
+constexpr std::size_t kMostMarchSpans = 4096;
+/// Newton steps finding the point of an edge nearest one of its pcurve's: from the last, a few do.
+constexpr int kNearestSteps = 20;
 /// Newton steps putting one point of an edge on its surface; it converges in two or three from
 /// the march, and a point that has not settled by then is no nearer for more.
 constexpr int kInversionSteps = 12;
@@ -385,6 +387,12 @@ struct Span {
     double worst = 0.0;
 };
 
+/// A point of an edge's course on the surface.
+struct Marched {
+    double t = 0.0;  ///< the edge's own parameter there
+    Vec2 uv;
+};
+
 /// A piece of a loop's boundary in unwrapped (u, v): a pcurve moved by its shift, or a straight
 /// jump between two pcurves' ends.
 struct Stretch {
@@ -397,9 +405,9 @@ struct Stretch {
     /// point put on the surface (Newton, from the march's (u, v) at that parameter).
     const geo::Curve3* edge = nullptr;
     const topo::Edge* edgeOf = nullptr;  ///< the topological edge whose curve that is
-    double t0 = 0.0;  ///< the march: from the edge's parameter t0 to t1, evenly, its points'
-    double t1 = 0.0;  ///< (u, v) on the surface
-    std::vector<Vec2> march;
+    double t0 = 0.0;                     ///< the edge's parameters it runs between
+    double t1 = 0.0;
+    std::vector<Marched> march;  ///< from t0 to t1
 };
 
 /// The boundary integral of one exact face.
@@ -419,7 +427,9 @@ public:
           size_(size),
           accuracy_(accuracy),
           cancelled_(cancelled),
-          coarse_(coarse) {}
+          coarse_(coarse),
+          wideU_(widthOf(face.exactSurface->uRange())),
+          wideV_(widthOf(face.exactSurface->vRange())) {}
 
     FaceResult run() {
         FaceResult result;
@@ -430,6 +440,8 @@ public:
     }
 
 private:
+    static double widthOf(const geo::Interval& range) { return range.max - range.min; }
+
     /// Picks the inner direction and its rule: along u, except on a cylinder or a cone, whose
     /// integrands are polynomials along the axis, and on a B-spline whose v has the lower
     /// degree.
@@ -599,8 +611,8 @@ private:
                     problem = why_;
                     return false;
                 }
-                starts.back() = stretch.march.front();
-                ends.back() = stretch.march.back();
+                starts.back() = stretch.march.front().uv;
+                ends.back() = stretch.march.back().uv;
                 if (!addSpans(stretch, stretch.t0, stretch.t1, problem)) return false;
             } else if (!addSpans(stretch, h.pcurveStart, h.pcurveEnd, problem)) {
                 return false;
@@ -659,8 +671,11 @@ private:
     }
 
     /// @p h's edge's exact curve as @p s: the parameters it runs between along @p h, and its march
-    /// on the surface, started from the pcurve's own point at each step and from the march's last
-    /// step, whichever is nearer. False (and why_) where its curve is not finite.
+    /// on the surface. That is the pcurve's own points, at its knots and halfway between, each with
+    /// the edge's parameter nearest it: they stand close together wherever the edge's course turns
+    /// sharply in (u, v), as beside a pole, however the two curves are parametrised. The first and
+    /// the last are the edge's ends, put on the surface. False (and why_) where its curve is not
+    /// finite.
     bool marchAlong(const HalfEdge& h, Stretch& s) {
         const topo::Edge& e = *h.edge;
         const bool along = e.halfEdge == &h;
@@ -668,49 +683,95 @@ private:
         s.edgeOf = &e;
         s.t0 = along ? e.curveStart : e.curveEnd;
         s.t1 = along ? e.curveEnd : e.curveStart;
-        if (!std::isfinite(s.t0) || !std::isfinite(s.t1)) {
+        const double whole = h.pcurveEnd - h.pcurveStart;
+        if (!std::isfinite(s.t0) || !std::isfinite(s.t1) || !std::isfinite(whole)) {
             why_ = "an edge of it has a range that is not finite";
             return false;
         }
-        int spans = 1;
+        std::vector<double> knots = {h.pcurveStart};
         if (const auto* spline = dynamic_cast<const geo::Nurbs2D*>(h.pcurve.get())) {
-            spans = static_cast<int>(distinct(spline->curve().knots()).size());
-        }
-        const int steps = std::clamp(2 * spans, kFewestMarchSteps, kMostMarchSteps);
-        s.march.clear();
-        s.march.reserve(static_cast<std::size_t>(steps) + 1);
-        for (int m = 0; m <= steps; ++m) {
-            const double f = static_cast<double>(m) / steps;
-            const Vec3 p = s.edge->evaluate(s.t0 + (s.t1 - s.t0) * f);
-            const Vec2 own =
-                h.pcurve->evaluate(h.pcurveStart + (h.pcurveEnd - h.pcurveStart) * f) + s.shift;
-            Vec2 uv = own;
-            if (m > 0) {
-                const std::size_t n = s.march.size();
-                const Vec2 next = n >= 2 ? s.march[n - 1] * 2.0 - s.march[n - 2] : s.march[n - 1];
-                if (distanceTo(next, p) < distanceTo(own, p)) uv = next;
+            const double lo = std::min(h.pcurveStart, h.pcurveEnd);
+            const double hi = std::max(h.pcurveStart, h.pcurveEnd);
+            for (const double k : distinct(spline->curve().knots())) {
+                if (k > lo && k < hi) knots.push_back(k);
             }
-            if (!putOnSurface(e, p, Vec3{}, uv, nullptr)) return false;
-            s.march.push_back(uv);
+            if (h.pcurveEnd < h.pcurveStart) std::reverse(knots.begin() + 1, knots.end());
         }
+        if (const std::size_t every = 1 + knots.size() / kMostMarchSpans; every > 1) {
+            std::size_t kept = 0;
+            for (std::size_t k = 0; k < knots.size(); k += every) knots[kept++] = knots[k];
+            knots.resize(kept);
+        }
+        // A pcurve of no length has its two ends alone.
+        if (whole != 0.0) knots.push_back(h.pcurveEnd);
+        const int parts =
+            std::max(2, kFewestMarchSteps / std::max(1, static_cast<int>(knots.size()) - 1));
+        const auto uvAt = [&](double x) { return h.pcurve->evaluate(x) + s.shift; };
+        s.march.clear();
+        s.march.reserve(static_cast<std::size_t>(parts) * knots.size() + 2);
+        Vec2 uv = uvAt(h.pcurveStart);
+        if (!putOnSurface(e, s.edge->evaluate(s.t0), Vec3{}, uv, nullptr)) return false;
+        s.march.push_back({s.t0, uv});
+        const double way = s.t1 < s.t0 ? -1.0 : 1.0;
+        const double allowed = tolerance_.effective(e.tolerance);
+        double before = h.pcurveStart;  // where on the pcurve the march has come to
+        double pace = whole != 0.0 ? (s.t1 - s.t0) / whole : 0.0;
+        for (std::size_t k = 1; k < knots.size(); ++k) {
+            for (int part = 1; part <= parts; ++part) {
+                if (k + 1 == knots.size() && part == parts) break;  // its end
+                const double x =
+                    knots[k - 1] + (knots[k] - knots[k - 1]) * (static_cast<double>(part) / parts);
+                const Vec2 here = uvAt(x);
+                ++surface_.evaluations;
+                const Vec3 p = face_.exactSurface->evaluate(here.x, here.y);
+                const double last = s.march.back().t;
+                // Most run in step; one that does not goes on from the last at the pace it came.
+                double t = s.t0 + (s.t1 - s.t0) * ((x - h.pcurveStart) / whole);
+                if (!((s.edge->evaluate(t) - p).length() <= allowed)) {
+                    t = nearestOn(*s.edge, p, last + pace * (x - before), last, s.t1);
+                }
+                if (!((t - last) * way > 0.0 && (s.t1 - t) * way > 0.0)) continue;
+                pace = (t - last) / (x - before);
+                before = x;
+                s.march.push_back({t, here});
+            }
+        }
+        uv = uvAt(h.pcurveEnd);
+        if (!putOnSurface(e, s.edge->evaluate(s.t1), Vec3{}, uv, nullptr)) return false;
+        s.march.push_back({s.t1, uv});
         return true;
     }
 
-    /// How far the surface at @p uv is from @p p (infinite where it is not finite).
-    double distanceTo(const Vec2& uv, const Vec3& p) {
-        ++surface_.evaluations;
-        const double d = (face_.exactSurface->evaluate(uv.x, uv.y) - p).length();
-        return std::isfinite(d) ? d : std::numeric_limits<double>::infinity();
+    /// The parameter of @p curve between @p from and @p to nearest @p p, by Newton's method from
+    /// @p t.
+    static double nearestOn(const geo::Curve3& curve, const Vec3& p, double t, double from,
+                            double to) {
+        const double lo = std::min(from, to);
+        const double hi = std::max(from, to);
+        t = std::clamp(t, lo, hi);
+        for (int i = 0; i < kNearestSteps; ++i) {
+            const geo::CurveDerivatives d = curve.derivatives(t);
+            const Vec3 r = d.point - p;
+            double slope = d.d1.dot(d.d1) + r.dot(d.d2);
+            if (!(slope > 0.0)) slope = d.d1.dot(d.d1);
+            if (!(slope > 0.0)) break;
+            const double next = std::clamp(t - r.dot(d.d1) / slope, lo, hi);
+            if (next == t) break;
+            t = next;
+        }
+        return t;
     }
 
-    /// The march's (u, v) at the edge's parameter @p t, between its steps.
+    /// The march's (u, v) at the edge's parameter @p t, between its points.
     static Vec2 marchAt(const Stretch& s, double t) {
-        const auto steps = static_cast<double>(s.march.size() - 1);
-        const double f = s.t1 == s.t0 ? 0.0 : (t - s.t0) / (s.t1 - s.t0) * steps;
-        const double at = std::clamp(f, 0.0, steps);
-        const auto m = std::min(static_cast<std::size_t>(at), s.march.size() - 2);
-        const double w = at - static_cast<double>(m);
-        return s.march[m] * (1.0 - w) + s.march[m + 1] * w;
+        const double way = s.t1 < s.t0 ? -1.0 : 1.0;
+        const auto after =
+            std::upper_bound(s.march.begin() + 1, s.march.end() - 1, t,
+                             [way](double x, const Marched& m) { return x * way < m.t * way; });
+        const Marched& b = *after;
+        const Marched& a = *(after - 1);
+        const double w = b.t == a.t ? 0.0 : std::clamp((t - a.t) / (b.t - a.t), 0.0, 1.0);
+        return a.uv * (1.0 - w) + b.uv * w;
     }
 
     /// Puts @p p, a point of @p edge, on the surface: Gauss–Newton from @p uv, each step taken
@@ -722,11 +783,16 @@ private:
     /// measured its gap at samples, which may read it short between them.
     bool putOnSurface(const topo::Edge& edge, const Vec3& p, const Vec3& tangent, Vec2& uv,
                       Vec2* d) {
+        const double allowed = 2.0 * tolerance_.effective(edge.tolerance);
         geo::SurfaceDerivatives here = surface_.derivativesAt(uv);
         double gap = (here.point - p).length();
         for (int step = 0; step < kInversionSteps && std::isfinite(gap); ++step) {
             const Vec3 r = here.point - p;
-            const Vec2 move = solveMetric(here, -here.du.dot(r), -here.dv.dot(r));
+            Vec2 move = solveMetric(here, -here.du.dot(r), -here.dv.dot(r));
+            // At a pole the point is there whatever the parameter that turns round it: the edge's
+            // course says what it is, and rounding is not to move it.
+            if (here.du.length() * wideU_ <= allowed) move.x = 0.0;
+            if (here.dv.length() * wideV_ <= allowed) move.y = 0.0;
             const Vec2 next = surface_.withinDomain(uv + move);
             const geo::SurfaceDerivatives there = surface_.derivativesAt(next);
             const double nextGap = (there.point - p).length();
@@ -741,7 +807,6 @@ private:
             why_ = notFiniteAt(uv);
             return false;
         }
-        const double allowed = 2.0 * tolerance_.effective(edge.tolerance);
         if (gap > allowed) {
             why_ = "a point of its edge " +
                    (edge.topoId.isValid() ? edge.topoId.tag() : std::to_string(edge.id)) +
@@ -1238,6 +1303,8 @@ private:
     double accuracy_;
     const std::atomic<bool>* cancelled_;
     bool coarse_ = false;
+    double wideU_;  ///< how far the surface's parameters range (infinite on a cylinder's axis)
+    double wideV_;
     Terms boundary_{};
     InnerRule rule_;
     Breaks otherBreaks_;  ///< a B-spline's knots in the outer direction

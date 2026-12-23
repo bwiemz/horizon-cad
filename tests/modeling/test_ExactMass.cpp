@@ -13,6 +13,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ExactMass.h"
@@ -20,13 +21,17 @@
 #include "StepTestText.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/Frame.h"
+#include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
@@ -921,4 +926,73 @@ TEST(ExactMass, AFacesBudgetIsCappedHoweverDenseItIs) {
     EXPECT_EQ(faceEvaluationBudget(16384.0 * 16384.0), 100'000'000u);
     EXPECT_EQ(faceEvaluationBudget(std::numeric_limits<double>::infinity()), 100'000'000u);
     EXPECT_EQ(faceEvaluationBudget(std::numeric_limits<double>::quiet_NaN()), 4'000'000u);
+}
+
+// A ball whose pole is a thousandth from a ring's skin: the edge where the two meet turns half
+// round the pole within that. The integrator follows the edge's course from points that stand
+// closest together where it turns, and never takes a point near the pole for one across it.
+TEST(ExactMass, AnEdgeThatWhipsPastAPole) {
+    const auto volumeOf = [](const topo::Solid& solid) {
+        const auto found = MassPropertiesCalculator::computeIdeal(solid);
+        EXPECT_TRUE(found.properties.valid) << found.properties.problem;
+        return found.properties.volume;
+    };
+    const auto at = [](const Vec3& origin, const Vec3& axis) {
+        return geo::Frame::fromAxis(origin, axis);
+    };
+    const double kBall = 36.0 * kPi;
+    const double kRing = 160.0 * kPi * kPi;
+    for (const Vec3& up : {Vec3{0, 0, 1}, Vec3{0, 0, -1}, Vec3{1, 0, 0}, Vec3{0, 1, 0}}) {
+        const auto ball = hz::model::exact::makeSphere(at({3, 1, 0}, up), 3.0);
+        for (const Vec3& round : {Vec3{0, 0, 1}, Vec3{1, 0, 0}, Vec3{0, 1, 0}}) {
+            const auto ring = hz::model::exact::makeTorus(at({1, 0, 4}, round), 5.0, 4.0);
+            double joined = 0.0;
+            double common = 0.0;
+            for (const auto& [type, sum] :
+                 {std::pair{hz::model::BooleanType::Union, &joined},
+                  std::pair{hz::model::BooleanType::Intersect, &common}}) {
+                const auto result = hz::model::exact::combine(*ball, *ring, type);
+                ASSERT_FALSE(result.bodies.empty()) << result.reason;
+                for (const auto& body : result.bodies) *sum += volumeOf(*body);
+            }
+            EXPECT_NEAR(joined + common, kBall + kRing, 1e-7 * (kBall + kRing));
+        }
+    }
+}
+
+// An edge whose course on its surface runs at another pace than the edge itself, and turns half
+// round a cone in a few microns: a file's edge, whose course is fitted anew when it is read.
+TEST(ExactMass, AnEdgeThatIsOutOfStepWithItsCourse) {
+    const auto cone = hz::model::exact::makeCone(geo::Frame{}, 5.0, 0.0, 10.0);
+    for (const double past : {-1e-3, -1e-5, 1e-5, 1e-3}) {
+        SCOPED_TRACE(past);
+        const auto knife = hz::model::exact::makeBlock({past, -9, -9}, {20, 9, 20});
+        const auto half =
+            hz::model::exact::combine(*cone, *knife, hz::model::BooleanType::Subtract);
+        ASSERT_EQ(half.bodies.size(), 1U) << half.reason;
+        topo::Solid& solid = *half.bodies[0];
+        const auto before = MassPropertiesCalculator::computeIdeal(solid);
+        ASSERT_TRUE(before.properties.valid) << before.properties.problem;
+        int fitted = 0;
+        for (auto& e : solid.edges()) {
+            for (auto* h : {e.halfEdge, e.halfEdge->twin}) {
+                if (dynamic_cast<const geo::Nurbs2D*>(h->pcurve.get()) == nullptr) continue;
+                if (h->face->exactSurface->kind() != geo::SurfaceKind::Cone) continue;
+                const bool along = h == e.halfEdge;
+                const auto again = geo::pcurveOn(*h->face->exactSurface, *e.exactCurve,
+                                                 along ? e.curveStart : e.curveEnd,
+                                                 along ? e.curveEnd : e.curveStart, 1e-7);
+                ASSERT_EQ(again.problem, "");
+                h->pcurve = again.curve;
+                h->pcurveStart = again.start;
+                h->pcurveEnd = again.end;
+                ++fitted;
+            }
+        }
+        EXPECT_GT(fitted, 0);
+        const auto after = MassPropertiesCalculator::computeIdeal(solid);
+        ASSERT_TRUE(after.properties.valid) << after.properties.problem;
+        EXPECT_NEAR(after.properties.volume, before.properties.volume,
+                    1e-9 * before.properties.volume);
+    }
 }
