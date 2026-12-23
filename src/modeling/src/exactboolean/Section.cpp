@@ -148,8 +148,14 @@ private:
             if (nearest.distance > reachOf(tolerance_, branch.tolerance, vertex.tolerance)) {
                 continue;
             }
+            if (runsOn(branch)) {
+                // Where it closes is its start: a stretch from there is all of it, as it is.
+                const bool closing = keepsNear(branch, branch.t0, nearest.t, v) ||
+                                     keepsNear(branch, branch.t1, nearest.t, v);
+                marks.push_back({closing ? branch.t0 : nearest.t, v, false});
+                continue;
+            }
             marks.push_back({nearest.t, v, false});
-            if (runsOn(branch)) continue;
             // One that leaves a vertex and comes back to it has it at both its ends.
             for (const double end : {branch.t0, branch.t1}) {
                 const double off = (branch.curve->evaluate(end) - vertex.point).length();
@@ -349,12 +355,16 @@ private:
             off = std::max(off, (surface.evaluate(uv.x, uv.y) - there).length());
         }
         if (off <= kCourseSlack * tolerance_.linear) return part;
-        part = geo::pcurveOn(surface, *branch.curve, s.t0, s.t1,
-                             reachOf(tolerance_, branch.tolerance));
-        if (!part.problem.empty()) {
+        const double reach = reachOf(tolerance_, branch.tolerance);
+        geo::Pcurve fitted = geo::pcurveOn(surface, *branch.curve, s.t0, s.t1, reach);
+        if (fitted.problem.empty()) return fitted;
+        // One that comes to a pole is not always to be fitted again: the branch's own then, where
+        // it keeps to the curve as nearly as anything has to.
+        if (off > reach) {
             throw Refusal{"the curve where " + bothNames(f, g) +
-                          " cross has no course on one of them: " + part.problem};
+                          " cross has no course on one of them: " + fitted.problem};
         }
+        part.deviation = std::max(part.deviation, off);
         return part;
     }
 

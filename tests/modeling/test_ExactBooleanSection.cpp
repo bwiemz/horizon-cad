@@ -304,6 +304,33 @@ TEST(ExactBooleanSection, ABranchAcrossASeamIsOneSection) {
     EXPECT_LE(left, 2);
 }
 
+TEST(ExactBooleanSection, ACircleThroughABallsPoleIsOneSection) {
+    // Two balls cross in a circle through the small one's pole, which is a vertex: the circle is
+    // cut there, once, wherever on it its own parameter starts.
+    const auto ball = [](const Vec3& centre, const Vec3& axis, const Vec3& seam, double radius) {
+        return hz::model::exact::makeSphere(hz::geo::Frame::fromAxis(centre, axis, seam), radius);
+    };
+    for (const Vec3& seam : {Vec3{0, -1, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}, Vec3{0, 0.6, -0.8}}) {
+        const Sectioned got(ball({0, 2, 2}, {0, 0, -1}, {-1, 0, 0}, 3),
+                            ball({3, 1, 4}, {-1, 0, 0}, seam, 1));
+        expectSound(got);
+        // The pole, and where a seam crosses the circle elsewhere.
+        const Vec3 pole{2, 1, 4};
+        int ends = 0;
+        double length = 0.0;
+        for (const exact::Section& s : got.sections.all) {
+            length += lengthOf(s);
+            for (const int v : {s.start, s.end}) {
+                if (v < 0) continue;
+                const Vec3& at = got.imprint.vertices[static_cast<std::size_t>(v)].point;
+                ends += (at - pole).length() <= 1e-6 ? 1 : 0;
+            }
+        }
+        EXPECT_EQ(ends, 2);
+        EXPECT_NEAR(length, 2.0 * kPi * std::sqrt(9.0 - 121.0 / 14.0), 1e-3);
+    }
+}
+
 TEST(ExactBooleanSection, ATouchMakesNoSection) {
     {
         SCOPED_TRACE("a bore tangent to a plate's side");
@@ -363,10 +390,15 @@ TEST(ExactBooleanSection, ACurveThatTouchesAnEdgeEndsOnIt) {
         const Sectioned got(exact::makeSphere(framed({0, 2, 1}, {0, 0, 1}, {0, -1, 0}), 1),
                             exact::makeCone(framed({2, 2, 0}, {1, 0, 0}, {0, 0, 1}), 4, 0, 4));
         expectSound(got);
-        // One curve round the ball, from the place on the seam and back to it.
-        ASSERT_EQ(got.sections.all.size(), 1u);
-        EXPECT_EQ(got.sections.all[0].start, got.sections.all[0].end);
-        EXPECT_EQ(got.imprint.vertices.size(), 5u) << "the ball's poles, the cone's two, and that";
+        // One curve round the ball, from the place on the seam and back to it, and cut once more
+        // only if the library's curve begins elsewhere.
+        const std::vector<exact::Section>& all = got.sections.all;
+        ASSERT_GE(all.size(), 1u);
+        ASSERT_LE(all.size(), 2u);
+        EXPECT_EQ(all.front().start, all.back().end);
+        EXPECT_EQ(all.front().end, all.back().start);
+        EXPECT_EQ(got.imprint.vertices.size(), 4u + all.size())
+            << "the ball's poles, the cone's two, and where it is cut";
         expectNothingShort(got);
     }
     {
@@ -595,7 +627,7 @@ TEST(ExactBooleanSection, PlainSolidsOnAGrid) {
 }
 
 TEST(ExactBooleanSection, RoundSolidsOnAGrid) {
-    expectGridPairs(20261229, 1000, 1, 1.0, 0.002);
+    expectGridPairs(20261229, 1000, 1, 1.0, 0.001);
     expectGridPairs(20261230, 500, 2, 1.0, 0.002);
     for (const double unit : {1e-3, 1e4}) expectGridPairs(20261231, 150, 1, unit, 0.0);
 }
