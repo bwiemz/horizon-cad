@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
+#include <random>
 #include <stdexcept>
 #include <vector>
 
@@ -569,6 +571,53 @@ TEST(NurbsCurveTest, AnArcOfAnyFiniteAngleIsMadeQuickly) {
     EXPECT_THROW(
         NurbsCurve::makeArc(Vec3(0, 0, 0), 1.0, std::numeric_limits<double>::quiet_NaN(), 1.0),
         std::invalid_argument);
+}
+
+/// A line along x with a spike 3 high in it, between two of the 21 places closestPoint looks at.
+static NurbsCurve spiked() {
+    return NurbsCurve({{0, 0, 0}, {10, 0, 0}, {10.5, 3, 0}, {11, 0, 0}, {20, 0, 0}},
+                      {1.0, 1.0, 1.0, 1.0, 1.0}, {0.0, 0.0, 0.51, 0.525, 0.54, 1.0, 1.0}, 1);
+}
+
+TEST(NurbsCurveTest, NearestParameterMissesNoPartOfTheCurve) {
+    const NurbsCurve spike = spiked();
+    const Vec3 above(10.5, 3.5, 0.0);
+    EXPECT_GT((spike.evaluate(spike.closestPoint(above)) - above).length(), 0.9)
+        << "it is 0.5 away, and its look along the curve goes past the spike";
+    EXPECT_NEAR(spike.nearestParameter(above), 0.525, 1e-9);
+    EXPECT_NEAR(spike.nearestParameter({-5, 1, 0}), 0.0, 1e-9) << "past its start";
+    EXPECT_NEAR(spike.nearestParameter({25, 1, 0}), 1.0, 1e-9) << "past its end";
+
+    // Curves of any shape, degree and weights: no point of one is nearer than the one it finds.
+    std::mt19937 rng(7);
+    const auto random = [&](double lo, double hi) {
+        return lo + (hi - lo) * (static_cast<double>(rng()) / 4294967296.0);
+    };
+    for (int k = 0; k < 60; ++k) {
+        SCOPED_TRACE(k);
+        const int degree = 1 + k % 4;
+        std::vector<Vec3> points;
+        std::vector<double> weights;
+        for (int i = 0; i < 14; ++i) {
+            const double x = random(-5, 5);
+            const double y = random(-5, 5);
+            points.emplace_back(x, y, random(-5, 5));
+            weights.push_back(random(0.2, 3.0));
+        }
+        const NurbsCurve curve(points, weights, bezierKnots(14, degree), degree);
+        std::vector<Vec3> along;
+        for (int i = 0; i <= 4000; ++i) along.push_back(curve.evaluate(i / 4000.0));
+        for (int j = 0; j < 10; ++j) {
+            const double x = random(-6, 6);
+            const double y = random(-6, 6);
+            const Vec3 p(x, y, random(-6, 6));
+            double nearest = std::numeric_limits<double>::infinity();
+            for (const Vec3& q : along) nearest = std::min(nearest, (q - p).length());
+            const double found = (curve.evaluate(curve.nearestParameter(p)) - p).length();
+            EXPECT_LE(found, nearest + 1e-12);
+            EXPECT_GE(found, nearest - 0.1);
+        }
+    }
 }
 
 // Order 0 or less is the point itself, as for a NURBS curve: Circle2D cycled

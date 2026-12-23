@@ -14,6 +14,7 @@
 #include "AngleWrap.h"
 #include "NurbsKnots.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/Arc2D.h"
 #include "horizon/geometry/curves/Circle2D.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
@@ -1681,8 +1682,17 @@ PcurveGap pcurveGap(const Surface& surface, const Curve2D& pcurve, const std::ve
     if (nurbs != nullptr) nearest = nurbs->closestPoints(points);
     for (size_t i = 0; i < points.size(); ++i) {
         const Vec3& p = points[i];
-        const double t = nurbs != nullptr ? nearest[i] : curve.closestParameter(p);
-        const double d = (curve.evaluate(t) - p).length();
+        double t = nurbs != nullptr ? nearest[i] : curve.closestParameter(p);
+        double d = (curve.evaluate(t) - p).length();
+        if (nurbs != nullptr && d > within) {
+            // The look along the curve may have missed the part of it nearest the point.
+            const double whole = nurbs->nearestParameter(p);
+            const double truer = (curve.evaluate(whole) - p).length();
+            if (truer < d) {
+                t = whole;
+                d = truer;
+            }
+        }
         out.params.push_back(t);
         gaps.push_back(d);
         out.strays = std::max(out.strays, d);
@@ -1715,10 +1725,34 @@ PcurveGap pcurveGap(const Surface& surface, const Curve2D& pcurve, const std::ve
         // The peak's point measured as the samples are, too: Newton's method found a point of the
         // curve, never nearer than its nearest, so the nearer of the two is the truer.
         const Vec3 q = pointAt(p.at);
-        const double nearest = (curve.evaluate(curve.closestParameter(q)) - q).length();
-        out.strays = std::max(out.strays, std::min(p.gap, nearest));
+        double gap = std::min(p.gap, (curve.evaluate(curve.closestParameter(q)) - q).length());
+        if (nurbs != nullptr && gap > within) {
+            gap = std::min(gap, (curve.evaluate(nurbs->nearestParameter(q)) - q).length());
+        }
+        out.strays = std::max(out.strays, gap);
     }
     return out;
+}
+
+std::shared_ptr<const Curve2D> shiftedPcurve(const Curve2D& pcurve, const math::Vec2& shift) {
+    if (const auto* line = dynamic_cast<const Line2D*>(&pcurve)) {
+        return std::make_shared<Line2D>(line->start() + shift, line->end() + shift);
+    }
+    if (const auto* arc = dynamic_cast<const Arc2D*>(&pcurve)) {
+        return std::make_shared<Arc2D>(arc->center() + shift, arc->radius(), arc->startAngle(),
+                                       arc->endAngle());
+    }
+    if (const auto* circle = dynamic_cast<const Circle2D*>(&pcurve)) {
+        return std::make_shared<Circle2D>(circle->center() + shift, circle->radius());
+    }
+    if (const auto* spline = dynamic_cast<const Nurbs2D*>(&pcurve)) {
+        const NurbsCurve& n = spline->curve();
+        std::vector<Vec2> points;
+        points.reserve(n.controlPoints().size());
+        for (const Vec3& q : n.controlPoints()) points.push_back(Vec2(q.x, q.y) + shift);
+        return std::make_shared<Nurbs2D>(std::move(points), n.weights(), n.knots(), n.degree());
+    }
+    return nullptr;
 }
 
 }  // namespace hz::geo

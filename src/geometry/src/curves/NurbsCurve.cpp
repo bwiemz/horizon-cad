@@ -9,6 +9,7 @@
 
 #include "../NurbsKnots.h"
 #include "../RationalArc.h"
+#include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Tolerance.h"
 
@@ -668,6 +669,12 @@ namespace {
 /// How many even steps closestPoint's first look along the curve takes (21 points).
 constexpr int kClosestSamples = 20;
 
+/// How many even steps nearestParameter looks at a span of the curve in.
+constexpr int kSpanSteps = 16;
+
+/// How often nearestParameter narrows the stretch round a place it found by a third.
+constexpr int kNarrowings = 30;
+
 }  // namespace
 
 std::array<math::Vec3, NurbsCurve::kClosestScan> NurbsCurve::closestScan() const {
@@ -692,6 +699,36 @@ std::vector<double> NurbsCurve::closestPoints(const std::vector<math::Vec3>& poi
     out.reserve(points.size());
     for (const math::Vec3& p : points) out.push_back(closestPoint(p, scan, tol));
     return out;
+}
+
+// Newton iteration on f(t) = (C(t) - P) . C'(t). derivatives() gives the point and both
+// derivatives as evaluate(), derivative(t, 1) and derivative(t, 2) do, to the last bit, from
+// one evaluation of the basis.
+double NurbsCurve::refineClosest(const math::Vec3& point, double t, double tLo, double tHi,
+                                 double tol) const {
+    for (int iter = 0; iter < 50; ++iter) {
+        const CurveDerivatives d = derivatives(t);
+        const math::Vec3& c = d.point;
+        const math::Vec3& dC = d.d1;
+        const math::Vec3& d2C = d.d2;
+        const math::Vec3 diff = c - point;
+
+        const double f = diff.dot(dC);
+        const double df = dC.dot(dC) + diff.dot(d2C);
+
+        if (std::abs(df) < 1e-15) {
+            break;
+        }
+
+        const double delta = f / df;
+        t = t - delta;
+        t = std::clamp(t, tLo, tHi);
+
+        if (std::abs(delta) < tol) {
+            break;
+        }
+    }
+    return t;
 }
 
 double NurbsCurve::closestPoint(const math::Vec3& point,
@@ -723,41 +760,75 @@ double NurbsCurve::closestPoint(const math::Vec3& point,
         }
     }
 
-    // Newton iteration on f(t) = (C(t) - P) . C'(t). derivatives() gives the point and both
-    // derivatives as evaluate(), derivative(t, 1) and derivative(t, 2) do, to the last bit, from
-    // one evaluation of the basis.
-    const auto refine = [&](double t) {
-        for (int iter = 0; iter < 50; ++iter) {
-            const CurveDerivatives d = derivatives(t);
-            const math::Vec3& c = d.point;
-            const math::Vec3& dC = d.d1;
-            const math::Vec3& d2C = d.d2;
-            const math::Vec3 diff = c - point;
-
-            const double f = diff.dot(dC);
-            const double df = dC.dot(dC) + diff.dot(d2C);
-
-            if (std::abs(df) < 1e-15) {
-                break;
-            }
-
-            const double delta = f / df;
-            t = t - delta;
-            t = std::clamp(t, tLo, tHi);
-
-            if (std::abs(delta) < tol) {
-                break;
-            }
-        }
-        return t;
-    };
-
-    double best = refine(bestT[0]);
+    double best = refineClosest(point, bestT[0], tLo, tHi, tol);
     double bestDist = (evaluate(best) - point).lengthSquared();
     if (std::isfinite(bestDistSq[1])) {
-        const double other = refine(bestT[1]);
+        const double other = refineClosest(point, bestT[1], tLo, tHi, tol);
         const double otherDist = (evaluate(other) - point).lengthSquared();
         if (otherDist < bestDist) best = other;
+    }
+    return best;
+}
+
+double NurbsCurve::nearestParameter(const math::Vec3& point) const {
+    struct Span {
+        double from, to;
+        double atLeast;  // no point of the span is nearer
+    };
+    std::vector<Span> spans;
+    for (size_t k = static_cast<size_t>(m_degree); k < m_controlPoints.size(); ++k) {
+        if (!(m_knots[k + 1] > m_knots[k])) continue;
+        math::BoundingBox box;
+        for (size_t i = k - static_cast<size_t>(m_degree); i <= k; ++i) {
+            box.expand(m_controlPoints[i]);
+        }
+        const math::Vec3 lo = box.min();
+        const math::Vec3 hi = box.max();
+        const math::Vec3 off{std::max({lo.x - point.x, 0.0, point.x - hi.x}),
+                             std::max({lo.y - point.y, 0.0, point.y - hi.y}),
+                             std::max({lo.z - point.z, 0.0, point.z - hi.z})};
+        spans.push_back({m_knots[k], m_knots[k + 1], off.length()});
+    }
+    std::stable_sort(spans.begin(), spans.end(),
+                     [](const Span& a, const Span& b) { return a.atLeast < b.atLeast; });
+    double best = tMin();
+    double least = (evaluate(best) - point).length();
+    const auto offer = [&](double t) {
+        const double d = (evaluate(t) - point).length();
+        if (d < least) {
+            least = d;
+            best = t;
+        }
+        return d;
+    };
+    for (const Span& span : spans) {
+        if (!(span.atLeast < least)) break;
+        const auto at = [&](int i) {
+            return span.from + (span.to - span.from) * static_cast<double>(i) / kSpanSteps;
+        };
+        std::array<double, kSpanSteps + 1> gaps{};
+        for (int i = 0; i <= kSpanSteps; ++i) gaps[static_cast<size_t>(i)] = offer(at(i));
+        // From each place nearer than those beside it.
+        for (int i = 0; i <= kSpanSteps; ++i) {
+            const double here = gaps[static_cast<size_t>(i)];
+            if (i > 0 && gaps[static_cast<size_t>(i - 1)] < here) continue;
+            if (i < kSpanSteps && gaps[static_cast<size_t>(i + 1)] < here) continue;
+            // Narrowed down first: uneven weights crowd a span's points to one of its ends, and
+            // Newton's method alone goes past them.
+            double lo = i > 0 ? at(i - 1) : span.from;
+            double hi = i < kSpanSteps ? at(i + 1) : span.to;
+            const double from = lo;
+            const double to = hi;
+            for (int n = 0; n < kNarrowings; ++n) {
+                const double third = (hi - lo) / 3.0;
+                if (offer(lo + third) <= offer(hi - third)) {
+                    hi -= third;
+                } else {
+                    lo += third;
+                }
+            }
+            offer(refineClosest(point, lo + 0.5 * (hi - lo), from, to, 1e-14));
+        }
     }
     return best;
 }

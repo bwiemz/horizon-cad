@@ -154,30 +154,6 @@ std::string threeFigures(double x) {
     return out.str();
 }
 
-/// @p c moved by @p shift in (u, v): a seam's other side, or a pcurve laid a period on. Null for
-/// a kind of pcurve it does not know.
-std::shared_ptr<const geo::Curve2D> shiftedPcurve(const geo::Curve2D& c, const math::Vec2& shift) {
-    if (const auto* line = dynamic_cast<const geo::Line2D*>(&c)) {
-        return std::make_shared<geo::Line2D>(line->start() + shift, line->end() + shift);
-    }
-    if (const auto* arc = dynamic_cast<const geo::Arc2D*>(&c)) {
-        return std::make_shared<geo::Arc2D>(arc->center() + shift, arc->radius(), arc->startAngle(),
-                                            arc->endAngle());
-    }
-    if (const auto* circle = dynamic_cast<const geo::Circle2D*>(&c)) {
-        return std::make_shared<geo::Circle2D>(circle->center() + shift, circle->radius());
-    }
-    if (const auto* spline = dynamic_cast<const geo::Nurbs2D*>(&c)) {
-        const geo::NurbsCurve& n = spline->curve();
-        std::vector<math::Vec2> points;
-        points.reserve(n.controlPoints().size());
-        for (const Vec3& q : n.controlPoints()) points.push_back(math::Vec2(q.x, q.y) + shift);
-        return std::make_shared<geo::Nurbs2D>(std::move(points), n.weights(), n.knots(),
-                                              n.degree());
-    }
-    return nullptr;
-}
-
 /// The span a face's NURBS covers along one direction, from [@p lo, @p hi], the extent of the
 /// face's pcurves there (unwrapped): a whole period where they span one, so the NURBS closes
 /// where the typed surface does; otherwise a margin beside them each way (a pcurve may bulge
@@ -452,7 +428,7 @@ private:
         const math::Vec2 move(pu > 0.0 ? std::round(gap.x / pu) * pu : 0.0,
                               pv > 0.0 ? std::round(gap.y / pv) * pv : 0.0);
         if (move.x == 0.0 && move.y == 0.0) return true;
-        auto moved = shiftedPcurve(*h.pcurve, move);
+        auto moved = geo::shiftedPcurve(*h.pcurve, move);
         if (moved == nullptr) {
             fail("a refitted pcurve could not be laid a period on");
             return false;

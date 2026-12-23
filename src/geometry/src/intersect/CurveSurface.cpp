@@ -118,28 +118,6 @@ bool finite(const Vec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
-/// A copy of a pcurve moved by @p by in (u, v), of the same type, or null for a type not known.
-std::shared_ptr<const Curve2D> moved(const Curve2D& c, const Vec2& by) {
-    if (const auto* line = dynamic_cast<const Line2D*>(&c)) {
-        return std::make_shared<Line2D>(line->start() + by, line->end() + by);
-    }
-    if (const auto* circle = dynamic_cast<const Circle2D*>(&c)) {
-        return std::make_shared<Circle2D>(circle->center() + by, circle->radius());
-    }
-    if (const auto* arc = dynamic_cast<const Arc2D*>(&c)) {
-        return std::make_shared<Arc2D>(arc->center() + by, arc->radius(), arc->startAngle(),
-                                       arc->endAngle());
-    }
-    if (const auto* nurbs = dynamic_cast<const Nurbs2D*>(&c)) {
-        std::vector<Vec2> points;
-        for (const Vec3& p : nurbs->curve().controlPoints())
-            points.push_back({p.x + by.x, p.y + by.y});
-        return std::make_shared<Nurbs2D>(std::move(points), nurbs->curve().weights(),
-                                         nurbs->curve().knots(), nurbs->curve().degree());
-    }
-    return nullptr;
-}
-
 }  // namespace
 
 // --- Placer ------------------------------------------------------------------------------------
@@ -664,7 +642,7 @@ bool bringIntoBox(Pcurve& pc, const Placer& placer, const UvBox& box) {
                            Vec2{u, -v}, Vec2{-u, v}, Vec2{-u, -v}}) {
         if (by.x == 0.0 && by.y == 0.0) continue;
         Pcurve there = pc;
-        there.curve = moved(*pc.curve, by);
+        there.curve = shiftedPcurve(*pc.curve, by);
         if (!there.curve || !pcurveInBox(there, placer, box)) continue;
         pc = std::move(there);
         return true;
@@ -687,7 +665,7 @@ Pcurve intoWindow(Pcurve pc, const Placer& placer, const UvBox& box, const Curve
                             std::min(m.y, 1.0));
     }
     if (by.x != 0.0 || by.y != 0.0) {
-        const std::shared_ptr<const Curve2D> shifted = moved(*pc.curve, by);
+        const std::shared_ptr<const Curve2D> shifted = shiftedPcurve(*pc.curve, by);
         if (!shifted) {
             addProblem(problem, where + ": its pcurve cannot be moved into the box's window");
         } else {

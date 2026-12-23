@@ -92,6 +92,13 @@ public:
     std::vector<double> closestPoints(const std::vector<math::Vec3>& points,
                                       double tol = 1e-8) const;
 
+    /// The parameter of the nearest point of the whole curve to @p point, found span by span: a
+    /// span whose control points' box is farther than the nearest point found is passed over (the
+    /// curve lies in their hull, its weights being positive), the others are looked at closely.
+    /// closestPoint's 21 even places miss a part of the curve that turns sharply between two of
+    /// them, or a second part nearer than theirs; this does not, and costs more.
+    double nearestParameter(const math::Vec3& point) const;
+
     /// How many points closestPoint's first look along the curve takes.
     static constexpr int kClosestScan = 21;
 
@@ -135,6 +142,10 @@ private:
 
     /// Find the knot span index k such that knots[k] <= t < knots[k+1].
     int findKnotSpan(double t) const;
+
+    /// Newton's method on (C(t) - P) . C'(t) from @p t, held to [@p tLo, @p tHi].
+    double refineClosest(const math::Vec3& point, double t, double tLo, double tHi,
+                         double tol) const;
 };
 
 }  // namespace hz::geo

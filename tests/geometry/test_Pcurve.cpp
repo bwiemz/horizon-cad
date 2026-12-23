@@ -11,6 +11,7 @@
 
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/Arc2D.h"
 #include "horizon/geometry/curves/Circle2D.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
@@ -1385,5 +1386,45 @@ TEST(Pcurve, AFirstSamplePlacedFromNearItsStartIsTheSearchesPoint) {
                 << p.x << " " << p.y << " vs " << q.x << " " << q.y;
         }
         EXPECT_TRUE(sameBits(placed.deviation, searched.deviation));
+    }
+}
+
+// A course that follows its curve through a sharp turn strays nowhere: the point of the curve
+// nearest each of the course's is looked for all along it, not from a few even places, which can
+// lie to either side of the turn.
+TEST(Pcurve, AGapBesideASharpTurnIsMeasuredThere) {
+    const Plane plane{Frame{}};
+    const std::vector<double> knots = {0.0, 0.0, 0.51, 0.525, 0.54, 1.0, 1.0};
+    const std::vector<double> weights(5, 1.0);
+    const NurbsCurve curve({{0, 0, 0}, {10, 0, 0}, {10.5, 3, 0}, {11, 0, 0}, {20, 0, 0}}, weights,
+                           knots, 1);
+    const std::vector<double> at = {0.0, 0.2, 0.4, 0.52, 0.53, 0.6, 0.8, 1.0};
+    const Nurbs2D same({{0, 0}, {10, 0}, {10.5, 3}, {11, 0}, {20, 0}}, weights, knots, 1);
+    EXPECT_LT(pcurveGap(plane, same, at, curve, 1e-6).strays, 1e-9);
+    // One that goes a tenth farther still reads as doing so.
+    const Nurbs2D farther({{0, 0}, {10, 0}, {10.5, 3.1}, {11, 0}, {20, 0}}, weights, knots, 1);
+    EXPECT_NEAR(pcurveGap(plane, farther, at, curve, 1e-6).strays, 0.1, 1e-3);
+}
+
+// A course moved in its surface's (u, v) is the same course there, whatever its kind.
+TEST(Pcurve, AShiftedCourseIsTheSameCourseElsewhere) {
+    const math::Vec2 by{kTwoPi, -0.5};
+    const std::vector<std::shared_ptr<const Curve2D>> courses = {
+        std::make_shared<Line2D>(math::Vec2{1, 2}, math::Vec2{3, -1}),
+        std::make_shared<Arc2D>(math::Vec2{1, 2}, 3.0, 0.4, 2.2),
+        std::make_shared<Circle2D>(math::Vec2{1, 2}, 3.0),
+        std::make_shared<Nurbs2D>(std::vector<math::Vec2>{{0, 0}, {1, 2}, {3, 1}},
+                                  std::vector<double>{1.0, 0.4, 2.0},
+                                  std::vector<double>{0, 0, 0, 1, 1, 1}, 2)};
+    for (const auto& course : courses) {
+        const auto moved = shiftedPcurve(*course, by);
+        ASSERT_NE(moved, nullptr);
+        EXPECT_EQ(moved->tMin(), course->tMin());
+        EXPECT_EQ(moved->tMax(), course->tMax());
+        for (int i = 0; i <= 10; ++i) {
+            const double t = course->tMin() + (course->tMax() - course->tMin()) * i / 10.0;
+            const math::Vec2 gap = moved->evaluate(t) - course->evaluate(t) - by;
+            EXPECT_NEAR(gap.length(), 0.0, 1e-12);
+        }
     }
 }
