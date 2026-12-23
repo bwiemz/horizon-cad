@@ -542,7 +542,7 @@ On a grid, 3,600 operations in each of six modes, 21,600 in all, with balls, con
   - Extrusions with spline sides and imports with B-spline faces are operands like any other.
   - A face untouched by the Boolean is carried over as it is, not rebuilt, so the cost follows what is cut and not the size of the part.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `ExactBooleanChains.AHoleThroughAHolesEdge`: a rod with a crossing bore, then a second bore through the first one's rim.
   - `ExactBooleanChains.ThirtyInARow` (Review Focus 4): seeded boxes, pins and balls joined and cut in turn. At every step V(A ∪ B) + V(A ∩ B) = V(A) + V(B) to 1e-7, the solid is valid, and the largest tolerance at the end is under a tenth of the ceiling.
   - `ExactBooleanChains.OrderDoesNotMatter`: five separate holes cut in every order give the same faces, names and volume.
@@ -551,10 +551,38 @@ On a grid, 3,600 operations in each of six modes, 21,600 in all, with balls, con
   - `ExactBooleanChains.ASplineSidedExtrusionDrilled`: against the faceted answer at 128, 512 and 2,048 facets, which converges to it.
   - `NurbsSurface.LocateFindsTheNearest` and `NurbsCurve.ClosestPointFindsTheNearest`: 500 strongly bent seeded shapes against a dense sample.
   - `IntersectionCurve.ACopyThatIsNoSimilarityKeepsItsSurfaces`.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
-- [ ] **Step 5: Commit:** `feat(kernel): exact Booleans of Booleans' results`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [x] **Step 5: Commit:** `feat(kernel): exact Booleans of Booleans' results`.
+
+**As built.** What was asked for, with these to add:
+
+- **The nearest point is certain, not likely.** Starting from every span still missed a few on strongly bent shapes. Where the quick look does not end on the curve or the surface, a search by halves follows: a part is put aside only when its control points show that nothing in it is nearer. A point that is on the shape costs what it did, and where the old answer was right it is the same to the last bit.
+- **A face that goes on all round.** A ball or a ring with nothing but holes in it has no loop that holds the rest. Its own loops, with the seams left out, now say whether it is such a face. A seam that runs from hole to hole had hidden it.
+- **A seam across where a B-spline closes.** The surface is written again so that it closes somewhere else, and the seam is laid on that. Before, the face was refused.
+- **Mass along a fitted edge** is cut at the fit's own knots (this was Task 9's). Without that the integral of a ring with forty holes did not settle.
+- **Two edges that overrun the corner they meet in**, by less than that corner's tolerance, were taken for a loop that crosses itself.
+- **What is cut out and put back leaves no trace on the edges.** Two stretches of fits join whichever way each runs, on the same two surfaces in either order, so a rim cut by a second bore is one edge again when that is filled in. A curve that closes has one end, not two within the tolerance: it is by its ends that it is taken for a closed one. A stretch's end is used as it stands; worked out again it was a last digit off, and the third piece of an edge did not join.
+- **A new piece's number is one that is free.** The pieces that are left keep theirs, so counting new ones from nought gave two edges one name.
+- **A seam's place on the edge it crosses** is looked for on every stretch of the edge that comes near, not on the nearest of 65 samples: where an edge comes back past itself that was on the wrong stretch.
+- **A curve that starts a rounding past a cone's tip** or a ball's pole meets the surface there in a point, not in a stretch shorter than the tolerance.
+- **A copy shares its curves as the solid it is a copy of does,** stretched or not. A stretched copy's fitted edges are on B-spline forms of their surfaces, made for each curve; two of them that are not of one curve do not join, so filling a cut in again there can leave a corner on an edge.
+
+These faults were in code already released, and are fixed with tests of their own:
+
+- A partial ball, scaled by different amounts along each axis, lost its exact shape at about one angle in ten.
+- A STEP file's band whose seam crosses the place where its B-spline closes came in as facets. The Moon buggy's body 15 is one, and is now exact.
+
+In random runs, none was refused and none was wrong: 5,400 operations in chains of thirty on a block; 2,880 in chains of twelve on balls, rings, cones, frustums and rods, half of them stretched; and 1,800 on solids with B-spline faces. Before this task one in twelve of the first was refused.
+
+Parts cut three times and then put back together, in another order, are harder. Of 2,234 on every kind of solid none was wrong and three were refused, each on a ring; of 2,287 on balls none was refused. The three are left open, for Task 10's record:
+
+- a face left of a ring that no straight seam opens, as every line round it crosses one of its loops more than once, or a hole more than twice;
+- a ring and a plane whose crossing takes more steps than are allowed;
+- an edge on a ring whose course by the edge of its face cannot be laid to the tolerance.
+
+For part 2: `ExactCounterpart` tells one curve from another by its definition, but knows an `IntersectionCurve` by three points alone. It should take the fit's control points before exact Booleans reach a document.
 
 ---
 

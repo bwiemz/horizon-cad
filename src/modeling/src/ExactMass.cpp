@@ -23,6 +23,7 @@
 #include "MassIntegrals.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/curves/IntersectionCurve.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
@@ -918,7 +919,11 @@ private:
             }
         };
         if (stretch.edge != nullptr) {
-            if (const auto* spline = dynamic_cast<const geo::NurbsCurve*>(stretch.edge)) {
+            const geo::Curve3* curve = stretch.edge;
+            if (const auto* where = dynamic_cast<const geo::IntersectionCurve*>(curve)) {
+                curve = where->fit().get();
+            }
+            if (const auto* spline = dynamic_cast<const geo::NurbsCurve*>(curve)) {
                 knotsOf(spline->knots());
             }
         } else if (const auto* spline = dynamic_cast<const geo::Nurbs2D*>(stretch.curve)) {

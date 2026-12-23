@@ -19,6 +19,7 @@ add_library(hz_geometry STATIC
     src/surfaces/IsoCurve.cpp
     src/surfaces/SignedDistance.cpp
     src/curves/IntersectionCurve.cpp
+    src/curves/StretchedIntersection.cpp
     src/intersect/Implicit.cpp
     src/intersect/CurveSurface.cpp
     src/intersect/Apex.cpp

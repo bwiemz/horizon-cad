@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <optional>
@@ -816,15 +817,24 @@ private:
         return bounds;
     }
 
-    /// Whether the face goes on round its surface past everything on it, as a ball does with
-    /// nothing on it or with holes alone: its outer loop is a seam's two sides, or there is none.
+    /// Whether the face goes on round its surface past everything on it, as a ball or a ring does
+    /// with nothing on it or with holes alone: of its own edges, its seams left out, none makes a
+    /// loop that runs round it or has it inside.
     bool goesAllRound() const {
-        if (std::none_of(arcs_.begin(), arcs_.end(), [](const Arc& arc) { return arc.border(); })) {
-            return true;
-        }
+        Splitter alone(*this);
+        alone.arcs_.clear();
+        std::copy_if(arcs_.begin(), arcs_.end(), std::back_inserter(alone.arcs_),
+                     [](const Arc& arc) { return arc.border(); });
+        if (alone.arcs_.empty()) return true;
         const std::vector<const topo::HalfEdge*>& outer = domain_.rings.front();
-        return std::all_of(outer.begin(), outer.end(), [](const topo::HalfEdge* h) {
-            return h->twin != nullptr && h->twin->face == h->face;
+        if (std::none_of(outer.begin(), outer.end(),
+                         [](const topo::HalfEdge* h) { return isSeam(*h); })) {
+            return false;
+        }
+        alone.follow();
+        alone.unwrap();
+        return std::none_of(alone.walks_.begin(), alone.walks_.end(), [&](const Walk& walk) {
+            return alone.bounds(walk.darts.front()) && (walk.winds() || walk.area > 0.0);
         });
     }
 

@@ -8,6 +8,7 @@
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
 
 namespace hz::geo {
@@ -59,6 +60,16 @@ public:
     /// as they are. The tolerance is a length, so it is scaled by @p m's scale.
     std::unique_ptr<Curve3> transformed(const math::Mat4& m) const override;
     std::shared_ptr<NurbsCurve> toNurbs(double t0, double t1) const override;
+    /// This curve with @p a for its first surface and @p b for its second, which are the same as
+    /// those to the last bit: so that a copy of a solid shares them with its faces.
+    std::shared_ptr<const IntersectionCurve> onSurfaces(std::shared_ptr<const Surface> a,
+                                                        std::shared_ptr<const Surface> b) const;
+    /// This curve moved by @p m, any affine matrix, which stretches no length by more than
+    /// @p most: transformed() for one that is no similarity. A surface that is no B-spline becomes
+    /// the B-spline it is over the curve's course, and its pcurve is found again on it; the fit
+    /// keeps every parameter. Null where a surface has no such form, or the course on it cannot be
+    /// followed to within the tolerance.
+    std::shared_ptr<const IntersectionCurve> stretched(const math::Mat4& m, double most) const;
 
 private:
     /// The parameter in [@p lo, @p hi] of the fit's point nearest @p point, from @p t.
@@ -74,17 +85,25 @@ private:
     std::vector<std::pair<double, math::Vec3>> knots_;
 };
 
-/// The part of @p first from @p from to its end, and then the part of @p second from its start to
-/// @p to, as one curve of the same two surfaces, with @p first's parameters, and @p second's moved
-/// on to follow them; its courses run on past the end of a surface that closes. For a curve that
-/// was found in parts, as one over a face's seam is, and for one that closes and is wanted from
-/// another place than it starts at (@p first and @p second are then the same).
+/// A stretch of a curve, between two of its parameters in either order.
+struct IntersectionStretch {
+    const IntersectionCurve* curve = nullptr;
+    double from = 0.0;
+    double to = 0.0;
+};
+
+/// @p first and then @p second as one curve of the same two surfaces, with @p first's parameters
+/// (each one's negative, where that runs against its curve) and @p second's following on from
+/// them; its courses run on past the end of a surface that closes. One whose ends come within
+/// @p tolerance of each other is closed: they are one point. For a curve that was found in
+/// parts, as one over a face's seam is, or twice, by two Booleans; and for one that closes and is
+/// wanted from another place than it starts at (both are then stretches of it).
 ///
-/// Null where the two are not of the same surfaces, where @p second does not start within
-/// @p tolerance of @p first's end, and where the curve turns there (by more than a fit may: the
-/// two are then branches that meet, not one).
-std::shared_ptr<const IntersectionCurve> joined(const IntersectionCurve& first, double from,
-                                                const IntersectionCurve& second, double to,
+/// Null where the two are not of the same surfaces (in either order), where @p second does not
+/// start within @p tolerance of @p first's end, and where the curve turns there (by more than a fit
+/// may: the two are then branches that meet, not one).
+std::shared_ptr<const IntersectionCurve> joined(const IntersectionStretch& first,
+                                                const IntersectionStretch& second,
                                                 double tolerance);
 
 }  // namespace hz::geo

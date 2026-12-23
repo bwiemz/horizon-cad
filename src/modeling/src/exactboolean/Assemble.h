@@ -39,17 +39,19 @@ struct Assembled {
 /// - **Loops** that touch themselves or one another at a point are apart there, each with a vertex
 ///   of its own.
 /// - **Names of faces.** A face in several parts has them named `<face>/piece:<k>`, in
-///   placeInOrder's order. One put together from the last pieces of a face has that face's name.
+///   placeInOrder's order; a number that a piece from an earlier Boolean has is passed over. One
+///   put together from the last pieces of a face has that face's name.
 /// - **Edges.** Where more than two of the faces kept meet at an edge, each is joined to the next
-///   round it through its own material. A vertex between two stretches of one curve with nothing
-///   else at it goes. Faces that share a vertex and no edge there each have their own.
+///   round it through its own material. A vertex between two stretches of one curve, or of two fits
+///   of one, with nothing else at it goes. Faces that share a vertex and no edge there each have
+///   their own.
 /// - **Seams.** A face that winds round its surface, or has nothing round it, is given a seam
 ///   (model::insertSeams).
 /// - **Names of edges.** What is left of an edge between the two faces it was between keeps its
 ///   name, unless both go by the first solid's names and it is the second's; any other is named
 ///   after its two faces (edgeNameBetween). Several of one name are
-///   `<edge>/piece:<k>`: in order along the edge they were, or, new ones, by placeInOrder on the
-///   face whose name comes first.
+///   `<edge>/piece:<k>`, numbered as faces are: in order along the edge they were, or, new ones, by
+///   placeInOrder on the face whose name comes first.
 /// - **Bodies.** Each connected set of faces is a shell. One whose faces face into it is a cavity
 ///   of the smallest body around it.
 ///

@@ -59,10 +59,6 @@ constexpr double kMayStandOff = 4.0;
 /// for what the first shows.
 constexpr int kGrowings = 3;
 
-/// Two stretches of a curve that runs on past its end follow each other where their ends are
-/// whole periods apart, to this part of a period.
-constexpr double kSamePlace = 1e-9;
-
 /// Marks the names edges have while their body is put together, by the number of what they are
 /// a stretch of; no name of a user's starts so.
 constexpr char kMark = '\x01';
@@ -569,13 +565,14 @@ private:
         for (Made& made : faces_) {
             for (const Source& source : made.sources) takeName(made, *domainOf(source).face);
         }
-        std::map<std::string, int> count;
-        for (const Made& made : faces_) ++count[made.name];
-        std::map<std::string, int> next;
-        for (Made& made : faces_) {
-            if (made.name.empty() || count[made.name] < 2) continue;
-            const int k = next[made.name]++;
-            made.name = topo::TopologyID::fromTag(made.name).child("piece", k).tag();
+        std::map<std::string, std::vector<Made*>> of;
+        for (Made& made : faces_) of[made.name].push_back(&made);
+        std::set<std::string> names;
+        for (const auto& [name, sharing] : of) names.insert(name);
+        for (const auto& [name, sharing] : of) {
+            if (name.empty() || sharing.size() < 2) continue;
+            int k = -1;
+            for (Made* made : sharing) made->name = nextPieceOf(name, k, names);
         }
     }
 
@@ -956,32 +953,25 @@ private:
                 return run;
             }
         }
-        if (up != (end > start)) return std::nullopt;
         const geo::Interval range = curve->range();
         const double period = curve->periodic() ? range.max - range.min : 0.0;
         const double gap = start - middle;
         const double turns = period > 0.0 ? std::round(gap / period) * period : 0.0;
-        if (curve == on.edge->exactCurve && std::abs(gap - turns) <= kSamePlace * period) {
-            return Run{curve, from, middle + (end - start), 0.0};
+        const double speed = curve->derivatives(middle).d1.length();
+        if (curve == on.edge->exactCurve && up == (end > start) &&
+            std::abs(gap - turns) * speed <= reach) {
+            // Once round is the period to the last digit.
+            const double once = from + (up ? period : -period);
+            const double to = end - turns;
+            const bool closes = period > 0.0 && std::abs(to - once) * speed <= reach;
+            return Run{curve, from, closes ? once : to, 0.0};
         }
         const auto* one = dynamic_cast<const geo::IntersectionCurve*>(curve.get());
         const auto* two = dynamic_cast<const geo::IntersectionCurve*>(on.edge->exactCurve.get());
         if (one == nullptr || two == nullptr) return std::nullopt;
-        // The one ends where the other starts: at an end of each. The later one's parameters
-        // follow the earlier one's.
-        const auto isEnd = [&](const geo::Curve3& of, double t, double end_) {
-            return std::abs(t - end_) * of.derivatives(end_).d1.length() <= reach;
-        };
-        const geo::Interval other = two->range();
-        if (!isEnd(*one, middle, up ? range.max : range.min) ||
-            !isEnd(*two, start, up ? other.min : other.max)) {
-            return std::nullopt;
-        }
-        const auto both = up ? geo::joined(*one, from, *two, end, reach)
-                             : geo::joined(*two, end, *one, from, reach);
+        const auto both = geo::joined({one, from, middle}, {two, start, end}, reach);
         if (both == nullptr) return std::nullopt;
-        return up ? Run{both, from, both->range().max, 0.0}
-                  : Run{both, both->range().max, end, 0.0};
+        return Run{both, both->range().min, both->range().max, 0.0};
     }
 
     /// Makes the edges of @p in and of @p on, which leaves the vertex it comes to, one edge, where
@@ -1141,6 +1131,24 @@ private:
         }
     }
 
+    /// The name of the next piece of @p whole after number @p k, which becomes its number: one that
+    /// none of @p names is or is a piece of. An edge or a face that was a piece before this
+    /// Boolean keeps its name, and new pieces beside it have others.
+    static std::string nextPieceOf(const std::string& whole, int& k,
+                                   const std::set<std::string>& names) {
+        for (;;) {
+            std::string name = topo::TopologyID::fromTag(whole).child("piece", ++k).tag();
+            if (names.count(name) == 0 && !isUnder(names, name)) return name;
+        }
+    }
+
+    /// Whether any of @p names is a piece of @p whole.
+    static bool isUnder(const std::set<std::string>& names, const std::string& whole) {
+        const std::string piece = whole + "/piece:";
+        const auto next = names.lower_bound(piece);
+        return next != names.end() && next->compare(0, piece.size(), piece) == 0;
+    }
+
     /// The edges of the solids that part the two faces @p between and that some of @p pieces are
     /// stretches of: each by its solid and its place in it, the first solid's first.
     std::set<std::pair<int, int>> originalsOf(const std::vector<int>& pieces,
@@ -1176,6 +1184,7 @@ private:
             std::pair<double, double> place;
             std::string name;
             std::vector<std::string> of;
+            bool fresh = false;  ///< named after its faces, not after an edge it is what is left of
         };
         std::vector<Named> all;
         for (Part& part : parts_) {
@@ -1224,6 +1233,7 @@ private:
                 }
                 if (named.name.empty() && one->topoId.isValid() && two->topoId.isValid()) {
                     named.name = edgeNameBetween(one->topoId.tag(), two->topoId.tag());
+                    named.fresh = true;
                 }
                 if (!named.name.empty()) all.push_back(std::move(named));
             }
@@ -1234,20 +1244,20 @@ private:
         nameWhole(joints);
         std::map<std::string, std::vector<Named>> of;
         for (Named& named : all) of[named.name].push_back(named);
+        std::set<std::string> names;
+        for (const auto& [name, edges] : of) names.insert(name);
         for (auto& [name, edges] : of) {
             std::stable_sort(edges.begin(), edges.end(),
                              [](const Named& a, const Named& b) { return a.place < b.place; });
-            const topo::TopologyID whole = topo::TopologyID::fromTag(name);
+            int piece = -1;
+            const bool whole = edges.size() == 1 && !(edges.front().fresh && isUnder(names, name));
             // A seam is `<face>/seam:<k>`, however few there are.
             const bool seam = name.size() > 5 && name.compare(name.size() - 5, 5, "/seam") == 0;
-            for (std::size_t k = 0; k < edges.size(); ++k) {
-                if (seam) {
-                    edges[k].edge->topoId =
-                        topo::TopologyID::fromTag(name + ":" + std::to_string(k));
-                } else {
-                    edges[k].edge->topoId =
-                        edges.size() == 1 ? whole : whole.child("piece", static_cast<int>(k));
-                }
+            for (const Named& named : edges) {
+                named.edge->topoId =
+                    topo::TopologyID::fromTag(seam    ? name + ":" + std::to_string(++piece)
+                                              : whole ? name
+                                                      : nextPieceOf(name, piece, names));
             }
         }
     }

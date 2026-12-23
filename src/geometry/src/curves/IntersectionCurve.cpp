@@ -107,34 +107,51 @@ bool isPlain(const NurbsCurve& c) {
            std::all_of(k.end() - p - 1, k.end(), [&](double x) { return x == k.back(); });
 }
 
-/// The course on @p surface of two curves end to end: @p first from @p from, and then @p second to
-/// @p to, moved by whole periods to where the first ends. Null where they cannot be put so.
+/// The part of @p curve that a stretch from @p from to @p to is, run the way the stretch does: with
+/// its parameters where it runs the way the curve does, and with each one's negative where not.
+/// @p pointOf gives the spline's points from the curve's.
+template <typename Point, typename PointOf>
+Spline<Point> along(const NurbsCurve& curve, double from, double to, const PointOf& pointOf) {
+    const NurbsCurve part = curve.segment(from, to);
+    Spline<Point> s{{}, part.weights(), part.knots()};
+    s.points.reserve(part.controlPoints().size());
+    for (const math::Vec3& q : part.controlPoints()) s.points.push_back(pointOf(q));
+    if (to < from) {
+        std::reverse(s.points.begin(), s.points.end());
+        std::reverse(s.weights.begin(), s.weights.end());
+        std::reverse(s.knots.begin(), s.knots.end());
+        for (double& k : s.knots) k = -k;
+    }
+    return s;
+}
+
+/// The course on @p surface of two stretches, that of @p one's curve on @p first and that of
+/// @p two's on @p second, which is moved by whole periods to where the first ends. Null where they
+/// cannot be put end to end.
 std::shared_ptr<const Nurbs2D> courseEndToEnd(const Surface& surface, const Curve2D& first,
-                                              double from, const Curve2D& second, double to,
-                                              int degree, double on) {
-    const auto* one = dynamic_cast<const Nurbs2D*>(&first);
-    const auto* two = dynamic_cast<const Nurbs2D*>(&second);
-    if (one == nullptr || two == nullptr || one->curve().degree() != degree ||
-        two->curve().degree() != degree || !isPlain(one->curve()) || !isPlain(two->curve())) {
+                                              const IntersectionStretch& one, const Curve2D& second,
+                                              const IntersectionStretch& two, int degree,
+                                              double on) {
+    const auto* a = dynamic_cast<const Nurbs2D*>(&first);
+    const auto* b = dynamic_cast<const Nurbs2D*>(&second);
+    if (a == nullptr || b == nullptr || a->curve().degree() != degree ||
+        b->curve().degree() != degree || !isPlain(a->curve()) || !isPlain(b->curve())) {
         return nullptr;
     }
     const auto turns = [](bool periodic, const Interval& range, double x, double onto) {
         const double period = range.max - range.min;
         return periodic ? std::round((onto - x) / period) * period : 0.0;
     };
-    const auto splineOf = [](const NurbsCurve& c, double du, double dv) {
-        Spline<math::Vec2> s{{}, c.weights(), c.knots()};
-        for (const math::Vec3& q : c.controlPoints()) s.points.emplace_back(q.x + du, q.y + dv);
-        return s;
-    };
-    const math::Vec2 end = one->evaluate(one->tMax());
-    const math::Vec2 start = two->evaluate(two->tMin());
-    Spline<math::Vec2> all =
-        endToEnd(splineOf(one->curve().segment(from, one->tMax()), 0.0, 0.0),
-                 splineOf(two->curve().segment(two->tMin(), to),
-                          turns(surface.periodicU(), surface.uRange(), start.x, end.x),
-                          turns(surface.periodicV(), surface.vRange(), start.y, end.y)),
-                 degree, on);
+    const math::Vec2 end = a->evaluate(one.to);
+    const math::Vec2 start = b->evaluate(two.from);
+    const double du = turns(surface.periodicU(), surface.uRange(), start.x, end.x);
+    const double dv = turns(surface.periodicV(), surface.vRange(), start.y, end.y);
+    Spline<math::Vec2> all = endToEnd(
+        along<math::Vec2>(a->curve(), one.from, one.to,
+                          [](const math::Vec3& q) { return math::Vec2(q.x, q.y); }),
+        along<math::Vec2>(b->curve(), two.from, two.to,
+                          [&](const math::Vec3& q) { return math::Vec2(q.x + du, q.y + dv); }),
+        degree, on);
     return std::make_shared<Nurbs2D>(std::move(all.points), std::move(all.weights),
                                      std::move(all.knots), degree);
 }
@@ -316,40 +333,65 @@ std::shared_ptr<NurbsCurve> IntersectionCurve::toNurbs(double t0, double t1) con
     return fit_->toNurbs(t0, t1);
 }
 
-std::shared_ptr<const IntersectionCurve> joined(const IntersectionCurve& first, double from,
-                                                const IntersectionCurve& second, double to,
+std::shared_ptr<const IntersectionCurve> IntersectionCurve::onSurfaces(
+    std::shared_ptr<const Surface> a, std::shared_ptr<const Surface> b) const {
+    return std::make_shared<IntersectionCurve>(std::move(a), std::move(b), fit_, onA_, onB_,
+                                               tolerance_);
+}
+
+std::shared_ptr<const IntersectionCurve> joined(const IntersectionStretch& first,
+                                                const IntersectionStretch& second,
                                                 double tolerance) {
-    if (first.surfaceA() != second.surfaceA() || first.surfaceB() != second.surfaceB()) {
+    const IntersectionCurve& a = *first.curve;
+    const IntersectionCurve& b = *second.curve;
+    const bool swapped = a.surfaceA() != b.surfaceA();
+    if (a.surfaceA() != (swapped ? b.surfaceB() : b.surfaceA()) ||
+        a.surfaceB() != (swapped ? b.surfaceA() : b.surfaceB())) {
         return nullptr;
     }
-    const NurbsCurve& one = *first.fit();
-    const NurbsCurve& two = *second.fit();
+    const NurbsCurve& one = *a.fit();
+    const NurbsCurve& two = *b.fit();
     const int degree = one.degree();
     if (two.degree() != degree || !isPlain(one) || !isPlain(two)) return nullptr;
-    if (!(from >= one.tMin() && from < one.tMax() && to > two.tMin() && to <= two.tMax())) {
+    const auto within = [](const NurbsCurve& c, const IntersectionStretch& s) {
+        return std::min(s.from, s.to) >= c.tMin() && std::max(s.from, s.to) <= c.tMax();
+    };
+    if (first.from == first.to || second.from == second.to || !within(one, first) ||
+        !within(two, second)) {
         return nullptr;
     }
-    const double gap = (one.evaluate(one.tMax()) - two.evaluate(two.tMin())).length();
+    const double wayOne = first.to > first.from ? 1.0 : -1.0;
+    const double wayTwo = second.to > second.from ? 1.0 : -1.0;
+    const double gap = (one.evaluate(first.to) - two.evaluate(second.from)).length();
     if (!(gap <= tolerance)) return nullptr;
-    const math::Vec3 before = one.derivative(one.tMax());
-    const math::Vec3 after = two.derivative(two.tMin());
+    const math::Vec3 before = one.derivative(first.to) * wayOne;
+    const math::Vec3 after = two.derivative(second.from) * wayTwo;
     if (!(before.dot(after) > kSameWay * before.length() * after.length())) return nullptr;
-    const double on = one.tMax() - two.tMin();
-    auto onA = courseEndToEnd(*first.surfaceA(), *first.pcurveA(), from, *second.pcurveA(), to,
-                              degree, on);
-    auto onB = courseEndToEnd(*first.surfaceB(), *first.pcurveB(), from, *second.pcurveB(), to,
-                              degree, on);
+    const double on = wayOne * first.to - wayTwo * second.from;
+    auto onA = courseEndToEnd(*a.surfaceA(), *a.pcurveA(), first,
+                              swapped ? *b.pcurveB() : *b.pcurveA(), second, degree, on);
+    auto onB = courseEndToEnd(*a.surfaceB(), *a.pcurveB(), first,
+                              swapped ? *b.pcurveA() : *b.pcurveB(), second, degree, on);
     if (onA == nullptr || onB == nullptr) return nullptr;
-    const NurbsCurve head = one.segment(from, one.tMax());
-    const NurbsCurve tail = two.segment(two.tMin(), to);
+    const auto same = [](const math::Vec3& q) { return q; };
     Spline<math::Vec3> all =
-        endToEnd<math::Vec3>({head.controlPoints(), head.weights(), head.knots()},
-                             {tail.controlPoints(), tail.weights(), tail.knots()}, degree, on);
+        endToEnd(along<math::Vec3>(one, first.from, first.to, same),
+                 along<math::Vec3>(two, second.from, second.to, same), degree, on);
+    // Where it closes its ends are one point: two fits' are only near one another, and a curve is
+    // taken for a closed one by them.
+    double closing = (all.points.back() - all.points.front()).length();
+    const bool closes =
+        closing <= tolerance && (one.evaluate(first.to) - all.points.front()).length() > tolerance;
+    if (closes) {
+        all.points.back() = all.points.front();
+    } else {
+        closing = 0.0;
+    }
     auto fit = std::make_shared<NurbsCurve>(std::move(all.points), std::move(all.weights),
                                             std::move(all.knots), degree);
     return std::make_shared<IntersectionCurve>(
-        first.surfaceA(), first.surfaceB(), std::move(fit), std::move(onA), std::move(onB),
-        std::max(first.tolerance(), second.tolerance()) + gap);
+        a.surfaceA(), a.surfaceB(), std::move(fit), std::move(onA), std::move(onB),
+        std::max(a.tolerance(), b.tolerance()) + gap + closing);
 }
 
 }  // namespace hz::geo

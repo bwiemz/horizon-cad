@@ -7,6 +7,7 @@
 #include <memory>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "horizon/geometry/Frame.h"
@@ -25,11 +26,13 @@ using hz::geo::CurveKind;
 using hz::geo::Cylinder;
 using hz::geo::Frame;
 using hz::geo::IntersectionCurve;
+using hz::geo::joined;
 using hz::geo::Nurbs2D;
 using hz::geo::NurbsCurve;
 using hz::geo::Plane;
 using hz::geo::signedDistance;
 using hz::geo::Surface;
+using hz::geo::SurfaceKind;
 using hz::math::Mat4;
 using hz::math::Vec2;
 using hz::math::Vec3;
@@ -218,6 +221,50 @@ TEST(IntersectionCurve, ItsRefinedPointsLieOnBothSurfaces) {
     expectOnBoth(*movedCurve, "moved");
 }
 
+TEST(IntersectionCurve, ACopyThatIsNoSimilarityKeepsItsSurfaces) {
+    const EllipseFixture fx = ellipseFixture();
+    const IntersectionCurve& c = *fx.curve;
+    // Stretched, sheared, and turned inside out; by no more than twice.
+    Mat4 shear = Mat4::identity();
+    shear.m[0][2] = 0.7;
+    const std::pair<const char*, Mat4> ways[] = {
+        {"stretched", Mat4::scale({1.0, 1.7, 0.6})},
+        {"sheared", shear},
+        {"mirrored and moved",
+         Mat4::translation({3, 1, -2}) * Mat4::rotationX(0.4) * Mat4::scale({-1.3, 0.8, 1.0})},
+    };
+    for (const auto& [what, way] : ways) {
+        SCOPED_TRACE(what);
+        const auto moved = c.stretched(way, 2.0);
+        ASSERT_NE(moved, nullptr);
+        EXPECT_EQ(moved->surfaceA()->kind(), SurfaceKind::Nurbs);
+        EXPECT_EQ(moved->surfaceB()->kind(), SurfaceKind::Nurbs);
+        EXPECT_EQ(moved->range().min, c.range().min);
+        EXPECT_EQ(moved->range().max, c.range().max);
+        EXPECT_DOUBLE_EQ(moved->tolerance(), 2.0 * c.tolerance());
+        const Mat4 back = way.inverse();
+        for (int i = 0; i <= 200; ++i) {
+            const double t = 2.0 * kPi * i / 200.0;
+            const Vec3 p = moved->evaluate(t);
+            EXPECT_LE((p - way.transformPoint(c.evaluate(t))).length(), 1e-12);
+            // Its courses are of that point, and its refined point is on both surfaces, as they
+            // were before the move.
+            const Vec2 a = moved->pcurveA()->evaluate(t);
+            const Vec2 b = moved->pcurveB()->evaluate(t);
+            EXPECT_LE((moved->surfaceA()->evaluate(a.x, a.y) - p).length(), moved->tolerance());
+            EXPECT_LE((moved->surfaceB()->evaluate(b.x, b.y) - p).length(), moved->tolerance());
+            const Vec3 q = back.transformPoint(moved->refined(t));
+            EXPECT_LE(std::abs(*signedDistance(*fx.plane, q)), 1e-12 * fx.size);
+            EXPECT_LE(std::abs(*signedDistance(*fx.cylinder, q)), 1e-12 * fx.size);
+        }
+        // Once more: a B-spline moves as it is, and its course with it.
+        const auto again = moved->stretched(back, 2.0);
+        ASSERT_NE(again, nullptr);
+        EXPECT_EQ(again->pcurveB(), moved->pcurveB());
+        EXPECT_LE((again->refined(1.0) - c.refined(1.0)).length(), 4.0 * c.tolerance());
+    }
+}
+
 TEST(IntersectionCurve, ItIsItsFitToEveryCurveQuery) {
     const EllipseFixture fx = ellipseFixture();
     const IntersectionCurve& c = *fx.curve;
@@ -313,7 +360,7 @@ TEST(IntersectionCurve, TwoPartsOfACurveAreJoined) {
     // Found in another window of the cylinder's u, and from another parameter.
     const IntersectionCurve second = partOf(*fx.curve, 4.0, 6.0, -7.0, -2.0 * kPi);
     // From a little after the one's start to a little before the other's end.
-    const auto whole = joined(first, 1.25, second, -5.5, 1e-9);
+    const auto whole = joined({&first, 1.25, 4.0}, {&second, -7.0, -5.5}, 1e-9);
     ASSERT_NE(whole, nullptr);
     EXPECT_DOUBLE_EQ(whole->range().min, 1.25);
     EXPECT_DOUBLE_EQ(whole->range().max, 5.5);
@@ -328,10 +375,55 @@ TEST(IntersectionCurve, TwoPartsOfACurveAreJoined) {
     }
 }
 
+TEST(IntersectionCurve, StretchesOfTwoFitsAreJoinedWhicheverWayTheyRun) {
+    // The same curve as two Booleans find it: one fit of it from the middle of the other, of the
+    // surfaces in the other order, run either way.
+    const EllipseFixture fx = ellipseFixture();
+    const IntersectionCurve& one = *fx.curve;
+    const IntersectionCurve two(one.surfaceB(), one.surfaceA(), one.fit(), one.pcurveB(),
+                                one.pcurveA(), one.tolerance());
+    const auto expectRun = [&](const IntersectionCurve& whole, double from, double to) {
+        const double way = to > from ? 1.0 : -1.0;
+        const auto range = whole.range();
+        EXPECT_DOUBLE_EQ(range.max - range.min, std::abs(to - from));
+        for (int i = 0; i <= 100; ++i) {
+            const double t = range.min + (range.max - range.min) * i / 100.0;
+            const double own = from + way * (t - range.min);
+            const Vec3 p = whole.evaluate(t);
+            EXPECT_LT((p - one.evaluate(own)).length(), 1e-12) << t;
+            const Vec2 a = whole.pcurveA()->evaluate(t);
+            const Vec2 b = whole.pcurveB()->evaluate(t);
+            EXPECT_LE((whole.surfaceA()->evaluate(a.x, a.y) - p).length(), one.tolerance()) << t;
+            EXPECT_LE((whole.surfaceB()->evaluate(b.x, b.y) - p).length(), one.tolerance()) << t;
+        }
+    };
+    for (const IntersectionCurve* second : {&one, &two}) {
+        const auto on = joined({&one, 1.3, 2.9}, {second, 2.9, 5.1}, 1e-9);
+        ASSERT_NE(on, nullptr);
+        EXPECT_EQ(on->surfaceA(), one.surfaceA());
+        EXPECT_DOUBLE_EQ(on->range().min, 1.3);
+        expectRun(*on, 1.3, 5.1);
+        const auto back = joined({&one, 5.1, 2.9}, {second, 2.9, 1.3}, 1e-9);
+        ASSERT_NE(back, nullptr);
+        expectRun(*back, 5.1, 1.3);
+    }
+    // A fit that itself runs the other way.
+    const auto turned = joined({&one, 5.1, 2.9}, {&one, 2.9, 0.7}, 1e-9);
+    ASSERT_NE(turned, nullptr);
+    const auto range = turned->range();
+    const auto mixed = joined({&one, 5.9, 5.1}, {turned.get(), range.min, range.max}, 1e-9);
+    ASSERT_NE(mixed, nullptr);
+    expectRun(*mixed, 5.9, 0.7);
+    const auto against = joined({turned.get(), range.max, range.min}, {&one, 5.1, 5.9}, 1e-9);
+    ASSERT_NE(against, nullptr);
+    expectRun(*against, 0.7, 5.9);
+}
+
 TEST(IntersectionCurve, OneThatClosesIsStartedElsewhere) {
     const EllipseFixture fx = ellipseFixture();
+    const IntersectionCurve& c = *fx.curve;
     const double start = 2.0;
-    const auto whole = joined(*fx.curve, start, *fx.curve, start, 1e-6);
+    const auto whole = joined({&c, start, 2.0 * kPi}, {&c, 0.0, start}, 1e-6);
     ASSERT_NE(whole, nullptr);
     EXPECT_DOUBLE_EQ(whole->range().min, start);
     EXPECT_DOUBLE_EQ(whole->range().max, start + 2.0 * kPi);
@@ -344,17 +436,43 @@ TEST(IntersectionCurve, OneThatClosesIsStartedElsewhere) {
     }
 }
 
+TEST(IntersectionCurve, OneOfTwoFitsThatClosesHasOneEnd) {
+    // The other half from a fit that stands a little off, as another Boolean's does: a curve is
+    // taken for a closed one by its two ends being one point.
+    const EllipseFixture fx = ellipseFixture();
+    const IntersectionCurve& one = *fx.curve;
+    std::vector<Vec3> moved = one.fit()->controlPoints();
+    for (Vec3& q : moved) q = q + Vec3(0.0, 0.0, 3e-8);
+    const IntersectionCurve two(
+        one.surfaceA(), one.surfaceB(),
+        std::make_shared<NurbsCurve>(moved, one.fit()->weights(), one.fit()->knots(),
+                                     one.fit()->degree()),
+        one.pcurveA(), one.pcurveB(), one.tolerance());
+    const auto whole = joined({&one, 0.0, 3.0}, {&two, 3.0, 2.0 * kPi}, 1e-6);
+    ASSERT_NE(whole, nullptr);
+    const auto range = whole->range();
+    EXPECT_EQ((whole->fit()->evaluate(range.max) - whole->fit()->evaluate(range.min)).length(),
+              0.0);
+    EXPECT_GE(whole->tolerance(), one.tolerance() + 5.9e-8);
+    // One that does not come round keeps its own ends.
+    const auto open = joined({&one, 0.0, 3.0}, {&two, 3.0, 6.0}, 1e-6);
+    ASSERT_NE(open, nullptr);
+    EXPECT_LT((open->fit()->evaluate(6.0) - two.fit()->evaluate(6.0)).length(), 1e-12);
+}
+
 TEST(IntersectionCurve, WhatIsNotOneCurveIsNotJoined) {
     const EllipseFixture fx = ellipseFixture();
     const IntersectionCurve first = partOf(*fx.curve, 1.0, 4.0, 1.0, 0.0);
+    const IntersectionCurve second = partOf(*fx.curve, 4.0, 6.0, 4.0, 0.0);
     // They do not meet: a thousandth too far on, and the other way round.
     const IntersectionCurve later = partOf(*fx.curve, 4.001, 6.0, 0.0, 0.0);
-    EXPECT_EQ(joined(first, 1.0, later, later.range().max, 1e-9), nullptr);
-    EXPECT_NE(joined(first, 1.0, later, later.range().max, 1e-2), nullptr);
-    EXPECT_EQ(joined(partOf(*fx.curve, 4.0, 6.0, 4.0, 0.0), 4.0, first, 4.0, 1e-9), nullptr);
+    EXPECT_EQ(joined({&first, 1.0, 4.0}, {&later, 0.0, later.range().max}, 1e-9), nullptr);
+    EXPECT_NE(joined({&first, 1.0, 4.0}, {&later, 0.0, later.range().max}, 1e-2), nullptr);
+    EXPECT_EQ(joined({&second, 4.0, 6.0}, {&first, 1.0, 4.0}, 1e-9), nullptr);
+    // They meet, and the one comes back along the other.
+    EXPECT_EQ(joined({&first, 1.0, 4.0}, {&first, 4.0, 1.0}, 1e-9), nullptr);
     // They meet at a corner: the second turned a quarter about where the first ends.
     const Vec3 at = fx.curve->evaluate(4.0);
-    const IntersectionCurve second = partOf(*fx.curve, 4.0, 6.0, 4.0, 0.0);
     std::vector<Vec3> turned;
     for (const Vec3& q : second.fit()->controlPoints()) {
         const Vec3 off = q - at;
@@ -364,16 +482,19 @@ TEST(IntersectionCurve, WhatIsNotOneCurveIsNotJoined) {
         second.surfaceA(), second.surfaceB(),
         std::make_shared<NurbsCurve>(turned, second.fit()->weights(), second.fit()->knots(), 3),
         second.pcurveA(), second.pcurveB(), second.tolerance());
-    EXPECT_EQ(joined(first, 1.0, corner, 6.0, 1e-9), nullptr);
+    EXPECT_EQ(joined({&first, 1.0, 4.0}, {&corner, 4.0, 6.0}, 1e-9), nullptr);
     // They are of two pairs of surfaces.
     const IntersectionCurve elsewhere(second.surfaceA(), std::make_shared<Cylinder>(*fx.cylinder),
                                       second.fit(), second.pcurveA(), second.pcurveB(),
                                       second.tolerance());
-    EXPECT_EQ(joined(first, 1.0, elsewhere, 6.0, 1e-9), nullptr);
+    EXPECT_EQ(joined({&first, 1.0, 4.0}, {&elsewhere, 4.0, 6.0}, 1e-9), nullptr);
     // Nothing is left of one of them.
-    EXPECT_NE(joined(first, 1.0, second, 6.0, 1e-9), nullptr);
-    EXPECT_EQ(joined(first, 4.0, second, 6.0, 1e-9), nullptr);
-    EXPECT_EQ(joined(first, 1.0, second, 4.0, 1e-9), nullptr);
+    EXPECT_NE(joined({&first, 1.0, 4.0}, {&second, 4.0, 6.0}, 1e-9), nullptr);
+    EXPECT_EQ(joined({&first, 4.0, 4.0}, {&second, 4.0, 6.0}, 1e-9), nullptr);
+    EXPECT_EQ(joined({&first, 1.0, 4.0}, {&second, 4.0, 4.0}, 1e-9), nullptr);
+    // One runs past its curve's end.
+    EXPECT_EQ(joined({&first, 0.5, 4.0}, {&second, 4.0, 6.0}, 1e-9), nullptr);
+    EXPECT_EQ(joined({&first, 1.0, 4.0}, {&second, 4.0, 6.5}, 1e-9), nullptr);
 }
 
 TEST(IntersectionCurve, ItNeedsItsSurfacesFitAndPcurves) {

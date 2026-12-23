@@ -580,6 +580,23 @@ void Classifier::splitStretch(double a, double b, const std::vector<double>& mee
                        " could not be followed on the surface past t = " + std::to_string(lostAt) +
                        "; only the pieces before it are kept");
     }
+    // A curve that starts or ends a rounding past a pole has all of a piece within the tolerance of
+    // it: that is the pole again and no stretch, and nothing on the surface follows it.
+    const auto isThePole = [&](const std::pair<double, double>& piece) {
+        const auto atPole = [&](double t) {
+            return placer_.speedU(placer_.raw(c_.evaluate(t))) <= tol_.linear;
+        };
+        if (!placer_.periodicU() || !atPole(piece.first) || !atPole(piece.second)) return false;
+        const Vec3 from = c_.evaluate(piece.first);
+        for (int i = 1; i <= kReachSamples; ++i) {
+            const double t = piece.first + (piece.second - piece.first) * i / kReachSamples;
+            if ((c_.evaluate(t) - from).length() > tol_.linear) return false;
+        }
+        return true;
+    };
+    if (!std::all_of(pieces.begin(), pieces.end(), isThePole)) {
+        pieces.erase(std::remove_if(pieces.begin(), pieces.end(), isThePole), pieces.end());
+    }
     for (const auto& piece : pieces) {
         if (piece.second - piece.first > kMinStretch * (1.0 + std::abs(piece.first))) {
             addStretch(piece.first, piece.second, tolerance);
