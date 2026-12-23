@@ -40,6 +40,13 @@ work, not "post-1.0".
   edge that passes a few thousandths of a millimetre from a cone's tip. Such
   edges are shaded with short steps at the tip alone, not all along, and the
   volume of a part with one is found where it had been given up.
+- **B-spline faces hold on to their exact shape in more places.** A band or a
+  ring of a STEP file drawn with B-splines came in as flat facets where the
+  seam it is opened by crosses the place where the B-spline closes; it now
+  comes in exact. A piece of a ball scaled by different amounts along each
+  axis lost its exact shape at some angles, and keeps it. The nearest point of
+  a strongly bent B-spline curve or surface is now always the nearest: it
+  could be one on another bend, and an edge then seem to miss its face.
 - **Edges that cross by a hair are found.** The check that an exact part is
   sound could miss two edges of a face that cross between the points it looked
   at. A body of a STEP file with such a face came in as sound, and could be

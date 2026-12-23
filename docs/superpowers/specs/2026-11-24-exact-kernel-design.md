@@ -901,7 +901,8 @@ a user can see. Each is several PRs.
      Imports keep stage 2's list (above), now shorter: two of the corpus's 64
      old-part bodies open from their facets, the Moon buggy's body 15 ("its
      seam would cross where its surface closes") and the emblem. Onshape's
-     and Solid Edge's bands now open exact.
+     and Solid Edge's bands now open exact. (Since stage 5 the Moon buggy's
+     body 15 does too, and the emblem alone is left.)
 
    Carried to later stages:
    - *Stage 4:* closed-form intersections read the surfaces' scale and

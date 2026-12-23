@@ -11,6 +11,7 @@
 #include <fstream>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <numbers>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -138,17 +139,18 @@ const ImportedBodyFeature* opened(Document& part, const std::string& name,
 
 // The corpus's Moon buggy (tests/interop/step/edm_ug_moon_buggy_asm.stp), its body 15 as a part
 // file saved before stage 2 holds it: written by master's writer (54f72335), each face a B-spline
-// patch, a ring of two bands (a torus's and a cylinder's) and two flats. Its exact pass refuses
-// its B-spline torus band (face #149: its seam would cross where its surface closes). With its
-// shell listing the cylinder band first, as a writer may, the pass lays that band's seam before
-// it refuses the torus's. Either way the body is kept as the file has it, not as the failed pass
-// left it: its 4 edges, none a seam or a piece of a split rim, and it builds as on master, 12750
-// faces enclosing 2799280.9, in moments (CI fix 2: what a platform's last bits may move is
-// bounded, not pinned). The corpus's Solid Edge body was kept so too, until its rims read the
-// wrong way round were turned (below).
+// patch, a ring of two bands (a torus's and a cylinder's) and two flats. With a corner of one flat
+// (#194) moved 2 mm off its edges no exact form holds it, which the exact pass finds once it has
+// laid the seams of both bands. The body is kept as the file has it, not as the failed pass left
+// it: its 4 edges, none a seam or a piece of a split rim, and it builds as on master, 12750 faces
+// enclosing 2799280.9, in moments (CI fix 2: what a platform's last bits may move is bounded, not
+// pinned). Unmoved it was kept so too, until a seam could be laid across where a B-spline surface
+// closes (below), and so was the corpus's Solid Edge body, until its rims read the wrong way round
+// were turned.
 TEST(OldPartFile, ABodyKeptAsItWasIsTheFilesUntouchedByTheExactPass) {
-    const std::string step = readText(oldPartDir() / "edm_ug_moon_buggy_asm.body15.step");
-    ASSERT_FALSE(step.empty());
+    const std::string step = replaced(readText(oldPartDir() / "edm_ug_moon_buggy_asm.body15.step"),
+                                      "#194 = CARTESIAN_POINT('',(-12.699999999999932,",
+                                      "#194 = CARTESIAN_POINT('',(-10.7,");
     const std::pair<const char*, std::string> texts[] = {
         {"as master wrote it", step},
         {"its cylinder band first", replaced(step, "#200 = CLOSED_SHELL('',(#149,#161,#187,#199));",
@@ -161,9 +163,6 @@ TEST(OldPartFile, ABodyKeptAsItWasIsTheFilesUntouchedByTheExactPass) {
             openedText(part, text.second, "edm_ug_moon_buggy_asm.stp");
         ASSERT_NE(imported, nullptr);
         ASSERT_NE(imported->solid(), nullptr);
-        EXPECT_NE(imported->note().find("its seam would cross where its surface closes"),
-                  std::string::npos)
-            << imported->note();
         EXPECT_NE(imported->note().find("; kept as it was"), std::string::npos) << imported->note();
 
         const hz::topo::Solid& body = *imported->solid();
@@ -186,6 +185,26 @@ TEST(OldPartFile, ABodyKeptAsItWasIsTheFilesUntouchedByTheExactPass) {
                     kVolumeWithin * kVolume);
         EXPECT_EQ(part.exactSolid(), nullptr) << "no exact form holds it";
     }
+}
+
+// The same body as it is: the one line its torus band's seam may take from one rim to the other
+// runs across where that B-spline closes the other way, at the ring's widest. It opens exact: a
+// disc 25.4 thick with a round rim, less its bore.
+TEST(OldPartFile, ABandWhoseSeamCrossesWhereItsSplineClosesOpensExact) {
+    Document part;
+    const ImportedBodyFeature* imported =
+        opened(part, "edm_ug_moon_buggy_asm.body15.step", "edm_ug_moon_buggy_asm.stp");
+    ASSERT_NE(imported, nullptr);
+    EXPECT_EQ(imported->note(), "") << "exact, nothing to say";
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    ASSERT_NE(part.exactSolid(), nullptr);
+    const double pi = std::numbers::pi;
+    const double rim = 177.8;
+    const double round = 12.7;  // of its rim, and of its bore
+    const double volume = pi * 2.0 * round * (rim * rim - round * round) +
+                          pi * pi * round * round * (rim + 4.0 * round / (3.0 * pi));
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.exactSolid()).volume, volume,
+                1e-9 * volume);
 }
 
 // The corpus's Solid Edge and Onshape parts, as part files saved before stage 2 hold them. Each

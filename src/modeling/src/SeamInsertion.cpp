@@ -10,6 +10,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -463,64 +464,69 @@ struct Split {
     std::shared_ptr<geo::NurbsCurve> carrierSecond;  ///< from the split to its end
 };
 
-/// The parameter of @p h's pcurve whose point on @p s is nearest @p p: the nearest of 65
-/// samples, by golden section between its neighbours, then Gauss-Newton steps that only ever
-/// come nearer.
+/// The parameter of @p h's pcurve whose point on @p s is nearest @p p: from each of 65 samples that
+/// is nearer than its neighbours, golden section between those, then Gauss-Newton steps that only
+/// ever come nearer. From the nearest sample alone it would be on the wrong stretch of a pcurve
+/// that comes back past itself, closer than its samples are to one another.
 double nearestOnPcurve(const HalfEdge& h, const geo::Surface& s, const Vec3& p) {
     constexpr int kScan = 64;
     const double a = h.pcurveStart;
     const double b = h.pcurveEnd;
     const auto at = [&](int i) { return a + (b - a) * i / kScan; };
     const auto far = [&](double t) { return (pointOf(s, h, t) - p).lengthSquared(); };
-    int best = 0;
-    double bestFar = std::numeric_limits<double>::infinity();
+    const auto nearestAbout = [&](int sample) {
+        double lo = at(std::max(sample - 1, 0));
+        double hi = at(std::min(sample + 1, kScan));
+        const double golden = (std::sqrt(5.0) - 1.0) / 2.0;
+        double x1 = hi - golden * (hi - lo);
+        double x2 = lo + golden * (hi - lo);
+        double f1 = far(x1);
+        double f2 = far(x2);
+        for (int i = 0; i < kSteps && x1 != x2; ++i) {
+            if (f1 < f2) {
+                hi = x2;
+                x2 = x1;
+                f2 = f1;
+                x1 = hi - golden * (hi - lo);
+                f1 = far(x1);
+            } else {
+                lo = x1;
+                x1 = x2;
+                f1 = f2;
+                x2 = lo + golden * (hi - lo);
+                f2 = far(x2);
+            }
+        }
+        double t = f1 < f2 ? x1 : x2;
+        double tFar = std::min(f1, f2);
+        const double low = std::min(a, b);
+        const double high = std::max(a, b);
+        for (int i = 0; i < 8; ++i) {
+            const Vec2 uv = h.pcurve->evaluate(t);
+            const auto d = s.derivatives(uv.x, uv.y);
+            const Vec2 dp = h.pcurve->derivative(t, 1);
+            const Vec3 along = d.du * dp.x + d.dv * dp.y;
+            const double speed2 = along.lengthSquared();
+            if (!(speed2 > 0.0)) break;
+            const double next = std::clamp(t - (d.point - p).dot(along) / speed2, low, high);
+            const double nextFar = far(next);
+            if (!(nextFar < tFar)) break;
+            t = next;
+            tFar = nextFar;
+        }
+        return std::make_pair(tFar, t);
+    };
+    std::array<double, kScan + 1> sampled{};
+    for (int i = 0; i <= kScan; ++i) sampled[static_cast<std::size_t>(i)] = far(at(i));
+    std::pair<double, double> best{std::numeric_limits<double>::infinity(), a};
     for (int i = 0; i <= kScan; ++i) {
-        const double d = far(at(i));
-        if (d < bestFar) {
-            bestFar = d;
-            best = i;
-        }
+        const auto k = static_cast<std::size_t>(i);
+        if (i > 0 && sampled[k - 1] < sampled[k]) continue;
+        if (i < kScan && sampled[k + 1] < sampled[k]) continue;
+        const std::pair<double, double> found = nearestAbout(i);
+        if (found.first < best.first) best = found;
     }
-    double lo = at(std::max(best - 1, 0));
-    double hi = at(std::min(best + 1, kScan));
-    const double golden = (std::sqrt(5.0) - 1.0) / 2.0;
-    double x1 = hi - golden * (hi - lo);
-    double x2 = lo + golden * (hi - lo);
-    double f1 = far(x1);
-    double f2 = far(x2);
-    for (int i = 0; i < kSteps && x1 != x2; ++i) {
-        if (f1 < f2) {
-            hi = x2;
-            x2 = x1;
-            f2 = f1;
-            x1 = hi - golden * (hi - lo);
-            f1 = far(x1);
-        } else {
-            lo = x1;
-            x1 = x2;
-            f1 = f2;
-            x2 = lo + golden * (hi - lo);
-            f2 = far(x2);
-        }
-    }
-    double t = f1 < f2 ? x1 : x2;
-    double tFar = std::min(f1, f2);
-    const double low = std::min(a, b);
-    const double high = std::max(a, b);
-    for (int i = 0; i < 8; ++i) {
-        const Vec2 uv = h.pcurve->evaluate(t);
-        const auto d = s.derivatives(uv.x, uv.y);
-        const Vec2 dp = h.pcurve->derivative(t, 1);
-        const Vec3 along = d.du * dp.x + d.dv * dp.y;
-        const double speed2 = along.lengthSquared();
-        if (!(speed2 > 0.0)) break;
-        const double next = std::clamp(t - (d.point - p).dot(along) / speed2, low, high);
-        const double nextFar = far(next);
-        if (!(nextFar < tFar)) break;
-        t = next;
-        tFar = nextFar;
-    }
-    return t;
+    return best.second;
 }
 
 /// @p curve split at its parameter nearest @p point into the parts before and after it, or
@@ -898,6 +904,46 @@ std::shared_ptr<const geo::Curve3> isoCurve(const geo::Surface& s, int dir, doub
     return nullptr;
 }
 
+/// isoCurve for a stretch of it from @p from to @p to, each held to its range. A B-spline's runs
+/// over its knots, not round: the stretch is moved whole periods to start on them, and where it
+/// then runs on past where the surface closes, the curve is that of the surface cut to close where
+/// the stretch starts instead (NurbsSurface::toNurbs). Null, too, where the surface is not closed
+/// that way and ends before the stretch does.
+std::shared_ptr<const geo::Curve3> isoCurveOver(const geo::Surface& s, int dir, double at,
+                                                double& from, double& to) {
+    auto curve = isoCurve(s, dir, at);
+    const auto* surface = dynamic_cast<const geo::NurbsSurface*>(&s);
+    if (curve == nullptr || surface == nullptr) return curve;
+    geo::Interval range = curve->range();
+    const double slop = 1e-9 * (range.max - range.min);
+    if (const double period = periodOf(s, 1 - dir); period > 0.0) {
+        const double shift = period * std::ceil((range.min - slop - std::min(from, to)) / period);
+        from += shift;
+        to += shift;
+        const double lo = std::max(std::min(from, to), range.min);
+        const double hi = std::max(from, to);
+        if (hi > range.max + slop && hi - lo <= period + slop) {
+            try {
+                const auto moved = dir == 0 ? surface->toNurbs(surface->uMin(), surface->uMax(), lo,
+                                                               std::min(hi, lo + period))
+                                            : surface->toNurbs(lo, std::min(hi, lo + period),
+                                                               surface->vMin(), surface->vMax());
+                curve = nurbsIsoCurve(*moved, dir, at);
+            } catch (const std::invalid_argument&) {
+                return nullptr;  // its two ends are of different weights
+            }
+            if (curve == nullptr) return nullptr;
+            range = curve->range();
+        }
+    }
+    if (std::min(from, to) < range.min - slop || std::max(from, to) > range.max + slop) {
+        return nullptr;
+    }
+    from = std::clamp(from, range.min, range.max);
+    to = std::clamp(to, range.min, range.max);
+    return curve;
+}
+
 /// A carrier for a seam on @p curve from @p w0 to @p w1, between @p a and @p b: the line between
 /// them, the circle's arc as a rational B-spline, or the B-spline's own part.
 std::shared_ptr<geo::NurbsCurve> seamCarrier(const geo::Curve3& curve, double w0, double w1,
@@ -999,28 +1045,10 @@ std::string sewSeam(Solid& solid, Face& face, int dir, const SeamRun& run, HalfE
     if (wireA == nullptr || (hb != nullptr && wireB == nullptr)) {
         return kNoSeam + "a loop it joins does not close";
     }
-    const auto curve = isoCurve(s, dir, run.downAt);
-    if (curve == nullptr) return kNoSeam + "its surface gives no exact curve along a seam";
-
-    // A B-spline's iso-curve runs over its knots, not round: the seam's range must lie in them.
     double from = run.from;
     double to = run.to;
-    if (const auto* nurbs = dynamic_cast<const geo::NurbsCurve*>(curve.get()); nurbs != nullptr) {
-        const double slop = 1e-9 * (nurbs->tMax() - nurbs->tMin());
-        const double otherPeriod = periodOf(s, 1 - dir);
-        if (otherPeriod > 0.0) {
-            const double shift =
-                otherPeriod * std::ceil((nurbs->tMin() - slop - std::min(from, to)) / otherPeriod);
-            from += shift;
-            to += shift;
-        }
-        if (std::min(from, to) < nurbs->tMin() - slop ||
-            std::max(from, to) > nurbs->tMax() + slop) {
-            return kNoSeam + "its seam would cross where its surface closes";
-        }
-        from = std::clamp(from, nurbs->tMin(), nurbs->tMax());
-        to = std::clamp(to, nurbs->tMin(), nurbs->tMax());
-    }
+    const auto curve = isoCurveOver(s, dir, run.downAt, from, to);
+    if (curve == nullptr) return kNoSeam + "its surface gives no exact curve along a seam";
     // The curve is the surface's own iso-curve, to rounding, all along the seam.
     for (int k = 0; k <= 8; ++k) {
         const double w = from + (to - from) * k / 8.0;
@@ -1593,12 +1621,8 @@ std::string seamAlong(Solid& solid, Face& face, int dir, std::vector<Loop>& loop
 /// where the surface has no exact curve there.
 Edge* ownSeam(Solid& solid, Face& face, int dir, double line, double from, double to, Vertex* start,
               Vertex* end, double atForward, double atBack) {
-    const auto curve = isoCurve(*face.exactSurface, dir, line);
+    const auto curve = isoCurveOver(*face.exactSurface, dir, line, from, to);
     if (curve == nullptr) return nullptr;
-    if (const auto* nurbs = dynamic_cast<const geo::NurbsCurve*>(curve.get());
-        nurbs != nullptr && (from < nurbs->tMin() || to > nurbs->tMax())) {
-        return nullptr;  // it runs over its knots, not round
-    }
     Edge* seam = solid.allocEdge();
     seam->topoId = face.topoId.child("seam", dir);
     seam->exactCurve = curve;
@@ -1883,26 +1907,11 @@ std::string cutAcross(Solid& solid, Face& face, int dir, const math::ModelTolera
     Vertex* va = leaving[0]->origin;
     Vertex* vb = leaving[1]->origin;
 
-    // The cut's curve, the surface's own iso-curve all along it (a B-spline's within its knots).
-    const auto curve = isoCurve(s, dir, c);
-    if (curve == nullptr) return kNoSeam + "its surface gives no exact curve across it";
+    // The cut's curve, the surface's own iso-curve all along it.
     double from = at[0];
     double to = at[1];
-    if (const auto* nurbs = dynamic_cast<const geo::NurbsCurve*>(curve.get()); nurbs != nullptr) {
-        const double otherPeriod = periodOf(s, 1 - dir);
-        const double slop = 1e-9 * (nurbs->tMax() - nurbs->tMin());
-        const double shift =
-            otherPeriod > 0.0
-                ? otherPeriod * std::ceil((nurbs->tMin() - slop - std::min(from, to)) / otherPeriod)
-                : 0.0;
-        from += shift;
-        to += shift;
-        if (std::max(from, to) > nurbs->tMax() + slop) {
-            return kNoSeam + "the line across it would cross where its surface closes";
-        }
-        from = std::clamp(from, nurbs->tMin(), nurbs->tMax());
-        to = std::clamp(to, nurbs->tMin(), nurbs->tMax());
-    }
+    const auto curve = isoCurveOver(s, dir, c, from, to);
+    if (curve == nullptr) return kNoSeam + "its surface gives no exact curve across it";
     for (int k = 0; k <= 8; ++k) {
         const Vec2 uv = isoPoint(dir, c, at[0] + (at[1] - at[0]) * k / 8.0);
         const double w = from + (to - from) * k / 8.0;
