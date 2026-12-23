@@ -55,7 +55,7 @@ What that second one means for the features that still read facets can be seen a
 | shell, top open | builds | fails | fails |
 | draft the sides | builds | fails | fails |
 
-So the new facets let three features work that did not. They also break the chamfer, which does not know faces with holes (`ChamferOp` never reads `Face::innerLoops`): a regression of stage 3's that was in no list. It is mended on its own in #258.
+So the new facets let three features work that did not. They also break the chamfer, which does not know faces with holes (`ChamferOp` never reads `Face::innerLoops`): a regression of stage 3's that was in no list. It was mended on its own in #258.
 
 ## Global Constraints
 

@@ -823,6 +823,15 @@ a user can see. Each is several PRs.
        (`DrawingExact.ASheetAtAMillionToOneSaysWhyWithinASecond`). A
        feature's own faceted copy keeps master's counts, with no budget.
 
+     Lost without being listed, found after stage 4 and mended:
+     - *A chamfer of a plate extruded with a hole in its sketch.* Its caps
+       are faces with holes since this stage (Ruling 23), where master's
+       Boolean cut each in two, and the chamfer did not carry a face's holes
+       through: any edge of such a plate failed with "Chamfer produced
+       non-manifold topology". The set's operations after an extrude had been
+       run on a drilled plate, not on one with the hole in its sketch
+       (`RegressionSet.AHoledExtrusionChamfersAsOnMaster`).
+
      A known slow case (Task 6; the final review's T17-I1):
      - *A very thin partial revolve of a face reaching the axis,* a 0.01 rad
        lemon slice: the read point meshes it into about 200,000 triangles,

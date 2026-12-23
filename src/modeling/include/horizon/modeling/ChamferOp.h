@@ -42,10 +42,12 @@ struct ChamferResult {
 /// Straight edges of planar-faced solids at any angle, convex or concave (a
 /// concave chamfer adds material), and a part of several bodies (the sewer
 /// makes a shell of each). An end no other chamfer meets lies on the end face
-/// there, square to the edge or not (Phase 140).
+/// there, square to the edge or not (Phase 140). A face's holes are rewritten as its
+/// outline is, so an edge of a holed face, or of a hole through one, chamfers as any other.
 ///
 /// Limitations:
-///  - inner face loops (holes) are not carried through the rewrite.
+///  - the rim of a round hole is refused: where two chamfers meet at a corner the material
+///    wraps round, their planes would have to be joined, not cut by one another.
 class ChamferOp {
 public:
     /// Chamfer the specified edges with equal distance on both adjacent faces.
