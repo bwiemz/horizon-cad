@@ -193,19 +193,19 @@ So the new facets let three features work that did not. They also break the cham
 - Produces:
   ```cpp
   struct SharedVertex { math::Vec3 point; double tolerance; };
+  struct LyingOn { int solid; std::size_t face; geo::Pcurve course; };
   struct EdgePiece {                         // a stretch of an original edge, or of two that coincide
       std::shared_ptr<const geo::Curve3> curve; double t0, t1;
       int start, end;                        // into Imprint::vertices
       double tolerance;
-      const topo::Edge* ofA; const topo::Edge* ofB;     // null where it is no edge of that solid
-      std::vector<std::pair<const topo::Face*, geo::Pcurve>> lyingOn;  // faces it runs along, of the other solid
+      std::array<std::vector<int>, 2> of;    // the edges of each solid it is a stretch of
+      std::vector<LyingOn> lyingOn;          // faces of the other solid it runs along, inside them
   };
   struct Imprint {
       std::vector<SharedVertex> vertices; std::vector<EdgePiece> pieces;
-      // Each original edge's pieces, in order along it.
-      std::map<const topo::Edge*, std::vector<int>> ofEdge;
-      // Vertices that lie inside a face of the other solid.
-      std::vector<std::pair<const topo::Face*, int>> inFace;
+      std::array<std::vector<int>, 2> vertexOf;                // each solid's corners
+      std::array<std::vector<std::vector<int>>, 2> piecesOf;   // each solid's edges, in order along them
+      std::array<std::vector<std::vector<int>>, 2> onEdgesOf, insideOf;  // each face's vertices
       std::string problem;
   };
   Imprint imprint(const Operand& a, const Operand& b, const math::ModelTolerance& tolerance);
@@ -215,7 +215,7 @@ So the new facets let three features work that did not. They also break the cham
 - Two edges that coincide over a stretch become one piece with both sources.
 - Vertices are merged in one pass over clusters. A cluster wider than `ToleranceGrowth` allows sets `problem`: "several corners lie within … of each other near (x, y, z)".
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `ExactBooleanImprint.TwoBoxesCornerThroughCorner`: 10 mm cubes offset by (5, 5, 5): 6 new vertices, each on one edge of one box and one face of the other; 3 edges of each box cut in two and 9 left whole; positions exact to 1e-12 × size.
   - `ExactBooleanImprint.APlaceIsOneVertex`: an edge of B through a corner of A, an edge of B through an edge of A, and a corner of B on a face of A: one vertex each, although several pairs find it.
   - `ExactBooleanImprint.EdgesThatCoincide`: boxes sharing half an edge, a whole edge, and an edge and a corner. Pieces carry both sources, and no two pieces overlap.
@@ -223,10 +223,18 @@ So the new facets let three features work that did not. They also break the cham
   - `ExactBooleanImprint.CirclesAndSeams`: a pin through a plate cuts its rims nowhere; a rod's circle cutting a crossing rod gives its points on both; a seam is cut like any edge.
   - `ExactBooleanImprint.TolerancesHold`: each vertex lies within its tolerance of every edge and face it is on, over 500 seeded pairs of primitives.
   - `ExactBooleanImprint.ACrowdOfCornersIsRefused`: a chain of corners each 0.9 tolerances from the next, 200 long.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
-- [ ] **Step 5: Commit:** `feat(kernel): imprint one exact solid's edges on another`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [x] **Step 5: Commit:** `feat(kernel): imprint one exact solid's edges on another`.
+
+**As built.** Solids, faces and edges are named by number, not by pointer, so that the same solids give the same imprint in the same order. Two things are one place where they are within the model's resolution of one another (plus whatever a solid's own tolerance adds), which is the distance the intersection library decides by. An edge that runs within the tolerance of a face and of its border, but not of the border's own edge, is refused.
+
+A test of solids on a grid (every kind of coincidence, askew, from 1e-3 to 1e4 in size, and moved by up to a tolerance) found four faults in stage 4's library, fixed here with tests of their own:
+- A line aimed at a circle's centre that stops on the circle was given a second point a diameter away.
+- The same place at a circle's seam was given twice.
+- A short stretch of a curve over a face's box was missed where it fell between two of 512 samples: 9 mm of a circle of radius 1000 mm, one time in four. The places where the curve meets the box's edges are now solved for.
+- A point within the tolerance of a face's surface and of its edge's line, but not of the face, was reported with a problem. It is no meeting.
 
 ---
 

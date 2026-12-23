@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <sstream>
+#include <unordered_map>
 #include <utility>
 
 #include "Probe.h"
@@ -171,14 +173,103 @@ std::string problemOf(const topo::HalfEdge& h) {
         h.next->origin == nullptr || h.next->edge == nullptr) {
         return "a loop of it is broken";
     }
-    const std::string edge =
-        h.edge->topoId.isValid() ? " " + logicalEdge(h.edge->topoId.tag()) : std::string();
+    const std::string edge = h.edge->topoId.isValid() ? " " + nameOf(*h.edge) : std::string();
     if (!h.edge->exactCurve) return "its edge" + edge + " has no exact curve";
     if (!h.pcurve) return "its edge" + edge + " has no course on it";
+    if (h.edge->halfEdge == nullptr || h.edge->halfEdge->origin == nullptr ||
+        h.edge->halfEdge->next == nullptr || h.edge->halfEdge->next->origin == nullptr) {
+        return "its edge" + edge + " is broken";
+    }
+    if (!(h.edge->curveStart != h.edge->curveEnd)) return "its edge" + edge + " has no length";
     return {};
 }
 
+/// The solid's edges and corners into @p operand, whose faces are laid out: every edge its faces
+/// use has been read there.
+void addEdges(Operand& operand) {
+    std::unordered_map<const topo::Vertex*, int> placeOfVertex;
+    for (const topo::Vertex& v : operand.solid->vertices()) {
+        if (!v.alive) continue;
+        placeOfVertex.emplace(&v, static_cast<int>(operand.vertices.size()));
+        operand.vertices.push_back(&v);
+    }
+    std::unordered_map<const topo::Edge*, const BoundingBox*> boundsOfSide;
+    for (const FaceDomain& face : operand.faces) {
+        for (const FaceSide& side : face.sides) boundsOfSide.emplace(side.edge, &side.bounds);
+    }
+    std::unordered_map<const topo::Edge*, int> placeOfEdge;
+    std::vector<std::pair<std::size_t, BoundingBox>> entries;
+    for (const topo::Edge& e : operand.solid->edges()) {
+        const auto side = boundsOfSide.find(&e);
+        if (!e.alive || side == boundsOfSide.end()) continue;
+        EdgeDomain domain;
+        domain.edge = &e;
+        domain.lo = std::min(e.curveStart, e.curveEnd);
+        domain.hi = std::max(e.curveStart, e.curveEnd);
+        domain.atLo = e.halfEdge->origin;
+        domain.atHi = e.halfEdge->next->origin;
+        if (e.curveEnd < e.curveStart) std::swap(domain.atLo, domain.atHi);
+        domain.bounds = *side->second;
+        placeOfEdge.emplace(&e, static_cast<int>(operand.edges.size()));
+        entries.emplace_back(operand.edges.size(), domain.bounds);
+        operand.edges.push_back(domain);
+    }
+    operand.edgeIndex.load(std::move(entries));
+    std::vector<std::size_t> lastFaceOf(operand.vertices.size(), operand.faces.size());
+    for (std::size_t f = 0; f < operand.faces.size(); ++f) {
+        const FaceDomain& face = operand.faces[f];
+        std::vector<int> edges;
+        std::vector<int> vertices;
+        for (const FaceSide& side : face.sides) {
+            const int e = placeOfEdge.at(side.edge);
+            edges.push_back(e);
+            const EdgeDomain& domain = operand.edges[static_cast<std::size_t>(e)];
+            for (const topo::Vertex* v : {domain.atLo, domain.atHi}) {
+                const int at = placeOfVertex.at(v);
+                std::size_t& last = lastFaceOf[static_cast<std::size_t>(at)];
+                if (last != f) vertices.push_back(at);
+                last = f;
+            }
+        }
+        operand.edgesOf.push_back(std::move(edges));
+        operand.verticesOf.push_back(std::move(vertices));
+    }
+}
+
 }  // namespace
+
+Nearest nearestOn(const geo::Curve3& curve, double lo, double hi, const Vec3& point) {
+    Nearest nearest{lo, (curve.evaluate(lo) - point).length()};
+    const auto offer = [&](double t) {
+        const double distance = (curve.evaluate(t) - point).length();
+        if (distance < nearest.distance) nearest = {t, distance};
+    };
+    offer(hi);
+    double t = curve.closestParameter(point);
+    if (curve.periodic()) t = intoWindow(t, lo, curve.range().max - curve.range().min);
+    if (t > lo && t < hi) offer(t);
+    return nearest;
+}
+
+double reachOf(const math::ModelTolerance& tolerance, double own, double other) {
+    return tolerance.linear + std::max(0.0, own - tolerance.linear) +
+           std::max(0.0, other - tolerance.linear);
+}
+
+double intoWindow(double x, double from, double period) {
+    return period > 0.0 ? x + std::ceil((from - x) / period) * period : x;
+}
+
+std::string placeOf(const Vec3& point) {
+    std::ostringstream out;
+    out << "(" << point.x << ", " << point.y << ", " << point.z << ")";
+    return out.str();
+}
+
+std::string nameOf(const topo::Edge& edge) {
+    return edge.topoId.isValid() ? logicalEdge(edge.topoId.tag())
+                                 : "number " + std::to_string(edge.id);
+}
 
 std::string nameOf(const topo::Face& face) {
     return face.topoId.isValid() ? logicalFace(face.topoId.tag())
@@ -266,6 +357,7 @@ Operand prepare(const topo::Solid& solid, const math::ModelTolerance& tolerance)
             return operand;
         }
         operand.index.load(std::move(entries));
+        addEdges(operand);
     } catch (const std::exception& e) {
         operand.problem = std::string("it could not be read: ") + e.what();
     }

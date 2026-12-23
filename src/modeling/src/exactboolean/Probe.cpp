@@ -7,7 +7,6 @@
 #include <sstream>
 
 #include "horizon/geometry/curves/AnalyticCurves.h"
-#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/BoundingBox.h"
@@ -29,19 +28,9 @@ constexpr double kGrazing = 1e-6;
 
 /// How far @p point lies from @p edge.
 double distanceTo(const topo::Edge& edge, const Vec3& point) {
-    const geo::Curve3& curve = *edge.exactCurve;
-    const double lo = std::min(edge.curveStart, edge.curveEnd);
-    const double hi = std::max(edge.curveStart, edge.curveEnd);
-    double nearest =
-        std::min((curve.evaluate(lo) - point).length(), (curve.evaluate(hi) - point).length());
-    double t = curve.closestParameter(point);
-    if (curve.periodic()) {
-        const geo::Interval range = curve.range();
-        const double period = range.max - range.min;
-        t += std::ceil((lo - t) / period) * period;
-    }
-    if (t > lo && t < hi) nearest = std::min(nearest, (curve.evaluate(t) - point).length());
-    return nearest;
+    return nearestOn(*edge.exactCurve, std::min(edge.curveStart, edge.curveEnd),
+                     std::max(edge.curveStart, edge.curveEnd), point)
+        .distance;
 }
 
 /// The turns the straight line from @p a to @p b adds round @p p, by the ray from @p p along u:
@@ -90,11 +79,6 @@ int turnsOf(const UvPiece& piece, const Vec2& p, int halvings, bool& on) {
     };
     const Vec2 at = piece.curve->evaluate(middle) + piece.shift;
     return half(piece.t0, middle, piece.a, at) + half(middle, piece.t1, at, piece.b);
-}
-
-/// @p x moved by whole periods to at or above @p from.
-double intoWindow(double x, double from, double period) {
-    return period > 0.0 ? x + std::ceil((from - x) / period) * period : x;
 }
 
 /// Whether the line from @p from along @p direction, @p reach long, passes through @p box.
@@ -252,8 +236,7 @@ Probed pointInSolid(const Operand& operand, const Vec3& point,
             return probed;
         }
         std::ostringstream why;
-        why << "it could not be told whether (" << point.x << ", " << point.y << ", " << point.z
-            << ") is inside: "
+        why << "it could not be told whether " << placeOf(point) << " is inside: "
             << (facesIn ? "the solid's faces face into it" : "every line from it meets an edge");
         if (!probed.problem.empty()) why << " (" << probed.problem << ")";
         probed.problem = why.str();

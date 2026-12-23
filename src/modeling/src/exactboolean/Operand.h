@@ -10,12 +10,13 @@
 
 #include "Extents.h"
 #include "horizon/geometry/curves/Curve2D.h"
-#include "horizon/geometry/curves/NurbsCurve.h"
+#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/RTree.h"
 #include "horizon/math/Vec2.h"
+#include "horizon/math/Vec3.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/LoopUnwrap.h"
 #include "horizon/topology/Solid.h"
@@ -31,6 +32,18 @@ struct UvPiece {
     math::Vec2 shift;
     math::Vec2 a, b;   ///< its ends, moved
     ParameterBox box;  ///< holds the whole stretch, moved
+};
+
+/// One edge, ready to be cut.
+struct EdgeDomain {
+    const topo::Edge* edge = nullptr;
+    /// Its stretch of its curve, lo < hi, whichever way its half-edges run.
+    double lo = 0.0, hi = 0.0;
+    /// Its corners at lo and hi: one and the same for a closed edge.
+    const topo::Vertex* atLo = nullptr;
+    const topo::Vertex* atHi = nullptr;
+    /// Around it, grown by its own tolerance and its corners' where they have one.
+    math::BoundingBox bounds;
 };
 
 /// An edge a face is bounded by, and the box around it.
@@ -55,10 +68,16 @@ struct FaceDomain {
 /// One solid of a Boolean.
 struct Operand {
     const topo::Solid* solid = nullptr;
-    std::vector<FaceDomain> faces;   ///< the live ones, in the solid's order
-    math::RTree<std::size_t> index;  ///< into faces, by their bounds
-    math::BoundingBox bounds;        ///< around them all
-    std::string problem;             ///< why the solid cannot be used; empty when it can
+    std::vector<FaceDomain> faces;              ///< the live ones, in the solid's order
+    math::RTree<std::size_t> index;             ///< into faces, by their bounds
+    std::vector<EdgeDomain> edges;              ///< the live ones, in the solid's order
+    math::RTree<std::size_t> edgeIndex;         ///< into edges, by their bounds
+    std::vector<const topo::Vertex*> vertices;  ///< the live ones, in the solid's order
+    /// Each face's edges and corners, by their places in edges and vertices, in the order its
+    /// loops meet them, each once.
+    std::vector<std::vector<int>> edgesOf, verticesOf;
+    math::BoundingBox bounds;  ///< around them all
+    std::string problem;       ///< why the solid cannot be used; empty when it can
 };
 
 /// @p face laid out at @p tolerance; its problem in @p problem when it cannot be (a face, edge or
@@ -70,7 +89,34 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
 /// @p solid ready for a Boolean at @p tolerance, the two operands' together. Nothing throws.
 Operand prepare(const topo::Solid& solid, const math::ModelTolerance& tolerance);
 
-/// The face's name for a problem: its logical name, or its number where it has none.
+/// The nearest place to a point on a stretch of a curve.
+struct Nearest {
+    double t = 0.0;
+    double distance = 0.0;
+};
+
+/// The place on @p curve between @p lo and @p hi nearest @p point. Where the curve's own nearest
+/// place lies outside the stretch, the nearer of its two ends.
+Nearest nearestOn(const geo::Curve3& curve, double lo, double hi, const math::Vec3& point);
+
+/// How close two entities must be to be in one place: the model's resolution, and as much more as
+/// either's own tolerance is above it.
+///
+/// It is the distance the intersection library decides by, so that a corner is taken to be on an
+/// edge exactly where the edges and faces round it are taken to meet there. ModelTolerance's
+/// coincident() adds the resolution once for each of the two: two corners one and a half
+/// resolutions apart would be one, and the faces beside them, that far apart too, would not touch.
+double reachOf(const math::ModelTolerance& tolerance, double own, double other = 0.0);
+
+/// @p x moved by whole periods to the first such place at or above @p from; @p x itself where
+/// @p period is 0.
+double intoWindow(double x, double from, double period);
+
+/// The name of a face or an edge for a problem: its logical name, or its number where it has none.
 std::string nameOf(const topo::Face& face);
+std::string nameOf(const topo::Edge& edge);
+
+/// @p point for a problem: "(x, y, z)".
+std::string placeOf(const math::Vec3& point);
 
 }  // namespace hz::model::exact
