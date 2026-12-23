@@ -19,6 +19,19 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Round parts from STEP files written with few decimals.** Many programs
+  write six decimals or fewer, which puts the end of a ball's seam a hair
+  beside its pole, and a cone's a hair beside its tip. A ball, a dome or a
+  round hollow in a block could then come in with a volume far off, the
+  hollow even lost with nothing said, or be left out, by the last digit of a
+  number. Such ends are now put where they belong, and the part comes in
+  whole. A ball that a file runs over twice is left out, with the reason.
+  An exact part that is turned or moved stays as sound as it was: one just
+  within its tolerance could be refused after.
+- **Volumes of unevenly weighted B-spline faces and steep domes.** They could
+  be farther off than the accuracy given with them says, as could the area of
+  a cone that runs through its own tip. They are now worked out as finely as
+  the face needs.
 - **Wide round faces and parts far from the origin.** The check that an exact
   part is sound could take the edge of a wide round face, from about 100 mm in
   radius up, for one that crosses itself, and the part was then left out of an

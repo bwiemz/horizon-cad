@@ -89,7 +89,7 @@ So the new facets let three features work that did not. They also break the cham
 - **A region too thin to exist** (all of it within the tolerance of its own boundary) is not made. Its two sides become one edge.
 - **Names.**
   - A face keeps its name while it is in one piece, whatever holes are cut in it.
-  - A face left in several pieces has them named `<face>/piece:<k>`. They are numbered by where they lie on the face (the (u, v) of a point inside each, u first), not by the order the Boolean met them, so an edit elsewhere does not renumber them.
+  - A face left in several pieces has them named `<face>/piece:<k>`. They are numbered by where they lie on the face (the lower corner in (u, v) of the box round each, u first), not by the order the Boolean met them, so an edit elsewhere, or a hole in one of them, does not renumber them.
   - A new edge is `edge:<a>|<b>` after its two faces, and `/piece:<k>` where two faces meet in several.
   - The bore's face keeps the tool's name (`<hole>/bore`), turned over.
 - **"Exact" in a test** means within 1e-9 of the closed form, relatively, for typed curves, and within what `measureExact` estimates for fitted ones until Task 9 brings those to 1e-9 too.
@@ -714,7 +714,7 @@ The last row is there for a fault of this task's own. A box may be a little too 
 - two planes about 0.07 degrees apart that share an edge;
 - surfaces that touch to the second order, about a third of exact cusps, and a point where two curves touch that lies very near a face's edge or a seam;
 - cuts within a few tolerances of a cone's tip, a ball a few tolerances across on a very wide disc, and a meridian that starts just past a pole;
-- rings: horn tori (up to 3.5 s before it is said, and a cancel waits for the intersection library meanwhile), a face left of one that no straight seam opens, and a plane that crosses one in more steps than are allowed;
+- rings: horn tori (up to 3.5 s before it is said), rings a tolerance from sharing a circle (up to 6 s), a face left of one that no straight seam opens, and a plane that crosses one in more steps than are allowed;
 - B-spline patches squeezed to a few tolerances;
 - pairs that touch on a grid turned at 1e6 sizes from the origin;
 - a drill through the KiCad board's first part (`kRefused` in `test_StepExact.cpp`). The file writes it as four solids, one standing on another's floor face to face, and `combine` takes bodies that do not meet one another.
@@ -722,6 +722,38 @@ The last row is there for a fault of this task's own. A box may be a little too 
 Right, but with something left over: a spindle ring bored exactly through its pole may have no mesh, and says so; a ball bored within a tolerance of its pole is not read back from STEP; and where the second pass of a parting touch is refused, the one pinched body stands.
 
 For part 2: imported parts whose bodies touch are common, and the faceted Boolean cuts them. Task 12's body by body takes care of a cut or an intersect, as long as one solid read with several bodies in it is taken apart first.
+
+### The second reading of part 1
+
+Four readers went over Tasks 1 to 10, each over a part of them, with programs of their own and no word of what was thought to be right. What they found was reproduced before it was mended, and each mend has a test that fails without it.
+
+**Wrong, and said to be right:**
+
+- **Two rings that only touch became one body.** Tori with tubes and holes of one size, linked, touch along two circles, which cross. Where the seam of one ended the one circle at that place, the intersection library took it for a place where the surfaces change sides, and half of the other circle for a crossing. It now looks to both sides of such a place. A touching along a seam through it was not reported at all, and is. Of 480 ways to place the two, 158 were right, 316 refused and 6 wrong; all are right now. Classify also refuses two faces that cross at either edge of a part too thin to exist on both of them, which is what a crossing that is none looks like: with the library as it was, that alone turns the 6 into refusals.
+- **A ball or a dome read from STEP could have a volume far off**, or be left out, by the last digits its file writes. (`test_StepRounded.cpp`: files written with 4 to 9 decimals.)
+- **Curves that meet, of which the intersection library said nothing.** None of them led to a wrong Boolean in some 17,000 tried, but the Booleans go by them. Two curves that end at one point, all but along one another there, gave no point (one in twelve of a sweep; new in this stage). Two arcs of one circle that share both ends gave one of the two. A curve that starts a hair off a cone's tip gave none, or one elsewhere, in up to one case in five.
+- **The nearest point of a B-spline curve could be on the wrong bend**, for curves of degree 5 and more that turn sharply between the places looked at: 11 of 18,000 hard ones. Each span is now halved until no part of it can hold a nearer point.
+- **The mass of a B-spline face with uneven weights, and of a steep dome, was farther off than its estimate said**, and a cone through its own tip had the area of one side. The inner integral is adaptive now, and what it leaves is in the estimate.
+
+**Refused, crashed or never done:**
+
+- a solid whose edges stand off its slanted faces by 1 to 20 resolutions (up to 6 in 100 Booleans on such parts): a section now reaches a corner that stands off;
+- a part much smaller than what cuts it: its seams were laid by the resolution of the two together, and it was judged by its own. Where it is not sound with the first they are laid by the second;
+- damaged solids: an edge without a face on its other side, faces that do not close up and courses that run round thousands of times are refused, where they were followed into a crash or for minutes;
+- rings a tolerance or less from sharing a circle took up to a minute to be refused, for each step of a trace went over all of it, and 400,000 steps were allowed where the hardest pair that comes out takes 2,500. It takes 2 to 6 seconds now, and a cancel stops an intersection as it stops the rest;
+- a cone's loop whose seam starts a hair off the apex could not be laid out at a coarser resolution than its own;
+- a turned or moved solid could fall out of its own tolerances by a rounding: they are given a thousandth of the resolution to spare.
+
+**Names.** Pieces were numbered by a point inside each, which moves when a hole is cut in one, and that point's place was rounded to a grid, so that level pieces changed numbers by the last digit. They are numbered by the lower corner of the box round each, places nearer than a millionth of the face are level wherever they are, and level ones go by how far they reach and where their middle is.
+
+**Left over:** a hyperbola or a parabola cut in two by a seam that is gone is one edge again, and so are the pieces of a new seam; a corner that two edges have at their other ends no longer keeps them apart.
+
+**Known, and left:**
+
+- a body pinched along a line by one operation, and then cut so that the pinch is all that joins it, stays one body: (A - B) - C where A - (B + C) gives two. Only the touches between the two solids of an operation are looked for, not those of one with itself. Its volume and faces are right;
+- a branch that keeps within the tolerance of a seam may be given on both sides of it. Of 44,000 cuts through a seam none was wrong or refused for it;
+- a curve that starts less than a tenth of the tolerance off a cone's tip and runs nearly along the cone may be said to touch it a little farther on, or not at all;
+- a tool some 300 times longer than the part is wide makes the resolution so coarse that a cut that grazes an edge of the part may be refused.
 
 ---
 
