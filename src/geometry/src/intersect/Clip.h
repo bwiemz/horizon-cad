@@ -16,6 +16,7 @@
 // - Finishing. A piece becomes a typed curve (or an exact rational conic) running along
 //   n_A x n_B, with its pcurves in the boxes' windows and its measured tolerance.
 
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -34,6 +35,11 @@ namespace hz::geo::intersect::detail {
 inline constexpr double kAligned = 0.05;
 /// A curve that passes this fraction of the tolerance from a pole or an apex passes through it.
 inline constexpr double kPoleReach = 0.5;
+
+/// The rounding in where a curve is from a plane, relative to the coordinates it is worked out
+/// from: a curve that passes the plane, or stops short of it, by no more than this where it turns
+/// back touches it, and its two meetings with it are one.
+inline constexpr double kTouchRounding = 64.0 * std::numeric_limits<double>::epsilon();
 
 /// Whether a separation is within the tolerance, a separation at the tolerance itself being within
 /// it whatever its rounding (@p size, the largest coordinate it was computed from): the one

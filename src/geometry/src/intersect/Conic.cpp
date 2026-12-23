@@ -55,6 +55,8 @@ constexpr int kMaxArcs = 64;
 constexpr int kSettleSteps = 4;
 /// A quadratic's discriminant this far below zero (relative to its terms) is zero with rounding.
 constexpr double kDoubleRoot = 1e-13;
+/// A place farther than this from the plane (relative to the sizes in the equation) is no root.
+constexpr double kOffPlane = 1e-12;
 
 /// The real roots of a t^2 + 2 b t + c = 0, without cancellation; a double root once.
 std::vector<double> quadratic(double a, double b, double c) {
@@ -96,6 +98,20 @@ public:
         const double a = x_.dot(n);
         const double b = y_.dot(n);
         const double c = (o_ - o).dot(n);
+        const double size = std::max(o_.length(), o.length()) * n.length();
+        // x(y) bows one way all along, so f turns at one place at most. Where it is zero there to
+        // rounding, the plane touches the conic: that is one root, and f has no slope to settle it
+        // by. Where it turns short of zero, there is none.
+        const double turns = a * a + k_ * b * b;
+        if (a != 0.0 && turns > 0.0) {
+            const double y = -std::copysign(p_ / std::sqrt(turns), a) * b;
+            const double least = c + a * depth(y) + b * y;
+            if (std::abs(least) <= kTouchRounding * (size + std::abs(b * y))) {
+                out.push_back(y);
+                return;
+            }
+            if (least * a > 0.0) return;
+        }
         const auto settle = [&](double y) {
             for (int i = 0; i < kSettleSteps; ++i) {
                 if (!(std::abs(y) < reach_) || !std::isfinite(y)) return;
@@ -104,7 +120,9 @@ public:
                 if (slope == 0.0) break;
                 y -= (c + a * depth(y) + b * y) / slope;
             }
-            if (std::abs(y) < reach_ && std::isfinite(y)) out.push_back(y);
+            if (!(std::abs(y) < reach_) || !std::isfinite(y)) return;
+            const double terms = std::abs(c) + std::abs(a * depth(y)) + std::abs(b * y);
+            if (std::abs(c + a * depth(y) + b * y) <= kOffPlane * (size + terms)) out.push_back(y);
         };
         // In q = x / y: 2 p a q^2 + 2 p b q + c (1 + k q^2) = 0. Good near the vertex and for a
         // conic near a parabola; far along an arm q crowds against 1 / sqrt(-k).

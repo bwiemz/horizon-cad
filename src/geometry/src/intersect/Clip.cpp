@@ -39,9 +39,6 @@ constexpr double kSeparationUlps = 64.0 * std::numeric_limits<double>::epsilon()
 constexpr double kInPlane = 1e-15;
 /// A trigonometric equation whose amplitude is below this fraction of its terms is all rounding.
 constexpr double kNoAmplitude = 1e-14;
-/// The rounding in a trigonometric equation, relative to its terms: its curve passes zero, or stops
-/// short of it, by no more than this where it touches it, and its two roots are one.
-constexpr double kTouchRounding = 64.0 * std::numeric_limits<double>::epsilon();
 /// Two cuts this close (relative to 1 + |s|) are one.
 constexpr double kSameCut = 1e-12;
 /// So are two whose places are no farther apart than this in the tolerance, or than rounding, of
@@ -156,9 +153,10 @@ void poles(const Surface& s, std::vector<Vec3>& out) {
 
 struct Cut {
     double s = 0.0;
-    int meeting = -1;    ///< the singular point here, in the result's points
-    bool pole = false;   ///< a pole or an apex is here
-    unsigned seams = 0;  ///< the edges here that are seams, by their bits
+    double from = 0.0, to = 0.0;  ///< the first and the last of the places taken for this one
+    int meeting = -1;             ///< the singular point here, in the result's points
+    bool pole = false;            ///< a pole or an apex is here
+    unsigned seams = 0;           ///< the edges here that are seams, by their bits
 };
 
 struct Piece {
@@ -258,18 +256,18 @@ private:
             c.meetPlane(edges_[i].o, edges_[i].n, at);
             onEdge(c, edges_[i], at);
             const unsigned seam = edges_[i].seam != nullptr ? 1U << i : 0U;
-            for (const double s : at) cuts.push_back({s, -1, false, seam});
+            for (const double s : at) cuts.push_back({s, s, s, -1, false, seam});
         }
         for (const Vec3& p : poles_) {
             const double s = c.nearest(p);
             if ((c.evaluate(s) - p).length() <= kPoleReach * ops_.tol.linear) {
-                cuts.push_back({s, -1, true, 0U});
+                cuts.push_back({s, s, s, -1, true, 0U});
             }
         }
         for (const Meeting& m : meetings_) {
             const double s = c.nearest(m.point);
             if ((c.evaluate(s) - m.point).length() <= ops_.tol.linear) {
-                cuts.push_back({s, m.index, false, 0U});
+                cuts.push_back({s, s, s, m.index, false, 0U});
             }
         }
         const double period = c.period();
@@ -277,6 +275,7 @@ private:
             for (Cut& k : cuts) {
                 k.s -= period * std::floor(k.s / period);
                 if (k.s >= period) k.s = 0.0;
+                k.from = k.to = k.s;
             }
         }
         std::stable_sort(cuts.begin(), cuts.end(),
@@ -297,36 +296,44 @@ private:
             } else if (k.pole && into.meeting < 0) {
                 into.s = k.s;
             }
+            into.to = k.to;
             into.pole = into.pole || k.pole;
             into.seams |= k.seams;
         };
         for (const Cut& k : cuts) {
-            if (!merged.empty() && same(merged.back().s, k.s)) {
+            // The last of them: so no two cuts are nearer than two places that are told apart.
+            if (!merged.empty() && same(merged.back().to, k.s)) {
                 join(merged.back(), k);
             } else {
                 merged.push_back(k);
             }
         }
-        if (period > 0.0 && merged.size() > 1 && same(merged.back().s - period, merged.front().s)) {
-            const double first = merged.front().s;
-            join(merged.front(), merged.back());
-            merged.front().s = first;
+        if (period > 0.0 && merged.size() > 1 &&
+            same(merged.back().to - period, merged.front().from)) {
+            Cut& first = merged.front();
+            const double s = first.s;
+            const double to = first.to;
+            join(first, merged.back());
+            first.s = s;
+            first.from = merged.back().from - period;
+            first.to = to;
             merged.pop_back();
         }
         return merged;
     }
 
     /// Whether the curve is parted at the cut @p k, between the stretches @p before and @p after
-    /// it (both inside the boxes): its (u, v) on a surface jumps there, at a seam it passes or at a
-    /// pole.
+    /// it, as long as they are to the cuts beside it (both inside the boxes): its (u, v) on a
+    /// surface jumps there, at a seam it passes or at a pole.
     bool parts(const Carrier& c, const Cut& k, double before, double after) const {
         // A seam in u is passed where the curve goes through its plane on the seam's side of the
-        // axis: its side of the plane is one all along each stretch.
+        // axis: its side of the plane is one all along each stretch, past every place taken for the
+        // cut. (The seam's own may be any of them.)
         for (std::size_t i = 0; i < edges_.size(); ++i) {
             if ((k.seams & (1U << i)) == 0U) continue;
             const EdgePlane& e = edges_[i];
-            const double from = (c.evaluate(k.s - 0.5 * before) - e.o).dot(e.n);
-            const double to = (c.evaluate(k.s + 0.5 * after) - e.o).dot(e.n);
+            const double from = (c.evaluate(k.from - 0.5 * before) - e.o).dot(e.n);
+            const double to = (c.evaluate(k.to + 0.5 * after) - e.o).dot(e.n);
             const double u = e.seam->invert(c.evaluate(k.s)).x - e.u;
             if ((from < 0.0) != (to < 0.0) &&
                 std::abs(u - kTwoPi * std::round(u / kTwoPi)) < 0.5 * kPi) {
@@ -337,9 +344,10 @@ private:
         // and at a torus's seam in v (a period).
         const Vec3 here = c.evaluate(k.s);
         const auto beside = [&](double width) {
-            const Vec3 near = c.evaluate(k.s + kBeside * width);
+            const double end = width < 0.0 ? k.from : k.to;
+            const Vec3 near = c.evaluate(end + kBeside * width);
             if ((near - here).length() >= kClearOfPole * ops_.tol.linear) return near;
-            return c.evaluate(k.s + kBesideWide * width);
+            return c.evaluate(end + kBesideWide * width);
         };
         const Vec3 p = beside(-before);
         const Vec3 q = beside(after);
@@ -358,7 +366,7 @@ private:
                 const Vec3 there = c.evaluate(at);
                 return (s.evaluate(s.invert(there).x, box.v.min) - there).length();
             };
-            return std::max(offSeam(k.s - 0.5 * before), offSeam(k.s + 0.5 * after)) >
+            return std::max(offSeam(k.from - 0.5 * before), offSeam(k.to + 0.5 * after)) >
                    ops_.tol.linear;
         };
         return jump(onA_, *ops_.a, ops_.boxA) || jump(onB_, *ops_.b, ops_.boxB);
@@ -382,9 +390,13 @@ private:
         const auto endOf = [&](std::size_t i) {
             return i + 1 < n ? cuts[i + 1].s : cuts[0].s + period;
         };
+        // The stretch between the two, clear of every place taken for either.
+        const auto clearOf = [&](std::size_t i) {
+            return (i + 1 < n ? cuts[i + 1].from : cuts[0].from + period) - cuts[i].to;
+        };
         std::vector<char> kept(intervals, 0);
         for (std::size_t i = 0; i < intervals; ++i) {
-            kept[i] = inside(c.evaluate(0.5 * (cuts[i].s + endOf(i)))) ? 1 : 0;
+            kept[i] = inside(c.evaluate(cuts[i].to + 0.5 * clearOf(i))) ? 1 : 0;
         }
         const auto before = [&](std::size_t i) -> std::ptrdiff_t {
             if (i > 0) return static_cast<std::ptrdiff_t>(i) - 1;
@@ -401,7 +413,7 @@ private:
                 continue;
             }
             const auto bi = static_cast<std::size_t>(b);
-            starts[i] = parts(c, cuts[i], endOf(bi) - cuts[bi].s, endOf(i) - cuts[i].s) ? 1 : 0;
+            starts[i] = parts(c, cuts[i], clearOf(bi), clearOf(i)) ? 1 : 0;
         }
         const auto add = [&](std::size_t from, std::size_t count, bool closed) {
             Piece p;

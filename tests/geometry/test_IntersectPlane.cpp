@@ -7,6 +7,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -590,6 +591,127 @@ TEST(IntersectPlane, TheBoxesCutIt) {
     const UvBox away{{4.5, 6.0}, {-1.0, 1.0}};
     const SurfaceIntersection none = intersect(plane, away, cyl, box, tol);
     EXPECT_TRUE(none.problem.empty() && none.branches.empty());
+}
+
+TEST(IntersectPlane, OneThatTouchesABoxEdgeWhereItPassesTheSeam) {
+    // The curve grazes the box's edge on both sides of the seam, all within a hundredth of the
+    // tolerance or a little more: whichever of the three places are taken for one, it is parted at
+    // the seam.
+    const ModelTolerance tol{1e-3};
+    const Frame f = base();
+    const auto check = [&](const Surface& s, const std::shared_ptr<const Surface>& surface,
+                           const UvBox& box, const Vec3& normal, double reach, std::size_t pieces) {
+        // Through the edge, a unit circle at height 0, at y = +-reach.
+        const double x = std::sqrt((1.0 - reach) * (1.0 + reach));
+        const Cutter c = cutter(f, {x, 0.0, 0.0}, normal, 4.0, 1.0);
+        const SurfaceIntersection r = intersect(surface, box, c.plane, c.box, tol);
+        ASSERT_EQ(r.branches.size(), pieces);
+        expectSound(r, s, box, *c.plane, c.box, tol.linear);
+        const SurfaceIntersection other = intersect(c.plane, c.box, surface, box, tol);
+        ASSERT_EQ(other.branches.size(), pieces);
+        expectSound(other, *c.plane, c.box, s, box, tol.linear);
+    };
+    for (const double reach : {1e-7, 4e-6, 5.5e-6, 7e-6, 9e-6, 1.1e-5, 3e-5}) {
+        for (const double seam : {-1.4e-5, -4e-6, -2e-6, -1e-7, 0.0, 1e-7, 2e-6, 4e-6, 1.4e-5}) {
+            SCOPED_TRACE("reach " + std::to_string(reach * 1e6) + "e-6, seam " +
+                         std::to_string(seam * 1e6) + "e-6");
+            Frame g = f;
+            g.x = f.x * std::cos(seam) + f.y * std::sin(seam);
+            g.y = f.y * std::cos(seam) - f.x * std::sin(seam);
+            const auto cone = std::make_shared<Cone>(g, 1.0, kPi / 4);
+            check(*cone, cone, {{0.0, kTwoPi}, {0.0, 1.0}}, {1.0, 0.0, 0.0}, reach, 2);
+            const auto cylinder = std::make_shared<Cylinder>(g, 1.0);
+            check(*cylinder, cylinder, {{0.0, kTwoPi}, {0.0, 3.0}}, {1.0, 0.0, 1.0}, reach, 1);
+            const auto ball = std::make_shared<Sphere>(g, 1.0);
+            check(*ball, ball, {{0.0, kTwoPi}, {0.0, 0.5 * kPi}}, {1.0, 0.0, 0.5}, reach, 2);
+        }
+    }
+}
+
+TEST(IntersectPlane, OneThatTouchesABoxEdgeFromOutsideIsNotThere) {
+    // A plane that stands against a cone's rim, whichever way the two lie: what rounding leaves of
+    // the hyperbola inside the box is no piece of it.
+    for (unsigned seed = 0; seed < 400; ++seed) {
+        SCOPED_TRACE(seed);
+        std::mt19937 rng(seed);
+        const auto any = [&] { return static_cast<double>(rng() % 2001) / 1000.0 - 1.0; };
+        const auto vector = [&] {
+            const double x = any();
+            const double y = any();
+            const double z = any();
+            return Vec3{x, y, z};
+        };
+        const Vec3 at = vector();
+        const Vec3 axis = vector();
+        const Vec3 aside = vector();
+        if (axis.length() < 0.1 || axis.cross(aside).length() < 0.1) continue;
+        const Frame f = Frame::fromAxis(at * 5.0, axis, aside);
+        const double tip = seed % 2;  // the cone runs from this radius to 3, in a height of 1
+        const auto cone = std::make_shared<Cone>(f, tip, std::atan(3.0 - tip));
+        const double turn = seed % 3 == 0 ? 0.0 : kPi * any();
+        const Vec3 out{std::cos(turn), std::sin(turn), 0.0};
+        for (const double off : {0.0, 1e-3}) {
+            const Cutter c =
+                cutter(f, out * (3.0 + off), seed % 5 < 2 ? out * -1.0 : out, 9.0, 1.0);
+            const SurfaceIntersection r =
+                intersect(cone, {{0.0, kTwoPi}, {0.0, 1.0}}, c.plane, c.box, ModelTolerance{});
+            EXPECT_EQ(r.problem, "");
+            EXPECT_TRUE(r.branches.empty());
+        }
+        // A hair further in it is there, on either side of the place.
+        const Cutter c = cutter(f, out * (3.0 - 1e-6), out, 9.0, 1.0);
+        const SurfaceIntersection r =
+            intersect(cone, {{0.0, kTwoPi}, {0.0, 1.0}}, c.plane, c.box, ModelTolerance{});
+        EXPECT_EQ(r.problem, "");
+        double length = 0.0;
+        for (const Branch& b : r.branches) length += hz::test::lengthOf(b);
+        EXPECT_NEAR(length, 2.0 * std::sqrt(6e-6), 1e-6);
+    }
+}
+
+TEST(IntersectPlane, AnEdgeAlongATangentOfAnOpenConic) {
+    // The plane's box ends along a tangent of the hyperbola, or of the parabola: all of it is on
+    // the one side, in one piece, and none on the other.
+    const ModelTolerance tol;
+    for (unsigned seed = 0; seed < 15; ++seed) {
+        std::mt19937 rng(seed);
+        const auto any = [&] { return static_cast<double>(rng() % 2001) / 1000.0 - 1.0; };
+        const double x = any();
+        const double y = any();
+        const double z = any();
+        const Frame f = Frame::fromAxis(Vec3{y, z, x} * 5.0, Vec3{x, y, z + 1.5}, {1.0, 0.1, 0.2});
+        // From its apex up: x^2 + y^2 = z^2.
+        const auto cone = std::make_shared<Cone>(f, 0.0, kPi / 4);
+        const UvBox coneBox{{0.0, kTwoPi}, {0.0, 30.0}};
+        for (const double t : {-2.0, -0.7, 0.0, 0.3, 1.5}) {
+            for (const bool parabola : {false, true}) {
+                SCOPED_TRACE("seed " + std::to_string(seed) + ", at " + std::to_string(t));
+                // On x = 1, z^2 = 1 + y^2; on z = x + 2, y^2 = 4 (x + 1).
+                const Vec3 on = parabola ? Vec3{t * t / 4.0 - 1.0, t, t * t / 4.0 + 1.0}
+                                         : Vec3{1.0, t, std::hypot(1.0, t)};
+                const Vec3 way =
+                    parabola ? Vec3{t / 2.0, 1.0, t / 2.0} : Vec3{0.0, 1.0, t / std::hypot(1.0, t)};
+                const Vec3 inward = parabola ? Vec3{1.0, 0.0, 1.0} : Vec3{0.0, 0.0, 1.0};
+                Frame g;
+                g.origin = local(f, on.x, on.y, on.z);
+                g.x = localDir(f, way.x, way.y, way.z);
+                g.x = g.x / g.x.length();
+                g.z = g.x.cross(localDir(f, inward.x, inward.y, inward.z));
+                g.z = g.z / g.z.length();
+                g.y = g.z.cross(g.x);
+                const auto plane = std::make_shared<Plane>(g);
+                const UvBox inside{{-9.0, 9.0}, {0.0, 40.0}};
+                const SurfaceIntersection r = intersect(cone, coneBox, plane, inside, tol);
+                // (The cone's seam cuts it where it passes that.)
+                ASSERT_EQ(r.branches.size(), parabola ? 1u : 2u);
+                expectSound(r, *cone, coneBox, *plane, inside, tol.linear);
+                const SurfaceIntersection none =
+                    intersect(cone, coneBox, plane, {{-9.0, 9.0}, {-40.0, 0.0}}, tol);
+                EXPECT_EQ(none.problem, "");
+                EXPECT_TRUE(none.branches.empty());
+            }
+        }
+    }
 }
 
 TEST(IntersectPlane, WhatCannotBeIntersectedSaysSo) {
