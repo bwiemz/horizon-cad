@@ -85,13 +85,17 @@ struct Spline {
 };
 
 /// @p first and then @p second, clamped splines of one @p degree, with @p second's parameters
-/// moved on by @p on: the one's last control point is the other's first.
+/// moved on by @p on: the one's last control point is the other's first, or with @p breaks both
+/// are kept, and it jumps from the one to the other.
 template <typename Point>
-Spline<Point> endToEnd(Spline<Point> first, const Spline<Point>& second, int degree, double on) {
+Spline<Point> endToEnd(Spline<Point> first, const Spline<Point>& second, int degree, double on,
+                       bool breaks = false) {
     const auto p = static_cast<std::ptrdiff_t>(degree);
-    first.points.insert(first.points.end(), second.points.begin() + 1, second.points.end());
-    first.weights.insert(first.weights.end(), second.weights.begin() + 1, second.weights.end());
-    first.knots.pop_back();
+    const std::ptrdiff_t shared = breaks ? 0 : 1;
+    first.points.insert(first.points.end(), second.points.begin() + shared, second.points.end());
+    first.weights.insert(first.weights.end(), second.weights.begin() + shared,
+                         second.weights.end());
+    if (!breaks) first.knots.pop_back();
     for (auto k = second.knots.begin() + p + 1; k != second.knots.end(); ++k) {
         first.knots.push_back(*k + on);
     }
@@ -125,13 +129,35 @@ Spline<Point> along(const NurbsCurve& curve, double from, double to, const Point
     return s;
 }
 
+/// Whether the course @p second on @p surface, a clamped spline of @p degree, would leave its curve
+/// by more than @p within were its first control point moved by @p by: through a pole the angle
+/// round it is another on either side. The point's share of the first span is looked at, which is
+/// (1 - s)^degree of the way along it.
+bool isPulledOff(const Surface& surface, const Spline<math::Vec2>& second, const math::Vec2& by,
+                 int degree, double within) {
+    if (by.x == 0.0 && by.y == 0.0) return false;
+    const Nurbs2D course(second.points, second.weights, second.knots, degree);
+    const double from = second.knots.front();
+    const double span = second.knots[static_cast<size_t>(degree) + 1] - from;
+    constexpr int kLooks = 8;
+    for (int i = 1; i < kLooks; ++i) {
+        const double s = static_cast<double>(i) / kLooks;
+        const math::Vec2 at = course.evaluate(from + s * span);
+        const math::Vec2 moved = at + by * std::pow(1.0 - s, degree);
+        const math::Vec3 off = surface.evaluate(moved.x, moved.y) - surface.evaluate(at.x, at.y);
+        if (!(off.length() <= within)) return true;
+    }
+    return false;
+}
+
 /// The course on @p surface of two stretches, that of @p one's curve on @p first and that of
-/// @p two's on @p second, which is moved by whole periods to where the first ends. Null where they
-/// cannot be put end to end.
+/// @p two's on @p second, which is moved by whole periods to where the first ends. It breaks there
+/// where one that ran on would leave the curve by more than @p within. Null where they cannot be
+/// put end to end.
 std::shared_ptr<const Nurbs2D> courseEndToEnd(const Surface& surface, const Curve2D& first,
                                               const IntersectionStretch& one, const Curve2D& second,
-                                              const IntersectionStretch& two, int degree,
-                                              double on) {
+                                              const IntersectionStretch& two, int degree, double on,
+                                              double within) {
     const auto* a = dynamic_cast<const Nurbs2D*>(&first);
     const auto* b = dynamic_cast<const Nurbs2D*>(&second);
     if (a == nullptr || b == nullptr || a->curve().degree() != degree ||
@@ -142,16 +168,17 @@ std::shared_ptr<const Nurbs2D> courseEndToEnd(const Surface& surface, const Curv
         const double period = range.max - range.min;
         return periodic ? std::round((onto - x) / period) * period : 0.0;
     };
-    const math::Vec2 end = a->evaluate(one.to);
-    const math::Vec2 start = b->evaluate(two.from);
-    const double du = turns(surface.periodicU(), surface.uRange(), start.x, end.x);
-    const double dv = turns(surface.periodicV(), surface.vRange(), start.y, end.y);
-    Spline<math::Vec2> all = endToEnd(
-        along<math::Vec2>(a->curve(), one.from, one.to,
-                          [](const math::Vec3& q) { return math::Vec2(q.x, q.y); }),
-        along<math::Vec2>(b->curve(), two.from, two.to,
-                          [&](const math::Vec3& q) { return math::Vec2(q.x + du, q.y + dv); }),
-        degree, on);
+    const auto flat = [](const math::Vec3& q) { return math::Vec2(q.x, q.y); };
+    Spline<math::Vec2> all = along<math::Vec2>(a->curve(), one.from, one.to, flat);
+    Spline<math::Vec2> rest = along<math::Vec2>(b->curve(), two.from, two.to, flat);
+    // Each one's own end: at a break the curve's value is the point after it.
+    const math::Vec2 end = all.points.back();
+    const math::Vec2 start = rest.points.front();
+    const math::Vec2 moved{turns(surface.periodicU(), surface.uRange(), start.x, end.x),
+                           turns(surface.periodicV(), surface.vRange(), start.y, end.y)};
+    for (math::Vec2& q : rest.points) q = q + moved;
+    const bool breaks = isPulledOff(surface, rest, end - rest.points.front(), degree, within);
+    all = endToEnd(std::move(all), rest, degree, on, breaks);
     return std::make_shared<Nurbs2D>(std::move(all.points), std::move(all.weights),
                                      std::move(all.knots), degree);
 }
@@ -369,9 +396,9 @@ std::shared_ptr<const IntersectionCurve> joined(const IntersectionStretch& first
     if (!(before.dot(after) > kSameWay * before.length() * after.length())) return nullptr;
     const double on = wayOne * first.to - wayTwo * second.from;
     auto onA = courseEndToEnd(*a.surfaceA(), *a.pcurveA(), first,
-                              swapped ? *b.pcurveB() : *b.pcurveA(), second, degree, on);
+                              swapped ? *b.pcurveB() : *b.pcurveA(), second, degree, on, tolerance);
     auto onB = courseEndToEnd(*a.surfaceB(), *a.pcurveB(), first,
-                              swapped ? *b.pcurveA() : *b.pcurveB(), second, degree, on);
+                              swapped ? *b.pcurveA() : *b.pcurveB(), second, degree, on, tolerance);
     if (onA == nullptr || onB == nullptr) return nullptr;
     const auto same = [](const math::Vec3& q) { return q; };
     Spline<math::Vec3> all =

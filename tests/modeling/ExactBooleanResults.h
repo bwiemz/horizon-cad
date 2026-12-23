@@ -114,10 +114,9 @@ inline void expectBodies(const BooleanResult& result, std::size_t count, double 
     EXPECT_NEAR(found.area, area, within * area);
 }
 
-/// The part of a volume or an area that fitted edges may cost: they and their courses stand off
-/// by up to the model's tolerance, a ten-millionth of its size. (Task 9 of the stage's plan
-/// integrates along the true curve.)
-inline constexpr double kFitted = 1e-7;
+/// The part of a volume or an area that a solid with fitted edges may measure off by: the edges
+/// stand off by a ten-millionth of the solid's size, what is integrated between does not.
+inline constexpr double kFitted = 1e-9;
 
 inline std::vector<std::string> sorted(const std::multiset<std::string>& names) {
     return {names.begin(), names.end()};

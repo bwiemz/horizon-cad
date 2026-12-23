@@ -73,6 +73,13 @@ constexpr int kNearestSteps = 20;
 /// the march, and a point that has not settled by then is no nearer for more.
 constexpr int kInversionSteps = 12;
 
+/// What finding a point where two surfaces meet beside a fit's counts as, in evaluations of a
+/// surface: two or three steps from the fit, each on both.
+constexpr std::size_t kMeetingEvaluations = 5;
+
+/// Two surfaces' points this near each other, in parts of the solid's size, are one to rounding.
+constexpr double kMeets = 1e-14;
+
 /// The budget of one face. A face from a file is untrusted, so every refinement is bounded: the
 /// stretches of boundary measured (a pcurve's knot spans and halvings), the surface evaluations
 /// made, and how often one stretch may be halved. Past any of them the face says its integral
@@ -90,6 +97,16 @@ constexpr double kBudgetSpans = 64.0;
 /// whatever its budget in proportion to its spans would be. Faces of up to 1600 spans get their
 /// full proportion beneath it.
 constexpr std::size_t kMostEvaluations = 100'000'000;
+
+/// What a solid's faces may spend between them, in evaluations of their surfaces.
+struct Work {
+    std::size_t most = kMostSolidEvaluations;
+    std::size_t spent = 0;
+    /// Whether an integral still refining when it is spent stops with the estimate it has; one
+    /// that may not does not settle.
+    bool stopsShort = true;
+    bool stopped = false;  ///< one did
+};
 constexpr int kMaxHalvings = 48;
 
 /// An unwrapped loop lies within one period of its surface; a parameter this many periods from
@@ -311,23 +328,21 @@ public:
             du = d.du;
             dv = d.dv;
         }
-        const Vec3 p = (point - origin_) * inverse_;
-        const Vec3 n = du.cross(dv) * inverse2_;
-        // The fields are the polygon formulas' (Eberly's), whose divergences are the ten
-        // integrands: each sum is right only over a closed boundary, so a solid of exact and
-        // plain faces needs one field for each integral on every face.
-        out[0] = p.x * n.x;
-        out[1] = 0.5 * p.x * p.x * n.x;
-        out[2] = 0.5 * p.y * p.y * n.y;
-        out[3] = 0.5 * p.z * p.z * n.z;
-        out[4] = p.x * p.x * p.x * n.x / 3.0;
-        out[5] = p.y * p.y * p.y * n.y / 3.0;
-        out[6] = p.z * p.z * p.z * n.z / 3.0;
-        out[7] = 0.5 * p.x * p.x * p.y * n.x;
-        out[8] = 0.5 * p.y * p.y * p.z * n.y;
-        out[9] = 0.5 * p.z * p.z * p.x * n.z;
-        out[kArea] = n.length();
+        integrands((point - origin_) * inverse_, du.cross(dv) * inverse2_, out);
         return std::all_of(out.begin(), out.end(), [](double x) { return std::isfinite(x); });
+    }
+
+    /// The integrands over a strip of the surface at @p point, whose vector area is @p area and
+    /// whose side is the surface's with the normal @p normal there.
+    void stripTerms(const Vec3& point, const Vec3& area, const Vec3& normal, Terms& out) const {
+        integrands((point - origin_) * inverse_, area * inverse2_, out);
+        if (area.dot(normal) < 0.0) out[kArea] = -out[kArea];
+    }
+
+    /// The point and its derivatives at @p uv, the second ones on any surface.
+    geo::SurfaceDerivatives secondDerivativesAt(const Vec2& uv) {
+        ++evaluations;
+        return surface_.derivatives(uv.x, uv.y);
     }
 
     /// The point and its first derivatives at @p uv (the second only for an analytic surface).
@@ -360,6 +375,25 @@ public:
     std::size_t evaluations = 0;
 
 private:
+    /// The integrands at @p p, taken from the origin and divided by the size, over the vector area
+    /// @p n, divided by its square.
+    static void integrands(const Vec3& p, const Vec3& n, Terms& out) {
+        // The fields are the polygon formulas' (Eberly's), whose divergences are the ten
+        // integrands: each sum is right only over a closed boundary, so a solid of exact and
+        // plain faces needs one field for each integral on every face.
+        out[0] = p.x * n.x;
+        out[1] = 0.5 * p.x * p.x * n.x;
+        out[2] = 0.5 * p.y * p.y * n.y;
+        out[3] = 0.5 * p.z * p.z * n.z;
+        out[4] = p.x * p.x * p.x * n.x / 3.0;
+        out[5] = p.y * p.y * p.y * n.y / 3.0;
+        out[6] = p.z * p.z * p.z * n.z / 3.0;
+        out[7] = 0.5 * p.x * p.x * p.y * n.x;
+        out[8] = 0.5 * p.y * p.y * p.z * n.y;
+        out[9] = 0.5 * p.z * p.z * p.x * n.z;
+        out[kArea] = n.length();
+    }
+
     const geo::Surface& surface_;
     const geo::NurbsSurface* nurbs_;
     Vec3 origin_;
@@ -406,9 +440,20 @@ struct Stretch {
     /// point put on the surface (Newton, from the march's (u, v) at that parameter).
     const geo::Curve3* edge = nullptr;
     const topo::Edge* edgeOf = nullptr;  ///< the topological edge whose curve that is
-    double t0 = 0.0;                     ///< the edge's parameters it runs between
+    /// That curve where it is a fit of where two surfaces meet: the strip between it and the
+    /// meeting itself is added (IntersectionCurve::refined).
+    const geo::IntersectionCurve* meeting = nullptr;
+    double t0 = 0.0;  ///< the edge's parameters it runs between
     double t1 = 0.0;
     std::vector<Marched> march;  ///< from t0 to t1
+};
+
+/// The strip of a face between an edge's fit and the meeting it is a fit of, at one point, by how
+/// far the edge's parameter runs.
+struct Strip {
+    Vec3 point;
+    Vec3 area;    ///< its vector area, on the right of the edge
+    Vec3 normal;  ///< the surface's normal there
 };
 
 /// The boundary integral of one exact face.
@@ -420,13 +465,14 @@ public:
     /// Kronrod rule, with the difference from its embedded 3-point Gauss rule for the estimate,
     /// and halved where that is the worst. A sign wants no more.
     FaceIntegral(const Face& face, const Vec3& origin, double size,
-                 const math::ModelTolerance& tolerance, double accuracy,
+                 const math::ModelTolerance& tolerance, double accuracy, Work& work,
                  const std::atomic<bool>* cancelled, bool coarse = false)
         : face_(face),
           surface_(*face.exactSurface, origin, size),
           tolerance_(tolerance),
           size_(size),
           accuracy_(accuracy),
+          work_(work),
           cancelled_(cancelled),
           coarse_(coarse),
           wideU_(widthOf(face.exactSurface->uRange())),
@@ -436,6 +482,7 @@ public:
         FaceResult result;
         if (!chooseRule(result.problem) || !collectLoops(result.problem)) return result;
         integrate(result);
+        work_.spent += surface_.evaluations;
         result.boundary = boundary_;
         return result;
     }
@@ -607,18 +654,28 @@ private:
             stretch.curve = h.pcurve.get();
             stretch.shift = shift;
             stretch.reference = reference;
-            if (fitted(h)) {
-                if (!marchAlong(h, stretch)) {
+            // An edge with a tolerance of its own may stand off this surface, or may be the exact
+            // curve on it that its fitted courses stray from.
+            const bool loose = h.edge->tolerance > tolerance_.linear;
+            bool followed = mayFollow(h) && (loose || isFitted(h));
+            if (followed) {
+                Stretch exact = stretch;
+                followed = marchAlong(h, exact) && (!loose || liesOnSurface(exact));
+                if (followed) {
+                    stretch = std::move(exact);
+                } else if (!loose) {
                     problem = why_;
                     return false;
                 }
+            }
+            if (followed) {
                 starts.back() = stretch.march.front().uv;
                 ends.back() = stretch.march.back().uv;
                 if (!addSpans(stretch, stretch.t0, stretch.t1, problem)) return false;
             } else if (!addSpans(stretch, h.pcurveStart, h.pcurveEnd, problem)) {
                 return false;
             }
-            if (!addUncertainty(h, shift)) {
+            if (!followed && !addUncertainty(h, shift)) {
                 problem = why_;
                 return false;
             }
@@ -626,9 +683,10 @@ private:
         for (std::size_t k = 0; k < ring.size(); ++k) {
             const Vec2 from = ends[k];
             const Vec2 to = starts[(k + 1) % ring.size()];
-            // A jump that moves the outer parameter by rounding adds nothing a face can tell.
+            // A jump that moves the outer parameter by a part of the face's extent adds as much of
+            // the face: nothing where that is rounding.
             const double moves = alongV_ ? to.x - from.x : to.y - from.y;
-            if (!(std::fabs(moves) > 1e-13 * outerExtent)) continue;
+            if (!(std::fabs(moves) > 1e-15 * outerExtent)) continue;
             Stretch jump;
             jump.from = from;
             jump.to = to;
@@ -640,11 +698,24 @@ private:
 
     /// The point of @p s at @p t and its derivative in t; false (and why_) where a point of an
     /// edge cannot be put on the surface.
-    bool at(const Stretch& s, double t, Vec2& uv, Vec2& d) {
+    ///
+    /// @p strip, where wanted: what lies between an edge's fit and the meeting it is a fit of.
+    bool at(const Stretch& s, double t, Vec2& uv, Vec2& d, Strip* strip = nullptr) {
         if (s.edge != nullptr) {
             const geo::CurveDerivatives c = s.edge->derivatives(t);
             uv = marchAt(s, t);
-            return putOnSurface(*s.edgeOf, c.point, c.d1, uv, &d);
+            geo::SurfaceDerivatives here;
+            if (!putOnSurface(*s.edgeOf, c.point, c.d1, uv, &d, &here)) return false;
+            if (strip == nullptr || s.meeting == nullptr) return true;
+            // The fit's direction is known where the meeting's, of two surfaces that all but
+            // touch, is not: it is the fit that is followed, as it runs on this surface, and the
+            // strip up to the meeting, as thin as the fit is good, is taken along it.
+            const Vec3 met = s.meeting->refined(t);
+            surface_.evaluations += kMeetingEvaluations;
+            strip->point = here.point;
+            strip->area = (met - here.point).cross(here.du * d.x + here.dv * d.y);
+            strip->normal = here.du.cross(here.dv);
+            return true;
         }
         if (s.curve != nullptr) {
             uv = s.curve->evaluate(t) + s.shift;
@@ -656,19 +727,37 @@ private:
         return true;
     }
 
+    /// Whether @p h's edge has an exact curve to integrate along, in the full pass.
+    bool mayFollow(const HalfEdge& h) const { return !coarse_ && h.edge->exactCurve != nullptr; }
+
     /// Whether @p h's pcurve is fitted, not a closed form, and so integrated on its edge's exact
     /// curve instead: a B-spline pcurve on any surface but a plane (on a plane each is the exact
-    /// image of its curve, as Line2D and Circle2D pcurves are everywhere), along an edge that
-    /// lies on its surface to the resolution. An edge that stands off its surface by more (its
-    /// tolerance grown to cover a file's gap) is known only to that tolerance, which putting its
-    /// points on the surface cannot remove, and where it runs along the surface's own edge its
+    /// image of its curve, as Line2D and Circle2D pcurves are everywhere; of an edge that is a fit
+    /// itself, it is the fit's). An edge that stands off its surface by more than the resolution
+    /// (its tolerance grown to cover a file's gap) is known only to that tolerance, which putting
+    /// its points on the surface cannot remove, and where it runs along the surface's own edge its
     /// points would be put beyond it: it keeps its pcurve, fitted within its tolerance, and its
     /// uncertainty is added to the estimate (addUncertainty).
-    bool fitted(const HalfEdge& h) const {
-        return !coarse_ && h.edge != nullptr && h.edge->exactCurve != nullptr &&
-               h.edge->tolerance <= tolerance_.linear &&
-               face_.exactSurface->kind() != geo::SurfaceKind::Plane &&
+    bool isFitted(const HalfEdge& h) const {
+        return (face_.exactSurface->kind() != geo::SurfaceKind::Plane ||
+                h.edge->exactCurve->kind() == geo::CurveKind::Intersection) &&
                dynamic_cast<const geo::Nurbs2D*>(h.pcurve.get()) != nullptr;
+    }
+
+    /// Whether the edge whose march @p s holds lies on the surface to the resolution, at the
+    /// march's points and halfway between.
+    bool liesOnSurface(const Stretch& s) {
+        const auto lies = [&](double t) {
+            Vec2 uv = marchAt(s, t);
+            geo::SurfaceDerivatives here;
+            const Vec3 p = s.meeting != nullptr ? s.meeting->refined(t) : s.edge->evaluate(t);
+            return putOnSurface(*s.edgeOf, p, Vec3{}, uv, nullptr, &here) &&
+                   (here.point - p).length() <= tolerance_.linear;
+        };
+        for (std::size_t i = 0; i + 1 < s.march.size(); ++i) {
+            if (!lies(s.march[i].t) || !lies(0.5 * (s.march[i].t + s.march[i + 1].t))) return false;
+        }
+        return lies(s.t1);
     }
 
     /// @p h's edge's exact curve as @p s: the parameters it runs between along @p h, and its march
@@ -682,6 +771,7 @@ private:
         const bool along = e.halfEdge == &h;
         s.edge = e.exactCurve.get();
         s.edgeOf = &e;
+        s.meeting = dynamic_cast<const geo::IntersectionCurve*>(s.edge);
         s.t0 = along ? e.curveStart : e.curveEnd;
         s.t1 = along ? e.curveEnd : e.curveStart;
         const double whole = h.pcurveEnd - h.pcurveStart;
@@ -775,15 +865,15 @@ private:
         return a.uv * (1.0 - w) + b.uv * w;
     }
 
-    /// Puts @p p, a point of @p edge, on the surface: Gauss–Newton from @p uv, each step taken
-    /// only where it brings the surface nearer, each solved on the surface's metric (solveMetric).
-    /// With @p d, also the (u, v) course of the edge through @p p along @p tangent: the tangent
-    /// resolved onto S_u and S_v. False (and why_) where the surface is not finite, or where the
-    /// point is left farther off the surface than twice the edge's effective tolerance: an edge
-    /// that lies on its surface (the only kind put on it) is never that far, the reader having
-    /// measured its gap at samples, which may read it short between them.
-    bool putOnSurface(const topo::Edge& edge, const Vec3& p, const Vec3& tangent, Vec2& uv,
-                      Vec2* d) {
+    /// Puts @p p, a point of @p edge, on the surface: Gauss–Newton from @p uv, no step taken that
+    /// leaves the surface farther, each solved on the surface's metric (solveMetric). With @p d,
+    /// also how the nearest point's (u, v) moves as @p p moves by @p tangent; with @p found, the
+    /// surface there. False (and why_) where the surface is not finite, or where the point is left
+    /// farther off the surface than twice the edge's effective tolerance: an edge that lies on its
+    /// surface is never that far, the reader having measured its gap at samples, which may read it
+    /// short between them.
+    bool putOnSurface(const topo::Edge& edge, const Vec3& p, const Vec3& tangent, Vec2& uv, Vec2* d,
+                      geo::SurfaceDerivatives* found = nullptr) {
         const double allowed = 2.0 * tolerance_.effective(edge.tolerance);
         geo::SurfaceDerivatives here = surface_.derivativesAt(uv);
         double gap = (here.point - p).length();
@@ -797,8 +887,11 @@ private:
             const Vec2 next = surface_.withinDomain(uv + move);
             const geo::SurfaceDerivatives there = surface_.derivativesAt(next);
             const double nextGap = (there.point - p).length();
-            if (!(nextGap < gap)) break;
-            const bool settled = (here.du * move.x + here.dv * move.y).length() <= 1e-15 * size_;
+            // Beside the nearest point to one off the surface the distance is its own to rounding:
+            // the last step is taken for where it goes, not for coming any nearer.
+            if (!(nextGap <= gap + kMeets * size_)) break;
+            const bool settled =
+                !(nextGap < gap) || (here.du * move.x + here.dv * move.y).length() <= 1e-15 * size_;
             uv = next;
             here = there;
             gap = nextGap;
@@ -817,11 +910,23 @@ private:
         }
         if (d != nullptr) {
             *d = solveMetric(here, here.du.dot(tangent), here.dv.dot(tangent));
+            if (gap > kMeets * size_) {
+                // The nearest point of the surface to one off it moves by as much more or less as
+                // the surface bends there.
+                here = surface_.secondDerivativesAt(uv);
+                const Vec3 r = here.point - p;
+                const double uu = r.dot(here.duu);
+                const double cross = r.dot(here.duv);
+                const double vv = r.dot(here.dvv);
+                *d = solveMetric(here, here.du.dot(tangent) - uu * d->x - cross * d->y,
+                                 here.dv.dot(tangent) - cross * d->x - vv * d->y);
+            }
             if (!finite(*d)) {
                 why_ = notFiniteAt(uv);
                 return false;
             }
         }
+        if (found != nullptr) *found = here;
         return true;
     }
 
@@ -1125,17 +1230,21 @@ private:
             const double t = centre + half * x;
             Vec2 uv;
             Vec2 d;
-            if (!at(stretch, t, uv, d)) return false;
+            Strip strip;
+            if (!at(stretch, t, uv, d, &strip)) return false;
             const double multiplier = alongV_ ? -d.x : d.y;
             if (!finite(uv) || !std::isfinite(multiplier)) {
                 why_ = notFiniteAt(uv);
                 return false;
             }
             f[j].fill(0.0);
+            if (stretch.meeting != nullptr) {
+                surface_.stripTerms(strip.point, strip.area, strip.normal, f[j]);
+            }
             if (multiplier == 0.0) continue;
             Terms g{};
             if (!inner(uv, stretch.reference, g)) return false;
-            for (std::size_t k = 0; k < kTerms; ++k) f[j][k] = g[k] * multiplier;
+            for (std::size_t k = 0; k < kTerms; ++k) f[j][k] += g[k] * multiplier;
         }
         // f[j] at -x_j for j < 8 (j = 7 the middle), at +x_(14-j) for j > 7.
         s.worst = 0.0;
@@ -1196,6 +1305,17 @@ private:
                " evaluations of its surface";
     }
 
+    /// Whether the solid's faces have spent @p share times what they may between them.
+    bool solidSpent(double share) const {
+        return static_cast<double>(work_.spent) + static_cast<double>(surface_.evaluations) >=
+               share * static_cast<double>(work_.most);
+    }
+
+    std::string solidOverBudget() const {
+        return "the solid's integrals did not settle within " + std::to_string(work_.most) +
+               " evaluations of its surfaces";
+    }
+
     bool stopped() const {
         return cancelled_ != nullptr && cancelled_->load(std::memory_order_relaxed);
     }
@@ -1220,6 +1340,12 @@ private:
         for (std::size_t i = 0; i < pending_.size(); ++i) {
             if ((i & 63U) == 63U && stopped()) {
                 result.problem = "stopped";
+                return;
+            }
+            // Every face is looked at once, though the faces before it have spent all there is; as
+            // much again is all that may take.
+            if (solidSpent(work_.stopsShort ? 2.0 : 1.0)) {
+                result.problem = solidOverBudget();
                 return;
             }
             const Pending& p = pending_[i];
@@ -1247,6 +1373,11 @@ private:
                 result.problem = "its integral did not settle " + why + " (estimated error " +
                                  num(worst / size) + " of its size)";
             };
+            if (solidSpent(1.0)) {
+                if (!work_.stopsShort) return unsettled("within what its solid may take");
+                work_.stopped = true;
+                break;
+            }
             if (spans_.size() >= kMaxStretches) {
                 return unsettled("within " + std::to_string(kMaxStretches) +
                                  " stretches of its boundary");
@@ -1306,6 +1437,7 @@ private:
     const math::ModelTolerance& tolerance_;
     double size_;
     double accuracy_;
+    Work& work_;
     const std::atomic<bool>* cancelled_;
     bool coarse_ = false;
     double wideU_;  ///< how far the surface's parameters range (infinite on a cylinder's axis)
@@ -1426,7 +1558,7 @@ std::optional<double> polygonal(const Face& face, double within) {
 /// False, with the pass's problem said, where the face cannot be integrated or @p cancelled is
 /// set.
 bool addFace(Pass& pass, const Face& face, double size, const math::ModelTolerance& tolerance,
-             double accuracy, const std::atomic<bool>* cancelled, bool coarse = false) {
+             double accuracy, Work& work, const std::atomic<bool>* cancelled, bool coarse = false) {
     if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
         pass.problem = "stopped";
         return false;
@@ -1454,7 +1586,7 @@ bool addFace(Pass& pass, const Face& face, double size, const math::ModelToleran
         pass.plain.insert(face.topoId.isValid() ? logicalFace(face.topoId.tag()) : nameOf(face));
         return true;
     }
-    FaceIntegral integral(face, origin, size, tolerance, accuracy, cancelled, coarse);
+    FaceIntegral integral(face, origin, size, tolerance, accuracy, work, cancelled, coarse);
     const FaceResult r = integral.run();
     if (!r.problem.empty()) {
         pass.problem = nameOf(face) + ": " + r.problem;
@@ -1473,12 +1605,12 @@ bool addFace(Pass& pass, const Face& face, double size, const math::ModelToleran
 }
 
 Pass integrateFaces(const topo::Solid& solid, const Vec3& origin, double size,
-                    const math::ModelTolerance& tolerance, double accuracy,
+                    const math::ModelTolerance& tolerance, double accuracy, Work& work,
                     const std::atomic<bool>* cancelled) {
     Pass pass;
     pass.measures.origin = origin;
     for (const auto& face : solid.faces()) {
-        if (!addFace(pass, face, size, tolerance, accuracy, cancelled)) return pass;
+        if (!addFace(pass, face, size, tolerance, accuracy, work, cancelled)) return pass;
     }
     return pass;
 }
@@ -1491,7 +1623,7 @@ bool allFinite(const Measures& m) {
 }
 
 ExactMeasure measure(const topo::Solid& solid, const Material* material,
-                     const std::atomic<bool>* cancelled, double target) {
+                     const std::atomic<bool>* cancelled, double target, std::size_t most) {
     const double density = material ? material->density : 1.0;
     const double size = topo::exactExtent(solid);
     if (!(size > 0.0) || !std::isfinite(size)) {
@@ -1507,7 +1639,9 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
         return std::max(volume > 0.0 ? volumeError / volume : 0.0,
                         area > 0.0 ? areaError / area : 0.0);
     };
-    Pass pass = integrateFaces(solid, origin, size, tolerance, kRelativeAccuracy, cancelled);
+    Work work;
+    work.most = most;
+    Pass pass = integrateFaces(solid, origin, size, tolerance, kRelativeAccuracy, work, cancelled);
     if (!pass.problem.empty()) return notValid(density, pass.problem);
     // A face's estimate is relative to its own size; summed over faces far larger than the
     // volume they bound (a thin wall) it may still exceed the target. Taken again as much
@@ -1517,20 +1651,24 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
     // more never makes a measured solid unmeasured. Where the estimate is still above the target
     // with every face at the floor, the result says where it stops, rather than leaving it to
     // read as near the request.
-    bool atFloor = false;  // the pass whose estimate is said took every face to the floor
-    bool kept = false;     // the last tighter pass settled, and is the one said
+    bool atFloor = false;       // the pass whose estimate is said took every face to the floor
+    bool kept = false;          // the last tighter pass settled, and is the one said
+    bool spent = work.stopped;  // no more could be taken of it
+    work.stopsShort = false;
     const auto tighten = [&](double accuracy) {
-        Pass tighter = integrateFaces(solid, origin, size, tolerance, accuracy, cancelled);
+        Pass tighter = integrateFaces(solid, origin, size, tolerance, accuracy, work, cancelled);
         if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) return false;
         kept = tighter.problem.empty();
         if (kept) {
             pass = std::move(tighter);
             atFloor = !(accuracy > kFinestAccuracy);
+        } else if (work.spent >= work.most) {
+            spent = true;
         }
         return true;
     };
     const double quadrature = relative(pass, pass.volumeError, pass.areaError);
-    if (quadrature > 0.5 * target && std::isfinite(quadrature)) {
+    if (!spent && quadrature > 0.5 * target && std::isfinite(quadrature)) {
         const double accuracy =
             std::max(kFinestAccuracy, kRelativeAccuracy * 0.25 * target / quadrature);
         if (accuracy < kRelativeAccuracy) {
@@ -1541,7 +1679,8 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
             }
         }
     }
-    const bool stopsShort = atFloor && relative(pass, pass.volumeError, pass.areaError) > target;
+    const bool stopsShort =
+        (atFloor || spent) && relative(pass, pass.volumeError, pass.areaError) > target;
 
     ExactMeasure out;
     out.plainFaces.assign(pass.plain.begin(), pass.plain.end());
@@ -1558,7 +1697,14 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
     }
     out.estimatedError =
         relative(pass, pass.volumeError + pass.volumeBoundary, pass.areaError + pass.areaBoundary);
-    if (stopsShort) out.note = "its error estimate stops at " + num(out.estimatedError);
+    out.evaluations = work.spent;
+    if (stopsShort) {
+        out.note = "its error estimate stops at " + num(out.estimatedError);
+        if (spent) {
+            out.note +=
+                ", as far as " + std::to_string(work.most) + " evaluations of its surfaces took it";
+        }
+    }
     return out;
 }
 
@@ -1584,6 +1730,7 @@ ShellVolumes measureShellVolumes(const topo::Solid& solid, bool coarse,
         }
         const Vec3 origin = middleOf(solid);
         const math::ModelTolerance tolerance = topo::exactTolerance(solid);
+        Work work;
         std::size_t index = 0;
         for (const auto& shell : solid.shells()) {
             if (!which.empty() && (index >= which.size() || !which[index])) {
@@ -1598,7 +1745,8 @@ ShellVolumes measureShellVolumes(const topo::Solid& solid, bool coarse,
             pass.measures.origin = origin;
             for (const Face* face : shell.faces) {
                 if (face == nullptr) continue;
-                if (!addFace(pass, *face, size, tolerance, kRelativeAccuracy, cancelled, coarse)) {
+                if (!addFace(pass, *face, size, tolerance, kRelativeAccuracy, work, cancelled,
+                             coarse)) {
                     out.problem = pass.problem;
                     out.volumes.clear();
                     out.errors.clear();
@@ -1630,10 +1778,10 @@ ShellVolumes measureShellVolumes(const topo::Solid& solid, bool coarse,
 }
 
 ExactMeasure measureExact(const topo::Solid& solid, const Material* material,
-                          const std::atomic<bool>* cancelled, double tolerance) {
+                          const std::atomic<bool>* cancelled, double tolerance, std::size_t most) {
     const double density = material ? material->density : 1.0;
     try {
-        return measure(solid, material, cancelled, tolerance);
+        return measure(solid, material, cancelled, tolerance, most);
     } catch (const std::exception& e) {
         return notValid(density, std::string("the solid could not be measured: ") + e.what());
     } catch (...) {

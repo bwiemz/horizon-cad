@@ -29,9 +29,17 @@ struct ExactMeasure {
     int pieces = 0;
     /// "its error estimate stops at <e>" (e the estimated error) where the quadrature's estimate
     /// is above the tolerance asked for with every face taken as far as Gauss–Kronrod's floor: no
-    /// finer request brings it nearer. Empty otherwise.
+    /// finer request brings it nearer. The same, and that the work was spent, where the solid's
+    /// ceiling on it stopped it. Empty otherwise.
     std::string note;
+    /// The evaluations of its surfaces it took.
+    std::size_t evaluations = 0;
 };
+
+/// The most evaluations of its surfaces one solid's integrals are refined with, all its faces and
+/// passes together: twice what any one face may take, some three hundred times what the heaviest
+/// part of the STEP corpus does, and half a minute's work at most, optimized.
+inline constexpr std::size_t kMostSolidEvaluations = 200'000'000;
 
 /// The mass properties of @p solid, which has exact faces (topo::hasExactFaces).
 ///
@@ -50,25 +58,35 @@ struct ExactMeasure {
 /// B-spline on a plane); a fitted pcurve is replaced by its edge's exact curve, integrated in its
 /// own parameter, each point put on the surface by Newton from a march along the edge started
 /// from the pcurve, so a face bounded by closed forms is exact even where its pcurves are not.
+/// An edge that is itself a fit of where two surfaces meet (geo::IntersectionCurve) stands off
+/// both by up to what it was fitted within: the strip of the face between it and the meeting,
+/// found from it at each point (IntersectionCurve::refined), is integrated along with it, so what
+/// it was fitted within does not show in the result.
 /// The jump from one stretch's end to the next one's start is a straight stretch of the
 /// boundary: rounding on most surfaces, a run along the pole or the apex where a pcurve meets one.
-/// An edge whose tolerance is beyond the resolution (it stands off its surface) bounds a region
-/// known only to that tolerance: the estimate adds that width times the edge's length times the
-/// integrands' size along it. Faces with no exact surface are summed by the polygon formulas.
-/// Each face is signed by its own sense, so a void subtracts and a mirror image measures as its
-/// original; a solid whose every face faces in measures as the solid they bound, its sign
-/// normalised as the polygon formulas' is (detail::finish).
+/// An edge whose tolerance is beyond the resolution is followed the same way on a surface it lies
+/// on; on one it stands off it bounds a region known only to that tolerance: the estimate adds that
+/// width times the edge's length times the integrands' size along it. Faces with no exact surface
+/// are summed by the polygon formulas. Each face is signed by its own sense, so a void subtracts
+/// and a mirror image measures as its original; a solid whose every face faces in measures as the
+/// solid they bound, its sign normalised as the polygon formulas' is (detail::finish).
 ///
 /// A face that cannot be integrated (no loop, a half-edge with no pcurve, a loop that winds round
 /// its surface or runs against the face's sense, a value that is not finite, an integral that
 /// does not settle within its budget of evaluations, stretches or subdivisions: four million
 /// evaluations of its surface for a face of up to 64 knot spans, proportionally more for a
 /// B-spline face of more, whose every integral crosses its knots, and never more than a hundred
-/// million, faceEvaluationBudget) leaves the result
-/// not valid, its problem "<face>: <why>"; so do sums that are not finite. Nothing throws.
+/// million, faceEvaluationBudget) leaves the result not valid, its problem "<face>: <why>"; so do
+/// sums that are not finite. Nothing throws.
 /// @p cancelled, when set, stops it between faces and within one, and the result is not valid.
+///
+/// All its faces together are refined with @p most evaluations of their surfaces: once they are
+/// spent each face is integrated once over, as its boundary's own pieces cut it, and refined no
+/// more. The estimate is what that comes to, and the note says so. A solid that has not had that
+/// once over within twice @p most is not measured.
 ExactMeasure measureExact(const topo::Solid& solid, const Material* material,
-                          const std::atomic<bool>* cancelled, double tolerance = 1e-10);
+                          const std::atomic<bool>* cancelled, double tolerance = 1e-10,
+                          std::size_t most = kMostSolidEvaluations);
 
 /// The evaluations of its surface one face whose surface has @p spans knot spans (u spans times v
 /// spans; 1 for an analytic surface) may make before its integral is said not to settle: four

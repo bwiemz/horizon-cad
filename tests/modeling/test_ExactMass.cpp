@@ -11,11 +11,14 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "ExactBooleanCases.h"
+#include "ExactBooleanResults.h"
 #include "ExactMass.h"
 #include "PoleSolids.h"
 #include "StepTestText.h"
@@ -955,7 +958,7 @@ TEST(ExactMass, AnEdgeThatWhipsPastAPole) {
                 ASSERT_FALSE(result.bodies.empty()) << result.reason;
                 for (const auto& body : result.bodies) *sum += volumeOf(*body);
             }
-            EXPECT_NEAR(joined + common, kBall + kRing, 1e-7 * (kBall + kRing));
+            EXPECT_NEAR(joined + common, kBall + kRing, 1e-9 * (kBall + kRing));
         }
     }
 }
@@ -995,4 +998,183 @@ TEST(ExactMass, AnEdgeThatIsOutOfStepWithItsCourse) {
         EXPECT_NEAR(after.properties.volume, before.properties.volume,
                     1e-9 * before.properties.volume);
     }
+}
+
+namespace {
+
+/// The integral of @p f over a whole turn, where it is periodic: the trapezoidal rule then
+/// converges faster than any power of its points.
+template <typename F>
+double overATurn(const F& f) {
+    constexpr int kPoints = 400;
+    double sum = 0.0;
+    for (int i = 0; i < kPoints; ++i) sum += f(2.0 * kPi * i / kPoints);
+    return sum * 2.0 * kPi / kPoints;
+}
+
+/// What @p result measures to, all its bodies together.
+hz::model::detail::ExactMeasure measured(const hz::model::exact::BooleanResult& result) {
+    EXPECT_EQ(result.outcome, hz::model::exact::BooleanOutcome::Made) << result.reason;
+    if (result.bodies.empty()) return {};
+    return hz::model::detail::measureExact(*hz::model::exact::gather(result.bodies), nullptr,
+                                           nullptr);
+}
+
+}  // namespace
+
+// Two rods of 5 and 3 cross at right angles. The edges where they meet are fitted to a
+// ten-millionth of the part's size, which cost the volume 4e-8 of it when they were integrated
+// along; the points integrated are the two rods' own.
+TEST(ExactMass, UnequalRodsToNineDigits) {
+    const auto thick = hz::boolean_cases::rod({0, 0, -15}, {0, 0, 15}, 5.0, {0, 1, 0});
+    const auto thin = hz::boolean_cases::rod({-15, 0, 0}, {15, 0, 0}, 3.0, {0, 0, 1});
+    const auto common =
+        measured(hz::model::exact::combine(*thick, *thin, hz::model::BooleanType::Intersect));
+    const auto square = [](double x) { return x * x; };
+    // Slices square to both axes: rectangles 2 sqrt(9 - y^2) by 2 sqrt(25 - y^2), y = 3 sin s.
+    const double volume =
+        18.0 * overATurn([&](double s) {
+            return square(std::cos(s)) * std::sqrt(25.0 - 9.0 * square(std::sin(s)));
+        });
+    ASSERT_NEAR(volume, 269.370327528061, 1e-11);
+    // The thin rod's side, 2 sqrt(25 - y^2) long; and the thick one's two caps, with their
+    // angle's sine 0.6 sin s.
+    const double area =
+        overATurn([&](double s) { return 6.0 * std::sqrt(25.0 - 9.0 * square(std::cos(s))); }) +
+        18.0 * overATurn([&](double s) {
+            return square(std::cos(s)) / std::sqrt(1.0 - 0.36 * square(std::sin(s)));
+        });
+    EXPECT_NEAR(common.properties.volume, volume, 1e-9);
+    EXPECT_NEAR(common.properties.surfaceArea, area, 1e-9);
+    EXPECT_LT(common.estimatedError, 1e-12);
+}
+
+// Two rods of 5 and all but 5 cross at right angles: at two places they all but touch, where the
+// edges they meet in turn sharply between the one rod's and the other's. What they share is 8 times
+// the integral over a quarter turn of (r sin t)^2 sqrt(R^2 - (r cos t)^2), r the thinner one's
+// radius and R the thicker one's: here worked out to 30 digits.
+TEST(ExactMass, RodsThatAllButTouch) {
+    struct Case {
+        double wider;
+        double volume;
+    };
+    for (const Case& c : {Case{-1e-2, 664.6608807449783}, Case{-1e-4, 666.6466656267574},
+                          Case{-1e-6, 666.6664666665166}, Case{1e-6, 666.6668666665166},
+                          Case{1e-4, 666.686665626732}, Case{1e-2, 668.6608644902108}}) {
+        SCOPED_TRACE(c.wider);
+        const auto one = hz::boolean_cases::rod({-15, 0, 0}, {15, 0, 0}, 5.0, {0, 1, 0});
+        const auto two = hz::boolean_cases::rod({0, 0, -15}, {0, 0, 15}, 5.0 + c.wider, {0, 1, 0});
+        const auto common =
+            measured(hz::model::exact::combine(*one, *two, hz::model::BooleanType::Intersect));
+        EXPECT_NEAR(common.properties.volume, c.volume, 1e-9);
+        EXPECT_NEAR(common.properties.volume, c.volume, (common.estimatedError + 1e-15) * c.volume);
+        EXPECT_LT(common.estimatedError, 1e-11);
+    }
+}
+
+// Viviani's solid: a ball of 10 and a bore of 5 through its middle and against its skin inside, so
+// that the two touch where their edge crosses itself. With the ball's poles across the bore, and
+// with its edge through both of them, where the angle round the ball jumps.
+TEST(ExactMass, VivianiToNineDigits) {
+    const auto bore = hz::boolean_cases::rod({5, 0, -15}, {5, 0, 15}, 5.0, {0, 1, 0});
+    for (const Vec3& up : {Vec3{0, 1, 0}, Vec3{0, 0, 1}, Vec3{1, 0, 0}, Vec3{1, 2, 3}}) {
+        SCOPED_TRACE(testing::Message() << up.x << " " << up.y << " " << up.z);
+        const auto ball = hz::model::exact::makeSphere(geo::Frame::fromAxis({}, up), 10.0);
+        const auto common =
+            measured(hz::model::exact::combine(*ball, *bore, hz::model::BooleanType::Intersect));
+        const auto left =
+            measured(hz::model::exact::combine(*ball, *bore, hz::model::BooleanType::Subtract));
+        const double removed = 2000.0 / 3.0 * (kPi - 4.0 / 3.0);
+        ASSERT_NEAR(removed, 1205.506213504307, 1e-11);
+        EXPECT_NEAR(common.properties.volume, removed, 1e-9);
+        EXPECT_NEAR(left.properties.volume, 4000.0 / 3.0 * kPi - removed, 1e-9);
+        EXPECT_NEAR(common.properties.surfaceArea, 200.0 * kPi, 1e-9);
+        EXPECT_NEAR(left.properties.surfaceArea, 200.0 * kPi + 800.0, 1e-9);
+        EXPECT_LT(common.estimatedError, 1e-11);
+        EXPECT_LT(left.estimatedError, 1e-11);
+    }
+}
+
+// What a cut leaves and what it takes come to the whole, within what the three say they are off.
+TEST(ExactMass, ItsEstimateIsHonest) {
+    const auto measure = [](const topo::Solid& solid) {
+        return hz::model::detail::measureExact(solid, nullptr, nullptr);
+    };
+    int made = 0;
+    double most = 0.0;
+    const auto check = [&](unsigned seed) {
+        SCOPED_TRACE(seed);
+        std::mt19937 rng(seed);
+        const auto whole = hz::boolean_cases::randomPrimitive(rng, seed % 7, 10.0, 4.0);
+        const auto tool =
+            hz::boolean_cases::randomPrimitive(rng, static_cast<unsigned>(rng() % 7), 10.0, 4.0);
+        const auto less =
+            hz::model::exact::combine(*whole, *tool, hz::model::BooleanType::Subtract);
+        const auto common =
+            hz::model::exact::combine(*whole, *tool, hz::model::BooleanType::Intersect);
+        if (less.bodies.empty() || common.bodies.empty()) return;
+        ++made;
+        const auto a = measure(*whole);
+        const auto b = measured(less);
+        const auto c = measured(common);
+        ASSERT_TRUE(a.properties.valid && b.properties.valid && c.properties.valid)
+            << b.properties.problem << c.properties.problem;
+        const double within = a.estimatedError * a.properties.volume +
+                              b.estimatedError * b.properties.volume +
+                              c.estimatedError * c.properties.volume;
+        EXPECT_NEAR(b.properties.volume + c.properties.volume, a.properties.volume, within);
+        most = std::max(most, within / a.properties.volume);
+    };
+    for (unsigned seed = 0; seed < 400; ++seed) check(seed);
+    // A point of a fit whose nearest on a face was taken a rounding short of it put the course
+    // along the edge off by more than the estimate said.
+    for (const unsigned seed : {1727U, 2868U, 4877U}) check(seed);
+    // A seam ends 1e-11 off its corner, a jump of the boundary of three ten-trillionths of the
+    // face's height: left out, it cost more than the estimate said.
+    check(2160);
+    EXPECT_GT(made, 200);
+    EXPECT_LT(most, 1e-9);
+}
+
+// A solid's integrals are refined with so much work and no more, whatever its faces would take
+// between them: past it the estimate is what was come to, and says so.
+TEST(ExactMass, StopsAtItsCeiling) {
+    const auto measure = [](const topo::Solid& solid, double target, std::size_t most) {
+        return hz::model::detail::measureExact(solid, nullptr, nullptr, target, most);
+    };
+    std::mt19937 rng(32);
+    const auto one = hz::boolean_cases::randomPrimitive(rng, 32 % 7, 10.0, 4.0);
+    const auto two =
+        hz::boolean_cases::randomPrimitive(rng, static_cast<unsigned>(rng() % 7), 10.0, 4.0);
+    const auto made = hz::model::exact::combine(*one, *two, hz::model::BooleanType::Intersect);
+    ASSERT_FALSE(made.bodies.empty()) << made.reason;
+    const topo::Solid& solid = *made.bodies.front();
+    const auto free = measure(solid, 1e-10, hz::model::detail::kMostSolidEvaluations);
+    ASSERT_TRUE(free.properties.valid) << free.properties.problem;
+    EXPECT_EQ(free.note, "");
+    ASSERT_GT(free.evaluations, 3000U);
+
+    const std::size_t third = free.evaluations / 3;
+    const auto stopped = measure(solid, 1e-10, third);
+    ASSERT_TRUE(stopped.properties.valid) << stopped.properties.problem;
+    EXPECT_LT(stopped.evaluations, 2 * third);
+    EXPECT_GT(stopped.estimatedError, 1e-6);
+    EXPECT_NEAR(stopped.properties.volume, free.properties.volume,
+                stopped.estimatedError * stopped.properties.volume);
+    EXPECT_NE(stopped.note.find("its error estimate stops at"), std::string::npos) << stopped.note;
+    EXPECT_NE(stopped.note.find("as far as " + std::to_string(third)), std::string::npos)
+        << stopped.note;
+
+    // With too little for one look at each face it is not measured.
+    const auto barely = measure(solid, 1e-10, 100);
+    EXPECT_FALSE(barely.properties.valid);
+    EXPECT_NE(barely.properties.problem.find("the solid's integrals did not settle within 100"),
+              std::string::npos)
+        << barely.properties.problem;
+
+    // A finer answer asked for than there is work for keeps the one there is.
+    const auto finer = measure(solid, 1e-15, free.evaluations + 100);
+    ASSERT_TRUE(finer.properties.valid) << finer.properties.problem;
+    EXPECT_EQ(finer.properties.volume, free.properties.volume);
+    EXPECT_NE(finer.note.find("as far as"), std::string::npos) << finer.note;
 }

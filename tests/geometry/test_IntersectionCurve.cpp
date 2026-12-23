@@ -419,6 +419,46 @@ TEST(IntersectionCurve, StretchesOfTwoFitsAreJoinedWhicheverWayTheyRun) {
     expectRun(*against, 0.7, 5.9);
 }
 
+TEST(IntersectionCurve, ItsCourseThroughAPoleBreaksThere) {
+    // The circle a plane cuts from a ball over its pole, found up to it and on from it: the angle
+    // round the ball jumps half a turn there.
+    const auto ball = std::make_shared<hz::geo::Sphere>(Frame{}, 10.0);
+    const auto plane =
+        std::make_shared<Plane>(Frame::fromAxis({0, 0, 0}, Vec3{0, -1, 0}, Vec3{1, 0, 0}), 1.0);
+    const auto arc = [&](double from, double to) {  // by the angle up from (10, 0, 0)
+        std::vector<Vec3> points;
+        std::vector<double> at;
+        std::vector<Vec2> onBall;
+        std::vector<Vec2> onPlane;
+        for (int k = 0; k <= 20; ++k) {
+            const double a = from + (to - from) * k / 20.0;
+            points.push_back(Vec3{std::cos(a), 0.0, std::sin(a)} * 10.0);
+            at.push_back(a);
+            onBall.emplace_back(to > 2.0 ? kPi : 0.0, to > 2.0 ? kPi - a : a);
+            onPlane.push_back(plane->invert(points.back()));
+        }
+        return IntersectionCurve(ball, plane, std::make_shared<NurbsCurve>(interpolate(points, at)),
+                                 interpolate2D(onBall, at), interpolate2D(onPlane, at), 1e-6);
+    };
+    const IntersectionCurve up = arc(0.3, kPi / 2);
+    const IntersectionCurve down = arc(kPi / 2, 2.9);
+    const auto whole = joined({&up, 0.3, kPi / 2}, {&down, kPi / 2, 2.9}, 1e-9);
+    ASSERT_NE(whole, nullptr);
+    // A part of it, cut at the pole and beside it, is as well.
+    const auto part = joined({whole.get(), 1.0, 1.5}, {whole.get(), 1.5, 2.0}, 1e-9);
+    ASSERT_NE(part, nullptr);
+    const auto after = joined({whole.get(), 1.0, kPi / 2}, {whole.get(), kPi / 2, 2.0}, 1e-9);
+    ASSERT_NE(after, nullptr);
+    for (const auto& c : {whole, part, after}) {
+        const auto range = c->range();
+        for (int i = 0; i <= 1000; ++i) {
+            const double t = range.min + (range.max - range.min) * i / 1000.0;
+            const Vec2 uv = c->pcurveA()->evaluate(t);
+            EXPECT_LT((ball->evaluate(uv.x, uv.y) - c->evaluate(t)).length(), 1e-5) << t;
+        }
+    }
+}
+
 TEST(IntersectionCurve, OneThatClosesIsStartedElsewhere) {
     const EllipseFixture fx = ellipseFixture();
     const IntersectionCurve& c = *fx.curve;
