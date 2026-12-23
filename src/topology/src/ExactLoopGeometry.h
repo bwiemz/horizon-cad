@@ -3,6 +3,7 @@
 // Internal to the exact validator: the 2D geometry of a face's loops in (u, v), once they are
 // unwrapped (horizon/topology/LoopUnwrap.h).
 
+#include <array>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -20,16 +21,23 @@ namespace hz::topo::detail {
 /// given point.
 using UvTolerance = std::function<double(const math::Vec2&)>;
 
-/// True when two non-adjacent chords of the loop cross for real: a crossing of chords is
-/// confirmed by bisecting both curves until their deviation from the chords is below the
-/// tolerance, so the sag of a coarse sampling does not count, and then by the curves' being on
-/// either side of one another round it by more than the tolerance, so that touching does not.
+/// A chord of a loop with the curve it stands for.
+struct Stretch {
+    LoopSegment chord;
+    std::array<math::Vec2, 3> at;  ///< the curve a quarter, half and three quarters along
+    double band = 0.0;             ///< the farthest it strays from the chord
+};
+
+/// True when two chords of the loop cross for real: their curves do, looked for wherever these
+/// may meet and not only where the chords do, so that neither the sag of a coarse sampling makes
+/// a crossing nor hides one; and they are then on either side of one another round it by more
+/// than the tolerance, so that touching does not count.
 bool selfIntersects(const LoopPolygon& loop, const UvTolerance& tolerance);
 
 /// True when a chord of @p p and one of @p q cross for real (confirmed as above).
 bool loopsCross(const LoopPolygon& p, const LoopPolygon& q, const UvTolerance& tolerance);
 
-/// True when @p point lies outside @p outer by more than each chord's sag there and the
+/// True when @p point lies outside @p outer by more than each chord's band there and the
 /// tolerance, so that neither the chord approximation nor the loop's touching the point can be
 /// what puts it there.
 bool clearlyOutside(const LoopPolygon& outer, const math::Vec2& point,
@@ -40,10 +48,10 @@ bool clearlyInside(const LoopPolygon& loop, const math::Vec2& point, const UvTol
 
 /// One loop, indexed for the questions the validator asks of it many times: its chords and its
 /// polygon's edges (from corner to corner, as clearlyInside's polygon) bucketed by
-/// height, and each chord's sag, once. Every answer is the one the plain functions above give:
-/// a chord pair whose boxes do not meet cannot cross properly, a polygon edge that does not
-/// span a point's height adds nothing to its winding, and a point outside a chord's box grown
-/// by its sag (and a margin far above rounding) is outside its band; only those are skipped.
+/// height, and each chord's band, once. Every answer is the one the plain functions above give:
+/// curves whose chords' boxes, grown by their bands, do not meet cannot cross, a polygon edge that
+/// does not span a point's height adds nothing to its winding, and a point outside such a box (and
+/// a margin far above rounding) is outside the band; only those are skipped.
 /// A loop with a coordinate that is not finite is asked plainly. It refers to @p loop, which
 /// must outlive it unchanged.
 class LoopIndex {
@@ -79,22 +87,20 @@ private:
 
     math::Containment classify(const math::Vec2& point) const;
     bool inBand(const math::Vec2& point) const;
-    void prepareBands();
+    void layBands();
+    template <class Look>
+    bool anyBeside(const Box& box, std::vector<int>& seen, int turn, const Look& look) const;
 
     const LoopPolygon& loop_;
     bool finite_ = true;
     std::vector<math::Vec2> corners_;  ///< the polygon's: the chords' starts, and where a run along
                                        ///< a pole leaves one's end, that end
     Box extent_{};                     ///< of the corners
-    std::vector<Box> chordBox_;
-    Buckets chords_;
     Buckets edges_;
-    bool bandsReady_ = false;
-    std::vector<double> sag_;
+    std::vector<Stretch> stretches_;
     std::vector<Box> bandBox_;
     Buckets bands_;
-    /// The chords whose band has no finite box (a sag that is infinite or not a number): each
-    /// is always looked at, so its own comparison decides.
+    /// The chords whose band has no end: each is always looked at.
     std::vector<int> alwaysBand_;
 };
 

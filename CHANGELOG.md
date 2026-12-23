@@ -31,6 +31,12 @@ work, not "post-1.0".
   import before. A hole beside a ball's pole no longer reads as lying outside
   its face, nor one that touches its face's edge, or another hole, at a point
   as crossing it.
+- **Edges that cross by a hair are found.** The check that an exact part is
+  sound could miss two edges of a face that cross between the points it looked
+  at. A body of a STEP file with such a face came in as sound, and could be
+  shaded or measured wrongly. It is now left out of the import with the
+  reason, as other unsound bodies are. The seam laid on a curved face with
+  many holes could itself cut across the edge of one, and no longer does.
 - **Auxiliary views on drawing sheets.** Drawing ▸ Add Auxiliary View: click
   a straight edge of a front, top or side view (a slanted face seen edge-on)
   and the part is drawn seen square to it, so that face shows at its true

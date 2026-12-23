@@ -22,10 +22,11 @@ constexpr int kMaxRefinement = 30;
 /// Within this many tolerances of one another curves touch.
 constexpr double kClear = 4.0;
 
-/// How far the curve strays from the chord at the chord's parameter midpoint.
-double sag(const LoopSegment& s) {
-    const Vec2 m = s.curve->evaluate(0.5 * (s.t0 + s.t1)) + s.shift;
-    return (m - (s.a + s.b) * 0.5).length();
+double distanceToSegment(const Vec2& p, const Vec2& a, const Vec2& b) {
+    const Vec2 ab = b - a;
+    const double len2 = ab.dot(ab);
+    const double t = len2 > 0.0 ? std::clamp((p - a).dot(ab) / len2, 0.0, 1.0) : 0.0;
+    return (p - (a + ab * t)).length();
 }
 
 bool properlyCross(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2& d) {
@@ -37,11 +38,48 @@ bool chordsCross(const LoopSegment& s, const LoopSegment& t) {
     return properlyCross(s.a, s.b, t.a, t.b);
 }
 
-void bisect(const LoopSegment& s, LoopSegment halves[2]) {
-    const double tm = 0.5 * (s.t0 + s.t1);
-    const Vec2 m = s.curve->evaluate(tm) + s.shift;
-    halves[0] = {s.curve, s.t0, tm, s.shift, s.a, m};
-    halves[1] = {s.curve, tm, s.t1, s.shift, m, s.b};
+/// The stretch that @p chord stands for, the curve at whose middle is @p middle. A curve that goes
+/// from side to side of its chord is told by its quarters, where its middle may be on it.
+Stretch stretchOf(const LoopSegment& chord, const Vec2& middle) {
+    constexpr double kMore = 1.25;  // than at the places looked at, elsewhere
+    const auto along = [&](double part) {
+        return chord.curve->evaluate(chord.t0 + part * (chord.t1 - chord.t0)) + chord.shift;
+    };
+    Stretch s{chord, {along(0.25), middle, along(0.75)}, 0.0};
+    for (const Vec2& p : s.at) {
+        const double off = distanceToSegment(p, chord.a, chord.b);
+        s.band = std::isfinite(off) ? std::max(s.band, kMore * off)
+                                    : std::numeric_limits<double>::infinity();
+    }
+    return s;
+}
+
+Stretch stretchOf(const LoopSegment& chord) {
+    return stretchOf(chord, chord.curve->evaluate(0.5 * (chord.t0 + chord.t1)) + chord.shift);
+}
+
+/// Whether the curves of @p s and @p t cannot meet: their chords are farther apart than both stray.
+bool apart(const Stretch& s, const Stretch& t) {
+    const LoopSegment& p = s.chord;
+    const LoopSegment& q = t.chord;
+    const double most = s.band + t.band;
+    const auto beside = [&](double a, double b, double c, double d) {
+        return std::min(a, b) - std::max(c, d) > most || std::min(c, d) - std::max(a, b) > most;
+    };
+    if (beside(p.a.x, p.b.x, q.a.x, q.b.x) || beside(p.a.y, p.b.y, q.a.y, q.b.y)) return true;
+    return !chordsCross(p, q) && distanceToSegment(p.a, q.a, q.b) > most &&
+           distanceToSegment(p.b, q.a, q.b) > most && distanceToSegment(q.a, p.a, p.b) > most &&
+           distanceToSegment(q.b, p.a, p.b) > most;
+}
+
+/// Half of @p s, its first or its second.
+Stretch halfOf(const Stretch& s, bool second) {
+    const LoopSegment& all = s.chord;
+    const double mid = 0.5 * (all.t0 + all.t1);
+    LoopSegment half = all;
+    (second ? half.t0 : half.t1) = mid;
+    (second ? half.a : half.b) = s.at[1];
+    return stretchOf(half, s.at[second ? 2 : 0]);
 }
 
 /// The greater of the width and the height of @p loop's corners.
@@ -53,31 +91,6 @@ double widthOf(const LoopPolygon& loop) {
         hi = {std::max(hi.x, s.a.x), std::max(hi.y, s.a.y)};
     }
     return std::max(hi.x - lo.x, hi.y - lo.y);
-}
-
-/// Two stretches of loops whose chords cross, both so near their curves that these cannot pass
-/// between them.
-using Met = std::pair<LoopSegment, LoopSegment>;
-
-/// Chords that cross tell of a crossing only once both are so close to their curves that the
-/// curves cannot pass between them; until then bisect and look again. Depth exhausted counts as
-/// close. Blind spot: a crossing is missed whenever one curve's sample point lies exactly on the
-/// other's straight chord (the touching pairs are not proper crossings), as at a bisection
-/// point; that needs the curves to meet at a sampled parameter, which sagging chords do not do.
-std::optional<Met> meet(const LoopSegment& s, const LoopSegment& t, const UvTolerance& tol,
-                        int depth) {
-    if (!chordsCross(s, t)) return std::nullopt;
-    if (depth >= kMaxRefinement || (sag(s) <= tol(s.a) && sag(t) <= tol(t.a))) return Met{s, t};
-    LoopSegment hs[2];
-    LoopSegment ht[2];
-    bisect(s, hs);
-    bisect(t, ht);
-    for (const auto& x : hs) {
-        for (const auto& y : ht) {
-            if (auto met = meet(x, y, tol, depth + 1)) return met;
-        }
-    }
-    return std::nullopt;
 }
 
 constexpr int kHalvings = 50;
@@ -157,17 +170,15 @@ double widthBetween(const LoopPolygon& loop, std::size_t i, double t, std::size_
     return length > 0.0 ? std::fabs(twice) / length : 0.0;
 }
 
-/// Whether chord @p i of @p p and chord @p j of @p q, which may be of one loop, cross: their curves
-/// go to the other side of one another by more than the tolerance. Curves that touch, or that lie
-/// across one another by no more than the points of either may be off, do not.
+/// Whether chord @p i of @p p and chord @p j of @p q, which may be of one loop, cross where their
+/// stretches @p one and @p two do, each as good as its chord: their curves go to the other side of
+/// one another by more than the tolerance. Curves that touch, or that lie across one another by no
+/// more than the points of either may be off, do not.
 bool crossesForReal(const LoopPolygon& p, std::size_t i, const LoopPolygon& q, std::size_t j,
-                    const UvTolerance& tol) {
-    const auto met = meet(p[i], q[j], tol, 0);
-    if (!met) return false;
+                    const LoopSegment& one, const LoopSegment& two, const UvTolerance& tol) {
     // Which way each runs from there, in and out, on circles round it: on the first where the one
     // is clear of the other, they cross where the ends of the one part the ends of the other.
     constexpr double kWidest = 0.5;  // of the smaller loop
-    const auto& [one, two] = *met;
     const Vec2 along = one.b - one.a;
     const double part =
         (two.a - one.a).cross(two.b - two.a) / along.cross(two.b - two.a);  // they cross: not 0
@@ -200,30 +211,104 @@ bool crossesForReal(const LoopPolygon& p, std::size_t i, const LoopPolygon& q, s
     return true;
 }
 
-double distanceToSegment(const Vec2& p, const Vec2& a, const Vec2& b) {
-    const Vec2 ab = b - a;
-    const double len2 = ab.dot(ab);
-    const double t = len2 > 0.0 ? std::clamp((p - a).dot(ab) / len2, 0.0, 1.0) : 0.0;
-    return (p - (a + ab * t)).length();
+/// Looks for where chords of two loops, or of one, cross for real: wherever their curves may meet,
+/// by the bands round their chords, halved until each is as good as its chord. What crosses there
+/// crosses, however shallowly, unless it only touches (crossesForReal). Bounded: two curves that
+/// lie along one another are looked at in so many places and no more.
+class CrossingSearch {
+public:
+    CrossingSearch(const LoopPolygon& p, const LoopPolygon& q, const UvTolerance& tolerance)
+        : p_(p), q_(q), tol_(tolerance) {}
+
+    /// Whether chord @p i of the one, @p s, and chord @p j of the other, @p t, cross. Of one loop
+    /// the later is given second.
+    bool cross(std::size_t i, const Stretch& s, std::size_t j, const Stretch& t) {
+        i_ = i;
+        j_ = j;
+        looks_ = kLooks;
+        if (&p_ == &q_) {
+            // Two that follow one another and go on one way do not come back to one another.
+            const bool after = j == i + 1 && samePlace(s.chord.b, t.chord.a);
+            const bool before = i == 0 && j + 1 == p_.size() && samePlace(s.chord.a, t.chord.b);
+            if (after != before && (after ? goOn(s, t) : goOn(t, s))) return false;
+        }
+        return look(s, t, 0);
+    }
+
+private:
+    static constexpr int kLooks = 4096;  ///< at pairs of stretches, for each two chords
+    static constexpr int kJudged = 256;  ///< places where chords cross and curves only touch
+
+    static bool samePlace(const Vec2& a, const Vec2& b) { return a.x == b.x && a.y == b.y; }
+
+    static bool goOn(const Stretch& s, const Stretch& t) {
+        const Vec2 way = t.chord.b - s.chord.a;
+        const auto along = [&](const Stretch& x) {
+            Vec2 at = x.chord.a;
+            for (const Vec2& next : {x.at[0], x.at[1], x.at[2], x.chord.b}) {
+                if (!((next - at).dot(way) > 0.0)) return false;
+                at = next;
+            }
+            return true;
+        };
+        return along(s) && along(t);
+    }
+
+    bool look(const Stretch& s, const Stretch& t, int depth) {
+        if (apart(s, t)) return false;
+        const bool flatS = s.band <= tol_(s.chord.a);
+        const bool flatT = t.band <= tol_(t.chord.a);
+        if ((flatS && flatT) || depth >= 2 * kMaxRefinement) {
+            // Two that follow one another meet at a corner of both, which is no crossing.
+            if (!chordsCross(s.chord, t.chord) || judged_ == kJudged) return false;
+            ++judged_;
+            return crossesForReal(p_, i_, q_, j_, s.chord, t.chord, tol_);
+        }
+        if (--looks_ < 0) return false;
+        const bool first = flatT || (!flatS && s.band >= t.band);
+        for (const bool second : {false, true}) {
+            const Stretch half = halfOf(first ? s : t, second);
+            if (look(first ? half : s, first ? t : half, depth + 1)) return true;
+        }
+        return false;
+    }
+
+    const LoopPolygon& p_;
+    const LoopPolygon& q_;
+    const UvTolerance& tol_;
+    std::size_t i_ = 0;
+    std::size_t j_ = 0;
+    int looks_ = 0;
+    int judged_ = 0;
+};
+
+std::vector<Stretch> stretchesOf(const LoopPolygon& loop) {
+    std::vector<Stretch> all;
+    all.reserve(loop.size());
+    for (const LoopSegment& s : loop) all.push_back(stretchOf(s));
+    return all;
 }
 
 }  // namespace
 
 bool selfIntersects(const LoopPolygon& loop, const UvTolerance& tolerance) {
-    const size_t n = loop.size();
-    for (size_t i = 0; i < n; ++i) {
-        for (size_t j = i + 2; j < n; ++j) {
-            if (i == 0 && j == n - 1) continue;  // adjacent across the closing chord
-            if (crossesForReal(loop, i, loop, j, tolerance)) return true;
+    const auto stretches = stretchesOf(loop);
+    CrossingSearch search(loop, loop, tolerance);
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        for (std::size_t j = i + 1; j < loop.size(); ++j) {
+            if (search.cross(i, stretches[i], j, stretches[j])) return true;
         }
     }
     return false;
 }
 
 bool loopsCross(const LoopPolygon& p, const LoopPolygon& q, const UvTolerance& tolerance) {
+    const auto one = stretchesOf(p);
+    const auto two = stretchesOf(q);
+    CrossingSearch search(p, q, tolerance);
     for (std::size_t i = 0; i < p.size(); ++i) {
         for (std::size_t j = 0; j < q.size(); ++j) {
-            if (crossesForReal(p, i, q, j, tolerance)) return true;
+            if (search.cross(i, one[i], j, two[j])) return true;
         }
     }
     return false;
@@ -246,14 +331,13 @@ std::vector<Vec2> cornersOf(const LoopPolygon& loop) {
 }
 
 /// Whether @p point may be on one of @p loop's curves, or on the other side of it than of its
-/// chord. Each chord has its own band: the curve it stands for may lie its sag from it, measured
-/// at its middle and so a little more elsewhere, and a point that touches it the tolerance from
-/// that. One margin for the whole loop would let a big arc hide holes beside every other side.
+/// chord. Each chord has its own band, as far as its curve strays from it, and a point that
+/// touches it may be the tolerance from that. One margin for the whole loop would let a big arc
+/// hide holes beside every other side.
 bool touches(const LoopPolygon& loop, const Vec2& point, const UvTolerance& tolerance) {
-    constexpr double kMostSag = 1.25;
     const double near = kClear * tolerance(point);
     return std::any_of(loop.begin(), loop.end(), [&](const LoopSegment& s) {
-        return distanceToSegment(point, s.a, s.b) <= kMostSag * sag(s) + near;
+        return distanceToSegment(point, s.a, s.b) <= stretchOf(s).band + near;
     });
 }
 
@@ -289,12 +373,13 @@ bool finitePoint(const Vec2& p) {
 constexpr int kMaxBuckets = 1024;
 constexpr std::size_t kRegistrationsPerItem = 16;
 
-/// What a point must be beyond a chord's box grown by its sag before its band is not looked at:
+/// What a point must be beyond a chord's box grown by its band before it is not looked at:
 /// distanceToSegment rounds by a few units in the last place of the coordinates it is given,
 /// and this is a thousand times more.
-double bandMargin(const LoopSegment& s, double sagOfIt) {
-    return 1e-12 * (1.0 + std::abs(s.a.x) + std::abs(s.a.y) + std::abs(s.b.x) + std::abs(s.b.y) +
-                    std::abs(sagOfIt));
+double bandMargin(const Stretch& s) {
+    const LoopSegment& c = s.chord;
+    return 1e-12 * (1.0 + std::abs(c.a.x) + std::abs(c.a.y) + std::abs(c.b.x) + std::abs(c.b.y) +
+                    std::abs(s.band));
 }
 
 }  // namespace
@@ -353,19 +438,8 @@ LoopIndex::LoopIndex(const LoopPolygon& loop) : loop_(loop) {
         extent_ = {std::min(extent_.x0, c.x), std::min(extent_.y0, c.y), std::max(extent_.x1, c.x),
                    std::max(extent_.y1, c.y)};
     }
-    Box all = extent_;
-    chordBox_.reserve(n);
-    for (const LoopSegment& s : loop) {
-        const Box b{std::min(s.a.x, s.b.x), std::min(s.a.y, s.b.y), std::max(s.a.x, s.b.x),
-                    std::max(s.a.y, s.b.y)};
-        chordBox_.push_back(b);
-        all = {std::min(all.x0, b.x0), std::min(all.y0, b.y0), std::max(all.x1, b.x1),
-               std::max(all.y1, b.y1)};
-    }
-    std::vector<std::pair<double, double>> ranges(n);
-    for (std::size_t i = 0; i < n; ++i) ranges[i] = {chordBox_[i].y0, chordBox_[i].y1};
-    chords_.fill(all.y0, all.y1, ranges);
-    ranges.resize(corners_.size());
+    layBands();
+    std::vector<std::pair<double, double>> ranges(corners_.size());
     for (std::size_t i = 0; i < corners_.size(); ++i) {
         const Vec2& a = corners_[i];
         const Vec2& b = corners_[(i + 1) % corners_.size()];
@@ -374,22 +448,18 @@ LoopIndex::LoopIndex(const LoopPolygon& loop) : loop_(loop) {
     edges_.fill(extent_.y0, extent_.y1, ranges);
 }
 
-void LoopIndex::prepareBands() {
-    if (bandsReady_ || !finite_) return;
-    bandsReady_ = true;
+void LoopIndex::layBands() {
     const std::size_t n = loop_.size();
-    sag_.reserve(n);
+    stretches_ = stretchesOf(loop_);
     bandBox_.reserve(n);
     double ylo = std::numeric_limits<double>::infinity();
     double yhi = -ylo;
-    for (std::size_t i = 0; i < n; ++i) {
-        const double s = sag(loop_[i]);
-        sag_.push_back(s);
-        const double r = s + bandMargin(loop_[i], s);
-        const Box& b = chordBox_[i];
-        // A sag that is not a number reads as no band, and one that is infinite as all of it:
-        // either way the chord is always looked at, so its own comparison decides.
-        const Box grown = std::isfinite(r) ? Box{b.x0 - r, b.y0 - r, b.x1 + r, b.y1 + r}
+    for (const Stretch& s : stretches_) {
+        const double r = s.band + bandMargin(s);
+        const auto [x0, x1] = std::minmax(s.chord.a.x, s.chord.b.x);
+        const auto [y0, y1] = std::minmax(s.chord.a.y, s.chord.b.y);
+        // One whose band has no end is always looked at.
+        const Box grown = std::isfinite(r) ? Box{x0 - r, y0 - r, x1 + r, y1 + r}
                                            : Box{-std::numeric_limits<double>::infinity(),
                                                  -std::numeric_limits<double>::infinity(),
                                                  std::numeric_limits<double>::infinity(),
@@ -450,11 +520,11 @@ bool LoopIndex::inBand(const Vec2& point) const {
         const auto k = static_cast<std::size_t>(i);
         const Box& g = bandBox_[k];
         if (point.x < g.x0 || point.x > g.x1 || point.y < g.y0 || point.y > g.y1) continue;
-        if (distanceToSegment(point, loop_[k].a, loop_[k].b) <= sag_[k]) return true;
+        if (distanceToSegment(point, loop_[k].a, loop_[k].b) <= stretches_[k].band) return true;
     }
     for (const int i : alwaysBand_) {
         const auto k = static_cast<std::size_t>(i);
-        if (distanceToSegment(point, loop_[k].a, loop_[k].b) <= sag_[k]) return true;
+        if (distanceToSegment(point, loop_[k].a, loop_[k].b) <= stretches_[k].band) return true;
     }
     return false;
 }
@@ -462,51 +532,52 @@ bool LoopIndex::inBand(const Vec2& point) const {
 bool LoopIndex::clearly(math::Containment side, const Vec2& point, const UvTolerance& tolerance) {
     if (!finite_ || !finitePoint(point)) return detail::clearly(side, loop_, point, tolerance);
     if (classify(point) != side) return false;
-    prepareBands();
     return !inBand(point) && !touches(loop_, point, tolerance);
+}
+
+/// Calls @p look with each chord whose band's box meets @p box, once; true as soon as one is.
+template <class Look>
+bool LoopIndex::anyBeside(const Box& box, std::vector<int>& seen, int turn,
+                          const Look& look) const {
+    const auto lookAt = [&](int k) {
+        const auto kk = static_cast<std::size_t>(k);
+        if (seen[kk] == turn) return false;
+        seen[kk] = turn;
+        const Box& b = bandBox_[kk];
+        if (box.x0 > b.x1 || b.x0 > box.x1 || box.y0 > b.y1 || b.y0 > box.y1) return false;
+        return look(kk);
+    };
+    const int last = bands_.of(box.y1);
+    for (int bucket = bands_.of(box.y0); bucket <= last; ++bucket) {
+        const auto& members = bands_.members[static_cast<std::size_t>(bucket)];
+        if (std::any_of(members.begin(), members.end(), lookAt)) return true;
+    }
+    return std::any_of(alwaysBand_.begin(), alwaysBand_.end(), lookAt);
 }
 
 bool LoopIndex::crosses(const LoopIndex& other, const UvTolerance& tolerance) const {
     if (!finite_ || !other.finite_) return loopsCross(loop_, other.loop_, tolerance);
     if (loop_.empty() || other.loop_.empty()) return false;
+    CrossingSearch search(loop_, other.loop_, tolerance);
     std::vector<int> seen(other.loop_.size(), -1);
     for (std::size_t i = 0; i < loop_.size(); ++i) {
-        const Box& s = chordBox_[i];
-        const int last = other.chords_.of(s.y1);
-        for (int bucket = other.chords_.of(s.y0); bucket <= last; ++bucket) {
-            for (const int k : other.chords_.members[static_cast<std::size_t>(bucket)]) {
-                const auto kk = static_cast<std::size_t>(k);
-                if (seen[kk] == static_cast<int>(i)) continue;
-                seen[kk] = static_cast<int>(i);
-                const Box& t = other.chordBox_[kk];
-                // Chords that cross properly meet at a point inside both their boxes.
-                if (s.x0 > t.x1 || t.x0 > s.x1 || s.y0 > t.y1 || t.y0 > s.y1) continue;
-                if (crossesForReal(loop_, i, other.loop_, kk, tolerance)) return true;
-            }
-        }
+        const auto look = [&](std::size_t k) {
+            return search.cross(i, stretches_[i], k, other.stretches_[k]);
+        };
+        if (other.anyBeside(bandBox_[i], seen, static_cast<int>(i), look)) return true;
     }
     return false;
 }
 
 bool LoopIndex::selfIntersects(const UvTolerance& tolerance) const {
     if (!finite_) return detail::selfIntersects(loop_, tolerance);
-    const std::size_t n = loop_.size();
-    std::vector<int> seen(n, -1);
-    for (std::size_t i = 0; i < n; ++i) {
-        const Box& s = chordBox_[i];
-        const int last = chords_.of(s.y1);
-        for (int bucket = chords_.of(s.y0); bucket <= last; ++bucket) {
-            for (const int k : chords_.members[static_cast<std::size_t>(bucket)]) {
-                const auto j = static_cast<std::size_t>(k);
-                // The pairs selfIntersects tries: later and not adjacent, nor across the close.
-                if (j < i + 2 || (i == 0 && j == n - 1)) continue;
-                if (seen[j] == static_cast<int>(i)) continue;
-                seen[j] = static_cast<int>(i);
-                const Box& t = chordBox_[j];
-                if (s.x0 > t.x1 || t.x0 > s.x1 || s.y0 > t.y1 || t.y0 > s.y1) continue;
-                if (crossesForReal(loop_, i, loop_, j, tolerance)) return true;
-            }
-        }
+    CrossingSearch search(loop_, loop_, tolerance);
+    std::vector<int> seen(loop_.size(), -1);
+    for (std::size_t i = 0; i < loop_.size(); ++i) {
+        const auto look = [&](std::size_t k) {
+            return k > i && search.cross(i, stretches_[i], k, stretches_[k]);
+        };
+        if (anyBeside(bandBox_[i], seen, static_cast<int>(i), look)) return true;
     }
     return false;
 }

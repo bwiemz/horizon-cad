@@ -498,8 +498,16 @@ TEST(ExactBooleanCoincident, PairsOnAGridAddUp) {
             expectAddsUp(*a, *b, refused, true);
         }
     }
-    const auto [a, b] = gridPair(1, 1056, true);
-    expectAddsUp(*a, *b, refused, true);
+    // The last two had a seam that cut across a rim between two of the places it is sampled at.
+    const std::vector<std::pair<int, unsigned>> turnedOnes = {{1, 1056}, {2, 89}, {2, 1497}};
+    for (const auto& [round, seed] : turnedOnes) {
+        SCOPED_TRACE("turned, round " + std::to_string(round) + ", " + std::to_string(seed));
+        const auto [a, b] = gridPair(round, seed, true);
+        expectAddsUp(*a, *b, refused, true);
+    }
+    // A rim whose vertex is where the seam starts, and that turns back there, is not cut beside it.
+    const auto [ring, rod] = gridPair(1, 933, true);
+    EXPECT_EQ(countsOf(exact::combine(*ring, *rod, kCut)), (Counts{4, 5, 3}));
     for (const auto& [why, times] : refused) ADD_FAILURE() << times << " refused: " << why;
 }
 

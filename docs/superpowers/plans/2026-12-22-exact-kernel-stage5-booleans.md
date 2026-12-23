@@ -472,7 +472,9 @@ Found and fixed on the way:
 
 On the grid of whole sizes (`gridSolid`, `gridRound`), where a quarter of the operations on boxes and rods had been refused, none of 9,600 is. With cones, balls and rings about one in forty still is, all of them on a ball's face at its pole or beside it (Task 7). One more pair is right but cannot be measured there, as in Task 5 (seed 1173; Task 9).
 
-A gap in the exact validator, older than this stage, came up as well: two arcs that cross by less than their sampling's sag are not seen to cross, nor are some deeper ones whose crossing falls beside a sample. It is mended next, by itself.
+A gap in the exact validator, older than this stage, came up as well, and is closed in a commit of its own. It looked for a crossing only where the chords of two loops cross, so two arcs that cross by less than their sampling's sag were not seen to, nor some that cross by more: 2,126 of 4,000 random pairs of circles that cross. It now looks wherever the curves may meet, by the bands round their chords, halved until each is as good as its chord, and misses none. Next to a corner it looks as well. It takes about a quarter more time.
+
+What it then found: `insertSeams` knew a loop by its samples too, and could lay a seam through the bulge between two of them. Three of 27,000 operations on the grid had come out so, and passed. It now knows where each edge turns back between its samples.
 
 ---
 
