@@ -1000,7 +1000,7 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
     }
 }
 
-bool Tracer::onAny(const std::vector<Trace>& traces, const Station& s) const {
+bool Tracer::onAny(const Traces& traces, const Station& s) const {
     // A place on a seam has two places in the parameters, a period apart, and a branch that runs
     // along the seam is traced at one of them.
     std::vector<Station> places{s};
@@ -1182,6 +1182,19 @@ void Tracer::from(const Station& found) {
     onwards();
 }
 
+Station Tracer::midwayOf(const Station& start, int d, const std::vector<Leg>& legs) const {
+    Station midway = legs[(legs.size() - 1) / 2].to;
+    if (legs.size() > 1) return midway;
+    Event half;
+    half.f = 0.5;
+    const Station on = onLeg(start, midway, d, legs[0].length, half);
+    if (spine_) return spineAt(on, on.p, midway) ? midway : on;
+    Spot a = on.a;
+    Spot b = on.b;
+    Vec3 p;
+    return meetNearest(a_, b_, a, b, p) ? stationAt(a_, b_, p, a, b) : midway;
+}
+
 void Tracer::onwards() {
     // Past a seam or a corner of a surface a branch goes on.
     for (std::size_t i = 0; i < pending_.size() && i < kMostLegs; ++i) {
@@ -1191,24 +1204,7 @@ void Tracer::onwards() {
         std::vector<Leg> legs;
         // One that comes round to where it started is closed: it only touched the seam.
         const End end = march(next.s, next.d, &next.s, hub != nullptr ? hub->slack : 0.0, legs);
-        if (!legs.empty()) {
-            // Not at its end: that may be a corner, where another ends.
-            Station probe = legs[(legs.size() - 1) / 2].to;
-            if (legs.size() == 1) {
-                Event half;
-                half.f = 0.5;
-                const Station on = onLeg(next.s, probe, next.d, legs[0].length, half);
-                Spot a = on.a;
-                Spot b = on.b;
-                Vec3 p;
-                if (spine_) {
-                    if (!spineAt(on, on.p, probe)) probe = on;
-                } else if (meetNearest(a_, b_, a, b, p)) {
-                    probe = stationAt(a_, b_, p, a, b);
-                }
-            }
-            if (traced(probe)) continue;
-        }
+        if (!legs.empty() && traced(midwayOf(next.s, next.d, legs))) continue;
         Trace t;
         const auto add = [&](const Station& x, double at) {
             t.stations.push_back(x);
@@ -1539,7 +1535,35 @@ std::vector<Trace> Tracer::cut(Trace t, const std::vector<Cut>& cuts) const {
     return pieces;
 }
 
+void Tracer::dropCovered() {
+    // A march may stop short: at an edge that the branch runs along or only touches where it was
+    // found, and within an edge's margin a little sooner or later. And two branches that leave a
+    // point the one way are followed as the one of them. Where the rest is found from another place
+    // it is found whole, and the first part is in it.
+    const auto covered = [&](const Trace& t) {
+        if (t.contact != Contact::Crossing) return false;
+        // The place between tells it from one that shares its ends.
+        const Station between = midwayOf(t.stations[0], 1, {{t.stations[1], t.at[1] - t.at[0]}});
+        return std::any_of(traces_.begin(), traces_.end(), [&](const Trace& other) {
+            if (&other == &t || other.contact != t.contact) return false;
+            const Traces one(&other, 1);
+            return onAny(one, between) &&
+                   std::all_of(t.stations.begin(), t.stations.end(),
+                               [&](const Station& s) { return onAny(one, s); });
+        });
+    };
+    // One at a time: of two that cover each other one stays.
+    for (std::size_t i = 0; i < traces_.size();) {
+        if (covered(traces_[i])) {
+            traces_.erase(traces_.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            ++i;
+        }
+    }
+}
+
 void Tracer::finish() {
+    dropCovered();
     for (const Trace& t : traces_) {
         const Knots knots = knotsOf(t);
         const std::vector<Knot<Vec3>>& ps = knots.p;

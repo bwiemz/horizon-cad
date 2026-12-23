@@ -14,6 +14,7 @@
 // the tolerance of one another. Which way it runs is its start's to say.
 
 #include <cstddef>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -200,6 +201,9 @@ private:
     bool atBend(const Station& s, Start& before, Start& after) const;
     /// Goes on past the seams and the creases the traces ended at.
     void onwards();
+    /// A place about midway along @p legs, marched from @p start, to tell whether that way has been
+    /// traced: not its end, which may be a corner where another ends.
+    Station midwayOf(const Station& start, int d, const std::vector<Leg>& legs) const;
 
     double stray(const Station& from, const Station& to, int d, double length, double f) const;
     bool step(const Station& from, int d, double h, Station& to, double& length) const;
@@ -231,10 +235,13 @@ private:
     void cutBack(const Station& start, bool onB, const Edge& e, int d,
                  std::vector<Leg>& legs) const;
     bool traced(const Station& s) const { return onAny(traces_, s); }
-    bool onAny(const std::vector<Trace>& traces, const Station& s) const;
+    using Traces = std::span<const Trace>;
+    bool onAny(const Traces& traces, const Station& s) const;
     /// Leaves out the stations of @p t that are one with the one before.
     void thin(Trace& t) const;
     bool keep(Trace t);
+    /// Leaves out the branches that are part of another.
+    void dropCovered();
     void trace(const Station& s, bool again = false);
     /// Whether all of a branch between two meetings with one seam is within the tolerance of it.
     bool onlyBeside(const End& end, const End& begin, const std::vector<Leg>& ahead,

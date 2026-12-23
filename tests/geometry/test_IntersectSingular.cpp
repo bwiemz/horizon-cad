@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <random>
 #include <string>
@@ -427,6 +428,109 @@ TEST(IntersectSingular, TubesThroughOneCircleAnyWay) {
     // Placed parts' circles are apart by rounding, or by a little more.
     for (const unsigned seed : {1u, 2u}) expectTwoPlaces(seed, 1e-12);
     for (const unsigned seed : {3u, 4u, 5u, 9u}) expectTwoPlaces(seed, 1e-10);
+}
+
+TEST(IntersectSingular, EachCurveIsFoundOnce) {
+    // Where a curve is found at a place it touches an edge of the parameters at, or leaves a point
+    // the way another does, it is followed from there once.
+    const Vec3 x{1, 0, 0};
+    const Vec3 y{0, 1, 0};
+    const Vec3 z{0, 0, 1};
+    const double steep = std::atan(1.0);
+    struct Pair {
+        const char* name;
+        std::function<Face(const Frame&, double)> a, b;
+        std::size_t branches;
+    };
+    // A face whose frame has these in the placed one's coordinates, lengths in units.
+    const auto in = [](const Frame& f, double unit, const Vec3& o, const Vec3& axis,
+                       const Vec3& start) {
+        const auto turned = [&](const Vec3& v) { return f.x * v.x + f.y * v.y + f.z * v.z; };
+        return Frame::fromAxis(f.origin + turned(o) * unit, turned(axis), turned(start));
+    };
+    const auto ring = [&](const Vec3& o, const Vec3& axis, const Vec3& start, double major,
+                          double minor) {
+        return [=](const Frame& f, double unit) {
+            return torus(in(f, unit, o, axis, start), major * unit, minor * unit);
+        };
+    };
+    const auto flat = [&](const Vec3& o, const Vec3& axis, const Vec3& start, double half) {
+        return [=](const Frame& f, double unit) {
+            return plane(in(f, unit, o, axis, start), half * unit);
+        };
+    };
+    const auto pipe = [&](const Vec3& o, const Vec3& axis, const Vec3& start, double r, double h) {
+        return [=](const Frame& f, double unit) {
+            return Face{std::make_shared<Cylinder>(in(f, unit, o, axis, start), r * unit),
+                        {{0.0, kTwoPi}, {0.0, h * unit}}};
+        };
+    };
+    const auto funnel = [&](const Vec3& o, const Vec3& axis, const Vec3& start) {
+        return [=](const Frame& f, double unit) {
+            return cone(in(f, unit, o, axis, start), unit, steep, 0.0, unit);
+        };
+    };
+    const std::vector<Pair> pairs = {
+        {"a plane over a ring's middle circle, its seam where the curve is level with it",
+         flat({3, 3, 0}, y, x, 5), ring({4, 1, 4}, z * -1.0, y * -1.0, 2, 1), 2},
+        {"the same, cut off by the plane's edge", flat({1, 2, 4}, z, x, 4),
+         ring({4, 4, 2}, x, y * -1.0, 2, 1), 2},
+        {"a pipe whose end touches a ring's circle where two curves leave it",
+         pipe({2, 3, 0}, x, z * -1.0, 1, 4), ring({2, 0, 1}, z * -1.0, x, 3, 2), 2},
+        {"a curve that touches a pipe's end on a ring's seam", pipe({2, 1, 4}, y, x * -1.0, 2, 3),
+         ring({2, 4, 2}, z * -1.0, y, 2, 1), 2},
+        {"a curve that touches a cone's end on a ring's seam",
+         ring({2, 4, 4}, x * -1.0, y * -1.0, 3, 1), funnel({0, 1, 4}, z * -1.0, y * -1.0), 1},
+        {"the same, one curve all the way round the cone", ring({1, 2, 2}, y, z * -1.0, 2, 1),
+         funnel({1, 2, 4}, y, x * -1.0), 1},
+    };
+    // Which way rounding falls is the placement's.
+    Placing place(29);
+    int refused = 0;
+    for (const double unit : {1.0, 1e-3, 1e4}) {
+        const ModelTolerance tol{1.3e-6 * unit};
+        for (int i = 0; i < 12; ++i) {
+            const Frame f = place.frame(5.0 * unit);
+            for (const Pair& p : pairs) {
+                SCOPED_TRACE(std::string(p.name) + ", unit " + std::to_string(unit) +
+                             ", placement " + std::to_string(i));
+                const Face a = p.a(f, unit);
+                const Face b = p.b(f, unit);
+                const SurfaceIntersection r = intersect(a.s, a.box, b.s, b.box, tol, general());
+                // The two curves that leave one point the same way part by their bends alone, and
+                // which is which by the point cannot always be told: it says so then.
+                if (r.problem.starts_with("a branch cannot be followed") && &p == &pairs[2]) {
+                    ++refused;
+                    continue;
+                }
+                expectSound(r, *a.s, a.box, *b.s, b.box, tol.linear);
+                EXPECT_EQ(r.branches.size(), p.branches);
+            }
+        }
+    }
+    EXPECT_LE(refused, 2);
+}
+
+TEST(IntersectSingular, TwoCurvesBetweenTheSameTwoPoints) {
+    // A patch over a plane that is nought along a line and along a shallow bend across it: the two
+    // cross twice, and each of the short stretches between is one step.
+    for (const double half : {0.3, 0.1, 0.03}) {
+        SCOPED_TRACE(half);
+        const Face patch =
+            graph([&](double x, double y) { return y * (y - 0.5 * (x * x - half * half)); },
+                  {-1, 1}, {-1, 1});
+        const Face ground = plane(Frame{});
+        const SurfaceIntersection r = run(patch, ground);
+        EXPECT_EQ(r.points.size(), 2u);
+        EXPECT_EQ(r.branches.size(), 6u);
+        int between = 0;
+        for (const Branch& b : r.branches) {
+            if (b.startPoint < 0 || b.endPoint < 0) continue;
+            ++between;
+            EXPECT_NE(b.startPoint, b.endPoint);
+        }
+        EXPECT_EQ(between, 2);
+    }
 }
 
 TEST(IntersectSingular, NoProblemsLeft) {
