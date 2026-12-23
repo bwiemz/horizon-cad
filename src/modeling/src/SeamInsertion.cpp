@@ -92,6 +92,7 @@ struct Loop {
     Wire* wire = nullptr;
     std::vector<HalfEdge*> ring;
     std::vector<double> allowances;  ///< each half-edge's join to the next, as joinAllowance
+    double touches = 0.0;            ///< how far past a line a curve may lean and only touch it
     topo::LoopPolygon chain;
     std::array<double, 2> winds{};  ///< whole periods its chain ends from its start, in u and v
     std::array<std::vector<Turn>, 2> turns;  ///< in u and in v, along the chain
@@ -179,6 +180,7 @@ std::optional<std::vector<Loop>> loopsOf(const Solid& solid, const Face& face,
         }
         topo::unwrapLoop(walk, topo::kLoopSamples, s, topo::uPeriod(s), topo::vPeriod(s),
                          loop.allowances, loop.chain);
+        loop.touches = tolerance.linear;
         loop.winds = windingOf(loop.chain, s, loop.allowances.back());
         for (const int dir : {0, 1}) {
             loop.turns[static_cast<std::size_t>(dir)] = turnsOf(loop.chain, dir);
@@ -252,12 +254,11 @@ void tiesOf(const Solid& solid, const Face& face, const math::ModelTolerance& to
     std::vector<bool> tied(loops.size(), false);
     bool band = false;
     if (!(topo::uPeriod(s) > 0.0) && !(topo::vPeriod(s) > 0.0)) {
-        const double outside = topo::signedArea(loops.front().chain);
+        const int outside = topo::loopTurn(loops.front().chain, 0.0, 0.0);
         for (std::size_t k = 1; k < loops.size(); ++k) {
-            const double inside = topo::signedArea(loops[k].chain);
-            if (!(outside != 0.0) || !(inside != 0.0)) continue;  // NaN too: says nothing
-            ties.push_back(
-                {rimOf(loops.front()), rimOf(loops[k]), (inside > 0.0) == (outside > 0.0)});
+            const int inside = topo::loopTurn(loops[k].chain, 0.0, 0.0);
+            if (outside == 0 || inside == 0) continue;  // says nothing
+            ties.push_back({rimOf(loops.front()), rimOf(loops[k]), inside == outside});
             tied[k] = true;
         }
     } else if (!hasSeam(solid, face)) {
@@ -302,7 +303,8 @@ struct Crossing {
 /// Where @p loop's chain meets the lines @p c + j @p period of parameter @p dir: at a vertex
 /// whose value is within its join's allowance of one, otherwise inside a pcurve where it passes
 /// a line between two of its samples, or a sample and a turn (or lands on one). One that turns
-/// back within its allowance of a line only touches it. Past two, more are not looked for.
+/// back within the resolution of a line only touches it: farther past, it would cross a seam laid
+/// there, however loose its ends are. Past two, more are not looked for.
 std::vector<Crossing> crossingsOf(const Loop& loop, const geo::Surface& s, int dir, double c,
                                   double period) {
     constexpr std::size_t kEnough = 2;
@@ -357,7 +359,7 @@ std::vector<Crossing> crossingsOf(const Loop& loop, const geo::Surface& s, int d
                 if (turn->chord < chord) continue;
                 double x1 = (turn->at - c) / period;
                 const double speed = speedAlong(s, dir, h.pcurve->evaluate(turn->t));
-                if (std::fabs(x1 - std::round(x1)) * period * speed <= loop.allowances[k]) {
+                if (std::fabs(x1 - std::round(x1)) * period * speed <= loop.touches) {
                     x1 = std::round(x1);
                 }
                 between(at, x1, tAt, turn->t);
@@ -1268,9 +1270,9 @@ std::string laySeam(Solid& solid, Face& face, int dir, double period, Loop& a, c
                               allowancesOf(ring, tolerance), chain)) {
             continue;
         }
-        const double area = topo::signedArea(chain);
-        if (!std::isfinite(area) || area == 0.0) continue;
-        if (otherPeriod > 0.0 && (area > 0.0) == face.reversed) continue;
+        const int turn = topo::loopTurn(chain, topo::uPeriod(s), topo::vPeriod(s));
+        if (turn == 0) continue;
+        if (otherPeriod > 0.0 && (turn > 0) == face.reversed) continue;
         chosen = end;
         break;
     }
@@ -1818,10 +1820,9 @@ std::string planAcross(const Face& face, Loop& loop, int dir, double c,
 bool spansMoreThanAPeriod(const Loop& loop, const geo::Surface& s, int dir) {
     const double period = periodOf(s, dir);
     if (!(period > 0.0) || loop.chain.empty()) return false;
-    const double speed = speedAlong(s, dir, loop.chain.front().a);
-    const auto [lo, hi] = spanOf(loop, dir);
     const double allowance = *std::max_element(loop.allowances.begin(), loop.allowances.end());
-    return speed > 0.0 && hi - lo > period + allowance / speed;
+    return topo::spansPastPeriod(loop.chain, s, allowance, dir == 0 ? period : 0.0,
+                                 dir == 0 ? 0.0 : period);
 }
 
 /// Whether @p loop, moved by some whole periods, lies in the region @p around goes round. Most of a

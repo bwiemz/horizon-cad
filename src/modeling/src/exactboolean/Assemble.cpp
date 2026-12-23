@@ -133,7 +133,7 @@ public:
         makeFaces();
         for (const std::vector<int>& faces : shells()) {
             stopIfCancelled();
-            parts_.push_back(build(faces));
+            parts_.push_back(buildSound(faces));
         }
         nameEdges();
         return bodies();
@@ -658,7 +658,23 @@ private:
 
     // --- One shell ------------------------------------------------------------------------
 
-    Part build(const std::vector<int>& faces) {
+    /// The shell of @p faces, its seams laid by the resolution of what it was made of, as what it
+    /// is combined with next will have it, or a coarser one. A body much smaller than what it was
+    /// made of is held to a finer resolution than that, its own: where it is not sound by that
+    /// then, its seams are laid by it.
+    Part buildSound(const std::vector<int>& faces) {
+        try {
+            return build(faces, false);
+        } catch (const Refusal& refusal) {
+            try {
+                return build(faces, true);
+            } catch (const Refusal&) {
+                throw refusal;
+            }
+        }
+    }
+
+    Part build(const std::vector<int>& faces, bool byItsOwn) {
         Part part;
         part.solid = std::make_unique<topo::Solid>();
         topo::Solid& solid = *part.solid;
@@ -726,7 +742,7 @@ private:
                 if (!regions_[r].thin) part.inside.push_back(regions_[r].region->inside);
             }
         }
-        laySeams(part);
+        laySeams(part, byItsOwn ? topo::exactTolerance(solid) : tolerance_);
         mend(part);
         settle(part);
         return part;
@@ -824,14 +840,14 @@ private:
         for (const int h : halves) madeOf[h]->origin = vertexOf[seen[h]];
     }
 
-    void laySeams(Part& part) const {
+    void laySeams(Part& part, const math::ModelTolerance& tolerance) const {
         topo::Solid& solid = *part.solid;
         const std::size_t count = solid.faces().size();
         const std::size_t corners = solid.vertices().size();
         for (std::size_t f = 0; f < count; ++f) {
             topo::Face& face = solid.faces()[f];
             const std::size_t before = solid.faces().size();
-            const std::string why = insertSeams(solid, face, tolerance_);
+            const std::string why = insertSeams(solid, face, tolerance);
             if (!why.empty()) throw Refusal{"face " + nameOf(face) + ": " + why};
             // One it had to cut across has pieces, at the end.
             for (std::size_t g = before; g < solid.faces().size(); ++g) {
@@ -872,12 +888,36 @@ private:
             if (on == out || on->twin->next != out || on->edge == out->edge) continue;
             join(part, *out->twin, *on);
         }
+        numberSeams(part);
     }
 
-    /// Whether an edge of the result made of @p one and one made of @p two, which meet at a vertex
-    /// where nothing else does, were told apart by a solid: two edges of it that meet at a corner
-    /// with nothing else at it.
-    bool toldApart(const std::vector<int>& one, const std::vector<int>& two) const {
+    /// Numbers the pieces of each seam laid since anew, now that some are one: by their numbers,
+    /// and one alone by none.
+    static void numberSeams(Part& part) {
+        static constexpr std::string_view kPiece = "/piece:";
+        std::map<std::string, std::map<int, topo::Edge*>> seams;
+        for (topo::Edge& edge : part.solid->edges()) {
+            if (!edge.alive || part.of.count(&edge) != 0) continue;
+            const std::string& tag = edge.topoId.tag();
+            const std::size_t at = tag.rfind(kPiece);
+            // Not `<face>/piece:<k>/seam:<n>`, the whole seam of a piece.
+            if (at == std::string::npos || tag.find('/', at + 1) != std::string::npos) continue;
+            seams[tag.substr(0, at)][std::stoi(tag.substr(at + kPiece.size()))] = &edge;
+        }
+        for (const auto& [seam, pieces] : seams) {
+            int k = 0;
+            for (const auto& [number, edge] : pieces) {
+                edge->topoId = topo::TopologyID::fromTag(
+                    pieces.size() == 1 ? seam : seam + std::string(kPiece) + std::to_string(k++));
+            }
+        }
+    }
+
+    /// Whether an edge of the result made of @p one and one made of @p two, which meet at @p corner
+    /// where nothing else does, were told apart there by a solid: two edges of it that meet at that
+    /// corner with nothing else at it.
+    bool toldApart(const std::vector<int>& one, const std::vector<int>& two,
+                   const topo::Vertex& corner) const {
         for (const int s : {kFirst, kSecond}) {
             const Operand& solid = *operand_[at(s)];
             for (const int p : one) {
@@ -888,7 +928,7 @@ private:
                     for (const int e : mine) {
                         for (const int f : others) {
                             if (e != f && cornerOfTwo(*solid.edges[at(e)].edge->halfEdge,
-                                                      *solid.edges[at(f)].edge->halfEdge)) {
+                                                      *solid.edges[at(f)].edge->halfEdge, corner)) {
                                 return true;
                             }
                         }
@@ -899,11 +939,15 @@ private:
         return false;
     }
 
-    /// Whether the edges of @p one and @p two have a corner that is no other edge's.
-    static bool cornerOfTwo(const topo::HalfEdge& one, const topo::HalfEdge& two) {
+    /// Whether the edges of @p one and @p two have a corner that is no other edge's where
+    /// @p corner is. (They may have another, at their other ends.)
+    bool cornerOfTwo(const topo::HalfEdge& one, const topo::HalfEdge& two,
+                     const topo::Vertex& corner) const {
         for (const topo::HalfEdge* out : {&one, static_cast<const topo::HalfEdge*>(one.twin)}) {
             const topo::HalfEdge* next = out->twin->next;
-            if (next != out && next->edge == two.edge && next->twin->next == out) return true;
+            if (next == out || next->edge != two.edge || next->twin->next != out) continue;
+            const double reach = reachOf(tolerance_, out->origin->tolerance, corner.tolerance);
+            if ((out->origin->point - corner.point).length() <= reach) return true;
         }
         return false;
     }
@@ -1002,8 +1046,10 @@ private:
         topo::Edge& rest = *on.edge;
         const auto one = part.of.find(&edge);
         const auto two = part.of.find(&rest);
-        if (one == part.of.end() || two == part.of.end() || toldApart(one->second, two->second)) {
-            return;
+        if (one != part.of.end() && two != part.of.end()) {
+            if (toldApart(one->second, two->second, *on.origin)) return;
+        } else if (one != two || in.face != in.twin->face) {
+            return;  // two that are made of nothing are pieces of a seam laid since
         }
         const auto run = runOver(in, on);
         if (!run) return;
@@ -1045,8 +1091,10 @@ private:
         edge.curveEnd = forward ? last : first;
         edge.tolerance = std::max({edge.tolerance, rest.tolerance, run->tolerance,
                                    course->deviation, courseBack->deviation});
-        one->second.insert(one->second.end(), two->second.begin(), two->second.end());
-        part.of.erase(two);
+        if (two != part.of.end()) {
+            one->second.insert(one->second.end(), two->second.begin(), two->second.end());
+            part.of.erase(two);
+        }
         gone->alive = false;
         rest.alive = false;
         on.alive = false;
@@ -1206,7 +1254,7 @@ private:
     void nameEdges() {
         struct Named {
             topo::Edge* edge = nullptr;
-            std::pair<double, double> place;
+            Place place{};
             std::string name;
             std::vector<std::string> of;
             bool fresh = false;  ///< named after its faces, not after an edge it is what is left of
@@ -1241,7 +1289,8 @@ private:
                         first =
                             std::min(first, static_cast<std::size_t>(found - stretches.begin()));
                     }
-                    named.place = {static_cast<double>(first), 0.0};
+                    // By their numbers, which are never level.
+                    named.place = {2.0 * static_cast<double>(first)};
                     named.name = operand_[at(s)]->edges[at(e)].edge->topoId.tag();
                     for (const auto& [solid, place] : originals) {
                         named.of.push_back(
@@ -1272,14 +1321,15 @@ private:
         std::set<std::string> names;
         for (const auto& [name, edges] : of) names.insert(name);
         for (auto& [name, edges] : of) {
-            std::stable_sort(edges.begin(), edges.end(),
-                             [](const Named& a, const Named& b) { return a.place < b.place; });
+            std::vector<Place> places;
+            places.reserve(edges.size());
+            for (const Named& named : edges) places.push_back(named.place);
             int piece = -1;
             const bool whole = edges.size() == 1 && !(edges.front().fresh && isUnder(names, name));
             // A seam is `<face>/seam:<k>`, however few there are.
             const bool seam = name.size() > 5 && name.compare(name.size() - 5, 5, "/seam") == 0;
-            for (const Named& named : edges) {
-                named.edge->topoId =
+            for (const std::size_t k : inOrder(places)) {
+                edges[k].edge->topoId =
                     topo::TopologyID::fromTag(seam    ? name + ":" + std::to_string(++piece)
                                               : whole ? name
                                                       : nextPieceOf(name, piece, names));
@@ -1409,7 +1459,8 @@ void orderLoops(topo::Face& face, const math::ModelTolerance& tolerance) {
                               topo::loopSense(face, true))) {
             return true;
         }
-        return (topo::signedArea(chain) > 0.0) != face.reversed;
+        return topo::loopTurn(chain, topo::uPeriod(surface), topo::vPeriod(surface)) ==
+               (face.reversed ? -1 : 1);
     };
     const auto first = std::find_if(wires.begin(), wires.end(), roundIt);
     face.outerLoop = first == wires.end() ? nullptr : *first;

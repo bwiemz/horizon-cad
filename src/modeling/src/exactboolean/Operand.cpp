@@ -9,9 +9,12 @@
 #include <utility>
 
 #include "Probe.h"
+#include "horizon/geometry/curves/Circle2D.h"
+#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/math/Constants.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
@@ -205,7 +208,21 @@ std::string problemOf(const topo::HalfEdge& h) {
         h.edge->halfEdge->next == nullptr || h.edge->halfEdge->next->origin == nullptr) {
         return "its edge" + edge + " is broken";
     }
+    if (h.twin == nullptr || h.twin->face == nullptr || !h.twin->face->alive) {
+        return "its edge" + edge + " has no face on its other side";
+    }
     if (!(h.edge->curveStart != h.edge->curveEnd)) return "its edge" + edge + " has no length";
+    // What is worked out along a course is worked out a turn of it at a time.
+    const auto turnsPast = [](double from, double to, double turn) {
+        return !(std::abs(to - from) <= 1.5 * turn);
+    };
+    const geo::Curve3& curve = *h.edge->exactCurve;
+    if ((curve.periodic() &&
+         turnsPast(h.edge->curveStart, h.edge->curveEnd, curve.range().max - curve.range().min)) ||
+        (dynamic_cast<const geo::Circle2D*>(h.pcurve.get()) != nullptr &&
+         turnsPast(h.pcurveStart, h.pcurveEnd, math::kTwoPi))) {
+        return "its edge" + edge + " runs round more than once";
+    }
     return {};
 }
 
@@ -402,6 +419,11 @@ Operand prepare(const topo::Solid& solid, const math::ModelTolerance& tolerance)
             return operand;
         }
         operand.index.load(std::move(entries));
+        // Everything after this follows its links from one element to the next, unchecked.
+        if (!solid.isValid()) {
+            operand.problem = "its faces do not close up into a solid";
+            return operand;
+        }
         addEdges(operand);
     } catch (const std::exception& e) {
         operand.problem = std::string("it could not be read: ") + e.what();

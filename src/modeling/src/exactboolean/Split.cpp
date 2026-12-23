@@ -4,10 +4,12 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <tuple>
 #include <utility>
 
 #include "Extents.h"
@@ -58,6 +60,11 @@ constexpr int kFirstLooks = 8;
 
 /// How finely places on a face are told apart in their order.
 constexpr double kCells = 1e6;
+
+/// How far a face's parameter runs, whose range is @p range: round its surface, where it closes.
+double widthOf(const geo::Interval& range, double period) {
+    return period > 0.0 ? period : range.max - range.min;
+}
 
 /// How much farther from the edges, in proportion, a place must be to be taken before one that was
 /// found earlier: more than rounding, so that the same one is taken on every platform.
@@ -239,13 +246,61 @@ public:
                 out_.thin.push_back(std::move(region));
             }
         }
-        std::stable_sort(out_.regions.begin(), out_.regions.end(),
-                         [&](const FaceRegion& a, const FaceRegion& b) {
-                             return placeInOrder(domain_, a.uv) < placeInOrder(domain_, b.uv);
-                         });
+        std::vector<Place> places;
+        places.reserve(out_.regions.size());
+        for (const FaceRegion& region : out_.regions) places.push_back(placeOfRegion(region));
+        std::vector<FaceRegion> sorted;
+        sorted.reserve(places.size());
+        for (const std::size_t r : inOrder(places)) sorted.push_back(std::move(out_.regions[r]));
+        out_.regions = std::move(sorted);
     }
 
 private:
+    /// Where @p region comes among the face's: by the lower corner of the box round what bounds it
+    /// from outside, by how far that reaches, and by its middle, which tells the two halves of a
+    /// square cut from corner to corner apart. One that winds round the face starts nowhere.
+    Place placeOfRegion(const FaceRegion& region) const {
+        if (region.loops.empty() || region.everywhere) return {};
+        ParameterBox box;
+        std::vector<Vec2> corners;
+        const RegionLoop& outer = region.loops.front();
+        for (std::size_t l = 0; l < region.loops.size(); ++l) {
+            const RegionLoop& loop = region.loops[l];
+            const bool winds = loop.windingU != 0 || loop.windingV != 0;
+            if (l > 0 && !winds) break;
+            for (const LoopSide& side : loop.sides) {
+                for (int i = 0; i < kChords; ++i) {
+                    const double t = side.from + (side.to - side.from) * i / kChords;
+                    const Vec2 p = side.course->evaluate(t) + side.shift;
+                    box.add(p);
+                    if (l == 0) corners.push_back(p);
+                }
+            }
+        }
+        const Vec2 lo = box.min;
+        Vec2 middle;
+        double area = 0.0;
+        for (std::size_t k = 0; k < corners.size(); ++k) {
+            const Vec2 a = corners[k] - lo;
+            const Vec2 b = corners[(k + 1) % corners.size()] - lo;
+            const double twice = a.x * b.y - b.x * a.y;
+            area += twice;
+            middle += (a + b) * (twice / 3.0);
+        }
+        middle = area != 0.0 ? middle * (1.0 / area) : Vec2();
+        Place place = placeInOrder(domain_, {intoWindow(lo.x, domain_.box.u.min, periodU_),
+                                             intoWindow(lo.y, domain_.box.v.min, periodV_)});
+        const double perU = kCells / widthOf(domain_.box.u, periodU_);
+        const double perV = kCells / widthOf(domain_.box.v, periodV_);
+        place[2] = (box.max.x - lo.x) * perU;
+        place[3] = (box.max.y - lo.y) * perV;
+        place[4] = middle.x * perU;
+        place[5] = middle.y * perV;
+        if (outer.windingU != 0) place[0] = place[2] = place[4] = place[5] = 0.0;
+        if (outer.windingV != 0) place[1] = place[3] = place[4] = place[5] = 0.0;
+        return place;
+    }
+
     // --- Arcs -----------------------------------------------------------------------------
 
     Arc onPiece(int p, std::shared_ptr<const geo::Curve2D> course, double from, double to) const {
@@ -1391,15 +1446,36 @@ Split split(const Operand& solid, int which, const Imprint& imprint, const Secti
     return out;
 }
 
-std::pair<double, double> placeInOrder(const FaceDomain& face, const Vec2& uv) {
+Place placeInOrder(const FaceDomain& face, const Vec2& uv) {
     const geo::Surface& surface = *face.face->exactSurface;
-    const auto cell = [](double x, const geo::Interval& range, double period) {
-        const double width = period > 0.0 ? period : range.max - range.min;
-        const double steps = std::floor((x - range.min) / width * kCells + 0.5);
-        return period > 0.0 && steps >= kCells ? 0.0 : steps;
+    const auto cells = [](double x, const geo::Interval& range, double period) {
+        const double at = (x - range.min) / widthOf(range, period) * kCells;
+        return period > 0.0 && at >= kCells - 0.5 ? 0.0 : at;
     };
-    return {cell(uv.x, face.box.u, topo::uPeriod(surface)),
-            cell(uv.y, face.box.v, topo::vPeriod(surface))};
+    return {cells(uv.x, face.box.u, topo::uPeriod(surface)),
+            cells(uv.y, face.box.v, topo::vPeriod(surface))};
+}
+
+std::vector<std::size_t> inOrder(const std::vector<Place>& places) {
+    std::vector<std::size_t> order(places.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    const std::function<void(std::size_t, std::size_t, std::size_t)> sort =
+        [&](std::size_t first, std::size_t last, std::size_t by) {
+            if (last - first < 2 || by == std::tuple_size_v<Place>) return;
+            const auto at = [&](std::size_t k) { return places[order[k]][by]; };
+            std::stable_sort(
+                order.begin() + static_cast<std::ptrdiff_t>(first),
+                order.begin() + static_cast<std::ptrdiff_t>(last),
+                [&](std::size_t a, std::size_t b) { return places[a][by] < places[b][by]; });
+            std::size_t start = first;
+            for (std::size_t k = first + 1; k <= last; ++k) {
+                if (k < last && !(at(k) - at(k - 1) > 1.0)) continue;
+                sort(start, k, by + 1);
+                start = k;
+            }
+        };
+    sort(0, order.size(), 0);
+    return order;
 }
 
 bool holds(const FaceRegion& region, const geo::Surface& surface, const Vec2& uv) {

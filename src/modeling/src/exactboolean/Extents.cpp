@@ -37,7 +37,12 @@ void eachExtreme(double at, double t0, double t1, const F& f) {
     const double hi = std::min(std::max(t0, t1), lo + kTurn);  // once round meets them all
     if (!std::isfinite(at) || !std::isfinite(lo)) return;
     const double half = 0.5 * kTurn;
-    for (double t = at + std::ceil((lo - at) / half) * half; t <= hi; t += half) f(t);
+    const double first = at + std::ceil((lo - at) / half) * half;
+    // Counted: an angle may be so large that a half turn more is lost in it.
+    for (int k = 0; k <= 2; ++k) {
+        const double t = first + k * half;
+        if (t <= hi) f(t);
+    }
 }
 
 /// @p box grown by @p by along each axis.

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Probe.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
@@ -39,6 +40,68 @@ int placesAcross(const geo::Surface& surface, bool alongU) {
 
 bool isAnalytic(const geo::Surface& surface) {
     return surface.kind() != geo::SurfaceKind::Nurbs;
+}
+
+/// @p run as a spline that starts where it does and runs its way; null where it is none.
+std::shared_ptr<const geo::NurbsCurve> splineOver(const Run& run) {
+    const auto arc = run.curve->toNurbs(std::min(run.from, run.to), std::max(run.from, run.to));
+    if (arc == nullptr || run.from < run.to) return arc;
+    std::vector<Vec3> points(arc->controlPoints().rbegin(), arc->controlPoints().rend());
+    std::vector<double> weights(arc->weights().rbegin(), arc->weights().rend());
+    std::vector<double> knots;
+    const double ends = arc->knots().front() + arc->knots().back();
+    for (auto k = arc->knots().rbegin(); k != arc->knots().rend(); ++k) knots.push_back(ends - *k);
+    return std::make_shared<geo::NurbsCurve>(std::move(points), std::move(weights),
+                                             std::move(knots), arc->degree());
+}
+
+/// @p one and then @p two, two pieces of a hyperbola or a parabola, which are quadratic splines
+/// that end where they end: one spline with a knot where they meet. Nothing where they do not go on
+/// there in the same direction with the same curvature, to within @p reach over the shorter.
+std::optional<Run> joinedConics(const Run& one, const Run& two, double reach) {
+    for (const Run* run : {&one, &two}) {
+        const auto* spline = dynamic_cast<const geo::NurbsCurve*>(run->curve.get());
+        if (spline == nullptr || spline->degree() != 2) return std::nullopt;
+    }
+    const auto a = splineOver(one);
+    const auto b = splineOver(two);
+    if (a == nullptr || b == nullptr || a->degree() != 2 || b->degree() != 2) return std::nullopt;
+    const geo::CurveDerivatives end = a->derivatives(a->tMax());
+    const geo::CurveDerivatives start = b->derivatives(b->tMin());
+    const double speed = end.d1.length();
+    const double other = start.d1.length();
+    if (!(speed > 0.0) || !(other > 0.0) || !((end.point - start.point).length() <= reach)) {
+        return std::nullopt;
+    }
+    const auto bend = [](const geo::CurveDerivatives& d, double rate) {
+        const Vec3 way = d.d1 / rate;
+        return (d.d2 - way * d.d2.dot(way)) / (rate * rate);
+    };
+    const double length = std::min((a->evaluate(a->tMin()) - end.point).length(),
+                                   (b->evaluate(b->tMax()) - start.point).length());
+    const double turned = (end.d1 / speed - start.d1 / other).length() * length;
+    const double bent = (bend(end, speed) - bend(start, other)).length() * length * length / 2.0;
+    if (!(turned <= reach) || !(bent <= reach)) return std::nullopt;
+    std::vector<Vec3> points = a->controlPoints();
+    std::vector<double> weights = a->weights();
+    std::vector<double> knots(a->knots().begin(), a->knots().end() - 1);
+    // Run at one speed through the knot.
+    const double pace = other / speed;
+    const double scale = weights.back() / b->weights().front();
+    for (std::size_t i = 1; i < b->controlPoints().size(); ++i) {
+        points.push_back(b->controlPoints()[i]);
+        weights.push_back(b->weights()[i] * scale);
+    }
+    for (std::size_t k = 3; k < b->knots().size(); ++k) {
+        knots.push_back(a->tMax() + (b->knots()[k] - b->tMin()) * pace);
+    }
+    Run run;
+    run.curve = std::make_shared<geo::NurbsCurve>(std::move(points), std::move(weights),
+                                                  std::move(knots), 2);
+    run.from = run.curve->range().min;
+    run.to = run.curve->range().max;
+    run.tolerance = (end.point - start.point).length();
+    return run;
 }
 
 }  // namespace
@@ -109,7 +172,8 @@ std::optional<Run> goesOn(const Run& one, const Run& two, double reach) {
         return run;
     };
     if (auto run = onCurveOf(one, two, true)) return run;
-    return onCurveOf(two, one, false);
+    if (auto run = onCurveOf(two, one, false)) return run;
+    return joinedConics(one, two, reach);
 }
 
 }  // namespace hz::model::exact

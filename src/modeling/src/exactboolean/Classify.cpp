@@ -53,6 +53,7 @@ public:
 
     void run(const Split& one, const Split& two) {
         findSame(one, two);
+        checkSlits(one, two);
         gather(kFirst, one);
         gather(kSecond, two);
         tieSame();
@@ -145,6 +146,34 @@ private:
                         sameNormal == (region.source->reversed == same.source->reversed);
                     if (!same_.emplace(&same, Same{&region, sameWay}).second) continue;
                     same_[&region] = {&same, sameWay};
+                }
+            }
+        }
+    }
+
+    /// Refuses two faces said to cross at either edge of a part too thin to exist on both of them:
+    /// left out, it would join what is beside it of one solid to what is beside it of the other,
+    /// and whether they are joined there, or only touch, is what cannot be told.
+    void checkSlits(const Split& one, const Split& two) const {
+        std::map<Round, const FaceRegion*> slits;
+        for (const FaceSplit& face : one.faces) {
+            for (const FaceRegion& region : face.thin) {
+                if (same_.count(&region) == 0) slits.emplace(roundOf(region, false), &region);
+            }
+        }
+        if (slits.empty()) return;
+        for (const FaceSplit& face : two.faces) {
+            for (const FaceRegion& region : face.thin) {
+                if (same_.count(&region) != 0) continue;
+                for (const bool behind : {false, true}) {
+                    const auto found = slits.find(roundOf(region, behind));
+                    if (found == slits.end()) continue;
+                    const LoopSide& side = region.loops.front().sides.front();
+                    const Vec2 uv = side.course->evaluate(0.5 * (side.from + side.to)) + side.shift;
+                    throw Refusal{"faces " + nameOf(*found->second->source) + " and " +
+                                  nameOf(*region.source) +
+                                  " run too close together to be told apart, near " +
+                                  placeOf(region.source->exactSurface->evaluate(uv.x, uv.y))};
                 }
             }
         }

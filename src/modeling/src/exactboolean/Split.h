@@ -3,6 +3,7 @@
 // The exact Boolean's fourth step (stage 5, Task 4): each face divided into regions along the
 // sections and the other solid's edges on it. A region is kept or dropped as a whole.
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -71,7 +72,8 @@ struct FaceRegion {
     ParameterBox box;         ///< around them both
 };
 
-/// The regions of one face, in the order of the (u, v) of their points inside.
+/// The regions of one face, in the order of the lower corners of the boxes round them in (u, v):
+/// what is cut out of the inside of one leaves it where it was.
 struct FaceSplit {
     std::vector<FaceRegion> regions;
     /// Those too thin to exist: no point of one is more than four tolerances from its edges. They
@@ -111,10 +113,18 @@ struct Split {
 Split split(const Operand& solid, int which, const Imprint& imprint, const Sections& sections,
             const math::ModelTolerance& tolerance);
 
-/// Where @p uv, a place on @p face in its window, comes among others there: by u and then by v, to
-/// a millionth of the face. No nearer, so that two that lie level do not change places by a
-/// rounding, nor one at a seam between first and last.
-std::pair<double, double> placeInOrder(const FaceDomain& face, const math::Vec2& uv);
+/// Where something on a face comes among others there: by its first number, among those level in
+/// that by its second, and so on. In millionths of the face, where they are of it.
+using Place = std::array<double, 6>;
+
+/// Where @p uv, a place on @p face in its window, comes among others there: by u and then by v.
+/// One at a seam is where the window starts, not where it ends.
+Place placeInOrder(const FaceDomain& face, const math::Vec2& uv);
+
+/// The @p places in their order, each by its number among them. Those no farther from the next one
+/// than a millionth of the face are level, so that no rounding puts one before another, wherever
+/// on the face they are.
+std::vector<std::size_t> inOrder(const std::vector<Place>& places);
 
 /// Whether @p region, one of a face on @p surface, holds the point at @p uv, in any period. A
 /// point on its edge may read either way.

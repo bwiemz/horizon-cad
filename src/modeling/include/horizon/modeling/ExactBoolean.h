@@ -37,7 +37,8 @@ enum class BooleanOutcome {
 struct BooleanResult {
     BooleanOutcome outcome = BooleanOutcome::Refused;
     /// Each one connected body with its cavities. Bodies that touch along an edge or at a point
-    /// are two, and share nothing.
+    /// are two, and share nothing. One of the operands' that already touches itself along a line
+    /// stays one, though what is cut from it leaves nothing else to hold it together.
     std::vector<std::unique_ptr<topo::Solid>> bodies;
     std::string reason;
 };

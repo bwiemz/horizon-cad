@@ -28,6 +28,7 @@
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/BoundingBox.h"
+#include "horizon/math/Constants.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
@@ -384,6 +385,148 @@ TEST(ExactBoolean, PiecesKeepTheirNumbers) {
     EXPECT_NE(first.at("plate/edge:front|top/piece:0"), first.at("plate/edge:front|top/piece:1"));
     EXPECT_EQ(pieces(20, true), first);
     EXPECT_EQ(pieces(22, false), first);
+}
+
+TEST(ExactBoolean, AHoleInAPieceLeavesItsNumber) {
+    // The two pieces a groove along x leaves of a plate's top, the lower first, wherever a hole
+    // through one of them is: beside its middle, or on it, where the point inside it was.
+    const std::vector<Vec3> holes = {
+        {6, 4, -5}, {14, 4, -5}, {10, 4, -5}, {6, 16, -5}, {14, 16, -5}};
+    for (std::size_t k = 0; k <= holes.size(); ++k) {
+        SCOPED_TRACE(k);
+        SolidPtr plate = renamed(block({0, 0, 0}, {20, 20, 10}), "plate");
+        if (k < holes.size()) {
+            BooleanResult drilled =
+                exact::combine(*plate, *renamed(pin(holes[k], 2, 20), "hole"), kCut);
+            ASSERT_EQ(drilled.bodies.size(), 1U) << drilled.reason;
+            plate = std::move(drilled.bodies[0]);
+        }
+        const SolidPtr groove = renamed(block({-5, 9, 6}, {25, 12, 15}), "groove");
+        const BooleanResult cut = exact::combine(*plate, *groove, kCut);
+        expectSound(cut, 1);
+        std::map<std::string, bool> lower;
+        for (const auto& face : cut.bodies.at(0)->faces()) {
+            const std::string& name = face.topoId.tag();
+            if (name.rfind("plate/top", 0) == 0) {
+                lower[name] = face.outerLoop->halfEdge->origin->point.y < 10;
+            }
+        }
+        EXPECT_EQ(lower, (std::map<std::string, bool>{{"plate/top/piece:0", true},
+                                                      {"plate/top/piece:1", false}}));
+    }
+}
+
+TEST(ExactBoolean, LevelPiecesAreNumberedByWhatTellsThemApart) {
+    // Two islands that square channels leave of a plate's top, one straight above the other: no
+    // last digit of where the plate stands decides which is which.
+    for (const double width : {16.0, 20.0, 40.0}) {
+        std::map<std::string, Vec3> first;
+        for (unsigned k = 0; k < 20; ++k) {
+            SCOPED_TRACE(std::to_string(width) + " wide, nudge " + std::to_string(k));
+            std::mt19937 rng(5);
+            std::mt19937 nudges(k);
+            hz::geo::Frame f = randomFrame(rng, 5);
+            if (k > 0) f = nudged(f, nudges);
+            const auto box = [&](const Vec3& lo, const Vec3& hi, const char* name) {
+                hz::geo::Frame at = f;
+                at.origin = pointOf(f, lo);
+                const Vec3 d = hi - lo;
+                return renamed(exact::makeBox(at, d.x, d.y, d.z), name);
+            };
+            std::vector<SolidPtr> channels;
+            for (const double y : {2.0, 8.0}) {
+                BooleanResult channel =
+                    exact::combine(*box({1.5, y - 0.5, 2}, {6.5, y + 4.5, 5}, "channel"),
+                                   *box({2, y, 1}, {6, y + 4, 6}, "core"), kCut);
+                ASSERT_EQ(channel.bodies.size(), 1U) << channel.reason;
+                channels.push_back(std::move(channel.bodies[0]));
+            }
+            const BooleanResult cut = exact::combine(*box({0, 0, 0}, {width, 14, 4}, "plate"),
+                                                     *exact::gather(channels), kCut);
+            ASSERT_EQ(cut.bodies.size(), 1U) << cut.reason;
+            std::map<std::string, Vec3> corners;
+            for (const auto& face : cut.bodies[0]->faces()) {
+                const std::string& name = face.topoId.tag();
+                if (name.rfind("plate/top", 0) != 0) continue;
+                Vec3 low(1e9, 1e9, 1e9);
+                const hz::topo::HalfEdge* h = face.outerLoop->halfEdge;
+                do {
+                    const Vec3 p = placeIn(f, h->origin->point);
+                    low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+                    h = h->next;
+                } while (h != face.outerLoop->halfEdge);
+                corners[name] = low;
+            }
+            ASSERT_EQ(corners.size(), 3U);
+            if (k == 0) first = corners;
+            for (const auto& [name, low] : corners) {
+                EXPECT_LT((first.at(name) - low).length(), 1e-6) << name;
+            }
+        }
+        EXPECT_LT(first.at("plate/top/piece:1").y, first.at("plate/top/piece:2").y);
+    }
+}
+
+TEST(ExactBoolean, RingsThatOnlyTouchAreTwoBodies) {
+    // Two tori whose tubes and holes are one size, linked: each touches the other along a circle
+    // round its hole, and the two circles cross where nothing crosses.
+    const std::vector<Vec3> axes = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    for (std::size_t u = 0; u < 3; ++u) {
+        for (int way = 0; way < 8; ++way) {
+            SCOPED_TRACE(std::to_string(u) + " " + std::to_string(way));
+            const auto turned = [&](const Vec3& v, int bit) {
+                return (way & bit) != 0 ? v : v * -1.0;
+            };
+            const Vec3& across = axes[(u + 1) % 3];
+            const double r = 0.5 + 0.75 * static_cast<double>(u);
+            const auto ring = [&](const Vec3& o, const Vec3& z, const Vec3& x, const char* name) {
+                return renamed(exact::makeTorus(hz::geo::Frame::fromAxis(o, z, x), 2 * r, r), name);
+            };
+            const SolidPtr one = ring({3, 1, 2}, turned(axes[u], 1), turned(across, 2), "one");
+            const SolidPtr two = ring(Vec3(3, 1, 2) + across * (2 * r),
+                                      turned(axes[(u + 2) % 3], 1), turned(across, 4), "two");
+            const double volume = 4 * hz::math::kPi * hz::math::kPi * r * r * r;
+            expectBodies(exact::combine(*one, *two, kUnion), 2, 2 * volume, 4 * volume / r);
+            expectBodies(exact::combine(*one, *two, kCut), 1, volume, 2 * volume / r);
+            EXPECT_EQ(exact::combine(*one, *two, kCommon).outcome, BooleanOutcome::Empty);
+        }
+    }
+}
+
+TEST(ExactBoolean, NothingIsLeftWhereASeamWas) {
+    // Half a frustum: the flat's hyperbolas are whole wherever the cone's seam ran, even across
+    // one of them.
+    std::map<double, double> volume;
+    for (const double degrees : {0.0, 70.0, 180.0, 290.0}) {
+        SCOPED_TRACE(degrees);
+        const double turn = degrees * hz::math::kDegToRad;
+        const hz::geo::Frame f =
+            hz::geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}, {std::cos(turn), std::sin(turn), 0});
+        const SolidPtr cone = renamed(exact::makeCone(f, 10, 4, 6), "cone");
+        const SolidPtr flat = renamed(block({-20, -20, -1}, {2, 20, 20}), "flat");
+        const BooleanResult cut = exact::combine(*cone, *flat, kCut);
+        expectSound(cut, 1);
+        EXPECT_EQ(cut.bodies.at(0)->faceCount(), 4U);
+        EXPECT_EQ(cut.bodies.at(0)->edgeCount(), 6U);
+        EXPECT_EQ(cut.bodies.at(0)->vertexCount(), 4U);
+        volume[degrees] = measure(cut).volume;
+        EXPECT_NEAR(volume[degrees], volume[0.0], 1e-9 * volume[0.0]);
+    }
+    // A ring less a post that cuts the seam round its tube, away from the corner that has with the
+    // seam round the ring: the new seams are whole, and named so.
+    for (const double x : {1.0, -1.0}) {
+        const SolidPtr ring = renamed(
+            exact::makeTorus(hz::geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}, {x, 0, 0}), 5, 2),
+            "ring");
+        const BooleanResult cut =
+            exact::combine(*ring, *renamed(pin({5, 0, -3}, 0.5, 6), "post"), kCut);
+        expectSound(cut, 1);
+        EXPECT_EQ(cut.bodies.at(0)->edgeCount(), 5U);
+        EXPECT_EQ(cut.bodies.at(0)->vertexCount(), 3U);
+        const Names names = namesOf(cut);
+        EXPECT_EQ(names.edges.count("ring/patch/seam:0"), 1U);
+        EXPECT_EQ(names.edges.count("ring/patch/seam:1"), 1U);
+    }
 }
 
 TEST(ExactBoolean, ToolsOfOneNameAreTakenInTurn) {
@@ -837,6 +980,31 @@ TEST(ExactBoolean, WhereTheTwoWaysDisagree) {
                                        two, pair.tolerance);
     EXPECT_NE(wrong.problem.find("one/"), std::string::npos) << wrong.problem;
     EXPECT_NE(wrong.problem.find("two/"), std::string::npos) << wrong.problem;
+}
+
+TEST(ExactBoolean, ASlitBothFacesHaveIsRefused) {
+    // Two balls' caps inside one another, called too thin to exist: what is left of the balls
+    // would be joined along the circle, and whether they are is what cannot be told.
+    const Sectioned pair(renamed(exact::makeSphere(frameAt({0, 0, 0}), 5), "one"),
+                         renamed(exact::makeSphere(frameAt({0, 0, 6}), 5), "two"));
+    auto one = exact::split(pair.first, exact::kFirst, pair.imprint, pair.sections, pair.tolerance);
+    auto two =
+        exact::split(pair.second, exact::kSecond, pair.imprint, pair.sections, pair.tolerance);
+    const auto classified = [&] {
+        return exact::classify(pair.first, pair.second, pair.imprint, pair.sections, one, two,
+                               pair.tolerance);
+    };
+    EXPECT_EQ(classified().problem, "");
+    for (exact::Split* split : {&one, &two}) {
+        ASSERT_EQ(split->faces.size(), 1U);
+        exact::FaceSplit& face = split->faces[0];
+        ASSERT_EQ(face.regions.size(), 2U);
+        const std::size_t cap = std::abs(face.regions[0].inside.z - 3) < 2 ? 0 : 1;
+        face.thin.push_back(face.regions[cap]);
+        face.regions.erase(face.regions.begin() + static_cast<std::ptrdiff_t>(cap));
+    }
+    EXPECT_NE(classified().problem.find("too close together"), std::string::npos)
+        << classified().problem;
 }
 
 }  // namespace

@@ -13,6 +13,7 @@
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/BooleanOp.h"
 
 namespace hz::model::exact {
 
@@ -96,8 +97,10 @@ private:
     void facesMeet(std::size_t f, std::size_t g) {
         const FaceDomain& a = face(kFirst, f);
         const FaceDomain& b = face(kSecond, g);
-        const auto met = geo::intersect::intersect(a.face->exactSurface, a.box,
-                                                   b.face->exactSurface, b.box, tolerance_);
+        geo::intersect::Options options;
+        options.cancelled = BooleanCancellation::flag();
+        const auto met = geo::intersect::intersect(
+            a.face->exactSurface, a.box, b.face->exactSurface, b.box, tolerance_, options);
         if (!met.problem.empty()) {
             throw Refusal{"where " + bothNames(f, g) + " meet could not be found: " + met.problem};
         }
@@ -149,18 +152,20 @@ private:
         return both;
     }
 
-    /// Lets each vertex of both faces that stands off them by more than the resolution, as those on
-    /// an edge from another system do, reach @p branch where it may be on it. What is a and b off
-    /// two surfaces is no farther than (a + b) / sin(angle) from where they cross at that angle.
+    /// Lets each vertex of both faces that stands off them, as those on an edge from another system
+    /// do, reach @p branch where it may be on it. What is a and b off two surfaces is no farther
+    /// than (a + b) / sin(angle) from where they cross at that angle: past the resolution at a
+    /// slant, though a and b are within it.
     void reachVertices(const geo::intersect::Branch& branch, std::size_t f, std::size_t g) {
         const geo::Surface& a = *face(kFirst, f).face->exactSurface;
         const geo::Surface& b = *face(kSecond, g).face->exactSurface;
         for (const int v : verticesOfBoth(f, g)) {
             const SharedVertex& vertex = imprint_.vertices[at(v)];
-            if (!(vertex.tolerance > tolerance_.linear)) continue;
             const Nearest nearest = nearestOn(*branch.curve, branch.t0, branch.t1, vertex.point);
             const double reach = reachOf(tolerance_, branch.tolerance, vertex.tolerance);
             if (nearest.distance <= reach) continue;
+            // One farther than its tolerance leaves it at the least angle is not on the branch.
+            if (nearest.distance * kLeastSine > 2.0 * reach) continue;
             const Vec3 p = branch.curve->evaluate(nearest.t);
             double off = 0.0;
             std::array<Vec3, 2> normals;
@@ -236,7 +241,8 @@ private:
                     continue;
                 }
                 // The end is there, and not also at the place of the curve nearest it.
-                const double reach = kEndReach * reachOf(tolerance_, branch.tolerance);
+                const double reach = kEndReach * reachOf(tolerance_, branch.tolerance,
+                                                         imprint_.vertices[at(v)].tolerance);
                 marks.erase(std::remove_if(marks.begin(), marks.end(),
                                            [&](const Mark& m) {
                                                return m.vertex == v &&

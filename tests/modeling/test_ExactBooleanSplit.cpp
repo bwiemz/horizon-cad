@@ -1098,9 +1098,11 @@ TEST(ExactBooleanSplit, NestedHoles) {
         const bool disc = area < 8.0;
         EXPECT_EQ(r.loops.size(), innermost ? 3u : (disc ? 1u : 2u)) << area;
     }
-    // In order of u and then v.
-    for (std::size_t i = 0; i + 1 < top.regions.size(); ++i) {
-        EXPECT_LE(top.regions[i].uv.x, top.regions[i + 1].uv.x + 1e-4);
+    // In the order of the boxes round them, the plate's first: what is within a ring moves it not.
+    const std::vector<double> inOrder = {400.0 - 81.0 * kPi, 32.0 * kPi, 24.0 * kPi,
+                                         21.75 * kPi,        2.25 * kPi, kPi};
+    for (std::size_t i = 0; i < inOrder.size(); ++i) {
+        EXPECT_NEAR(areaOf(top.regions.at(i)), inOrder[i], 1e-6) << i;
     }
 }
 

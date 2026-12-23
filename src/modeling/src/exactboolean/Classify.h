@@ -60,7 +60,8 @@ struct Classified {
 /// stand round it says the same thing again, and the two must agree.
 ///
 /// Refused, with the faces named: a region that lies on the other solid's skin with nothing there
-/// that is the same, one whose side cannot be told, and one the two ways disagree about.
+/// that is the same, one whose side cannot be told, one the two ways disagree about, and two faces
+/// that cross at either edge of a part of both that is too thin to exist.
 Classified classify(const Operand& a, const Operand& b, const Imprint& imprint,
                     const Sections& sections, const Split& one, const Split& two,
                     const math::ModelTolerance& tolerance);

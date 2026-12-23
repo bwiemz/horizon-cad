@@ -25,8 +25,9 @@ struct Run {
 };
 
 /// @p one and then @p two, which goes on from its end, as one stretch of the curve of either: a
-/// line, a circle or an ellipse that the other keeps to within @p reach. Nothing where they are no
-/// one curve, or run together more than once round it.
+/// line, a circle or an ellipse that the other keeps to within @p reach, or, of two arcs of a
+/// hyperbola or a parabola, one arc made of both. Nothing where they are no one curve, or run
+/// together more than once round it.
 std::optional<Run> goesOn(const Run& one, const Run& two, double reach);
 
 }  // namespace hz::model::exact
