@@ -200,7 +200,7 @@ Pcurve fitPcurve(const Surface& s, const Placer& placer, const UvBox& box, const
         Pcurve pc = intoWindow(*std::move(exact), placer, box, c, t0, t1, where, problem);
         return pc;
     }
-    // From the curve's middle, whose place in the window is not in doubt, out to both ends.
+    // From the curve's middle out to both ends.
     const double pole = kPoleReach * tolerance;
     const Course course(s, placer, c, pole);
     const double mid = 0.5 * (t0 + t1);
@@ -281,7 +281,7 @@ Pcurve fitPcurve(const Surface& s, const Placer& placer, const UvBox& box, const
         pc.problem = "the pcurve strays " + std::to_string(pc.deviation) + " from the curve";
         addProblem(problem, where + ": " + pc.problem);
     }
-    if (!pcurveInBox(pc, placer, box)) addProblem(problem, where + ": its pcurve leaves the box");
+    if (!bringIntoBox(pc, placer, box)) addProblem(problem, where + ": its pcurve leaves the box");
     return pc;
 }
 

@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -389,17 +390,19 @@ public:
           cellsB_(b) {}
 
     Found run() {
-        std::vector<std::pair<int, int>> stack{{0, 0}};
+        // The larger pairs first: what the surfaces touch along is found from those, before the
+        // many small ones about a place on it where they part more slowly, which it then owns.
+        std::deque<std::pair<int, int>> queue{{0, 0}};
         std::size_t pairs = 0;
-        while (!stack.empty()) {
-            const std::pair<int, int> at = stack.back();
-            stack.pop_back();
+        while (!queue.empty()) {
+            const std::pair<int, int> at = queue.front();
+            queue.pop_front();
             if (++pairs > kMostPairs || cellsA_.count() > kMostCells ||
                 cellsB_.count() > kMostCells) {
                 addProblem(problem_, "the surfaces take more subdivision than is allowed");
                 break;
             }
-            look(at.first, at.second, stack);
+            look(at.first, at.second, queue);
             if (stop_) break;
         }
         return std::move(found_);
@@ -608,7 +611,7 @@ private:
         return true;
     }
 
-    void look(int i, int j, std::vector<std::pair<int, int>>& stack) {
+    void look(int i, int j, std::deque<std::pair<int, int>>& queue) {
         const Cell& a = cellsA_[i];
         const Cell& b = cellsB_[j];
         if (apart(a, b)) return;
@@ -622,7 +625,7 @@ private:
             if (t == Through::Yes) add(seed);
             // One that small and still not known is a corner an arc grazes.
             if ((t != Through::Unknown && whole) || small) return;
-            splitLarger(i, j, a.size, b.size, true, stack);
+            splitLarger(i, j, a.size, b.size, true, queue);
             return;
         }
         const bool parallel = a.cone.halfAngle + b.cone.halfAngle <= kFlat;
@@ -639,22 +642,22 @@ private:
         const double ta = a.cone.halfAngle;
         const double tb = b.cone.halfAngle;
         const bool larger = parallel || std::max(ta, tb) < 1e-9 || std::min(ta, tb) >= kWholeSphere;
-        splitLarger(i, j, larger ? a.size : ta, larger ? b.size : tb, parallel, stack);
+        splitLarger(i, j, larger ? a.size : ta, larger ? b.size : tb, parallel, queue);
     }
 
     void splitLarger(int i, int j, double a, double b, bool bySize,
-                     std::vector<std::pair<int, int>>& stack) {
+                     std::deque<std::pair<int, int>>& queue) {
         const double least = kLeastCell * tol_;
         const bool splitA =
             b == 0.0 || cellsB_[j].size <= least || (a >= b && cellsA_[i].size > least);
         if (splitA) {
             const std::pair<int, int> halves = cellsA_.split(i, bySize);
-            stack.emplace_back(halves.second, j);
-            stack.emplace_back(halves.first, j);
+            queue.emplace_back(halves.second, j);
+            queue.emplace_back(halves.first, j);
         } else {
             const std::pair<int, int> halves = cellsB_.split(j, bySize);
-            stack.emplace_back(i, halves.second);
-            stack.emplace_back(i, halves.first);
+            queue.emplace_back(i, halves.second);
+            queue.emplace_back(i, halves.first);
         }
     }
 

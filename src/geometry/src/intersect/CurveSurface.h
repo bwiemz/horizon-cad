@@ -116,6 +116,9 @@ private:
 
 /// Whether the pcurve lies in the box, to the margin of the box's edges.
 bool pcurveInBox(const Pcurve& pc, const Placer& placer, const UvBox& box);
+/// The same, @p pc moved by a period into the box where it lies in it so: the place it was put by
+/// may have been on a seam, at either of the seam's two sides.
+bool bringIntoBox(Pcurve& pc, const Placer& placer, const UvBox& box);
 
 /// The pcurve @p pc of @p c over [@p a, @p b] moved by whole periods into the box's window. What is
 /// wrong with it there is added to @p problem, @p where naming the stretch.

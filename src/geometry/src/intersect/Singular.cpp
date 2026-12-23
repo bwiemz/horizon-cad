@@ -75,6 +75,12 @@ constexpr double kAsideTolerances = 3.5;
 constexpr int kAsideRounds = 60;
 /// The cosine under which two normals are not near one direction.
 constexpr double kNearNormal = 0.5;
+/// A Hessian this small against the curvatures it is the difference of has no directions; those are
+/// looked for this far to each side, in the radius of those curvatures.
+constexpr double kNoHessian = 1e-7;
+constexpr double kBesideChange = 1e-3;
+/// The rounding of a unit normal.
+constexpr double kNormalRounding = 64.0 * std::numeric_limits<double>::epsilon();
 
 struct Eigen {
     double most = 0.0;   ///< the eigenvalue of the larger size
@@ -178,6 +184,8 @@ Contacts::Height Contacts::heightAt(const Spot& a, const Spot& near, const Vec3&
     out.xx = b_->bend(out.b, t0, t0) / c - a00 + out.h * (a00 * a00 + a01 * a01);
     out.xy = b_->bend(out.b, t0, t1) / c - a01 + out.h * a01 * (a00 + a11);
     out.yy = b_->bend(out.b, t1, t1) / c - a11 + out.h * (a01 * a01 + a11 * a11);
+    out.bends = sizeOf(a00, a01, a11) +
+                sizeOf(b_->bend(out.b, t0, t0), b_->bend(out.b, t0, t1), b_->bend(out.b, t1, t1));
     out.good = std::isfinite(out.h) && std::isfinite(sizeOf(out.xx, out.xy, out.yy));
     return out;
 }
@@ -401,24 +409,52 @@ Critical Contacts::classify(const Height& x, double reach) const {
     return out;
 }
 
+bool Contacts::axesAt(const Height& x, const Vec3& along, Axes& out) const {
+    const auto axes = [&](const Height& at) {
+        const Eigen e = eigen(at.xx, at.xy, at.yy);
+        out = {e.most, e.least, at.e[0] * e.x.x + at.e[1] * e.x.y,
+               at.e[0] * e.y.x + at.e[1] * e.y.y};
+        if (out.along.dot(along) < 0.0) out.along = out.along * -1.0;
+    };
+    axes(x);
+    // Where the surfaces change sides along it there is no Hessian: its vectors are then those a
+    // little to each side.
+    if (sizeOf(x.xx, x.xy, x.yy) <= kNoHessian * x.bends) {
+        Vec3 sum;
+        for (const double off : {kBesideChange / x.bends, -kBesideChange / x.bends}) {
+            const Height at = heightAt(land(*a_, x.a, x.a.d.point + along * off), x.b, along);
+            if (!at.good) return false;
+            axes(at);
+            sum = sum + out.along;
+        }
+        if (!(sum.length() > 0.0)) return false;
+        out.along = sum / sum.length();
+        out.across = out.along.cross(x.a.n);
+        const auto bend = [&](const Vec3& s) {
+            const double p = s.dot(x.e[0]);
+            const double q = s.dot(x.e[1]);
+            return x.xx * p * p + 2.0 * x.xy * p * q + x.yy * q * q;
+        };
+        out.most = bend(out.across);
+        out.least = bend(out.along);
+    }
+    return out.along.dot(along) > kNearNormal;
+}
+
 bool Contacts::ridge(const Spot& a, const Spot& b, const Vec3& through, const Vec3& along,
                      Ridge& out) const {
     Height x = heightAt(a, b, along);
     double last = std::numeric_limits<double>::infinity();
     for (int i = 0; i <= kNewton; ++i) {
         if (!x.good) return false;
-        const Eigen e = eigen(x.xx, x.xy, x.yy);
-        const Vec3 across = x.e[0] * e.x.x + x.e[1] * e.x.y;
-        Vec3 way = x.e[0] * e.y.x + x.e[1] * e.y.y;
-        double slope = x.g.dot(e.y);
-        if (way.dot(along) < 0.0) {
-            way = way * -1.0;
-            slope = -slope;
-        }
-        const double with = way.dot(along);
-        if (!(with > kNearNormal) || !(std::abs(e.most) > 0.0)) return false;
-        const double s = -x.g.dot(e.x) / e.most;
-        const double t = ((through - x.a.d.point).dot(along) - s * across.dot(along)) / with;
+        Axes e;
+        if (!axesAt(x, along, e)) return false;
+        const Vec3 gradient = x.e[0] * x.g.x + x.e[1] * x.g.y;
+        const double g = gradient.dot(e.across);
+        // One of the normals' rounding is nothing to go by, where there is next to no curvature.
+        const double s = std::abs(g) <= kNormalRounding ? 0.0 : -g / e.most;
+        const double t =
+            ((through - x.a.d.point).dot(along) - s * e.across.dot(along)) / e.along.dot(along);
         const double length = std::hypot(s, t);
         if (!std::isfinite(length)) return false;
         const double rounding = kSeparationRounding * (1.0 + size_);
@@ -427,16 +463,16 @@ bool Contacts::ridge(const Spot& a, const Spot& b, const Vec3& through, const Ve
             out.a = x.a;
             out.b = x.b;
             out.p = (x.a.d.point + x.b.d.point) * 0.5;
-            out.across = across;
-            out.along = way;
+            out.across = e.across;
+            out.along = e.along;
             out.h = x.h;
-            out.slope = slope;
+            out.slope = gradient.dot(e.along);
             out.most = e.most;
             out.least = e.least;
             return true;
         }
         last = length;
-        x = heightAt(land(*a_, x.a, x.a.d.point + across * s + way * t), x.b, along);
+        x = heightAt(land(*a_, x.a, x.a.d.point + e.across * s + e.along * t), x.b, along);
     }
     return false;
 }
@@ -482,6 +518,39 @@ Critical Contacts::onSpine(const Ridge& r, double reach) const {
         if (there) return classify(heightAt(at.a, at.b, at.along), reach);
     }
     return none;
+}
+
+double Contacts::bendAcross(const Spot& a, const Spot& b, const Vec3& along) const {
+    const Height x = heightAt(a, b, along);
+    return x.good ? x.yy : std::numeric_limits<double>::quiet_NaN();
+}
+
+Critical Contacts::changingSides(const Spot& a, const Spot& b, const Vec3& along,
+                                 double step) const {
+    Critical out;
+    const Height x = heightAt(a, b, along);
+    if (!x.good) return out;
+    // Along the touching (s) the separation and its gradient are nothing, and so is its curvature
+    // across it (t) at the place: about that it is
+    //     h = m s t^2 / 2 + c t^3 / 6,
+    // m and c the curvature's rates along and across. That is nothing where s = -c t / (3 m).
+    const auto rate = [&](const Vec3& way) {
+        const auto bendAt = [&](double off) {
+            return bendAcross(land(*a_, a, a.d.point + way * off), x.b, along);
+        };
+        return (bendAt(step) - bendAt(-step)) / (2.0 * step);
+    };
+    const Vec3 way = x.e[0] * -rate(x.e[1]) + x.e[1] * (3.0 * rate(x.e[0]));
+    const double length = way.length();
+    if (!(length > 0.0) || !std::isfinite(length)) return out;
+    out.kind = Critical::Kind::Crossing;
+    out.a = x.a;
+    out.b = x.b;
+    out.p = (x.a.d.point + x.b.d.point) * 0.5;
+    out.separation = x.h;
+    out.out = {way / length, way / -length};
+    out.at = {0.0, 0.0};
+    return out;
 }
 
 }  // namespace hz::geo::intersect::detail

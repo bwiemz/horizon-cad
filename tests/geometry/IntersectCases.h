@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -28,6 +29,7 @@ namespace hz::test {
 using geo::Cone;
 using geo::Cylinder;
 using geo::Frame;
+using geo::Interval;
 using geo::NurbsSurface;
 using geo::Plane;
 using geo::Sphere;
@@ -130,6 +132,38 @@ inline void expectSame(const SurfaceIntersection& r, const SurfaceIntersection& 
         }
         EXPECT_GT(along.dot(here.d1) / (along.length() * here.d1.length()), 0.99);
     }
+}
+
+/// The bicubic patch z = @p f(x, y), which is to be of no higher degree, over @p x by @p y.
+template <class F>
+Face graph(const F& f, const Interval& x, const Interval& y) {
+    // The Bezier heights from those at thirds, along the one way and then the other.
+    const auto bezier = [](const std::array<double, 4>& h) {
+        return std::array<double, 4>{
+            h[0], (-5.0 * h[0] + 18.0 * h[1] - 9.0 * h[2] + 2.0 * h[3]) / 6.0,
+            (2.0 * h[0] - 9.0 * h[1] + 18.0 * h[2] - 5.0 * h[3]) / 6.0, h[3]};
+    };
+    const auto third = [](const Interval& r, int i) { return r.min + (r.max - r.min) * i / 3.0; };
+    std::array<std::array<double, 4>, 4> h{};
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            h[static_cast<std::size_t>(j)][static_cast<std::size_t>(i)] =
+                f(third(x, i), third(y, j));
+        }
+    }
+    for (auto& row : h) row = bezier(row);
+    std::vector<std::vector<Vec3>> points(4);
+    for (int i = 0; i < 4; ++i) {
+        const auto n = static_cast<std::size_t>(i);
+        const std::array<double, 4> column = bezier({h[0][n], h[1][n], h[2][n], h[3][n]});
+        for (int j = 0; j < 4; ++j) {
+            points[n].push_back({third(x, i), third(y, j), column[static_cast<std::size_t>(j)]});
+        }
+    }
+    const std::vector<double> knots{0, 0, 0, 0, 1, 1, 1, 1};
+    return {std::make_shared<NurbsSurface>(points, std::vector(4, std::vector<double>(4, 1.0)),
+                                           knots, knots, 3, 3),
+            {{0.0, 1.0}, {0.0, 1.0}}};
 }
 
 /// A bicubic patch over the unit square scaled to @p side, its heights random.

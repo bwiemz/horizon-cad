@@ -225,13 +225,13 @@ CurveCurveIntersection intersect2d(const Curve2D& a, Interval ra, const Curve2D&
 /// Each branch is one curve inside both boxes. It ends at a box's edge, at a seam or a pole it
 /// passes (where its (u, v) on that surface jumps), at a corner line of a NURBS surface (a knot
 /// repeated as often as its degree), where the next branch begins and no point is given, or at a
-/// point where branches cross, which @c startPoint and @c endPoint name and it meets exactly; one
-/// that comes back to where it started without any of these is closed, once round. A crossing
-/// branch runs along n_A x n_B, n = du x dv of each surface (not a face's sense). Its pcurves share
-/// its parameter or are the exact 2D form, and its @c tolerance is the farthest it and they were
-/// measured to stand from either surface. The points are those where branches cross and those where
-/// the surfaces touch and part. A curve that meets a box at one place of its edge only is not
-/// given.
+/// point where branches cross one another or a curve the surfaces touch along, which @c startPoint
+/// and @c endPoint name and it meets exactly; one that comes back to where it started without any
+/// of these is closed, once round. A crossing branch runs along n_A x n_B, n = du x dv of each
+/// surface (not a face's sense). Its pcurves share its parameter or are the exact 2D form, and its
+/// @c tolerance is the farthest it and they were measured to stand from either surface. The points
+/// are those where branches cross and those where the surfaces touch and part. A curve that meets a
+/// box at one place of its edge only is not given.
 ///
 /// Where the surfaces come within @p tol.linear of one another without crossing, or cross and come
 /// back without standing farther apart than that, they touch: at one point (the separation's

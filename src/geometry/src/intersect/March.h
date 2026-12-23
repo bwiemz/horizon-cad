@@ -107,6 +107,17 @@ public:
     /// Adds a trace to the result's.
     void add(Trace t) { traces_.push_back(std::move(t)); }
 
+    /// The trace's place at @p at, between two of its stations.
+    Station stationAlong(const Trace& t, double at) const;
+    /// Where a trace is to end: its parameter there, the point's place and its index.
+    struct Cut {
+        double at = 0.0;
+        math::Vec3 p;
+        int point = -1;
+    };
+    /// The pieces @p cuts leave of @p t. A closed one starts and ends at the first of them.
+    std::vector<Trace> cut(Trace t, const std::vector<Cut>& cuts) const;
+
     const Contacts& contacts() const { return contacts_; }
     /// The smaller box's size.
     double reach() const { return reach_; }
@@ -131,6 +142,13 @@ public:
     void finish();
 
 private:
+    /// A trace's places, and their (u, v) on each surface, at its parameters.
+    struct Knots {
+        std::vector<Knot<math::Vec3>> p;
+        std::vector<Knot<math::Vec2>> a, b;
+    };
+    static Knots knotsOf(const Trace& t);
+
     struct Leg {
         Station to;
         double length = 0.0;

@@ -49,6 +49,16 @@ constexpr int kTurnRounds = 40;
 /// within the tolerance there, and end at it by legs no farther than this part of the tolerance
 /// from either.
 constexpr double kLeaves = 0.9;
+/// The curvature's rates where a touching changes sides are found by steps of this part of the
+/// spine's between two places it is looked at.
+constexpr double kRateStep = 3e-3;
+/// The region of that place, over what the surfaces are within the tolerance of one another in
+/// beside it: along the branch through it they are so farther out, all over a small pair of cells.
+constexpr double kAboutChange = 2.5;
+/// Rounds of the search for that place, and how near the end of such a stretch it is that end, in
+/// tolerances.
+constexpr int kChangeRounds = 60;
+constexpr double kAtEnd = 0.1;
 /// The places of a leg of a stretch it is measured at.
 constexpr int kLegPlaces = 4;
 
@@ -259,6 +269,66 @@ void Valleys::branchesLeave(const Spine::Left& end, std::vector<Trace>& pieces) 
     found_.points.push_back(c);
 }
 
+void Valleys::changesSides(const Trace& t, double from, double to, std::vector<Tracer::Cut>& cuts) {
+    const Contacts& contacts = tracer_.contacts();
+    const double tol = a_.tolerance();
+    const auto bendAt = [&](double at) {
+        const Station s = tracer_.stationAlong(t, at);
+        return contacts.bendAcross(s.a, s.b, s.t);
+    };
+    const double start = from;
+    const double run = to - from;
+    double first = bendAt(from);
+    double last = bendAt(to);
+    // Nearer an end than the tolerance's part it is the end: at a seam it is on neither side of it.
+    const double most = kAtEnd * tol / run * std::abs(last - first);
+    if (std::abs(first) <= most) first = 0.0;
+    if (std::abs(last) <= most) last = 0.0;
+    if (!(first * last <= 0.0) || (first == 0.0 && last == 0.0)) return;
+    for (int i = 0; i < kChangeRounds && first != 0.0; ++i) {
+        const double mid = last == 0.0 ? to : 0.5 * (from + to);
+        if (!(mid > from) || !(mid < to)) break;
+        ((bendAt(mid) < 0.0) == (first < 0.0) ? from : to) = mid;
+    }
+    const double at = first == 0.0 ? from : to;
+    const Station s = tracer_.stationAlong(t, at);
+    Critical c = contacts.changingSides(s.a, s.b, s.t, kRateStep * run);
+    if (c.kind != Critical::Kind::Crossing) return;
+    // The branch passes the place by as much as the surfaces stand apart there.
+    if (std::abs(c.separation) > kSeparationRounding * (1.0 + tracer_.size())) {
+        c.reach = kLeaves * tol;
+    }
+    const auto same = std::find_if(found_.points.begin(), found_.points.end(),
+                                   [&](const auto& p) { return (p.p - c.p).length() <= tol; });
+    cuts.push_back({at, same == found_.points.end() ? c.p : same->p,
+                    static_cast<int>(same - found_.points.begin())});
+    if (same != found_.points.end()) return;
+    // They part from the place as the cube of the distance, more slowly than from the touching to
+    // either side of it; and from that the more slowly the nearer the place, where the stretch that
+    // holds it is known only by its ends.
+    const auto aside = [&](const Station& on) {
+        Ridge r;
+        r.a = on.a;
+        r.b = on.b;
+        r.p = on.p;
+        r.along = on.t / on.t.length();
+        r.across = on.a.n.cross(r.along);
+        r.most = contacts.bendAcross(on.a, on.b, on.t);
+        return kRegion * contacts.reachAside(r, tracer_.reach());
+    };
+    const double about = kAboutChange * aside(s);
+    known_.push_back({c.p, c.p, about});
+    for (const bool back : {false, true}) {
+        const auto off = [&](double x) { return tracer_.stationAlong(t, back ? at - x : at + x); };
+        const double left = back ? at - start : start + run - at;
+        for (double x = about; x < left; x *= 2.0) {
+            const Station near = off(x);
+            known_.push_back({near.p, off(std::min(2.0 * x, left)).p, aside(near)});
+        }
+    }
+    found_.points.push_back(std::move(c));
+}
+
 void Valleys::branchesMeet(const Ridge& x, const Ridge& y) {
     const Contacts& contacts = tracer_.contacts();
     const double tol = a_.tolerance();
@@ -326,6 +396,7 @@ void Valleys::follow(const Ridge& r) {
         Ridge r;
         double length = 0.0;
         std::size_t piece = 0;
+        double at = 0.0;  ///< its parameter on it
     };
     std::vector<Place> places;
     double length = 0.0;
@@ -342,6 +413,7 @@ void Valleys::follow(const Ridge& r) {
                 const double f = static_cast<double>(k) / kLegPlaces;
                 Place p;
                 p.piece = n;
+                p.at = t.at[i] + f * leg;
                 const bool end = k == 0 || k == kLegPlaces;
                 p.length = leg / kLegPlaces * (end ? 0.5 : 1.0);
                 if (end) {
@@ -426,7 +498,17 @@ void Valleys::follow(const Ridge& r) {
     const bool bowl =
         flat && !crossed && spine.boxes && middleOfBowl(places.front().r, places.back().r, length);
     if ((spine.parted.empty() || flat) && !bowl) {
-        std::vector<Trace> pieces = spine.pieces;
+        std::vector<std::vector<Tracer::Cut>> cuts(spine.pieces.size());
+        for (std::size_t i = 0; i + 1 < places.size(); ++i) {
+            const Place& x = places[i];
+            const Place& y = places[i + 1];
+            if (x.piece != y.piece || !(y.at > x.at)) continue;
+            changesSides(spine.pieces[x.piece], x.at, y.at, cuts[x.piece]);
+        }
+        std::vector<Trace> pieces;
+        for (std::size_t n = 0; n < spine.pieces.size(); ++n) {
+            for (Trace& t : tracer_.cut(spine.pieces[n], cuts[n])) pieces.push_back(std::move(t));
+        }
         for (const Spine::Left& e : spine.crossed) branchesLeave(e, pieces);
         found_.touching.insert(found_.touching.end(), pieces.begin(), pieces.end());
         return;

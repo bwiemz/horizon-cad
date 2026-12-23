@@ -656,6 +656,22 @@ bool pcurveInBox(const Pcurve& pc, const Placer& placer, const UvBox& box) {
     return true;
 }
 
+bool bringIntoBox(Pcurve& pc, const Placer& placer, const UvBox& box) {
+    if (pcurveInBox(pc, placer, box)) return true;
+    const double u = placer.periodicU() ? placer.periodOfU() : 0.0;
+    const double v = placer.periodicV() ? placer.periodOfV() : 0.0;
+    for (const Vec2& by : {Vec2{u, 0.0}, Vec2{-u, 0.0}, Vec2{0.0, v}, Vec2{0.0, -v}, Vec2{u, v},
+                           Vec2{u, -v}, Vec2{-u, v}, Vec2{-u, -v}}) {
+        if (by.x == 0.0 && by.y == 0.0) continue;
+        Pcurve there = pc;
+        there.curve = moved(*pc.curve, by);
+        if (!there.curve || !pcurveInBox(there, placer, box)) continue;
+        pc = std::move(there);
+        return true;
+    }
+    return false;
+}
+
 Pcurve intoWindow(Pcurve pc, const Placer& placer, const UvBox& box, const Curve3& c, double a,
                   double b, const std::string& where, std::string& problem) {
     // The pcurve's own window may be a period off the box's: bring it in.
@@ -678,7 +694,7 @@ Pcurve intoWindow(Pcurve pc, const Placer& placer, const UvBox& box, const Curve
             pc.curve = shifted;
         }
     }
-    if (!pcurveInBox(pc, placer, box)) addProblem(problem, where + ": its pcurve leaves the box");
+    if (!bringIntoBox(pc, placer, box)) addProblem(problem, where + ": its pcurve leaves the box");
     return pc;
 }
 

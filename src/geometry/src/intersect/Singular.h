@@ -97,6 +97,13 @@ public:
     /// What the surfaces do at the critical point next to @p r on its spine: Unknown where there
     /// is none within @p reach.
     Critical onSpine(const Ridge& r, double reach) const;
+    /// The separation's curvature across @p along, a direction the surfaces touch along, at a
+    /// place. Not a number where there is none.
+    double bendAcross(const Spot& a, const Spot& b, const math::Vec3& along) const;
+    /// The crossing at a place where that curvature passes zero, the surfaces changing sides: a
+    /// branch runs through it, its two ways found from the curvature @p step to each side.
+    Critical changingSides(const Spot& a, const Spot& b, const math::Vec3& along,
+                           double step) const;
     /// Whether a separation is within the tolerance.
     bool within(double h) const;
 
@@ -108,12 +115,21 @@ private:
         double off = 0.0;  ///< how far B's place stands from A's normal
         math::Vec2 g;
         double xx = 0.0, xy = 0.0, yy = 0.0;
+        double bends =
+            0.0;  ///< the size of the two surfaces' curvatures these are the difference of
         std::array<math::Vec3, 2> e;
         bool good = false;
+    };
+    struct Axes {
+        double most = 0.0, least = 0.0;  ///< across the spine, and along it
+        math::Vec3 across, along;
     };
     Height heightAt(const Spot& a, const Spot& near, const math::Vec3& ex) const;
     static Spot land(const Side& s, Spot from, const math::Vec3& p);
     Critical classify(const Height& x, double reach) const;
+    /// The Hessian's eigenvalues and vectors at a place of a spine that runs along @p along nearly:
+    /// @c y the vector along it. False where neither runs near it.
+    bool axesAt(const Height& x, const math::Vec3& along, Axes& out) const;
     bool coincident(const Piece& a, const Piece& b, Critical& out) const;
 
     const Side* a_;
