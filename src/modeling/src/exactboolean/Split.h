@@ -41,8 +41,9 @@ struct RegionLoop {
     int windingU = 0, windingV = 0;
 };
 
-/// A part of a face that no section and no edge of the other solid divides.
-struct Region {
+/// A part of a face that no section and no edge of the other solid divides. (This namespace's
+/// `Region` is a sketch's: ExactProfile.h.)
+struct FaceRegion {
     const topo::Face* source = nullptr;
     /// The face as it was, with its own loops, its seams among them: nothing divides it. The loops
     /// of any other region leave its face's seams out.
@@ -71,10 +72,10 @@ struct Region {
 
 /// The regions of one face, in the order of the (u, v) of their points inside.
 struct FaceSplit {
-    std::vector<Region> regions;
+    std::vector<FaceRegion> regions;
     /// Those too thin to exist: no point of one is more than four tolerances from its edges. They
     /// have no point inside.
-    std::vector<Region> thin;
+    std::vector<FaceRegion> thin;
 };
 
 /// Each face of one solid as regions.
@@ -110,6 +111,6 @@ Split split(const Operand& solid, int which, const Imprint& imprint, const Secti
 
 /// Whether @p region, one of a face on @p surface, holds the point at @p uv, in any period. A
 /// point on its edge may read either way.
-bool holds(const Region& region, const geo::Surface& surface, const math::Vec2& uv);
+bool holds(const FaceRegion& region, const geo::Surface& surface, const math::Vec2& uv);
 
 }  // namespace hz::model::exact

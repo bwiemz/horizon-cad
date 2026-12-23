@@ -130,7 +130,7 @@ Vec2 endOf(const exact::LoopSide& side) {
 }
 
 /// The area of @p region, from its loops alone.
-double areaOf(const exact::Region& region) {
+double areaOf(const exact::FaceRegion& region) {
     const hz::geo::Surface& surface = *region.source->exactSurface;
     const double periodU = hz::topo::uPeriod(surface);
     const double periodV = hz::topo::vPeriod(surface);
@@ -216,7 +216,7 @@ struct Divided : Sectioned {
 std::vector<double> areasOf(const exact::FaceSplit& face) {
     std::vector<double> areas;
     for (const auto* regions : {&face.regions, &face.thin}) {
-        for (const exact::Region& region : *regions) areas.push_back(areaOf(region));
+        for (const exact::FaceRegion& region : *regions) areas.push_back(areaOf(region));
     }
     std::sort(areas.begin(), areas.end());
     return areas;
@@ -232,7 +232,7 @@ void expectAreas(const exact::FaceSplit& face, std::vector<double> expected, dou
 }
 
 /// How far @p p is from the edges of @p region of a division.
-double fromEdges(const Sectioned& got, const exact::Region& region, const Vec3& p) {
+double fromEdges(const Sectioned& got, const exact::FaceRegion& region, const Vec3& p) {
     double least = std::numeric_limits<double>::infinity();
     const auto from = [&](const auto& edge) {
         least = std::min(least, exact::nearestOn(*edge.curve, edge.t0, edge.t1, p).distance);
@@ -266,15 +266,15 @@ void expectSound(const Divided& got, std::mt19937& rng, int points) {
             const hz::geo::Surface& surface = *face.face->exactSurface;
             const std::string name = exact::nameOf(*face.face);
             const exact::FaceSplit& parts = split.faces[f];
-            std::vector<const exact::Region*> all;
-            for (const exact::Region& r : parts.regions) all.push_back(&r);
-            for (const exact::Region& r : parts.thin) all.push_back(&r);
+            std::vector<const exact::FaceRegion*> all;
+            for (const exact::FaceRegion& r : parts.regions) all.push_back(&r);
+            for (const exact::FaceRegion& r : parts.thin) all.push_back(&r);
             ASSERT_FALSE(all.empty()) << name;
             // The face's own edges bound it once, its seams and the other solid's edges on it twice
             // or not at all.
             std::map<int, int> uses;
             double area = 0.0;
-            for (const exact::Region* r : all) {
+            for (const exact::FaceRegion* r : all) {
                 EXPECT_GT(areaOf(*r), 0.0) << name;
                 area += areaOf(*r);
                 std::set<std::pair<bool, int>> sides;
@@ -330,7 +330,7 @@ void expectSound(const Divided& got, std::mt19937& rng, int points) {
             const double whole = areaOf(face);
             EXPECT_NEAR(area, whole, 1e-9 * whole) << name;
             // What winding numbers are taken of closes, to the last bit.
-            for (const exact::Region* r : all) {
+            for (const exact::FaceRegion* r : all) {
                 std::vector<std::pair<double, double>> from;
                 std::vector<std::pair<double, double>> to;
                 const auto way = [&](const Vec2& a, const Vec2& b) {
@@ -338,7 +338,7 @@ void expectSound(const Divided& got, std::mt19937& rng, int points) {
                     to.emplace_back(b.x, b.y);
                 };
                 for (const exact::UvPiece& piece : r->outline) way(piece.a, piece.b);
-                for (const exact::Region::Joint& joint : r->joints) {
+                for (const exact::FaceRegion::Joint& joint : r->joints) {
                     way(joint.from, joint.to);
                     way(joint.backFrom, joint.backTo);
                 }
@@ -346,7 +346,7 @@ void expectSound(const Divided& got, std::mt19937& rng, int points) {
                 std::sort(to.begin(), to.end());
                 EXPECT_EQ(from, to) << name;
             }
-            for (const exact::Region& r : parts.regions) {
+            for (const exact::FaceRegion& r : parts.regions) {
                 // It may be on the face's seam, which is no edge of a region.
                 EXPECT_NE(exact::pointInFace(face, r.uv, got.tolerance.linear),
                           exact::Where::Outside)
@@ -361,8 +361,8 @@ void expectSound(const Divided& got, std::mt19937& rng, int points) {
             }
             // Places anywhere on it, and on the ways across its bands, which are no edges.
             std::vector<Vec2> places;
-            for (const exact::Region* r : all) {
-                for (const exact::Region::Joint& joint : r->joints) {
+            for (const exact::FaceRegion* r : all) {
+                for (const exact::FaceRegion::Joint& joint : r->joints) {
                     for (const double part : {0.1, 0.35, 0.5, 0.8}) {
                         places.push_back(joint.from + (joint.to - joint.from) * part);
                         places.push_back(joint.backFrom + (joint.backTo - joint.backFrom) * part);
@@ -378,13 +378,13 @@ void expectSound(const Divided& got, std::mt19937& rng, int points) {
                 if (where == exact::Where::On) continue;
                 // On an edge between two regions it may be in either, or both, or neither.
                 const Vec3 p = surface.evaluate(uv.x, uv.y);
-                if (std::any_of(all.begin(), all.end(), [&](const exact::Region* r) {
+                if (std::any_of(all.begin(), all.end(), [&](const exact::FaceRegion* r) {
                         return fromEdges(got, *r, p) <= 4.0 * got.tolerance.linear;
                     })) {
                     continue;
                 }
-                std::vector<const exact::Region*> in;
-                for (const exact::Region* r : all) {
+                std::vector<const exact::FaceRegion*> in;
+                for (const exact::FaceRegion* r : all) {
                     if (exact::holds(*r, surface, uv)) in.push_back(r);
                 }
                 ASSERT_EQ(in.size(), where == exact::Where::Inside ? 1u : 0u)
@@ -420,7 +420,7 @@ TEST(ExactBooleanSplit, AHoleInAFace) {
         }
         ++divided;
         expectAreas(face, {16.0 * kPi, 400.0 - 16.0 * kPi});
-        for (const exact::Region& r : face.regions) {
+        for (const exact::FaceRegion& r : face.regions) {
             const bool hole = areaOf(r) > 100.0;
             EXPECT_EQ(r.loops.size(), hole ? 2u : 1u);
             EXPECT_FALSE(r.undivided);
@@ -467,7 +467,7 @@ void expectCrossedRod(double degrees) {
     // The curves are fitted to within the tolerance, and an area moves by that over their length.
     expectAreas(side, {patch, patch, 200.0 * kPi - 2.0 * patch}, 1e-8);
     ASSERT_EQ(side.regions.size(), 3u);
-    for (const exact::Region& r : side.regions) {
+    for (const exact::FaceRegion& r : side.regions) {
         const bool band = areaOf(r) > 100.0;
         ASSERT_EQ(r.loops.size(), band ? 4u : 1u);
         for (std::size_t l = 0; l < r.loops.size(); ++l) {
@@ -527,7 +527,7 @@ TEST(ExactBooleanSplit, ACutAlongTheSeam) {
     const exact::FaceSplit& side = got.face(exact::kFirst, "side");
     expectAreas(side, {100.0 * kPi, 100.0 * kPi});
     ASSERT_EQ(side.regions.size(), 2u);
-    for (const exact::Region& r : side.regions) {
+    for (const exact::FaceRegion& r : side.regions) {
         ASSERT_EQ(r.loops.size(), 1u);
         EXPECT_EQ(r.loops[0].sides.size(), 4u);
         EXPECT_EQ(r.loops[0].windingU, 0);
@@ -568,7 +568,7 @@ TEST(ExactBooleanSplit, ARingCutFourWays) {
     const exact::FaceSplit& skin = bored.one.faces[0];
     ASSERT_EQ(skin.regions.size(), 3u);
     int everywhere = 0;
-    for (const exact::Region& r : skin.regions) {
+    for (const exact::FaceRegion& r : skin.regions) {
         everywhere += r.everywhere ? 1 : 0;
         EXPECT_EQ(r.loops.size(), r.everywhere ? 2u : 1u);
     }
@@ -983,7 +983,7 @@ TEST(ExactBooleanSplit, ACrescent) {
         ASSERT_EQ(top.regions.size(), 3u);
         expectAreas(top, {400.0 - 25.0 * kPi, inner * inner * kPi, (25.0 - inner * inner) * kPi});
         int between = 0;
-        for (const exact::Region& r : top.regions) {
+        for (const exact::FaceRegion& r : top.regions) {
             const double fromInner = (r.inside - Vec3(-0.5 * width, 0, 0)).length() - inner;
             const double fromOuter = 5.0 - r.inside.length();
             if (fromInner > 0.0 && fromOuter > 0.0) {
@@ -1092,7 +1092,7 @@ TEST(ExactBooleanSplit, NestedHoles) {
     plate.circle({-2, 0, 0}, 1.5, -1.0, false);
     const exact::FaceSplit top = plate.split();
     expectAreas(top, {400.0 - 81.0 * kPi, 32.0 * kPi, 24.0 * kPi, 21.75 * kPi, kPi, 2.25 * kPi});
-    for (const exact::Region& r : top.regions) {
+    for (const exact::FaceRegion& r : top.regions) {
         const double area = areaOf(r);
         const bool innermost = std::abs(area - 21.75 * kPi) < 1e-6;
         const bool disc = area < 8.0;

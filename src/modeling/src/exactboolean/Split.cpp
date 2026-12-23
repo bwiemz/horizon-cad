@@ -224,12 +224,12 @@ public:
     void run() {
         dropWhatDividesNothing();
         if (std::all_of(arcs_.begin(), arcs_.end(), [](const Arc& a) { return a.border(); })) {
-            Region region = asItWas();
+            FaceRegion region = asItWas();
             const bool wide = findInside(region);
             (wide ? out_.regions : out_.thin).push_back(std::move(region));
             return;
         }
-        for (Region& region : regions()) {
+        for (FaceRegion& region : regions()) {
             if (findInside(region)) {
                 out_.regions.push_back(std::move(region));
             } else {
@@ -243,12 +243,13 @@ public:
             const double steps = std::floor((x - range.min) / width * kCells + 0.5);
             return period > 0.0 && steps >= kCells ? 0.0 : steps;
         };
-        const auto placeOf = [&](const Region& region) {
+        const auto placeOf = [&](const FaceRegion& region) {
             return std::make_pair(cell(region.uv.x, domain_.box.u, periodU_),
                                   cell(region.uv.y, domain_.box.v, periodV_));
         };
-        std::stable_sort(out_.regions.begin(), out_.regions.end(),
-                         [&](const Region& a, const Region& b) { return placeOf(a) < placeOf(b); });
+        std::stable_sort(
+            out_.regions.begin(), out_.regions.end(),
+            [&](const FaceRegion& a, const FaceRegion& b) { return placeOf(a) < placeOf(b); });
     }
 
 private:
@@ -824,7 +825,7 @@ private:
             }
         }
         pairUp(ends, bounds);
-        std::vector<Region> outlines(bounds.size());
+        std::vector<FaceRegion> outlines(bounds.size());
         for (std::size_t b = 0; b < bounds.size(); ++b) outlineOf(bounds[b], outlines[b]);
         std::optional<std::size_t> rest;
         for (const int h : holes) {
@@ -943,7 +944,7 @@ private:
     /// The smallest of @p bounds, which @p outlines are the edges of, that holds loop @p h, a hole;
     /// none where it is in none.
     std::optional<std::size_t> regionAround(int h, const std::vector<Bound>& bounds,
-                                            const std::vector<Region>& outlines) const {
+                                            const std::vector<FaceRegion>& outlines) const {
         const Walk& hole = walks_[at(h)];
         std::optional<std::size_t> smallest;
         for (std::size_t b = 0; b < outlines.size(); ++b) {
@@ -970,7 +971,7 @@ private:
     }
 
     /// The edges of @p bound in (u, v) into @p region.
-    void outlineOf(const Bound& bound, Region& region) const {
+    void outlineOf(const Bound& bound, FaceRegion& region) const {
         region.everywhere = bound.outer.empty();
         for (std::size_t i = 0; i < bound.outer.size(); ++i) {
             for (const UvPiece& piece : walks_[at(bound.outer[i])].pieces) {
@@ -990,10 +991,10 @@ private:
     /// The ways from the first loop of @p bound to its second and back, or to the pole it closes
     /// at, whose length along the pole is added to @p outline. Their ends are those of the
     /// outline's own pieces to the last bit, so that together they close.
-    Region::Joint jointOf(const Bound& bound, std::vector<UvPiece>& outline) const {
+    FaceRegion::Joint jointOf(const Bound& bound, std::vector<UvPiece>& outline) const {
         const Walk& walk = walks_[at(bound.outer.front())];
         const Vec2& move = bound.moves.front();
-        Region::Joint joint;
+        FaceRegion::Joint joint;
         joint.from = walk.pieces.back().b + move;
         joint.backTo = walk.pieces.front().a + move;
         if (bound.pole) {
@@ -1008,10 +1009,10 @@ private:
         return joint;
     }
 
-    static ParameterBox boxAround(const Region& region) {
+    static ParameterBox boxAround(const FaceRegion& region) {
         ParameterBox box;
         for (const UvPiece& piece : region.outline) box.add(piece.box);
-        for (const Region::Joint& joint : region.joints) {
+        for (const FaceRegion::Joint& joint : region.joints) {
             for (const Vec2& p : {joint.from, joint.to, joint.backFrom, joint.backTo}) box.add(p);
         }
         return box;
@@ -1031,11 +1032,11 @@ private:
         return loop;
     }
 
-    std::vector<Region> regions() const {
+    std::vector<FaceRegion> regions() const {
         const std::vector<Bound> bounds = group();
-        std::vector<Region> regions;
+        std::vector<FaceRegion> regions;
         for (const Bound& bound : bounds) {
-            Region region;
+            FaceRegion region;
             region.source = domain_.face;
             for (std::size_t i = 0; i < bound.outer.size(); ++i) {
                 region.loops.push_back(loopOf(bound.outer[i], bound.moves[i]));
@@ -1048,9 +1049,9 @@ private:
     }
 
     /// The face with nothing on it that divides it.
-    Region asItWas() const {
+    FaceRegion asItWas() const {
         const bool reversed = domain_.face->reversed;
-        Region region;
+        FaceRegion region;
         region.source = domain_.face;
         region.undivided = true;
         for (std::size_t l = 0; l < domain_.rings.size(); ++l) {
@@ -1100,7 +1101,7 @@ private:
         double bow = 0.0;                      ///< how far it stands from them at the most, about
     };
 
-    std::vector<Drawn> draw(const Region& region) const {
+    std::vector<Drawn> draw(const FaceRegion& region) const {
         std::vector<Drawn> drawn;
         for (const RegionLoop& loop : region.loops) {
             for (const LoopSide& side : loop.sides) {
@@ -1150,8 +1151,8 @@ private:
 
     /// Half the way from the middle of @p chord of side @p s straight across @p region to its
     /// other edge.
-    std::optional<Look> across(const Region& region, const std::vector<Drawn>& drawn, std::size_t s,
-                               int chord) const {
+    std::optional<Look> across(const FaceRegion& region, const std::vector<Drawn>& drawn,
+                               std::size_t s, int chord) const {
         const LoopSide& side = *drawn[s].side;
         const double param = paramOf(side, chord + 0.5);
         const Vec2 from = side.course->evaluate(param) + side.shift;
@@ -1271,7 +1272,7 @@ private:
 
     /// Takes for @p region's point inside the place among @p looks that is farthest from its edges,
     /// of those well inside it.
-    bool take(Region& region, const std::vector<Drawn>& drawn, std::vector<Look> looks) const {
+    bool take(FaceRegion& region, const std::vector<Drawn>& drawn, std::vector<Look> looks) const {
         constexpr int kMostTried = 8;
         for (int tried = 0; tried < kMostTried && !looks.empty(); ++tried) {
             std::size_t best = 0;
@@ -1302,7 +1303,7 @@ private:
     }
 
     /// Finds a point well inside @p region; false where it is too thin to have one.
-    bool findInside(Region& region) const {
+    bool findInside(FaceRegion& region) const {
         const std::vector<Drawn> drawn = draw(region);
         if (drawn.empty()) {
             region.uv = {0.5 * (domain_.box.u.min + domain_.box.u.max),
@@ -1394,7 +1395,7 @@ Split split(const Operand& solid, int which, const Imprint& imprint, const Secti
     return out;
 }
 
-bool holds(const Region& region, const geo::Surface& surface, const Vec2& uv) {
+bool holds(const FaceRegion& region, const geo::Surface& surface, const Vec2& uv) {
     const double periodU = topo::uPeriod(surface);
     const double periodV = topo::vPeriod(surface);
     // The places of the point in every period the region reaches into.
@@ -1423,7 +1424,7 @@ bool holds(const Region& region, const geo::Surface& surface, const Vec2& uv) {
         });
     };
     std::vector<UvPiece> joints;
-    for (const Region::Joint& joint : region.joints) {
+    for (const FaceRegion::Joint& joint : region.joints) {
         // A point on a joint would be on one of its two ways and, by a rounding, on neither side
         // of the other.
         if (!beside(joint.from, joint.to) && !beside(joint.backFrom, joint.backTo)) {
