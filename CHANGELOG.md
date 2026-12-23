@@ -29,7 +29,8 @@ work, not "post-1.0".
   once, and a tube pierced all round are now opened by seams of their own, as
   a plain cylinder's side is, where a part that held one was left out of the
   import before. A hole beside a ball's pole no longer reads as lying outside
-  its face.
+  its face, nor one that touches its face's edge, or another hole, at a point
+  as crossing it.
 - **Auxiliary views on drawing sheets.** Drawing ▸ Add Auxiliary View: click
   a straight edge of a front, top or side view (a slanted face seen edge-on)
   and the part is drawn seen square to it, so that face shows at its true

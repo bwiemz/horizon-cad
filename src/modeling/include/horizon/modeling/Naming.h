@@ -183,4 +183,18 @@ void scopeToFeature(topo::Solid& solid, const std::string& featureID);
 /// reference to the whole face resolves to its pieces as descendants.
 void nameFacePieces(topo::Solid& solid);
 
+/// The name of the face, or the edge, that the one named @p tag is a piece of: @p tag without the
+/// `/piece:<k>` at its end, or nothing where it has none.
+std::string wholeOf(const std::string& tag);
+
+/// The face of @p solid that @p name is for: the one with that name; else the first that took in
+/// the one of that name, being flush with it (topo::Face::alsoNamed); else, for a piece of a face
+/// (`<face>/piece:<k>`) that is in one piece now, that face. Null where there is none.
+const topo::Face* findFace(const topo::Solid& solid, const std::string& name);
+
+/// The edges of @p solid that @p name is for: the one with that name; else those between two faces
+/// that each have, or took in the one of, the names it is made of (edgeNameBetween); else, for a
+/// piece of an edge that is in one piece now, that edge.
+std::vector<const topo::Edge*> findEdges(const topo::Solid& solid, const std::string& name);
+
 }  // namespace hz::model

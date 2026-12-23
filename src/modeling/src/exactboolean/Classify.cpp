@@ -4,9 +4,14 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <map>
 #include <numeric>
 #include <optional>
+#include <set>
+#include <tuple>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "Places.h"
 #include "horizon/geometry/curves/Curve3.h"
@@ -46,8 +51,10 @@ public:
           out_(out) {}
 
     void run(const Split& one, const Split& two) {
+        findSame(one, two);
         gather(kFirst, one);
         gather(kSecond, two);
+        tieSame();
         std::vector<int> group(out_.regions.size());
         std::iota(group.begin(), group.end(), 0);
         const auto rootOf = [&](int r) {
@@ -68,7 +75,7 @@ public:
             members[at(rootOf(static_cast<int>(r)))].push_back(static_cast<int>(r));
         }
         for (std::vector<int>& regions : members) {
-            if (regions.empty()) continue;
+            if (regions.empty() || out_.regions[at(regions.front())].where == Where::On) continue;
             const Where where = ask(regions);
             for (const int r : regions) out_.regions[at(r)].where = where;
         }
@@ -83,20 +90,106 @@ public:
     }
 
 private:
+    // --- Faces that lie on one another ----------------------------------------------------
+
+    /// The edges round a region, each with the way it runs, for one that lies in the same place on
+    /// the other solid to be known by.
+    using Round = std::vector<std::tuple<bool, int, bool>>;
+
+    /// @p region's, as seen from the side its surface's normal du x dv points to, or from the
+    /// other side where @p behind.
+    static Round roundOf(const FaceRegion& region, bool behind) {
+        Round round;
+        for (const RegionLoop& loop : region.loops) {
+            for (const LoopSide& side : loop.sides) {
+                round.emplace_back(side.section, side.place, side.forward != behind);
+            }
+        }
+        std::sort(round.begin(), round.end());
+        // One the region has on both its sides, a seam, bounds nothing.
+        Round once;
+        for (std::size_t i = 0; i < round.size(); ++i) {
+            const std::size_t next = i + 1;
+            if (next < round.size() && std::get<0>(round[next]) == std::get<0>(round[i]) &&
+                std::get<1>(round[next]) == std::get<1>(round[i])) {
+                i = next;
+            } else {
+                once.push_back(round[i]);
+            }
+        }
+        return once;
+    }
+
+    /// Finds the regions of the two solids that are one place: those of two faces that lie on one
+    /// another, with the same edges round them.
+    void findSame(const Split& one, const Split& two) {
+        std::set<std::pair<std::size_t, std::size_t>> done;
+        for (const SharedOverlap& overlap : sections_.overlaps) {
+            if (!done.emplace(overlap.faceA, overlap.faceB).second) continue;
+            const FaceSplit& mine = one.faces[overlap.faceA];
+            const FaceSplit& others = two.faces[overlap.faceB];
+            std::map<Round, const FaceRegion*> first;
+            for (const auto* regions : {&mine.regions, &mine.thin}) {
+                for (const FaceRegion& region : *regions) {
+                    first.emplace(roundOf(region, false), &region);
+                }
+            }
+            const bool sameNormal = overlap.region.sameSense;
+            for (const auto* regions : {&others.regions, &others.thin}) {
+                for (const FaceRegion& region : *regions) {
+                    const auto found = first.find(roundOf(region, !sameNormal));
+                    if (found == first.end()) continue;
+                    const FaceRegion& same = *found->second;
+                    const bool sameWay =
+                        sameNormal == (region.source->reversed == same.source->reversed);
+                    if (!same_.emplace(&same, Same{&region, sameWay}).second) continue;
+                    same_[&region] = {&same, sameWay};
+                }
+            }
+        }
+    }
+
+    /// Marks those regions, once all have their numbers.
+    void tieSame() {
+        std::unordered_map<const FaceRegion*, int> numbers;
+        for (std::size_t r = 0; r < out_.regions.size(); ++r) {
+            numbers[out_.regions[r].region] = static_cast<int>(r);
+        }
+        for (RegionAt& region : out_.regions) {
+            const auto found = same_.find(region.region);
+            if (found == same_.end()) continue;
+            region.where = Where::On;
+            region.same = numbers.at(found->second.region);
+            region.sameWay = found->second.sameWay;
+        }
+    }
+
+    // --- The regions and their edges ------------------------------------------------------
+
     void gather(int solid, const Split& split) {
         out_.alongPieces.resize(imprint_.pieces.size());
         out_.alongSections.resize(sections_.all.size());
         for (std::size_t f = 0; f < split.faces.size(); ++f) {
-            for (const FaceRegion& region : split.faces[f].regions) {
-                const int r = static_cast<int>(out_.regions.size());
-                out_.regions.push_back({solid, f, &region, Where::Outside});
-                for (std::size_t l = 0; l < region.loops.size(); ++l) {
-                    const auto& sides = region.loops[l].sides;
-                    for (std::size_t k = 0; k < sides.size(); ++k) {
-                        auto& along = sides[k].section ? out_.alongSections : out_.alongPieces;
-                        along[at(sides[k].place)].push_back({r, l, k});
-                    }
-                }
+            for (const FaceRegion& region : split.faces[f].regions) add(solid, f, region, false);
+            for (const FaceRegion& region : split.faces[f].thin) {
+                if (same_.count(&region) != 0) add(solid, f, region, true);
+            }
+        }
+    }
+
+    void add(int solid, std::size_t f, const FaceRegion& region, bool thin) {
+        const int r = static_cast<int>(out_.regions.size());
+        RegionAt here;
+        here.solid = solid;
+        here.face = f;
+        here.region = &region;
+        here.thin = thin;
+        out_.regions.push_back(here);
+        for (std::size_t l = 0; l < region.loops.size(); ++l) {
+            const auto& sides = region.loops[l].sides;
+            for (std::size_t k = 0; k < sides.size(); ++k) {
+                auto& along = sides[k].section ? out_.alongSections : out_.alongPieces;
+                along[at(sides[k].place)].push_back({r, l, k});
             }
         }
     }
@@ -217,6 +310,8 @@ private:
             }
             for (const int s : {kFirst, kSecond}) {
                 for (const Leaf& leaf : round[at(s)]) {
+                    // One that lies on the other solid is on neither side of it.
+                    if (leaf.region->where == Where::On) continue;
                     const auto said = between(leaf.sheet.way, round[at(1 - s)], along);
                     if (!said || *said == leaf.region->where) continue;
                     throw Refusal{"face " + nameOf(faceOf(*leaf.region)) + " is " +
@@ -234,6 +329,13 @@ private:
     const Sections& sections_;
     math::ModelTolerance tolerance_;
     Classified& out_;
+    /// The region of the other solid that is one place with this one, and whether the two solids
+    /// are on the same side of it.
+    struct Same {
+        const FaceRegion* region = nullptr;
+        bool sameWay = false;
+    };
+    std::unordered_map<const FaceRegion*, Same> same_;
 };
 
 }  // namespace

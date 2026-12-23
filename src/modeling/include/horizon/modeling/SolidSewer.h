@@ -52,6 +52,7 @@ public:
         /// an inner wire (topo::Face::innerLoops).
         std::vector<std::vector<math::Vec3>> holes;
         topo::TopologyID topoId;                     ///< Assigned to the created face.
+        std::vector<topo::TopologyID> alsoNamed;     ///< Its topo::Face::alsoNamed.
         std::shared_ptr<geo::NurbsSurface> surface;  ///< Used if set; else synthesized.
         /// Copied to the created face's topo::Face::analyticSurface.
         std::shared_ptr<geo::NurbsSurface> analyticSurface;

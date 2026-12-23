@@ -13,10 +13,12 @@
 #include <random>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "ExactBooleanCases.h"
+#include "ExactBooleanResults.h"
 #include "exactboolean/Classify.h"
 #include "exactboolean/Imprint.h"
 #include "exactboolean/Operand.h"
@@ -42,120 +44,12 @@ namespace {
 
 namespace exact = hz::model::exact;
 using namespace hz::boolean_cases;
-using exact::BooleanOutcome;
-using exact::BooleanResult;
 using hz::math::Vec3;
 using hz::model::BooleanType;
 
 constexpr BooleanType kUnion = BooleanType::Union;
 constexpr BooleanType kCut = BooleanType::Subtract;
 constexpr BooleanType kCommon = BooleanType::Intersect;
-
-/// Volume and area, and the relative error the integration estimates of itself.
-struct Measure {
-    double volume = 0.0;
-    double area = 0.0;
-    double error = 0.0;
-};
-
-Measure measure(const hz::topo::Solid& solid) {
-    const auto found = hz::model::MassPropertiesCalculator::computeIdeal(solid);
-    EXPECT_TRUE(found.properties.valid) << found.properties.problem;
-    return {found.properties.volume, found.properties.surfaceArea, found.estimatedError};
-}
-
-Measure measure(const BooleanResult& result) {
-    Measure sum;
-    for (const auto& body : result.bodies) {
-        const Measure one = measure(*body);
-        sum.volume += one.volume;
-        sum.area += one.area;
-        sum.error = std::max(sum.error, one.error);
-    }
-    return sum;
-}
-
-/// The names of a result's faces, and of its edges.
-struct Names {
-    std::multiset<std::string> faces, edges;
-};
-
-Names namesOf(const BooleanResult& result) {
-    Names names;
-    for (const auto& body : result.bodies) {
-        for (const auto& face : body->faces()) names.faces.insert(face.topoId.tag());
-        for (const auto& edge : body->edges()) names.edges.insert(edge.topoId.tag());
-    }
-    return names;
-}
-
-/// Expects @p result to be @p count sound bodies: exact all over, nothing dead in them, each name
-/// once.
-void expectSound(const BooleanResult& result, std::size_t count) {
-    ASSERT_EQ(result.outcome, BooleanOutcome::Made) << result.reason;
-    EXPECT_EQ(result.reason, "");
-    EXPECT_EQ(result.bodies.size(), count);
-    for (const auto& body : result.bodies) {
-        EXPECT_TRUE(body->isValid()) << body->validationReport();
-        EXPECT_TRUE(body->checkEulerFormula());
-        for (const auto& issue : hz::topo::validateExact(*body, hz::topo::exactTolerance(*body))) {
-            ADD_FAILURE() << issue.detail;
-        }
-        for (const auto& face : body->faces()) EXPECT_TRUE(face.alive);
-        const double linear = hz::topo::exactTolerance(*body).linear;
-        for (const auto& edge : body->edges()) {
-            EXPECT_TRUE(edge.alive);
-            // One within the resolution has none of its own.
-            EXPECT_TRUE(edge.tolerance == 0.0 || edge.tolerance > linear) << edge.tolerance;
-        }
-        for (const auto& vertex : body->vertices()) {
-            EXPECT_TRUE(vertex.alive);
-            EXPECT_TRUE(vertex.tolerance == 0.0 || vertex.tolerance > linear) << vertex.tolerance;
-        }
-    }
-    const Names names = namesOf(result);
-    for (const auto* all : {&names.faces, &names.edges}) {
-        EXPECT_EQ(all->count(""), 0U);
-        for (const std::string& name : *all) EXPECT_EQ(all->count(name), 1U) << name;
-    }
-}
-
-/// Expects @p result to be @p count sound bodies of @p volume and @p area in all.
-void expectBodies(const BooleanResult& result, std::size_t count, double volume, double area,
-                  double within = 1e-9) {
-    expectSound(result, count);
-    if (result.outcome != BooleanOutcome::Made) return;
-    const Measure found = measure(result);
-    EXPECT_NEAR(found.volume, volume, within * volume);
-    EXPECT_NEAR(found.area, area, within * area);
-}
-
-/// The part of a volume or an area that fitted edges may cost: they and their courses stand off
-/// by up to the model's tolerance, a ten-millionth of its size. (Task 9 of the stage's plan
-/// integrates along the true curve.)
-constexpr double kFitted = 1e-7;
-
-std::vector<std::string> sorted(const std::multiset<std::string>& names) {
-    return {names.begin(), names.end()};
-}
-
-/// @p solid with its edges named as a feature names them.
-SolidPtr named(SolidPtr solid) {
-    hz::model::nameEdgesLogically(*solid);
-    return solid;
-}
-
-/// @p solid with its names those of the feature @p to.
-SolidPtr renamed(SolidPtr solid, const std::string& to) {
-    hz::model::scopeToFeature(*solid, to);
-    return named(std::move(solid));
-}
-
-int genusOf(const BooleanResult& result) {
-    int genus = 0;
-    for (const auto& body : result.bodies) genus += body->genus();
-    return genus;
-}
 
 TEST(ExactBoolean, APlateLessAPin) {
     const SolidPtr plate = renamed(block({0, 0, 0}, {20, 20, 10}), "plate");
@@ -795,7 +689,6 @@ TEST(ExactBoolean, FourFacesAtOneEdge) {
 }
 
 TEST(ExactBoolean, RandomPairsAddUp) {
-    // V(A) + V(B) = V(A or B) + V(A and B), and V(A) = V(A less B) + V(A and B).
     std::map<std::string, int> refused;
     int made = 0;
     std::vector<unsigned> seeds(150);
@@ -803,40 +696,13 @@ TEST(ExactBoolean, RandomPairsAddUp) {
     // From a longer sweep: strips that go round a rod or a ring more than once (384, 463), and
     // rings no line round which misses the other solid (380, 519, 574), and courses that miss their
     // vertices by a little more than the resolution (1157, 1199).
-    seeds.insert(seeds.end(), {380U, 384U, 463U, 519U, 574U, 1157U, 1199U});
+    for (const unsigned seed : {380U, 384U, 463U, 519U, 574U, 1157U, 1199U}) seeds.push_back(seed);
     for (const unsigned seed : seeds) {
         SCOPED_TRACE(seed);
         std::mt19937 rng(seed);
         const SolidPtr a = renamed(randomPrimitive(rng, static_cast<unsigned>(rng()), 10, 4), "a");
         const SolidPtr b = renamed(randomPrimitive(rng, static_cast<unsigned>(rng()), 10, 4), "b");
-        const Measure one = measure(*a);
-        const Measure two = measure(*b);
-        std::map<BooleanType, Measure> of;
-        bool whole = true;
-        for (const BooleanType type : {kUnion, kCut, kCommon}) {
-            const BooleanResult result = exact::combine(*a, *b, type);
-            if (result.outcome == BooleanOutcome::Refused) {
-                ++refused[result.reason];
-                whole = false;
-                continue;
-            }
-            if (result.outcome == BooleanOutcome::Made) {
-                expectSound(result, result.bodies.size());
-                of[type] = measure(result);
-                ++made;
-            } else {
-                EXPECT_EQ(result.outcome, BooleanOutcome::Empty);
-                of[type] = {};
-            }
-        }
-        if (!whole) continue;
-        const double error =
-            kFitted + 4 * std::max({of[kUnion].error, of[kCut].error, of[kCommon].error});
-        const double size = one.volume + two.volume;
-        EXPECT_NEAR(of[kUnion].volume + of[kCommon].volume, size, error * size);
-        EXPECT_NEAR(of[kCut].volume + of[kCommon].volume, one.volume, error * size);
-        const double skin = one.area + two.area;
-        EXPECT_NEAR(of[kUnion].area + of[kCommon].area, skin, error * skin);
+        made += expectAddsUp(*a, *b, refused);
     }
     EXPECT_GT(made, 250);
     for (const auto& [why, times] : refused) ADD_FAILURE() << times << " refused: " << why;
@@ -845,13 +711,20 @@ TEST(ExactBoolean, RandomPairsAddUp) {
 TEST(ExactBoolean, TheLastDigitDecidesNothing) {
     // Pairs on a grid: the same bodies, edge for edge and name for name, or the same refusal,
     // whatever the last digit of where they stand.
-    for (const auto& [round, seed] :
-         {std::make_pair(0, 11U), std::make_pair(1, 7U), std::make_pair(1, 81U),
-          std::make_pair(2, 13U), std::make_pair(2, 21U), std::make_pair(2, 42U),
-          std::make_pair(2, 74U), std::make_pair(2, 124U), std::make_pair(2, 134U)}) {
+    std::vector<std::tuple<int, unsigned, int>> pairs;  // round, seed and nudges
+    for (int round = 0; round < 3; ++round) {
+        for (unsigned seed = 0; seed < 25; ++seed) pairs.emplace_back(round, seed, 2);
+    }
+    // Ones that it did decide something for.
+    pairs.emplace_back(0, 11U, 12);
+    for (const unsigned seed : {7U, 81U, 107U}) pairs.emplace_back(1, seed, 12);
+    for (const unsigned seed : {13U, 21U, 29U, 42U, 55U, 62U, 65U, 74U, 124U, 134U, 138U}) {
+        pairs.emplace_back(2, seed, 12);
+    }
+    for (const auto& [round, seed, count] : pairs) {
         std::mt19937 nudges(seed);
         std::array<std::string, 3> first;
-        for (int k = 0; k < 12; ++k) {
+        for (int k = 0; k <= count; ++k) {
             SCOPED_TRACE("round " + std::to_string(round) + ", seed " + std::to_string(seed) +
                          ", nudge " + std::to_string(k));
             std::mt19937 rng(seed);

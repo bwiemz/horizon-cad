@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Extents.h"
+#include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/intersect/Intersect.h"
@@ -109,6 +110,12 @@ Nearest nearestOn(const geo::Curve3& curve, double lo, double hi, const math::Ve
 /// coincident() adds the resolution once for each of the two: two corners one and a half
 /// resolutions apart would be one, and the faces beside them, that far apart too, would not touch.
 double reachOf(const math::ModelTolerance& tolerance, double own, double other = 0.0);
+
+/// The course of @p curve from @p from to @p to (geo::pcurveOn) on @p surface, which it stands off
+/// by no more than @p reach: fitted, where it has to be, well within the resolution, so that what
+/// is measured along it (an area, a volume) is not off by as much as things may stand apart.
+geo::Pcurve courseOn(const geo::Surface& surface, const geo::Curve3& curve, double from, double to,
+                     const math::ModelTolerance& tolerance, double reach);
 
 /// @p x moved by whole periods to the first such place at or above @p from; @p x itself where
 /// @p period is 0.

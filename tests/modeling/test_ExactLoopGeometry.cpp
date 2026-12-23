@@ -1,0 +1,215 @@
+// The geometry the exact validator judges a face's loops by: loops that touch, or whose own two
+// sides run into a corner together, are sound, and loops that cross are not, however shallowly.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <memory>
+#include <numbers>
+#include <random>
+#include <utility>
+#include <vector>
+
+#include "ExactLoopGeometry.h"
+#include "horizon/geometry/curves/Circle2D.h"
+#include "horizon/geometry/curves/Curve2D.h"
+#include "horizon/geometry/curves/Line2D.h"
+#include "horizon/math/RobustPredicates.h"
+#include "horizon/math/Vec2.h"
+#include "horizon/topology/LoopUnwrap.h"
+
+namespace {
+
+namespace detail = hz::topo::detail;
+using hz::geo::Circle2D;
+using hz::geo::Line2D;
+using hz::math::Containment;
+using hz::math::Vec2;
+using hz::topo::LoopPolygon;
+
+constexpr double kPi = std::numbers::pi;
+constexpr double kTolerance = 1e-6;
+double tolerance(const Vec2& /*at*/) {
+    return kTolerance;
+}
+
+/// A loop put together from lines and arcs, turned and moved, its chords started anywhere in it.
+class Drawing {
+public:
+    Drawing(double turn, Vec2 by, std::size_t start) : turn_(turn), by_(by), start_(start) {}
+
+    struct Arc {
+        Vec2 centre;
+        double radius, from, to;  ///< angles; backwards where @c to is the less
+    };
+    static Arc whole(const Vec2& centre, double radius, double from = 0.0) {
+        return {centre, radius, from, from + 2.0 * kPi};
+    }
+
+    void line(const Vec2& a, const Vec2& b) {
+        pieces_.push_back({std::make_shared<Line2D>(placed(a), placed(b)), 0.0, 1.0});
+    }
+    void polygon(const std::vector<Vec2>& corners) {
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            line(corners[i], corners[(i + 1) % corners.size()]);
+        }
+    }
+    void arc(const Arc& a) {
+        pieces_.push_back(
+            {std::make_shared<Circle2D>(placed(a.centre), a.radius), a.from + turn_, a.to + turn_});
+    }
+
+    LoopPolygon loop() const {
+        LoopPolygon chords;
+        constexpr int kChords = hz::topo::kLoopSamples - 1;
+        for (const Piece& p : pieces_) {
+            for (int k = 0; k < kChords; ++k) {
+                hz::topo::LoopSegment s;
+                s.curve = p.curve.get();
+                s.t0 = p.from + (p.to - p.from) * k / kChords;
+                s.t1 = p.from + (p.to - p.from) * (k + 1) / kChords;
+                s.a = p.curve->evaluate(s.t0);
+                s.b = p.curve->evaluate(s.t1);
+                chords.push_back(s);
+            }
+        }
+        std::rotate(chords.begin(),
+                    chords.begin() + static_cast<std::ptrdiff_t>(start_ % chords.size()),
+                    chords.end());
+        return chords;
+    }
+
+    Vec2 placed(const Vec2& p) const {
+        const double c = std::cos(turn_);
+        const double s = std::sin(turn_);
+        return {by_.x + p.x * c - p.y * s, by_.y + p.x * s + p.y * c};
+    }
+
+private:
+    struct Piece {
+        std::shared_ptr<const hz::geo::Curve2D> curve;
+        double from, to;
+    };
+    double turn_;
+    Vec2 by_;
+    std::size_t start_;
+    std::vector<Piece> pieces_;
+};
+
+/// Runs @p check with drawings turned and moved every way.
+template <class Check>
+void everyWay(const Check& check) {
+    std::mt19937 rng(20261223);
+    const auto uniform = [&](double lo, double hi) {
+        return lo + (hi - lo) * (static_cast<double>(rng()) / 4294967296.0);
+    };
+    for (int k = 0; k < 60; ++k) {
+        SCOPED_TRACE(k);
+        const double turn = k == 0 ? 0.0 : uniform(0.0, 2.0 * kPi);
+        const double x = k == 0 ? 0.0 : uniform(-20.0, 20.0);
+        const double y = k == 0 ? 0.0 : uniform(-20.0, 20.0);
+        const auto drawing = [&] { return Drawing(turn, {x, y}, k == 0 ? 0 : rng()); };
+        check(drawing, uniform);
+    }
+}
+
+void expectCross(const LoopPolygon& p, const LoopPolygon& q, bool cross) {
+    EXPECT_EQ(detail::loopsCross(p, q, tolerance), cross);
+    EXPECT_EQ(detail::loopsCross(q, p, tolerance), cross);
+    EXPECT_EQ(detail::LoopIndex(p).crosses(detail::LoopIndex(q), tolerance), cross);
+}
+void expectItself(const LoopPolygon& p, bool cross) {
+    EXPECT_EQ(detail::selfIntersects(p, tolerance), cross);
+    EXPECT_EQ(detail::LoopIndex(p).selfIntersects(tolerance), cross);
+}
+
+TEST(ExactLoopGeometry, CirclesThatTouch) {
+    everyWay([](const auto& drawing, const auto& uniform) {
+        const double r = uniform(0.5, 4.0);
+        const double way = uniform(0.0, 2.0 * kPi);
+        const Vec2 out(std::cos(way), std::sin(way));
+        for (const double inside : {1.0, -1.0}) {
+            // From beside it or from within, off by half the tolerance either way.
+            for (const double deep : {0.0, 0.5, -0.5}) {
+                SCOPED_TRACE(deep);
+                Drawing big = drawing();
+                big.arc(Drawing::whole({0, 0}, 5.0, uniform(0.0, 6.0)));
+                Drawing small = drawing();
+                const double apart = 5.0 + inside * r - inside * deep * kTolerance;
+                small.arc(Drawing::whole(out * apart, r, uniform(0.0, 6.0)));
+                expectCross(big.loop(), small.loop(), false);
+            }
+        }
+    });
+}
+
+TEST(ExactLoopGeometry, ACornerThatTouchesASide) {
+    everyWay([](const auto& drawing, const auto& uniform) {
+        Drawing plate = drawing();
+        plate.polygon({{0, 0}, {10, 0}, {10, 10}, {0, 10}});
+        const LoopPolygon outer = plate.loop();
+        const double at = uniform(3.0, 7.0);
+        for (const double deep : {0.0, 0.5, -0.5, 20.0, 5000.0}) {
+            SCOPED_TRACE(deep);
+            Drawing hole = drawing();
+            hole.polygon({{at, -deep * kTolerance}, {at + 1.5, 2}, {at, 5}, {at - 2, 2}});
+            const LoopPolygon inner = hole.loop();
+            expectCross(outer, inner, deep > 1.0);
+            if (deep > 1.0) continue;
+            // The corner is on the side: clearly neither within it nor without. The others are in.
+            const Vec2 corner = hole.placed({at, -deep * kTolerance});
+            detail::LoopIndex index(outer);
+            for (const Containment side : {Containment::Inside, Containment::Outside}) {
+                EXPECT_FALSE(index.clearly(side, corner, tolerance));
+            }
+            EXPECT_FALSE(detail::clearlyInside(outer, corner, tolerance));
+            EXPECT_FALSE(detail::clearlyOutside(outer, corner, tolerance));
+            EXPECT_TRUE(detail::clearlyInside(outer, hole.placed({at, 5}), tolerance));
+            EXPECT_TRUE(detail::clearlyOutside(outer, hole.placed({at, -0.01}), tolerance));
+        }
+    });
+}
+
+TEST(ExactLoopGeometry, ALoopThatTouchesItself) {
+    everyWay([](const auto& drawing, const auto& uniform) {
+        // A bar whose two long sides bend in to touch one another midway.
+        for (const double deep : {0.0, 0.5, -0.5}) {
+            SCOPED_TRACE(deep);
+            const double r = uniform(3.0, 8.0);
+            const double y = r - 0.5 * deep * kTolerance;
+            const double half = 0.8;
+            const double end = r * std::sin(half);
+            const double low = y - r * std::cos(half);
+            Drawing bar = drawing();
+            bar.arc({{0, -y}, r, 0.5 * kPi + half, 0.5 * kPi - half});
+            bar.line({end, -low}, {end, low});
+            bar.arc({{0, y}, r, -0.5 * kPi + half, -0.5 * kPi - half});
+            bar.line({-end, low}, {-end, -low});
+            expectItself(bar.loop(), false);
+        }
+    });
+}
+
+TEST(ExactLoopGeometry, ACornerOfNoWidth) {
+    everyWay([](const auto& drawing, const auto& uniform) {
+        // The crescent between two circles that touch: its two sides leave the corner along one
+        // another, and rounding puts either on either side of the other.
+        const double r = uniform(1.0, 4.0);
+        for (const double off : {0.0, 0.3 * kTolerance, -0.3 * kTolerance}) {
+            Drawing crescent = drawing();
+            crescent.arc({{0, 0}, 5.0, 0.0, kPi});
+            crescent.line({-5, 0}, {5 - 2 * r + off, 0});
+            crescent.arc({{5 - r + off, 0}, r, kPi, 0.0});
+            expectItself(crescent.loop(), false);
+        }
+        // A loop crossed once is that wherever, though what is beyond the crossing is small.
+        const double beyond = uniform(1e-3, 1.0);
+        Drawing bow = drawing();
+        bow.polygon({{0, 0}, {5 + beyond, beyond}, {5 + beyond, -beyond}, {0, 10}});
+        expectItself(bow.loop(), true);
+    });
+}
+
+}  // namespace

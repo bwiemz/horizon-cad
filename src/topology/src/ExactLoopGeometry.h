@@ -22,19 +22,21 @@ using UvTolerance = std::function<double(const math::Vec2&)>;
 
 /// True when two non-adjacent chords of the loop cross for real: a crossing of chords is
 /// confirmed by bisecting both curves until their deviation from the chords is below the
-/// tolerance, so the sag of a coarse sampling does not count.
+/// tolerance, so the sag of a coarse sampling does not count, and then by the curves' being on
+/// either side of one another round it by more than the tolerance, so that touching does not.
 bool selfIntersects(const LoopPolygon& loop, const UvTolerance& tolerance);
 
 /// True when a chord of @p p and one of @p q cross for real (confirmed as above).
 bool loopsCross(const LoopPolygon& p, const LoopPolygon& q, const UvTolerance& tolerance);
 
-/// True when @p point lies outside @p outer by more than the chords' greatest sag, so the
-/// chord approximation cannot be what puts it there.
-bool clearlyOutside(const LoopPolygon& outer, const math::Vec2& point);
+/// True when @p point lies outside @p outer by more than each chord's sag there and the
+/// tolerance, so that neither the chord approximation nor the loop's touching the point can be
+/// what puts it there.
+bool clearlyOutside(const LoopPolygon& outer, const math::Vec2& point,
+                    const UvTolerance& tolerance);
 
-/// True when @p point lies inside @p loop by more than the chords' greatest sag (each chord's
-/// own, as for clearlyOutside).
-bool clearlyInside(const LoopPolygon& loop, const math::Vec2& point);
+/// True when @p point lies inside @p loop by more than that.
+bool clearlyInside(const LoopPolygon& loop, const math::Vec2& point, const UvTolerance& tolerance);
 
 /// One loop, indexed for the questions the validator asks of it many times: its chords and its
 /// polygon's edges (from corner to corner, as clearlyInside's polygon) bucketed by
@@ -52,8 +54,8 @@ public:
     bool selfIntersects(const UvTolerance& tolerance) const;
     /// loopsCross(loop, other's loop, tolerance).
     bool crosses(const LoopIndex& other, const UvTolerance& tolerance) const;
-    /// clearlyInside(loop, point) for Inside, clearlyOutside(loop, point) for Outside.
-    bool clearly(math::Containment side, const math::Vec2& point);
+    /// clearlyInside(loop, point, tolerance) for Inside, clearlyOutside(...) for Outside.
+    bool clearly(math::Containment side, const math::Vec2& point, const UvTolerance& tolerance);
 
 private:
     /// Indices of boxes, bucketed by the heights they span.

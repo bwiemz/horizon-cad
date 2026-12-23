@@ -47,7 +47,11 @@ struct BooleanResult {
 /// several bodies that do not meet one another. Never throws.
 ///
 /// The faces of the result lie on the operands' own surfaces, with their names; the edges where
-/// the two cross are new, on the curves the surfaces cross in. Each edge is used once each way,
+/// the two cross are new, on the curves the surfaces cross in. Faces of the two that lie on one
+/// another are one place, kept once or not at all, and faces that come out flush, on one surface
+/// side by side, are one face. Within the model's tolerance (math::ModelTolerance) is flush; where
+/// two are no more than a few tolerances from it the operation may be refused, a part of the
+/// result being thinner than can be told. Each edge is used once each way,
 /// each body is valid all over (topo::validateExact) and encloses a volume, or the operation is
 /// refused.
 ///
@@ -55,7 +59,8 @@ struct BooleanResult {
 /// several is `<face>/piece:<k>`, numbered by where they lie on it, u first, so that an edit
 /// elsewhere does not renumber them. So with an edge, along it. A new edge is
 /// `edge:<face>|<face>`, and `/piece:<k>` where the two faces meet in several. An operand's edge
-/// with no name is named so too.
+/// with no name is named so too. A face that took in one flush with it has @p a's name, and is
+/// found by the other's too (findFace, findEdges).
 BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType type);
 
 /// One solid that holds a copy of each of @p solids, in their order; what is not there is passed

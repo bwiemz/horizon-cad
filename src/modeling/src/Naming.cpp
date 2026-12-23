@@ -1026,6 +1026,10 @@ void scopeToFeature(topo::Solid& solid, const std::string& featureID) {
     };
     for (auto& face : solid.faces()) {
         if (face.topoId.isValid()) face.topoId = scoped(face.topoId);
+        for (auto& name : face.alsoNamed) name = scoped(name);
+        // One that was told apart by its source alone is the face's own now.
+        face.alsoNamed.erase(std::remove(face.alsoNamed.begin(), face.alsoNamed.end(), face.topoId),
+                             face.alsoNamed.end());
     }
     for (auto& edge : solid.edges()) {
         if (edge.topoId.isValid()) edge.topoId = scoped(edge.topoId);
@@ -1043,6 +1047,57 @@ void nameFacePieces(topo::Solid& solid) {
         const int k = next[face.topoId.tag()]++;
         face.topoId = face.topoId.child("piece", k);
     }
+}
+
+std::string wholeOf(const std::string& tag) {
+    static constexpr std::string_view kPiece = "/piece:";
+    const size_t at = tag.rfind('/');
+    if (at == std::string::npos || tag.compare(at, kPiece.size(), kPiece) != 0) return {};
+    return tag.substr(0, at);
+}
+
+const topo::Face* findFace(const topo::Solid& solid, const std::string& name) {
+    if (name.empty()) return nullptr;
+    const topo::Face* taken = nullptr;
+    for (const topo::Face& face : solid.faces()) {
+        if (!face.alive) continue;
+        if (face.topoId.tag() == name) return &face;
+        if (taken == nullptr &&
+            std::any_of(face.alsoNamed.begin(), face.alsoNamed.end(),
+                        [&](const topo::TopologyID& id) { return id.tag() == name; })) {
+            taken = &face;
+        }
+    }
+    return taken != nullptr ? taken : findFace(solid, wholeOf(name));
+}
+
+std::vector<const topo::Edge*> findEdges(const topo::Solid& solid, const std::string& name) {
+    if (name.empty()) return {};
+    std::vector<const topo::Edge*> between;
+    const auto namesOf = [](const topo::Face& face) {
+        std::vector<const topo::TopologyID*> names{&face.topoId};
+        for (const topo::TopologyID& id : face.alsoNamed) names.push_back(&id);
+        return names;
+    };
+    for (const topo::Edge& edge : solid.edges()) {
+        if (!edge.alive) continue;
+        if (edge.topoId.tag() == name) return {&edge};
+        const topo::HalfEdge* h = edge.halfEdge;
+        if (h == nullptr || h->twin == nullptr || h->face == nullptr || h->twin->face == nullptr ||
+            (h->face->alsoNamed.empty() && h->twin->face->alsoNamed.empty())) {
+            continue;
+        }
+        const auto others = namesOf(*h->twin->face);
+        for (const topo::TopologyID* one : namesOf(*h->face)) {
+            if (std::any_of(others.begin(), others.end(), [&](const topo::TopologyID* two) {
+                    return edgeNameBetween(one->tag(), two->tag()) == name;
+                })) {
+                between.push_back(&edge);
+                break;
+            }
+        }
+    }
+    return between.empty() ? findEdges(solid, wholeOf(name)) : between;
 }
 
 }  // namespace hz::model

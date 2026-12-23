@@ -343,6 +343,7 @@ static ChamferResult chamferImpl(const Solid& inputSolid, const std::vector<Topo
         }
         SolidSewer::InputFace fd;
         fd.topoId = face.topoId;
+        fd.alsoNamed = face.alsoNamed;
         // Chamfers cut a face's corners inside its own plane, so every
         // original face keeps its carrier — only its boundary changes.
         fd.surface = face.surface;

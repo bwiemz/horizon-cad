@@ -8,11 +8,16 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <set>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "../ExactMass.h"
+#include "Flush.h"
 #include "Places.h"
 #include "Probe.h"
 #include "horizon/geometry/Pcurve.h"
@@ -85,8 +90,16 @@ private:
 /// Whether an operation keeps a region that lies where one of solid @p s does, and turns it over.
 enum class Fate { Drop, Keep, TurnOver };
 
-Fate fateOf(BooleanType type, int s, Where where) {
-    const bool inside = where == Where::Inside;
+Fate fateOf(BooleanType type, const RegionAt& region) {
+    const int s = region.solid;
+    if (region.where == Where::On) {
+        // The two solids share it: the first one's is kept or neither is. On the same side of it
+        // both, it is the skin of what they have in common and of the two together; on opposite
+        // sides it is inside the two together, and still the first one's without the second.
+        const bool kept = region.sameWay != (type == BooleanType::Subtract);
+        return s == kFirst && kept ? Fate::Keep : Fate::Drop;
+    }
+    const bool inside = region.where == Where::Inside;
     switch (type) {
         case BooleanType::Union:
             return inside ? Fate::Drop : Fate::Keep;
@@ -97,6 +110,21 @@ Fate fateOf(BooleanType type, int s, Where where) {
     }
     if (s == kFirst) return inside ? Fate::Drop : Fate::Keep;
     return inside ? Fate::TurnOver : Fate::Drop;
+}
+
+/// Places in @p face, here and there.
+std::vector<Vec3> placesIn(const FaceDomain& face, const math::ModelTolerance& tolerance) {
+    constexpr int kAcross = 5;
+    std::vector<Vec3> places;
+    for (int i = 0; i < kAcross; ++i) {
+        for (int j = 0; j < kAcross; ++j) {
+            const Vec2 uv(face.box.u.min + (face.box.u.max - face.box.u.min) * (i + 0.5) / kAcross,
+                          face.box.v.min + (face.box.v.max - face.box.v.min) * (j + 0.5) / kAcross);
+            if (pointInFace(face, uv, tolerance.linear) != Where::Inside) continue;
+            places.push_back(face.face->exactSurface->evaluate(uv.x, uv.y));
+        }
+    }
+    return places;
 }
 
 class Assembler {
@@ -138,15 +166,20 @@ private:
         bool gone = false;
     };
 
+    /// A face of either solid: the solid, and its place in that operand's faces.
+    using Source = std::pair<int, std::size_t>;
+
     /// A face to be.
     struct Made {
-        int solid = kFirst;
-        std::size_t face = 0;
+        /// The faces it is of. It has the first one's surface and name.
+        std::vector<Source> sources;
         bool reversed = false;
         std::vector<std::vector<int>> loops;
         bool ordered = true;  ///< its outer loop is known to be the first, or it has none
         bool bounded = true;  ///< it has one
+        bool thin = true;     ///< all of it is too thin to exist
         std::string name;
+        std::vector<topo::TopologyID> alsoNamed;
     };
 
     /// One connected set of faces, a solid by itself.
@@ -155,6 +188,8 @@ private:
         /// What each edge is a stretch of: pieces, or sections past them. A seam laid here is none.
         std::unordered_map<const topo::Edge*, std::vector<int>> of;
         std::unordered_map<const topo::Face*, int> made;  ///< which of faces_ each is
+        /// The vertices where it touches itself: more than one at a place.
+        std::unordered_set<const topo::Vertex*> touching;
         std::vector<Vec3> inside;  ///< a point well inside each of its regions
         double volume = 0.0;       ///< negative for a cavity
     };
@@ -185,6 +220,12 @@ private:
     }
 
     const topo::Face& faceOf(int region) const { return *regions_[at(region)].region->source; }
+    const FaceDomain& domainOf(const Source& source) const {
+        return operand_[at(source.first)]->faces[source.second];
+    }
+    Source sourceOf(int region) const {
+        return {regions_[at(region)].solid, regions_[at(region)].face};
+    }
     std::string nameAt(const Half& half) const { return nameOf(faceOf(half.region)); }
     int originOf(const Half& half) const {
         const auto [start, end] = endsOf(half.edge);
@@ -197,7 +238,7 @@ private:
         reversed_.resize(regions_.size(), false);
         for (std::size_t r = 0; r < regions_.size(); ++r) {
             const RegionAt& at_ = regions_[r];
-            const Fate fate = fateOf(type_, at_.solid, at_.where);
+            const Fate fate = fateOf(type_, at_);
             firstHalf_.emplace_back();
             kept_.push_back(fate != Fate::Drop);
             if (fate == Fate::Drop) continue;
@@ -265,9 +306,7 @@ private:
         for (const int s : {kFirst, kSecond}) {
             for (const FaceSplit& face : split_[at(s)]->faces) {
                 for (const FaceRegion& thin : face.thin) {
-                    if (!runsAlong(thin, e)) continue;
-                    throw Refusal{"a part of face " + nameOf(*thin.source) +
-                                  " is thinner than can be told, near " + placeOf(middleOf(e))};
+                    if (runsAlong(thin, e)) thinner(*thin.source, middleOf(e));
                 }
             }
         }
@@ -275,6 +314,11 @@ private:
         for (const int h : here) names += (names.empty() ? "" : ", ") + nameAt(halves_[at(h)]);
         throw Refusal{"the faces that meet at an edge near " + placeOf(middleOf(e)) +
                       " do not close there: " + names};
+    }
+
+    [[noreturn]] static void thinner(const topo::Face& face, const Vec3& near) {
+        throw Refusal{"a part of face " + nameOf(face) + " is thinner than can be told, near " +
+                      placeOf(near)};
     }
 
     bool runsAlong(const FaceRegion& region, int e) const {
@@ -334,35 +378,114 @@ private:
                       "told apart, near " + placeOf(d.point)};
     }
 
-    /// Takes away each edge with parts of one face on both its sides; what is left of the loops
-    /// closes round where it was.
+    void link(int from, int to) {
+        halves_[at(from)].next = to;
+        halves_[at(to)].prev = from;
+    }
+
+    /// Takes away each edge with parts of one face on both its sides, or parts of two faces that
+    /// are flush; what is left of the loops closes round where it was.
     void dissolve() {
         oneFace_ = Joined(regions_.size());
+        changed_.assign(regions_.size(), false);
+        joinFlush();
         for (std::size_t h = 0; h < halves_.size(); ++h) {
             Half& one = halves_[h];
             if (one.gone || one.twin < static_cast<int>(h)) continue;
             Half& two = halves_[at(one.twin)];
+            const int face = oneFace_.firstOf(one.region);
+            if (face != oneFace_.firstOf(two.region)) continue;
             // The seams of a face that nothing divides are its own.
-            if (&faceOf(one.region) != &faceOf(two.region) ||
+            if (one.region == two.region && alone_[at(face)] &&
                 regions_[at(one.region)].region->undivided) {
                 continue;
             }
-            const auto link = [&](int from, int to) {
-                halves_[at(from)].next = to;
-                halves_[at(to)].prev = from;
-            };
             const int before = one.prev;
             const int after = one.next;
             const int beforeTwin = two.prev;
             const int afterTwin = two.next;
-            link(before, afterTwin);
-            link(beforeTwin, after);
+            // Where one of them is a loop by itself, the other's loop closes over it.
+            const bool ownLoop = after == static_cast<int>(h);
+            const bool twinsLoop = afterTwin == one.twin;
+            if (!ownLoop && !twinsLoop) {
+                link(before, afterTwin);
+                link(beforeTwin, after);
+            } else if (!ownLoop) {
+                link(before, after);
+            } else if (!twinsLoop) {
+                link(beforeTwin, afterTwin);
+            }
             one.gone = two.gone = true;
-            if (one.region != two.region) oneFace_.join(one.region, two.region);
-            merged_.resize(regions_.size(), false);
-            merged_[at(one.region)] = merged_[at(two.region)] = true;
+            changed_[at(face)] = true;
         }
-        merged_.resize(regions_.size(), false);
+    }
+
+    /// Finds the regions that are one face: those of one face that meet, and with them those of
+    /// faces of the two solids that are flush where they meet.
+    void joinFlush() {
+        std::vector<std::vector<Source>> sources(regions_.size());
+        alone_.assign(regions_.size(), true);
+        for (std::size_t r = 0; r < regions_.size(); ++r) {
+            sources[r].push_back(sourceOf(static_cast<int>(r)));
+        }
+        const auto join = [&](int r, int s) {
+            const int first = std::min(r, s);
+            const int second = std::max(r, s);
+            oneFace_.join(first, second);
+            alone_[at(first)] = false;
+            for (const Source& source : sources[at(second)]) {
+                auto& all = sources[at(first)];
+                if (std::find(all.begin(), all.end(), source) == all.end()) all.push_back(source);
+            }
+        };
+        for (const bool flush : {false, true}) {
+            for (std::size_t h = 0; h < halves_.size(); ++h) {
+                const Half& one = halves_[h];
+                if (one.twin < static_cast<int>(h)) continue;
+                const Half& two = halves_[at(one.twin)];
+                const int r = oneFace_.firstOf(one.region);
+                const int s = oneFace_.firstOf(two.region);
+                if (r == s) continue;
+                const Source mine = sourceOf(one.region);
+                const Source others = sourceOf(two.region);
+                if (!flush) {
+                    if (mine == others) join(r, s);
+                    continue;
+                }
+                // Faces of one solid that lie flush were told apart in it, and stay so where
+                // nothing of the other's comes between them.
+                if (mine.first == others.first || !faceOneWay(one, two)) continue;
+                const Source& surface = sources[at(std::min(r, s))].front();
+                const auto& added = sources[at(std::max(r, s))];
+                if (std::all_of(added.begin(), added.end(),
+                                [&](const Source& source) { return isOn(source, surface); })) {
+                    join(r, s);
+                }
+            }
+        }
+    }
+
+    /// Whether the faces of @p one and @p two, which run along one edge, have the solid on the same
+    /// side there.
+    bool faceOneWay(const Half& one, const Half& two) const {
+        const Vec3 p = middleOf(one.edge);
+        const auto outOf = [&](const Half& half) {
+            const geo::Surface& surface = *faceOf(half.region).exactSurface;
+            const Vec2 uv = surface.invert(p);
+            return surface.normal(uv.x, uv.y) * (reversed_[at(half.region)] ? -1.0 : 1.0);
+        };
+        return outOf(one).dot(outOf(two)) > 0.0;
+    }
+
+    /// Whether the whole of face @p f lies on the surface of face @p on.
+    bool isOn(const Source& f, const Source& on) {
+        if (f == on) return true;
+        const auto known = isOn_.find({f, on});
+        if (known != isOn_.end()) return known->second;
+        const bool is =
+            liesOn(domainOf(f), *domainOf(on).face->exactSurface, reachOf(tolerance_, 0.0));
+        isOn_[{f, on}] = is;
+        return is;
     }
 
     // --- Faces ----------------------------------------------------------------------------
@@ -373,19 +496,34 @@ private:
         faceOfRegion_.assign(regions_.size(), -1);
         for (std::size_t r = 0; r < regions_.size(); ++r) {
             if (!kept_[r]) continue;
-            const int first = oneFace_.firstOf(static_cast<int>(r));
+            const int number = static_cast<int>(r);
+            const int first = oneFace_.firstOf(number);
             if (faceOfFirst[at(first)] < 0) {
                 faceOfFirst[at(first)] = static_cast<int>(faces_.size());
                 Made made;
-                made.solid = regions_[r].solid;
-                made.face = regions_[r].face;
                 made.reversed = reversed_[r];
-                made.ordered = !merged_[r];
+                made.ordered = !changed_[at(first)];
                 made.bounded = !regions_[r].region->everywhere;
-                made.name = faceOf(static_cast<int>(r)).topoId.tag();
+                made.name = faceOf(number).topoId.tag();
                 faces_.push_back(std::move(made));
             }
             faceOfRegion_[r] = faceOfFirst[at(first)];
+            Made& made = faces_[at(faceOfRegion_[r])];
+            made.thin = made.thin && regions_[r].thin;
+            const Source source = sourceOf(number);
+            if (std::find(made.sources.begin(), made.sources.end(), source) == made.sources.end()) {
+                made.sources.push_back(source);
+            }
+            takeName(made, faceOf(number));
+            if (regions_[r].where == Where::On && regions_[r].sameWay) {
+                takeName(made, faceOf(regions_[r].same));
+            }
+        }
+        for (std::size_t r = 0; r < regions_.size(); ++r) {
+            if (!kept_[r] || !faces_[at(faceOfRegion_[r])].thin) continue;
+            const LoopSide& side = regions_[r].region->loops.front().sides.front();
+            thinner(faceOf(static_cast<int>(r)),
+                    middleOf(side.place + (side.section ? static_cast<int>(pieces_) : 0)));
         }
         for (std::size_t r = 0; r < regions_.size(); ++r) {
             if (!kept_[r]) continue;
@@ -401,9 +539,29 @@ private:
                         placed[at(k)] = 1;
                         loop.push_back(k);
                     }
-                    made.loops.push_back(std::move(loop));
+                    // A face as it was keeps its seams, and so its corners twice.
+                    const bool whole = regions_[r].region->undivided &&
+                                       alone_[at(oneFace_.firstOf(static_cast<int>(r)))];
+                    if (whole || !partWhereItTouches(loop, made.loops)) {
+                        made.loops.push_back(std::move(loop));
+                    } else {
+                        made.ordered = false;
+                    }
                 }
             }
+        }
+        std::vector<Joint> joints;
+        joints.reserve(faces_.size());
+        for (Made& made : faces_) {
+            Joint joint{&made.name, {}};
+            for (const Source& source : made.sources) {
+                joint.of.push_back(domainOf(source).face->topoId.tag());
+            }
+            joints.push_back(std::move(joint));
+        }
+        nameWhole(joints);
+        for (Made& made : faces_) {
+            for (const Source& source : made.sources) takeName(made, *domainOf(source).face);
         }
         std::map<std::string, int> count;
         for (const Made& made : faces_) ++count[made.name];
@@ -413,6 +571,47 @@ private:
             const int k = next[made.name]++;
             made.name = topo::TopologyID::fromTag(made.name).child("piece", k).tag();
         }
+    }
+
+    /// Where @p loop comes to one place more than once, the face touches itself there with nothing
+    /// of it between: puts into @p loops one for each time round instead, each with a vertex of its
+    /// own there (addVertices). False, and nothing done, where it does not.
+    bool partWhereItTouches(const std::vector<int>& loop, std::vector<std::vector<int>>& loops) {
+        std::vector<std::vector<int>> parted;
+        std::vector<int> path;
+        for (const int h : loop) {
+            const int place = originOf(halves_[at(h)]);
+            const auto before = std::find_if(
+                path.begin(), path.end(), [&](int k) { return originOf(halves_[at(k)]) == place; });
+            if (before != path.end()) {
+                parted.emplace_back(before, path.end());
+                path.erase(before, path.end());
+            }
+            path.push_back(h);
+        }
+        if (parted.empty()) return false;
+        parted.push_back(std::move(path));
+        for (std::vector<int>& round : parted) {
+            for (std::size_t k = 0; k < round.size(); ++k) {
+                link(round[k], round[(k + 1) % round.size()]);
+            }
+            loops.push_back(std::move(round));
+        }
+        return true;
+    }
+
+    /// Has @p made answer to the names of @p face too.
+    static void takeName(Made& made, const topo::Face& face) {
+        const auto take = [&](const topo::TopologyID& name) {
+            if (!name.isValid() || name.tag() == made.name ||
+                std::find(made.alsoNamed.begin(), made.alsoNamed.end(), name) !=
+                    made.alsoNamed.end()) {
+                return;
+            }
+            made.alsoNamed.push_back(name);
+        };
+        take(face.topoId);
+        for (const topo::TopologyID& name : face.alsoNamed) take(name);
     }
 
     /// The faces that hang together by their edges, set by set.
@@ -450,16 +649,13 @@ private:
         std::sort(halves.begin(), halves.end());
         std::unordered_map<int, topo::HalfEdge*> madeOf;
         for (const int h : halves) madeOf[h] = solid.allocHalfEdge();
-        addVertices(solid, halves, madeOf);
+        addVertices(part, halves, madeOf);
         for (const int h : halves) {
             const Half& half = halves_[at(h)];
             topo::HalfEdge& made = *madeOf[h];
             made.next = madeOf[half.next];
             made.prev = madeOf[half.prev];
             made.twin = madeOf[half.twin];
-            made.pcurve = half.side->course;
-            made.pcurveStart = half.from;
-            made.pcurveEnd = half.to;
             if (!half.forward) continue;
             topo::Edge* edge = solid.allocEdge();
             edge->halfEdge = &made;
@@ -469,13 +665,15 @@ private:
             edge->tolerance = toleranceOf(half.edge);
             edge->topoId = topo::TopologyID::fromTag(kMark + std::to_string(half.edge));
         }
+        for (const int h : halves) layCourse(halves_[at(h)], *madeOf[h]);
         for (const int f : faces) {
             const Made& made = faces_[at(f)];
             topo::Face* face = solid.allocFace();
             part.made[face] = f;
+            face->alsoNamed = made.alsoNamed;
             face->shell = shell;
             shell->faces.push_back(face);
-            face->exactSurface = operand_[at(made.solid)]->faces[made.face].face->exactSurface;
+            face->exactSurface = surfaceOf(made);
             face->reversed = made.reversed;
             face->topoId = topo::TopologyID::fromTag(made.name);
             for (const auto& loop : made.loops) {
@@ -493,7 +691,7 @@ private:
         for (std::size_t r = 0; r < regions_.size(); ++r) {
             const int f = faceOfRegion_[r];
             if (f >= 0 && std::binary_search(faces.begin(), faces.end(), f)) {
-                part.inside.push_back(regions_[r].region->inside);
+                if (!regions_[r].thin) part.inside.push_back(regions_[r].region->inside);
             }
         }
         laySeams(part);
@@ -502,9 +700,39 @@ private:
         return part;
     }
 
+    const std::shared_ptr<const geo::Surface>& surfaceOf(const Made& made) const {
+        return domainOf(made.sources.front()).face->exactSurface;
+    }
+
+    /// Gives @p made, which is @p half, its course on its face: the one it has, or where the face
+    /// has taken in the half's own and lies on another surface, one on that.
+    void layCourse(const Half& half, topo::HalfEdge& made) const {
+        const auto& surface = surfaceOf(faces_[at(faceOfRegion_[at(half.region)])]);
+        const topo::Face& own = faceOf(half.region);
+        if (own.exactSurface == surface) {
+            made.pcurve = half.side->course;
+            made.pcurveStart = half.from;
+            made.pcurveEnd = half.to;
+            return;
+        }
+        auto [from, to] = rangeOf(half.edge);
+        if (!half.forward) std::swap(from, to);
+        // The edge may stand off its own face, and that off the other.
+        const double most = 2.0 * reachOf(tolerance_, toleranceOf(half.edge));
+        geo::Pcurve course = courseOn(*surface, *curveOf(half.edge), from, to, tolerance_, most);
+        if (!course.problem.empty()) {
+            throw Refusal{"face " + nameOf(own) + " is flush with another whose surface its edges" +
+                          " could not be laid on: " + course.problem};
+        }
+        made.pcurve = std::move(course.curve);
+        made.pcurveStart = course.start;
+        made.pcurveEnd = course.end;
+        made.edge->tolerance = std::max(made.edge->tolerance, course.deviation);
+    }
+
     /// A vertex for each set of edges that follow one another round a place, in the order of the
     /// places. Two sets at one place, where faces share it and no edge, have one each.
-    void addVertices(topo::Solid& solid, const std::vector<int>& halves,
+    void addVertices(Part& part, const std::vector<int>& halves,
                      std::unordered_map<int, topo::HalfEdge*>& madeOf) const {
         std::vector<std::pair<int, int>> rounds;  // the place, and the first that leaves it
         std::unordered_map<int, int> seen;
@@ -525,8 +753,13 @@ private:
         }
         std::sort(rounds.begin(), rounds.end());
         std::unordered_map<int, topo::Vertex*> vertexOf;
-        for (const auto& [place, h] : rounds) {
-            topo::Vertex* vertex = solid.allocVertex();
+        for (std::size_t k = 0; k < rounds.size(); ++k) {
+            const auto& [place, h] = rounds[k];
+            topo::Vertex* vertex = part.solid->allocVertex();
+            if ((k > 0 && rounds[k - 1].first == place) ||
+                (k + 1 < rounds.size() && rounds[k + 1].first == place)) {
+                part.touching.insert(vertex);
+            }
             vertex->point = imprint_.vertices[at(place)].point;
             vertex->tolerance = imprint_.vertices[at(place)].tolerance;
             vertex->halfEdge = madeOf[h];
@@ -592,11 +825,13 @@ private:
 
     // --- Edges made whole -----------------------------------------------------------------
 
-    /// Takes away each vertex between two stretches of one curve with nothing else at it. The last
+    /// Takes away each vertex between two stretches of one curve with nothing else at it, but one
+    /// where the body touches itself, which would be told of by nothing without it. The last
     /// are looked at first, so that an edge that closes keeps the first of its vertices.
     void mend(Part& part) const {
         auto& vertices = part.solid->vertices();
         for (auto v = vertices.rbegin(); v != vertices.rend(); ++v) {
+            if (part.touching.count(&*v) != 0) continue;
             topo::HalfEdge* out = v->halfEdge;
             topo::HalfEdge* on = out->twin->next;
             if (on == out || on->twin->next != out || on->edge == out->edge) continue;
@@ -604,29 +839,38 @@ private:
         }
     }
 
-    /// Whether @p one and @p two are stretches of one section or of one edge.
-    bool ofOneEdge(const std::vector<int>& one, const std::vector<int>& two) const {
-        if (isSection(one.front()) || isSection(two.front())) {
-            return isSection(one.front()) && isSection(two.front());
-        }
-        const auto shared = [&](int s) {
-            std::vector<int> all;
-            bool first = true;
-            for (const std::vector<int>* pieces : {&one, &two}) {
-                for (const int p : *pieces) {
-                    const std::vector<int>& of = piece(p).of[at(s)];
-                    if (first) all = of;
-                    first = false;
-                    all.erase(
-                        std::remove_if(
-                            all.begin(), all.end(),
-                            [&](int e) { return std::find(of.begin(), of.end(), e) == of.end(); }),
-                        all.end());
+    /// Whether an edge of the result made of @p one and one made of @p two, which meet at a vertex
+    /// where nothing else does, were told apart by a solid: two edges of it that meet at a corner
+    /// with nothing else at it.
+    bool toldApart(const std::vector<int>& one, const std::vector<int>& two) const {
+        for (const int s : {kFirst, kSecond}) {
+            const Operand& solid = *operand_[at(s)];
+            for (const int p : one) {
+                for (const int q : two) {
+                    if (isSection(p) || isSection(q)) continue;
+                    const std::vector<int>& mine = piece(p).of[at(s)];
+                    const std::vector<int>& others = piece(q).of[at(s)];
+                    for (const int e : mine) {
+                        for (const int f : others) {
+                            if (e != f && cornerOfTwo(*solid.edges[at(e)].edge->halfEdge,
+                                                      *solid.edges[at(f)].edge->halfEdge)) {
+                                return true;
+                            }
+                        }
+                    }
                 }
             }
-            return !all.empty();
-        };
-        return shared(kFirst) || shared(kSecond);
+        }
+        return false;
+    }
+
+    /// Whether the edges of @p one and @p two have a corner that is no other edge's.
+    static bool cornerOfTwo(const topo::HalfEdge& one, const topo::HalfEdge& two) {
+        for (const topo::HalfEdge* out : {&one, static_cast<const topo::HalfEdge*>(one.twin)}) {
+            const topo::HalfEdge* next = out->twin->next;
+            if (next != out && next->edge == two.edge && next->twin->next == out) return true;
+        }
+        return false;
     }
 
     /// Where a half-edge starts and ends on its edge's curve.
@@ -660,16 +904,10 @@ private:
         }
         const double own = std::max(in.edge->tolerance, on.edge->tolerance);
         geo::Pcurve fitted =
-            geo::pcurveOn(*in.face->exactSurface, curve, from, to, reachOf(tolerance_, own));
+            courseOn(*in.face->exactSurface, curve, from, to, tolerance_, reachOf(tolerance_, own));
         if (!fitted.problem.empty()) return std::nullopt;
         return Course{std::move(fitted.curve), fitted.start, fitted.end, fitted.deviation};
     }
-
-    /// A stretch of a curve, run from @p from to @p to.
-    struct Run {
-        std::shared_ptr<const geo::Curve3> curve;
-        double from = 0.0, to = 0.0;
-    };
 
     /// The stretch @p in and then @p on make, which leaves the vertex it comes to: of the curve
     /// they are both on, or of one made of the two they are on, where each ends there. Nothing
@@ -678,19 +916,25 @@ private:
         const auto [from, middle] = runOf(in);
         const auto [start, end] = runOf(on);
         const bool up = middle > from;
-        if (up != (end > start)) return std::nullopt;
         const std::shared_ptr<const geo::Curve3>& curve = in.edge->exactCurve;
+        const double reach = reachOf(tolerance_, in.edge->tolerance, on.edge->tolerance);
+        if (curve != on.edge->exactCurve) {
+            if (auto run = goesOn({curve, from, middle, 0.0},
+                                  {on.edge->exactCurve, start, end, 0.0}, reach)) {
+                return run;
+            }
+        }
+        if (up != (end > start)) return std::nullopt;
         const geo::Interval range = curve->range();
         const double period = curve->periodic() ? range.max - range.min : 0.0;
         const double gap = start - middle;
         const double turns = period > 0.0 ? std::round(gap / period) * period : 0.0;
         if (curve == on.edge->exactCurve && std::abs(gap - turns) <= kSamePlace * period) {
-            return Run{curve, from, middle + (end - start)};
+            return Run{curve, from, middle + (end - start), 0.0};
         }
         const auto* one = dynamic_cast<const geo::IntersectionCurve*>(curve.get());
         const auto* two = dynamic_cast<const geo::IntersectionCurve*>(on.edge->exactCurve.get());
         if (one == nullptr || two == nullptr) return std::nullopt;
-        const double reach = reachOf(tolerance_, in.edge->tolerance, on.edge->tolerance);
         // The one ends where the other starts: at an end of each. The later one's parameters
         // follow the earlier one's.
         const auto isEnd = [&](const geo::Curve3& of, double t, double end_) {
@@ -704,7 +948,8 @@ private:
         const auto both = up ? geo::joined(*one, from, *two, end, reach)
                              : geo::joined(*two, end, *one, from, reach);
         if (both == nullptr) return std::nullopt;
-        return up ? Run{both, from, both->range().max} : Run{both, both->range().max, end};
+        return up ? Run{both, from, both->range().max, 0.0}
+                  : Run{both, both->range().max, end, 0.0};
     }
 
     /// Makes the edges of @p in and of @p on, which leaves the vertex it comes to, one edge, where
@@ -714,7 +959,7 @@ private:
         topo::Edge& rest = *on.edge;
         const auto one = part.of.find(&edge);
         const auto two = part.of.find(&rest);
-        if (one == part.of.end() || two == part.of.end() || !ofOneEdge(one->second, two->second)) {
+        if (one == part.of.end() || two == part.of.end() || toldApart(one->second, two->second)) {
             return;
         }
         const auto run = runOver(in, on);
@@ -753,8 +998,8 @@ private:
         edge.exactCurve = run->curve;
         edge.curveStart = forward ? first : last;
         edge.curveEnd = forward ? last : first;
-        edge.tolerance =
-            std::max({edge.tolerance, rest.tolerance, course->deviation, courseBack->deviation});
+        edge.tolerance = std::max({edge.tolerance, rest.tolerance, run->tolerance,
+                                   course->deviation, courseBack->deviation});
         one->second.insert(one->second.end(), two->second.begin(), two->second.end());
         part.of.erase(two);
         gone->alive = false;
@@ -831,37 +1076,74 @@ private:
 
     // --- Names ----------------------------------------------------------------------------
 
-    /// The original edge that all of @p pieces are stretches of, between the two faces @p between,
-    /// by its solid and its place in it; none where there is none.
-    std::optional<std::pair<int, int>> originalOf(const std::vector<int>& pieces,
-                                                  const std::array<const Made*, 2>& between) const {
-        if (isSection(pieces.front()) || between[0]->solid != between[1]->solid) {
-            return std::nullopt;
-        }
-        const int s = between[0]->solid;
-        const Operand& solid = *operand_[at(s)];
-        for (const int e : piece(pieces.front()).of[at(s)]) {
-            const topo::HalfEdge& h = *solid.edges[at(e)].edge->halfEdge;
-            const topo::Face* one = solid.faces[between[0]->face].face;
-            const topo::Face* two = solid.faces[between[1]->face].face;
-            const bool same =
-                (h.face == one && h.twin->face == two) || (h.face == two && h.twin->face == one);
-            if (same && std::all_of(pieces.begin(), pieces.end(), [&](int p) {
-                    const std::vector<int>& of = piece(p).of[at(s)];
-                    return std::find(of.begin(), of.end(), e) != of.end();
-                })) {
-                return std::make_pair(s, e);
+    /// The name of a face or an edge of the result, and those of the ones it was put together from.
+    struct Joint {
+        std::string* name = nullptr;
+        std::vector<std::string> of;
+    };
+
+    /// Gives what was put together from pieces of one face, or edge, that face's own name again,
+    /// where no other piece of it is left.
+    static void nameWhole(std::vector<Joint>& all) {
+        const auto isOf = [](const std::string& name, const std::string& whole) {
+            static constexpr std::string_view kPiece = "/piece:";
+            return name.compare(0, whole.size(), whole) == 0 &&
+                   (name.size() == whole.size() ||
+                    name.compare(whole.size(), kPiece.size(), kPiece) == 0);
+        };
+        for (Joint& joint : all) {
+            for (std::string whole = wholeOf(*joint.name); !whole.empty(); whole = wholeOf(whole)) {
+                const bool together =
+                    std::any_of(joint.of.begin(), joint.of.end(), [&](const std::string& name) {
+                        return isOf(name, whole) && !isOf(name, *joint.name);
+                    });
+                if (!together || std::any_of(all.begin(), all.end(), [&](const Joint& other) {
+                        return &other != &joint && isOf(*other.name, whole);
+                    })) {
+                    break;
+                }
+                *joint.name = whole;
             }
         }
-        return std::nullopt;
+    }
+
+    /// The edges of the solids that part the two faces @p between and that some of @p pieces are
+    /// stretches of: each by its solid and its place in it, the first solid's first.
+    std::set<std::pair<int, int>> originalsOf(const std::vector<int>& pieces,
+                                              const std::array<const Made*, 2>& between) const {
+        std::set<std::pair<int, int>> found;
+        for (const int p : pieces) {
+            if (isSection(p)) continue;
+            for (const int s : {kFirst, kSecond}) {
+                const Operand& solid = *operand_[at(s)];
+                const auto isPartOf = [&](const Made* made, const topo::Face* face) {
+                    return std::any_of(
+                        made->sources.begin(), made->sources.end(), [&](const Source& source) {
+                            return source.first == s && solid.faces[source.second].face == face;
+                        });
+                };
+                for (const int e : piece(p).of[at(s)]) {
+                    const topo::Face* one = solid.edges[at(e)].edge->halfEdge->face;
+                    const topo::Face* two = solid.edges[at(e)].edge->halfEdge->twin->face;
+                    if (!(isPartOf(between[0], one) && isPartOf(between[1], two)) &&
+                        !(isPartOf(between[0], two) && isPartOf(between[1], one))) {
+                        continue;
+                    }
+                    found.emplace(s, e);
+                }
+            }
+        }
+        return found;
     }
 
     void nameEdges() {
         struct Named {
             topo::Edge* edge = nullptr;
             std::pair<double, double> place;
+            std::string name;
+            std::vector<std::string> of;
         };
-        std::map<std::string, std::vector<Named>> of;
+        std::vector<Named> all;
         for (Part& part : parts_) {
             for (topo::Edge& edge : part.solid->edges()) {
                 const auto pieces = part.of.find(&edge);
@@ -874,20 +1156,31 @@ private:
                 edge.topoId = {};
                 Named named;
                 named.edge = &edge;
-                std::string name;
-                if (const auto original = originalOf(pieces->second, between)) {
-                    const auto& [s, e] = *original;
-                    const auto& all = imprint_.piecesOf[at(s)][at(e)];
-                    std::size_t first = all.size();
+                const auto originals = originalsOf(pieces->second, between);
+                // One of the second solid's between two faces that go by the first one's names now,
+                // and so by theirs too.
+                const auto isFirsts = [](const Made* made) {
+                    return made->sources.front().first == kFirst;
+                };
+                const bool renamed = !originals.empty() && originals.begin()->first != kFirst &&
+                                     std::all_of(between.begin(), between.end(), isFirsts);
+                if (!originals.empty() && !renamed) {
+                    const auto& [s, e] = *originals.begin();
+                    const auto& stretches = imprint_.piecesOf[at(s)][at(e)];
+                    std::size_t first = stretches.size();
                     for (const int p : pieces->second) {
-                        const auto found = std::find(all.begin(), all.end(), p);
-                        first = std::min(first, static_cast<std::size_t>(found - all.begin()));
+                        const auto found = std::find(stretches.begin(), stretches.end(), p);
+                        first =
+                            std::min(first, static_cast<std::size_t>(found - stretches.begin()));
                     }
                     named.place = {static_cast<double>(first), 0.0};
-                    name = operand_[at(s)]->edges[at(e)].edge->topoId.tag();
+                    named.name = operand_[at(s)]->edges[at(e)].edge->topoId.tag();
+                    for (const auto& [solid, place] : originals) {
+                        named.of.push_back(
+                            operand_[at(solid)]->edges[at(place)].edge->topoId.tag());
+                    }
                 } else {
-                    const FaceDomain& face =
-                        operand_[at(between[0]->solid)]->faces[between[0]->face];
+                    const FaceDomain& face = domainOf(between[0]->sources.front());
                     const geo::Surface& surface = *face.face->exactSurface;
                     const Vec2 uv = surface.invert(
                         edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd)));
@@ -895,12 +1188,18 @@ private:
                         face, {intoWindow(uv.x, face.box.u.min, topo::uPeriod(surface)),
                                intoWindow(uv.y, face.box.v.min, topo::vPeriod(surface))});
                 }
-                if (name.empty() && one->topoId.isValid() && two->topoId.isValid()) {
-                    name = edgeNameBetween(one->topoId.tag(), two->topoId.tag());
+                if (named.name.empty() && one->topoId.isValid() && two->topoId.isValid()) {
+                    named.name = edgeNameBetween(one->topoId.tag(), two->topoId.tag());
                 }
-                if (!name.empty()) of[name].push_back(named);
+                if (!named.name.empty()) all.push_back(std::move(named));
             }
         }
+        std::vector<Joint> joints;
+        joints.reserve(all.size());
+        for (Named& named : all) joints.push_back({&named.name, std::move(named.of)});
+        nameWhole(joints);
+        std::map<std::string, std::vector<Named>> of;
+        for (Named& named : all) of[named.name].push_back(named);
         for (auto& [name, edges] : of) {
             std::stable_sort(edges.begin(), edges.end(),
                              [](const Named& a, const Named& b) { return a.place < b.place; });
@@ -953,11 +1252,20 @@ private:
 
     bool holdsCavity(const Operand& body, const Part& cavity) const {
         if (!body.problem.empty()) throw Refusal{body.problem};
-        for (const Vec3& p : cavity.inside) {
+        // One that touches the body there may lie on either side of it.
+        const auto side = [&](const Vec3& p) -> std::optional<bool> {
             const Probed probed = pointInSolid(body, p, tolerance_);
-            // One that touches the body there may lie on either side of it.
-            if (probed.problem.empty() && probed.where != Where::On) {
-                return probed.where == Where::Inside;
+            if (!probed.problem.empty() || probed.where == Where::On) return std::nullopt;
+            return probed.where == Where::Inside;
+        };
+        for (const Vec3& p : cavity.inside) {
+            if (const auto within = side(p)) return *within;
+        }
+        // It may touch it all along a curve through those, as a ball does the pipe it fits.
+        const Operand own = prepare(*cavity.solid, tolerance_);
+        for (const FaceDomain& face : own.faces) {
+            for (const Vec3& p : placesIn(face, tolerance_)) {
+                if (const auto within = side(p)) return *within;
             }
         }
         throw Refusal{"it could not be told which body the cavity of face " +
@@ -973,11 +1281,14 @@ private:
     math::ModelTolerance tolerance_;
     std::size_t pieces_;
 
-    std::vector<bool> kept_, reversed_, merged_;  ///< of each region
-    std::vector<std::vector<int>> firstHalf_;     ///< of each loop of each region
+    std::vector<bool> kept_, reversed_;        ///< of each region
+    std::vector<std::vector<int>> firstHalf_;  ///< of each loop of each region
     std::vector<Half> halves_;
-    Joined oneFace_{0};              ///< the regions that are one face
-    std::vector<int> faceOfRegion_;  ///< of each region kept, into faces_
+    Joined oneFace_{0};  ///< the regions that are one face
+    /// Of the first region of each face: whether it is the only one, and whether edges of it went.
+    std::vector<bool> alone_, changed_;
+    std::map<std::pair<Source, Source>, bool> isOn_;  ///< what isOn() has found
+    std::vector<int> faceOfRegion_;                   ///< of each region kept, into faces_
     std::vector<Made> faces_;
     std::vector<Part> parts_;
 };

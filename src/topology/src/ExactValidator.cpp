@@ -573,7 +573,7 @@ struct Checker {
                 if (i == 0) {
                     const bool outside = std::any_of(
                         loops[j].poly.begin(), loops[j].poly.end(), [&](const LoopSegment& seg) {
-                            return index[0]->clearly(math::Containment::Outside, seg.a);
+                            return index[0]->clearly(math::Containment::Outside, seg.a, uvTol);
                         });
                     if (outside) {
                         report(ExactIssueKind::HoleOutsideOuterLoop, &f,
@@ -583,7 +583,8 @@ struct Checker {
                     continue;
                 }
                 // Two holes that do not cross are apart or nested; the mesher needs them apart.
-                if (inside(loops[j].poly, *index[i]) || inside(loops[i].poly, *index[j])) {
+                if (inside(loops[j].poly, *index[i], uvTol) ||
+                    inside(loops[i].poly, *index[j], uvTol)) {
                     report(ExactIssueKind::HoleInsideHole, &f, loops[j].wire->halfEdge->edge,
                            "inner loops " + std::to_string(i - 1) + " and " +
                                std::to_string(j - 1) + " lie one inside the other");
@@ -593,10 +594,11 @@ struct Checker {
     }
 
     /// True when a sample of @p loop lies clearly inside @p around (beyond each of its chords'
-    /// sag): for loops that do not cross, the whole of @p loop is then inside.
-    static bool inside(const LoopPolygon& loop, detail::LoopIndex& around) {
+    /// sag and the tolerance): for loops that do not cross, the whole of @p loop is then inside.
+    static bool inside(const LoopPolygon& loop, detail::LoopIndex& around,
+                       const detail::UvTolerance& tolerance) {
         return std::any_of(loop.begin(), loop.end(), [&](const LoopSegment& seg) {
-            return around.clearly(math::Containment::Inside, seg.a);
+            return around.clearly(math::Containment::Inside, seg.a, tolerance);
         });
     }
 };

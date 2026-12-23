@@ -730,7 +730,8 @@ private:
                 LyingOn lying;
                 lying.solid = other;
                 lying.face = a.face;
-                lying.course = geo::pcurveOn(surface, *piece.curve, piece.t0, piece.t1, reach);
+                lying.course =
+                    courseOn(surface, *piece.curve, piece.t0, piece.t1, tolerance_, reach);
                 if (!lying.course.problem.empty()) {
                     throw Refusal{edgeName(a.solid, a.edge) + " has no course on " +
                                   faceName(other, a.face) + ": " + lying.course.problem};

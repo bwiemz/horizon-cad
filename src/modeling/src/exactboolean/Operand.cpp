@@ -25,6 +25,9 @@ using math::Vec3;
 
 namespace {
 
+/// How near a fitted course keeps to its curve, in tolerances: as the intersection library's do.
+constexpr double kCourseFit = 0.1;
+
 /// The most half-edges one loop is followed for.
 constexpr std::size_t kMostHalfEdges = 1'000'000;
 
@@ -254,6 +257,11 @@ Nearest nearestOn(const geo::Curve3& curve, double lo, double hi, const Vec3& po
 double reachOf(const math::ModelTolerance& tolerance, double own, double other) {
     return tolerance.linear + std::max(0.0, own - tolerance.linear) +
            std::max(0.0, other - tolerance.linear);
+}
+
+geo::Pcurve courseOn(const geo::Surface& surface, const geo::Curve3& curve, double from, double to,
+                     const math::ModelTolerance& tolerance, double reach) {
+    return geo::pcurveOn(surface, curve, from, to, kCourseFit * tolerance.linear, reach);
 }
 
 double intoWindow(double x, double from, double period) {

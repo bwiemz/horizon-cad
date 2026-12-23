@@ -44,6 +44,15 @@ using topo::Wire;
 
 namespace {
 
+/// Names @p facet the @p k-th of @p face's, and by each other name the face answers to.
+void nameFacet(SolidSewer::InputFace& facet, const Face& face, std::size_t k) {
+    const std::string suffix = "/facet:" + std::to_string(k);
+    facet.topoId = topo::TopologyID::fromTag(face.topoId.tag() + suffix);
+    for (const topo::TopologyID& name : face.alsoNamed) {
+        facet.alsoNamed.push_back(topo::TopologyID::fromTag(name.tag() + suffix));
+    }
+}
+
 using UV = std::pair<double, double>;
 using Key = std::tuple<double, double, double>;
 
@@ -1809,8 +1818,7 @@ bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const
             for (size_t k = 0; k < facets.size(); ++k) {
                 SolidSewer::InputFace f;
                 f.points = std::move(facets[k]);
-                f.topoId =
-                    topo::TopologyID::fromTag(face.topoId.tag() + "/facet:" + std::to_string(k));
+                nameFacet(f, face, k);
                 f.analyticSurface = surface;
                 faces.push_back(std::move(f));
             }
@@ -1865,13 +1873,13 @@ bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const
     f.points = polygon(outer);
     for (const auto& loop : inner) f.holes.push_back(polygon(loop));
     f.topoId = face.topoId;
+    f.alsoNamed = face.alsoNamed;
     if (!curved) {
         if (auto facets = offPlaneFacets(f.points, f.holes, size)) {
             for (std::size_t k = 0; k < facets->size(); ++k) {
                 SolidSewer::InputFace facet;
                 facet.points = std::move((*facets)[k]);
-                facet.topoId =
-                    topo::TopologyID::fromTag(face.topoId.tag() + "/facet:" + std::to_string(k));
+                nameFacet(facet, face, k);
                 faces.push_back(std::move(facet));
             }
             return true;
@@ -2454,6 +2462,7 @@ std::unique_ptr<topo::Solid> flatCopy(const topo::Solid& exact) {
         if (!face.alive) continue;
         Face* f = solid->allocFace();
         f->topoId = face.topoId;
+        f->alsoNamed = face.alsoNamed;
         faceOf[face.id] = faces.size();
         faces.emplace_back(&face, f);
         outline.clear();
@@ -2893,6 +2902,7 @@ FacetedSolid facetExact(const topo::Solid& exact, const FacetResolution& resolut
             f.points = polygon(face.outerLoop);
             for (const Wire* w : face.innerLoops) f.holes.push_back(polygon(w));
             f.topoId = face.topoId;
+            f.alsoNamed = face.alsoNamed;
             faces.push_back(std::move(f));
             continue;
         }
@@ -3058,10 +3068,12 @@ FacetedSolid facetExact(const topo::Solid& exact, const FacetResolution& resolut
             SolidSewer::InputFace f;
             f.points = std::move(facets[k]);
             if (face.reversed) std::reverse(f.points.begin(), f.points.end());
-            f.topoId =
-                facets.size() == 1
-                    ? face.topoId
-                    : topo::TopologyID::fromTag(face.topoId.tag() + "/facet:" + std::to_string(k));
+            if (facets.size() > 1) {
+                nameFacet(f, face, k);
+            } else {
+                f.topoId = face.topoId;
+                f.alsoNamed = face.alsoNamed;
+            }
             f.analyticSurface = ideal;
             faces.push_back(std::move(f));
         }

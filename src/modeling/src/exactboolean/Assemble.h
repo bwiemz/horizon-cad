@@ -30,16 +30,24 @@ struct Assembled {
 /// @p two and lie where @p classified has them. Nothing throws.
 ///
 /// - **Faces.** Each region the operation keeps is a face with its source's name, surface and
-///   sense; one of the second solid's that is kept inside the first in a cut is turned over. An
-///   edge with parts of one face on both its sides goes, and they are one face. A face in several
-///   parts has them named `<face>/piece:<k>`, in placeInOrder's order.
+///   sense; one of the second solid's that is kept inside the first in a cut is turned over. Of
+///   two in one place, one is kept where the solids are on the same side of them (none in a cut),
+///   and none where they are on either side (the first solid's in a cut).
+/// - **Flush faces.** An edge with parts of one surface on both its sides, the same way round,
+///   goes, and they are one face, by the name of the first solid's. It takes the names of the
+///   others too (topo::Face::alsoNamed).
+/// - **Loops** that touch themselves or one another at a point are apart there, each with a vertex
+///   of its own.
+/// - **Names of faces.** A face in several parts has them named `<face>/piece:<k>`, in
+///   placeInOrder's order. One put together from the last pieces of a face has that face's name.
 /// - **Edges.** Where more than two of the faces kept meet at an edge, each is joined to the next
 ///   round it through its own material. A vertex between two stretches of one curve with nothing
 ///   else at it goes. Faces that share a vertex and no edge there each have their own.
 /// - **Seams.** A face that winds round its surface, or has nothing round it, is given a seam
 ///   (model::insertSeams).
 /// - **Names of edges.** What is left of an edge between the two faces it was between keeps its
-///   name; any other is named after its two faces (edgeNameBetween). Several of one name are
+///   name, unless both go by the first solid's names and it is the second's; any other is named
+///   after its two faces (edgeNameBetween). Several of one name are
 ///   `<edge>/piece:<k>`: in order along the edge they were, or, new ones, by placeInOrder on the
 ///   face whose name comes first.
 /// - **Bodies.** Each connected set of faces is a shell. One whose faces face into it is a cavity

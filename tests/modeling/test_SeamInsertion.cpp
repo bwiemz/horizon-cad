@@ -883,12 +883,17 @@ TEST(SeamInsertion, ATorusBandWindingBothWaysGetsTwoSeams) {
     const auto solid = helicalTorusBands();
     ASSERT_NE(solid, nullptr);
     EXPECT_NE(firstIssue(*solid), "") << "no band is exact without its seams";
+    // The other name each band goes by, both its pieces keep.
+    for (auto& f : solid->faces())
+        f.alsoNamed = {topo::TopologyID::fromTag(f.topoId.tag() + "/too")};
     EXPECT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
 
     std::vector<std::string> faces;
     for (const auto& f : solid->faces()) {
         if (f.alive) faces.push_back(f.topoId.tag());
         EXPECT_TRUE(seamsOf(f).empty()) << f.topoId.tag() << ": its seams lie between its pieces";
+        ASSERT_EQ(f.alsoNamed.size(), 1U);
+        EXPECT_EQ(f.topoId.tag().rfind(f.alsoNamed[0].tag().substr(0, 14), 0), 0U);
     }
     std::sort(faces.begin(), faces.end());
     EXPECT_EQ(faces,

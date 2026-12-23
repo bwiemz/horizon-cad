@@ -456,6 +456,24 @@ The fourth is a face whose loop touches itself at a point, which the validator p
 - [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
 - [ ] **Step 5: Commit:** `feat(kernel): exact Booleans of solids with coincident faces`.
 
+**As built.**
+
+- **The strip under two tolerances.** A part of the result thinner than can be told is not drawn together into one edge, as the plan had it: the operation is refused, naming the face. Within one tolerance two solids are flush, and from about five on they are not. Between those about two operations in three still go through. None is wrong, in 18 kinds of pair, 3 operations, 5 frames and offsets of 0 to 1,000 tolerances (`OffByAFewTolerances`, `AStripUnderTwoTolerances`).
+- **Names.** Besides `alsoNamed`: a face put together from the last pieces of one face has that face's own name again, and so has an edge. A slot filled again leaves the part as it was, name for name.
+- **Touching loops** are parted in `assemble`, not in `split`. The exact validator now tells loops that touch from loops that cross by the order in which they stand round the place, on circles that grow from it, where it went by the chords they are sampled with. A hole may touch its face's outer loop. The two sides of a corner of no width may lie across one another there, by rounding.
+- **Seams** keep clear of the places where loops touch, where there is any other line for them.
+- **Copies** keep `alsoNamed`: patterns and mirror images, facets (`<name>/facet:<k>`), and, for the faceted features still to come after, fillets and chamfers.
+
+Found and fixed on the way:
+
+- `pcurveOn` was asked for no better than the tolerance an edge already stood off by, so a curve laid out a second time on a face went farther from it each time. `courseOn` asks for a tenth of the resolution, whatever the curve stands off.
+- The intersection library cut a line at a face's box by the middle of each stretch alone. One that ran a tolerance or two past a corner, or left slowly beside an edge, was kept whole and then refused by its own check ("its pcurve leaves the box"), so that two boxes half a tolerance from flush in two directions were refused in a tilted frame.
+- Of two lines that would do as well for a seam, rounding chose. The body was the same, but the seam split one edge or the other, and with it the names went: a part made on another machine could have lost what was picked on it. The tests that move the last digits now compare every name too (`TheLastDigitDecidesNothing`).
+
+On the grid of whole sizes (`gridSolid`, `gridRound`), where a quarter of the operations on boxes and rods had been refused, none of 9,600 is. With cones, balls and rings about one in forty still is, all of them on a ball's face at its pole or beside it (Task 7). One more pair is right but cannot be measured there, as in Task 5 (seed 1173; Task 9).
+
+A gap in the exact validator, older than this stage, came up as well: two arcs that cross by less than their sampling's sag are not seen to cross, nor are some deeper ones whose crossing falls beside a sample. It is mended next, by itself.
+
 ---
 
 ### Task 7: Poles and apexes

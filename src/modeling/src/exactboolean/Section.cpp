@@ -356,7 +356,7 @@ private:
         }
         if (off <= kCourseSlack * tolerance_.linear) return part;
         const double reach = reachOf(tolerance_, branch.tolerance);
-        geo::Pcurve fitted = geo::pcurveOn(surface, *branch.curve, s.t0, s.t1, reach);
+        geo::Pcurve fitted = courseOn(surface, *branch.curve, s.t0, s.t1, tolerance_, reach);
         if (!fitted.problem.empty()) {
             throw Refusal{"the curve where " + bothNames(f, g) +
                           " cross has no course on one of them: " + fitted.problem};

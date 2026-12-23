@@ -618,6 +618,10 @@ void cloneInto(Solid& dst, const Solid& src, const Mat4& xform, int instanceInde
     for (const Face* f : faces) {
         Face* nf = dst.allocFace();
         nf->topoId = instanceId(f->topoId, instanceIndex);
+        nf->alsoNamed.reserve(f->alsoNamed.size());
+        for (const auto& name : f->alsoNamed) {
+            nf->alsoNamed.push_back(instanceId(name, instanceIndex));
+        }
         if (f->surface) nf->surface = moveSurface(*f->surface);
         // Each instance of a faceted boss must still resolve to its own
         // cylinder, so the ideal is carried and moved with the facets.
