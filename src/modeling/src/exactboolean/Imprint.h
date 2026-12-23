@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Operand.h"
+#include "Places.h"
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/math/ModelTolerance.h"
@@ -20,14 +21,6 @@ namespace hz::model::exact {
 /// The two solids of a Boolean, by number.
 inline constexpr int kFirst = 0;
 inline constexpr int kSecond = 1;
-
-/// One place, whatever meets there.
-struct SharedVertex {
-    math::Vec3 point;
-    /// The farthest it stands from an edge or a face it is on, and no less than the tolerance of
-    /// any corner it stands for. At or below the model's resolution, that is what holds.
-    double tolerance = 0.0;
-};
 
 /// A face of the other solid that an edge piece runs along, inside it.
 struct LyingOn {
@@ -51,7 +44,7 @@ struct EdgePiece {
 /// Both solids' corners and edges, cut where they meet the other.
 struct Imprint {
     /// First every corner of the first solid, then of the second (corners in one place once),
-    /// then the new places in the order they were found.
+    /// then the places given, then the new ones in the order they were found.
     std::vector<SharedVertex> vertices;
     std::vector<EdgePiece> pieces;
     /// Each operand's corners as shared vertices, by their places in its vertices.
@@ -76,10 +69,16 @@ struct Imprint {
 /// too slight to tell where. Edges that run together share their pieces, from one solid and the
 /// other; a piece that runs along the inside of a face says so.
 ///
+/// @p also names places the two are known to meet at that their edges do not say: where the curve
+/// in which two faces cross comes to an edge which, touching the other face or all but following
+/// the curve, met it a little way off. Each is a vertex on whatever is there, and where an edge met
+/// a face beside one that is the same meeting.
+///
 /// Refused, with the reason: an edge whose two corners are in one place though it leads away and
 /// back, or is shorter than the tolerance; an edge that runs within the tolerance of a face and
 /// of its border, but not of the border's own edge; a place whose tolerance would grow past what a
 /// solid's may (topo::ToleranceGrowth); and whatever the intersection library refuses.
-Imprint imprint(const Operand& a, const Operand& b, const math::ModelTolerance& tolerance);
+Imprint imprint(const Operand& a, const Operand& b, const math::ModelTolerance& tolerance,
+                const std::vector<math::Vec3>& also = {});
 
 }  // namespace hz::model::exact

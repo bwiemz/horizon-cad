@@ -200,33 +200,6 @@ void expectComplete(const Imprinted& got) {
     }
 }
 
-/// A box or a pin on a grid: every size and place a whole number of @p unit in the frame @p f, the
-/// whole of it moved by @p by.
-SolidPtr gridSolid(std::mt19937& rng, const hz::geo::Frame& f = {}, double unit = 1.0,
-                   const Vec3& by = {}) {
-    const auto whole = [&](int lo, int hi) {
-        return unit * static_cast<double>(
-                          lo + static_cast<int>(rng() % static_cast<unsigned long>(hi - lo + 1)));
-    };
-    const double x = whole(0, 4);
-    const double y = whole(0, 4);
-    const double z = whole(0, 4);
-    const double a = whole(1, 4);
-    const double b = whole(1, 4);
-    const double c = whole(1, 4);
-    const std::array<Vec3, 3> axes = {f.x, f.y, f.z};
-    const Vec3 foot = f.origin + f.x * x + f.y * y + f.z * z + by;
-    if (rng() % 2 == 0) {
-        hz::geo::Frame placed = f;
-        placed.origin = foot;
-        return exact::makeBox(placed, a, b, c);
-    }
-    const std::size_t up = rng() % 3;
-    const std::size_t seam = (up + 1 + rng() % 2) % 3;
-    const Vec3 toSeam = rng() % 2 == 0 ? axes[seam] : axes[seam] * -1.0;
-    return rod(foot, foot + axes[up] * c, a, toSeam);
-}
-
 }  // namespace
 
 TEST(ExactBooleanImprint, TwoBoxesCornerThroughCorner) {

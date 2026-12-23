@@ -7,13 +7,13 @@
 #include <optional>
 #include <utility>
 
+#include "Places.h"
 #include "Probe.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/RTree.h"
 #include "horizon/math/Vec2.h"
-#include "horizon/topology/ExactTolerance.h"
 
 namespace hz::model::exact {
 
@@ -46,11 +46,6 @@ struct Along {
 /// How many places along a stretch are looked at to tell whether it keeps close to something.
 constexpr int kStretchSamples = 7;
 
-/// Thrown out of the search with what stopped it; imprint() catches it.
-struct Refusal {
-    std::string why;
-};
-
 std::size_t at(int i) {
     return static_cast<std::size_t>(i);
 }
@@ -58,18 +53,21 @@ std::size_t at(int i) {
 class Imprinter {
 public:
     Imprinter(const Operand& a, const Operand& b, const math::ModelTolerance& tolerance,
-              Imprint& out)
+              const std::vector<Vec3>& also, Imprint& out)
         : operand_{&a, &b},
           tolerance_(tolerance),
-          growth_(topo::exactExtent(std::vector<const topo::Solid*>{a.solid, b.solid})),
-          out_(out) {}
+          also_(also),
+          out_(out),
+          places_(out.vertices, a, b, tolerance) {}
 
     void run() {
         joinCorners();
         cornersOnEdges();
+        givenPlaces();
         edgesWithEdges();
         cornersInFaces();
         edgesWithFaces();
+        aroundGivenPlaces();
         cutEdges();
         shareEdges();
         layAlongFaces();
@@ -86,47 +84,6 @@ private:
     std::string faceName(int s, std::size_t f) const { return "face " + nameOf(*face(s, f).face); }
 
     // --- Vertices -------------------------------------------------------------------------
-
-    int addVertex(const Vec3& point, double tolerance) {
-        if (!isFinite(point)) throw Refusal{"a place where they meet is not finite"};
-        const int made = static_cast<int>(out_.vertices.size());
-        out_.vertices.push_back({point, tolerance});
-        BoundingBox box;
-        box.expand(point);
-        near_.insert(made, box);
-        widest_ = std::max(widest_, tolerance);
-        return made;
-    }
-
-    /// Grows vertex @p v to reach @p distance.
-    void grow(int v, double distance) {
-        SharedVertex& vertex = out_.vertices[at(v)];
-        if (distance <= vertex.tolerance) return;
-        if (distance > tolerance_.linear && distance > growth_.limit) {
-            throw Refusal{"what meets near " + placeOf(vertex.point) +
-                          " stands too far apart to be one corner"};
-        }
-        vertex.tolerance = distance;
-        widest_ = std::max(widest_, distance);
-    }
-
-    /// The shared vertex nearest @p point within reach of it and @p own; -1 where there is none.
-    int vertexNear(const Vec3& point, double own) const {
-        BoundingBox box;
-        box.expand(point);
-        int nearest = -1;
-        double least = 0.0;
-        for (const int v : near_.query(grown(box, reachOf(tolerance_, own, widest_)))) {
-            const SharedVertex& vertex = out_.vertices[at(v)];
-            const double distance = (vertex.point - point).length();
-            if (distance > reachOf(tolerance_, own, vertex.tolerance)) continue;
-            if (nearest < 0 || distance < least || (distance == least && v < nearest)) {
-                nearest = v;
-                least = distance;
-            }
-        }
-        return nearest;
-    }
 
     /// Every corner of both solids as a shared vertex, those in one place as one.
     void joinCorners() {
@@ -171,11 +128,12 @@ private:
             for (std::size_t k = 0; k < solid(s).vertices.size(); ++k, ++next) {
                 const topo::Vertex& v = *corners[next];
                 const std::size_t first = at(find(static_cast<int>(next)));
-                if (made[first] < 0) made[first] = addVertex(v.point, v.tolerance);
+                if (made[first] < 0) made[first] = places_.add(v.point, v.tolerance);
                 const int shared = made[first];
                 if (first != next) {
                     const double apart = (v.point - out_.vertices[at(shared)].point).length();
-                    grow(shared, apart + (v.tolerance > tolerance_.linear ? v.tolerance : 0.0));
+                    places_.grow(shared,
+                                 apart + (v.tolerance > tolerance_.linear ? v.tolerance : 0.0));
                 }
                 out_.vertexOf[at(s)].push_back(shared);
             }
@@ -204,8 +162,8 @@ private:
                                   placeOf(out_.vertices[at(lo)].point)};
                 }
                 marks_[at(s)][e] = {{domain.lo, lo}, {domain.hi, hi}};
-                grow(lo, distanceAt(domain, domain.lo, lo));
-                grow(hi, distanceAt(domain, domain.hi, hi));
+                places_.grow(lo, distanceAt(domain, domain.lo, lo));
+                places_.grow(hi, distanceAt(domain, domain.hi, hi));
             }
         }
     }
@@ -247,7 +205,7 @@ private:
     /// Puts vertex @p v on edge @p e of solid @p s at @p t, where it is not there already.
     void mark(int s, int e, double t, int v) {
         if (markedNear(s, e, t, v)) return;
-        grow(v, distanceAt(edge(s, e), t, v));
+        places_.grow(v, distanceAt(edge(s, e), t, v));
         marks_[at(s)][at(e)].push_back({t, v});
     }
 
@@ -269,21 +227,124 @@ private:
 
     void cornersOnEdges() {
         for (const int s : {kFirst, kSecond}) {
-            const int other = 1 - s;
-            eachCornerOf(s, [&](int v) {
-                BoundingBox box;
-                box.expand(out_.vertices[at(v)].point);
-                for (const std::size_t e : nearEdges(other, box, out_.vertices[at(v)].tolerance)) {
-                    const EdgeDomain& domain = solid(other).edges[e];
-                    const Nearest nearest =
-                        nearestOn(curve(domain), domain.lo, domain.hi, out_.vertices[at(v)].point);
-                    if (nearest.distance <= reachOf(tolerance_, domain.edge->tolerance,
-                                                    out_.vertices[at(v)].tolerance)) {
-                        mark(other, static_cast<int>(e), nearest.t, v);
-                    }
-                }
-            });
+            eachCornerOf(s, [&](int v) { putOnEdges(1 - s, v); });
         }
+    }
+
+    /// Vertex @p v on every edge of solid @p s it is at.
+    void putOnEdges(int s, int v) {
+        BoundingBox box;
+        box.expand(out_.vertices[at(v)].point);
+        for (const std::size_t e : nearEdges(s, box, out_.vertices[at(v)].tolerance)) {
+            const EdgeDomain& domain = solid(s).edges[e];
+            const Nearest nearest =
+                nearestOn(curve(domain), domain.lo, domain.hi, out_.vertices[at(v)].point);
+            if (nearest.distance <=
+                reachOf(tolerance_, domain.edge->tolerance, out_.vertices[at(v)].tolerance)) {
+                mark(s, static_cast<int>(e), nearest.t, v);
+            }
+        }
+    }
+
+    /// Vertex @p v in every face of solid @p s it is at, where it is on no edge of that.
+    void putInFaces(int s, int v) {
+        const Vec3 point = out_.vertices[at(v)].point;
+        BoundingBox box;
+        box.expand(point);
+        for (const std::size_t f : nearFaces(s, box, out_.vertices[at(v)].tolerance)) {
+            if (isOnEdgeOf(s, f, v)) continue;
+            Vec2 uv;
+            const double off = offSurface(face(s, f), point, uv);
+            const double own = out_.vertices[at(v)].tolerance;
+            if (off > reachOf(tolerance_, own)) continue;
+            settle(s, f, v, uv, off);
+        }
+    }
+
+    /// The places the caller knows of, before any that the edges would make beside them.
+    void givenPlaces() {
+        for (const Vec3& point : also_) {
+            int v = places_.near(point, 0.0);
+            if (v < 0) v = places_.add(point, 0.0);
+            for (const int s : {kFirst, kSecond}) {
+                putOnEdges(s, v);
+                putInFaces(s, v);
+            }
+            given_.push_back(v);
+        }
+    }
+
+    /// An edge that keeps to a face of the other solid, or to an edge of it, from a given place to
+    /// the next vertex the two share runs along it there. The two alone say only that they touch,
+    /// at one place.
+    void aroundGivenPlaces() {
+        if (given_.empty()) return;
+        for (const int s : {kFirst, kSecond}) {
+            for (std::size_t e = 0; e < solid(s).edges.size(); ++e) {
+                const std::vector<Mark> marks = inOrder(s, e);
+                for (std::size_t k = 0; k + 1 < marks.size(); ++k) {
+                    if (!isGiven(marks[k].vertex) && !isGiven(marks[k + 1].vertex)) continue;
+                    if (s == kFirst) runsWithEdges(static_cast<int>(e), marks[k], marks[k + 1]);
+                    runsAlongFaces(s, static_cast<int>(e), marks[k], marks[k + 1]);
+                }
+            }
+        }
+    }
+
+    std::vector<Mark> inOrder(int s, std::size_t e) const {
+        std::vector<Mark> marks = marks_[at(s)][e];
+        std::stable_sort(marks.begin(), marks.end(),
+                         [](const Mark& x, const Mark& y) { return x.t < y.t; });
+        return marks;
+    }
+
+    /// Edge @p a of the first solid between two of its marks, against the second's edges.
+    void runsWithEdges(int a, const Mark& from, const Mark& to) {
+        const EdgeDomain& ea = edge(kFirst, a);
+        for (const std::size_t b : nearEdges(kSecond, ea.bounds, 0.0)) {
+            const EdgeDomain& eb = solid(kSecond).edges[b];
+            const std::vector<Mark> marks = inOrder(kSecond, b);
+            for (std::size_t k = 0; k + 1 < marks.size(); ++k) {
+                const int lo = marks[k].vertex;
+                const int hi = marks[k + 1].vertex;
+                if (!(lo == from.vertex && hi == to.vertex) &&
+                    !(lo == to.vertex && hi == from.vertex)) {
+                    continue;
+                }
+                const geo::Interval onB{marks[k].t, marks[k + 1].t};
+                if (keepsNear(ea, from.t, to.t,
+                              reachOf(tolerance_, ea.edge->tolerance, eb.edge->tolerance),
+                              [&](const Vec3& p) {
+                                  return nearestOn(curve(eb), onB.min, onB.max, p).distance;
+                              })) {
+                    together_.push_back({a, static_cast<int>(b), {from.t, to.t}, onB});
+                }
+            }
+        }
+    }
+
+    /// Edge @p e of solid @p s between two of its marks, against the other's faces.
+    void runsAlongFaces(int s, int e, const Mark& from, const Mark& to) {
+        const int other = 1 - s;
+        const EdgeDomain& domain = edge(s, e);
+        for (const std::size_t f : nearFaces(other, domain.bounds, 0.0)) {
+            if (isIn(other, f, from.vertex) && isIn(other, f, to.vertex) &&
+                keepsNear(domain, from.t, to.t, reachOf(tolerance_, domain.edge->tolerance),
+                          [&](const Vec3& p) {
+                              Vec2 unused;
+                              return offSurface(face(other, f), p, unused);
+                          })) {
+                along_.push_back({s, e, f, {from.t, to.t}});
+            }
+        }
+    }
+
+    bool isGiven(int v) const { return std::find(given_.begin(), given_.end(), v) != given_.end(); }
+
+    /// Whether vertex @p v is in face @p f of solid @p s, or on an edge of it.
+    bool isIn(int s, std::size_t f, int v) const {
+        const std::vector<int>& inside = insideOf_[at(s)][f];
+        return std::find(inside.begin(), inside.end(), v) != inside.end() || isOnEdgeOf(s, f, v);
     }
 
     std::vector<std::size_t> nearEdges(int s, const BoundingBox& box, double own) const {
@@ -353,8 +414,8 @@ private:
             }
         }
         const double own = std::max(ea.edge->tolerance, eb.edge->tolerance);
-        int v = vertexNear(point, own);
-        if (v < 0) v = addVertex(point, 0.0);
+        int v = places_.near(point, own);
+        if (v < 0) v = places_.add(point, 0.0);
         mark(kFirst, a, ta, v);
         mark(kSecond, b, tb, v);
     }
@@ -384,20 +445,7 @@ private:
 
     void cornersInFaces() {
         for (const int s : {kFirst, kSecond}) {
-            const int other = 1 - s;
-            eachCornerOf(s, [&](int v) {
-                const Vec3 point = out_.vertices[at(v)].point;
-                BoundingBox box;
-                box.expand(point);
-                for (const std::size_t f : nearFaces(other, box, out_.vertices[at(v)].tolerance)) {
-                    if (isOnEdgeOf(other, f, v)) continue;
-                    Vec2 uv;
-                    const double off = offSurface(face(other, f), point, uv);
-                    const double own = out_.vertices[at(v)].tolerance;
-                    if (off > reachOf(tolerance_, own)) continue;
-                    settle(other, f, v, uv, off);
-                }
-            });
+            eachCornerOf(s, [&](int v) { putInFaces(1 - s, v); });
         }
     }
 
@@ -420,7 +468,7 @@ private:
                 return false;
             case Where::Inside:
                 putInside(s, f, v);
-                grow(v, off);
+                places_.grow(v, off);
                 return true;
             case Where::On:
                 break;
@@ -430,7 +478,7 @@ private:
         } else {
             // At the edge as the surface has it, not as the edge's own curve does.
             putInside(s, f, v);
-            grow(v, off);
+            places_.grow(v, off);
         }
         return true;
     }
@@ -485,11 +533,7 @@ private:
         // A vertex on both already, with the edge within reach of the surface all the way from
         // there: the same meeting.
         for (const Mark& m : marks_[at(s)][at(e)]) {
-            const std::vector<int>& inside = insideOf_[at(other)][f];
-            if (std::find(inside.begin(), inside.end(), m.vertex) == inside.end() &&
-                !isOnEdgeOf(other, f, m.vertex)) {
-                continue;
-            }
+            if (!isIn(other, f, m.vertex)) continue;
             const double span = (point - out_.vertices[at(m.vertex)].point).length();
             if (span <= reachOf(tolerance_, reach, out_.vertices[at(m.vertex)].tolerance) ||
                 keepsNear(domain, m.t, t, reach, [&](const Vec3& p) {
@@ -505,15 +549,15 @@ private:
     /// One vertex at @p point, on edge @p e of solid @p s at @p t and in face @p f of @p other.
     void putThrough(int s, int e, int other, std::size_t f, double t, const Vec3& point) {
         const FaceDomain& on = face(other, f);
-        int v = vertexNear(point, edge(s, e).edge->tolerance);
-        if (v < 0) v = addVertex(point, 0.0);
+        int v = places_.near(point, edge(s, e).edge->tolerance);
+        if (v < 0) v = places_.add(point, 0.0);
         mark(s, e, t, v);
         Vec2 own;
         const double off = offSurface(on, out_.vertices[at(v)].point, own);
         if (!settle(other, f, v, own, off)) {
             // The vertex it was joined to is outside the face by a hair.
             putInside(other, f, v);
-            grow(v, off);
+            places_.grow(v, off);
         }
     }
 
@@ -729,22 +773,23 @@ private:
 
     std::array<const Operand*, 2> operand_;
     math::ModelTolerance tolerance_;
-    topo::ToleranceGrowth growth_;
+    const std::vector<Vec3>& also_;
     Imprint& out_;
-    math::RTree<int> near_;                                  ///< the shared vertices
-    double widest_ = 0.0;                                    ///< the largest of their tolerances
+    Places places_;
     std::array<std::vector<std::vector<Mark>>, 2> marks_;    ///< of each edge
     std::array<std::vector<std::vector<int>>, 2> insideOf_;  ///< each face's
     std::vector<Together> together_;
     std::vector<Along> along_;
+    std::vector<int> given_;  ///< the vertices of also_
 };
 
 }  // namespace
 
-Imprint imprint(const Operand& a, const Operand& b, const math::ModelTolerance& tolerance) {
+Imprint imprint(const Operand& a, const Operand& b, const math::ModelTolerance& tolerance,
+                const std::vector<Vec3>& also) {
     Imprint out;
     try {
-        Imprinter(a, b, tolerance, out).run();
+        Imprinter(a, b, tolerance, also, out).run();
     } catch (const Refusal& refusal) {
         out.problem = refusal.why;
     } catch (const std::exception& e) {

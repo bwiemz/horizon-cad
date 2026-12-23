@@ -2,6 +2,8 @@
 
 // Solids and random placings shared by the exact Boolean's tests.
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -105,6 +107,65 @@ inline const char* primitiveName(unsigned kind) {
     static const char* const names[] = {"box",    "cylinder", "cone",         "frustum",
                                         "sphere", "torus",    "sphere sector"};
     return names[kind % 7];
+}
+
+/// A whole number from @p lo to @p hi.
+inline int whole(std::mt19937& rng, int lo, int hi) {
+    return lo + static_cast<int>(rng() % static_cast<unsigned long>(hi - lo + 1));
+}
+
+/// A place on a grid, up to 4 of @p unit along each axis of @p f, moved by @p by.
+inline math::Vec3 gridPlace(std::mt19937& rng, const geo::Frame& f, double unit,
+                            const math::Vec3& by) {
+    const int x = whole(rng, 0, 4);
+    const int y = whole(rng, 0, 4);
+    const int z = whole(rng, 0, 4);
+    return f.origin + f.x * (unit * x) + f.y * (unit * y) + f.z * (unit * z) + by;
+}
+
+/// A frame at @p origin along any of the axes of @p f, up or down, its x along another.
+inline geo::Frame gridFrame(std::mt19937& rng, const geo::Frame& f, const math::Vec3& origin) {
+    const std::array<math::Vec3, 3> axes = {f.x, f.y, f.z};
+    const std::size_t up = rng() % 3;
+    const std::size_t seam = (up + 1 + rng() % 2) % 3;
+    const double way = rng() % 2 == 0 ? 1.0 : -1.0;
+    const double turn = rng() % 2 == 0 ? 1.0 : -1.0;
+    return geo::Frame::fromAxis(origin, axes[up] * way, axes[seam] * turn);
+}
+
+/// A box or a pin on a grid: every size and place a whole number of @p unit in the frame @p f, the
+/// whole of it moved by @p by.
+inline SolidPtr gridSolid(std::mt19937& rng, const geo::Frame& f = {}, double unit = 1.0,
+                          const math::Vec3& by = {}) {
+    const math::Vec3 foot = gridPlace(rng, f, unit, by);
+    const double a = unit * whole(rng, 1, 4);
+    const double b = unit * whole(rng, 1, 4);
+    const double c = unit * whole(rng, 1, 4);
+    if (rng() % 2 == 0) {
+        geo::Frame placed = f;
+        placed.origin = foot;
+        return model::exact::makeBox(placed, a, b, c);
+    }
+    return model::exact::makeCylinder(gridFrame(rng, f, foot), a, c);
+}
+
+/// A cone, a frustum, a ball or a ring on the grid gridSolid() uses.
+inline SolidPtr gridRound(std::mt19937& rng, const geo::Frame& f = {}, double unit = 1.0,
+                          const math::Vec3& by = {}) {
+    const math::Vec3 foot = gridPlace(rng, f, unit, by);
+    const geo::Frame placed = gridFrame(rng, f, foot);
+    const int a = whole(rng, 1, 4);
+    const int b = whole(rng, 1, 4);
+    switch (rng() % 4) {
+        case 0:
+            return model::exact::makeCone(placed, unit * a, 0.0, unit * b);
+        case 1:
+            return model::exact::makeCone(placed, unit * (a + 1), unit * a, unit * b);
+        case 2:
+            return model::exact::makeSphere(placed, unit * a);
+        default:
+            return model::exact::makeTorus(placed, unit * (a + 1), unit * std::min(a, b));
+    }
 }
 
 /// The model tolerance of two solids together.
