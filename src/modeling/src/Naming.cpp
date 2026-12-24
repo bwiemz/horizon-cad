@@ -617,33 +617,56 @@ void nameAsMasters(topo::Solid& bridge, topo::Solid& exact, const MastersFacets&
 
 namespace {
 
-/// What the numbered name @p tag is one of, before its number, and that number: `<face>/facet:` for
-/// a facet, `<edge>/chord:` for a chord, `<face>/seam:` for a line inside a face and for a chord of
-/// a seam. (A facet of master's round a pole is numbered `<k>.<i>`: k.) Nothing for a name with
-/// none.
-std::optional<std::pair<std::string, long long>> numberedAs(const std::string& tag) {
-    std::string name = tag;
-    std::size_t at = name.rfind("/chord:");
-    if (at != std::string::npos && name.rfind("/seam:", at) != std::string::npos) {
-        name.resize(at);  // of a seam: numbered with its face's lines
-        at = std::string::npos;
+/// A facet's, a chord's or a seam line's numbered name: `<before><number><after>`.
+struct NumberedName {
+    std::string before;  ///< `<face>/facet:`, `<edge>/chord:`, or `<face>/seam:`
+    long long number = 0;
+    std::string after;  ///< what copies of it are named for since: `/pattern:2`
+
+    /// What it is one of, however it is written: a copy's facets are `<face>/facet:<k>/pattern:2`
+    /// where they are the original's, moved, and `<face>/pattern:2/facet:<k>` cut from the copy.
+    std::string group() const {
+        const std::size_t part = before.rfind('/');
+        return before.substr(0, part) + after + before.substr(part);
     }
+};
+
+/// @p tag read as a numbered name: `<face>/facet:<k>` for a facet, `<edge>/chord:<k>` for a chord,
+/// `<face>/seam:<k>` for a line inside a face and for a chord of a seam. (A facet of master's round
+/// a pole is numbered `<k>.<i>`: k.) Nothing for a name with none.
+std::optional<NumberedName> numberedAs(const std::string& tag) {
+    const std::size_t chord = tag.rfind("/chord:");
     std::size_t from = std::string::npos;
-    for (const char* part : {"/chord:", "/seam:", "/facet:"}) {
-        at = name.rfind(part);
+    // A chord of a seam is numbered with its face's lines.
+    for (const char* part : {"/seam:", "/chord:", "/facet:"}) {
+        const std::size_t at = tag.rfind(part);
         if (at == std::string::npos) continue;
         from = at + std::char_traits<char>::length(part);
         break;
     }
     if (from == std::string::npos) return std::nullopt;
+    NumberedName name;
     std::size_t end = from;
-    long long number = 0;
-    while (end < name.size() && std::isdigit(static_cast<unsigned char>(name[end])) != 0 &&
+    while (end < tag.size() && std::isdigit(static_cast<unsigned char>(tag[end])) != 0 &&
            end - from < 18) {
-        number = number * 10 + (name[end++] - '0');
+        name.number = name.number * 10 + (tag[end++] - '0');
     }
-    if (end == from || name.find('/', end) != std::string::npos) return std::nullopt;
-    return std::pair{name.substr(0, from), number};
+    if (end == from) return std::nullopt;
+    name.before = tag.substr(0, from);
+    end = tag.find('/', end);
+    if (end != std::string::npos && chord != std::string::npos && chord >= end) {
+        // The seam's own copies' names, then those of the chord's.
+        name.after = tag.substr(end, chord - end);
+        end = tag.find('/', chord + 1);
+    }
+    if (end != std::string::npos) name.after += tag.substr(end);
+    // Only a copy's name says nothing of which facet, chord or line it is.
+    if (name.after.find("/piece:") != std::string::npos ||
+        name.after.find("/facet:") != std::string::npos ||
+        name.after.find("/seam:") != std::string::npos) {
+        return std::nullopt;
+    }
+    return name;
 }
 
 /// The corners of @p face's outer loop, in order.
@@ -658,6 +681,38 @@ std::vector<const topo::Vertex*> cornersOf(const topo::Face& face) {
 }
 
 }  // namespace
+
+void nameFacetsAnew(topo::Solid& facets, const std::map<std::string, std::string>& faces,
+                    const std::map<std::string, std::string>& edges) {
+    // The part of a numbered name that says which: `/facet:3`.
+    const auto numberOf = [](const std::string& tag, const char* part) {
+        const std::size_t at = tag.find(part);
+        if (at == std::string::npos) return std::string();
+        const std::size_t end = tag.find('/', at + 1);
+        return tag.substr(at, end == std::string::npos ? end : end - at);
+    };
+    const auto anew = [](topo::TopologyID& id, const std::map<std::string, std::string>& names,
+                         const std::string& was, const std::string& numbers) {
+        const auto found = names.find(was);
+        if (found == names.end()) return false;
+        id = topo::TopologyID::fromTag(found->second + numbers);
+        return true;
+    };
+    for (auto& face : facets.faces()) {
+        if (!face.alive || !face.topoId.isValid()) continue;
+        const std::string tag = face.topoId.tag();
+        anew(face.topoId, faces, logicalFace(tag), numberOf(tag, "/facet:"));
+    }
+    for (auto& edge : facets.edges()) {
+        if (!edge.alive || !edge.topoId.isValid()) continue;
+        const std::string tag = edge.topoId.tag();
+        const std::string chord = numberOf(tag, "/chord:");
+        const std::string whole = logicalEdge(tag);
+        if (anew(edge.topoId, edges, whole, chord)) continue;
+        const std::string line = numberOf(whole, "/seam:");
+        if (!line.empty()) anew(edge.topoId, faces, without(whole, "/seam:"), line + chord);
+    }
+}
 
 void nameAsTheirFeatures(topo::Solid& facets, const topo::Solid& exact,
                          const std::vector<const topo::Solid*>& own) {
@@ -676,18 +731,19 @@ void nameAsTheirFeatures(topo::Solid& facets, const topo::Solid& exact,
         std::vector<topo::Face*> faces;
         std::vector<topo::Edge*> edges;
         long long next = -1;  // past the copies' last; none has it numbered yet
+        NumberedName as;      // how the copies write it
     };
     std::map<std::string, Numbered> groups;
     for (auto& face : facets.faces()) {
         if (!face.alive || face.outerLoop == nullptr) continue;
         if (const auto of = numberedAs(face.topoId.tag())) {
-            groups[of->first].faces.push_back(&face);
+            groups[of->group()].faces.push_back(&face);
         }
     }
     for (auto& edge : facets.edges()) {
         if (!edge.alive || edge.halfEdge == nullptr || edge.halfEdge->twin == nullptr) continue;
         if (const auto of = numberedAs(edge.topoId.tag())) {
-            groups[of->first].edges.push_back(&edge);
+            groups[of->group()].edges.push_back(&edge);
         }
     }
     std::unordered_map<topo::TopologyID*, std::string> named;
@@ -709,11 +765,12 @@ void nameAsTheirFeatures(topo::Solid& facets, const topo::Solid& exact,
         const auto add = [&](const std::string& tag, std::vector<const topo::Vertex*> corners) {
             const auto of = numberedAs(tag);
             if (!of) return;
-            const auto group = groups.find(of->first);
+            const auto group = groups.find(of->group());
             if (group == groups.end()) return;
-            group->second.next = std::max(group->second.next, of->second + 1);
-            shared.insert(of->first);
-            theirs.push_back({of->first, std::move(corners), &tag});
+            if (group->second.next < 0) group->second.as = *of;
+            group->second.next = std::max(group->second.next, of->number + 1);
+            shared.insert(group->first);
+            theirs.push_back({group->first, std::move(corners), &tag});
         };
         for (const auto& face : copy->faces()) {
             if (!face.alive || face.outerLoop == nullptr || !face.innerLoops.empty()) continue;
@@ -798,16 +855,17 @@ void nameAsTheirFeatures(topo::Solid& facets, const topo::Solid& exact,
     // the seam, whatever its number.
     for (auto& [name, group] : groups) {
         if (group.next < 0) continue;
-        const auto rest = [&, &prefix = name, &next = group.next](topo::TopologyID& id) {
+        const auto rest = [&, &as = group.as, &next = group.next](topo::TopologyID& id) {
             if (named.count(&id) != 0) return;
-            std::string numbered = prefix + std::to_string(next++);
-            while (exactNames.count(numbered) != 0) numbered = prefix + std::to_string(next++);
+            const auto another = [&] { return as.before + std::to_string(next++) + as.after; };
+            std::string numbered = another();
+            while (exactNames.count(numbered) != 0) numbered = another();
             named.emplace(&id, std::move(numbered));
         };
         for (topo::Face* face : group.faces) rest(face->topoId);
         for (topo::Edge* edge : group.edges) {
-            const std::string whole = edgeOf(edge->topoId.tag());
-            if (whole.empty() || whole.compare(0, name.size(), name) != 0) rest(edge->topoId);
+            const auto whole = numberedAs(edgeOf(edge->topoId.tag()));
+            if (!whole || whole->group() != name) rest(edge->topoId);
         }
     }
     for (const auto& [id, name] : named) *id = topo::TopologyID::fromTag(name);

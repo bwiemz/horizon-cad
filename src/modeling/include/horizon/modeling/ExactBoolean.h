@@ -3,6 +3,7 @@
 // Booleans of solids with exact geometry (exact kernel, stage 5): on their true faces, with no
 // facets.
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -77,10 +78,17 @@ BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType ty
 std::unique_ptr<topo::Solid> gather(const std::vector<std::unique_ptr<topo::Solid>>& solids);
 std::unique_ptr<topo::Solid> gather(const std::vector<const topo::Solid*>& solids);
 
+/// What the faces and edges of a body that were given other names are called now, by what they
+/// were.
+struct NewNames {
+    std::map<std::string, std::string> faces;
+    std::map<std::string, std::string> edges;
+};
+
 /// Names the faces and edges of @p bodies apart, which combine() did for each on its own: one that
 /// goes by the name of another body's, or by the whole name of its pieces, becomes the next
 /// `/piece:<k>` of it, in the order of the bodies. (A tool that cuts two bodies leaves a face of
-/// its own in each.)
-void nameApart(const std::vector<topo::Solid*>& bodies);
+/// its own in each.) What it renamed, for each of the bodies.
+std::vector<NewNames> nameApart(const std::vector<topo::Solid*>& bodies);
 
 }  // namespace hz::model::exact

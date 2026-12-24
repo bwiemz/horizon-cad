@@ -103,8 +103,11 @@ BooleanResult combineOrThrow(const topo::Solid& a, const topo::Solid& b, Boolean
 }
 
 /// Gives each of @p named (what names there are, by body) that shares its name with another body's,
-/// or whose name another body has pieces of, the next name of a piece of it.
-void namePiecesApart(const std::vector<std::vector<topo::TopologyID*>>& named) {
+/// or whose name another body has pieces of, the next name of a piece of it. What it was and is
+/// called goes into @p into's @p kind, by body.
+void namePiecesApart(const std::vector<std::vector<topo::TopologyID*>>& named,
+                     std::vector<NewNames>& into,
+                     std::map<std::string, std::string> NewNames::*kind) {
     std::map<std::string, std::set<std::size_t>> bodiesOf;
     for (std::size_t b = 0; b < named.size(); ++b) {
         for (const topo::TopologyID* id : named[b]) bodiesOf[id->tag()].insert(b);
@@ -121,20 +124,26 @@ void namePiecesApart(const std::vector<std::vector<topo::TopologyID*>>& named) {
         }
         return false;
     };
-    std::vector<std::pair<topo::TopologyID*, std::string>> shared;
+    struct Shared {
+        topo::TopologyID* id;
+        std::string name;
+        std::size_t body;
+    };
+    std::vector<Shared> shared;
     for (std::size_t b = 0; b < named.size(); ++b) {
         for (topo::TopologyID* id : named[b]) {
-            if (elsewhere(id->tag(), b)) shared.emplace_back(id, id->tag());
+            if (elsewhere(id->tag(), b)) shared.push_back({id, id->tag(), b});
         }
     }
     std::set<std::string> taken;
     for (const auto& [name, bodies] : bodiesOf) taken.insert(name);
     std::map<std::string, int> last;
-    for (auto& [id, name] : shared) {
+    for (auto& [id, name, body] : shared) {
         int& k = last.emplace(name, -1).first->second;
         do {
             *id = topo::TopologyID::fromTag(name).child("piece", ++k);
         } while (!taken.insert(id->tag()).second);
+        (into[body].*kind)[name] = id->tag();
     }
 }
 
@@ -198,7 +207,7 @@ std::unique_ptr<topo::Solid> gather(const std::vector<const topo::Solid*>& solid
     return all;
 }
 
-void nameApart(const std::vector<topo::Solid*>& bodies) {
+std::vector<NewNames> nameApart(const std::vector<topo::Solid*>& bodies) {
     std::vector<std::vector<topo::TopologyID*>> faces(bodies.size());
     std::vector<std::vector<topo::TopologyID*>> edges(bodies.size());
     for (std::size_t b = 0; b < bodies.size(); ++b) {
@@ -209,8 +218,10 @@ void nameApart(const std::vector<topo::Solid*>& bodies) {
             if (edge.alive && edge.topoId.isValid()) edges[b].push_back(&edge.topoId);
         }
     }
-    namePiecesApart(faces);
-    namePiecesApart(edges);
+    std::vector<NewNames> renamed(bodies.size());
+    namePiecesApart(faces, renamed, &NewNames::faces);
+    namePiecesApart(edges, renamed, &NewNames::edges);
+    return renamed;
 }
 
 }  // namespace hz::model::exact

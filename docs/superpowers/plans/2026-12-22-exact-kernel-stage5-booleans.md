@@ -866,7 +866,7 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - Copies are named as today (`Pattern`'s instance names, `nameImage`).
   - `Pattern::transformed` always says why a copy lost its exact form (Rulings 4 and 5), and a sheared sphere keeps one, through Task 7's poles.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `ExactBuild.AGridOfHoles`: 10 × 10 holes of r = 2 in a 200 × 200 × 10 plate: 106 faces, volume 400,000 − 4,000π, in one Boolean.
   - `ExactBuild.OverlappingHolesInARow`: a slot made of 9 overlapping holes; volume by the closed form for a row of overlapping circles.
   - `ExactBuild.ABoltCircleOnAFlange`, `.AGridWithInstancesLeftOut`.
@@ -874,10 +874,23 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - `ExactBuild.MirroredCurvedFaces`: a drilled cone and a ring; valid, the right way out, the same volume.
   - `ExactBuild.CombineSaysWhichBodyFailed`.
   - `ExactTransform.ACopyThatLosesItsFormSaysWhy`, `.AShearedBallStaysExact`.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
-- [ ] **Step 5: Commit:** `feat(document): exact Combine Bodies, patterns and mirror`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest** (as Task 12).
+- [x] **Step 5: Commit:** `feat(document): exact Combine Bodies, patterns and mirror`.
+
+**As built.** What was asked for, with these to add:
+
+- **Rounds, not joins first.** Copies that meet one another are not joined into one tool before they go in: they go in in rounds, each of copies clear of one another, as one tool each. Four rounds do for a grid that overlaps both ways, and a tool of joined copies would be a second part as large as the first.
+- **Whole-part patterns.** A copy whose bounds meet no other instance's keeps the part's bodies as they are, as many as it has. The bodies of the others are joined where they meet.
+- **Two whole-part patterns in a row** would name two copies `/pattern:1`. They are kept apart as `/piece:<k>`, facets, chords and seam lines too (`nameApart` says what it renamed, `nameFacetsAnew` renames the facets).
+- **A copy's facets keep their old names**, `X/facet:3/pattern_1:2`, though the face they are cut from is `X/pattern_1:2`.
+- **A pattern, mirror or Combine Bodies that fails** may have done some of its work. The part it was given is gone then, and the build makes it again without it.
+- **Copies in one place** are one: a pattern of no spacing, or right round a circle and on, costs what one copy does. A pattern whose every instance is left out fails and says so.
+- **The part knows its bodies are clear of one another** when one Boolean made them, though their boxes meet, and combines them as one operand. Joining 400 overlapping plates one by one took 29 s, and takes 4 s.
+- **Many holes.** What each of a face's holes cost grew with how many there were: bridging them into one loop (`BoundaryMesh::keyholePolygon`), the check that they do not cross (`GeometryValidator`), where each lies (`RegionTriangulation`), and finding the faces of two solids that are one place (`Classify`). A plate with 900 holes took 45 s to build and check, and takes 2; with 3,600 it takes 12. The volume of a face with more than some 4,000 round holes was given up, its boundary having more pieces than any face was allowed; it is allowed 64 for each edge now.
+- **A sheared ball already kept its form,** and so did cones, tubes and rings, but for one matrix in 400: fitting an edge to the moved surface could settle in the wrong place, from a pole above all. It looks again where a point lands suddenly far off (`Pcurve.cpp`).
+- **Red until Task 17:** `PersistentNamingTest.ACutPatternCopyIsStillOneSide` joins `ACutCylinderIsStillOneSide`. Both want the pieces the BSP cut a facet into.
 
 ---
 

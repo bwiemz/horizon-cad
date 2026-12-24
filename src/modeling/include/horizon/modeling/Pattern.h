@@ -108,19 +108,16 @@ public:
     /// what is measured as the STEP reader's do (topo::ToleranceGrowth), and
     /// the copy is validated. Where any of that fails (a matrix that flattens
     /// the solid, a pcurve that cannot be fitted), the copy keeps no exact
-    /// geometry, as for `append`.
-    ///
-    /// This overload does not say why (Ruling 4: master never did); a caller
-    /// that must know whether a copy stayed exact, and why not, calls the
-    /// overload with `problem`.
+    /// geometry, as for `append`, and @p problem (when given) says why; it is
+    /// empty where the copy has it, or where @p source had none. Nothing is
+    /// lost through a matrix that moves, turns, mirrors or scales evenly.
     static std::unique_ptr<topo::Solid> transformed(const topo::Solid& source,
-                                                    const math::Mat4& xform);
+                                                    const math::Mat4& xform,
+                                                    std::string* problem = nullptr);
 
-    /// `transformed`, saying in @p problem (when given) why the copy has no
-    /// exact geometry where @p source had it; empty where it has, or where
-    /// @p source had none.
-    static std::unique_ptr<topo::Solid> transformed(const topo::Solid& source,
-                                                    const math::Mat4& xform, std::string* problem);
+    /// Whether @p a and @p b move a point to the same place, to the last few
+    /// digits: the same copy twice.
+    static bool samePlace(const math::Mat4& a, const math::Mat4& b);
 
     /// Circular pattern: @p count instances rotated @p angleStepRad apart
     /// about the axis through @p axisPoint along @p axisDir.

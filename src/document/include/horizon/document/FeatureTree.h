@@ -184,6 +184,15 @@ public:
         return {executeIn(context, std::move(inputSolid), reason), nullptr, {}};
     }
 
+    /// Applies the feature to @p part, which is in exact bodies, on them (stage 5); @p context is
+    /// the part's (BuiltPart::context()) and the features before it. False, and why in @p reason,
+    /// where it cannot be: the part is no use after. Nothing, the part untouched, for a feature
+    /// that works on facets, which is most that make no body of their own.
+    virtual std::optional<bool> applyExactly(BuiltPart& /*part*/, const BuildContext& /*context*/,
+                                             std::string* /*reason*/) const {
+        return std::nullopt;
+    }
+
     /// Master's faceting rule for this feature, for the migration's report: how finely master's
     /// faceted construction cut its curves, which io::migrateToExact reads to say a feature drawn
     /// with few chords before is round now. Since Rulings 44 and 45 nothing builds by it: a
@@ -218,10 +227,11 @@ public:
     virtual bool consumesAllBodies() const { return false; }
 
     /// Multi-body execution: given all currently live bodies, return the
-    /// replacement body list. Default is identity (no change). Only called by
-    /// `buildBodies()` when `consumesAllBodies()` is true.
+    /// replacement body list; none, with why in @p reason, where they do not
+    /// combine. Default is identity (no change). Only called by `buildBodies()`
+    /// when `consumesAllBodies()` is true, and for bodies in facets.
     virtual std::vector<std::unique_ptr<topo::Solid>> executeMulti(
-        std::vector<std::unique_ptr<topo::Solid>> bodies) const {
+        std::vector<std::unique_ptr<topo::Solid>> bodies, std::string* /*reason*/ = nullptr) const {
         return bodies;
     }
 
@@ -707,7 +717,10 @@ public:
 
     bool consumesAllBodies() const override { return true; }
     std::vector<std::unique_ptr<topo::Solid>> executeMulti(
-        std::vector<std::unique_ptr<topo::Solid>> bodies) const override;
+        std::vector<std::unique_ptr<topo::Solid>> bodies,
+        std::string* reason = nullptr) const override;
+    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
+                                     std::string* reason) const override;
 
     model::BooleanType booleanType() const { return m_type; }
 
@@ -743,6 +756,10 @@ public:
     std::unique_ptr<topo::Solid> executeIn(const BuildContext& context,
                                            std::unique_ptr<topo::Solid> inputSolid,
                                            std::string* reason = nullptr) const override;
+    /// The same on the exact part: copies of each target's exact body, or of the part's, those
+    /// clear of one another combined at once.
+    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
+                                     std::string* reason) const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     std::map<std::string, math::Vec3> vectors() const override;
@@ -772,7 +789,8 @@ public:
     /// in a fraction of the time for many copies, but split faces are cut
     /// into other pieces, and their pieces and edges named otherwise. A
     /// pattern made now does; one read from a file made before does not,
-    /// so that what refers to its names finds them as it did.
+    /// so that what refers to its names finds them as it did. (In facets: an
+    /// exact part's names are the same either way, and it always does.)
     bool combinesTogether() const { return m_together; }
     void setCombinesTogether(bool together) { m_together = together; }
     /// How many instances in all, the first among them: count() by
@@ -831,6 +849,8 @@ public:
     std::unique_ptr<topo::Solid> executeIn(const BuildContext& context,
                                            std::unique_ptr<topo::Solid> inputSolid,
                                            std::string* reason = nullptr) const override;
+    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
+                                     std::string* reason) const override;
     /// "planePoint" and "planeNormal".
     std::map<std::string, math::Vec3> vectors() const override;
     bool setVector(const std::string& name, const math::Vec3& value) override;
@@ -849,9 +869,11 @@ public:
     const math::Vec3& planePoint() const { return m_point; }
     const math::Vec3& planeNormal() const { return m_normal; }
     const std::string& planeFace() const { return m_face; }
-    /// The mirror for @p part: in its face, when it has one (none, and why,
-    /// for a face gone or no longer flat), else in its point and normal.
-    std::optional<math::Mat4> mirrorIn(const topo::Solid& part, std::string* why) const;
+    /// The mirror for a part, given in one solid or several: in its face,
+    /// when it has one (none, and why, for a face gone or no longer flat),
+    /// else in its point and normal.
+    std::optional<math::Mat4> mirrorIn(const std::vector<const topo::Solid*>& part,
+                                       std::string* why) const;
 
 private:
     MirrorFeature() = default;

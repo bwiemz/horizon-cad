@@ -103,7 +103,10 @@ constexpr double kPointRounding = 4.0;
 /// B-spline face's inner integrals crosses its knots, and its boundary is cut at them, so its
 /// integral costs in proportion to its spans (a rational bicubic face of 150 by 150 more than
 /// four million), up to kMostEvaluations (faceEvaluationBudget).
+/// A face's stretches are so many and so many more for each edge it has: a plate with thousands of
+/// holes has more edges than that to begin with.
 constexpr std::size_t kMaxStretches = std::size_t{1} << 14;
+constexpr std::size_t kStretchesOfAnEdge = 64;
 constexpr std::size_t kMaxEvaluations = 4'000'000;
 constexpr double kBudgetSpans = 64.0;
 /// The most evaluations of its surface any one face may make, however many knot spans it has: a
@@ -1190,8 +1193,8 @@ private:
             }
         }
         std::sort(cuts.begin(), cuts.end());
-        if (pending_.size() + cuts.size() + 1 > kMaxStretches) {
-            problem = "its integral did not settle within " + std::to_string(kMaxStretches) +
+        if (pending_.size() + cuts.size() + 1 > mostStretches()) {
+            problem = "its integral did not settle within " + std::to_string(mostStretches()) +
                       " stretches of its boundary";
             return false;
         }
@@ -1560,6 +1563,11 @@ private:
         return faceEvaluationBudget(spans(inner) * spans(outer));
     }
 
+    /// How many stretches its boundary may be cut into, with the edges of it met so far.
+    std::size_t mostStretches() const {
+        return kMaxStretches + kStretchesOfAnEdge * stretches_.size();
+    }
+
     std::string overBudget() const {
         return "its integral did not settle within " + std::to_string(budget_) +
                " evaluations of its surface";
@@ -1644,8 +1652,8 @@ private:
                 work_.stopped = true;
                 break;
             }
-            if (spans_.size() >= kMaxStretches) {
-                return unsettled("within " + std::to_string(kMaxStretches) +
+            if (spans_.size() >= mostStretches()) {
+                return unsettled("within " + std::to_string(mostStretches()) +
                                  " stretches of its boundary");
             }
             std::pop_heap(spans_.begin(), spans_.end(), worse);

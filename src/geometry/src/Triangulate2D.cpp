@@ -989,13 +989,29 @@ RegionTriangulation::RegionTriangulation(const std::vector<Vec2>& givenOuter,
             inserted.push_back(static_cast<int>(i));
         }
     }
+    // Each loop's box: a point outside it is outside the loop, at a glance (each of 10,000 holes
+    // was held against every segment of all the others).
+    struct Box {
+        Vec2 lo, hi;
+    };
+    std::vector<Box> boxes(merged.size());
+    for (std::size_t li = 0; li < merged.size(); ++li) {
+        if (merged[li].empty()) continue;
+        boxes[li] = {merged[li].front(), merged[li].front()};
+        for (const Vec2& p : merged[li]) extend(boxes[li].lo, boxes[li].hi, p);
+    }
+    const auto outsideLoop = [&](std::size_t li, const Vec2& p) {
+        const Box& box = boxes[li];
+        return merged[li].empty() || p.x < box.lo.x || p.x > box.hi.x || p.y < box.lo.y ||
+               p.y > box.hi.y || math::classifyPoint(merged[li], p) == math::Containment::Outside;
+    };
     for (const Vec2& p : interior) {
         if (grid.find(p) >= 0 || math::classifyPoint(merged[0], p) != math::Containment::Inside) {
             continue;
         }
         bool in_hole = false;
         for (std::size_t li = 1; li < merged.size() && !in_hole; ++li) {
-            in_hole = math::classifyPoint(merged[li], p) != math::Containment::Outside;
+            in_hole = !outsideLoop(li, p);
         }
         if (in_hole) {
             continue;
@@ -1138,7 +1154,7 @@ RegionTriangulation::RegionTriangulation(const std::vector<Vec2>& givenOuter,
             break;
         }
         for (std::size_t j = 1; j < merged.size(); ++j) {
-            if (j != k && math::classifyPoint(merged[j], p) != math::Containment::Outside) {
+            if (j != k && !outsideLoop(j, p)) {
                 result.problem = loopName(k) + " is inside " + loopName(j);
                 break;
             }

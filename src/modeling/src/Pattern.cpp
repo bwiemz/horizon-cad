@@ -760,19 +760,6 @@ int findRoot(std::vector<int>& parent, int i) {
     return i;
 }
 
-/// Whether @p a and @p b move a point to the same place, to the last few
-/// digits: the same copy twice.
-bool samePlace(const Mat4& a, const Mat4& b) {
-    for (int r = 0; r < 4; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            const double x = a.m[r][c];
-            const double y = b.m[r][c];
-            if (std::abs(x - y) > 1e-12 * std::max({1.0, std::abs(x), std::abs(y)})) return false;
-        }
-    }
-    return true;
-}
-
 std::unique_ptr<topo::Solid> buildPattern(const Solid& source, const std::vector<Mat4>& transforms,
                                           const std::vector<int>& suppressed, NamingScheme naming,
                                           bool together, std::string* reason) {
@@ -788,7 +775,7 @@ std::unique_ptr<topo::Solid> buildPattern(const Solid& source, const std::vector
         for (size_t k = 0; k < transforms.size(); ++k) {
             if (skip.count(static_cast<int>(k))) continue;
             const bool again = std::any_of(kept.begin(), kept.end(), [&](size_t j) {
-                return samePlace(transforms[j], transforms[k]);
+                return Pattern::samePlace(transforms[j], transforms[k]);
             });
             if (again) {
                 skip.insert(static_cast<int>(k));
@@ -1161,9 +1148,15 @@ void Pattern::append(topo::Solid& into, const topo::Solid& source, const Mat4& x
     cloneInto(into, source, xform, 0, nullptr, true);
 }
 
-std::unique_ptr<topo::Solid> Pattern::transformed(const topo::Solid& source, const Mat4& xform) {
-    // Ruling 4: why a copy has no exact geometry is not asked here, as master never said.
-    return transformed(source, xform, nullptr);
+bool Pattern::samePlace(const Mat4& a, const Mat4& b) {
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            const double x = a.m[r][c];
+            const double y = b.m[r][c];
+            if (std::abs(x - y) > 1e-12 * std::max({1.0, std::abs(x), std::abs(y)})) return false;
+        }
+    }
+    return true;
 }
 
 std::unique_ptr<topo::Solid> Pattern::transformed(const topo::Solid& source, const Mat4& xform,

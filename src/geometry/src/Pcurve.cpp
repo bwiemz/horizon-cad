@@ -625,8 +625,9 @@ bool sameBits(const Vec2& a, const Vec2& b) {
 constexpr double kBesidePole = 1e-2;
 constexpr double kOffPole = 1e-9;
 /// One at an edge of the surface is, too, where it stands off this many times as far as the one
-/// before it.
+/// before it; and one anywhere, where it then stands off by more than this, relative to its size.
 constexpr double kSuddenly = 10.0;
+constexpr double kElsewhere = 1e-5;
 
 /// A (u, v) a pcurve's first sample is placed from (pcurveOn's startNear), and how near its point
 /// it must land to be taken.
@@ -738,7 +739,8 @@ private:
     /// Whether Newton's method may have stopped short at @p uv, where the surface is @p at, of the
     /// place of @p p, the sample before it standing @p before off: beside a pole, where it cannot
     /// turn, or held by an edge of the surface that it met on its way (from a pole, whose u means
-    /// nothing, it may set out the wrong way round a surface that does not close).
+    /// nothing, it may set out the wrong way round a surface that does not close), or in a hollow
+    /// of the distance to it elsewhere (from the same pole, on the far side of a leaning ball).
     bool mayBeStuck(const Local& at, const Vec2& uv, const Vec3& p, double before) const {
         const double off = (at.point - p).length();
         if (!(off > kOffPole * std::max(1.0, p.length()))) return false;
@@ -747,7 +749,8 @@ private:
             return !closed && (t <= range.min + near || t >= range.max - near);
         };
         return besidePole(at) ||
-               (off > kSuddenly * before && (atEdge(uv.x, s_.uRange(), s_.periodicU()) ||
+               (off > kSuddenly * before && (off > kElsewhere * std::max(1.0, p.length()) ||
+                                             atEdge(uv.x, s_.uRange(), s_.periodicU()) ||
                                              atEdge(uv.y, s_.vRange(), s_.periodicV())));
     }
 

@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <system_error>
 
@@ -1071,8 +1072,14 @@ std::unique_ptr<topo::Solid> BooleanFeature::execute(std::unique_ptr<topo::Solid
     return result;
 }
 
+std::optional<bool> BooleanFeature::applyExactly(BuiltPart& part, const BuildContext& /*context*/,
+                                                 std::string* reason) const {
+    const model::BooleanSeries series;
+    return part.combineBodies(m_type, reason);
+}
+
 std::vector<std::unique_ptr<topo::Solid>> BooleanFeature::executeMulti(
-    std::vector<std::unique_ptr<topo::Solid>> bodies) const {
+    std::vector<std::unique_ptr<topo::Solid>> bodies, std::string* reason) const {
     if (bodies.size() < 2) {
         return bodies;  // nothing to combine
     }
@@ -1082,11 +1089,12 @@ std::vector<std::unique_ptr<topo::Solid>> BooleanFeature::executeMulti(
     auto accumulator = std::move(bodies[0]);
     for (size_t i = 1; i < bodies.size(); ++i) {
         if (!accumulator || !bodies[i]) continue;
-        auto combined = model::BooleanOp::execute(*accumulator, *bodies[i], m_type);
-        if (combined) {
-            accumulator = std::move(combined);
+        std::string why;
+        accumulator = model::BooleanOp::execute(*accumulator, *bodies[i], m_type, &why, naming());
+        if (!accumulator) {
+            failWith(reason, "combining body " + std::to_string(i + 1) + " failed: " + why);
+            return {};
         }
-        // If the op fails, keep the current accumulator and skip this operand.
     }
 
     std::vector<std::unique_ptr<topo::Solid>> result;
@@ -1829,7 +1837,7 @@ FeatureOutput executeContained(const Feature& feat, std::unique_ptr<topo::Solid>
 std::vector<std::unique_ptr<topo::Solid>> executeMultiContained(
     const Feature& feat, std::vector<std::unique_ptr<topo::Solid>> bodies) {
     try {
-        return feat.executeMulti(std::move(bodies));
+        return feat.executeMulti(std::move(bodies), nullptr);
     } catch (...) {
         return {};
     }
@@ -1915,9 +1923,26 @@ bool prepareSketches(const Feature& feature, const std::vector<const topo::Solid
     return true;
 }
 
+/// Feature::applyExactly() on @p part, which is gone where that fails: some of what the feature
+/// does may have been done to it.
+std::optional<bool> appliedExactly(const Feature& feature, BuiltPart& part,
+                                   const BuildContext& context, std::string* reason) {
+    std::optional<bool> worked = false;
+    try {
+        worked = feature.applyExactly(part, context, reason);
+    } catch (const std::exception& e) {
+        if (reason) *reason = e.what();
+    } catch (...) {
+        if (reason) *reason = "unknown error";
+    }
+    if (worked && !*worked) part = {};
+    return worked;
+}
+
 /// One step of the regeneration rule every build path shares: a creating
 /// feature builds a tool body, combined with the part by its operation; any
-/// other feature transforms the part, in facets.
+/// other feature transforms the part: an exact one's bodies where it can
+/// (Feature::applyExactly), else its facets.
 ///
 /// Nothing escapes it. The feature itself is contained (executeContained),
 /// but combining its body with the part (collecting a new body, checking the
@@ -1933,6 +1958,11 @@ Applied applyFeature(const Feature& feature, BuiltPart& part, std::string* reaso
         if (feature.createsNewBody()) {
             FeatureOutput made = executeContained(feature, nullptr, reason, context);
             return part.combine(feature, std::move(made), reason);
+        }
+        if (part.exact()) {
+            if (const auto worked = appliedExactly(feature, part, context, reason)) {
+                return *worked ? Applied::Done : Applied::Failed;
+            }
         }
         std::unique_ptr<topo::Solid> input;
         if (!part.empty()) {
@@ -1953,6 +1983,49 @@ Applied applyFeature(const Feature& feature, BuiltPart& part, std::string* reaso
         if (reason) *reason = "unknown error";
     }
     return Applied::Failed;
+}
+
+/// The feature named @p id for a pattern or a mirror (@p by) to repeat (@p act), of those before
+/// it; null, and why in @p reason, where it is not there or adds and cuts nothing.
+const Feature* targetNamed(const std::string& id, const std::vector<const Feature*>& before,
+                           const char* act, const char* acted, const char* by,
+                           std::string* reason) {
+    const Feature* target = nullptr;
+    for (const Feature* feature : before) {
+        if (feature->featureID() == id) target = feature;
+    }
+    std::string why;
+    if (target == nullptr) {
+        why = std::string("the feature to ") + act + " (" + id + ") is not before the " + by +
+              ", or is suppressed";
+    } else if (!target->createsNewBody()) {
+        why = target->name() + " cannot be " + acted +
+              ": only a feature that adds or cuts material can be";
+    }
+    if (why.empty()) return target;
+    if (reason) *reason = std::move(why);
+    return nullptr;
+}
+
+/// Combines copies of what each of @p targets makes with the exact part @p part, the first of
+/// them as the part stands, the next as that leaves it.
+bool addCopiesOf(const std::vector<const Feature*>& targets, const std::vector<CopyAt>& copies,
+                 BuiltPart& part, const BuildContext& context, const char* act,
+                 std::string* reason) {
+    for (const Feature* target : targets) {
+        // Its body as it was built: against the part as it stands now, for one that goes through
+        // all of it.
+        BuildContext now = part.context();
+        now.before = context.before;
+        std::string why;
+        FeatureOutput made = target->executeWithExact(now, nullptr, &why);
+        if (!made.exact) {
+            if (reason) *reason = target->name() + " to " + act + ": " + why;
+            return false;
+        }
+        if (!part.addCopies(*target, std::move(made), copies, reason)) return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -1992,19 +2065,9 @@ std::unique_ptr<topo::Solid> PatternFeature::executeIn(const BuildContext& conte
     if (!inputSolid) return failWith(reason, "there is no body to pattern");
     std::unique_ptr<topo::Solid> part = std::move(inputSolid);
     for (const std::string& id : m_targets) {
-        const Feature* target = nullptr;
-        for (const Feature* feature : context.before) {
-            if (feature->featureID() == id) target = feature;
-        }
-        if (!target) {
-            return failWith(reason, "the feature to repeat (" + id +
-                                        ") is not before the pattern, or is suppressed");
-        }
-        if (!target->createsNewBody()) {
-            return failWith(reason, target->name() +
-                                        " cannot be repeated: only a feature that adds or cuts "
-                                        "material can be");
-        }
+        const Feature* target =
+            targetNamed(id, context.before, "repeat", "repeated", "pattern", reason);
+        if (!target) return nullptr;
         // Its body as it was built: against the part as it stands now, for
         // one that goes through all of it.
         BuildContext targetContext;
@@ -2059,6 +2122,46 @@ std::unique_ptr<topo::Solid> PatternFeature::executeIn(const BuildContext& conte
         }
     }
     return part;
+}
+
+std::optional<bool> PatternFeature::applyExactly(BuiltPart& part, const BuildContext& context,
+                                                 std::string* reason) const {
+    // All its copies share one budget, as in facets.
+    const model::BooleanSeries series;
+    std::vector<const Feature*> targets;
+    for (const std::string& id : m_targets) {
+        targets.push_back(targetNamed(id, context.before, "repeat", "repeated", "pattern", reason));
+        if (targets.back() == nullptr) return false;
+    }
+    // A copy where another already is, or the original, adds nothing to what they make together: a
+    // pattern of no spacing made thousands. (A repeat is found among the first few.)
+    const std::set<int> suppressed(m_suppressed.begin(), m_suppressed.end());
+    const bool original = !targets.empty() || suppressed.count(0) == 0;
+    std::vector<math::Mat4> there;
+    if (original) there.push_back(instanceTransform(0));
+    std::vector<CopyAt> copies;
+    for (int k = original ? 1 : 0; k < instanceCount(); ++k) {
+        if (suppressed.count(k) != 0) continue;
+        const math::Mat4 at = instanceTransform(k);
+        if (std::any_of(there.begin(), there.end(), [&at](const math::Mat4& one) {
+                return model::Pattern::samePlace(one, at);
+            })) {
+            continue;
+        }
+        if (there.size() < 64) there.push_back(at);
+        // Those of the whole part are named as they always were; a feature's by the pattern, or
+        // two patterns of one separate body would make copies named alike.
+        copies.push_back({at, targets.empty() ? "pattern" : featureID(), k});
+    }
+    if (!targets.empty()) return addCopiesOf(targets, copies, part, context, "repeat", reason);
+    if (!original && copies.empty()) {
+        failWith(reason, "every instance of it is left out");
+        return false;
+    }
+    std::string why;
+    if (part.addCopiesOfPart(copies, original, &why)) return true;
+    failWith(reason, "the instances could not be merged into one body: " + why);
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -2121,7 +2224,8 @@ void MirrorFeature::setTargets(std::vector<std::string> targets) {
     }
 }
 
-std::optional<math::Mat4> MirrorFeature::mirrorIn(const topo::Solid& part, std::string* why) const {
+std::optional<math::Mat4> MirrorFeature::mirrorIn(const std::vector<const topo::Solid*>& part,
+                                                  std::string* why) const {
     if (m_face.empty()) return math::Mat4::reflection(m_point, m_normal);
     const auto plane = model::planeOfFace(part, m_face, why);
     if (!plane) return std::nullopt;
@@ -2147,7 +2251,7 @@ std::unique_ptr<topo::Solid> MirrorFeature::executeIn(const BuildContext& contex
                                                       std::string* reason) const {
     if (!inputSolid) return failWith(reason, "there is no body to mirror");
     std::string why;
-    const auto mirror = mirrorIn(*inputSolid, &why);
+    const auto mirror = mirrorIn({inputSolid.get()}, &why);
     if (!mirror) return failWith(reason, "the plane to mirror in: " + why);
     std::unique_ptr<topo::Solid> part = std::move(inputSolid);
     if (m_targets.empty()) {
@@ -2158,19 +2262,9 @@ std::unique_ptr<topo::Solid> MirrorFeature::executeIn(const BuildContext& contex
                              naming());
     }
     for (const std::string& id : m_targets) {
-        const Feature* target = nullptr;
-        for (const Feature* feature : context.before) {
-            if (feature->featureID() == id) target = feature;
-        }
-        if (!target) {
-            return failWith(reason, "the feature to mirror (" + id +
-                                        ") is not before the mirror, or is suppressed");
-        }
-        if (!target->createsNewBody()) {
-            return failWith(reason, target->name() +
-                                        " cannot be mirrored: only a feature that adds or cuts "
-                                        "material can be");
-        }
+        const Feature* target =
+            targetNamed(id, context.before, "mirror", "mirrored", "mirror", reason);
+        if (!target) return nullptr;
         // Its body as it was built, against the part as it stands now, as a
         // pattern repeats it.
         BuildContext targetContext;
@@ -2185,6 +2279,25 @@ std::unique_ptr<topo::Solid> MirrorFeature::executeIn(const BuildContext& contex
         if (!part) return nullptr;
     }
     return part;
+}
+
+std::optional<bool> MirrorFeature::applyExactly(BuiltPart& part, const BuildContext& context,
+                                                std::string* reason) const {
+    const model::BooleanSeries series;
+    std::string why;
+    const auto mirror = mirrorIn(context.bodies, &why);
+    if (!mirror) {
+        failWith(reason, "the plane to mirror in: " + why);
+        return false;
+    }
+    const std::vector<CopyAt> image{{*mirror, featureID(), 1}};
+    if (m_targets.empty()) return part.addCopiesOfPart(image, true, reason);
+    std::vector<const Feature*> targets;
+    for (const std::string& id : m_targets) {
+        targets.push_back(targetNamed(id, context.before, "mirror", "mirrored", "mirror", reason));
+        if (targets.back() == nullptr) return false;
+    }
+    return addCopiesOf(targets, image, part, context, "mirror", reason);
 }
 
 // ---------------------------------------------------------------------------
@@ -2563,10 +2676,23 @@ std::vector<std::unique_ptr<topo::Solid>> FeatureTree::buildBodies() const {
             // Boolean-style combine: replace the whole body list with its result.
             const BuildContext context = active ? bodies.back().context() : BuildContext{};
             if (!prepareSketches(*feat, context.solids(), placed, nullptr)) continue;
-            auto combined = executeMultiContained(*feat, solidsOf(bodies));
-            bodies.clear();
-            for (auto& solid : combined) {
-                if (solid) bodies.emplace_back().become(std::move(solid));
+            const bool exact = bodies.size() > 1 &&
+                               std::all_of(bodies.begin(), bodies.end(),
+                                           [](const BuiltPart& part) { return part.exact(); });
+            if (exact) {
+                BuiltPart all;
+                for (BuiltPart& part : bodies) all.absorb(std::move(part));
+                bodies.clear();
+                const BuildContext together = all.context();
+                if (appliedExactly(*feat, all, together, nullptr).value_or(false)) {
+                    bodies.push_back(std::move(all));
+                }
+            } else if (bodies.size() > 1) {
+                auto combined = executeMultiContained(*feat, solidsOf(bodies));
+                bodies.clear();
+                for (auto& solid : combined) {
+                    if (solid) bodies.emplace_back().become(std::move(solid));
+                }
             }
         } else if (feat->createsNewBody() &&
                    (feat->operation() == BodyOperation::NewBody || !active)) {

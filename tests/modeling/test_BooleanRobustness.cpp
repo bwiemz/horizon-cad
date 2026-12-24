@@ -422,6 +422,39 @@ TEST(BooleanRobustnessTest, AHoleOnThePlatesDiagonalStaysAHole) {
     EXPECT_EQ(holed, 511);
 }
 
+// The holes bridged by where they are, not each against all: a face with 2,500 took minutes. A hole
+// that no bridge reaches, inside another, is left out as it was, and stops no bridge after it.
+TEST(BooleanRobustnessTest, AFaceWithThousandsOfHolesIsReadAsOneLoop) {
+    constexpr int kAcross = 50;
+    const std::vector<Vec3> outline{
+        {0, 0, 0}, {3.0 * kAcross, 0, 0}, {3.0 * kAcross, 3.0 * kAcross, 0}, {0, 3.0 * kAcross, 0}};
+    const auto round = [](double x, double y, double radius) {
+        std::vector<Vec3> loop;
+        for (int k = 0; k < 16; ++k) {
+            const double a = 2.0 * std::numbers::pi * k / 16;
+            loop.emplace_back(x + radius * std::cos(a), y + radius * std::sin(a), 0.0);
+        }
+        return loop;
+    };
+    std::vector<std::vector<Vec3>> holes;
+    for (int i = 0; i < kAcross; ++i) {
+        for (int j = 0; j < kAcross; ++j) holes.push_back(round(3 * i + 1.5, 3 * j + 1.5, 1.0));
+    }
+    holes.push_back(round(3 * 20 + 1.5, 3 * 20 + 1.5, 0.5));
+    const auto loop = hz::model::BoundaryMesh::keyholePolygon(outline, holes);
+    EXPECT_EQ(loop.size(), 4u + kAcross * kAcross * 18u);
+    double area = 0.0;
+    double least = 0.0;
+    for (const auto& tri : hz::model::BoundaryMesh::triangulatePolygon(loop)) {
+        const double z = 0.5 * (tri[1] - tri[0]).cross(tri[2] - tri[0]).z;
+        area += z;
+        least = std::min(least, z);
+    }
+    const double hole = 8.0 * std::sin(std::numbers::pi / 8.0);  // a 16-gon's area
+    EXPECT_NEAR(area, 9.0 * kAcross * kAcross - hole * kAcross * kAcross, 1e-6);
+    EXPECT_GE(least, -1e-12);
+}
+
 // A plate with 81 holes cut at once: its top and bottom are put back
 // together in strips between the holes. Past 60 holes they were left in the
 // CSG's fragments, hundreds of triangles, and their names with them.

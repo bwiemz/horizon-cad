@@ -276,6 +276,8 @@ Containment classifyPoint(const std::vector<Vec2>& polygon, const Vec2& p) {
     for (std::size_t i = 0; i < n; ++i) {
         const Vec2& a = polygon[i];
         const Vec2& b = polygon[(i + 1) % n];
+        // All of it above p, or below: neither under p nor crossed by the ray from it.
+        if ((a.y > p.y && b.y > p.y) || (a.y < p.y && b.y < p.y)) continue;
         const int side = orient2d(a, b, p);
         if (side == 0 && p.x >= std::min(a.x, b.x) && p.x <= std::max(a.x, b.x) &&
             p.y >= std::min(a.y, b.y) && p.y <= std::max(a.y, b.y)) {

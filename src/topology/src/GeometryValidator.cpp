@@ -681,12 +681,41 @@ bool loopsCross(const std::vector<std::vector<const Vertex*>>& loops,
         return along > 0.0 && std::abs(ax * by - ay * bx) <= kSameWay * along ? Ends::SameWay
                                                                               : Ends::Touch;
     };
+    // Two segments cross only where their boxes come within tol: loops, and segments, whose boxes
+    // do not are passed over (a plate with 900 holes has 400,000 pairs of them).
+    struct Box2d {
+        double lowX = std::numeric_limits<double>::infinity();
+        double lowY = lowX;
+        double highX = -lowX;
+        double highY = -lowX;
+        void expand(const std::pair<double, double>& p) {
+            lowX = std::min(lowX, p.first);
+            lowY = std::min(lowY, p.second);
+            highX = std::max(highX, p.first);
+            highY = std::max(highY, p.second);
+        }
+        bool clearOf(const Box2d& o, double by) const {
+            return lowX - o.highX > by || o.lowX - highX > by || lowY - o.highY > by ||
+                   o.lowY - highY > by;
+        }
+    };
+    std::vector<Box2d> boxes(loops.size());
+    for (size_t k = 0; k < loops.size(); ++k) {
+        for (const auto& p : loops2d[k]) boxes[k].expand(p);
+    }
+    // Twice, for the rounding of the boxes' own differences.
+    const double apart = 2.0 * tol;
     for (size_t a = 0; a < loops.size(); ++a) {
         for (size_t b = a + 1; b < loops.size(); ++b) {
+            if (boxes[a].clearOf(boxes[b], apart)) continue;
             const size_t na = loops[a].size();
             const size_t nb = loops[b].size();
             for (size_t i = 0; i < na; ++i) {
                 const size_t i2 = (i + 1) % na;
+                Box2d segment;
+                segment.expand(loops2d[a][i]);
+                segment.expand(loops2d[a][i2]);
+                if (segment.clearOf(boxes[b], apart)) continue;
                 for (size_t j = 0; j < nb; ++j) {
                     const size_t j2 = (j + 1) % nb;
                     const auto& p = loops2d[a][i];

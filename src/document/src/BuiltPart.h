@@ -4,13 +4,17 @@
 // the document module.
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "horizon/document/FeatureTree.h"
 #include "horizon/math/BoundingBox.h"
+#include "horizon/math/Mat4.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/FacetResolution.h"
 #include "horizon/topology/Solid.h"
 
@@ -37,8 +41,17 @@ std::unique_ptr<topo::Solid> combineFacets(BodyOperation operation,
 enum class Applied {
     Done,
     NoBody,  ///< the feature built no body to combine: the part is as it was
-    Failed,  ///< it could not be applied: an exact part is as it was, one in facets may be gone
+    Failed,  ///< it could not be applied: the part is as it was, or gone
     NotCut   ///< the part before it, still exact and as it was, could not be cut into facets for it
+};
+
+/// A copy of what a feature made, or of the part: where it goes, and what it is named for.
+struct CopyAt {
+    math::Mat4 place;
+    /// Each of its faces and edges is the original's child of this name and number
+    /// (TopologyID::child).
+    std::string name;
+    int number = 0;
 };
 
 /// The part as a build stands: its exact bodies while every feature so far was exact, else its
@@ -64,6 +77,24 @@ public:
     /// from there on. The first body is the part, though it was to be joined to one.
     Applied combine(const Feature& feature, FeatureOutput made, std::string* reason);
 
+    // What patterns, mirrors and Combine Bodies do to an exact part. Where one of these fails, with
+    // why in @p reason, what it had done until then is still done: the part is no use after.
+
+    /// Combines copies of the body @p made of @p feature with the part, as the feature's operation
+    /// says: as if one after another, but those clear of one another at once. Joined, a copy that
+    /// touches nothing is a body of its own; a cut that meets nothing does nothing.
+    bool addCopies(const Feature& feature, FeatureOutput made, const std::vector<CopyAt>& copies,
+                   std::string* reason);
+    /// Joins copies of the whole part to it. One whose box meets neither the part's nor another's
+    /// is bodies of its own, as many as the part has; what of the others meets is one. Without the
+    /// part itself where @p original is not to stay.
+    bool addCopiesOfPart(const std::vector<CopyAt>& copies, bool original, std::string* reason);
+    /// The bodies combined into one, in their order: into the first, or cut from it, or what it has
+    /// in common with each.
+    bool combineBodies(model::BooleanType type, std::string* reason);
+    /// The bodies of @p other, an exact part, after this one's own.
+    void absorb(BuiltPart other);
+
     /// The part in facets, made now for an exact one; null, with why in @p reason, where it cannot
     /// be cut into facets that are a valid solid. Null where there is no part.
     const topo::Solid* facets(std::string* reason);
@@ -84,10 +115,10 @@ public:
     const std::string& note() const { return m_note; }
 
 private:
-    /// A feature whose body went into the part.
+    /// A body that went into the part: a feature's, or a copy of one, or of a body of the part's.
     struct Source {
-        std::string feature;
-        model::FacetResolution resolution;
+        std::set<std::string> features;  ///< whose faces it has
+        math::BoundingBox box;
         FeatureOutput::Facets facets;
     };
     struct Body {
@@ -98,25 +129,48 @@ private:
     };
 
     class Nearby;
+    /// What a Boolean's tool is made of: bodies clear of one another.
+    using Tool = std::vector<Body>;
 
+    /// @p tool's bodies as one solid; null for one, which is that already.
+    static std::unique_ptr<topo::Solid> gathered(const Tool& tool);
     /// The bodies @p of combined with @p tool on their exact forms, as one operand: none may meet
     /// another. Nothing, and why in @p reason, where that is refused or cancelled; no bodies where
     /// nothing is left.
     std::optional<std::vector<Body>> boolean(BodyOperation operation,
                                              const std::vector<std::size_t>& of,
                                              const topo::Solid& tool, std::string* reason) const;
+    /// Adds @p more beside the bodies there are, whatever they overlap.
+    void keepBeside(std::vector<Body> more);
     /// Each changes the bodies only once it has worked.
     Applied add(BodyOperation operation, const Feature& feature, FeatureOutput made,
                 std::string* reason);
-    bool combineExact(BodyOperation operation, Body tool, std::string* reason);
-    bool joinExact(Body tool, std::string* reason);
-    std::unique_ptr<topo::Solid> cutIntoFacets(const Body& body, const model::FacetPlan& plan,
-                                               std::string* reason) const;
+    bool combineExact(BodyOperation operation, Tool tool, std::string* reason);
+    bool joinExact(Tool tool, std::string* reason);
+    /// The same with each of @p copies, some of which may meet, in rounds of those that do not.
+    bool combineInRounds(BodyOperation operation, std::vector<Body> copies, std::string* reason);
+    /// Copies of @p body, whose facets @p facets makes, a source of its own each.
+    std::optional<std::vector<Body>> copiesOf(const topo::Solid& body, FeatureOutput::Facets facets,
+                                              const std::vector<CopyAt>& copies,
+                                              std::string* reason);
+    /// What makes the facets of @p body as it is now, whatever becomes of the part.
+    FeatureOutput::Facets facetsOf(const Body& body) const;
+    /// The body @p exact, in @p box, that Booleans made of @p sources, cut into facets that are a
+    /// valid solid.
+    static std::unique_ptr<topo::Solid> cutIntoFacets(const topo::Solid& exact,
+                                                      const math::BoundingBox& box,
+                                                      const std::vector<Source>& sources,
+                                                      const model::FacetPlan& plan,
+                                                      std::string* reason);
     /// Two bodies' faces of one name, after Booleans done on each alone, given names of their own.
     void nameBodiesApart();
 
-    std::vector<Body> m_bodies;     ///< while the part is exact
+    std::vector<Body> m_bodies;  ///< while the part is exact
+    /// Whether they are known to be clear of one another, though their boxes may meet: what one
+    /// Boolean makes is. Those a feature kept beside others are where its box meets none of theirs.
+    bool m_clear = true;
     std::vector<Source> m_sources;  ///< what they were made from
+    model::FacetPlan m_plan;        ///< how finely each feature's faces are cut
     std::unique_ptr<topo::Solid> m_facets;
     std::vector<std::size_t> m_bodyOfShell;
     std::string m_note;

@@ -19,16 +19,20 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
-- **Joins, cuts and holes are exact.** A part built from sketches, primitives
-  and STEP bodies stays exact through Join, Cut, Keep the intersection and
-  every kind of hole. A bore is one round face, not a ring of flats: it looks
-  round, the part's volume is the true one, its rim projects into a sketch as
-  a real circle, and STEP gets a cylinder. A face cut by a hole stays one
-  face, and the flush faces of two joined bodies become one. How many segments
-  a feature has no longer changes the part, or how long a cut takes. When a
-  cut, a join or a hole cannot be made, its feature says why. A fillet,
-  chamfer, shell or draft still works on flat facets, and so does what follows
-  it.
+- **Joins, cuts, holes, patterns and mirrors are exact.** A part built from
+  sketches, primitives and STEP bodies stays exact through Join, Cut, Keep
+  the intersection, Combine Bodies, Pattern, Mirror and every kind of hole. A
+  bore is one round face, not a ring of flats: it looks round, the part's
+  volume is the true one, its rim projects into a sketch as a real circle, and
+  STEP gets a cylinder. A face cut by a hole stays one face, and the flush
+  faces of two joined bodies become one. How many segments a feature has no
+  longer changes the part, or how long a cut takes. When one of them cannot be
+  made, its feature says why. A fillet, chamfer, shell or draft still works on
+  flat facets, and so does what follows it.
+- **Thousands of holes.** A plate with 900 holes in a pattern takes about 2
+  seconds to rebuild, a fifth of what it did, and one with 3,600 takes 12,
+  where it took more than three minutes. A plate extruded with thousands of
+  holes in its sketch has its volume again: past some 4,000 it was given up.
 - **Bosses, bores and pockets at the very edge.** One that just touches a side
   of its face or the rim of a round part, or leaves a wall thinner than its
   facets are deep, is now built, shown and exported right. Such a thin wall

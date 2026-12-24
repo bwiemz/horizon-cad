@@ -126,12 +126,17 @@ private:
     /// another, with the same edges round them.
     void findSame(const Split& one, const Split& two) {
         std::set<std::pair<std::size_t, std::size_t>> done;
+        // Each face's rounds once: a plate's face lies on an end of every tool that drills it.
+        std::map<std::size_t, std::map<Round, const FaceRegion*>> roundsOfOne;
+        std::map<std::pair<const FaceRegion*, bool>, Round> roundsOfTwo;
         for (const SharedOverlap& overlap : sections_.overlaps) {
             if (!done.emplace(overlap.faceA, overlap.faceB).second) continue;
             const FaceSplit& mine = one.faces[overlap.faceA];
             const FaceSplit& others = two.faces[overlap.faceB];
-            std::map<Round, const FaceRegion*> first;
+            const auto [rounds, unseen] = roundsOfOne.try_emplace(overlap.faceA);
+            std::map<Round, const FaceRegion*>& first = rounds->second;
             for (const auto* regions : {&mine.regions, &mine.thin}) {
+                if (!unseen) break;
                 for (const FaceRegion& region : *regions) {
                     first.emplace(roundOf(region, false), &region);
                 }
@@ -139,7 +144,10 @@ private:
             const bool sameNormal = overlap.region.sameSense;
             for (const auto* regions : {&others.regions, &others.thin}) {
                 for (const FaceRegion& region : *regions) {
-                    const auto found = first.find(roundOf(region, !sameNormal));
+                    const auto [round, asked] =
+                        roundsOfTwo.try_emplace(std::pair(&region, !sameNormal));
+                    if (asked) round->second = roundOf(region, !sameNormal);
+                    const auto found = first.find(round->second);
                     if (found == first.end()) continue;
                     const FaceRegion& same = *found->second;
                     const bool sameWay =

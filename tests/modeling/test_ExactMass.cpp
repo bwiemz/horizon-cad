@@ -22,6 +22,9 @@
 #include "ExactMass.h"
 #include "PoleSolids.h"
 #include "StepTestText.h"
+#include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/Pcurve.h"
@@ -36,6 +39,7 @@
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/PrimitiveFactory.h"
@@ -167,6 +171,36 @@ TEST(ExactMass, APlateWithAHoleIsExact) {
                    1e-9, "its area");
     EXPECT_NEAR((props.centerOfMass - Vec3{20, 20, 5}).length(), 0.0, 1e-9 * 30.0);
     expectIdealIsTheSame(*plate, props);
+}
+
+// Its top is bounded by more edges than any face's boundary was once cut into to integrate it, and
+// it had no volume.
+TEST(ExactMass, APlateWithThousandsOfHolesIsExact) {
+    constexpr int kAcross = 70;
+    constexpr double kSide = 3.0 * kAcross;
+    std::vector<std::shared_ptr<hz::draft::DraftEntity>> profile;
+    profile.reserve(4 + kAcross * kAcross);
+    const Vec2 corners[] = {{0, 0}, {kSide, 0}, {kSide, kSide}, {0, kSide}};
+    for (int k = 0; k < 4; ++k) {
+        profile.push_back(std::make_shared<hz::draft::DraftLine>(corners[k], corners[(k + 1) % 4]));
+    }
+    for (int i = 0; i < kAcross; ++i) {
+        for (int j = 0; j < kAcross; ++j) {
+            profile.push_back(
+                std::make_shared<hz::draft::DraftCircle>(Vec2(3 * i + 1.5, 3 * j + 1.5), 1.0));
+        }
+    }
+    std::string why;
+    const auto plate = hz::model::Extrude::exact(profile, hz::draft::SketchPlane(), Vec3(0, 0, 1),
+                                                 2.0, "plate", &why);
+    ASSERT_NE(plate, nullptr) << why;
+    const MassProperties props = MassPropertiesCalculator::compute(*plate);
+    ASSERT_TRUE(props.valid) << props.problem;
+    const double top = kSide * kSide - kAcross * kAcross * kPi;
+    expectRelative(props.volume, 2.0 * top, 1e-9, "its volume");
+    expectRelative(props.surfaceArea,
+                   2.0 * top + 2.0 * (4.0 * kSide + kAcross * kAcross * 2.0 * kPi), 1e-9,
+                   "its area");
 }
 
 // As the reader makes them from a file: a sphere, its one face bounded by a seam from pole to pole
