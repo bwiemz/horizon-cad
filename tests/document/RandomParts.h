@@ -434,7 +434,9 @@ private:
         const double d = m_depth;
         if (kind == 0) {
             const int count = whole(2, 5);
-            const double spacing = size(4, 0.3 * w + 4) * (chance(0.5) ? 1.0 : -1.0);
+            // One draw a statement: which of two in an expression comes first is the compiler's.
+            const double apart = size(4, 0.3 * w + 4);
+            const double spacing = chance(0.5) ? apart : -apart;
             add(say("%d of it along x, %g apart", count, spacing), [=](Document& part) {
                 auto feature = doc::PatternFeature::makeLinear({1, 0, 0}, spacing, count);
                 feature->setTargets({lastID(part)});
