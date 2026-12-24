@@ -927,3 +927,109 @@ TEST(PersistentNamingTest, ARevolvesRimIsFilleted) {
         EXPECT_NEAR(removed, expected, 0.15 * expected) << "inner radius " << inner;
     }
 }
+
+// Format 33: names hold through a hole's life. It moves, grows until it breaks the plate's front
+// edge, is suppressed and brought back; at each step the plate's faces and edges, whole or in
+// pieces, are where they were by the names they had, and the hole's own are its wall and rim or
+// nothing's, never another's. A fillet on a corner it never reaches rounds that corner throughout.
+TEST(PersistentNamingTest, NamesHoldWhileAHoleMovesGrowsAndGoes) {
+    Document doc;
+    auto plate = hz::doc::PrimitiveFeature::makeBox(40.0, 20.0, 10.0);
+    plate->restoreFeatureID("plate");
+    doc.featureTree().addFeature(std::move(plate));
+    auto drilled = hz::doc::HoleFeature::make("plate/top", Vec3(10, 10, 10), 6.0, 5.0);
+    ASSERT_NE(drilled, nullptr);
+    drilled->restoreFeatureID("hole_1");
+    ASSERT_TRUE(drilled->setParameter("extent", 1));  // through
+    hz::doc::HoleFeature* hole = drilled.get();
+    doc.featureTree().addFeature(std::move(drilled));
+    doc.featureTree().addFeature(std::make_unique<hz::doc::FilletFeature>(
+        std::vector<TopologyID>{TopologyID::fromTag("plate/edge:back|left")}, 1.0));
+
+    const auto check = [&doc](const char* state, std::optional<Vec2> centre, double radius,
+                              std::size_t fronts) {
+        SCOPED_TRACE(state);
+        ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+        const hz::topo::Solid& solid = *doc.solid();
+        const auto ends = [](const hz::topo::Edge* e) {
+            return std::pair{e->halfEdge->origin->point, e->halfEdge->twin->origin->point};
+        };
+        // The plate's: its top, one face; its front and the edge between them, in as many pieces.
+        const auto tops = hz::model::findFaces(solid, "plate/top");
+        ASSERT_EQ(tops.size(), 1u);
+        const auto plane = hz::model::planeOfFace(solid, "plate/top");
+        ASSERT_TRUE(plane.has_value());
+        EXPECT_NEAR(plane->origin.z, 10.0, 1e-9);
+        EXPECT_EQ(hz::model::findFaces(solid, "plate/front").size(), fronts);
+        const auto rail = hz::model::findEdges(solid, "plate/edge:front|top");
+        EXPECT_EQ(rail.size(), fronts);
+        for (const auto* edge : rail) {
+            for (const Vec3& p : {ends(edge).first, ends(edge).second}) {
+                EXPECT_NEAR(p.y, 0.0, 1e-9);
+                EXPECT_NEAR(p.z, 10.0, 1e-9);
+            }
+        }
+        // The corner opposite, by its name, and the fillet's, taken off it.
+        const auto corner = hz::model::findEdges(solid, "plate/edge:back|right");
+        ASSERT_EQ(corner.size(), 1u);
+        EXPECT_NEAR(ends(corner.front()).first.x, 40.0, 1e-9);
+        EXPECT_NEAR(ends(corner.front()).first.y, 20.0, 1e-9);
+        EXPECT_TRUE(hz::model::findEdges(solid, "plate/edge:back|left").empty());
+        // The hole's.
+        const auto rim = hz::model::findEdges(solid, "edge:hole_1/wall|plate/top");
+        EXPECT_EQ(rim.empty(), !centre.has_value());
+        EXPECT_EQ(hz::model::findFace(solid, "hole_1/wall") == nullptr, !centre.has_value());
+        for (const auto* chord : rim) {
+            const Vec3 p = ends(chord).first;
+            EXPECT_NEAR(std::hypot(p.x - centre->x, p.y - centre->y), radius, 1e-9);
+            EXPECT_NEAR(p.z, 10.0, 1e-9);
+        }
+    };
+    check("drilled", Vec2(10, 10), 3.0, 1);
+    const double before = hz::model::MassPropertiesCalculator::compute(*doc.solid()).volume;
+    ASSERT_TRUE(hole->setVector("positionPoint", Vec3(25, 10, 10)));
+    check("moved", Vec2(25, 10), 3.0, 1);
+    ASSERT_TRUE(hole->setVector("positionPoint", Vec3(10, 6, 10)));
+    ASSERT_TRUE(hole->setParameter("diameter", 16.0));
+    check("grown past the front edge", Vec2(10, 6), 8.0, 2);
+    hole->setSuppressed(true);
+    check("suppressed", std::nullopt, 0.0, 1);
+    hole->setSuppressed(false);
+    check("brought back", Vec2(10, 6), 8.0, 2);
+    ASSERT_TRUE(hole->setParameter("diameter", 6.0));
+    ASSERT_TRUE(hole->setVector("positionPoint", Vec3(10, 10, 10)));
+    check("as it was", Vec2(10, 10), 3.0, 1);
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*doc.solid()).volume, before, 1e-9);
+}
+
+// A name of one piece of a face is no name of another of its pieces, nor of the whole while that is
+// in several; once the face is one again it is that face's. An edge's likewise.
+TEST(PersistentNamingTest, AGonePieceIsNoneOfTheOthers) {
+    Document doc;
+    auto plate = hz::doc::PrimitiveFeature::makeBox(40.0, 20.0, 10.0);
+    plate->restoreFeatureID("plate");
+    doc.featureTree().addFeature(std::move(plate));
+    auto groove = hz::doc::PrimitiveFeature::makeBox(4.0, 30.0, 5.0);
+    groove->restoreFeatureID("groove");
+    ASSERT_TRUE(groove->setVector("basePoint", Vec3(18, -5, 7)));
+    groove->setOperation(BodyOperation::Cut);
+    doc.featureTree().addFeature(std::move(groove));
+    ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+    const auto faces = [&doc](const std::string& name) {
+        return hz::model::findFaces(*doc.solid(), name).size();
+    };
+    const auto edges = [&doc](const std::string& name) {
+        return hz::model::findEdges(*doc.solid(), name).size();
+    };
+    EXPECT_EQ(faces("plate/top"), 2u);
+    EXPECT_EQ(faces("plate/top/piece:1"), 1u);
+    EXPECT_EQ(faces("plate/top/piece:2"), 0u) << "there is no third";
+    EXPECT_EQ(edges("plate/edge:front|top"), 2u);
+    EXPECT_EQ(edges("plate/edge:front|top/piece:0"), 1u);
+    EXPECT_EQ(edges("plate/edge:front|top/piece:2"), 0u);
+    doc.featureTree().feature(1)->setSuppressed(true);
+    doc.featureTree().markChanged();
+    ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+    EXPECT_EQ(faces("plate/top/piece:1"), 1u) << "in one piece, it is that";
+    EXPECT_EQ(edges("plate/edge:front|top/piece:2"), 1u);
+}

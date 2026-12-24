@@ -32,7 +32,7 @@ std::optional<FacePlane> planeOf(const topo::Face& face, double outward);
 /// A face's name as what refers to it keeps it: without the `/piece:<n>` a
 /// Boolean gives each piece of a face it splits (or an edge it keeps: see
 /// wholeEdgeName()), so it names the face whole, split or not, and the face
-/// again once nothing splits it.
+/// again once nothing splits it. In an edge's name, of each of its two faces.
 std::string wholeFaceName(const std::string& tag);
 
 /// The plane of the flat face named @p name in @p solid, a name as

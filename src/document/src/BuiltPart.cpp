@@ -245,10 +245,11 @@ void nameCopy(topo::Solid& copy, const CopyAt& at) {
 
 }  // namespace
 
-BuildContext BuiltPart::context() const {
+BuildContext BuiltPart::context() {
     BuildContext context;
     context.part = m_facets && !exact() ? m_facets.get() : nullptr;
     context.bodies = bodies();
+    if (exact()) context.facets = [this] { return facets(nullptr); };
     // Beside an import with no exact form a feature is still asked for its own, which tells whether
     // the part would be exact but for that.
     context.form = empty() || exact() || !m_note.empty() ? BuildContext::Form::Exact
@@ -470,6 +471,18 @@ bool BuiltPart::combineExact(BodyOperation operation, Tool tool, std::string* re
     if (operation == BodyOperation::NewBody) {
         keepBeside(std::move(tool));
         return true;
+    }
+    if (!m_renumbered) {
+        math::BoundingBox part;
+        math::BoundingBox tools;
+        for (const Body& body : m_bodies) part.expand(body.box);
+        for (const Body& body : tool) tools.expand(body.box);
+        math::BoundingBox both = part;
+        both.expand(tools);
+        const double near = Nearby::distanceIn(both);
+        const math::Vec3 by(near, near, near);
+        m_renumbered = part.isValid() && tools.isValid() &&
+                       part.intersects({tools.min() - by, tools.max() + by});
     }
     if (operation == BodyOperation::Join) return joinExact(std::move(tool), reason);
 
@@ -779,6 +792,7 @@ void BuiltPart::absorb(BuiltPart other) {
     keepBeside(std::move(other.m_bodies));
     std::move(other.m_sources.begin(), other.m_sources.end(), std::back_inserter(m_sources));
     m_plan.byFeature.merge(other.m_plan.byFeature);
+    m_renumbered = m_renumbered || other.m_renumbered;
     nameBodiesApart();
 }
 

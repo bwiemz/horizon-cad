@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -80,6 +81,9 @@ struct StoredReference {
     std::string name;
     /// What it is to the feature, for a report: "the face it goes up to", "an edge it rounds".
     std::string what;
+    /// Whether only what it lies on is read, the face's plane or the edge's line: any piece of it
+    /// serves, all on the one.
+    bool anyPiece = false;
 };
 
 /// Abstract base class for parametric modeling features.
@@ -97,6 +101,8 @@ struct BuildContext {
     std::vector<const Feature*> before;
     /// The part's exact bodies (stage 5), while every feature so far was exact.
     std::vector<const topo::Solid*> bodies;
+    /// Beside them, makes the part in facets, or gives null where it cannot be cut into them.
+    std::function<const topo::Solid*()> facets;
 
     /// Which forms of its body a feature built exactly is asked for: its exact form is made even
     /// for its facets alone, where it fails if that cannot be built (owner decision 1b).
@@ -110,6 +116,9 @@ struct BuildContext {
     /// The part, exact or in facets, to be read for a face's plane, an edge or how far it reaches;
     /// empty where there is none.
     std::vector<const topo::Solid*> solids() const;
+    /// solids(), or the part in facets for the @p name of a facet, or of a line between two, that
+    /// its exact bodies have nothing of: a reference kept in a file of when the part was in facets.
+    std::vector<const topo::Solid*> solidsWith(const std::string& name) const;
 };
 
 /// What a feature builds (stage 3): its body in facets, as every operation not yet converted
@@ -199,6 +208,11 @@ public:
     /// converted feature's faceted body is master's own construction, and no copy is cut from its
     /// exact body to name it. By default FacetResolution's own.
     virtual model::FacetResolution facetResolution() const { return {}; }
+
+    /// The seams of its body, by the names files of format 32 and older have for them, with what
+    /// they are called now, where the two differ: a feature not at the default fineness numbered
+    /// them by its own (model::nameSeamsAs). It builds the feature to tell.
+    virtual std::map<std::string, std::string> formerSeams() const { return {}; }
 
     /// The sketches it is made from (Phase 157). Before it builds the
     /// feature, the tree places each that follows a face on that face, and
@@ -298,6 +312,13 @@ public:
         (void)name;
     }
 
+    /// Whether storedReferences() still go by the names a file of before format 33 has for them,
+    /// from when Booleans were done on facets: read as they are called now (FormerNames), or
+    /// dropped and reported, by the first build that gets to the feature. Kept with it until then,
+    /// in a file too.
+    bool formerNames() const { return m_formerNames; }
+    void setFormerNames(bool former) { m_formerNames = former; }
+
     /// Whether vector @p name is a point (not a direction).
     static bool isPoint(const std::string& name) {
         return name.size() >= 5 && name.compare(name.size() - 5, 5, "Point") == 0;
@@ -347,6 +368,7 @@ private:
     BodyOperation m_operation = BodyOperation::NewBody;
     bool m_suppressed = false;
     model::NamingScheme m_naming = model::NamingScheme::Stable;
+    bool m_formerNames = false;
     std::map<std::string, std::string> m_expressions;
     std::string m_expressionError;
 };
@@ -454,6 +476,7 @@ public:
     FeatureOutput executeWithExact(const BuildContext& context,
                                    std::unique_ptr<topo::Solid> inputSolid,
                                    std::string* reason = nullptr) const override;
+    std::map<std::string, std::string> formerSeams() const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     std::map<std::string, math::Vec3> vectors() const override;
@@ -1112,6 +1135,7 @@ public:
     /// {segments(), 0}, and for a sphere its rows from pole to pole, for a torus its count round
     /// its tube, at half the segments as master's PrimitiveFactory cut them (at least 2 and 3):
     /// master's rule, for the migration's report (see Feature).
+    std::map<std::string, std::string> formerSeams() const override;
     model::FacetResolution facetResolution() const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
@@ -1161,6 +1185,9 @@ private:
     /// The exact primitive and master's faceted one at @p n facets round, each named for this
     /// feature, a seam of the first after its first chord in the second.
     model::ExactAndBridge exactAndFacets(int n, std::string* reason) const;
+    /// The same at its own fineness, the seams named as at the default one: one body has one
+    /// naming.
+    model::ExactAndBridge exactAndFacets(std::string* reason) const;
     /// The turn and move that stand it where it goes: its z axis turned onto the axis direction
     /// (the shortest turn, half round for -Z), then moved to the base point.
     math::Mat4 placement() const;
@@ -1275,6 +1302,23 @@ private:
     static math::IdCounter<int> s_nextID;
 };
 
+/// What a build read of the names of before format 33 that a feature, or a sketch, had kept
+/// (Feature::formerNames, Sketch::formerNames): what a build of a copy gives the document it
+/// copied.
+struct NamesRead {
+    std::string feature;       ///< the feature's id; empty for a sketch
+    std::uint64_t sketch = 0;  ///< the sketch's
+    /// Each reference by its index (Feature::storedReferences()) with its name now, empty where it
+    /// was lost.
+    std::map<std::size_t, std::string> references;
+    std::optional<std::string> face;             ///< the sketch's
+    std::map<std::uint64_t, std::string> edges;  ///< each edge projected into it, by its entity
+
+    /// Keeps them in @p to, whose names are former ones no longer.
+    void applyTo(Feature& to) const;
+    void applyTo(Sketch& to) const;
+};
+
 /// Result of building the feature tree with diagnostics.
 struct BuildResult {
     /// The part. When a feature fails, the part as it stands before that
@@ -1314,6 +1358,13 @@ struct BuildResult {
     /// The edges projected into each sketch (Phase 157), drawn again from the
     /// part, by sketch id: each entity keeps the id of the one it replaces.
     std::map<uint64_t, std::vector<std::shared_ptr<draft::DraftEntity>>> projections;
+    /// The names of before format 33 it read, of the features it got to and their sketches, and
+    /// what it could not carry over of them, a line each (referenceNotCarried).
+    std::vector<NamesRead> names;
+    std::vector<std::string> notCarried;
+    /// Whether a Boolean has met the part, so that such names of its own are read as after one
+    /// (FormerNames).
+    bool renumbered = false;
 };
 
 /// How a build running on another thread says how far it has got, and learns
@@ -1421,6 +1472,11 @@ public:
     void markChanged() { ++m_revision; }
 
 private:
+    /// Reads the names of before format 33 that feature @p index and its sketches keep, where they
+    /// keep any still, as @p part, made of the features @p before it, has them now; into
+    /// @p result, and into the feature and the sketches themselves, as a build places a sketch.
+    void readFormerNames(std::size_t index, BuiltPart& part,
+                         const std::vector<const Feature*>& before, BuildResult& result) const;
     /// Apply the features before @p limit again, for the part as it stood
     /// before a feature that failed. With @p notCut, the part is cut into
     /// facets after each as well, and where it cannot be, that feature and why

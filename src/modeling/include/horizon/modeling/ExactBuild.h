@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 
@@ -16,6 +17,9 @@ namespace hz::model {
 struct ExactAndBridge {
     std::unique_ptr<topo::Solid> exact;
     std::unique_ptr<topo::Solid> faceted;
+    /// The seams and lines of `faceted` that go by other names than its fineness gave them, with
+    /// what they are called now (nameSeamsAs).
+    std::map<std::string, std::string> renamed;
 };
 
 /// Makes an exact solid, or gives why it cannot in @p why (and gives null); it may throw instead.

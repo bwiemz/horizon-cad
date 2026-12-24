@@ -29,6 +29,19 @@ work, not "post-1.0".
   longer changes the part, or how long a cut takes. When one of them cannot be
   made, its feature says why. A fillet, chamfer, shell or draft still works on
   flat facets, and so does what follows it.
+- **Old files keep what they refer to.** A hole or a cut used to split the
+  faces and edges beside it in two, and a fillet, a sketch, a mate, a
+  dimension, a hole callout or a tolerance could be on one of the halves. When
+  such a file is opened, each is now on the whole face or edge. One that
+  cannot be told is never put on another face. That is a piece of a face
+  still in several pieces, or a single flat or line of a round face that a
+  cut has changed. A part leaves it out, and an assembly or a sheet keeps it
+  without using it. Either way it is listed when the file opens. Parts,
+  assemblies and 2D drawings are now saved as format 33, which earlier
+  versions refuse to open.
+- **Edges of a face that a cut has split are told apart.** Some of them went
+  by one name in mates and projected edges, so the wrong edge, or none, could
+  be used.
 - **A revolve of shapes on both sides of the axis** is built, and exact. What
   the two sides make is joined where it meets: two squares, one on either
   side, turn into one ring. One shape that crosses the axis itself is still
@@ -188,8 +201,7 @@ work, not "post-1.0".
   named as before, so those features give the results they gave; `segments`
   and `chordTolerance` now shape only it. A sheet's faces are named after
   its sketch, the same in every build, so a hole on a flange no longer fails
-  on the next rebuild. Parts, assemblies and 2D drawings are now saved as
-  format 32, which earlier versions refuse to open. A part of format 31 or
+  on the next rebuild. A part of format 31 or
   older is rebuilt exactly when it opens, and the report of what was not
   read says what changed: a feature drawn with fewer than 12 sides a
   turn ("drawn as a 6-sided prism before; round now"), and every stored

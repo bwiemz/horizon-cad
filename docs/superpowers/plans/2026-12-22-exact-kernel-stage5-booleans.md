@@ -943,15 +943,24 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - The report is the one stage 3 made ("Not Everything Was Read"), and a part read in part is not saved over its file without asking, as now.
   - Mates and dimensions kept in assemblies and drawings are found by the same functions. One that is not found is reported, as now.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - One file of format 32 and one of 31 for each row of the table, written by hand from today's names, with the feature, mate, dimension, hole callout and GD&T that keep them.
   - `Migration.APieceNeverMovesToAnother` (Review Focus 5): a grooved plate whose pieces today's build numbers the other way round.
   - `PersistentNaming.*`: names hold when a hole moves, grows until it breaks an edge, and is suppressed and brought back.
   - `Migration.AFileOfFormat33IsNotMigrated`; a build of format 32 refuses a file of 33 as it does any newer one.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
-- [ ] **Step 5: Commit:** `feat(fileio): format 33, and references across exact Booleans`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest** (as Task 12).
+- [x] **Step 5: Commit:** `feat(fileio): format 33, and references across exact Booleans`.
+
+**As built.** What was asked for, with these to add:
+
+- **Judged where it is kept, not all at once.** Only the build knows what a Boolean made of a face, and a suppressed feature, or one after the rollback bar, is not built. So each feature, sketch, mate and view that keeps old names is marked, and read when the part it names has been built (`doc::FormerNames`, `FeatureTree::readFormerNames`). The mark is saved, so a file saved before that is read right later.
+- **Any chord or seam is lost once a Boolean has met the part,** on faces it never touched too: the BSP numbered the lines of the whole part in one go. A facet is kept where that very facet is still there. Where no Boolean met the part, every name is kept, and a seam numbered at another fineness than the default is mapped (`Feature::formerSeams`; Task 12's note).
+- **More is kept than the table says.** What takes only the plane, axis or line of what it names is served by any piece of it (`StoredReference::anyPiece`): a hole, a mirror, a sketch's plane, a mate. A mate on one facet of a hole's wall is on the wall. Without that, every such mate in an old assembly would have been lost, since a hole's facets are all numbered anew. And an edge that is the only one between two faces is that edge, whichever piece of a face it is on.
+- **Assemblies and sheets keep what they lose,** marked, and it finds nothing (Rulings 41 and 52). A sheet has a list of its own for them (`former`), and says which part format its names are of (`partFormat`). Its own version did not change: an older build opens no part of format 33 anyway.
+- **`wholeFaceName` was wrong on master.** It dropped what followed a piece's number up to the next `/`, so `plate/edge:bottom/piece:1|left` became `plate/edge:bottom`, as did the edges of that piece with every other face. A mate or a projected edge on one of them could find another.
+- **Taken at its word:** a chord's name in a part whose Boolean has since been taken out, in a build before this one. No Boolean met the part, so it is kept, though it was numbered by one.
 
 ---
 

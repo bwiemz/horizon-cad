@@ -260,6 +260,31 @@ format versions or mappers are kept for them.
   chosen is worse than one reported, and these schemes predate the Stable one
   every current feature uses.)*
 
+- Native format 33 (stage 5) records that a part's Booleans are exact, and
+  its names after one are theirs. A Boolean on facets cut a face in two along
+  the planes of a tool's facets and numbered the pieces, and it numbered the
+  lines of the whole part anew. So a name kept in a part, an assembly or a
+  sheet of format 32 or older is marked as a former one (`formerNames`,
+  `formerName`, a sheet's `former`) and read once, when the part that it
+  names has been built (`doc::FormerNames`):
+
+  | A reference kept as | After the exact build |
+  |---|---|
+  | a whole face or edge | kept |
+  | a piece of one that is whole now | the whole one |
+  | the only edge between two faces, one of them in pieces | that edge, by its name now |
+  | a piece of one still in several | lost: the pieces are numbered anew |
+  | a facet that is still there | kept |
+  | any other facet, and any chord or seam | lost where a Boolean met the part |
+  | any name, where none did | kept |
+
+  What only takes the plane, axis or line of the face it names (a hole, a
+  mirror, a mate, a sketch's plane) is served by any piece of it, or any facet
+  of a round one, and is kept. What is lost is said when the file opens. A
+  part leaves it out and is read in part. An assembly's mate and a sheet's
+  dimension stay in the file as they were, marked as former names, and find
+  nothing (Rulings 41 and 52).
+
 ### Stages
 
 Each stage ends with master green, nothing worse than before, and something

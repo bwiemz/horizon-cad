@@ -164,7 +164,9 @@ std::string wholeFaceName(const std::string& tag) {
             break;
         }
         out.append(tag, from, at - from);
-        from = tag.find('/', at + 1);  // what follows the piece's number
+        // What follows the piece's number: more of the face's name, or, in an edge's name, the
+        // other of its faces.
+        from = tag.find_first_of("/|", at + 1);
         if (from == std::string::npos) break;
     }
     return out;

@@ -65,8 +65,13 @@ public:
     /// Whether there is a part, and it is in exact bodies.
     bool exact() const { return !m_bodies.empty(); }
 
-    /// What a feature applied to it next is built against, and which form of its body is wanted.
-    BuildContext context() const;
+    /// What a feature applied to it next is built against, and which form of its body is wanted:
+    /// read while the part stands as it does, where it does.
+    BuildContext context();
+    /// Whether a Boolean has met it: one whose tool reached into the box round all of the part, so
+    /// that done on facets, as before format 33, it numbered the part's lines and pieces anew,
+    /// whatever it touched (FormerNames). It stays so once the part is in facets.
+    bool renumbered() const { return m_renumbered; }
 
     /// The body @p made of @p feature is the part, which is empty, whatever the feature's
     /// operation.
@@ -166,6 +171,7 @@ private:
     void nameBodiesApart();
 
     std::vector<Body> m_bodies;  ///< while the part is exact
+    bool m_renumbered = false;
     /// Whether they are known to be clear of one another, though their boxes may meet: what one
     /// Boolean makes is. Those a feature kept beside others are where its box meets none of theirs.
     bool m_clear = true;

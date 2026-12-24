@@ -259,28 +259,6 @@ std::shared_ptr<draft::DraftEntity> projectExact(std::vector<Arc> arcs,
     return std::make_shared<draft::DraftPolyline>(points, closed);
 }
 
-/// Whether @p edge lies between two faces of which one took in a face flush with it, and is the
-/// edge named @p name between that one and the other.
-bool flushEdge(const topo::Edge& edge, const std::string& name) {
-    const topo::HalfEdge* h = edge.halfEdge;
-    if (h == nullptr || h->twin == nullptr || h->face == nullptr || h->twin->face == nullptr ||
-        (h->face->alsoNamed.empty() && h->twin->face->alsoNamed.empty())) {
-        return false;
-    }
-    const auto namesOf = [](const topo::Face& face) {
-        std::vector<std::string> names{wholeFaceName(face.topoId.tag())};
-        for (const topo::TopologyID& id : face.alsoNamed) names.push_back(wholeFaceName(id.tag()));
-        return names;
-    };
-    const std::vector<std::string> others = namesOf(*h->twin->face);
-    const std::vector<std::string> ones = namesOf(*h->face);
-    return std::any_of(ones.begin(), ones.end(), [&](const std::string& one) {
-        return std::any_of(others.begin(), others.end(), [&](const std::string& two) {
-            return edgeNameBetween(one, two) == name;
-        });
-    });
-}
-
 }  // namespace
 
 std::string wholeEdgeName(const std::string& tag) {
@@ -306,7 +284,7 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const std::vector<const topo::So
                     he->next == nullptr || he->next->origin == nullptr) {
                     continue;
                 }
-                if (flush ? flushEdge(e, edge) : wholeEdgeName(e.topoId.tag()) == edge) {
+                if (flush ? isFlushEdge(e, edge) : wholeEdgeName(e.topoId.tag()) == edge) {
                     found.push_back(&e);
                 }
             }

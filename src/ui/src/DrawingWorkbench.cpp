@@ -11,8 +11,10 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "horizon/document/AssemblyDocument.h"
@@ -20,6 +22,7 @@
 #include "horizon/document/Commands.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/DocumentManager.h"
+#include "horizon/document/FormerNames.h"
 #include "horizon/document/UndoStack.h"
 #include "horizon/drafting/DraftDocument.h"
 #include "horizon/drafting/DraftEntity.h"
@@ -356,8 +359,9 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::cutFor(const S
 }
 
 std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
-    const io::DrawingDocumentSpec& spec, std::string* error) {
+    io::DrawingDocumentSpec& spec, std::string* error) {
     const std::string& path = spec.partPath;
+    constexpr auto kEdge = doc::StoredReference::Kind::Edge;
     auto source = std::make_shared<Source>();
     source->files = {path};
     if (!isAssemblyPath(path)) {
@@ -366,6 +370,9 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         if (part == nullptr) return nullptr;
         // Its holes as the document drawn from has them: its tab's, or its file's.
         source->holes = io::DrawingDocumentIO::holesOf(*part);
+        io::DrawingDocumentIO::readFormerNames(spec, [part](const std::string& edge) {
+            return doc::readFormerName(*part, {kEdge, edge, {}});
+        });
         // Its own copies: its tab may rebuild meanwhile.
         auto faceted = model::Pattern::transformed(*part->solid(), math::Mat4::identity());
         const topo::Solid* exact = part->exactSolid();
@@ -405,6 +412,9 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
     std::vector<std::unique_ptr<doc::Document>> read;
     std::vector<std::shared_ptr<const topo::Solid>> subassemblies;  // held while gathered
     std::map<std::string, const topo::Solid*> parts;
+    // Of what each file's names are, for those the sheet has from before.
+    std::map<std::string, std::function<std::optional<doc::FormerNames::Read>(const std::string&)>>
+        names;
     const auto partOf = [&](const doc::ComponentInstance& c) -> const topo::Solid* {
         const std::string file = resolved(c.partPath);
         const auto known = parts.find(file);
@@ -421,6 +431,9 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
                 subassemblies.push_back(sub.assemblySolid);
                 solid = subassemblies.back().get();
                 filesOf(*sub.resolvedAssembly, source->files);
+                names[file] = [within = sub.resolvedAssembly](const std::string& edge) {
+                    return doc::readFormerName(*within, {kEdge, edge, {}});
+                };
             }
             parts.emplace(file, solid);
             source->files.push_back(file);
@@ -431,6 +444,11 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         read.push_back(std::make_unique<doc::Document>());
         const doc::Document* part = partDocument(file, *read.back(), nullptr);
         const topo::Solid* solid = part != nullptr ? part->solid() : nullptr;
+        if (solid != nullptr) {
+            names[file] = [part](const std::string& edge) {
+                return doc::readFormerName(*part, {kEdge, edge, {}});
+            };
+        }
         parts.emplace(file, solid);
         source->files.push_back(file);
         return solid;
@@ -440,6 +458,19 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         if (error != nullptr) *error = "none of its components could be drawn";
         return nullptr;
     }
+    io::DrawingDocumentIO::readFormerNames(
+        spec, [&](const std::string& edge) -> std::optional<doc::FormerNames::Read> {
+            for (const doc::ComponentInstance& c : assembly->components()) {
+                const std::string prefix = doc::AssemblyDocument::namePrefix(c.id);
+                if (edge.compare(0, prefix.size(), prefix) != 0) continue;
+                const auto of = names.find(resolved(c.partPath));
+                if (of == names.end()) return std::nullopt;
+                auto read = of->second(edge.substr(prefix.size()));
+                if (read && read->lost == nullptr) read->name = prefix + read->name;
+                return read;
+            }
+            return doc::FormerNames::Read{edge, nullptr};  // of a component no longer placed
+        });
 
     // Its bill of materials: the parts list, and a balloon on the first of
     // each part drawn.
@@ -1239,20 +1270,21 @@ bool DrawingWorkbench::addEdgeDimension(doc::Document& document, std::size_t vie
                            .arg(io::DrawingDocumentIO::kMaxPerView),
                        error);
     }
-    if (std::any_of(dimensions.begin(), dimensions.end(),
-                    [&](const auto& d) { return d.edge == tag; })) {
-        return refused(
-            m_host,
-            tr("%1: that edge is dimensioned already; Remove Dimension removes it").arg(verb),
-            error);
-    }
-
     // A circle or arc is dimensioned by its diameter or radius, anything else
     // by its length: measured from the part as it is.
     std::string why;
     const auto source = sourceFor(*sheet, &why);
     if (!source) return refused(m_host, tr("%1: %2").arg(verb, QString::fromStdString(why)), error);
     const topo::Solid* solid = source->solid.get();
+    if (std::any_of(dimensions.begin(), dimensions.end(), [&](const auto& d) {
+            return io::DrawingDocumentIO::sameEdge(*solid, d.edge, tag);
+        })) {
+        return refused(
+            m_host,
+            tr("%1: that edge is dimensioned already; Remove Dimension removes it").arg(verb),
+            error);
+    }
+
     const topo::Edge* named = nullptr;
     for (const topo::Edge& e : solid->edges()) {
         if (model::logicalEdge(e.topoId.tag()) == tag) {
@@ -1311,8 +1343,6 @@ bool DrawingWorkbench::removeEdgeDimensions(doc::Document& document, std::size_t
     }
     auto& dimensions = sheet->spec.views[view].dimensions;
     const std::string tag = model::logicalEdge(edge);
-    auto removed =
-        std::erase_if(dimensions, [&](const io::DrawingDimensionSpec& d) { return d.edge == tag; });
     // The callout of that edge's hole too, from whichever edge of it: by the
     // hole when the part's holes are known, else by the edge.
     const std::string named = model::withoutPiece(tag);
@@ -1320,11 +1350,18 @@ bool DrawingWorkbench::removeEdgeDimensions(doc::Document& document, std::size_t
     const auto source = sourceFor(*sheet, &unread);
     const io::HoleNote* hole =
         source ? io::DrawingDocumentIO::holeOfEdge(source->holes, named) : nullptr;
+    // One kept by another name of the same edge too.
+    const auto sameEdge = [&](const std::string& given) {
+        return source && io::DrawingDocumentIO::sameEdge(*source->solid, given, tag);
+    };
     const auto ofThatEdge = [&](const std::string& given) {
         const std::string other = model::withoutPiece(model::logicalEdge(given));
-        return other == named ||
+        return other == named || sameEdge(given) ||
                (hole != nullptr && io::DrawingDocumentIO::holeOfEdge(source->holes, other) == hole);
     };
+    auto removed = std::erase_if(dimensions, [&](const io::DrawingDimensionSpec& d) {
+        return d.edge == tag || sameEdge(d.edge);
+    });
     io::DrawingViewSpec& shown = sheet->spec.views[view];
     removed += std::erase_if(shown.holeCallouts, ofThatEdge);
     removed += std::erase_if(shown.tolerances,

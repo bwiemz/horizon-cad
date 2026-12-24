@@ -1562,7 +1562,7 @@ Revolve::ExactAndBridge Revolve::exactAndBridge(
     if (built.exact && built.faceted && (segments != kDefaultSegments || chordTolerance > 0.0)) {
         if (const auto named =
                 buildNamed(found, plane, axisPoint, axis, angle, featureID, nullptr)) {
-            nameSeamsAs(*built.faceted, *built.exact, *named);
+            built.renamed = nameSeamsAs(*built.faceted, *built.exact, *named);
         }
     }
     return built;

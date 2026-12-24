@@ -545,7 +545,7 @@ TEST(DrawingDocumentIOTest, WhatASheetLeavesOutIsSaid) {
     const auto dir = std::filesystem::temp_directory_path() / "hz_dwg_left_out";
     std::filesystem::create_directories(dir);
     const std::string dwg = (dir / "d.hzdwg").string();
-    write(dwg, R"({"part": "box.hzpart", "version": 3, "views": [
+    write(dwg, R"({"part": "box.hzpart", "partFormat": 33, "version": 3, "views": [
         {"kind": "Front", "dimensions": [
             {"kind": "length", "edge": "extrude_1/edge:a"},
             {"kind": "torque", "edge": "extrude_1/edge:b"},
@@ -909,6 +909,122 @@ TEST(DrawingDocumentIOTest, ACircleIsDimensionedByItsOwnName) {
     const Drawing asLength = DrawingDocumentIO::build(*part.solid(), spec, &lost);
     EXPECT_TRUE(asLength.views[1].dimensions.empty()) << "not measured along one chord";
     EXPECT_EQ(lost.size(), 1u);
+}
+
+// Part format 33: a sheet of before it keeps its edges by names of when its part's Booleans were
+// done on facets. Each is read as the part has the edge now: a hole's rim, and the plate's edges
+// beside the hole, were cut in two there and are whole. One whose pieces are still several is not
+// drawn, never on the other of them, and said; the sheet keeps it as it was, apart from what it
+// draws, through a save by this version. It is so whether the part has been saved since or not.
+TEST(DrawingDocumentIOTest, AnOldSheetsEdgesAreReadAsThePartHasThemNow) {
+    const auto dir = std::filesystem::temp_directory_path() / "hz_dwg_former";
+    std::filesystem::create_directories(dir);
+    const std::string partPath = (dir / "plate.hzpart").string();
+    Document plate;
+    plate.setType(DocumentType::Part);
+    auto block = PrimitiveFeature::makeBox(40.0, 20.0, 5.0);
+    block->restoreFeatureID("plate");
+    plate.featureTree().addFeature(std::move(block));
+    auto hole = hz::doc::HoleFeature::make("plate/top", {10, 10, 5}, 6.0, 5.0);
+    ASSERT_NE(hole, nullptr);
+    hole->restoreFeatureID("hole_1");
+    ASSERT_TRUE(hole->setParameter("extent", 1));  // through
+    plate.featureTree().addFeature(std::move(hole));
+    auto groove = PrimitiveFeature::makeBox(4.0, 30.0, 3.0);
+    groove->restoreFeatureID("groove");
+    ASSERT_TRUE(groove->setVector("basePoint", {18, -5, 3}));
+    groove->setOperation(hz::doc::BodyOperation::Cut);
+    plate.featureTree().addFeature(std::move(groove));
+
+    // The top seen from above, as a sheet of then kept it: no "partFormat".
+    const std::string rim = "edge:hole_1/wall|plate/bottom/piece:0";
+    const std::string whole = "plate/edge:bottom/piece:1|left";
+    const std::string split = "plate/edge:front|top/piece:1/piece:1";
+    nlohmann::json view = {
+        {"kind", "Top"},
+        {"direction", {0, 0, -1}},
+        {"up", {0, 1, 0}},
+        {"scale", 1.0},
+        {"dimensions",
+         {{{"kind", "length"}, {"edge", whole}},
+          {{"kind", "diameter"}, {"edge", rim}},
+          {{"kind", "length"}, {"edge", split}}}},
+        {"holeCallouts", {rim}},
+        {"tolerances",
+         {{{"edge", rim},
+           {"characteristic", "position"},
+           {"tolerance", 0.1},
+           {"diameter", true},
+           {"condition", "none"},
+           {"datums", {"A"}}},
+          {{"edge", split},
+           {"characteristic", "straightness"},
+           {"tolerance", 0.1},
+           {"condition", "none"}}}},
+        {"datums", {{{"edge", whole}, {"label", "A"}}, {{"edge", split}, {"label", "B"}}}}};
+    const nlohmann::json sheet = {{"part", "plate.hzpart"}, {"version", 5}, {"views", {view}}};
+
+    for (const int version : {31, 32, 33}) {
+        SCOPED_TRACE(version);
+        nlohmann::json root = nlohmann::json::parse(NativeFormat::documentToJson(plate, false));
+        root["version"] = version;
+        write(partPath, root.dump());
+        const std::string dwg = (dir / "d.hzdwg").string();
+        write(dwg, sheet.dump());
+
+        DrawingDocumentSpec spec;
+        std::string error;
+        ASSERT_TRUE(DrawingDocumentIO::readSpec(dwg, spec, &error)) << error;
+        ASSERT_EQ(spec.views.size(), 1u);
+        EXPECT_TRUE(spec.leftOut.empty()) << spec.leftOut.front();
+        EXPECT_EQ(spec.views[0].dimensions.size(), 0u) << "not told before the part is read";
+        EXPECT_EQ(spec.views[0].former.dimensions.size(), 3u);
+
+        for (const bool saved : {false, true}) {  // by this version, and read again
+            SCOPED_TRACE(saved ? "saved again" : "as it was");
+            Drawing drawing;
+            ASSERT_TRUE(DrawingDocumentIO::load(dwg, spec, drawing, &error)) << error;
+            const auto& now = spec.views[0];
+            std::string said;
+            for (const auto& line : spec.notDrawn) said += line + "\n";
+            ASSERT_EQ(now.dimensions.size(), 2u) << said;
+            EXPECT_EQ(now.dimensions[0].edge, "plate/edge:bottom|left");
+            EXPECT_EQ(now.dimensions[1].edge, "edge:hole_1/wall|plate/bottom");
+            EXPECT_EQ(now.holeCallouts, std::vector<std::string>{"edge:hole_1/wall|plate/bottom"});
+            ASSERT_EQ(now.tolerances.size(), 1u);
+            EXPECT_EQ(now.tolerances[0].edge, "edge:hole_1/wall|plate/bottom");
+            ASSERT_EQ(now.datums.size(), 1u);
+            EXPECT_EQ(now.datums[0].label, "A");
+            ASSERT_EQ(now.former.dimensions.size(), 1u);
+            EXPECT_EQ(now.former.dimensions[0].edge, split) << "kept as it was";
+            EXPECT_EQ(now.former.tolerances.size(), 1u);
+            EXPECT_EQ(now.former.datums.size(), 1u);
+            EXPECT_TRUE(now.former.holeCallouts.empty());
+            const std::string why = " on " + split +
+                                    ", which is not carried over (the pieces are numbered anew): "
+                                    "place it again";
+            EXPECT_EQ(spec.notDrawn, (std::vector<std::string>{"view 1: a length" + why,
+                                                               "view 1: a tolerance frame" + why,
+                                                               "view 1: datum B" + why}));
+            EXPECT_TRUE(spec.leftOut.empty());
+
+            ASSERT_EQ(drawing.views.size(), 1u);
+            const auto& drawn = drawing.views[0];
+            ASSERT_EQ(drawn.dimensions.size(), 1u);
+            EXPECT_NEAR(drawn.dimensions[0].value, 20.0, 1e-9);
+            ASSERT_EQ(drawn.radialDimensions.size(), 1u);
+            EXPECT_NEAR(drawn.radialDimensions[0].value, 3.0, 1e-9);
+            EXPECT_EQ(drawn.holeCallouts.size(), 1u);
+            EXPECT_EQ(drawn.tolerances.size(), 1u);
+            EXPECT_EQ(drawn.datums.size(), 1u);
+
+            ASSERT_TRUE(DrawingDocumentIO::save(dwg, spec));
+            const auto file = readJson(dwg);
+            EXPECT_EQ(file["partFormat"], 33);
+            EXPECT_EQ(file["views"][0]["former"]["dimensions"].size(), 1u);
+        }
+    }
+    std::filesystem::remove_all(dir);
 }
 
 // Annotations that are not a drawing are refused with a reason.

@@ -24,21 +24,6 @@ using hz::math::Vec3;
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// The edges a reference names: the edge itself, or — once an operation has
-/// split it into pieces — every piece (its descendants).
-static std::vector<const Edge*> findEdges(const Solid& solid, const TopologyID& id) {
-    std::vector<const Edge*> chords;
-    std::vector<const Edge*> pieces;
-    for (const auto& e : solid.edges()) {
-        if (e.topoId == id) return {&e};
-        // The chords of the curve it names (Stable names), not a pattern
-        // copy's, which are its descendants too.
-        if (logicalEdge(e.topoId.tag()) == id.tag()) chords.push_back(&e);
-        if (e.topoId.isDescendantOf(id)) pieces.push_back(&e);
-    }
-    return chords.empty() ? pieces : chords;
-}
-
 /// Face normal derived from the loop winding (Newell). Unlike the surface
 /// carrier's normal — whose sign is not globally consistent — the Newell
 /// normal is tied to the traversal order, so "interior lies to the left when
@@ -1425,7 +1410,7 @@ static std::optional<FilletResult> perBody(const Solid& input, const std::vector
     for (auto& body : bodies) {
         std::vector<TopologyID> mine;
         for (size_t i = 0; i < ids.size(); ++i) {
-            if (!findEdges(*body, ids[i]).empty()) {
+            if (!findEdges(*body, ids[i].tag()).empty()) {
                 mine.push_back(ids[i]);
                 found[i] = true;
             }
@@ -1481,7 +1466,7 @@ FilletResult FilletOp::execute(const Solid& inputSolid, const std::vector<Topolo
     filletEdges.reserve(edgeIds.size());
     std::vector<std::pair<const Edge*, const TopologyID*>> chosen;
     for (const auto& eid : edgeIds) {
-        const auto edges = findEdges(inputSolid, eid);
+        const auto edges = findEdges(inputSolid, eid.tag());
         if (edges.empty()) {
             result.errorMessage = "Edge not found: " + eid.tag();
             return result;
@@ -1544,7 +1529,7 @@ FilletResult FilletOp::executeVariable(const Solid& inputSolid, const TopologyID
         return result;
     }
 
-    const auto edges = findEdges(inputSolid, edgeId);
+    const auto edges = findEdges(inputSolid, edgeId.tag());
     if (edges.size() != 1) {
         result.errorMessage = edges.empty()
                                   ? "Edge not found: " + edgeId.tag()

@@ -29,6 +29,12 @@ TEST(FacePlaneTest, AFaceIsNamedWholeWithoutItsPieces) {
         << "a pattern's copy is a face of its own";
     EXPECT_EQ(wholeFaceName("box/top/piece:1/pattern_2:1"), "box/top/pattern_2:1");
     EXPECT_EQ(wholeFaceName("revolve_1/side:e4/facet:2"), "revolve_1/side:e4/facet:2");
+    // An edge's, each of its faces in pieces or not: the other face's name after one's piece went
+    // with the number, and all a cut face's edges had one name.
+    EXPECT_EQ(wholeFaceName("box/edge:bottom/piece:1|left"), "box/edge:bottom|left");
+    EXPECT_EQ(wholeFaceName("box/edge:front/piece:10|top/piece:0/piece:2"), "box/edge:front|top");
+    EXPECT_EQ(wholeFaceName("edge:box/top/piece:0|cut/wall/chord:3"),
+              "edge:box/top|cut/wall/chord:3");
 }
 
 TEST(FacePlaneTest, ABoxsFacesFaceOutOfIt) {

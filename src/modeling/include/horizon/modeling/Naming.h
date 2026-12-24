@@ -141,8 +141,10 @@ void nameAsMastersNamed(topo::Solid& own, topo::Solid& exact);
 /// order, named after a faceted copy of another fineness. Where master numbered a seam by how many
 /// facets come before it (a sphere's, a hole's in a revolve), its number would change with the
 /// fineness; this gives one body one naming. A line of @p facets that had a name so taken has the
-/// one it left free. Nothing is renamed where the two are not the same body.
-void nameSeamsAs(topo::Solid& facets, topo::Solid& exact, const topo::Solid& named);
+/// one it left free. Nothing is renamed where the two are not the same body. Gives what @p facets
+/// called each seam and line it renamed, with what they are called now.
+std::map<std::string, std::string> nameSeamsAs(topo::Solid& facets, topo::Solid& exact,
+                                               const topo::Solid& named);
 
 /// Gives the facets of the faces @p faces names, and the chords of the edges @p edges does, the
 /// names of what those are called now (exact::NewNames), each with its own number, and the lines
@@ -217,14 +219,27 @@ void nameFacePieces(topo::Solid& solid);
 /// `/piece:<k>` at its end, or nothing where it has none.
 std::string wholeOf(const std::string& tag);
 
-/// The face of @p solid that @p name is for: the one with that name; else the first that took in
-/// the one of that name, being flush with it (topo::Face::alsoNamed); else, for a piece of a face
-/// (`<face>/piece:<k>`) that is in one piece now, that face. Null where there is none.
+/// Whether @p edge is between two faces of which one took in a face flush with it, and @p name is
+/// that of the edge that was between the one taken in and the other: the names of both faces, and
+/// of the faces they are pieces of, whichever of each make @p name (edgeNameBetween). In an
+/// assembly's solid, whose names are its parts' after `c<id>/`, too.
+bool isFlushEdge(const topo::Edge& edge, const std::string& name);
+
+/// The faces of @p solid that a reference to @p name is for, on an exact solid or one in facets:
+/// the one with that name; else the facets of the curved face with it (logicalFace); else those
+/// that took in the one of that name, being flush with it (topo::Face::alsoNamed); else what is
+/// left of it, the faces whose names go on from it (its pieces, a pattern's copies of it); else,
+/// for a piece (`<face>/piece:<k>`) of a face that is in one piece now, that face. A piece that is
+/// gone from a face still in several is none of the others. In the solid's order; none where there
+/// is none.
+std::vector<const topo::Face*> findFaces(const topo::Solid& solid, const std::string& name);
+/// The first of findFaces(); null where there is none.
 const topo::Face* findFace(const topo::Solid& solid, const std::string& name);
 
-/// The edges of @p solid that @p name is for: the one with that name; else those between two faces
-/// that each have, or took in the one of, the names it is made of (edgeNameBetween); else, for a
-/// piece of an edge that is in one piece now, that edge.
+/// The edges of @p solid that a reference to @p name is for, as findFaces() finds faces: the one
+/// with that name; else the chords of the curve with it (logicalEdge); else those between two faces
+/// that each have, or took in the one of, the names it is made of (edgeNameBetween); else what is
+/// left of it; else, for a piece of an edge that is in one piece now, that edge.
 std::vector<const topo::Edge*> findEdges(const topo::Solid& solid, const std::string& name);
 
 }  // namespace hz::model

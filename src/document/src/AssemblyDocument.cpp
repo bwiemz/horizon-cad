@@ -207,6 +207,9 @@ std::unique_ptr<topo::Solid> AssemblyDocument::drawingSolid(
         auto& faces = gathered->faces();
         for (std::size_t i = facesBefore; i < faces.size(); ++i) {
             faces[i].topoId = topo::TopologyID::fromTag(prefix + faces[i].topoId.tag());
+            for (topo::TopologyID& also : faces[i].alsoNamed) {
+                also = topo::TopologyID::fromTag(prefix + also.tag());
+            }
         }
         auto& edges = gathered->edges();
         for (std::size_t i = edgesBefore; i < edges.size(); ++i) {

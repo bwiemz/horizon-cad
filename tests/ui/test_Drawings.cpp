@@ -1653,3 +1653,99 @@ TEST(DrawingsTest, AnExactPartsSheetIsCutForTheScaleItIsDrawnAt) {
         }
     }
 }
+
+// Part format 33: a sheet of before it, of a part or of an assembly, keeps its edges by names of
+// when Booleans were done on facets. The window reads each as the part has the edge now and draws
+// it there; one it cannot tell is said when the sheet opens, and kept in its file apart from the
+// others, not drawn on another edge.
+TEST(DrawingsTest, AnOldSheetIsReadAsItsPartsHaveTheirEdgesNow) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto writeOld = [&dir](const char* name, nlohmann::json root) {
+        std::ofstream(dir.filePath(QString::fromLatin1(name)).toStdString()) << root.dump();
+    };
+    // A plate drilled through and grooved across its top, saved as format 32.
+    hz::doc::Document plate;
+    plate.setType(hz::doc::DocumentType::Part);
+    auto block = hz::doc::PrimitiveFeature::makeBox(40, 20, 5);
+    block->restoreFeatureID("plate");
+    plate.featureTree().addFeature(std::move(block));
+    auto hole = hz::doc::HoleFeature::make("plate/top", Vec3(10, 10, 5), 6, 5);
+    hole->restoreFeatureID("hole_1");
+    ASSERT_TRUE(hole->setParameter("extent", 1.0));  // through all
+    plate.featureTree().addFeature(std::move(hole));
+    auto groove = hz::doc::PrimitiveFeature::makeBox(4, 30, 3);
+    groove->restoreFeatureID("groove");
+    ASSERT_TRUE(groove->setVector("basePoint", Vec3(18, -5, 3)));
+    groove->setOperation(hz::doc::BodyOperation::Cut);
+    plate.featureTree().addFeature(std::move(groove));
+    nlohmann::json part = nlohmann::json::parse(hz::io::NativeFormat::documentToJson(plate, false));
+    part["version"] = 32;
+    writeOld("plate.hzpart", part);
+    hz::doc::AssemblyDocument bench;
+    hz::doc::ComponentInstance placed;
+    placed.partPath = "plate.hzpart";
+    const std::string prefix = hz::doc::AssemblyDocument::namePrefix(bench.addComponent(placed));
+    placed.transform = hz::math::Mat4::translation(Vec3(60, 0, 0));
+    bench.addComponent(placed);
+    const QString benchPath = dir.filePath(QStringLiteral("bench.hzasm"));
+    nlohmann::json assembly =
+        nlohmann::json::parse(hz::io::NativeFormat::assemblyToJson(bench, benchPath.toStdString()));
+    assembly["version"] = 32;
+    writeOld("bench.hzasm", assembly);
+
+    for (const bool ofAssembly : {false, true}) {
+        SCOPED_TRACE(ofAssembly ? "of an assembly" : "of a part");
+        const std::string at = ofAssembly ? prefix : std::string();
+        const std::string split = at + "plate/edge:front|top/piece:1/piece:1";
+        writeOld(
+            "old.hzdwg",
+            {{"part", ofAssembly ? "bench.hzasm" : "plate.hzpart"},
+             {"version", 5},
+             {"views",
+              {{{"kind", "Top"},
+                {"direction", {0, 0, -1}},
+                {"up", {0, 1, 0}},
+                {"placement", {50, 100}},
+                {"dimensions",
+                 {{{"kind", "length"}, {"edge", at + "plate/edge:bottom/piece:1|left"}},
+                  {{"kind", "diameter"}, {"edge", at + "edge:hole_1/wall|plate/bottom/piece:0"}},
+                  {{"kind", "length"}, {"edge", split}}}}}}}});
+        const QString file = dir.filePath(QStringLiteral("old.hzdwg"));
+        MainWindow w;
+        hz::test::DialogResponder report(QMessageBox::Ok, QStringLiteral("Not Everything Was Read"),
+                                         30'000);
+        ASSERT_TRUE(w.openPath(file));
+        report.waitForDialog(30'000);
+        ASSERT_TRUE(report.seen()) << "what cannot be told is said";
+        EXPECT_TRUE(report.detailedText().contains(QString::fromStdString(
+            "view 1: a length on " + split +
+            ", which is not carried over (the pieces are numbered anew): place it again")))
+            << report.detailedText().toStdString();
+        EXPECT_EQ(report.detailedText().count(QStringLiteral("view 1")), 1)
+            << report.detailedText().toStdString();
+
+        // The length and the diameter, drawn; the sheet saved, by the names they have now.
+        w.activeDocument()->setDirty(true);
+        const auto spec = savedSpec(w, file);
+        ASSERT_EQ(spec.views.size(), 1u);
+        ASSERT_EQ(spec.views[0].dimensions.size(), 2u);
+        EXPECT_EQ(spec.views[0].dimensions[0].edge, at + "plate/edge:bottom|left");
+        EXPECT_EQ(spec.views[0].dimensions[1].edge, at + "edge:hole_1/wall|plate/bottom");
+        ASSERT_EQ(spec.views[0].former.dimensions.size(), 1u);
+        EXPECT_EQ(spec.views[0].former.dimensions[0].edge, split);
+        QStringList figures;
+        for (const auto& entity : w.activeDocument()->draftDocument().entities()) {
+            if (const auto* d = dynamic_cast<const hz::draft::DraftDimension*>(entity.get())) {
+                figures << QString::number(d->computedValue());
+            } else if (const auto* t = dynamic_cast<const hz::draft::DraftText*>(entity.get())) {
+                figures << QString::fromStdString(t->text());
+            }
+        }
+        EXPECT_FALSE(figures.filter(QStringLiteral("20")).isEmpty())
+            << figures.join(", ").toStdString();
+        EXPECT_FALSE(
+            figures.filter(QRegularExpression(QStringLiteral("^\\D*6(\\.0*)?$"))).isEmpty())
+            << figures.join(", ").toStdString();
+    }
+}

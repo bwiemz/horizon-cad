@@ -562,7 +562,7 @@ void writeAsFormat(const hz::doc::Document& part, const QString& path, int versi
 }
 
 /// A part of format 18 (before persistent naming) at @p path: a square extruded, and a fillet on
-/// its edge named by position, `<extrude>/edge7`, which its migration to format 32 cannot carry
+/// its edge named by position, `<extrude>/edge7`, which its migration to format 33 cannot carry
 /// over.
 void writeOldPartWithAPositionalReference(const QString& path) {
     hz::doc::Document part;
@@ -647,7 +647,7 @@ void expectSavedWhereChosen(const QString& path, const QString& said) {
         }
         EXPECT_EQ(contents(path), before) << "the file it was read from is as it was";
         ASSERT_TRUE(QFileInfo::exists(copy)) << "written as a new file";
-        EXPECT_EQ(formatOf(copy), 32);
+        EXPECT_EQ(formatOf(copy), 33);
         EXPECT_EQ(w.activeDocument()->filePath(), copy.toStdString());
         EXPECT_FALSE(w.activeDocument()->readInPart());
     }
@@ -674,13 +674,13 @@ void expectSavedWhereChosen(const QString& path, const QString& said) {
         EXPECT_TRUE(replace.seen());
     }
     EXPECT_NE(contents(path), before) << "replaced, as confirmed";
-    EXPECT_EQ(formatOf(path), 32);
+    EXPECT_EQ(formatOf(path), 33);
     EXPECT_FALSE(w.activeDocument()->readInPart());
 }
 
 }  // namespace
 
-// Owner amendment A2: a part migrated to format 32 that lost a reference on the way is read in
+// Owner amendment A2: a part migrated to format 33 that lost a reference on the way is read in
 // part, and a lost reference never stops it being written: one its migration dropped (Task 11),
 // and one its first exact build found gone (Task 12).
 TEST(ImportExport, AMigratedPartWithALostReferenceCanStillBeSaved) {
@@ -695,7 +695,7 @@ TEST(ImportExport, AMigratedPartWithALostReferenceCanStillBeSaved) {
     expectSavedWhereChosen(unbuilt, QStringLiteral("after the exact rebuild"));
 }
 
-// The final review's A M1: a part migrated to format 32 whose report holds only what is round now
+// The final review's A M1: a part migrated to format 33 whose report holds only what is round now
 // (a cylinder drawn with six sides before) lost nothing. Its report says what happened, and does
 // not say that something was left out of the document; the part is not read in part.
 TEST(ImportExport, AMigratedPartThatIsOnlyRoundNowDoesNotSaySomethingWasLeftOut) {
@@ -730,11 +730,11 @@ TEST(ImportExport, AMigratedPartThatIsOnlyRoundNowDoesNotSaySomethingWasLeftOut)
         << activeTabText(w).toStdString();
 }
 
-// A part migrated to format 32 whose first build fails (a fillet on an edge its migration kept,
+// A part migrated to format 33 whose first build fails (a fillet on an edge its migration kept,
 // which its exact build does not have) is read in part: the failure is left out of it, "after the
 // exact rebuild: <why>", once, and said in the report of what its reading left out when that build
 // is done, on a worker or here; its tab says it is incomplete. One whose first build succeeds
-// says nothing, and a part of format 32 that fails is not read in part: its build fails as any
+// says nothing, and a part of format 33 that fails is not read in part: its build fails as any
 // does.
 TEST(ImportExport, AMigratedPartThatNoLongerBuildsIsReported) {
     QTemporaryDir dir;
@@ -776,10 +776,12 @@ TEST(ImportExport, AMigratedPartThatNoLongerBuildsIsReported) {
     // One whose first build succeeds: nothing is said, and it is read whole.
     const QString builds = dir.filePath(QStringLiteral("builds.hzpart"));
     writeSquarePart(builds, 31, /*filleted=*/false);
-    // A part of format 32, failing as the old one does: not migrated, its failure no loss.
+    const QString later = dir.filePath(QStringLiteral("later.hzpart"));
+    writeSquarePart(later, 32, /*filleted=*/false);
+    // A part of format 33, failing as the old one does: not migrated, its failure no loss.
     const QString current = dir.filePath(QStringLiteral("current.hzpart"));
-    writeSquarePart(current, 32, /*filleted=*/true);
-    for (const QString& file : {builds, current}) {
+    writeSquarePart(current, 33, /*filleted=*/true);
+    for (const QString& file : {builds, later, current}) {
         SCOPED_TRACE(file.toStdString());
         MainWindow w;
         {

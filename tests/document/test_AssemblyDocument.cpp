@@ -990,7 +990,7 @@ std::string joined(const std::vector<std::string>& lines) {
 
 }  // namespace
 
-// Review Focus 4, assembly side: an assembly saved before format 32, its mate on one facet of a
+// Review Focus 4, assembly side: an assembly saved before format 33, its mate on one facet of a
 // cylinder, `primitive_1/side/facet:7`, of a part saved then too. The bridge numbers the
 // cylinder's facets as master did (Ruling 21), and the name is kept as it is (Ruling 40): the mate
 // finds that facet, itself and not the side it is of, nothing is reported, and it is gathered.
@@ -1022,13 +1022,13 @@ TEST(AssemblyDocument, AnOldMateOnAFacetResolves) {
     EXPECT_EQ(found->topoId.tag(), facet) << "the facet, not widened to its side";
 }
 
-// An assembly saved before format 32 is checked once its components are read: a mate on a face
+// An assembly saved before format 33 is checked once its components are read: a mate on a face
 // its part, migrated (built exactly, its features named Stable), no longer has (the part's
 // cylinder named the old way, by position, then) is said, as a mate that cannot be placed is
 // (AssemblyDocument::unresolvedMates); never solved on another face. The assembly keeps the mate,
 // and saving over its file loses nothing, so it is not read in part (Ruling 52, Ruling 41's
 // treatment for sheets; re-baselined: the mate was left out and the assembly read in part). The
-// same assembly saved at format 32 is not checked: a mate that cannot be placed says so when it is
+// same assembly saved at format 33 is not checked: a mate that cannot be placed says so when it is
 // placed, as before.
 TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     const TempFolder folder("gone");
@@ -1062,7 +1062,7 @@ TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     }
 
     const std::string current = folder.file("current.hzasm");
-    writeMated(current, part, side, "primitive_1/side/facet:3", 32);
+    writeMated(current, part, side, "primitive_1/side/facet:3", 33);
     DocumentManager documents;
     readNatively(documents);
     const auto assembly = documents.openAssembly(current);
@@ -1072,9 +1072,147 @@ TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     EXPECT_TRUE(assembly->unresolvedMates().empty()) << joined(assembly->unresolvedMates());
 }
 
+// Format 33: an assembly of 32 or older keeps its faces and edges by names of when its parts' cuts
+// were done on facets, each a part's name now or one it cannot tell. A mate takes the plane, the
+// axis or the line of what it names, so a facet of a hole's wall, every one numbered anew, is the
+// wall, and a piece of a face is the face: both parts where they were, on the very same frames. A
+// flat facet's is no other's, so of one that is gone nothing is told: the mate is kept as it was,
+// marked as an old name in the assembly's file too, and finds nothing, though that name is another
+// facet's now.
+TEST(AssemblyDocument, AnOldMateOnAHolesWallIsOnTheWall) {
+    const TempFolder folder("wall");
+    Document plate;
+    plate.setType(DocumentType::Part);
+    auto block = PrimitiveFeature::makeBox(40.0, 20.0, 5.0);
+    block->restoreFeatureID("plate");
+    plate.featureTree().addFeature(std::move(block));
+    auto drill = PrimitiveFeature::makeCylinder(3.0, 10.0);
+    drill->restoreFeatureID("drill");
+    ASSERT_TRUE(drill->setParameter("segments", 8));
+    ASSERT_TRUE(drill->setVector("basePoint", Vec3(10, 10, -1)));
+    drill->setOperation(BodyOperation::Cut);
+    plate.featureTree().addFeature(std::move(drill));
+    const std::string part = folder.file("plate.hzpart");
+
+    for (const int version : {31, 32}) {
+        SCOPED_TRACE(version);
+        writeAsFormat(hz::io::NativeFormat::documentToJson(plate, false), part, version);
+        const std::string path = folder.file("old" + std::to_string(version) + ".hzasm");
+        writeMated(path, part, "drill/side/facet:2", "drill/side/facet:5", version);
+        DocumentManager documents;
+        readNatively(documents);
+        const auto assembly = documents.openAssembly(path);
+        ASSERT_NE(assembly, nullptr);
+        EXPECT_TRUE(assembly->unresolvedMates().empty()) << joined(assembly->unresolvedMates());
+        const auto& mate = assembly->mates().front();
+        EXPECT_EQ(mate.a.faceId.tag(), "drill/side");
+        EXPECT_FALSE(mate.a.formerName);
+        const auto wall = hz::model::MateGeometry::findFace(*assembly->components().front().solid(),
+                                                            mate.a.faceId);
+        ASSERT_NE(wall, nullptr);
+        const auto frame = hz::model::MateGeometry::frameForFace(*wall);
+        ASSERT_TRUE(frame.has_value());
+        EXPECT_EQ(frame->kind, hz::model::MateFrameKind::Cylindrical);
+        EXPECT_NEAR(frame->radius, 3.0, 1e-9);
+        EXPECT_NEAR(frame->origin.x, 10.0, 1e-9);
+        EXPECT_NEAR(frame->origin.y, 10.0, 1e-9);
+        std::string why;
+        EXPECT_TRUE(AssemblyMates::gather(*assembly, &why).has_value()) << why;
+
+        // A piece of the top, whole again, and of its edge; saved then, by its name now.
+        writeMated(path, part, "plate/top/piece:1", "plate/bottom/piece:0", version);
+        DocumentManager later;
+        readNatively(later);
+        const auto second = later.openAssembly(path);
+        ASSERT_NE(second, nullptr);
+        EXPECT_TRUE(second->unresolvedMates().empty()) << joined(second->unresolvedMates());
+        EXPECT_EQ(second->mates().front().a.faceId.tag(), "plate/top");
+        EXPECT_EQ(second->mates().front().b.faceId.tag(), "plate/bottom");
+        EXPECT_EQ(hz::io::NativeFormat::assemblyToJson(*second, path).find("formerName"),
+                  std::string::npos);
+    }
+
+    // A seam of the wall is a number of no one's now: kept, and nothing found by it.
+    writeAsFormat(hz::io::NativeFormat::documentToJson(plate, false), part, 32);
+    const std::string path = folder.file("lost.hzasm");
+    AssemblyDocument lost;
+    ComponentInstance comp;
+    comp.name = "plate";
+    comp.partPath = part;
+    const uint64_t one = lost.addComponent(comp);
+    comp.transform = Mat4::translation(Vec3(0, 0, 9));
+    const uint64_t two = lost.addComponent(comp);
+    Mate mate;
+    mate.type = MateType::Coincident;
+    mate.a = {one, hz::topo::TopologyID::fromTag("drill/side/seam:1")};
+    mate.a.kind = hz::doc::ReferenceKind::Edge;
+    mate.b = {two, hz::topo::TopologyID::fromTag("plate/top")};
+    const uint64_t id = lost.addMate(mate);
+    writeAsFormat(hz::io::NativeFormat::assemblyToJson(lost, path), path, 32);
+    DocumentManager documents;
+    readNatively(documents);
+    const auto assembly = documents.openAssembly(path);
+    ASSERT_NE(assembly, nullptr);
+    EXPECT_EQ(assembly->unresolvedMates(),
+              std::vector<std::string>{"mate " + std::to_string(id) +
+                                       " references geometry that could not be resolved"});
+    EXPECT_EQ(assembly->mates().front().a.faceId.tag(), "drill/side/seam:1");
+    EXPECT_FALSE(assembly->readInPart());
+    // Saved so, and opened again, by this format: an old name still.
+    ASSERT_TRUE(hz::io::NativeFormat::saveAssembly(path, *assembly));
+    DocumentManager again;
+    readNatively(again);
+    const auto reopened = again.openAssembly(path);
+    ASSERT_NE(reopened, nullptr);
+    EXPECT_FALSE(reopened->migrated());
+    EXPECT_TRUE(reopened->mates().front().a.formerName);
+    EXPECT_FALSE(reopened->mates().front().b.formerName) << "a whole face's was its name";
+    std::string why;
+    EXPECT_FALSE(AssemblyMates::gather(*reopened, &why).has_value());
+}
+
+// The solid an assembly is drawn from has its parts' names after each component's `c<id>/`: a face
+// flush with another that took it in goes by both names there too, and so does an edge of it.
+TEST(AssemblyDocument, AFlushFaceIsFoundByEitherNameInAnAssembly) {
+    auto part = std::make_shared<Document>();
+    part->setType(DocumentType::Part);
+    for (const double x : {0.0, 10.0}) {
+        auto box = PrimitiveFeature::makeBox(10.0, 10.0, 10.0);
+        box->restoreFeatureID(x == 0.0 ? "one" : "two");
+        ASSERT_TRUE(box->setVector("basePoint", Vec3(x, 0, 0)));
+        if (x != 0.0) box->setOperation(BodyOperation::Join);
+        part->featureTree().addFeature(std::move(box));
+    }
+    ASSERT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
+    AssemblyDocument assembly;
+    std::vector<std::string> prefixes;
+    for (const double x : {0.0, 50.0}) {
+        ComponentInstance comp;
+        comp.name = "bar";
+        comp.resolvedPart = part;
+        comp.state = ComponentState::Resolved;
+        comp.transform = Mat4::translation(Vec3(x, 0, 0));
+        prefixes.push_back(AssemblyDocument::namePrefix(assembly.addComponent(comp)));
+    }
+    const auto drawn = assembly.drawingSolid([](const ComponentInstance& c) { return c.solid(); });
+    ASSERT_NE(drawn, nullptr);
+    for (const std::string& prefix : prefixes) {
+        SCOPED_TRACE(prefix);
+        const auto* top = hz::model::findFace(*drawn, prefix + "one/top");
+        ASSERT_NE(top, nullptr);
+        EXPECT_EQ(hz::model::findFace(*drawn, prefix + "two/top"), top);
+        const auto rail = hz::model::findEdges(*drawn, prefix + "one/edge:front|top");
+        ASSERT_EQ(rail.size(), 1u);
+        EXPECT_EQ(hz::model::findEdges(*drawn, prefix + "two/edge:front|top"), rail);
+    }
+    EXPECT_NE(hz::model::findFace(*drawn, prefixes[0] + "two/top"),
+              hz::model::findFace(*drawn, prefixes[1] + "two/top"));
+    EXPECT_TRUE(hz::model::findEdges(*drawn, "c99/two/edge:front|top").empty());
+}
+
 // Ruling 54 (the re-review's m4): what a component's part left out when it was read for an
 // assembly is said when an assembly opens (DocumentManager::componentsLeftOut). Saved again at
-// format 32 in the same session, the part's file carries its mesh, which the next resolve reads
+// format 33 in the same session, the part's file carries its mesh, which the next resolve reads
 // without reading the part: it has nothing left out, and an assembly opened then says nothing of
 // it, not the lines of the earlier read.
 TEST(AssemblyDocument, APartReadFromItsCacheKeepsNoLinesOfAnEarlierRead) {

@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,6 +25,7 @@
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MateGeometry.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Shell.h"
 #include "horizon/modeling/SolidSewer.h"
 #include "horizon/topology/GeometryValidator.h"
@@ -187,11 +189,19 @@ ShellResult Shell::executeOffset(const Solid& solid, double thickness,
     std::map<const geo::NurbsSurface*, size_t> byIdeal;
     std::map<const Face*, size_t> surfaceOf;
     bool anyOpen = false;
+    std::set<const Face*> openFaces;
+    for (const topo::TopologyID& id : openFaceIds) {
+        // It and all that is named on from it (a pattern's copies too); where there is none, the
+        // face that took it in, being flush with it, or that it is a piece of.
+        const std::size_t before = openFaces.size();
+        for (const Face& face : solid.faces()) {
+            if (face.topoId == id || face.topoId.isDescendantOf(id)) openFaces.insert(&face);
+        }
+        if (openFaces.size() > before) continue;
+        for (const Face* face : findFaces(solid, id.tag())) openFaces.insert(face);
+    }
     for (const Face& face : solid.faces()) {
-        const bool open = std::any_of(
-            openFaceIds.begin(), openFaceIds.end(), [&face](const topo::TopologyID& id) {
-                return face.topoId == id || face.topoId.isDescendantOf(id);
-            });
+        const bool open = openFaces.count(&face) != 0;
         anyOpen = anyOpen || open;
         const auto loops = loopsOf(face);
         if (loops.empty() || loops.front().size() < 3) return fail("a face is not a polygon");

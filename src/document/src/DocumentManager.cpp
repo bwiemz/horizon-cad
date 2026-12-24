@@ -123,8 +123,9 @@ std::shared_ptr<AssemblyDocument> DocumentManager::openAssembly(const std::strin
     m_assemblies.push_back(doc);
     m_assembliesByPath[key] = doc;
     watchFile(key);
-    // One of format 31 or older names its parts' faces as master's builds named them: what its
-    // mates no longer find in the parts as they are built now is said, never solved on another.
+    // One of format 32 or older names its parts' faces and edges as they were when Booleans were
+    // done on facets: read as the parts have them now, and what its mates no longer find is said,
+    // never solved on another.
     if (doc->migrated()) noteUnresolvedMates(*doc);
     return doc;
 }
@@ -145,6 +146,7 @@ void DocumentManager::noteUnresolvedMates(AssemblyDocument& assembly) {
         if (mated.count(comp.id) == 0 || comp.state == ComponentState::Resolved) continue;
         resolveComponent(comp, ComponentState::Resolved, dir, nullptr, within);
     }
+    AssemblyMates::readFormerNames(assembly);
     // Said, not left out (Ruling 52): the assembly keeps each mate and writes it as it was read.
     assembly.setUnresolvedMates(AssemblyMates::unresolved(assembly));
 }

@@ -71,6 +71,7 @@ std::optional<MotionInput> prepareMotion(AssemblyDocument& assembly, DocumentMan
             documents.resolveComponent(comp, ComponentState::Resolved, dir);
         }
     }
+    AssemblyMates::readFormerNames(assembly);
     auto gathered = AssemblyMates::gather(assembly, why);
     if (!gathered) return std::nullopt;
 

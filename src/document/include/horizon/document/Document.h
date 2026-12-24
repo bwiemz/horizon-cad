@@ -23,6 +23,8 @@ struct MeshData;
 
 namespace hz::doc {
 
+class FormerNames;
+
 class UndoStack;
 
 /// Kind of content a Document represents.
@@ -164,6 +166,10 @@ public:
     /// feature failed.
     bool applyBuild(BuildResult result);
 
+    /// Reads the names files of before format 33 keep of this part, a mate's or a sheet's, as it
+    /// was last built (hz::doc::readFormerName).
+    FormerNames formerNames() const;
+
     /// The solid produced by the last rebuildModel() call (may be null).
     const topo::Solid* solid() const { return m_solid.get(); }
     topo::Solid* solid() { return m_solid.get(); }
@@ -296,12 +302,14 @@ public:
 
     // --- Migrated (stage 3) ---
 
-    /// Read from a part of format 31 or older, built from facets, and migrated to format 32's
-    /// exact build as it was read (io::migrateToExact). Its first build applied is its first
-    /// exact one: one that fails (a feature on a reference its migration kept, which the exact
-    /// build does not have) is left out of it (leftOut), "after the exact rebuild: <why>", once,
-    /// and it is read in part. Not saved, nor copied with it: a copy, of format 32, is not
-    /// migrated.
+    /// Read from a part of format 32 or older, whose Booleans were done on facets (of 31 or
+    /// older, built from facets altogether), and migrated to format 33's exact build as it was
+    /// read (io::migrateToExact). Its first build applied is its first wholly exact one: one that
+    /// fails (a feature on a reference its migration kept, which the exact build does not have) is
+    /// left out of it (leftOut), "after the exact rebuild: <why>", once, and it is read in part;
+    /// so is each reference the build could not carry over (BuildResult::notCarried). Not saved,
+    /// nor copied with it: a copy, of format 33, is not migrated, and keeps which names are still
+    /// from before (Feature::formerNames).
     bool migrated() const { return m_migrated; }
     /// How the line its first exact build's failure is left out with begins (leftOut), the
     /// build's message after it.
@@ -324,6 +332,10 @@ public:
     void setLengthUnit(math::LengthUnit unit) { m_lengthUnit = unit; }
 
 private:
+    /// Takes the names of before format 33 that a build read, and reads those of sketches no
+    /// feature is made from.
+    void readFormerNames(const BuildResult& result);
+
     draft::DraftDocument m_draftDoc;
     draft::LayerManager m_layerManager;
     cstr::ConstraintSystem m_constraintSystem;
@@ -335,6 +347,7 @@ private:
     std::string m_filePath;
     std::vector<std::string> m_leftOut;
     bool m_migrated = false;
+    bool m_renumbered = false;         ///< a Boolean has met it (BuildResult::renumbered)
     bool m_firstBuildPending = false;  ///< its first exact build not yet applied
     std::vector<std::shared_ptr<Sketch>> m_sketches;
     std::shared_ptr<Sketch> m_editedSketch;

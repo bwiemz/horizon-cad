@@ -4,6 +4,7 @@ add_library(hz_document STATIC
     src/BuiltPart.cpp
     src/FeatureTree.cpp
     src/ExactCounterpart.cpp
+    src/FormerNames.cpp
     src/SheetMetalFeature.cpp
     src/UndoStack.cpp
     src/Commands.cpp

@@ -14,6 +14,7 @@
 
 #include "BuiltPart.h"
 #include "ExactCounterpart.h"
+#include "horizon/document/FormerNames.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -69,6 +70,19 @@ std::vector<const topo::Solid*> BuildContext::solids() const {
     if (!bodies.empty()) return bodies;
     return part != nullptr ? std::vector<const topo::Solid*>{part}
                            : std::vector<const topo::Solid*>{};
+}
+
+std::vector<const topo::Solid*> BuildContext::solidsWith(const std::string& name) const {
+    std::vector<const topo::Solid*> all = solids();
+    const bool ofFacets = name.find("/facet:") != std::string::npos ||
+                          name.find("/seam:") != std::string::npos ||
+                          name.find("/chord:") != std::string::npos;
+    if (bodies.empty() || !ofFacets || !facets) return all;
+    const bool there = std::any_of(all.begin(), all.end(), [&name](const topo::Solid* solid) {
+        return !model::findFaces(*solid, name).empty() || !model::findEdges(*solid, name).empty();
+    });
+    const topo::Solid* faceted = there ? nullptr : facets();
+    return faceted != nullptr ? std::vector<const topo::Solid*>{faceted} : all;
 }
 
 FeatureOutput FeatureOutput::make(const BuildContext& context, const Facets& exact, Facets facets,
@@ -274,7 +288,7 @@ std::vector<StoredReference> ExtrudeFeature::storedReferences() const {
     // Its face to go up to while it goes up to one: kept otherwise (a file keeps it, and a change
     // of extent leaves it), it refers to nothing.
     if (m_extent != Extent::UpToFace) return {};
-    return {{StoredReference::Kind::Face, m_upToFace, "the face it goes up to"}};
+    return {{StoredReference::Kind::Face, m_upToFace, "the face it goes up to", /*anyPiece=*/true}};
 }
 
 void ExtrudeFeature::setStoredReference(std::size_t index, std::string name) {
@@ -420,7 +434,7 @@ FeatureOutput ExtrudeFeature::executeWithExact(const BuildContext& context,
                 return fail(face + " is not there: there is no part before it");
             }
             std::string why;
-            const auto to = model::planeOfFace(part, m_upToFace, &why);
+            const auto to = model::planeOfFace(context.solidsWith(m_upToFace), m_upToFace, &why);
             if (!to) return fail(face + " " + why);
             if (to->normal.cross(plane.normal()).length() > 1e-9) {
                 return fail(face +
@@ -565,6 +579,16 @@ FeatureOutput RevolveFeature::executeWithExact(const BuildContext& context,
                 .faceted;
         },
         reason);
+}
+
+std::map<std::string, std::string> RevolveFeature::formerSeams() const {
+    if (naming() != model::NamingScheme::Stable) return {};
+    const math::Mat4 placement = m_sketch->placement();
+    return model::Revolve::exactAndBridge(m_sketch->entities(), m_sketch->plane(),
+                                          placement.transformPoint(m_axisPoint),
+                                          placement.transformDirection(m_axisDir), m_angle,
+                                          m_featureID, segments(), m_chordTolerance, nullptr)
+        .renamed;
 }
 
 // ---------------------------------------------------------------------------
@@ -1520,18 +1544,24 @@ FeatureOutput PrimitiveFeature::executeWithExact(const BuildContext& context,
         [this](std::string* why) {
             return exactAndFacets(model::PrimitiveFactory::kDefaultSegments, why).exact;
         },
-        [this](std::string* why) {
-            constexpr int kDefault = model::PrimitiveFactory::kDefaultSegments;
-            const int n = segments();
-            auto built = exactAndFacets(n, why);
-            if (built.faceted && isFaceted() && n != kDefault) {
-                if (const auto named = exactAndFacets(kDefault, nullptr).exact) {
-                    model::nameSeamsAs(*built.faceted, *built.exact, *named);
-                }
-            }
-            return std::move(built.faceted);
-        },
-        reason);
+        [this](std::string* why) { return exactAndFacets(why).faceted; }, reason);
+}
+
+model::ExactAndBridge PrimitiveFeature::exactAndFacets(std::string* reason) const {
+    constexpr int kDefault = model::PrimitiveFactory::kDefaultSegments;
+    const int n = segments();
+    auto built = exactAndFacets(n, reason);
+    if (built.faceted && isFaceted() && n != kDefault) {
+        if (const auto named = exactAndFacets(kDefault, nullptr).exact) {
+            built.renamed = model::nameSeamsAs(*built.faceted, *built.exact, *named);
+        }
+    }
+    return built;
+}
+
+std::map<std::string, std::string> PrimitiveFeature::formerSeams() const {
+    if (naming() != model::NamingScheme::Stable || !isFaceted()) return {};
+    return exactAndFacets(nullptr).renamed;
 }
 
 model::ExactAndBridge PrimitiveFeature::exactAndFacets(int n, std::string* reason) const {
@@ -1858,12 +1888,10 @@ bool projects(const Sketch& sketch) {
                        [](const auto& entity) { return !entity->sourceEdge().empty(); });
 }
 
-/// Each edge projected into @p sketch drawn again from @p part (BuildContext::solids), where the
-/// sketch now is: the same entity (its id, its style) in the edge's shape
-/// now. An edge that is gone leaves construction geometry where it was;
-/// one that shapes the part fails it, false and why.
-bool projectAgain(Sketch& sketch, const std::vector<const topo::Solid*>& part,
-                  std::string* reason) {
+/// Each edge projected into @p sketch drawn again from @p part, where the sketch now is: the same
+/// entity (its id, its style) in the edge's shape now. An edge that is gone leaves construction
+/// geometry where it was; one that shapes the part fails it, false and why.
+bool projectAgain(Sketch& sketch, const BuildContext& part, std::string* reason) {
     // Taken first: each is replaced in the drawing as it is drawn again.
     std::vector<std::shared_ptr<draft::DraftEntity>> projected;
     for (const auto& entity : sketch.entities()) {
@@ -1872,7 +1900,9 @@ bool projectAgain(Sketch& sketch, const std::vector<const topo::Solid*>& part,
     for (const auto& entity : projected) {
         const std::string& edge = entity->sourceEdge();
         std::string why = "is not there: there is no part before it";
-        auto again = !part.empty() ? model::projectEdge(part, edge, sketch.plane(), &why) : nullptr;
+        auto again = !part.solids().empty()
+                         ? model::projectEdge(part.solidsWith(edge), edge, sketch.plane(), &why)
+                         : nullptr;
         if (!again) {
             if (entity->construction()) continue;  // a guide only: it stays
             if (reason) {
@@ -1896,8 +1926,8 @@ bool projectAgain(Sketch& sketch, const std::vector<const topo::Solid*>& part,
 /// feature from the sketch builds on it as it was made ready). False, and
 /// why, when a face is not there or not flat, or an edge that shapes the
 /// part is gone.
-bool prepareSketches(const Feature& feature, const std::vector<const topo::Solid*>& part,
-                     Placed& placed, std::string* reason) {
+bool prepareSketches(const Feature& feature, const BuildContext& part, Placed& placed,
+                     std::string* reason) {
     for (const auto& sketch : feature.sketches()) {
         if (!sketch || placed.count(sketch->id()) != 0) continue;
         const bool follows = !sketch->face().empty();
@@ -1905,12 +1935,13 @@ bool prepareSketches(const Feature& feature, const std::vector<const topo::Solid
         if (follows) {
             const std::string on =
                 "sketch '" + sketch->name() + "' is on a face (" + sketch->face() + ")";
-            if (part.empty()) {
+            if (part.solids().empty()) {
                 if (reason) *reason = on + ", and there is no part before it";
                 return false;
             }
             std::string why;
-            const auto face = model::planeOfFace(part, sketch->face(), &why);
+            const auto face =
+                model::planeOfFace(part.solidsWith(sketch->face()), sketch->face(), &why);
             if (!face) {
                 if (reason) *reason = on + " that " + why;
                 return false;
@@ -1954,7 +1985,7 @@ Applied applyFeature(const Feature& feature, BuiltPart& part, std::string* reaso
     try {
         BuildContext context = part.context();
         context.before = before;
-        if (!prepareSketches(feature, context.solids(), placed, reason)) return Applied::NoBody;
+        if (!prepareSketches(feature, context, placed, reason)) return Applied::NoBody;
         if (feature.createsNewBody()) {
             FeatureOutput made = executeContained(feature, nullptr, reason, context);
             return part.combine(feature, std::move(made), reason);
@@ -2208,7 +2239,7 @@ bool MirrorFeature::setReference(const std::string& name, const std::string& val
 }
 
 std::vector<StoredReference> MirrorFeature::storedReferences() const {
-    return {{StoredReference::Kind::Face, m_face, "the face it mirrors in"}};
+    return {{StoredReference::Kind::Face, m_face, "the face it mirrors in", /*anyPiece=*/true}};
 }
 
 void MirrorFeature::setStoredReference(std::size_t index, std::string name) {
@@ -2285,7 +2316,7 @@ std::optional<bool> MirrorFeature::applyExactly(BuiltPart& part, const BuildCont
                                                 std::string* reason) const {
     const model::BooleanSeries series;
     std::string why;
-    const auto mirror = mirrorIn(context.bodies, &why);
+    const auto mirror = mirrorIn(context.solidsWith(m_face), &why);
     if (!mirror) {
         failWith(reason, "the plane to mirror in: " + why);
         return false;
@@ -2411,10 +2442,11 @@ bool HoleFeature::setReference(const std::string& name, const std::string& value
 
 std::vector<StoredReference> HoleFeature::storedReferences() const {
     std::vector<StoredReference> references = {
-        {StoredReference::Kind::Face, m_face, "the face it is drilled into"}};
+        {StoredReference::Kind::Face, m_face, "the face it is drilled into", /*anyPiece=*/true}};
     // Its face to go up to while it goes up to one, as an extrusion's.
     if (m_extent == Extent::UpToFace) {
-        references.push_back({StoredReference::Kind::Face, m_upToFace, "the face it goes up to"});
+        references.push_back(
+            {StoredReference::Kind::Face, m_upToFace, "the face it goes up to", /*anyPiece=*/true});
     }
     return references;
 }
@@ -2501,7 +2533,7 @@ FeatureOutput HoleFeature::executeWithExact(const BuildContext& context,
     }
     if (m_face.empty()) return fail("no face is chosen to drill into");
     std::string why;
-    const auto face = model::planeOfFace(part, m_face, &why);
+    const auto face = model::planeOfFace(context.solidsWith(m_face), m_face, &why);
     if (!face) return fail("the face it is drilled into (" + m_face + ") " + why);
     const math::Vec3 n = face->normal.normalized();  // out of the part
     const math::Vec3 into = n * -1.0;
@@ -2520,7 +2552,7 @@ FeatureOutput HoleFeature::executeWithExact(const BuildContext& context,
     } else if (m_extent == Extent::UpToFace) {
         if (m_upToFace.empty()) return fail("no face is chosen to go up to");
         const std::string upTo = "the face it goes up to (" + m_upToFace + ")";
-        const auto to = model::planeOfFace(part, m_upToFace, &why);
+        const auto to = model::planeOfFace(context.solidsWith(m_upToFace), m_upToFace, &why);
         if (!to) return fail(upTo + " " + why);
         if (to->normal.cross(n).length() > 1e-9) {
             return fail(upTo + " is at a slant to the face it is drilled into");
@@ -2675,7 +2707,7 @@ std::vector<std::unique_ptr<topo::Solid>> FeatureTree::buildBodies() const {
         if (feat->consumesAllBodies()) {
             // Boolean-style combine: replace the whole body list with its result.
             const BuildContext context = active ? bodies.back().context() : BuildContext{};
-            if (!prepareSketches(*feat, context.solids(), placed, nullptr)) continue;
+            if (!prepareSketches(*feat, context, placed, nullptr)) continue;
             const bool exact = bodies.size() > 1 &&
                                std::all_of(bodies.begin(), bodies.end(),
                                            [](const BuiltPart& part) { return part.exact(); });
@@ -2699,7 +2731,7 @@ std::vector<std::unique_ptr<topo::Solid>> FeatureTree::buildBodies() const {
             // Start a fresh body, whatever it was asked to join; its sketches follow the active
             // one.
             BuildContext context = active ? bodies.back().context() : BuildContext{};
-            if (!prepareSketches(*feat, context.solids(), placed, nullptr)) continue;
+            if (!prepareSketches(*feat, context, placed, nullptr)) continue;
             context.before = before;
             context.form = BuildContext::Form::Exact;
             BuiltPart fresh;
@@ -2758,6 +2790,7 @@ BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
             part = replayUpTo(tried, control, &notCut);
             if (notCut) failedAt(notCut->first, notCut->second);
         }
+        result.renumbered = part.renumbered();
         result.withoutExact = !options.exactCounterpart && (part.exact() || !part.note().empty());
         result.solid = part.takeFacets(nullptr);
         if (result.solid && options.exactCounterpart && !cancelled()) {
@@ -2794,6 +2827,7 @@ BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
             result.lastSuccessfulFeature = i;  // nothing to fail
             continue;
         }
+        readFormerNames(static_cast<std::size_t>(i), part, before, result);
         std::string reason = feature.expressionError();  // Phase 155
         const bool worked = reason.empty();
         const bool first = part.empty();
@@ -2813,6 +2847,30 @@ BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
     if (control) control->done = limit;
     finish();
     return result;
+}
+
+void FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
+                                  const std::vector<const Feature*>& before,
+                                  BuildResult& result) const {
+    Feature& feature = *m_features[index];
+    const std::vector<std::shared_ptr<Sketch>> sketches = feature.sketches();
+    const auto former = [](const std::shared_ptr<Sketch>& sketch) {
+        return sketch && sketch->formerNames();
+    };
+    if (!feature.formerNames() && std::none_of(sketches.begin(), sketches.end(), former)) return;
+    const BuildContext context = part.context();
+    const FormerNames names(part.renumbered(), before);
+    const auto read = [&](const StoredReference& kept) { return names.read(kept, context); };
+    const std::string owner = ownerName(*this, index);
+    for (const auto& sketch : sketches) {
+        if (!former(sketch)) continue;
+        result.names.push_back(
+            hz::doc::readNames(*sketch, owner, /*used=*/true, read, result.notCarried));
+        result.names.back().applyTo(*sketch);
+    }
+    if (!feature.formerNames()) return;
+    result.names.push_back(hz::doc::readNames(feature, owner, read, result.notCarried));
+    result.names.back().applyTo(feature);
 }
 
 BuiltPart FeatureTree::replayUpTo(int limit, BuildControl* control,

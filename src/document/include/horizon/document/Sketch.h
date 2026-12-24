@@ -60,6 +60,12 @@ public:
     const std::string& face() const { return m_face; }
     void setFace(std::string face) { m_face = std::move(face); }
 
+    /// Whether its face, and the edges projected into it, still go by the names a file of before
+    /// format 33 has for them: read as they are called now by the first build that gets to them
+    /// (Feature::formerNames()).
+    bool formerNames() const { return m_formerNames; }
+    void setFormerNames(bool former) { m_formerNames = former; }
+
     /// Where a build last placed it on its face; nullopt until one has, or
     /// once it is drawn on a plane again.
     const std::optional<draft::SketchPlane>& placed() const { return m_placed; }
@@ -104,6 +110,7 @@ private:
     std::string m_name;
     draft::SketchPlane m_plane;  ///< drawn on
     std::string m_face;
+    bool m_formerNames = false;
     std::optional<draft::SketchPlane> m_placed;
     draft::DraftDocument m_drawing;
     std::unique_ptr<cstr::ConstraintSystem> m_constraints;

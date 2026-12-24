@@ -115,6 +115,10 @@ struct MateReference {
     uint64_t componentId = 0;
     topo::TopologyID faceId;  ///< the name of what it refers to, of its kind
     ReferenceKind kind = ReferenceKind::Face;
+    /// Whether it still goes by the name a file of before format 33 has for it, from when a part's
+    /// Booleans were done on facets: read as it is called now once its component is resolved
+    /// (AssemblyMates::readFormerNames). It finds nothing until then.
+    bool formerName = false;
 };
 
 /// A mate constraint between two component faces.
@@ -372,10 +376,10 @@ public:
 
     // --- Migrated (stage 3) ---
 
-    /// Read from a file of format 31 or older, when its parts were built from facets: its mates
-    /// name its parts' faces and edges as master's builds named them, and are checked against
-    /// the parts as they are built now when it is opened (DocumentManager::openAssembly). Not
-    /// saved.
+    /// Read from a file of format 32 or older, when its parts were built from facets, or their
+    /// Booleans done on them: its mates name its parts' faces and edges as those builds named them
+    /// (MateReference::formerName), and are read as the parts are built now when it is opened
+    /// (DocumentManager::openAssembly). Not saved.
     bool migrated() const { return m_migrated; }
     void setMigrated(bool migrated) { m_migrated = migrated; }
     /// A migrated one's mates that find nothing in its parts as they are built now, each as

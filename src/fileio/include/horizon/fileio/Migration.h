@@ -8,25 +8,39 @@ class Document;
 
 namespace hz::io {
 
-/// The newest native format whose parts were built from facets: a part of it or older is
-/// migrated when it is read (migrateToExact). Format 32 records that a part is built exactly.
+/// The newest native format whose parts were built from facets. Format 32 records that a part is
+/// built exactly, but for its Booleans.
 inline constexpr int kLastFacetedFormat = 31;
 
-/// Migrate @p doc, a part just read from a file of format @p fileVersion, to format 32's exact
-/// build (stage 3 of the exact kernel; spec: Migration), and say what changed. A file of format
-/// 32 or newer is as this build wrote it: nothing is done, and nothing said.
+/// The newest native format whose parts had their Booleans done on facets, which cut faces and
+/// edges in two that are in one piece now, and numbered the pieces and lines of the part anew. A
+/// part, an assembly or a sheet of it or older keeps names from then, which are read as the parts
+/// have them now (doc::FormerNames). Format 33 records that its names are the exact Booleans'.
+inline constexpr int kLastFormatCutInFacets = 32;
+
+/// Migrate @p doc, a part just read from a file of format @p fileVersion, to format 33's exact
+/// build (stages 3 and 5 of the exact kernel; spec: Migration), and say what changed. A file of
+/// format 33 or newer is as this build wrote it: nothing is done, and nothing said. Read the
+/// part's features first.
 ///
-/// - @p doc is marked migrated (Document::migrated): its first build, its first exact one, says
-///   what it fails on in what it left out, "after the exact rebuild: <why>" (a reference kept
-///   here that the exact build does not find). Read its features first.
+/// Of a part of format 32 or older:
+/// - @p doc is marked migrated (Document::migrated): its first build, the first that does its
+///   Booleans exactly, says what it fails on in what it left out, "after the exact rebuild: <why>".
+/// - Each face or edge kept by name (Feature::storedReferences(), the face a sketch is on, an edge
+///   projected into one) is marked as a name of before (Feature::formerNames). The build reads each
+///   when it gets to it, since only it can say what a Boolean made of the face: one whose meaning
+///   it can tell is kept, by the name it has now; any other is dropped and reported
+///   (doc::FormerNames says which).
+///
+/// Of a part of format 31 or older, as well:
 /// - Each feature named the old ways (Positional, FromGeometry) is named Stable, as every
 ///   feature since Phase 139 is.
-/// - Each face or edge kept by name (Feature::storedReferences(), the face a sketch is on, an
-///   edge projected into one) whose name can no longer mean what it meant is dropped, never
-///   guessed, and reported in `skipped`, so that the part is read in part (Document::leftOut):
-///   "<owner>: its reference to <name>, <what>, is not carried over (<why>)". The owner is the
-///   feature that keeps it (for a sketch's, the first feature made from the sketch), "feature
-///   <k> (<its name>)", or "sketch '<name>'" for a sketch no feature is made from. Why:
+/// - Each name kept that can no longer mean what it meant, whatever the build makes, is dropped
+///   here, never guessed, and reported in `skipped`, so that the part is read in part
+///   (Document::leftOut): "<owner>: its reference to <name>, <what>, is not carried over (<why>)".
+///   The owner is the feature that keeps it (for a sketch's, the first feature made from the
+///   sketch), "feature <k> (<its name>)", or "sketch '<name>'" for a sketch no feature is made
+///   from. Why:
 ///   - "a sheet's faces are named anew": a face or an edge of a sheet, which master named after
 ///     lines it made anew in each build (Ruling 28);
 ///   - "named the old way": one whose name a feature named the old ways made, which the name
@@ -34,11 +48,11 @@ inline constexpr int kLastFacetedFormat = 31;
 ///   - "built from pieces before": a piece, a region, a chord or a seam of an extrusion or a
 ///     revolve of a profile with holes or of several regions, which master built by Booleans
 ///     whose names the exact build has not (Ruling 23).
-///   Every other reference is kept as it is: a feature whose master construction was one
-///   construction has that construction as its faceted copy, named as master named it (Rulings
+///   Every other reference is left for the build to read: a feature whose master construction was
+///   one construction has that construction as its faceted copy, named as master named it (Rulings
 ///   21 and 44: a partial turn's flat face is master's facets again), so a facet's or a chord's
 ///   name means the facet or the chord it meant, and is not widened to its face or edge (Ruling
-///   40), and what an operation after it numbers is numbered as on master.
+///   40).
 /// - Each converted feature (a curved primitive, an extrusion with arcs, a revolve, a hole, a
 ///   sheet) drawn with fewer than 12 chords a turn is reported in `approximated`, which reads
 ///   the part whole: "<owner>: drawn as a 6-sided prism before; round now", in words for what it

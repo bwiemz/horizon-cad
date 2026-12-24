@@ -63,6 +63,12 @@ public:
     /// components first.
     static std::vector<std::string> unresolved(const AssemblyDocument& assembly);
 
+    /// Reads each name a side of @p assembly's mates has kept from before format 33
+    /// (MateReference::formerName) as its component has it now, where that is resolved. One that
+    /// is lost stays as it is, a former name still: it finds nothing, never another face or edge,
+    /// and is written as it was read (Ruling 52).
+    static void readFormerNames(AssemblyDocument& assembly);
+
     /// A component held where a drag puts it: grounded there.
     struct Hold {
         uint64_t component = 0;
