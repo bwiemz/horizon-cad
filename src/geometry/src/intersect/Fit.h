@@ -39,6 +39,15 @@ V hermite(const Knot<V>& a, const Knot<V>& b, double f) {
            b.value * (f * f * (3.0 - 2.0 * f)) - b.slope * (h * f * f * g);
 }
 
+/// Its derivative there, by the parameter.
+template <class V>
+V hermiteSlope(const Knot<V>& a, const Knot<V>& b, double f) {
+    const double h = b.t - a.t;
+    const double g = 1.0 - f;
+    return (b.value - a.value) * (6.0 * f * g / h) + a.slope * (g * (1.0 - 3.0 * f)) +
+           b.slope * (f * (3.0 * f - 2.0));
+}
+
 /// Gives a knot on a pole (its rate of u, or of v, not a number) the rate that makes the parameter
 /// quadratic over the span from @p a to @p b: the rate itself is a quotient of zeros there.
 void settlePole(Knot<math::Vec2>& a, Knot<math::Vec2>& b);

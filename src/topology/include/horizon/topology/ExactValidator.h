@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -19,7 +20,9 @@ enum class ExactIssueKind {
     LoopsCross,            ///< Two loops of one face cross.
     HoleOutsideOuterLoop,  ///< An inner loop lies outside the face's outer loop.
     HoleInsideHole,        ///< An inner loop lies inside another inner loop of the face.
-    RangeTooLong  ///< An edge's curve range, or a loop's unwrapped extent, exceeds one period.
+    RangeTooLong,   ///< An edge's curve range, or a loop's unwrapped extent, exceeds one period.
+    FacesDisagree,  ///< The two faces of an edge run along it the same way: one faces inward.
+    InsideOut  ///< A shell's faces all face the wrong way (model::checkExact, which can measure).
 };
 
 struct ExactIssue {
@@ -41,8 +44,9 @@ struct ExactIssue {
 /// topo::exactTolerance(solid) (horizon/topology/ExactTolerance.h): the validator then lays the
 /// loops out in parameter space exactly as the mesher does. That is not a promise that the mesher
 /// succeeds: it has a triangle cap and a refinement limit, and loops touching at one point pass
-/// here but are reported by the mesher.
-std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelTolerance& tolerance);
+/// here but are reported by the mesher. Once @p cancelled is set it stops, with what it has found.
+std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelTolerance& tolerance,
+                                      const std::atomic<bool>* cancelled = nullptr);
 
 /// The distances validateExact measures on a half-edge's pcurve and compares with its edge's
 /// tolerance.

@@ -22,6 +22,10 @@ namespace {
 
 constexpr int kCurveSamples = 33;     // along an edge, to find its tightest bend
 constexpr int kSurfaceSamples = 9;    // a side of the (u, v) lattice the grid is spaced from
+constexpr int kGradings = 40;         // halvings of an edge to follow a sharp bend in it
+constexpr double kInStep = 0.25;      // chords: how near a sample its share of a pcurve is taken
+constexpr double kShortest = 16.0;    // resolutions: no step of an edge need be shorter
+constexpr double kUneven = 4.0;       // equal steps this many times too many are graded instead
 constexpr int kEdgeRounds = 30;       // halvings of an edge segment to suit its faces
 constexpr int kGoldenSteps = 80;      // narrows a bracket by 0.618^80, below 1e-16
 constexpr double kMarchSteps = 8.0;   // steps of the pcurve search per edge segment
@@ -59,26 +63,75 @@ double allowedTurn(double kappa, double tolerance, double maxAngle) {
     return x < 1.0 ? std::min(maxAngle, 4.0 * std::asin(std::sqrt(x))) : maxAngle;
 }
 
-/// How many equal parameter steps from t0 to t1 keep every chord of @p c within allowedTurn,
-/// read from the tightest bend met (as a real: it may be beyond any count that can be built).
-double segmentsFor(const geo::Curve3& c, double t0, double t1, double tolerance, double maxAngle) {
-    double perUnit = 0.0;  // the most allowed turns per unit parameter
+/// How many steps a stretch of a curve needs, as reals: they may be beyond any count that can be
+/// built.
+struct Steps {
+    double equal = 1.0;  ///< of one length, as short as its tightest bend asks
+    double least = 0.0;  ///< each as long as the curve allows where it is
+};
+
+/// What the chords of a curve are held to.
+struct Chords {
+    double tolerance = 0.0;  ///< the most they sag
+    double maxAngle = 0.0;   ///< the most they turn
+    double shortest = 0.0;   ///< none need be shorter, however the curve turns
+};
+
+/// The steps from t0 to t1 that keep every chord of @p c within allowedTurn, read from the bends
+/// met along it.
+Steps stepsFor(const geo::Curve3& c, double t0, double t1, const Chords& chords) {
+    double most = 0.0;  // allowed turns per unit parameter
+    double sum = 0.0;
     for (int i = 0; i < kCurveSamples; ++i) {
         const auto d = c.derivatives(t0 + (t1 - t0) * i / (kCurveSamples - 1));
         const double speed2 = d.d1.lengthSquared();
         const double bend = d.d1.cross(d.d2).length();
         if (!(speed2 > 0.0) || !(bend > 0.0)) continue;
-        const double kappa = bend / (speed2 * std::sqrt(speed2));
-        perUnit = std::max(perUnit, bend / speed2 / allowedTurn(kappa, tolerance, maxAngle));
+        const double speed = std::sqrt(speed2);
+        const double kappa = bend / (speed2 * speed);
+        const double perUnit =
+            std::min(bend / speed2 / allowedTurn(kappa, chords.tolerance, chords.maxAngle),
+                     speed / chords.shortest);
+        most = std::max(most, perUnit);
+        sum += perUnit;
     }
-    return std::max(1.0, std::ceil(perUnit * std::fabs(t1 - t0)));
+    const double span = std::fabs(t1 - t0);
+    return {std::max(1.0, std::ceil(most * span)), sum / kCurveSamples * span};
+}
+
+/// Adds to @p t the parameters past @p t0 up to @p t1 of steps that keep every chord of @p c within
+/// allowedTurn, at least @p least of them: of one length, but where that would be kUneven times
+/// finer than the curve needs on the whole (one that passes beside a cone's tip turns sharply
+/// there and hardly at all elsewhere), each half by itself. False where that is more than @p cap
+/// in all; @p needed is then how many it takes.
+bool addSteps(const geo::Curve3& c, double t0, double t1, const Chords& chords, double least,
+              double cap, int depth, std::vector<double>& t, double& needed) {
+    const Steps steps = stepsFor(c, t0, t1, chords);
+    const double middle = 0.5 * (t0 + t1);
+    if (steps.equal >= 2.0 * kUneven && steps.equal >= kUneven * std::max(steps.least, least) &&
+        depth < kGradings && middle != t0 && middle != t1) {
+        return addSteps(c, t0, middle, chords, 0.5 * least, cap, depth + 1, t, needed) &&
+               addSteps(c, middle, t1, chords, 0.5 * least, cap, depth + 1, t, needed);
+    }
+    const double n = std::max(steps.equal, std::ceil(least));
+    needed = static_cast<double>(t.size()) + n;
+    if (!(needed <= cap)) return false;
+    const auto count = static_cast<std::size_t>(n);
+    for (std::size_t j = 1; j < count; ++j) {
+        t.push_back(t0 + (t1 - t0) * (static_cast<double>(j) / n));
+    }
+    t.push_back(t1);
+    return true;
 }
 
 /// The parameters on @p h's pcurve at which @p s comes nearest each of @p pts (in h's
-/// direction): pcurveStart and pcurveEnd at the ends, each other one searched for onward from
-/// the one before, since a pcurve and its edge's curve agree in shape, not in parameter.
+/// direction): pcurveStart and pcurveEnd at the ends, each other one as far along the pcurve as it
+/// is along the edge (@p along, from 0 to 1) where that is the point, to @p resolution, and
+/// searched for onward from the one before where it is not: a pcurve and its edge's curve agree
+/// in shape, not always in parameter.
 std::vector<double> pcurveParameters(const HalfEdge& h, const geo::Surface& s,
-                                     const std::vector<Vec3>& pts) {
+                                     const std::vector<Vec3>& pts, const std::vector<double>& along,
+                                     double resolution) {
     const geo::Curve2D& c = *h.pcurve;
     const double s1 = h.pcurveEnd;
     std::vector<double> out(pts.size(), h.pcurveStart);
@@ -101,6 +154,17 @@ std::vector<double> pcurveParameters(const HalfEdge& h, const geo::Surface& s,
             const Vec2 q = c.evaluate(x);
             return (s.evaluate(q.x, q.y) - pts[j]).length();
         };
+        // Most pcurves run in step with their edge: the point is then as far along the one as the
+        // other, and there is nothing to look for. Nor can a search go astray there, as one in
+        // steps longer than a sharp turn does (it goes past the turn, and stays there).
+        const double share = h.pcurveStart + span * along[j];
+        const double chord =
+            std::min((pts[j] - pts[j - 1]).length(), (pts[j + 1] - pts[j]).length());
+        if ((share - out[j - 1]) * span > 0.0 &&
+            dist(share) <= std::min(resolution, kInStep * chord)) {
+            out[j] = share;
+            continue;
+        }
         // March on while the distance falls: the nearest point is then within a step of the
         // best on either side.
         double before = out[j - 1];
@@ -279,7 +343,8 @@ void EdgeSampler::planFace(const Face& f) {
         poly.empty()) {
         return;
     }
-    Plan p{poly.front().a, poly.front().a, {}, {}, {}};
+    Plan p;
+    p.lo = p.hi = poly.front().a;
     for (const auto& seg : poly) {
         p.lo = {std::min(p.lo.x, seg.a.x), std::min(p.lo.y, seg.a.y)};
         p.hi = {std::max(p.hi.x, seg.a.x), std::max(p.hi.y, seg.a.y)};
@@ -332,6 +397,12 @@ void EdgeSampler::planFace(const Face& f) {
             }
         }
     }
+    for (const bool up : {false, true}) {
+        if (s.kind() != geo::SurfaceKind::Cone) break;
+        if (const auto apex = topo::pointBeyond(s, true, up, p.lo, 0.0)) {
+            p.tip = Pole{s.evaluate(p.lo.x, *apex), opt_.chordTolerance};
+        }
+    }
     plans_[&f] = p;
 }
 
@@ -367,10 +438,11 @@ bool EdgeSampler::turns(const geo::Surface& s, const Plan* plan, const Vec2& a, 
         return false;
     }
     if (!(angleBetween(na, nc) + angleBetween(nc, nb) > opt_.maxAngle)) return false;
-    if (plan == nullptr || plan->poles.empty()) return true;
+    if (plan == nullptr) return true;
     for (const Vec2& q : {a, c, b}) {
         const Vec3 at = s.evaluate(q.x, q.y);
         if (inPoleDisc(plan->poles, &at, 1)) return false;
+        if (plan->tip && (at - plan->tip->point).length() <= plan->tip->radius) return false;
     }
     return true;
 }
@@ -384,18 +456,16 @@ void EdgeSampler::sampleEdge(const Edge& e, EdgeSamples& es) {
     const HalfEdge* fwd = e.halfEdge;
     const double cap = static_cast<double>(opt_.maxTrianglesPerFace) + 2.0;
     const bool closed = fwd->origin == fwd->twin->origin;
-    const double n =
-        std::max({segmentsFor(c, e.curveStart, e.curveEnd, sideTolerance(), stepAngle()),
-                  closed ? 3.0 : 1.0, rowsAlong(*fwd), rowsAlong(*fwd->twin)});
-    if (!(n <= cap)) {
-        es.problem = "an edge needs " + num(n) + " segments, more than the triangle cap";
+    const double least = std::max({closed ? 3.0 : 1.0, rowsAlong(*fwd), rowsAlong(*fwd->twin)});
+    es.t.push_back(e.curveStart);
+    double needed = 0.0;
+    // A bend smaller than the model's resolution is none: what it is there is noise.
+    const Chords chords{sideTolerance(), stepAngle(),
+                        std::min(sideTolerance(), kShortest * tol_.linear)};
+    if (!addSteps(c, e.curveStart, e.curveEnd, chords, least, cap + 1.0, 0, es.t, needed)) {
+        es.problem = "an edge needs " + num(needed) + " segments, more than the triangle cap";
         return;
     }
-    const auto count = static_cast<std::size_t>(n);
-    for (std::size_t j = 0; j <= count; ++j) {
-        es.t.push_back(e.curveStart + (e.curveEnd - e.curveStart) * (static_cast<double>(j) / n));
-    }
-    es.t.back() = e.curveEnd;
     suitEdge(e, es);
 }
 
@@ -425,7 +495,15 @@ void EdgeSampler::suitEdge(const Edge& e, EdgeSamples& es) {
             if (!forward) std::reverse(pts.begin(), pts.end());
             const geo::Surface& s = *h->face->exactSurface;
             const Plan* facePlan = plan(h->face);
-            std::vector<double> ps = pcurveParameters(*h, s, pts);
+            std::vector<double> along(pts.size());
+            for (std::size_t k = 0; k < along.size(); ++k) {
+                along[k] = (es.t[k] - es.t.front()) / (es.t.back() - es.t.front());
+            }
+            if (!forward) {
+                std::reverse(along.begin(), along.end());
+                for (double& a : along) a = 1.0 - a;
+            }
+            std::vector<double> ps = pcurveParameters(*h, s, pts, along, tol_.linear);
             for (std::size_t k = 0; k + 1 < pts.size(); ++k) {
                 const Vec2 a = h->pcurve->evaluate(ps[k]);
                 const Vec2 b = h->pcurve->evaluate(ps[k + 1]);

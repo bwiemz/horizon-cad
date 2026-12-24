@@ -43,6 +43,8 @@ constexpr int kMeetSteps = 16;
 constexpr double kSettled = 1e-4;
 /// Two unit normals and a plane whose determinant is under this meet nowhere in particular.
 constexpr double kNoMeeting = 1e-13;
+/// Where the surfaces cross at a smaller sine than this, which way the branch runs is rounding's.
+constexpr double kNoDirection = 1e-6;
 /// The cosine of the most a branch turns in one leg (half a radian).
 constexpr double kMostTurn = 0.8775825618903728;
 /// How far a leg bulges from its chord at most, over its length: an eighth of that turn.
@@ -62,9 +64,11 @@ constexpr double kMostGrowth = 2.5;
 constexpr double kLeastCut = 0.2;
 /// The shortest step, in tolerances.
 constexpr double kLeastStep = 1e-4;
-/// The legs of one branch and of one intersection, at most.
-constexpr std::size_t kMostLegs = 20000;
-constexpr std::size_t kMostSteps = 400000;
+/// The legs of one branch and the steps of one intersection, at most: some eight times what the
+/// hardest known to come out takes (2,500). Surfaces that all but coincide take any number, and
+/// would take many seconds to come to a higher one.
+constexpr std::size_t kMostLegs = 10000;
+constexpr std::size_t kMostSteps = 20000;
 /// A singular point no farther from a seam than this part of the period may be on it.
 constexpr double kMostBesideSeam = 1e-6;
 /// A hub ahead within this many steps is stepped to directly.
@@ -104,6 +108,14 @@ std::string describePoint(const Vec3& p) {
 
 double componentOf(const Vec2& uv, bool alongV) {
     return alongV ? uv.x : uv.y;  // the parameter an edge along v fixes is u
+}
+
+/// The surface's place next to @p to, a little way from @p from. @p closely: beneath it, and not
+/// only where the parameters' own rates lead. Where the surfaces are nearly tangent two places a
+/// little apart may have the one normal, and there is no common point to be found from them.
+Spot beneath(const Side& s, const Spot& from, const Vec3& to, bool closely) {
+    const Spot at = s.at(s.follow(from, to));
+    return closely ? s.at(s.follow(at, to)) : at;
 }
 
 /// Meets both surfaces and a third plane, given by @p plane from the spots at each step.
@@ -242,13 +254,15 @@ Station stationAt(const Side& sideA, const Side& sideB, const Vec3& p, const Spo
     return s;
 }
 
-Tracer::Tracer(const Side& a, const Side& b, SurfaceIntersection& out)
+Tracer::Tracer(const Side& a, const Side& b, SurfaceIntersection& out,
+               const std::atomic<bool>* cancelled)
     : a_(a),
       b_(b),
       out_(out),
       tol_(a.tolerance()),
       target_(kFitShare * a.tolerance()),
-      contacts_(a, b, 0.0) {
+      contacts_(a, b, 0.0),
+      cancelled_(cancelled) {
     const auto extent = [&](const Side& s) {
         math::BoundingBox box;
         for (const double f : {0.0, 0.25, 0.5, 0.75, 1.0}) {
@@ -370,8 +384,8 @@ bool Tracer::step(const Station& from, int d, double h, Station& to, double& len
                                   t, 0.0, det);
         if (std::isfinite(k.length()) && k.length() * h < 1.0) guess = guess + k * (0.5 * h * h);
     }
-    Spot a = a_.at(a_.follow(from.a, guess));
-    Spot b = b_.at(b_.follow(from.b, guess));
+    Spot a = beneath(a_, from.a, guess, from.sine == 0.0);
+    Spot b = beneath(b_, from.b, guess, from.sine == 0.0);
     Vec3 p;
     if (!meet(a_, b_, from.p + t * h, t, a, b, p)) return false;
     to = stationAt(a_, b_, p, a, b);
@@ -608,8 +622,20 @@ bool Tracer::stopAt(const Station& from, const Station& to, int d, double length
     hold(e.onB ? b : a);
     p = (a.d.point + b.d.point) * 0.5;
     if ((p - guess).length() > 0.5 * length + tol_) return false;
+    // An edge that runs beside the branch, nearly along it, may meet it behind the leg or past it:
+    // it is passed on the leg all the same, and that place is within the margin of it.
+    const Vec3 chord = to.p - from.p;
+    const double run = chord.length();
+    const double along = (p - from.p).dot(chord) / run;
     at = stationAt(a_, b_, p, a, b);
-    return at.sine > 0.0;
+    if (!(at.sine > 0.0)) return false;
+    // So it is where the surfaces are tangent at the edge: the branch has no direction there but
+    // the leg's.
+    if (along < -kSamePlace * tol_ || along > run + kSamePlace * tol_ ||
+        (at.sine < kNoDirection && at.t.dot(from.t) < kMostTurn)) {
+        at = onLeg(from, to, d, length, e);
+    }
+    return true;
 }
 
 Station Tracer::besideKnot(const Station& at, const Event& e, double sign) const {
@@ -828,6 +854,7 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
         return end;
     };
     while (true) {
+        stopIfCancelled();
         if (++steps_ > kMostSteps || legs.size() > kMostLegs) {
             addProblem(out_.problem, "a branch takes more steps than are allowed");
             return end;
@@ -978,7 +1005,7 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
     }
 }
 
-bool Tracer::onAny(const std::vector<Trace>& traces, const Station& s) const {
+bool Tracer::onAny(const Traces& traces, const Station& s) const {
     // A place on a seam has two places in the parameters, a period apart, and a branch that runs
     // along the seam is traced at one of them.
     std::vector<Station> places{s};
@@ -1160,6 +1187,19 @@ void Tracer::from(const Station& found) {
     onwards();
 }
 
+Station Tracer::midwayOf(const Station& start, int d, const std::vector<Leg>& legs) const {
+    Station midway = legs[(legs.size() - 1) / 2].to;
+    if (legs.size() > 1) return midway;
+    Event half;
+    half.f = 0.5;
+    const Station on = onLeg(start, midway, d, legs[0].length, half);
+    if (spine_) return spineAt(on, on.p, midway) ? midway : on;
+    Spot a = on.a;
+    Spot b = on.b;
+    Vec3 p;
+    return meetNearest(a_, b_, a, b, p) ? stationAt(a_, b_, p, a, b) : midway;
+}
+
 void Tracer::onwards() {
     // Past a seam or a corner of a surface a branch goes on.
     for (std::size_t i = 0; i < pending_.size() && i < kMostLegs; ++i) {
@@ -1169,20 +1209,7 @@ void Tracer::onwards() {
         std::vector<Leg> legs;
         // One that comes round to where it started is closed: it only touched the seam.
         const End end = march(next.s, next.d, &next.s, hub != nullptr ? hub->slack : 0.0, legs);
-        if (!legs.empty()) {
-            // Not at its end: that may be a corner, where another ends.
-            Station probe = legs[(legs.size() - 1) / 2].to;
-            if (legs.size() == 1) {
-                Event half;
-                half.f = 0.5;
-                const Station on = onLeg(next.s, probe, next.d, legs[0].length, half);
-                Spot a = on.a;
-                Spot b = on.b;
-                Vec3 p;
-                if (meetNearest(a_, b_, a, b, p)) probe = stationAt(a_, b_, p, a, b);
-            }
-            if (traced(probe)) continue;
-        }
+        if (!legs.empty() && traced(midwayOf(next.s, next.d, legs))) continue;
         Trace t;
         const auto add = [&](const Station& x, double at) {
             t.stations.push_back(x);
@@ -1258,8 +1285,8 @@ void Tracer::fromHubs() {
             s.t = ray.out;
             int d = 0;
             for (double probe = 1e-3 * reach_; probe > least_ && d == 0; probe *= 0.1) {
-                Spot a = a_.at(a_.follow(s.a, hub.p + ray.out * probe));
-                Spot b = b_.at(b_.follow(s.b, hub.p + ray.out * probe));
+                Spot a = beneath(a_, s.a, hub.p + ray.out * probe, true);
+                Spot b = beneath(b_, s.b, hub.p + ray.out * probe, true);
                 Vec3 p;
                 if (!meet(a_, b_, hub.p + ray.out * probe, ray.out, a, b, p)) continue;
                 const Station out = stationAt(a_, b_, p, a, b);
@@ -1412,21 +1439,169 @@ bool Tracer::on(const std::vector<Trace>& traces, const Ridge& r) {
     return is;
 }
 
+Tracer::Knots Tracer::knotsOf(const Trace& t) {
+    return knotsOf(t, 0, t.stations.size());
+}
+
+Tracer::Knots Tracer::knotsOf(const Trace& t, std::size_t first, std::size_t last) {
+    Knots k;
+    k.p.reserve(last - first);
+    k.a.reserve(last - first);
+    k.b.reserve(last - first);
+    for (std::size_t i = first; i < last; ++i) {
+        const Station& s = t.stations[i];
+        k.p.push_back({t.at[i], s.p, s.t});
+        k.a.push_back({t.at[i], s.a.uv, s.ra});
+        k.b.push_back({t.at[i], s.b.uv, s.rb});
+    }
+    for (std::size_t i = 0; i + 1 < k.p.size(); ++i) {
+        settlePole(k.a[i], k.a[i + 1]);
+        settlePole(k.b[i], k.b[i + 1]);
+    }
+    return k;
+}
+
+Station Tracer::stationAlong(const Trace& t, double at) const {
+    const auto next = std::upper_bound(t.at.begin() + 1, t.at.end() - 1, at);
+    const auto i = static_cast<std::size_t>(next - t.at.begin()) - 1;
+    const double f = std::clamp((at - t.at[i]) / (t.at[i + 1] - t.at[i]), 0.0, 1.0);
+    // The knots at its two ends, as the whole trace's are: what settles one at a pole is the
+    // segment on either side of it. All of them here would make a trace looked at all along take
+    // the square of its length.
+    const std::size_t first = i < 2 ? 0 : i - 2;
+    const Knots k = knotsOf(t, first, std::min(t.stations.size(), i + 4));
+    const std::size_t j = i - first;
+    // Its slopes are the cubics' own: a knot put in here leaves them as they are.
+    Station s = t.stations[f < 0.5 ? i : i + 1];
+    s.p = hermite(k.p[j], k.p[j + 1], f);
+    s.t = hermiteSlope(k.p[j], k.p[j + 1], f);
+    s.a = a_.at(hermite(k.a[j], k.a[j + 1], f));
+    s.b = b_.at(hermite(k.b[j], k.b[j + 1], f));
+    s.ra = hermiteSlope(k.a[j], k.a[j + 1], f);
+    s.rb = hermiteSlope(k.b[j], k.b[j + 1], f);
+    return s;
+}
+
+std::vector<Trace> Tracer::cut(Trace t, const std::vector<Cut>& cuts) const {
+    std::vector<int> points(t.stations.size(), -1);  // the one at each station
+    // It meets the point exactly. At a pole its (u, v) are the way it comes in by.
+    const auto put = [&](Station& s, const Vec3& p) {
+        if ((p - s.p).length() == 0.0) return;
+        s.p = p;
+        if (std::isfinite(s.ra.x + s.ra.y)) s.a = a_.at(a_.follow(s.a, p));
+        if (std::isfinite(s.rb.x + s.rb.y)) s.b = b_.at(b_.follow(s.b, p));
+    };
+    const auto end = [&](Station& s, int& point, const Cut& c) {
+        if (point >= 0 || (c.p - s.p).length() > tol_) return;
+        point = c.point;
+        put(s, c.p);
+    };
+    for (const Cut& c : cuts) {
+        end(t.stations.front(), t.startPoint, c);
+        end(t.stations.back(), t.endPoint, c);
+        if (c.at - t.at.front() <= tol_ || t.at.back() - c.at <= tol_) continue;
+        const auto next = std::lower_bound(t.at.begin(), t.at.end(), c.at);
+        const auto i = next - t.at.begin();
+        if (*next != c.at) {
+            const Station s = stationAlong(t, c.at);
+            t.stations.insert(t.stations.begin() + i, s);
+            t.at.insert(next, c.at);
+            points.insert(points.begin() + i, -1);
+        }
+        put(t.stations[static_cast<std::size_t>(i)], c.p);
+        points[static_cast<std::size_t>(i)] = c.point;
+    }
+    const auto first =
+        std::find_if(points.begin(), points.end(), [](int p) { return p >= 0; }) - points.begin();
+    if (first == static_cast<std::ptrdiff_t>(points.size())) return {std::move(t)};
+    if (t.closed && t.startPoint < 0) {
+        // Once round from the first of them, and not from where it was begun.
+        std::vector<double> at{0.0};
+        const auto n = t.at.size();
+        for (auto i = static_cast<std::size_t>(first); at.size() < n; i = (i + 1) % (n - 1)) {
+            at.push_back(at.back() + t.at[i + 1] - t.at[i]);
+        }
+        const auto round = [&](auto& of) {
+            of.pop_back();
+            std::rotate(of.begin(), of.begin() + first, of.end());
+            of.push_back(of.front());
+        };
+        round(t.stations);
+        round(points);
+        t.at = std::move(at);
+        t.startPoint = t.endPoint = points.front();
+    }
+    t.closed = false;
+    points.back() = t.endPoint;
+    std::vector<Trace> pieces;
+    int start = t.startPoint;
+    std::ptrdiff_t from = 0;
+    for (std::ptrdiff_t to = 1; to < static_cast<std::ptrdiff_t>(points.size()); ++to) {
+        const int end = points[static_cast<std::size_t>(to)];
+        if (end < 0 && to + 1 < static_cast<std::ptrdiff_t>(points.size())) continue;
+        Trace piece;
+        piece.stations.assign(t.stations.begin() + from, t.stations.begin() + to + 1);
+        piece.at.assign(t.at.begin() + from, t.at.begin() + to + 1);
+        piece.startPoint = start;
+        piece.endPoint = end;
+        piece.contact = t.contact;
+        pieces.push_back(std::move(piece));
+        from = to;
+        start = end;
+    }
+    return pieces;
+}
+
+void Tracer::dropCovered() {
+    // A march may stop short: at an edge that the branch runs along or only touches where it was
+    // found, and within an edge's margin a little sooner or later. And two branches that leave a
+    // point the one way are followed as the one of them. Where the rest is found from another place
+    // it is found whole, and the first part is in it.
+    const auto covered = [&](const Trace& t) {
+        if (t.contact != Contact::Crossing) return false;
+        // The place between tells it from one that shares its ends.
+        const Station between = midwayOf(t.stations[0], 1, {{t.stations[1], t.at[1] - t.at[0]}});
+        return std::any_of(traces_.begin(), traces_.end(), [&](const Trace& other) {
+            if (&other == &t || other.contact != t.contact) return false;
+            const Traces one(&other, 1);
+            return onAny(one, between) &&
+                   std::all_of(t.stations.begin(), t.stations.end(),
+                               [&](const Station& s) { return onAny(one, s); });
+        });
+    };
+    // One at a time: of two that cover each other one stays.
+    for (std::size_t i = 0; i < traces_.size();) {
+        if (covered(traces_[i])) {
+            traces_.erase(traces_.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            ++i;
+        }
+    }
+}
+
+void Tracer::countAtHubs() {
+    for (const Hub& h : hubs_) {
+        int count = 0;
+        for (const Trace& t : traces_) {
+            count += h.point >= 0 && t.startPoint == h.point ? 1 : 0;
+            count += h.point >= 0 && t.endPoint == h.point ? 1 : 0;
+        }
+        if (count < h.fewest || count > h.most) {
+            addProblem(out_.problem,
+                       "the branches that meet at " + describePoint(h.p) + " cannot be told apart");
+        }
+    }
+}
+
 void Tracer::finish() {
+    dropCovered();
+    countAtHubs();
     for (const Trace& t : traces_) {
-        std::vector<Knot<Vec3>> ps;
-        std::vector<Knot<Vec2>> as;
-        std::vector<Knot<Vec2>> bs;
-        for (std::size_t i = 0; i < t.stations.size(); ++i) {
-            const Station& s = t.stations[i];
-            ps.push_back({t.at[i], s.p, s.t});
-            as.push_back({t.at[i], s.a.uv, s.ra});
-            bs.push_back({t.at[i], s.b.uv, s.rb});
-        }
-        for (std::size_t i = 0; i + 1 < t.stations.size(); ++i) {
-            settlePole(as[i], as[i + 1]);
-            settlePole(bs[i], bs[i + 1]);
-        }
+        stopIfCancelled();
+        const Knots knots = knotsOf(t);
+        const std::vector<Knot<Vec3>>& ps = knots.p;
+        const std::vector<Knot<Vec2>>& as = knots.a;
+        const std::vector<Knot<Vec2>>& bs = knots.b;
         const auto measured = [&](const Side& side, const std::vector<Knot<Vec2>>& ks) {
             double off = 0.0;
             const auto measure = [&](const Vec2& uv, const Vec3& p) {

@@ -1102,6 +1102,77 @@ TEST(CurveCurve, ATouchingAtARangesEndIsACrossingThere) {
     }
 }
 
+// A line that stops on a circle, aimed at any place inside it: its extension leaves by the far
+// side, and that crossing, past the line's end, is not the line's. Aimed at the centre, the far
+// crossing is the place on the circle farthest from the end, from where no step along the circle
+// leads nearer to it.
+TEST(CurveCurve, ALineThatStopsOnACircleMeetsItOnlyThere) {
+    const ModelTolerance tol;
+    const Frame f = tilted();
+    const double r = 2.0;
+    const CircleCurve circle(f, r);
+    const EllipseCurve ellipse(f, r, r);
+    const std::shared_ptr<const Curve3> net = circle.toNurbs(0.0, kTwoPi);
+    for (int i = 0; i < 24; ++i) {
+        const double angle = kTwoPi * i / 24.0;
+        for (const double off : {0.0, 1e-9, -1e-4, 0.3, -0.9}) {
+            // From outside to the circle at @p angle, along the radius turned by off.
+            const Vec3 end = circle.evaluate(angle);
+            const double way = angle + off;
+            const Vec3 out = f.x * std::cos(way) + f.y * std::sin(way);
+            const LineCurve line(end + out * 3.0, out * -1.0);
+            for (const Curve3* c : {static_cast<const Curve3*>(&circle),
+                                    static_cast<const Curve3*>(&ellipse), net.get()}) {
+                for (const Options& o : {Options{}, generalOnly()}) {
+                    SCOPED_TRACE("angle " + std::to_string(angle) + ", off " + std::to_string(off) +
+                                 ", kind " + std::to_string(static_cast<int>(c->kind())) +
+                                 (o.closedForms ? "" : ", general"));
+                    const Interval turn = c->range();
+                    const auto one = intersect(*c, turn, line, {0.0, 3.0}, tol, o);
+                    ASSERT_EQ(one.problem, "");
+                    ASSERT_EQ(one.points.size(), 1u);
+                    EXPECT_LE((one.points[0].point - end).length(), 1e-9);
+                    EXPECT_LE((c->evaluate(one.points[0].tA) - end).length(), 1e-9);
+                    EXPECT_NEAR(one.points[0].tB, 3.0, 1e-9);
+                    const auto two = intersect(line, {0.0, 3.0}, *c, turn, tol, o);
+                    ASSERT_EQ(two.problem, "");
+                    ASSERT_EQ(two.points.size(), 1u);
+                    EXPECT_NEAR(two.points[0].tA, 3.0, 1e-9);
+                    if (i == 0) {
+                        // At the seam, which is the turn's start.
+                        EXPECT_NEAR(one.points[0].tA, turn.min, 1e-9);
+                        EXPECT_NEAR(two.points[0].tB, turn.min, 1e-9);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Two lines whose ends are each within the tolerance of the other's line past its end, and that far
+// again along it: they meet where the ends are within the tolerance of one another.
+TEST(CurveCurve, EndsPastOneAnotherMeetWithinTheToleranceOnly) {
+    const ModelTolerance tol;
+    const Frame f = tilted();
+    const LineCurve a(f.origin, f.x);
+    for (const double off : {0.0, 0.5, 0.7, 0.72, 0.8, 0.99}) {
+        const double d = off * tol.linear;
+        const bool within = std::hypot(d, d) <= tol.linear;
+        for (const Vec3& way : {f.y, (f.x + f.y).normalized(), (f.y + f.z).normalized()}) {
+            for (const Options& o : {Options{}, generalOnly()}) {
+                SCOPED_TRACE("off " + std::to_string(off) + (o.closedForms ? "" : ", general"));
+                const LineCurve b(f.origin + f.x * (10.0 + d) + f.y * d, way);
+                const auto one = intersect(a, {0.0, 10.0}, b, {0.0, 5.0}, tol, o);
+                EXPECT_EQ(one.problem, "");
+                EXPECT_EQ(one.points.size(), within ? 1u : 0u);
+                const auto two = intersect(b, {0.0, 5.0}, a, {0.0, 10.0}, tol, o);
+                EXPECT_EQ(two.problem, "");
+                EXPECT_EQ(two.points.size(), within ? 1u : 0u);
+            }
+        }
+    }
+}
+
 TEST(CurveCurve, ATangencyNearACircleSeamIsOnePoint) {
     // A whole circle touched by a line within 1e-12 to 1e-3 of its seam, either side: one point
     // in its range, the same on both paths; crossed there, two.
@@ -2144,6 +2215,95 @@ TEST(CurveCurve, AHostileCurveEndsInTime) {
 #else
     EXPECT_LT(seconds, 8.0 * HZ_UNOPTIMIZED_SLOWDOWN);
 #endif
+}
+
+// An arc and a line that end at one point, all but along one another there: the nearest place of
+// the two lies a hair short of the line's end and, with it, past the arc's. The end is a meeting.
+TEST(CurveCurve, CurvesThatEndAtOnePointMeetThere) {
+    const ModelTolerance tol;
+    const Frame frame = Frame::fromAxis({0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}, {0.6, 0.8, 0.0});
+    for (const double radius : {0.5, 1.0, 2.5, 10.0}) {
+        for (const double ratio : {1.0, 0.4, 0.2}) {
+            const std::shared_ptr<Curve3> arc =
+                ratio == 1.0 ? std::shared_ptr<Curve3>(std::make_shared<CircleCurve>(frame, radius))
+                             : std::make_shared<EllipseCurve>(frame, radius, ratio * radius);
+            for (const double at : {-0.25 * kPi, 0.0, 0.3, 1.0, 2.0}) {
+                for (const double off : {0.0, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-2}) {
+                    for (const double side : {1.0, -1.0}) {
+                        for (const bool starts : {true, false}) {
+                            SCOPED_TRACE("radius " + std::to_string(radius) + ", ratio " +
+                                         std::to_string(ratio) + ", at " + std::to_string(at) +
+                                         ", off by " + std::to_string(1e8 * side * off) + "e-8" +
+                                         (starts ? "" : ", its end"));
+                            const auto d = arc->derivatives(at);
+                            const Vec3 along = d.d1.normalized();
+                            const Vec3 across = Vec3{0.0, 0.0, 1.0}.cross(along);
+                            const LineCurve line(
+                                d.point, along * std::cos(off) + across * (side * std::sin(off)));
+                            // The one ends where the other begins.
+                            const Interval onArc =
+                                starts ? Interval{at, at + 2.7} : Interval{at - 2.7, at};
+                            const Interval onLine =
+                                starts ? Interval{-0.75, 0.0} : Interval{0.0, 0.75};
+                            for (const bool swapped : {false, true}) {
+                                const CurveCurveIntersection met =
+                                    swapped ? intersect(line, onLine, *arc, onArc, tol)
+                                            : intersect(*arc, onArc, line, onLine, tol);
+                                EXPECT_EQ(met.problem, "");
+                                ASSERT_EQ(met.points.size() + met.overlaps.size(), 1U);
+                                if (met.points.empty()) continue;
+                                // Within the tolerance of both all the way from their ends to it.
+                                EXPECT_LT((met.points[0].point - d.point).length(),
+                                          4.0 * std::sqrt(2.0 * radius * tol.linear));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Two arcs of one circle may meet at both ends of the one, and may run together along a part and
+// meet again where their other ends are.
+TEST(CurveCurve, ArcsOfOneCircleMeetAtEveryEndTheyShare) {
+    const ModelTolerance tol;
+    const CircleCurve circle(tilted(), 1.5);
+    struct Pair {
+        Interval a, b;
+        std::vector<double> points;  // where they meet, on the circle
+        std::size_t overlaps;
+    };
+    const std::vector<Pair> pairs = {
+        {{0.0, kPi}, {kPi, kTwoPi}, {0.0, kPi}, 0},
+        {{0.0, 1.0}, {1.0, kTwoPi}, {0.0, 1.0}, 0},
+        {{0.5, 5.0}, {5.0, kTwoPi + 0.5}, {0.5, 5.0}, 0},
+        {{0.0, 2.0}, {1.0, kTwoPi}, {0.0}, 1},
+        {{1.0, 4.0}, {0.0, 1.0}, {1.0}, 0},
+        {{0.0, 5.0}, {1.0, 2.0}, {}, 1},
+        {{0.0, 4.0}, {3.0, kTwoPi + 1.0}, {}, 2},
+    };
+    for (std::size_t k = 0; k < pairs.size(); ++k) {
+        const Pair& pair = pairs[k];
+        for (int way = 0; way < 6; ++way) {
+            SCOPED_TRACE("pair " + std::to_string(k) + ", way " + std::to_string(way));
+            // Either first; as they are, by the general path, and the one a B-spline.
+            const Interval a = way % 2 == 0 ? pair.a : pair.b;
+            const Interval b = way % 2 == 0 ? pair.b : pair.a;
+            const std::shared_ptr<NurbsCurve> spline = circle.toNurbs(a.min, a.max);
+            const CurveCurveIntersection met =
+                way < 4 ? intersect(circle, a, circle, b, tol, way < 2 ? Options{} : generalOnly())
+                        : intersect(*spline, spline->range(), circle, b, tol);
+            EXPECT_EQ(met.problem, "");
+            EXPECT_EQ(met.overlaps.size(), pair.overlaps);
+            ASSERT_EQ(met.points.size(), pair.points.size());
+            for (const double at : pair.points) {
+                EXPECT_TRUE(std::any_of(met.points.begin(), met.points.end(), [&](const auto& p) {
+                    return (p.point - circle.evaluate(at)).length() <= tol.linear;
+                })) << at;
+            }
+        }
+    }
 }
 
 // ---- In a surface's parameters ------------------------------------------------------------------

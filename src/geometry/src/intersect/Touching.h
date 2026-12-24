@@ -12,7 +12,9 @@
 //   crossing whose two branches turn into one, or cross (a turn sharper than the tolerance is a
 //   point both end at). If the separation is one bowl along the spine too, ending inside both
 //   boxes, they touch at its point. Otherwise they touch along it, and where they pass through one
-//   another past an end of it two branches leave that end.
+//   another past an end of it two branches leave that end. Where the curvature across it passes
+//   zero the surfaces change sides, as two tubes do that share a circle: a branch runs through that
+//   place, and the touching ends and starts there.
 
 #include <vector>
 
@@ -39,6 +41,12 @@ private:
     void branchesLeave(const Spine::Left& end, std::vector<Trace>& pieces);
     /// Adds the points a spine's two branches meet at between the places @p x and @p y.
     void branchesMeet(const Ridge& x, const Ridge& y);
+    /// Adds the place between @p from and @p to on a piece of a touching where the surfaces change
+    /// sides, and the cut it makes.
+    void changesSides(const Trace& t, double from, double to, std::vector<Tracer::Cut>& cuts);
+    /// Of a spine two branches run along, so near one another at its place @p r that rounding hides
+    /// them: the point where they cross, if they do. False if not.
+    bool branchesTogether(const Ridge& r);
     void addPoint(const Critical& c, double radius);
     bool inBoxes(const Ridge& r) const;
     /// Whether the spine from @p front to @p back, @p length long and level all along, is the

@@ -49,6 +49,8 @@ constexpr long kMostEdgePairs = 40000;
 constexpr int kAlongEdge = 32;
 /// The rounding of a place's distance from a surface, relative to its coordinates.
 constexpr double kOffRounding = 4e-14;
+/// A branch at less than this to a box's edge (as a sine) may run to either side of it.
+constexpr double kAlongBox = 0.02;
 /// The sine of the angle at a pole under which the other surface touches it there.
 constexpr double kTangent = 1e-6;
 
@@ -59,7 +61,7 @@ public:
           out_(out),
           a_(ops.a, ops.boxA, ops.tol.linear),
           b_(ops.b, ops.boxB, ops.tol.linear),
-          tracer_(a_, b_, out) {}
+          tracer_(a_, b_, out, ops.cancelled) {}
 
     void run() {
         // The apexes first: one that is also a pole of the other surface is a point of the two.
@@ -153,8 +155,31 @@ private:
                 hub.rays.push_back(ray);
             }
         }
+        if (c.together) {
+            hub.fewest = hub.most = 0;
+            for (const Hub::Ray& ray : hub.rays) {
+                const double out = std::max(outOf(a_, hub.a, ray.out), outOf(b_, hub.b, ray.out));
+                if (out < kAlongBox) ++hub.most;
+                if (out < -kAlongBox) ++hub.fewest;
+            }
+        }
         tracer_.hubs().push_back(std::move(hub));
         return index;
+    }
+
+    /// How a way out of the place @p at runs to the edges of the box of @p s that are there: the
+    /// cosine of its angle to the way straight out of the box, the largest; -1 where there is none.
+    static double outOf(const Side& s, const Spot& at, const Vec3& out) {
+        const Vec2 rate = s.rates(at, out);
+        double most = -1.0;
+        for (const Edge& e : s.edges()) {
+            if (e.kind != Edge::Kind::Box) continue;
+            const double speed = (e.alongV ? at.d.du : at.d.dv).length();
+            const double off = ((e.alongV ? at.uv.x : at.uv.y) - e.value) * speed;
+            if (std::abs(off) > s.tolerance()) continue;
+            most = std::max(most, e.out * (e.alongV ? rate.x : rate.y) * speed);
+        }
+        return most;
     }
 
     /// Makes a hub of each pole of @p s (the @p smooth ones, or the apexes) the other surface

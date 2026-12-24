@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <exception>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -23,16 +24,20 @@
 #include "MassIntegrals.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/curves/IntersectionCurve.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
+#include "horizon/math/Mat4.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/Naming.h"
+#include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/LoopUnwrap.h"
@@ -61,14 +66,34 @@ using Terms = std::array<double, kTerms>;
 constexpr double kRelativeAccuracy = 1e-11;
 constexpr double kFinestAccuracy = 1e-13;
 
-/// An edge's march: the points of its exact curve put on the face's surface, one after another,
-/// from which each quadrature point's Newton step starts. Twice as many as its fitted pcurve has
-/// spans, within these.
+/// An edge's march: points along its course on the face's surface, from which each quadrature
+/// point's Newton step starts. Each of its fitted pcurve's spans in two or more, at least so many
+/// points in all; of a pcurve with more spans than so many, every second, third... knot is taken.
 constexpr int kFewestMarchSteps = 16;
-constexpr int kMostMarchSteps = 256;
+constexpr std::size_t kMostMarchSpans = 4096;
+/// Newton steps finding the point of an edge nearest one of its pcurve's: from the last, a few do.
+constexpr int kNearestSteps = 20;
 /// Newton steps putting one point of an edge on its surface; it converges in two or three from
 /// the march, and a point that has not settled by then is no nearer for more.
 constexpr int kInversionSteps = 12;
+
+/// What a search of the whole surface for a point counts as, in evaluations of it.
+constexpr std::size_t kSearchEvaluations = 100;
+
+/// What finding a point where two surfaces meet beside a fit's counts as, in evaluations of a
+/// surface: two or three steps from the fit, each on both.
+constexpr std::size_t kMeetingEvaluations = 5;
+
+/// Two surfaces' points this near each other, in parts of the solid's size, are one to rounding.
+constexpr double kMeets = 1e-14;
+
+/// A solid this many times its size from the origin is measured where it would stand at it. So far
+/// off, a point worked out on its surfaces is rounded by more than a face is integrated to, and
+/// the direction of a fitted edge, a difference of points that stand close together, by far more.
+constexpr double kFar = 4.0;
+
+/// A point worked out on a surface is rounded by up to this many units in the last place.
+constexpr double kPointRounding = 4.0;
 
 /// The budget of one face. A face from a file is untrusted, so every refinement is bounded: the
 /// stretches of boundary measured (a pcurve's knot spans and halvings), the surface evaluations
@@ -87,7 +112,24 @@ constexpr double kBudgetSpans = 64.0;
 /// whatever its budget in proportion to its spans would be. Faces of up to 1600 spans get their
 /// full proportion beneath it.
 constexpr std::size_t kMostEvaluations = 100'000'000;
+
+/// What a solid's faces may spend between them, in evaluations of their surfaces.
+struct Work {
+    std::size_t most = kMostSolidEvaluations;
+    std::size_t spent = 0;
+    /// Whether an integral still refining when it is spent stops with the estimate it has; one
+    /// that may not does not settle.
+    bool stopsShort = true;
+    bool stopped = false;  ///< one did
+};
 constexpr int kMaxHalvings = 48;
+
+/// Where two surfaces all but touch, where they meet is lost in rounding: by up to what an edge
+/// that is a fit of it was fitted within, whichever way at each point, and no refining finds it.
+/// So a stretch of such an edge is halved this often without its error falling to a quarter, where
+/// that error is no more than what lies between the fit and the meeting, and then kept: its error
+/// is its share of the estimate.
+constexpr int kMaxIdle = 4;
 
 /// An unwrapped loop lies within one period of its surface; a parameter this many periods from
 /// its loop's start is no loop of the face, and is not integrated.
@@ -127,6 +169,12 @@ constexpr std::array<double, 2> kGauss3Weights = {0.5555555555555555555555555555
 /// accuracy, relative to the face's size, it integrates each face to.
 constexpr int kCoarsePieces = 4;
 constexpr double kCoarseAccuracy = 1e-4;
+
+/// An integral across a B-spline surface, from a loop's reference to one point of its boundary, is
+/// taken until it is out by this part of what the face's whole integral may be, and cut in no more
+/// than so many pieces beyond its knots' own: what is left then is counted in the face's error.
+constexpr double kInnerShare = 0.1;
+constexpr int kMostInnerHalvings = 200;
 
 struct GaussRule {
     std::vector<double> nodes;  ///< in [-1, 1]
@@ -271,13 +319,25 @@ struct Breaks {
 /// How a face's surface is integrated in its inner direction, from the reference to a point.
 struct InnerRule {
     enum class Kind {
-        Polynomial,  ///< one Gauss–Legendre rule over the whole stretch, exact for the integrands
+        Polynomial,  ///< a Gauss–Legendre rule between each pair of breaks, exact for the
+                     ///< integrands
         Angle,       ///< a trigonometric polynomial: as many points as the stretch's length needs
-        Spans,       ///< piecewise (a B-spline): a rule between each pair of knots
+        Spans,       ///< piecewise (a B-spline): two rules between each pair of knots, halved
+                     ///< where they differ, for a quotient or an area's root is no polynomial
     };
     Kind kind = Kind::Polynomial;
-    int points = 3;
-    Breaks breaks;  ///< Spans: the knots in the inner direction
+    int points = 3;       ///< Polynomial: the rule's
+    bool coarse = false;  ///< Spans: whether 7 points a span will do to begin with, not 15
+    Breaks breaks;        ///< the knots in the inner direction; a cone's tip
+};
+
+/// A piece of an inner integral, by one rule, and how far another's is from it.
+struct InnerPiece {
+    double a = 0.0;
+    double b = 0.0;
+    Terms value{};
+    Terms error{};
+    double worst = 0.0;  ///< the most of the errors
 };
 
 /// One face's surface, and the integrands it gives.
@@ -308,23 +368,21 @@ public:
             du = d.du;
             dv = d.dv;
         }
-        const Vec3 p = (point - origin_) * inverse_;
-        const Vec3 n = du.cross(dv) * inverse2_;
-        // The fields are the polygon formulas' (Eberly's), whose divergences are the ten
-        // integrands: each sum is right only over a closed boundary, so a solid of exact and
-        // plain faces needs one field for each integral on every face.
-        out[0] = p.x * n.x;
-        out[1] = 0.5 * p.x * p.x * n.x;
-        out[2] = 0.5 * p.y * p.y * n.y;
-        out[3] = 0.5 * p.z * p.z * n.z;
-        out[4] = p.x * p.x * p.x * n.x / 3.0;
-        out[5] = p.y * p.y * p.y * n.y / 3.0;
-        out[6] = p.z * p.z * p.z * n.z / 3.0;
-        out[7] = 0.5 * p.x * p.x * p.y * n.x;
-        out[8] = 0.5 * p.y * p.y * p.z * n.y;
-        out[9] = 0.5 * p.z * p.z * p.x * n.z;
-        out[kArea] = n.length();
+        integrands((point - origin_) * inverse_, du.cross(dv) * inverse2_, out);
         return std::all_of(out.begin(), out.end(), [](double x) { return std::isfinite(x); });
+    }
+
+    /// The integrands over a strip of the surface at @p point, whose vector area is @p area and
+    /// whose side is the surface's with the normal @p normal there.
+    void stripTerms(const Vec3& point, const Vec3& area, const Vec3& normal, Terms& out) const {
+        integrands((point - origin_) * inverse_, area * inverse2_, out);
+        if (area.dot(normal) < 0.0) out[kArea] = -out[kArea];
+    }
+
+    /// The point and its derivatives at @p uv, the second ones on any surface.
+    geo::SurfaceDerivatives secondDerivativesAt(const Vec2& uv) {
+        ++evaluations;
+        return surface_.derivatives(uv.x, uv.y);
     }
 
     /// The point and its first derivatives at @p uv (the second only for an analytic surface).
@@ -357,6 +415,25 @@ public:
     std::size_t evaluations = 0;
 
 private:
+    /// The integrands at @p p, taken from the origin and divided by the size, over the vector area
+    /// @p n, divided by its square.
+    static void integrands(const Vec3& p, const Vec3& n, Terms& out) {
+        // The fields are the polygon formulas' (Eberly's), whose divergences are the ten
+        // integrands: each sum is right only over a closed boundary, so a solid of exact and
+        // plain faces needs one field for each integral on every face.
+        out[0] = p.x * n.x;
+        out[1] = 0.5 * p.x * p.x * n.x;
+        out[2] = 0.5 * p.y * p.y * n.y;
+        out[3] = 0.5 * p.z * p.z * n.z;
+        out[4] = p.x * p.x * p.x * n.x / 3.0;
+        out[5] = p.y * p.y * p.y * n.y / 3.0;
+        out[6] = p.z * p.z * p.z * n.z / 3.0;
+        out[7] = 0.5 * p.x * p.x * p.y * n.x;
+        out[8] = 0.5 * p.y * p.y * p.z * n.y;
+        out[9] = 0.5 * p.z * p.z * p.x * n.z;
+        out[kArea] = n.length();
+    }
+
     const geo::Surface& surface_;
     const geo::NurbsSurface* nurbs_;
     Vec3 origin_;
@@ -378,11 +455,30 @@ struct Span {
     std::size_t stretch = 0;
     double t0 = 0.0;
     double t1 = 0.0;
+    double knots = 0.0;  ///< how far apart, in the parameter, the knots it lies between are
     int halvings = 0;
+    int idle = 0;  ///< those of them that gained little on an error of its strip's size
     Terms value{};
     Terms error{};
-    Terms magnitude{};  ///< the integral of the absolute value
-    double worst = 0.0;
+    Terms magnitude{};   ///< the integral of the absolute value
+    Terms strip{};       ///< that of its strip alone (Strip)
+    Terms rounding{};    ///< what of the error is the rounding of points and what the integrals
+                         ///< across the surface leave, which no halving lessens
+    double worst = 0.0;  ///< the most of the rest
+
+    /// Whether its error is no more than what its strip comes to.
+    bool ofTheStrip() const {
+        for (std::size_t k = 0; k < kTerms; ++k) {
+            if (!(error[k] <= strip[k])) return false;
+        }
+        return true;
+    }
+};
+
+/// A point of an edge's course on the surface.
+struct Marched {
+    double t = 0.0;  ///< the edge's own parameter there
+    Vec2 uv;
 };
 
 /// A piece of a loop's boundary in unwrapped (u, v): a pcurve moved by its shift, or a straight
@@ -397,10 +493,30 @@ struct Stretch {
     /// point put on the surface (Newton, from the march's (u, v) at that parameter).
     const geo::Curve3* edge = nullptr;
     const topo::Edge* edgeOf = nullptr;  ///< the topological edge whose curve that is
-    double t0 = 0.0;  ///< the march: from the edge's parameter t0 to t1, evenly, its points'
-    double t1 = 0.0;  ///< (u, v) on the surface
-    std::vector<Vec2> march;
+    /// That curve where it is a fit of where two surfaces meet: the strip between it and the
+    /// meeting itself is added (IntersectionCurve::refined).
+    const geo::IntersectionCurve* meeting = nullptr;
+    int degree = 0;   ///< the edge's curve's, where that is a B-spline
+    double t0 = 0.0;  ///< the edge's parameters it runs between
+    double t1 = 0.0;
+    std::vector<Marched> march;  ///< from t0 to t1
 };
+
+/// The strip of a face between an edge's fit and the meeting it is a fit of, at one point, by how
+/// far the edge's parameter runs.
+struct Strip {
+    Vec3 point;
+    Vec3 area;              ///< its vector area, on the right of the edge
+    Vec3 normal;            ///< the surface's normal there
+    double run = 0.0;       ///< how far the edge itself runs
+    double rounding = 0.0;  ///< of how fast (u, v) runs across the inner direction
+};
+
+/// A unit in the last place of the coordinates of a solid of @p size about @p origin.
+double lastPlace(const Vec3& origin, double size) {
+    return std::numeric_limits<double>::epsilon() *
+           (std::max({std::fabs(origin.x), std::fabs(origin.y), std::fabs(origin.z)}) + size);
+}
 
 /// The boundary integral of one exact face.
 class FaceIntegral {
@@ -411,25 +527,32 @@ public:
     /// Kronrod rule, with the difference from its embedded 3-point Gauss rule for the estimate,
     /// and halved where that is the worst. A sign wants no more.
     FaceIntegral(const Face& face, const Vec3& origin, double size,
-                 const math::ModelTolerance& tolerance, double accuracy,
+                 const math::ModelTolerance& tolerance, double accuracy, Work& work,
                  const std::atomic<bool>* cancelled, bool coarse = false)
         : face_(face),
           surface_(*face.exactSurface, origin, size),
           tolerance_(tolerance),
           size_(size),
+          grain_(kPointRounding * lastPlace(origin, size) / size),
           accuracy_(accuracy),
+          work_(work),
           cancelled_(cancelled),
-          coarse_(coarse) {}
+          coarse_(coarse),
+          wideU_(widthOf(face.exactSurface->uRange())),
+          wideV_(widthOf(face.exactSurface->vRange())) {}
 
     FaceResult run() {
         FaceResult result;
         if (!chooseRule(result.problem) || !collectLoops(result.problem)) return result;
         integrate(result);
+        work_.spent += surface_.evaluations;
         result.boundary = boundary_;
         return result;
     }
 
 private:
+    static double widthOf(const geo::Interval& range) { return range.max - range.min; }
+
     /// Picks the inner direction and its rule: along u, except on a cylinder or a cone, whose
     /// integrands are polynomials along the axis, and on a B-spline whose v has the lower
     /// degree.
@@ -445,6 +568,12 @@ private:
                 alongV_ = true;  // degree 3 (a cylinder) or 4 (a cone) along the axis
                 rule_.kind = InnerRule::Kind::Polynomial;
                 rule_.points = 3;
+                if (const auto* cone = dynamic_cast<const geo::Cone*>(&s)) {
+                    // The area is of the radius's size, which turns at the tip.
+                    const double tip =
+                        -cone->radius() / (cone->axialScale() * std::tan(cone->halfAngle()));
+                    if (std::isfinite(tip)) rule_.breaks.knots = {tip};
+                }
                 break;
             case geo::SurfaceKind::Sphere:
             case geo::SurfaceKind::Torus:
@@ -466,12 +595,10 @@ private:
                 }
                 alongV_ = n->degreeV() < n->degreeU();
                 const int degree = alongV_ ? n->degreeV() : n->degreeU();
-                // Non-rational, the integrands are of degree 5q - 1 along a direction of degree
-                // q, which ceil(5q / 2) points integrate exactly; one more for the area's root,
-                // and four more for a rational surface's quotients.
+                // Non-rational, the integrands but the area's are of degree 5q - 1 along a
+                // direction of degree q: to 11 the 7-point rule integrates exactly.
                 rule_.kind = InnerRule::Kind::Spans;
-                rule_.points =
-                    std::clamp((5 * degree + 1) / 2 + 1 + (rational ? 4 : 0), 3, kMaxGaussPoints);
+                rule_.coarse = !rational && degree <= 2;
                 rule_.breaks = breaksOf(!alongV_);
                 otherBreaks_ = breaksOf(alongV_);
                 budget_ = budgetFor(rule_.breaks, otherBreaks_);
@@ -541,14 +668,14 @@ private:
                 problem = "a loop of it closes only after winding round its surface";
                 return false;
             }
-            const double area = topo::signedArea(poly);
-            const bool wantPositive = outer != face_.reversed;
-            if (!(std::isfinite(area) && area != 0.0 && (area > 0.0) == wantPositive)) {
+            const int turn = topo::loopTurn(poly, periodU, periodV);
+            if (turn != (outer != face_.reversed ? 1 : -1)) {
                 problem = std::string(outer ? "its outer loop" : "an inner loop of it") +
-                          " runs against its sense (signed area " + num(area) + " in (u, v))";
+                          " runs against its sense (signed area " + num(topo::signedArea(poly)) +
+                          " in (u, v))";
                 return false;
             }
-            if (outer) sense_ = area > 0.0 ? 1.0 : -1.0;
+            if (outer) sense_ = turn;
             if (!addLoop(ring, poly, problem)) return false;
         }
         return true;
@@ -580,6 +707,8 @@ private:
         std::vector<Vec2> ends;
         starts.reserve(ring.size());
         ends.reserve(ring.size());
+        // Its pcurve's own ends, of an edge with a tolerance of its own that is followed itself.
+        std::vector<std::optional<std::pair<Vec2, Vec2>>> own(ring.size());
         for (std::size_t k = 0; k < ring.size(); ++k) {
             const HalfEdge& h = *ring[k];
             const Vec2 shift = poly[k * perEdge].shift;
@@ -594,44 +723,84 @@ private:
             stretch.curve = h.pcurve.get();
             stretch.shift = shift;
             stretch.reference = reference;
-            if (fitted(h)) {
-                if (!marchAlong(h, stretch)) {
+            // An edge with a tolerance of its own may stand off this surface, or may be the exact
+            // curve on it that its fitted courses stray from.
+            const bool loose = h.edge->tolerance > tolerance_.linear;
+            bool followed = mayFollow(h) && (loose || isFitted(h));
+            if (followed) {
+                Stretch exact = stretch;
+                followed = marchAlong(h, exact) && (!loose || liesOnSurface(exact));
+                if (followed) {
+                    stretch = std::move(exact);
+                } else if (!loose) {
                     problem = why_;
                     return false;
                 }
-                starts.back() = stretch.march.front();
-                ends.back() = stretch.march.back();
+            }
+            if (followed) {
+                if (loose) own[k] = {starts.back(), ends.back()};
+                starts.back() = stretch.march.front().uv;
+                ends.back() = stretch.march.back().uv;
                 if (!addSpans(stretch, stretch.t0, stretch.t1, problem)) return false;
             } else if (!addSpans(stretch, h.pcurveStart, h.pcurveEnd, problem)) {
                 return false;
             }
-            if (!addUncertainty(h, shift)) {
+            if (!followed && !addUncertainty(h, shift)) {
                 problem = why_;
                 return false;
             }
         }
         for (std::size_t k = 0; k < ring.size(); ++k) {
-            const Vec2 from = ends[k];
-            const Vec2 to = starts[(k + 1) % ring.size()];
-            // A jump that moves the outer parameter by rounding adds nothing a face can tell.
-            const double moves = alongV_ ? to.x - from.x : to.y - from.y;
-            if (!(std::fabs(moves) > 1e-13 * outerExtent)) continue;
-            Stretch jump;
-            jump.from = from;
-            jump.to = to;
-            jump.reference = reference;
-            if (!addSpans(jump, 0.0, 1.0, problem)) return false;
+            // The way from one edge's end to the next one's start, by its pcurve's end where it has
+            // one of its own: that is where the loop closes. An edge may come to a pole a little
+            // beside it, and the face is all round the pole.
+            const std::size_t next = (k + 1) % ring.size();
+            std::vector<Vec2> way{ends[k]};
+            if (const auto& last = own[k]) way.push_back(last->second);
+            if (const auto& first = own[next]) way.push_back(first->first);
+            way.push_back(starts[next]);
+            for (std::size_t i = 0; i + 1 < way.size(); ++i) {
+                // A jump that moves the outer parameter by a part of the face's extent adds as much
+                // of the face: nothing where that is rounding.
+                const double moves = alongV_ ? way[i + 1].x - way[i].x : way[i + 1].y - way[i].y;
+                if (!(std::fabs(moves) > 1e-15 * outerExtent)) continue;
+                Stretch jump;
+                jump.from = way[i];
+                jump.to = way[i + 1];
+                jump.reference = reference;
+                if (!addSpans(jump, 0.0, 1.0, problem)) return false;
+            }
         }
         return true;
     }
 
     /// The point of @p s at @p t and its derivative in t; false (and why_) where a point of an
     /// edge cannot be put on the surface.
-    bool at(const Stretch& s, double t, Vec2& uv, Vec2& d) {
+    ///
+    /// @p strip, where wanted: what lies between an edge's fit and the meeting it is a fit of.
+    bool at(const Stretch& s, double t, Vec2& uv, Vec2& d, Strip* strip = nullptr,
+            double knots = 1.0) {
         if (s.edge != nullptr) {
             const geo::CurveDerivatives c = s.edge->derivatives(t);
             uv = marchAt(s, t);
-            return putOnSurface(*s.edgeOf, c.point, c.d1, uv, &d);
+            geo::SurfaceDerivatives here;
+            if (!putOnSurface(*s.edgeOf, c.point, c.d1, uv, &d, &here)) return false;
+            if (strip == nullptr) return true;
+            strip->run = c.d1.length();
+            // A spline's direction is a difference of its points over the span between two knots.
+            const double fast = alongV_ ? here.du.length() : here.dv.length();
+            const double runs = std::fabs(alongV_ ? d.x : d.y);
+            strip->rounding = std::min(runs, s.degree * grain_ * size_ / (knots * fast));
+            if (s.meeting == nullptr) return true;
+            // The fit's direction is known where the meeting's, of two surfaces that all but
+            // touch, is not: it is the fit that is followed, as it runs on this surface, and the
+            // strip up to the meeting, as thin as the fit is good, is taken along it.
+            const Vec3 met = s.meeting->refined(t);
+            surface_.evaluations += kMeetingEvaluations;
+            strip->point = here.point;
+            strip->area = (met - here.point).cross(here.du * d.x + here.dv * d.y);
+            strip->normal = here.du.cross(here.dv);
+            return true;
         }
         if (s.curve != nullptr) {
             uv = s.curve->evaluate(t) + s.shift;
@@ -643,105 +812,212 @@ private:
         return true;
     }
 
+    /// Whether @p h's edge has an exact curve to integrate along, in the full pass.
+    bool mayFollow(const HalfEdge& h) const { return !coarse_ && h.edge->exactCurve != nullptr; }
+
     /// Whether @p h's pcurve is fitted, not a closed form, and so integrated on its edge's exact
     /// curve instead: a B-spline pcurve on any surface but a plane (on a plane each is the exact
-    /// image of its curve, as Line2D and Circle2D pcurves are everywhere), along an edge that
-    /// lies on its surface to the resolution. An edge that stands off its surface by more (its
-    /// tolerance grown to cover a file's gap) is known only to that tolerance, which putting its
-    /// points on the surface cannot remove, and where it runs along the surface's own edge its
+    /// image of its curve, as Line2D and Circle2D pcurves are everywhere; of an edge that is a fit
+    /// itself, it is the fit's). An edge that stands off its surface by more than the resolution
+    /// (its tolerance grown to cover a file's gap) is known only to that tolerance, which putting
+    /// its points on the surface cannot remove, and where it runs along the surface's own edge its
     /// points would be put beyond it: it keeps its pcurve, fitted within its tolerance, and its
     /// uncertainty is added to the estimate (addUncertainty).
-    bool fitted(const HalfEdge& h) const {
-        return !coarse_ && h.edge != nullptr && h.edge->exactCurve != nullptr &&
-               h.edge->tolerance <= tolerance_.linear &&
-               face_.exactSurface->kind() != geo::SurfaceKind::Plane &&
+    bool isFitted(const HalfEdge& h) const {
+        return (face_.exactSurface->kind() != geo::SurfaceKind::Plane ||
+                h.edge->exactCurve->kind() == geo::CurveKind::Intersection) &&
                dynamic_cast<const geo::Nurbs2D*>(h.pcurve.get()) != nullptr;
     }
 
+    /// Whether the edge whose march @p s holds lies on the surface to the resolution, at the
+    /// march's points and halfway between.
+    bool liesOnSurface(const Stretch& s) {
+        const auto lies = [&](double t) {
+            Vec2 uv = marchAt(s, t);
+            geo::SurfaceDerivatives here;
+            const Vec3 p = s.meeting != nullptr ? s.meeting->refined(t) : s.edge->evaluate(t);
+            return putOnSurface(*s.edgeOf, p, Vec3{}, uv, nullptr, &here) &&
+                   (here.point - p).length() <= tolerance_.linear;
+        };
+        for (std::size_t i = 0; i + 1 < s.march.size(); ++i) {
+            if (!lies(s.march[i].t) || !lies(0.5 * (s.march[i].t + s.march[i + 1].t))) return false;
+        }
+        return lies(s.t1);
+    }
+
     /// @p h's edge's exact curve as @p s: the parameters it runs between along @p h, and its march
-    /// on the surface, started from the pcurve's own point at each step and from the march's last
-    /// step, whichever is nearer. False (and why_) where its curve is not finite.
+    /// on the surface. That is the pcurve's own points, at its knots and halfway between, each with
+    /// the edge's parameter nearest it: they stand close together wherever the edge's course turns
+    /// sharply in (u, v), as beside a pole, however the two curves are parametrised. The first and
+    /// the last are the edge's ends, put on the surface. False (and why_) where its curve is not
+    /// finite.
     bool marchAlong(const HalfEdge& h, Stretch& s) {
         const topo::Edge& e = *h.edge;
         const bool along = e.halfEdge == &h;
         s.edge = e.exactCurve.get();
         s.edgeOf = &e;
+        s.meeting = dynamic_cast<const geo::IntersectionCurve*>(s.edge);
+        const geo::Curve3* const curve = s.meeting != nullptr ? s.meeting->fit().get() : s.edge;
+        if (const auto* spline = dynamic_cast<const geo::NurbsCurve*>(curve)) {
+            s.degree = spline->degree();
+        }
         s.t0 = along ? e.curveStart : e.curveEnd;
         s.t1 = along ? e.curveEnd : e.curveStart;
-        if (!std::isfinite(s.t0) || !std::isfinite(s.t1)) {
+        const double whole = h.pcurveEnd - h.pcurveStart;
+        if (!std::isfinite(s.t0) || !std::isfinite(s.t1) || !std::isfinite(whole)) {
             why_ = "an edge of it has a range that is not finite";
             return false;
         }
-        int spans = 1;
+        std::vector<double> knots = {h.pcurveStart};
         if (const auto* spline = dynamic_cast<const geo::Nurbs2D*>(h.pcurve.get())) {
-            spans = static_cast<int>(distinct(spline->curve().knots()).size());
-        }
-        const int steps = std::clamp(2 * spans, kFewestMarchSteps, kMostMarchSteps);
-        s.march.clear();
-        s.march.reserve(static_cast<std::size_t>(steps) + 1);
-        for (int m = 0; m <= steps; ++m) {
-            const double f = static_cast<double>(m) / steps;
-            const Vec3 p = s.edge->evaluate(s.t0 + (s.t1 - s.t0) * f);
-            const Vec2 own =
-                h.pcurve->evaluate(h.pcurveStart + (h.pcurveEnd - h.pcurveStart) * f) + s.shift;
-            Vec2 uv = own;
-            if (m > 0) {
-                const std::size_t n = s.march.size();
-                const Vec2 next = n >= 2 ? s.march[n - 1] * 2.0 - s.march[n - 2] : s.march[n - 1];
-                if (distanceTo(next, p) < distanceTo(own, p)) uv = next;
+            const double lo = std::min(h.pcurveStart, h.pcurveEnd);
+            const double hi = std::max(h.pcurveStart, h.pcurveEnd);
+            for (const double k : distinct(spline->curve().knots())) {
+                if (k > lo && k < hi) knots.push_back(k);
             }
-            if (!putOnSurface(e, p, Vec3{}, uv, nullptr)) return false;
-            s.march.push_back(uv);
+            if (h.pcurveEnd < h.pcurveStart) std::reverse(knots.begin() + 1, knots.end());
         }
+        if (const std::size_t every = 1 + knots.size() / kMostMarchSpans; every > 1) {
+            std::size_t kept = 0;
+            for (std::size_t k = 0; k < knots.size(); k += every) knots[kept++] = knots[k];
+            knots.resize(kept);
+        }
+        // A pcurve of no length has its two ends alone.
+        if (whole != 0.0) knots.push_back(h.pcurveEnd);
+        const int parts =
+            std::max(2, kFewestMarchSteps / std::max(1, static_cast<int>(knots.size()) - 1));
+        const auto uvAt = [&](double x) { return h.pcurve->evaluate(x) + s.shift; };
+        s.march.clear();
+        s.march.reserve(static_cast<std::size_t>(parts) * knots.size() + 2);
+        Vec2 uv = uvAt(h.pcurveStart);
+        if (!putOnSurface(e, s.edge->evaluate(s.t0), Vec3{}, uv, nullptr)) return false;
+        s.march.push_back({s.t0, uv});
+        const double way = s.t1 < s.t0 ? -1.0 : 1.0;
+        const double allowed = tolerance_.effective(e.tolerance);
+        double before = h.pcurveStart;  // where on the pcurve the march has come to
+        double pace = whole != 0.0 ? (s.t1 - s.t0) / whole : 0.0;
+        for (std::size_t k = 1; k < knots.size(); ++k) {
+            for (int part = 1; part <= parts; ++part) {
+                if (k + 1 == knots.size() && part == parts) break;  // its end
+                const double x =
+                    knots[k - 1] + (knots[k] - knots[k - 1]) * (static_cast<double>(part) / parts);
+                const Vec2 here = uvAt(x);
+                ++surface_.evaluations;
+                const Vec3 p = face_.exactSurface->evaluate(here.x, here.y);
+                const double last = s.march.back().t;
+                // Most run in step; one that does not goes on from the last at the pace it came.
+                double t = s.t0 + (s.t1 - s.t0) * ((x - h.pcurveStart) / whole);
+                if (!((s.edge->evaluate(t) - p).length() <= allowed)) {
+                    t = nearestOn(*s.edge, p, last + pace * (x - before), last, s.t1);
+                }
+                if (!((t - last) * way > 0.0 && (s.t1 - t) * way > 0.0)) continue;
+                pace = (t - last) / (x - before);
+                before = x;
+                s.march.push_back({t, here});
+            }
+        }
+        uv = uvAt(h.pcurveEnd);
+        if (!putOnSurface(e, s.edge->evaluate(s.t1), Vec3{}, uv, nullptr)) return false;
+        s.march.push_back({s.t1, uv});
         return true;
     }
 
-    /// How far the surface at @p uv is from @p p (infinite where it is not finite).
-    double distanceTo(const Vec2& uv, const Vec3& p) {
-        ++surface_.evaluations;
-        const double d = (face_.exactSurface->evaluate(uv.x, uv.y) - p).length();
-        return std::isfinite(d) ? d : std::numeric_limits<double>::infinity();
+    /// The parameter of @p curve between @p from and @p to nearest @p p, by Newton's method from
+    /// @p t.
+    static double nearestOn(const geo::Curve3& curve, const Vec3& p, double t, double from,
+                            double to) {
+        const double lo = std::min(from, to);
+        const double hi = std::max(from, to);
+        t = std::clamp(t, lo, hi);
+        for (int i = 0; i < kNearestSteps; ++i) {
+            const geo::CurveDerivatives d = curve.derivatives(t);
+            const Vec3 r = d.point - p;
+            double slope = d.d1.dot(d.d1) + r.dot(d.d2);
+            if (!(slope > 0.0)) slope = d.d1.dot(d.d1);
+            if (!(slope > 0.0)) break;
+            const double next = std::clamp(t - r.dot(d.d1) / slope, lo, hi);
+            if (next == t) break;
+            t = next;
+        }
+        return t;
     }
 
-    /// The march's (u, v) at the edge's parameter @p t, between its steps.
+    /// The march's (u, v) at the edge's parameter @p t, between its points.
     static Vec2 marchAt(const Stretch& s, double t) {
-        const auto steps = static_cast<double>(s.march.size() - 1);
-        const double f = s.t1 == s.t0 ? 0.0 : (t - s.t0) / (s.t1 - s.t0) * steps;
-        const double at = std::clamp(f, 0.0, steps);
-        const auto m = std::min(static_cast<std::size_t>(at), s.march.size() - 2);
-        const double w = at - static_cast<double>(m);
-        return s.march[m] * (1.0 - w) + s.march[m + 1] * w;
+        const double way = s.t1 < s.t0 ? -1.0 : 1.0;
+        const auto after =
+            std::upper_bound(s.march.begin() + 1, s.march.end() - 1, t,
+                             [way](double x, const Marched& m) { return x * way < m.t * way; });
+        const Marched& b = *after;
+        const Marched& a = *(after - 1);
+        const double w = b.t == a.t ? 0.0 : std::clamp((t - a.t) / (b.t - a.t), 0.0, 1.0);
+        return a.uv * (1.0 - w) + b.uv * w;
     }
 
-    /// Puts @p p, a point of @p edge, on the surface: Gauss–Newton from @p uv, each step taken
-    /// only where it brings the surface nearer, each solved on the surface's metric (solveMetric).
-    /// With @p d, also the (u, v) course of the edge through @p p along @p tangent: the tangent
-    /// resolved onto S_u and S_v. False (and why_) where the surface is not finite, or where the
-    /// point is left farther off the surface than twice the edge's effective tolerance: an edge
-    /// that lies on its surface (the only kind put on it) is never that far, the reader having
-    /// measured its gap at samples, which may read it short between them.
-    bool putOnSurface(const topo::Edge& edge, const Vec3& p, const Vec3& tangent, Vec2& uv,
-                      Vec2* d) {
-        geo::SurfaceDerivatives here = surface_.derivativesAt(uv);
-        double gap = (here.point - p).length();
+    /// Steps from @p uv, with the surface there @p here and @p gap from it, to the point of the
+    /// surface nearest @p p, as putOnSurface says.
+    void settleOn(const Vec3& p, double allowed, Vec2& uv, geo::SurfaceDerivatives& here,
+                  double& gap) {
         for (int step = 0; step < kInversionSteps && std::isfinite(gap); ++step) {
             const Vec3 r = here.point - p;
-            const Vec2 move = solveMetric(here, -here.du.dot(r), -here.dv.dot(r));
+            Vec2 move = solveMetric(here, -here.du.dot(r), -here.dv.dot(r));
+            // At a pole the point is there whatever the parameter that turns round it: the edge's
+            // course says what it is, and rounding is not to move it.
+            if (here.du.length() * wideU_ <= allowed) move.x = 0.0;
+            if (here.dv.length() * wideV_ <= allowed) move.y = 0.0;
             const Vec2 next = surface_.withinDomain(uv + move);
             const geo::SurfaceDerivatives there = surface_.derivativesAt(next);
             const double nextGap = (there.point - p).length();
-            if (!(nextGap < gap)) break;
-            const bool settled = (here.du * move.x + here.dv * move.y).length() <= 1e-15 * size_;
+            // Beside the nearest point to one off the surface the distance is its own to rounding:
+            // the last step is taken for where it goes, not for coming any nearer.
+            if (!(nextGap <= gap + kMeets * size_)) break;
+            const bool settled =
+                !(nextGap < gap) || (here.du * move.x + here.dv * move.y).length() <= 1e-15 * size_;
             uv = next;
             here = there;
             gap = nextGap;
             if (settled) break;
         }
+    }
+
+    /// @p uv, moved by whole periods to the turn nearest @p to.
+    Vec2 nearestTurn(Vec2 uv, const Vec2& to) const {
+        const double u = topo::uPeriod(*face_.exactSurface);
+        const double v = topo::vPeriod(*face_.exactSurface);
+        if (u > 0.0) uv.x += std::round((to.x - uv.x) / u) * u;
+        if (v > 0.0) uv.y += std::round((to.y - uv.y) / v) * v;
+        return uv;
+    }
+
+    /// Puts @p p, a point of @p edge, on the surface: Gauss–Newton from @p uv, no step taken that
+    /// leaves the surface farther, each solved on the surface's metric (solveMetric), and where
+    /// that leaves it too far off, again from the surface's own search. With @p d,
+    /// also how the nearest point's (u, v) moves as @p p moves by @p tangent; with @p found, the
+    /// surface there. False (and why_) where the surface is not finite, or where the point is left
+    /// farther off the surface than twice the edge's effective tolerance: an edge that lies on its
+    /// surface is never that far, the reader having measured its gap at samples, which may read it
+    /// short between them.
+    bool putOnSurface(const topo::Edge& edge, const Vec3& p, const Vec3& tangent, Vec2& uv, Vec2* d,
+                      geo::SurfaceDerivatives* found = nullptr) {
+        const double allowed = 2.0 * tolerance_.effective(edge.tolerance);
+        const Vec2 from = uv;
+        geo::SurfaceDerivatives here = surface_.derivativesAt(uv);
+        double gap = (here.point - p).length();
+        settleOn(p, allowed, uv, here, gap);
+        if (std::isfinite(gap) && gap > allowed) {
+            // Beside a pole the edge may have gone half round it since the march's last point, and
+            // the way to its other side leads over the pole, where no step leads on. The surface
+            // is asked where the point is.
+            surface_.evaluations += kSearchEvaluations;
+            uv = nearestTurn(face_.exactSurface->invert(p), from);
+            here = surface_.derivativesAt(uv);
+            gap = (here.point - p).length();
+            settleOn(p, allowed, uv, here, gap);
+        }
         if (!std::isfinite(gap) || !finite(uv)) {
             why_ = notFiniteAt(uv);
             return false;
         }
-        const double allowed = 2.0 * tolerance_.effective(edge.tolerance);
         if (gap > allowed) {
             why_ = "a point of its edge " +
                    (edge.topoId.isValid() ? edge.topoId.tag() : std::to_string(edge.id)) +
@@ -751,11 +1027,23 @@ private:
         }
         if (d != nullptr) {
             *d = solveMetric(here, here.du.dot(tangent), here.dv.dot(tangent));
+            if (gap > kMeets * size_) {
+                // The nearest point of the surface to one off it moves by as much more or less as
+                // the surface bends there.
+                here = surface_.secondDerivativesAt(uv);
+                const Vec3 r = here.point - p;
+                const double uu = r.dot(here.duu);
+                const double cross = r.dot(here.duv);
+                const double vv = r.dot(here.dvv);
+                *d = solveMetric(here, here.du.dot(tangent) - uu * d->x - cross * d->y,
+                                 here.dv.dot(tangent) - cross * d->x - vv * d->y);
+            }
             if (!finite(*d)) {
                 why_ = notFiniteAt(uv);
                 return false;
             }
         }
+        if (found != nullptr) *found = here;
         return true;
     }
 
@@ -853,7 +1141,11 @@ private:
             }
         };
         if (stretch.edge != nullptr) {
-            if (const auto* spline = dynamic_cast<const geo::NurbsCurve*>(stretch.edge)) {
+            const geo::Curve3* curve = stretch.edge;
+            if (const auto* where = dynamic_cast<const geo::IntersectionCurve*>(curve)) {
+                curve = where->fit().get();
+            }
+            if (const auto* spline = dynamic_cast<const geo::NurbsCurve*>(curve)) {
                 knotsOf(spline->knots());
             }
         } else if (const auto* spline = dynamic_cast<const geo::Nurbs2D*>(stretch.curve)) {
@@ -914,9 +1206,122 @@ private:
         return true;
     }
 
-    /// The integral from the loop's reference to (u, v) along the inner direction, into @p out.
-    bool inner(const Vec2& uv, double reference, Terms& out) {
+    /// One piece of a B-spline's inner integral at @p across: by the 15-point Kronrod rule, or
+    /// with @p coarse the 7-point one, its error by QUADPACK's estimate from the Gauss rule within
+    /// it. Adds the integrals of the absolute values to @p magnitude.
+    bool measurePiece(double across, bool coarse, InnerPiece& piece, Terms& magnitude) {
+        if (surface_.evaluations >= budget_) {
+            why_ = overBudget();
+            return false;
+        }
+        const std::size_t centre = coarse ? 3 : 7;
+        const double* nodes = coarse ? kKronrod7Nodes.data() : kKronrodNodes.data();
+        const double* weights = coarse ? kKronrod7Weights.data() : kKronrodWeights.data();
+        const double* gaussWeights = coarse ? kGauss3Weights.data() : kGaussWeights.data();
+        const double half = 0.5 * (piece.b - piece.a);
+        const double mid = 0.5 * (piece.a + piece.b);
+        std::array<Terms, 15> f{};
+        const std::size_t count = 2 * centre + 1;
+        Terms kronrod{};
+        Terms gauss{};
+        Terms absolute{};
+        for (std::size_t j = 0; j < count; ++j) {
+            const std::size_t n = std::min(j, count - 1 - j);
+            const double at = j < centre ? mid - half * nodes[n] : mid + half * nodes[n];
+            if (!(alongV_ ? surface_.terms(across, at, f[j]) : surface_.terms(at, across, f[j]))) {
+                why_ = notFiniteAt(alongV_ ? Vec2(across, at) : Vec2(at, across));
+                return false;
+            }
+            for (std::size_t k = 0; k < kTerms; ++k) {
+                kronrod[k] += weights[n] * f[j][k];
+                absolute[k] += weights[n] * std::fabs(f[j][k]);
+                if (n % 2 == 1) gauss[k] += gaussWeights[n / 2] * f[j][k];
+            }
+        }
+        piece.worst = 0.0;
+        for (std::size_t k = 0; k < kTerms; ++k) {
+            const double mean = 0.5 * kronrod[k];
+            double spread = 0.0;
+            for (std::size_t j = 0; j < count; ++j) {
+                spread += weights[std::min(j, count - 1 - j)] * std::fabs(f[j][k] - mean);
+            }
+            spread *= half;
+            double error = std::fabs((kronrod[k] - gauss[k]) * half);
+            if (spread != 0.0 && error != 0.0) {
+                error = spread * std::min(1.0, std::pow(200.0 * error / spread, 1.5));
+            }
+            piece.value[k] = kronrod[k] * half;
+            piece.error[k] = error;
+            piece.worst = std::max(piece.worst, error);
+            magnitude[k] += absolute[k] * half;
+        }
+        return true;
+    }
+
+    /// A B-spline's inner integral at @p across from @p lo to @p hi, between the breaks_ of its
+    /// knots, signed by @p sign into @p out: the piece whose two rules differ most is halved until
+    /// all of them differ by less than the face's integral is to be out by. What is left of the
+    /// difference goes to @p off.
+    bool spansOf(double across, double lo, double hi, double sign, Terms& out, Terms& off) {
+        pieces_.clear();
+        Terms magnitude{};
+        const auto add = [&](double a, double b, bool coarse) {
+            InnerPiece piece;
+            piece.a = a;
+            piece.b = b;
+            if (!measurePiece(across, coarse, piece, magnitude)) return false;
+            pieces_.push_back(piece);
+            return true;
+        };
+        double from = lo;
+        for (double b : breaks_) {
+            if (!add(from, b, rule_.coarse)) return false;
+            from = b;
+        }
+        if (!add(from, hi, rule_.coarse)) return false;
+        const double size = *std::max_element(magnitude.begin(), magnitude.end());
+        const double allowed = std::max(kInnerShare * (coarse_ ? kCoarseAccuracy : accuracy_),
+                                        50.0 * std::numeric_limits<double>::epsilon()) *
+                               size;
+        for (int halving = 0; halving < kMostInnerHalvings; ++halving) {
+            double total = 0.0;
+            std::size_t worst = 0;
+            for (std::size_t i = 0; i < pieces_.size(); ++i) {
+                total += pieces_[i].worst;
+                if (pieces_[i].worst > pieces_[worst].worst) worst = i;
+            }
+            if (total <= allowed) break;
+            const InnerPiece whole = pieces_[worst];
+            const double mid = 0.5 * (whole.a + whole.b);
+            if (!(mid > whole.a && mid < whole.b)) break;
+            Terms unused{};
+            InnerPiece left;
+            left.a = whole.a;
+            left.b = mid;
+            InnerPiece right;
+            right.a = mid;
+            right.b = whole.b;
+            if (!measurePiece(across, false, left, unused) ||
+                !measurePiece(across, false, right, unused)) {
+                return false;
+            }
+            pieces_[worst] = left;
+            pieces_.push_back(right);
+        }
+        for (const InnerPiece& piece : pieces_) {
+            for (std::size_t k = 0; k < kTerms; ++k) {
+                out[k] += sign * piece.value[k];
+                off[k] += piece.error[k];
+            }
+        }
+        return true;
+    }
+
+    /// The integral from the loop's reference to (u, v) along the inner direction, into @p out,
+    /// and into @p off how far it may be out.
+    bool inner(const Vec2& uv, double reference, Terms& out, Terms& off) {
         out.fill(0.0);
+        off.fill(0.0);
         const double to = alongV_ ? uv.y : uv.x;
         const double across = alongV_ ? uv.x : uv.y;
         if (to == reference) return true;
@@ -953,9 +1358,17 @@ private:
             return false;
         };
         switch (rule_.kind) {
-            case InnerRule::Kind::Polynomial:
-                add(lo, hi, rule_.points);
+            case InnerRule::Kind::Polynomial: {
+                double from = lo;
+                for (double b : rule_.breaks.knots) {
+                    if (b > from && b < hi) {
+                        add(from, b, rule_.points);
+                        from = b;
+                    }
+                }
+                add(from, hi, rule_.points);
                 break;
+            }
             case InnerRule::Kind::Angle: {
                 const double length = hi - lo;
                 if (!(length <= kMaxPeriods * math::kTwoPi)) return tooFar();
@@ -980,13 +1393,7 @@ private:
                            std::to_string(kMaxStretches) + " of its knots";
                     return false;
                 }
-                double from = lo;
-                for (double b : breaks_) {
-                    add(from, b, rule_.points);
-                    from = b;
-                }
-                add(from, hi, rule_.points);
-                break;
+                return spansOf(across, lo, hi, sign, out, off);
             }
         }
         return ok;
@@ -1002,6 +1409,7 @@ private:
         Terms kronrod{};
         Terms gauss{};
         Terms absolute{};
+        Terms missed{};  // by the inner integrals
         for (std::size_t j = 0; j < 7; ++j) {
             // Nodes -x0, -x1, -x2, 0, x2, x1, x0: the middle is j = 3.
             const std::size_t n = j < 4 ? j : 6 - j;
@@ -1017,7 +1425,8 @@ private:
             }
             if (multiplier == 0.0) continue;
             Terms g{};
-            if (!inner(uv, stretch.reference, g)) return false;
+            Terms off{};
+            if (!inner(uv, stretch.reference, g, off)) return false;
             const double gaussWeight =
                 n == 1 ? kGauss3Weights[0] : (n == 3 ? kGauss3Weights[1] : 0);
             for (std::size_t k = 0; k < kTerms; ++k) {
@@ -1025,16 +1434,18 @@ private:
                 kronrod[k] += kKronrod7Weights[n] * f;
                 gauss[k] += gaussWeight * f;
                 absolute[k] += kKronrod7Weights[n] * std::fabs(f);
+                missed[k] += kKronrod7Weights[n] * off[k] * std::fabs(multiplier);
             }
         }
         const double width = std::fabs(half);
         s.worst = 0.0;
         for (std::size_t k = 0; k < kTerms; ++k) {
             s.value[k] = kronrod[k] * half;
-            s.error[k] = std::fabs((kronrod[k] - gauss[k]) * half) +
+            s.rounding[k] = (grain_ * absolute[kArea] + missed[k]) * width;
+            s.error[k] = std::fabs((kronrod[k] - gauss[k]) * half) + s.rounding[k] +
                          50.0 * std::numeric_limits<double>::epsilon() * absolute[k] * width;
             s.magnitude[k] = absolute[k] * width;
-            s.worst = std::max(s.worst, s.error[k]);
+            s.worst = std::max(s.worst, s.error[k] - s.rounding[k]);
         }
         if (!std::isfinite(s.worst)) {
             why_ = "its integral is not finite";
@@ -1050,23 +1461,45 @@ private:
         const double half = 0.5 * (s.t1 - s.t0);
         const double centre = 0.5 * (s.t0 + s.t1);
         std::array<Terms, 15> f{};
+        double length = 0.0;  // of the edge, where it is the edge that is followed
+        Terms rounding{};
+        Terms missed{};  // by the inner integrals
         for (std::size_t j = 0; j < 15; ++j) {
             const double x = j < 8 ? -kKronrodNodes[j] : kKronrodNodes[14 - j];
             const double t = centre + half * x;
             Vec2 uv;
             Vec2 d;
-            if (!at(stretch, t, uv, d)) return false;
+            Strip strip;
+            if (!at(stretch, t, uv, d, &strip, s.knots)) return false;
             const double multiplier = alongV_ ? -d.x : d.y;
             if (!finite(uv) || !std::isfinite(multiplier)) {
                 why_ = notFiniteAt(uv);
                 return false;
             }
             f[j].fill(0.0);
+            const double weight = kKronrodWeights[std::min(j, 14 - j)] * std::fabs(half);
+            length += weight * strip.run;
+            if (stretch.meeting != nullptr) {
+                surface_.stripTerms(strip.point, strip.area, strip.normal, f[j]);
+                for (std::size_t k = 0; k < kTerms; ++k) s.strip[k] += weight * std::fabs(f[j][k]);
+            }
             if (multiplier == 0.0) continue;
             Terms g{};
-            if (!inner(uv, stretch.reference, g)) return false;
-            for (std::size_t k = 0; k < kTerms; ++k) f[j][k] = g[k] * multiplier;
+            Terms off{};
+            if (!inner(uv, stretch.reference, g, off)) return false;
+            for (std::size_t k = 0; k < kTerms; ++k) {
+                f[j][k] += g[k] * multiplier;
+                missed[k] += weight * off[k] * std::fabs(multiplier);
+                rounding[k] += weight * strip.rounding * std::fabs(g[k]);
+            }
         }
+        // Points moved by their rounding move each integral by that over the area it is taken over,
+        // and an edge's by that along its length.
+        double over = 0.0;
+        for (std::size_t j = 0; j < 15; ++j) {
+            over += kKronrodWeights[std::min(j, 14 - j)] * std::fabs(f[j][kArea] * half);
+        }
+        for (double& x : rounding) x += grain_ * (over + length / size_);
         // f[j] at -x_j for j < 8 (j = 7 the middle), at +x_(14-j) for j > 7.
         s.worst = 0.0;
         for (std::size_t k = 0; k < kTerms; ++k) {
@@ -1088,17 +1521,23 @@ private:
                           (std::fabs(f[j][k] - mean) + std::fabs(f[14 - j][k] - mean));
             }
             const double width = std::fabs(half);
-            double error = std::fabs((kronrod - gauss) * half);
+            const double difference = std::fabs((kronrod - gauss) * half);
+            double error = difference;
             spread *= width;
             absolute *= width;
-            if (spread != 0.0 && error != 0.0) {
+            // Two rules that differ by no more than the points' rounding do not differ.
+            if (spread != 0.0 && error > rounding[k]) {
                 error = spread * std::min(1.0, std::pow(200.0 * error / spread, 1.5));
             }
+            // That allows far more than they differ by, for what they both miss of a smooth
+            // integrand: one no more than the strip, which rounding may make rough, is the strip's.
+            if (difference <= s.strip[k]) error = std::min(error, s.strip[k]);
             error = std::max(error, 50.0 * std::numeric_limits<double>::epsilon() * absolute);
             s.value[k] = kronrod * half;
-            s.error[k] = error;
+            s.error[k] = std::max(error, rounding[k]) + missed[k];
+            s.rounding[k] = rounding[k] + missed[k];
             s.magnitude[k] = absolute;
-            s.worst = std::max(s.worst, error);
+            s.worst = std::max(s.worst, s.error[k] - s.rounding[k]);
         }
         if (!std::isfinite(s.worst)) {
             why_ = "its integral is not finite";
@@ -1126,6 +1565,17 @@ private:
                " evaluations of its surface";
     }
 
+    /// Whether the solid's faces have spent @p share times what they may between them.
+    bool solidSpent(double share) const {
+        return static_cast<double>(work_.spent) + static_cast<double>(surface_.evaluations) >=
+               share * static_cast<double>(work_.most);
+    }
+
+    std::string solidOverBudget() const {
+        return "the solid's integrals did not settle within " + std::to_string(work_.most) +
+               " evaluations of its surfaces";
+    }
+
     bool stopped() const {
         return cancelled_ != nullptr && cancelled_->load(std::memory_order_relaxed);
     }
@@ -1137,12 +1587,16 @@ private:
         Terms value{};
         Terms error{};
         Terms magnitude{};
+        Terms lost{};  // the part of the error that no refining lessens
         const auto take = [&](Span& s) {
+            const bool idle = s.idle >= kMaxIdle;
             for (std::size_t k = 0; k < kTerms; ++k) {
                 value[k] += s.value[k];
                 error[k] += s.error[k];
                 magnitude[k] += s.magnitude[k];
+                lost[k] += idle ? s.error[k] : s.rounding[k];
             }
+            if (idle) s.worst = 0.0;
             spans_.push_back(s);
             std::push_heap(spans_.begin(), spans_.end(), worse);
         };
@@ -1152,17 +1606,25 @@ private:
                 result.problem = "stopped";
                 return;
             }
+            // Every face is looked at once, though the faces before it have spent all there is; as
+            // much again is all that may take.
+            if (solidSpent(work_.stopsShort ? 2.0 : 1.0)) {
+                result.problem = solidOverBudget();
+                return;
+            }
             const Pending& p = pending_[i];
             Span s;
             s.stretch = p.stretch;
             s.t0 = p.reversed ? p.t1 : p.t0;
             s.t1 = p.reversed ? p.t0 : p.t1;
+            s.knots = p.t1 - p.t0;
             if (!measure(s)) return failed();
             take(s);
         }
         const auto settled = [&] {
             const double size = *std::max_element(magnitude.begin(), magnitude.end());
-            const double worst = *std::max_element(error.begin(), error.end());
+            double worst = 0.0;
+            for (std::size_t k = 0; k < kTerms; ++k) worst = std::max(worst, error[k] - lost[k]);
             return worst <= (coarse_ ? kCoarseAccuracy : accuracy_) * size;
         };
         std::size_t rounds = 0;
@@ -1177,6 +1639,11 @@ private:
                 result.problem = "its integral did not settle " + why + " (estimated error " +
                                  num(worst / size) + " of its size)";
             };
+            if (solidSpent(1.0)) {
+                if (!work_.stopsShort) return unsettled("within what its solid may take");
+                work_.stopped = true;
+                break;
+            }
             if (spans_.size() >= kMaxStretches) {
                 return unsettled("within " + std::to_string(kMaxStretches) +
                                  " stretches of its boundary");
@@ -1192,17 +1659,21 @@ private:
                 value[k] -= worst.value[k];
                 error[k] -= worst.error[k];
                 magnitude[k] -= worst.magnitude[k];
+                lost[k] -= worst.rounding[k];
             }
             const double mid = 0.5 * (worst.t0 + worst.t1);
             Span left;
             left.stretch = worst.stretch;
             left.t0 = worst.t0;
             left.t1 = mid;
+            left.knots = worst.knots;
             left.halvings = worst.halvings + 1;
             Span right = left;
             right.t0 = mid;
             right.t1 = worst.t1;
             if (!measure(left) || !measure(right)) return failed();
+            const bool gained = left.worst + right.worst < 0.25 * worst.worst;
+            left.idle = right.idle = worst.idle + (!gained && worst.ofTheStrip() ? 1 : 0);
             take(left);
             take(right);
         }
@@ -1235,9 +1706,13 @@ private:
     FaceSurface surface_;
     const math::ModelTolerance& tolerance_;
     double size_;
+    double grain_;  ///< the points' rounding, divided by the size
     double accuracy_;
+    Work& work_;
     const std::atomic<bool>* cancelled_;
     bool coarse_ = false;
+    double wideU_;  ///< how far the surface's parameters range (infinite on a cylinder's axis)
+    double wideV_;
     Terms boundary_{};
     InnerRule rule_;
     Breaks otherBreaks_;  ///< a B-spline's knots in the outer direction
@@ -1247,6 +1722,7 @@ private:
     std::vector<Pending> pending_;
     std::vector<Span> spans_;
     std::vector<double> breaks_;
+    std::vector<InnerPiece> pieces_;
     std::string why_;                       ///< why measure() or inner() failed
     std::size_t budget_ = kMaxEvaluations;  ///< the evaluations of its surface it may make
 };
@@ -1261,6 +1737,44 @@ Vec3 middleOf(const topo::Solid& solid) {
         }
     }
     return box.isValid() ? box.center() : Vec3{};
+}
+
+/// A solid that stands far from the origin for its size, moved to stand at it, and how far off its
+/// coordinates may be.
+struct Moved {
+    std::unique_ptr<topo::Solid> solid;  ///< null where it stands near enough as it is
+    double off = 0.0;                    ///< for being rounded where it stood
+};
+
+/// @p solid, of @p size about @p origin, moved so that its origin is there.
+Moved broughtNear(const topo::Solid& solid, const Vec3& origin, double size) {
+    if (!(std::max({std::fabs(origin.x), std::fabs(origin.y), std::fabs(origin.z)}) >
+          kFar * size)) {
+        return {};
+    }
+    Moved out;
+    out.solid = Pattern::transformed(solid, math::Mat4::translation(-origin));
+    out.off = lastPlace(origin, size);
+    return out;
+}
+
+/// How long the live edges of @p solid's exact faces are, each once for each face it bounds: to a
+/// tenth or so.
+double boundaryLength(const topo::Solid& solid) {
+    constexpr int kChords = 4;
+    double length = 0.0;
+    for (const topo::Edge& e : solid.edges()) {
+        if (!e.alive || e.exactCurve == nullptr) continue;
+        Vec3 before = e.exactCurve->evaluate(e.curveStart);
+        for (int k = 1; k <= kChords; ++k) {
+            const double part = static_cast<double>(k) / kChords;
+            const Vec3 at =
+                e.exactCurve->evaluate(e.curveStart + part * (e.curveEnd - e.curveStart));
+            length += 2.0 * (at - before).length();
+            before = at;
+        }
+    }
+    return length;
 }
 
 /// The powers of the size each integral scales by (volume 3, first moments 4, second 5, area
@@ -1354,7 +1868,7 @@ std::optional<double> polygonal(const Face& face, double within) {
 /// False, with the pass's problem said, where the face cannot be integrated or @p cancelled is
 /// set.
 bool addFace(Pass& pass, const Face& face, double size, const math::ModelTolerance& tolerance,
-             double accuracy, const std::atomic<bool>* cancelled, bool coarse = false) {
+             double accuracy, Work& work, const std::atomic<bool>* cancelled, bool coarse = false) {
     if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
         pass.problem = "stopped";
         return false;
@@ -1382,7 +1896,7 @@ bool addFace(Pass& pass, const Face& face, double size, const math::ModelToleran
         pass.plain.insert(face.topoId.isValid() ? logicalFace(face.topoId.tag()) : nameOf(face));
         return true;
     }
-    FaceIntegral integral(face, origin, size, tolerance, accuracy, cancelled, coarse);
+    FaceIntegral integral(face, origin, size, tolerance, accuracy, work, cancelled, coarse);
     const FaceResult r = integral.run();
     if (!r.problem.empty()) {
         pass.problem = nameOf(face) + ": " + r.problem;
@@ -1401,12 +1915,12 @@ bool addFace(Pass& pass, const Face& face, double size, const math::ModelToleran
 }
 
 Pass integrateFaces(const topo::Solid& solid, const Vec3& origin, double size,
-                    const math::ModelTolerance& tolerance, double accuracy,
+                    const math::ModelTolerance& tolerance, double accuracy, Work& work,
                     const std::atomic<bool>* cancelled) {
     Pass pass;
     pass.measures.origin = origin;
     for (const auto& face : solid.faces()) {
-        if (!addFace(pass, face, size, tolerance, accuracy, cancelled)) return pass;
+        if (!addFace(pass, face, size, tolerance, accuracy, work, cancelled)) return pass;
     }
     return pass;
 }
@@ -1419,14 +1933,17 @@ bool allFinite(const Measures& m) {
 }
 
 ExactMeasure measure(const topo::Solid& solid, const Material* material,
-                     const std::atomic<bool>* cancelled, double target) {
+                     const std::atomic<bool>* cancelled, double target, std::size_t most) {
     const double density = material ? material->density : 1.0;
     const double size = topo::exactExtent(solid);
     if (!(size > 0.0) || !std::isfinite(size)) {
         return notValid(density, "the solid has no size to measure");
     }
-    const Vec3 origin = middleOf(solid);
+    const Vec3 middle = middleOf(solid);
     const math::ModelTolerance tolerance = topo::exactTolerance(solid);
+    const Moved moved = broughtNear(solid, middle, size);
+    const topo::Solid& near = moved.solid != nullptr ? *moved.solid : solid;
+    const Vec3 origin = moved.solid != nullptr ? Vec3{} : middle;
 
     // The quadrature's estimate relative to the volume and the area, the larger.
     const auto relative = [](const Pass& p, double volumeError, double areaError) {
@@ -1435,7 +1952,9 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
         return std::max(volume > 0.0 ? volumeError / volume : 0.0,
                         area > 0.0 ? areaError / area : 0.0);
     };
-    Pass pass = integrateFaces(solid, origin, size, tolerance, kRelativeAccuracy, cancelled);
+    Work work;
+    work.most = most;
+    Pass pass = integrateFaces(near, origin, size, tolerance, kRelativeAccuracy, work, cancelled);
     if (!pass.problem.empty()) return notValid(density, pass.problem);
     // A face's estimate is relative to its own size; summed over faces far larger than the
     // volume they bound (a thin wall) it may still exceed the target. Taken again as much
@@ -1445,20 +1964,24 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
     // more never makes a measured solid unmeasured. Where the estimate is still above the target
     // with every face at the floor, the result says where it stops, rather than leaving it to
     // read as near the request.
-    bool atFloor = false;  // the pass whose estimate is said took every face to the floor
-    bool kept = false;     // the last tighter pass settled, and is the one said
+    bool atFloor = false;       // the pass whose estimate is said took every face to the floor
+    bool kept = false;          // the last tighter pass settled, and is the one said
+    bool spent = work.stopped;  // no more could be taken of it
+    work.stopsShort = false;
     const auto tighten = [&](double accuracy) {
-        Pass tighter = integrateFaces(solid, origin, size, tolerance, accuracy, cancelled);
+        Pass tighter = integrateFaces(near, origin, size, tolerance, accuracy, work, cancelled);
         if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) return false;
         kept = tighter.problem.empty();
         if (kept) {
             pass = std::move(tighter);
             atFloor = !(accuracy > kFinestAccuracy);
+        } else if (work.spent >= work.most) {
+            spent = true;
         }
         return true;
     };
     const double quadrature = relative(pass, pass.volumeError, pass.areaError);
-    if (quadrature > 0.5 * target && std::isfinite(quadrature)) {
+    if (!spent && quadrature > 0.5 * target && std::isfinite(quadrature)) {
         const double accuracy =
             std::max(kFinestAccuracy, kRelativeAccuracy * 0.25 * target / quadrature);
         if (accuracy < kRelativeAccuracy) {
@@ -1469,7 +1992,8 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
             }
         }
     }
-    const bool stopsShort = atFloor && relative(pass, pass.volumeError, pass.areaError) > target;
+    const bool stopsShort =
+        (atFloor || spent) && relative(pass, pass.volumeError, pass.areaError) > target;
 
     ExactMeasure out;
     out.plainFaces.assign(pass.plain.begin(), pass.plain.end());
@@ -1479,6 +2003,11 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
     // in (the kernel's box is wound so, and read back from STEP it is exact so), and finish()
     // normalises that sign as it does the polygon formulas'.
     if (pass.measures.sums[0] == 0.0) return notValid(density, "its faces enclose no volume");
+    if (moved.solid != nullptr) {
+        pass.measures.origin = middle;
+        pass.volumeBoundary += moved.off * pass.measures.area;
+        pass.areaBoundary += moved.off * boundaryLength(near);
+    }
     out.properties = finish(pass.measures, density);
     if (!out.properties.valid) {
         if (out.properties.problem.empty()) out.properties.problem = "its faces enclose no volume";
@@ -1486,7 +2015,14 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
     }
     out.estimatedError =
         relative(pass, pass.volumeError + pass.volumeBoundary, pass.areaError + pass.areaBoundary);
-    if (stopsShort) out.note = "its error estimate stops at " + num(out.estimatedError);
+    out.evaluations = work.spent;
+    if (stopsShort) {
+        out.note = "its error estimate stops at " + num(out.estimatedError);
+        if (spent) {
+            out.note +=
+                ", as far as " + std::to_string(work.most) + " evaluations of its surfaces took it";
+        }
+    }
     return out;
 }
 
@@ -1510,10 +2046,14 @@ ShellVolumes measureShellVolumes(const topo::Solid& solid, bool coarse,
             out.problem = "the solid has no size to measure";
             return out;
         }
-        const Vec3 origin = middleOf(solid);
+        const Vec3 middle = middleOf(solid);
         const math::ModelTolerance tolerance = topo::exactTolerance(solid);
+        const Moved moved = coarse ? Moved{} : broughtNear(solid, middle, size);
+        const topo::Solid& near = moved.solid != nullptr ? *moved.solid : solid;
+        const Vec3 origin = moved.solid != nullptr ? Vec3{} : middle;
+        Work work;
         std::size_t index = 0;
-        for (const auto& shell : solid.shells()) {
+        for (const auto& shell : near.shells()) {
             if (!which.empty() && (index >= which.size() || !which[index])) {
                 // Not asked for: no volume, and no bound on it.
                 ++index;
@@ -1526,7 +2066,8 @@ ShellVolumes measureShellVolumes(const topo::Solid& solid, bool coarse,
             pass.measures.origin = origin;
             for (const Face* face : shell.faces) {
                 if (face == nullptr) continue;
-                if (!addFace(pass, *face, size, tolerance, kRelativeAccuracy, cancelled, coarse)) {
+                if (!addFace(pass, *face, size, tolerance, kRelativeAccuracy, work, cancelled,
+                             coarse)) {
                     out.problem = pass.problem;
                     out.volumes.clear();
                     out.errors.clear();
@@ -1535,7 +2076,8 @@ ShellVolumes measureShellVolumes(const topo::Solid& solid, bool coarse,
             }
             // The sums hold six times the volume (kSumFactors).
             const double volume = pass.measures.sums[0] / kSumFactors[0];
-            const double error = pass.volumeError + pass.volumeBoundary;
+            const double error =
+                pass.volumeError + pass.volumeBoundary + moved.off * pass.measures.area;
             if (!std::isfinite(volume) || !std::isfinite(error)) {
                 out.problem = "a shell's volume is not finite";
                 out.volumes.clear();
@@ -1558,10 +2100,10 @@ ShellVolumes measureShellVolumes(const topo::Solid& solid, bool coarse,
 }
 
 ExactMeasure measureExact(const topo::Solid& solid, const Material* material,
-                          const std::atomic<bool>* cancelled, double tolerance) {
+                          const std::atomic<bool>* cancelled, double tolerance, std::size_t most) {
     const double density = material ? material->density : 1.0;
     try {
-        return measure(solid, material, cancelled, tolerance);
+        return measure(solid, material, cancelled, tolerance, most);
     } catch (const std::exception& e) {
         return notValid(density, std::string("the solid could not be measured: ") + e.what());
     } catch (...) {

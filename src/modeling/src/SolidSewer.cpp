@@ -180,6 +180,7 @@ struct IndexedFace {
     std::vector<size_t> loop;
     std::vector<std::vector<size_t>> holes;
     topo::TopologyID topoId;
+    std::vector<topo::TopologyID> alsoNamed;
     std::shared_ptr<geo::NurbsSurface> surface;
     std::shared_ptr<geo::NurbsSurface> analyticSurface;
 };
@@ -442,6 +443,7 @@ std::unique_ptr<topo::Solid> SolidSewer::sew(const std::vector<InputFace>& faces
             f.holes.push_back(std::move(loop));
         }
         f.topoId = face.topoId;
+        f.alsoNamed = face.alsoNamed;
         f.surface = face.surface;
         f.analyticSurface = face.analyticSurface;
         indexed.push_back(std::move(f));
@@ -515,6 +517,7 @@ std::unique_ptr<topo::Solid> SolidSewer::sew(const std::vector<InputFace>& faces
         FaceBuild fb;
         fb.face = solid->allocFace();
         fb.face->topoId = f.topoId;
+        fb.face->alsoNamed = f.alsoNamed;
         fb.loops.push_back(f.loop);
         fb.loops.insert(fb.loops.end(), f.holes.begin(), f.holes.end());
 

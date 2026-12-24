@@ -19,6 +19,26 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Round parts from STEP files written with few decimals.** Many programs
+  write six decimals or fewer, which puts the end of a ball's seam a hair
+  beside its pole, and a cone's a hair beside its tip. A ball, a dome or a
+  round hollow in a block could then come in with a volume far off, the
+  hollow even lost with nothing said, or be left out, by the last digit of a
+  number. Such ends are now put where they belong, and the part comes in
+  whole. A ball that a file runs over twice is left out, with the reason.
+  An exact part that is turned or moved stays as sound as it was: one just
+  within its tolerance could be refused after.
+- **Volumes of unevenly weighted B-spline faces and steep domes.** They could
+  be farther off than the accuracy given with them says, as could the area of
+  a cone that runs through its own tip. They are now worked out as finely as
+  the face needs.
+- **Wide round faces and parts far from the origin.** The check that an exact
+  part is sound could take the edge of a wide round face, from about 100 mm in
+  radius up, for one that crosses itself, and the part was then left out of an
+  import. The volume of an exact part a kilometre from the origin was good to
+  fewer digits than the same part's at it, and could be given up; it now
+  measures the same. A curved face with a hole that touches its border is
+  opened in the right place.
 - **A plate extruded with a hole in its sketch can be chamfered again.** Any
   chamfer of such a part failed with "Chamfer produced non-manifold topology"
   since extrusions became exact: the chamfer left the holes out of the faces
@@ -29,6 +49,41 @@ work, not "post-1.0".
   point more than some 10¹² mm out, as a damaged STEP file can hold, overflowed
   the count that corners are joined by, and what came of it was up to the
   machine. Such points are now joined, checked and compared as any others.
+- **More curved faces of a STEP file stay exact.** A dome or a cone's tip that
+  the file closes at its pole or apex without an edge there, a ball or a ring
+  with nothing but holes in it, a strip that goes round its cylinder more than
+  once, and a tube pierced all round are now opened by seams of their own, as
+  a plain cylinder's side is, where a part that held one was left out of the
+  import before. A hole beside a ball's pole no longer reads as lying outside
+  its face, nor one that touches its face's edge, or another hole, at a point
+  as crossing it.
+- **Parts cut at the tip of a cone or the pole of a ball.** A face of a STEP
+  file whose edge comes to a cone's tip, or a ball's pole, more than once (a
+  notch cut down to the tip, a hole whose edge touches it) could come in as
+  the inside of that hole, and the part with a volume far too small, with
+  nothing said. It now comes in as it is; where the file writes the hole as
+  a loop of its own, the part was left out, and now opens. So do parts with an
+  edge that passes a few thousandths of a millimetre from a cone's tip. Such
+  edges are shaded with short steps at the tip alone, not all along, and the
+  volume of a part with one is found where it had been given up.
+- **B-spline faces hold on to their exact shape in more places.** A band or a
+  ring of a STEP file drawn with B-splines came in as flat facets where the
+  seam it is opened by crosses the place where the B-spline closes; it now
+  comes in exact. A piece of a ball scaled by different amounts along each
+  axis lost its exact shape at some angles, and keeps it. The nearest point of
+  a strongly bent B-spline curve or surface is now always the nearest: it
+  could be one on another bend, and an edge then seem to miss its face.
+- **Edges that cross by a hair are found.** The check that an exact part is
+  sound could miss two edges of a face that cross between the points it looked
+  at. A body of a STEP file with such a face came in as sound, and could be
+  shaded or measured wrongly. It is now left out of the import with the
+  reason, as other unsound bodies are. The seam laid on a curved face with
+  many holes could itself cut across the edge of one, and no longer does.
+- **Plates with thousands of holes open sooner.** Checking a face of a STEP
+  file with ten thousand holes in it took twenty seconds, and takes a fraction
+  of one. The same check no longer takes two edges that run side by side a
+  hair apart for edges that cross, as it did at times, and finds two that
+  cross exactly where it looks at them.
 - **Auxiliary views on drawing sheets.** Drawing ▸ Add Auxiliary View: click
   a straight edge of a front, top or side view (a slanted face seen edge-on)
   and the part is drawn seen square to it, so that face shows at its true

@@ -305,8 +305,12 @@ BooleanCancellation::~BooleanCancellation() {
     csgLimitsOnThisThread().cancelled = m_saved;
 }
 
+const std::atomic<bool>* BooleanCancellation::flag() {
+    return csgLimitsOnThisThread().cancelled;
+}
+
 bool BooleanCancellation::requested() {
-    const std::atomic<bool>* cancelled = csgLimitsOnThisThread().cancelled;
+    const std::atomic<bool>* cancelled = flag();
     return cancelled != nullptr && cancelled->load(std::memory_order_relaxed);
 }
 

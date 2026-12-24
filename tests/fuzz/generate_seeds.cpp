@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -229,6 +230,108 @@ bool surfaces(const fs::path& dir) {
     return ok;
 }
 
+/// The bytes fuzz_boolean.cpp reads its solids from.
+class Solids {
+public:
+    enum Kind { kBox, kCylinder, kCone, kSphere, kTorus, kSector, kPrism, kTurned };
+    enum Type { kUnion, kSubtract, kIntersect };
+
+    explicit Solids(int count) { byte(count - 2); }
+
+    /// A solid at whole halves of a unit, along the axes in the order @p axes says (0: as they
+    /// are).
+    Solids& onGrid(Kind kind, int x, int y, int z, int axes = 0) {
+        for (const int b : {static_cast<int>(kind), 0, x, y, z, axes}) byte(b);
+        return *this;
+    }
+    /// One put on the solid before it: at its middle, its side, half way there, or its top.
+    Solids& onLast(Kind kind, int at, int axes = 0) {
+        for (const int b : {static_cast<int>(kind), 2, at, axes}) byte(b);
+        return *this;
+    }
+    /// One turned any way, 128ths of 4 units from the origin.
+    Solids& anywhere(Kind kind, int x, int y, int z, int turn) {
+        for (const int b : {static_cast<int>(kind), 3, x, y, z, turn, 60, 90, 80, -turn, 20}) {
+            byte(b);
+        }
+        return *this;
+    }
+    /// Sizes, in halves of a unit.
+    Solids& sized(std::initializer_list<int> halves) {
+        for (const int h : halves) byte(h - 1);
+        return *this;
+    }
+    Solids& bytesOf(std::initializer_list<int> bytes) {
+        for (const int b : bytes) byte(b);
+        return *this;
+    }
+
+    const std::string& bytes() const { return bytes_; }
+
+private:
+    void byte(int b) { bytes_.push_back(static_cast<char>(static_cast<unsigned char>(b & 0xff))); }
+
+    std::string bytes_;
+};
+
+bool solids(const fs::path& dir) {
+    using S = Solids;
+    bool ok = true;
+    const auto seed = [&](const char* name, const S& s) { ok &= write(dir / name, s.bytes()); };
+    seed("plate-pin", S(2).onGrid(S::kBox, 0, 0, 0)
+                          .sized({8, 6, 2})
+                          .onGrid(S::kCylinder, 4, 3, 0)
+                          .sized({2, 1, 4})
+                          .bytesOf({S::kSubtract}));
+    seed("flush-boxes", S(3).onGrid(S::kBox, 0, 0, 0)
+                            .sized({8, 6, 2})
+                            .onGrid(S::kBox, 4, 0, 2)
+                            .sized({4, 6, 3})
+                            .bytesOf({S::kUnion})
+                            .onGrid(S::kBox, 2, 2, 1)
+                            .sized({4, 2, 1})
+                            .bytesOf({S::kSubtract}));
+    seed("crossing-pipes", S(2).onGrid(S::kCylinder, 4, 4, 0)
+                               .sized({3, 1, 8})
+                               .onGrid(S::kCylinder, 4, 0, 4, 2)
+                               .sized({3, 1, 8})
+                               .bytesOf({S::kUnion}));
+    seed("ball-on-a-cone", S(3).onGrid(S::kCone, 2, 2, 0)
+                               .sized({4})
+                               .bytesOf({1})
+                               .sized({2, 6})
+                               .onLast(S::kSphere, 3)
+                               .sized({3, 1, 1})
+                               .bytesOf({S::kUnion})
+                               .onLast(S::kCylinder, 0)
+                               .sized({1, 1, 8})
+                               .bytesOf({S::kSubtract}));
+    seed("ring-cut-by-a-box", S(2).onGrid(S::kTorus, 4, 4, 4)
+                                  .sized({6, 2})
+                                  .anywhere(S::kBox, 20, -30, 10, 40)
+                                  .sized({8, 8, 8})
+                                  .bytesOf({S::kIntersect}));
+    seed("shaft-with-a-groove", S(2).onGrid(S::kTurned, 2, 2, 0)
+                                    .bytesOf({0})
+                                    .sized({6, 8, 3, 4, 1})
+                                    .onLast(S::kTorus, 0)
+                                    .sized({6, 1})
+                                    .bytesOf({S::kSubtract}));
+    seed("star-and-a-sector", S(2).onGrid(S::kPrism, 0, 0, 0)
+                                  .bytesOf({5})
+                                  .sized({4, 6, 5, 3, 4, 6})
+                                  .anywhere(S::kSector, 40, 10, 20, 25)
+                                  .sized({6})
+                                  .bytesOf({7, S::kUnion}));
+    // A block moved some tolerances off the one that it stands on.
+    seed("nearly-flush", S(2).onGrid(S::kBox, 0, 0, 0)
+                             .sized({8, 6, 2})
+                             .bytesOf({S::kCylinder, 4, 4, 3, 2, 0, 3, 90, 20, 60})
+                             .sized({3, 1, 4})
+                             .bytesOf({S::kUnion}));
+    return ok;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -238,7 +341,7 @@ int main(int argc, char** argv) {
     }
     const fs::path root(argv[1]);
     for (const char* dir :
-         {"native", "dxf", "step", "expression", "binary", "plugin", "pdm", "intersect"})
+         {"native", "dxf", "step", "expression", "binary", "plugin", "pdm", "intersect", "boolean"})
         fs::create_directories(root / dir);
 
     bool ok = true;
@@ -339,6 +442,8 @@ int main(int argc, char** argv) {
     }
     // Pairs of surfaces that cross, touch, share a singular point and coincide.
     ok &= surfaces(root / "intersect");
+    // Solids that cross, touch, stand flush and nearly so.
+    ok &= solids(root / "boolean");
 
     return ok ? 0 : 1;
 }

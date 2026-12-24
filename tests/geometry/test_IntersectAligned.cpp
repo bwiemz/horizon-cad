@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <numbers>
 #include <random>
 #include <string>
 #include <vector>
@@ -174,8 +175,78 @@ TEST(IntersectAligned, ATouchingCircleThatOtherBranchesRunBeside) {
     const Total touching = totalOf(r, Contact::Touching);
     const Total crossing = totalOf(r, Contact::Crossing);
     EXPECT_NEAR(touching.length, kTwoPi, 1e-3);
-    EXPECT_EQ(crossing.branches, 2u);
+    EXPECT_EQ(r.points.size(), 2u);
+    EXPECT_EQ(crossing.branches, 4u);  // each of the two in two, from where it meets the circle
     EXPECT_NEAR(crossing.length, 2 * 4.25137, 1e-2);
+}
+
+TEST(IntersectAligned, ABranchThatGrazesAnEdgeRunsForward) {
+    // A curve that touches a box's edge to the fourth order is within the tolerance of it for a
+    // hundredth of the size on either side, and one runs into an edge where the surfaces are
+    // tangent. What is cut off there keeps to both surfaces, and does not turn back.
+    const double half = std::numbers::pi / 4.0;
+    const auto pipe = [](const Frame& f, double radius, double length) {
+        return Face{std::make_shared<Cylinder>(f, radius), {{0.0, kTwoPi}, {0.0, length}}};
+    };
+    struct Pair {
+        const char* name;
+        Face a, b;
+        double tolerance;
+    };
+    const std::vector<Pair> pairs = {
+        {"a box's side through a ring's top, touched by the side's edge",
+         {std::make_shared<Plane>(Frame::fromAxis({1, 6, 3}, kX * -1.0, kY)),
+          {{-3.0, 0.0}, {-3.0, 0.0}}},
+         torus(Frame::fromAxis({3, 2, 4}, kY * -1.0, kX * -1.0), 2.0, 1.0),
+         9.8488578017961034e-07},
+        {"the same, by its other edge",
+         {std::make_shared<Plane>(Frame::fromAxis({0, 4, 1}, kX * -1.0, kY)),
+          {{-3.0, 0.0}, {-2.0, 0.0}}},
+         torus(Frame::fromAxis({2, 3, 0}, kZ, kX), 2.0, 1.0),
+         9.3808315196468587e-07},
+        {"a pin's end through a rod's side", pipe(Frame::fromAxis({3, 1, 3}, kZ, kX), 1.0, 4.0),
+         pipe(Frame::fromAxis({1, 2, 0}, kX, kZ), 3.0, 3.0), 1.2041594578792296e-06},
+        {"a rod's side through a cone's end",
+         pipe(Frame::fromAxis({4, 1, 1}, kX * -1.0, kZ), 1.0, 3.0),
+         {std::make_shared<Cone>(Frame::fromAxis({3, 0, 2}, kZ, kX * -1.0), 1.0, half),
+          {{0.0, kTwoPi}, {0.0, 1.0}}},
+         6.4031242374328485e-07},
+        {"a rod whose end is where it is tangent to a ring",
+         pipe(Frame::fromAxis({2, 4, 3}, kX, kZ * -1.0), 4.0, 4.0),
+         torus(Frame::fromAxis({2, 2, 0}, kY * -1.0, kX), 3.0, 2.0), 1.7549928774784244e-06},
+    };
+    for (const Pair& p : pairs) {
+        SCOPED_TRACE(p.name);
+        ModelTolerance tolerance;
+        tolerance.linear = p.tolerance;
+        const SurfaceIntersection r = run(p.a, p.b, tolerance);
+        ASSERT_FALSE(r.branches.empty());
+        for (const Branch& b : r.branches) {
+            const Vec3 chord = b.curve->evaluate(b.t1) - b.curve->evaluate(b.t0);
+            if (b.closed || chord.length() > 0.1) continue;
+            EXPECT_GT(b.curve->derivatives(b.t0).d1.dot(chord), 0.0);
+            EXPECT_GT(b.curve->derivatives(b.t1).d1.dot(chord), 0.0);
+        }
+    }
+}
+
+TEST(IntersectAligned, ACircleThatTouchesASeamMidway) {
+    // Two balls' circle touches the seam of the one at just the middle of the piece it is cut into:
+    // the side of the seam it is on is that of the rest of it.
+    ModelTolerance tolerance;
+    tolerance.linear = 7e-7;
+    const Face a = sphere(Frame::fromAxis({0, 4, 1}, kX * -1.0, kY * -1.0), 2.0);
+    const Face b = sphere(Frame::fromAxis({0, 1, 3}, kX, kY), 3.0);
+    for (const bool closed : {false, true}) {
+        SCOPED_TRACE(closed);
+        Options options = general();
+        options.closedForms = closed;
+        const SurfaceIntersection r =
+            hz::geo::intersect::intersect(a.s, a.box, b.s, b.box, tolerance, options);
+        expectSound(r, *a.s, a.box, *b.s, b.box, tolerance.linear);
+        EXPECT_NEAR(totalOf(r, Contact::Crossing).length, kTwoPi * std::sqrt(4.0 - 16.0 / 13.0),
+                    1e-2);
+    }
 }
 
 TEST(IntersectAligned, APipeEndToEndWithItsElbow) {

@@ -196,11 +196,11 @@ geo::Frame frameAt(const Vec3& origin, const Vec3& axis, const Vec3& x = {1.0, 0
 const Vec3 kZ{0.0, 0.0, 1.0};
 
 /// A cylinder of radius 1 and height 2 about z, its side a band between its rims as
-/// test_StepCurved's bandCylinder writes it: its bottom rim's vertex at u = 0, its top rim's
-/// @p topAt round.
-std::unique_ptr<topo::Solid> bandCylinder(double topAt = 0.0) {
+/// test_StepCurved's bandCylinder writes it: its bottom rim's vertex at u = @p bottomAt, its top
+/// rim's at @p topAt.
+std::unique_ptr<topo::Solid> bandCylinder(double topAt = 0.0, double bottomAt = 0.0) {
     Builder b;
-    topo::Edge* bottom = b.rim(frameAt({0, 0, 0}, kZ), 1.0, 0.0, true);
+    topo::Edge* bottom = b.rim(frameAt({0, 0, 0}, kZ), 1.0, bottomAt, true);
     topo::Edge* top = b.rim(frameAt({0, 0, 2}, kZ), 1.0, topAt, true);
     b.face(std::make_shared<geo::Cylinder>(frameAt({0, 0, 0}, kZ), 1.0), false,
            {{{bottom, true}}, {{top, false}}}, "band/side");
@@ -388,6 +388,19 @@ std::unique_ptr<topo::Solid> solidEdgeBand() {
 // facing opposite ways. Its rims' vertices are half a turn apart, so the seam's line from the
 // outer loop's vertex crosses the other rim inside it, where the rim is split: its curve runs
 // backwards, from 0 to -2 pi, and the split falls at -pi.
+TEST(SeamInsertion, ASeamStartsAtACornerWhereverThatIs) {
+    // The rims' vertices one above the other, at every angle: a loop that comes back round to the
+    // line it started from meets it once, whatever the angle's last digit.
+    for (int k = 0; k < 720; ++k) {
+        const double u = k * kPi / 360.0;
+        const auto solid = bandCylinder(u, u);
+        ASSERT_NE(solid, nullptr);
+        ASSERT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
+        EXPECT_EQ(solid->vertexCount(), 2u) << "split, from " << k;
+        EXPECT_EQ(solid->edgeCount(), 3u);
+    }
+}
+
 TEST(SeamInsertion, LoopsWindingTheSameWayAreSeamed) {
     const auto solid = solidEdgeBand();
     ASSERT_NE(solid, nullptr);
@@ -870,12 +883,17 @@ TEST(SeamInsertion, ATorusBandWindingBothWaysGetsTwoSeams) {
     const auto solid = helicalTorusBands();
     ASSERT_NE(solid, nullptr);
     EXPECT_NE(firstIssue(*solid), "") << "no band is exact without its seams";
+    // The other name each band goes by, both its pieces keep.
+    for (auto& f : solid->faces())
+        f.alsoNamed = {topo::TopologyID::fromTag(f.topoId.tag() + "/too")};
     EXPECT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
 
     std::vector<std::string> faces;
     for (const auto& f : solid->faces()) {
         if (f.alive) faces.push_back(f.topoId.tag());
         EXPECT_TRUE(seamsOf(f).empty()) << f.topoId.tag() << ": its seams lie between its pieces";
+        ASSERT_EQ(f.alsoNamed.size(), 1U);
+        EXPECT_EQ(f.topoId.tag().rfind(f.alsoNamed[0].tag().substr(0, 14), 0), 0U);
     }
     std::sort(faces.begin(), faces.end());
     EXPECT_EQ(faces,
@@ -968,21 +986,350 @@ TEST(SeamInsertion, ASplitRimsPartsAreItsPieces) {
     EXPECT_EQ(pieces, (std::vector<std::string>{rim + "/piece:0", rim + "/piece:1"}));
 }
 
-// A face no seam can join says why, and is left as it was: a sphere's cap bounded by its rim
-// alone (one loop round it, and no pole to run a seam to), and a band whose two loops run round
-// the same way in (u, v), which no seam closes, where turnBackwardRims cannot tell which of its
-// rims reads the wrong way round.
+/// What a flat leaves of a ball or a cone on its side @p towards: its curved face, on @p surface,
+/// has the one rim, of @p radius about @p centre, and no seam.
+std::unique_ptr<topo::Solid> flatted(std::shared_ptr<const geo::Surface> surface,
+                                     const Vec3& centre, const Vec3& towards, double radius) {
+    Builder b;
+    topo::Edge* rim =
+        b.rim(frameAt(centre, towards, towards.cross({0.6, 0.64, 0.48})), radius, 0.7, true);
+    b.face(std::move(surface), false, {{{rim, true}}}, "cap/round");
+    b.face(plane(centre, towards), std::nullopt, {{{rim, false}}}, "cap/flat");
+    return b.take();
+}
+
+// Other systems bound a ball's cap or a cone's tip by its rim alone. The rim winds round the pole
+// or the apex, and a seam runs from the one to the other, with a vertex there.
+TEST(SeamInsertion, ACapIsSeamedToItsPole) {
+    const auto ball = std::make_shared<geo::Sphere>(frameAt({0, 0, 0}, kZ), 2.0);
+    const auto cone = std::make_shared<geo::Cone>(frameAt({0, 0, 0}, kZ), 1.0, std::atan(0.5));
+    struct Case {
+        const char* what;
+        std::shared_ptr<const geo::Surface> surface;
+        Vec3 centre, towards, tip;
+        double radius, volume;
+    };
+    for (const Case& c :
+         {Case{"the ball above", ball, {0, 0, 1}, kZ, {0, 0, 2}, std::sqrt(3.0), 5 * kPi / 3},
+          Case{"the ball below", ball, {0, 0, 1}, kZ * -1.0, {0, 0, -2}, std::sqrt(3.0), 9 * kPi},
+          // Its radius grows along its axis, from the apex at z = -2.
+          Case{"the cone's tip", cone, {0, 0, 0}, kZ * -1.0, {0, 0, -2}, 1.0, 2 * kPi / 3}}) {
+        SCOPED_TRACE(c.what);
+        const auto solid = flatted(c.surface, c.centre, c.towards, c.radius);
+        ASSERT_NE(solid, nullptr);
+        ASSERT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
+        EXPECT_EQ(firstIssue(*solid), "");
+        EXPECT_EQ(solid->edgeCount(), 2u) << "its rim starts where the seam does, or is cut there";
+        EXPECT_EQ(solid->vertexCount(), 2u);
+        const auto seams = seamsOf(*faceNamed(*solid, "cap/round"));
+        ASSERT_EQ(seams.size(), 1u);
+        EXPECT_EQ(seams[0]->topoId.tag(), "test/cap/round/seam:0");
+        const Vec3 one = seams[0]->halfEdge->origin->point;
+        const Vec3 two = seams[0]->halfEdge->twin->origin->point;
+        EXPECT_LT(std::min((one - c.tip).length(), (two - c.tip).length()), 1e-12);
+        EXPECT_NEAR(exactVolume(*solid), c.volume, kExactVolumeError * c.volume);
+        expectCarriersOnTheirCurves(*solid);
+    }
+}
+
+// A flat on the side of a ball bounds no less than the rest of it, and winds round neither pole:
+// the ball's face has only a hole, no outer loop. It gets a seam from pole to pole clear of the
+// hole; with a hole across every line from pole to pole, one in pieces from hole to hole.
+TEST(SeamInsertion, ABallWithOnlyHolesIsSeamedPoleToPole) {
+    const auto ball = std::make_shared<geo::Sphere>(frameAt({0, 0, 0}, kZ), 2.0);
+    const double cap = 5 * kPi / 3;  // each flat, 1 from the middle, takes this
+    // Smaller ones, 55 degrees across: three at each of three heights, each height turned from the
+    // last, leave no line between them, nor one that crosses fewer than two.
+    const double reach = 2.0 * std::cos(kPi / 6.5);
+    const double small = kPi * (2.0 - reach) * (2.0 - reach) * (4.0 + reach) / 3.0;
+    for (const bool allRound : {false, true}) {
+        SCOPED_TRACE(allRound ? "holes all round" : "one hole");
+        Builder b;
+        std::vector<Loop> holes;
+        std::vector<std::pair<Vec3, topo::Edge*>> flats;
+        const auto flat = [&](const Vec3& out, double off) {
+            topo::Edge* rim = b.rim(frameAt(out * off, out, out.cross({0.1, 0.2, 1.0})),
+                                    std::sqrt(4.0 - off * off), 0.4, true);
+            holes.push_back({{rim, false}});
+            flats.emplace_back(out, rim);
+        };
+        if (allRound) {
+            for (int row = 0; row < 3; ++row) {
+                for (int k = 0; k < 3; ++k) {
+                    const double turn = kTwoPi / 3 * k + kTwoPi / 9 * row + 0.1;
+                    const double up = 0.95 * (row - 1);
+                    flat({std::cos(turn) * std::cos(up), std::sin(turn) * std::cos(up),
+                          std::sin(up)},
+                         reach);
+                }
+            }
+        } else {
+            flat({1, 0, 0}, 1.0);
+        }
+        topo::Face* round = b.face(ball, false, holes, "ball/round");
+        for (std::size_t k = 0; k < flats.size(); ++k) {
+            const double off = allRound ? reach : 1.0;
+            b.face(plane(flats[k].first * off, flats[k].first), std::nullopt,
+                   {{{flats[k].second, true}}}, "ball/flat" + std::to_string(k));
+        }
+        const auto solid = b.take();
+        ASSERT_NE(solid, nullptr);
+        round->innerLoops.insert(round->innerLoops.begin(), round->outerLoop);
+        round->outerLoop = nullptr;
+        ASSERT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
+        EXPECT_EQ(firstIssue(*solid), "");
+        const auto seams = seamsOf(*round);
+        if (allRound) {
+            // Each line passes the holes of one height, and by less than a degree one of those of
+            // the others: its bulge, between two of the samples it is known by, counts too.
+            EXPECT_EQ(seams.size(), 3u) << "every line crosses two of them";
+            for (std::size_t k = 0; k < seams.size(); ++k) {
+                EXPECT_EQ(std::count_if(seams.begin(), seams.end(),
+                                        [&](const topo::Edge* seam) {
+                                            return seam->topoId.tag() ==
+                                                   "test/ball/round/seam:0/piece:" +
+                                                       std::to_string(k);
+                                        }),
+                          1);
+            }
+        } else {
+            ASSERT_EQ(seams.size(), 1u);
+            EXPECT_EQ(seams[0]->topoId.tag(), "test/ball/round/seam:0");
+        }
+        const double volume = 32 * kPi / 3 - (allRound ? 9 * small : cap);
+        EXPECT_NEAR(exactVolume(*solid), volume, 1e-6 * volume);
+    }
+}
+
+// A flat whose rim comes past the first line tried by less than it bulges between two of its
+// samples, however these fall: the seam is laid on another line, and crosses nothing.
+TEST(SeamInsertion, ASeamKeepsClearOfABulgeBetweenSamples) {
+    const auto ball = std::make_shared<geo::Sphere>(frameAt({0, 0, 0}, kZ), 2.0);
+    for (const double past : {-1.0, -0.3, -0.05, 0.05, 0.3, 1.0}) {
+        for (int turned = 0; turned < 8; ++turned) {
+            SCOPED_TRACE(std::to_string(past) + ", " + std::to_string(turned));
+            // Seen from the ball's axis it reaches 60 degrees either way.
+            const double way = (past > 0.0 ? 60.0 - past : -60.0 - past) * kPi / 180.0;
+            const Vec3 out(std::cos(way), std::sin(way), 0.0);
+            const double turn = kTwoPi / 15 * turned / 8;
+            const Vec3 start = kZ * std::cos(turn) + out.cross(kZ) * std::sin(turn);
+            Builder b;
+            topo::Edge* rim = b.rim(frameAt(out, out, start), std::sqrt(3.0), 0.0, true);
+            topo::Face* round = b.face(ball, false, {{{rim, false}}}, "ball/round");
+            b.face(plane(out, out), std::nullopt, {{{rim, true}}}, "ball/flat");
+            const auto solid = b.take();
+            ASSERT_NE(solid, nullptr);
+            round->innerLoops.insert(round->innerLoops.begin(), round->outerLoop);
+            round->outerLoop = nullptr;
+            ASSERT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
+            EXPECT_EQ(firstIssue(*solid), "");
+            EXPECT_EQ(seamsOf(*round).size(), 1u);
+            EXPECT_EQ(solid->edgeCount(), 2u) << "the rim is whole";
+        }
+    }
+}
+
+// A flat whose rim passes through one of its ball's poles: the seam from pole to pole ends where
+// the hole's own loop is, so the hole is part of the loop the seam makes, and the ball has one
+// corner there, not two.
+TEST(SeamInsertion, AHoleThatTouchesAPoleIsPartOfTheFacesLoop) {
+    const auto ball = std::make_shared<geo::Sphere>(frameAt({0, 0, 0}, kZ), 2.0);
+    for (const double up : {1.0, -1.0}) {
+        for (int k = 0; k < 8; ++k) {
+            SCOPED_TRACE(std::to_string(up) + ", " + std::to_string(k));
+            const double turn = 0.1 + kTwoPi / 8 * k;
+            const Vec3 pole = kZ * (2.0 * up);
+            const Vec3 out = Vec3{std::cos(turn), std::sin(turn), 0.0} * (std::sqrt(3.0) / 2.0) +
+                             kZ * (0.5 * up);
+            Builder b;
+            topo::Edge* rim = b.rim(frameAt(out, out, pole - out), std::sqrt(3.0), 0.0, true);
+            topo::Face* round = b.face(ball, false, {{{rim, false}}}, "ball/round");
+            b.face(plane(out, out), std::nullopt, {{{rim, true}}}, "ball/flat");
+            const auto solid = b.take();
+            ASSERT_NE(solid, nullptr);
+            round->innerLoops.insert(round->innerLoops.begin(), round->outerLoop);
+            round->outerLoop = nullptr;
+            ASSERT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
+            EXPECT_EQ(firstIssue(*solid), "");
+            EXPECT_TRUE(solid->isValid()) << solid->validationReport();
+            EXPECT_TRUE(solid->checkEulerFormula());
+            EXPECT_NE(round->outerLoop, nullptr);
+            EXPECT_TRUE(round->innerLoops.empty());
+            EXPECT_EQ(seamsOf(*round).size(), 1u);
+            EXPECT_EQ(solid->edgeCount(), 2u);
+            EXPECT_EQ(solid->vertexCount(), 2u) << "the poles";
+            EXPECT_NEAR(exactVolume(*solid), 9 * kPi, 1e-6);
+            EXPECT_EQ(meshProblem(*solid), "");
+        }
+    }
+}
+
+// A cone's point with one or two notches cut in it down to its axis: a hole each in its side, with
+// a corner at the apex. The side's loop goes into each on its way round the apex. With one the
+// cone comes to a point still; with two its two halves do, each to a point of its own.
+TEST(SeamInsertion, HolesThatTouchAnApexArePartOfTheFacesLoop) {
+    // Its radius grows along its axis, from the apex at z = -2 to 1 at z = 0.
+    const auto cone = std::make_shared<geo::Cone>(frameAt({0, 0, 0}, kZ), 1.0, std::atan(0.5));
+    for (const int notches : {1, 2}) {
+        for (int k = 0; k < 6; ++k) {
+            SCOPED_TRACE(std::to_string(notches) + " notches, " + std::to_string(k));
+            const double from = 0.2 + k;
+            constexpr double kWide = 1.1;  // each notch, as an angle
+            Builder b;
+            topo::Vertex* const apex = b.vertex({0, 0, -2});
+            topo::Vertex* const root = b.vertex({0, 0, -1});  // the notches' floor, on the axis
+            const auto line = [&](topo::Vertex* start, topo::Vertex* end) {
+                const Vec3 along = end->point - start->point;
+                return b.edge(start, end, std::make_shared<geo::LineCurve>(start->point, along),
+                              0.0, along.length(), nullptr);
+            };
+            struct Notch {
+                double from;
+                topo::Edge *first, *second;       // up the side from the apex, at either end
+                topo::Edge *arc, *wall1, *wall2;  // along the floor, round and out from the axis
+            };
+            std::vector<Notch> cut;
+            for (int n = 0; n < notches; ++n) {
+                const double start = from + kPi * n;
+                const auto corner = [&](double angle) {
+                    return b.vertex({0.5 * std::cos(angle), 0.5 * std::sin(angle), -1.0});
+                };
+                topo::Vertex* const one = corner(start);
+                topo::Vertex* const two = corner(start + kWide);
+                const auto circle =
+                    std::make_shared<geo::CircleCurve>(frameAt({0, 0, -1}, kZ), 0.5);
+                cut.push_back({start, line(apex, one), line(apex, two),
+                               b.edge(one, two, circle, start, start + kWide, nullptr),
+                               line(root, one), line(root, two)});
+            }
+            topo::Edge* const rim = b.rim(frameAt({0, 0, 0}, kZ), 1.0, 0.0, true);
+            std::vector<Loop> sides = {{{rim, false}}};
+            for (const Notch& n : cut) {
+                sides.push_back({{n.arc, true}, {n.second, false}, {n.first, true}});
+            }
+            topo::Face* const side = b.face(cone, false, sides, "cone/side");
+            b.face(plane({0, 0, 0}, kZ), false, {{{rim, true}}}, "cone/base");
+            // From each notch's second wall to the first of the next the cone is whole.
+            for (std::size_t n = 0; n < cut.size(); ++n) {
+                const Notch& before = cut[n];
+                const Notch& after = cut[(n + 1) % cut.size()];
+                topo::Edge* const axis = line(root, apex);
+                const auto facing = [](double angle, double way) {
+                    return Vec3{-std::sin(angle), std::cos(angle), 0.0} * way;
+                };
+                const std::string name = "cone/notch" + std::to_string(n);
+                b.face(plane({0, 0, -1}, facing(before.from + kWide, -1.0)), std::nullopt,
+                       {{{before.second, true}, {before.wall2, false}, {axis, true}}},
+                       name + "/wall2");
+                b.face(plane({0, 0, -1}, facing(after.from, 1.0)), std::nullopt,
+                       {{{after.first, false}, {axis, false}, {after.wall1, true}}},
+                       name + "/wall1");
+                b.face(plane({0, 0, -1}, kZ * -1.0), std::nullopt,
+                       {{{before.arc, false}, {before.wall1, false}, {before.wall2, true}}},
+                       name + "/floor");
+            }
+            const auto solid = b.take();
+            ASSERT_NE(solid, nullptr);
+            ASSERT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
+            EXPECT_EQ(firstIssue(*solid), "");
+            EXPECT_TRUE(solid->isValid()) << solid->validationReport();
+            EXPECT_TRUE(solid->checkEulerFormula());
+            EXPECT_TRUE(side->innerLoops.empty());
+            EXPECT_EQ(seamsOf(*side).size(), 1u);
+            int tips = 0;
+            for (const auto& v : solid->vertices()) {
+                if (v.alive && (v.point - Vec3{0, 0, -2}).length() < 1e-9) ++tips;
+            }
+            EXPECT_EQ(tips, notches);
+            const double gone = notches * kWide / kTwoPi * kPi * 0.25 / 3.0;
+            EXPECT_NEAR(exactVolume(*solid), 2.0 * kPi / 3.0 - gone, 1e-9);
+            EXPECT_EQ(meshProblem(*solid), "");
+        }
+    }
+}
+
+// A rod with a step cut in its top, whose wall meets its side along the line tried first: the seam
+// runs from the middle of the high part's rim, which is one of the places the rim is sampled at, or
+// a rounding to either side of it.
+TEST(SeamInsertion, ASeamMeetsARimWhereItIsSampled) {
+    constexpr double kLow = 1.0;
+    constexpr double kHigh = 2.0;
+    for (int k = 0; k < 288; ++k) {
+        SCOPED_TRACE(k);
+        const double from = 0.13 * (k / 6);
+        const double round = std::array<double, 3>{3.4, 4.1, 5.2}[static_cast<std::size_t>(k % 3)];
+        const double to = from + round;
+        // The step at its top or its foot: every loop runs the other way then.
+        const bool top = k % 6 < 3;
+        const double way = top ? 1.0 : -1.0;
+        Builder b;
+        const auto cornerAt = [&](double angle, double z) {
+            return b.vertex({std::cos(angle), std::sin(angle), way * z});
+        };
+        const auto arc = [&](topo::Vertex* start, topo::Vertex* end, double z, double t0,
+                             double t1) {
+            const auto circle =
+                std::make_shared<geo::CircleCurve>(frameAt({0, 0, way * z}, kZ), 1.0);
+            return b.edge(start, end, circle, t0, t1, nullptr);
+        };
+        const auto line = [&](topo::Vertex* start, topo::Vertex* end) {
+            const Vec3 along = end->point - start->point;
+            return b.edge(start, end, std::make_shared<geo::LineCurve>(start->point, along), 0.0,
+                          along.length(), nullptr);
+        };
+        topo::Vertex* const lowFrom = cornerAt(from, kLow);
+        topo::Vertex* const highFrom = cornerAt(from, kHigh);
+        topo::Vertex* const lowTo = cornerAt(to, kLow);
+        topo::Vertex* const highTo = cornerAt(to, kHigh);
+        topo::Edge* const rim = b.rim(frameAt({0, 0, 0}, kZ), 1.0, from, true);
+        topo::Edge* const high = arc(highFrom, highTo, kHigh, from, to);
+        topo::Edge* const low = arc(lowTo, lowFrom, kLow, to, from + kTwoPi);
+        topo::Edge* const up = line(lowFrom, highFrom);
+        topo::Edge* const down = line(highTo, lowTo);
+        topo::Edge* const across = line(highTo, highFrom);
+        topo::Edge* const foot = line(lowTo, lowFrom);
+        const auto loop = [&](Loop of) {
+            if (top) return of;
+            // The same one last, so that it is a turn on from where the line is.
+            std::reverse(of.begin(), of.end());
+            std::rotate(of.begin(), of.begin() + 1, of.end());
+            for (auto& [edge, forward] : of) forward = !forward;
+            return of;
+        };
+        topo::Face* const side = b.face(
+            std::make_shared<geo::Cylinder>(frameAt({0, 0, 0}, kZ), 1.0), false,
+            {loop({{rim, true}}), loop({{up, false}, {low, false}, {down, false}, {high, false}})},
+            "rod/side");
+        const Vec3 wall = (highTo->point - highFrom->point).cross(kZ).normalized();
+        b.face(plane({0, 0, 0}, kZ), std::nullopt, {loop({{rim, false}})}, "rod/end");
+        b.face(plane({0, 0, way * kHigh}, kZ), std::nullopt, {loop({{high, true}, {across, true}})},
+               "rod/high");
+        b.face(plane({0, 0, way * kLow}, kZ), std::nullopt, {loop({{low, true}, {foot, false}})},
+               "rod/low");
+        b.face(plane(highFrom->point, wall), std::nullopt,
+               {loop({{up, true}, {across, false}, {down, true}, {foot, true}})}, "rod/wall");
+        const auto solid = b.take();
+        ASSERT_NE(solid, nullptr);
+        ASSERT_EQ(firstIssue(*solid).find("loop closes only after winding"), 0u);
+        ASSERT_EQ(hz::model::insertSeams(*solid, topo::exactTolerance(*solid)), "");
+        EXPECT_EQ(firstIssue(*solid), "");
+        EXPECT_EQ(seamsOf(*side).size(), 1u);
+        const double highPart = (round - std::sin(round)) / 2;
+        EXPECT_NEAR(exactVolume(*solid), kLow * kPi + (kHigh - kLow) * highPart, 1e-8);
+    }
+}
+
+// A face no seam can join says why, and is left as it was: a cylinder's side with a rim at one end
+// alone, which has no pole to run a seam to, and a band whose two loops run round the same way in
+// (u, v), which no seam closes, where turnBackwardRims cannot tell which of its rims reads the
+// wrong way round.
 TEST(SeamInsertion, AFaceNoSeamCanJoinSaysWhy) {
-    Builder cap;
-    topo::Edge* rim = cap.rim(frameAt({0, 0, 1}, kZ), std::sqrt(3.0), 0.0, true);
-    cap.face(std::make_shared<geo::Sphere>(frameAt({0, 0, 0}, kZ), 2.0), false, {{{rim, false}}},
-             "cap/dome");
-    cap.face(plane({0, 0, 1}, kZ), std::nullopt, {{{rim, true}}}, "cap/flat");
-    const auto dome = cap.take();
-    ASSERT_NE(dome, nullptr);
-    const std::string why = hz::model::insertSeams(*dome, topo::exactTolerance(*dome));
+    const auto open =
+        flatted(std::make_shared<geo::Cylinder>(frameAt({0, 0, 0}, kZ), 1.0), {0, 0, 0}, kZ, 1.0);
+    ASSERT_NE(open, nullptr);
+    const std::string why = hz::model::insertSeams(*open, topo::exactTolerance(*open));
     EXPECT_NE(why.find("one of its loops winds round it"), std::string::npos) << why;
-    EXPECT_EQ(dome->edgeCount(), 1u);
+    EXPECT_EQ(open->edgeCount(), 1u);
 
     Builder same;
     topo::Edge* bottom = same.rim(frameAt({0, 0, 0}, kZ), 1.0, 0.0, true);

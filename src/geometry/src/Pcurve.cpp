@@ -14,6 +14,7 @@
 #include "AngleWrap.h"
 #include "NurbsKnots.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/Arc2D.h"
 #include "horizon/geometry/curves/Circle2D.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
@@ -457,9 +458,10 @@ std::optional<Form> planeForm(const Plane& s, const Curve3& c, double t0, double
 }
 
 /// A circle on a surface of revolution: a parallel (its axis is the surface's) or, on a sphere
-/// or a torus, a meridian (its plane holds the surface's axis).
+/// or a torus, a meridian (its plane holds the surface's axis). It may stand off the surface by
+/// @p limit.
 std::optional<Form> circleOnRevolved(const Surface& s, const Frame& fr, const CircleCurve& cc,
-                                     double t0, double t1, double tolerance) {
+                                     double t0, double t1, double limit) {
     // The axis the circle turns about: x cross y, which is -z in a left-handed frame.
     const Vec3 n = cc.frame().x.cross(cc.frame().y);
     const double d = n.dot(fr.z);
@@ -483,9 +485,9 @@ std::optional<Form> circleOnRevolved(const Surface& s, const Frame& fr, const Ci
     const Vec3 h = n.cross(fr.z);
     Vec3 ref = (sphere != nullptr ? start : cc.frame().origin) - fr.origin;
     const double scaleRef = sphere != nullptr ? sphere->radius() : torus->majorRadius();
-    if (sphere != nullptr && onAxis(fr, start, tolerance)) {
-        // The arc leaves a pole: it goes the way its middle is, which keeps v in range for an
-        // arc that does not cross a pole.
+    if (sphere != nullptr && onAxis(fr, start, limit)) {
+        // The arc leaves a pole, or a place as near one as the arc may stand off the ball: it goes
+        // the way its middle is, which keeps v in range for an arc that does not cross a pole.
         ref = cc.evaluate(0.5 * (t0 + t1)) - fr.origin;
     }
     const double ra = ref.dot(fr.x);
@@ -511,9 +513,10 @@ std::optional<Form> circleOnRevolved(const Surface& s, const Frame& fr, const Ci
     return f;
 }
 
-/// The closed form @p c has on @p s, if any (still to be measured or bounded).
+/// The closed form @p c has on @p s, if any (still to be measured or bounded), where it may stand
+/// off it by @p limit.
 std::optional<Form> closedFormCandidate(const Surface& s, const Curve3& c, double t0, double t1,
-                                        double tolerance) {
+                                        double tolerance, double limit) {
     switch (s.kind()) {
         case SurfaceKind::Plane:
             return planeForm(static_cast<const Plane&>(s), c, t0, t1, tolerance);
@@ -527,7 +530,7 @@ std::optional<Form> closedFormCandidate(const Surface& s, const Curve3& c, doubl
                 if (std::abs(cc->frame().z.dot(fr.z)) < 1.0 - kParallel * kParallel) {
                     return std::nullopt;
                 }
-                return circleOnRevolved(s, fr, *cc, t0, t1, tolerance);
+                return circleOnRevolved(s, fr, *cc, t0, t1, limit);
             }
             return std::nullopt;
         }
@@ -537,7 +540,7 @@ std::optional<Form> closedFormCandidate(const Surface& s, const Curve3& c, doubl
                                   ? static_cast<const Sphere&>(s).frame()
                                   : static_cast<const Torus&>(s).frame();
             if (const auto* cc = dynamic_cast<const CircleCurve*>(&c)) {
-                return circleOnRevolved(s, fr, *cc, t0, t1, tolerance);
+                return circleOnRevolved(s, fr, *cc, t0, t1, limit);
             }
             return std::nullopt;
         }
@@ -621,6 +624,9 @@ bool sameBits(const Vec2& a, const Vec2& b) {
 /// to its size) from its curve's is searched for again.
 constexpr double kBesidePole = 1e-2;
 constexpr double kOffPole = 1e-9;
+/// One at an edge of the surface is, too, where it stands off this many times as far as the one
+/// before it.
+constexpr double kSuddenly = 10.0;
 
 /// A (u, v) a pcurve's first sample is placed from (pcurveOn's startNear), and how near its point
 /// it must land to be taken.
@@ -675,10 +681,8 @@ public:
             if (s_.periodicV()) uv.y = nearestRepresentative(uv.y, prev->uv.y, periodV());
         }
         Local here = local(uv);
-        if (nurbs_ != nullptr && prev != nullptr && besidePole(here) &&
-            (here.point - p).length() > kOffPole * std::max(1.0, p.length())) {
-            // Newton's method cannot turn beside a pole, and may have stopped short: from
-            // everywhere, then.
+        if (nurbs_ != nullptr && prev != nullptr && mayBeStuck(here, uv, p, prev->gap)) {
+            // From everywhere, then.
             const Vec2 found = s_.invert(p);
             const Local there = local(found);
             if ((there.point - p).length() < (here.point - p).length()) {
@@ -729,6 +733,22 @@ private:
         const double alongU = at.du.length() * periodU();
         const double alongV = at.dv.length() * periodV();
         return std::min(alongU, alongV) <= kBesidePole * std::max(alongU, alongV);
+    }
+
+    /// Whether Newton's method may have stopped short at @p uv, where the surface is @p at, of the
+    /// place of @p p, the sample before it standing @p before off: beside a pole, where it cannot
+    /// turn, or held by an edge of the surface that it met on its way (from a pole, whose u means
+    /// nothing, it may set out the wrong way round a surface that does not close).
+    bool mayBeStuck(const Local& at, const Vec2& uv, const Vec3& p, double before) const {
+        const double off = (at.point - p).length();
+        if (!(off > kOffPole * std::max(1.0, p.length()))) return false;
+        const auto atEdge = [](double t, const Interval& range, bool closed) {
+            const double near = 1e-9 * (range.max - range.min);
+            return !closed && (t <= range.min + near || t >= range.max - near);
+        };
+        return besidePole(at) ||
+               (off > kSuddenly * before && (atEdge(uv.x, s_.uRange(), s_.periodicU()) ||
+                                             atEdge(uv.y, s_.vRange(), s_.periodicV())));
     }
 
     /// Whether Newton's method from @p near's (u, v) lands within its tolerance of @p p, the
@@ -1292,20 +1312,70 @@ void fixSingularStart(std::vector<Sample>& samples) {
     }
 }
 
+/// How far from an end that is at a pole its u is taken, as a part of the curve, and as far again.
+constexpr double kOffTheEnd = 1e-4;
+
+/// The u with which the curve comes to a pole or an apex where it starts or ends at one: there it
+/// has none of its own, and a fit that kept its neighbour's would swing the curve round the pole
+/// over its last step, however short that is.
+class PoleEnds {
+public:
+    PoleEnds(const Surface& s, const Curve3& c, double t0, double t1) : s_(s), c_(c) {
+        t_ = {t0, t1};
+    }
+
+    /// Gives the first and the last of @p samples their u, where they are at a pole: the
+    /// representative nearest their neighbour's.
+    void settle(std::vector<Sample>& samples) const {
+        if (samples.size() < 2) return;
+        settle(samples.front(), samples[1], 0);
+        settle(samples.back(), samples[samples.size() - 2], 1);
+    }
+
+private:
+    void settle(Sample& end, const Sample& beside, size_t which) const {
+        if (!end.singular || beside.singular) return;
+        if (!known_[which]) {
+            // Straight on from the u at two places beside it.
+            const double step = (t_[1 - which] - t_[which]) * kOffTheEnd;
+            const double near = s_.invert(c_.evaluate(t_[which] + step)).x;
+            const double far = s_.invert(c_.evaluate(t_[which] + 2.0 * step)).x;
+            u_[which] =
+                2.0 * near - (s_.periodicU() ? nearestRepresentative(far, near, period()) : far);
+            known_[which] = true;
+        }
+        const double u =
+            s_.periodicU() ? nearestRepresentative(u_[which], beside.uv.x, period()) : u_[which];
+        // One that keeps to a meridian has its neighbour's own.
+        if (!(std::abs(u - beside.uv.x) > 1e-9 * (1.0 + std::abs(u)))) return;
+        end.uv.x = u;
+        end.placedFrom = Vec2(std::numeric_limits<double>::quiet_NaN(),
+                              std::numeric_limits<double>::quiet_NaN());  // moved since
+    }
+    double period() const { return s_.uRange().max - s_.uRange().min; }
+
+    const Surface& s_;
+    const Curve3& c_;
+    std::array<double, 2> t_{};
+    mutable std::array<double, 2> u_{};
+    mutable std::array<bool, 2> known_{};
+};
+
 /// Places every sample again in order, each from the one before it, so that u and v stay
-/// continuous with the samples between them, and gives a pole or an apex at the start the first
-/// regular u. A sample is placed again only where the one before it is not the (u, v) it was
+/// continuous with the samples between them, and gives a pole or an apex at an end the u the curve
+/// comes to it with. A sample is placed again only where the one before it is not the (u, v) it was
 /// placed from (a sample new before it, or one placed again with other bits, or moved): a
 /// placement reads nothing but its point and that (u, v), so the rest would be placed where they
 /// are, to the last bit. Each sample is projected once, and again only where what it was
 /// projected from has changed.
-void rechain(const Inverter& inv, std::vector<Sample>& samples) {
+void rechain(const Inverter& inv, const PoleEnds& ends, std::vector<Sample>& samples) {
     for (size_t i = 1; i < samples.size(); ++i) {
         if (!sameBits(samples[i].placedFrom, samples[i - 1].uv)) {
             inv.place(samples[i], &samples[i - 1]);
         }
     }
     fixSingularStart(samples);
+    ends.settle(samples);
 }
 
 /// The most fit-and-measure rounds the general method takes.
@@ -1359,8 +1429,10 @@ Pcurve generalPcurve(const Surface& s, const Curve3& c, double t0, double t1, do
         samples.push_back(inv.at(t, d, prev, k == 0 ? first : nullptr));
     }
     // Each was placed from the one before it, as rechain would place it again: only a pole at
-    // the start is left to give its u.
+    // an end is left to give its u.
+    const PoleEnds ends(s, c, t0, t1);
     fixSingularStart(samples);
+    ends.settle(samples);
 
     // Subdivide where the curve or the surface turns, or a periodic parameter steps far.
     for (int pass = 0; pass < 16 && samples.size() < kMaxCriteriaSamples; ++pass) {
@@ -1378,7 +1450,7 @@ Pcurve generalPcurve(const Surface& s, const Curve3& c, double t0, double t1, do
         samples = std::move(next);
         if (!split) break;
         // The new samples show how far the old ones really stepped: unwrap them all again.
-        rechain(inv, samples);
+        rechain(inv, ends, samples);
     }
 
     double baseGap = 0.0;
@@ -1555,7 +1627,7 @@ namespace {
 /// within @p limit of it (a bounded form, within @p tolerance).
 std::optional<Pcurve> closedForm(const Surface& surface, const Curve3& curve, double t0, double t1,
                                  double tolerance, double limit) {
-    const std::optional<Form> form = closedFormCandidate(surface, curve, t0, t1, tolerance);
+    const std::optional<Form> form = closedFormCandidate(surface, curve, t0, t1, tolerance, limit);
     if (!form) return std::nullopt;
     // A bounded form is taken within the tolerance: a curve that stands off its plane by more is
     // measured on the general path, which finds its gap rather than bounding it.
@@ -1629,8 +1701,17 @@ PcurveGap pcurveGap(const Surface& surface, const Curve2D& pcurve, const std::ve
     if (nurbs != nullptr) nearest = nurbs->closestPoints(points);
     for (size_t i = 0; i < points.size(); ++i) {
         const Vec3& p = points[i];
-        const double t = nurbs != nullptr ? nearest[i] : curve.closestParameter(p);
-        const double d = (curve.evaluate(t) - p).length();
+        double t = nurbs != nullptr ? nearest[i] : curve.closestParameter(p);
+        double d = (curve.evaluate(t) - p).length();
+        if (nurbs != nullptr && d > within) {
+            // The look along the curve may have missed the part of it nearest the point.
+            const double whole = nurbs->nearestParameter(p);
+            const double truer = (curve.evaluate(whole) - p).length();
+            if (truer < d) {
+                t = whole;
+                d = truer;
+            }
+        }
         out.params.push_back(t);
         gaps.push_back(d);
         out.strays = std::max(out.strays, d);
@@ -1663,10 +1744,34 @@ PcurveGap pcurveGap(const Surface& surface, const Curve2D& pcurve, const std::ve
         // The peak's point measured as the samples are, too: Newton's method found a point of the
         // curve, never nearer than its nearest, so the nearer of the two is the truer.
         const Vec3 q = pointAt(p.at);
-        const double nearest = (curve.evaluate(curve.closestParameter(q)) - q).length();
-        out.strays = std::max(out.strays, std::min(p.gap, nearest));
+        double gap = std::min(p.gap, (curve.evaluate(curve.closestParameter(q)) - q).length());
+        if (nurbs != nullptr && gap > within) {
+            gap = std::min(gap, (curve.evaluate(nurbs->nearestParameter(q)) - q).length());
+        }
+        out.strays = std::max(out.strays, gap);
     }
     return out;
+}
+
+std::shared_ptr<const Curve2D> shiftedPcurve(const Curve2D& pcurve, const math::Vec2& shift) {
+    if (const auto* line = dynamic_cast<const Line2D*>(&pcurve)) {
+        return std::make_shared<Line2D>(line->start() + shift, line->end() + shift);
+    }
+    if (const auto* arc = dynamic_cast<const Arc2D*>(&pcurve)) {
+        return std::make_shared<Arc2D>(arc->center() + shift, arc->radius(), arc->startAngle(),
+                                       arc->endAngle());
+    }
+    if (const auto* circle = dynamic_cast<const Circle2D*>(&pcurve)) {
+        return std::make_shared<Circle2D>(circle->center() + shift, circle->radius());
+    }
+    if (const auto* spline = dynamic_cast<const Nurbs2D*>(&pcurve)) {
+        const NurbsCurve& n = spline->curve();
+        std::vector<Vec2> points;
+        points.reserve(n.controlPoints().size());
+        for (const Vec3& q : n.controlPoints()) points.push_back(Vec2(q.x, q.y) + shift);
+        return std::make_shared<Nurbs2D>(std::move(points), n.weights(), n.knots(), n.degree());
+    }
+    return nullptr;
 }
 
 }  // namespace hz::geo

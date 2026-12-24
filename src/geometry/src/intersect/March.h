@@ -13,7 +13,10 @@
 // surfaces where their separation is least across the valley, and no farther than they stay within
 // the tolerance of one another. Which way it runs is its start's to say.
 
+#include <atomic>
 #include <cstddef>
+#include <limits>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -54,7 +57,9 @@ struct Hub {
     math::Vec3 p;
     Spot a, b;
     std::vector<Ray> rays;
-    int point = -1;      ///< its index among the result's points; -1 for a pole passed through
+    int point = -1;  ///< its index among the result's points; -1 for a pole passed through
+    /// How many branches end at it, at the least and at the most, where that is to be so.
+    int fewest = 0, most = std::numeric_limits<int>::max();
     double slack = 0.0;  ///< how far a branch that ends at it may pass from it
     Ridge ridge;         ///< a pole's on a spine, whose two rays are the spine's two ways
 };
@@ -95,10 +100,19 @@ bool meetNearest(const Side& sideA, const Side& sideB, Spot& a, Spot& b, math::V
 Station stationAt(const Side& sideA, const Side& sideB, const math::Vec3& p, const Spot& a,
                   const Spot& b);
 
+/// Thrown out of an intersection that Options::cancelled stops.
+struct Cancelled {};
+
 /// The branches two surfaces' boxes hold, traced from the places found on them.
 class Tracer {
 public:
-    Tracer(const Side& a, const Side& b, SurfaceIntersection& out);
+    Tracer(const Side& a, const Side& b, SurfaceIntersection& out,
+           const std::atomic<bool>* cancelled = nullptr);
+
+    /// Throws Cancelled once it is to stop.
+    void stopIfCancelled() const {
+        if (cancelled_ != nullptr && cancelled_->load(std::memory_order_relaxed)) throw Cancelled{};
+    }
 
     /// The spine through the place of the surfaces next to @p r.
     Spine spine(const Ridge& r);
@@ -106,6 +120,17 @@ public:
     bool on(const std::vector<Trace>& traces, const Ridge& r);
     /// Adds a trace to the result's.
     void add(Trace t) { traces_.push_back(std::move(t)); }
+
+    /// The trace's place at @p at, between two of its stations.
+    Station stationAlong(const Trace& t, double at) const;
+    /// Where a trace is to end: its parameter there, the point's place and its index.
+    struct Cut {
+        double at = 0.0;
+        math::Vec3 p;
+        int point = -1;
+    };
+    /// The pieces @p cuts leave of @p t. A closed one starts and ends at the first of them.
+    std::vector<Trace> cut(Trace t, const std::vector<Cut>& cuts) const;
 
     const Contacts& contacts() const { return contacts_; }
     /// The smaller box's size.
@@ -131,6 +156,15 @@ public:
     void finish();
 
 private:
+    /// A trace's places, and their (u, v) on each surface, at its parameters.
+    struct Knots {
+        std::vector<Knot<math::Vec3>> p;
+        std::vector<Knot<math::Vec2>> a, b;
+    };
+    static Knots knotsOf(const Trace& t);
+    /// The same of its stations from @p first to before @p last only.
+    static Knots knotsOf(const Trace& t, std::size_t first, std::size_t last);
+
     struct Leg {
         Station to;
         double length = 0.0;
@@ -182,6 +216,9 @@ private:
     bool atBend(const Station& s, Start& before, Start& after) const;
     /// Goes on past the seams and the creases the traces ended at.
     void onwards();
+    /// A place about midway along @p legs, marched from @p start, to tell whether that way has been
+    /// traced: not its end, which may be a corner where another ends.
+    Station midwayOf(const Station& start, int d, const std::vector<Leg>& legs) const;
 
     double stray(const Station& from, const Station& to, int d, double length, double f) const;
     bool step(const Station& from, int d, double h, Station& to, double& length) const;
@@ -213,10 +250,15 @@ private:
     void cutBack(const Station& start, bool onB, const Edge& e, int d,
                  std::vector<Leg>& legs) const;
     bool traced(const Station& s) const { return onAny(traces_, s); }
-    bool onAny(const std::vector<Trace>& traces, const Station& s) const;
+    using Traces = std::span<const Trace>;
+    bool onAny(const Traces& traces, const Station& s) const;
     /// Leaves out the stations of @p t that are one with the one before.
     void thin(Trace& t) const;
     bool keep(Trace t);
+    /// Leaves out the branches that are part of another.
+    void dropCovered();
+    /// Says so where a hub has not the branches it is to have.
+    void countAtHubs();
     void trace(const Station& s, bool again = false);
     /// Whether all of a branch between two meetings with one seam is within the tolerance of it.
     bool onlyBeside(const End& end, const End& begin, const std::vector<Leg>& ahead,
@@ -236,6 +278,7 @@ private:
     std::vector<Start> pending_;
     std::size_t steps_ = 0;
     Contacts contacts_;
+    const std::atomic<bool>* cancelled_ = nullptr;
     bool spine_ = false;  ///< a spine is followed, not a branch
     Spine found_;         ///< the ends of the one followed
 };

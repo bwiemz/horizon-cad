@@ -68,8 +68,10 @@ public:
     /// whether or not @p p is on the surface. (foot() looks over all of a NURBS surface for one
     /// that is not.)
     math::Vec2 footBeside(const math::Vec3& p, const math::Vec2& near) const;
-    /// How many searches of a whole B-spline surface foot() has made.
-    long searches() const { return searches_; }
+    /// The work foot() has done on searches of a whole B-spline surface, counted as the halvings
+    /// of its parts (NurbsSurface::locate): a search from nowhere in particular is kALook of them.
+    long halvings() const { return halvings_; }
+    static constexpr int kALook = 32;
 
     /// The surface's own parameters of the nearest point (in the surface's window, not the box's).
     math::Vec2 raw(const math::Vec3& p) const { return s_.invert(p); }
@@ -111,11 +113,14 @@ private:
     double tol_;
     bool periodU_ = false, periodV_ = false;
     double periodOfU_ = 0.0, periodOfV_ = 0.0;
-    mutable long searches_ = 0;
+    mutable long halvings_ = 0;
 };
 
 /// Whether the pcurve lies in the box, to the margin of the box's edges.
 bool pcurveInBox(const Pcurve& pc, const Placer& placer, const UvBox& box);
+/// The same, @p pc moved by a period into the box where it lies in it so: the place it was put by
+/// may have been on a seam, at either of the seam's two sides.
+bool bringIntoBox(Pcurve& pc, const Placer& placer, const UvBox& box);
 
 /// The pcurve @p pc of @p c over [@p a, @p b] moved by whole periods into the box's window. What is
 /// wrong with it there is added to @p problem, @p where naming the stretch.
@@ -169,7 +174,13 @@ private:
     bool continuousAt(double t, const math::Vec2& ref, math::Vec2& out) const;
     int leftU(const math::Vec2& uv) const;
     int leftV(const math::Vec2& uv) const;
-    void splitStretch(double a, double b, double tolerance);
+    /// Where the curve over [a, b] meets the planes of a typed surface's box's edges, in order:
+    /// crosses them, or comes within the tolerance of one and turns back.
+    std::vector<double> edgeMeetings(double a, double b) const;
+    /// The places along [a, b] an overlap is looked at to be cut: even ones, the @p meetings with
+    /// the box's edges, and a place between each two of those.
+    static std::vector<double> clipPlaces(double a, double b, const std::vector<double>& meetings);
+    void splitStretch(double a, double b, const std::vector<double>& meetings, double tolerance);
     double leastSpeedU(double a, double b) const;
     void addStretch(double a, double b, double tolerance);
 };

@@ -10,6 +10,7 @@
 
 #include "Clip.h"
 #include "CurveSurface.h"
+#include "March.h"
 #include "TouchingRule.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
@@ -68,7 +69,10 @@ SurfaceIntersection intersect(std::shared_ptr<const Surface> a, const UvBox& box
         ops.boxA = boxA;
         ops.boxB = boxB;
         ops.tol = tol;
+        ops.cancelled = options.cancelled;
         return solve(ops, options);
+    } catch (const detail::Cancelled&) {
+        out.problem = "cancelled";
     } catch (const std::exception& e) {
         addProblem(out.problem, std::string("the intersection failed: ") + e.what());
     } catch (...) {

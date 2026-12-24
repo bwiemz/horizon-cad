@@ -84,13 +84,22 @@ public:
 
     /// Find the parameter of the closest point on the curve to @p point.
     /// Uses Newton iteration on f(t) = (C(t) - P) . C'(t) = 0, from the two nearest of the
-    /// curve's points at 21 even parameters (closestScan).
+    /// curve's points at 21 even parameters (closestScan); where that finds no point of the curve
+    /// at @p point, the spans that may come nearer are looked at too, as nearestParameter does.
     double closestPoint(const math::Vec3& point, double tol = 1e-8) const;
 
     /// closestPoint for each of @p points, to the last bit: its look along the curve at 21 even
     /// parameters made once for them all.
     std::vector<double> closestPoints(const std::vector<math::Vec3>& points,
                                       double tol = 1e-8) const;
+
+    /// The parameter of the nearest point of the whole curve to @p point, found span by span: a
+    /// span whose control points' box is farther than the nearest point found is passed over (the
+    /// curve lies in their hull, its weights being positive), the others are looked at closely and
+    /// then halved until none of their parts can hold a point nearer by a billionth of the
+    /// distance, or by a ten-billionth of the curve's size. closestPoint finds the same place, to
+    /// its tolerance; this finds it closer.
+    double nearestParameter(const math::Vec3& point) const;
 
     /// How many points closestPoint's first look along the curve takes.
     static constexpr int kClosestScan = 21;
@@ -135,6 +144,14 @@ private:
 
     /// Find the knot span index k such that knots[k] <= t < knots[k+1].
     int findKnotSpan(double t) const;
+
+    /// The parameter of the nearest point of the curve to @p point, or @p best, which is @p least
+    /// from it, where none is nearer.
+    double nearerThan(const math::Vec3& point, double best, double least) const;
+
+    /// Newton's method on (C(t) - P) . C'(t) from @p t, held to [@p tLo, @p tHi].
+    double refineClosest(const math::Vec3& point, double t, double tLo, double tHi,
+                         double tol) const;
 };
 
 }  // namespace hz::geo

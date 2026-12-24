@@ -278,6 +278,21 @@ void expectOnBoth(const SurfaceIntersection& r, const Surface& a, const UvBox& b
                 << where << " does not end at its point";
         }
     }
+    // No stretch is there twice, as two branches or as part of a longer one. (Two may touch at a
+    // place: not at two.)
+    for (std::size_t k = 0; k < r.branches.size(); ++k) {
+        const Branch& br = r.branches[k];
+        for (std::size_t j = 0; j < r.branches.size(); ++j) {
+            const Branch& other = r.branches[j];
+            if (j == k || other.contact != br.contact) continue;
+            const Course course(other);
+            const double least = br.tolerance + other.tolerance;
+            EXPECT_FALSE(
+                course.distance(br.curve->evaluate(br.t0 + 0.4 * (br.t1 - br.t0))) <= least &&
+                course.distance(br.curve->evaluate(br.t0 + 0.5 * (br.t1 - br.t0))) <= least)
+                << "branch " << k << " runs along branch " << j;
+        }
+    }
     for (std::size_t k = 0; k < r.points.size(); ++k) {
         const auto& p = r.points[k];
         const std::string where = "point " + std::to_string(k);

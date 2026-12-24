@@ -97,6 +97,9 @@ struct Wire {
 struct Face {
     uint32_t id = 0;
     TopologyID topoId;
+    /// The names of the faces that became part of this one because they were flush with it: what
+    /// was called one of them is found here (model::findFace).
+    std::vector<TopologyID> alsoNamed;
     Wire* outerLoop = nullptr;
     std::vector<Wire*> innerLoops;
     Shell* shell = nullptr;

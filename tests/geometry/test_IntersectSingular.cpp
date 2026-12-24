@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -225,6 +227,470 @@ TEST(IntersectSingular, APlaneOverATorussSaddle) {
         double length = 0.0;
         for (const Branch& b : circles.branches) length += lengthOf(b);
         EXPECT_NEAR(length, 2.0 * kTwoPi * 5.0, 2e-3);  // two circles of the major radius
+    }
+}
+
+TEST(IntersectSingular, TubesTouchingWhereTheyChangeSides) {
+    // Two tubes with a circle in common touch all along it, and part from it by their bends across
+    // it: the one is outside the other on one side of the circle's plane line and inside on the
+    // other. Where that changes a branch runs through the circle, at the two places where neither
+    // tube bends across it: straight above and below the tubes' middle.
+    const Vec3 x{1, 0, 0};
+    const Vec3 y{0, 1, 0};
+    const Vec3 z{0, 0, 1};
+    const auto ring = [](const Vec3& o, const Vec3& axis, const Vec3& start, double major) {
+        return torus(Frame::fromAxis(o, axis, start), major, 1.0);
+    };
+    const auto part = [](Face f, double from, double to) {
+        f.box.u = {from, to};
+        return f;
+    };
+    const auto pipe = [](const Vec3& o, const Vec3& axis, const Vec3& start, double length) {
+        return Face{std::make_shared<Cylinder>(Frame::fromAxis(o, axis, start), 1.0),
+                    {{0.0, kTwoPi}, {0.0, length}}};
+    };
+    struct Pair {
+        const char* name;
+        Face a, b;
+        Vec3 middle, off;  ///< the circle's middle, and from it to the places
+    };
+    const double half = std::sqrt(0.5);
+    const std::vector<Pair> pairs = {
+        // Seen as one surface over a small region about each place.
+        {"equal rings square to one another",
+         ring({0, 4, 2}, z * -1.0, x * -1.0, 2),
+         ring({2, 4, 4}, x, z, 2),
+         {2, 4, 2},
+         (x - z) * half},
+        {"the two halves of an S, whole",
+         ring({0, 0, 0}, z, x * -1.0, 5),
+         ring({10, 0, 0}, z, x, 5),
+         {5, 0, 0},
+         z},
+        {"the same, their seams turned",
+         ring({0, 4, 2}, z, (x + y) * half, 2),
+         ring({2, 4, 4}, x, (y + z) * half, 2),
+         {2, 4, 2},
+         (x - z) * half},
+        {"a ring and a pipe",
+         ring({0, 0, 0}, z, x * -1.0, 5),
+         pipe({5, -3, 0}, y, x, 6),
+         {5, 0, 0},
+         z},
+        {"their seams on the places",
+         ring({0, 0, 0}, z, x, 5),
+         pipe({5, -3, 0}, y, z, 6),
+         {5, 0, 0},
+         z},
+        {"an elbow that runs into its pipe",
+         part(ring({0, 0, 0}, z, y * -1.0, 5), 0.8, 1.9),
+         pipe({5, -1, 0}, y, x, 4),
+         {5, 0, 0},
+         z},
+        {"a ring in a wider one",
+         ring({0, 0, 0}, z, x * -1.0, 5),
+         ring({2, 0, 0}, z, x * -1.0, 3),
+         {5, 0, 0},
+         z},
+    };
+    for (const Pair& p : pairs) {
+        for (const bool nurbs : {false, true}) {
+            SCOPED_TRACE(std::string(p.name) + (nurbs ? ", as NURBS" : ""));
+            const SurfaceIntersection r = nurbs ? run(asNurbs(p.a), asNurbs(p.b)) : run(p.a, p.b);
+            EXPECT_TRUE(r.overlaps.empty());
+            ASSERT_EQ(r.points.size(), 2u);
+            double touching = 0.0;
+            std::vector<int> crossings(2, 0);
+            std::vector<int> touchings(2, 0);
+            for (const Branch& b : r.branches) {
+                const bool touches = b.contact == Contact::Touching;
+                if (touches) touching += lengthOf(b);
+                for (const int end : {b.startPoint, b.endPoint}) {
+                    if (end >= 0)
+                        ++(touches ? touchings : crossings)[static_cast<std::size_t>(end)];
+                }
+                // None runs through a place.
+                for (const double f : {0.25, 0.5, 0.75}) {
+                    for (const auto& at : r.points) {
+                        EXPECT_GT((along(b, f) - at.point).length(), 1e-3);
+                    }
+                }
+            }
+            EXPECT_NEAR(touching, kTwoPi, 1e-4);
+            // They leave the places the way they go on: there is no kink next to one.
+            for (const Branch& b : r.branches) {
+                const double run = b.t1 - b.t0;
+                for (const auto& [end, beside] :
+                     {std::pair{b.t0, b.t0 + 0.001 * run}, std::pair{b.t1, b.t1 - 0.001 * run}}) {
+                    const Vec3 there = b.curve->derivatives(end).d1.normalized();
+                    EXPECT_GT(there.dot(b.curve->derivatives(beside).d1.normalized()), 0.999);
+                }
+            }
+            EXPECT_EQ(crossings, (std::vector<int>{2, 2}));
+            EXPECT_EQ(touchings, (std::vector<int>{2, 2}));
+            for (const double side : {-1.0, 1.0}) {
+                const Vec3 at = p.middle + p.off * side;
+                EXPECT_LE(
+                    std::min((r.points[0].point - at).length(), (r.points[1].point - at).length()),
+                    1e-6);
+            }
+        }
+    }
+}
+
+TEST(IntersectSingular, ATouchingThatChangesSidesAslant) {
+    // z = y^2 (x + y) touches the plane along y = 0, above it for x > 0 and below for x < 0; the
+    // branch through where that changes is x = -y, at half a right angle to it.
+    const Face patch = graph([](double x, double y) { return y * y * (x + y); }, {-1, 1}, {-1, 1});
+    const Face flat{std::make_shared<Plane>(Frame::fromAxis({0, 0, 0}, {0, 0, 1}, {1, 0, 0})),
+                    {{-2.0, 2.0}, {-2.0, 2.0}}};
+    for (const bool swapped : {false, true}) {
+        SCOPED_TRACE(swapped);
+        const SurfaceIntersection r = swapped ? run(flat, patch) : run(patch, flat);
+        ASSERT_EQ(r.points.size(), 1u);
+        EXPECT_LE(r.points[0].point.length(), 1e-9);
+        ASSERT_EQ(r.branches.size(), 4u);
+        for (const Branch& b : r.branches) {
+            const Vec3 middle = along(b, 0.5);
+            const bool starts = b.startPoint == 0;
+            EXPECT_NE(starts, b.endPoint == 0);
+            const Vec3 way = b.curve->derivatives(starts ? b.t0 : b.t1).d1.normalized();
+            if (b.contact == Contact::Touching) {
+                EXPECT_NEAR(lengthOf(b), 1.0, 1e-6);
+                EXPECT_NEAR(middle.y, 0.0, 1e-6);
+                EXPECT_NEAR(std::abs(way.x), 1.0, 1e-6);
+            } else {
+                EXPECT_NEAR(lengthOf(b), std::sqrt(2.0), 1e-6);
+                EXPECT_NEAR(middle.x + middle.y, 0.0, 1e-6);
+                EXPECT_NEAR(way.x + way.y, 0.0, 1e-4);
+            }
+        }
+    }
+}
+
+/// Two tubes through one circle, a ring and another or a pipe, bent and turned at random by
+/// @p seed, their circles @p apart. @p radius is the tubes'.
+std::pair<Face, Face> tubesThroughOneCircle(unsigned seed, double apart, double& radius) {
+    std::mt19937 random(seed);
+    const Uniform unit(0.0, 1.0);
+    const auto between = [&](double lo, double hi) { return lo + (hi - lo) * unit(random); };
+    const auto direction = [&] {
+        const double z = between(-1.0, 1.0);
+        const double turn = between(0.0, kTwoPi);
+        const double rho = std::sqrt(1.0 - z * z);
+        return Vec3{rho * std::cos(turn), rho * std::sin(turn), z};
+    };
+    const double r = radius = between(0.4, 2.5);
+    const Vec3 along = direction();
+    // One draw to a statement: the order of a call's arguments is the compiler's.
+    const Vec3 hint = direction();
+    const Vec3 out = direction();
+    const Frame circle = Frame::fromAxis(out * between(0.0, 5.0), along, hint);
+    const auto toward = [&](double way) {
+        return circle.x * std::cos(way) + circle.y * std::sin(way);
+    };
+    const auto ring = [&](const Vec3& middle) {
+        const double major = r * between(1.3, 6.0);
+        const Vec3 to = toward(between(0.0, kTwoPi));
+        const double seam = between(0.0, kTwoPi);
+        return torus(Frame::fromAxis(middle + to * major, along.cross(to),
+                                     to * std::cos(seam) + along * std::sin(seam)),
+                     major, r);
+    };
+    const Face a = ring(circle.origin);
+    const Vec3 middle = circle.origin + direction() * apart;
+    if (unit(random) < 0.6) return {a, ring(middle)};
+    const double length = r * between(1.0, 5.0);
+    const Vec3 end = middle - along * (length * between(0.2, 0.8));
+    const Vec3 seam = toward(between(0.0, kTwoPi));
+    return {a,
+            {std::make_shared<Cylinder>(Frame::fromAxis(end, along, seam), r),
+             {{0.0, kTwoPi}, {0.0, length}}}};
+}
+
+TEST(IntersectSingular, TubesThroughOneCircleAnyWay) {
+    // Each of these was once refused, or had a piece of the circle twice.
+    const auto expectTwoPlaces = [](unsigned seed, double apart) {
+        SCOPED_TRACE("seed " + std::to_string(seed) + ", apart " + std::to_string(apart * 1e10) +
+                     "e-10");
+        double r = 0.0;
+        const auto [a, b] = tubesThroughOneCircle(seed, apart, r);
+        const SurfaceIntersection q = run(a, b);
+        EXPECT_EQ(q.points.size(), 2u);
+        EXPECT_TRUE(q.overlaps.empty());
+        double touching = 0.0;
+        for (const Branch& br : q.branches) {
+            if (br.contact == Contact::Touching) touching += lengthOf(br);
+        }
+        EXPECT_NEAR(touching, kTwoPi * r, 1e-3 * r);
+    };
+    for (const unsigned seed : {6u, 17u, 20u, 26u, 40u, 71u, 95u, 238u}) expectTwoPlaces(seed, 0.0);
+    // Placed parts' circles are apart by rounding, or by a little more.
+    for (const unsigned seed : {1u, 2u}) expectTwoPlaces(seed, 1e-12);
+    for (const unsigned seed : {3u, 4u, 5u, 9u}) expectTwoPlaces(seed, 1e-10);
+}
+
+/// The frame with this origin, axis and start in @p f's coordinates, the origin in units.
+Frame within(const Frame& f, double unit, const Vec3& o, const Vec3& axis, const Vec3& start) {
+    const auto turned = [&](const Vec3& v) { return f.x * v.x + f.y * v.y + f.z * v.z; };
+    return Frame::fromAxis(f.origin + turned(o) * unit, turned(axis), turned(start));
+}
+
+TEST(IntersectSingular, EachCurveIsFoundOnce) {
+    // Where a curve is found at a place it touches an edge of the parameters at, or leaves a point
+    // the way another does, it is followed from there once.
+    const Vec3 x{1, 0, 0};
+    const Vec3 y{0, 1, 0};
+    const Vec3 z{0, 0, 1};
+    const double steep = std::atan(1.0);
+    struct Pair {
+        const char* name;
+        std::function<Face(const Frame&, double)> a, b;
+        std::size_t branches;
+    };
+    // Each in the placed frame's coordinates, lengths in units.
+    const auto ring = [&](const Vec3& o, const Vec3& axis, const Vec3& start, double major,
+                          double minor) {
+        return [=](const Frame& f, double unit) {
+            return torus(within(f, unit, o, axis, start), major * unit, minor * unit);
+        };
+    };
+    const auto flat = [&](const Vec3& o, const Vec3& axis, const Vec3& start, double half) {
+        return [=](const Frame& f, double unit) {
+            return plane(within(f, unit, o, axis, start), half * unit);
+        };
+    };
+    const auto pipe = [&](const Vec3& o, const Vec3& axis, const Vec3& start, double r, double h) {
+        return [=](const Frame& f, double unit) {
+            return Face{std::make_shared<Cylinder>(within(f, unit, o, axis, start), r * unit),
+                        {{0.0, kTwoPi}, {0.0, h * unit}}};
+        };
+    };
+    const auto funnel = [&](const Vec3& o, const Vec3& axis, const Vec3& start) {
+        return [=](const Frame& f, double unit) {
+            return cone(within(f, unit, o, axis, start), unit, steep, 0.0, unit);
+        };
+    };
+    const std::vector<Pair> pairs = {
+        {"a plane over a ring's middle circle, its seam where the curve is level with it",
+         flat({3, 3, 0}, y, x, 5), ring({4, 1, 4}, z * -1.0, y * -1.0, 2, 1), 2},
+        {"the same, cut off by the plane's edge", flat({1, 2, 4}, z, x, 4),
+         ring({4, 4, 2}, x, y * -1.0, 2, 1), 2},
+        {"a pipe whose end touches a ring's circle where two curves leave it",
+         pipe({2, 3, 0}, x, z * -1.0, 1, 4), ring({2, 0, 1}, z * -1.0, x, 3, 2), 2},
+        {"a curve that touches a pipe's end on a ring's seam", pipe({2, 1, 4}, y, x * -1.0, 2, 3),
+         ring({2, 4, 2}, z * -1.0, y, 2, 1), 2},
+        {"a curve that touches a cone's end on a ring's seam",
+         ring({2, 4, 4}, x * -1.0, y * -1.0, 3, 1), funnel({0, 1, 4}, z * -1.0, y * -1.0), 1},
+        {"the same, one curve all the way round the cone", ring({1, 2, 2}, y, z * -1.0, 2, 1),
+         funnel({1, 2, 4}, y, x * -1.0), 1},
+    };
+    // Which way rounding falls is the placement's.
+    Placing place(29);
+    for (const double unit : {1.0, 1e-3, 1e4}) {
+        const ModelTolerance tol{1.3e-6 * unit};
+        for (int i = 0; i < 12; ++i) {
+            const Frame f = place.frame(5.0 * unit);
+            for (const Pair& p : pairs) {
+                SCOPED_TRACE(std::string(p.name) + ", unit " + std::to_string(unit) +
+                             ", placement " + std::to_string(i));
+                const Face a = p.a(f, unit);
+                const Face b = p.b(f, unit);
+                const SurfaceIntersection r = intersect(a.s, a.box, b.s, b.box, tol, general());
+                expectSound(r, *a.s, a.box, *b.s, b.box, tol.linear);
+                EXPECT_EQ(r.branches.size(), p.branches);
+            }
+        }
+    }
+}
+
+/// What a pipe's wall and a ring that touch at a point two curves run through the same way have in
+/// common, the pipe's end @p end units along it from the point. They part by their bends alone, as
+/// the square of the distance.
+struct Tacnode {
+    Face pipe, ring;
+    SurfaceIntersection found;
+};
+
+Tacnode tacnode(const Frame& f, double unit, double end, const Vec3& pipeSeam, const Vec3& ringSeam,
+                const ModelTolerance& tol) {
+    Tacnode t;
+    t.pipe = {std::make_shared<Cylinder>(within(f, unit, {2, 3, 0}, {1, 0, 0}, pipeSeam), unit),
+              {{0.0, kTwoPi}, {end * unit, 4.0 * unit}}};
+    t.ring = torus(within(f, unit, {2, 0, 1}, {0, 0, -1}, ringSeam), 3.0 * unit, 2.0 * unit);
+    t.found = intersect(t.pipe.s, t.pipe.box, t.ring.s, t.ring.box, tol, general());
+    return t;
+}
+
+/// The two are there all the way, each once, and end at the point in pairs if they do.
+void expectTwoCurves(const Tacnode& t, double unit, double end, const ModelTolerance& tol) {
+    const SurfaceIntersection& r = t.found;
+    expectSound(r, *t.pipe.s, t.pipe.box, *t.ring.s, t.ring.box, tol.linear);
+    EXPECT_LE(r.points.size(), 1u);
+    int ends = 0;
+    for (const Branch& b : r.branches) ends += (b.startPoint >= 0) + (b.endPoint >= 0);
+    if (!r.points.empty()) {
+        EXPECT_EQ(ends, r.points[0].onA.y > end * unit + tol.linear ? 4 : 2);
+    }
+    // Each passes every place along the pipe once.
+    std::vector<double> places;
+    for (const double at : {-1.5, -0.2, -5e-3, -2e-4, 3e-4, 6e-3, 0.3, 1.0, 2.2, 3.7}) {
+        if (at > end) places.push_back(at * unit);
+    }
+    std::vector<int> passed(places.size(), 0);
+    for (const Branch& b : r.branches) {
+        constexpr int kSteps = 200;
+        const auto along = [&](int i) {
+            const double f = static_cast<double>(i) / kSteps;
+            return b.onA.curve->evaluate(b.onA.start + (b.onA.end - b.onA.start) * f).y;
+        };
+        double before = along(0);
+        for (int i = 1; i <= kSteps; ++i) {
+            const double after = along(i);
+            for (std::size_t k = 0; k < places.size(); ++k) {
+                passed[k] += (before < places[k]) != (after < places[k]) ? 1 : 0;
+            }
+            before = after;
+        }
+    }
+    for (std::size_t k = 0; k < places.size(); ++k) {
+        EXPECT_EQ(passed[k], 2) << "at " << places[k];
+    }
+}
+
+TEST(IntersectSingular, TwoCurvesThatTouchAtAPoint) {
+    // Over a thousandth of the size to either side of the point rounding hides how the surfaces
+    // stand to one another, and with it where the point is. The pipe's end or a seam may be there.
+    const Vec3 x{1, 0, 0};
+    const Vec3 y{0, 1, 0};
+    const Vec3 down{0, 0, -1};
+    struct Seams {
+        const char* name;
+        Vec3 pipe, ring;
+    };
+    const std::array<Seams, 3> seams = {{{"the pipe's seam along them", down, x},
+                                         {"no seam by them", y, x},
+                                         {"the ring's seam across them", down, y}}};
+    const auto check = [&](unsigned seed, double unit, double end, const Seams& s,
+                           bool may = false) {
+        SCOPED_TRACE("seed " + std::to_string(seed) + ", unit " + std::to_string(unit) +
+                     ", end at " + std::to_string(end * 1e6) + "e-6, " + s.name);
+        const ModelTolerance tol{1.3e-6 * unit};
+        const Frame f = Placing(seed).frame(5.0 * unit);
+        const Tacnode t = tacnode(f, unit, end, s.pipe, s.ring, tol);
+        if (may && !t.found.problem.empty()) {
+            EXPECT_NE(t.found.problem.find("cannot be"), std::string::npos) << t.found.problem;
+            return;
+        }
+        expectTwoCurves(t, unit, end, tol);
+    };
+    // Each of these once had a curve twice, or one cut short, or a bit past the pipe's end.
+    for (const unsigned seed : {10u, 44u, 1030u, 1489u, 2332u}) check(seed, 1.0, 0.0, seams[0]);
+    check(57, 1.0, -2.0, seams[2]);  // the point a little off the seam, for all one can tell
+    for (unsigned seed = 1; seed <= 6; ++seed) {
+        const double unit = std::array{1.0, 1e-3, 1e4}[seed % 3];
+        for (const double end : {-2.0, -1e-3, -1e-5, -3e-6, 0.0, 3e-6, 1e-4, 1e-3, 0.01}) {
+            for (const Seams& s : {seams[0], seams[1]}) check(seed, unit, end, s);
+        }
+        for (const double end : {-2.0, 0.0}) check(seed, unit, end, seams[2]);
+        // The end so near that the two are hardly apart there: right, or refused.
+        for (const double end : {-0.01, -3e-3}) {
+            for (const Seams& s : {seams[0], seams[1]}) check(seed, unit, end, s, true);
+        }
+    }
+}
+
+TEST(IntersectSingular, TwoCurvesThatTouchByAnEdgeOfATightModel) {
+    // At a tolerance their own bends clear within that stretch, an edge beside the point parts them
+    // or not, by which side of it the point is on.
+    const ModelTolerance tol{1e-7};
+    for (const unsigned seed : {1u, 2u, 3u, 4u, 11u, 57u}) {
+        SCOPED_TRACE("seed " + std::to_string(seed));
+        for (const double end : {-2.0, -3e-3, 0.0, 1e-3}) {
+            SCOPED_TRACE("end at " + std::to_string(end * 1e6) + "e-6");
+            const Tacnode t =
+                tacnode(Placing(seed).frame(5.0), 1.0, end, {0, 0, -1}, {1, 0, 0}, tol);
+            expectTwoCurves(t, 1.0, end, tol);
+            EXPECT_EQ(t.found.points.size(), end > 0.0 ? 0u : 1u);
+        }
+    }
+}
+
+TEST(IntersectSingular, CurvesThatCrossAtASmallAngle) {
+    for (const double lean : {0.3, 0.03, 9e-3, 3e-3, 1e-3}) {
+        SCOPED_TRACE(lean);
+        const auto height = [&](double x, double y) { return y * y - lean * lean * x * x; };
+        const Face ground = plane(Frame{});
+        // Whole, and halved across them at the point.
+        for (const bool half : {false, true}) {
+            SCOPED_TRACE(half);
+            const Face patch = graph(height, {half ? 0.0 : -1.0, 1.0}, {-0.5, 0.4});
+            const SurfaceIntersection r = run(patch, ground);
+            ASSERT_EQ(r.points.size(), 1u);
+            EXPECT_LE(r.points[0].point.length(), 1e-6);
+            EXPECT_EQ(r.branches.size(), half ? 2u : 4u);
+            for (const Branch& b : r.branches) {
+                EXPECT_NE(b.startPoint == 0, b.endPoint == 0);
+                EXPECT_NEAR(lengthOf(b), std::sqrt(1.0 + lean * lean), 1e-6);
+            }
+        }
+    }
+}
+
+TEST(IntersectSingular, ACuspIsNoCrossing) {
+    // Two curves come to a cusp and end there: beyond it there is nothing. On these patches the
+    // spine between them has a place at it, where they are as one.
+    struct Patch {
+        double back, side;
+    };
+    int refused = 0;
+    for (const Patch& p :
+         {Patch{0.205, 0.75}, {0.28, 0.75}, {0.32, 0.75}, {0.14, 0.9}, {0.305, 0.9}}) {
+        for (const double way : {1.0, -1.0}) {
+            SCOPED_TRACE(std::to_string(p.back) + ", " + std::to_string(way));
+            const Interval along = way > 0.0 ? Interval{-p.back, 1.0} : Interval{-1.0, p.back};
+            const auto height = [&](double x, double y) { return y * y - way * 0.5 * x * x * x; };
+            const Face patch = graph(height, along, {-p.side, 0.9});
+            const Face ground = plane(Frame{});
+            const SurfaceIntersection r =
+                intersect(patch.s, patch.box, ground.s, ground.box, ModelTolerance{}, general());
+            // Which way rounding falls it cannot always be followed to.
+            if (r.problem.starts_with("a branch cannot be followed")) {
+                ++refused;
+                continue;
+            }
+            expectSound(r, *patch.s, patch.box, *ground.s, ground.box, ModelTolerance{}.linear);
+            ASSERT_EQ(r.points.size(), 1u);
+            EXPECT_NEAR(r.points[0].point.x, 0.0, 1e-3);
+            EXPECT_EQ(r.branches.size(), 2u);
+            for (const Branch& b : r.branches) {
+                EXPECT_NE(b.startPoint == 0, b.endPoint == 0);
+                EXPECT_NEAR(b.curve->evaluate(b.startPoint == 0 ? b.t1 : b.t0).x, way, 1e-6);
+            }
+        }
+    }
+    EXPECT_LE(refused, 2);
+}
+
+TEST(IntersectSingular, TwoCurvesBetweenTheSameTwoPoints) {
+    // A patch over a plane that is nought along a line and along a shallow bend across it: the two
+    // cross twice, and each of the short stretches between is one step.
+    for (const double half : {0.3, 0.1, 0.03}) {
+        SCOPED_TRACE(half);
+        const Face patch =
+            graph([&](double x, double y) { return y * (y - 0.5 * (x * x - half * half)); },
+                  {-1, 1}, {-1, 1});
+        const Face ground = plane(Frame{});
+        const SurfaceIntersection r = run(patch, ground);
+        EXPECT_EQ(r.points.size(), 2u);
+        EXPECT_EQ(r.branches.size(), 6u);
+        int between = 0;
+        for (const Branch& b : r.branches) {
+            if (b.startPoint < 0 || b.endPoint < 0) continue;
+            ++between;
+            EXPECT_NE(b.startPoint, b.endPoint);
+        }
+        EXPECT_EQ(between, 2);
     }
 }
 

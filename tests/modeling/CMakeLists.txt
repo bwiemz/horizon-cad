@@ -3,6 +3,7 @@ add_executable(hz_modeling_tests
     test_ExactPrimitives.cpp
     test_ExactExtrude.cpp
     test_ExactRevolve.cpp
+    test_ExactLoopGeometry.cpp
     test_ExactValidator.cpp
     test_SeamInsertion.cpp
     test_TrimmedFaceMesher.cpp
@@ -36,6 +37,18 @@ add_executable(hz_modeling_tests
     test_IdealMassProperties.cpp
     test_ExactMass.cpp
     test_ExactTransform.cpp
+    test_ExactBoolean.cpp
+    test_ExactBooleanBench.cpp
+    test_ExactBooleanChains.cpp
+    test_ExactBooleanCoincident.cpp
+    test_ExactBooleanProbe.cpp
+    test_ExactBooleanRobust.cpp
+    test_ExactBooleanScenarios.cpp
+    test_ExactBooleanImprint.cpp
+    test_ExactBooleanOperands.cpp
+    test_ExactBooleanPoles.cpp
+    test_ExactBooleanSection.cpp
+    test_ExactBooleanSplit.cpp
     test_FacetExact.cpp
     test_Measure.cpp
     test_DrawingProjection.cpp
@@ -60,11 +73,13 @@ target_link_libraries(hz_modeling_tests
         GTest::gtest_main
 )
 
-# The mesher's internal edge sampler, for a test of the tolerance it lays loops out with; and the
-# STEP text the reader's tests write, for exact mass of solids as read.
+# The mesher's internal edge sampler, for a test of the tolerance it lays loops out with; the
+# validator's geometry of loops; and the STEP text the reader's tests write, for exact mass of
+# solids as read.
 target_include_directories(hz_modeling_tests
     PRIVATE
         ${CMAKE_SOURCE_DIR}/src/modeling/src
+        ${CMAKE_SOURCE_DIR}/src/topology/src
         ${CMAKE_SOURCE_DIR}/tests/fileio
 )
 

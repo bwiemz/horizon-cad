@@ -274,11 +274,11 @@ private:
     /// surface) where the run has no extremum inside the range (the separation's slope at the end
     /// says so), or where the end is nearer the surface than the extremum by more than the
     /// rounding; else the touching an inner run's is (touchingAt): the extremum (of the nodes
-    /// @p among names, or from the end), polished in (@p lo, @p hi), where it can be placed, else
-    /// the centre in space of the run's stretch in the band, [@p inA, @p inB], which the range's
-    /// end bounds on its side (bandCentre).
+    /// @p among names, or from the end), polished within the run's stretch in the band, [@p inA,
+    /// @p inB], which the range's end bounds on its side, where it can be placed, else the centre
+    /// of that stretch in space (bandCentre).
     Raw endRun(const std::vector<Node>& nodes, std::size_t from, std::size_t to, std::size_t end,
-               double side, Among among, double lo, double hi, double inA, double inB) const;
+               double side, Among among, double inA, double inB) const;
     /// A closed turn's run across its range's two ends, the inner run it is: the nodes from the
     /// deep node before it to the deep node after it (from @p lastDeep - 1 up to the range's end
     /// t1, all a period back and t1 itself left out; then from t0, which is t1's point, to
@@ -306,9 +306,10 @@ private:
     double extremumOf(const std::vector<Node>& nodes, std::size_t from, std::size_t to, double side,
                       Among among) const;
     /// The touching point of the run between the deep nodes @p a and @p b (both paths'): the
-    /// extremum of the nodes @p among names (extremumOf), polished to the separation's own, where
-    /// it can be placed (placeable); else the centre in space of the run's stretch in the band,
-    /// from @p inA to @p inB (bandCentre: the same point however the curve is parametrised).
+    /// extremum of the nodes @p among names (extremumOf), polished to the separation's own within
+    /// the run's stretch in the band, from @p inA to @p inB, where it can be placed (placeable);
+    /// else the centre of that stretch in space (bandCentre: the same point however the curve is
+    /// parametrised).
     double touchingAt(const std::vector<Node>& nodes, std::size_t a, std::size_t b, double side,
                       Among among, double inA, double inB) const;
 

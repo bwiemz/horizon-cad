@@ -29,6 +29,8 @@
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/IntersectionCurve.h"
+#include "horizon/geometry/curves/Line2D.h"
+#include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
@@ -39,8 +41,8 @@
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/Faceting.h"
-#include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/SeamInsertion.h"
@@ -4279,25 +4281,6 @@ bool parseText(StepParser& parser, const std::atomic<bool>* cancelled) {
 // The exact form (exact kernel, stage 2)
 // ===========================================================================
 
-/// A pcurve moved a whole period along its surface: a seam's other side.
-class ShiftedCurve2D final : public geo::Curve2D {
-public:
-    ShiftedCurve2D(std::shared_ptr<const geo::Curve2D> base, const math::Vec2& shift)
-        : m_base(std::move(base)), m_shift(shift) {}
-
-    math::Vec2 evaluate(double t) const override { return m_base->evaluate(t) + m_shift; }
-    math::Vec2 derivative(double t, int order) const override {
-        return m_base->derivative(t, order);
-    }
-    double tMin() const override { return m_base->tMin(); }
-    double tMax() const override { return m_base->tMax(); }
-    bool isClosed() const override { return m_base->isClosed(); }
-
-private:
-    std::shared_ptr<const geo::Curve2D> m_base;
-    math::Vec2 m_shift;
-};
-
 /// Where in its file @p id names, for a report: "face #27", "the seam of face #27" (one the
 /// reader made) or "edge #18". Empty for another name.
 std::string fileEntity(const topo::TopologyID& id) {
@@ -4339,14 +4322,13 @@ std::vector<topo::HalfEdge*> ringOf(const topo::Wire& wire, std::size_t limit) {
 /// What the exact validator says of a loop that closes only after winding round its surface.
 constexpr const char* kWindsRound = "loop closes only after winding round the surface";
 
-/// The signed area in (u, v) of the loop @p ring of a face on @p s, unwrapped as the exact
-/// validator unwraps it (with @p sense, its runs round a pole laid as that sense says, where the
-/// loop leaves them free); nullopt where it cannot be (a loop that winds round the surface). An
-/// area within rounding of none (the box round the loop's samples times 1e-12) is 0: it says
-/// nothing of which way the loop runs.
-std::optional<double> loopArea(const std::vector<topo::HalfEdge*>& ring, const geo::Surface& s,
-                               const math::ModelTolerance& tolerance,
-                               topo::LoopSense sense = topo::LoopSense::Either) {
+/// The loop @p ring of a face on @p s in (u, v), unwrapped as the exact validator unwraps it (with
+/// @p sense, its runs round a pole laid as that sense says, where the loop leaves them free);
+/// nullopt where it cannot be (a loop that winds round the surface).
+std::optional<topo::LoopPolygon> laidOut(const std::vector<topo::HalfEdge*>& ring,
+                                         const geo::Surface& s,
+                                         const math::ModelTolerance& tolerance,
+                                         topo::LoopSense sense = topo::LoopSense::Either) {
     const std::vector<const topo::HalfEdge*> walk(ring.begin(), ring.end());
     std::vector<double> allowances;
     allowances.reserve(walk.size());
@@ -4356,14 +4338,16 @@ std::optional<double> loopArea(const std::vector<topo::HalfEdge*>& ring, const g
                                           topo::vPeriod(s), allowances, poly, sense)) {
         return std::nullopt;
     }
-    math::Vec2 lo = poly.front().a;
-    math::Vec2 hi = lo;
-    for (const topo::LoopSegment& seg : poly) {
-        lo = {std::min(lo.x, seg.a.x), std::min(lo.y, seg.a.y)};
-        hi = {std::max(hi.x, seg.a.x), std::max(hi.y, seg.a.y)};
-    }
-    const double area = topo::signedArea(poly);
-    return std::abs(area) <= 1e-12 * (hi.x - lo.x) * (hi.y - lo.y) ? 0.0 : area;
+    return poly;
+}
+
+/// Which way that loop runs (topo::loopTurn); nullopt where it cannot be laid out.
+std::optional<int> loopTurn(const std::vector<topo::HalfEdge*>& ring, const geo::Surface& s,
+                            const math::ModelTolerance& tolerance,
+                            topo::LoopSense sense = topo::LoopSense::Either) {
+    const auto poly = laidOut(ring, s, tolerance, sense);
+    if (!poly) return std::nullopt;
+    return topo::loopTurn(*poly, topo::uPeriod(s), topo::vPeriod(s));
 }
 
 /// Points along the edge of @p s's domain where u (@p alongV false) or v (true) is @p at: 17 of
@@ -4442,7 +4426,9 @@ bool loopsDetermineRegion(const geo::Surface& s, double near) {
 /// A loop that runs round a pole between two pcurves without a seam (a lune between two
 /// meridians) does not fix its region: which way round the pole it runs is the file's sense's,
 /// not the window its next pcurve is written in, so its area is taken again with its runs laid
-/// as that sense says (topo::unwrapLoop) before the face is refused.
+/// as that sense says (topo::unwrapLoop) before the face is refused. So is that of a loop that
+/// uses a seam: one that comes to a pole more than once (a hole that touches it) runs either way
+/// as its runs there are laid, and its file's sense says which.
 ///
 /// An outer loop with no seam that closes only after winding round the surface (a band) says so
 /// in the validator's words, kWindsRound, and leaves the face as it was: finishExact gives it its
@@ -4455,27 +4441,159 @@ std::string faceSense(topo::Face& face, const math::ModelTolerance& tolerance, s
     const bool seamed = std::any_of(ring.begin(), ring.end(), [&face](const topo::HalfEdge* h) {
         return h->twin != nullptr && h->twin->face == &face;
     });
-    const auto area = loopArea(ring, *face.exactSurface, tolerance);
-    if (!area) {
+    const auto turn = loopTurn(ring, *face.exactSurface, tolerance);
+    if (!turn) {
         // A seamed loop that does not close yet may once its seam is laid out a period over
         // (both sides of a seam share one window, and a join at a pole shifts nothing): that is
         // layOutSeams's to try, and the validator's to judge. Only a loop with no seam is a band.
         return seamed || ring.empty() ? std::string() : std::string(kWindsRound);
     }
-    if (!std::isfinite(*area) || *area == 0.0) return {};
-    const bool loopsSayReversed = *area < 0.0;
+    if (*turn == 0) return {};
+    const bool loopsSayReversed = *turn < 0;
+    if (loopsSayReversed == face.reversed) return {};
+    const auto laid =
+        loopTurn(ring, *face.exactSurface, tolerance,
+                 face.reversed ? topo::LoopSense::Clockwise : topo::LoopSense::CounterClockwise);
+    if (laid && *laid == (face.reversed ? -1 : 1)) return {};
     if (seamed || loopsDetermineRegion(*face.exactSurface, near)) {
         face.reversed = loopsSayReversed;
         return {};
     }
-    if (loopsSayReversed == face.reversed) return {};
-    const auto laid =
-        loopArea(ring, *face.exactSurface, tolerance,
-                 face.reversed ? topo::LoopSense::Clockwise : topo::LoopSense::CounterClockwise);
-    if (laid && std::isfinite(*laid) && *laid != 0.0 && (*laid < 0.0) == face.reversed) return {};
     return "its loops run against its same_sense: either the face is the surface outside its "
            "loop (it holds a pole or wraps the surface), which this stage cannot represent, or "
            "the file's same_sense is wrong";
+}
+
+/// Where @p s comes to a point (a pole, an apex) within @p near of @p at, whose place there is
+/// @p uv: that place moved to it; nothing where it comes to none. @p resolution is how small a
+/// point is.
+std::optional<math::Vec2> pointNear(const geo::Surface& s, const math::Vec2& uv, const Vec3& at,
+                                    double near, double resolution) {
+    for (const bool alongU : {true, false}) {
+        // Only what goes round can close to a point.
+        if ((alongU ? topo::uPeriod(s) : topo::vPeriod(s)) == 0.0) continue;
+        for (const bool up : {true, false}) {
+            const auto line = topo::pointBeyond(s, alongU, up, uv, resolution);
+            if (!line) continue;
+            const math::Vec2 there = alongU ? math::Vec2(uv.x, *line) : math::Vec2(*line, uv.y);
+            if ((s.evaluate(there.x, there.y) - at).length() <= near) return there;
+        }
+    }
+    return std::nullopt;
+}
+
+/// @p course, which runs from @p from to @p to, with its first end (@p first) or its last moved to
+/// @p uv, and its ends then its own (tMin, tMax, or the other way round); null for a kind whose end
+/// cannot be moved by itself.
+std::shared_ptr<const geo::Curve2D> withEndAt(const geo::Curve2D& course, double from, double to,
+                                              bool first, const math::Vec2& uv) {
+    if (dynamic_cast<const geo::Line2D*>(&course) != nullptr) {
+        return std::make_shared<geo::Line2D>(first ? uv : course.evaluate(from),
+                                             first ? course.evaluate(to) : uv);
+    }
+    const auto* spline = dynamic_cast<const geo::Nurbs2D*>(&course);
+    if (spline == nullptr || from != course.tMin() || to != course.tMax()) return nullptr;
+    const geo::NurbsCurve& c = spline->curve();
+    std::vector<math::Vec2> control;
+    control.reserve(c.controlPoints().size());
+    for (const Vec3& p : c.controlPoints()) control.emplace_back(p.x, p.y);
+    (first ? control.front() : control.back()) = uv;
+    return std::make_shared<geo::Nurbs2D>(std::move(control), c.weights(), c.knots(), c.degree());
+}
+
+/// Puts the pcurves of @p face at a pole or an apex where its file's vertex is to be at one and is
+/// beside it by its numbers' rounding: within @p near, and past the resolution. A file of six
+/// decimals has a ball's poles a millionth of its size off its axis, and the seam that is to run
+/// from one to the other then runs up and back by one line, and bounds nothing.
+///
+/// It is to be at one where the pcurves on its two sides come to it from different ways round it,
+/// for it is one point; and, in a loop that does not close, or bounds nothing, or covers part of
+/// its surface twice, where the loop turns back there: a seam's end, with the face all round it. A
+/// vertex that is merely near a pole stays where it is.
+///
+/// A seam beside a pole may turn as sharply round it as it passes close. Where the straight line in
+/// (u, v) to the pole strays no farther from the edge than its vertex is from the pole, that is its
+/// course. @p strays measures how far a course for a half-edge does, and @p moved is told of each
+/// half-edge whose pcurve was changed.
+void putAtPoles(topo::Face& face, const math::ModelTolerance& tolerance, std::size_t limit,
+                double near,
+                const std::function<double(const topo::HalfEdge&, const geo::Curve2D&)>& strays,
+                const std::function<void(topo::HalfEdge&)>& moved) {
+    const geo::Surface& s = *face.exactSurface;
+    const double periodU = topo::uPeriod(s);
+    const double periodV = topo::vPeriod(s);
+    if (periodU == 0.0 && periodV == 0.0) return;
+    const auto otherWay = [](double x, double y, double period) {
+        constexpr double kSameWay = 0.01;  // of a turn: what a vertex's rounding may turn it by
+        const double turns = period > 0.0 ? (x - y) / period : 0.0;
+        return std::abs(turns - std::round(turns)) > kSameWay;
+    };
+    std::vector<topo::Wire*> loops{face.outerLoop};
+    loops.insert(loops.end(), face.innerLoops.begin(), face.innerLoops.end());
+    for (topo::Wire* wire : loops) {
+        if (wire == nullptr) continue;
+        const std::vector<topo::HalfEdge*> ring = ringOf(*wire, limit);
+        if (ring.size() < 2) continue;
+        const auto poly = laidOut(ring, s, tolerance);
+        const bool sound = poly && topo::loopTurn(*poly, periodU, periodV) != 0 &&
+                           !topo::leavesRange(*poly, s, tolerance.linear) &&
+                           !topo::spansPastPeriod(*poly, s, tolerance.linear, periodU, periodV);
+        for (std::size_t k = 0; k < ring.size(); ++k) {
+            topo::HalfEdge& last = *ring[k];
+            topo::HalfEdge& next = *ring[(k + 1) % ring.size()];
+            const bool turnsBack = last.edge == next.edge;
+            const math::Vec2 a = last.pcurve->evaluate(last.pcurveEnd);
+            const math::Vec2 b = next.pcurve->evaluate(next.pcurveStart);
+            if (turnsBack ? sound : !otherWay(a.x, b.x, periodU) && !otherWay(a.y, b.y, periodV)) {
+                continue;
+            }
+            const Vec3& at = next.origin->point;
+            const auto pole = pointNear(s, a, at, near, tolerance.linear);
+            const auto same = pointNear(s, b, at, near, tolerance.linear);
+            if (!pole || !same) continue;
+            const Vec3 there = s.evaluate(pole->x, pole->y);
+            const auto isThere = [&](const math::Vec2& uv) {
+                return (s.evaluate(uv.x, uv.y) - there).length() <= tolerance.linear;
+            };
+            const double off = (at - there).length() + last.edge->tolerance;
+            const auto move = [&](topo::HalfEdge& h, bool first, const math::Vec2& uv) {
+                const bool forward = h.pcurveStart <= h.pcurveEnd;
+                const std::shared_ptr<const geo::Curve2D> before = h.pcurve;
+                const double from = forward ? h.pcurveStart : h.pcurveEnd;
+                const double to = forward ? h.pcurveEnd : h.pcurveStart;
+                const bool atFrom = first == forward;
+                std::shared_ptr<const geo::Curve2D> course;
+                // Straight to the pole, by the line of the parameter that turns round it.
+                const math::Vec2 rest = before->evaluate(atFrom ? to : from);
+                const math::Vec2 foot =
+                    uv.x == (first ? b : a).x ? math::Vec2(rest.x, uv.y) : math::Vec2(uv.x, rest.y);
+                const auto line = atFrom ? std::make_shared<geo::Line2D>(foot, rest)
+                                         : std::make_shared<geo::Line2D>(rest, foot);
+                if (strays(h, *line) <= off + tolerance.linear) {
+                    course = line;
+                } else {
+                    course = withEndAt(*before, from, to, atFrom, uv);
+                }
+                if (course == nullptr) return;
+                topo::HalfEdge* other =
+                    h.twin != nullptr && h.twin->face == &face && h.twin->pcurve == before
+                        ? h.twin
+                        : nullptr;
+                h.pcurveStart = forward ? course->tMin() : course->tMax();
+                h.pcurveEnd = forward ? course->tMax() : course->tMin();
+                if (other != nullptr) {
+                    other->pcurve = course;
+                    other->pcurveStart = h.pcurveEnd;
+                    other->pcurveEnd = h.pcurveStart;
+                }
+                h.pcurve = std::move(course);
+                moved(h);
+            };
+            if (!isThere(a) || !sound) move(last, false, *pole);
+            // A seam's two sides are one course: the other's end went with it.
+            if (!turnsBack && (!isThere(b) || !sound)) move(next, true, *same);
+        }
+    }
 }
 
 /// How many layouts layOutSeams tries for one face, at most. A well-formed face has a seam along
@@ -4508,11 +4626,8 @@ std::string layOutSeams(topo::Face& face, const math::ModelTolerance& tolerance,
             return h->twin != nullptr && h->twin->face == &face;
         });
         if (!seamed) continue;
-        const bool wantPositive = (wire == face.outerLoop) != face.reversed;
-        const auto runsRight = [&] {
-            const auto area = loopArea(ring, s, tolerance);
-            return area && *area != 0.0 && (*area > 0.0) == wantPositive;
-        };
+        const int wanted = (wire == face.outerLoop) != face.reversed ? 1 : -1;
+        const auto runsRight = [&] { return loopTurn(ring, s, tolerance) == wanted; };
         if (runsRight()) continue;
         const math::Vec2 shifts[] = {{pu, 0.0}, {-pu, 0.0}, {0.0, pv}, {0.0, -pv}};
         bool laid = false;
@@ -4530,8 +4645,8 @@ std::string layOutSeams(topo::Face& face, const math::ModelTolerance& tolerance,
                     return "seam layout gave up after " + std::to_string(kSeamTries) + " tries";
                 }
                 ++tries;
-                h->pcurve = std::make_shared<ShiftedCurve2D>(original, shift);
-                laid = runsRight();
+                h->pcurve = geo::shiftedPcurve(*original, shift);
+                laid = h->pcurve != nullptr && runsRight();
                 if (laid) break;
             }
             if (!laid) h->pcurve = original;
@@ -4625,6 +4740,16 @@ ExactRead finishExact(topo::Solid& solid, const std::atomic<bool>* cancelled) {
             read.problem = "a face has no exact surface" + whereIn(&f, nullptr);
             return read;
         }
+        // Measured at a course's two ends and evenly between, as the validator measures it.
+        const auto straysFrom = [&](const topo::Edge& e, const geo::Curve2D& course, double from,
+                                    double to) {
+            std::vector<double> at;
+            at.reserve(topo::kLoopSamples);
+            for (int k = 0; k < topo::kLoopSamples; ++k) {
+                at.push_back(from + (to - from) * k / (topo::kLoopSamples - 1));
+            }
+            return geo::pcurveGap(*f.exactSurface, course, at, *e.exactCurve, base).strays;
+        };
         std::vector<topo::Wire*> loops{f.outerLoop};
         loops.insert(loops.end(), f.innerLoops.begin(), f.innerLoops.end());
         for (topo::Wire* wire : loops) {
@@ -4669,6 +4794,12 @@ ExactRead finishExact(topo::Solid& solid, const std::atomic<bool>* cancelled) {
                     h->pcurveStart = pc.start;
                     h->pcurveEnd = pc.end;
                     grow(e.tolerance, pc.deviation, "its pcurve strays", "from its curve", &f, &e);
+                    // One past the resolution is measured as the validator will measure it too:
+                    // at other places, the same gap may come out a little larger.
+                    if (pc.deviation > base) {
+                        grow(e.tolerance, straysFrom(e, *h->pcurve, h->pcurveStart, h->pcurveEnd),
+                             "its pcurve strays", "from its curve", &f, &e);
+                    }
                 }
                 // Its ends, on the surface, at its vertices.
                 const math::Vec2 a = h->pcurve->evaluate(h->pcurveStart);
@@ -4683,6 +4814,24 @@ ExactRead finishExact(topo::Solid& solid, const std::atomic<bool>* cancelled) {
                 startNear = &endBefore;
             }
         }
+        putAtPoles(
+            f, resolution, limitHalfEdges, limit,
+            [&](const topo::HalfEdge& h, const geo::Curve2D& course) {
+                return straysFrom(*h.edge, course, course.tMin(), course.tMax());
+            },
+            [&](topo::HalfEdge& h) {
+                topo::Edge& e = *h.edge;
+                grow(e.tolerance, straysFrom(e, *h.pcurve, h.pcurveStart, h.pcurveEnd),
+                     "its pcurve strays", "from its curve", &f, &e);
+                const math::Vec2 a = h.pcurve->evaluate(h.pcurveStart);
+                const math::Vec2 b = h.pcurve->evaluate(h.pcurveEnd);
+                grow(e.tolerance, (f.exactSurface->evaluate(a.x, a.y) - h.origin->point).length(),
+                     "its pcurve ends", "from its vertex", &f, &e);
+                grow(e.tolerance,
+                     (f.exactSurface->evaluate(b.x, b.y) - h.next->origin->point).length(),
+                     "its pcurve ends", "from its vertex", &f, &e);
+            });
+        if (!read.problem.empty()) return read;
         // The face's sense, and its seams laid out, as soon as its pcurves exist: a face that
         // cannot have them leaves the solid out before the faces after it are built. A band
         // waits for its seam, below.
@@ -4807,43 +4956,6 @@ ExactRead finishExact(topo::Solid& solid, const std::atomic<bool>* cancelled) {
     return read;
 }
 
-/// How many times its estimated error a shell's coarse volume must be, the way its role wants it
-/// (an outer shell's positive, a void's negative), for the coarse pass to settle it.
-constexpr double kSignMargin = 4.0;
-
-/// The shells of @p solid, by their index in its shell order, that face the wrong way for what
-/// they are, by the signed volume each encloses integrated on its exact faces: an outer shell
-/// whose faces face into it (written inside out, as a careless writer may: Horizon's own wrote
-/// its kernel's box so), or a void's whose faces face out of the void. @p voids says which
-/// shells are voids. A coarse integral settles each shell its volume leaves beyond doubt the way
-/// its role wants; the solid is integrated as mass properties integrate it only where one is not
-/// (a shell facing the wrong way, or too thin for the coarse pass to tell), and only that
-/// integral turns a shell. None where the volumes cannot be measured: the mass properties of
-/// such a solid say why when asked.
-std::vector<std::size_t> shellsInsideOut(const topo::Solid& solid, const std::vector<bool>& voids,
-                                         const std::atomic<bool>* cancelled) {
-    using model::MassPropertiesCalculator;
-    const auto coarse = MassPropertiesCalculator::shellVolumes(solid, true, nullptr, cancelled);
-    // The shells the coarse pass leaves in doubt (all, where it could not be made), alone.
-    std::vector<bool> doubtful(voids.size(), coarse.size() != voids.size());
-    for (std::size_t i = 0; i < coarse.size() && i < voids.size(); ++i) {
-        const double way = voids[i] ? -coarse[i].volume : coarse[i].volume;
-        doubtful[i] = !(way > kSignMargin * coarse[i].error);
-    }
-    if (std::none_of(doubtful.begin(), doubtful.end(), [](bool d) { return d; })) return {};
-    const auto exact =
-        MassPropertiesCalculator::shellVolumes(solid, false, nullptr, cancelled, doubtful);
-    if (exact.size() != voids.size()) return {};
-    // Turned only where it faces the wrong way beyond its error: one that encloses next to
-    // nothing is left as it is.
-    std::vector<std::size_t> wrong;
-    for (std::size_t i = 0; i < exact.size(); ++i) {
-        const double way = voids[i] ? -exact[i].volume : exact[i].volume;
-        if (doubtful[i] && way < 0.0 && -way > exact[i].error) wrong.push_back(i);
-    }
-    return wrong;
-}
-
 /// @p solid without its exact form, as master reads it: every exact field cleared, so nothing
 /// half-exact survives a solid kept though its exact form failed part way.
 void clearExact(topo::Solid& solid) {
@@ -4961,8 +5073,9 @@ BuiltSolids buildSolids(const StepParser& parser, const std::vector<SolidGroup>&
                 // measures the wrong way: built again with its loops run the other way and its
                 // faces reversed, and made exact again. A void stays facing into itself.
                 const std::vector<std::size_t> inside =
-                    exact.problem.empty() ? shellsInsideOut(*solid, builder.voidShells(), cancelled)
-                                          : std::vector<std::size_t>{};
+                    exact.problem.empty()
+                        ? model::shellsInsideOut(*solid, builder.voidShells(), cancelled)
+                        : std::vector<std::size_t>{};
                 if (!inside.empty()) {
                     std::string why;
                     auto again = builder.turned(inside, why);

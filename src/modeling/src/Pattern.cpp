@@ -18,6 +18,7 @@
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/Arc2D.h"
 #include "horizon/geometry/curves/Circle2D.h"
+#include "horizon/geometry/curves/IntersectionCurve.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
@@ -154,30 +155,6 @@ std::string threeFigures(double x) {
     return out.str();
 }
 
-/// @p c moved by @p shift in (u, v): a seam's other side, or a pcurve laid a period on. Null for
-/// a kind of pcurve it does not know.
-std::shared_ptr<const geo::Curve2D> shiftedPcurve(const geo::Curve2D& c, const math::Vec2& shift) {
-    if (const auto* line = dynamic_cast<const geo::Line2D*>(&c)) {
-        return std::make_shared<geo::Line2D>(line->start() + shift, line->end() + shift);
-    }
-    if (const auto* arc = dynamic_cast<const geo::Arc2D*>(&c)) {
-        return std::make_shared<geo::Arc2D>(arc->center() + shift, arc->radius(), arc->startAngle(),
-                                            arc->endAngle());
-    }
-    if (const auto* circle = dynamic_cast<const geo::Circle2D*>(&c)) {
-        return std::make_shared<geo::Circle2D>(circle->center() + shift, circle->radius());
-    }
-    if (const auto* spline = dynamic_cast<const geo::Nurbs2D*>(&c)) {
-        const geo::NurbsCurve& n = spline->curve();
-        std::vector<math::Vec2> points;
-        points.reserve(n.controlPoints().size());
-        for (const Vec3& q : n.controlPoints()) points.push_back(math::Vec2(q.x, q.y) + shift);
-        return std::make_shared<geo::Nurbs2D>(std::move(points), n.weights(), n.knots(),
-                                              n.degree());
-    }
-    return nullptr;
-}
-
 /// The span a face's NURBS covers along one direction, from [@p lo, @p hi], the extent of the
 /// face's pcurves there (unwrapped): a whole period where they span one, so the NURBS closes
 /// where the typed surface does; otherwise a margin beside them each way (a pcurve may bulge
@@ -231,12 +208,19 @@ public:
     /// The most the matrix stretches a length: what each tolerance is scaled by.
     double stretch() const { return stretch_; }
 
-    /// @p e's exact curve moved; null (and the problem said) where it cannot be.
+    /// @p e's exact curve moved; null (and the problem said) where it cannot be. One that several
+    /// edges share, each a part of it, is moved whole and shared by their copies.
     std::shared_ptr<const geo::Curve3> curve(const Edge& e) {
         if (!problem_.empty()) return nullptr;
         const geo::Curve3& c = *e.exactCurve;
+        const auto before = moved_.find(&c);
+        if (before != moved_.end()) return before->second;
         try {
-            if (c.kind() == geo::CurveKind::Nurbs) return c.transformed(xform_);
+            if (c.kind() == geo::CurveKind::Nurbs) return moved_[&c] = c.transformed(xform_);
+            if (const auto* where = dynamic_cast<const geo::IntersectionCurve*>(&c)) {
+                // With both its surfaces, where they can follow it; else as its fit alone.
+                if (auto moved = where->stretched(xform_, stretch_)) return moved_[&c] = moved;
+            }
             const auto nurbs =
                 c.toNurbs(std::min(e.curveStart, e.curveEnd), std::max(e.curveStart, e.curveEnd));
             if (nurbs == nullptr) {
@@ -452,7 +436,7 @@ private:
         const math::Vec2 move(pu > 0.0 ? std::round(gap.x / pu) * pu : 0.0,
                               pv > 0.0 ? std::round(gap.y / pv) * pv : 0.0);
         if (move.x == 0.0 && move.y == 0.0) return true;
-        auto moved = shiftedPcurve(*h.pcurve, move);
+        auto moved = geo::shiftedPcurve(*h.pcurve, move);
         if (moved == nullptr) {
             fail("a refitted pcurve could not be laid a period on");
             return false;
@@ -468,6 +452,8 @@ private:
     std::string problem_;
     std::unordered_set<const Face*> converted_;                    ///< source faces made NURBS
     std::unordered_map<const HalfEdge*, math::Vec2> unwrapShift_;  ///< source half-edges' shifts
+    /// The source's fitted curves and B-splines, by the ones they were moved to.
+    std::unordered_map<const geo::Curve3*, std::shared_ptr<const geo::Curve3>> moved_;
 };
 
 // Deep-clone src — or, given `only`, just those of its shells — into dst with
@@ -511,6 +497,24 @@ void cloneInto(Solid& dst, const Solid& src, const Mat4& xform, int instanceInde
     const double toleranceScale = similar ? scale : carry ? carry->stretch() : 0.0;
     std::unordered_map<const geo::Surface*, std::shared_ptr<const geo::Surface>> exactSurfaces;
     std::unordered_map<const geo::Curve3*, std::shared_ptr<const geo::Curve3>> exactCurves;
+    const auto movedSurface = [&](const std::shared_ptr<const geo::Surface>& surface) {
+        auto& moved = exactSurfaces[surface.get()];
+        if (!moved) moved = surface->transformed(xform);
+        return moved;
+    };
+    const auto movedCurve = [&](const std::shared_ptr<const geo::Curve3>& curve) {
+        auto& moved = exactCurves[curve.get()];
+        if (moved) return moved;
+        moved = curve->transformed(xform);
+        // A fitted one shares its surfaces with the faces of the copy, as it does with the
+        // source's.
+        const auto* was = dynamic_cast<const geo::IntersectionCurve*>(curve.get());
+        const auto* is = dynamic_cast<const geo::IntersectionCurve*>(moved.get());
+        if (was != nullptr && is != nullptr) {
+            moved = is->onSurfaces(movedSurface(was->surfaceA()), movedSurface(was->surfaceB()));
+        }
+        return moved;
+    };
     std::unordered_map<const void*, Vertex*> vmap;
     std::unordered_map<const void*, HalfEdge*> hmap;
     std::unordered_map<const void*, Edge*> emap;
@@ -593,9 +597,7 @@ void cloneInto(Solid& dst, const Solid& src, const Mat4& xform, int instanceInde
         if (e.analyticCurve) ne->analyticCurve = idealCurve(e.analyticCurve);
         if (carryExact && e.exactCurve) {
             if (similar) {
-                auto& moved = exactCurves[e.exactCurve.get()];
-                if (!moved) moved = e.exactCurve->transformed(xform);
-                ne->exactCurve = moved;
+                ne->exactCurve = movedCurve(e.exactCurve);
             } else {
                 ne->exactCurve = carry->curve(e);
             }
@@ -618,15 +620,17 @@ void cloneInto(Solid& dst, const Solid& src, const Mat4& xform, int instanceInde
     for (const Face* f : faces) {
         Face* nf = dst.allocFace();
         nf->topoId = instanceId(f->topoId, instanceIndex);
+        nf->alsoNamed.reserve(f->alsoNamed.size());
+        for (const auto& name : f->alsoNamed) {
+            nf->alsoNamed.push_back(instanceId(name, instanceIndex));
+        }
         if (f->surface) nf->surface = moveSurface(*f->surface);
         // Each instance of a faceted boss must still resolve to its own
         // cylinder, so the ideal is carried and moved with the facets.
         if (f->analyticSurface) nf->analyticSurface = idealSurface(f->analyticSurface);
         if (carryExact && f->exactSurface) {
             if (similar) {
-                auto& moved = exactSurfaces[f->exactSurface.get()];
-                if (!moved) moved = f->exactSurface->transformed(xform);
-                nf->exactSurface = moved;
+                nf->exactSurface = movedSurface(f->exactSurface);
             } else {
                 nf->exactSurface = carry->surface(*f);
             }

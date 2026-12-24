@@ -72,6 +72,23 @@ hz_add_fuzz_target(hz_fuzz_intersect
     LIBS Horizon::Geometry Horizon::Math
 )
 
+hz_add_fuzz_target(hz_fuzz_boolean
+    SOURCE fuzz_boolean.cpp
+    CORPUS ${HZ_FUZZ_CORPUS}/boolean
+    LIBS Horizon::Modeling Horizon::Topology Horizon::Geometry Horizon::Math
+)
+# The shapes and what a Boolean of them holds, the tests' own; and the kernel's probe and mass.
+foreach(target hz_fuzz_boolean hz_fuzz_boolean_replay)
+    if(TARGET ${target})
+        target_include_directories(${target}
+            PRIVATE
+                ${CMAKE_SOURCE_DIR}/tests/modeling
+                ${CMAKE_SOURCE_DIR}/src/modeling/src
+                ${CMAKE_SOURCE_DIR}/src/topology/src
+        )
+    endif()
+endforeach()
+
 # Regenerates corpus/ from the current writers (see generate_seeds.cpp).
 add_executable(hz_fuzz_seedgen generate_seeds.cpp)
 target_link_libraries(hz_fuzz_seedgen PRIVATE

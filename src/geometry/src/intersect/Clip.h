@@ -16,6 +16,8 @@
 // - Finishing. A piece becomes a typed curve (or an exact rational conic) running along
 //   n_A x n_B, with its pcurves in the boxes' windows and its measured tolerance.
 
+#include <atomic>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,6 +37,11 @@ inline constexpr double kAligned = 0.05;
 /// A curve that passes this fraction of the tolerance from a pole or an apex passes through it.
 inline constexpr double kPoleReach = 0.5;
 
+/// The rounding in where a curve is from a plane, relative to the coordinates it is worked out
+/// from: a curve that passes the plane, or stops short of it, by no more than this where it turns
+/// back touches it, and its two meetings with it are one.
+inline constexpr double kTouchRounding = 64.0 * std::numeric_limits<double>::epsilon();
+
 /// Whether a separation is within the tolerance, a separation at the tolerance itself being within
 /// it whatever its rounding (@p size, the largest coordinate it was computed from): the one
 /// comparison the closed forms and the general path decide a touching by.
@@ -45,6 +52,7 @@ struct Operands {
     std::shared_ptr<const Surface> a, b;
     UvBox boxA, boxB;
     math::ModelTolerance tol;
+    const std::atomic<bool>* cancelled = nullptr;  ///< Options::cancelled
 };
 
 /// A piece of a carrier as a curve.
@@ -112,6 +120,22 @@ struct ClosedForm {
     bool coincident = false;
     std::string problem;
 };
+
+/// A plane that holds an edge of a typed surface's box.
+struct EdgePlane {
+    math::Vec3 o, n;
+    /// The surface whose seam in u this is: its window is a whole period and starts here. Null for
+    /// any other edge.
+    const Surface* seam = nullptr;
+    double u = 0.0;  ///< the seam's
+    /// The surface whose edge in v this is, where that turns away from the plane: a sphere's or a
+    /// torus's. Null for any other edge.
+    const Surface* turning = nullptr;
+    double v = 0.0;
+};
+
+/// The planes that hold the edges of a typed surface's box; none of a NURBS surface's.
+void edgePlanes(const Surface& s, const UvBox& box, std::vector<EdgePlane>& out);
 
 /// Cuts @p found to both boxes and adds the branches, points and overlaps to @p out.
 void finishClosedForm(const Operands& ops, const ClosedForm& found, SurfaceIntersection& out);

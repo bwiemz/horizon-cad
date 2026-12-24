@@ -16,7 +16,7 @@ namespace hz::test {
 /// Every branch, sampled at 64 parameters, and every point lies within its own tolerance of both
 /// surfaces, and that tolerance is at most @p tol; each branch's pcurves agree with its curve
 /// within it, end to end, and stay in the boxes (allowing @p tol over the surface's speed); each
-/// branch that names a point ends exactly at it.
+/// branch that names a point ends exactly at it; no stretch of a curve is there twice.
 void expectOnBoth(const geo::intersect::SurfaceIntersection& r, const geo::Surface& a,
                   const geo::intersect::UvBox& boxA, const geo::Surface& b,
                   const geo::intersect::UvBox& boxB, double tol);

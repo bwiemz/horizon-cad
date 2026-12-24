@@ -3,14 +3,18 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "../NurbsKnots.h"
 #include "../RationalArc.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
+#include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
 
 namespace hz::geo {
@@ -568,9 +572,30 @@ std::pair<double, double> NurbsSurface::project(const math::Vec3& point, double 
     return {u, v};
 }
 
+namespace {
+
+/// To the surface's size: a place that near a point is the nearest, and no other is looked for.
+constexpr double kOnIt = 1e-8;
+
+}  // namespace
+
+std::pair<double, double> NurbsSurface::locate(const math::Vec3& point,
+                                               const std::pair<double, double>& near,
+                                               int* halvings) const {
+    int most = kMostHalvings;
+    math::BoundingBox box;
+    for (const std::vector<math::Vec3>& row : m_controlPoints) {
+        for (const math::Vec3& p : row) box.expand(p);
+    }
+    return nearerThan(point, near, std::numeric_limits<double>::infinity(), kOnIt * box.diagonal(),
+                      1e-3, halvings != nullptr ? *halvings : most);
+}
+
 std::pair<double, double> NurbsSurface::locate(const math::Vec3& point) const {
     constexpr int kGrid = 16;
     constexpr size_t kStarts = 4;
+    constexpr int kSteps = 24;          // of a search, before what is left is left to nearerThan
+    constexpr double kNoNearer = 1e-9;  // of the distance: too little to take another place for
     // evaluateWithDerivatives(u, v).point, by its steps without the derivatives: the same point
     // to the last bit, at half the cost, for the 256 points of the grid.
     const auto pointAt = [this](double u, double v) {
@@ -610,13 +635,16 @@ std::pair<double, double> NurbsSurface::locate(const math::Vec3& point) const {
     };
     std::vector<Start> starts;
     starts.reserve(static_cast<size_t>(kGrid * kGrid));
+    math::BoundingBox grid;
     const double du = (uMax() - uMin()) / kGrid;
     const double dv = (vMax() - vMin()) / kGrid;
     for (int i = 0; i < kGrid; ++i) {
         for (int j = 0; j < kGrid; ++j) {
             const double u = uMin() + du * (i + 0.5);
             const double v = vMin() + dv * (j + 0.5);
-            starts.push_back({(pointAt(u, v) - point).lengthSquared(), u, v});
+            const math::Vec3 here = pointAt(u, v);
+            grid.expand(here);
+            starts.push_back({(here - point).lengthSquared(), u, v});
         }
     }
     std::partial_sort(starts.begin(), starts.begin() + static_cast<std::ptrdiff_t>(kStarts),
@@ -624,15 +652,26 @@ std::pair<double, double> NurbsSurface::locate(const math::Vec3& point) const {
                       [](const Start& a, const Start& b) { return a.distance < b.distance; });
     std::pair<double, double> best{starts.front().u, starts.front().v};
     double bestDistance = std::numeric_limits<double>::infinity();
+    bool cutShort = false;
     for (size_t k = 0; k < kStarts; ++k) {
-        const auto uv = project(point, starts[k].u, starts[k].v);
+        int steps = kSteps;
+        const auto uv = project(point, starts[k].u, starts[k].v, nullptr, &steps);
         const double d = (pointAt(uv.first, uv.second) - point).lengthSquared();
         if (d < bestDistance) {
             bestDistance = d;
             best = uv;
+            cutShort = steps == kSteps;
         }
     }
-    return best;
+    // Where that is no point of the surface, or not all but one, a part that turns sharply between
+    // the grid's places, or a second one nearer than theirs, may be nearer still.
+    const double found = std::sqrt(bestDistance);
+    const double onIt = kOnIt * (grid.max() - grid.min()).length();
+    if (found <= onIt) return cutShort ? project(point, best.first, best.second) : best;
+    int halvings = 4 * kMostHalvings;
+    const auto nearer = nearerThan(point, best, found, onIt, 1e-6, halvings);
+    const double by = found - (pointAt(nearer.first, nearer.second) - point).length();
+    return by > kNoNearer * found || (cutShort && by >= 0.0) ? nearer : best;
 }
 
 // ---------------------------------------------------------------------------

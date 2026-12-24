@@ -642,7 +642,7 @@ TEST(ExactExtrude, ASketchsLooseEndsAreItsCornersTolerances) {
     for (const auto& v : solid->vertices()) {
         if (v.tolerance > 0.0) {
             ++looseCorners;
-            EXPECT_NEAR(v.tolerance, gap, 1e-12);
+            EXPECT_NEAR(v.tolerance, gap, 1e-3 * tolerance.linear + 1e-12);
         }
     }
     EXPECT_EQ(looseCorners, 2) << "the top line's far end, at the sketch and at the offset";

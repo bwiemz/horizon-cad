@@ -833,6 +833,7 @@ static FilletResult executeCore(const Solid& inputSolid, std::vector<FilletEdgeI
         /// rewritten as the outline is.
         std::vector<std::vector<Vec3>> holes;
         TopologyID topoId;
+        std::vector<TopologyID> alsoNamed;
         bool isOriginal = true;
         std::shared_ptr<geo::NurbsSurface> surface;  ///< Prebuilt (blend faces).
         /// The ideal surface a faceted band approximates; see
@@ -848,6 +849,7 @@ static FilletResult executeCore(const Solid& inputSolid, std::vector<FilletEdgeI
     for (const auto& face : inputSolid.faces()) {
         NewFaceData fd;
         fd.topoId = face.topoId;
+        fd.alsoNamed = face.alsoNamed;
         fd.isOriginal = true;
         fd.surface = face.surface;
         // Carry the ideal geometry a face records with it: a blend band from
@@ -1187,6 +1189,7 @@ static FilletResult executeCore(const Solid& inputSolid, std::vector<FilletEdgeI
         Face* face = solid->allocFace();
         face->shell = shell;
         face->topoId = newFaces[fi].topoId;
+        face->alsoNamed = newFaces[fi].alsoNamed;
         shell->faces.push_back(face);
         builtFaces.push_back(face);
 

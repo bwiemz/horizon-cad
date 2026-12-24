@@ -3926,7 +3926,8 @@ void MainWindow::onMassProperties() {
                                 "faces as they were imported; its volume and area to within %3):\n")
                            : tr("Exact to %1 %2, as its file gives its edges (integrated on its "
                                 "exact faces; its volume and area to within %3):\n");
-                said = said.arg(n(standOff / per), u, within);
+                // A bound the reader set with a little to spare: its first digits say it.
+                said = said.arg(QString::number(standOff / per, 'g', 3), u, within);
             } else if (measured->estimatedError > 1e-9 || !measured->note.empty()) {
                 said = imported ? tr("Exact (integrated on its faces as they were imported; its "
                                      "volume and area to within %1):\n")

@@ -39,15 +39,15 @@ constexpr double kSeparationUlps = 64.0 * std::numeric_limits<double>::epsilon()
 constexpr double kInPlane = 1e-15;
 /// A trigonometric equation whose amplitude is below this fraction of its terms is all rounding.
 constexpr double kNoAmplitude = 1e-14;
-/// The rounding in a trigonometric equation, relative to its terms: its curve passes zero, or stops
-/// short of it, by no more than this where it touches it, and its two roots are one.
-constexpr double kTouchRounding = 64.0 * std::numeric_limits<double>::epsilon();
 /// Two cuts this close (relative to 1 + |s|) are one.
 constexpr double kSameCut = 1e-12;
 /// So are two whose places are no farther apart than this in the tolerance, or than rounding, of
 /// those no farther apart than the other along the curve.
 constexpr double kSameCutPlace = 1e-2;
 constexpr double kNearCut = 1e-3;
+/// A stretch whose middle and end are no farther apart than this many tolerances is a corner's.
+constexpr double kShort = 2.0;
+constexpr int kHalvings = 60;
 /// Two meetings with an edge's plane this near along a circle: it nearly touches the plane.
 constexpr double kNearlyTouching = 1e-2;
 /// How far from a cut (as a fraction of the interval beside it) the parameters on either side of
@@ -137,79 +137,7 @@ private:
     bool circle_;
 };
 
-// --- the edges of a box ------------------------------------------------------------------------
-
-struct EdgePlane {
-    Vec3 o, n;
-    /// The surface whose seam in u this is: its window is a whole period and starts here. Null for
-    /// any other edge.
-    const Surface* seam = nullptr;
-    double u = 0.0;  ///< the seam's
-    /// The surface whose edge in v this is, where that turns away from the plane: a sphere's or a
-    /// torus's. Null for any other edge.
-    const Surface* turning = nullptr;
-    double v = 0.0;
-};
-
-/// The planes that hold the edges of a typed surface's box.
-void edgePlanes(const Surface& s, const UvBox& box, std::vector<EdgePlane>& out) {
-    const auto across = [&](const Frame& f, double height) {
-        out.push_back({f.origin + f.z * height, f.z});
-    };
-    const bool whole = s.periodicU() && box.u.max - box.u.min >= kTwoPi * (1.0 - kPeriodSlack);
-    const auto through = [&](const Frame& f, double u) {
-        const bool seam = whole && u == box.u.min;
-        if (whole && !seam) return;  // the same line again
-        out.push_back({f.origin, f.y * std::cos(u) - f.x * std::sin(u), seam ? &s : nullptr, u});
-    };
-    switch (s.kind()) {
-        case SurfaceKind::Plane: {
-            const auto& p = static_cast<const Plane&>(s);
-            const Frame& f = p.frame();
-            for (const double u : {box.u.min, box.u.max}) {
-                out.push_back({f.origin + f.x * (p.scale() * u), f.x});
-            }
-            for (const double v : {box.v.min, box.v.max}) {
-                out.push_back({f.origin + f.y * (p.scale() * v), f.y});
-            }
-            break;
-        }
-        case SurfaceKind::Cylinder: {
-            const auto& c = static_cast<const Cylinder&>(s);
-            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
-            for (const double v : {box.v.min, box.v.max}) across(c.frame(), c.axialScale() * v);
-            break;
-        }
-        case SurfaceKind::Cone: {
-            const auto& c = static_cast<const Cone&>(s);
-            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
-            for (const double v : {box.v.min, box.v.max}) across(c.frame(), c.axialScale() * v);
-            break;
-        }
-        case SurfaceKind::Sphere: {
-            const auto& c = static_cast<const Sphere&>(s);
-            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
-            for (const double v : {box.v.min, box.v.max}) {
-                across(c.frame(), c.radius() * std::sin(v));
-                out.back().turning = &s;
-                out.back().v = v;
-            }
-            break;
-        }
-        case SurfaceKind::Torus: {
-            const auto& c = static_cast<const Torus&>(s);
-            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
-            for (const double v : {box.v.min, box.v.max}) {
-                across(c.frame(), c.minorRadius() * std::sin(v));
-                out.back().turning = &s;
-                out.back().v = v;
-            }
-            break;
-        }
-        case SurfaceKind::Nurbs:
-            break;  // no closed form has one
-    }
-}
+// --- a surface's poles -------------------------------------------------------------------------
 
 /// The points where a typed surface's u means nothing: a sphere's poles, a cone's apex.
 void poles(const Surface& s, std::vector<Vec3>& out) {
@@ -228,9 +156,10 @@ void poles(const Surface& s, std::vector<Vec3>& out) {
 
 struct Cut {
     double s = 0.0;
-    int meeting = -1;    ///< the singular point here, in the result's points
-    bool pole = false;   ///< a pole or an apex is here
-    unsigned seams = 0;  ///< the edges here that are seams, by their bits
+    double from = 0.0, to = 0.0;  ///< the first and the last of the places taken for this one
+    int meeting = -1;             ///< the singular point here, in the result's points
+    bool pole = false;            ///< a pole or an apex is here
+    unsigned seams = 0;           ///< the edges here that are seams, by their bits
 };
 
 struct Piece {
@@ -330,18 +259,18 @@ private:
             c.meetPlane(edges_[i].o, edges_[i].n, at);
             onEdge(c, edges_[i], at);
             const unsigned seam = edges_[i].seam != nullptr ? 1U << i : 0U;
-            for (const double s : at) cuts.push_back({s, -1, false, seam});
+            for (const double s : at) cuts.push_back({s, s, s, -1, false, seam});
         }
         for (const Vec3& p : poles_) {
             const double s = c.nearest(p);
             if ((c.evaluate(s) - p).length() <= kPoleReach * ops_.tol.linear) {
-                cuts.push_back({s, -1, true, 0U});
+                cuts.push_back({s, s, s, -1, true, 0U});
             }
         }
         for (const Meeting& m : meetings_) {
             const double s = c.nearest(m.point);
             if ((c.evaluate(s) - m.point).length() <= ops_.tol.linear) {
-                cuts.push_back({s, m.index, false, 0U});
+                cuts.push_back({s, s, s, m.index, false, 0U});
             }
         }
         const double period = c.period();
@@ -349,6 +278,7 @@ private:
             for (Cut& k : cuts) {
                 k.s -= period * std::floor(k.s / period);
                 if (k.s >= period) k.s = 0.0;
+                k.from = k.to = k.s;
             }
         }
         std::stable_sort(cuts.begin(), cuts.end(),
@@ -369,36 +299,44 @@ private:
             } else if (k.pole && into.meeting < 0) {
                 into.s = k.s;
             }
+            into.to = k.to;
             into.pole = into.pole || k.pole;
             into.seams |= k.seams;
         };
         for (const Cut& k : cuts) {
-            if (!merged.empty() && same(merged.back().s, k.s)) {
+            // The last of them: so no two cuts are nearer than two places that are told apart.
+            if (!merged.empty() && same(merged.back().to, k.s)) {
                 join(merged.back(), k);
             } else {
                 merged.push_back(k);
             }
         }
-        if (period > 0.0 && merged.size() > 1 && same(merged.back().s - period, merged.front().s)) {
-            const double first = merged.front().s;
-            join(merged.front(), merged.back());
-            merged.front().s = first;
+        if (period > 0.0 && merged.size() > 1 &&
+            same(merged.back().to - period, merged.front().from)) {
+            Cut& first = merged.front();
+            const double s = first.s;
+            const double to = first.to;
+            join(first, merged.back());
+            first.s = s;
+            first.from = merged.back().from - period;
+            first.to = to;
             merged.pop_back();
         }
         return merged;
     }
 
     /// Whether the curve is parted at the cut @p k, between the stretches @p before and @p after
-    /// it (both inside the boxes): its (u, v) on a surface jumps there, at a seam it passes or at a
-    /// pole.
+    /// it, as long as they are to the cuts beside it (both inside the boxes): its (u, v) on a
+    /// surface jumps there, at a seam it passes or at a pole.
     bool parts(const Carrier& c, const Cut& k, double before, double after) const {
         // A seam in u is passed where the curve goes through its plane on the seam's side of the
-        // axis: its side of the plane is one all along each stretch.
+        // axis: its side of the plane is one all along each stretch, past every place taken for the
+        // cut. (The seam's own may be any of them.)
         for (std::size_t i = 0; i < edges_.size(); ++i) {
             if ((k.seams & (1U << i)) == 0U) continue;
             const EdgePlane& e = edges_[i];
-            const double from = (c.evaluate(k.s - 0.5 * before) - e.o).dot(e.n);
-            const double to = (c.evaluate(k.s + 0.5 * after) - e.o).dot(e.n);
+            const double from = (c.evaluate(k.from - 0.5 * before) - e.o).dot(e.n);
+            const double to = (c.evaluate(k.to + 0.5 * after) - e.o).dot(e.n);
             const double u = e.seam->invert(c.evaluate(k.s)).x - e.u;
             if ((from < 0.0) != (to < 0.0) &&
                 std::abs(u - kTwoPi * std::round(u / kTwoPi)) < 0.5 * kPi) {
@@ -409,9 +347,10 @@ private:
         // and at a torus's seam in v (a period).
         const Vec3 here = c.evaluate(k.s);
         const auto beside = [&](double width) {
-            const Vec3 near = c.evaluate(k.s + kBeside * width);
+            const double end = width < 0.0 ? k.from : k.to;
+            const Vec3 near = c.evaluate(end + kBeside * width);
             if ((near - here).length() >= kClearOfPole * ops_.tol.linear) return near;
-            return c.evaluate(k.s + kBesideWide * width);
+            return c.evaluate(end + kBesideWide * width);
         };
         const Vec3 p = beside(-before);
         const Vec3 q = beside(after);
@@ -430,16 +369,50 @@ private:
                 const Vec3 there = c.evaluate(at);
                 return (s.evaluate(s.invert(there).x, box.v.min) - there).length();
             };
-            return std::max(offSeam(k.s - 0.5 * before), offSeam(k.s + 0.5 * after)) >
+            return std::max(offSeam(k.from - 0.5 * before), offSeam(k.to + 0.5 * after)) >
                    ops_.tol.linear;
         };
         return jump(onA_, *ops_.a, ops_.boxA) || jump(onB_, *ops_.b, ops_.boxB);
     }
 
+    /// Cuts the curve too where it goes farther out of the boxes than the tolerance between two of
+    /// @p cuts, though it is within it midway: beside an edge it slowly leaves.
+    void cutWhereItLeaves(const Carrier& c, std::vector<Cut>& cuts) const {
+        const double period = c.period();
+        const std::size_t n = cuts.size();
+        std::vector<Cut> more;
+        for (std::size_t i = 0; i + 1 < n || (period > 0.0 && i < n); ++i) {
+            const double from = cuts[i].to;
+            const double to = i + 1 < n ? cuts[i + 1].from : cuts[0].from + period;
+            const double middle = 0.5 * (from + to);
+            const Vec3 p = c.evaluate(middle);
+            if (!inside(p)) continue;
+            for (const double end : {from, to}) {
+                const Vec3 q = c.evaluate(end);
+                if (inside(q) || (q - p).length() <= kShort * ops_.tol.linear) continue;
+                double in = middle;
+                double out = end;
+                for (int k = 0; k < kHalvings; ++k) {
+                    const double mid = 0.5 * (in + out);
+                    (inside(c.evaluate(mid)) ? in : out) = mid;
+                }
+                // Short of there by rounding's worth, and more.
+                in += (middle - in) * kSameCutPlace * ops_.tol.linear / (q - p).length();
+                if (period > 0.0) in -= period * std::floor(in / period);
+                more.push_back({in, in, in, -1, false, 0U});
+            }
+        }
+        if (more.empty()) return;
+        cuts.insert(cuts.end(), more.begin(), more.end());
+        std::stable_sort(cuts.begin(), cuts.end(),
+                         [](const Cut& a, const Cut& b) { return a.s < b.s; });
+    }
+
     std::vector<Piece> cut(const Carrier& c) const {
         std::vector<Piece> pieces;
         const double period = c.period();
-        const std::vector<Cut> cuts = cutsOf(c);
+        std::vector<Cut> cuts = cutsOf(c);
+        cutWhereItLeaves(c, cuts);
         if (cuts.empty()) {
             // It meets no edge: a closed curve is all inside or all outside; one without end runs
             // out of any box.
@@ -454,10 +427,24 @@ private:
         const auto endOf = [&](std::size_t i) {
             return i + 1 < n ? cuts[i + 1].s : cuts[0].s + period;
         };
+        // The stretch between the two, clear of every place taken for either.
+        const auto clearOf = [&](std::size_t i) {
+            return (i + 1 < n ? cuts[i + 1].from : cuts[0].from + period) - cuts[i].to;
+        };
         std::vector<char> kept(intervals, 0);
-        for (std::size_t i = 0; i < intervals; ++i) {
-            kept[i] = inside(c.evaluate(0.5 * (cuts[i].s + endOf(i)))) ? 1 : 0;
-        }
+        // One of a few tolerances that goes farther out than the tolerance is past the corner that
+        // a piece ends at, and no part of it.
+        const auto keeps = [&](std::size_t i) {
+            const double wide = clearOf(i);
+            const Vec3 middle = c.evaluate(cuts[i].to + 0.5 * wide);
+            if (!inside(middle)) return false;
+            const Vec3 p = c.evaluate(cuts[i].to);
+            const Vec3 q = c.evaluate(cuts[i].to + wide);
+            return std::max((p - middle).length(), (q - middle).length()) >
+                       kShort * ops_.tol.linear ||
+                   (inside(p) && inside(q));
+        };
+        for (std::size_t i = 0; i < intervals; ++i) kept[i] = keeps(i) ? 1 : 0;
         const auto before = [&](std::size_t i) -> std::ptrdiff_t {
             if (i > 0) return static_cast<std::ptrdiff_t>(i) - 1;
             return period > 0.0 ? static_cast<std::ptrdiff_t>(intervals) - 1 : -1;
@@ -473,7 +460,7 @@ private:
                 continue;
             }
             const auto bi = static_cast<std::size_t>(b);
-            starts[i] = parts(c, cuts[i], endOf(bi) - cuts[bi].s, endOf(i) - cuts[i].s) ? 1 : 0;
+            starts[i] = parts(c, cuts[i], clearOf(bi), clearOf(i)) ? 1 : 0;
         }
         const auto add = [&](std::size_t from, std::size_t count, bool closed) {
             Piece p;
@@ -567,6 +554,65 @@ private:
 };
 
 }  // namespace
+
+void edgePlanes(const Surface& s, const UvBox& box, std::vector<EdgePlane>& out) {
+    const auto across = [&](const Frame& f, double height) {
+        out.push_back({f.origin + f.z * height, f.z});
+    };
+    const bool whole = s.periodicU() && box.u.max - box.u.min >= kTwoPi * (1.0 - kPeriodSlack);
+    const auto through = [&](const Frame& f, double u) {
+        const bool seam = whole && u == box.u.min;
+        if (whole && !seam) return;  // the same line again
+        out.push_back({f.origin, f.y * std::cos(u) - f.x * std::sin(u), seam ? &s : nullptr, u});
+    };
+    switch (s.kind()) {
+        case SurfaceKind::Plane: {
+            const auto& p = static_cast<const Plane&>(s);
+            const Frame& f = p.frame();
+            for (const double u : {box.u.min, box.u.max}) {
+                out.push_back({f.origin + f.x * (p.scale() * u), f.x});
+            }
+            for (const double v : {box.v.min, box.v.max}) {
+                out.push_back({f.origin + f.y * (p.scale() * v), f.y});
+            }
+            break;
+        }
+        case SurfaceKind::Cylinder: {
+            const auto& c = static_cast<const Cylinder&>(s);
+            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
+            for (const double v : {box.v.min, box.v.max}) across(c.frame(), c.axialScale() * v);
+            break;
+        }
+        case SurfaceKind::Cone: {
+            const auto& c = static_cast<const Cone&>(s);
+            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
+            for (const double v : {box.v.min, box.v.max}) across(c.frame(), c.axialScale() * v);
+            break;
+        }
+        case SurfaceKind::Sphere: {
+            const auto& c = static_cast<const Sphere&>(s);
+            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
+            for (const double v : {box.v.min, box.v.max}) {
+                across(c.frame(), c.radius() * std::sin(v));
+                out.back().turning = &s;
+                out.back().v = v;
+            }
+            break;
+        }
+        case SurfaceKind::Torus: {
+            const auto& c = static_cast<const Torus&>(s);
+            for (const double u : {box.u.min, box.u.max}) through(c.frame(), u);
+            for (const double v : {box.v.min, box.v.max}) {
+                across(c.frame(), c.minorRadius() * std::sin(v));
+                out.back().turning = &s;
+                out.back().v = v;
+            }
+            break;
+        }
+        case SurfaceKind::Nurbs:
+            break;  // no closed form has one
+    }
+}
 
 bool withinTolerance(double separation, const math::ModelTolerance& tol, double size) {
     return std::abs(separation) <= tol.linear + kSeparationUlps * size;

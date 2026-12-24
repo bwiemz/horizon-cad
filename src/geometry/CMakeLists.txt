@@ -8,9 +8,11 @@ add_library(hz_geometry STATIC
     src/curves/Arc2D.cpp
     src/curves/Line3D.cpp
     src/curves/NurbsCurve.cpp
+    src/curves/NurbsCurveNearest.cpp
     src/curves/AnalyticCurves.cpp
     src/curves/Nurbs2D.cpp
     src/surfaces/NurbsSurface.cpp
+    src/surfaces/NurbsSurfaceNearest.cpp
     src/surfaces/SurfaceBuilder.cpp
     src/surfaces/SurfaceRecognition.cpp
     src/Triangulate2D.cpp
@@ -18,6 +20,7 @@ add_library(hz_geometry STATIC
     src/surfaces/IsoCurve.cpp
     src/surfaces/SignedDistance.cpp
     src/curves/IntersectionCurve.cpp
+    src/curves/StretchedIntersection.cpp
     src/intersect/Implicit.cpp
     src/intersect/CurveSurface.cpp
     src/intersect/Apex.cpp

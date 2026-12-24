@@ -93,6 +93,10 @@ Pcurve pcurveOn(const Surface& surface, const Curve3& curve, double t0, double t
 std::optional<Pcurve> exactPcurveOn(const Surface& surface, const Curve3& curve, double t0,
                                     double t1, double tolerance);
 
+/// @p pcurve moved by @p shift in (u, v), of the same type: a pcurve laid a period on, or a seam's
+/// other side. Null for a type it does not know.
+std::shared_ptr<const Curve2D> shiftedPcurve(const Curve2D& pcurve, const math::Vec2& shift);
+
 /// The largest of a gap sampled along a curve and of its peaks between the samples: how pcurveOn
 /// and the exact validator find a gap's peak, so that a tolerance grown to what the one measures
 /// is what the other checks (stage 2's lesson: two measures of one gap at different points part).

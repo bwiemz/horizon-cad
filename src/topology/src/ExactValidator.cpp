@@ -1,9 +1,12 @@
 #include "horizon/topology/ExactValidator.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_set>
@@ -300,14 +303,21 @@ struct Checker {
     /// Every check of @p e; or, not @p whole, only those its vertices' tolerances enter (its
     /// curve's ends and its pcurves' ends at them), the rest reading its own tolerance alone.
     void checkEdge(const Edge& e, bool whole = true) {
+        const HalfEdge* const h = e.halfEdge;
+        const HalfEdge* const twin = h->twin;
+        // A closed edge has one corner. Two half-edges of an open one that start at the same corner
+        // run the same way.
+        const bool closed = h->next->origin == h->origin;
+        const bool sameWay = !closed && twin->origin == h->origin;
+        if (sameWay) reportDisagreement(e);
         if (!e.exactCurve) {
             report(ExactIssueKind::MissingGeometry, nullptr, &e, "edge has no exact curve");
         } else {
-            const HalfEdge* h = e.halfEdge;
             const struct {
                 double t;
                 const Vertex* v;
-            } ends[] = {{e.curveStart, h->origin}, {e.curveEnd, h->twin->origin}};
+            } ends[] = {{e.curveStart, h->origin},
+                        {e.curveEnd, sameWay ? h->next->origin : twin->origin}};
             for (const auto& end : ends) {
                 const double d = (e.exactCurve->evaluate(end.t) - end.v->point).length();
                 if (!tol.coincident(d, e.tolerance, end.v->tolerance)) {
@@ -317,15 +327,41 @@ struct Checker {
             }
         }
         if (whole) checkEdgeRange(e);
-        for (const HalfEdge* h : {e.halfEdge, e.halfEdge->twin}) {
-            if (!h->face || !h->alive) continue;
-            if (!h->pcurve) {
-                report(ExactIssueKind::MissingGeometry, h->face, &e, "half-edge has no pcurve");
+        std::array<Way, 2> way{Way::Unknown, Way::Unknown};
+        for (const HalfEdge* side : {h, twin}) {
+            if (!side->face || !side->alive) continue;
+            if (!side->pcurve) {
+                report(ExactIssueKind::MissingGeometry, side->face, &e, "half-edge has no pcurve");
                 continue;
             }
             // A face without a surface is reported once, by checkFace.
-            if (h->face->exactSurface) checkPcurve(e, *h, whole);
+            if (!side->face->exactSurface) continue;
+            way[side == h ? 0 : 1] = checkPcurve(e, *side, side == h || sameWay, whole);
         }
+        // A closed edge's corner does not say which way either face runs round it: their pcurves
+        // do. Where one runs as its half-edge does and the other against it, the faces run the
+        // same way; where both run against theirs, it is the curve that is turned.
+        const bool one = way[0] == Way::Against;
+        const bool other = way[1] == Way::Against;
+        if (closed && ((one && way[1] == Way::With) || (other && way[0] == Way::With))) {
+            reportDisagreement(e);
+            return;
+        }
+        for (const HalfEdge* side : {h, twin}) {
+            if (side == h ? !one : !other) continue;
+            reportAgainst(e, *side);
+        }
+    }
+
+    void reportDisagreement(const Edge& e) {
+        report(ExactIssueKind::FacesDisagree, e.halfEdge->face, &e,
+               "both of its faces run along the edge the same way, so one of them faces the other "
+               "way than its neighbour");
+    }
+
+    void reportAgainst(const Edge& e, const HalfEdge& h) {
+        report(ExactIssueKind::PcurveOffCurve, h.face, &e,
+               "pcurve runs against, or winds differently round, the edge's curve", &h);
     }
 
     /// A periodic curve's edge covers at most one period, plus its parametric tolerance (the
@@ -344,30 +380,14 @@ struct Checker {
         }
     }
 
-    /// True when an unwrapped loop spans more than one period plus @p allowance (a distance) on
-    /// a periodic axis; where the surface's derivative along it vanishes, nothing bounds it.
-    static bool exceedsPeriod(const LoopPolygon& poly, const geo::Surface& s, double allowance,
-                              double periodU, double periodV) {
-        if (poly.empty()) return false;
-        Vec2 lo = poly.front().a;
-        Vec2 hi = lo;
-        for (const LoopSegment& seg : poly) {
-            for (const Vec2& p : {seg.a, seg.b}) {
-                lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
-                hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
-            }
-        }
-        const auto d = s.derivatives(poly.front().a.x, poly.front().a.y);
-        const auto over = [&](double extent, double period, double speed) {
-            return period > 0.0 && speed > 0.0 && extent > period + allowance / speed;
-        };
-        return over(hi.x - lo.x, periodU, d.du.length()) ||
-               over(hi.y - lo.y, periodV, d.dv.length());
-    }
+    /// Which way a pcurve runs along its edge's curve: as its half-edge does, or against it.
+    enum class Way { Unknown, With, Against };
 
     /// @p h's pcurve's ends at its vertices, and, @p whole, how far it strays from its edge's
-    /// curve and whether it runs with it (which read the edge's own tolerance alone).
-    void checkPcurve(const Edge& e, const HalfEdge& h, bool whole) {
+    /// curve and which way it runs along it (which read the edge's own tolerance alone). @p forward
+    /// is set where @p h runs from the curve's start to its end. One that runs all along the curve
+    /// but against @p h is the caller's to report.
+    Way checkPcurve(const Edge& e, const HalfEdge& h, bool forward, bool whole) {
         std::vector<double> params;
         const PcurveGaps gaps = whole ? measurePcurve(e, h, tol, params) : pcurveEnds(h);
         if (!tol.within(gaps.start, std::max(e.tolerance, h.origin->tolerance)) ||
@@ -377,28 +397,31 @@ struct Checker {
                        " from their vertices",
                    &h);
         }
-        if (params.empty()) return;  // no curve, or the segment's fast path accepts it
-        // The ends are known: the vertices (checked above) sit at curveStart and curveEnd. Using
-        // them, not projections, keeps a closed curve's end samples from projecting to the other
-        // end of its range.
-        const bool forward = &h == e.halfEdge;
-        params.front() = forward ? e.curveStart : e.curveEnd;
-        params.back() = forward ? e.curveEnd : e.curveStart;
+        if (params.empty()) return Way::Unknown;  // no curve, or the segment's fast path accepts it
         if (!tol.within(gaps.strays, e.tolerance)) {
             report(ExactIssueKind::PcurveOffCurve, h.face, &e,
                    "pcurve strays " + num(gaps.strays) + " from the edge's curve", &h);
-        } else if (!advancesWithCurve(e, forward, params)) {
-            report(ExactIssueKind::PcurveOffCurve, h.face, &e,
-                   "pcurve runs against, or winds differently round, the edge's curve", &h);
+            return Way::Unknown;
         }
+        // The ends are known: the vertices (checked above) sit at curveStart and curveEnd. Using
+        // them, not projections, keeps a closed curve's end samples from projecting to the other
+        // end of its range.
+        const auto runs = [&](bool along) {
+            params.front() = along ? e.curveStart : e.curveEnd;
+            params.back() = along ? e.curveEnd : e.curveStart;
+            return advancesWithCurve(e, along, params);
+        };
+        if (runs(forward)) return Way::With;
+        if (runs(!forward)) return Way::Against;
+        reportAgainst(e, h);
+        return Way::Unknown;
     }
 
-    /// True when the projected parameters advance in the half-edge's direction along the curve
-    /// (curveStart to curveEnd for the edge's own half-edge, backward for its twin) and cover it
-    /// exactly once: the steps sum to |curveEnd - curveStart|. Only order and extent are
-    /// compared, not the values, as a pcurve and its curve need not share parameters. On a
-    /// periodic curve each step is taken modulo the period. Each step is slack by the model
-    /// tolerance in parameter units (tolerance over the curve's speed).
+    /// True when the projected parameters advance along the curve (curveStart to curveEnd where
+    /// @p forward is set, backward else) and cover it exactly once: the steps sum to |curveEnd -
+    /// curveStart|. Only order and extent are compared, not the values, as a pcurve and its curve
+    /// need not share parameters. On a periodic curve each step is taken modulo the period. Each
+    /// step is slack by the model tolerance in parameter units (tolerance over the curve's speed).
     bool advancesWithCurve(const Edge& e, bool forward, const std::vector<double>& params) const {
         const double dir = ((e.curveEnd >= e.curveStart) ? 1.0 : -1.0) * (forward ? 1.0 : -1.0);
         const geo::Interval range = e.exactCurve->range();
@@ -441,42 +464,6 @@ struct Checker {
         LoopPolygon poly;
     };
 
-    /// A parametric tolerance on @p s at a point: the model tolerance over the larger of the
-    /// surface's derivative magnitudes there, so it is a distance on the surface whichever way
-    /// the point is displaced.
-    detail::UvTolerance uvTolerance(const geo::Surface& s) const {
-        return [&s, this](const Vec2& p) {
-            const auto d = s.derivatives(p.x, p.y);
-            const double speed = std::max(d.du.length(), d.dv.length());
-            return speed > 0.0 ? tol.linear / speed : std::numeric_limits<double>::infinity();
-        };
-    }
-
-    /// True when two (u, v) points are the same point of the surface within @p allowance
-    /// (a distance): each parameter difference, taken modulo the period on a periodic axis,
-    /// times the surface's derivative magnitude along it. Where that derivative vanishes (a
-    /// pole) every value of the parameter is the same point. Where the surface comes to a point
-    /// between them (a pole or an apex, a pcurve ending on it or a hair off it, where the
-    /// derivative at one end alone would part them), the run from one to the other is measured
-    /// along the way, as unwrapLoop measures it (runsAlongPoint).
-    static bool sameUv(const geo::Surface& s, const Vec2& a, const Vec2& b, double allowance) {
-        const auto d = s.derivatives(a.x, a.y);
-        const auto close = [&](double x, double y, double speed, bool periodic, geo::Interval r) {
-            double diff = std::fabs(x - y);
-            if (periodic) {
-                const double period = r.max - r.min;
-                diff = std::fmod(diff, period);
-                diff = std::min(diff, period - diff);
-            }
-            return speed <= 0.0 || diff * speed <= allowance;
-        };
-        if (close(a.x, b.x, d.du.length(), s.periodicU(), s.uRange()) &&
-            close(a.y, b.y, d.dv.length(), s.periodicV(), s.vRange())) {
-            return true;
-        }
-        return runsAlongPoint(s, a, b, allowance);
-    }
-
     LoopInfo checkLoop(const Face& f, const Wire* w, bool outer) {
         LoopInfo info;
         info.wire = w;
@@ -499,7 +486,7 @@ struct Checker {
         for (const HalfEdge* h : ring) {
             const double allowance = joinAllowance(*h, tol);
             allowances.push_back(allowance);
-            if (!sameUv(s, sample(*h, kSamples - 1), sample(*h->next, 0), allowance)) {
+            if (!joins(s, sample(*h, kSamples - 1), sample(*h->next, 0), allowance)) {
                 joined = false;
                 report(ExactIssueKind::LoopNotClosed, &f, h->edge,
                        "pcurve does not join the next one in (u, v)");
@@ -516,20 +503,25 @@ struct Checker {
             return info;
         }
         info.usable = true;
-        if (exceedsPeriod(info.poly, s, *std::max_element(allowances.begin(), allowances.end()),
-                          uPeriod(s), vPeriod(s))) {
+        const double most = *std::max_element(allowances.begin(), allowances.end());
+        if (spansPastPeriod(info.poly, s, most, uPeriod(s), vPeriod(s))) {
             report(ExactIssueKind::RangeTooLong, &f, w->halfEdge->edge,
                    "loop spans more than one period of the surface");
         }
-        const double area = signedArea(info.poly);
+        if (leavesRange(info.poly, s, most)) {
+            report(ExactIssueKind::RangeTooLong, &f, w->halfEdge->edge,
+                   "loop runs past the end of the surface");
+        }
         // Outer loops run counter-clockwise unless the face is reversed; inner loops the
         // other way.
-        const bool wantPositive = outer != f.reversed;
-        if ((area > 0.0) != wantPositive) {
+        const int wanted = outer != f.reversed ? 1 : -1;
+        if (loopTurn(info.poly, uPeriod(s), vPeriod(s)) != wanted) {
             report(ExactIssueKind::LoopWrongOrientation, &f, w->halfEdge->edge,
-                   "loop has signed area " + num(area) + " in (u, v)");
+                   "loop has signed area " + num(signedArea(info.poly)) + " in (u, v)");
         }
-        if (detail::LoopIndex(info.poly).selfIntersects(uvTolerance(s))) {
+        const detail::LoopChart chart(s, {&info.poly});
+        const LoopPolygon laidOut = chart.inLengths(info.poly);
+        if (detail::LoopIndex(laidOut).selfIntersects(chart.tolerance(tol.linear))) {
             report(ExactIssueKind::LoopSelfIntersects, &f, w->halfEdge->edge,
                    "loop crosses itself");
         }
@@ -538,7 +530,6 @@ struct Checker {
 
     void checkLoopRelations(const Face& f, std::vector<LoopInfo>& loops) {
         const geo::Surface& surface = *f.exactSurface;
-        const auto uvTol = uvTolerance(surface);
         // Each loop was unwrapped from its own first pcurve, so a loop may sit a period away
         // from the others: bring them into the window of the first usable one (the outer loop
         // when it is) before comparing, so that a broken outer loop hides nothing between
@@ -554,61 +545,79 @@ struct Checker {
             if (!j->usable || j == ref) continue;
             alignLoop(j->poly, ref->poly, uPeriod(surface), vPeriod(surface));
         }
-        // Each usable loop indexed once, for the pairs below (the answers are the plain
-        // functions'; only what cannot cross or contain is skipped).
-        std::vector<std::unique_ptr<detail::LoopIndex>> index(loops.size());
-        for (size_t k = 0; k < loops.size(); ++k) {
-            if (loops[k].usable) index[k] = std::make_unique<detail::LoopIndex>(loops[k].poly);
+        std::vector<const LoopPolygon*> usable;
+        for (const LoopInfo& loop : loops) {
+            if (loop.usable) usable.push_back(&loop.poly);
         }
-        for (size_t i = 0; i < loops.size(); ++i) {
-            if (!loops[i].usable) continue;
-            for (size_t j = i + 1; j < loops.size(); ++j) {
-                if (!loops[j].usable) continue;
-                const bool crossing = index[i]->crosses(*index[j], uvTol);
-                if (crossing) {
-                    report(ExactIssueKind::LoopsCross, &f, loops[j].wire->halfEdge->edge,
-                           "two loops of the face cross");
-                    continue;
-                }
-                if (i == 0) {
-                    const bool outside = std::any_of(
-                        loops[j].poly.begin(), loops[j].poly.end(), [&](const LoopSegment& seg) {
-                            return index[0]->clearly(math::Containment::Outside, seg.a);
-                        });
-                    if (outside) {
-                        report(ExactIssueKind::HoleOutsideOuterLoop, &f,
-                               loops[j].wire->halfEdge->edge,
-                               "inner loop lies outside the outer loop");
-                    }
-                    continue;
-                }
-                // Two holes that do not cross are apart or nested; the mesher needs them apart.
-                if (inside(loops[j].poly, *index[i]) || inside(loops[i].poly, *index[j])) {
-                    report(ExactIssueKind::HoleInsideHole, &f, loops[j].wire->halfEdge->edge,
-                           "inner loops " + std::to_string(i - 1) + " and " +
-                               std::to_string(j - 1) + " lie one inside the other");
+        const detail::LoopChart chart(surface, usable);
+        const detail::UvTolerance uvTol = chart.tolerance(tol.linear);
+        // Each usable loop laid out and indexed once, for the pairs below.
+        std::vector<LoopPolygon> laidOut(loops.size());
+        std::vector<std::unique_ptr<detail::LoopIndex>> index(loops.size());
+        std::vector<std::size_t> holes;
+        std::vector<detail::UvExtent> extents;
+        for (std::size_t k = 0; k < loops.size(); ++k) {
+            if (!loops[k].usable) continue;
+            laidOut[k] = chart.inLengths(loops[k].poly);
+            index[k] = std::make_unique<detail::LoopIndex>(laidOut[k]);
+            if (k == 0) continue;
+            holes.push_back(k);
+            extents.push_back(index[k]->extent());
+        }
+        // What is found of a pair, by its loops: reported in their order.
+        std::map<std::pair<std::size_t, std::size_t>, std::pair<ExactIssueKind, std::string>> found;
+        if (index[0]) {
+            for (const std::size_t j : holes) {
+                if (index[0]->crosses(*index[j], uvTol)) {
+                    found[{0, j}] = {ExactIssueKind::LoopsCross, "two loops of the face cross"};
+                } else if (anySample(laidOut[j], math::Containment::Outside, *index[0], uvTol)) {
+                    found[{0, j}] = {ExactIssueKind::HoleOutsideOuterLoop,
+                                     "inner loop lies outside the outer loop"};
                 }
             }
         }
+        // Two holes that do not cross are apart or nested; the mesher needs them apart. Only
+        // those whose boxes meet can be either.
+        detail::eachMeeting(extents, [&](std::size_t one, std::size_t two) {
+            const std::size_t i = holes[one];
+            const std::size_t j = holes[two];
+            if (index[i]->crosses(*index[j], uvTol)) {
+                found[{i, j}] = {ExactIssueKind::LoopsCross, "two loops of the face cross"};
+            } else if (anySample(laidOut[j], math::Containment::Inside, *index[i], uvTol) ||
+                       anySample(laidOut[i], math::Containment::Inside, *index[j], uvTol)) {
+                found[{i, j}] = {ExactIssueKind::HoleInsideHole,
+                                 "inner loops " + std::to_string(i - 1) + " and " +
+                                     std::to_string(j - 1) + " lie one inside the other"};
+            }
+        });
+        for (auto& [pair, what] : found) {
+            report(what.first, &f, loops[pair.second].wire->halfEdge->edge, std::move(what.second));
+        }
     }
 
-    /// True when a sample of @p loop lies clearly inside @p around (beyond each of its chords'
-    /// sag): for loops that do not cross, the whole of @p loop is then inside.
-    static bool inside(const LoopPolygon& loop, detail::LoopIndex& around) {
+    /// Whether a sample of @p loop is clearly on the @p side of @p other.
+    static bool anySample(const LoopPolygon& loop, math::Containment side, detail::LoopIndex& other,
+                          const detail::UvTolerance& tolerance) {
         return std::any_of(loop.begin(), loop.end(), [&](const LoopSegment& seg) {
-            return around.clearly(math::Containment::Inside, seg.a);
+            return other.clearly(side, seg.a, tolerance);
         });
     }
 };
 
 }  // namespace
 
-std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelTolerance& tolerance) {
+std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelTolerance& tolerance,
+                                      const std::atomic<bool>* cancelled) {
+    const auto stop = [cancelled] {
+        return cancelled != nullptr && cancelled->load(std::memory_order_relaxed);
+    };
     Checker c{solid, tolerance, {}};
     for (const Edge& e : solid.edges()) {
+        if (stop()) break;
         if (e.alive && e.halfEdge && e.halfEdge->twin) c.checkEdge(e);
     }
     for (const Face& f : solid.faces()) {
+        if (stop()) break;
         if (f.alive) c.checkFace(f);
     }
     std::vector<ExactIssue> out = std::move(c.issues);

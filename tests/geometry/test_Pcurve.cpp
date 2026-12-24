@@ -11,6 +11,7 @@
 
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/Arc2D.h"
 #include "horizon/geometry/curves/Circle2D.h"
 #include "horizon/geometry/curves/Line2D.h"
 #include "horizon/geometry/curves/Nurbs2D.h"
@@ -464,6 +465,55 @@ TEST(Pcurve, ASphereMeridianLeavingAPoleStaysInRange) {
                 ASSERT_NE(as<Line2D>(pc), nullptr);
                 expectFollows(s, c, t0, t1, pc, 1e-11);
                 expectVInRange(s, pc);
+            }
+        }
+    }
+}
+
+// One that may stand off the ball need start no nearer the pole than that: half a tolerance short
+// of it, on the far side, its latitude ran on past the pole's for the whole of the arc.
+TEST(Pcurve, ASphereMeridianLeavingAPlaceNearAPoleStaysInRange) {
+    const Sphere sphere(Frame{}, 3.0);
+    constexpr double kLimit = 1e-6;
+    for (const double by : {-0.5, -0.2, 0.2, 0.5}) {
+        SCOPED_TRACE(by);
+        // In the xz plane, moved along x: its top is that far from the north pole.
+        const CircleCurve circle(Frame::fromAxis({by * kLimit, 0, 0}, {0, 1, 0}, {0, 0, 1}), 3.0);
+        for (const double turn : {-2.0, -1.0, 1.0, 2.0}) {
+            SCOPED_TRACE(turn);
+            const Pcurve pc = pcurveOn(sphere, circle, 0.0, turn, 0.1 * kLimit, kLimit);
+            ASSERT_EQ(pc.problem, "");
+            EXPECT_LE(pc.deviation, kLimit);
+            for (int i = 0; i <= 8; ++i) {
+                const math::Vec2 uv = pc.curve->evaluate(pc.start + (pc.end - pc.start) * i / 8);
+                EXPECT_LE(uv.y, 0.5 * kPi + kLimit);
+                EXPECT_LE((sphere.evaluate(uv.x, uv.y) - circle.evaluate(turn * i / 8)).length(),
+                          kLimit + 1e-12);
+            }
+        }
+    }
+}
+
+// A curve that starts or ends at a pole comes to it along one meridian, whose u it has there: with
+// its neighbour's instead it would swing round the pole over the last step, however short.
+TEST(Pcurve, ACurveThatEndsAtAPoleIsFitted) {
+    for (const double radius : {0.05, 5.0, 500.0}) {
+        const Sphere ball(Frame::fromAxis({0, 0, 0}, {0, 0, 1}, {1, 0, 0}), radius);
+        for (int i = 1; i < 20; ++i) {
+            // The circle where a plane through the pole, tilted from the level, cuts the ball.
+            const double tilt = 0.075 * i;
+            const double turn = 0.7 * i;
+            const math::Vec3 normal(std::sin(tilt) * std::cos(turn),
+                                    std::sin(tilt) * std::sin(turn), std::cos(tilt));
+            const math::Vec3 pole(0, 0, i % 2 == 0 ? radius : -radius);
+            const math::Vec3 centre = normal * pole.dot(normal);
+            const CircleCurve circle(Frame::fromAxis(centre, normal, pole - centre),
+                                     (pole - centre).length());
+            for (const auto& [t0, t1] : {std::pair{0.0, kTwoPi}, std::pair{0.0, 1.3},
+                                         std::pair{kTwoPi - 1.1, kTwoPi}, std::pair{1.3, 0.0}}) {
+                SCOPED_TRACE(std::to_string(radius) + ", " + std::to_string(i) + ", " +
+                             std::to_string(t0) + " to " + std::to_string(t1));
+                expectFollows(ball, circle, t0, t1, pcurveOn(ball, circle, t0, t1, 1e-7), 1.01e-7);
             }
         }
     }
@@ -1360,5 +1410,45 @@ TEST(Pcurve, AFirstSamplePlacedFromNearItsStartIsTheSearchesPoint) {
                 << p.x << " " << p.y << " vs " << q.x << " " << q.y;
         }
         EXPECT_TRUE(sameBits(placed.deviation, searched.deviation));
+    }
+}
+
+// A course that follows its curve through a sharp turn strays nowhere: the point of the curve
+// nearest each of the course's is looked for all along it, not from a few even places, which can
+// lie to either side of the turn.
+TEST(Pcurve, AGapBesideASharpTurnIsMeasuredThere) {
+    const Plane plane{Frame{}};
+    const std::vector<double> knots = {0.0, 0.0, 0.51, 0.525, 0.54, 1.0, 1.0};
+    const std::vector<double> weights(5, 1.0);
+    const NurbsCurve curve({{0, 0, 0}, {10, 0, 0}, {10.5, 3, 0}, {11, 0, 0}, {20, 0, 0}}, weights,
+                           knots, 1);
+    const std::vector<double> at = {0.0, 0.2, 0.4, 0.52, 0.53, 0.6, 0.8, 1.0};
+    const Nurbs2D same({{0, 0}, {10, 0}, {10.5, 3}, {11, 0}, {20, 0}}, weights, knots, 1);
+    EXPECT_LT(pcurveGap(plane, same, at, curve, 1e-6).strays, 1e-9);
+    // One that goes a tenth farther still reads as doing so.
+    const Nurbs2D farther({{0, 0}, {10, 0}, {10.5, 3.1}, {11, 0}, {20, 0}}, weights, knots, 1);
+    EXPECT_NEAR(pcurveGap(plane, farther, at, curve, 1e-6).strays, 0.1, 1e-3);
+}
+
+// A course moved in its surface's (u, v) is the same course there, whatever its kind.
+TEST(Pcurve, AShiftedCourseIsTheSameCourseElsewhere) {
+    const math::Vec2 by{kTwoPi, -0.5};
+    const std::vector<std::shared_ptr<const Curve2D>> courses = {
+        std::make_shared<Line2D>(math::Vec2{1, 2}, math::Vec2{3, -1}),
+        std::make_shared<Arc2D>(math::Vec2{1, 2}, 3.0, 0.4, 2.2),
+        std::make_shared<Circle2D>(math::Vec2{1, 2}, 3.0),
+        std::make_shared<Nurbs2D>(std::vector<math::Vec2>{{0, 0}, {1, 2}, {3, 1}},
+                                  std::vector<double>{1.0, 0.4, 2.0},
+                                  std::vector<double>{0, 0, 0, 1, 1, 1}, 2)};
+    for (const auto& course : courses) {
+        const auto moved = shiftedPcurve(*course, by);
+        ASSERT_NE(moved, nullptr);
+        EXPECT_EQ(moved->tMin(), course->tMin());
+        EXPECT_EQ(moved->tMax(), course->tMax());
+        for (int i = 0; i <= 10; ++i) {
+            const double t = course->tMin() + (course->tMax() - course->tMin()) * i / 10.0;
+            const math::Vec2 gap = moved->evaluate(t) - course->evaluate(t) - by;
+            EXPECT_NEAR(gap.length(), 0.0, 1e-12);
+        }
     }
 }

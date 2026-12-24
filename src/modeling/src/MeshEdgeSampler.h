@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -110,6 +111,9 @@ struct Plan {
     Vec2 hi;
     Spacing spacing;
     std::vector<Pole> poles;
+    /// A cone's apex, with the chord tolerance for its disc, whether or not a loop comes there. One
+    /// that passes beside it turns half round the cone in no length.
+    std::optional<Pole> tip;
     /// Why the face is not meshed, decided from its geometry before any triangle is made: a cusp
     /// at one of its poles (comesToACusp). Empty for a face that is meshed.
     std::string refusal;

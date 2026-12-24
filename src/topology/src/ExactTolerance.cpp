@@ -72,6 +72,14 @@ math::ModelTolerance exactTolerance(const Solid& solid) {
     return math::ModelTolerance::forExtent(exactExtent(solid));
 }
 
+namespace {
+
+/// What a tolerance is grown past the gap it covers, in parts of the resolution: far more than a
+/// gap's rounding changes by when its solid is turned or moved, and nothing beside the resolution.
+constexpr double kRoom = 1e-3;
+
+}  // namespace
+
 ToleranceGrowth::ToleranceGrowth(double extent)
     : resolution(math::ModelTolerance::forExtent(extent)),
       sized(1e-3 * extent > resolution.linear),
@@ -80,7 +88,7 @@ ToleranceGrowth::ToleranceGrowth(double extent)
 bool ToleranceGrowth::grow(double& tolerance, double gap) const {
     if (!(gap > resolution.linear)) return true;
     if (!(gap <= limit)) return false;
-    tolerance = std::max(tolerance, gap);
+    tolerance = std::max(tolerance, std::min(gap + kRoom * resolution.linear, limit));
     return true;
 }
 

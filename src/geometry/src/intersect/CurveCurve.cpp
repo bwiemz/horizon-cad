@@ -587,7 +587,25 @@ double Pair::projectOnA(const Vec3& p, double hint) const {
     return nearestOn(c_, p, hint, t0_, t1_, true);
 }
 
+double Pair::placeOnA(const Vec3& p, double hint) const {
+    const double near = projectOnA(p, hint);
+    const double apart = (c_.evaluate(near) - p).length();
+    if (apart <= tol_.linear + separationRounding(near)) return near;
+    // The steps from the hint did not lead to it: they began at the place farthest from it, where
+    // they have no direction, or were held at a closed curve's seam. Then the nearest of all A.
+    double nearest = c_.closestParameter(p);
+    if (c_.periodic()) {
+        const Interval turn = c_.range();
+        const double period = turn.max - turn.min;
+        if (period > 0.0) nearest += period * std::ceil((t0_ - nearest) / period);
+    }
+    nearest = projectOnA(p, nearest);
+    return (c_.evaluate(nearest) - p).length() < apart ? nearest : near;
+}
+
 void Pair::emit(double tA, double tB, Contact contact) {
+    // A whole turn's seam is at its start, on A as on B (place).
+    if (closedTurn() && tA >= t1_ - kNodeMerge * (1.0 + std::abs(t1_))) tA = t0_;
     const Vec3 pa = c_.evaluate(tA);
     const Vec3 pb = b_.evaluate(tB);
     CurveCurvePoint p;
@@ -728,9 +746,30 @@ void Pair::handOff(double tA, double inside, bool atMax, Contact contact) {
     switch (end.decide(inside, atMax, r)) {
         case EndOfRange::Outcome::Decided: {
             const double tB = std::clamp(r.t, rb_.min, rb_.max);
-            emit(projectOnA(b_.evaluate(tB), tA), tB, r.contact);
-            return;
+            const Vec3 place = b_.evaluate(tB);
+            const double there = placeOnA(place, tA);
+            if ((c_.evaluate(there) - place).length() <= tol_.linear + separationRounding(there)) {
+                emit(there, tB, r.contact);
+                return;
+            }
+            // The end is that near A's curve past the end of A's range, not A over its range. But
+            // A's own end, where that stopped, may be a point of B's range: two curves that end at
+            // one place, B coming nearest to A's curve a little short of it.
+            if (there == t0_ || there == t1_) {
+                const Vec3 end = c_.evaluate(there);
+                const double onB = nearestOn(b_, end, tB, rb_.min, rb_.max, true);
+                if ((b_.evaluate(onB) - end).length() <= tol_.linear + separationRounding(there)) {
+                    emit(there, onB, Contact::Crossing);
+                    return;
+                }
+            }
+            [[fallthrough]];
         }
+        case EndOfRange::Outcome::EndApart:
+            // The run does not reach the end after all: a meeting inside B's range stands as it
+            // was found; one at or past the end is none (B's range ends short of it).
+            if (std::isfinite(inside)) emit(tA, inside, contact);
+            return;
         case EndOfRange::Outcome::Whole:
             // As a walker B meets it: B's whole range along A, its points and overlaps swapped
             // back.
@@ -743,11 +782,6 @@ void Pair::handOff(double tA, double inside, bool atMax, Contact contact) {
                 out_.overlaps.push_back(ov);
             }
             if (!scratch.problem.empty()) addProblem(problem_, scratch.problem);
-            return;
-        case EndOfRange::Outcome::EndApart:
-            // The run does not reach the end after all: a meeting inside B's range stands as it
-            // was found; one at or past the end is none (B's range ends short of it).
-            if (std::isfinite(inside)) emit(tA, inside, contact);
             return;
         case EndOfRange::Outcome::Failed:
             // Never dropped silently (M3): kept as found where it lies in B's range, and said.
@@ -889,11 +923,29 @@ bool Pair::piecesOf(double a, double b, std::vector<Piece>& pieces) {
             if (lo >= rb_.max - rounding) meetAtEnd(forward ? a : b, true);
             return true;
         }
+        // Round a B that closes it may lie from the one end to the other, and meet both: twice,
+        // unless B's ends are one place.
         const double centre = 0.5 * (lo + hi);
         const double c = centre - bPeriod_ * std::floor((centre - rb_.min) / bPeriod_);
         const bool nearMax = c - rb_.max <= rb_.min + bPeriod_ - c;
-        meetAtEnd(0.5 * (a + b), nearMax);
+        meetAtEnd(nearMax == forward ? a : b, nearMax);
+        const Vec3 ends = b_.evaluate(rb_.max) - b_.evaluate(rb_.min);
+        if (ends.length() > tol_.linear) meetAtEnd(nearMax == forward ? b : a, !nearMax);
         return true;
+    }
+    if (bPeriodic_ && bPeriod_ > 0.0 && !bClosedTurn() && !closedTurn()) {
+        // An end of B's range that an end of the stretch comes round to and does not pass: two arcs
+        // of one circle that run together along a part and meet again where the others' ends are.
+        for (const bool atMax : {false, true}) {
+            const double tA = atMax == forward ? a : b;
+            const Vec3 end = c_.evaluate(tA);
+            const auto isThere = [&](const Vec3& p) { return (p - end).length() <= tol_.linear; };
+            const bool held = std::any_of(found.begin(), found.end(), [&](const Piece& p) {
+                return (p.ta <= tA && tA <= p.tb) || isThere(c_.evaluate(p.ta)) ||
+                       isThere(c_.evaluate(p.tb));
+            });
+            if (!held && isThere(b_.evaluate(atMax ? rb_.max : rb_.min))) meetAtEnd(tA, atMax);
+        }
     }
     // In order along A; on a whole turn of B the pieces run on into each other at its seam.
     std::sort(found.begin(), found.end(),
