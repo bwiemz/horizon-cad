@@ -50,6 +50,7 @@ add_executable(hz_modeling_tests
     test_ExactBooleanPoles.cpp
     test_ExactBooleanSection.cpp
     test_ExactBooleanSplit.cpp
+    test_ExactBlend.cpp
     test_FacetBooleans.cpp
     test_FacetExact.cpp
     test_Measure.cpp

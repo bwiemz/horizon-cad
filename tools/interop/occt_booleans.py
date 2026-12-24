@@ -99,13 +99,13 @@ def explore(shape: Any, kind: Any) -> list[Any]:
 
 def surface_numbers(face: Any) -> tuple[str, list[float]]:
     """The kind of @face's surface, and numbers that are the same for the same surface however it
-    is placed on it."""
+    is placed on it: none for one that is not flat, round, a cone, a ball or a ring."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface
 
     surface = BRepAdaptor_Surface(face)
     kind = str(surface.GetType()).rsplit("_", 1)[-1]
     if kind not in ("Plane", "Cylinder", "Cone", "Sphere", "Torus"):
-        raise ValueError(f"no numbers for a {kind}")
+        return kind, []
     shape = getattr(surface, kind)()
     place = shape.Position()
     at = [place.Location().X(), place.Location().Y(), place.Location().Z()]
@@ -142,8 +142,10 @@ def whole_faces(solid: Any) -> int:
 
     for i in range(len(faces)):
         for j in range(i):
-            same = surfaces[i][0] == surfaces[j][0] and all(
-                abs(x - y) <= 1e-5 for x, y in zip(surfaces[i][1], surfaces[j][1])
+            same = (
+                surfaces[i][0] == surfaces[j][0]
+                and surfaces[i][1] != []
+                and all(abs(x - y) <= 1e-5 for x, y in zip(surfaces[i][1], surfaces[j][1]))
             )
             if same and any(e.IsSame(f) for e in edges[i] for f in edges[j]):
                 one[first(i)] = first(j)

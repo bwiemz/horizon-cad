@@ -1,5 +1,6 @@
 // Writes pairs of exact solids and what the exact Boolean makes of them, for
-// tools/interop/occt_booleans.py to do the same with OpenCASCADE and compare:
+// tools/interop/occt_booleans.py to do the same with OpenCASCADE and compare, and parts with what
+// their exact fillets and chamfers are, for tools/interop/occt_blends.py:
 //
 //   hz_boolean_cases <work dir> [pairs]
 //
@@ -7,7 +8,13 @@
 // and about one axis as models are. After them come brackets as a part's features make them, each
 // already the result of exact Booleans. Each is joined, cut and intersected. The solids and the
 // results are STEP files in <work dir>, and cases.json says what each is and what Horizon CAD
-// measures. It judges nothing: the comparison does.
+// measures.
+//
+// The parts to blend are the catalogue of the tests (ExactBlendCases.h): blends.json says where the
+// edges chosen are, and the volume afterwards by formula, against which OpenCASCADE's is held for
+// the blends Horizon CAD does not make yet too.
+//
+// It judges nothing: the comparisons do.
 
 #include <array>
 #include <cmath>
@@ -25,6 +32,7 @@
 #include <utility>
 #include <vector>
 
+#include "ExactBlendCases.h"
 #include "ExactShapes.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
@@ -138,8 +146,9 @@ void write(const fs::path& file, const std::vector<const hz::topo::Solid*>& soli
     }
 }
 
-/// What came of one Boolean, its bodies written to @p file.
-nlohmann::json resultOf(const exact::BooleanResult& result, const fs::path& file) {
+/// What came of one Boolean or one blend, its bodies written to @p file.
+template <typename Result>
+nlohmann::json resultOf(const Result& result, const fs::path& file) {
     using exact::BooleanOutcome;
     if (result.outcome == BooleanOutcome::Empty) return {{"outcome", "empty"}};
     if (result.outcome != BooleanOutcome::Made) {
@@ -161,6 +170,32 @@ nlohmann::json resultOf(const exact::BooleanResult& result, const fs::path& file
     return {{"outcome", "made"}, {"file", file.filename().string()},
             {"volume", volume},  {"area", area},
             {"faces", faces},    {"solids", solids.size()}};
+}
+
+/// The catalogue of blends, written to blends.json and its files; how many there are.
+std::size_t writeBlends(const fs::path& work) {
+    using hz::blend_cases::Blend;
+    nlohmann::json all = nlohmann::json::array();
+    for (const hz::blend_cases::BlendCase& each : hz::blend_cases::catalogue()) {
+        const SolidPtr part = each.part();
+        write(work / (each.name + "-part.step"), {part.get()});
+        nlohmann::json on = nlohmann::json::array();
+        for (const Vec3& at : each.on) on.push_back({at.x, at.y, at.z});
+        nlohmann::json one = {{"name", each.name},
+                              {"file", each.name + "-part.step"},
+                              {"kind", each.blend == Blend::Fillet ? "fillet" : "chamfer"},
+                              {"size", each.size},
+                              {"on", on},
+                              {"before", each.before},
+                              {"after", each.after},
+                              {"faces", each.faces}};
+        // One that Horizon CAD does not make yet has no result to compare.
+        if (each.due()) one["result"] = resultOf(each.made(*part), work / (each.name + ".step"));
+        all.push_back(std::move(one));
+    }
+    const std::size_t count = all.size();
+    std::ofstream(work / "blends.json") << nlohmann::json{{"blends", all}}.dump(2) << "\n";
+    return count;
 }
 
 }  // namespace
@@ -203,7 +238,9 @@ int main(int argc, char* argv[]) {
                            {"results", results}});
         }
         std::ofstream(work / "cases.json") << nlohmann::json{{"pairs", all}}.dump(2) << "\n";
-        std::printf("wrote %zu pairs to %s\n", cases.size(), work.string().c_str());
+        const std::size_t blends = writeBlends(work);
+        std::printf("wrote %zu pairs and %zu blends to %s\n", cases.size(), blends,
+                    work.string().c_str());
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "hz_boolean_cases: %s\n", e.what());
