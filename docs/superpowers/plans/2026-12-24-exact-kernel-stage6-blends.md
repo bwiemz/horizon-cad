@@ -1,0 +1,443 @@
+# Exact Kernel, Stage 6 (Exact Blends) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+> **Status:** approved by the owner on 2026-12-24, with the four choices at the end ("Decisions this plan makes"). A ticked box is done.
+
+**Goal:** Fillets, chamfers, shells and drafts work on a part's true faces. A rounded edge is one smooth face that touches its neighbours exactly, a part stays exact after it, and a hole drilled through a fillet is round. Edges that cannot be rounded today can be: where two rods cross, all round a slot, a hole's rim with a chamfer, an edge that runs into a round wall.
+
+**Architecture:**
+- **A blend is a tool body, and the exact Boolean applies it.** For an edge that sticks out, the tool is the sliver between the two faces and the rolling ball, and is cut. For an inner edge it is the same sliver on the other side, and is joined. The Boolean of stage 5 already does this to the last digit (measured below), so nothing new divides, sews, names or checks faces.
+- **One tool for each group of edges that touch.** `model::exact::blend(part, edges)` has five steps:
+  1. *Gather.* Take the chosen edges and the edges that carry on smoothly from them, and group those that share a corner.
+  2. *Roll.* For each edge find the ball's path, the two lines where it touches the faces, and the surface it leaves: a cylinder, a torus or a ball where there is a closed form, a fitted surface otherwise.
+  3. *Fit.* Refuse a ball that does not fit: one too large for a face, for a hollow it rolls in, or for the corner it turns.
+  4. *Build.* Make the group's tool as one solid: blend faces, corner patches, ends, and the sides that lie on the part's own faces. Its pieces share edges because they are made once for both, never because they are near.
+  5. *Combine.* Cut or join it with `exact::combine`, and check that every side of the tool lay on the part.
+- **Shell and draft share one other function,** `model::exact::reface(solid, surfaces)`. It gives each face a new surface and finds the edges and corners again where the new neighbours meet. A shell is the part less its own inside, each face moved in by the wall. A draft tilts the side faces.
+- **The build carries the exact part through all four features.** After this stage only lofts, sweeps and imports with no exact form are in facets. The faceted `FilletOp`, `ChamferOp`, `Shell` and `Draft` stay for those until stage 7.
+
+**Tech Stack:** C++20, CMake (preset `linux-system-qt` locally), GoogleTest, libFuzzer (CI), OpenCASCADE through `cadquery-ocp` (CI's interop job only).
+
+**Spec:** `docs/superpowers/specs/2026-11-24-exact-kernel-design.md`. This plan covers stage 6 ("Exact blends") and what earlier stages carried to it ("What is carried here", below). Earlier rulings are in `docs/superpowers/notes/`.
+
+## Where things stand
+
+Measured for this plan at `6fdf912` (the end of stage 5), Release, on this machine.
+
+**The exact Boolean already cuts a rolling ball's tool.** The tools here were made by hand from exact extrusions, revolves and balls:
+
+| Part and blend | Off the closed form | Time |
+|---|---|---|
+| a box's edge, r = 2 | 3e-16 | 1.5 to 2.7 ms |
+| a cylinder's rim, r = 2 of 5 (a torus) | 6e-16 | 2.0 ms |
+| the same, r = 3 of 5 (a torus whose tube reaches its axis, as a B-spline) | 3e-16 | 29 ms |
+| the same, r = 5 of 5 (a dome) | 5e-16 | 2.0 ms |
+| a post's foot, joined | 4e-16 | 2.3 ms |
+| a hole's rim | 2e-16 | 2.3 ms |
+| a slot's whole rim: two lines and two arcs, one tool | 3e-16 | 42 ms, most of it the three Booleans that made the tool |
+| a box, all 12 edges and 8 corners, one tool | 2e-16 | 11.6 ms |
+| the same as 20 cuts, one after another | 2e-16 | 456 ms |
+| an edge that runs into a round wall at a slant | agrees with a quadrature to 12 digits | 7 ms |
+| a bore through two finished blends of that box | built, no fault found | 12.5 ms |
+
+So the approach works, and one tool for a whole group is what makes it affordable.
+
+**A fitted blend has to be fitted well.** Two rods, r = 8 and r = 5, crossing at right angles, with a ball of 1 between them. The blend's surface was fitted in spans round the smaller rod and intersected with each rod it touches. The model's tolerance there is 6e-6:
+
+| Spans | Off the rods | What the intersection library finds |
+|---|---|---|
+| 32 | 7e-5 | dozens of scraps, and gives up |
+| 128 | 3e-7 | one touching curve, whole, in 16 to 22 ms |
+| 256 | 2e-8 | the same, in 18 to 25 ms |
+
+The rule taken from this: **a fitted blend stays within a twentieth of the tolerance** of the ball and of both faces.
+
+**Today's features** on facets, at their default fineness. "Off" is the material added or removed against the true amount:
+
+| Case | Fillet | Chamfer |
+|---|---|---|
+| a box: one edge, three at a corner, all twelve | right | right |
+| the inner edge of an L | right | right |
+| an L, all its edges | **fails** | **fails** |
+| a cylinder's rim | right | 1.6% off |
+| a cylinder's rim, the ball as large as the cylinder | **fails** | **fails** |
+| a post's foot | right | **fails** |
+| a hole's rim | right | **fails** |
+| a blind hole's floor | right | 3.3% off |
+| the long edge of a rod with a flat | **49% off** | not compared |
+| a slot's rim | **fails** | 1.3% off |
+| a ball cut flat, its rim | **26% off** | **fails** |
+| a rod crossing a rod | **fails** | **fails** |
+| an edge into a round wall at a slant | **fails** | **fails** |
+| an upright edge at r = 2, then the rim over it at 2 | **fails** | not run |
+
+The two that are far off are built with nothing said. They round the edge between two facets, not between the faces the facets stand for.
+
+Shells of a box, a cylinder, a holed plate, a plate with a post and a box with a rounded edge build today. A rod on a rod fails ("a face of the cavity crosses itself"). Drafts of a box, a cylinder, a holed plate and a plate with a post build.
+
+## The catalogue
+
+The spec bounds this stage by a list of cases, each with a test. What is not in it is refused with its reason and goes to a later stage.
+
+**Edges.** Each convex and concave where both exist, as a fillet and as a chamfer:
+
+| # | Between | The fillet's surface | The chamfer's | Task |
+|---|---|---|---|---|
+| E1 | two planes, at any angle | cylinder | plane | 4, 5 |
+| E2 | a plane and a round face square to its axis: a rim, a hole's rim, a post's foot, a hole's floor | torus; a ball where the radii are equal | cone | 4, 5 |
+| E3 | any two faces round one axis: cone, ball and ring among them | torus | cone | 4, 5 |
+| E4 | a ball and a plane, or two balls | torus | cone | 4, 5 |
+| E5 | a plane and a cylinder along its length; two parallel cylinders | cylinder | plane | 4, 5 |
+| E6 | any other two typed faces: crossing rods, a slanted cut, a rod into a cone | fitted | fitted | 8 |
+| E7 | a typed or a B-spline face with a B-spline face | fitted | fitted | 8 |
+| E8 | a blend and any of these, so a fillet on a fillet | by its kind above | by its kind | 9 |
+
+**Along an edge**
+
+| # | Case | Task |
+|---|---|---|
+| R1 | one that closes on itself | 4 |
+| R2 | edges that follow one another smoothly: a slot's rim, a plate's rim over rounded corners | 6 |
+| R3 | a radius that changes along the edge | 10 |
+
+**Where blends meet or end.** The tasks are the fillets'; chamfers have no patches, and all of theirs is Task 5:
+
+| # | Case | Task |
+|---|---|---|
+| V1 | an end on a flat face, square to the edge or not | 4 |
+| V2 | an end on a round wall, at a slant too | 4 |
+| V3 | an end where several faces meet, all of which the ball's end crosses | 7 |
+| V4 | two blends at a corner: they meet in an edge | 7 |
+| V5 | three, one radius, all convex or all concave, at any angles: a piece of a ball | 7 |
+| V6 | three, one of them the other way: an L's corner. That one is rolled first, and the other two go round it as R2 | 7 |
+| V7 | four or more, where one ball touches all the faces, as at a square pyramid's tip | 7 |
+| V8 | a blend that ends on another | 9 |
+
+**Refused in this stage,** each with its reason:
+- three or more blends at a corner with different radii, or whose faces no one ball touches (a patch with no closed form);
+- a ball too large for its place: wider than a face it touches, rounder than the hollow it rolls in, or larger than the rounded corner it goes over;
+- a blend that would run over an edge of its own face, as past a hole beside it;
+- a blend that comes to nothing at a cone's tip or a ball's pole.
+
+**Shells and drafts**
+
+| # | Case | Task |
+|---|---|---|
+| S1 | flat, round and conical faces, balls and rings, any number of them open | 15 |
+| S2 | a part with blends, whether the wall grows or shrinks them | 15 |
+| S3 | a wall as thick as an outer rounding or thicker: the inside has a sharp edge there | 15 |
+| S4 | fitted blends and B-spline faces | 15 |
+| D1 | flat sides, and round ones along the pull, which become cones | 16 |
+| D2 | sides with holes, posts and blends | 16 |
+
+A shell whose wall is too thick for the part, and a draft that makes a face vanish, are refused.
+
+## Global Constraints
+
+Stage 5's all hold (its plan, "Global Constraints"): C++20 in-house with no new geometry library, every CI gate green, no fallback, one rule for "the same place", deterministic, bounded and cancellable work, no global mutable state, and no failure left untracked. For this stage:
+
+- **No fallback.** Where a part is exact, only the exact blend, shell or draft runs. What it refuses fails the feature with the reason. The faceted one never runs in its place.
+- **Never silently wrong.** Before it is returned, a blend is checked for more than the Boolean checks: every side of the tool lay on the part all over; each blend face meets its two neighbours smoothly, their normals within the angular resolution all along; and the volume changed the right way, by the tool's own.
+- **A fitted surface stays within a twentieth of the tolerance** of what it stands for, and a contact line within the same of both faces. The numbers above are why.
+- **A fault found in stage 5's code is mended there,** with a test of its own, not worked round in the blend.
+- **Tests are never skipped, disabled or loosened to pass.**
+
+## Conventions
+
+- **Files.** The public header is `src/modeling/include/horizon/modeling/ExactBlend.h`. The steps live in `src/modeling/src/exactblend/`, private to the module. `Reface` goes beside them, with its header `ExactReface.h`.
+- **Smooth edges.** An edge is smooth where its two faces' normals agree all along it, within the angular resolution. A blend's edges with its neighbours are, and so is a slot's rim edge's corner with the next.
+- **A chamfer's distance** is measured straight from the edge to its line on each face, square to the edge. On flat faces that is today's meaning. On a cylinder's rim it is the same both ways.
+- **An end lies on the surface of the face it ends at,** whether the part stops there or goes on. So a tool never reaches past its end into something else.
+- **Names,** as the faceted features give them, less the facets:
+  - a blend's face is `<feature>/fillet/<edge>` or `<feature>/chamfer/<edge>`, one for each edge of a smooth chain;
+  - a corner's patch is `<feature>/blend/corner:<k>`, numbered by where the corner lies;
+  - an edge is `edge:<a>|<b>`, and every face the blend only trimmed keeps its name;
+  - a shell's inner face is `<feature>/inner:<face>`.
+- **"Exact" in a test** means within 1e-9 of the closed form where the blend is typed, and within what `measureExact` estimates where it is fitted.
+
+## What is carried here, and where it goes
+
+| Carried item | Task |
+|---|---|
+| Tori whose tube reaches their axis: `Torus::invert`, the intersection library, the torus primitive (stages 1, 3, 4 and 5) | 2 |
+| Two tori tangent to the fourth order, whose edge touches itself with no vertex there (stage 5) | 2 |
+| Fillets and chamfers that end on a round wall at a slant (stage 5's regression list) | 4, 5 |
+| Chamfers of a hole's rim (stage 5) | 5 |
+| Everything after a fillet is in facets, holes through it among them (stage 5) | 11 |
+| Cusps: faces with one, apples and tangent arcs shown from facets, the horn revolve refused, a torus bored through its pole (stages 3 and 5) | 12 |
+| Very thin slices that take 200,000 triangles (stage 3) | 12 |
+| A hole whose edge runs along a rim has no mesh; a groove's tip on a face, and a pin that ends on a ring's own circle, whose facets cross; the grid that takes its extent from 17 places (stage 5) | 12 |
+| A fillet of fewer than 4 segments, reported when an old file opens (stage 3; the spec's Migration) | 13 |
+| The cone's snap: one threshold for the exact cone and its faceted copy (stage 3) | 11 |
+| STEP: the curves of edges on their faces (stage 5) | 13 |
+| Quintic fits (stage 4's Ruling 45, stage 5) | 8, where the fitted blends need them |
+| Checking and measuring only the faces an operation changed (stage 5's Ruling 1) | 10, if its budgets fail |
+| A body pinched by one operation and cut by another; equal-sided triangles on cylinders; curves projected into sketches as polylines | not here: stage 7 or later |
+
+## Review Focus
+
+1. **Tangency at the limit of the tolerance.** A blend touches its neighbours by design. Radii from a thousandth of the part to as large as fits, at sizes of 0.001, 1 and 100,000. *(Tasks 4, 8 and 10)*
+2. **A blend that removes the wrong thing.** A ball wider than a face, a hole beside the edge, a wall opposite, a thin gap past the end. Each is right or refused, never a part with a piece gone. *(Tasks 3, 4 and 7)*
+3. **Order.** Three edges at once, one after another and in any order give the same part where the geometry is the same. *(Tasks 7 and 9)*
+4. **Saved references.** A mate, a sketch or a second fillet that named something after a fillet finds it or is reported, never moved. *(Task 13)*
+5. **Long chains.** Fillet, drill, fillet the hole's rim, shell, draft, pattern: tolerances do not creep and the volume still matches. *(Tasks 9, 14 and 17)*
+
+## Pull requests
+
+- **Part 1, Tasks 1–10: blends as a library.** Nothing in the application calls it. Draft after Task 1.
+- **Part 2, Tasks 11–14: the switch for fillets and chamfers.** Shippable only as a whole from Task 11 on; the PR body says so until Task 14 is done.
+- **Part 3, Tasks 15–18: shell and draft,** as a library and then the switch, with the stage's record.
+- The owner merges. Each part has second readers over every task before it is called ready, as stage 5's had: they found wrong parts that its own tests had passed.
+
+---
+
+## Part 1: blends as a library
+
+### Task 1: The catalogue as tests
+
+**Files:** create `tests/modeling/ExactBlendCases.h` (each case: the part, the edges, the closed form or how it is got), `tests/modeling/test_ExactBlend.cpp`; modify `tests/interop/boolean_cases_main.cpp` and its OpenCASCADE checker, so that it also makes each case's blend with `BRepFilletAPI_MakeFillet` and `BRepFilletAPI_MakeChamfer`.
+
+**Produces:** `ExactBlend.h`, with every case refused as "not supported yet" until its task:
+
+```cpp
+struct BlendEdge { topo::TopologyID edge; double radius; };           // a fillet's
+struct BlendResult {                                                  // as BooleanResult
+    BooleanOutcome outcome; std::vector<std::unique_ptr<topo::Solid>> bodies; std::string reason;
+    std::vector<topo::TopologyID> followed;   // the smooth neighbours taken in, not chosen
+};
+/// Neither throws. @p part may hold several bodies.
+BlendResult fillet(const topo::Solid& part, const std::vector<BlendEdge>& edges, const std::string& feature);
+BlendResult chamfer(const topo::Solid& part, const std::vector<topo::TopologyID>& edges, double onLeft, double onRight, const std::string& feature);
+```
+
+- [x] Write the cases. The closed forms:
+
+  | Part | Blend | Volume after |
+  |---|---|---|
+  | box 20 × 20 × 10, one edge of 20 | fillet 2 | 3,982.831853071796 |
+  | the same, three edges at a corner | fillet 2 | 3,958.418866962737 |
+  | the same, all twelve | fillet 2 | 3,839.032404984 |
+  | cylinder r = 5, h = 10, its rim | fillet 2 | 760.839985708257 |
+  | the same | fillet 3 | 732.852933595712 |
+  | the same | fillet 5 | 654.498469497874 |
+  | the same | chamfer 2 | 730.943890735225 |
+  | plate 40 × 40 × 5 with that cylinder on it, the foot | fillet 2 | 8,814.775309973653 |
+  | the same | chamfer 2 | 8,856.607596878817 |
+  | the plate with a hole r = 5, its rim | fillet 2 | 7,577.923771725071 |
+  | the same | chamfer 2 | 7,536.091484819907 |
+  | slot 12 between centres, r = 4, h = 6, its rim | fillet 1 | 867.350103795 |
+  | the same | chamfer 1 | 854.073721681458 |
+  | ball r = 6 cut flat at z = 3, its rim | fillet 1 | 761.247125802848 |
+  | rod r = 5, h = 20 with a flat at x = 3, one long edge | fillet 0.5 | 1,346.943605078 |
+  | box 20 × 20 × 10 with a post r = 4 at (18, 14), the edge into it | fillet 1.5 | 5.009986505775 less |
+
+- [x] Record what the faceted features make of each beside it, so that Task 14's list has a base.
+- [x] Commit: `test(modeling): the catalogue of blends`.
+
+**As built.** 43 cases in `ExactBlendCases.h`, 23 fillets and 20 chamfers, each with its volume worked out twice: there, and by OpenCASCADE in CI (`tools/interop/occt_blends.py`). A case names the task that builds it. Until `kBuiltTo` reaches that task it must be refused, and from then on it must be made, so none can be forgotten. E6, E7, E8, R3, V3, V7 and V8 have no case yet; a test lists the task that brings each.
+
+- OpenCASCADE gives the formula's volume for 39 of the 43. It cuts the corner of three chamfers off with a flat patch, where ours run on until they cut one another, as they do today (three cases). It makes no chamfer of the frustum's rim.
+- **What the faceted features make of them:** 20 right, 8 made but wrong, 15 refused. The wrong ones take off too much: the rod's flat 49 % (fillet) and 9 % (chamfer), the ball's flat 26 %, the shaft's shoulder 9 %, the blind hole's floor 3 %, a rim rounded by more than half its radius 3 %, the chamfered rims of a rod and a slot 1 to 2 %. This is the base for Task 14's list.
+
+### Task 2: Tori whose tube reaches their axis
+
+A rim rounded by more than half its radius is one, and is common. As a B-spline it costs 29 ms where a typed torus costs 2.
+
+**Files:** `AnalyticSurfaces.{h,cpp}`, `SignedDistance.cpp`, `intersect/` (`CurveSurface`, `Coaxial`, `Side`, `PlaneWith`, `General`), `ExactPrimitives.cpp`, `SurfaceRecognition.cpp`.
+
+- [ ] Failing tests: `invert` returns every point of the outer part (R + r cos v > 0) for R/r of 0.999, 0.5, 0.1 and 0; plane, cylinder, cone, ball and torus against one, each against the B-spline form of it.
+- [ ] The surface of a typed `Torus` with R < r is its outer part. The inner one, the lemon, is never a face, and what the closed forms find on it is dropped. R = r is a horn, whose one bad point is a pole.
+- [ ] The two tangent tori get a vertex where their edge touches itself, or are refused by name.
+- [ ] The apple revolve makes a typed torus. The torus primitive stays refused where it was.
+- [ ] Commit: `feat(geometry): tori whose tube reaches their axis`.
+
+### Task 3: The ball on two faces
+
+**Files:** create `exactblend/Roll.{h,cpp}`, `exactblend/Chain.{h,cpp}`; test `test_ExactBlendRoll.cpp`.
+
+```cpp
+struct Rolled {                                    // along one edge, in the edge's direction
+    std::shared_ptr<const geo::Curve3> path;       // of the ball's centre
+    std::shared_ptr<const geo::Surface> surface;   // what it leaves
+    std::array<geo::Pcurve, 2> onFace;             // where it touches the left and the right face
+    bool convex; double tolerance; std::string problem;
+};
+Rolled roll(const topo::Edge& edge, double radius, const math::ModelTolerance& tolerance);
+/// The edges that carry on smoothly from those chosen, then groups that share a corner.
+std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>& edges);
+```
+
+- [ ] Failing tests: for E1 to E5, a thousand random placements each. The path stands a radius from both faces, the contact lines lie on them, and the surface's normals there are the faces'.
+- [ ] Closed forms: the ball's centre is where the two faces' offsets meet, and the offset of a plane, cylinder, cone, ball or torus is another of its kind.
+- [ ] A chain follows an edge through a corner where exactly one edge carries on smoothly between the same kinds of side. `followed` names what it took in.
+- [ ] Refusals: too large for a hollow, for a face's width (the contact line leaves the face), or for the corner it turns. Each names the edge and the largest radius that fits, where that can be told.
+- [ ] Commit: `feat(kernel): a ball rolled along an edge`.
+
+### Task 4: Fillets with a closed form
+
+**Files:** create `exactblend/Tool.{h,cpp}` (builds the tool body), `exactblend/End.{h,cpp}`, `src/modeling/src/ExactBlend.cpp`.
+
+- [ ] Failing tests: the catalogue's E1 to E5, R1, V1 and V2, convex and concave.
+- [ ] The tool: two sides on the part's own faces, trimmed by the contact lines and the old edge; the blend; two ends. Its edges are made once for both faces. It is checked by `checkExact`.
+- [ ] An end lies on the end face's surface, as the conventions say. Where that is no plane, the blend's end edge comes from `geo::intersect`.
+- [ ] Combine, then the checks under "Never silently wrong".
+- [ ] `RegressionSet.AnEdgeThatRunsIntoARoundWallAtASlantIsNotRoundedYet` has its library half here; the feature's follows in Task 11.
+- [ ] Commit: `feat(kernel): exact fillets between flat and round faces`.
+
+### Task 5: Chamfers
+
+- [ ] Failing tests: E1 to E5 with one distance and with two, V1, V2, V4 and V5, all twelve edges of a cube (18 faces, 32 corners), a hole's rim from both sides.
+- [ ] The two lines stand off the edge by the distance on each face, and the surface between them is a plane or a cone where it is one, else ruled and fitted (Task 8).
+- [ ] At a corner each chamfer runs on until the others cut it, as today: no patch.
+- [ ] Commit: `feat(kernel): exact chamfers`.
+
+### Task 6: Smooth chains
+
+- [ ] Failing tests: the slot's rim; a plate's rim over corners rounded by 4 with a ball of 1, of 4 and of 5 (refused); a chain that closes and one that ends at two walls; one edge of a slot chosen gives the same part as all four.
+- [ ] One tool for the chain: neighbouring pieces share their cross-section edge, which goes when the two blend faces are one surface.
+- [ ] A budget test: the slot's rim within 12 ms, tool and all, where three Booleans to make the tool take it to 42.
+- [ ] Commit: `feat(kernel): fillets and chamfers along smooth edges`.
+
+### Task 7: Corners
+
+- [ ] Failing tests: V3 to V7. Every order of the same edges gives the same volume, faces and names. The box with all twelve edges has 26 faces and 48 edges.
+- [ ] V4: the two blends are cut where they meet. V5 and V7: the ball that touches all the faces, and the piece of it between the blends' ends. V6: the odd edge first, then the other two as a chain over it.
+- [ ] A group is one tool, built whole. Groups of both kinds of edge are two tools: the inner edges' is joined first.
+- [ ] What is outside the catalogue is refused by name, with the corner's faces.
+- [ ] Commit: `feat(kernel): fillets that meet at a corner`.
+
+### Task 8: Fitted blends
+
+**Files:** create `exactblend/Canal.{h,cpp}` (the surface a ball leaves along a curve, as a B-spline).
+
+- [ ] Failing tests: E6 and E7. Two rods r = 8 and 5 with a ball of 1, at 90, 60 and 30 degrees; a rod cut at 45 degrees; a rod into a cone; an imported B-spline face. Volumes against a quadrature made in the test, and against OpenCASCADE.
+- [ ] The path is `geo::intersect` of the offset faces where both are typed. Where one is a B-spline, march on the two faces' (u, v) from the edge.
+- [ ] Across, the surface is an exact arc. Along, it is fitted through the path's points and derivatives, halving where it is off by more than a twentieth of the tolerance. If that takes more than 200 spans on the rods, the fit goes to quintics.
+- [ ] Equal rods crossing, where the ball's path has a corner of its own, are refused by name if they do not come out.
+- [ ] Commit: `feat(kernel): fillets where no closed form is`.
+
+### Task 9: Blends on blends
+
+- [ ] Failing tests: V8 and E8. Fillet an upright edge, then the rim over it, at (4, 1), (2, 2) and (1, 3: refused with its reason); a blend that ends on another; the rim of a hole drilled through a blend; a chamfer then a fillet of its edges; ten such steps in a chain.
+- [ ] An edge that is already smooth is not rounded: "the faces already meet smoothly there".
+- [ ] Commit: `test(kernel): fillets on fillets`.
+
+### Task 10: Changing radii, random parts and budgets
+
+- [ ] R3: a radius given at places along the edge, straight between them. Between two planes the surface is a cone and exact. Otherwise it is fitted. `FilletOp::executeVariable`'s tests pass on it.
+- [ ] Random blends on stage 5's random solids: 20,000 edges, each right by its own checks and by OpenCASCADE's volume for 500 of them, or refused by name. The grid seeds too, and three sizes of part.
+- [ ] A fuzz target, `fuzz_exact_blend`, beside the Boolean's.
+- [ ] Budgets, Release, on the machine stage 5's were set for:
+
+  | Case | Budget |
+  |---|---|
+  | one straight edge, or one rim | 4 ms |
+  | a slot's rim | 12 ms |
+  | a box, all twelve edges | 25 ms |
+  | two rods crossing | 80 ms |
+  | one edge in a part of 500 faces | 45 ms |
+
+  Each overshoot is a ruling with its numbers. If the last fails, check and measure only the faces that changed.
+- [ ] Second readers over Tasks 1 to 10. Commit: `test(kernel): random blends, and what they cost`.
+
+---
+
+## Part 2: the switch for fillets and chamfers
+
+### Task 11: The build
+
+**Files:** `FeatureTree.cpp` (`FilletFeature` and `ChamferFeature::applyExactly`), `BuiltPart.{h,cpp}`, `ExactPrimitives.cpp`.
+
+- [ ] Failing tests: a part stays exact through a fillet and a chamfer, and through what follows; the bracket sample is exact; a fillet on a loft still runs on facets; a refused blend names its feature and its edge.
+- [ ] A blend's facets are cut across its arc as finely as the feature asks (`arcSegments`, `chordTolerance`), which no longer shapes the part.
+- [ ] A chain that took in edges says so in the feature's note.
+- [ ] The cone's one threshold.
+- [ ] Commit: `feat(document): exact fillets and chamfers`.
+
+### Task 12: Cusps, and what still has no mesh
+
+- [ ] Failing tests: each item of the carried list's three rows on meshes, and the 8 random parts of stage 5 with a cusped face, shown from their exact faces.
+- [ ] The mesher grades toward a cusp, down to where the face is thinner than the chord tolerance, and stops there. A budget refuses a face that would take too many triangles, with the reason.
+- [ ] The horn revolve builds. `ExactConstruction`'s regression entry for it goes.
+- [ ] Commit: `feat(modeling): faces that come to a cusp are meshed`.
+
+### Task 13: Saved files, and everything that reads a part
+
+- [ ] Format 34 says that a file's names come from exact blends. In an older one, a part with a fillet or a chamfer is read once by the rules of format 33 (`FormerNames`): a whole face or edge is kept, a facet or a piece that is gone is reported, nothing is moved.
+- [ ] A fillet of fewer than 4 segments is reported when an old file opens, as the spec says.
+- [ ] An old fillet that now takes in smooth neighbours is reported too.
+- [ ] STEP writes blends as the cylinders, tori, balls and B-splines they are, and the curves of edges on their faces. OpenCASCADE reads back the same volume and area.
+- [ ] Drawings and the display show a blend's smooth edges as tangent edges, by the switch sheets already have. Mates, measuring and hole callouts read a rounded edge's radius.
+- [ ] Commit: `feat(fileio): format 34, and references across exact fillets`.
+
+### Task 14: The regression set, and part 2's gate
+
+- [ ] Every sample, old part, suite and the 2,000 random parts, on both kernels. Stage 5's list of ten lost blends is empty again. What built before and does not now is listed with its reason.
+- [ ] Volumes that moved are checked against the closed form or OpenCASCADE: the rod with a flat and the cut ball should move, by the amounts in the table above.
+- [ ] The bracket sample no slower than before stage 5 at 32 facets to the turn (8.4 ms). It is over by 0.2 ms now, for the two kernels it runs.
+- [ ] Pictures: a rounded box, crossing rods, a slot, a bore through a fillet. Second readers. The CHANGELOG in a user's words.
+- [ ] Commit: `test: the regression set for exact fillets and chamfers`.
+
+---
+
+## Part 3: shell and draft
+
+### Task 15: New surfaces under the same faces, and shells
+
+**Files:** create `ExactReface.h`, `exactblend/Reface.{h,cpp}`, `exactblend/Offset.{h,cpp}`.
+
+```cpp
+/// @p solid with each face on the surface given for it, its edges and corners where the new neighbours
+/// meet. A face left out is where it was. Refused where a face, an edge or a corner has no place left.
+BlendResult reface(const topo::Solid& solid, const std::map<const topo::Face*, std::shared_ptr<const geo::Surface>>& surfaces);
+```
+
+- [ ] Failing tests: S1 to S4. A box 20 × 20 × 10, wall 1, top open: 1,084. The same with an upright edge rounded by 4: 1,067.046450. A cylinder r = 5, h = 10, the same way: 106π = 333.008821. A rod on a rod, against OpenCASCADE's `BRepOffsetAPI_MakeThickSolid`.
+- [ ] Two faces that meet smoothly keep doing so: their new edge is the old one moved along the common normal, not looked for as a crossing.
+- [ ] An outer rounding the wall is as thick as, or thicker than, has no inside: its face goes, and its neighbours meet in an edge.
+- [ ] The shell is the part less its inside, by one exact Boolean. An open face's side of the inside is moved out, so that the inside comes through.
+- [ ] Too thick a wall is found by the new solid's own check and refused, naming the faces.
+- [ ] Commit: `feat(kernel): exact shells`.
+
+### Task 16: Drafts
+
+- [ ] Failing tests: D1 and D2. A cylinder becomes a cone; a hole in a drafted side stays round where its own face is not drafted; a drafted side with a blend at its foot. The flat ones against OpenCASCADE's `BRepOffsetAPI_DraftAngle` too.
+- [ ] A side tilts about the line where it crosses the neutral plane, or, round, about its circle there. Which way is out counts the holes, as stage 5's `topo::signedVolume` does.
+- [ ] Commit: `feat(kernel): exact drafts`.
+
+### Task 17: The switch for shell and draft
+
+- [ ] `applyExactly` for both. `Shell::Method::Prism`, which files older than the offset shell carry, builds through the exact one too: the shape is the same, and its names are read once by format 34's rules.
+- [ ] The regression set again, with shells and drafts after blends and before them. The readers' chains from the Review Focus.
+- [ ] Budgets: a shelled box 8 ms; the shelled bracket 40 ms.
+- [ ] Commit: `feat(document): exact shells and drafts`.
+
+### Task 18: The stage gate
+
+- [ ] Measure Task 10's and Task 17's tables again. Each overshoot is a ruling.
+- [ ] Second readers over part 3.
+- [ ] The record: the spec's *Landed* note with what is refused and what stage 7 inherits, the rulings, README's rows, the CHANGELOG.
+- [ ] The full ctest and clang-format-15.
+- [ ] Commit: `docs(kernel): stage 6's landed note, budgets and rulings`.
+
+---
+
+## Decisions this plan makes (for the owner to check)
+
+The first four change what a user sees, or what an old file means. The owner agreed to all four on 2026-12-24. The rest are the builder's, listed so they can be overruled.
+
+1. **A fillet or chamfer follows its edge round smooth corners.** Choose one side of a slot's rim and the whole rim is rounded.
+   - *Why:* a rolling ball cannot stop at a corner that is not there. OpenCASCADE does the same.
+   - *Cost:* an older part where only some of a smooth rim was chosen gets all of it rounded. The file says so when it opens.
+   - *The other way:* end the blend with a flat step at the smooth corner. It keeps those parts as they were, and is seldom what anyone wants.
+2. **What the exact blend refuses, fails,** by the owner's decision 1. The list is under "The catalogue": mainly corners where fillets of different radii meet, and balls too large for their place. Task 14 lists any part that built before and does not after.
+3. **Parts with fillets are rebuilt exactly, and format 34 marks them.** A hole after a fillet becomes round, and two kinds of fillet that were 26% and 49% off become right, so some old parts change volume. A saved reference to a facet, or to a numbered piece of a cut face, may be reported as lost when an older file opens. None is moved to something else.
+4. **Fillets whose radius changes along the edge are built in the kernel, but get no dialog in this stage.** The faceted kernel has them today and nothing in the application offers them. A dialog can follow as a small change of its own.
+5. **A blend is a tool body and a Boolean,** not a new kind of local edit. The measurements above are the reason.
+6. **One tool for a group of edges,** not one after another: 12 ms for a box instead of 456.
+7. **A fitted blend is a B-spline surface,** not a new kind of surface that every reader would have to learn.
+8. **A chamfer's distance** is measured straight across, square to the edge.
+9. **A wall as thick as an outer rounding** leaves a sharp inside edge, and does not fail.
+10. **Three pull requests,** each read by second readers before it is called ready.
+11. **Left out:** patches for corners of unequal radii, blends that swallow a face, face blends and full rounds, a radius that follows a curve, and deleting the faceted features (stage 7).
