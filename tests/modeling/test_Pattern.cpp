@@ -1,15 +1,23 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <memory>
 #include <numbers>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "StepTestText.h"
 #include "horizon/fileio/StepFormat.h"
+#include "horizon/geometry/Frame.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
+#include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Pattern.h"
@@ -306,6 +314,127 @@ TEST(PatternTest, ACavityStaysWithTheBodyAroundIt) {
     ASSERT_EQ(bodies.size(), 2u);
     EXPECT_NEAR(MassPropertiesCalculator::compute(*bodies[0]).volume, volume, 1e-6);
     EXPECT_NEAR(MassPropertiesCalculator::compute(*bodies[1]).volume, 8.0, 1e-9);
+}
+
+namespace {
+
+std::unique_ptr<hz::topo::Solid> exactly(const hz::topo::Solid& a, const hz::topo::Solid& b,
+                                         BooleanType type) {
+    auto made = hz::model::exact::combine(a, b, type);
+    EXPECT_EQ(made.bodies.size(), 1u) << made.reason;
+    return made.bodies.size() == 1 ? std::move(made.bodies.front()) : nullptr;
+}
+
+std::unique_ptr<hz::topo::Solid> exactRod(double radius, double from, double to) {
+    return hz::model::exact::makeCylinder(hz::geo::Frame::fromAxis({0, 0, from}, {0, 0, 1}), radius,
+                                          to - from);
+}
+
+/// Each of @p bodies' shells and volume, the first shell's faces' names first.
+std::vector<std::pair<std::size_t, double>> shellsAndVolumes(const hz::topo::Solid& solid) {
+    std::vector<std::pair<std::size_t, double>> out;
+    for (const auto& body : Pattern::separate(solid)) {
+        out.emplace_back(body->shellCount(), MassPropertiesCalculator::compute(*body).volume);
+    }
+    return out;
+}
+
+}  // namespace
+
+// Stage 5 Task 16 (stage 3's K M10): which shell is a cavity, and whose, is told by exact volume
+// and by where it is. A shaft with a round void at its middle turns in a sleeve shorter than it,
+// whose box is round the void too, and is the smaller: the void is the shaft's, as it lies in it,
+// not the sleeve's, which it was given to. The void's sphere has two corners and measured nothing
+// by them. In whichever order the two are gathered, and with the shaft's void a ball standing free
+// in the sleeve's bore instead, which is a body.
+TEST(PatternTest, ACavityIsToldByItsVolume) {
+    const double pi = std::numbers::pi;
+    const auto ball =
+        hz::model::exact::makeSphere(hz::geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 1.0);
+    const auto shaft = exactly(*exactRod(2.0, -30.0, 30.0), *ball, BooleanType::Subtract);
+    const auto sleeve =
+        exactly(*exactRod(5.0, -3.0, 3.0), *exactRod(3.0, -4.0, 4.0), BooleanType::Subtract);
+    ASSERT_NE(shaft, nullptr);
+    ASSERT_NE(sleeve, nullptr);
+    ASSERT_EQ(shaft->shellCount(), 2u);
+    const double ofShaft = 240.0 * pi - 4.0 / 3.0 * pi;
+    const double ofSleeve = 96.0 * pi;
+    for (const bool shaftFirst : {true, false}) {
+        SCOPED_TRACE(shaftFirst);
+        const auto both =
+            shaftFirst ? Pattern::collect(*shaft, *sleeve) : Pattern::collect(*sleeve, *shaft);
+        std::vector<std::string> notes;
+        const auto shells = Pattern::bodyShells(*both, &notes);
+        EXPECT_TRUE(notes.empty()) << notes.front();
+        ASSERT_EQ(shells.size(), 2u);
+        const auto bodies = shellsAndVolumes(*both);
+        ASSERT_EQ(bodies.size(), 2u);
+        const auto& [shaftShells, shaftVolume] = bodies[shaftFirst ? 0 : 1];
+        const auto& [sleeveShells, sleeveVolume] = bodies[shaftFirst ? 1 : 0];
+        EXPECT_EQ(shaftShells, 2u);
+        EXPECT_NEAR(shaftVolume, ofShaft, 1e-8 * ofShaft);
+        EXPECT_EQ(sleeveShells, 1u);
+        EXPECT_NEAR(sleeveVolume, ofSleeve, 1e-8 * ofSleeve);
+    }
+    const auto free = Pattern::collect(*sleeve, *ball);
+    EXPECT_EQ(shellsAndVolumes(*free).size(), 2u);
+
+    // The same in facets, a square void in the shaft: by a point of it too.
+    const auto turned = [](double radius, double from, double to) {
+        return Pattern::transformed(*PrimitiveFactory::makeCylinder(radius, to - from, 32),
+                                    hz::math::Mat4::translation(Vec3(0, 0, from)));
+    };
+    const auto core = Pattern::transformed(*PrimitiveFactory::makeBox(1, 1, 1),
+                                           hz::math::Mat4::translation(Vec3(-0.5, -0.5, -0.5)));
+    const auto facetedShaft =
+        BooleanOp::execute(*turned(2.0, -30.0, 30.0), *core, BooleanType::Subtract);
+    const auto facetedSleeve =
+        BooleanOp::execute(*turned(5.0, -3.0, 3.0), *turned(3.0, -4.0, 4.0), BooleanType::Subtract);
+    ASSERT_NE(facetedShaft, nullptr);
+    ASSERT_NE(facetedSleeve, nullptr);
+    const auto bodies = shellsAndVolumes(*Pattern::collect(*facetedSleeve, *facetedShaft));
+    ASSERT_EQ(bodies.size(), 2u);
+    EXPECT_EQ(bodies[0].first, 1u);
+    EXPECT_EQ(bodies[1].first, 2u);
+}
+
+// A cavity in a body that is itself in another's cavity is the inner body's, as is told by the
+// smallest it lies in; and a shell whose exact faces cannot be integrated (a cylinder's half-edge
+// with no course on it) is measured by its corners instead, said with why.
+TEST(PatternTest, ACavityWithinABodyWithinACavity) {
+    const auto block = [](double half) {
+        return hz::model::exact::makeBlock({-half, -half, -half}, {half, half, half});
+    };
+    const auto outer = exactly(*block(10.0), *block(8.0), BooleanType::Subtract);
+    const auto inner = exactly(*block(5.0), *block(3.0), BooleanType::Subtract);
+    ASSERT_NE(outer, nullptr);
+    ASSERT_NE(inner, nullptr);
+    const auto both = Pattern::collect(*outer, *inner);
+    ASSERT_EQ(both->shellCount(), 4u);
+    const auto expectBoth = [](const hz::topo::Solid& solid) {
+        const auto bodies = shellsAndVolumes(solid);
+        ASSERT_EQ(bodies.size(), 2u);
+        EXPECT_EQ(bodies[0].first, 2u);
+        EXPECT_EQ(bodies[1].first, 2u);
+    };
+    expectBoth(*both);
+    const auto volumes = shellsAndVolumes(*both);
+    EXPECT_NEAR(volumes[0].second, 8000.0 - 4096.0, 1e-8);
+    EXPECT_NEAR(volumes[1].second, 1000.0 - 216.0, 1e-8);
+
+    auto withARod = Pattern::collect(
+        *both,
+        *hz::model::exact::makeCylinder(hz::geo::Frame::fromAxis({30, 0, 0}, {0, 0, 1}), 2.0, 5.0));
+    for (auto& face : withARod->faces()) {
+        if (face.exactSurface->kind() != hz::geo::SurfaceKind::Cylinder) continue;
+        face.outerLoop->halfEdge->pcurve = nullptr;
+    }
+    std::vector<std::string> notes;
+    EXPECT_EQ(Pattern::bodyShells(*withARod, &notes).size(), 3u);
+    ASSERT_EQ(notes.size(), 1u);
+    EXPECT_EQ(notes[0].rfind("the shell of face cylinder/", 0), 0u) << notes[0];
+    EXPECT_NE(notes[0].find("could not be measured on its exact faces ("), std::string::npos)
+        << notes[0];
 }
 
 // A part moved keeps its curved faces whole: the facets of one cylinder

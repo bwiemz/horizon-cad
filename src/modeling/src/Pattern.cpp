@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -15,6 +16,8 @@
 #include <vector>
 
 #include "ExactMass.h"
+#include "exactboolean/Operand.h"
+#include "exactboolean/Probe.h"
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/Arc2D.h"
 #include "horizon/geometry/curves/Circle2D.h"
@@ -29,6 +32,8 @@
 #include "horizon/math/Quaternion.h"
 #include "horizon/math/RTree.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactPredicates.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
@@ -943,19 +948,6 @@ std::unique_ptr<topo::Solid> Pattern::collect(const topo::Solid& a, const topo::
 
 namespace {
 
-/// Whether @p shell is a part built exactly: its faces carry exact surfaces and none a NURBS
-/// carrier. Its corners do not span its curved faces (a cylinder's two, one on each rim, enclose
-/// nothing), nor is it described by curves for facetCurved to cut.
-bool exactWithoutCarriers(const Shell& shell) {
-    bool exact = false;
-    for (const Face* f : shell.faces) {
-        if (f == nullptr || !f->alive) continue;
-        if (f->surface) return false;
-        exact = exact || f->exactSurface != nullptr;
-    }
-    return exact;
-}
-
 /// Whether every face of @p shell carries an exact surface, a NURBS carrier or not: an import's
 /// body as read, or a part built exactly.
 bool exactThroughout(const Shell& shell) {
@@ -968,83 +960,134 @@ bool exactThroughout(const Shell& shell) {
     return any;
 }
 
-/// The box round @p shell's exact geometry: its corners, points along its edges' exact curves
-/// (topo::kLoopSamples on each), and over each curved face its surface at a grid of as many
-/// points each way across the rectangle its outer loop spans in (u, v), unwrapped as the exact
-/// validator unwraps it.
-BoundingBox exactShellBox(const Shell& shell, const math::ModelTolerance& tolerance,
-                          std::size_t limit) {
-    constexpr int kSamples = topo::kLoopSamples;
+/// How many times its estimated error a shell's coarse volume must be for its sign to be sure.
+constexpr double kSignMargin = 4.0;
+
+/// One shell of a solid, measured: the outside of a body, or a cavity in one.
+struct MeasuredShell {
+    const Shell* shell = nullptr;
+    std::size_t place = 0;  ///< among the solid's shells
+    double volume = 0.0;    ///< signed: negative where it faces into what it encloses
     BoundingBox box;
-    for (const Face* f : shell.faces) {
-        if (f == nullptr || !f->alive) continue;
-        std::vector<const Wire*> loops{f->outerLoop};
-        loops.insert(loops.end(), f->innerLoops.begin(), f->innerLoops.end());
-        for (const Wire* w : loops) {
-            std::vector<const HalfEdge*> ring;
-            if (w == nullptr || !topo::loopHalfEdges(*f, *w, limit, ring)) continue;
-            for (const HalfEdge* h : ring) {
-                box.expand(h->origin->point);
-                const Edge* e = h->edge;
-                if (e == nullptr || !e->exactCurve) continue;
-                for (int i = 0; i < kSamples; ++i) {
-                    const double t = e->curveStart + (e->curveEnd - e->curveStart) *
-                                                         static_cast<double>(i) / (kSamples - 1);
-                    box.expand(e->exactCurve->evaluate(t));
-                }
-            }
-        }
-        const auto& surface = f->exactSurface;
-        if (!surface || surface->kind() == geo::SurfaceKind::Plane || f->outerLoop == nullptr) {
-            continue;
-        }
-        std::vector<const HalfEdge*> ring;
-        if (!topo::loopHalfEdges(*f, *f->outerLoop, limit, ring)) continue;
-        std::vector<double> allowances;
-        bool pcurves = true;
-        for (const HalfEdge* h : ring) {
-            pcurves = pcurves && h->pcurve != nullptr && h->edge != nullptr;
-            if (pcurves) allowances.push_back(topo::joinAllowance(*h, tolerance));
-        }
-        topo::LoopPolygon poly;
-        if (!pcurves ||
-            !topo::unwrapLoop(ring, kSamples, *surface, topo::uPeriod(*surface),
-                              topo::vPeriod(*surface), allowances, poly,
-                              topo::loopSense(*f, true)) ||
-            poly.empty()) {
-            continue;
-        }
-        math::Vec2 lo = poly.front().a;
-        math::Vec2 hi = lo;
-        for (const auto& seg : poly) {
-            lo = {std::min(lo.x, seg.a.x), std::min(lo.y, seg.a.y)};
-            hi = {std::max(hi.x, seg.a.x), std::max(hi.y, seg.a.y)};
-        }
-        for (int i = 0; i < kSamples; ++i) {
-            for (int j = 0; j < kSamples; ++j) {
-                box.expand(surface->evaluate(lo.x + (hi.x - lo.x) * i / (kSamples - 1),
-                                             lo.y + (hi.y - lo.y) * j / (kSamples - 1)));
-            }
-        }
+};
+
+/// @p solid's shells that have faces, each measured on its exact faces where all of them are exact:
+/// the volume integrated on them, coarse where that is enough to tell its sign, and the box round
+/// them, the bulge of a curved face in it. Any other, on its facets where it is described by
+/// curves, else by its corners (measureShells); so is one whose exact faces cannot be integrated,
+/// and which and why goes to @p notes.
+std::vector<MeasuredShell> measured(const topo::Solid& solid, std::vector<std::string>* notes) {
+    const std::size_t count = solid.shells().size();
+    std::vector<MeasuredShell> parts;
+    std::vector<bool> exact(count, false);
+    for (std::size_t at = 0; at < count; ++at) {
+        const Shell& shell = solid.shells()[at];
+        if (shell.faces.empty()) continue;
+        parts.push_back({&shell, at, 0.0, {}});
+        exact[at] = exactThroughout(shell);
     }
-    return box;
+
+    // All together; one by one where one of them stops it.
+    const auto all = detail::measureShellVolumes(solid, true, nullptr, exact);
+    const bool together = all.problem.empty() && all.volumes.size() == count;
+    std::optional<std::vector<ShellMeasure>> otherwise;
+    for (MeasuredShell& part : parts) {
+        if (exact[part.place]) {
+            std::vector<bool> alone(count, false);
+            alone[part.place] = true;
+            detail::ShellVolumes found =
+                together ? all : detail::measureShellVolumes(solid, true, nullptr, alone);
+            const auto told = [&found, count, at = part.place] {
+                return found.problem.empty() && found.volumes.size() == count &&
+                       std::abs(found.volumes[at]) > kSignMargin * found.errors[at];
+            };
+            if (!told()) found = detail::measureShellVolumes(solid, false, nullptr, alone);
+            if (found.problem.empty() && found.volumes.size() == count) {
+                part.volume = found.volumes[part.place];
+                for (const Face* f : part.shell->faces) {
+                    if (f != nullptr && f->alive) part.box.expand(exact::boundsOf(*f));
+                }
+                continue;
+            }
+            if (notes != nullptr) {
+                notes->push_back("the shell of face " + part.shell->faces.front()->topoId.tag() +
+                                 " could not be measured on its exact faces (" + found.problem +
+                                 "): its facets tell whether it is a body or a cavity");
+            }
+        }
+        if (!otherwise) otherwise = measureShells(solid);
+        part.volume = (*otherwise)[part.place].volume;
+        part.box = (*otherwise)[part.place].box;
+    }
+    return parts;
 }
+
+/// Tells which of a solid's shells lie in which.
+class ShellNesting {
+public:
+    explicit ShellNesting(const topo::Solid& solid)
+        : m_solid(solid), m_tolerance(topo::exactTolerance(solid)) {
+        for (const Shell& shell : solid.shells()) {
+            m_exact = m_exact && (shell.faces.empty() || exactThroughout(shell));
+        }
+        if (!m_exact) return;
+        exact::Operand whole = exact::prepare(solid, m_tolerance);
+        m_exact = whole.problem.empty();
+        if (m_exact) m_shells = exact::shellsOf(std::move(whole));
+    }
+
+    /// Whether @p inner lies in what @p outer is round; nothing where it cannot be told.
+    std::optional<bool> isIn(const MeasuredShell& inner, const MeasuredShell& outer) {
+        if (m_exact) {
+            return exact::isInside(m_shells[inner.place], m_shells[outer.place], m_tolerance);
+        }
+        // On their triangles: most of a few of the inner's middles say.
+        const std::vector<Vec3>& own = trianglesOf(inner);
+        const std::vector<Vec3>& round = trianglesOf(outer);
+        constexpr std::size_t kPlaces = 9;
+        const std::size_t triangles = own.size() / 3;
+        const std::size_t step = std::max<std::size_t>(1, triangles / kPlaces);
+        int in = 0;
+        int out = 0;
+        for (std::size_t t = 0; t < triangles; t += step) {
+            const Vec3 middle = (own[3 * t] + own[3 * t + 1] + own[3 * t + 2]) * (1.0 / 3.0);
+            const int side = ExactPredicates::classifyPointAgainstMesh(middle, round);
+            in += side < 0 ? 1 : 0;
+            out += side > 0 ? 1 : 0;
+        }
+        if (in == out) return std::nullopt;
+        return in > out;
+    }
+
+private:
+    const std::vector<Vec3>& trianglesOf(const MeasuredShell& part) {
+        const auto [found, first] = m_triangles.try_emplace(part.place);
+        if (first) {
+            Solid alone;
+            const std::vector<const Shell*> only{part.shell};
+            cloneInto(alone, m_solid, Mat4::identity(), 0, &only);
+            found->second = ExactPredicates::tessellateSolid(alone);
+        }
+        return found->second;
+    }
+
+    const topo::Solid& m_solid;
+    math::ModelTolerance m_tolerance;
+    bool m_exact = true;
+    std::vector<exact::Operand> m_shells;
+    std::map<std::size_t, std::vector<Vec3>> m_triangles;
+};
 
 }  // namespace
 
-std::vector<std::vector<const topo::Shell*>> Pattern::bodyShells(const topo::Solid& solid) {
+std::vector<std::vector<const topo::Shell*>> Pattern::bodyShells(const topo::Solid& solid,
+                                                                 std::vector<std::string>* notes) {
     // A shell is either the outside of a body or a cavity inside one: an
     // enclosed void comes out of a Boolean as a second shell of the same
     // body, facing into the void. Its signed volume tells them apart —
     // negative for a cavity — once the solid's overall orientation is taken
     // out (some construction paths build a whole solid facing inward).
-    struct Part {
-        const Shell* shell;
-        double volume;
-        BoundingBox box;
-    };
-    // One shell is one body, and needs no measuring (which facets a solid
-    // described by curves).
+    // One shell is one body, and needs no measuring.
     std::vector<const Shell*> filled;
     for (const auto& shell : solid.shells()) {
         if (!shell.faces.empty()) filled.push_back(&shell);
@@ -1054,79 +1097,57 @@ std::vector<std::vector<const topo::Shell*>> Pattern::bodyShells(const topo::Sol
         return {filled};
     }
 
-    // Measured on its facets when it is described by curves, whose corners
-    // do not span its faces (measureShells).
-    std::vector<Part> parts;
-    auto measures = measureShells(solid);
-    // A shell of a part built exactly by its exact faces: its signed volume integrated on them
-    // (coarse: its sign is what tells a body from a cavity), its box round its exact geometry.
-    // Where they cannot be integrated, it is measured by its corners, as well as can be. Where
-    // any shell has no carriers, facetCurved may refuse the whole solid (a curved face with none
-    // it cannot cut), leaving every shell measured by its corners: so each shell whose faces are
-    // all exact is measured on them, an import's beside a part built exactly (a void's one face,
-    // whose corners span nothing, among them).
-    bool withoutCarriers = false;
-    for (const auto& shell : solid.shells()) {
-        withoutCarriers = withoutCarriers || exactWithoutCarriers(shell);
-    }
-    std::vector<bool> exact;
-    exact.reserve(solid.shells().size());
-    for (const auto& shell : solid.shells()) {
-        exact.push_back(withoutCarriers && exactThroughout(shell));
-    }
-    if (std::find(exact.begin(), exact.end(), true) != exact.end()) {
-        const auto measured = detail::measureShellVolumes(solid, true, nullptr, exact);
-        if (measured.problem.empty() && measured.volumes.size() == measures.size()) {
-            const math::ModelTolerance tolerance = topo::exactTolerance(solid);
-            const std::size_t limit = 2 * solid.edges().size() + 1;
-            std::size_t at = 0;
-            for (const auto& shell : solid.shells()) {
-                if (exact[at]) {
-                    measures[at].volume = measured.volumes[at];
-                    measures[at].box = exactShellBox(shell, tolerance, limit);
-                }
-                ++at;
-            }
-        }
-    }
-    std::size_t index = 0;
-    for (const auto& shell : solid.shells()) {
-        const ShellMeasure& measure = measures[index++];
-        if (shell.faces.empty()) continue;
-        parts.push_back({&shell, measure.volume, measure.box});
-    }
+    const std::vector<MeasuredShell> parts = measured(solid, notes);
     double total = 0.0;
-    for (const Part& part : parts) total += part.volume;
+    for (const MeasuredShell& part : parts) total += part.volume;
     const double orientation = total < 0.0 ? -1.0 : 1.0;
 
-    // Each body is an outer shell and the cavities it encloses: a cavity
-    // belongs to the smallest outer shell whose bounds contain it.
+    // Each body is an outer shell and the cavities it encloses.
     std::vector<std::vector<const Shell*>> groups;
-    std::vector<const Part*> outers;
-    for (const Part& part : parts) {
+    std::vector<const MeasuredShell*> outers;
+    for (const MeasuredShell& part : parts) {
         if (part.volume * orientation >= 0.0) {
             groups.push_back({part.shell});
             outers.push_back(&part);
         }
     }
-    const auto boxVolume = [](const BoundingBox& b) {
-        const Vec3 d = b.max() - b.min();
-        return d.x * d.y * d.z;
-    };
-    for (const Part& part : parts) {
-        if (part.volume * orientation >= 0.0) continue;
-        size_t best = groups.size();
-        for (size_t i = 0; i < outers.size(); ++i) {
-            const BoundingBox& outer = outers[i]->box;
-            if (outer.contains(part.box) &&
-                (best == groups.size() || boxVolume(outer) < boxVolume(outers[best]->box))) {
-                best = i;
-            }
+    // A cavity belongs to the smallest outer shell it lies in: the only one whose box is round it;
+    // or, where several are (a shaft's cavity, in a sleeve's box too), the smallest a point of it
+    // is in.
+    std::optional<ShellNesting> nesting;
+    for (const MeasuredShell& cavity : parts) {
+        if (cavity.volume * orientation >= 0.0) continue;
+        std::vector<std::size_t> around;
+        std::vector<std::size_t> near;  // a box round a B-spline face stands off it a little
+        for (std::size_t i = 0; i < outers.size(); ++i) {
+            if (outers[i]->box.contains(cavity.box)) around.push_back(i);
+            if (outers[i]->box.intersects(cavity.box)) near.push_back(i);
         }
-        if (best < groups.size()) {
-            groups[best].push_back(part.shell);
+        std::optional<std::size_t> body;
+        if (around.size() == 1 && near.size() == 1) {
+            body = around.front();
+        } else if (!near.empty()) {
+            const auto smaller = [&outers](std::size_t a, std::size_t b) {
+                return std::abs(outers[a]->volume) < std::abs(outers[b]->volume);
+            };
+            std::stable_sort(near.begin(), near.end(), smaller);
+            std::stable_sort(around.begin(), around.end(), smaller);
+            if (!nesting) nesting.emplace(solid);
+            for (const std::size_t i : near) {
+                const std::optional<bool> in = nesting->isIn(cavity, *outers[i]);
+                if (in.value_or(false)) {
+                    body = i;
+                    break;
+                }
+                // Known not to be in it: not to be taken for its box alone.
+                if (in) std::erase(around, i);
+            }
+            if (!body && !around.empty()) body = around.front();
+        }
+        if (body) {
+            groups[*body].push_back(cavity.shell);
         } else {
-            groups.push_back({part.shell});  // enclosed by nothing: keep it as it is
+            groups.push_back({cavity.shell});  // enclosed by nothing: keep it as it is
         }
     }
 

@@ -626,6 +626,7 @@ ToolResult checkInterference(const AssemblyContext& c, const json& /*in*/) {
             item["shared_volume_mm3"] = round6(pair.volume);
         } else {
             item["shared_volume_mm3"] = "could not be measured";
+            if (!pair.problem.empty()) item["why"] = pair.problem;
         }
         pairs.push_back(item);
     }

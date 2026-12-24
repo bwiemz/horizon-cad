@@ -52,8 +52,9 @@ public:
     AssemblyWorkbench(const AssemblyWorkbench&) = delete;
     AssemblyWorkbench& operator=(const AssemblyWorkbench&) = delete;
 
-    /// An interference check of at least this many faces runs on a worker in
-    /// the Auto rebuild mode.
+    /// An interference check of at least this many faces (as
+    /// AssemblyDocument::InterferenceInput::faceCount counts them) runs on a
+    /// worker in the Auto rebuild mode.
     static constexpr std::size_t kWorkerInterferenceFaces = 2000;
 
     // --- The Assembly menu ---

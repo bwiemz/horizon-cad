@@ -5,11 +5,16 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "horizon/geometry/Frame.h"
+#include "horizon/math/Mat4.h"
+#include "horizon/math/Quaternion.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/InterferenceChecker.h"
+#include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
@@ -254,4 +259,117 @@ TEST(InterferenceCheckerTest, AnExactFaceThatCannotBeMeshedIsReportedWithWhy) {
     std::string why;
     EXPECT_TRUE(InterferenceChecker::solidsInterfere(*cylinder, *box, &why));
     EXPECT_EQ(why, pairs[0].problem);
+}
+
+// -- Exact solids (stage 5): on their true faces ------------------------------
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+std::unique_ptr<hz::topo::Solid> rod(const Vec3& base, const Vec3& along, double radius,
+                                     double height) {
+    return exact::makeCylinder(hz::geo::Frame::fromAxis(base, along), radius, height);
+}
+
+/// A plate 20 x 20 x 2 with a hole of radius 3 through its middle.
+std::unique_ptr<hz::topo::Solid> drilledPlate() {
+    const auto plate = exact::makeBlock({-10, -10, 0}, {10, 10, 2});
+    const auto drill = rod({0, 0, -1}, {0, 0, 1}, 3.0, 4.0);
+    auto cut = exact::combine(*plate, *drill, BooleanType::Subtract);
+    return cut.bodies.size() == 1 ? std::move(cut.bodies.front()) : nullptr;
+}
+
+}  // namespace
+
+// Two rods of radii 3 and 5 that cross at right angles share what the closed form says, to 1e-9
+// (their facets shared 1.3% less).
+TEST(InterferenceCheckerTest, SharedVolumeIsExact) {
+    const auto a = rod({-10, 0, 0}, {1, 0, 0}, 3.0, 20.0);
+    const auto b = rod({0, 0, -10}, {0, 0, 1}, 5.0, 20.0);
+    const auto pairs = InterferenceChecker::check({a.get(), b.get()});
+    ASSERT_EQ(pairs.size(), 1u);
+    EXPECT_TRUE(pairs[0].volumeResolved);
+    EXPECT_EQ(pairs[0].problem, "");
+    EXPECT_NEAR(pairs[0].volume, 269.370327528061, 1e-9 * 269.370327528061);
+    // Around what they share: the thinner rod, as far as the thicker one goes.
+    EXPECT_NEAR(pairs[0].overlapBounds.max().x, 5.0, 1e-6);
+    EXPECT_NEAR(pairs[0].overlapBounds.max().y, 3.0, 1e-6);
+    EXPECT_NEAR(pairs[0].overlapBounds.min().z, -3.0, 1e-6);
+}
+
+// A pin as large as its hole, turned any way in it, only touches it. One a thousandth of a
+// millimetre larger shares the ring it is larger by; one as much smaller is clear.
+TEST(InterferenceCheckerTest, APinInItsHoleDoesNotInterfere) {
+    const auto plate = drilledPlate();
+    ASSERT_NE(plate, nullptr);
+    for (const double turn : {0.0, 0.3, 1.234}) {
+        SCOPED_TRACE(turn);
+        const auto turned = [turn](double radius) {
+            return Pattern::transformed(
+                *rod({0, 0, -4}, {0, 0, 1}, radius, 10.0),
+                hz::math::Mat4::rotation(hz::math::Quaternion::fromAxisAngle({0, 0, 1}, turn)));
+        };
+        const auto same = turned(3.0);
+        EXPECT_TRUE(InterferenceChecker::check({plate.get(), same.get()}).empty());
+        std::string why;
+        EXPECT_FALSE(InterferenceChecker::solidsInterfere(*plate, *same, &why)) << why;
+        const auto smaller = turned(3.0 - 1e-3);
+        EXPECT_TRUE(InterferenceChecker::check({plate.get(), smaller.get()}).empty());
+
+        const auto larger = turned(3.0 + 1e-3);
+        const auto pairs = InterferenceChecker::check({plate.get(), larger.get()});
+        ASSERT_EQ(pairs.size(), 1u);
+        const double ring = kPi * (3.001 * 3.001 - 9.0) * 2.0;
+        EXPECT_NEAR(pairs[0].volume, ring, 1e-7 * ring);
+    }
+}
+
+// The bulge of a curved face is in a solid's box, which its few vertices leave out: a ball beside
+// a rod's round side, away from its seam, was passed as clear unlooked at.
+TEST(InterferenceCheckerTest, ARoundSideAwayFromItsSeamIsNotPassedOver) {
+    const auto tall = rod({0, 0, 0}, {0, 0, 1}, 5.0, 20.0);
+    const auto box = InterferenceChecker::solidBounds(*tall);
+    EXPECT_NEAR(box.min().x, -5.0, 1e-9);
+    EXPECT_NEAR(box.max().y, 5.0, 1e-9);
+    const auto ball = exact::makeSphere(hz::geo::Frame::fromAxis({-5.5, 0, 10}, {0, 0, 1}), 1.0);
+    const auto pairs = InterferenceChecker::check({tall.get(), ball.get()});
+    ASSERT_EQ(pairs.size(), 1u);
+    EXPECT_TRUE(pairs[0].volumeResolved) << pairs[0].problem;
+    EXPECT_GT(pairs[0].volume, 0.0);
+}
+
+// A part of several bodies that touch one another (a new body flush with the last) is checked body
+// by body; and two parts of one owner are not checked against each other.
+TEST(InterferenceCheckerTest, BodiesThatTouchAndPartsOfOneOwner) {
+    const auto left = exact::makeBlock({0, 0, 0}, {4, 4, 4});
+    const auto right = exact::makeBlock({4, 0, 0}, {8, 4, 4});
+    const auto both = exact::gather(std::vector<const hz::topo::Solid*>{left.get(), right.get()});
+    const auto bar = exact::makeBlock({2, 1, 1}, {6, 2, 2});
+    const auto pairs = InterferenceChecker::check({both.get(), bar.get()});
+    ASSERT_EQ(pairs.size(), 1u);
+    EXPECT_TRUE(pairs[0].volumeResolved) << pairs[0].problem;
+    EXPECT_NEAR(pairs[0].volume, 4.0, 1e-9);
+
+    const std::vector<const hz::topo::Solid*> solids = {left.get(), right.get(), bar.get()};
+    EXPECT_EQ(InterferenceChecker::check(solids).size(), 2u);
+    EXPECT_EQ(InterferenceChecker::check(solids, {1, 1, 2}).size(), 2u);
+    const auto ofOne = InterferenceChecker::check(solids, {1, 2, 1});
+    ASSERT_EQ(ofOne.size(), 1u);
+    EXPECT_EQ(ofOne[0].indexA, 1u);
+    EXPECT_EQ(ofOne[0].indexB, 2u);
+}
+
+// What the exact Boolean refuses is reported with its reason, not passed as clear; and a cancelled
+// check says nothing of it.
+TEST(InterferenceCheckerTest, ARefusedPairIsReportedWithWhy) {
+    std::string side;
+    const auto cylinder = unmeshableCylinder(side);
+    ASSERT_FALSE(side.empty());
+    const auto block = exact::makeBlock({1, -1, 1}, {3, 1, 3});
+    const auto pairs = InterferenceChecker::check({cylinder.get(), block.get()});
+    ASSERT_EQ(pairs.size(), 1u);
+    EXPECT_FALSE(pairs[0].volumeResolved);
+    EXPECT_EQ(pairs[0].volume, 0.0);
+    EXPECT_NE(pairs[0].problem.find(side), std::string::npos) << pairs[0].problem;
 }

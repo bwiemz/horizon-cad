@@ -24,8 +24,10 @@
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/MeshData.h"
 #include "horizon/math/Mat4.h"
+#include "horizon/math/Quaternion.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/PrimitiveFactory.h"
@@ -332,7 +334,7 @@ TEST(AssemblyDocumentTest, InterferenceIsMeasuredFromCopiesTheAssemblyCanChangeU
     place(asmDoc, block, hz::math::Vec3(0, 0, 0));
     const uint64_t moved = place(asmDoc, block, hz::math::Vec3(8, 0, 0));
     const auto input = asmDoc.interferenceInput();
-    EXPECT_EQ(input.faceCount(), 12u);
+    EXPECT_EQ(input.faceCount(), 2u * 6u * 40u) << "exact faces, each counted as forty facets";
 
     // Moved clear after the input was taken: the measurement is of the input.
     asmDoc.component(moved)->transform = hz::math::Mat4::translation(hz::math::Vec3(50, 0, 0));
@@ -373,6 +375,131 @@ TEST(AssemblyDocument, AnInterferenceSaysWhyItWasNotMeasured) {
     EXPECT_EQ(std::max(pair.componentA, pair.componentB), 9u);
     EXPECT_FALSE(pair.volumeResolved);
     EXPECT_EQ(pair.problem.rfind(side + ": ", 0), 0u) << pair.problem;
+}
+
+namespace {
+
+/// A 20 x 20 x 10 block, its corner at the origin, bored through at (10, 10) to a radius of 4.
+std::shared_ptr<Document> boredPart() {
+    auto part = std::make_shared<Document>();
+    part->setType(DocumentType::Part);
+    part->featureTree().addFeature(PrimitiveFeature::makeBox(20, 20, 10));
+    auto bore = PrimitiveFeature::makeCylinder(4.0, 12.0);
+    bore->setOperation(BodyOperation::Cut);
+    EXPECT_TRUE(bore->setVector("basePoint", Vec3(10, 10, -1)));
+    part->featureTree().addFeature(std::move(bore));
+    EXPECT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
+    EXPECT_NE(part->exactSolid(), nullptr) << part->exactNote();
+    return part;
+}
+
+/// A pin of @p radius, 10 long, up from the origin.
+std::shared_ptr<Document> pinPart(double radius) {
+    auto part = std::make_shared<Document>();
+    part->setType(DocumentType::Part);
+    part->featureTree().addFeature(PrimitiveFeature::makeCylinder(radius, 10.0));
+    EXPECT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
+    return part;
+}
+
+/// @p inner, its geometry read, placed at @p at in @p assembly: a subassembly.
+uint64_t placeAssembly(AssemblyDocument& assembly, const std::shared_ptr<AssemblyDocument>& inner,
+                       const Mat4& at) {
+    ComponentInstance c;
+    c.partPath = "inner.hzasm";
+    c.resolvedAssembly = inner;
+    c.assemblySolid =
+        inner->drawingSolid([](const ComponentInstance& child) { return child.ownSolid(); });
+    c.state = ComponentState::Resolved;
+    c.transform = at;
+    return assembly.addComponent(c);
+}
+
+}  // namespace
+
+// Stage 5 Task 16: components are checked on their parts' exact faces. A pin as large as its bore
+// is in it without interfering, however it is turned there, where its facets and the bore's
+// crossed; one a hundredth of a millimetre larger shares just the ring it is larger by.
+TEST(AssemblyDocumentTest, APinInItsBoreDoesNotInterfere) {
+    const auto block = boredPart();
+    const Mat4 turned = Mat4::translation(Vec3(10, 10, 0)) *
+                        Mat4::rotation(hz::math::Quaternion::fromAxisAngle(Vec3(0, 0, 1), 0.37));
+    AssemblyDocument fits;
+    place(fits, block, Vec3(0, 0, 0));
+    fits.component(place(fits, pinPart(4.0), Vec3(0, 0, 0)))->transform = turned;
+    EXPECT_TRUE(fits.findInterference().pairs.empty());
+
+    AssemblyDocument tight;
+    place(tight, block, Vec3(0, 0, 0));
+    tight.component(place(tight, pinPart(4.01), Vec3(0, 0, 0)))->transform = turned;
+    const auto report = tight.findInterference();
+    ASSERT_EQ(report.pairs.size(), 1u);
+    EXPECT_TRUE(report.pairs[0].volumeResolved) << report.pairs[0].problem;
+    const double ring = std::numbers::pi * (4.01 * 4.01 - 16.0) * 10.0;
+    EXPECT_NEAR(report.pairs[0].volume, ring, 1e-8 * ring);
+}
+
+// Each part a subassembly places is checked, on its exact faces, against what is outside the
+// subassembly, wherever in it it is: not against the others in it. What they share with one other
+// component is one pair, its volume theirs together.
+TEST(AssemblyDocumentTest, ASubassemblysPartsAreCheckedEachButNotAgainstOneAnother) {
+    const auto block = boxPart(10, 10, 10);
+    auto innermost = std::make_shared<AssemblyDocument>();
+    place(*innermost, block, Vec3(0, 0, 0));
+    place(*innermost, block, Vec3(10, 0, 0));
+    place(*innermost, block, Vec3(4, 0, 9));  // 1 into both
+    auto inner = std::make_shared<AssemblyDocument>();
+    placeAssembly(*inner, innermost, Mat4::translation(Vec3(0, 5, 0)));
+    AssemblyDocument outer;
+    const uint64_t sub = placeAssembly(outer, inner, Mat4::translation(Vec3(100, 0, 0)));
+    EXPECT_TRUE(outer.findInterference().pairs.empty()) << "it is placed as it is";
+
+    const uint64_t rod = place(outer, pinPart(2.0), Vec3(0, 0, 0));
+    // Along +x at y = 10, z = 5, from x = 105 on: 5 long in each of the two below.
+    outer.component(rod)->transform =
+        Mat4::translation(Vec3(105, 10, 5)) *
+        Mat4::rotation(hz::math::Quaternion::fromAxisAngle(Vec3(0, 1, 0), std::numbers::pi / 2));
+    const auto input = outer.interferenceInput();
+    EXPECT_EQ(input.placed.size(), 4u);
+    const auto report = outer.findInterference();
+    ASSERT_EQ(report.pairs.size(), 1u);
+    EXPECT_EQ(std::min(report.pairs[0].componentA, report.pairs[0].componentB), std::min(sub, rod));
+    EXPECT_EQ(std::max(report.pairs[0].componentA, report.pairs[0].componentB), std::max(sub, rod));
+    EXPECT_TRUE(report.pairs[0].volumeResolved) << report.pairs[0].problem;
+    EXPECT_NEAR(report.pairs[0].volume, 40.0 * std::numbers::pi, 1e-7);
+}
+
+// What an assembly's triangles are exported from: each part as it is, exact where it is, named and
+// placed as in the drawing's solid, at every depth.
+TEST(AssemblyDocumentTest, ThePlacedPartsAreExact) {
+    auto inner = std::make_shared<AssemblyDocument>();
+    const uint64_t pin = place(*inner, pinPart(2.0), Vec3(1, 0, 0));
+    AssemblyDocument outer;
+    const uint64_t block = place(outer, boredPart(), Vec3(0, 0, 0));
+    const uint64_t sub = placeAssembly(outer, inner, Mat4::translation(Vec3(50, 0, 0)));
+    ComponentInstance lightweight;
+    const uint64_t light = outer.addComponent(lightweight);
+
+    std::vector<uint64_t> missing;
+    const auto placed = outer.placedParts(&missing);
+    ASSERT_NE(placed, nullptr);
+    EXPECT_EQ(missing, std::vector<uint64_t>{light});
+    EXPECT_EQ(placed->faceCount(), 7u + 3u);
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*placed).volume,
+                4000.0 - 160.0 * std::numbers::pi + 40.0 * std::numbers::pi, 1e-6);
+    const std::string prefix =
+        AssemblyDocument::namePrefix(sub) + AssemblyDocument::namePrefix(pin);
+    const auto drawn = outer.drawingSolid([](const ComponentInstance& c) { return c.ownSolid(); });
+    ASSERT_NE(drawn, nullptr);
+    for (const auto* solid : {placed.get(), drawn.get()}) {
+        EXPECT_TRUE(std::any_of(solid->faces().begin(), solid->faces().end(), [&](const auto& f) {
+            return f.topoId.tag().rfind(prefix, 0) == 0;
+        }));
+    }
+    const auto alone = outer.placedParts(nullptr, block);
+    ASSERT_NE(alone, nullptr);
+    EXPECT_EQ(alone->faceCount(), 7u);
+    EXPECT_EQ(outer.placedParts(nullptr, light), nullptr);
 }
 
 // An assembly drawn is its components as one solid: each part placed, its

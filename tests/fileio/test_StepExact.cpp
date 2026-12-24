@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -1640,9 +1641,11 @@ std::string surfaceDiffers(const geo::Surface& a, const geo::Surface& b, double 
 /// Empty when @p b is @p a as the writer writes it, within @p tolerance: a line's same point,
 /// direction and magnitude (its scale); a circle's or an ellipse's same centre, radii, x axis and
 /// plane (a closed edge's conic is written turned, where the edge runs back down it, so that it
-/// runs with its edge); a B-spline's same degree (an open edge's is written over its own span).
+/// runs with its edge); a B-spline's same degree (an open edge's is written over its own span);
+/// where two surfaces cross, the B-spline STEP has it as.
 /// Where each runs is the caller's to compare. Otherwise what differs.
 std::string curveDiffers(const geo::Curve3& a, const geo::Curve3& b, double tolerance) {
+    if (a.kind() == geo::CurveKind::Intersection && b.kind() == geo::CurveKind::Nurbs) return {};
     if (a.kind() != b.kind()) return "its kind";
     const auto conics = [&](const geo::Frame& fa, const geo::Frame& fb) -> std::string {
         if (!near(fa.origin, fb.origin, tolerance)) return "its centre";
@@ -2335,4 +2338,86 @@ TEST(StepExact, AnExactFaceOrEdgeNotWrittenAsItsKindIsSaid) {
                         "face cylinder/side: not written as its kind (its cone's "
                         "half-angle is not between 0 and 90 degrees); left out"))
         << (left.faceted.empty() ? "nothing said" : left.faceted.front());
+}
+
+namespace {
+
+/// @p a and @p b made one, or @p b cut from @p a, by the exact Boolean: its one body.
+std::unique_ptr<topo::Solid> madeOf(const topo::Solid& a, const topo::Solid& b,
+                                    hz::model::BooleanType type) {
+    auto made = hz::model::exact::combine(a, b, type);
+    EXPECT_EQ(made.bodies.size(), 1u) << made.reason;
+    return made.bodies.size() == 1 ? std::move(made.bodies.front()) : nullptr;
+}
+
+std::unique_ptr<topo::Solid> rod(const Vec3& base, const Vec3& axis, double radius, double length) {
+    return hz::model::exact::makeCylinder(geo::Frame::fromAxis(base, axis), radius, length);
+}
+
+}  // namespace
+
+// Stage 5 Task 16: a part made by Booleans is written from its exact faces and read back as it was:
+// a bracket, its foot and back joined flush, drilled through each, the back's bore drilled into
+// from above. Every face the same face of the same kind, its bores whole cylinders and nothing
+// said to be written in facets; the volume to 1e-9.
+TEST(StepExact, ADrilledBracketComesBack) {
+    using hz::model::BooleanType;
+    auto bracket =
+        madeOf(*hz::model::exact::makeBlock({0, 0, 0}, {60, 40, 10}),
+               *hz::model::exact::makeBlock({0, 0, 10}, {12, 40, 50}), BooleanType::Union);
+    ASSERT_NE(bracket, nullptr);
+    for (const auto& drill :
+         {rod({30, 10, -1}, {0, 0, 1}, 3.0, 12.0), rod({48, 30, -1}, {0, 0, 1}, 3.0, 12.0),
+          rod({-1, 20, 32}, {1, 0, 0}, 8.0, 14.0), rod({6, 20, 35}, {0, 0, 1}, 2.5, 20.0)}) {
+        bracket = madeOf(*bracket, *drill, BooleanType::Subtract);
+        ASSERT_NE(bracket, nullptr);
+    }
+    ASSERT_EQ(firstIssue(*bracket), "");
+    // An L's 8 faces (the two ends whole L's), and a wall for each of the 4 drills.
+    EXPECT_EQ(bracket->faceCount(), 8u + 4u);
+
+    StepFormat::WriteReport report;
+    const std::string text = StepFormat::toString({bracket.get()}, {}, &report);
+    EXPECT_TRUE(report.faceted.empty()) << report.faceted.front();
+    EXPECT_TRUE(report.leftOut.empty()) << report.leftOut.front();
+    auto back = StepFormat::fromString(text);
+    ASSERT_EQ(back.size(), 1u) << StepFormat::lastError();
+    expectUnchanged(*bracket, *back[0]);
+    std::map<geo::SurfaceKind, int> kinds;
+    for (const auto& f : back[0]->faces()) ++kinds[f.exactSurface->kind()];
+    EXPECT_EQ(kinds[geo::SurfaceKind::Plane], 8);
+    EXPECT_EQ(kinds[geo::SurfaceKind::Cylinder], 4);
+}
+
+// Where two rods cross, their edge is no circle nor any curve STEP has a name for: it is a B-spline
+// fitted to both. Written and read back, every point of it is still on both rods within what the
+// edge says of itself, which is well under a hundred-thousandth of a millimetre.
+TEST(StepExact, AFittedEdgeIsWithinItsTolerance) {
+    const auto crossed =
+        madeOf(*rod({-10, 0, 0}, {1, 0, 0}, 3.0, 20.0), *rod({0, 1, -10}, {0, 0, 1}, 2.0, 20.0),
+               hz::model::BooleanType::Union);
+    ASSERT_NE(crossed, nullptr);
+    const auto back = writtenAndRead(*crossed);
+    ASSERT_NE(back, nullptr);
+    EXPECT_EQ(firstIssue(*back), "");
+    const double resolution = topo::exactTolerance(*back).linear;
+    int fitted = 0;
+    for (const auto& e : back->edges()) {
+        if (e.exactCurve->kind() != geo::CurveKind::Nurbs) continue;
+        ++fitted;
+        const double within = std::max(e.tolerance, resolution);
+        EXPECT_LT(within, 1e-5);
+        double worst = 0.0;
+        for (int k = 0; k <= 2000; ++k) {
+            const Vec3 p =
+                e.exactCurve->evaluate(e.curveStart + (e.curveEnd - e.curveStart) * k / 2000.0);
+            worst = std::max({worst, std::abs(std::hypot(p.y, p.z) - 3.0),
+                              std::abs(std::hypot(p.x, p.y - 1.0) - 2.0)});
+        }
+        EXPECT_LE(worst, within * 1.0001);
+    }
+    EXPECT_GE(fitted, 2);
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*back).volume,
+                hz::model::MassPropertiesCalculator::compute(*crossed).volume, 5e-6)
+        << "the curve is a millionth off, along some 30 mm of edge";
 }

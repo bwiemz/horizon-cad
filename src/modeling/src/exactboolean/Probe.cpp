@@ -262,4 +262,42 @@ Probed pointInSolid(const Operand& operand, const Vec3& point,
     return probed;
 }
 
+std::vector<Operand> shellsOf(Operand whole) {
+    std::unordered_map<const topo::Shell*, std::size_t> placeOf;
+    for (const topo::Shell& shell : whole.solid->shells()) placeOf.emplace(&shell, placeOf.size());
+    std::vector<Operand> shells(placeOf.size());
+    for (FaceDomain& face : whole.faces) {
+        const auto place = placeOf.find(face.face->shell);
+        if (place == placeOf.end()) continue;
+        Operand& shell = shells[place->second];
+        shell.bounds.expand(face.bounds);
+        shell.faces.push_back(std::move(face));
+    }
+    for (Operand& shell : shells) {
+        shell.solid = whole.solid;
+        std::vector<std::pair<std::size_t, math::BoundingBox>> entries;
+        entries.reserve(shell.faces.size());
+        for (const FaceDomain& face : shell.faces) {
+            entries.emplace_back(entries.size(), face.bounds);
+        }
+        shell.index.load(std::move(entries));
+    }
+    return shells;
+}
+
+std::optional<bool> isInside(const Operand& shell, const Operand& other,
+                             const math::ModelTolerance& tolerance) {
+    if (!shell.bounds.intersects(other.bounds)) return false;
+    for (const FaceDomain& face : shell.faces) {
+        for (const math::Vec3& p : placesIn(face, tolerance)) {
+            const Probed probed = pointInSolid(other, p, tolerance);
+            // Which way the other faces is not known yet either.
+            if (probed.facesIn) return true;
+            if (!probed.problem.empty() || probed.where == Where::On) continue;
+            return probed.where == Where::Inside;
+        }
+    }
+    return std::nullopt;
+}
+
 }  // namespace hz::model::exact

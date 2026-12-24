@@ -351,6 +351,19 @@ void importBesidePrimitive(Document& part, hz::doc::PrimitiveFeature*& primitive
     part.featureTree().addFeature(std::move(cylinder));
 }
 
+/// Whether two meshes are one and the same, number by number.
+bool sameMesh(const std::shared_ptr<const hz::geo::MeshData>& a,
+              const std::shared_ptr<const hz::geo::MeshData>& b) {
+    if (a == nullptr || b == nullptr) return a == b;
+    return a->positions == b->positions && a->normals == b->normals && a->indices == b->indices &&
+           a->triangleFaces == b->triangleFaces && a->faceTags == b->faceTags &&
+           a->edges.size() == b->edges.size() &&
+           std::equal(a->edges.begin(), a->edges.end(), b->edges.begin(),
+                      [](const auto& one, const auto& other) {
+                          return one.tag == other.tag && one.points == other.points;
+                      });
+}
+
 }  // namespace
 
 // An imported cylinder's part has its exact counterpart: three whole faces on their surfaces,
@@ -949,46 +962,10 @@ TEST(ExactCounterpart, ACancelWhileTheFailedFeaturesPartIsReplayedLeavesNoPart) 
     }
 }
 
-// Review (Minor 5): a build for what draws the faceted part alone (an assembly's component, its
-// mesh made from solid()) makes no counterpart, and pays for no mesh.
-TEST(ExactCounterpart, ABuildThatAsksForNoneMakesNone) {
-    Document part;
-    importInto(part, read(hz::step_text::externalStyleCylinder()));
-    hz::doc::BuildControl control;
-    hz::doc::BuildOptions none;
-    none.exactCounterpart = false;
-    ASSERT_TRUE(part.applyBuild(part.buildWithDiagnostics(&control, none)))
-        << part.lastBuildMessage();
-    ASSERT_NE(part.solid(), nullptr);
-    EXPECT_EQ(part.exactSolid(), nullptr);
-    EXPECT_TRUE(part.exactNote().empty()) << part.exactNote();
-    EXPECT_EQ(control.total.load(), 1) << "no step for a counterpart";
-    EXPECT_EQ(part.exactCounterpart(), nullptr);
-    EXPECT_TRUE(part.needsBuild()) << "to be built with it before it is shown";
-
-    // A part made of primitives is exact (stage 3): built so, it is left to be built with it, as
-    // an import is, and so is one cut (stage 5). One with no counterpart to leave out (a box
-    // chamfered) is built.
-    Document box;
-    box.setType(DocumentType::Part);
-    box.featureTree().addFeature(hz::doc::PrimitiveFeature::makeBox(1.0, 2.0, 3.0));
-    ASSERT_TRUE(box.rebuildModel(none)) << box.lastBuildMessage();
-    EXPECT_TRUE(box.needsBuild()) << "to be built with its exact part before it is shown";
-    box.featureTree().addFeature(cut(0.25, 0.25, 0.75, 0.75, 1.0));
-    ASSERT_TRUE(box.rebuildModel(none)) << box.lastBuildMessage();
-    EXPECT_TRUE(box.needsBuild());
-    box.featureTree().addFeature(std::make_unique<hz::doc::ChamferFeature>(
-        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(
-            box.featureTree().feature(0)->featureID() + "/edge:front|top")},
-        0.1));
-    ASSERT_TRUE(box.rebuildModel(none)) << box.lastBuildMessage();
-    EXPECT_FALSE(box.needsBuild());
-}
-
-// Ruling 53: an assembly's component part is built without its counterpart, but a part the user
-// has open in a tab is built with it; and one built for its components first is built again, with
-// it, when a tab shows it (it needs a build).
-TEST(ExactCounterpart, APartOpenInATabIsBuiltWithIt) {
+// A part is built with its counterpart whether a tab shows it or only an assembly places it, so
+// that the assembly is drawn, and checked for interference, by its exact parts (stage 5; Rulings 20
+// and 53 left it out of a component's, to be built again once a tab showed it).
+TEST(ExactCounterpart, APartIsBuiltWithItInATabOrPlaced) {
     const auto loader = [](const std::string& /*path*/, Document& doc) {
         importInto(doc, read(hz::step_text::externalStyleCylinder()));
         return true;
@@ -1012,8 +989,7 @@ TEST(ExactCounterpart, APartOpenInATabIsBuiltWithIt) {
     EXPECT_NE(shown->exactSolid(), nullptr) << shown->exactNote();
     EXPECT_FALSE(shown->needsBuild());
 
-    // Placed first, built for its component alone; opened in a tab, it needs a build, and that
-    // build has it.
+    // Placed first, then opened in a tab: the same part, with nothing to build again.
     hz::doc::DocumentManager second;
     second.setPartLoader(loader);
     const std::string placedPath = file("hz_exact_counterpart_component.hzpart");
@@ -1022,12 +998,9 @@ TEST(ExactCounterpart, APartOpenInATabIsBuiltWithIt) {
     ASSERT_TRUE(second.resolveComponent(component, hz::doc::ComponentState::Resolved));
     ASSERT_NE(component.resolvedPart, nullptr);
     ASSERT_NE(component.resolvedPart->solid(), nullptr);
-    EXPECT_EQ(component.resolvedPart->exactSolid(), nullptr);
+    EXPECT_NE(component.resolvedPart->exactSolid(), nullptr);
     const auto opened = second.openPart(placedPath);
     EXPECT_EQ(opened, component.resolvedPart);
-    EXPECT_TRUE(opened->needsBuild()) << "shown as it was built for its component";
-    ASSERT_TRUE(opened->rebuildModel()) << opened->lastBuildMessage();
-    EXPECT_NE(opened->exactSolid(), nullptr) << opened->exactNote();
     EXPECT_FALSE(opened->needsBuild());
 
     std::filesystem::remove(shownPath);
@@ -1067,9 +1040,8 @@ TEST(ExactCounterpart, ALargePartIsMeshedToItsSizeASmallOneToATenth) {
 }
 
 // Ruling 20, as stage 5 has it: every build works on the exact bodies while the part has them, so
-// each copies an import's body as read once, whether or not it makes the counterpart (until stage 5
-// only one that did). Once the part is in facets (a chamfer), an import after it is not copied,
-// nor one joined to it.
+// each copies an import's body as read once. Once the part is in facets (a chamfer), an import
+// after it is not copied, nor one joined to it.
 TEST(ExactCounterpart, AnImportsBodyIsCopiedOnceByABuildThatWorksOnIt) {
     Document part;
     part.setType(DocumentType::Part);
@@ -1077,17 +1049,11 @@ TEST(ExactCounterpart, AnImportsBodyIsCopiedOnceByABuildThatWorksOnIt) {
     const Counting* cylinder = first.get();
     part.featureTree().addFeature(std::move(first));
 
-    hz::doc::BuildOptions none;
-    none.exactCounterpart = false;
-    ASSERT_TRUE(part.rebuildModel(none)) << part.lastBuildMessage();
-    EXPECT_EQ(cylinder->copies(), 1);
-    EXPECT_EQ(part.exactSolid(), nullptr);
-    EXPECT_TRUE(part.needsBuild()) << "to be built with it before it is shown";
     ASSERT_NE(part.featureTree().build(), nullptr);
-    EXPECT_EQ(cylinder->copies(), 2);
+    EXPECT_EQ(cylinder->copies(), 1);
 
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    EXPECT_EQ(cylinder->copies(), 3);
+    EXPECT_EQ(cylinder->copies(), 2);
     ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
     EXPECT_EQ(part.exactSolid()->faceCount(), 3u);
     EXPECT_FALSE(part.needsBuild());
@@ -1100,7 +1066,7 @@ TEST(ExactCounterpart, AnImportsBodyIsCopiedOnceByABuildThatWorksOnIt) {
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
     EXPECT_EQ(part.exactSolid()->shellCount(), 2u);
-    EXPECT_EQ(cylinder->copies(), 4);
+    EXPECT_EQ(cylinder->copies(), 3);
     EXPECT_EQ(clip->copies(), 1);
 
     for (const BodyOperation operation : {BodyOperation::NewBody, BodyOperation::Join}) {
@@ -1142,9 +1108,10 @@ TEST(ExactCounterpart, ABodysFacetsNameItsFaces) {
 // alone, however large the others (an import may be). An import and a primitive, each a new body:
 // the first build meshes both. The primitive's radius changed, the rebuild, given the counterpart
 // before it (as every rebuild of a document is, and a worker's is given its document's), meshes
-// the primitive alone and keeps the import's mesh, the very one. The part's mesh is the bodies'
-// meshes one after the other: their vertices, their triangles (their corners and faces counted on
-// from the bodies before), their faces' names as they are, distinct, and their edges.
+// the primitive alone and keeps the import's mesh as it was, cut out of the part's. The part's mesh
+// is the bodies' meshes one after the other: their vertices, their triangles (their corners and
+// faces counted on from the bodies before), their faces' names as they are, distinct, and their
+// edges.
 TEST(ExactCounterpart, EditingOneBodyMeshesOnlyIt) {
     Document part;
     hz::doc::PrimitiveFeature* primitive = nullptr;
@@ -1167,16 +1134,18 @@ TEST(ExactCounterpart, EditingOneBodyMeshesOnlyIt) {
     const hz::doc::ExactCounterpart& edited = counterpartOf(part);
     ASSERT_EQ(edited.bodies.size(), 2u);
     EXPECT_EQ(edited.bodiesMeshed, 1u);
-    EXPECT_EQ(edited.bodies[0].mesh, first->bodies[0].mesh) << "the import's, as it was";
+    EXPECT_TRUE(sameMesh(edited.meshOf(0), first->meshOf(0))) << "the import's, as it was";
     EXPECT_EQ(edited.bodies[0].fingerprint, first->bodies[0].fingerprint);
-    ASSERT_NE(edited.bodies[1].mesh, nullptr) << edited.bodies[1].note;
-    EXPECT_NE(edited.bodies[1].mesh, first->bodies[1].mesh);
+    ASSERT_NE(edited.meshOf(1), nullptr) << edited.bodies[1].note;
+    EXPECT_FALSE(sameMesh(edited.meshOf(1), first->meshOf(1)));
     EXPECT_NE(edited.bodies[1].fingerprint, first->bodies[1].fingerprint);
     expectMeshed(part, 2.0 * kPi + 2.25 * 2.0 * kPi);
 
     const hz::geo::MeshData& mesh = *part.exactMesh();
-    const hz::geo::MeshData& ofImport = *edited.bodies[0].mesh;
-    const hz::geo::MeshData& ofCylinder = *edited.bodies[1].mesh;
+    const auto import = edited.meshOf(0);
+    const auto cylinder = edited.meshOf(1);
+    const hz::geo::MeshData& ofImport = *import;
+    const hz::geo::MeshData& ofCylinder = *cylinder;
     std::vector<float> positions = ofImport.positions;
     positions.insert(positions.end(), ofCylinder.positions.begin(), ofCylinder.positions.end());
     EXPECT_EQ(mesh.positions, positions);
@@ -1201,6 +1170,78 @@ TEST(ExactCounterpart, EditingOneBodyMeshesOnlyIt) {
     EXPECT_EQ(mesh.edges.size(), ofImport.edges.size() + ofCylinder.edges.size());
 }
 
+// A part of several bodies holds its triangles once, in its mesh, and each body says where its own
+// are in it (stage 5: they were held twice): cut out, they are those of the body meshed alone. A
+// part of one body has the one mesh.
+TEST(ExactCounterpart, APartsTrianglesAreHeldOnce) {
+    Document part;
+    hz::doc::PrimitiveFeature* primitive = nullptr;
+    importBesidePrimitive(part, primitive);
+    auto third = hz::doc::PrimitiveFeature::makeBox(1.0, 2.0, 3.0);
+    third->setOperation(BodyOperation::NewBody);
+    ASSERT_TRUE(third->setVector("basePoint", Vec3(20, 0, 0)));
+    part.featureTree().addFeature(std::move(third));
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    const hz::doc::ExactCounterpart& made = counterpartOf(part);
+    ASSERT_EQ(made.bodies.size(), 3u);
+    const auto bodies = hz::model::Pattern::separate(*part.exactSolid());
+    ASSERT_EQ(bodies.size(), 3u);
+    const double tolerance = hz::model::SolidTessellator::displayTolerance(*part.exactSolid());
+    for (std::size_t k = 0; k < 3; ++k) {
+        SCOPED_TRACE(k);
+        EXPECT_EQ(made.bodies[k].mesh, nullptr);
+        const auto alone = std::make_shared<const hz::geo::MeshData>(
+            hz::model::SolidTessellator::tessellate(*bodies[k], tolerance));
+        EXPECT_TRUE(sameMesh(made.meshOf(k), alone));
+    }
+
+    Document one;
+    importInto(one, read(hz::step_text::externalStyleCylinder()));
+    ASSERT_TRUE(one.rebuildModel()) << one.lastBuildMessage();
+    EXPECT_EQ(counterpartOf(one).bodies[0].mesh, one.exactMesh());
+    EXPECT_EQ(counterpartOf(one).meshOf(0), one.exactMesh());
+}
+
+// Bodies built in another order are meshed no more, and the part's mesh follows their new order;
+// one alike in all but its names (another feature's, just like it) is meshed again, under them.
+TEST(ExactCounterpart, AReorderMeshesNothingAndARenameTheOneBody) {
+    Document part;
+    hz::doc::PrimitiveFeature* primitive = nullptr;
+    importBesidePrimitive(part, primitive);
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    const auto first = part.exactCounterpart();
+    ASSERT_NE(first, nullptr);
+    part.featureTree().moveFeature(1, 0);
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    const auto moved = part.exactCounterpart();
+    ASSERT_NE(moved, nullptr);
+    ASSERT_EQ(moved->bodies.size(), 2u);
+    EXPECT_EQ(moved->bodiesMeshed, 0u);
+    EXPECT_TRUE(sameMesh(moved->meshOf(0), first->meshOf(1)));
+    EXPECT_TRUE(sameMesh(moved->meshOf(1), first->meshOf(0)));
+    expectMeshed(part, 2.0 * kPi + 2.0 * kPi);
+
+    auto alike = hz::doc::PrimitiveFeature::makeCylinder(1.0, 2.0);
+    alike->setOperation(BodyOperation::NewBody);
+    ASSERT_TRUE(alike->setVector("basePoint", Vec3(5, 0, 0)));
+    const std::string was = part.featureTree().feature(0)->featureID();
+    part.featureTree().removeFeature(0);
+    part.featureTree().insertFeature(0, std::move(alike));
+    const std::string now = part.featureTree().feature(0)->featureID();
+    ASSERT_NE(now, was);
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    const hz::doc::ExactCounterpart& renamed = counterpartOf(part);
+    EXPECT_EQ(renamed.bodiesMeshed, 1u);
+    const auto itsMesh = renamed.meshOf(0);
+    ASSERT_NE(itsMesh, nullptr);
+    ASSERT_FALSE(itsMesh->faceTags.empty());
+    for (const std::string& tag : itsMesh->faceTags) {
+        EXPECT_EQ(tag.rfind(now + "/", 0), 0u) << tag;
+    }
+    EXPECT_TRUE(sameMesh(renamed.meshOf(1), first->meshOf(0)));
+}
+
 // Task 8: a rebuild with nothing changed meshes no body: its counterpart is made of the last one's
 // part, mesh and bodies, the same objects.
 TEST(ExactCounterpart, AnUnchangedRebuildMeshesNothing) {
@@ -1220,8 +1261,8 @@ TEST(ExactCounterpart, AnUnchangedRebuildMeshesNothing) {
     EXPECT_EQ(again.solid, first->solid);
     EXPECT_EQ(again.mesh, first->mesh);
     ASSERT_EQ(again.bodies.size(), 2u);
-    EXPECT_EQ(again.bodies[0].mesh, first->bodies[0].mesh);
-    EXPECT_EQ(again.bodies[1].mesh, first->bodies[1].mesh);
+    EXPECT_TRUE(sameMesh(again.meshOf(0), first->meshOf(0)));
+    EXPECT_TRUE(sameMesh(again.meshOf(1), first->meshOf(1)));
     EXPECT_EQ(again.madeFrom, first->madeFrom);
 }
 
@@ -1229,7 +1270,7 @@ TEST(ExactCounterpart, AnUnchangedRebuildMeshesNothing) {
 // millimetres, the part's size changing by well under a step, leaves every other body's mesh as it
 // was. An imported cylinder of radius 400 and height 800, a primitive cylinder beside it, the part
 // about 1441 across: drawn to 0.2 (the owner's formula, 0.216, changes with every millimetre). The
-// primitive moved 5 mm out, the part 0.2% larger: the import keeps its mesh, the very one.
+// primitive moved 5 mm out, the part 0.2% larger: the import keeps its mesh.
 TEST(ExactCounterpart, ASmallSizeChangeOfALargePartKeepsTheOtherBodiesMeshes) {
     const auto large = hz::model::exact::makeCylinder(
         hz::geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 400.0, 800.0);
@@ -1263,7 +1304,7 @@ TEST(ExactCounterpart, ASmallSizeChangeOfALargePartKeepsTheOtherBodiesMeshes) {
     const hz::doc::ExactCounterpart& nudged = counterpartOf(part);
     ASSERT_EQ(nudged.bodies.size(), 2u);
     EXPECT_EQ(nudged.bodiesMeshed, 1u) << "the primitive alone";
-    EXPECT_EQ(nudged.bodies[0].mesh, first->bodies[0].mesh) << "the import's, as it was";
+    EXPECT_TRUE(sameMesh(nudged.meshOf(0), first->meshOf(0))) << "the import's, as it was";
     expectMeshed(part, kPi * 400.0 * 400.0 * 800.0 + 2.0 * kPi);
 }
 
@@ -1292,16 +1333,15 @@ TEST(ExactCounterpart, AToleranceChangeRemeshesEveryBody) {
     const hz::doc::ExactCounterpart& grown = counterpartOf(part);
     ASSERT_EQ(grown.bodies.size(), 2u);
     EXPECT_EQ(grown.bodiesMeshed, 2u) << "the import meshed again at the part's new tolerance";
-    EXPECT_NE(grown.bodies[0].mesh, first->bodies[0].mesh);
     EXPECT_NE(grown.bodies[0].fingerprint, first->bodies[0].fingerprint);
     const auto* cylinder = dynamic_cast<const ImportedBodyFeature*>(part.featureTree().feature(0));
     ASSERT_NE(cylinder, nullptr);
     const auto body = cylinder->exactBody();
     ASSERT_NE(body, nullptr);
-    ASSERT_NE(grown.bodies[0].mesh, nullptr) << grown.bodies[0].note;
-    EXPECT_EQ(grown.bodies[0].mesh->indices,
-              hz::model::SolidTessellator::tessellate(*body, tolerance).indices);
-    EXPECT_EQ(grown.bodies[0].mesh->positions,
+    const auto remeshed = grown.meshOf(0);
+    ASSERT_NE(remeshed, nullptr) << grown.bodies[0].note;
+    EXPECT_EQ(remeshed->indices, hz::model::SolidTessellator::tessellate(*body, tolerance).indices);
+    EXPECT_EQ(remeshed->positions,
               hz::model::SolidTessellator::tessellate(*body, tolerance).positions);
     expectMeshed(part, 4.0 * kPi);
 }

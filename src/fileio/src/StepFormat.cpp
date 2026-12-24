@@ -1463,7 +1463,7 @@ std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index, 
 
     // Each body: its outer shell, and a void for each cavity it encloses.
     std::vector<int> solidIds;
-    for (const auto& shells : model::Pattern::bodyShells(solid)) {
+    for (const auto& shells : model::Pattern::bodyShells(solid, faceted)) {
         const auto facesOf = [](const topo::Shell* shell) {
             return std::vector<const topo::Face*>(shell->faces.begin(), shell->faces.end());
         };

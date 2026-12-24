@@ -980,16 +980,28 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - **Drawings:** hole callouts, diameters and centre marks read exact cylinders. A sheet no longer shows an edge between flush faces.
   - The leftovers of stage 3's list: `Extrude::exact()` and `exactAndBridge().exact` give one naming (K M5), a mesh is held once and not twice (#14), and the kernel paths it lists as untested have tests.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `InterferenceChecker.SharedVolumeIsExact` (two rods crossing: 269.370327528061); `.APinInItsHoleDoesNotInterfere` at equal radii, and does at 1e-3 more.
   - `StepExact.ADrilledBracketComesBack`: written and read again: the same faces, names of surfaces and volume to 1e-9. The interop job reads it with OpenCASCADE as one valid closed solid.
   - `StepExact.AFittedEdgeIsWithinItsTolerance`, read back.
   - `DrawingExact.ComponentsAreDrawnExactly`; `DrawingExact.AFlushFaceHasNoLine`; `HoleCallouts.AfterAnExactCut`.
   - `Pattern.ACavityIsToldByItsVolume`.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
-- [ ] **Step 5: Commit:** `feat: interference, export and drawings read exact Boolean results`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest** (as Task 12).
+- [x] **Step 5: Commit:** `feat: interference, export and drawings read exact Boolean results`.
+
+**As built.** What was asked for, with these to add:
+
+- **A subassembly is checked part by part.** Each part in it is held against what is outside it, on its exact faces, and what they share is one pair with their volumes together. Gathered into one solid, parts that overlap inside the subassembly would have been refused. A solid of several bodies is taken body by body for the same reason, so where its own bodies overlap, what they share counts twice, as it does in its volume.
+- **A fit within the resolution may still not be measured.** Between a millionth and a hundred-thousandth of a millimetre of play the exact Intersect sometimes refuses, and the pair is listed as not checked, with why. Of 400 random plates and bolts none was refused, at 6 ms a pair; on their facets a pair took 54 ms and a third could not be measured.
+- **Components are always built with their exact part.** The option to build one without it is gone: nothing used it once assemblies were drawn, checked and exported exactly.
+- **An assembly's sheet is cut part by part** (`fileio::AssemblySheet`), each part once for each scale however often it is placed. One that cannot be cut is drawn from its facets, and named with why.
+- **The mesh is held once** (#14): a part of several bodies keeps the joined mesh and where each body is in it. The volumes of all its bodies are measured in one pass (#12).
+- **Which body a cavity is in** is asked of the shells themselves: a point of it is tried against each body whose box is round it, on their exact faces where they have them, else on their triangles. A shell whose exact faces cannot be measured is measured by its corners, and a STEP export's report says so.
+- **One naming** (K M5) had come with stage 3's own fixes; `ExactExtrude.ItsNamesAreTheSameBothWays` now pins it.
+- **The untested paths:** most of stage 3's list has had tests since stage 4's fixes; line coverage of the kernel's own tests was read to find the rest. New tests hold a stretched copy that fails late, what a failed construction says, a sketch's gap too wide for its size, and the rounding allowance of every kind of surface and curve far from the origin. What stays untested in `Pattern::transformed` is its taking up of a rounding shortfall, which none of 60,000 random stretches of the primitives needed; the reader's tests hold the same call. Two of those 60,000 could not be stretched exactly and said why (a ball's and a cone's refitted course). Nothing in the application stretches an exact part unevenly.
+- **OpenCASCADE** reads and checks four brackets too, each already the result of two Booleans, joined with, cut by and intersected with a crossing drill, one as wide as the bore, a boss round the bore and a pin that fits it. All 312 Booleans agree.
 
 ---
 

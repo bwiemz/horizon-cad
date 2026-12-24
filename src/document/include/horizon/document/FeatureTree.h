@@ -1337,8 +1337,7 @@ struct BuildResult {
     /// meshed once for the display. Shared: a later build reuses it while the
     /// exact part it was made from is as it was (BuildOptions::previous). Null
     /// when the part has none by design (a feature not built exactly, or one
-    /// that works on facets, such as a fillet) or the build did not make one
-    /// (BuildOptions::exactCounterpart).
+    /// that works on facets, such as a fillet).
     /// One that could not be had (an import not exact, a face that could not
     /// be meshed or measured, a volume other than its facets') holds no solid
     /// and says why. Document::exactSolid(), exactMesh() and exactNote() read
@@ -1348,10 +1347,6 @@ struct BuildResult {
     std::string failureMessage;
     int failedFeatureIndex = -1;
     bool cancelled = false;  ///< stopped by BuildControl::cancel; no solid
-    /// Built without the exact counterpart it would have had (BuildOptions::
-    /// exactCounterpart false, every feature exact): a part to be built again
-    /// before it is shown.
-    bool withoutExact = false;
     /// Where each sketch that follows a face was placed (Phase 157), by id:
     /// what a build of a copy (on a worker) gives the document it copied.
     std::map<uint64_t, draft::SketchPlane> placements;
@@ -1380,10 +1375,6 @@ struct BuildControl {
 
 /// What a build makes beside the part.
 struct BuildOptions {
-    /// Make the part's exact counterpart (BuildResult::exact). A reader that
-    /// draws and measures the faceted part alone (an assembly's component)
-    /// leaves it out, and does not pay for its mesh.
-    bool exactCounterpart = true;
     /// A counterpart an earlier build made, reused where it was made from the
     /// exact part the part has now: a rebuild for any other reason meshes
     /// nothing again.

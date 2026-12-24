@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,8 +30,18 @@ struct BodyMesh {
     /// tolerance (Ruling 29); a part a little larger or smaller keeps it.
     std::uint64_t fingerprint = 0;
     /// Its mesh at that tolerance, as ExactCounterpart::mesh is made, its faces' names as they
-    /// are. Null with a note.
+    /// are. Null with a note; and where the part's mesh holds it, which says where (`within`):
+    /// a part of many bodies keeps its triangles once (ExactCounterpart::meshOf cuts it out).
     std::shared_ptr<const geo::MeshData> mesh;
+    /// A stretch of the part's mesh: how many vertices, indices, faces and edges come before it,
+    /// and are in it.
+    struct Stretch {
+        std::size_t vertex = 0, vertices = 0;
+        std::size_t index = 0, indices = 0;
+        std::size_t face = 0, faces = 0;
+        std::size_t edge = 0, edges = 0;
+    };
+    std::optional<Stretch> within;
     /// Why it cannot be shown exactly, as ExactCounterpart's note says it for the body alone: its
     /// kind, and its detail: its mesh or its volume (ShownFromFacets: a face that cannot be
     /// meshed, or facing inward), its facets' (NotChecked: they cannot be measured, or one is named
@@ -72,6 +83,8 @@ struct ExactCounterpart {
     /// Each body of the exact part, in order: its mesh, or why it has none. Empty where there is no
     /// exact part to mesh (an import not exact, or a counterpart whose making threw).
     std::vector<BodyMesh> bodies;
+    /// The mesh of the @p k-th of `bodies`, its own or cut out of the part's; null with a note.
+    std::shared_ptr<const geo::MeshData> meshOf(std::size_t k) const;
     /// How many of `bodies` the build that made it meshed: each other one was a previous
     /// counterpart's body (BodyMesh::fingerprint the same). 0 for one reused whole.
     std::size_t bodiesMeshed = 0;

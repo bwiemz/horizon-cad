@@ -3,6 +3,7 @@
 // Whether a point lies in a face, and whether it lies in a solid.
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,15 @@ struct Probed {
 /// another's cavity or overlapping it. Where every direction fails, the problem says so.
 Probed pointInSolid(const Operand& operand, const math::Vec3& point,
                     const math::ModelTolerance& tolerance);
+
+/// Each shell of @p whole's solid alone, in the solid's order, as pointInSolid reads one: its
+/// faces and the box round them, no edges.
+std::vector<Operand> shellsOf(Operand whole);
+
+/// Whether @p shell, one of shellsOf, is inside @p other, by the first place on it that says;
+/// nothing where none does. Which way either faces does not matter.
+std::optional<bool> isInside(const Operand& shell, const Operand& other,
+                             const math::ModelTolerance& tolerance);
 
 /// The turns @p piece, one of a closed run of them, adds round @p p, by the ray from @p p along u:
 /// +1 where it crosses the ray upward, -1 downward. @p on is set where @p p is on it.

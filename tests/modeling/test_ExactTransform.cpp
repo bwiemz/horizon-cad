@@ -12,11 +12,13 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "StepTestText.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/Frame.h"
+#include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
@@ -314,6 +316,57 @@ TEST(ExactTransform, ACopyThatCannotStayExactSaysWhy) {
         for (const topo::HalfEdge* he : {e.halfEdge, e.halfEdge->twin}) {
             EXPECT_EQ(he->pcurve, nullptr);
         }
+    }
+}
+
+// One that fails when its faces and curves have been moved already (a course missing, a curve
+// missing, a corner too far from the curves that end there) is left as clean: no surface, no curve,
+// no course, no tolerance and nothing turned round, and why. The solid copied keeps all of its own.
+TEST(ExactTransform, ACopyThatFailsLateKeepsNoExactForm) {
+    const auto rod = [] {
+        auto cyl =
+            hz::model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 5.0, 10.0);
+        for (auto& e : cyl->edges()) e.tolerance = 1e-4;
+        for (auto& v : cyl->vertices()) v.tolerance = 1e-4;
+        return cyl;
+    };
+    const auto sideOf = [](topo::Solid& cyl) {
+        for (auto& f : cyl.faces()) {
+            if (f.exactSurface->kind() == geo::SurfaceKind::Cylinder) return &f;
+        }
+        return static_cast<topo::Face*>(nullptr);
+    };
+    std::vector<std::pair<std::string, std::unique_ptr<topo::Solid>>> broken;
+    broken.emplace_back("a half-edge of a face has no pcurve", rod());
+    sideOf(*broken.back().second)->outerLoop->halfEdge->pcurve = nullptr;
+    broken.emplace_back("an edge of a face has no exact curve", rod());
+    sideOf(*broken.back().second)->outerLoop->halfEdge->edge->exactCurve = nullptr;
+    broken.emplace_back("an edge's curve ends 2, beyond the limit of ", rod());
+    broken.back().second->vertices().back().point += Vec3(1, 0, 0);
+    for (const auto& [why, cyl] : broken) {
+        SCOPED_TRACE(why);
+        std::string problem;
+        const auto copy = Pattern::transformed(*cyl, Mat4::scale({2, 1, 1}), &problem);
+        ASSERT_NE(copy, nullptr);
+        EXPECT_EQ(problem.rfind(why, 0), 0u) << problem;
+        for (const auto& f : copy->faces()) {
+            EXPECT_EQ(f.exactSurface, nullptr);
+            EXPECT_FALSE(f.reversed);
+        }
+        for (const auto& v : copy->vertices()) EXPECT_EQ(v.tolerance, 0.0);
+        for (const auto& e : copy->edges()) {
+            EXPECT_EQ(e.exactCurve, nullptr);
+            EXPECT_EQ(e.curveStart, 0.0);
+            EXPECT_EQ(e.curveEnd, 0.0);
+            EXPECT_EQ(e.tolerance, 0.0);
+            for (const topo::HalfEdge* he : {e.halfEdge, e.halfEdge->twin}) {
+                EXPECT_EQ(he->pcurve, nullptr);
+                EXPECT_EQ(he->pcurveStart, 0.0);
+                EXPECT_EQ(he->pcurveEnd, 0.0);
+            }
+        }
+        for (const auto& f : cyl->faces()) EXPECT_NE(f.exactSurface, nullptr);
+        for (const auto& e : cyl->edges()) EXPECT_EQ(e.tolerance, 1e-4);
     }
 }
 

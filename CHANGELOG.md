@@ -29,6 +29,20 @@ work, not "post-1.0".
   longer changes the part, or how long a cut takes. When one of them cannot be
   made, its feature says why. A fillet, chamfer, shell or draft still works on
   flat facets, and so does what follows it.
+- **Interference is found on the true shapes.** A pin as large as its hole
+  now fits: before, the flats of one cut into the flats of the other, and
+  every such fit was reported as a clash. Where two components do clash, the
+  volume they share is exact, however small the overlap is. A motion study
+  checks each step the same way, and a pair that cannot be checked is listed
+  with the reason. Components with a filleted, shelled or otherwise faceted
+  part are still checked on their facets.
+- **Assemblies are drawn and exported from their exact parts.** A drawing of
+  an assembly is as smooth as its scale needs, as a drawing of one part
+  already was, and so are STL, 3MF and GLB files the AI assistant exports of
+  one. A part that has to be drawn from its facets is named, with the reason.
+- **A hollow part inside another keeps its hollow.** A shaft with a closed
+  hollow, gathered with a sleeve round it, could lose the hollow to the sleeve
+  when bodies were separated, patterned or written to STEP.
 - **Old files keep what they refer to.** A hole or a cut used to split the
   faces and edges beside it in two, and a fillet, a sketch, a mate, a
   dimension, a hole callout or a tolerance could be on one of the halves. When

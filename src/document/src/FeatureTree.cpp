@@ -2791,9 +2791,8 @@ BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
             if (notCut) failedAt(notCut->first, notCut->second);
         }
         result.renumbered = part.renumbered();
-        result.withoutExact = !options.exactCounterpart && (part.exact() || !part.note().empty());
         result.solid = part.takeFacets(nullptr);
-        if (result.solid && options.exactCounterpart && !cancelled()) {
+        if (result.solid && !cancelled()) {
             bool stopped = false;
             result.exact = makeCounterpart(part, *result.solid, options.previous, control, stopped);
         }

@@ -8,7 +8,6 @@
 
 #include "horizon/document/DocumentManager.h"
 #include "horizon/modeling/AssemblySolver.h"
-#include "horizon/modeling/InterferenceChecker.h"
 #include "horizon/modeling/Pattern.h"
 
 namespace hz::doc {
@@ -31,16 +30,7 @@ std::vector<ComponentInterference> clashesAt(const MotionInput& input,
     std::vector<const topo::Solid*> solids;
     solids.reserve(placed.size());
     for (const auto& s : placed) solids.push_back(s.get());
-    std::vector<ComponentInterference> clashes;
-    for (const auto& pair : model::InterferenceChecker::check(solids, cancelled)) {
-        ComponentInterference clash;
-        clash.componentA = ids[pair.indexA];
-        clash.componentB = ids[pair.indexB];
-        clash.volume = pair.volume;
-        clash.volumeResolved = pair.volumeResolved;
-        clashes.push_back(clash);
-    }
-    return clashes;
+    return interferingComponents(solids, ids, cancelled);
 }
 
 }  // namespace
@@ -87,15 +77,13 @@ std::optional<MotionInput> prepareMotion(AssemblyDocument& assembly, DocumentMan
             }
         }
         if (comp.suppressed) continue;
-        const topo::Solid* solid = comp.solid();  // a part's, or a subassembly's
-        if (solid == nullptr) {
-            input.unchecked.push_back(comp.id);
-            continue;
-        }
-        // A copy, which the study places at each position: the part may be
+        const auto parts = comp.parts();
+        if (parts.empty()) input.unchecked.push_back(comp.id);
+        // Copies, which the study places at each position: a part may be
         // rebuilt while the study runs on a worker.
-        input.solids.emplace_back(comp.id,
-                                  model::Pattern::transformed(*solid, math::Mat4::identity()));
+        for (const ComponentInstance::Placed& part : parts) {
+            input.solids.emplace_back(comp.id, model::Pattern::transformed(*part.solid, part.at));
+        }
     }
     return input;
 }

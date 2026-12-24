@@ -76,8 +76,8 @@ struct MotionInput {
         math::Mat4 relative = math::Mat4::identity();
     };
     std::vector<Follower> followers;
-    /// Each unsuppressed component's solid in its part, unplaced, to be
-    /// placed at each position and checked.
+    /// Each part an unsuppressed component places (ComponentInstance::parts),
+    /// where it is in the component, to be placed at each position and checked.
     std::vector<std::pair<uint64_t, std::shared_ptr<const topo::Solid>>> solids;
     std::vector<uint64_t> unchecked;
 };

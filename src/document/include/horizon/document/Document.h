@@ -244,13 +244,10 @@ public:
 
     /// Whether the model has not been built since the feature tree last
     /// changed. A build that failed counts: its partial solid and its failure
-    /// stand until the tree changes, rather than being built again. One built
-    /// without the exact counterpart it would have (an exact part built
-    /// for an assembly's component) is built again, with it, before it is
-    /// shown.
+    /// stand until the tree changes, rather than being built again.
     bool needsBuild() const {
         return m_featureTree.featureCount() > 0 &&
-               (!m_built || m_builtRevision != m_featureTree.revision() || m_builtWithoutExact);
+               (!m_built || m_builtRevision != m_featureTree.revision());
     }
 
     // --- Document type ---
@@ -359,9 +356,8 @@ private:
     int m_failedFeatureIndex = -1;
     std::uint64_t m_builds = 0;
     std::uint64_t m_serial = 0;
-    bool m_built = false;              ///< a build has been applied...
-    uint64_t m_builtRevision = 0;      ///< ...for this revision of the feature tree
-    bool m_builtWithoutExact = false;  ///< ...without its exact counterpart
+    bool m_built = false;          ///< a build has been applied...
+    uint64_t m_builtRevision = 0;  ///< ...for this revision of the feature tree
     DocumentType m_type = DocumentType::Drawing;
     math::LengthUnit m_lengthUnit = math::LengthUnit::Millimetre;
 };

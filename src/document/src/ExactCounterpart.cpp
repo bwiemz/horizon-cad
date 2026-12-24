@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <optional>
 #include <sstream>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -523,8 +524,10 @@ Meshed meshBody(const topo::Solid& body, double tolerance, const Facets& facets,
 
 /// The meshes of @p bodies, each with one, as one: each one's vertices, triangles (their corners
 /// and faces counted on from those of the meshes before it), faces' names and edges after the
-/// last's. The names are as they are: no two bodies have a face or an edge of one name.
-geo::MeshData joined(const std::vector<BodyMesh>& bodies) {
+/// last's. The names are as they are: no two bodies have a face or an edge of one name. Where each
+/// is in it goes to @p stretches.
+geo::MeshData joined(const std::vector<BodyMesh>& bodies,
+                     std::vector<BodyMesh::Stretch>& stretches) {
     geo::MeshData out;
     std::size_t positions = 0;
     std::size_t indices = 0;
@@ -546,6 +549,9 @@ geo::MeshData joined(const std::vector<BodyMesh>& bodies) {
         const geo::MeshData& mesh = *body.mesh;
         const auto vertexBase = static_cast<std::uint32_t>(out.positions.size() / 3);
         const auto faceBase = static_cast<std::uint32_t>(out.faceTags.size());
+        stretches.push_back({out.positions.size() / 3, mesh.positions.size() / 3,
+                             out.indices.size(), mesh.indices.size(), out.faceTags.size(),
+                             mesh.faceTags.size(), out.edges.size(), mesh.edges.size()});
         out.positions.insert(out.positions.end(), mesh.positions.begin(), mesh.positions.end());
         out.normals.insert(out.normals.end(), mesh.normals.begin(), mesh.normals.end());
         for (const std::uint32_t i : mesh.indices) out.indices.push_back(vertexBase + i);
@@ -571,6 +577,26 @@ std::shared_ptr<const ExactCounterpart> unmade(const char* why) noexcept {
 }
 
 }  // namespace
+
+std::shared_ptr<const geo::MeshData> ExactCounterpart::meshOf(std::size_t k) const {
+    const BodyMesh& body = bodies.at(k);
+    if (!body.within || mesh == nullptr) return body.mesh;
+    const BodyMesh::Stretch& at = *body.within;
+    const auto cut = [](const auto& all, std::size_t first, std::size_t count) {
+        const auto from = all.begin() + static_cast<std::ptrdiff_t>(first);
+        return std::decay_t<decltype(all)>(from, from + static_cast<std::ptrdiff_t>(count));
+    };
+    auto out = std::make_shared<geo::MeshData>();
+    out->positions = cut(mesh->positions, 3 * at.vertex, 3 * at.vertices);
+    out->normals = cut(mesh->normals, 3 * at.vertex, 3 * at.vertices);
+    out->indices = cut(mesh->indices, at.index, at.indices);
+    for (std::uint32_t& i : out->indices) i -= static_cast<std::uint32_t>(at.vertex);
+    out->triangleFaces = cut(mesh->triangleFaces, at.index / 3, at.indices / 3);
+    for (std::uint32_t& f : out->triangleFaces) f -= static_cast<std::uint32_t>(at.face);
+    out->faceTags = cut(mesh->faceTags, at.face, at.faces);
+    out->edges = cut(mesh->edges, at.edge, at.edges);
+    return out;
+}
 
 std::shared_ptr<const ExactCounterpart> makeCounterpart(
     BuiltPart& part, const topo::Solid& faceted,
@@ -625,9 +651,9 @@ std::shared_ptr<const ExactCounterpart> makeCounterpart(
         parts.reserve(bodies.size());
         for (const auto& body : bodies) parts.push_back(body.get());
         const double tolerance = model::SolidTessellator::displayTolerance(parts);
-        std::unordered_map<std::uint64_t, const BodyMesh*> before;
-        if (previous) {
-            for (const BodyMesh& body : previous->bodies) before.emplace(body.fingerprint, &body);
+        std::unordered_map<std::uint64_t, std::size_t> before;
+        for (std::size_t k = 0; previous && k < previous->bodies.size(); ++k) {
+            before.emplace(previous->bodies[k].fingerprint, k);
         }
         made->bodies.resize(bodies.size());
         std::vector<bool> fresh(bodies.size(), false);
@@ -639,8 +665,8 @@ std::shared_ptr<const ExactCounterpart> makeCounterpart(
                 fresh[k] = true;
                 continue;
             }
-            const BodyMesh& kept = *found->second;
-            body.mesh = kept.mesh;
+            const BodyMesh& kept = previous->bodies[found->second];
+            body.mesh = previous->meshOf(found->second);
             body.kind = kept.kind;
             body.note = kept.note;
         }
@@ -681,10 +707,17 @@ std::shared_ptr<const ExactCounterpart> makeCounterpart(
         }
 
         // The part, its bodies gathered as the part gathers their facets, each freed once
-        // it is joined; and its mesh, theirs one after the other. Both, or neither.
-        std::shared_ptr<const geo::MeshData> shown =
-            made->bodies.size() == 1 ? made->bodies.front().mesh
-                                     : std::make_shared<const geo::MeshData>(joined(made->bodies));
+        // it is joined; and its mesh, theirs one after the other, which holds them from then on.
+        // Both, or neither.
+        std::shared_ptr<const geo::MeshData> shown = made->bodies.front().mesh;
+        if (made->bodies.size() > 1) {
+            std::vector<BodyMesh::Stretch> stretches;
+            shown = std::make_shared<const geo::MeshData>(joined(made->bodies, stretches));
+            for (std::size_t k = 0; k < stretches.size(); ++k) {
+                made->bodies[k].within = stretches[k];
+                made->bodies[k].mesh.reset();
+            }
+        }
         std::unique_ptr<topo::Solid> whole = std::move(bodies.front());
         for (std::size_t k = 1; k < bodies.size(); ++k) {
             model::Pattern::append(*whole, *bodies[k], math::Mat4::identity());

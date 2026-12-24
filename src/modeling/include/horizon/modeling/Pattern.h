@@ -90,7 +90,14 @@ public:
     /// its outer shell first, then the cavities it encloses. A cavity that
     /// nothing encloses is a body of its own. For a writer that must say
     /// which shell is which (STEP's BREP_WITH_VOIDS).
-    static std::vector<std::vector<const topo::Shell*>> bodyShells(const topo::Solid& solid);
+    ///
+    /// Which is which is told by the volume a shell's exact faces enclose, and
+    /// which body a cavity is in by a point of it where more than one body's
+    /// box is round it. A shell with a face that is not exact is measured on
+    /// its facets or by its corners; so is one whose exact faces cannot be
+    /// integrated, which @p notes, when given, is told of with why.
+    static std::vector<std::vector<const topo::Shell*>> bodyShells(
+        const topo::Solid& solid, std::vector<std::string>* notes = nullptr);
 
     /// A deep copy of @p source moved by @p xform, with every carrier and
     /// ideal moved with it and every TopologyID kept.  This is how a component

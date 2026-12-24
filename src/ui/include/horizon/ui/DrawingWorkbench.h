@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "horizon/fileio/AssemblySheet.h"
 #include "horizon/fileio/DrawingDocumentIO.h"
 #include "horizon/modeling/PartsList.h"
 
@@ -237,12 +238,18 @@ private:
         /// What the views are drawn from: a part's faceted solid; or, where it has an exact
         /// part, that cut for a sheet whose largest scale is `scale`
         /// (io::DrawingDocumentIO::cutForSheet; stage 3); or an assembly's components
-        /// gathered, each its faceted part (an assembly's sheet stays faceted in stage 3).
+        /// gathered, each its part, so cut where it has an exact one (io::AssemblySheet;
+        /// stage 5).
         std::unique_ptr<topo::Solid> solid;
-        /// Where the part has an exact part: its own copies of it and of its faceted solid.
-        /// `solid` is cut again from `exact` for a sheet at another scale; `faceted` chooses the
-        /// scale of a sheet laid out anew, as before. Null otherwise.
+        /// Where the part has an exact part, its own copy of it; for an assembly with a part that
+        /// has one, its parts and where each goes. `solid` is cut again from it for a sheet at
+        /// another scale. Both null otherwise.
         std::shared_ptr<const topo::Solid> exact;
+        std::shared_ptr<const io::AssemblySheet> assembly;
+        /// Whether `solid` is cut, for `scale`.
+        bool cut() const { return exact != nullptr || assembly != nullptr; }
+        /// Where it is cut: the part's faceted solid, or the components' gathered, which chooses
+        /// the scale of a sheet laid out anew, as before. Null otherwise.
         std::shared_ptr<const topo::Solid> faceted;
         double scale = 0.0;  ///< the largest view scale `solid` was cut for; 0 when not cut
         /// The scale the standard layout of `faceted` chose, and for which paper, title block
@@ -254,6 +261,9 @@ private:
         std::vector<std::pair<std::string, int>> balloons;
         std::vector<std::string> files;  ///< every file it was read from
         std::vector<uint64_t> missing;   ///< components with no part to draw
+        /// An assembly's parts that could not be cut for the sheet and are drawn from the facets
+        /// they are modelled in: which, and why.
+        std::vector<std::string> coarse;
         /// A part's hole features, for its holes' callouts; none for an
         /// assembly.
         std::vector<io::HoleNote> holes;

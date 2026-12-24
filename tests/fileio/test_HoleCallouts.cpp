@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -30,11 +31,13 @@ namespace {
 struct Plate {
     Document part;
     std::string hole;
+    std::string box;
     Plate() {
         part.setType(hz::doc::DocumentType::Part);
-        auto box = hz::doc::PrimitiveFeature::makeBox(60, 20, 10);
-        const std::string top = box->featureID() + "/top";
-        part.featureTree().addFeature(std::move(box));
+        auto block = hz::doc::PrimitiveFeature::makeBox(60, 20, 10);
+        box = block->featureID();
+        const std::string top = box + "/top";
+        part.featureTree().addFeature(std::move(block));
         auto drill = hz::doc::HoleFeature::make(top, Vec3(10, 10, 99), 6.6, 10);
         EXPECT_TRUE(drill->setParameter("type", 1.0));    // counterbore
         EXPECT_TRUE(drill->setParameter("extent", 1.0));  // through all
@@ -124,6 +127,51 @@ TEST(HoleCalloutsTest, ACalloutSaysTheHoleAndHowMany) {
                           "CBORE \xE2\x8C\x80"
                           "11"))
         << ::testing::PrintToString(texts);
+}
+
+// Stage 5: a drilled plate's holes are whole cylinders, and its sheet is drawn from them
+// (DrawingDocumentIO::cutForSheet). A callout, a diameter and a centre mark read those: the callout
+// counts the hole and its copies, the drill's rim measures 6.6 across and the bore's 11, exactly
+// (the facets' chords drew them 0.03 short), and from above each hole has its cross.
+TEST(HoleCalloutsTest, AfterAnExactCut) {
+    Plate plate;
+    ASSERT_NE(plate.part.exactSolid(), nullptr) << plate.part.exactNote();
+    const auto cut = DrawingDocumentIO::cutForSheet(*plate.part.exactSolid(), 1.0);
+    ASSERT_NE(cut, nullptr);
+    std::size_t top = 99;
+    DrawingDocumentSpec spec = plate.sheet(&top);
+    ASSERT_LT(top, spec.views.size());
+    using Kind = hz::io::DrawingDimensionSpec::Kind;
+    const std::string drill = "edge:" + plate.hole + "/wall|" + plate.box + "/bottom";
+    spec.views[top].holeCallouts.push_back(plate.rim());
+    spec.views[top].dimensions.push_back({plate.rim(), Kind::Diameter});
+    spec.views[top].dimensions.push_back({drill, Kind::Diameter});
+
+    const auto holes = DrawingDocumentIO::holesOf(plate.part);
+    std::vector<std::string> lost;
+    const auto drawing = DrawingDocumentIO::build(*cut, spec, &lost, &holes);
+    EXPECT_TRUE(lost.empty()) << ::testing::PrintToString(lost);
+    const auto& view = drawing.views[top];
+    ASSERT_EQ(view.holeCallouts.size(), 1u);
+    EXPECT_EQ(view.holeCallouts[0].count, 3);
+    EXPECT_EQ(view.holeCallouts[0].kind, hz::model::HoleCallout::Kind::Counterbore);
+    ASSERT_EQ(view.radialDimensions.size(), 2u);
+    EXPECT_NEAR(2.0 * view.radialDimensions[0].value, 11.0, 1e-9);
+    EXPECT_NEAR(2.0 * view.radialDimensions[1].value, 6.6, 1e-9);
+    // A cross at each hole: a line along x and one along y through (10 + 20 k, 10).
+    for (const double x : {10.0, 30.0, 50.0}) {
+        SCOPED_TRACE(x);
+        int across = 0;
+        int along = 0;
+        for (const auto& [a, b] : view.centreLines) {
+            const hz::math::Vec2 middle = (a + b) * 0.5;
+            if (std::abs(middle.x - x) > 1e-6) continue;
+            across += std::abs(a.y - b.y) < 1e-9 ? 1 : 0;
+            along += std::abs(a.x - b.x) < 1e-9 ? 1 : 0;
+        }
+        EXPECT_GE(across, 1);
+        EXPECT_GE(along, 1);
+    }
 }
 
 TEST(HoleCalloutsTest, ACalloutWhoseHoleIsGoneIsSaid) {

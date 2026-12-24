@@ -547,6 +547,74 @@ TEST(ExactExtrude, NamesAreMastersLogicalNames) {
 // Review Focus 1: a sketch tilted 30 degrees about x and turned 20 about z, extruded along its
 // normal and at a slant. Every vertex of the bridge lies on the exact face it is a facet of
 // within 1e-9 of the size, and the volume is exact.
+// Past a thousandth of the solid's size a gap is no corner's tolerance: the same slot a few
+// thousand times smaller is refused, by either way in, with where its curves miss and by how much.
+TEST(ExactExtrude, AGapTooWideForItsSizeIsRefused) {
+    const double gap = 9e-7;
+    const double r = 1e-4;
+    const Profile loose = {line({0, -r}, {4 * r, -r}), arc({4 * r, 0}, r, -kPi / 2, kPi / 2),
+                           line({4 * r, r + gap}, {0, r + gap}),
+                           arc({0, 0}, r, kPi / 2, 3 * kPi / 2)};
+    std::string why;
+    EXPECT_EQ(Extrude::exact(loose, SketchPlane(), Vec3(0, 0, 1), r, "x", &why), nullptr);
+    EXPECT_EQ(why.rfind("could not be built exactly: the profile's curves miss each other at (", 0),
+              0u)
+        << why;
+    EXPECT_NE(why.find("more than its exact form can take at its size"), std::string::npos) << why;
+    std::string both;
+    const auto built =
+        Extrude::exactAndBridge(loose, SketchPlane(), Vec3(0, 0, 1), r, "x", 32, 0.0, &both);
+    EXPECT_EQ(built.exact, nullptr);
+    EXPECT_EQ(built.faceted, nullptr);
+    EXPECT_EQ(both, why);
+    const auto coarse =
+        Extrude::exactAndBridge(slot(), SketchPlane(), Vec3(0, 0, 1), 1.0, "x", 2, 0.0, &both);
+    EXPECT_EQ(coarse.exact, nullptr);
+    EXPECT_EQ(both, "arcs need at least 3 segments per turn");
+}
+
+// One solid has one naming, whichever way it is asked for (stage 3's K M5): exact(), which sheet
+// metal and a part's exact build take, names its faces and edges as exactAndBridge() does, whatever
+// the fineness of the facets made beside it, and each edge's facets are named for it.
+TEST(ExactExtrude, ItsNamesAreTheSameBothWays) {
+    const std::vector<std::pair<const char*, Profile>> shapes = {
+        {"a rectangle", rectangle()}, {"a slot", slot()},
+        {"a plate", plate()},         {"an island", island()},
+        {"a half disc", dProfile()},  {"tangent and tiny", tangentAndTiny()},
+        {"a disc", disc()},
+    };
+    const auto tagsOf = [](const auto& things) {
+        std::vector<std::string> tags;
+        for (const auto& thing : things) tags.push_back(thing.topoId.tag());
+        return tags;
+    };
+    for (const auto& [what, profile] : shapes) {
+        for (const Vec3& along : {Vec3(0, 0, 1), Vec3(0, 0, -1), Vec3(0.3, 0, 1).normalized()}) {
+            const auto alone = exactly(profile, SketchPlane(), along, 4.0);
+            ASSERT_NE(alone, nullptr) << what;
+            for (const int segments : {8, 32, 50}) {
+                SCOPED_TRACE(std::string(what) + ", " + std::to_string(segments) + " a turn, " +
+                             std::to_string(along.x) + ", " + std::to_string(along.z));
+                std::string why;
+                const auto built = Extrude::exactAndBridge(profile, SketchPlane(), along, 4.0, "x",
+                                                           segments, 0.0, &why);
+                ASSERT_NE(built.exact, nullptr) << why;
+                ASSERT_NE(built.faceted, nullptr) << why;
+                EXPECT_EQ(tagsOf(built.exact->faces()), tagsOf(alone->faces()));
+                EXPECT_EQ(tagsOf(built.exact->edges()), tagsOf(alone->edges()));
+                std::set<std::string> lines;
+                for (const std::string& tag : tagsOf(built.faceted->edges())) {
+                    EXPECT_TRUE(lines.insert(tag).second) << tag << " twice";
+                    lines.insert(tag.substr(0, tag.rfind("/chord:")));
+                }
+                for (const std::string& tag : tagsOf(alone->edges())) {
+                    EXPECT_EQ(lines.count(tag), 1U) << tag;
+                }
+            }
+        }
+    }
+}
+
 TEST(ExactExtrude, OnAnInclinedPlane) {
     const SketchPlane plane = inclined();
     const Vec3 slant = (plane.normal() + plane.xAxis() * 0.4 - plane.yAxis() * 0.25).normalized();

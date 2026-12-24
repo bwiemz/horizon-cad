@@ -70,12 +70,11 @@ double volumeOf(const std::vector<std::unique_ptr<hz::topo::Solid>>& solids) {
 
 }  // namespace
 
-// Two parts made of primitives, one of them resolved already for its mates, as a component no tab
-// shows is (built without its exact counterpart), the other not read at all: both go out exact,
-// the cylinder's side a CYLINDRICAL_SURFACE and the cone's a CONICAL_SURFACE, no face in facets,
-// and they read back to their closed forms. Each was built exactly for the export alone, in a copy
-// of its own: the resolved part is as it was, built in facets alone (Ruling 20), and the other
-// component is not resolved.
+// Two parts made of primitives, one of them resolved already for its mates, the other not read at
+// all: both go out exact, the cylinder's side a CYLINDRICAL_SURFACE and the cone's a
+// CONICAL_SURFACE, no face in facets, and they read back to their closed forms. The resolved part
+// goes out as its component's build made it, exact since stage 5 (Ruling 20 left that out, and the
+// export built a copy), and the other component is not resolved.
 TEST(AssemblyStepExport, TwoPrimitivePartsExportExact) {
     hz::doc::DocumentManager manager;
     loadPrimitives(manager);
@@ -86,9 +85,9 @@ TEST(AssemblyStepExport, TwoPrimitivePartsExportExact) {
     const auto mated = assembly.component(cylinder)->resolvedPart;
     ASSERT_NE(mated, nullptr);
     ASSERT_NE(mated->solid(), nullptr);
-    EXPECT_EQ(mated->exactSolid(), nullptr) << "built for its mates alone, in facets";
+    ASSERT_NE(mated->exactSolid(), nullptr) << mated->exactNote();
     const auto builds = mated->builds();
-    const hz::topo::Solid* faceted = mated->solid();
+    const hz::topo::Solid* exact = mated->exactSolid();
 
     const hz::io::AssemblyStepExport gathered = hz::io::gatherAssemblyStep(assembly, manager);
     EXPECT_TRUE(gathered.unread.empty());
@@ -99,9 +98,11 @@ TEST(AssemblyStepExport, TwoPrimitivePartsExportExact) {
         EXPECT_TRUE(hz::topo::hasExactFaces(*part.bodies.front())) << part.name;
     }
     EXPECT_EQ(mated->builds(), builds) << "the part is not built again";
-    EXPECT_EQ(mated->solid(), faceted);
-    EXPECT_EQ(mated->exactSolid(), nullptr) << "nor given its counterpart";
-    EXPECT_TRUE(mated->needsBuild()) << "still built for its components alone";
+    EXPECT_EQ(mated->exactSolid(), exact);
+    EXPECT_FALSE(mated->needsBuild());
+    EXPECT_TRUE(gathered.parts.front().bodies.front() == exact ||
+                gathered.parts.back().bodies.front() == exact)
+        << "it is written as it is, not from a copy";
     EXPECT_EQ(assembly.component(cone)->resolvedPart, nullptr) << "nor is the other resolved";
 
     hz::io::StepFormat::WriteReport report;
@@ -177,6 +178,9 @@ TEST(AssemblyStepExport, APreparedExportIsBuiltOnAWorkerWhileThePartChanges) {
     ASSERT_TRUE(manager.resolveComponent(*assembly.component(cylinder), ComponentState::Resolved));
     const auto part = assembly.component(cylinder)->resolvedPart;
     ASSERT_NE(part, nullptr);
+    // Edited since it was built: the export builds a copy of it as it is now.
+    ASSERT_TRUE(part->featureTree().feature(0)->setParameter("radius", 6.0));
+    part->featureTree().markChanged();
 
     hz::io::AssemblyStepJob job = hz::io::prepareAssemblyStep(assembly, manager);
     EXPECT_EQ(job.builds(), 1u) << "one copy of the one part, mirrored or not";
