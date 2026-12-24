@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "BuiltPart.h"
 #include "ExactCounterpart.h"
 #include "StepTestText.h"
 #include "horizon/document/Document.h"
@@ -93,6 +94,14 @@ std::unique_ptr<hz::doc::ExtrudeFeature> cut(double x0, double y0, double x1, do
     auto feature = std::make_unique<hz::doc::ExtrudeFeature>(sketch, Vec3(0, 0, 1), height);
     feature->setOperation(BodyOperation::Cut);
     return feature;
+}
+
+/// A chamfer of the top rim of the cylinder the first feature of @p part imported: a feature that
+/// works on the part's facets, after which it has no exact part (until stage 6 converts it).
+std::unique_ptr<hz::doc::ChamferFeature> chamfer(const Document& part, double distance = 0.1) {
+    const std::string rim = part.featureTree().feature(0)->featureID() + "/edge:face:0|face:1";
+    return std::make_unique<hz::doc::ChamferFeature>(
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(rim)}, distance);
 }
 
 double volumeOf(const hz::topo::Solid& solid) {
@@ -300,6 +309,29 @@ public:
     }
 };
 
+/// A part made of one feature's body, its facets made: as a build has it when it comes to make the
+/// counterpart.
+class Ready {
+public:
+    explicit Ready(const hz::doc::Feature& feature)
+        : m_part(std::make_unique<hz::doc::BuiltPart>()) {
+        std::string reason;
+        hz::doc::BuildContext context;
+        context.form = hz::doc::BuildContext::Form::Exact;
+        auto made = feature.executeWithExact(context, nullptr, &reason);
+        EXPECT_EQ(m_part->start(feature, std::move(made), &reason), hz::doc::Applied::Done)
+            << reason;
+        m_facets = m_part->takeFacets(&reason);
+        EXPECT_NE(m_facets, nullptr) << reason;
+    }
+    hz::doc::BuiltPart& part() const { return *m_part; }
+    const hz::topo::Solid& facets() const { return *m_facets; }
+
+private:
+    std::unique_ptr<hz::doc::BuiltPart> m_part;
+    std::unique_ptr<hz::topo::Solid> m_facets;
+};
+
 /// The counterpart @p part's last build made, as its document keeps it.
 const hz::doc::ExactCounterpart& counterpartOf(const Document& part) {
     EXPECT_NE(part.exactCounterpart(), nullptr);
@@ -396,10 +428,12 @@ TEST(ExactCounterpart, AFlatPartWithAGapItsReaderAcceptedKeepsIt) {
     }
 }
 
-// Review focus 5: a cut after the import runs on the faceted copy exactly as on master, and the
-// part has no exact counterpart. The faceted result's figures are master's (acf5bde9). So does an
-// import joined to the part (a Boolean); a datum changes nothing.
-TEST(ExactCounterpart, AFeatureAfterItDropsIt) {
+// A cut after the import, and an import joined to the part, are Booleans on the exact bodies
+// (stage 5; until then each dropped the counterpart), and the part's facets are cut from what they
+// make: a face the cut leaves whole has the names it had, and so has each facet of the cylinder
+// that is as it was. A feature that works on the facets drops the counterpart; a datum changes
+// nothing.
+TEST(ExactCounterpart, ABooleanAfterItKeepsItAFeatureOnFacetsDropsIt) {
     Document part;
     part.setType(DocumentType::Part);
     auto cylinder = imported(read(hz::step_text::externalStyleCylinder()), "cylinder.step");
@@ -409,36 +443,50 @@ TEST(ExactCounterpart, AFeatureAfterItDropsIt) {
     rectangle->restoreFeatureID("extrude_1");
     part.featureTree().addFeature(std::move(rectangle));
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    EXPECT_EQ(part.exactSolid(), nullptr);
-    EXPECT_FALSE(part.exactMesh());
-    EXPECT_TRUE(part.exactNote().empty()) << "no counterpart, by design: " << part.exactNote();
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    EXPECT_TRUE(part.exactMesh());
+    EXPECT_TRUE(part.exactNote().empty()) << part.exactNote();
     EXPECT_EQ(part.exactNoteKind(), ExactNoteKind::None);
+    EXPECT_EQ(part.exactSolid()->faceCount(), 5u) << "its own three, the cut's floor and wall";
+    EXPECT_NEAR(volumeOf(*part.exactSolid()), 1.5 * kPi, 1.5 * kPi * 1e-9);
 
     ASSERT_NE(part.solid(), nullptr);
     EXPECT_EQ(part.solid()->faceCount(), 36u);
     EXPECT_EQ(part.solid()->edges().size(), 100u);
-    EXPECT_NEAR(volumeOf(*part.solid()), 4.6821677283800227, 4.68 * 1e-12);
-    std::set<std::string> imports;
-    for (int k = 0; k < 32; ++k) imports.insert("imported_1/face:0/facet:" + std::to_string(k));
-    imports.insert("imported_1/face:1");
-    imports.insert("imported_1/face:2");
+    // The same facets as the Boolean of the facets gave (4.6821677283800227, recorded at
+    // acf5bde9): the import's corners are 2.5e-6 off where its exact form is cut.
+    EXPECT_NEAR(volumeOf(*part.solid()), 4.6821677283800227, 1e-10);
+    // Of the 32 facets the half away from the cut keep their names; those it shortened are
+    // numbered on from the import's last.
+    std::set<std::string> expected{"imported_1/face:1", "imported_1/face:2"};
+    for (int k = 8; k < 24; ++k) expected.insert("imported_1/face:0/facet:" + std::to_string(k));
+    for (int k = 32; k < 48; ++k) expected.insert("imported_1/face:0/facet:" + std::to_string(k));
     std::set<std::string> names = faceNames(*part.solid());
-    for (const auto& name : imports) EXPECT_EQ(names.erase(name), 1u) << name;
+    for (const auto& name : expected) EXPECT_EQ(names.erase(name), 1u) << name;
     EXPECT_EQ(names.size(), 2u) << "the cut's floor and wall";
     for (const auto& name : names) EXPECT_EQ(name.rfind("extrude_1/", 0), 0u) << name;
     const auto built = part.featureTree().build();
     ASSERT_NE(built, nullptr);
     EXPECT_EQ(faceNames(*part.solid()), faceNames(*built));
 
-    // An import joined to the part is a Boolean on the facets: no counterpart.
     Document joined;
     importInto(joined, read(hz::step_text::externalStyleCylinder()));
     auto again = imported(read(hz::step_text::cClip()));
     again->setOperation(BodyOperation::Join);
     joined.featureTree().addFeature(std::move(again));
     ASSERT_TRUE(joined.rebuildModel()) << joined.lastBuildMessage();
-    EXPECT_EQ(joined.exactSolid(), nullptr);
-    EXPECT_TRUE(joined.exactNote().empty()) << joined.exactNote();
+    ASSERT_NE(joined.exactSolid(), nullptr) << joined.exactNote();
+    EXPECT_EQ(joined.exactSolid()->shellCount(), 1u);
+
+    // A chamfer works on the facets: no counterpart, by design.
+    Document onFacets;
+    importInto(onFacets, read(hz::step_text::externalStyleCylinder()));
+    onFacets.featureTree().addFeature(chamfer(onFacets));
+    ASSERT_TRUE(onFacets.rebuildModel()) << onFacets.lastBuildMessage();
+    EXPECT_EQ(onFacets.exactSolid(), nullptr);
+    EXPECT_FALSE(onFacets.exactMesh());
+    EXPECT_TRUE(onFacets.exactNote().empty()) << onFacets.exactNote();
+    EXPECT_EQ(onFacets.exactNoteKind(), ExactNoteKind::None);
 
     // A datum is no change to the part.
     Document datum;
@@ -674,8 +722,7 @@ TEST(ExactCounterpart, AnUndoAfterAFeatureBringsItBack) {
     ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
     const auto names = faceNames(*part.exactSolid());
 
-    part.undoStack().push(
-        std::make_unique<hz::doc::AddFeatureCommand>(part, cut(0, -2, 2, 2, 1.0)));
+    part.undoStack().push(std::make_unique<hz::doc::AddFeatureCommand>(part, chamfer(part)));
     ASSERT_TRUE(part.needsBuild());
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     EXPECT_EQ(part.exactSolid(), nullptr);
@@ -724,13 +771,12 @@ TEST(ExactCounterpart, ARebuildWithItsImportsUnchangedReusesIt) {
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     EXPECT_EQ(part.exactSolid(), made);
 
-    part.undoStack().push(
-        std::make_unique<hz::doc::AddFeatureCommand>(part, cut(0, -2, 2, 2, 1.0)));
+    part.undoStack().push(std::make_unique<hz::doc::AddFeatureCommand>(part, chamfer(part)));
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     EXPECT_EQ(part.exactSolid(), nullptr);
     part.undoStack().undo();
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    EXPECT_EQ(part.exactSolid(), made) << "the one made before the cut, not made again";
+    EXPECT_EQ(part.exactSolid(), made) << "the one made before the chamfer, not made again";
     EXPECT_EQ(part.exactMesh().get(), mesh);
 
     // A worker builds a copy, its imports read again from the part's STEP text. The first such
@@ -774,9 +820,9 @@ TEST(ExactCounterpart, ARebuildWithItsImportsUnchangedReusesIt) {
     EXPECT_EQ(other.exactSolid()->faceCount(), 6u);
 
     // Nor one with the same counts, senses and corners whose surfaces are not the same: the
-    // block with two of its faces' planes swapped. Its build goes on to make one of its own,
-    // and is cancelled here as it begins (a body no exact form holds is refused, but only after
-    // the mesher has searched for seconds).
+    // block with two of its faces' planes swapped. It goes on to make one of its own, and is
+    // cancelled here as it begins (a body no exact form holds is refused, but only after the
+    // mesher has searched for seconds).
     Document block;
     importInto(block, read(hz::step_text::block(false)));
     ASSERT_TRUE(block.rebuildModel()) << block.lastBuildMessage();
@@ -784,16 +830,21 @@ TEST(ExactCounterpart, ARebuildWithItsImportsUnchangedReusesIt) {
     auto swapped = read(hz::step_text::block(false));
     ASSERT_NE(swapped, nullptr);
     std::swap(swapped->faces()[2].exactSurface, swapped->faces()[3].exactSurface);
-    hz::doc::BuildControl control;
-    auto wrongBody = std::make_unique<Cancelling>(std::move(swapped), control, 1);
+    const auto wrongBody = imported(std::move(swapped));
     wrongBody->restoreFeatureID(block.featureTree().feature(0)->featureID());
-    Document wrong;
-    wrong.setType(DocumentType::Part);
-    wrong.featureTree().addFeature(std::move(wrongBody));
-    options.previous = block.exactCounterpart();
-    const hz::doc::BuildResult swappedBuild = wrong.buildWithDiagnostics(&control, options);
-    EXPECT_TRUE(swappedBuild.cancelled) << "taken for the block";
-    EXPECT_EQ(control.total.load(), 2) << "its counterpart's step begun";
+    for (const bool wrong : {false, true}) {
+        SCOPED_TRACE(wrong);
+        const hz::doc::Feature& feature = wrong ? *wrongBody : *block.featureTree().feature(0);
+        const Ready ready(feature);
+        hz::doc::BuildControl control;
+        control.cancel = true;
+        bool cancelled = false;
+        const auto made = hz::doc::makeCounterpart(ready.part(), ready.facets(),
+                                                   block.exactCounterpart(), &control, cancelled);
+        EXPECT_EQ(cancelled, wrong) << "taken for the block";
+        EXPECT_EQ(made == nullptr, wrong);
+        EXPECT_EQ(control.total.load(), wrong ? 1 : 0) << "its step begun";
+    }
 
     // Nor a B-spline cap whose net differs inside its rim, its corners the same.
     const auto cap = [](double spread) {
@@ -834,10 +885,12 @@ TEST(ExactCounterpart, ARebuildWithItsImportsUnchangedReusesIt) {
     expectNamedAsItsFacets(*part.exactSolid(), *part.solid());
 }
 
-// Ruling 51: a cancel that comes once the features are built stops the counterpart's step before
-// it meshes, and the build is cancelled, with no part. The cancel comes from the last import as it
-// is read, so it falls between the features and the counterpart every time, in any build: no
-// race. (That meshing stops between faces is TrimmedFaceMesher.ACancelStopsItBetweenFaces.)
+// Ruling 51: a cancel that comes once the features are built, as the part's facets are made, leaves
+// the build cancelled, with no part, and no step for the counterpart begun. The cancel comes from
+// the last import as its facets are asked for (its exact body was all the features needed), so it
+// falls there every time, in any build: no race. One that comes after stops the counterpart's step
+// before it meshes. (That meshing stops between faces is
+// TrimmedFaceMesher.ACancelStopsItBetweenFaces.)
 TEST(ExactCounterpart, ACancelOnceItsFeaturesAreBuiltStopsIt) {
     hz::doc::BuildControl control;
     Document part;
@@ -851,27 +904,49 @@ TEST(ExactCounterpart, ACancelOnceItsFeaturesAreBuiltStopsIt) {
     EXPECT_TRUE(result.cancelled);
     EXPECT_EQ(result.solid.get(), nullptr) << "a cancelled build has no part";
     EXPECT_EQ(result.exact.get(), nullptr);
-    EXPECT_EQ(control.total.load(), 3) << "the counterpart a step of its own, after the 2 features";
-    EXPECT_EQ(control.done.load(), 3);
+    EXPECT_EQ(control.total.load(), 2);
+    EXPECT_EQ(control.done.load(), 2);
+
+    const Ready ready(*part.featureTree().feature(0));
+    hz::doc::BuildControl after;
+    after.total = 1;
+    after.done = 1;
+    after.cancel = true;
+    bool cancelled = false;
+    EXPECT_EQ(hz::doc::makeCounterpart(ready.part(), ready.facets(), nullptr, &after, cancelled),
+              nullptr);
+    EXPECT_TRUE(cancelled);
+    EXPECT_EQ(after.total.load(), 2) << "the counterpart a step of its own, after the feature";
+    EXPECT_EQ(after.done.load(), 2);
 }
 
-// Ruling 53: a build whose feature fails builds the part again up to it. A cancel during that
-// replay leaves it cancelled, with no part, as a cancel anywhere else does.
+// Ruling 53: a build whose feature fails on facets it has taken builds the part again up to it. A
+// cancel during that replay leaves it cancelled, with no part, as a cancel anywhere else does. (A
+// feature that fails on an exact part, as a cut does that leaves nothing, leaves it as it was, and
+// nothing is built again.)
 TEST(ExactCounterpart, ACancelWhileTheFailedFeaturesPartIsReplayedLeavesNoPart) {
-    hz::doc::BuildControl control;
-    Document part;
-    part.setType(DocumentType::Part);
-    auto first =
-        std::make_unique<Cancelling>(read(hz::step_text::externalStyleCylinder()), control, 2);
-    const Cancelling* cancelling = first.get();
-    part.featureTree().addFeature(std::move(first));
-    part.featureTree().addFeature(cut(-5, -5, 5, 5, 5.0));  // the whole of it: nothing left
-    const hz::doc::BuildResult result = part.buildWithDiagnostics(&control);
-    ASSERT_EQ(result.failedFeatureIndex, 1) << result.failureMessage;
-    EXPECT_EQ(cancelling->reads(), 2) << "read again in the replay";
-    EXPECT_TRUE(result.cancelled);
-    EXPECT_EQ(result.solid.get(), nullptr) << "a cancelled build has no part";
-    EXPECT_EQ(result.exact.get(), nullptr);
+    for (const bool exact : {false, true}) {
+        SCOPED_TRACE(exact);
+        hz::doc::BuildControl control;
+        Document part;
+        part.setType(DocumentType::Part);
+        auto first =
+            std::make_unique<Cancelling>(read(hz::step_text::externalStyleCylinder()), control, 2);
+        const Cancelling* cancelling = first.get();
+        part.featureTree().addFeature(std::move(first));
+        if (exact) {
+            part.featureTree().addFeature(cut(-5, -5, 5, 5, 5.0));  // the whole of it
+        } else {
+            part.featureTree().addFeature(chamfer(part));
+            part.featureTree().addFeature(chamfer(part, 50.0));  // wider than it is
+        }
+        const hz::doc::BuildResult result = part.buildWithDiagnostics(&control);
+        ASSERT_EQ(result.failedFeatureIndex, exact ? 1 : 2) << result.failureMessage;
+        EXPECT_EQ(cancelling->reads(), exact ? 1 : 2) << "read again in the replay";
+        EXPECT_EQ(result.cancelled, !exact);
+        EXPECT_EQ(result.solid != nullptr, exact) << "a cancelled build has no part";
+        EXPECT_EQ(result.exact != nullptr, exact);
+    }
 }
 
 // Review (Minor 5): a build for what draws the faceted part alone (an assembly's component, its
@@ -892,13 +967,20 @@ TEST(ExactCounterpart, ABuildThatAsksForNoneMakesNone) {
     EXPECT_TRUE(part.needsBuild()) << "to be built with it before it is shown";
 
     // A part made of primitives is exact (stage 3): built so, it is left to be built with it, as
-    // an import is. One with no counterpart to leave out (a box cut) is built.
+    // an import is, and so is one cut (stage 5). One with no counterpart to leave out (a box
+    // chamfered) is built.
     Document box;
     box.setType(DocumentType::Part);
     box.featureTree().addFeature(hz::doc::PrimitiveFeature::makeBox(1.0, 2.0, 3.0));
     ASSERT_TRUE(box.rebuildModel(none)) << box.lastBuildMessage();
     EXPECT_TRUE(box.needsBuild()) << "to be built with its exact part before it is shown";
     box.featureTree().addFeature(cut(0.25, 0.25, 0.75, 0.75, 1.0));
+    ASSERT_TRUE(box.rebuildModel(none)) << box.lastBuildMessage();
+    EXPECT_TRUE(box.needsBuild());
+    box.featureTree().addFeature(std::make_unique<hz::doc::ChamferFeature>(
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(
+            box.featureTree().feature(0)->featureID() + "/edge:front|top")},
+        0.1));
     ASSERT_TRUE(box.rebuildModel(none)) << box.lastBuildMessage();
     EXPECT_FALSE(box.needsBuild());
 }
@@ -984,12 +1066,11 @@ TEST(ExactCounterpart, ALargePartIsMeshedToItsSizeASmallOneToATenth) {
     }
 }
 
-// Ruling 20: an import's body as read is copied for the exact part only where the build keeps it.
-// A build that wants no counterpart (an assembly's component, facetedOnly()) copies none, and is
-// left to be built with it; nor does FeatureTree::build(). One that wants it copies each import
-// once, and has it. Once the part is no longer exact (a cut), an import after it is not copied,
-// nor is one a Boolean joins to the part.
-TEST(ExactCounterpart, AnImportsBodyIsCopiedOnlyWhenTheBuildKeepsIt) {
+// Ruling 20, as stage 5 has it: every build works on the exact bodies while the part has them, so
+// each copies an import's body as read once, whether or not it makes the counterpart (until stage 5
+// only one that did). Once the part is in facets (a chamfer), an import after it is not copied,
+// nor one joined to it.
+TEST(ExactCounterpart, AnImportsBodyIsCopiedOnceByABuildThatWorksOnIt) {
     Document part;
     part.setType(DocumentType::Part);
     auto first = std::make_unique<Counting>(read(hz::step_text::externalStyleCylinder()));
@@ -999,42 +1080,48 @@ TEST(ExactCounterpart, AnImportsBodyIsCopiedOnlyWhenTheBuildKeepsIt) {
     hz::doc::BuildOptions none;
     none.exactCounterpart = false;
     ASSERT_TRUE(part.rebuildModel(none)) << part.lastBuildMessage();
-    EXPECT_EQ(cylinder->copies(), 0) << "no counterpart wanted, no copy";
+    EXPECT_EQ(cylinder->copies(), 1);
+    EXPECT_EQ(part.exactSolid(), nullptr);
     EXPECT_TRUE(part.needsBuild()) << "to be built with it before it is shown";
     ASSERT_NE(part.featureTree().build(), nullptr);
-    EXPECT_EQ(cylinder->copies(), 0) << "FeatureTree::build() makes no counterpart";
+    EXPECT_EQ(cylinder->copies(), 2);
 
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    EXPECT_EQ(cylinder->copies(), 1);
+    EXPECT_EQ(cylinder->copies(), 3);
     ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
     EXPECT_EQ(part.exactSolid()->faceCount(), 3u);
     EXPECT_FALSE(part.needsBuild());
 
+    // After a cut, one more body of the exact part; after a chamfer, one in facets.
     part.featureTree().addFeature(cut(0, -2, 2, 2, 1.0));
     auto later = std::make_unique<Counting>(read(hz::step_text::cClip(Vec3(10, 0, 0))));
     const Counting* clip = later.get();
     part.featureTree().addFeature(std::move(later));
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    EXPECT_EQ(part.exactSolid(), nullptr);
-    EXPECT_EQ(cylinder->copies(), 2) << "the part was exact until the cut";
-    EXPECT_EQ(clip->copies(), 0) << "after the cut";
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    EXPECT_EQ(part.exactSolid()->shellCount(), 2u);
+    EXPECT_EQ(cylinder->copies(), 4);
+    EXPECT_EQ(clip->copies(), 1);
 
-    Document joined;
-    importInto(joined, read(hz::step_text::externalStyleCylinder()));
-    auto again = std::make_unique<Counting>(read(hz::step_text::cClip()));
-    again->setOperation(BodyOperation::Join);
-    const Counting* join = again.get();
-    joined.featureTree().addFeature(std::move(again));
-    ASSERT_TRUE(joined.rebuildModel()) << joined.lastBuildMessage();
-    EXPECT_EQ(joined.exactSolid(), nullptr);
-    EXPECT_EQ(join->copies(), 0) << "joined by a Boolean";
+    for (const BodyOperation operation : {BodyOperation::NewBody, BodyOperation::Join}) {
+        Document onFacets;
+        importInto(onFacets, read(hz::step_text::externalStyleCylinder()));
+        onFacets.featureTree().addFeature(chamfer(onFacets));
+        auto again = std::make_unique<Counting>(read(hz::step_text::cClip()));
+        again->setOperation(operation);
+        const Counting* after = again.get();
+        onFacets.featureTree().addFeature(std::move(again));
+        ASSERT_TRUE(onFacets.rebuildModel()) << onFacets.lastBuildMessage();
+        EXPECT_EQ(onFacets.exactSolid(), nullptr);
+        EXPECT_EQ(after->copies(), 0) << "the part is in facets";
+    }
 }
 
-// Task 8: a body is held to its own facets, found in the part's faceted copy by their names, each
-// named after its exact face (model::logicalFace), and so after its feature. An import whose
-// faceted copy is named after another feature has none there: it is not checked, and says so; and
-// the facet that names no body's face is said after it.
-TEST(ExactCounterpart, ABodysFacetsAreFoundByTheirNames) {
+// Task 8: a body is held to its own facets, the shells its feature's copy, or its exact form cut
+// into facets, gave the part (stage 5: until then they were found by their names), each named after
+// its exact face (model::logicalFace). An import whose faceted copy is named after another feature
+// names none of its faces: it is not checked, and says so.
+TEST(ExactCounterpart, ABodysFacetsNameItsFaces) {
     Document part;
     part.setType(DocumentType::Part);
     part.featureTree().addFeature(
@@ -1044,13 +1131,11 @@ TEST(ExactCounterpart, ABodysFacetsAreFoundByTheirNames) {
     EXPECT_FALSE(part.exactMesh());
     const hz::doc::ExactCounterpart& made = counterpartOf(part);
     ASSERT_EQ(made.bodies.size(), 1u);
-    const std::string none = "no facet of the part names a face of it";
+    const std::string none = "its facet elsewhere/face:0 names no face of it";
     EXPECT_EQ(made.bodies[0].kind, ExactNoteKind::NotChecked);
     EXPECT_EQ(made.bodies[0].note, none);
     EXPECT_EQ(part.exactNoteKind(), ExactNoteKind::NotChecked);
-    const std::string unnamed = none + "; its facet elsewhere/face:";
-    ASSERT_EQ(part.exactNote().rfind(unnamed, 0), 0u) << part.exactNote();
-    EXPECT_NE(part.exactNote().find(" names no face of it"), std::string::npos) << part.exactNote();
+    EXPECT_EQ(part.exactNote(), none);
 }
 
 // Review Focus 5 (Task 8): the counterpart keeps each body's mesh, so editing one body meshes it

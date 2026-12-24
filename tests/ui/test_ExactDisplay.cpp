@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QMessageBox>
+#include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTranslator>
 #include <algorithm>
@@ -462,9 +463,10 @@ TEST(ExactDisplay, MassPropertiesSaysWhatATolerantPartIsExactTo) {
     EXPECT_EQ(said.find("Exact (integrated"), std::string::npos) << said;
 }
 
-// A feature after the import drops the counterpart: the window draws the faceted part, meshed
-// for the view, as it always has. Its undo brings the counterpart's mesh back.
-TEST(ExactDisplay, AFeatureAfterTheImportDrawsTheFacetsAndItsUndoTheExactFaces) {
+// A body added after the import is exact as the import is, and the window draws the build's own
+// mesh of both. A chamfer is still made of facets: from it on the window draws the faceted part,
+// meshed for the view. Its undo brings the exact part's mesh back.
+TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     const QString step = dir.filePath(QStringLiteral("cylinder.step"));
@@ -473,9 +475,9 @@ TEST(ExactDisplay, AFeatureAfterTheImportDrawsTheFacetsAndItsUndoTheExactFaces) 
     importInto(w, step);
     Document& part = *w.activeDocument();
     ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
-    const auto exactShown = shownMesh(w);
-    ASSERT_NE(exactShown, nullptr);
-    EXPECT_EQ(exactShown->faceTags.size(), 3u);
+    const auto importShown = shownMesh(w);
+    ASSERT_NE(importShown, nullptr);
+    EXPECT_EQ(importShown->faceTags.size(), 3u);
 
     {
         FormFiller filler(QStringLiteral("Box"), FormAnswers()
@@ -487,6 +489,27 @@ TEST(ExactDisplay, AFeatureAfterTheImportDrawsTheFacetsAndItsUndoTheExactFaces) 
         ASSERT_TRUE(filler.seen());
     }
     settle(w);
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    const auto exactShown = shownMesh(w);
+    ASSERT_NE(exactShown, nullptr);
+    EXPECT_EQ(exactShown, part.exactMesh());
+    EXPECT_EQ(exactShown->faceTags.size(), 3u + 6u);
+    EXPECT_EQ(distinct(exactShown->faceTags), faceNames(*part.exactSolid()));
+    EXPECT_EQ(w.tessellations(), 0u) << "the build's own mesh";
+
+    {
+        FormFiller filler(
+            QStringLiteral("Chamfer"),
+            FormAnswers()
+                .number(QStringLiteral("size"), 1.0)
+                .check(QStringLiteral("edges"), {QStringLiteral("(35, 5, 0) – (35, 5, 5)"),
+                                                 QStringLiteral("(35, 5, 5) – (35, 5, 0)")}));
+        trigger(w, "action_chamfer-3d");
+        ASSERT_TRUE(filler.seen());
+    }
+    settle(w);
+    ASSERT_EQ(part.featureTree().featureCount(), 3u)
+        << w.statusBar()->currentMessage().toStdString();
     EXPECT_EQ(part.exactSolid(), nullptr);
     EXPECT_TRUE(part.exactNote().empty()) << "none, by design: " << part.exactNote();
     const auto facetsShown = shownMesh(w);
@@ -502,7 +525,7 @@ TEST(ExactDisplay, AFeatureAfterTheImportDrawsTheFacetsAndItsUndoTheExactFaces) 
     ASSERT_NE(again, nullptr);
     EXPECT_EQ(distinct(again->faceTags), faceNames(*part.exactSolid()));
     EXPECT_EQ(again, part.exactMesh());
-    EXPECT_EQ(w.tessellations(), tessellated) << "the counterpart's mesh, not meshed again";
+    EXPECT_EQ(w.tessellations(), tessellated) << "the exact part's mesh, not meshed again";
 }
 
 // A part whose imports would give it a counterpart, but cannot, says why on the status line; the

@@ -390,13 +390,91 @@ TEST(Triangulate2D, FigureEightOuterLoopIsReported) {
     EXPECT_NE(t.problem.find("outer segment 2"), std::string::npos) << t.problem;
 }
 
-TEST(Triangulate2D, HoleTouchingTheOuterLoopAtAVertexIsReported) {
+// Loops that touch at a point both have share it: the region is on both sides of it, or in the
+// corner between them.
+TEST(Triangulate2D, HolesMayTouchAtAPointBothHave) {
+    const Loop outer{{0, 0}, {5, 0}, {10, 0}, {10, 10}, {0, 10}};
+    const Loop atACorner{{10, 10}, {7, 8}, {8, 6}};
+    const Loop onAnEdge{{5, 0}, {7, 3}, {3, 3}};
+    const Loop onAnother{{3, 3}, {4, 6}, {1, 6}};
+    const auto area = [](const Loop& loop) {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < loop.size(); ++i) {
+            sum += loop[i].cross(loop[(i + 1) % loop.size()]);
+        }
+        return 0.5 * std::fabs(sum);
+    };
+    const std::vector<std::vector<Loop>> cases{
+        {atACorner}, {onAnEdge}, {atACorner, onAnEdge}, {onAnEdge, onAnother, atACorner}};
+    for (const auto& holes : cases) {
+        for (const bool turned : {false, true}) {
+            SCOPED_TRACE(std::to_string(holes.size()) + (turned ? " turned" : ""));
+            std::vector<Loop> given = holes;
+            double left = area(outer);
+            for (Loop& hole : given) {
+                left -= area(hole);
+                if (turned) std::reverse(hole.begin(), hole.end());
+            }
+            const Triangulation2D t = triangulateRegion(outer, given, {{5.0, 5.0}, {6.0, 9.0}});
+            EXPECT_EQ(t.problem, "");
+            double covered = 0.0;
+            for (const auto& tri : t.triangles) {
+                const Vec2& a = t.points[tri[0]];
+                const double twice = (t.points[tri[1]] - a).cross(t.points[tri[2]] - a);
+                EXPECT_GT(twice, 0.0);
+                covered += 0.5 * twice;
+            }
+            EXPECT_NEAR(covered, left, 1e-12);
+        }
+    }
+    const Triangulation2D one = triangulateRegion(outer, {onAnEdge});
+    ASSERT_EQ(one.boundaryVertex.size(), 8U);
+    EXPECT_EQ(one.boundaryVertex[5], 1U) << "the hole's first point is the outline's second";
+}
+
+TEST(Triangulate2D, AHoleThatGoesThroughALoopAtAPointBothHaveIsReported) {
+    const Loop outer{{0, 0}, {5, 0}, {10, 0}, {10, 10}, {0, 10}};
+    // Out through (5, 0) and (10, 0), and back in; and outside altogether, from a point of it.
+    const Loop through{{5, 0}, {4, 3}, {8, 3}, {10, 0}, {8, -2}};
+    const Loop outside{{5, 0}, {4, -3}, {6, -3}};
+    for (const Loop& hole : {through, outside}) {
+        const Triangulation2D t = triangulateRegion(outer, {hole});
+        EXPECT_NE(t.problem.find("hole 0 is not inside the outer loop"), std::string::npos)
+            << t.problem;
+    }
+    // One hole within another that it touches, given first and given last.
+    const Loop large{{2, 2}, {8, 2}, {8, 8}, {2, 8}};
+    const Loop small{{2, 2}, {5, 3}, {3, 5}};
+    EXPECT_NE(triangulateRegion(outer, {large, small}).problem.find("hole 1 is inside hole 0"),
+              std::string::npos);
+    EXPECT_NE(triangulateRegion(outer, {small, large}).problem.find("hole 0 is inside hole 1"),
+              std::string::npos);
+    // One that runs along the outline, from one point of it to the next.
+    const Loop flush{{5, 0}, {10, 0}, {8, 3}};
+    EXPECT_FALSE(triangulateRegion(outer, {flush}).problem.empty());
+}
+
+// Which segments cross, for one who can cut them finer: each with the one in its way, by the index
+// of its first point in the outer loop and then the holes.
+TEST(Triangulate2D, WhatCrossesIsSaid) {
     const Loop outer{{0, 0}, {10, 0}, {10, 10}, {0, 10}};
-    const Loop hole{{10, 10}, {7, 8}, {8, 6}};
+    const Loop hole{{8, 2}, {8, 8}, {11, 5}};  // through the outline's second side, both ways
     const Triangulation2D t = triangulateRegion(outer, {hole});
     EXPECT_FALSE(t.problem.empty());
-    EXPECT_NE(t.problem.find("hole 0 point 0"), std::string::npos) << t.problem;
-    EXPECT_NE(t.problem.find("outer point 2"), std::string::npos) << t.problem;
+    ASSERT_FALSE(t.crossings.empty());
+    const std::vector<Vec2> all{outer[0], outer[1], outer[2], outer[3], hole[0], hole[1], hole[2]};
+    const auto next = [](std::uint32_t i) { return i == 3 ? 0U : i == 6 ? 4U : i + 1; };
+    for (const auto& [one, other] : t.crossings) {
+        ASSERT_LT(one, 7U);
+        ASSERT_LT(other, 7U);
+        const Vec2 a = all[one];
+        const Vec2 b = all[next(one)];
+        const Vec2 c = all[other];
+        const Vec2 d = all[next(other)];
+        EXPECT_LT((b - a).cross(c - a) * (b - a).cross(d - a), 0.0) << one << " and " << other;
+        EXPECT_LT((d - c).cross(a - c) * (d - c).cross(b - c), 0.0) << one << " and " << other;
+    }
+    EXPECT_TRUE(triangulateRegion(outer, {{{2, 2}, {4, 2}, {3, 4}}}).crossings.empty());
 }
 
 TEST(Triangulate2D, HoleVertexOnAnOuterSegmentIsReported) {

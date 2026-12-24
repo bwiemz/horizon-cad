@@ -5,8 +5,11 @@
 #include <string_view>
 #include <vector>
 
+#include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/topology/GeometryValidator.h"
+#include "horizon/topology/HalfEdge.h"
 
 namespace hz::model {
 
@@ -34,6 +37,56 @@ bool flatSurface(const geo::NurbsSurface& surface) {
         }
     }
     return first.has_value();
+}
+
+/// The points of @p face's outline: its corners, and along its curved edges between them (a round
+/// face has one corner, or two).
+std::vector<Vec3> outlineOf(const topo::Face& face) {
+    std::vector<Vec3> points;
+    const topo::HalfEdge* start = face.outerLoop->halfEdge;
+    const topo::HalfEdge* he = start;
+    do {
+        if (he->origin == nullptr) break;
+        points.push_back(he->origin->point);
+        const topo::Edge* edge = he->edge;
+        if (edge != nullptr && edge->exactCurve &&
+            edge->exactCurve->kind() != geo::CurveKind::Line) {
+            constexpr int kBetween = 7;
+            for (int k = 1; k <= kBetween; ++k) {
+                const double f = static_cast<double>(k) / (kBetween + 1);
+                points.push_back(edge->exactCurve->evaluate(
+                    edge->curveStart + f * (edge->curveEnd - edge->curveStart)));
+            }
+        }
+        he = he->next;
+    } while (he != nullptr && he != start);
+    return points;
+}
+
+/// The plane an exact face lies on, facing out of its solid; nullopt where its surface is curved.
+std::optional<FacePlane> planeOfExact(const topo::Face& face) {
+    if (!face.outerLoop || !face.outerLoop->halfEdge) return std::nullopt;
+    Vec3 point;
+    Vec3 normal;
+    if (const auto* plane = dynamic_cast<const geo::Plane*>(face.exactSurface.get())) {
+        point = plane->frame().origin;
+        normal = plane->frame().z;
+    } else if (const auto* spline = dynamic_cast<const geo::NurbsSurface*>(face.exactSurface.get());
+               spline != nullptr && flatSurface(*spline)) {
+        const double u = 0.5 * (spline->uMin() + spline->uMax());
+        const double v = 0.5 * (spline->vMin() + spline->vMax());
+        point = spline->evaluate(u, v);
+        normal = spline->normal(u, v).normalized();
+    } else {
+        return std::nullopt;
+    }
+    Vec3 centre;
+    const std::vector<Vec3> outline = outlineOf(face);
+    if (outline.empty()) return std::nullopt;
+    for (const Vec3& p : outline) centre = centre + p;
+    centre = centre / static_cast<double>(outline.size());
+    return FacePlane{centre - normal * (centre - point).dot(normal),
+                     face.reversed ? normal * -1.0 : normal};
 }
 
 }  // namespace
@@ -119,12 +172,41 @@ std::string wholeFaceName(const std::string& tag) {
 
 std::optional<FacePlane> planeOfFace(const topo::Solid& solid, const std::string& name,
                                      std::string* why) {
-    const double outward = outwardSign(solid);
+    return planeOfFace(std::vector<const topo::Solid*>{&solid}, name, why);
+}
+
+std::optional<FacePlane> planeOfFace(const std::vector<const topo::Solid*>& solids,
+                                     const std::string& name, std::string* why) {
+    // Its pieces; or, where no face goes by the name, the faces that took one of that name in.
+    std::vector<std::pair<const topo::Face*, const topo::Solid*>> pieces;
+    std::vector<std::pair<const topo::Face*, const topo::Solid*>> flush;
+    for (const topo::Solid* solid : solids) {
+        for (const topo::Face& face : solid->faces()) {
+            if (!face.alive) continue;
+            if (face.topoId.isValid() && wholeFaceName(face.topoId.tag()) == name) {
+                pieces.emplace_back(&face, solid);
+            } else if (std::any_of(face.alsoNamed.begin(), face.alsoNamed.end(),
+                                   [&](const topo::TopologyID& id) {
+                                       return id.isValid() && wholeFaceName(id.tag()) == name;
+                                   })) {
+                flush.emplace_back(&face, solid);
+            }
+        }
+    }
+    if (pieces.empty()) pieces = std::move(flush);
+    const topo::Solid* measured = nullptr;
+    double outward = 1.0;
     std::optional<FacePlane> plane;
     double size = 1.0;  // how far apart its pieces are, for the tolerance
-    for (const auto& face : solid.faces()) {
-        if (!face.topoId.isValid() || wholeFaceName(face.topoId.tag()) != name) continue;
-        const auto piece = planeOf(face, outward);
+    for (const auto& [face, solid] : pieces) {
+        std::optional<FacePlane> piece;
+        if (face->exactSurface) {
+            piece = planeOfExact(*face);
+        } else {
+            if (measured != solid) outward = outwardSign(*solid);
+            measured = solid;
+            piece = planeOf(*face, outward);
+        }
         if (!piece) {
             if (why != nullptr) *why = "is no longer flat";
             return std::nullopt;

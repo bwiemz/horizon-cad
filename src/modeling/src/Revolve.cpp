@@ -509,11 +509,8 @@ std::unique_ptr<topo::Solid> Revolve::execute(
     if (naming == NamingScheme::Stable) {
         // The exact revolve's bridge copy: master's facets, named for the exact faces and edges
         // they lie on, and numbered as master's.
-        if (auto refused = placementRefusal(found, plane, axisPoint, axisDir)) {
-            return fail(std::move(*refused));
-        }
-        return buildExactAndBridge(found, plane, axisPoint, axisDir, angle, featureID, segments,
-                                   chordTolerance, reason)
+        return exactAndBridge(profile, plane, axisPoint, axisDir, angle, featureID, segments,
+                              chordTolerance, reason)
             .faceted;
     }
     if (found.isSingleLoop()) {
@@ -1472,6 +1469,22 @@ ExactAndBridge buildExactAndBridge(const ProfileRegions& found, const draft::Ske
         resolution, masters, reason, own);
 }
 
+/// The exact revolve of @p found, its seams named after master's copy of it at the default
+/// fineness, whatever the revolve's own is; as they are built where there is no such copy.
+std::unique_ptr<topo::Solid> buildNamed(const ProfileRegions& found,
+                                        const draft::SketchPlane& plane, const Vec3& axisPoint,
+                                        const Vec3& axisDir, double angle,
+                                        const std::string& featureID, std::string* reason) {
+    auto named = buildExactAndBridge(found, plane, axisPoint, axisDir, angle, featureID,
+                                     Revolve::kDefaultSegments, 0.0, nullptr);
+    if (named.exact) return std::move(named.exact);
+    return buildExactly(
+        [&](std::string& why) {
+            return revolveExactly(found, plane, axisPoint, axisDir, angle, featureID, why);
+        },
+        reason);
+}
+
 }  // namespace
 
 std::unique_ptr<topo::Solid> Revolve::exact(
@@ -1485,11 +1498,8 @@ std::unique_ptr<topo::Solid> Revolve::exact(
         if (reason) *reason = std::move(*refused);
         return nullptr;
     }
-    return buildExactly(
-        [&](std::string& why) {
-            return revolveExactly(found, plane, axisPoint, axisDirection, angle, featureID, why);
-        },
-        reason);
+    return buildNamed(found, plane, axisPoint, axisDirection.normalized(), angle, featureID,
+                      reason);
 }
 
 Revolve::ExactAndBridge Revolve::exactAndBridge(
@@ -1505,8 +1515,16 @@ Revolve::ExactAndBridge Revolve::exactAndBridge(
     auto refused = refusal(found, axisDirection, angle);
     if (!refused) refused = placementRefusal(found, plane, axisPoint, axisDirection.normalized());
     if (refused) return fail(std::move(*refused));
-    return buildExactAndBridge(found, plane, axisPoint, axisDirection.normalized(), angle,
-                               featureID, segments, chordTolerance, reason);
+    const Vec3 axis = axisDirection.normalized();
+    auto built = buildExactAndBridge(found, plane, axisPoint, axis, angle, featureID, segments,
+                                     chordTolerance, reason);
+    if (built.exact && built.faceted && (segments != kDefaultSegments || chordTolerance > 0.0)) {
+        if (const auto named =
+                buildNamed(found, plane, axisPoint, axis, angle, featureID, nullptr)) {
+            nameSeamsAs(*built.faceted, *built.exact, *named);
+        }
+    }
+    return built;
 }
 
 }  // namespace hz::model

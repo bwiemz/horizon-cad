@@ -85,12 +85,8 @@ public:
     /// read from, where those are corners: its rims start where master's did, so their chords are
     /// numbered from master's start (model::nameAsMastersNamed).
     ///
-    /// Its names are not exactAndBridge().exact's (the final review's K M5): there, an exact seam
-    /// (a circle's line at its start, a single loop's) is renamed after master's edge at its first
-    /// chord (model::nameAsMastersNamed; Rulings 18, 45 and 51); here it keeps the name
-    /// nameEdgesLogically gives it. SheetMetalFeature builds its flange from exact() and names its
-    /// faces and edges its own way (Ruling 28); ExtrudeFeature and Extrude::execute use
-    /// exactAndBridge(). A caller pairs a solid with names from the same one.
+    /// Its names are exactAndBridge().exact's: a seam's (a circle's line at its start) is what
+    /// master numbered it, whatever its facets' fineness.
     ///
     /// @return nullptr, with @p reason, where master refuses the profile, the distance or the
     ///         direction (in master's words), or with "could not be built exactly: <why>" where

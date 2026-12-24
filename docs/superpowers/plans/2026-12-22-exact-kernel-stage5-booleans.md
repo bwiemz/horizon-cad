@@ -824,7 +824,7 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - `ExactFollower` keeps bodies through Booleans. A body whose fingerprint is unchanged keeps its mesh, now also after a rename or a reorder (stage 3's #12); `meshBody` no longer walks every body's vertices for each one.
   - A failure reads: "Feature 'Extrude' failed: the cut could not be made: <reason>".
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `ExactBuild.APlateWithAHoleStaysExact`: `exactSolid()` is not null after a hole, has 7 faces, and its mass is exact to 1e-9 through the properties the window shows.
   - `ExactBuild.EveryHoleKind`: simple, counterbored and countersunk, blind and through, on a flat face and on a face made by an earlier cut, each to its closed form.
   - `ExactBuild.JoinCutAndIntersectOfExtrudesAndRevolves`; `.SeveralBodies`: today's `BodyOperationsTest` cases, exact.
@@ -834,10 +834,21 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - `ExactBuild.SegmentsDoNotChangeTheResult`: 8 and 512 segments give the same exact solid, and the Boolean takes the same time within a factor of 2 (Release).
   - `ExactBuild.ARefusalNamesTheFeatureAndTheReason`; `.FacetsThatFailNameTheirFeature`; `.ACancelStopsIt`.
   - `ExactBuild.NoBspRunsOnAnExactPart`: a counter in `BooleanOp` stays at 0 through a build of extrudes, holes and cuts.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** The suites that pin the BSP's numbers fail from here to Task 17. List them in the commit message and change none of them yet.
-- [ ] **Step 5: Commit:** `feat(document): exact Joins, Cuts, Intersects and holes`. Open part 2's draft PR.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** The suites that pin the BSP's numbers fail from here to Task 17. List them in the commit message and change none of them yet.
+- [x] **Step 5: Commit:** `feat(document): exact Joins, Cuts, Intersects and holes`. Open part 2's draft PR.
+
+**As built.** What was asked for, with these to add:
+
+- **A curve that is not a circle projects into a sketch as a polyline,** 32 to the turn, not as a spline: a profile can be drawn with one, and it is what the facets gave.
+- **A seam's name does not change with `segments`.** Master numbered some seams (a ball's, a hole's in a revolve) by the facets before them, so the exact body's names moved with a setting that no longer shapes it. They are the ones it has at the default fineness (`nameSeamsAs`). A file saved at another fineness has the old number: Task 15 maps it.
+- **What touches is built.** The BSP joined or cut a boss, bore or pocket that touches an edge of its face, and the exact Boolean does too, but nothing after it could read a face two of whose loops meet at a point. The triangulator, the validator of facets and the display's mesher now can, where both loops have a vertex there. Loops that cross there, or run along one another, are still faults.
+- **Walls thinner than chords are deep.** The facets either side of such a wall pass through one another. The build looks for that in the facets it made, and cuts them again (`FacetPlan::apart`) with only the faces finer whose facets run through the material. The display's mesher halves only the boundary chords that cut across another.
+- **The facets of a face with holes** were joined to them by a bridge that could run through another hole's corner and fill it (`BoundaryMesh::keyholePolygon`). A hole on a square plate's diagonal was enough. That was so on master, wherever a plate extruded with a hole met another feature.
+- **An assembly's component** copies each imported body once a build. A cancel while the facets are cut is seen before the counterpart's step.
+- **Refused:** what a tool runs into, or out of, by less than about a millionth of the part's size.
+- **Window tests changed here,** since they said that any second feature turns a part into facets: `ExactDisplay.FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets` and `GuiThreadFreeTest.TheModelIsTessellatedOnceForEachBuild`.
 
 ---
 

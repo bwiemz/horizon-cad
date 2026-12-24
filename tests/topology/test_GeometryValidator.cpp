@@ -4,6 +4,8 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -545,6 +547,26 @@ TEST(GeometryValidatorTest, ACornerPushedThroughTheOppositeFaceIsCaught) {
     EXPECT_FALSE(issues.ok());
     EXPECT_FALSE(GV::isGeometricallyValid(*solid));
     EXPECT_NE(GV::report(*solid).find("Crossing faces"), std::string::npos);
+
+    // Which they are: the two of the bottom, and those that come down to the corner through it.
+    const auto crossing = GV::crossingFaces(*solid);
+    std::set<const Face*> expected;
+    for (const auto& face : solid->faces()) {
+        bool bottom = true;
+        bool corner = false;
+        bool above = false;
+        const HalfEdge* he = face.outerLoop->halfEdge;
+        do {
+            bottom = bottom && he->origin->point.z == 0.0;
+            corner = corner || he->origin->point.z < 0.0;
+            above = above || he->origin->point.z > 0.0;
+            he = he->next;
+        } while (he != face.outerLoop->halfEdge);
+        if (bottom || (corner && above)) expected.insert(&face);
+    }
+    EXPECT_EQ(std::set<const Face*>(crossing.begin(), crossing.end()), expected);
+    EXPECT_EQ(crossing.size(), expected.size()) << "each once";
+    EXPECT_TRUE(GV::crossingFaces(*makeTriangulatedCube(cubeCorners())).empty());
 }
 
 // The same, far out and turned, and a thousandth the size: the check's
@@ -686,6 +708,39 @@ TEST(GeometryValidatorTest, AHolesPlaceIsChecked) {
         auto cube = makeCube();
         addHole(*cube, topOf(*cube), {{0.25, 0.25, 1}, {0.75, 0.25, 1}, {0.5, 0.25, 1}});
         EXPECT_EQ(GV::check(*cube).degenerateFaces, 1) << "a hole with no area";
+    }
+}
+
+// A hole that touches the outline at a corner of both, with a vertex of its own there, is sound:
+// what a bore tangent to its face's edge makes. One that goes out through the corner, or runs
+// along the outline from it, is not.
+TEST(GeometryValidatorTest, AHoleMayTouchItsOutlineAtACorner) {
+    struct Case {
+        const char* what;
+        std::vector<Vec3> hole;
+        bool sound;
+    };
+    const std::vector<Case> cases = {
+        {"touching", {{0, 0, 1}, {0.5, 0.75, 1}, {0.75, 0.5, 1}}, true},
+        {"touching at two", {{0, 0, 1}, {0.25, 0.75, 1}, {1, 1, 1}, {0.75, 0.25, 1}}, true},
+        {"out through it",
+         {{0, 0, 1}, {0.5, 0.75, 1}, {0.75, 0.5, 1}, {0, 0, 1}, {-1, -2, 1}},
+         false},
+        {"along an edge", {{0, 0, 1}, {0.5, 0.75, 1}, {0.75, 0, 1}}, false},
+        {"along a whole edge", {{0, 0, 1}, {0.5, 0.75, 1}, {1, 0, 1}}, false},
+        {"nearly along an edge", {{0, 0, 1}, {0.5, 0.75, 1}, {0.75, 1e-3, 1}}, true},
+    };
+    for (const Case& c : cases) {
+        for (const bool turned : {false, true}) {
+            SCOPED_TRACE(std::string(c.what) + (turned ? ", turned" : ""));
+            auto cube = makeCube();
+            auto hole = c.hole;
+            if (turned) std::reverse(hole.begin(), hole.end());
+            addHole(*cube, topOf(*cube), hole);
+            const auto issues = GV::check(*cube);
+            EXPECT_EQ(issues.selfIntersectingLoops + issues.strayHoles == 0, c.sound)
+                << GV::report(*cube);
+        }
     }
 }
 

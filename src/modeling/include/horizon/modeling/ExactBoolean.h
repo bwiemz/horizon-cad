@@ -4,10 +4,13 @@
 // facets.
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "horizon/math/BoundingBox.h"
+#include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
@@ -25,6 +28,11 @@ math::BoundingBox boundsOf(const topo::Face& face);
 
 /// The box around @p solid: its live faces' together. Not valid when one of them has none.
 math::BoundingBox boundsOf(const topo::Solid& solid);
+
+/// How far @p solid reaches along the unit vector @p direction: the least and the most of p . d
+/// over its points p, by boundsOf of it turned that way. Nothing where that has no box.
+std::optional<std::pair<double, double>> reachAlong(const topo::Solid& solid,
+                                                    const math::Vec3& direction);
 
 enum class BooleanOutcome {
     Made,      ///< there are bodies
@@ -67,5 +75,12 @@ BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType ty
 /// One solid that holds a copy of each of @p solids, in their order; what is not there is passed
 /// over. Null for none.
 std::unique_ptr<topo::Solid> gather(const std::vector<std::unique_ptr<topo::Solid>>& solids);
+std::unique_ptr<topo::Solid> gather(const std::vector<const topo::Solid*>& solids);
+
+/// Names the faces and edges of @p bodies apart, which combine() did for each on its own: one that
+/// goes by the name of another body's, or by the whole name of its pieces, becomes the next
+/// `/piece:<k>` of it, in the order of the bodies. (A tool that cuts two bodies leaves a face of
+/// its own in each.)
+void nameApart(const std::vector<topo::Solid*>& bodies);
 
 }  // namespace hz::model::exact

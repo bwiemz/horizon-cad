@@ -32,9 +32,11 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/SolidSewer.h"
 #include "horizon/topology/ExactTolerance.h"
+#include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/LoopUnwrap.h"
 #include "horizon/topology/Solid.h"
@@ -746,7 +748,17 @@ public:
                 if (!sew()) return best.solid ? std::move(best) : std::move(result_);
                 const std::size_t folds = foldedOver(crossed);
                 const bool body = enclosesABody();
-                if (body && folds == 0) return std::move(result_);
+                if (body && folds == 0) {
+                    std::vector<FacePlan*> through;
+                    if (plan_.apart && round < kMostHalvings) through = crossing();
+                    if (through.empty()) return std::move(result_);
+                    best = std::move(result_);
+                    least = 0;
+                    std::unordered_set<const Edge*> edges;
+                    for (FacePlan* plan : through) cutFiner(*plan, edges);
+                    for (const Edge* edge : edges) ++halvings_[edge];
+                    continue;
+                }
                 if (body && best.solid && 2 * folds > least) return best;
                 if (body && (!best.solid || folds < least)) {
                     best = std::move(result_);
@@ -2576,6 +2588,44 @@ private:
         return faces.empty() ? 0 : count;
     }
 
+    /// The faces to cut finer where the facets sewn pass through one another, as those either side
+    /// of a wall thinner than their chords are deep can: the ones whose facets run inside the
+    /// material there, as a round rim's do. The others', a bore's beside it, are on the wall's
+    /// other side already, and nearer to it the finer they are.
+    std::vector<FacePlan*> crossing() {
+        const double tol = std::max(topo::GeometryValidator::kDefaultTol, 1e-9 * size_);
+        std::unordered_map<std::string, FacePlan*> named;
+        for (FacePlan& plan : plans_) {
+            if (plan.rectangle || plan.outline) named.emplace(plan.face->topoId.tag(), &plan);
+        }
+        std::set<FacePlan*> inside;
+        std::set<FacePlan*> any;
+        for (const Face* facet : topo::GeometryValidator::crossingFaces(*result_.solid, tol)) {
+            const auto found = named.find(logicalFace(facet->topoId.tag()));
+            if (found == named.end()) continue;
+            any.insert(found->second);
+            Vec3 middle;
+            double corners = 0.0;
+            const HalfEdge* h = facet->outerLoop->halfEdge;
+            do {
+                middle = middle + h->origin->point;
+                corners += 1.0;
+                h = h->next;
+            } while (h != facet->outerLoop->halfEdge);
+            middle = middle / corners;
+            const Face& face = *found->second->face;
+            const math::Vec2 at = face.exactSurface->invert(middle);
+            const Vec3 out = face.exactSurface->normal(at.x, at.y) * (face.reversed ? -1.0 : 1.0);
+            const double depth = (face.exactSurface->evaluate(at.x, at.y) - middle).dot(out);
+            if (depth > tolerance_.linear) inside.insert(found->second);
+        }
+        std::vector<FacePlan*> out;
+        for (FacePlan& plan : plans_) {
+            if ((inside.empty() ? any : inside).count(&plan) != 0) out.push_back(&plan);
+        }
+        return out;
+    }
+
     /// Whether the facets sewn have anything inside: a thin body's two sides, cut coarsely, can
     /// lie on one another or change places.
     bool enclosesABody() const {
@@ -2697,7 +2747,7 @@ FacetedSolid facetExact(const topo::Solid& exact, const FacetPlan& plan) {
 }
 
 FacetedSolid facetExact(const topo::Solid& exact, const FacetResolution& resolution) {
-    return facetExact(exact, FacetPlan{resolution, {}});
+    return facetExact(exact, FacetPlan{resolution, {}, false});
 }
 
 }  // namespace hz::model

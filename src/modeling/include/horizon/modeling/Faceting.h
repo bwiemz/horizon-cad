@@ -104,7 +104,8 @@ FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle = math::kTwoP
 ///   its two faces. Edges that touch without crossing, or leave a corner the same way, are cut at
 ///   the same places, so that their chords do not cross. Where a face cannot be cut soundly on its
 ///   edges' points (chords that cross, a facet that would face inward), it and its edges are cut
-///   finer, as often as it takes; where facets would fold over an edge, twice at most.
+///   finer, as often as it takes; where facets would fold over an edge, twice at most; and with
+///   FacetPlan::apart, where facets of two of its faces cross.
 /// - Each chord of an edge is `<edge>/chord:<k>`, counted along the edge from
 ///   its half-edge's origin; an edge of one chord keeps its tag; an edge with
 ///   no name names no chord. A chord of a curve records it as NURBS over the

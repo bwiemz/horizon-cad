@@ -5,8 +5,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -221,6 +223,7 @@ bool meet(const Box& a, const Box& b) {
 /// where its loops and vertices are kept among all the faces' (see
 /// FlatFaces).
 struct FlatFace {
+    const Face* face = nullptr;
     const Shell* shell = nullptr;
     Vec3 origin;
     Vec3 normal;
@@ -352,6 +355,7 @@ bool readFlatFace(const Face& face, double tol, FlatFaces& all) {
     flat.tol = std::max(tol, GeometryValidator::kDefaultTol * extent);  // as planarity's
     // Narrower than the tolerance: nothing passes through it.
     if (!(len > flat.tol * std::max(extent, tol))) return rollBack();
+    flat.face = &face;
     flat.shell = face.shell;
     flat.origin = corner;
     flat.normal = area * (1.0 / len);
@@ -530,7 +534,7 @@ private:
 /// whose end lies on the plane touches it too. The faces and edges near each
 /// edge are found by their boxes, all in one index, so the cost grows with
 /// the edges and what is near each, not with their product.
-int countCrossings(const Solid& solid, double tol) {
+int countCrossings(const Solid& solid, double tol, std::set<const Face*>* faces = nullptr) {
     FlatFaces flats;
     flats.faces.reserve(solid.faceCount());
     for (const auto& face : solid.faces()) {
@@ -543,6 +547,7 @@ int countCrossings(const Solid& solid, double tol) {
         const Vertex* b;
         const Shell* shell;
         double eps;  ///< The tolerance it meets another within (segmentsMeetInside's).
+        const HalfEdge* he;
     };
     std::vector<Segment> segments;
     segments.reserve(solid.edgeCount());
@@ -570,12 +575,18 @@ int countCrossings(const Solid& solid, double tol) {
             box.hi[k] += eps;
         }
         boxes.push_back(box);
-        segments.push_back({he->origin, he->twin->origin, he->face->shell, eps});
+        segments.push_back({he->origin, he->twin->origin, he->face->shell, eps, he});
     }
     std::vector<Box> queries(boxes.begin() + static_cast<std::ptrdiff_t>(faceCount), boxes.end());
     const BoxTree index(std::move(boxes));
 
     int crossings = 0;
+    const auto crossedBy = [&](const Segment& s, std::initializer_list<const Face*> others) {
+        ++crossings;
+        if (faces == nullptr) return;
+        faces->insert(others);
+        faces->insert({s.he->face, s.he->twin->face});
+    };
     const auto less = std::less<const Vertex*>();
     for (uint32_t i = 0; i < segments.size(); ++i) {
         const Segment& s = segments[i];
@@ -593,7 +604,9 @@ int countCrossings(const Solid& solid, double tol) {
                 if (o.shell != s.shell || o.a == s.a || o.a == s.b || o.b == s.a || o.b == s.b) {
                     return;
                 }
-                if (segmentsMeetInside(a, b, o.a->point, o.b->point, tol)) ++crossings;
+                if (segmentsMeetInside(a, b, o.a->point, o.b->point, tol)) {
+                    crossedBy(s, {o.he->face, o.he->twin->face});
+                }
                 return;
             }
             const FlatFace& f = flats.faces[k];
@@ -607,7 +620,9 @@ int countCrossings(const Solid& solid, double tol) {
             const double da = f.normal.dot(a - f.origin);
             const double db = f.normal.dot(b - f.origin);
             const bool through = (da > f.tol && db < -f.tol) || (da < -f.tol && db > f.tol);
-            if (through && strictlyInside(flats, f, a + (b - a) * (da / (da - db)))) ++crossings;
+            if (through && strictlyInside(flats, f, a + (b - a) * (da / (da - db)))) {
+                crossedBy(s, {f.face});
+            }
         });
     }
     return crossings;
@@ -642,10 +657,30 @@ Loop2d inPlane(const std::vector<const Vertex*>& loop, const Vec3& origin, const
 
 /// Whether the outer loop and the holes of a flat face cross one another: a
 /// hole that crosses the outline, or another hole. Segments that share a
-/// vertex touch there and are not counted (a hole may touch its outline at a
-/// point); each loop's own crossings are loopSelfIntersects'.
+/// vertex, or have one each at one place, touch there and are not counted (a
+/// hole may touch its outline at a point; holeOutside() says whether it goes
+/// through it there): @p touching then says which holes touch the outline.
+/// Two that leave that place the same way lie on one another, and are. Each
+/// loop's own crossings are loopSelfIntersects'.
 bool loopsCross(const std::vector<std::vector<const Vertex*>>& loops,
-                const std::vector<Loop2d>& loops2d, double tol) {
+                const std::vector<Loop2d>& loops2d, double tol, std::vector<bool>& touching) {
+    touching.assign(loops.size(), false);
+    enum class Ends { Apart, Touch, SameWay };
+    // How segment p-q meets r-s at p and r.
+    const auto meet = [tol](const auto& p, const auto& q, const auto& r, const auto& s) {
+        if (std::abs(p.first - r.first) > tol || std::abs(p.second - r.second) > tol) {
+            return Ends::Apart;
+        }
+        const double ax = q.first - p.first;
+        const double ay = q.second - p.second;
+        const double bx = s.first - r.first;
+        const double by = s.second - r.second;
+        const double along = ax * bx + ay * by;
+        // Finer than the first chord of any circle leaves its tangent.
+        constexpr double kSameWay = 1e-5;
+        return along > 0.0 && std::abs(ax * by - ay * bx) <= kSameWay * along ? Ends::SameWay
+                                                                              : Ends::Touch;
+    };
     for (size_t a = 0; a < loops.size(); ++a) {
         for (size_t b = a + 1; b < loops.size(); ++b) {
             const size_t na = loops[a].size();
@@ -654,14 +689,23 @@ bool loopsCross(const std::vector<std::vector<const Vertex*>>& loops,
                 const size_t i2 = (i + 1) % na;
                 for (size_t j = 0; j < nb; ++j) {
                     const size_t j2 = (j + 1) % nb;
+                    const auto& p = loops2d[a][i];
+                    const auto& q = loops2d[a][i2];
+                    const auto& r = loops2d[b][j];
+                    const auto& s = loops2d[b][j2];
+                    if (!segmentsCross(p, q, r, s, tol)) continue;
+                    if (a == 0) touching[b] = true;
                     if (loops[a][i] == loops[b][j] || loops[a][i] == loops[b][j2] ||
                         loops[a][i2] == loops[b][j] || loops[a][i2] == loops[b][j2]) {
                         continue;
                     }
-                    if (segmentsCross(loops2d[a][i], loops2d[a][i2], loops2d[b][j], loops2d[b][j2],
-                                      tol)) {
-                        return true;
+                    bool touch = false;
+                    for (const Ends ends :
+                         {meet(p, q, r, s), meet(p, q, s, r), meet(q, p, r, s), meet(q, p, s, r)}) {
+                        if (ends == Ends::SameWay) return true;
+                        touch = touch || ends == Ends::Touch;
                     }
+                    if (!touch) return true;
                 }
             }
         }
@@ -670,9 +714,10 @@ bool loopsCross(const std::vector<std::vector<const Vertex*>>& loops,
 }
 
 /// Whether @p hole lies outside @p outer: a corner of it off the outline's
-/// boundary is not inside it (by its crossing number). A hole whose every
-/// corner is on the outline says nothing either way, and is not counted.
-bool holeOutside(const Loop2d& hole, const Loop2d& outer, double tol) {
+/// boundary is not inside it (by its crossing number); the first, or where it
+/// is @p touching the outline, and may go through it there, any. A hole whose
+/// every corner is on the outline says nothing either way, and is not counted.
+bool holeOutside(const Loop2d& hole, const Loop2d& outer, double tol, bool touching) {
     for (const auto& p : hole) {
         bool inside = false;
         double distance = std::numeric_limits<double>::infinity();
@@ -694,7 +739,9 @@ bool holeOutside(const Loop2d& hole, const Loop2d& outer, double tol) {
                 if (p.first < x) inside = !inside;
             }
         }
-        if (distance > tol) return !inside;
+        if (distance <= tol) continue;
+        if (!inside) return true;
+        if (!touching) return false;
     }
     return false;
 }
@@ -935,9 +982,13 @@ GeometryValidator::Issues GeometryValidator::check(const Solid& solid, double to
             std::vector<Loop2d> loops2d;
             loops2d.reserve(loops.size());
             for (const auto& loop : loops) loops2d.push_back(inPlane(loop, pts.front(), u, v));
-            crosses = crosses || loopsCross(loops, loops2d, planeTol);
+            std::vector<bool> touching;
+            crosses = crosses || loopsCross(loops, loops2d, planeTol, touching);
+            touching.resize(loops.size(), false);
             for (size_t k = 1; k < loops2d.size(); ++k) {
-                if (holeOutside(loops2d[k], loops2d.front(), planeTol)) ++issues.strayHoles;
+                if (holeOutside(loops2d[k], loops2d.front(), planeTol, touching[k])) {
+                    ++issues.strayHoles;
+                }
             }
         }
         if (crosses) {
@@ -1002,6 +1053,16 @@ GeometryValidator::Issues GeometryValidator::check(const Solid& solid, double to
     }
 
     return issues;
+}
+
+std::vector<const Face*> GeometryValidator::crossingFaces(const Solid& solid, double tol) {
+    std::set<const Face*> found;
+    if (countCrossings(solid, tol, &found) == 0) return {};
+    std::vector<const Face*> out;
+    for (const auto& face : solid.faces()) {
+        if (found.count(&face) != 0) out.push_back(&face);
+    }
+    return out;
 }
 
 bool GeometryValidator::isGeometricallyValid(const Solid& solid, double tol) {

@@ -135,6 +135,14 @@ void nameAsMasters(topo::Solid& bridge, topo::Solid& exact, const MastersFacets&
 /// meets them is numbered as on master.
 void nameAsMastersNamed(topo::Solid& own, topo::Solid& exact);
 
+/// Gives the edges of @p exact, and the lines of @p facets named after them (nameAsMasters,
+/// nameAsMastersNamed), the names @p named has: the same body built again, its edges in the same
+/// order, named after a faceted copy of another fineness. Where master numbered a seam by how many
+/// facets come before it (a sphere's, a hole's in a revolve), its number would change with the
+/// fineness; this gives one body one naming. A line of @p facets that had a name so taken has the
+/// one it left free. Nothing is renamed where the two are not the same body.
+void nameSeamsAs(topo::Solid& facets, topo::Solid& exact, const topo::Solid& named);
+
 /// Name @p facets, the copy of @p exact, what an exact Boolean made, cut into facets
 /// (model::facetExact, nameBridgeEdges), as the faceted copies @p own of the features it was made
 /// from name the same places (stage 5): each facet with the corners of a facet of the same face

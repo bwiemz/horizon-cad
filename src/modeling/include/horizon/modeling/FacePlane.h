@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "horizon/math/Vec3.h"
 #include "horizon/topology/Solid.h"
@@ -40,5 +41,12 @@ std::string wholeFaceName(const std::string& tag);
 /// otherwise.
 std::optional<FacePlane> planeOfFace(const topo::Solid& solid, const std::string& name,
                                      std::string* why = nullptr);
+
+/// planeOfFace() of a part in several solids, each with any of the face's pieces. An exact face
+/// (topo::Face::exactSurface) is on its surface's own plane, whatever it is cut into for anything
+/// else; and it is found by the names of the faces it took in, flush with it
+/// (topo::Face::alsoNamed), where no face goes by the name itself.
+std::optional<FacePlane> planeOfFace(const std::vector<const topo::Solid*>& solids,
+                                     const std::string& name, std::string* why = nullptr);
 
 }  // namespace hz::model

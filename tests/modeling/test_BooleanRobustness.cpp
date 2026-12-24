@@ -27,6 +27,7 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Quaternion.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/InterferenceChecker.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
@@ -382,6 +383,43 @@ TEST(BooleanRobustnessTest, AHoledFaceIsKeptWhereNothingIsCut) {
             << hz::topo::GeometryValidator::report(*cut);
         EXPECT_NEAR(volumeOf(*cut), volumeOf(*holed), 1e-7);
     }
+}
+
+// A face with holes is read as one loop, a bridge from its outline to each hole and back. The
+// bridge ran from a corner of the plate through the hole's near corner to its far one, on their
+// common diagonal, crossing no edge between its ends, and the hole was filled: the next cut in the
+// plate gave a solid that runs into itself.
+TEST(BooleanRobustnessTest, AHoleOnThePlatesDiagonalStaysAHole) {
+    const auto square = [](double x, double y, double side) {
+        return std::vector<Vec3>{
+            {x, y, 0}, {x + side, y, 0}, {x + side, y + side, 0}, {x, y + side, 0}};
+    };
+    // Holes of one size on a lattice, whose corners are on common lines with each other's and the
+    // plate's everywhere: each plate has the ones its number says.
+    int holed = 0;
+    for (unsigned chosen = 1; chosen < 512; ++chosen) {
+        std::vector<Vec3> outline = square(0, 0, 10);
+        if (chosen % 2 == 1) std::reverse(outline.begin(), outline.end());
+        std::vector<std::vector<Vec3>> holes;
+        for (unsigned k = 0; k < 9; ++k) {
+            if ((chosen >> k) % 2 == 1)
+                holes.push_back(square(1 + 3 * (k % 3), 1 + 3 * (k / 3), 2));
+        }
+        const double expected = 100.0 - 4.0 * static_cast<double>(holes.size());
+        const auto loop = hz::model::BoundaryMesh::keyholePolygon(outline, holes);
+        double area = 0.0;
+        double least = 0.0;
+        for (const auto& tri : hz::model::BoundaryMesh::triangulatePolygon(loop)) {
+            const double z = 0.5 * (tri[1] - tri[0]).cross(tri[2] - tri[0]).z;
+            const double turned = chosen % 2 == 1 ? -z : z;
+            area += turned;
+            least = std::min(least, turned);
+        }
+        EXPECT_NEAR(area, expected, 1e-9) << "plate " << chosen;
+        EXPECT_GE(least, -1e-12) << "plate " << chosen << ": a triangle turned over, in a hole";
+        ++holed;
+    }
+    EXPECT_EQ(holed, 511);
 }
 
 // A plate with 81 holes cut at once: its top and bottom are put back

@@ -2,11 +2,13 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "horizon/drafting/DraftEntity.h"
@@ -15,6 +17,7 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBuild.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/FacetResolution.h"
 #include "horizon/modeling/FilletOp.h"
@@ -28,6 +31,7 @@
 
 namespace hz::doc {
 
+class BuiltPart;
 class Sketch;
 struct ExactCounterpart;
 
@@ -88,14 +92,24 @@ class Feature;
 /// the features applied before it, in order. Through-all needs the one, a
 /// pattern of features the other.
 struct BuildContext {
+    /// The part in facets; null where there is none, and while it is exact.
     const topo::Solid* part = nullptr;
     std::vector<const Feature*> before;
-    /// Whether the build keeps the exact body this feature builds (stage 3): it wants the part's
-    /// exact counterpart, the part is exact so far, and the feature makes a new body of it (or
-    /// the first). An import copies its body as read for it only then (Ruling 20). A converted
-    /// feature builds its exact body whatever this says: it fails where that cannot be built
-    /// (owner decision 1b), and its exact body is named after its faceted body.
-    bool keepExact = false;
+    /// The part's exact bodies (stage 5), while every feature so far was exact.
+    std::vector<const topo::Solid*> bodies;
+
+    /// Which forms of its body a feature built exactly is asked for: its exact form is made even
+    /// for its facets alone, where it fails if that cannot be built (owner decision 1b).
+    enum class Form {
+        Both,
+        Exact,  ///< its facets later, where they are wanted (FeatureOutput::facets)
+        Facets
+    };
+    Form form = Form::Both;
+
+    /// The part, exact or in facets, to be read for a face's plane, an edge or how far it reaches;
+    /// empty where there is none.
+    std::vector<const topo::Solid*> solids() const;
 };
 
 /// What a feature builds (stage 3): its body in facets, as every operation not yet converted
@@ -106,8 +120,21 @@ struct BuildContext {
 /// Ruling 23). `exact` is null for a feature master's construction still builds; both are null
 /// when the feature fails.
 struct FeatureOutput {
+    /// Makes the faceted body, or gives why it cannot in the string given (null where not wanted).
+    /// Called while the feature and its sketches are as they were when it was built.
+    using Facets = std::function<std::unique_ptr<topo::Solid>(std::string* reason)>;
+
     std::unique_ptr<topo::Solid> faceted;
     std::unique_ptr<topo::Solid> exact;
+    /// Makes `faceted`, for a build that asked for the exact body alone (BuildContext::Form::
+    /// Exact): its cost grows with how finely the feature is cut, and a part that stays exact may
+    /// never want it. Empty beside `faceted`.
+    Facets facets;
+
+    /// What @p context asks for of a body whose exact form @p exact makes and whose faceted body
+    /// @p facets does. Nothing, with @p reason, where either is asked for and cannot be made.
+    static FeatureOutput make(const BuildContext& context, const Facets& exact, Facets facets,
+                              std::string* reason);
 };
 
 class Feature {
@@ -149,11 +176,12 @@ public:
     /// feature, and gives its faceted body (see FeatureOutput) as `faceted`, which its
     /// executeIn() gives too. Where its exact body cannot be built it fails, with
     /// "could not be built exactly: <why>", and never builds master's faceted body in its place.
-    /// By default: executeIn(), and no exact body.
+    /// Which of the two it gives is BuildContext::form's to say. By default: executeIn(), and no
+    /// exact body.
     virtual FeatureOutput executeWithExact(const BuildContext& context,
                                            std::unique_ptr<topo::Solid> inputSolid,
                                            std::string* reason = nullptr) const {
-        return {executeIn(context, std::move(inputSolid), reason), nullptr};
+        return {executeIn(context, std::move(inputSolid), reason), nullptr, {}};
     }
 
     /// Master's faceting rule for this feature, for the migration's report: how finely master's
@@ -877,7 +905,7 @@ public:
     /// master's counts and numbers (Rulings 44 and 45); under the older schemes, master's faceted
     /// revolve and no exact body. Either way each surface is named for the line of the
     /// half-section it sweeps (`top`, `wall`, `bottom`, `bore`, `boreFloor`, `sink`), the exact
-    /// body's too. A hole stays a Cut: the part after it is faceted, as on master.
+    /// body's too. The build cuts it from an exact part exactly (stage 5), as any Cut.
     FeatureOutput executeWithExact(const BuildContext& context,
                                    std::unique_ptr<topo::Solid> inputSolid,
                                    std::string* reason = nullptr) const override;
@@ -1106,7 +1134,11 @@ private:
 
     /// Master's faceted primitive, named as its scheme names it (the Positional and FromGeometry
     /// schemes build it still).
-    std::unique_ptr<topo::Solid> facetedAsMaster(std::string* reason) const;
+    /// At @p n facets round.
+    std::unique_ptr<topo::Solid> facetedAsMaster(int n, std::string* reason) const;
+    /// The exact primitive and master's faceted one at @p n facets round, each named for this
+    /// feature, a seam of the first after its first chord in the second.
+    model::ExactAndBridge exactAndFacets(int n, std::string* reason) const;
     /// The turn and move that stand it where it goes: its z axis turned onto the axis direction
     /// (the shortest turn, half round for -Z), then moved to the base point.
     math::Mat4 placement() const;
@@ -1140,8 +1172,8 @@ public:
     /// (the faceted copy; Phase 141).
     std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
                                          std::string* reason = nullptr) const override;
-    /// execute()'s faceted copy, and, where the build keeps it (BuildContext::keepExact),
-    /// exactBody() (null where its body is not exact).
+    /// execute()'s faceted copy and exactBody() (null where its body is not exact), whichever of
+    /// the two the build asks for (BuildContext).
     FeatureOutput executeWithExact(const BuildContext& context,
                                    std::unique_ptr<topo::Solid> inputSolid,
                                    std::string* reason = nullptr) const override;
@@ -1227,18 +1259,20 @@ struct BuildResult {
     /// feature (null if nothing before it made a solid), so the user sees
     /// what they had, not an empty viewport.
     std::unique_ptr<topo::Solid> solid;
-    /// The part's exact counterpart (stage 2), the part built exactly (stage
-    /// 3), beside `solid`, its faceted copy, which every feature, Boolean and
-    /// reader of ideal labels not yet converted works on: while every feature
-    /// that has made the part made a new body (or the first) and built it
+    /// The part built exactly (stages 2, 3 and 5), beside `solid`, its faceted
+    /// copy, which every feature and reader of ideal labels not yet converted
+    /// works on: while every feature that has made the part built its body
     /// exactly (FeatureOutput::exact: an imported body as read,
-    /// ImportedBodyFeature::exactBody; a Stable primitive), those exact bodies
-    /// gathered as `solid` gathers their facets, named as its facets' logical
-    /// faces and edges are, and meshed once for the display. Shared: a later
-    /// build reuses it while the exact part it was made from is as it was
-    /// (BuildOptions::previous). Null when the part has none by design (a
-    /// feature not built exactly, or any other feature or a Boolean after
-    /// one) or the build did not make one (BuildOptions::exactCounterpart).
+    /// ImportedBodyFeature::exactBody; a primitive, an extrusion, a revolve or
+    /// a hole under Stable naming), as a body of its own or joined to, cut
+    /// from or shared with the part by the exact Boolean
+    /// (model::exact::combine). Its bodies are gathered as `solid` gathers
+    /// their facets, named as its facets' logical faces and edges are, and
+    /// meshed once for the display. Shared: a later build reuses it while the
+    /// exact part it was made from is as it was (BuildOptions::previous). Null
+    /// when the part has none by design (a feature not built exactly, or one
+    /// that works on facets, such as a fillet) or the build did not make one
+    /// (BuildOptions::exactCounterpart).
     /// One that could not be had (an import not exact, a face that could not
     /// be meshed or measured, a volume other than its facets') holds no solid
     /// and says why. Document::exactSolid(), exactMesh() and exactNote() read
@@ -1249,8 +1283,8 @@ struct BuildResult {
     int failedFeatureIndex = -1;
     bool cancelled = false;  ///< stopped by BuildControl::cancel; no solid
     /// Built without the exact counterpart it would have had (BuildOptions::
-    /// exactCounterpart false, the part made of bodies built exactly alone): a
-    /// part to be built again before it is shown.
+    /// exactCounterpart false, every feature exact): a part to be built again
+    /// before it is shown.
     bool withoutExact = false;
     /// Where each sketch that follows a face was placed (Phase 157), by id:
     /// what a build of a copy (on a worker) gives the document it copied.
@@ -1366,9 +1400,12 @@ public:
 
 private:
     /// Apply the features before @p limit again, for the part as it stood
-    /// before a feature that failed. Null if cancelled or if nothing made a
-    /// solid.
-    std::unique_ptr<topo::Solid> replayUpTo(int limit, BuildControl* control) const;
+    /// before a feature that failed. With @p notCut, the part is cut into
+    /// facets after each as well, and where it cannot be, that feature and why
+    /// are put there and the part is as it stood before it. Empty if cancelled
+    /// or if nothing made a solid.
+    BuiltPart replayUpTo(int limit, BuildControl* control,
+                         std::optional<std::pair<int, std::string>>* notCut = nullptr) const;
     std::vector<std::unique_ptr<Feature>> m_features;
     int m_rollbackIndex = -1;
     uint64_t m_revision = 0;

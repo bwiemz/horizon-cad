@@ -433,7 +433,9 @@ std::optional<model::SheetMetalStrip> SheetMetalFeature::strip(std::string* why)
 
 std::unique_ptr<topo::Solid> SheetMetalFeature::execute(std::unique_ptr<topo::Solid> inputSolid,
                                                         std::string* reason) const {
-    return executeWithExact(BuildContext{}, std::move(inputSolid), reason).faceted;
+    BuildContext context;
+    context.form = BuildContext::Form::Facets;
+    return executeWithExact(context, std::move(inputSolid), reason).faceted;
 }
 
 model::FacetResolution SheetMetalFeature::facetResolution() const {
@@ -443,7 +445,7 @@ model::FacetResolution SheetMetalFeature::facetResolution() const {
     return resolution;
 }
 
-FeatureOutput SheetMetalFeature::executeWithExact(const BuildContext& /*context*/,
+FeatureOutput SheetMetalFeature::executeWithExact(const BuildContext& context,
                                                   std::unique_ptr<topo::Solid> /*inputSolid*/,
                                                   std::string* reason) const {
     // The flange alone; the tree combines it with the part as its operation
@@ -525,6 +527,11 @@ FeatureOutput SheetMetalFeature::executeWithExact(const BuildContext& /*context*
         face.topoId = topo::TopologyID::make(m_featureID, found->second);
     }
     model::nameEdgesLogically(*exact);
+    if (context.form == BuildContext::Form::Exact) {
+        out.exact = std::move(exact);
+        out.facets = [this](std::string* said) { return execute(nullptr, said); };
+        return out;
+    }
     // The faceted flange is master's own: its cross-section's polygon extruded as master's Stable
     // path built it, every bend in master's chords, its faces named after the sketch as the exact
     // flange's are (Ruling 28) and its edges as the bridge cut from the exact flange named them,
@@ -551,7 +558,7 @@ FeatureOutput SheetMetalFeature::executeWithExact(const BuildContext& /*context*
     model::nameEdgesLogically(*made);
     model::nameChordsAsTheBridge(*made, *exact);
     out.faceted = std::move(made);
-    out.exact = std::move(exact);
+    if (context.form == BuildContext::Form::Both) out.exact = std::move(exact);
     return out;
 }
 

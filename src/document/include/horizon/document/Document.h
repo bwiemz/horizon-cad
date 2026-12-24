@@ -169,9 +169,10 @@ public:
     topo::Solid* solid() { return m_solid.get(); }
 
     /// The part's exact counterpart from the last build (BuildResult::exact):
-    /// the part built exactly (its imported bodies as read, its primitives),
-    /// beside solid(), their faceted copy, while only bodies built exactly
-    /// have made the part. Null when it has none.
+    /// the part built exactly, beside solid(), its faceted copy, while every
+    /// feature that has made it is exact: its imported bodies as read, what it
+    /// is extruded and revolved from, and their joins, cuts and holes. Null
+    /// when it has none.
     const topo::Solid* exactSolid() const;
     /// exactSolid(), shared: for a reader on another thread (a measurement on
     /// a worker), which keeps it while the part is rebuilt or closed. It is
@@ -202,8 +203,8 @@ public:
     /// be meshed, or the two volumes that disagree), for a tooltip or a log;
     /// the kind is said apart (exactNoteKind). Empty with None.
     const std::string& exactNote() const;
-    /// The last counterpart a build made, shown or not (a feature after the
-    /// bodies built exactly hides it, and its undo shows it again): what the
+    /// The last counterpart a build made, shown or not (a feature that works
+    /// on facets hides it, and its undo shows it again): what the
     /// next build of this document, or of a copy of it, reuses while the exact
     /// part it was made from is the part's still (BuildOptions::previous).
     const std::shared_ptr<const ExactCounterpart>& exactCounterpart() const { return m_exactKept; }
@@ -238,7 +239,7 @@ public:
     /// Whether the model has not been built since the feature tree last
     /// changed. A build that failed counts: its partial solid and its failure
     /// stand until the tree changes, rather than being built again. One built
-    /// without the exact counterpart it would have (an imported part built
+    /// without the exact counterpart it would have (an exact part built
     /// for an assembly's component) is built again, with it, before it is
     /// shown.
     bool needsBuild() const {

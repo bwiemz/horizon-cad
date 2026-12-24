@@ -1,6 +1,7 @@
 add_library(hz_document STATIC
     src/Document.cpp
     src/CollaborationSession.cpp
+    src/BuiltPart.cpp
     src/FeatureTree.cpp
     src/ExactCounterpart.cpp
     src/SheetMetalFeature.cpp

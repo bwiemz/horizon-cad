@@ -298,12 +298,12 @@ TEST(ExactConstruction, AMixedPartsVoidStaysWithItsBody) {
     EXPECT_EQ(sizes, (std::multiset<std::size_t>{1u, 2u})) << "the void with the block";
 }
 
-// Review focus 5: a cut after a primitive and an import (two new bodies) drops the exact part, and
-// what it builds on their faceted copies is master's: the face count, the volume and every face's
-// name master's build gave the same document (recorded from 0fe10934, before primitives were
-// exact): the sphere's 16 rows of 32 facets less the two rows inside the slab (facets 224 to 287),
-// the cylinder's 32 and its caps, and the slab's caps and its one wall inside the part.
-TEST(ExactConstruction, ACutAfterItDropsTheExactPart) {
+// A cut after a primitive and an import (two new bodies) cuts each on its exact form (stage 5;
+// until then it dropped the exact part), and the part's facets are cut from what it makes. Each
+// facet the cut left whole has the name it had: those of the cylinder's half away from it. The
+// rest of the cylinder's, that it shortened, are numbered on from the copy's last; and the sphere's
+// two caps are two pieces of its face, each cut in rows of its own.
+TEST(ExactConstruction, ACutAfterItKeepsTheExactPart) {
     Document part;
     part.setType(DocumentType::Part);
     auto cylinder = imported(read(hz::step_text::externalStyleCylinder()), "cylinder.step");
@@ -321,24 +321,42 @@ TEST(ExactConstruction, ACutAfterItDropsTheExactPart) {
         "extrude_1/side:e" + std::to_string(slab->sketch()->entities()[3]->id());
     part.featureTree().addFeature(std::move(slab));
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    EXPECT_EQ(part.exactSolid(), nullptr);
-    EXPECT_FALSE(part.exactMesh());
-    EXPECT_TRUE(part.exactNote().empty()) << "none, by design: " << part.exactNote();
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    EXPECT_NE(part.exactMesh(), nullptr);
+    EXPECT_TRUE(part.exactNote().empty()) << part.exactNote();
+    // Three quarters of the cylinder, and the sphere's caps over z = 1 and under z = 0, each 1
+    // high.
+    const double cap = kPi * (3.0 * 1.5 - 1.0) / 3.0;
+    EXPECT_NEAR(volumeOf(*part.exactSolid()), 1.5 * kPi + 2.0 * cap, 1e-8);
+    EXPECT_EQ(part.exactSolid()->faceCount(), 9u);
+    EXPECT_EQ(part.exactSolid()->shellCount(), 3u);
 
     ASSERT_NE(part.solid(), nullptr);
-    EXPECT_EQ(part.solid()->faceCount(), 486u);
-    EXPECT_EQ(part.solid()->edges().size(), 996u);
     EXPECT_EQ(part.solid()->shellCount(), 3u);
+    // Each circle the slab cuts is a polygon in the circle itself; the Boolean of the facets cut
+    // the facets' own chords there, and gave less (11.877898820156553).
     const double masters = 11.877898820156553;
-    EXPECT_NEAR(volumeOf(*part.solid()), masters, masters * 1e-12);
+    EXPECT_GT(volumeOf(*part.solid()), masters);
+    EXPECT_LT(volumeOf(*part.solid()), volumeOf(*part.exactSolid()));
+    const std::set<std::string> names = faceNames(*part.solid());
     std::set<std::string> expected{"imported_1/face:1",         "imported_1/face:2",
                                    "extrude_1/cap_bottom",      "extrude_1/cap_top/piece:0",
                                    "extrude_1/cap_top/piece:1", wall};
-    for (int k = 0; k < 32; ++k) expected.insert("imported_1/face:0/facet:" + std::to_string(k));
-    for (int k = 0; k < 512; ++k) {
-        if (k < 224 || k >= 288) expected.insert("primitive_1/band/facet:" + std::to_string(k));
+    for (int k = 8; k < 24; ++k) expected.insert("imported_1/face:0/facet:" + std::to_string(k));
+    for (const std::string& name : expected) EXPECT_EQ(names.count(name), 1u) << name;
+    std::set<std::string> logical;
+    for (const std::string& name : names) {
+        logical.insert(hz::model::logicalFace(name));
+        if (expected.count(name) != 0) continue;
+        const std::size_t at = name.find("/facet:");
+        ASSERT_NE(at, std::string::npos) << name;
+        if (name.rfind("imported_1/", 0) == 0) {
+            EXPECT_GE(std::stoi(name.substr(at + 7)), 32) << name;
+        } else {
+            EXPECT_EQ(name.rfind("primitive_1/band/piece:", 0), 0u) << name;
+        }
     }
-    EXPECT_EQ(faceNames(*part.solid()), expected);
+    EXPECT_EQ(logical, faceNames(*part.exactSolid()));
 }
 
 // Decision 1b: a primitive whose exact build fails fails, saying why; it is never built by
@@ -871,9 +889,10 @@ std::unique_ptr<PrimitiveFeature> boxToDrill() {
 
 // Holes are exact tools (stage 3): each type's half-section turned exactly, its surfaces named for
 // what they are (`top`, `wall`, `bottom`, `bore`, `boreFloor`, `sink`), the exact tool valid and
-// measuring its closed form, the tool it cuts its bridge copy with master's counts (65, 98 and 97
-// faces). A hole stays a Cut, so the drilled part is faceted, as on master, and is master's: its
-// counts and volume recorded at 9314271e, before the hole's tool was exact.
+// measuring its closed form, its faceted copy with master's counts (65, 98 and 97 faces). The
+// drilled part is exact (stage 5), and its facets are the box's and the tool's: the plate's top is
+// one face with a hole in it, where the Boolean of the facets left two pieces (71, 105 and 103
+// faces, recorded at 9314271e), and encloses what it did.
 TEST(ExactConstruction, EachHoleToolIsExact) {
     // The tool runs from a lead above the face (2% of the depth, and a micrometre) to the depth,
     // and on to its point: a cone of 118 degrees.
@@ -887,7 +906,7 @@ TEST(ExactConstruction, EachHoleToolIsExact) {
         double toolVolume;
         std::set<std::string> faces;
         std::size_t toolFaces, toolEdges, toolVertices;
-        std::size_t faces2, edges2, vertices2;
+        double drilled;  ///< what the hole takes out of the box, exactly
         double partVolume;
     };
     const std::vector<Case> cases = {
@@ -897,9 +916,7 @@ TEST(ExactConstruction, EachHoleToolIsExact) {
          65,
          128,
          65,
-         71,
-         144,
-         75,
+         kPi * r * r * 6.0 + point,
          3873.1772991525818},
         {"counterbore",
          kPi * 4.5 * 4.5 * (3.0 + lead) + kPi * r * r * 3.0 + point,
@@ -907,9 +924,7 @@ TEST(ExactConstruction, EachHoleToolIsExact) {
          98,
          224,
          129,
-         105,
-         242,
-         139,
+         kPi * 4.5 * 4.5 * 3.0 + kPi * r * r * 3.0 + point,
          3742.0766027577433},
         {"countersink",
          kPi * (2.5 + lead) * (sinkTop * sinkTop + sinkTop * r + r * r) / 3.0 + kPi * r * r * 3.5 +
@@ -918,9 +933,7 @@ TEST(ExactConstruction, EachHoleToolIsExact) {
          97,
          192,
          97,
-         103,
-         208,
-         107,
+         kPi * 2.5 * (5.0 * 5.0 + 5.0 * r + r * r) / 3.0 + kPi * r * r * 3.5 + point,
          3808.1471918138723}};
     for (std::size_t type = 0; type < cases.size(); ++type) {
         const Case& c = cases[type];
@@ -952,11 +965,14 @@ TEST(ExactConstruction, EachHoleToolIsExact) {
         part.featureTree().addFeature(boxToDrill());
         part.featureTree().addFeature(holeOf(static_cast<int>(type)));
         ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-        EXPECT_EQ(part.exactSolid(), nullptr) << "a cut drops the exact part";
+        ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+        EXPECT_NEAR(volumeOf(*part.exactSolid()), 4000.0 - c.drilled, 4000.0 * 1e-9);
+        // The box's six faces and the hole's but its mouth's.
+        EXPECT_EQ(part.exactSolid()->faceCount(), 6 + c.faces.size() - 1);
         ASSERT_NE(part.solid(), nullptr);
-        EXPECT_EQ(part.solid()->faceCount(), c.faces2);
-        EXPECT_EQ(part.solid()->edges().size(), c.edges2);
-        EXPECT_EQ(part.solid()->vertices().size(), c.vertices2);
+        EXPECT_EQ(part.solid()->faceCount(), 6 + c.toolFaces - 1);
+        EXPECT_EQ(part.solid()->edges().size(), 12 + c.toolEdges);
+        EXPECT_EQ(part.solid()->vertices().size(), 8 + c.toolVertices);
         EXPECT_NEAR(volumeOf(*part.solid()), c.partVolume, c.partVolume * 1e-9);
     }
 }

@@ -13,7 +13,11 @@
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftPolyline.h"
 #include "horizon/drafting/SketchPlane.h"
+#include "horizon/geometry/Frame.h"
+#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/modeling/EdgeProjection.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/PrimitiveFactory.h"
@@ -156,4 +160,70 @@ TEST(EdgeProjectionTest, AnArcRunsCounterclockwiseFromItsStart) {
     EXPECT_NEAR(sweep, std::numbers::pi, 1e-9) << "half a turn, not the other half";
     const double middle = flipped->startAngle() + sweep / 2.0;
     EXPECT_NEAR(flipped->center().y + flipped->radius() * std::sin(middle), -5.0, 1e-9);
+}
+
+// The edges of exact bodies: a rim is its own circle, whatever its facets; seen at a slant a
+// polyline of 32 to the turn through points of it, as its facets' was; and one between faces
+// another took in, flush with it, is found by the name it had.
+TEST(EdgeProjectionTest, AnExactRimIsItsOwnCircle) {
+    namespace exact = hz::model::exact;
+    using hz::model::BooleanType;
+    const auto named = [](std::unique_ptr<hz::topo::Solid> solid, const std::string& feature) {
+        hz::model::scopeToFeature(*solid, feature);
+        hz::model::nameEdgesLogically(*solid);
+        return solid;
+    };
+    const auto at = [](double x, double y, double z) {
+        return hz::geo::Frame::fromAxis(Vec3(x, y, z), Vec3::UnitZ, Vec3::UnitX);
+    };
+    const auto rimAt = [](const hz::topo::Solid& solid, double z) {
+        for (const auto& edge : solid.edges()) {
+            if (edge.exactCurve && edge.exactCurve->kind() == hz::geo::CurveKind::Circle &&
+                std::abs(edge.halfEdge->origin->point.z - z) < 1e-9) {
+                return hz::model::wholeEdgeName(edge.topoId.tag());
+            }
+        }
+        return std::string();
+    };
+    const auto plate = named(exact::makeBlock({0, 0, 0}, {40, 30, 10}), "plate");
+    const auto bored = exact::combine(
+        *plate, *named(exact::makeCylinder(at(12, 9, -1), 4.5, 12), "bore"), BooleanType::Subtract);
+    ASSERT_EQ(bored.bodies.size(), 1U) << bored.reason;
+    const std::vector<const hz::topo::Solid*> part{bored.bodies[0].get()};
+    const std::string rim = rimAt(*part[0], 10);
+    ASSERT_FALSE(rim.empty());
+    std::string why;
+    const auto drawn = std::dynamic_pointer_cast<hz::draft::DraftCircle>(
+        projectEdge(part, rim, SketchPlane(), &why));
+    ASSERT_NE(drawn, nullptr) << why;
+    expectNear(drawn->center(), {12, 9}, "the bore's own centre");
+    EXPECT_NEAR(drawn->radius(), 4.5, 1e-12);
+
+    const SketchPlane slanted(Vec3(0, 0, 0), Vec3(0, 0.6, 0.8), Vec3(1, 0, 0));
+    const auto seen =
+        std::dynamic_pointer_cast<hz::draft::DraftPolyline>(projectEdge(part, rim, slanted, &why));
+    ASSERT_NE(seen, nullptr) << why;
+    EXPECT_TRUE(seen->closed());
+    EXPECT_EQ(seen->points().size(), 32U);
+    for (const Vec2& p : seen->points()) {
+        const Vec3 on = slanted.localToWorld(p);
+        // Back along the plane's normal to z = 10.
+        const Vec3 there = on + Vec3(0, 0.6, 0.8) * ((10.0 - on.z) / 0.8);
+        EXPECT_NEAR(std::hypot(there.x - 12.0, there.y - 9.0), 4.5, 1e-9);
+    }
+
+    // A boss set on the plate, flush with a block beside it: its foot's name is its own still.
+    const auto joined = exact::combine(
+        *plate, *named(exact::makeCylinder(at(28, 15, 10), 5, 6), "boss"), BooleanType::Union);
+    ASSERT_EQ(joined.bodies.size(), 1U) << joined.reason;
+    const auto beside = named(exact::makeBlock({40, 0, 0}, {60, 30, 10}), "beside");
+    const auto both = exact::combine(*beside, *joined.bodies[0], BooleanType::Union);
+    ASSERT_EQ(both.bodies.size(), 1U) << both.reason;
+    const std::string foot = rimAt(*joined.bodies[0], 10);
+    ASSERT_NE(foot.find("plate/"), std::string::npos) << foot;
+    const auto footDrawn = std::dynamic_pointer_cast<hz::draft::DraftCircle>(
+        projectEdge({both.bodies[0].get()}, foot, SketchPlane(), &why));
+    ASSERT_NE(footDrawn, nullptr) << foot << ": " << why;
+    expectNear(footDrawn->center(), {28, 15}, "the boss's foot");
+    EXPECT_NEAR(footDrawn->radius(), 5.0, 1e-12);
 }

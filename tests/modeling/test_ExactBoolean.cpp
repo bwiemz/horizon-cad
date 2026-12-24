@@ -1007,4 +1007,75 @@ TEST(ExactBoolean, ASlitBothFacesHaveIsRefused) {
         << classified().problem;
 }
 
+// How far a body reaches along any direction, its curved faces' own reach and not their corners'.
+TEST(ExactBoolean, HowFarABodyReaches) {
+    const Vec3 up(0, 0, 1);
+    const Vec3 slant = Vec3(1, 2, -2) / 3.0;
+    struct Case {
+        const char* what;
+        SolidPtr solid;
+        Vec3 along;
+        double least, most;
+    };
+    const double tilt = std::sqrt(1.0 - 4.0 / 9.0);  // of a disc square to z, along slant
+    std::vector<Case> cases;
+    cases.push_back({"a block", block({1, 2, 3}, {4, 6, 8}), up, 3, 8});
+    cases.push_back({"a block, slanted", block({0, 0, 0}, {3, 3, 3}), slant, -2, 3});
+    cases.push_back({"a ball", exact::makeSphere(frameAt({3, 0, 0}), 2), slant, -1, 3});
+    cases.push_back({"a pin", pin({0, 0, 0}, 3, 9), slant, -6 - 3 * tilt, 3 * tilt});
+    cases.push_back(
+        {"a ring", exact::makeTorus(frameAt({0, 0, 0}), 5, 1), slant, -5 * tilt - 1, 5 * tilt + 1});
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        const auto reach = exact::reachAlong(*c.solid, c.along);
+        if (!reach) {
+            ADD_FAILURE() << "no reach";
+            continue;
+        }
+        // It may say a little more than there is, never less.
+        EXPECT_LE(reach->first, c.least + 1e-9);
+        EXPECT_GE(reach->second, c.most - 1e-9);
+        EXPECT_NEAR(reach->first, c.least, 1e-3);
+        EXPECT_NEAR(reach->second, c.most, 1e-3);
+    }
+}
+
+// Two bodies cut by one tool, each on its own: what the tool leaves in both, and a face that both
+// have a piece of, go by one name until they are told apart, in the bodies' order.
+TEST(ExactBoolean, BodiesCutOnTheirOwnAreNamedApart) {
+    const SolidPtr left = renamed(block({0, 0, 0}, {10, 10, 10}), "left");
+    const SolidPtr right = renamed(block({20, 0, 0}, {30, 10, 10}), "right");
+    const SolidPtr bar = renamed(rod({-1, 5, 5}, {31, 5, 5}, 2, {0, 1, 0}), "bar");
+    BooleanResult one = exact::combine(*left, *bar, kCut);
+    BooleanResult two = exact::combine(*right, *bar, kCut);
+    ASSERT_EQ(one.bodies.size(), 1U) << one.reason;
+    ASSERT_EQ(two.bodies.size(), 1U) << two.reason;
+    const auto namesIn = [](const hz::topo::Solid& body) {
+        std::multiset<std::string> names;
+        for (const auto& face : body.faces()) names.insert(face.topoId.tag());
+        for (const auto& edge : body.edges()) names.insert(edge.topoId.tag());
+        return names;
+    };
+    const auto before = namesIn(*one.bodies[0]);
+    ASSERT_EQ(before.count("bar/side"), 1U);
+    ASSERT_EQ(namesIn(*two.bodies[0]).count("bar/side"), 1U);
+    exact::nameApart({one.bodies[0].get(), two.bodies[0].get()});
+    std::multiset<std::string> all = namesIn(*one.bodies[0]);
+    EXPECT_EQ(all.count("bar/side/piece:0"), 1U);
+    EXPECT_EQ(namesIn(*two.bodies[0]).count("bar/side/piece:1"), 1U);
+    EXPECT_EQ(all.count("left/x0"), before.count("left/x0")) << "its own keep their names";
+    all.merge(namesIn(*two.bodies[0]));
+    for (const std::string& name : all) EXPECT_EQ(all.count(name), 1U) << name;
+
+    // Gathered, they are one solid of two bodies, named as they are.
+    const SolidPtr both = exact::gather(
+        std::vector<const hz::topo::Solid*>{one.bodies[0].get(), two.bodies[0].get()});
+    ASSERT_NE(both, nullptr);
+    EXPECT_EQ(both->shellCount(), 2U);
+    EXPECT_EQ(namesIn(*both), all);
+    EXPECT_NEAR(measure(*both).volume, 2000 - 80 * kPi, 1e-9);
+    EXPECT_TRUE(exact::gather(std::vector<const hz::topo::Solid*>{}) == nullptr ||
+                exact::gather(std::vector<const hz::topo::Solid*>{})->faceCount() == 0);
+}
+
 }  // namespace

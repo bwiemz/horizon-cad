@@ -13,6 +13,7 @@
 #include "MeshEdgeSampler.h"
 #include "horizon/geometry/Triangulate2D.h"
 #include "horizon/geometry/curves/Curve2D.h"
+#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
@@ -258,7 +259,48 @@ private:
             b.segment.push_back(std::move(segment));
             b.pole.push_back(std::move(pole));
         }
+        if (wires.size() > 1) joinTouching(s, b);
         return {};
+    }
+
+    /// Where two loops touch, each comes to the one point by curves of its own, a hair apart in
+    /// (u, v): makes them one place there, the first's, which the triangulation then takes for
+    /// one point.
+    void joinTouching(const geo::Surface& s, Boundary& b) const {
+        const auto hashOf = [](const Vec3& p) {
+            std::size_t h = 0;
+            for (const double c : {p.x, p.y, p.z}) {
+                h = h * 1000003U + std::hash<double>{}(c + 0.0);  // -0.0 is 0.0
+            }
+            return h;
+        };
+        std::unordered_multimap<std::size_t, std::pair<std::size_t, std::size_t>> corners;
+        for (std::size_t l = 0; l < b.uv.size(); ++l) {
+            for (std::size_t i = 0; i < b.uv[l].size(); ++i) {
+                // An edge's end: another edge's segment, or a closed one's first again.
+                const Segment& here = b.segment[l][i];
+                const Segment& before = b.segment[l][(i + b.uv[l].size() - 1) % b.uv[l].size()];
+                const auto step = here.second > before.second ? here.second - before.second
+                                                              : before.second - here.second;
+                if (b.pole[l][i] != kNoPole || (here.first == before.first && step == 1)) continue;
+                const Vec3& p = b.xyz[l][i];
+                const std::size_t h = hashOf(p);
+                const auto [from, to] = corners.equal_range(h);
+                for (auto at = from; at != to; ++at) {
+                    const auto [other, j] = at->second;
+                    const Vec3& q = b.xyz[other][j];
+                    if (other == l || p.x != q.x || p.y != q.y || p.z != q.z) continue;
+                    // Not a seam's other side, a period away.
+                    const Vec2 between = (b.uv[l][i] + b.uv[other][j]) * 0.5;
+                    if ((s.evaluate(between.x, between.y) - p).length() > opt_.chordTolerance) {
+                        continue;
+                    }
+                    b.uv[l][i] = b.uv[other][j];
+                    break;
+                }
+                corners.emplace(h, std::pair(l, i));
+            }
+        }
     }
 
     /// Interior points (in w) on a grid of the spacing over [lo, hi], without those within
@@ -389,6 +431,18 @@ private:
     /// meshSolid then meshes the face again from its grid.
     std::string triangulate(const Face& f, const Boundary& b, FaceMesh& out,
                             std::vector<Segment>& halve) const {
+        // A sliver between two edges, each within the tolerance of its chord, has nothing between
+        // them: its curves are cut until it does.
+        for (std::size_t l = 0; l < b.uv.size(); ++l) {
+            if (b.uv[l].size() > 2) continue;
+            for (const Segment& segment : b.segment[l]) {
+                if (segment.first != nullptr && segment.first->exactCurve &&
+                    segment.first->exactCurve->kind() != geo::CurveKind::Line) {
+                    halve.push_back(segment);
+                }
+            }
+        }
+        if (!halve.empty()) return "a loop of the face has fewer than three points";
         const geo::Surface& s = *f.exactSurface;
         const Plan* planned = edges_.plan(&f);
         if (planned == nullptr) return "the face's grid was not planned";
@@ -414,7 +468,10 @@ private:
         const std::size_t boundaryCount = uvs.size();
         geo::RegionTriangulation region(loopsW[0], holesW, interior);
         const geo::Triangulation2D& t = region.result();
-        if (!t.problem.empty()) return "the face's (u, v) region: " + t.problem;
+        if (!t.problem.empty()) {
+            partChords(s, b, t, halve);
+            return "the face's (u, v) region: " + t.problem;
+        }
         for (std::size_t i = 0; i < boundaryCount; ++i) {
             const Vec3& a = xyzs[i];
             const Vec3& c = xyzs[t.boundaryVertex[i]];
@@ -585,7 +642,7 @@ private:
                     added.push_back((t.points[a] + t.points[c]) * 0.5);
                 }
             }
-            if (!halve.empty()) return "the face's boundary is to be halved";
+            if (!halve.empty()) return "halving the face's boundary did not meet the angle";
             if (added.empty()) {
                 emit(f, t, same, first, uv, xyz, out);
                 return {};
@@ -594,6 +651,46 @@ private:
             // A point the triangulation refuses (on a boundary segment, or on a point) is dropped,
             // as before; a round that keeps none has stalled.
             for (const Vec2& p : added) region.insert(p);
+        }
+    }
+
+    /// The boundary segments to halve where the chords of @p b cross though their curves do not,
+    /// as @p t found them, into @p halve: those that cut into the region, as a round rim's do
+    /// beside a bore near it. The bore's own are clear of it, and nearer the rim the finer they
+    /// are. None where no chord does, or the curve is within the model's resolution of it.
+    void partChords(const geo::Surface& s, const Boundary& b, const geo::Triangulation2D& t,
+                    std::vector<Segment>& halve) const {
+        const double floor = edges_.tolerance().linear;
+        const auto cutsIn = [&](std::size_t index) {
+            std::size_t l = 0;
+            while (index >= b.uv[l].size()) index -= b.uv[l++].size();
+            const std::vector<Vec2>& loop = b.uv[l];
+            const std::size_t next = (index + 1) % loop.size();
+            const Segment& segment = b.segment[l][index];
+            if (segment.first == nullptr || !segment.first->exactCurve) return;
+            // Whether the curve between has the chord on the region's side of it, as (u, v) has
+            // both: judged by the loop's own area, whichever way the face runs.
+            double area = 0.0;
+            for (std::size_t k = 0; k < loop.size(); ++k) {
+                area += (loop[k] - loop[0]).cross(loop[(k + 1) % loop.size()] - loop[0]);
+            }
+            const std::vector<double>& cut = edges_.samples(segment.first)->t;
+            const Vec3 middle = segment.first->exactCurve->evaluate(
+                0.5 * (cut[segment.second] + cut[segment.second + 1]));
+            const Vec2 chord = (loop[index] + loop[next]) * 0.5;
+            const Vec2 along = loop[next] - loop[index];
+            const auto at = s.derivatives(chord.x, chord.y);
+            const Vec3 left = at.du * -along.y + at.dv * along.x;
+            const double length = left.length();
+            if (!(length > 0.0)) return;
+            const double stray = (middle - at.point).dot(left) / length;
+            if (!(std::fabs(stray) > floor)) return;
+            const bool regionLeft = (area > 0.0) == (l == 0);
+            if ((stray > 0.0) != regionLeft) halve.push_back(segment);
+        };
+        for (const auto& [one, other] : t.crossings) {
+            cutsIn(one);
+            cutsIn(other);
         }
     }
 
@@ -679,27 +776,17 @@ std::vector<FaceMesh> meshFaces(const topo::Solid& solid, const MeshOptions& opt
     std::unordered_set<const Face*> todo(faces.begin(), faces.end());
     for (int round = 0;; ++round) {
         std::vector<detail::Segment> halve;
-        std::unordered_set<const Face*> asking;
         for (std::size_t i = 0; i < faces.size(); ++i) {
             if (todo.count(faces[i]) == 0) continue;
             if (cancelled()) return stopped();
             std::vector<detail::Segment> segments;
             out[i] = mesher.meshFace(*faces[i], segments);
             if (!segments.empty()) {
-                asking.insert(faces[i]);
                 halve.insert(halve.end(), segments.begin(), segments.end());
             }
         }
         if (halve.empty()) break;
-        if (round == kBoundaryRounds) {
-            for (std::size_t i = 0; i < faces.size(); ++i) {
-                if (asking.count(faces[i]) != 0) {
-                    out[i] = FaceMesh{
-                        faces[i], {}, {}, {}, "halving the face's boundary did not meet the angle"};
-                }
-            }
-            break;
-        }
+        if (round == kBoundaryRounds) break;  // each face still asking says why
         const std::vector<const Face*> changed = edges.halveSegments(halve);
         todo = std::unordered_set<const Face*>(changed.begin(), changed.end());
     }

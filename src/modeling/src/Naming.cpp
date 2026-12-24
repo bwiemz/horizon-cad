@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/math/BoundingBox.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -725,16 +726,24 @@ void nameAsTheirFeatures(topo::Solid& facets, const topo::Solid& exact,
         if (theirs.empty()) continue;
         std::vector<math::Vec3> points;
         double reach = 0.0;
+        math::BoundingBox box;
         for (const auto& v : copy->vertices()) {
             if (!v.alive) continue;
             points.push_back(v.point);
             reach = std::max(reach, v.point.length());
+            box.expand(v.point);
         }
         const double within = 1e-9 * std::max(reach, 1e-300);
         const PointIndex index(points, within);
+        // An import's own copy is cut along its splines' parameters, a little off where its exact
+        // form is cut (2.5e-6 of a cylinder's radius): a corner that near one of the copy's is it,
+        // while the facet is a thousand times larger.
+        const double loosely = box.isValid() ? 1e-5 * (box.max() - box.min()).length() : 0.0;
+        const PointIndex nearby(points, std::max(loosely, within));
+        constexpr double kOfTheFacet = 1e-3;
         using Corners = std::pair<std::string, std::vector<std::size_t>>;
-        const auto placed = [&index, within](const std::string& group,
-                                             const std::vector<const topo::Vertex*>& corners) {
+        const auto placed = [&](const std::string& group,
+                                const std::vector<const topo::Vertex*>& corners) {
             std::optional<Corners> out(std::in_place, group, std::vector<std::size_t>());
             const std::size_t n = corners.size();
             for (std::size_t k = 0; k < n; ++k) {
@@ -743,9 +752,15 @@ void nameAsTheirFeatures(topo::Solid& facets, const topo::Solid& exact,
                     out->second.push_back(*found);
                     continue;
                 }
-                // One on a side of a facet, that the facet beside it has since, is no corner of it.
                 const math::Vec3 before = p - corners[(k + n - 1) % n]->point;
                 const math::Vec3 after = corners[(k + 1) % n]->point - p;
+                const auto near = nearby.find(p);
+                if (near && (points[*near] - p).length() <=
+                                kOfTheFacet * std::min(before.length(), after.length())) {
+                    out->second.push_back(*near);
+                    continue;
+                }
+                // One on a side of a facet, that the facet beside it has since, is no corner of it.
                 if (n < 4 || !(before.dot(after) > 0.0) ||
                     before.cross(after).length() > within * (before + after).length()) {
                     return std::optional<Corners>();
@@ -1076,6 +1091,39 @@ void nameAsMastersNamed(topo::Solid& own, topo::Solid& exact) {
         if (e.alive && e.topoId.isValid() && isSeam(e)) exactNames.insert(e.topoId.tag());
     }
     keepExactNamesTheirs(own, exactNames, chords);
+}
+
+void nameSeamsAs(topo::Solid& facets, topo::Solid& exact, const topo::Solid& named) {
+    if (exact.edges().size() != named.edges().size()) return;
+    std::map<std::string, std::string> given;  // what each is named now, and shall be
+    std::set<std::string> taken;
+    auto other = named.edges().begin();
+    for (auto& edge : exact.edges()) {
+        const topo::TopologyID& name = (other++)->topoId;
+        if (edge.topoId == name || !edge.topoId.isValid() || !name.isValid()) continue;
+        given.emplace(edge.topoId.tag(), name.tag());
+        taken.insert(name.tag());
+        edge.topoId = name;
+    }
+    if (given.empty()) return;
+    // The names left free, for the lines of the facets whose own are taken.
+    std::vector<std::string> left;
+    for (const auto& [from, to] : given) {
+        if (taken.count(from) == 0) left.push_back(from);
+    }
+    auto next = left.begin();
+    for (const std::string& name : taken) {
+        if (given.count(name) == 0 && next != left.end()) given.emplace(name, *next++);
+    }
+    for (auto& edge : facets.edges()) {
+        if (!edge.topoId.isValid()) continue;
+        const std::string& tag = edge.topoId.tag();
+        const std::size_t chord = tag.rfind("/chord:");
+        const auto found = given.find(tag.substr(0, chord));
+        if (found == given.end()) continue;
+        edge.topoId = topo::TopologyID::fromTag(
+            chord == std::string::npos ? found->second : found->second + tag.substr(chord));
+    }
 }
 
 void nameChordsAsTheBridge(topo::Solid& own, const topo::Solid& exact) {

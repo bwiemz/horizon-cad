@@ -29,6 +29,7 @@
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/Shell.h"
+#include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 
@@ -498,4 +499,46 @@ TEST(FacetExact, EdgesThatTouchAreCutAbreast) {
             }
         }
     }
+}
+
+// A pocket at a round rim: at 32 chords to the turn the side's facets cut across it below the top
+// where the two touch (a hair apart, the top's own facets already ask for a finer rim). Asked to
+// keep them apart, only the faces whose facets run through the material are cut finer.
+TEST(FacetExact, APocketAtARimIsNotCutAcross) {
+    const SolidPtr disc = renamed(rod({0, 0, 0}, {0, 0, 10}, 100.0, {1, 0, 0}), "disc");
+    for (const double wall : {0.3, 0.01, 0.0}) {
+        SCOPED_TRACE(wall);
+        const double out = 95.0 - wall;
+        const Vec3 at(out * 0.6, out * 0.8, 0);
+        const SolidPtr bored = made(
+            disc, renamed(rod(at + Vec3(0, 0, 5), at + Vec3(0, 0, 11), 5.0, {1, 0, 0}), "bore"),
+            BooleanType::Subtract);
+        ASSERT_NE(bored, nullptr);
+        FacetPlan plan;
+        const auto across = model::facetExact(*bored, plan);
+        ASSERT_NE(across.solid, nullptr) << across.error;
+        EXPECT_EQ(topo::GeometryValidator::isGeometricallyValid(*across.solid), wall > 0.0);
+
+        plan.apart = true;
+        const auto cut = model::facetExact(*bored, plan);
+        ASSERT_NE(cut.solid, nullptr) << cut.error;
+        expectCut(*cut.solid, *bored);
+        EXPECT_TRUE(topo::GeometryValidator::isGeometricallyValid(*cut.solid))
+            << topo::GeometryValidator::report(*cut.solid);
+        const double volume = measure(*bored).volume;
+        EXPECT_NEAR(volumeOf(*cut.solid), volume, 0.007 * volume);
+        EXPECT_LT(cut.solid->faceCount(), 2000U);
+    }
+    // Where none cross, they are what they were.
+    const SolidPtr bored = made(disc, renamed(rod({0, 0, -1}, {0, 0, 11}, 5.0, {1, 0, 0}), "bore"),
+                                BooleanType::Subtract);
+    ASSERT_NE(bored, nullptr);
+    FacetPlan plan;
+    const auto before = model::facetExact(*bored, plan);
+    plan.apart = true;
+    const auto after = model::facetExact(*bored, plan);
+    ASSERT_NE(before.solid, nullptr) << before.error;
+    ASSERT_NE(after.solid, nullptr) << after.error;
+    EXPECT_EQ(before.solid->faceCount(), after.solid->faceCount());
+    EXPECT_EQ(before.solid->vertexCount(), after.solid->vertexCount());
 }

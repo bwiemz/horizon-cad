@@ -6,6 +6,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -99,6 +100,17 @@ bool segmentsCross(const P2& a, const P2& b, const P2& c, const P2& d) {
     const double d4 = cross2(a, b, d);
     return ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) &&
            ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0));
+}
+
+/// Whether @p p lies on the segment ab between its ends, to within a billionth of its length.
+bool onSegment(const P2& p, const P2& a, const P2& b) {
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double length2 = dx * dx + dy * dy;
+    const double along = (p.x - a.x) * dx + (p.y - a.y) * dy;
+    constexpr double kNear = 1e-9;
+    return along > kNear * length2 && along < (1.0 - kNear) * length2 &&
+           std::abs(cross2(a, b, p)) <= kNear * length2;
 }
 
 /// Twice the signed area of a 2D loop: positive when counterclockwise.
@@ -200,10 +212,25 @@ std::vector<Vec3> BoundaryMesh::keyholePolygon(const std::vector<Vec3>& outer,
         return false;
     };
 
+    // Whether it passes through a corner of any: crossing no edge there, it
+    // could run on through a hole, in at one corner and out at another.
+    const auto throughCorner = [&](const P2& a, const P2& b, size_t from) {
+        const auto of = [&](const std::vector<P2>& loop) {
+            return std::any_of(loop.begin(), loop.end(),
+                               [&](const P2& p) { return onSegment(p, a, b); });
+        };
+        if (of(poly2)) return true;
+        for (size_t k = from; k < pending.size(); ++k) {
+            if (of(pending[k].pts2)) return true;
+        }
+        return false;
+    };
+
     for (size_t k = 0; k < pending.size(); ++k) {
         const Hole& hole = pending[k];
         // The hole's rightmost point, bridged to the nearest point of the
-        // polygon the bridge reaches without crossing anything.
+        // polygon the bridge reaches without crossing anything, or passing
+        // through a corner while there is another.
         size_t h = 0;
         for (size_t i = 1; i < hole.pts2.size(); ++i) {
             if (hole.pts2[i].x > hole.pts2[h].x) h = i;
@@ -211,11 +238,12 @@ std::vector<Vec3> BoundaryMesh::keyholePolygon(const std::vector<Vec3>& outer,
         const P2& hp = hole.pts2[h];
         size_t best = poly2.size();
         double bestDist = 0.0;
+        bool bestThrough = false;
         for (size_t i = 0; i < poly2.size(); ++i) {
             const double dx = poly2[i].x - hp.x;
             const double dy = poly2[i].y - hp.y;
             const double dist = dx * dx + dy * dy;
-            if (best != poly2.size() && dist >= bestDist) continue;
+            if (best != poly2.size() && !bestThrough && dist >= bestDist) continue;
             if (blocked(hp, poly2[i], k)) continue;
             // The bridge must leave the polygon's vertex into its inside:
             // between the edges that meet there.
@@ -226,8 +254,14 @@ std::vector<Vec3> BoundaryMesh::keyholePolygon(const std::vector<Vec3>& outer,
             const bool leftOfPrev = cross2(prev, poly2[i], hp) > 0.0;
             const bool leftOfNext = cross2(poly2[i], next, hp) > 0.0;
             if (convex ? !(leftOfPrev && leftOfNext) : !(leftOfPrev || leftOfNext)) continue;
+            const bool through = throughCorner(hp, poly2[i], k);
+            if (best != poly2.size() &&
+                std::tie(through, dist) >= std::tie(bestThrough, bestDist)) {
+                continue;
+            }
             best = i;
             bestDist = dist;
+            bestThrough = through;
         }
         if (best == poly2.size()) continue;  // unreachable: left out
 

@@ -19,6 +19,24 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Joins, cuts and holes are exact.** A part built from sketches, primitives
+  and STEP bodies stays exact through Join, Cut, Keep the intersection and
+  every kind of hole. A bore is one round face, not a ring of flats: it looks
+  round, the part's volume is the true one, its rim projects into a sketch as
+  a real circle, and STEP gets a cylinder. A face cut by a hole stays one
+  face, and the flush faces of two joined bodies become one. How many segments
+  a feature has no longer changes the part, or how long a cut takes. When a
+  cut, a join or a hole cannot be made, its feature says why. A fillet,
+  chamfer, shell or draft still works on flat facets, and so does what follows
+  it.
+- **Bosses, bores and pockets at the very edge.** One that just touches a side
+  of its face or the rim of a round part, or leaves a wall thinner than its
+  facets are deep, is now built, shown and exported right. Such a thin wall
+  could come out with a slit in it.
+- **A hole on a plate's diagonal is not filled in.** In a plate extruded with
+  holes in its sketch, a hole whose corners line up with the plate's could be
+  closed when the next feature read the plate, and the cut after it gave a
+  broken part.
 - **Round parts from STEP files written with few decimals.** Many programs
   write six decimals or fewer, which puts the end of a ball's seam a hair
   beside its pole, and a cone's a hair beside its tip. A ball, a dome or a

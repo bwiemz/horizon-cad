@@ -113,7 +113,8 @@ public:
     /// (model::nameEdgesLogically). Its vertices are where master's faceted revolve put each
     /// loop's corners, at u = 0 and turned by the angle; where the sketch's curves miss a corner
     /// (by no more than the profile's join tolerance), its vertices and the rim it traces carry
-    /// the gap as their tolerance.
+    /// the gap as their tolerance. Its names are exactAndBridge().exact's: a seam is numbered as
+    /// master numbered it at the default fineness, whatever its facets' is.
     ///
     /// @return nullptr, with @p reason, where master refuses the profile, the angle or the axis
     ///         (in master's words, as Revolve::execute gives them), or with "could not be built
@@ -135,7 +136,8 @@ public:
     ///   edges in master's order, so a Boolean after it numbers what it makes as on master;
     ///   through part of a turn a flat face is master's quads. The exact solid's seams are named
     ///   after master's edge at their first chord, which keeps master's name, the chords after it
-    ///   `<seam>/chord:<k>` (model::nameAsMastersNamed; Rulings 18 and 51).
+    ///   `<seam>/chord:<k>` (model::nameAsMastersNamed; Rulings 18 and 51), as at the default
+    ///   fineness (model::nameSeamsAs).
     /// - A profile of several loops was master's Booleans: the exact faces cut into facets
     ///   (model::facetExact at {segments, chordTolerance} and @p segments round the axis, master's
     ///   one count for every rim and face turned about it, at master's angles,

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -10,6 +11,10 @@
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftPolyline.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/math/BoundingBox.h"
+#include "horizon/math/Constants.h"
+#include "horizon/math/ModelTolerance.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Naming.h"
 
@@ -38,53 +43,242 @@ std::optional<Vec2> circumcentre(const Vec2& a, const Vec2& b, const Vec2& c) {
                 (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d);
 }
 
-/// The chords' ends in order, end to end: from an end of the chain, or, for
-/// one that closes, round from anywhere (and back to where it began).
+/// The pieces of an edge, by their two ends, in order end to end: from an end of the chain, or, for
+/// one that closes, round from the first; each with whether it is walked from its second end.
 /// Nullopt when they are not one chain (a curve a Boolean cut in two).
-std::optional<std::vector<Vec3>> chain(const std::vector<std::pair<Vec3, Vec3>>& chords,
-                                       double tolerance) {
+std::optional<std::vector<std::pair<size_t, bool>>> chain(
+    const std::vector<std::pair<Vec3, Vec3>>& pieces, double tolerance) {
     const auto same = [tolerance](const Vec3& a, const Vec3& b) {
         return (a - b).length() <= tolerance;
     };
-    // Begin at an end the chain has only one chord at, if it has one.
+    // Begin at an end the chain has only one piece at, if it has one.
     size_t first = 0;
     bool fromSecond = false;
-    for (size_t i = 0; i < chords.size(); ++i) {
+    for (size_t i = 0; i < pieces.size(); ++i) {
         for (const bool second : {false, true}) {
-            const Vec3& end = second ? chords[i].second : chords[i].first;
+            const Vec3& end = second ? pieces[i].second : pieces[i].first;
             int touching = 0;
-            for (const auto& [a, b] : chords)
+            for (const auto& [a, b] : pieces)
                 touching += (same(a, end) ? 1 : 0) + (same(b, end) ? 1 : 0);
             if (touching == 1) {
                 first = i;
                 fromSecond = second;
-                i = chords.size();  // found: stop looking
+                i = pieces.size();  // found: stop looking
                 break;
             }
         }
     }
-    std::vector<bool> used(chords.size(), false);
-    std::vector<Vec3> points;
-    Vec3 at = fromSecond ? chords[first].second : chords[first].first;
-    points.push_back(at);
-    for (size_t taken = 0; taken < chords.size(); ++taken) {
+    std::vector<bool> used(pieces.size(), false);
+    std::vector<std::pair<size_t, bool>> order;
+    Vec3 at = fromSecond ? pieces[first].second : pieces[first].first;
+    for (size_t taken = 0; taken < pieces.size(); ++taken) {
         bool moved = false;
-        for (size_t i = 0; i < chords.size() && !moved; ++i) {
+        for (size_t i = 0; i < pieces.size() && !moved; ++i) {
             if (used[i]) continue;
-            if (same(chords[i].first, at)) {
-                at = chords[i].second;
-            } else if (same(chords[i].second, at)) {
-                at = chords[i].first;
+            const bool backwards = !same(pieces[i].first, at);
+            if (backwards && !same(pieces[i].second, at)) continue;
+            at = backwards ? pieces[i].first : pieces[i].second;
+            used[i] = true;
+            order.emplace_back(i, backwards);
+            moved = true;
+        }
+        if (!moved) return std::nullopt;  // a piece not joined to the rest
+    }
+    return order;
+}
+
+/// @p points, along an edge from one end of it to the other, as a line where they lie along one:
+/// between the two furthest apart along it. Null where they do not.
+std::shared_ptr<draft::DraftEntity> asLine(const std::vector<Vec2>& points, double flat) {
+    const Vec2 base = points.front();
+    Vec2 far = base;
+    for (const Vec2& p : points) {
+        if ((p - base).length() > (far - base).length()) far = p;
+    }
+    const Vec2 along = (far - base).normalized();
+    const bool straight = std::all_of(points.begin(), points.end(), [&](const Vec2& p) {
+        const Vec2 off = p - base;
+        return std::abs(off.x * along.y - off.y * along.x) <= flat;
+    });
+    if (!straight) return nullptr;
+    double lo = 0.0;
+    double hi = 0.0;
+    for (const Vec2& p : points) {
+        const double t = (p - base).dot(along);
+        lo = std::min(lo, t);
+        hi = std::max(hi, t);
+    }
+    return std::make_shared<draft::DraftLine>(base + along * lo, base + along * hi);
+}
+
+double angleAbout(const Vec2& centre, const Vec2& p) {
+    return std::atan2(p.y - centre.y, p.x - centre.x);
+}
+
+/// One piece of an exact edge.
+struct Arc {
+    const geo::Curve3* curve = nullptr;
+    double from = 0.0;
+    double to = 0.0;
+    std::string tag;
+};
+
+/// The parameters @p arc is drawn through, both ends among them, by its curve alone: a circle or
+/// an ellipse at 32 to a turn, a line at its ends, anything else wherever it has turned as far.
+std::vector<double> stepsOf(const Arc& arc) {
+    constexpr int kPerTurn = 32;
+    std::vector<double> steps{arc.from};
+    const geo::CurveKind kind = arc.curve->kind();
+    if (kind == geo::CurveKind::Circle || kind == geo::CurveKind::Ellipse) {
+        const double turns = std::abs(arc.to - arc.from) / (2.0 * math::kPi);
+        const int count = std::max(2, static_cast<int>(std::ceil(turns * kPerTurn - 1e-9)));
+        for (int k = 1; k < count; ++k) {
+            steps.push_back(arc.from + (arc.to - arc.from) * static_cast<double>(k) / count);
+        }
+    } else if (kind != geo::CurveKind::Line) {
+        const double most = std::cos(2.0 * math::kPi / kPerTurn);
+        const auto along = [&](double t) { return arc.curve->derivatives(t).d1.normalized(); };
+        // Halved while it turns by more than a chord may.
+        const std::function<void(double, double, int)> halve = [&](double a, double b, int depth) {
+            const double middle = 0.5 * (a + b);
+            const Vec3 half = along(middle);
+            const bool turns = along(a).dot(half) < most || along(b).dot(half) < most;
+            if (depth > 0 && turns) {
+                halve(a, middle, depth - 1);
+                steps.push_back(middle);
+                halve(middle, b, depth - 1);
+            }
+        };
+        constexpr int kParts = 4;  // so that an S is not taken for a line
+        for (int k = 0; k < kParts; ++k) {
+            const double a = arc.from + (arc.to - arc.from) * k / kParts;
+            const double b = arc.from + (arc.to - arc.from) * (k + 1) / kParts;
+            if (k > 0) steps.push_back(a);
+            halve(a, b, 7);
+        }
+    }
+    steps.push_back(arc.to);
+    return steps;
+}
+
+/// The circle all of @p arcs run round, where they do and it lies parallel to @p plane; null where
+/// not.
+const geo::CircleCurve* circleOf(const std::vector<Arc>& arcs, const draft::SketchPlane& plane) {
+    const geo::CircleCurve* circle = nullptr;
+    for (const Arc& arc : arcs) {
+        const auto* other = dynamic_cast<const geo::CircleCurve*>(arc.curve);
+        if (other == nullptr) return nullptr;
+        if (circle == nullptr) circle = other;
+        const double flat = 1e-9 * std::max(1.0, circle->radius());
+        if (std::abs(other->radius() - circle->radius()) > flat ||
+            (other->frame().origin - circle->frame().origin).length() > flat ||
+            other->frame().z.cross(plane.normal()).length() * circle->radius() > flat) {
+            return nullptr;
+        }
+    }
+    return circle;
+}
+
+/// projectEdge() of an edge held as @p arcs of its exact curves.
+std::shared_ptr<draft::DraftEntity> projectExact(std::vector<Arc> arcs,
+                                                 const draft::SketchPlane& plane,
+                                                 std::string* why) {
+    // By their names, so that a closed one begins where it did whatever order they are kept in.
+    std::stable_sort(arcs.begin(), arcs.end(), [](const Arc& a, const Arc& b) {
+        return a.tag.size() != b.tag.size() ? a.tag.size() < b.tag.size() : a.tag < b.tag;
+    });
+    std::vector<std::pair<Vec3, Vec3>> ends;
+    math::BoundingBox box;
+    for (const Arc& arc : arcs) {
+        ends.emplace_back(arc.curve->evaluate(arc.from), arc.curve->evaluate(arc.to));
+        for (const Vec3& p : {ends.back().first, ends.back().second,
+                              arc.curve->evaluate(0.5 * (arc.from + arc.to))}) {
+            box.expand(p);
+        }
+    }
+    const double size = box.isValid() ? (box.max() - box.min()).length() : 0.0;
+    // Exact edges meet within the model's tolerance, not to the last digit as chords do.
+    const auto order = chain(ends, 10.0 * math::ModelTolerance::forExtent(size).linear);
+    if (!order) return nothing(why, "is in pieces");
+    std::vector<Arc> walked;
+    walked.reserve(arcs.size());
+    for (const auto& [k, backwards] : *order) {
+        walked.push_back(arcs[k]);
+        if (backwards) std::swap(walked.back().from, walked.back().to);
+    }
+    const Vec3 start = walked.front().curve->evaluate(walked.front().from);
+    const Vec3 end = walked.back().curve->evaluate(walked.back().to);
+    const bool closed = size > 0.0 && (end - start).length() <= 1e-6 * size;
+
+    if (const geo::CircleCurve* circle = circleOf(walked, plane)) {
+        const Vec2 centre = plane.worldToLocal(circle->frame().origin);
+        if (closed) return std::make_shared<draft::DraftCircle>(centre, circle->radius());
+        // An arc runs counterclockwise from its start.
+        const bool facing = (circle->frame().z.dot(plane.normal()) > 0.0) ==
+                            (walked.front().to > walked.front().from);
+        const double a = angleAbout(centre, plane.worldToLocal(start));
+        const double b = angleAbout(centre, plane.worldToLocal(end));
+        return std::make_shared<draft::DraftArc>(centre, circle->radius(), facing ? a : b,
+                                                 facing ? b : a);
+    }
+
+    std::vector<Vec2> points;
+    for (const Arc& arc : walked) {
+        std::vector<double> steps = stepsOf(arc);
+        if (!points.empty()) steps.erase(steps.begin());  // where the last one ended
+        for (const double t : steps) points.push_back(plane.worldToLocal(arc.curve->evaluate(t)));
+    }
+    double extent = 0.0;
+    for (const Vec2& p : points) extent = std::max(extent, (p - points.front()).length());
+    if (extent <= 1e-9 * std::max(1.0, size)) return nothing(why, "is seen end on");
+    const double flat = 1e-9 * std::max(1.0, extent);
+    if (const auto line = asLine(points, flat)) {
+        // A round edge seen edge on reaches furthest between the points it is drawn through.
+        const auto* seen = static_cast<const draft::DraftLine*>(line.get());
+        const Vec3 along = plane.localToWorld(seen->end()) - plane.localToWorld(seen->start());
+        for (const Arc& arc : walked) {
+            double turned = 0.0;
+            if (const auto* round = dynamic_cast<const geo::CircleCurve*>(arc.curve)) {
+                turned = std::atan2(round->frame().y.dot(along), round->frame().x.dot(along));
+            } else if (const auto* oval = dynamic_cast<const geo::EllipseCurve*>(arc.curve)) {
+                turned = std::atan2(oval->minorRadius() * oval->frame().y.dot(along),
+                                    oval->majorRadius() * oval->frame().x.dot(along));
             } else {
                 continue;
             }
-            used[i] = true;
-            points.push_back(at);
-            moved = true;
+            const double lo = std::min(arc.from, arc.to);
+            const double hi = std::max(arc.from, arc.to);
+            for (double t = turned + math::kPi * std::ceil((lo - turned) / math::kPi); t < hi;
+                 t += math::kPi) {
+                points.push_back(plane.worldToLocal(arc.curve->evaluate(t)));
+            }
         }
-        if (!moved) return std::nullopt;  // a chord not joined to the rest
+        return asLine(points, flat);
     }
-    return points;
+    if (closed) points.pop_back();  // a closed polyline joins its last point to its first
+    return std::make_shared<draft::DraftPolyline>(points, closed);
+}
+
+/// Whether @p edge lies between two faces of which one took in a face flush with it, and is the
+/// edge named @p name between that one and the other.
+bool flushEdge(const topo::Edge& edge, const std::string& name) {
+    const topo::HalfEdge* h = edge.halfEdge;
+    if (h == nullptr || h->twin == nullptr || h->face == nullptr || h->twin->face == nullptr ||
+        (h->face->alsoNamed.empty() && h->twin->face->alsoNamed.empty())) {
+        return false;
+    }
+    const auto namesOf = [](const topo::Face& face) {
+        std::vector<std::string> names{wholeFaceName(face.topoId.tag())};
+        for (const topo::TopologyID& id : face.alsoNamed) names.push_back(wholeFaceName(id.tag()));
+        return names;
+    };
+    const std::vector<std::string> others = namesOf(*h->twin->face);
+    const std::vector<std::string> ones = namesOf(*h->face);
+    return std::any_of(ones.begin(), ones.end(), [&](const std::string& one) {
+        return std::any_of(others.begin(), others.end(), [&](const std::string& two) {
+            return edgeNameBetween(one, two) == name;
+        });
+    });
 }
 
 }  // namespace
@@ -95,31 +289,65 @@ std::string wholeEdgeName(const std::string& tag) {
 
 std::shared_ptr<draft::DraftEntity> projectEdge(const topo::Solid& solid, const std::string& edge,
                                                 const draft::SketchPlane& plane, std::string* why) {
-    // The chords: each edge whose logical name is @p edge, by its two ends.
+    return projectEdge(std::vector<const topo::Solid*>{&solid}, edge, plane, why);
+}
+
+std::shared_ptr<draft::DraftEntity> projectEdge(const std::vector<const topo::Solid*>& solids,
+                                                const std::string& edge,
+                                                const draft::SketchPlane& plane, std::string* why) {
+    // The edges that go by the name, or, where none does, those of a face flush with one that did.
+    std::vector<const topo::Edge*> found;
+    for (const bool flush : {false, true}) {
+        if (!found.empty()) break;
+        for (const topo::Solid* solid : solids) {
+            for (const topo::Edge& e : solid->edges()) {
+                const topo::HalfEdge* he = e.halfEdge;
+                if (!e.alive || !e.topoId.isValid() || he == nullptr || he->origin == nullptr ||
+                    he->next == nullptr || he->next->origin == nullptr) {
+                    continue;
+                }
+                if (flush ? flushEdge(e, edge) : wholeEdgeName(e.topoId.tag()) == edge) {
+                    found.push_back(&e);
+                }
+            }
+        }
+    }
+    if (found.empty()) return nothing(why, "is not there");
+    if (std::all_of(found.begin(), found.end(),
+                    [](const topo::Edge* e) { return e->exactCurve != nullptr; })) {
+        std::vector<Arc> arcs;
+        arcs.reserve(found.size());
+        for (const topo::Edge* e : found) {
+            arcs.push_back({e->exactCurve.get(), e->curveStart, e->curveEnd, e->topoId.tag()});
+        }
+        return projectExact(std::move(arcs), plane, why);
+    }
+
+    // The chords, by their two ends.
     std::vector<std::pair<Vec3, Vec3>> chords;
     bool round = false;  // an ideal curve under the chords: a circle's
     double size = 0.0;
-    for (const auto& e : solid.edges()) {
-        const topo::HalfEdge* he = e.halfEdge;
-        if (!e.topoId.isValid() || he == nullptr || he->origin == nullptr || he->next == nullptr ||
-            he->next->origin == nullptr) {
-            continue;
-        }
-        if (wholeEdgeName(e.topoId.tag()) != edge) continue;
-        chords.emplace_back(he->origin->point, he->next->origin->point);
-        size = std::max(size, (he->origin->point - he->next->origin->point).length());
-        if (e.analyticCurve != nullptr) round = true;
+    for (const topo::Edge* e : found) {
+        chords.emplace_back(e->halfEdge->origin->point, e->halfEdge->next->origin->point);
+        size = std::max(size, (chords.back().first - chords.back().second).length());
+        if (e->analyticCurve != nullptr) round = true;
     }
-    if (chords.empty()) return nothing(why, "is not there");
     const double tolerance = 1e-9 * std::max(1.0, size);
-    const auto points3 = chain(chords, tolerance);
-    if (!points3) return nothing(why, "is in pieces");
+    const auto order = chain(chords, tolerance);
+    if (!order) return nothing(why, "is in pieces");
+    std::vector<Vec3> points3;
+    points3.reserve(order->size() + 1);
+    for (const auto& [k, backwards] : *order) {
+        const auto& [a, b] = chords[k];
+        if (points3.empty()) points3.push_back(backwards ? b : a);
+        points3.push_back(backwards ? a : b);
+    }
 
     std::vector<Vec2> points;
-    points.reserve(points3->size());
-    for (const Vec3& p : *points3) points.push_back(plane.worldToLocal(p));
+    points.reserve(points3.size());
+    for (const Vec3& p : points3) points.push_back(plane.worldToLocal(p));
     const bool closed =
-        points3->size() > 2 && (points3->front() - points3->back()).length() <= tolerance;
+        points3.size() > 2 && (points3.front() - points3.back()).length() <= tolerance;
     double extent = 0.0;
     for (const Vec2& p : points) extent = std::max(extent, (p - points.front()).length());
     if (extent <= tolerance) return nothing(why, "is seen end on");
@@ -127,9 +355,9 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const topo::Solid& solid, const 
 
     // A round edge in a plane parallel to the sketch is a circle there too.
     if (round && points.size() > 3) {
-        double lo = (points3->front() - plane.origin()).dot(plane.normal());
+        double lo = (points3.front() - plane.origin()).dot(plane.normal());
         double hi = lo;
-        for (const Vec3& p : *points3) {
+        for (const Vec3& p : points3) {
             const double along = (p - plane.origin()).dot(plane.normal());
             lo = std::min(lo, along);
             hi = std::max(hi, along);
@@ -150,7 +378,6 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const topo::Solid& solid, const 
             });
             if (onIt && closed) return std::make_shared<draft::DraftCircle>(c, radius);
             if (onIt) {
-                const auto angle = [&c](const Vec2& p) { return std::atan2(p.y - c.y, p.x - c.x); };
                 // An arc runs counterclockwise from its start: the chain's
                 // way round, or the other.
                 const Vec2 a = points.front() - c;
@@ -158,33 +385,14 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const topo::Solid& solid, const 
                 const bool counterclockwise = a.x * b.y - a.y * b.x > 0.0;
                 const Vec2& from = counterclockwise ? points.front() : points.back();
                 const Vec2& to = counterclockwise ? points.back() : points.front();
-                return std::make_shared<draft::DraftArc>(c, radius, angle(from), angle(to));
+                return std::make_shared<draft::DraftArc>(c, radius, angleAbout(c, from),
+                                                         angleAbout(c, to));
             }
         }
     }
 
-    // Straight, however many chords it is in (a circle seen edge on is too):
-    // a line between the two points furthest apart along it.
-    const Vec2 base = points.front();
-    Vec2 far = base;
-    for (const Vec2& p : points) {
-        if ((p - base).length() > (far - base).length()) far = p;
-    }
-    const Vec2 along = (far - base).normalized();
-    const bool straight = std::all_of(points.begin(), points.end(), [&](const Vec2& p) {
-        const Vec2 off = p - base;
-        return std::abs(off.x * along.y - off.y * along.x) <= flat;
-    });
-    if (straight) {
-        double lo = 0.0;
-        double hi = 0.0;
-        for (const Vec2& p : points) {
-            const double t = (p - base).dot(along);
-            lo = std::min(lo, t);
-            hi = std::max(hi, t);
-        }
-        return std::make_shared<draft::DraftLine>(base + along * lo, base + along * hi);
-    }
+    // Straight, however many chords it is in (a circle seen edge on is too).
+    if (auto line = asLine(points, flat)) return line;
     if (closed) points.pop_back();  // a closed polyline joins its last point to its first
     return std::make_shared<draft::DraftPolyline>(points, closed);
 }
