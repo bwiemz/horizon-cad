@@ -25,6 +25,8 @@ InterferenceReport AssemblyDocument::findInterference() const {
 
 AssemblyDocument::InterferenceInput AssemblyDocument::interferenceInput() const {
     InterferenceInput input;
+    std::vector<std::pair<const topo::Solid*, math::Mat4>> facets;
+    bool anyFaceted = false;
     for (const auto& comp : m_components) {
         if (comp.suppressed) continue;
         const auto parts = comp.parts();
@@ -33,10 +35,16 @@ AssemblyDocument::InterferenceInput AssemblyDocument::interferenceInput() const 
             continue;
         }
         for (const ComponentInstance::Placed& part : parts) {
-            input.placed.push_back(
-                model::Pattern::transformed(*part.solid, comp.transform * part.at));
+            const math::Mat4 at = comp.transform * part.at;
+            input.placed.push_back(model::Pattern::transformed(*part.solid, at));
             input.ids.push_back(comp.id);
+            facets.emplace_back(part.facets(), at);
+            anyFaceted = anyFaceted || !topo::hasExactFaces(*part.solid);
         }
+    }
+    for (const auto& [solid, at] : facets) {
+        input.facets.push_back(
+            anyFaceted && solid != nullptr ? model::Pattern::transformed(*solid, at) : nullptr);
     }
     return input;
 }
@@ -50,6 +58,10 @@ bool ComponentInstance::isAssembly() const {
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     return extension == ".hzasm";
+}
+
+const topo::Solid* ComponentInstance::Placed::facets() const {
+    return document != nullptr && document->solid() != solid ? document->solid() : nullptr;
 }
 
 const topo::Solid* ComponentInstance::ownSolid() const {
@@ -287,17 +299,22 @@ InterferenceReport AssemblyDocument::measureInterference(const InterferenceInput
     std::vector<const topo::Solid*> solids;
     solids.reserve(input.placed.size());
     for (const auto& s : input.placed) solids.push_back(s.get());
-    report.pairs = interferingComponents(solids, input.ids, cancelled);
+    report.pairs = interferingComponents(
+        solids, input.ids, cancelled, [&input](std::size_t k) -> std::unique_ptr<topo::Solid> {
+            if (k >= input.facets.size() || !input.facets[k]) return nullptr;
+            return model::Pattern::transformed(*input.facets[k], math::Mat4::identity());
+        });
     return report;
 }
 
 std::vector<ComponentInterference> interferingComponents(
     const std::vector<const topo::Solid*>& solids, const std::vector<uint64_t>& ids,
-    const std::atomic<bool>* cancelled) {
+    const std::atomic<bool>* cancelled,
+    const std::function<std::unique_ptr<topo::Solid>(std::size_t)>& facets) {
     std::vector<std::size_t> owners(ids.begin(), ids.end());
     std::vector<ComponentInterference> pairs;
     std::map<std::pair<uint64_t, uint64_t>, std::size_t> known;
-    for (auto& pair : model::InterferenceChecker::check(solids, owners, cancelled)) {
+    for (auto& pair : model::InterferenceChecker::check(solids, owners, cancelled, facets)) {
         const auto [a, b] = std::minmax(ids[pair.indexA], ids[pair.indexB]);
         const auto [at, first] = known.emplace(std::make_pair(a, b), pairs.size());
         if (first) {

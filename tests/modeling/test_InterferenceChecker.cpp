@@ -373,3 +373,37 @@ TEST(InterferenceCheckerTest, ARefusedPairIsReportedWithWhy) {
     EXPECT_EQ(pairs[0].volume, 0.0);
     EXPECT_NE(pairs[0].problem.find(side), std::string::npos) << pairs[0].problem;
 }
+
+// A part in facets against an exact one: both by facets, the exact one's as the caller has them, or
+// cut here. They were a ball's faces meshed to 1e-4 of its size, and one pair took minutes, to end
+// with no volume.
+TEST(InterferenceCheckerTest, AnExactPartIsCheckedByFacetsAgainstAFacetedOne) {
+    const auto plate = PrimitiveFactory::makeBox(60, 60, 10);
+    ASSERT_NE(plate, nullptr);
+    const auto ball = exact::makeSphere(hz::geo::Frame::fromAxis(Vec3(30, 30, 14), {0, 0, 1}), 6.0);
+    const auto ring =
+        exact::makeTorus(hz::geo::Frame::fromAxis(Vec3(30, 30, 11), {0, 0, 1}), 20.0, 3.0);
+    // What of each is below the plate's top: a cap 2 deep; of the tube, its part 2 deep.
+    const double cap = kPi * 4.0 * (6.0 - 2.0 / 3.0);
+    const double chord = 9.0 * std::acos(1.0 / 3.0) - std::sqrt(8.0);
+    const auto pairs = InterferenceChecker::check({plate.get(), ball.get(), ring.get()});
+    ASSERT_EQ(pairs.size(), 2u);
+    for (const auto& pair : pairs) {
+        EXPECT_EQ(pair.problem, "");
+        EXPECT_TRUE(pair.volumeResolved);
+        const double want = pair.indexB == 1u ? cap : chord * 2.0 * kPi * 20.0;
+        EXPECT_NEAR(pair.volume, want, 0.1 * want) << pair.indexB;
+    }
+
+    // The caller's: asked for once, and only of the exact ones a faceted one is near.
+    std::vector<std::size_t> asked;
+    const auto far = exact::makeBlock({500, 0, 0}, {510, 10, 10});
+    const auto given = InterferenceChecker::check(
+        {plate.get(), ball.get(), far.get()}, {}, nullptr, [&](std::size_t index) {
+            asked.push_back(index);
+            return PrimitiveFactory::makeBox(5, 5, 10);  // not the ball, to tell them apart
+        });
+    EXPECT_EQ(asked, std::vector<std::size_t>{1});
+    ASSERT_EQ(given.size(), 1u);
+    EXPECT_NEAR(given[0].volume, 250.0, 1e-9);
+}

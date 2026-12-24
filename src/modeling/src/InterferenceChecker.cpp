@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -15,6 +16,7 @@
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -53,14 +55,29 @@ bool isExact(const topo::Solid& solid) {
 /// A solid to be checked against others.
 class Candidate {
 public:
-    explicit Candidate(const topo::Solid& solid)
+    /// @p facets makes the facets of an exact one, or is empty.
+    explicit Candidate(const topo::Solid& solid,
+                       std::function<std::unique_ptr<topo::Solid>()> facets = {})
         : m_solid(&solid),
           m_box(InterferenceChecker::solidBounds(solid)),
-          m_exact(isExact(solid)) {}
+          m_exact(isExact(solid)),
+          m_makeFacets(std::move(facets)) {}
 
     const topo::Solid& solid() const { return *m_solid; }
     const BoundingBox& box() const { return m_box; }
     bool exact() const { return m_exact; }
+    /// Itself, where it is faceted; else its facets, made once, when the first pair asks: the
+    /// caller's, or cut here as finely as a feature is by default. The exact solid itself where it
+    /// cannot be cut: its faces are read as their meshes then, or that says why it cannot be read.
+    const topo::Solid& faceted() {
+        if (!m_exact) return *m_solid;
+        if (!m_asked) {
+            m_asked = true;
+            if (m_makeFacets) m_facets = m_makeFacets();
+            if (!m_facets) m_facets = facetExact(*m_solid, FacetPlan{}).solid;
+        }
+        return m_facets ? *m_facets : *m_solid;
+    }
 
     struct Body {
         const topo::Solid* solid = nullptr;
@@ -82,6 +99,9 @@ private:
     const topo::Solid* m_solid;
     BoundingBox m_box;
     bool m_exact;
+    std::function<std::unique_ptr<topo::Solid>()> m_makeFacets;
+    bool m_asked = false;
+    std::unique_ptr<topo::Solid> m_facets;
     std::vector<std::unique_ptr<topo::Solid>> m_apart;
     std::vector<Body> m_bodies;
 };
@@ -126,19 +146,20 @@ Shared sharedExactly(Candidate& a, Candidate& b) {
 }
 
 /// Whether two solids, either of them faceted, share interior volume, by their facets.
-bool facetsInterfere(const Candidate& one, const Candidate& other, std::string* problem) {
+bool facetsInterfere(Candidate& one, Candidate& other, std::string* problem) {
     // Interference = the Boolean intersection encloses real volume.  This
     // reuses the CSG face splitting and classification; the previous
     // edge-crosses-face heuristic missed exactly-grazing configurations
     // (crossing points landing on triangulation diagonals of symmetric
     // geometry), and surface touching must not count as interference.
-    // Exact faces are read as their meshes; one that cannot be meshed leaves
-    // the pair to be looked at, with why, as one too fine to work out is.
+    // An exact solid no facets can be cut from is read as the meshes of its
+    // faces; one that cannot be meshed leaves the pair to be looked at, with
+    // why, as one too fine to work out is.
     std::vector<BoundaryPolygon> polysA;
     std::vector<BoundaryPolygon> polysB;
     try {
-        polysA = BoundaryMesh::extractFacePolygons(one.solid());
-        polysB = BoundaryMesh::extractFacePolygons(other.solid());
+        polysA = BoundaryMesh::extractFacePolygons(one.faceted());
+        polysB = BoundaryMesh::extractFacePolygons(other.faceted());
     } catch (const std::runtime_error& e) {
         if (problem != nullptr) *problem = e.what();
         return true;
@@ -179,7 +200,7 @@ Shared sharedBy(Candidate& a, Candidate& b) {
     shared.box = overlapBox(a.box(), b.box());
     // Not measured where it could not be worked out: the Boolean would fail alike.
     if (!shared.problem.empty()) return shared;
-    if (const auto common = BooleanOp::execute(a.solid(), b.solid(), BooleanType::Intersect)) {
+    if (const auto common = BooleanOp::execute(a.faceted(), b.faceted(), BooleanType::Intersect)) {
         shared.volume = MassPropertiesCalculator::compute(*common).volume;
         shared.resolved = true;
     }
@@ -218,7 +239,7 @@ std::vector<InterferencePair> InterferenceChecker::check(
 
 std::vector<InterferencePair> InterferenceChecker::check(
     const std::vector<const topo::Solid*>& solids, const std::vector<std::size_t>& owners,
-    const std::atomic<bool>* cancelled) {
+    const std::atomic<bool>* cancelled, const Facets& facets) {
     std::vector<InterferencePair> pairs;
     // A pair of many facets stops as soon as the check is cancelled.
     const BooleanCancellation stop(cancelled);
@@ -233,7 +254,9 @@ std::vector<InterferencePair> InterferenceChecker::check(
     for (size_t i = 0; i < solids.size(); ++i) {
         if (stopped()) return pairs;
         if (!solids[i]) continue;
-        Candidate& candidate = candidates.emplace_back(*solids[i]);
+        std::function<std::unique_ptr<topo::Solid>()> make;
+        if (facets) make = [&facets, i] { return facets(i); };
+        Candidate& candidate = candidates.emplace_back(*solids[i], std::move(make));
         if (!candidate.box().isValid()) continue;
         of[i] = &candidate;
         tree.insert(i, candidate.box());

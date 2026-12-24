@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <cstddef>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -46,13 +48,18 @@ struct InterferencePair {
 /// one a thousandth of a millimetre larger does, by just the ring it is larger
 /// by.
 ///
-/// Narrow phase, where either is faceted: a robust triangle-mesh overlap test on each candidate —
-/// an edge of one mesh crossing a face of the other, or one solid being contained in the other
-/// (point-in-solid by ray parity). The test, not the Boolean, decides *whether* a pair interferes;
-/// the Boolean intersection then measures *how much* (InterferencePair::volume).  Solids that only
-/// touch — sharing a face or tangent along a line — do not interfere.
+/// Narrow phase, where either is faceted, both by their facets, an exact one's as the caller has
+/// them or cut here: a robust triangle-mesh overlap test on each candidate — an edge of one mesh
+/// crossing a face of the other, or one solid being contained in the other (point-in-solid by ray
+/// parity). The test, not the Boolean, decides *whether* a pair interferes; the Boolean
+/// intersection then measures *how much* (InterferencePair::volume).  Solids that only touch —
+/// sharing a face or tangent along a line — do not interfere.
 class InterferenceChecker {
 public:
+    /// Gives the facets of the solid at a place in the list checked, placed as it is, or null where
+    /// they are not at hand. Asked for only where an exact solid is checked against a faceted one.
+    using Facets = std::function<std::unique_ptr<topo::Solid>(std::size_t index)>;
+
     /// Find every interfering pair among @p solids (each already in world
     /// space). Once @p cancelled is set, the check stops before the next
     /// candidate pair and returns the pairs found by then.
@@ -63,7 +70,8 @@ public:
     /// parts of a subassembly that is placed as one).
     static std::vector<InterferencePair> check(const std::vector<const topo::Solid*>& solids,
                                                const std::vector<std::size_t>& owners,
-                                               const std::atomic<bool>* cancelled = nullptr);
+                                               const std::atomic<bool>* cancelled = nullptr,
+                                               const Facets& facets = {});
 
     /// True if two world-space solids share interior volume. True too where
     /// that cannot be worked out (InterferencePair::problem), with why in

@@ -10,9 +10,13 @@
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
+#include "horizon/geometry/Frame.h"
 #include "horizon/modeling/AssemblySolver.h"
 #include "horizon/modeling/EdgeProjection.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
@@ -140,6 +144,36 @@ TEST(MateGeometryTest, AConeIsItsApexAxisAndHalfAngle) {
     EXPECT_NEAR(frame->origin.z, 12.0, 1e-6);
     EXPECT_NEAR(frame->direction.z, -1.0, 1e-6) << "from the apex into the cone";
     EXPECT_NEAR(frame->angle, std::atan(1.0 / 3.0), 1e-6);
+}
+
+// The ends of a tapered bar, 40 long and as narrow as may be, are of one cone. Their normals lie
+// within the tolerance of a plane when the bar is 6 wide or less, as a cylinder's do, and the mate
+// was put on one, tilted, that touches neither end.
+TEST(MateGeometryTest, ANarrowPieceOfAConeIsItsCone) {
+    const auto cone = hz::model::exact::makeCone(
+        hz::geo::Frame::fromAxis(Vec3(0, 0, 0), Vec3(0, 0, 1)), 20.0, 17.0, 20.0);
+    for (const double wide : {12.0, 8.0, 6.0, 4.0, 2.0}) {
+        SCOPED_TRACE(wide);
+        const auto slab =
+            hz::model::exact::makeBlock(Vec3(-30, -wide / 2, -5), Vec3(30, wide / 2, 55));
+        const auto bar = hz::model::exact::combine(*cone, *slab, hz::model::BooleanType::Intersect);
+        ASSERT_EQ(bar.bodies.size(), 1u) << bar.reason;
+        const auto facets = hz::model::facetExact(*bar.bodies.front(), hz::model::FacetPlan{});
+        ASSERT_NE(facets.solid, nullptr) << facets.error;
+        int round = 0;
+        for (const auto& face : facets.solid->faces()) {
+            if (face.analyticSurface == nullptr) continue;
+            const auto frame = MateGeometry::frameForFace(face);
+            if (!frame) FAIL() << face.topoId.tag();
+            ++round;
+            EXPECT_EQ(frame->kind, MateFrameKind::Conical);
+            EXPECT_NEAR(frame->origin.x, 0.0, 1e-6);
+            EXPECT_NEAR(frame->origin.y, 0.0, 1e-6);
+            EXPECT_NEAR(frame->origin.z, 400.0 / 3.0, 1e-5);
+            EXPECT_NEAR(frame->direction.z, -1.0, 1e-9);
+        }
+        EXPECT_GE(round, 2);
+    }
 }
 
 TEST(MateGeometryTest, AStraightEdgeIsALineAndARoundOneACircle) {

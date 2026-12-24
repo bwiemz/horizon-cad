@@ -35,7 +35,9 @@ work, not "post-1.0".
   volume they share is exact, however small the overlap is. A motion study
   checks each step the same way, and a pair that cannot be checked is listed
   with the reason. Components with a filleted, shelled or otherwise faceted
-  part are still checked on their facets.
+  part are still checked on their facets, and so is what is checked against
+  one: a ball beside a filleted housing took most of a minute, and takes a
+  moment.
 - **Assemblies are drawn and exported from their exact parts.** A drawing of
   an assembly is as smooth as its scale needs, as a drawing of one part
   already was, and so are STL, 3MF and GLB files the AI assistant exports of

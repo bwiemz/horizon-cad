@@ -178,6 +178,11 @@ std::optional<MateFrame> MateGeometry::frameForFace(const topo::Face& face) {
         b(2 * i + 1) = e2.dot(p);
     }
     Eigen::Vector3d sol = A.colPivHouseholderQr().solve(b);
+    // The normals across a narrow piece of a cone are all but square to a line too: one across the
+    // cone, that no cylinder of these points has for its axis.
+    if ((A * sol - b).lpNorm<Eigen::Infinity>() > fitTol) {
+        return conicalFrame(points, normals, fitTol);
+    }
 
     MateFrame frame;
     frame.kind = MateFrameKind::Cylindrical;
