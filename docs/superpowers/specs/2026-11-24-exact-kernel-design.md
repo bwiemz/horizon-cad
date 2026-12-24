@@ -1235,6 +1235,106 @@ a user can see. Each is several PRs.
    patterns, combine bodies and mirror become exact. *Seen:* clean holes in
    curved parts, Booleans that do not slow with accuracy.
 
+   *Landed:* `model::exact::combine` (`modeling/ExactBoolean.h`) takes two
+   exact solids of any number of bodies and gives their union, difference or
+   intersection as exact bodies, each with which bodies it came from. The
+   build carries a part's exact bodies through Join, Cut, Intersect, holes,
+   Combine Bodies, patterns and mirrors, and through revolves with regions on
+   both sides of the axis. The part's facets are cut from the exact result
+   once, at the end (`model::facetExact`), each face as finely as its own
+   feature asks, for the features that still work on facets. The rulings
+   named in this entry are stage 5's
+   (`docs/superpowers/notes/2026-12-24-exact-kernel-stage5-rulings.md`).
+
+   How one goes: the two solids' vertices, edges and faces are laid on one
+   another, and what is within the resolution is one place; the curves where
+   their faces cross come from stage 4's library and end only at those places;
+   each face is divided along its sections; each region is told in, out or on
+   by one point; and the regions kept are joined along the edges they share.
+   Flush faces become one, with one name that answers to both. Seams are laid
+   anew where a face needs one, and a ball's poles are turned away from any
+   edge. A face nothing divides is carried over as it is. Every result is
+   checked (`model::checkExact`) before it is given: its loops, its edges'
+   tolerances, its shells' sides and its volume.
+
+   What reads a part reads its exact faces: mass, STEP, the display,
+   projection into sketches, mates, interference, drawings of parts and of
+   assemblies, and the assistant's meshes. Format 33 says that a file's names
+   are the exact Booleans'. An older file's are read once by the build, each
+   kept where it can be told what it means and reported where it cannot; none
+   is moved to another face.
+
+   *Seen:* a drilled rod, a flush join, a patterned plate and a ball cut flat,
+   drawn by the application with no seam, facet or flush edge
+   (`docs/superpowers/notes/images/exact-kernel-stage5.jpg`).
+
+   *Checked:* more than 100,000 Booleans on random and on round-number solids
+   against closed forms, points and sums of volumes; 9,000 against
+   OpenCASCADE, every difference traced; a fuzzer in CI; and part 2 against
+   the kernel before it (the regression list). Second readers went over both
+   parts. After part 2's, 65,000 more on random solids of up to four shapes
+   each, checked the same way: none wrong, one in 2,000 refused. And 75,000
+   steps of random parts on a coarse grid, where shapes touch one another
+   more often than not: one in 7,000 refused.
+
+   Refused by the Boolean, each with its reason and the faces' names:
+   - faces between one and some five resolutions from flush (millionths of a
+     millimetre on an ordinary part), and parts of a result thinner than some
+     eight;
+   - surfaces that touch to the second order, about a third of exact cusps,
+     two planes some 0.07 degrees apart that share an edge, and a touch very
+     near an edge or a seam;
+   - cuts within a few resolutions of a cone's tip;
+   - tori whose tube reaches their axis (stage 6), two tori a resolution from
+     sharing a circle, and B-spline patches squeezed to a few resolutions;
+   - surfaces that are one over a region a curve bounds (stage 4's Ruling 37);
+   - a part whose own bodies meet, as some imports' do, where it is not cut
+     body by body;
+   - a cut through a point, not a line, where the part touches itself, as
+     through the pole of a ball that just reaches a block's side.
+
+   *Time,* in Release on the machine the budgets were set for: two simple
+   solids 0.7 to 6 ms (7), with a ring 3.9 to 7.3 ms (12), a plate less a pin
+   0.6 ms (2) or 100 pins as one tool 24 ms (60), the same at 0.001, 1 and
+   100,000 in size. Two are over: a ring with a sector of a ball at 12.7 ms
+   (12), and a hole in a part of 500 faces at 32 ms (30) (Ruling 1). Whole
+   parts, rebuilt: a plate with 100 holes, each a feature, 1.2 s, where the
+   old Boolean took 10.3 s; the bracket sample without its fillet 7.5 ms,
+   exact, where the old took 9.0 ms to be right to a ten-thousandth; the
+   sample as it is 8.6 ms against 8.4 ms (Ruling 30).
+
+   Carried to later stages:
+   - *Stage 6, blends that end on the wall itself:* the one class in the
+     regression list; chamfers of a hole's rim, which never worked; and
+     everything after a fillet, which is still in facets, holes drilled
+     through it among them.
+   - *Stage 6, faces with a cusp* have no mesh of their own and are shown from
+     facets (8 of 2,000 random parts), as is a torus bored exactly through its
+     pole.
+   - *Stage 6, two tori tangent to the fourth order* leave an edge that
+     touches itself where no vertex is.
+   - *Stage 6, STEP:* the curves of edges on their faces are not written, so
+     each reader lays them out for itself, and OpenCASCADE misses a corner by
+     2e-7 now and then.
+   - *A body pinched by one operation and cut by another* so that the pinch
+     is all that joins it stays one body: (A - B) - C where A - (B + C) gives
+     two. Its volume and faces are right.
+   - *A groove whose sharp tip just reaches a flat face* along a circle is
+     exact, but its facets cross there, and the feature fails (2 of 13,148
+     steps; before stage 5 too).
+   - *A pin whose end circle is a circle of the ring it cuts* is the same: the
+     two faces leave that circle along one another.
+   - *A hole whose edge runs along a rim* within the fit of that edge is exact
+     and has sound facets, but no mesh of its own yet, and is shown from its
+     facets.
+   - *The grid a trimmed face is cut on* takes its extent from 17 places along
+     each edge, not from the edge's own extremes. No fault is known from it.
+   - *Sketch curves:* a projected edge that is no line or circle is a polyline
+     of 32 lines to the turn (Ruling 17), until profiles can hold splines.
+   - *Time:* checking and measuring only the faces an operation changed
+     (Ruling 1), quintic fits for edges (stage 4's Ruling 45), and equal-sided
+     triangles for trimmed cylinders, whose meshes are long and thin.
+
    *Regression list,* one class refused: what the Boolean on facets built and
    the exact one does not, with its reason. Before is the end of part 1
    (`117b14b`), whose parts still ran the Boolean on facets. The set, run on

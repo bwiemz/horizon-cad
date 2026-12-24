@@ -76,7 +76,12 @@ work, not "post-1.0".
 - **Bosses, bores and pockets at the very edge.** One that just touches a side
   of its face or the rim of a round part, or leaves a wall thinner than its
   facets are deep, or of no thickness along a line, is now built, shown and
-  exported right. Such a thin wall could come out with a slit in it.
+  exported right. Such a thin wall could come out with a slit in it. What is
+  cut or joined afterwards may go straight through the line where the part
+  touches itself, as a cut that halves two rods standing side by side does.
+- **A shape pointed almost straight down goes down.** An extrusion, a hole or
+  a primitive less than a ten-millionth off straight down, as an axis worked
+  out from other numbers can be, was built upwards from its base.
 - **A fillet or chamfer that ends on a round wall at a slant is refused for
   now.** Where an edge runs into the side of a round post other than square on,
   it used to be built, ending on one of the post's flats. The post is one round

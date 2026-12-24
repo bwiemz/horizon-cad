@@ -1042,12 +1042,19 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
 - Consumes: everything above.
 - Produces: the stage's record.
 
-- [ ] **Step 1: Measure** Task 10's table again, then in the application's build: the bracket sample at 32 facets a turn against `2c1e905` (no slower), the same at 1e-4 relative accuracy (faster), and a plate drilled by 100 separate hole features. The sample is filleted before it is drilled, so its holes are still the BSP's (Decision 3). Measure it with its holes made first as well. Each overshoot is a ruling with its numbers.
-- [ ] **Step 2: See it.** Run the window offscreen and take pictures of a drilled rod, a flush join, a patterned plate and a ball cut flat, each shaded with its edges. Check that no seam, facet or flush edge shows. Put them in the PR.
-- [ ] **Step 3: Second reader** over all of part 2, as part 1 had.
-- [ ] **Step 4: Write the record:** the spec's *Landed* note, with what is refused and what stage 6 inherits; the CHANGELOG in a user's words; README's rows; the rulings.
-- [ ] **Step 5: Run the full ctest and clang-format-15.** Expect PASS and clean.
-- [ ] **Step 6: Commit:** `docs(kernel): stage 5's landed note, budgets and rulings`.
+- [x] **Step 1: Measure** Task 10's table again, then in the application's build: the bracket sample at 32 facets a turn against `2c1e905` (no slower), the same at 1e-4 relative accuracy (faster), and a plate drilled by 100 separate hole features. The sample is filleted before it is drilled, so its holes are still the BSP's (Decision 3). Measure it with its holes made first as well. Each overshoot is a ruling with its numbers.
+- [x] **Step 2: See it.** Run the window offscreen and take pictures of a drilled rod, a flush join, a patterned plate and a ball cut flat, each shaded with its edges. Check that no seam, facet or flush edge shows. Put them in the PR.
+- [x] **Step 3: Second reader** over all of part 2, as part 1 had.
+- [x] **Step 4: Write the record:** the spec's *Landed* note, with what is refused and what stage 6 inherits; the CHANGELOG in a user's words; README's rows; the rulings.
+- [x] **Step 5: Run the full ctest and clang-format-15.** Expect PASS and clean.
+- [x] **Step 6: Commit:** `docs(kernel): stage 5's landed note, budgets and rulings`.
+
+**As built.** What was asked for, with these to add:
+
+- **Measured** on an idle machine, twice each. Two of Task 10's 34 cases are over, as they were (Ruling 1); the bracket sample is 2.4 % slower (Ruling 30). At an accuracy of a ten-thousandth, the bracket without its fillet takes 7.5 ms where the old kernel, which needs 50 facets to the turn for that, takes 9.0. A plate with 100 holes, each a feature, takes 1.2 s for 10.3.
+- **The pictures** are one file, `docs/superpowers/notes/images/exact-kernel-stage5.jpg`. The four parts' volumes are the closed forms'.
+- **Second reading.** Four readers, by layer. What they found is in the rulings, each mended in a commit of its own with a test, or carried in the spec.
+- **After it,** the readers' own programs were run again on fresh seeds: 65,000 Booleans and 75,000 steps of random parts, none wrong. Each refusal left was one before too.
 
 ---
 
