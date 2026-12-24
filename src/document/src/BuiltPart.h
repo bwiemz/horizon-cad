@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -132,13 +133,18 @@ private:
         math::BoundingBox box;
         FeatureOutput::Facets facets;
     };
+    /// The facets made of sources, by where each is among them: once for all the bodies they are
+    /// in. Null for one that could not be.
+    using SourceFacets = std::map<std::size_t, std::unique_ptr<topo::Solid>>;
+    /// One connected body, as a Boolean makes them: a feature may make several at once.
     struct Body {
         std::unique_ptr<topo::Solid> exact;
         math::BoundingBox box;
         /// The source it is the whole of, untouched; none once a Boolean has made it.
         std::optional<std::size_t> own;
         /// Which of the part's bodies it is, or is a piece of, by when that was begun: a cut may
-        /// leave several of one. No two of them overlap.
+        /// leave several of one, and a sketch of several profiles makes them so. No two of them
+        /// overlap.
         std::size_t whole = 0;
     };
 
@@ -170,7 +176,7 @@ private:
     bool combineExact(BodyOperation operation, Tool tool, std::string* reason);
     bool joinExact(Tool tool, std::string* reason);
     /// The same with each of @p copies, some of which may meet, in rounds of those that do not.
-    bool combineInRounds(BodyOperation operation, std::vector<Body> copies, std::string* reason);
+    bool combineInRounds(BodyOperation operation, std::vector<Tool> copies, std::string* reason);
     /// Copies of @p body, whose facets @p facets makes, a source of its own each.
     std::optional<std::vector<Body>> copiesOf(const topo::Solid& body, FeatureOutput::Facets facets,
                                               const std::vector<CopyAt>& copies,
@@ -178,12 +184,10 @@ private:
     /// What makes the facets of @p body as it is now, whatever becomes of the part.
     FeatureOutput::Facets facetsOf(const Body& body) const;
     /// The body @p exact, in @p box, that Booleans made of @p sources, cut into facets that are a
-    /// valid solid.
-    static std::unique_ptr<topo::Solid> cutIntoFacets(const topo::Solid& exact,
-                                                      const math::BoundingBox& box,
-                                                      const std::vector<Source>& sources,
-                                                      const model::FacetPlan& plan,
-                                                      std::string* reason);
+    /// valid solid. The sources' own go into @p made, or are there from another body.
+    static std::unique_ptr<topo::Solid> cutIntoFacets(
+        const topo::Solid& exact, const math::BoundingBox& box, const std::vector<Source>& sources,
+        SourceFacets& made, const model::FacetPlan& plan, std::string* reason);
     /// Two bodies' faces of one name, after Booleans done on each alone, given names of their own.
     void nameBodiesApart();
 

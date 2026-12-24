@@ -35,6 +35,7 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Units.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
@@ -265,26 +266,35 @@ private:
     mutable int m_copies = 0;
 };
 
-/// An import whose exact form holds more than its facets: a unit block beside its body, from
-/// (5, 0, 0) to (6, 1, 1), that its faceted copy leaves out. Its exact form faces out, meshes and
-/// measures, and is more than its facets by the block.
-class Overgrown : public ImportedBodyFeature {
+/// An import of a cylinder of radius 1 from z = 0 to 2 whose exact form has a unit block that its
+/// facets leave out: a hollow in it, or a body beside it.
+class Unlike : public ImportedBodyFeature {
 public:
-    explicit Overgrown(std::unique_ptr<hz::topo::Solid> body)
-        : ImportedBodyFeature(std::shared_ptr<const hz::topo::Solid>(std::move(body)),
-                              "part.step") {}
+    enum class How { Hollow, BodyBeside };
+    Unlike(std::unique_ptr<hz::topo::Solid> body, How how)
+        : ImportedBodyFeature(std::shared_ptr<const hz::topo::Solid>(std::move(body)), "part.step"),
+          m_how(how) {}
 
     hz::doc::FeatureOutput executeWithExact(const hz::doc::BuildContext& context,
                                             std::unique_ptr<hz::topo::Solid> input,
                                             std::string* reason) const override {
         hz::doc::FeatureOutput out =
             ImportedBodyFeature::executeWithExact(context, std::move(input), reason);
-        if (out.exact) {
+        if (!out.exact) return out;
+        if (m_how == How::BodyBeside) {
             const auto block = hz::model::exact::makeBlock(Vec3(5, 0, 0), Vec3(6, 1, 1));
             hz::model::Pattern::append(*out.exact, *block, hz::math::Mat4::identity());
+            return out;
         }
+        const auto block = hz::model::exact::makeBlock(Vec3(-0.5, -0.5, 0.5), Vec3(0.5, 0.5, 1.5));
+        auto cut = hz::model::exact::combine(*out.exact, *block, hz::model::BooleanType::Subtract);
+        EXPECT_EQ(cut.bodies.size(), 1u) << cut.reason;
+        if (!cut.bodies.empty()) out.exact = std::move(cut.bodies.front());
         return out;
     }
+
+private:
+    How m_how;
 };
 
 /// An import whose faceted copy is named after another feature ("elsewhere/face:<k>"), not after
@@ -561,10 +571,12 @@ TEST(ExactCounterpart, OneThatCannotBeMeshedIsDroppedWithANote) {
 // together, validates clean and meshes, but measures wrong: each body is held to its facets on its
 // own (Task 8), and such a body is said to face inward (EachBodyIsHeldToItsFacetsOnItsOwn). What
 // disagrees with its facets is an exact form that measures otherwise and faces out: an import
-// whose exact form holds a unit block its facets leave out. The counterpart is dropped with both
+// whose exact form has a hollow that its facets leave out. The counterpart is dropped with both
 // figures. (Re-baselined for Task 8: the cylinder turned inside out, imported before a larger
 // clip, disagreed as the part's sum, the clip less the cylinder; held to its facets alone, it is
-// said to face inward, and the disagreement is this import's.)
+// said to face inward, and the disagreement is this import's. And for stage 5: the exact form was
+// the cylinder and a block its facets leave out, one body of two then; each body of a feature is
+// one of the part's now, and the block has no facets to be held to, which is said.)
 TEST(ExactCounterpart, AnExactFormThatDisagreesWithItsFacetsIsDropped) {
     auto flipped = read(hz::step_text::externalStyleCylinder());
     ASSERT_NE(flipped, nullptr);
@@ -582,21 +594,33 @@ TEST(ExactCounterpart, AnExactFormThatDisagreesWithItsFacetsIsDropped) {
 
     Document part;
     part.setType(DocumentType::Part);
-    part.featureTree().addFeature(
-        std::make_unique<Overgrown>(read(hz::step_text::externalStyleCylinder())));
+    part.featureTree().addFeature(std::make_unique<Unlike>(
+        read(hz::step_text::externalStyleCylinder()), Unlike::How::Hollow));
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     EXPECT_EQ(part.exactSolid(), nullptr);
     EXPECT_FALSE(part.exactMesh());
     ASSERT_EQ(part.exactNoteKind(), ExactNoteKind::Disagrees) << part.exactNote();
-    // "<exact> vs <faceted>": the cylinder and the block, against the cylinder in facets.
+    // "<exact> vs <faceted>": the hollow cylinder against the one in facets.
     const std::string& figures = part.exactNote();
     const auto vs = figures.find(" vs ");
     ASSERT_NE(vs, std::string::npos) << figures;
-    EXPECT_NEAR(std::stod(figures.substr(0, vs)), 2.0 * kPi + 1.0, 1e-6);
+    EXPECT_NEAR(std::stod(figures.substr(0, vs)), 2.0 * kPi - 1.0, 1e-6);
     ASSERT_NE(part.solid(), nullptr);
     const double faceted = volumeOf(*part.solid());
     EXPECT_NEAR(std::stod(figures.substr(vs + 4)), faceted, 1e-6 * faceted);
     EXPECT_NEAR(faceted, 2.0 * kPi, 2.0 * kPi * 1e-2);
+
+    Document beside;
+    beside.setType(DocumentType::Part);
+    beside.featureTree().addFeature(std::make_unique<Unlike>(
+        read(hz::step_text::externalStyleCylinder()), Unlike::How::BodyBeside));
+    ASSERT_TRUE(beside.rebuildModel()) << beside.lastBuildMessage();
+    EXPECT_EQ(beside.exactSolid(), nullptr);
+    EXPECT_EQ(beside.exactNoteKind(), ExactNoteKind::NotChecked);
+    EXPECT_NE(beside.exactNote().find("its facets cannot be measured"), std::string::npos)
+        << beside.exactNote();
+    ASSERT_NE(beside.solid(), nullptr);
+    EXPECT_NEAR(volumeOf(*beside.solid()), 2.0 * kPi, 2.0 * kPi * 1e-2);
 }
 
 // Task 8: each body is held to its facets on its own, and says why it cannot be shown exactly in

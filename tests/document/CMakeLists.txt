@@ -14,6 +14,7 @@ add_executable(hz_document_tests
     test_SketchFollow.cpp
     test_UndoStack.cpp
     test_BodyOperations.cpp
+    test_BoxTrees.cpp
     test_FeatureReasons.cpp
     test_ModelCommands.cpp
     test_EntityCommands.cpp
