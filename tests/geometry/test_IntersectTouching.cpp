@@ -243,6 +243,66 @@ TEST(IntersectTouching, CylindersAtASmallAngle) {
     }
 }
 
+TEST(IntersectTouching, ToriWhoseTopCirclesTouch) {
+    // Both surfaces are flat along their top circles, in one plane. Where those touch, the two
+    // branches of the section touch each other: each bends its own way out of the place, and the
+    // surfaces part from one another as slowly as its fourth power. Moved together or apart by a
+    // little, the circles cross at two places close together, or nowhere.
+    struct Rings {
+        const char* what;
+        double major, minor, other, tube;
+        bool inside;
+    };
+    const std::vector<Rings> rings = {
+        {"inside", 3.0, 0.5, 4.0, 0.75, true},
+        {"inside, fat", 3.0, 2.0, 5.0, 1.0, true},
+        {"inside, nearly one", 4.0, 1.0, 4.2, 1.1, true},
+        {"outside", 2.0, 1.0, 3.0, 2.0, false},
+    };
+    int crossings = 0;
+    for (const Rings& r : rings) {
+        SCOPED_TRACE(r.what);
+        const double apart = r.inside ? r.other - r.major : r.major + r.other;
+        for (const double miss : {0.0, 6.0, -6.0, 100.0, -100.0, 1e4, -1e4}) {
+            SCOPED_TRACE(miss);
+            const double d = apart + miss * kTol;
+            for (const double turn : {0.0, 1.1}) {
+                SCOPED_TRACE(turn);
+                const SurfaceIntersection s =
+                    run(torus(turned({0, 0, 0}, {0, 0, 1}, turn), r.major, r.minor),
+                        torus(turned({d, 0, r.minor - r.tube}, {0, 0, 1}, 1.7 * turn), r.other,
+                              r.tube));
+                EXPECT_EQ(s.problem, "");
+                const double x = (d * d + r.major * r.major - r.other * r.other) / (2.0 * d);
+                const double y = std::sqrt(std::max(0.0, r.major * r.major - x * x));
+                const bool cross = miss == 0.0 || (miss > 0.0) == r.inside;
+                std::vector<Vec3> want;
+                if (cross) want.emplace_back(x, y, r.minor);
+                if (cross && miss != 0.0) want.emplace_back(x, -y, r.minor);
+                ASSERT_EQ(s.points.size(), want.size());
+                // Along a branch the place is as hard to tell as the fourth root of rounding.
+                const double within = miss == 0.0 ? 1e-3 : 0.05 * y;
+                for (const Vec3& p : want) {
+                    const auto near = std::min_element(
+                        s.points.begin(), s.points.end(), [&](const auto& one, const auto& two) {
+                            return (one.point - p).length() < (two.point - p).length();
+                        });
+                    EXPECT_LE((near->point - p).length(), within);
+                    EXPECT_EQ(near->contact, Contact::Crossing);
+                    const int index = static_cast<int>(near - s.points.begin());
+                    int ends = 0;
+                    for (const Branch& b : s.branches) {
+                        ends += (b.startPoint == index ? 1 : 0) + (b.endPoint == index ? 1 : 0);
+                    }
+                    EXPECT_EQ(ends, 4);
+                    ++crossings;
+                }
+            }
+        }
+    }
+    EXPECT_EQ(crossings, 4 * 2 * (1 + 2 * 3));
+}
+
 TEST(IntersectTouching, ATroughThatLeavesThePlane) {
     // It touches a plane along its bottom to x = 0.5. Past that it rises from it, or goes through
     // it, and two branches leave the touching's end.

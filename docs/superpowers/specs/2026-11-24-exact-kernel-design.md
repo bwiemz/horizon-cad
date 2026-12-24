@@ -1313,7 +1313,7 @@ a user can see. Each is several PRs.
      facets (8 of 2,000 random parts), as is a torus bored exactly through its
      pole.
    - *Stage 6, two tori tangent to the fourth order* leave an edge that
-     touches itself where no vertex is.
+     touches itself where no vertex is. Since its Task 2 they have the vertex.
    - *Stage 6, STEP:* the curves of edges on their faces are not written, so
      each reader lays them out for itself, and OpenCASCADE misses a corner by
      2e-7 now and then.

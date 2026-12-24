@@ -41,6 +41,9 @@ constexpr double kFitShare = 0.1;
 /// it settles to.
 constexpr int kMeetSteps = 16;
 constexpr double kSettled = 1e-4;
+/// A place that near both surfaces is as much farther from where they meet as the sine of their
+/// angle is small: under one over this it settles nearer in proportion.
+constexpr double kSettledSine = 2e3;
 /// Two unit normals and a plane whose determinant is under this meet nowhere in particular.
 constexpr double kNoMeeting = 1e-13;
 /// Where the surfaces cross at a smaller sine than this, which way the branch runs is rounding's.
@@ -140,7 +143,8 @@ bool solve(const Side& sideA, const Side& sideB, Spot& a, Spot& b, Vec3& p, cons
         a = sideA.at(sideA.follow(a, p));
         b = sideB.at(sideB.follow(b, p));
         const double gap = std::max((a.d.point - p).length(), (b.d.point - p).length());
-        if (gap <= std::max(settled, rounding)) {
+        const double near = settled * std::min(1.0, kSettledSine * std::abs(det));
+        if (gap <= std::max(near, rounding)) {
             p = (a.d.point + b.d.point) * 0.5;
             return true;
         }
@@ -149,6 +153,25 @@ bool solve(const Side& sideA, const Side& sideB, Spot& a, Spot& b, Vec3& p, cons
         last = length;
     }
     return false;
+}
+
+/// The most of @p off over (0, 1): of what it is at kMeasureAt, and where the parabola through the
+/// largest of those and its neighbours has its peak.
+template <class Off>
+double peakOf(const Off& off) {
+    std::array<double, kMeasureAt.size()> at{};
+    for (std::size_t i = 0; i < at.size(); ++i) at[i] = off(kMeasureAt[i]);
+    const std::size_t top =
+        static_cast<std::size_t>(std::max_element(at.begin(), at.end()) - at.begin());
+    const std::size_t mid = std::clamp<std::size_t>(top, 1, at.size() - 2);
+    const double before = kMeasureAt[mid] - kMeasureAt[mid - 1];
+    const double after = kMeasureAt[mid + 1] - kMeasureAt[mid];
+    const double fall = (at[mid] - at[mid - 1]) / before;
+    const double rise = (at[mid + 1] - at[mid]) / after;
+    // Its slopes midway to either neighbour are these; between them it passes zero.
+    const double turn = kMeasureAt[mid] + 0.5 * (fall * after + rise * before) / (fall - rise);
+    if (!(fall > rise) || !(turn > 0.0 && turn < 1.0)) return at[top];
+    return std::max(at[top], off(turn));
 }
 
 /// Whether two stations at one place, on either side of a knot, are those of a corner there.
@@ -405,10 +428,15 @@ bool Tracer::landing(const Station& from, int d, std::size_t hub, Station& to, d
     const double dist = way.length();
     if (!(dist > 0.0)) return false;
     ray = -1;
-    double best = kMostTurn;
+    // An arc comes to the end of its chord at the angle it leaves its start, on the other side:
+    // that tells two branches apart whose ways out of the point are nearly one.
+    const Vec3 chord = way / dist;
+    const Vec3 onward = from.t * static_cast<double>(d);
+    const Vec3 in = chord * (2.0 * chord.dot(onward)) - onward;
+    double best = -1.0;
     for (std::size_t i = 0; i < h.rays.size(); ++i) {
-        const double with = -h.rays[i].out.dot(way) / dist;
-        if (with > best) {
+        const double with = -h.rays[i].out.dot(in);
+        if (-h.rays[i].out.dot(chord) > kMostTurn && with > best) {
             best = with;
             ray = static_cast<int>(i);
         }
@@ -893,10 +921,17 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
         double length = 0.0;
         int hub = -1;
         int ray = -1;
+        // The nearest first: two points may be close together, and one step lead to either.
+        std::vector<std::pair<double, std::size_t>> near;
         for (std::size_t i = 0; i < hubs_.size(); ++i) {
             const Vec3 way = hubs_[i].p - at.p;
             const double dist = way.length();
             if (dist > kHubAhead * h || !(way.dot(at.t) * d > 0.5 * dist)) continue;
+            near.emplace_back(dist, i);
+        }
+        std::sort(near.begin(), near.end());
+        for (const auto& [dist, i] : near) {
+            if (dist > kHubAhead * h) break;
             if (landing(at, d, i, to, length, ray)) {
                 hub = static_cast<int>(i);
                 break;
@@ -1623,23 +1658,22 @@ void Tracer::finish() {
         const std::vector<Knot<Vec2>>& as = knots.a;
         const std::vector<Knot<Vec2>>& bs = knots.b;
         const auto measured = [&](const Side& side, const std::vector<Knot<Vec2>>& ks) {
-            double off = 0.0;
-            const auto measure = [&](const Vec2& uv, const Vec3& p) {
-                off = std::max(off, (side.point(uv) - p).length());
+            const auto gap = [&](const Vec2& uv, const Vec3& p) {
+                const double off = (side.point(uv) - p).length();
                 // A box's margin may leave a place past the end of a B-spline surface: there is
                 // none of it there.
-                if (side.pastEnd(uv)) {
-                    off = std::max(off, (side.surface().evaluate(uv.x, uv.y) - p).length());
-                }
+                return side.pastEnd(uv)
+                           ? std::max(off, (side.surface().evaluate(uv.x, uv.y) - p).length())
+                           : off;
             };
-            for (std::size_t i = 0; i < ks.size(); ++i) {
-                measure(ks[i].value, ps[i].value);
-                if (i + 1 == ks.size()) break;
-                for (const double f : kMeasureAt) {
-                    measure(hermite(ks[i], ks[i + 1], f), hermite(ps[i], ps[i + 1], f));
-                }
+            double most = gap(ks.back().value, ps.back().value);
+            for (std::size_t i = 0; i + 1 < ks.size(); ++i) {
+                const auto off = [&](double f) {
+                    return gap(hermite(ks[i], ks[i + 1], f), hermite(ps[i], ps[i + 1], f));
+                };
+                most = std::max({most, gap(ks[i].value, ps[i].value), peakOf(off)});
             }
-            return off;
+            return most;
         };
         const double offA = measured(a_, as);
         const double offB = measured(b_, bs);

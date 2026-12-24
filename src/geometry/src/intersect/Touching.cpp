@@ -340,6 +340,23 @@ void Valleys::changesSides(const Trace& t, double from, double to, std::vector<T
     found_.points.push_back(std::move(c));
 }
 
+bool Valleys::turning(const Ridge& x, const Ridge& y, Ridge& out) const {
+    if ((x.slope < 0.0) == (y.slope < 0.0)) return false;
+    double lo = 0.0;
+    double hi = (y.p - x.p).length();
+    const Vec3 way = (y.p - x.p) / hi;
+    bool found = false;
+    Ridge at = x;
+    for (int i = 0; i < kTurnRounds && hi - lo > kAtEnd * a_.tolerance(); ++i) {
+        const double mid = 0.5 * (lo + hi);
+        if (!tracer_.contacts().ridge(at.a, at.b, x.p + way * mid, x.along, at)) break;
+        found = true;
+        out = at;
+        ((at.slope < 0.0) == (x.slope < 0.0) ? lo : hi) = mid;
+    }
+    return found;
+}
+
 bool Valleys::branchesTogether(const Ridge& r) {
     const Contacts& contacts = tracer_.contacts();
     const double tol = a_.tolerance();
@@ -375,11 +392,13 @@ bool Valleys::branchesTogether(const Ridge& r) {
         }
         hidden[on ? 1 : 0] = in;
     }
-    // Which of its places they cross at is rounding's too: the middle one; where a box ends or a
-    // seam parts them while they are as one, that.
-    Ridge middle;
-    if (!contacts.ridge(r.a, r.b, (hidden[0].p + hidden[1].p) * 0.5, r.along, middle)) return false;
-    Ridge at = middle;
+    // Which of its places they cross at is rounding's too: where the separation turns, or the
+    // middle one; where a box ends or a seam parts them while they are as one, that.
+    Ridge at;
+    if (!turning(hidden[0], hidden[1], at) &&
+        !contacts.ridge(r.a, r.b, (hidden[0].p + hidden[1].p) * 0.5, r.along, at)) {
+        return false;
+    }
     const auto put = [&](const auto& past) {
         const double before = past(hidden[0]);
         const double after = past(hidden[1]);
@@ -420,24 +439,30 @@ bool Valleys::branchesTogether(const Ridge& r) {
     found_.points.push_back(contacts.crossingAt(at));
     // Each is traced from where it is clear of the other: at a box's edge near by one place may
     // stand for both.
-    Known region{at.p, at.p, kBeside * tol};
+    known_.push_back({at.p, at.p, kBeside * tol});
     std::array<std::optional<Ridge>, 2> clear;
     for (const std::size_t way : {0u, 1u}) {
         const double first = std::max(kClearStep * (hidden[way].p - at.p).length(), tol);
         double step = way == 0 ? -first : first;
         Ridge from = at;
+        double widest = 0.0;
         for (Ridge to; next(from, step, to) && !(outside(to) > 0.0); from = to) {
+            // Past where they are widest apart they come to their next crossing.
+            if (aside(to) < widest) break;
             if (aside(to) <= 2.0 * asOne) {
-                (way == 0 ? region.p : region.q) = to.p;
+                // The spine bends away from the leg's chord by an eighth of its turn.
+                const double leg = (to.p - from.p).length();
+                const double turn = (to.along - from.along).length();
+                known_.push_back({from.p, to.p, kBeside * tol + 0.125 * leg * turn});
             } else {
                 if (!through(to)) break;
                 clear[way] = to;
+                widest = aside(to);
                 if (aside(to) > kClear * asOne) break;
             }
             step *= kPastGrowth;
         }
     }
-    known_.push_back(region);
     for (const std::optional<Ridge>& place : clear) {
         if (place) branchesBeside(*place);
     }
@@ -445,6 +470,37 @@ bool Valleys::branchesTogether(const Ridge& r) {
 }
 
 void Valleys::branchesMeet(const Ridge& x, const Ridge& y) {
+    // The separation turns once at most where its curvature keeps one sign. Between two places it
+    // is taken as a quartic, of the values, the slopes and the curvatures at them: about a place
+    // where the two branches touch, each bending its own way, it grows with the fourth power of
+    // the distance, and where they cross at two places close together it turns at each of those
+    // and between them.
+    const double run = (y.p - x.p).length();
+    const double middle = 0.25 * (6.0 * (y.slope - x.slope) / run - x.least - y.least);
+    const double a = 2.0 * (x.least - 2.0 * middle + y.least);
+    const double b = -3.0 * x.least + 4.0 * middle - y.least;
+    std::vector<double> bends;
+    const double root = b * b - 4.0 * a * x.least;
+    if (root > 0.0) {
+        const double q = -0.5 * (b + std::copysign(std::sqrt(root), b));
+        bends = {q / a, x.least / q};
+        std::sort(bends.begin(), bends.end());
+    }
+    Ridge from = x;
+    for (const double f : bends) {
+        Ridge at;
+        if (!(f > 0.0 && f < 1.0) ||
+            !tracer_.contacts().ridge(from.a, from.b, x.p + (y.p - x.p) * f, x.along, at) ||
+            !((at.p - from.p).length() > 0.0)) {
+            continue;
+        }
+        branchesMeetBetween(from, at);
+        from = at;
+    }
+    if ((y.p - from.p).length() > 0.0) branchesMeetBetween(from, y);
+}
+
+void Valleys::branchesMeetBetween(const Ridge& x, const Ridge& y) {
     const Contacts& contacts = tracer_.contacts();
     const double tol = a_.tolerance();
     if (branchesTogether(x) || branchesTogether(y)) return;
@@ -452,8 +508,10 @@ void Valleys::branchesMeet(const Ridge& x, const Ridge& y) {
     // They cross where the separation turns at zero. A seam that runs through that place parts the
     // spine there: of an end that is on it, the slope is rounding.
     const auto toTurn = [](const Ridge& r) { return std::abs(r.slope / r.least); };
-    const Ridge& nearest = toTurn(y) < toTurn(x) ? y : x;
-    if ((x.slope < 0.0) != (y.slope < 0.0) || toTurn(nearest) <= tol) {
+    Ridge nearest = toTurn(y) < toTurn(x) ? y : x;
+    const bool turns = (x.slope < 0.0) != (y.slope < 0.0);
+    if (turns && turning(x, y, nearest) && branchesTogether(nearest)) return;
+    if (turns || toTurn(nearest) <= tol) {
         const Critical c = contacts.onSpine(nearest, 2.0 * run + tol);
         Ridge at;
         if (c.kind == Critical::Kind::Crossing) {

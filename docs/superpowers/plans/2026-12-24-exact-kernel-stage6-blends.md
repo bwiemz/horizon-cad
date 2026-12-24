@@ -248,10 +248,16 @@ A rim rounded by more than half its radius is one, and is common. As a B-spline 
 
 - [x] Failing tests: `invert` returns every point of the outer part (R + r cos v > 0) for R/r of 0.999, 0.5, 0.1 and 0; plane, cylinder, cone, ball and torus against one, each against the B-spline form of it.
 - [x] The surface of a typed `Torus` with R < r is one of its two parts. (As planned, the outer one alone. A lemon is a face, too: a revolve makes one, and so does the screw of the STEP corpus.) R > 0 is the outer part, the apple; R < 0 the inner, the lemon; what the closed forms find on the other part is dropped. R = r is a horn, whose one bad point is a pole.
-- [ ] The two tangent tori get a vertex where their edge touches itself, or are refused by name.
+- [x] The two tangent tori get a vertex where their edge touches itself, or are refused by name. (They get the vertex. A hair off, where the two crossings leave a sliver between them that lies within the tolerance of both, they are refused by name.)
 - [x] The apple revolve makes a typed torus, and the lemon's. The torus primitive stays refused where it was.
 - [x] STEP: each part is written as the `DEGENERATE_TOROIDAL_SURFACE` it is, and read from that or from a `TOROIDAL_SURFACE`, whose edges say which part it is.
-- [ ] Commit: `feat(geometry): tori whose tube reaches their axis`.
+- [x] Commit: `feat(geometry): tori whose tube reaches their axis`.
+
+**As built, two tangent tori.** The section of two tori whose top circles touch has two branches that touch each other. The search for where they meet went by the sign of the separation's slope at the ends of each stretch, and missed the place when the slope changed twice in one: 278 of 400 random pairs came out with no point there, and nothing said so. Now a stretch is parted where the separation's curvature turns, and the place is found in 387 of the 400, one more a hair off it; the other 12 (tubes almost of one size) are refused. With the circles 3 to 10,000 tolerances off, both crossings are found or the pair is refused; nearer than that the two may count as one.
+
+- A branch marched to the first crossing in the list within a step, not the nearest, and so past one to the other. It takes the nearest.
+- A place on two surfaces that cross at a small angle is settled as much more closely as the sine is small: told apart from another branch, it had been off by more than the branches were.
+- A branch's tolerance is measured at the peak between the places looked at, too: it was up to 3 % short.
 
 ### Task 3: The ball on two faces
 
