@@ -54,13 +54,13 @@ struct Outline {
 };
 
 /// An edge between two faces that are straight along it, or turn with it about one axis.
-struct Section {
+struct EdgeSection {
     Across across;
     math::Vec2 edge;              ///< where it is in every plane
-    std::array<Outline, 2> face;  ///< the one on its half-edge's left, and its twin's
+    std::array<Outline, 2> face;  ///< the one on the half-edge's left, and its twin's
     bool convex = false;          ///< it sticks out: the material round it is less than half a turn
     bool closed = false;          ///< it is a whole circle
-    /// Where its half-edge starts and ends, from < to.
+    /// Where the half-edge starts and ends, from < to.
     double from = 0.0, to = 0.0;
     /// Why there is no such section. Empty where there is.
     std::string problem;
@@ -68,9 +68,9 @@ struct Section {
     bool otherKind = false;
 };
 
-/// @p edge in the planes across it. Its faces are planes, cylinders, cones, balls or tori that run
-/// along one line or turn about one axis, to within a small part of @p tolerance over the length
-/// of the edge; or the problem says why not.
-Section sectionOf(const topo::Edge& edge, const math::ModelTolerance& tolerance);
+/// The edge of @p along in the planes across it, in the direction of that half-edge. Its faces are
+/// planes, cylinders, cones, balls or tori that run along one line or turn about one axis, to
+/// within a small part of @p tolerance over the length of the edge; or the problem says why not.
+EdgeSection sectionOf(const topo::HalfEdge& along, const math::ModelTolerance& tolerance);
 
 }  // namespace hz::model::exact

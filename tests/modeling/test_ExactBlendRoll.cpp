@@ -10,13 +10,12 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
-#include <optional>
-#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "ExactBlendCases.h"
+#include "ExactBlendRandom.h"
 #include "exactblend/Chain.h"
 #include "exactblend/Roll.h"
 #include "exactboolean/Operand.h"
@@ -32,162 +31,6 @@ using hz::geo::SurfaceKind;
 using hz::math::ModelTolerance;
 using hz::topo::TopologyID;
 
-// ---- Random parts
-// --------------------------------------------------------------------------------
-
-/// A part with the edge that is to be rounded, by a point on it, and how large it is round there.
-struct Sample {
-    SolidPtr part;
-    Vec3 on;
-    double size = 0.0;
-};
-
-class Random {
-public:
-    explicit Random(unsigned seed) : m_engine(seed) {}
-    double between(double a, double b) {
-        return std::uniform_real_distribution<double>(a, b)(m_engine);
-    }
-    bool oneIn(int n) { return std::uniform_int_distribution<int>(1, n)(m_engine) == 1; }
-    Vec3 way() {
-        for (;;) {
-            const Vec3 v(between(-1, 1), between(-1, 1), between(-1, 1));
-            if (v.length() > 0.1 && v.length() < 1.0) return v.normalized();
-        }
-    }
-    hz::geo::Frame frame(double size) {
-        return hz::geo::Frame::fromAxis(way() * between(0, 10 * size), way(), way());
-    }
-
-private:
-    std::mt19937 m_engine;
-};
-
-/// Straight from @p a to @p b, or by an arc that leaves the straight line by up to 20 degrees.
-void side(Profile& profile, const Vec2& a, const Vec2& b, double lean) {
-    if (lean == 0.0) {
-        profile.push_back(std::make_shared<hz::draft::DraftLine>(a, b));
-        return;
-    }
-    const Vec2 middle = (a + b) * 0.5;
-    const Vec2 half = (b - a) * 0.5;
-    const Vec2 centre = middle + half.perpendicular() / std::tan(lean);
-    const Vec2 from = (lean > 0.0 ? a : b) - centre;
-    const Vec2 to = (lean > 0.0 ? b : a) - centre;
-    profile.push_back(std::make_shared<hz::draft::DraftArc>(
-        centre, from.length(), std::atan2(from.y, from.x), std::atan2(to.y, to.x)));
-}
-
-/// What the two sides at the corner of a section are.
-enum class Sides { TwoLines, Square, LineAndArc, TwoArcs };
-
-/// A closed profile with a corner at @p at whose two sides, about @p size long, have the material
-/// between them.
-Profile cornered(Random& random, const Vec2& at, double size, Sides sides) {
-    // How far the material turns round the corner: neither flat nor folded, whichever way an arc
-    // leaves it.
-    const double least = sides == Sides::LineAndArc || sides == Sides::TwoArcs ? 0.95 : 0.35;
-    double turn = random.between(least, kPi - least);
-    if (random.oneIn(2)) turn = 2 * kPi - turn;
-    double from = random.between(0, 2 * kPi);
-    if (sides == Sides::Square) {
-        turn = random.oneIn(2) ? kPi / 2 : 3 * kPi / 2;
-        from = kPi / 2 * std::round(from / (kPi / 2));
-    }
-    const auto out = [&](double angle, double far) {
-        return at + Vec2(std::cos(angle), std::sin(angle)) * far;
-    };
-    const Vec2 first = out(from, size * random.between(0.7, 1.0));
-    const Vec2 last = out(from + turn, size * random.between(0.7, 1.0));
-    const auto lean = [&](bool arc) {
-        return arc ? random.between(0.05, 0.3) * (random.oneIn(2) ? 1 : -1) : 0.0;
-    };
-    Profile profile;
-    side(profile, at, first, lean(sides == Sides::TwoArcs));
-    Vec2 before = first;
-    if (turn > kPi) {
-        for (int i = 1; i <= 4; ++i) {
-            const Vec2 next = out(from + turn * i / 5, 2 * size);
-            side(profile, before, next, 0);
-            before = next;
-        }
-    }
-    side(profile, before, last, 0);
-    side(profile, last, at, lean(sides == Sides::TwoArcs || sides == Sides::LineAndArc));
-    return profile;
-}
-
-double sizeOf(Random& random) {
-    return std::pow(10.0, random.between(-1, 4));
-}
-
-/// E1 and E5: a section swept along.
-Sample swept(Random& random, Sides sides) {
-    const double size = sizeOf(random);
-    const hz::geo::Frame f = random.frame(size);
-    const Vec2 at(random.between(-size, size), random.between(-size, size));
-    const double length = size * random.between(0.5, 3);
-    std::string why;
-    Sample made;
-    made.size = size;
-    made.on = f.origin + f.x * at.x + f.y * at.y + f.z * (length * 0.3);
-    made.part = madeOr(hz::model::Extrude::exact(cornered(random, at, size, sides),
-                                                 {f.origin, f.z, f.x}, f.z, length, "swept", &why),
-                       "swept", why);
-    return made;
-}
-
-/// The profile's x is the distance from the axis, @p f's z, and its y the height.
-Sample turnedRound(Random& random, const hz::geo::Frame& f, const Profile& profile, const Vec2& at,
-                   double size) {
-    std::string why;
-    Sample made;
-    made.size = size;
-    const double angle = random.between(0.1, 6.1);
-    made.on = f.origin + (f.x * std::cos(angle) + f.y * std::sin(angle)) * at.x + f.z * at.y;
-    made.part = madeOr(hz::model::Revolve::exact(profile, {f.origin, f.y * -1.0, f.x}, f.origin,
-                                                 f.z, 2 * kPi, "turned", &why),
-                       "turned", why);
-    return made;
-}
-
-/// E2 and E3: a section turned.
-Sample turned(Random& random, Sides sides) {
-    const double size = sizeOf(random);
-    const Vec2 at(size * random.between(2.3, 5), random.between(-size, size));
-    return turnedRound(random, random.frame(size), cornered(random, at, size, sides), at, size);
-}
-
-/// E4: a ball cut flat, or two that cross, joined or what they share. The balls' centres are on the
-/// axis.
-Sample balls(Random& random) {
-    const double size = sizeOf(random);
-    const double r = size * random.between(1, 3);
-    const double angle = random.between(-1, 1);  // of the rim, up from level
-    const Vec2 at(r * std::cos(angle), r * std::sin(angle));
-    Profile profile;
-    const bool up = random.oneIn(2);  // the first ball's part above the rim, or that below it
-    const auto arc = [&](const Vec2& centre, bool above) {
-        const Vec2 out = at - centre;
-        const double rim = std::atan2(out.y, out.x);
-        profile.push_back(std::make_shared<hz::draft::DraftArc>(
-            centre, out.length(), above ? rim : -kPi / 2, above ? kPi / 2 : rim));
-        return Vec2(0, centre.y + (above ? 1 : -1) * out.length());
-    };
-    const Vec2 one = arc({0, 0}, up);
-    Vec2 other(0, at.y);
-    if (random.oneIn(3)) {
-        side(profile, at, other, 0);
-    } else {
-        // Clear of the first ball's own centre, and of where the two would be one.
-        const Vec2 centre(0, (up ? -1 : 1) * size * random.between(-0.8, 2.5));
-        if (std::abs(centre.y) < 0.3 * size) return balls(random);
-        other = arc(centre, !up);
-    }
-    side(profile, one, other, 0);
-    return turnedRound(random, random.frame(size), profile, at, size);
-}
-
 BlendCase named(const std::string& name) {
     for (BlendCase& each : catalogue()) {
         if (each.name == name) return each;
@@ -196,7 +39,6 @@ BlendCase named(const std::string& name) {
 }
 
 // ---- What a rolled ball must be
-// ------------------------------------------------------------------
 
 /// Outward from the part.
 double outOf(const hz::topo::Face& face, const Vec3& p) {
@@ -268,17 +110,17 @@ void rollThousand(unsigned seed, const std::function<Sample(Random&)>& kind, int
         for (int k = 0; k < 4; ++k) {
             SCOPED_TRACE(i + k);
             double radius = sample.size * std::pow(10.0, random.between(-3, -0.3));
-            exact::Rolled rolled = exact::roll(edge, radius, tolerance);
+            exact::Rolled rolled = exact::roll(*edge.halfEdge, radius, tolerance);
             if (!rolled.problem.empty()) {
                 ++tooLarge;
                 ASSERT_FALSE(rolled.otherKind) << rolled.problem;
                 EXPECT_EQ(rolled.problem, "no ball that large rolls along it on both its faces");
                 ASSERT_GT(rolled.largest, 0.0);
                 ASSERT_LT(rolled.largest, radius);
-                const double more = rolled.largest + 2e-6 * radius;
-                EXPECT_FALSE(exact::roll(edge, more, tolerance).problem.empty());
+                const double more = rolled.largest + 2e-9 * radius;
+                EXPECT_FALSE(exact::roll(*edge.halfEdge, more, tolerance).problem.empty());
                 radius = rolled.largest;
-                rolled = exact::roll(edge, radius, tolerance);
+                rolled = exact::roll(*edge.halfEdge, radius, tolerance);
                 ASSERT_TRUE(rolled.problem.empty()) << rolled.problem;
             }
             convex += rolled.convex ? 1 : 0;
@@ -321,7 +163,6 @@ TEST(ExactBlendRoll, BetweenAPlaneAndACylinderOrTwoAlongThem) {
 }
 
 // ---- What does not fit
-// ---------------------------------------------------------------------------
 
 /// The faces of @p edge, laid out.
 std::array<exact::FaceDomain, 2> facesOf(const hz::topo::Edge& edge,
@@ -336,7 +177,7 @@ std::array<exact::FaceDomain, 2> facesOf(const hz::topo::Edge& edge,
 
 /// Whether both lines a ball of @p radius touches along stay on their faces.
 bool staysOnBoth(const hz::topo::Edge& edge, double radius, const ModelTolerance& tolerance) {
-    const exact::Rolled rolled = exact::roll(edge, radius, tolerance);
+    const exact::Rolled rolled = exact::roll(*edge.halfEdge, radius, tolerance);
     const auto faces = facesOf(edge, tolerance);
     return rolled.problem.empty() && exact::staysOn(faces[0], rolled.touches[0], tolerance) &&
            exact::staysOn(faces[1], rolled.touches[1], tolerance);
@@ -351,7 +192,7 @@ TEST(ExactBlendRoll, ABallWiderThanAFaceTouchesBesideIt) {
     EXPECT_TRUE(staysOnBoth(edge, 2, tolerance));
     EXPECT_TRUE(staysOnBoth(edge, 10, tolerance));
     EXPECT_FALSE(staysOnBoth(edge, 10.001, tolerance));
-    EXPECT_TRUE(exact::roll(edge, 12, tolerance).problem.empty());
+    EXPECT_TRUE(exact::roll(*edge.halfEdge, 12, tolerance).problem.empty());
     const double largest =
         exact::largestThat([&](double r) { return staysOnBoth(edge, r, tolerance); }, 12);
     EXPECT_NEAR(largest, 10, 2e-5);
@@ -372,7 +213,7 @@ TEST(ExactBlendRoll, ABallRounderThanWhatItRollsIn) {
     const auto largestAt = [](const std::string& name, const Vec3& on, double radius) {
         const SolidPtr part = named(name).part();
         const exact::Rolled rolled =
-            exact::roll(edgeAt(*part, on), radius, hz::topo::exactTolerance(*part));
+            exact::roll(*edgeAt(*part, on).halfEdge, radius, hz::topo::exactTolerance(*part));
         EXPECT_EQ(rolled.problem, "no ball that large rolls along it on both its faces");
         return rolled.largest;
     };
@@ -388,7 +229,7 @@ TEST(ExactBlendRoll, AsLargeAsTheRodItLeavesABall) {
     const Vec3 on(-5, 0, 10);
     const hz::topo::Edge& edge = edgeAt(*part, on);
     const ModelTolerance tolerance = hz::topo::exactTolerance(*part);
-    const exact::Rolled rolled = exact::roll(edge, 5, tolerance);
+    const exact::Rolled rolled = exact::roll(*edge.halfEdge, 5, tolerance);
     ASSERT_EQ(rolled.problem, "");
     EXPECT_EQ(rolled.surface->kind(), SurfaceKind::Sphere);
     EXPECT_EQ(rolled.path.curve, nullptr);
@@ -408,7 +249,7 @@ TEST(ExactBlendRoll, WhatHasNoClosedFormSaysSo) {
                "across", why);
     const SolidPtr part = one(upright("rod", circle({0, 0}, 5), 0, 10), across, BooleanType::Union);
     const exact::Rolled rolled =
-        exact::roll(edgeAt(*part, {4, 3, 5}), 1, hz::topo::exactTolerance(*part));
+        exact::roll(*edgeAt(*part, {4, 3, 5}).halfEdge, 1, hz::topo::exactTolerance(*part));
     EXPECT_TRUE(rolled.otherKind);
     EXPECT_EQ(rolled.problem, "its faces have no common axis or direction");
 }
@@ -416,13 +257,12 @@ TEST(ExactBlendRoll, WhatHasNoClosedFormSaysSo) {
 TEST(ExactBlendRoll, AnEdgeThatIsSmoothHasNoBall) {
     const SolidPtr part = named("SlotRimFillet").part();
     const exact::Rolled rolled =
-        exact::roll(edgeAt(*part, {12, 4, 3}), 1, hz::topo::exactTolerance(*part));
+        exact::roll(*edgeAt(*part, {12, 4, 3}).halfEdge, 1, hz::topo::exactTolerance(*part));
     EXPECT_FALSE(rolled.otherKind);
     EXPECT_EQ(rolled.problem, "its faces already meet smoothly there");
 }
 
 // ---- The edges taken
-// -----------------------------------------------------------------------------
 
 /// The edges of @p part through @p at, each with @p radius, gathered.
 exact::Gathered gathered(const hz::topo::Solid& part, const std::vector<Vec3>& at,

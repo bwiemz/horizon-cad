@@ -19,8 +19,8 @@ namespace {
 
 /// What is nearer the axis than this part of the tolerance is on it.
 constexpr double kOnAxis = 0.05;
-/// Halvings in the search for the largest ball: to a millionth of what was asked.
-constexpr int kHalvings = 20;
+/// Halvings in the search for the largest ball: to a billionth of what was asked.
+constexpr int kHalvings = 30;
 /// Places looked at along a line to see that it stays on its face.
 constexpr int kLooks = 16;
 
@@ -67,7 +67,7 @@ std::optional<Vec2> twoCircles(const Moved& one, const Moved& two, const Vec2& e
 
 /// The ball of @p radius on both faces of @p section; nothing where there is none, or it does not
 /// go round with the edge.
-std::optional<Placed> place(const Section& section, double radius, double nearAxis) {
+std::optional<Placed> place(const EdgeSection& section, double radius, double nearAxis) {
     const double by = section.convex ? -radius : radius;
     const std::array<Moved, 2> moved = {movedBy(section.face[0], by), movedBy(section.face[1], by)};
     for (const Moved& m : moved) {
@@ -116,12 +116,12 @@ std::optional<Placed> place(const Section& section, double radius, double nearAx
     return placed;
 }
 
-Line lineAt(const Section& section, const Vec2& place) {
+Line lineAt(const EdgeSection& section, const Vec2& place) {
     return {section.across.course(place), section.from, section.to,
             section.across.at(place, section.from)};
 }
 
-std::shared_ptr<const geo::Surface> surfaceOf(const Section& section, const Placed& placed,
+std::shared_ptr<const geo::Surface> surfaceOf(const EdgeSection& section, const Placed& placed,
                                               double radius) {
     const Across& across = section.across;
     if (!across.turns) {
@@ -146,10 +146,10 @@ double onAxis(const math::ModelTolerance& tolerance) {
 
 }  // namespace
 
-Rolled roll(const topo::Edge& edge, double radius, const math::ModelTolerance& tolerance) {
+Rolled roll(const topo::HalfEdge& along, double radius, const math::ModelTolerance& tolerance) {
     Rolled rolled;
     rolled.radius = radius;
-    const Section section = sectionOf(edge, tolerance);
+    const EdgeSection section = sectionOf(along, tolerance);
     if (!section.problem.empty()) {
         rolled.problem = section.problem;
         rolled.otherKind = section.otherKind;

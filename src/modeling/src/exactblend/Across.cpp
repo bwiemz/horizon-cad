@@ -23,8 +23,8 @@ constexpr double kShare = 0.05;
 /// Where along an edge what is said of it is measured, as parts of its length.
 constexpr std::array<double, 5> kMeasureAt = {0.0, 0.25, 0.5, 0.75, 1.0};
 
-Section problem(std::string why, bool otherKind = false) {
-    Section section;
+EdgeSection problem(std::string why, bool otherKind = false) {
+    EdgeSection section;
     section.problem = std::move(why);
     section.otherKind = otherKind;
     return section;
@@ -146,7 +146,6 @@ Outline outlineOf(const geo::Surface& s, const Across& across, const Vec2& place
 }  // namespace
 
 // ---- The planes
-// ----------------------------------------------------------------------------------
 
 Vec3 Across::at(const Vec2& place, double where) const {
     if (!turns) return frame.origin + frame.x * place.x + frame.y * place.y + frame.z * where;
@@ -181,7 +180,6 @@ std::shared_ptr<const geo::Curve3> Across::course(const Vec2& place) const {
 }
 
 // ---- A face in them
-// ------------------------------------------------------------------------------
 
 Vec2 Outline::nearest(const Vec2& p) const {
     if (!round) return p - normal * normal.dot(p - on);
@@ -196,20 +194,22 @@ Vec2 Outline::normalAt(const Vec2& p) const {
 }
 
 // ---- An edge
-// -------------------------------------------------------------------------------------
 
-Section sectionOf(const topo::Edge& edge, const math::ModelTolerance& tolerance) {
-    const topo::HalfEdge& left = *edge.halfEdge;
+EdgeSection sectionOf(const topo::HalfEdge& along, const math::ModelTolerance& tolerance) {
+    const topo::Edge& edge = *along.edge;
+    const topo::HalfEdge& left = along;
     const topo::HalfEdge& right = *left.twin;
     if (!edge.exactCurve || !left.face->exactSurface || !right.face->exactSurface) {
         return problem("it has no exact curve, or no exact face");
     }
     const std::array<const topo::Face*, 2> faces = {left.face, right.face};
     const geo::Curve3& curve = *edge.exactCurve;
-    const double run = edge.curveEnd - edge.curveStart;
-    const Vec3 middle = curve.evaluate(edge.curveStart + 0.5 * run);
+    const bool own = edge.halfEdge == &along;
+    const double first = own ? edge.curveStart : edge.curveEnd;
+    const double run = (own ? edge.curveEnd : edge.curveStart) - first;
+    const Vec3 middle = curve.evaluate(first + 0.5 * run);
     const Vec3 way =
-        curve.derivatives(edge.curveStart + 0.5 * run).d1.normalized() * (run < 0.0 ? -1.0 : 1.0);
+        curve.derivatives(first + 0.5 * run).d1.normalized() * (run < 0.0 ? -1.0 : 1.0);
 
     std::array<Vec3, 2> normals;
     for (const std::size_t i : {0u, 1u}) {
@@ -230,13 +230,13 @@ Section sectionOf(const topo::Edge& edge, const math::ModelTolerance& tolerance)
     const std::optional<Shared> shared = sharedBy(a, b, 10.0 * tolerance.linear);
     if (!shared) return problem(kinds, true);
 
-    Section section;
+    EdgeSection section;
     section.convex = normals[1].dot(normals[0].cross(way)) < 0.0;
     section.closed = left.origin == right.origin;
     Across& across = section.across;
     across.turns = shared->turns;
-    const Vec3 start = curve.evaluate(edge.curveStart);
-    const Vec3 end = curve.evaluate(edge.curveEnd);
+    const Vec3 start = curve.evaluate(first);
+    const Vec3 end = curve.evaluate(first + run);
     double where = 0.0;  // the middle is
     if (across.turns) {
         const Axis& axis = shared->axis;
@@ -265,10 +265,10 @@ Section sectionOf(const topo::Edge& edge, const math::ModelTolerance& tolerance)
 
     // What was found roughly is held to its measure: the edge keeps its place all along, and so
     // does each face.
-    const double own = std::max(tolerance.linear, edge.tolerance);
+    const double reach = std::max(tolerance.linear, edge.tolerance);
     for (const double f : kMeasureAt) {
-        const Vec3 on = curve.evaluate(edge.curveStart + f * run);
-        if ((across.placeOf(on) - section.edge).length() > own) return problem(kinds, true);
+        const Vec3 on = curve.evaluate(first + f * run);
+        if ((across.placeOf(on) - section.edge).length() > reach) return problem(kinds, true);
         for (const std::size_t i : {0u, 1u}) {
             const Vec2 place = section.face[i].nearest(section.edge);
             const auto off = geo::signedDistance(

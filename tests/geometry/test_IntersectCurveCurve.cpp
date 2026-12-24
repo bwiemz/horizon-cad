@@ -1637,6 +1637,52 @@ TEST(CurveCurve, CoaxialCirclesWithinTheToleranceAreOneOverlap) {
     }
 }
 
+TEST(CurveCurve, CirclesThatStandClearOfOneAnotherDoNotMeet) {
+    // Two rims about one axis are told apart before the closed form is worked out, as any two are
+    // that stand clear by more than the tolerance: apart by a little more, they do not meet; by a
+    // little less, they do. The general path, which does not look first, says the same.
+    const ModelTolerance tol;
+    const Frame f = Frame::fromAxis({3.0, -1.0, 20.0}, Vec3{0.1, 0.2, 1.0}, {1.0, 0.0, 0.0});
+    const auto moved = [&](double x, double z) {
+        Frame g = f;
+        g.origin = f.origin + f.x * x + f.z * z;
+        return g;
+    };
+    for (const double apart : {0.5, 0.9, 1.1, 2.0}) {
+        const double gap = apart * tol.linear;
+        const Frame leaning = Frame::fromAxis(f.origin + f.z * (3.0 * std::sin(0.4) + gap),
+                                              f.z * std::cos(0.4) + f.x * std::sin(0.4), f.y);
+        const std::vector<std::pair<std::string, CircleCurve>> others = {
+            {"above", CircleCurve(moved(0, gap), 5)},
+            {"within, about one centre", CircleCurve(f, 5 - gap)},
+            {"round it, about one centre", CircleCurve(f, 5 + gap)},
+            {"within, beside", CircleCurve(moved(1.5, 0), 3.5 - gap)},
+            {"beside", CircleCurve(moved(7 + gap, 0), 2)},
+        };
+        const CircleCurve one(f, 5);
+        for (const auto& [what, other] : others) {
+            for (const Options& o : {Options{}, generalOnly()}) {
+                for (const bool swapped : {false, true}) {
+                    const CurveCurveIntersection r =
+                        swapped ? intersect(other, {0.0, kTwoPi}, one, {0.0, kTwoPi}, tol, o)
+                                : intersect(one, {0.0, kTwoPi}, other, {0.0, kTwoPi}, tol, o);
+                    if (o.closedForms) {
+                        EXPECT_EQ(r.problem, "") << what << " " << apart;
+                    } else if (!r.problem.empty()) {
+                        continue;  // rims that run on side by side can be too much for it
+                    }
+                    EXPECT_EQ(r.points.empty() && r.overlaps.empty(), apart > 1.0)
+                        << what << " " << apart;
+                }
+            }
+        }
+        // Leaning, its lowest place by the other's plane but well within it.
+        const CurveCurveIntersection r =
+            intersect(one, {0.0, kTwoPi}, CircleCurve(leaning, 3), {0.0, kTwoPi}, tol);
+        EXPECT_TRUE(r.problem.empty() && r.points.empty() && r.overlaps.empty()) << apart;
+    }
+}
+
 TEST(CurveCurve, ACurveWithNoLengthIsAProblem) {
     // Review round 1, M1 (pov): a NURBS whose control points are one point has no length over its
     // range; it is a problem in 3D as in 2D, whichever argument it is, never a silent empty result.

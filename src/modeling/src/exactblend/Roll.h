@@ -25,7 +25,7 @@ struct Line {
     math::Vec3 point;             ///< where it is, when it has no curve
 };
 
-/// What a ball that rolls along an edge leaves, in the direction of the edge's half-edge.
+/// What a ball that rolls along an edge leaves, in the direction of one of its half-edges.
 struct Rolled {
     bool convex = false;  ///< the edge sticks out, and the ball is in the material
     double radius = 0.0;
@@ -41,18 +41,19 @@ struct Rolled {
     bool otherKind = false;
 };
 
-/// The ball of @p radius on both faces of @p edge. Its path is where the two faces moved by the
-/// radius cross: away from the material where the edge is an inner one, into it where it sticks
-/// out. Of the places they do so it is the one a ball growing from nothing in the edge comes to.
+/// The ball of @p radius on both faces of the edge of @p along, in the direction of that half-edge.
+/// Its path is where the two faces moved by the radius cross: away from the material where the edge
+/// is an inner one, into it where it sticks out. Of the places they do so it is the one a ball
+/// growing from nothing in the edge comes to.
 ///
 /// Refused where a face is rounder than the ball that would roll in it, where no ball of that size
 /// touches both, and where the edge turns about its axis more closely than the ball can follow.
-Rolled roll(const topo::Edge& edge, double radius, const math::ModelTolerance& tolerance);
+Rolled roll(const topo::HalfEdge& along, double radius, const math::ModelTolerance& tolerance);
 
 /// Whether @p line is on @p face all along, its border included.
 bool staysOn(const FaceDomain& face, const Line& line, const math::ModelTolerance& tolerance);
 
-/// The largest radius up to @p radius that @p fits, to a millionth of @p radius; 0 where none does.
+/// The largest radius up to @p radius that @p fits, to a billionth of @p radius; 0 where none does.
 /// What fits at one size is taken to fit at every smaller one.
 double largestThat(const std::function<bool(double)>& fits, double radius);
 

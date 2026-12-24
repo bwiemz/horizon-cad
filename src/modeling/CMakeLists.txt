@@ -56,6 +56,9 @@ add_library(hz_modeling STATIC
     src/exactblend/Across.cpp
     src/exactblend/Roll.cpp
     src/exactblend/Chain.cpp
+    src/exactblend/Body.cpp
+    src/exactblend/End.cpp
+    src/exactblend/Tool.cpp
     src/ExactBlend.cpp
     src/IdealMassProperties.cpp
     src/Measure.cpp

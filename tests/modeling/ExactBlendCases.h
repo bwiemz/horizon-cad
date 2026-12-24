@@ -49,10 +49,9 @@ using model::BooleanType;
 enum class Blend { Fillet, Chamfer };
 
 /// The last of the plan's tasks that is built. A case due by then is made; a later one is refused.
-inline constexpr int kBuiltTo = 1;
+inline constexpr int kBuiltTo = 4;
 
 // ---- Volumes by formula
-// --------------------------------------------------------------------------
 
 /// The integral of @p f from @p a to @p b, by Simpson's rule: for one smooth all along, to about
 /// 1e-14 of it.
@@ -162,7 +161,6 @@ inline Vec2 along(const Vec2& centre, const Vec2& from, double chord) {
 }
 
 // ---- Parts
-// ---------------------------------------------------------------------------------------
 
 using Profile = std::vector<std::shared_ptr<draft::DraftEntity>>;
 
@@ -252,7 +250,6 @@ inline const topo::Edge& edgeAt(const topo::Solid& part, const Vec3& at) {
 }
 
 // ---- The cases
-// -----------------------------------------------------------------------------------
 
 /// What the faceted FilletOp and ChamferOp make of a case at their default fineness, as the
 /// application measures it: what the exact blends are to do better than. A test holds this to them.

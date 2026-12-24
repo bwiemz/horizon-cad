@@ -1551,6 +1551,27 @@ void solveOrdered(const Curve3& a, Interval ra, const Curve3& b, Interval rb,
     }
 }
 
+/// Whether two circles stand clear of one another all round, by more than the tolerance and what
+/// rounding there is: apart along the one's axis, or the one all inside or all outside the
+/// cylinder on the other. Two rims about one axis are, wherever they are not one, and nothing else
+/// need be worked out for them.
+bool circlesAreClear(const Curve3& a, const Curve3& b, double tolerance) {
+    const auto* one = dynamic_cast<const CircleCurve*>(&a);
+    const auto* two = dynamic_cast<const CircleCurve*>(&b);
+    if (one == nullptr || two == nullptr) return false;
+    const Vec3 axis = two->frame().z;
+    const Vec3 between = one->frame().origin - two->frame().origin;
+    const double up = between.dot(axis);
+    const double out = (between - axis * up).length();
+    const double lean = one->frame().z.cross(axis).length();
+    const double r = one->radius();
+    const double size = two->frame().origin.length() + between.length() + r + two->radius();
+    const double most = tolerance + 1e-12 * size;
+    const double inner = r * std::sqrt(std::max(0.0, 1.0 - lean * lean)) - out;
+    return std::abs(up) - r * lean > most || inner - two->radius() > most ||
+           two->radius() - (out + r) > most;
+}
+
 /// The pair as the caller gave it: a NURBS that closes on itself (detail::closes) as the periodic
 /// curve it is (detail::ClosedCurve); the ranges and operands checked in the caller's order; then
 /// solved with the walker walksFirst chooses, and the result put back in the caller's order.
@@ -1571,6 +1592,7 @@ void solve(const Curve3& a, Interval ra, const Curve3& b, Interval rb,
         detail::Pair check(a, ra, b, rb, tol, CommonPlane{}, out);
         if (!check.validate()) return;
     }
+    if (options.closedForms && circlesAreClear(a, b, tol.linear)) return;
     if (walksFirst(a, ra, b, rb)) {
         solveOrdered(a, ra, b, rb, tol, forced, options, false, out);
         return;

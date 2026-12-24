@@ -78,6 +78,8 @@ constexpr double kMinStretch = 1e-12;
 /// What a curve runs on past a tip the surface ends at, within the tolerance of the surface yet, is
 /// no longer than this many tolerances where the surface turns by an angle there and not a sliver.
 constexpr double kPastATip = 64.0;
+/// How far over the tolerance a stretch's end may measure by rounding, in tolerances.
+constexpr double kAtTheTolerance = 1e-6;
 
 }  // namespace
 
@@ -746,7 +748,10 @@ void Classifier::addStretch(double a, double b, double tolerance) {
         "the overlap from t = " + std::to_string(a) + " to " + std::to_string(b);
     // A closed NURBS's own form (its stretch lies in its domain): pcurveOn recognises a NURBS's
     // exact pcurve by its type, which the ClosedCurve wrapping it is not.
-    Pcurve pc = pcurveOn(s_, unwrapped(c_), a, b, tol_.linear);
+    // A stretch ends where the curve leaves the tolerance, and stands there at the tolerance
+    // itself: rounding must not count as more.
+    const double most = tol_.linear * (1.0 + kAtTheTolerance);
+    Pcurve pc = pcurveOn(s_, unwrapped(c_), a, b, most);
     if (!pc.curve) {
         addProblem(out_.problem, where + " has no pcurve: " + pc.problem);
         return;
