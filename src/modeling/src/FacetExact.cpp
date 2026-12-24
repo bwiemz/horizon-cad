@@ -1777,6 +1777,7 @@ private:
                 return angle < -1e-9 ? angle + math::kTwoPi : angle;
             };
             std::vector<std::pair<double, Branch>> round;
+            round.reserve(there.size());
             for (const Branch& branch : there) round.emplace_back(angleOf(branch), branch);
             std::stable_sort(round.begin(), round.end(),
                              [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -1807,7 +1808,9 @@ private:
     bool findPinches(const FacePlan& plan) {
         if (plan.flat || plan.imported) return false;
         bool any = false;
-        for (const auto& [corner, edges] : wedgesOf(plan)) {
+        for (const auto& wedge : wedgesOf(plan)) {
+            const auto& corner = wedge.first;
+            const auto& edges = wedge.second;
             const auto beyond = [&](const Edge& edge) -> const Face* {
                 const HalfEdge* h = edge.halfEdge;
                 if (h->twin == nullptr) return nullptr;
@@ -1856,7 +1859,7 @@ private:
             const auto across = acrossPinch(pinch);
             if (!across) continue;
             const std::set<Key> want{keyOf(pinch.corner), keyOf((*across)[0]), keyOf((*across)[1])};
-            std::array<std::optional<std::size_t>, 2> found;
+            std::array<std::size_t, 2> found{faces_.size(), faces_.size()};
             for (std::size_t k = 0; k < faces_.size(); ++k) {
                 const SolidSewer::InputFace& facet = faces_[k];
                 if (facet.points.size() != 3 || !facet.holes.empty()) continue;
@@ -1867,7 +1870,8 @@ private:
                     if (has == want) found[side] = k;
                 }
             }
-            if (found[0] && found[1]) out.insert({*found[0], *found[1]});
+            if (std::max(found[0], found[1]) < faces_.size())
+                out.insert(found.begin(), found.end());
         }
         for (auto k = out.rbegin(); k != out.rend(); ++k) {
             faces_.erase(faces_.begin() + static_cast<std::ptrdiff_t>(*k));
@@ -2789,7 +2793,7 @@ private:
     RegionPins pinsOf(const FacePlan& plan, const std::vector<Vec3>& points,
                       const Number& number) const {
         RegionPins pins;
-        if (!pinned(plan)) return pins;
+        if (!pinned(plan) || !plan.outline) return pins;
         const geo::Surface& s = *plan.face->exactSurface;
         const FaceOutline& o = *plan.outline;
         const double pu = topo::uPeriod(s);

@@ -749,21 +749,27 @@ TEST(ExactBuild, ARimThatTouchesARing) {
 // A rod with a row of holes across it: the corners of each on lines along the rod with the others',
 // to within the edges' own fit, and its facets no more for that.
 TEST(ExactBuild, ARowOfHolesAcrossARod) {
-    for (const auto& [radius, pitch, count] :
-         {std::tuple{2.0, 5.0, 8}, std::tuple{3.0, 9.0, 15}, std::tuple{3.0, 10.0, 25}}) {
+    struct Row {
+        double radius, pitch;
+        int count;
+    };
+    for (const Row& row : {Row{2.0, 5.0, 8}, Row{3.0, 9.0, 15}, Row{3.0, 10.0, 25}}) {
+        const double radius = row.radius;
+        const double pitch = row.pitch;
+        const int count = row.count;
         SCOPED_TRACE(std::to_string(count) + " of radius " + std::to_string(radius));
         const auto rod = [&](int holes) {
             Document part;
             part.setType(hz::doc::DocumentType::Part);
             add(part, extrude(circle(0, 0, 10), pitch * holes, BodyOperation::NewBody));
-            auto row = std::make_shared<Sketch>(
+            auto drawn = std::make_shared<Sketch>(
                 hz::draft::SketchPlane(Vec3(0, -20, 0), Vec3(0, 1, 0), Vec3(1, 0, 0)));
-            const double way = row->plane().localToWorld(Vec2(0, 1)).z;
+            const double way = drawn->plane().localToWorld(Vec2(0, 1)).z;
             for (int i = 0; i < holes; ++i) {
-                row->addEntity(std::make_shared<hz::draft::DraftCircle>(
+                drawn->addEntity(std::make_shared<hz::draft::DraftCircle>(
                     Vec2(0, way * pitch * (i + 0.5)), radius));
             }
-            auto cut = std::make_unique<ExtrudeFeature>(row, Vec3(0, 1, 0), 40.0);
+            auto cut = std::make_unique<ExtrudeFeature>(drawn, Vec3(0, 1, 0), 40.0);
             cut->setOperation(BodyOperation::Cut);
             add(part, std::move(cut));
             const double volume = massOf(exactPart(part));
