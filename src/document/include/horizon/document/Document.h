@@ -196,6 +196,10 @@ public:
     const topo::Solid* exactOrFacetedSolid() const {
         return exactSolid() != nullptr ? exactSolid() : solid();
     }
+    /// How many bodies the part has, as Combine Bodies counts them
+    /// (doc::BooleanFeature): a body that a cut has left in pieces is one, and
+    /// a cavity is none. 0 without a solid.
+    std::size_t bodyCount() const;
     /// The mesh the part is shown with: its exact counterpart's (exactMesh()),
     /// made by its build; else solid() tessellated now at its display
     /// tolerance (model::SolidTessellator::displayTolerance). Null without a
@@ -226,6 +230,7 @@ public:
     void setSolid(std::unique_ptr<topo::Solid> solid) {
         m_solid = std::move(solid);
         m_exact.reset();
+        m_bodies = 0;
         ++m_builds;
     }
 
@@ -350,6 +355,7 @@ private:
     std::shared_ptr<Sketch> m_editedSketch;
     FeatureTree m_featureTree;
     std::unique_ptr<topo::Solid> m_solid;
+    std::size_t m_bodies = 0;  ///< of an exact part, as the last build has it (BuildResult::bodies)
     std::shared_ptr<const ExactCounterpart> m_exact;      ///< shown: the last build's
     std::shared_ptr<const ExactCounterpart> m_exactKept;  ///< kept: the last one made
     std::string m_lastBuildMessage;

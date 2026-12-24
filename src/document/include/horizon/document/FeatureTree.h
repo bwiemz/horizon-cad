@@ -721,11 +721,13 @@ private:
 
 /// Boolean feature: combines the part's bodies into one by a Union, Subtract
 /// or Intersect, folded in body order (for Subtract, the first body is the
-/// one cut from and every later body is cut from it). On the product path the
-/// bodies are the separate shells of the part's solid (see
-/// `BodyOperation::NewBody`); `buildBodies()` drives the same fold through
-/// `executeMulti()`. With fewer than two bodies there is nothing to combine
-/// and the part passes through unchanged.
+/// one cut from and every later body is cut from it). A body is what a feature
+/// began as one (see `BodyOperation::NewBody`), with all that was joined to it:
+/// cut in pieces it is one body still, so that what is cut from it is cut from
+/// each piece, and none is lost. Of a part in facets that is not known, and its
+/// bodies are the separate shells of its solid. `buildBodies()` drives the same
+/// fold, for bodies in facets through `executeMulti()`. With fewer than two
+/// bodies there is nothing to combine and the part passes through unchanged.
 class BooleanFeature : public Feature {
 public:
     explicit BooleanFeature(model::BooleanType type);
@@ -1360,6 +1362,9 @@ struct BuildResult {
     /// Whether a Boolean has met the part, so that such names of its own are read as after one
     /// (FormerNames).
     bool renumbered = false;
+    /// How many bodies Combine Bodies would find in an exact part, the pieces of one that a cut has
+    /// parted being one; 0 for a part in facets, whose bodies are its shells (BooleanFeature).
+    std::size_t bodies = 0;
 };
 
 /// How a build running on another thread says how far it has got, and learns

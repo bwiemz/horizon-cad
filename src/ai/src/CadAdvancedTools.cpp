@@ -86,7 +86,8 @@ ToolResult draft(const CadContext& context, const json& in) {
 }
 
 ToolResult combineBodies(const CadContext& context, const json& in) {
-    if (solidOf(context).shellCount() < 2) {
+    solidOf(context);
+    if (context.document.bodyCount() < 2) {
         throw ArgError(
             "the part is one body: there is nothing to combine (make bodies with "
             "operation \"new\" first)");

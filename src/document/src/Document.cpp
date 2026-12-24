@@ -17,6 +17,7 @@
 #include "horizon/geometry/MeshData.h"
 #include "horizon/math/Expression.h"
 #include "horizon/math/Quantity.h"
+#include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/SolidTessellator.h"
 
 namespace hz::doc {
@@ -123,6 +124,7 @@ void Document::clear() {
 
     m_featureTree.clear();
     m_solid.reset();
+    m_bodies = 0;
     m_exact.reset();
     m_exactKept.reset();
     m_lastBuildMessage.clear();
@@ -146,6 +148,11 @@ const topo::Solid* Document::exactSolid() const {
 
 std::shared_ptr<const topo::Solid> Document::sharedExactSolid() const {
     return m_exact ? m_exact->solid : nullptr;
+}
+
+std::size_t Document::bodyCount() const {
+    if (m_solid == nullptr) return 0;
+    return m_bodies > 0 ? m_bodies : model::Pattern::separate(*m_solid).size();
 }
 
 std::shared_ptr<const geo::MeshData> Document::exactMesh() const {
@@ -265,6 +272,7 @@ bool Document::applyBuild(BuildResult result) {
     if (result.cancelled) return m_failedFeatureIndex < 0;
     ++m_builds;
     m_solid = std::move(result.solid);
+    m_bodies = result.bodies;
     m_exact = std::move(result.exact);
     if (m_exact) m_exactKept = m_exact;
     m_renumbered = result.renumbered;

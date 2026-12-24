@@ -159,6 +159,23 @@ TEST(SolidCommandsTest, CombineJoinsTheBodies) {
     EXPECT_NEAR(partVolume(doc), 500.0, 1e-6) << "the first body minus the second";
 }
 
+TEST(SolidCommandsTest, ABodyCutInTwoIsOneToCombine) {
+    MainWindow w;
+    hz::doc::Document& doc = *w.activeDocument();
+    box(w);
+    // Cut right through: two pieces of one body.
+    auto saw = hz::doc::PrimitiveFeature::makeBox(2, 30, 30);
+    ASSERT_TRUE(saw->setVector("basePoint", hz::math::Vec3(4, -5, -5)));
+    saw->setOperation(BodyOperation::Cut);
+    doc.featureTree().addFeature(std::move(saw));
+    ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+    ASSERT_EQ(bodies(doc), 2u);
+    action(w, "action_boolean-subtract")->trigger();
+    EXPECT_EQ(doc.featureTree().featureCount(), 2u);
+    EXPECT_TRUE(w.statusBar()->currentMessage().contains("fewer than two"))
+        << w.statusBar()->currentMessage().toStdString();
+}
+
 TEST(SolidCommandsTest, FilletAndChamferTheChosenEdges) {
     MainWindow w;
     hz::doc::Document& doc = *w.activeDocument();

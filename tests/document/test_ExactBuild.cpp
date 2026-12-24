@@ -1246,6 +1246,144 @@ TEST(ExactBuild, CombineBodies) {
     }
 }
 
+// A body that a cut has left in pieces is one body still to Combine Bodies. The shells of the part
+// were its bodies: "the first less the others" was then one piece of the first, whichever came
+// first, and its other pieces were gone, and what a new body has in common with it was nothing.
+TEST(ExactBuild, ABodyInPiecesIsStillOneToCombine) {
+    const auto slotted = [](Document& part) {
+        plate(part);
+        add(part, extrude(rectangle(10, -1, 14, 31), 10.0, BodyOperation::Cut));
+    };
+    struct Case {
+        hz::model::BooleanType type;
+        double volume;
+        std::size_t shells;
+    };
+    for (const Case& c : {Case{hz::model::BooleanType::Union, 10800.0, 2},
+                          Case{hz::model::BooleanType::Subtract, 9800.0, 2},
+                          Case{hz::model::BooleanType::Intersect, 1000.0, 1}}) {
+        SCOPED_TRACE(static_cast<int>(c.type));
+        Document part;
+        slotted(part);
+        EXPECT_EQ(exactPart(part).shellCount(), 2u);
+        EXPECT_EQ(part.bodyCount(), 1u) << "one, in two pieces";
+        add(part, extrude(rectangle(20, 10, 30, 20), 10.0, BodyOperation::NewBody));
+        EXPECT_EQ(exactPart(part).shellCount(), 3u);
+        EXPECT_EQ(part.bodyCount(), 2u);
+        add(part, std::make_unique<hz::doc::BooleanFeature>(c.type));
+        const hz::topo::Solid& exact = exactPart(part);
+        EXPECT_NEAR(massOf(exact), c.volume, 1e-6);
+        EXPECT_EQ(exact.shellCount(), c.shells);
+        EXPECT_EQ(part.bodyCount(), 1u);
+        double listed = 0.0;
+        for (const auto& body : part.featureTree().buildBodies()) listed += massOf(*body);
+        EXPECT_NEAR(listed, c.volume, 1e-6);
+    }
+    {
+        SCOPED_TRACE("alone, it is left as it is");
+        Document part;
+        slotted(part);
+        add(part, std::make_unique<hz::doc::BooleanFeature>(hz::model::BooleanType::Subtract));
+        EXPECT_NEAR(massOf(exactPart(part)), 10800.0, 1e-6);
+    }
+    {
+        SCOPED_TRACE("cut from a body begun before it");
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, extrude(rectangle(5, 10, 20, 20), 20.0, BodyOperation::NewBody));
+        add(part, extrude(rectangle(0, 0, 40, 30), 10.0, BodyOperation::NewBody));
+        // Two slots that miss the first body, and leave the second in three pieces.
+        add(part, extrude(rectangle(-1, 1, 41, 2), 10.0, BodyOperation::Cut));
+        add(part, extrude(rectangle(-1, 28, 41, 29), 10.0, BodyOperation::Cut));
+        EXPECT_EQ(exactPart(part).shellCount(), 4u);
+        EXPECT_EQ(part.bodyCount(), 2u);
+        add(part, std::make_unique<hz::doc::BooleanFeature>(hz::model::BooleanType::Subtract));
+        EXPECT_NEAR(massOf(exactPart(part)), 1500.0, 1e-6);
+    }
+    {
+        SCOPED_TRACE("pieces that touch along a line, one body when the cut was on facets");
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, extrude(rectangle(0, 0, 40, 30), 20.0, BodyOperation::NewBody));
+        auto rod = PrimitiveFeature::makeCylinder(8, 60);
+        ASSERT_TRUE(rod->setVector("basePoint", Vec3(-5, 7.5, 8)));
+        ASSERT_TRUE(rod->setVector("axisDirection", Vec3(1, 0, 0)));
+        rod->setOperation(BodyOperation::Cut);
+        add(part, std::move(rod));
+        const double left = massOf(exactPart(part));
+        EXPECT_EQ(part.exactSolid()->shellCount(), 2u);
+        add(part, extrude(rectangle(10, 20, 20, 40), 20.0, BodyOperation::NewBody));
+        add(part, std::make_unique<hz::doc::BooleanFeature>(hz::model::BooleanType::Subtract));
+        EXPECT_NEAR(massOf(exactPart(part)), left - 2000.0, 1e-6);
+    }
+}
+
+// Which body a piece is of, whatever has been done to it since.
+TEST(ExactBuild, PiecesKeepTheirBody) {
+    const auto bodies = [](Document& part) {
+        exactPart(part);
+        return part.bodyCount();
+    };
+    {
+        SCOPED_TRACE("joined to another body, a piece is of the one begun first");
+        Document part;
+        plate(part);
+        add(part, extrude(rectangle(10, -1, 14, 31), 10.0, BodyOperation::Cut));
+        add(part, extrude(rectangle(50, 0, 60, 30), 10.0, BodyOperation::NewBody));
+        EXPECT_EQ(bodies(part), 2u);
+        add(part, extrude(rectangle(35, 10, 55, 20), 10.0, BodyOperation::Join));
+        EXPECT_EQ(bodies(part), 1u);
+        EXPECT_EQ(part.exactSolid()->shellCount(), 2u);
+        add(part, extrude(rectangle(70, 0, 80, 30), 10.0, BodyOperation::Join));
+        EXPECT_EQ(bodies(part), 2u) << "joined to nothing, a body of its own";
+    }
+    {
+        SCOPED_TRACE("copies of a part are bodies as many as it has");
+        Document part;
+        plate(part);
+        add(part, extrude(rectangle(10, -1, 14, 31), 10.0, BodyOperation::Cut));
+        add(part, PatternFeature::makeLinear(Vec3(1, 0, 0), 50.0, 3));
+        EXPECT_EQ(bodies(part), 3u);
+        EXPECT_EQ(part.exactSolid()->shellCount(), 6u);
+        add(part, std::make_unique<hz::doc::BooleanFeature>(hz::model::BooleanType::Subtract));
+        EXPECT_NEAR(massOf(exactPart(part)), 10800.0, 1e-6);
+    }
+    {
+        SCOPED_TRACE("a piece all inside what is joined to it");
+        Document part;
+        plate(part);
+        add(part, extrude(rectangle(10, -1, 14, 31), 10.0, BodyOperation::Cut));
+        add(part, extrude(rectangle(50, 0, 60, 30), 10.0, BodyOperation::NewBody));
+        add(part, extrude(rectangle(-5, -5, 12, 35), 15.0, BodyOperation::Join));
+        EXPECT_EQ(bodies(part), 2u);
+        EXPECT_EQ(part.exactSolid()->shellCount(), 3u);
+        // And two at once, of two bodies.
+        auto two = rectangle(13, -5, 45, 35);
+        const auto other = rectangle(48, -5, 65, 35);
+        for (const auto& line : other->entities()) two->addEntity(line);
+        add(part, extrude(two, 15.0, BodyOperation::Join));
+        EXPECT_EQ(bodies(part), 2u);
+        EXPECT_EQ(part.exactSolid()->shellCount(), 3u);
+    }
+    {
+        SCOPED_TRACE("nothing left of its skin");
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        // One in the notch of the other, and what each has in common with a rod inside it.
+        add(part, extrude(polygon({{0, 0}, {40, 0}, {40, 10}, {10, 10}, {10, 40}, {0, 40}}), 10.0,
+                          BodyOperation::NewBody));
+        add(part, extrude(rectangle(12, 12, 40, 40), 10.0, BodyOperation::NewBody));
+        auto rods = circle(5, 30, 2);
+        rods->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(30, 30), 2.0));
+        const auto up = std::make_shared<Sketch>(
+            hz::draft::SketchPlane(Vec3(0, 0, 2), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+        for (const auto& round : rods->entities()) up->addEntity(round);
+        add(part, extrude(up, 6.0, BodyOperation::Intersect));
+        EXPECT_EQ(bodies(part), 2u);
+        EXPECT_NEAR(massOf(*part.exactSolid()), 2 * kPi * 4.0 * 6.0, 1e-6);
+    }
+}
+
 // Which of the bodies would not combine, by its number, and why; the part before it stays.
 TEST(ExactBuild, CombineSaysWhichBodyFailed) {
     Document part;

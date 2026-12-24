@@ -589,6 +589,28 @@ TEST_F(CadToolsTest, CombineSeparateBodies) {
     EXPECT_NEAR(combined["solid"]["volume_mm3"].get<double>(), 1500.0, 1e-6);
 }
 
+TEST_F(CadToolsTest, ABodyCutInTwoIsOneToCombine) {
+    box(30, 10, 10);
+    ok("add_primitive", {{"shape", "box"},
+                         {"size_x", 4},
+                         {"size_y", 30},
+                         {"size_z", 30},
+                         {"position", {10, -5, -5}},
+                         {"operation", "cut"}});
+    EXPECT_EQ(ok("get_document_info")["solid"]["shells"], 2);
+    EXPECT_NE(fails("combine_bodies", {{"operation", "union"}}).find("one body"),
+              std::string::npos);
+    // Less another body, both its pieces are kept.
+    ok("add_primitive", {{"shape", "box"},
+                         {"size_x", 5},
+                         {"size_y", 10},
+                         {"size_z", 10},
+                         {"position", {25, 0, 0}},
+                         {"operation", "new"}});
+    const json less = ok("combine_bodies", {{"operation", "subtract"}});
+    EXPECT_NEAR(less["solid"]["volume_mm3"].get<double>(), 2100.0, 1e-6);
+}
+
 TEST_F(CadToolsTest, SketchOnADatumPlane) {
     const json datum =
         ok("add_datum", {{"kind", "plane"}, {"origin", {0, 0, 5}}, {"normal", {0, 0, 1}}});

@@ -15,6 +15,7 @@
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/FacetResolution.h"
 #include "horizon/topology/Solid.h"
 
@@ -95,7 +96,8 @@ public:
     /// part itself where @p original is not to stay.
     bool addCopiesOfPart(const std::vector<CopyAt>& copies, bool original, std::string* reason);
     /// The bodies combined into one, in their order: into the first, or cut from it, or what it has
-    /// in common with each.
+    /// in common with each. The pieces a cut left of a body are that body still: a cut is from all
+    /// of them, and with the pieces of another at once.
     bool combineBodies(model::BooleanType type, std::string* reason);
     /// The bodies of @p other, an exact part, after this one's own.
     void absorb(BuiltPart other);
@@ -112,6 +114,8 @@ public:
     std::vector<const topo::Solid*> bodies() const;
     /// The same, given away: there is no part after.
     std::vector<std::unique_ptr<topo::Solid>> takeBodies();
+    /// How many bodies an exact part is, as Combine Bodies counts them: the pieces of one are one.
+    std::size_t bodyCount() const;
     /// Which of bodies() each shell of the facets last made of them is of.
     const std::vector<std::size_t>& bodyOfShell() const { return m_bodyOfShell; }
 
@@ -131,6 +135,9 @@ private:
         math::BoundingBox box;
         /// The source it is the whole of, untouched; none once a Boolean has made it.
         std::optional<std::size_t> own;
+        /// Which of the part's bodies it is, or is a piece of, by when that was begun: a cut may
+        /// leave several of one. No two of them overlap.
+        std::size_t whole = 0;
     };
 
     class Nearby;
@@ -139,12 +146,20 @@ private:
 
     /// @p tool's bodies as one solid; null for one, which is that already.
     static std::unique_ptr<topo::Solid> gathered(const Tool& tool);
-    /// The bodies @p of combined with @p tool on their exact forms, as one operand: none may meet
-    /// another. Nothing, and why in @p reason, where that is refused or cancelled; no bodies where
-    /// nothing is left.
+    /// The bodies @p of combined with those of @p tool, gathered in @p gathered where they are
+    /// several, on their exact forms, each side as one operand: none may meet another of it.
+    /// Nothing, and why in @p reason, where that is refused or cancelled; no bodies where nothing
+    /// is left.
     std::optional<std::vector<Body>> boolean(BodyOperation operation,
-                                             const std::vector<std::size_t>& of,
-                                             const topo::Solid& tool, std::string* reason) const;
+                                             const std::vector<std::size_t>& of, const Tool& tool,
+                                             const topo::Solid* gathered,
+                                             std::string* reason) const;
+    /// Tells which of the part's bodies each of @p made is a piece of, that a Boolean made of the
+    /// bodies @p of and @p tool, of their shells that @p origins says: of those that went into it
+    /// the one begun first; of @p tool's where none of the part's did.
+    void tellWholes(BodyOperation operation, std::vector<Body>& made,
+                    const std::vector<model::exact::BooleanResult::Origin>& origins,
+                    const std::vector<std::size_t>& of, const Tool& tool) const;
     /// Adds @p more beside the bodies there are, whatever they overlap.
     void keepBeside(std::vector<Body> more);
     /// Each changes the bodies only once it has worked.
@@ -171,6 +186,7 @@ private:
     void nameBodiesApart();
 
     std::vector<Body> m_bodies;  ///< while the part is exact
+    std::size_t m_begun = 0;     ///< how many bodies have been begun, for Body::whole
     bool m_renumbered = false;
     /// Whether they are known to be clear of one another, though their boxes may meet: what one
     /// Boolean makes is. Those a feature kept beside others are where its box meets none of theirs.

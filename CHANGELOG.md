@@ -64,10 +64,21 @@ work, not "post-1.0".
   seconds to rebuild, a fifth of what it did, and one with 3,600 takes 12,
   where it took more than three minutes. A plate extruded with thousands of
   holes in its sketch has its volume again: past some 4,000 it was given up.
+- **Combine Bodies keeps a body that a cut left in pieces.** A body sawn in
+  two is still one body to it. "Less the second" used to take one of its own
+  pieces for the second body, and the part lost it with nothing said. Now all
+  of the first body's pieces stay, and a part of one body in pieces has
+  nothing to combine. This holds while the part is exact: after a fillet or a
+  shell each piece still counts as a body.
 - **Bosses, bores and pockets at the very edge.** One that just touches a side
   of its face or the rim of a round part, or leaves a wall thinner than its
-  facets are deep, is now built, shown and exported right. Such a thin wall
-  could come out with a slit in it.
+  facets are deep, or of no thickness along a line, is now built, shown and
+  exported right. Such a thin wall could come out with a slit in it.
+- **A fillet or chamfer that ends on a round wall at a slant is refused for
+  now.** Where an edge runs into the side of a round post other than square on,
+  it used to be built, ending on one of the post's flats. The post is one round
+  face now, and a fillet that ends on one comes with the next stage. Its
+  feature says so. Many fillets that failed before are built.
 - **A hole on a plate's diagonal is not filled in.** In a plate extruded with
   holes in its sketch, a hole whose corners line up with the plate's could be
   closed when the next feature read the plate, and the cut after it gave a

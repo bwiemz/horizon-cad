@@ -1077,8 +1077,8 @@ bool BooleanFeature::setParameter(const std::string& name, double value) {
 
 std::unique_ptr<topo::Solid> BooleanFeature::execute(std::unique_ptr<topo::Solid> inputSolid,
                                                      std::string* reason) const {
-    // The part's bodies are its shells (see BodyOperation::NewBody). Fewer
-    // than two leave nothing to combine, and the part passes through.
+    // Which shells of a part in facets are pieces of one body is not known: each is taken for a
+    // body. Fewer than two leave nothing to combine, and the part passes through.
     if (!inputSolid) return failWith(reason, "there are no bodies to combine");
     auto bodies = model::Pattern::separate(*inputSolid);
     if (bodies.size() < 2) return inputSolid;
@@ -2791,6 +2791,7 @@ BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
             if (notCut) failedAt(notCut->first, notCut->second);
         }
         result.renumbered = part.renumbered();
+        result.bodies = part.bodyCount();
         result.solid = part.takeFacets(nullptr);
         if (result.solid && !cancelled()) {
             bool stopped = false;
