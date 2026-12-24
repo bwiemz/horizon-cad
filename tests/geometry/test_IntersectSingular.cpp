@@ -644,8 +644,8 @@ TEST(IntersectSingular, ACuspIsNoCrossing) {
     struct Patch {
         double back, side;
     };
-    std::vector<Patch> patches = {
-        {0.205, 0.75}, {0.28, 0.75}, {0.32, 0.75}, {0.14, 0.9}, {0.305, 0.9}};
+    std::vector<Patch> patches = {{0.28, 0.7},  {0.205, 0.75}, {0.28, 0.75},
+                                  {0.32, 0.75}, {0.14, 0.9},   {0.305, 0.9}};
     for (int i = 0; i < 8; ++i) patches.push_back({0.1 + 0.04 * i, i % 2 == 0 ? 0.75 : 0.9});
     int refused = 0;
     for (const Patch& p : patches) {
@@ -668,7 +668,10 @@ TEST(IntersectSingular, ACuspIsNoCrossing) {
             EXPECT_EQ(r.branches.size(), 2u);
             for (const Branch& b : r.branches) {
                 EXPECT_NE(b.startPoint == 0, b.endPoint == 0);
-                EXPECT_NEAR(b.curve->evaluate(b.startPoint == 0 ? b.t1 : b.t0).x, way, 1e-6);
+                // A narrow patch ends at its side before it ends at x = 1.
+                const Vec3 end = b.curve->evaluate(b.startPoint == 0 ? b.t1 : b.t0);
+                const double far = std::min(1.0, std::cbrt(2.0 * p.side * p.side));
+                EXPECT_NEAR(end.x, way * (end.y < 0.0 ? far : 1.0), 1e-6);
             }
         }
     }

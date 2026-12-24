@@ -328,9 +328,9 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 
 - A chain that runs into itself is refused and says what fits: across a narrow place, from its one end to its other, and where the ball is just as wide as what it goes round. So the top of a slot cannot be rounded over in full, by half its width, but by a thousandth less it can.
 - **The budget is not met.** The slot's rim takes 16.5 ms rounded and 13.0 ms bevelled, where 12 was asked (`ExactBlendBench`). The tool is 0.5 ms of that. The rest is the Boolean's, more than a third of it in confirming that edges of the one body lie on faces of the other, which here they do by the way the tool is made. That is for Task 10, with the other budgets.
-- **Found in the intersection library** (stage 4), and mended there:
-  - Where a wall ends at a smooth corner, the next wall's round edge crosses it at the corner of both their boxes, at a point and no more. One in sixteen random chains was refused for it. Of 20,000 random pairs like that, 23 are still refused, all with walls over 1,000 times as round as the blend; none gives a curve that is not there.
-  - Where two curves come to a cusp, rounding made a second point beside it and a curve of a few tolerances between them, or the cusp was refused: 325 of 1,440 tried, now 10. It showed as a test that failed when built with fused multiply-add.
+- **Mended in the intersection library:**
+  - Where a wall ends at a smooth corner, the next wall's round edge crosses it at the corner of both their boxes, at a point and no more. One in sixteen random chains was refused for it, since stage 4. Of 20,000 random pairs like that master refuses 4,878 and this 23, all with walls over 1,000 times as round as the blend; none gives a curve that is not there.
+  - Where two curves come to a cusp and end. Task 3's own mending of branches that touch had made it worse: of 1,440 cusps it got 190 wrong, with a second point beside the cusp, where master had refused 419 and got none wrong. Now none is wrong and 9 are refused. A test caught it on macOS, whose compiler joins a product and a sum into one step, as the local build that does the same would have. **From here on every change to the geometry library is run in that build too, before it is pushed.**
 
 ### Task 7: Corners
 

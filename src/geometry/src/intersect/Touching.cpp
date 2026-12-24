@@ -359,6 +359,29 @@ bool Valleys::turning(const Ridge& x, const Ridge& y, Ridge& out) const {
     return found;
 }
 
+bool Valleys::hiddenTo(const Ridge& r, double step, Ridge& in, Ridge& past) const {
+    const Contacts& contacts = tracer_.contacts();
+    const auto next = [&](Ridge& to) {
+        return std::abs(step) < tracer_.reach() &&
+               contacts.ridge(in.a, in.b, in.p + in.along * step, in.along, to);
+    };
+    in = r;
+    step *= a_.tolerance();
+    while (true) {
+        if (!next(past)) return false;
+        if (!contacts.together(past)) break;
+        in = past;
+        step *= 2.0;
+    }
+    for (int i = 0; i < kStretchRounds; ++i) {
+        step *= 0.5;
+        Ridge half;
+        if (!next(half)) return false;
+        if (contacts.together(half)) in = half;
+    }
+    return true;
+}
+
 bool Valleys::branchesTogether(const Ridge& r, bool* end) {
     const Contacts& contacts = tracer_.contacts();
     const double tol = a_.tolerance();
@@ -375,27 +398,13 @@ bool Valleys::branchesTogether(const Ridge& r, bool* end) {
     // Rounding hides the separation this far either way.
     std::array<Ridge, 2> hidden;
     for (const bool on : {false, true}) {
-        Ridge in = r;
         Ridge past;
-        double step = on ? tol : -tol;
-        while (true) {
-            if (!(std::abs(step) < tracer_.reach()) || !next(in, step, past)) return false;
-            if (!contacts.together(past)) break;
-            in = past;
-            step *= 2.0;
-        }
+        if (!hiddenTo(r, on ? 1.0 : -1.0, hidden[on ? 1 : 0], past)) return false;
         // Past it they pass through one another, or it is no crossing.
         if (!through(past)) {
             if (end != nullptr) *end = true;
             return false;
         }
-        for (int i = 0; i < kStretchRounds; ++i) {
-            step *= 0.5;
-            Ridge half;
-            if (!next(in, step, half)) return false;
-            if (contacts.together(half)) in = half;
-        }
-        hidden[on ? 1 : 0] = in;
     }
     // Which of its places they cross at is rounding's too: where the separation turns, or the
     // middle one; where a box ends or a seam parts them while they are as one, that.
@@ -549,7 +558,19 @@ void Valleys::branchesMeetBetween(const Ridge& x, const Ridge& y) {
     c.separation = at.h;
     // Toward where the one passes through the other.
     c.out.push_back(at.along * ((at.slope > 0.0) == (at.most > 0.0) ? -1.0 : 1.0));
-    addPoint(c, kBeside * tol);
+    if (beside(known_, c.p)) return;
+    found_.points.push_back(c);
+    // Where rounding hides them, every place looks like the one they do it at.
+    Known known{at.p, at.p, kBeside * tol};
+    if (contacts.together(at)) {
+        for (const bool on : {false, true}) {
+            Ridge in;
+            Ridge past;
+            hiddenTo(at, on ? 1.0 : -1.0, in, past);
+            (on ? known.q : known.p) = in.p;
+        }
+    }
+    known_.push_back(known);
 }
 
 void Valleys::follow(const Ridge& r) {

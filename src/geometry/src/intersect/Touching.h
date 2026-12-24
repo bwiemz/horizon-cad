@@ -49,6 +49,10 @@ private:
     /// A place of the spine between @p x and @p y where the separation turns; false where it does
     /// not from the one to the other.
     bool turning(const Ridge& x, const Ridge& y, Ridge& out) const;
+    /// From a place @p r of the spine where rounding hides two branches, @p step tolerances the one
+    /// way or the other: the last place where it does, @p in, and one past it. False where the
+    /// spine ends before that; @p in is then the last place looked at.
+    bool hiddenTo(const Ridge& r, double step, Ridge& in, Ridge& past) const;
     /// Of a spine two branches run along, so near one another at its place @p r that rounding hides
     /// them: the point where they cross, if they do. False if not; @p end is then true where that
     /// is for there being none past it on one side: they turn into one there.
