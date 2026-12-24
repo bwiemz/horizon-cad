@@ -24,7 +24,9 @@ using hz::geo::CircleCurve;
 using hz::geo::Cone;
 using hz::geo::CurveKind;
 using hz::geo::Cylinder;
+using hz::geo::EllipseCurve;
 using hz::geo::Frame;
+using hz::geo::Interval;
 using hz::geo::Sphere;
 using hz::geo::Surface;
 using hz::geo::Torus;
@@ -274,6 +276,78 @@ TEST(IntersectCoaxial, ParallelCylinders) {
     double wide = 0.0;
     for (const auto& o : twice.overlaps) wide += o.onA.u.max - o.onA.u.min;
     EXPECT_NEAR(wide, kPi, 1e-9);
+}
+
+/// Of one radius, their axes crossing: an ellipse in each plane midway between those, and the two
+/// cross where the surfaces touch.
+TEST(IntersectCoaxial, EqualCylindersThatCross) {
+    constexpr double r = 1.3;
+    const Frame at = placed(2);
+    for (const double angle : {0.02, 0.1, 0.4, 1.0, kPi / 2, 2.5, kPi - 0.02}) {
+        SCOPED_TRACE(angle);
+        // Long enough for both of the ellipses, the longer of which is r / sin of half the angle.
+        const double sharp = std::min(angle, kPi - angle);
+        const double reach = 3.0 * r / std::sin(sharp / 2);
+        const Vec3 way = at.z * std::cos(angle) + at.x * std::sin(angle);
+        const Frame other = Frame::fromAxis(at.origin + way * 0.7, way, at.x + at.y * 0.3);
+        const ModelTolerance tol = ModelTolerance::forExtent(reach);
+        const Face a = cylinder(at, r, reach);
+        const Face b = cylinder(other, r, reach, 0.5);
+        const SurfaceIntersection whole = run(a, b, tol);
+        ASSERT_EQ(whole.points.size(), 2u);
+        for (const auto& p : whole.points) {
+            EXPECT_EQ(p.contact, Contact::Crossing);
+            EXPECT_NEAR(std::abs((p.point - at.origin).dot(at.y)), r, 1e-12 * reach);
+        }
+        double length = 0.0;
+        for (const Branch& branch : whole.branches) {
+            ASSERT_EQ(branch.curve->kind(), CurveKind::Ellipse);
+            const auto& ellipse = static_cast<const EllipseCurve&>(*branch.curve);
+            const double major = ellipse.majorRadius();
+            EXPECT_NEAR(ellipse.minorRadius(), r, 1e-12 * reach);
+            EXPECT_LE(std::min(std::abs(major * std::sin(sharp / 2) - r),
+                               std::abs(major * std::cos(sharp / 2) - r)),
+                      1e-9);
+            length += hz::test::lengthOf(branch);
+        }
+        // What bounds a mitre: from a touching generator of the one to its other, a quarter round.
+        Face partA = a;
+        Face partB = b;
+        const auto window = [&](const Face& of, const Vec3& from, const Vec3& to) {
+            const double u0 = of.s->invert(from).x;
+            const double turn = std::remainder(of.s->invert(to).x - u0, kTwoPi);
+            return Interval{std::min(u0, u0 + turn), std::max(u0, u0 + turn)};
+        };
+        const Vec3 top = at.origin + at.y * r;
+        const auto side = [&](const Frame& f) {
+            const Vec3 out = f.z.cross(at.y);
+            return at.origin + out * (r * (out.dot(at.x) < 0.0 ? -1.0 : 1.0));
+        };
+        partA.box.u = window(a, top, side(at));
+        partB.box.u = window(b, top, side(other));
+        const SurfaceIntersection part = run(partA, partB, tol);
+        EXPECT_EQ(part.points.size(), 1u);
+        if (sharp < 0.3) continue;
+        // As the general path has it.
+        hz::geo::intersect::Options general;
+        general.closedForms = false;
+        const SurfaceIntersection marched = intersect(a.s, a.box, b.s, b.box, tol, general);
+        EXPECT_EQ(marched.problem, "");
+        ASSERT_EQ(marched.points.size(), 2u);
+        double same = 0.0;
+        for (const Branch& branch : marched.branches) same += hz::test::lengthOf(branch);
+        EXPECT_NEAR(same, length, 1e-3 * length);
+    }
+    // Their axes a little apart, or one a little thicker, they do not cross in one place.
+    const ModelTolerance tol;
+    for (const double by : {1e-5, 1e-3}) {
+        const Frame up = placed(2);
+        const Frame flat = Frame::fromAxis(up.origin, up.x, up.y);
+        Frame beside = flat;
+        beside.origin = up.origin + up.y * by;
+        EXPECT_TRUE(run(cylinder(up, r), cylinder(beside, r), tol).points.empty());
+        EXPECT_TRUE(run(cylinder(up, r), cylinder(flat, r + by), tol).points.empty());
+    }
 }
 
 TEST(IntersectCoaxial, TheSameSurface) {

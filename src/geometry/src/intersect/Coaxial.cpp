@@ -10,6 +10,8 @@
 // of the meridians is a touching circle, and meridians that are one line or one circle are one
 // surface. The same plane geometry, across the axis instead of along it, gives two cylinders with
 // parallel axes, and along the line of their centres two spheres.
+//
+// Two cylinders of one radius whose axes cross meet in two ellipses.
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +40,10 @@ constexpr double kNearlyOne = 4.0;
 constexpr int kApexSamples = 8;
 /// Two lines whose directions' cross product is below this are parallel, to rounding.
 constexpr double kParallel = 1e-15;
+/// The least the sine of the angle two cylinders cross at is, in tolerances over their radius, for
+/// them to be taken as crossing: at less than that the one lies along the other for a good part of
+/// it, within the tolerance.
+constexpr double kLeastCrossing = 100.0;
 
 double largest(const Vec3& v) {
     return std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
@@ -431,6 +437,36 @@ ClosedForm parallelCylinders(const Operands& ops, const Cylinder& a, const Cylin
     return f;
 }
 
+/// Two cylinders of one radius whose axes cross: where their surfaces do is all in the two planes
+/// midway between the axes, an ellipse in each. The two cross where they are both farthest from the
+/// axes' plane, and there the surfaces touch.
+ClosedForm crossingCylinders(const Operands& ops, const Cylinder& a, const Cylinder& b) {
+    ClosedForm f;
+    const Frame& fa = a.frame();
+    const Frame& fb = b.frame();
+    const double r = 0.5 * (a.radius() + b.radius());
+    const Vec3 za = fa.z;
+    const Vec3 zb = fa.z.dot(fb.z) < 0.0 ? fb.z * -1.0 : fb.z;
+    const Vec3 across = za.cross(zb);
+    const double sine = across.length();
+    if (sine * r <= kLeastCrossing * ops.tol.linear) return f;
+    // Where the one axis is nearest to the other, and how far they pass from one another.
+    const Vec3 up = across / sine;
+    const Vec3 between = fb.origin - fa.origin;
+    const double apart = between.dot(up);
+    if (std::abs(apart) + std::abs(a.radius() - b.radius()) > kAligned * ops.tol.linear) return f;
+    const Vec3 centre = fa.origin + za * (between.cross(zb).dot(up) / sine) + up * (0.5 * apart);
+    f.solved = true;
+    f.meetings = {centre + up * r, centre - up * r};
+    for (const double side : {1.0, -1.0}) {
+        // Its long axis is as far from both axes: it is where that is a radius from them.
+        const Vec3 way = (za + zb * side).normalized();
+        f.curves.push_back(
+            {ellipseCarrier(centre, way, up, r / za.cross(way).length(), r), Contact::Crossing});
+    }
+    return f;
+}
+
 /// The axis the two share, if they share one: within a small fraction of the tolerance over both
 /// boxes.
 std::optional<Axis> sharedAxis(const Operands& ops) {
@@ -464,8 +500,10 @@ ClosedForm coaxial(const Operands& ops) {
                           static_cast<const Sphere&>(*ops.b));
     }
     if (ka == SurfaceKind::Cylinder && kb == SurfaceKind::Cylinder) {
-        return parallelCylinders(ops, static_cast<const Cylinder&>(*ops.a),
-                                 static_cast<const Cylinder&>(*ops.b));
+        const auto& a = static_cast<const Cylinder&>(*ops.a);
+        const auto& b = static_cast<const Cylinder&>(*ops.b);
+        ClosedForm f = parallelCylinders(ops, a, b);
+        return f.solved ? f : crossingCylinders(ops, a, b);
     }
     const std::optional<Axis> axis = sharedAxis(ops);
     if (!axis) return {};
