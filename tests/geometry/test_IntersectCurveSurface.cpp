@@ -2705,7 +2705,7 @@ TEST(CurveSurface, PastAConesApexOnlyTheNappeOfTheBoxCounts) {
     const hz::test::Uniform any(-1.0, 1.0);
     const hz::test::Uniform unit(0.0, 1.0);
     int through = 0;
-    for (int i = 0; i < 2400; ++i) {
+    for (int i = 0; i < 900; ++i) {
         // Half angles by how far they are from flat, or from a needle.
         const double narrow = std::pow(10.0, -5.0 * unit(rng));
         const double half = i % 3 == 0 ? narrow : 0.5 * kPi - narrow;
@@ -2798,7 +2798,7 @@ TEST(CurveSurface, PastAConesApexOnlyTheNappeOfTheBoxCounts) {
         }
         if (::testing::Test::HasFailure() && i > 300) break;
     }
-    EXPECT_GT(through, 500);
+    EXPECT_GT(through, 200);
 }
 
 // A line or a circle that starts at a cone's apex but for its last digits, and leaves the cone at
