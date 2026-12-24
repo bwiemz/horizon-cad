@@ -263,6 +263,7 @@ public:
             return;
         }
         domain_ = searchDomain(root.seg.bounds);
+        if (nappe_ && domain_.v.max <= domain_.v.min) return;  // nowhere near the one that counts
         PatchNode top = patchNode(patchOf(s_, domain_), 0);
         if (!top.patch.net) {
             fail(std::string("the ") + surfaceName(s_.kind()) +
@@ -374,7 +375,8 @@ private:
     /// is found is cut to the box afterwards). A periodic direction's whole period, a NURBS
     /// surface's domain and a sphere's latitudes as they are; a plane's u and v, and a cylinder's
     /// or cone's height, as far as the curve's control net reaches (each an affine function of the
-    /// point, so the net's box's corners bound it), widened by the tolerance.
+    /// point, so the net's box's corners bound it), widened by the tolerance, and of a cone no
+    /// farther than the apex where one nappe counts.
     UvBox searchDomain(const math::BoundingBox& curveBox) const {
         UvBox d{s_.uRange(), s_.vRange()};
         const double reachTol = kReachMargin * tol_.linear;
@@ -410,6 +412,7 @@ private:
             case SurfaceKind::Cone: {
                 const auto& cone = static_cast<const Cone&>(s_);
                 d.v = reach(cone.frame().origin, cone.frame().z * (1.0 / cone.axialScale()));
+                if (nappe_) d.v = nappe_->within(d.v);
                 break;
             }
             case SurfaceKind::Sphere:
@@ -422,6 +425,14 @@ private:
 
     // --- the separation --------------------------------------------------------------------
 
+    /// The signed distance of @p p from a typed surface, or from the one nappe of a cone that
+    /// counts; NaN where it has none.
+    double typedDistance(const Vec3& p) const {
+        if (nappe_) return nappe_->distance(p);
+        const auto d = signedDistance(s_, p);
+        return d ? *d : std::numeric_limits<double>::quiet_NaN();
+    }
+
     /// The separation of the curve's point at @p t, a NURBS surface's measured from @p hint.
     Measured separation(double t, const Vec2& hint) const {
         Measured m;
@@ -431,8 +442,7 @@ private:
             return m;
         }
         if (nurbs_ == nullptr) {
-            const auto signedD = signedDistance(s_, p);
-            m.value = signedD ? *signedD : std::numeric_limits<double>::quiet_NaN();
+            m.value = typedDistance(p);
             return m;
         }
         m.foot = projected(p, hint);
@@ -900,9 +910,8 @@ private:
         const double distance = (p - s_.evaluate(settledAt.x, settledAt.y)).length();
         double nearest = 0.0;
         if (nurbs_ == nullptr) {
-            const auto signedD = signedDistance(s_, p);
-            if (!signedD) return;
-            nearest = std::abs(*signedD);
+            nearest = std::abs(typedDistance(p));
+            if (!std::isfinite(nearest)) return;
         } else {
             const Vec2 other = footNear(p, patches_[pi].patch.box);
             nearest = (p - s_.evaluate(other.x, other.y)).length();

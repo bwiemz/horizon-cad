@@ -266,9 +266,11 @@ Classifier::Classifier(const Curve3& c, Interval range, const Surface& s, const 
       s_(s),
       box_(box),
       out_(out),
-      placer_(s, box, tol.linear) {}
+      placer_(s, box, tol.linear),
+      nappe_(Nappe::of(s, box)) {}
 
 double Classifier::sd(double t) const {
+    if (nappe_) return nappe_->distance(c_.evaluate(t));
     const auto d = signedDistance(s_, c_.evaluate(t));
     return d ? *d : std::numeric_limits<double>::quiet_NaN();
 }
@@ -355,14 +357,20 @@ double Classifier::slope(double t) const {
     // The separation's derivative along the curve: the unit tangent on the unit normal at the
     // nearest point (the distance's gradient).
     const CurveDerivatives d = c_.derivatives(t);
-    const Vec2 uv = footOf(t);
-    const Vec3 n = s_.normal(uv.x, uv.y);
+    Vec3 n;
+    if (nappe_) {
+        n = nappe_->gradient(d.point);
+    } else {
+        const Vec2 uv = footOf(t);
+        n = s_.normal(uv.x, uv.y);
+    }
     const double speed = d.d1.length();
     if (!(speed > 0.0) || !(n.length() > 0.0)) return std::numeric_limits<double>::quiet_NaN();
     return d.d1.dot(n) / (speed * n.length());
 }
 
 Vec2 Classifier::footOf(double t) const {
+    if (nappe_) return nappe_->foot(c_.evaluate(t));
     return s_.invert(c_.evaluate(t));
 }
 
@@ -778,6 +786,12 @@ using detail::CurveForm;
 using detail::Node;
 using detail::Poly;
 
+/// How near a cone's apex a curve comes, in times as far as its two nappes are within the tolerance
+/// of one another, for the place where it is nearest to the one that counts to be looked for; and
+/// the rounds of cutting a third off the bracket about it.
+constexpr double kBesideApex = 4.0;
+constexpr int kNearestRounds = 90;
+
 class Solver : public detail::Classifier {
 public:
     using Classifier::Classifier;
@@ -802,6 +816,7 @@ public:
                        "the closed form");
         }
         if (allZero) {
+            nappe_.reset();  // it lies on the whole cone, and what is on the box's nappe is cut out
             confirmLying("the closed form of the curve and the surface is lost to rounding");
             return;
         }
@@ -884,15 +899,67 @@ private:
         }
     }
 
-    void findPoints() {
-        // The nodes: the ends of the range and the polynomial's critical points in it.
-        std::vector<double> nodes = detail::chunkNodes(form_, chunks_, t0_, t1_, true);
-        addPoles(nodes);
+    std::vector<Node> measuredAt(const std::vector<double>& nodes) const {
         std::vector<Node> measured(nodes.size());
         for (std::size_t i = 0; i < nodes.size(); ++i) {
             measured[i].t = nodes[i];
             measured[i].value = sd(nodes[i]);
         }
+        return measured;
+    }
+
+    /// Whether the curve keeps within the tolerance of the whole surface, both of a cone's nappes.
+    bool keepsToIt(const std::vector<double>& nodes) const {
+        return std::all_of(nodes.begin(), nodes.end(), [&](double t) {
+            const auto d = signedDistance(s_, c_.evaluate(t));
+            return d && std::abs(*d) <= tol_.linear;
+        });
+    }
+
+    /// Adds to @p nodes where the curve is nearest @p nappe, the one that counts, beside its apex:
+    /// the equation is of both, and does not say.
+    void addApex(const detail::Nappe& nappe, std::vector<double>& nodes) const {
+        const double t = inRange(c_.closestParameter(nappe.apex()));
+        if (!(t > t0_) || !(t < t1_)) return;
+        if ((c_.evaluate(t) - nappe.apex()).length() > kBesideApex * nappe.reach(tol_.linear)) {
+            return;
+        }
+        const auto next = std::lower_bound(nodes.begin(), nodes.end(), t);
+        double lo = *(next - 1);
+        double hi = *next;
+        const auto add = [&](double at) {
+            const auto after = std::lower_bound(nodes.begin(), nodes.end(), at);
+            const double close = detail::kNodeMerge * (1.0 + std::abs(at));
+            if (*after - at > close && at - *(after - 1) > close) nodes.insert(after, at);
+        };
+        const auto off = [&](double at) { return std::abs(sd(at)); };
+        // The nappe and what is within it are convex: a line's distance from outside has one least
+        // place, and a circle's so near the apex too.
+        for (int i = 0; i < kNearestRounds; ++i) {
+            const double a = lo + (hi - lo) / 3.0;
+            const double b = hi - (hi - lo) / 3.0;
+            if (off(a) < off(b)) {
+                hi = b;
+            } else {
+                lo = a;
+            }
+        }
+        add(t);
+        add(0.5 * (lo + hi));
+    }
+
+    void findPoints() {
+        // The nodes: the ends of the range and the polynomial's critical points in it.
+        std::vector<double> nodes = detail::chunkNodes(form_, chunks_, t0_, t1_, true);
+        addPoles(nodes);
+        if (nappe_) {
+            if (keepsToIt(nodes)) {
+                nappe_.reset();
+            } else {
+                addApex(*nappe_, nodes);
+            }
+        }
+        std::vector<Node> measured = measuredAt(nodes);
         addPeaks(measured);
         classify(measured, false);
     }

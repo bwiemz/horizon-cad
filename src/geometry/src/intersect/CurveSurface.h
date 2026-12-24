@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "Nappe.h"
 #include "TouchingRule.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/Pcurve.h"
@@ -137,7 +138,8 @@ public:
 
 protected:
     /// The separation of the curve's point at @p t from the surface, signed by the side du x dv
-    /// points to; NaN where none can be measured. The closed forms' is Task 1's signedDistance.
+    /// points to; NaN where none can be measured. The closed forms' is Task 1's signedDistance, or
+    /// that to the one nappe of a cone the box is on.
     double sd(double t) const override;
     /// The separation's slope along the curve at @p t: its unit tangent on the unit normal at its
     /// nearest point.
@@ -168,6 +170,8 @@ protected:
     UvBox box_;
     CurveSurfaceIntersection& out_;
     Placer placer_;
+    /// What the separation is measured to of a cone whose box is on one nappe of it.
+    std::optional<Nappe> nappe_;
 
 private:
     /// Whether the curve is over the box at @p t. @p at: on entry the foot of a point beside it, or
