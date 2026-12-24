@@ -27,6 +27,7 @@
 using hz::doc::BodyOperation;
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
+using hz::test::PartWindow;
 using hz::ui::MainWindow;
 
 namespace {
@@ -92,7 +93,7 @@ void box(MainWindow& w, double x = 10, double y = 10, double z = 10,
 }  // namespace
 
 TEST(SolidCommandsTest, APrimitiveIsAFeatureOfThePart) {
-    MainWindow w;
+    PartWindow w;
     hz::doc::Document& doc = *w.activeDocument();
     {
         FormFiller filler(QStringLiteral("Box"), FormAnswers()
@@ -140,7 +141,7 @@ TEST(SolidCommandsTest, PrimitivesJoinOrCutThePart) {
 }
 
 TEST(SolidCommandsTest, CombineJoinsTheBodies) {
-    MainWindow w;
+    PartWindow w;
     hz::doc::Document& doc = *w.activeDocument();
     box(w);
 
@@ -177,7 +178,7 @@ TEST(SolidCommandsTest, ABodyCutInTwoIsOneToCombine) {
 }
 
 TEST(SolidCommandsTest, FilletAndChamferTheChosenEdges) {
-    MainWindow w;
+    PartWindow w;
     hz::doc::Document& doc = *w.activeDocument();
     box(w);
     {

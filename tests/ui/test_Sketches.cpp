@@ -37,6 +37,7 @@ using hz::math::Vec2;
 using hz::math::Vec3;
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
+using hz::test::PartWindow;
 using hz::test::ToolDriver;
 using hz::ui::MainWindow;
 
@@ -103,7 +104,7 @@ void circle(ToolDriver& drive, MainWindow& w, const Vec2& centre, double r) {
 // A sketch on XZ: drawn in its own coordinates (the view works in them), kept
 // out of the drawing, and extruded along its normal, out of the front.
 TEST(SketchesTest, ASketchOnXZIsDrawnInItsOwnPlaneAndExtruded) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     trigger(w, "action_sketch_xz");
@@ -131,7 +132,7 @@ TEST(SketchesTest, ASketchOnXZIsDrawnInItsOwnPlaneAndExtruded) {
 
 // A plate with a hole: both drawn in one sketch, extruded as one.
 TEST(SketchesTest, APlateWithAHoleIsExtrudedFromItsSketch) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     trigger(w, "action_sketch_xy");
@@ -149,7 +150,7 @@ TEST(SketchesTest, APlateWithAHoleIsExtrudedFromItsSketch) {
 
 // The drawing itself, with a note on it: the note no longer stops Extrude.
 TEST(SketchesTest, ANoteInTheDrawingDoesNotStopExtrude) {
-    MainWindow w;
+    PartWindow w;
     auto& doc = *w.activeDocument();
     doc.draftDocument().addEntity(
         std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(4, 5)));
@@ -162,7 +163,7 @@ TEST(SketchesTest, ANoteInTheDrawingDoesNotStopExtrude) {
 // A sketch on the top face of a box: its origin is the face's middle, and a
 // boss drawn there stands on the face.
 TEST(SketchesTest, ASketchOnAFaceStandsOnIt) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     run(w, "action_box", QStringLiteral("Box"),
@@ -190,7 +191,7 @@ TEST(SketchesTest, ASketchOnAFaceStandsOnIt) {
 // Made taller, the box carries the sketch on its top face up with it, and
 // the boss drawn there with the sketch (Phase 157); undo brings both back.
 TEST(SketchesTest, ASketchOnAFaceFollowsItWhenThePartChanges) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     run(w, "action_box", QStringLiteral("Box"),
@@ -282,7 +283,7 @@ TEST(SketchesTest, ASketchFollowsItsFaceWhenThePartIsBuiltOnAWorker) {
 // geometry, is drawn again where the edge is when the part changes; the
 // Construction command makes it part of the profile, and back.
 TEST(SketchesTest, AnEdgeProjectedIntoASketchFollowsThePart) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     run(w, "action_box", QStringLiteral("Box"),
@@ -342,7 +343,7 @@ TEST(SketchesTest, AnEdgeProjectedIntoASketchFollowsThePart) {
 // goes through the box, and still does when the box is made taller: the
 // sketch follows the top, the cut goes to the bottom.
 TEST(SketchesTest, AHoleCutUpToTheBottomFaceStaysThrough) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     run(w, "action_box", QStringLiteral("Box"),
@@ -480,7 +481,7 @@ TEST(SketchesTest, ASketchIsEditedAgainFromTheList) {
 // A section on XZ, revolved about the sketch's own vertical axis (the world's
 // z): a ring, by Pappus.
 TEST(SketchesTest, ASketchIsRevolvedAboutItsOwnAxis) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     trigger(w, "action_sketch_xz");

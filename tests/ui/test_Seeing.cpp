@@ -30,6 +30,7 @@ using hz::math::Vec3;
 using hz::test::DialogResponder;
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
+using hz::test::PartWindow;
 using hz::ui::MainWindow;
 
 namespace {
@@ -122,7 +123,7 @@ TEST(SeeingTest, EveryModellingCommandIsInTheModelMenu) {
 // Fit All frames the solid: it looked only at the drawing, so a part with no
 // drawing was not framed at all.
 TEST(SeeingTest, FitAllFramesTheSolid) {
-    MainWindow w;
+    PartWindow w;
     box(w);
     auto& camera = viewportOf(w).camera();
     camera.lookAt(Vec3(500, 500, 500), Vec3(300, 300, 300), Vec3(0, 0, 1));
@@ -136,7 +137,7 @@ TEST(SeeingTest, FitAllFramesTheSolid) {
 // round. It sized an orthographic view by the window's shape before the last
 // resize, and a perspective one by its height alone.
 TEST(SeeingTest, FitAllFramesThePartInAWideOrANarrowView) {
-    MainWindow w;
+    PartWindow w;
     box(w);
     auto& view = viewportOf(w);
     const std::pair<int, int> shapes[] = {{1200, 400}, {400, 1200}};
@@ -201,7 +202,7 @@ TEST(SeeingTest, DisplayModesAndASectionPlane) {
 
 // Mass properties of a 10 mm steel cube: 1000 mm3, 7.85 g, centred at 5, 5, 5.
 TEST(SeeingTest, TheMassPropertiesOfABox) {
-    MainWindow w;
+    PartWindow w;
     box(w);
     DialogResponder answer(QMessageBox::Ok, QStringLiteral("Mass Properties"));
     FormFiller filler(QStringLiteral("Mass Properties"),

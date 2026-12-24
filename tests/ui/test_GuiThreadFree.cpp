@@ -25,6 +25,7 @@
 
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
+using hz::test::PartWindow;
 using hz::ui::MainWindow;
 
 namespace {
@@ -69,7 +70,7 @@ bool waitFor(Done done, int ms = 20000) {
 // A feature added is built once. It was built twice: first to try it, always
 // on the GUI thread, then again to show it.
 TEST(GuiThreadFreeTest, AFeatureAddedIsBuiltOnce) {
-    MainWindow w;
+    PartWindow w;
     box(w);
     auto& doc = *w.activeDocument();
     const auto builds = doc.builds();
@@ -82,7 +83,7 @@ TEST(GuiThreadFreeTest, AFeatureAddedIsBuiltOnce) {
 // A feature that fails itself is withdrawn: the part and the undo history are
 // as they were, with nothing to redo, and the reason is given.
 TEST(GuiThreadFreeTest, AFeatureThatFailsItselfIsWithdrawn) {
-    MainWindow w;
+    PartWindow w;
     box(w);
     auto& doc = *w.activeDocument();
     box(w, 100.0, QStringLiteral("Keep the intersection"));  // touches nothing
@@ -146,7 +147,7 @@ TEST(GuiThreadFreeTest, APartOpenedIsBuiltOnAWorker) {
 // every time. (Shells, which are still made of facets: an exact part is
 // drawn with its build's own mesh, and never tessellated here.)
 TEST(GuiThreadFreeTest, TheModelIsTessellatedOnceForEachBuild) {
-    MainWindow w;
+    PartWindow w;
     const auto shell = [&](double thickness, const char* face) {
         FormFiller filler(QStringLiteral("Shell"),
                           FormAnswers()

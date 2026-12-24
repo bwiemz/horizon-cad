@@ -27,6 +27,7 @@ using hz::math::Vec2;
 using hz::math::Vec3;
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
+using hz::test::PartWindow;
 using hz::test::ToolDriver;
 using hz::ui::MainWindow;
 
@@ -65,7 +66,7 @@ void selectFeature(MainWindow& w, int row) {
 // A revolve's angle is edited in degrees; it used to be shown and typed in
 // radians (a full turn was 6.2832).
 TEST(PartCommandsTest, AnAngleIsEditedInDegrees) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     trigger(w, "action_sketch_xy");
@@ -86,7 +87,7 @@ TEST(PartCommandsTest, AnAngleIsEditedInDegrees) {
 
 // An extrusion's direction is chosen in its edit form: here, reversed.
 TEST(PartCommandsTest, AnExtrusionsDirectionIsChosen) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     trigger(w, "action_sketch_xy");
@@ -108,7 +109,7 @@ TEST(PartCommandsTest, AnExtrusionsDirectionIsChosen) {
 // A datum plane 10 above XY, a sketch on it, and a loft from a square on XY
 // to the smaller square on the datum: a frustum.
 TEST(PartCommandsTest, ALoftJoinsSketchesOnADatumPlane) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     run(w, "action_datum_plane", QStringLiteral("Datum Plane"),
@@ -135,7 +136,7 @@ TEST(PartCommandsTest, ALoftJoinsSketchesOnADatumPlane) {
 
 // A square on XZ swept along a line on XY: a bar.
 TEST(PartCommandsTest, ASweepCarriesAProfileAlongAPath) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     trigger(w, "action_sketch_xz");
@@ -160,7 +161,7 @@ TEST(PartCommandsTest, ASweepCarriesAProfileAlongAPath) {
 // Rolled back from the tree's menu, the later feature is left out, and undo
 // brings it back.
 TEST(PartCommandsTest, ThePartIsRolledBackFromTheTree) {
-    MainWindow w;
+    PartWindow w;
     auto& doc = *w.activeDocument();
     run(w, "action_box", QStringLiteral("Box"),
         FormAnswers()
@@ -189,7 +190,7 @@ TEST(PartCommandsTest, ThePartIsRolledBackFromTheTree) {
 // A hole cut through all, reversed down into a box from a sketch on its top,
 // then repeated by a pattern of that cut alone.
 TEST(PartCommandsTest, AHoleThroughAllIsRepeatedByAPattern) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     run(w, "action_box", QStringLiteral("Box"),
@@ -224,7 +225,7 @@ TEST(PartCommandsTest, AHoleThroughAllIsRepeatedByAPattern) {
 
 // A cylinder stood on its side at a point, from the Cylinder form.
 TEST(PartCommandsTest, APrimitiveIsPlacedFromItsForm) {
-    MainWindow w;
+    PartWindow w;
     auto& doc = *w.activeDocument();
     run(w, "action_cylinder", QStringLiteral("Cylinder"),
         FormAnswers()
@@ -247,7 +248,7 @@ TEST(PartCommandsTest, APrimitiveIsPlacedFromItsForm) {
 // twice its size, hole and all, as one undo step. (A feature mirrored alone
 // is checked in the document's tests.)
 TEST(PartCommandsTest, AMirrorInAFaceDoublesThePart) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     run(w, "action_box", QStringLiteral("Box"),
@@ -285,7 +286,7 @@ TEST(PartCommandsTest, AMirrorInAFaceDoublesThePart) {
 // Phase 162: Model ▸ Hole drills into the face chosen, at its middle unless
 // moved: a counterbored hole through the box, as one undo step.
 TEST(PartCommandsTest, AHoleIsDrilledFromItsForm) {
-    MainWindow w;
+    PartWindow w;
     auto& doc = *w.activeDocument();
     run(w, "action_box", QStringLiteral("Box"),
         FormAnswers()
@@ -321,7 +322,7 @@ TEST(PartCommandsTest, AHoleIsDrilledFromItsForm) {
 // with a hole drilled through it, opened at the top and the front, keeps a
 // wall one thick round the hole too.
 TEST(PartCommandsTest, AShellOpensTwoFacesOfAPartWithAHole) {
-    MainWindow w;
+    PartWindow w;
     auto& doc = *w.activeDocument();
     run(w, "action_box", QStringLiteral("Box"),
         FormAnswers()
@@ -353,7 +354,7 @@ TEST(PartCommandsTest, AShellOpensTwoFacesOfAPartWithAHole) {
 // Sheet metal: an L of two lines folded into a base flange from its form, a
 // feature edited like any other, and its flat pattern exported for cutting.
 TEST(PartCommandsTest, ABaseFlangeIsFoldedAndItsFlatPatternExported) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     auto& doc = *w.activeDocument();
     trigger(w, "action_sketch_xy");

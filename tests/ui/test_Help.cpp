@@ -28,6 +28,7 @@
 using hz::math::Vec2;
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
+using hz::test::PartWindow;
 using hz::test::ToolDriver;
 using hz::ui::HelpWindow;
 using hz::ui::MainWindow;
@@ -162,7 +163,7 @@ TEST(HelpTest, F1OpensThePageForWhatIsBeingWorkedOn) {
 // sketch on XY, a rectangle from a click and "@40,20", Finish Sketch, and
 // an extrusion of the distance the form starts with, 10.
 TEST(HelpTest, TheGuidesFirstPartIsMadeAsItSays) {
-    MainWindow w;
+    PartWindow w;
     ToolDriver drive(w);
     trigger(w, "action_new_part");
     trigger(w, "action_sketch_xy");

@@ -26,6 +26,7 @@ using hz::math::LengthUnit;
 using hz::math::Vec2;
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
+using hz::test::PartWindow;
 using hz::test::ToolDriver;
 using hz::ui::MainWindow;
 using hz::ui::QuantitySpinBox;
@@ -110,7 +111,7 @@ TEST(UnitsFieldTest, AnAngleIsInDegreesAndTakesRadians) {
 
 // A box in a part in inches, its sizes typed as a user types them.
 TEST(UnitsFieldTest, ABoxIsTypedInTheDocumentsUnitOrAnother) {
-    MainWindow w;
+    PartWindow w;
     inInches(w);
     FormFiller box(QStringLiteral("Box"),
                    FormAnswers()
@@ -124,7 +125,7 @@ TEST(UnitsFieldTest, ABoxIsTypedInTheDocumentsUnitOrAnother) {
 
 // A feature edited in inches: a bare number in the edit form is one.
 TEST(UnitsFieldTest, AFeatureIsEditedInTheDocumentsUnit) {
-    MainWindow w;
+    PartWindow w;
     inInches(w);
     hz::doc::Document& doc = *w.activeDocument();
     auto& drawing = doc.draftDocument();

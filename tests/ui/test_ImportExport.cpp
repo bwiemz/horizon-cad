@@ -48,6 +48,7 @@ using hz::test::DialogResponder;
 using hz::test::FilePicker;
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
+using hz::test::PartWindow;
 using hz::ui::MainWindow;
 
 namespace {
@@ -86,7 +87,7 @@ void makeBox(MainWindow& w) {
 TEST(ImportExportTest, APartExportsAsStepStlAndGltf) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
-    MainWindow w;
+    PartWindow w;
     makeBox(w);
 
     for (const auto& [name, file] :
@@ -351,7 +352,7 @@ TEST(ImportExportTest, StepExportSaysWhatWentOutAsFacets) {
         action(window, "action_sphere")->trigger();
         ASSERT_TRUE(filler.seen());
     };
-    MainWindow w;
+    PartWindow w;
     sphere(w);
     {
         hz::doc::Document& part = *w.activeDocument();
@@ -369,7 +370,7 @@ TEST(ImportExportTest, StepExportSaysWhatWentOutAsFacets) {
         EXPECT_TRUE(told.text().contains(QStringLiteral("facets"))) << told.text().toStdString();
     }
 
-    MainWindow plain;
+    PartWindow plain;
     makeBox(plain);
     DialogResponder told(QMessageBox::Ok, QStringLiteral("Export STEP"), 1000);
     {
@@ -379,7 +380,7 @@ TEST(ImportExportTest, StepExportSaysWhatWentOutAsFacets) {
     EXPECT_FALSE(told.seen()) << "nothing to say";
     EXPECT_TRUE(QFileInfo::exists(dir.filePath(QStringLiteral("box.step"))));
 
-    MainWindow exact;
+    PartWindow exact;
     sphere(exact);
     ASSERT_NE(exact.activeDocument()->exactSolid(), nullptr) << exact.activeDocument()->exactNote();
     DialogResponder toldOfTheSphere(QMessageBox::Ok, QStringLiteral("Export STEP"), 1000);
