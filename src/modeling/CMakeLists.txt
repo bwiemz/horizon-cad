@@ -31,6 +31,8 @@ add_library(hz_modeling STATIC
     src/Pattern.cpp
     src/Naming.cpp
     src/Faceting.cpp
+    src/FacetExact.cpp
+    src/RegionFacets.cpp
     src/ExactBuild.cpp
     src/ReferenceGeometry.cpp
     src/InterferenceChecker.cpp

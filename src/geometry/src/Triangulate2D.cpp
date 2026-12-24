@@ -177,6 +177,47 @@ public:
         return p;
     }
 
+    /// Makes a-b, two vertices of the region, an edge within it and marks it constrained, the
+    /// triangles altered in @p changed; false where it cannot be one (recover), or lies outside.
+    bool joinInside(int a, int b, std::vector<int>& changed) {
+        if (a == b) {
+            return false;
+        }
+        if (const auto [t, k] = findEdge(a, b); t != kNone) {
+            const int across = tri(t).n[static_cast<std::size_t>(k)];
+            if (!tri(t).inside && (across == kNone || !tri(across).inside)) {
+                return false;
+            }
+            m_constrained.insert(key(a, b));
+            return true;
+        }
+        // It sets off through a triangle of the region, and crosses no wall: it stays inside.
+        const std::vector<int> around = fan(a);
+        const bool inside = std::any_of(around.begin(), around.end(), [&](int t) {
+            const int k = indexOf(tri(t), a);
+            return tri(t).inside &&
+                   orient(a, tri(t).v[static_cast<std::size_t>((k + 1) % 3)], b) > 0 &&
+                   orient(a, tri(t).v[static_cast<std::size_t>((k + 2) % 3)], b) < 0;
+        });
+        if (!inside) {
+            return false;
+        }
+        m_flipped = &changed;
+        const bool made = recover(a, b) == Recovery::Done;
+        if (made) {
+            m_constrained.insert(key(a, b));
+        }
+        std::vector<std::pair<int, int>> stack;
+        for (const int t : changed) {
+            for (int k = 0; k < 3; ++k) {
+                stack.emplace_back(t, k);
+            }
+        }
+        flipAll(stack);
+        m_flipped = nullptr;
+        return made;
+    }
+
     /// The triangles of the region, once fillRegion has found them.
     void markInside(const std::vector<int>& inside) {
         for (const int t : inside) {
@@ -186,6 +227,8 @@ public:
 
     /// The index in the points of vertex @p v, which is not the super-triangle's.
     int pointOf(int v) const { return v < m_first_super ? v : v - 3; }
+    /// The vertex that is point @p p.
+    int vertexOf(int p) const { return p < m_first_super ? p : p + 3; }
     std::size_t triangleCount() const { return m_tris.size(); }
 
 private:
@@ -280,6 +323,13 @@ public:
                 }
             }
         }
+        flipAll(stack);
+    }
+
+private:
+    /// Flips each edge of @p stack (a triangle, and the index across from the edge) that is not
+    /// Delaunay and not constrained, and the edges beside it in turn.
+    void flipAll(std::vector<std::pair<int, int>>& stack) {
         while (!stack.empty()) {
             const auto [ti, k] = stack.back();
             stack.pop_back();
@@ -304,6 +354,7 @@ public:
         }
     }
 
+public:
     struct Fill {
         std::vector<int> inside;
         /// The first edge across which the parities of two triangles disagree, if any.
@@ -484,6 +535,10 @@ private:
         u.n = {u_b, n_b, ti};
         relink(u_c, ui, ti);
         relink(n_b, ti, ui);
+        if (m_flipped != nullptr) {
+            m_flipped->push_back(ti);
+            m_flipped->push_back(ui);
+        }
         for (const int v : t.v) {
             m_vtri[static_cast<std::size_t>(v)] = ti;
         }
@@ -597,6 +652,7 @@ private:
     std::vector<int> m_vtri;
     std::vector<int> m_free;
     std::vector<int> m_stamp;
+    std::vector<int>* m_flipped = nullptr;  ///< while set, the triangles flips alter
     std::unordered_set<std::uint64_t> m_constrained;
     std::unordered_set<std::uint64_t> m_walls;
     int m_first_super = 0;
@@ -1077,6 +1133,21 @@ bool RegionTriangulation::insert(const Vec2& point) {
         s.refresh(cdt, t);
     }
     return true;
+}
+
+bool RegionTriangulation::join(std::uint32_t a, std::uint32_t b) {
+    State& s = *m_state;
+    if (!s.cdt || !s.result.problem.empty() || a >= s.result.points.size() ||
+        b >= s.result.points.size()) {
+        return false;
+    }
+    std::vector<int> changed;
+    const bool made = s.cdt->joinInside(s.cdt->vertexOf(static_cast<int>(a)),
+                                        s.cdt->vertexOf(static_cast<int>(b)), changed);
+    for (const int t : changed) {
+        s.refresh(*s.cdt, t);
+    }
+    return made;
 }
 
 const Triangulation2D& RegionTriangulation::result() const {

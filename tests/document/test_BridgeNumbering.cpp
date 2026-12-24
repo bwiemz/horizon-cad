@@ -48,6 +48,8 @@
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/Naming.h"
@@ -4473,4 +4475,175 @@ TEST(BridgeNumbering, AChordTwoBodiesShareIsNamedAfterTheFirstEdge) {
         }
         EXPECT_GE(chords, 32);
     }
+}
+
+// After an exact Boolean the part's facets are cut from its exact body, not made by its features:
+// each still has the number its feature's own copy gave the facet at its place, whatever face of
+// the part the Boolean cut, so what a file saved for one of an untouched face finds it (stage 5).
+// A small block is bitten out of each face of each body in turn. No name is at another place than
+// in the feature's own copy, on the bitten face neither, but for that face's seam: the Boolean lays
+// it anew and names it for its way (`seam:0` round, `seam:1` along). What the copy names and the
+// part has not is the quads master's revolve cut a flat face into through part of a turn, which is
+// one face now, and the lines between them.
+TEST(FacetExact, UntouchedFacesAreCutAsBefore) {
+    struct Case {
+        std::string what;
+        std::unique_ptr<hz::topo::Solid> own, exact;
+        hz::model::FacetResolution resolution;
+    };
+    std::vector<Case> cases;
+    const auto add = [&cases](const std::string& what, auto&& made,
+                              const hz::model::FacetResolution& resolution) {
+        ASSERT_NE(made.faceted, nullptr) << what;
+        ASSERT_NE(made.exact, nullptr) << what;
+        cases.push_back({what, std::move(made.faceted), std::move(made.exact), resolution});
+    };
+    const auto primitive = [&add](const std::string& what, std::unique_ptr<PrimitiveFeature> made,
+                                  bool placed = false) {
+        if (placed) {
+            ASSERT_TRUE(made->setVector("basePoint", Vec3(1.0, -2.0, 3.0)));
+            ASSERT_TRUE(made->setVector("axisDirection", Vec3(0.3, 1.0, 0.6)));
+        }
+        if (made->isFaceted()) {
+            ASSERT_TRUE(made->setParameter("segments", 8));
+        }
+        const auto resolution = made->facetResolution();
+        add(what, built(std::move(made)), resolution);
+    };
+    primitive("a box", PrimitiveFeature::makeBox(2, 3, 4));
+    primitive("a cylinder", PrimitiveFeature::makeCylinder(2, 5));
+    primitive("a placed cylinder", PrimitiveFeature::makeCylinder(2, 5), true);
+    primitive("a sphere", PrimitiveFeature::makeSphere(3));
+    primitive("a placed sphere", PrimitiveFeature::makeSphere(3), true);
+    primitive("a frustum", PrimitiveFeature::makeCone(3, 1, 4));
+    primitive("a cone to its top", PrimitiveFeature::makeCone(2, 0, 3));
+    primitive("a cone from its bottom", PrimitiveFeature::makeCone(0, 2, 3));
+    primitive("a torus", PrimitiveFeature::makeTorus(5, 1.5));
+
+    hz::model::FacetResolution eight;
+    eight.segmentsPerTurn = 8;
+    const Vec3 up(0, 0, 1);
+    add("a slot, up", extruded(slot(), up, 3.0), eight);
+    add("a slot, down", extruded(slot(), up, -3.0), eight);
+    add("a clockwise slot, up", extruded(clockwiseSlot(), up, 3.0), eight);
+    add("a clockwise slot, down", extruded(clockwiseSlot(), up, -3.0), eight);
+    add("a disc", extruded({circle({3, 4}, 6)}, up, 3.0), eight);
+    add("a half disc", extruded({line({-5, 0}, {5, 0}), arc({0, 0}, 5, 0, kPi)}, up, 2.0), eight);
+    add("a slot at a slant", extruded(slot(), Vec3(0.3, -0.2, 1.0).normalized(), 3.0), eight);
+    add("a plate with two holes",
+        extruded({line({0, 0}, {100, 0}), line({100, 0}, {100, 60}), line({100, 60}, {0, 60}),
+                  line({0, 60}, {0, 0}), circle({20, 30}, 5), circle({70, 30}, 8)},
+                 up, 10.0),
+        eight);
+    for (const double angle : {2 * kPi, kPi / 2}) {
+        const std::string turn = angle > kPi ? ", turned" : ", a quarter turn";
+        const auto revolve = [&](const std::string& what, const Profile& profile, int segments) {
+            hz::model::FacetResolution resolution;
+            resolution.segmentsPerTurn = segments;
+            resolution.aroundAxis = segments;
+            resolution.axisDirection = Vec3(0, 1, 0);
+            add(what + turn, revolved(profile, angle, segments), resolution);
+        };
+        revolve("a rectangle", rectangle(), 8);
+        revolve("a triangle", triangle(), 8);
+        revolve("a half disc", semicircle(), 8);
+        revolve("a circle", {circle({5, 0}, 1)}, 8);
+        revolve("a lemon", lemon(), 12);
+        revolve("an apple", apple(), 12);
+        revolve("an ogive", ogive(), 12);
+        revolve("a pole and an apex", poleAndApex(), 8);
+        revolve("a washer", washer(), 8);
+        revolve("a washer with a hole", holed(), 8);
+    }
+    for (const int type : {0, 1, 2}) {
+        auto box = PrimitiveFeature::makeBox(20, 20, 10);
+        box->restoreFeatureID("primitive_1");
+        std::string why;
+        const auto part = box->execute(nullptr, &why);
+        ASSERT_NE(part, nullptr) << why;
+        auto hole = hz::doc::HoleFeature::make("primitive_1/top", Vec3(10, 10, 10), 5.0, 6.0);
+        hole->restoreFeatureID("hole_1");
+        ASSERT_TRUE(hole->setParameter("segments", 8));
+        ASSERT_TRUE(hole->setParameter("type", type));
+        hz::doc::BuildContext context;
+        context.part = part.get();
+        add("a hole's tool of type " + std::to_string(type),
+            hole->executeWithExact(context, nullptr, &why), hole->facetResolution());
+    }
+
+    std::size_t bites = 0;
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        const auto own = placesOf(*c.own);
+        const double size = sizeOf(*c.own);
+        std::map<std::string, int> facetsOf;
+        for (const auto& facet : c.own->faces()) {
+            ++facetsOf[hz::model::logicalFace(facet.topoId.tag())];
+        }
+        std::set<std::string> merged;  // the flat faces master's copy has in several facets
+        for (const auto& face : c.exact->faces()) {
+            if (face.exactSurface->kind() == hz::geo::SurfaceKind::Plane &&
+                facetsOf[face.topoId.tag()] > 1) {
+                merged.insert(face.topoId.tag());
+            }
+        }
+        EXPECT_EQ(merged.empty(), c.what.find("quarter") == std::string::npos ||
+                                      c.what.find("a half disc") != std::string::npos ||
+                                      c.what.find("a circle") != std::string::npos ||
+                                      c.what.find("a lemon") != std::string::npos ||
+                                      c.what.find("an apple") != std::string::npos ||
+                                      c.what.find("a pole and an apex") != std::string::npos ||
+                                      c.what.find("a washer with a hole") != std::string::npos);
+        for (const auto& bitten : c.exact->faces()) {
+            const std::string face = bitten.topoId.tag();
+            SCOPED_TRACE(face);
+            // At the middle of its first facet, brought on to the surface.
+            const auto facet = std::find_if(
+                c.own->faces().begin(), c.own->faces().end(), [&](const hz::topo::Face& f) {
+                    return hz::model::logicalFace(f.topoId.tag()) == face;
+                });
+            ASSERT_NE(facet, c.own->faces().end());
+            const Vec2 uv = bitten.exactSurface->invert(centroidOf(*facet));
+            const Vec3 at = bitten.exactSurface->evaluate(uv.x, uv.y);
+            const double h = 0.004 * size;
+            const auto tooth = hz::model::exact::makeBlock(at - Vec3(h, 1.1 * h, 0.9 * h),
+                                                           at + Vec3(1.05 * h, h, h));
+            hz::model::scopeToFeature(*tooth, "tooth");
+            hz::model::nameEdgesLogically(*tooth);
+            const auto cut =
+                hz::model::exact::combine(*c.exact, *tooth, hz::model::BooleanType::Subtract);
+            ASSERT_EQ(cut.bodies.size(), 1U) << cut.reason;
+            hz::model::FacetPlan plan;
+            plan.standard = c.resolution;
+            plan.byFeature["tooth"] = eight;
+            const auto facets = hz::model::facetExact(*cut.bodies[0], plan);
+            ASSERT_NE(facets.solid, nullptr) << facets.error;
+            EXPECT_TRUE(facets.solid->isValid()) << facets.solid->validationReport();
+            hz::model::nameBridgeEdges(*facets.solid, *cut.bodies[0]);
+            hz::model::nameAsTheirFeatures(*facets.solid, *cut.bodies[0], {c.own.get()});
+            expectChordsOnTheirEdges(*facets.solid, *cut.bodies[0]);
+            std::set<std::string> edges;
+            for (const auto& edge : cut.bodies[0]->edges()) edges.insert(edge.topoId.tag());
+            const auto now = placesOf(*facets.solid);
+            EXPECT_EQ(now.size(), facets.solid->faces().size() + facets.solid->edges().size())
+                << "a name twice";
+            ++bites;
+            for (const auto& [name, place] : own) {
+                const std::string of = hz::model::logicalFace(name.substr(2));
+                const std::string line = name.substr(2, name.find("/seam:") - 2);
+                const auto found = now.find(name);
+                if (line == face && edges.count(hz::model::logicalEdge(name.substr(2))) != 0) {
+                    continue;  // the bitten face's seam, laid anew
+                }
+                if (found == now.end()) {
+                    EXPECT_TRUE(of == face || line == face || merged.count(of) != 0 ||
+                                merged.count(line) != 0)
+                        << name << " is gone";
+                } else if (name != "F " + face) {  // whose outline is what it was, bitten or not
+                    EXPECT_LT((found->second - place).length(), 1e-9 * size) << name << " moved";
+                }
+            }
+        }
+    }
+    EXPECT_GT(bites, 130U);
 }

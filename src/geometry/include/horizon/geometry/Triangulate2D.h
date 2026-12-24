@@ -94,6 +94,13 @@ public:
     /// result is the triangulation triangulateRegion would have made with the point among the
     /// interior points, up to the choice among cocircular points and the triangles' order.
     bool insert(const math::Vec2& point);
+    /// Makes the segment between points @p a and @p b of result() (each one that its triangles use,
+    /// Triangulation2D::boundaryVertex) an edge, kept from then on as a boundary segment is, though
+    /// it divides nothing: no later insert flips it, or takes a point on it. False, and the region
+    /// is triangulated as soundly as before, where it cannot be one: it runs outside the region, or
+    /// through a point, or across a boundary segment or another segment kept; and always while
+    /// result().problem is not empty. Elsewhere the triangles are Delaunay but across it.
+    bool join(std::uint32_t a, std::uint32_t b);
     /// Ruling 10's contract (Triangulation2D), the points taken by insert appended in order.
     /// insert rewrites triangles in place and appends new ones; it never removes one.
     const Triangulation2D& result() const;

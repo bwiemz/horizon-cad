@@ -135,6 +135,19 @@ void nameAsMasters(topo::Solid& bridge, topo::Solid& exact, const MastersFacets&
 /// meets them is numbered as on master.
 void nameAsMastersNamed(topo::Solid& own, topo::Solid& exact);
 
+/// Name @p facets, the copy of @p exact, what an exact Boolean made, cut into facets
+/// (model::facetExact, nameBridgeEdges), as the faceted copies @p own of the features it was made
+/// from name the same places (stage 5): each facet with the corners of a facet of the same face
+/// there, each chord and each line inside a face between the points of one there, takes its name.
+/// So a feature's faces that no Boolean touched are numbered as before it, and so are the facets of
+/// a face it cut that it left whole. The rest of a face or an edge that a copy numbers (a facet
+/// beside a hole) are numbered on from the copy's last: a name saved for a facet that is gone is no
+/// other facet's.
+/// A chord still has the name of the edge of @p exact it lies on, and nothing else has: a face the
+/// Boolean cut has the seam it was given then, which may be named as another line of the copy was.
+void nameAsTheirFeatures(topo::Solid& facets, const topo::Solid& exact,
+                         const std::vector<const topo::Solid*>& own);
+
 /// Name the edges of @p own, master's own faceted construction of a sheet's flange with its faces
 /// named after the sketch (Ruling 28), as the bridge copy cut from @p exact named them (Ruling 45):
 /// each chord of an exact edge `<edge>/chord:<k>` from the edge's half-edge's origin (its name

@@ -791,3 +791,66 @@ TEST(RegionTriangulation, PointsBesideASlitsTipKeepItAnEdge) {
         checkTriangulation(r.result(), outer, {}, offered, 0.0);
     }
 }
+
+TEST(RegionTriangulation, JoinedPointsStayAnEdge) {
+    const auto hasEdge = [](const Triangulation2D& t, std::uint32_t a, std::uint32_t b) {
+        for (const auto& tri : t.triangles) {
+            for (int k = 0; k < 3; ++k) {
+                const std::uint32_t from = tri[k];
+                const std::uint32_t to = tri[(k + 1) % 3];
+                if ((from == a && to == b) || (from == b && to == a)) return true;
+            }
+        }
+        return false;
+    };
+    // A 12 x 4 plate with a square hole, and points either side of the line from 4 to 5.
+    const Loop outer{{0, 0}, {12, 0}, {12, 4}, {0, 4}};
+    const Loop hole{{9, 1}, {9, 3}, {11, 3}, {11, 1}};
+    Loop interior{{1, 2}, {8, 2}};
+    for (int i = 0; i < 6; ++i) {
+        interior.emplace_back(2.0 + i, 2.3);
+        interior.emplace_back(2.5 + i, 1.7);
+    }
+    RegionTriangulation r(outer, {hole}, interior);
+    const std::uint32_t a = 8;
+    const std::uint32_t b = 9;
+    ASSERT_EQ(r.result().points[a].x, 1.0);
+    ASSERT_EQ(r.result().points[b].x, 8.0);
+    ASSERT_FALSE(hasEdge(r.result(), a, b));
+    ASSERT_TRUE(r.join(a, b));
+    EXPECT_TRUE(hasEdge(r.result(), a, b));
+    EXPECT_NEAR(triangleArea(r.result()), 44.0, 1e-12);
+    // Again, or the other way, it is one already.
+    EXPECT_TRUE(r.join(b, a));
+    // A point on it is refused; points beside it go in, and it stays.
+    EXPECT_FALSE(r.insert({4.0, 2.0}));
+    for (int i = 0; i < 40; ++i) {
+        EXPECT_TRUE(r.insert({1.1 + 0.17 * i, i % 2 == 0 ? 2.02 : 1.98})) << i;
+    }
+    EXPECT_TRUE(hasEdge(r.result(), a, b));
+    EXPECT_NEAR(triangleArea(r.result()), 44.0, 1e-12);
+    for (const auto& tri : r.result().triangles) {
+        const Vec2 p = r.result().points[tri[0]];
+        const Vec2 q = r.result().points[tri[1]];
+        const Vec2 s = r.result().points[tri[2]];
+        EXPECT_GT((q.x - p.x) * (s.y - p.y) - (q.y - p.y) * (s.x - p.x), 0.0);
+    }
+
+    // Not across it, through a point, across the hole, along the outline's outside, a point to
+    // itself, or to one there is not.
+    const std::size_t triangles = r.result().triangles.size();
+    RegionTriangulation crossed(outer, {hole}, {{2, 1}, {2, 3}, {1, 2}, {3, 2}, {5, 2}, {8, 2}});
+    ASSERT_TRUE(crossed.join(10, 11));
+    EXPECT_FALSE(crossed.join(8, 9));
+    EXPECT_FALSE(crossed.join(10, 12));
+    EXPECT_FALSE(crossed.join(13, 2));
+    EXPECT_FALSE(crossed.join(8, 8));
+    EXPECT_FALSE(crossed.join(8, 99));
+    EXPECT_TRUE(hasEdge(crossed.result(), 10, 11));
+    EXPECT_NEAR(triangleArea(crossed.result()), 44.0, 1e-12);
+    EXPECT_EQ(r.result().triangles.size(), triangles);
+    // A side of the outline is an edge already; a region that could not be cut has none.
+    EXPECT_TRUE(crossed.join(0, 1));
+    RegionTriangulation bad({{0, 0}, {4, 4}, {4, 0}, {0, 4}}, {});
+    EXPECT_FALSE(bad.join(0, 1));
+}

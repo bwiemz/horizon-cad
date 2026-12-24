@@ -781,16 +781,16 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - A flat face with holes stays one face with inner loops, as stage 3's holed extrusions have.
   - `ChamferOp` keeps the holes of the faces it changes, as `FilletOp` does.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `FacetExact.ADrilledRod`, `.ASlantedCut`, `.ABallWithABore`, `.ARingWithABore`, `.AConeWithoutItsTip`: watertight, `Solid::isValid`, every face flat to its tolerance, every corner within tolerance of its surface, volumes that converge as the facets are refined, and names `<face>/facet:<k>` and `<edge>/chord:<k>`.
   - `FacetExact.EachFeatureAtItsOwnFineness`: a 64-segment pin in a 16-segment rod.
   - `FacetExact.UntouchedFacesAreCutAsBefore`: a face the Boolean left whole has the corners and the facet numbers of its feature's own faceted copy (stage 3's Rulings 44 and 45), for every primitive, extrusion, revolve and hole tool. Any it cannot match is listed, and Task 15 then reports references to it.
   - `FacetExact.WhatStillReadsFacetsWorks`: chamfer, fillet, shell and draft on a plate with a hole, a bracket with a boss, a drilled rod and a plate with 20 holes. Each builds wherever it builds on today's BSP result, and all six rows of the table above but the rim's chamfer build.
   - The chamfer of the holed extrusion that stage 3 broke is mended and pinned already (#258).
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
-- [ ] **Step 5: Commit:** `feat(kernel): cut any exact solid into facets, each face at its feature's fineness`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [x] **Step 5: Commit:** `feat(kernel): cut any exact solid into facets, each face at its feature's fineness`.
 
 ---
 
