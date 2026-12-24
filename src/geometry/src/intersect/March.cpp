@@ -48,6 +48,9 @@ constexpr double kSettledSine = 2e3;
 constexpr double kNoMeeting = 1e-13;
 /// Where the surfaces cross at a smaller sine than this, which way the branch runs is rounding's.
 constexpr double kNoDirection = 1e-6;
+/// Two boxes' edges run along one line, and the branches there across it, where their angle to one
+/// another is under this part of the branches' to them.
+constexpr double kAlongLine = 1e-3;
 /// The cosine of the most a branch turns in one leg (half a radian).
 constexpr double kMostTurn = 0.8775825618903728;
 /// How far a leg bulges from its chord at most, over its length: an eighth of that turn.
@@ -841,6 +844,46 @@ bool Tracer::leaves(const Station& s, int d, Event& e) const {
     return false;
 }
 
+bool Tracer::betweenEdges(const Station& s) const {
+    if (spine_ || !(s.a.n.cross(s.b.n).length() <= kNoDirection)) return false;
+    /// The unit way out of the box over its edge, and how far inside that the place is.
+    struct Border {
+        Vec3 out;
+        double inside = 0.0;
+    };
+    const auto bordersOf = [&](const Side& on, const Spot& at) {
+        std::vector<Border> all;
+        for (const Edge& e : on.edges()) {
+            if (e.kind != Edge::Kind::Box) continue;
+            const Vec3 along = (e.alongV ? at.d.dv : at.d.du).normalized();
+            const Vec3 off = (e.alongV ? at.d.du : at.d.dv) * static_cast<double>(e.out);
+            const Vec3 out = off - along * off.dot(along);
+            const double inside = e.out * (e.value - componentOf(at.uv, e.alongV)) * out.length();
+            if (std::abs(inside) <= tol_) all.push_back({out.normalized(), inside});
+        }
+        return all;
+    };
+    const std::vector<Border> ofB = bordersOf(b_, s.b);
+    for (const Border& x : bordersOf(a_, s.a)) {
+        for (const Border& y : ofB) {
+            if (x.out.dot(y.out) > 0.0) continue;
+            // The branches run where the surfaces' curvatures are the same, at an angle to the
+            // edge whose tangent is this.
+            const Vec3 line = s.a.n.cross(x.out);
+            const double same = s.a.n.dot(s.b.n) < 0.0 ? -1.0 : 1.0;
+            const double most = b_.bend(s.b, x.out, x.out) * same - a_.bend(s.a, x.out, x.out);
+            const double least = b_.bend(s.b, line, line) * same - a_.bend(s.a, line, line);
+            const double steep = std::sqrt(std::abs(least / most));
+            const double sine = std::isfinite(steep) ? steep / std::hypot(1.0, steep) : 1.0;
+            if (x.out.cross(y.out).length() <= kAlongLine * sine &&
+                x.inside + y.inside <= tol_ * sine) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 Station Tracer::withinBoxes(Station s) const {
     for (const bool onB : {false, true}) {
         for (const Edge& k : (onB ? b_ : a_).edges()) {
@@ -1226,7 +1269,7 @@ void Tracer::from(const Station& found) {
     };
     inside(a_, s.a);
     inside(b_, s.b);
-    if (s.sine == 0.0) return;
+    if (s.sine == 0.0 || betweenEdges(s)) return;
     if (!spine_) s = withinBoxes(s);
     pending_.clear();
     Start before;
@@ -1317,6 +1360,7 @@ void Tracer::fromHubs() {
             s.b = b_.at(ray.b);
             s.a.n = hub.a.n;
             s.b.n = hub.b.n;
+            if (betweenEdges(s)) continue;
             // Which way n_A x n_B runs along it: a little way out. Along a seam that is also which
             // of its two ends the branch bends in from.
             // The point is known to within the tolerance's fraction, and may be just short of it.

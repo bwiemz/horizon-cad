@@ -212,6 +212,9 @@ private:
     bool leaves(const Station& s, int d, Event& e) const;
     /// @p s as it is inside the boxes, where it is on the edge of one that a surface is bent at.
     Station withinBoxes(Station s) const;
+    /// Whether the boxes hold no more of what leaves the place @p s, where the surfaces are
+    /// parallel, than the tolerance: they lie on either side of an edge of both.
+    bool betweenEdges(const Station& s) const;
     /// Whether the place @p s is at a corner of a surface: a branch leaves it either way.
     bool atBend(const Station& s, Start& before, Start& after) const;
     /// Goes on past the seams and the creases the traces ended at.

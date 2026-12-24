@@ -57,6 +57,9 @@ constexpr std::size_t kMostShared = 64;
 constexpr double kStraight = 0.35;
 /// A tangent this short, against the length of its cell, has no direction.
 constexpr double kNoTangent = 1e-9;
+/// Two normals at an angle under this are parallel: two cells that end just short of where the
+/// surfaces touch are known from that, though it is in neither.
+constexpr double kParallel = 1e-6;
 /// The rounding of a cell's extent, relative to its coordinates.
 constexpr double kExtentRounding = 1e-14;
 
@@ -433,12 +436,12 @@ private:
         return false;
     }
 
-    /// Whether no normal of the one is parallel to one of the other.
+    /// Whether no normal of the one is parallel to one of the other, or as good as.
     static bool transversal(const Cell& a, const Cell& b) {
         if (!a.cone.convex() || !b.cone.convex()) return false;
         const double across = a.cone.axis.cross(b.cone.axis).length();
         const double angle = std::asin(std::min(1.0, across));  // to the nearer of +-
-        return angle > (a.cone.halfAngle + b.cone.halfAngle) * (1.0 + 1e-9) + 1e-12;
+        return angle > (a.cone.halfAngle + b.cone.halfAngle) * (1.0 + 1e-9) + kParallel;
     }
 
     static bool inBox(const Vec2& uv, const UvBox& box) {

@@ -289,6 +289,9 @@ private:
             const auto seed = [&](double t, const Vec2& there) {
                 const Spot here = s.at(e.alongV ? Vec2{e.value, t} : Vec2{t, e.value});
                 if (beside(known_, here.d.point)) return;
+                // Nearly tangent, where the edge meets the other may be well past the box of that.
+                Vec2 placed;
+                if (!other.placer().placeUv(there, placed)) return;
                 const Spot on = other.at(there);
                 const Spot& a = swapped ? on : here;
                 const Spot& b = swapped ? here : on;

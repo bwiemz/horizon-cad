@@ -50,8 +50,9 @@ private:
     /// not from the one to the other.
     bool turning(const Ridge& x, const Ridge& y, Ridge& out) const;
     /// Of a spine two branches run along, so near one another at its place @p r that rounding hides
-    /// them: the point where they cross, if they do. False if not.
-    bool branchesTogether(const Ridge& r);
+    /// them: the point where they cross, if they do. False if not; @p end is then true where that
+    /// is for there being none past it on one side: they turn into one there.
+    bool branchesTogether(const Ridge& r, bool* end = nullptr);
     void addPoint(const Critical& c, double radius);
     bool inBoxes(const Ridge& r) const;
     /// Whether the spine from @p front to @p back, @p length long and level all along, is the

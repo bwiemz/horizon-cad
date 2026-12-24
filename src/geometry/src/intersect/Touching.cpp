@@ -44,6 +44,8 @@ constexpr double kFlatPart = 0.5;
 /// than the last by this factor.
 constexpr double kPastEdge = 0.25;
 constexpr double kPastGrowth = 1.25;
+/// A place moved into a box by more than this part of the tolerance is another place.
+constexpr double kMovedIn = 1e-3;
 /// Two branches that turn into one with a radius under this many tolerances end at the turn.
 constexpr double kSharp = 5.0;
 /// Rounds of the search for that place.
@@ -357,7 +359,7 @@ bool Valleys::turning(const Ridge& x, const Ridge& y, Ridge& out) const {
     return found;
 }
 
-bool Valleys::branchesTogether(const Ridge& r) {
+bool Valleys::branchesTogether(const Ridge& r, bool* end) {
     const Contacts& contacts = tracer_.contacts();
     const double tol = a_.tolerance();
     if (!contacts.together(r)) return false;
@@ -383,7 +385,10 @@ bool Valleys::branchesTogether(const Ridge& r) {
             step *= 2.0;
         }
         // Past it they pass through one another, or it is no crossing.
-        if (!through(past)) return false;
+        if (!through(past)) {
+            if (end != nullptr) *end = true;
+            return false;
+        }
         for (int i = 0; i < kStretchRounds; ++i) {
             step *= 0.5;
             Ridge half;
@@ -515,8 +520,10 @@ void Valleys::branchesMeetBetween(const Ridge& x, const Ridge& y) {
         const Critical c = contacts.onSpine(nearest, 2.0 * run + tol);
         Ridge at;
         if (c.kind == Critical::Kind::Crossing) {
-            if (contacts.ridge(c.a, c.b, c.p, x.along, at) && branchesTogether(at)) return;
-            addPoint(c, kBeside * tol);
+            bool end = false;
+            if (contacts.ridge(c.a, c.b, c.p, x.along, at) && branchesTogether(at, &end)) return;
+            // One that rounding makes where they turn into one is none: that is found below.
+            if (!end) addPoint(c, kBeside * tol);
         }
     }
     // They turn into one where it passes zero, round a circle of its slope over its curvature.
@@ -548,12 +555,31 @@ void Valleys::branchesMeetBetween(const Ridge& x, const Ridge& y) {
 void Valleys::follow(const Ridge& r) {
     const Contacts& contacts = tracer_.contacts();
     const double tol = a_.tolerance();
+    // Within the boxes' margins it is moved into them.
+    Vec3 by;
+    const auto placed = [&](Ridge& at) {
+        Vec2 onA;
+        Vec2 onB;
+        if (!a_.placer().placeUv(at.a.uv, onA) || !b_.placer().placeUv(at.b.uv, onB)) return false;
+        const Vec3 a = at.a.d.point;
+        const Vec3 b = at.b.d.point;
+        at.a = a_.at(onA);
+        at.b = b_.at(onB);
+        const Vec3 aBy = at.a.d.point - a;
+        const Vec3 bBy = at.b.d.point - b;
+        by = aBy.length() > bBy.length() ? aBy : bBy;
+        return true;
+    };
     Ridge start = r;
-    if (!a_.placer().placeUv(r.a.uv, start.a.uv) || !b_.placer().placeUv(r.b.uv, start.b.uv)) {
-        return;
+    if (!placed(start)) return;
+    if (by.length() > kMovedIn * tol) {
+        // The spine's place goes with it, along the spine, where that leads there.
+        Ridge moved;
+        if (contacts.ridge(start.a, start.b, r.p + by, r.along, moved) && placed(moved) &&
+            by.length() <= kMovedIn * tol) {
+            start = moved;
+        }
     }
-    start.a = a_.at(start.a.uv);
-    start.b = b_.at(start.b.uv);
     const Spine spine = tracer_.spine(start);
     followed_.insert(followed_.end(), spine.pieces.begin(), spine.pieces.end());
     const auto ridgeOf = [](const Station& s) {
@@ -609,9 +635,15 @@ void Valleys::follow(const Ridge& r) {
         }
     }
     if (places.empty()) {
-        // The boxes hold no more of it than a place: at a bowl's bottom they touch there.
+        // The boxes hold no more of it than a place: at a bowl's bottom they touch there, and at a
+        // saddle's middle branches cross, as where a wall and the round edge of the next one do at
+        // the corner of both.
         const std::size_t known = known_.size();
         Critical c = contacts.onSpine(r, tol);
+        if (c.kind == Critical::Kind::Crossing) {
+            addPoint(c, kBeside * tol);
+            return;
+        }
         double bottom = 0.0;
         if (c.kind != Critical::Kind::Touching && middleOfBowl(r, r, tol, &bottom) &&
             std::abs(r.h) <= std::abs(bottom) + kSeparationRounding * (1.0 + tracer_.size())) {

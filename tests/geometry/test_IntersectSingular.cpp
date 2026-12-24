@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -643,9 +644,11 @@ TEST(IntersectSingular, ACuspIsNoCrossing) {
     struct Patch {
         double back, side;
     };
+    std::vector<Patch> patches = {
+        {0.205, 0.75}, {0.28, 0.75}, {0.32, 0.75}, {0.14, 0.9}, {0.305, 0.9}};
+    for (int i = 0; i < 8; ++i) patches.push_back({0.1 + 0.04 * i, i % 2 == 0 ? 0.75 : 0.9});
     int refused = 0;
-    for (const Patch& p :
-         {Patch{0.205, 0.75}, {0.28, 0.75}, {0.32, 0.75}, {0.14, 0.9}, {0.305, 0.9}}) {
+    for (const Patch& p : patches) {
         for (const double way : {1.0, -1.0}) {
             SCOPED_TRACE(std::to_string(p.back) + ", " + std::to_string(way));
             const Interval along = way > 0.0 ? Interval{-p.back, 1.0} : Interval{-1.0, p.back};
@@ -784,5 +787,101 @@ TEST(IntersectSingular, ASeamPassedJustBeforeAPole) {
             for (const Branch& b : r.branches) length += lengthOf(b);
             EXPECT_NEAR(length, kTwoPi * 1.5 * std::sin(round), 1e-3);
         }
+    }
+}
+
+// ---- Where a wall and the round edge of the next one cross
+
+namespace {
+
+/// An upright wall of radius @p wall, and a round of radius @p ball that runs off level from the
+/// wall's edge at @p corner, along it there, a quarter down over the wall's side: their middles are
+/// on the far side, turned by @p turned. They cross at the corner, where both boxes end but for
+/// what each goes on past it.
+std::array<Face, 2> wallAndRound(const Vec3& corner, double turned, double wall, double ball,
+                                 double wallPast, double roundPast) {
+    const Vec3 out(-std::sin(turned), std::cos(turned), 0.0);
+    const Vec3 on(std::cos(turned), std::sin(turned), 0.0);
+    const Vec3 up = Vec3::UnitZ;
+    Face a{std::make_shared<Cylinder>(Frame::fromAxis(corner - out * wall, up, out), wall), {}};
+    a.box = {{-wallPast / wall, std::min(0.4, 3.0 / wall)}, {-5.0, 2.0}};
+    const Vec3 middle = (out + up) * -std::sqrt(0.5);
+    Face b{std::make_shared<Cylinder>(Frame::fromAxis(corner - out * ball, on, middle), ball), {}};
+    // The wall runs on against `on`, as the round does along it.
+    const double at = b.s->invert(corner).x;
+    b.box = {{at, at + 0.5 * kPi}, {-roundPast, 2.0}};
+    return {a, b};
+}
+
+}  // namespace
+
+TEST(IntersectSingular, ACrossingAtTheCornerOfBothBoxes) {
+    // The boxes share the corner and no more, but for what rounding makes of either's edges.
+    Placing place(21);
+    for (int i = 0; i < 150; ++i) {
+        SCOPED_TRACE(i);
+        const Vec3 corner(10 * place.unit(), 10 * place.unit(), 5 * place.unit());
+        const double wall = std::pow(10.0, 1.0 + 1.5 * place.unit());
+        const double ball = std::pow(10.0, -0.8 + 1.2 * place.unit());
+        const auto rounding = [&] {
+            const double sign = place.unit();
+            return sign < -0.5 ? 0.0 : std::copysign(std::pow(10.0, -13 + 4 * place.unit()), sign);
+        };
+        const auto [a, b] =
+            wallAndRound(corner, kPi * place.unit(), wall, ball, rounding(), rounding());
+        for (const bool swapped : {false, true}) {
+            const SurfaceIntersection r = swapped ? run(b, a) : run(a, b);
+            EXPECT_EQ(r.problem, "");
+            EXPECT_TRUE(r.branches.empty());
+            for (const auto& p : r.points) EXPECT_LE((p.point - corner).length(), 1e-6);
+        }
+    }
+}
+
+TEST(IntersectSingular, BranchesInANarrowStripOfBothBoxes) {
+    // They share a strip beside the corner, down to ten tolerances wide: the branch in it is there.
+    for (const double strip : {1e-2, 1e-3, 1e-4, 1e-5}) {
+        for (const double ball : {0.25, 1.0, 2.0}) {
+            for (int i = 0; i < 8; ++i) {
+                SCOPED_TRACE(std::to_string(strip) + ", " + std::to_string(ball) + ", " +
+                             std::to_string(i));
+                const Vec3 corner(3, -2, 1);
+                const auto [a, b] = wallAndRound(
+                    corner, 0.7 * i, 5.0, ball, i % 3 == 0 ? 0.0 : strip, i % 3 == 1 ? 0.0 : strip);
+                const SurfaceIntersection r = run(a, b);
+                EXPECT_EQ(r.problem, "");
+                double length = 0.0;
+                for (const Branch& branch : r.branches) length += lengthOf(branch);
+                // z^2 / ball is x^2 / wall on it.
+                const double wide = i % 3 == 2 ? 2.0 * strip : strip;
+                EXPECT_NEAR(length, wide * std::hypot(1.0, std::sqrt(ball / 5.0)),
+                            0.02 * wide + 2e-6);
+            }
+        }
+    }
+}
+
+TEST(IntersectSingular, ACurveOfTouchingFoundJustPastItsBox) {
+    // As in a pocket's floor rounded by a ball a fifth as round as its corner: the place that is
+    // found first is past the wall's box, by less than the tolerance.
+    const Face wall{
+        std::make_shared<Cylinder>(
+            Frame::fromAxis({3.1171648690594655, -0.39823347319726554, 3.0}, {0.0, 0.0, 1.0},
+                            {0.81720227816358137, -0.57635096648158102, 0.0}),
+            0.90550514607254939),
+        {{0.0, 0.7245433986026244}, {0.0, 7.0}}};
+    const Face round{
+        std::make_shared<Cylinder>(
+            Frame::fromAxis({1.5877390252532506, -3.8577185504170548, 3.1614778621290158},
+                            {0.57635096648158068, 0.81720227816358182, 0.0},
+                            {-0.57784927249056406, 0.40754167674254627, 0.70710678118654757}),
+            0.16147786212901569),
+        {{2.3561944901923448, 3.9269908169872427}, {-1.2797562265056254e-16, 3.7085851496165469}}};
+    for (const double tolerance : {1e-6, 2e-6, 5.7e-6, 5.744562646538028e-6, 6e-6, 1e-5}) {
+        SCOPED_TRACE(tolerance);
+        ModelTolerance tol;
+        tol.linear = tolerance;
+        EXPECT_EQ(run(wall, round, tol).problem, "");
+        EXPECT_EQ(run(round, wall, tol).problem, "");
     }
 }
