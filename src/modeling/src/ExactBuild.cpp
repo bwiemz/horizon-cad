@@ -21,7 +21,7 @@ std::unique_ptr<topo::Solid> buildExactly(const ExactBuilder& build, std::string
     return solid;
 }
 
-ExactAndBridge buildWithBridge(const ExactBuilder& build, const FacetResolution& resolution,
+ExactAndBridge buildWithBridge(const ExactBuilder& build, const FacetPlan& plan,
                                const MastersConstruction& masters, std::string* reason,
                                const MastersSolid& own) {
     ExactAndBridge out;
@@ -51,7 +51,7 @@ ExactAndBridge buildWithBridge(const ExactBuilder& build, const FacetResolution&
     }
     FacetedSolid bridge;
     try {
-        bridge = facetExact(*exact, resolution);
+        bridge = facetExact(*exact, plan);
     } catch (const std::exception& e) {
         bridge.solid.reset();
         bridge.error = e.what();

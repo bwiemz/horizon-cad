@@ -752,8 +752,9 @@ public:
                     std::vector<FacePlan*> through;
                     if (plan_.apart && round < kMostHalvings) through = crossing();
                     if (through.empty()) return std::move(result_);
+                    // Facets that fold over on the way finer are better than ones that cross.
                     best = std::move(result_);
-                    least = 0;
+                    least = std::numeric_limits<std::size_t>::max();
                     std::unordered_set<const Edge*> edges;
                     for (FacePlan* plan : through) cutFiner(*plan, edges);
                     for (const Edge* edge : edges) ++halvings_[edge];

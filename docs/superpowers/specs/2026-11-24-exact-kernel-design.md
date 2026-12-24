@@ -786,7 +786,7 @@ a user can see. Each is several PRs.
        reason is "its regions lie on both sides of the axis". Master turned
        each region and joined them with its Boolean. Two regions turned from
        both sides of one axis give shells that meet or overlap, which needs
-       an exact Boolean: stage 5.
+       an exact Boolean: stage 5, which joins them (its Task 14).
      - *A sketch whose curves meet within the profile's join tolerance
        (1e-6) but miss by more than a thousandth of the part's size,*
        extruded or revolved. Only parts under about a micrometre are

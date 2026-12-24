@@ -36,6 +36,7 @@
 #include "horizon/modeling/Revolve.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
+#include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 
@@ -559,6 +560,92 @@ TEST(ExactRevolve, EitherSideEitherWayRoundAndEitherWayUp) {
             }
         }
     }
+}
+
+// Regions on the two sides of the axis turn half a turn apart, and what they make is joined where
+// it meets: nothing of it inside, no edge where two faces come out flush. Two squares of 3, one 5
+// from the axis and one 6 on the other side.
+TEST(ExactRevolve, RegionsOnBothSidesOfTheAxisAreJoined) {
+    const auto square = [](double x, double y) {
+        return Profile{line({x, y}, {x + 3, y}), line({x + 3, y}, {x + 3, y + 3}),
+                       line({x + 3, y + 3}, {x, y + 3}), line({x, y + 3}, {x, y})};
+    };
+    const auto both = [](Profile one, const Profile& two) {
+        one.insert(one.end(), two.begin(), two.end());
+        return one;
+    };
+    const Profile uneven = both(square(5, 0), square(-9, 0));
+    struct Case {
+        const char* what;
+        Profile profile;
+        double angle;
+        std::size_t shells, faces;
+        double volume;
+    };
+    // A turn of 5 to 8 is 39 pi of area, of 6 to 9 it is 45 pi, and of what both have 28 pi.
+    const Profile rings = both(square(5, 0), square(-8, 1));
+    for (const Case& c : {
+             Case{"one ring from 5 to 9", uneven, kTwoPi, 1, 4, 3.0 * 56.0 * kPi},
+             // Four walls, a top and a bottom, and the steps where the one ends beside the other.
+             Case{"two halves end to end", uneven, kPi, 1, 10, 3.0 * 42.0 * kPi},
+             Case{"two quarters apart", uneven, kPi / 2, 2, 12, 3.0 * 21.0 * kPi},
+             Case{"more than half a turn each", uneven, 1.5 * kPi, 1, 10, 3.0 * 49.0 * kPi},
+             Case{"mirror images", both(square(5, 0), square(-8, 0)), kTwoPi, 1, 4,
+                  3.0 * 39.0 * kPi},
+             Case{"mirror images, half a turn each", both(square(5, 0), square(-8, 0)), kPi, 1, 4,
+                  3.0 * 39.0 * kPi},
+             Case{"one above the other", rings, kTwoPi, 1, 4, 4.0 * 39.0 * kPi},
+         }) {
+        SCOPED_TRACE(c.what);
+        for (const SketchPlane& plane : {SketchPlane(), inclined()}) {
+            for (const double up : {1.0, -1.0}) {
+                std::string why;
+                const auto solid = Revolve::exact(c.profile, plane, plane.origin(),
+                                                  plane.yAxis() * up, c.angle, "x", &why);
+                ASSERT_NE(solid, nullptr) << why;
+                EXPECT_EQ(solid->shellCount(), c.shells);
+                EXPECT_EQ(solid->faceCount(), c.faces);
+                expectValidMeshedAndExact(*solid, c.volume);
+            }
+        }
+        // Its facets are a sound solid, their names the exact faces'.
+        const auto facets = faceted(c.profile, c.angle);
+        ASSERT_NE(facets, nullptr);
+        EXPECT_TRUE(hz::topo::GeometryValidator::isGeometricallyValid(*facets))
+            << hz::topo::GeometryValidator::report(*facets);
+        const auto exact = revolved(c.profile, c.angle);
+        ASSERT_NE(exact, nullptr);
+        expectNamedAsItsFacets(*exact, *facets);
+        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*facets).volume, c.volume,
+                    0.01 * c.volume);
+    }
+}
+
+// A ball of 3, half of it drawn, and on the other side of the axis a ring that runs round it, half
+// sunk in; and a hollow ring, which the other side's turn fills.
+TEST(ExactRevolve, RoundRegionsOnBothSidesOfTheAxisAreJoined) {
+    Profile belted = {arc({0, 0}, 3, -kPi / 2, kPi / 2), line({0, 3}, {0, -3})};
+    belted.push_back(circle({-3.5, 0}, 1));
+    std::string why;
+    auto solid = Revolve::exact(belted, SketchPlane(), Vec3(), Vec3(0, 1, 0), kTwoPi, "x", &why);
+    ASSERT_NE(solid, nullptr) << why;
+    // What the two share is turned from the lens of the two circles, which meet h from the axis.
+    // Its moment about the axis: the ball's part gives 2/3 c^3, c half the chord, and the ring's
+    // 3.5 times its area less as much.
+    const double h = (3.5 * 3.5 + 9.0 - 1.0) / 7.0;
+    const double away = 3.5 - h;  // of the chord from the ring's own centre
+    const double moment = 3.5 * (std::acos(away) - away * std::sqrt(9.0 - h * h));
+    EXPECT_EQ(solid->shellCount(), 1u);
+    EXPECT_EQ(solid->faceCount(), 3u) << "the ball above and below, and the ring outside it";
+    expectValidMeshedAndExact(*solid, 36.0 * kPi + kTwoPi * 3.5 * kPi - kTwoPi * moment);
+
+    Profile ring = {circle({6, 0}, 2), circle({6, 0}, 1)};
+    ring.push_back(circle({-6, 0}, 1.5));
+    solid = Revolve::exact(ring, SketchPlane(), Vec3(), Vec3(0, 1, 0), kTwoPi, "x", &why);
+    ASSERT_NE(solid, nullptr) << why;
+    EXPECT_EQ(solid->shellCount(), 1u) << "the hole is filled";
+    EXPECT_EQ(solid->faceCount(), 1u);
+    expectValidMeshedAndExact(*solid, kTwoPi * 6.0 * kPi * 4.0);
 }
 
 // A sketch whose ends meet within the profile's join tolerance but miss by more than the model's

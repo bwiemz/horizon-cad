@@ -26,6 +26,7 @@
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
+#include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/Solid.h"
 
 using hz::doc::Document;
@@ -118,19 +119,78 @@ TEST(RegressionSet, AnArcThatReachesTheAxisBetweenItsEndsIsRefused) {
 }
 
 // A revolve whose profile has regions on both sides of the axis: master turned each region and
-// joined them with its Boolean. The exact revolve makes each region a shell, and shells turned
-// from both sides of one axis overlap or meet, which needs an exact Boolean (stage 5). Refused,
-// whether the regions' turns overlap (a whole turn, or regions whose radii overlap) or not.
-TEST(RegressionSet, RegionsOnBothSidesOfTheAxisAreRefused) {
+// joined them with its Boolean. Stages 3 and 4 refused it; the exact Boolean joins what the two
+// sides make (stage 5), whether the regions' turns overlap (a whole turn, or regions whose radii
+// overlap) or not.
+TEST(RegressionSet, RegionsOnBothSidesOfTheAxisAreJoined) {
     Profile apart = rectangle(1, 0, 2, 3);
     for (auto& entity : rectangle(-3, 0, -2, 3)) apart.push_back(entity);
     Profile overlapping = rectangle(1, 0, 3, 3);
     for (auto& entity : rectangle(-2, 1, -1.5, 2)) overlapping.push_back(entity);
-    for (const double angle : {2 * kPi, kPi / 2}) {
-        SCOPED_TRACE(angle);
-        expectRefusedWhereMasterBuilt(apart, angle, "its regions lie on both sides of the axis");
-        expectRefusedWhereMasterBuilt(overlapping, angle,
-                                      "its regions lie on both sides of the axis");
+    struct Case {
+        const char* what;
+        const Profile& profile;
+        double angle, volume;
+        std::size_t shells;
+    };
+    for (const Case& c : {Case{"side by side", apart, 2 * kPi, 24 * kPi, 1},
+                          Case{"side by side, a quarter turn", apart, kPi / 2, 6 * kPi, 2},
+                          Case{"one within the other", overlapping, 2 * kPi, 24 * kPi, 1},
+                          Case{"one within the other, a quarter turn", overlapping, kPi / 2,
+                               kPi / 4 * (24 + 1.75), 2}}) {
+        SCOPED_TRACE(c.what);
+        const auto masters = revolved(c.profile, c.angle, hz::model::NamingScheme::FromGeometry);
+        EXPECT_TRUE(masters->built) << masters->part.lastBuildMessage();
+        const auto exact = revolved(c.profile, c.angle, hz::model::NamingScheme::Stable);
+        ASSERT_TRUE(exact->built) << exact->part.lastBuildMessage();
+        ASSERT_NE(exact->part.exactSolid(), nullptr) << exact->part.exactNote();
+        EXPECT_EQ(exact->part.exactSolid()->shellCount(), c.shells);
+        const auto props = hz::model::MassPropertiesCalculator::compute(*exact->part.exactSolid());
+        ASSERT_TRUE(props.valid) << props.problem;
+        EXPECT_NEAR(props.volume, c.volume, 1e-9 * c.volume);
+    }
+}
+
+// What two sides of an axis make can leave a step thinner than the facets of a coarse revolve are
+// deep. The facets either side of it passed through one another, and the revolve failed for it: it
+// is cut finer there.
+TEST(RegressionSet, AThinStepBetweenTheTwoSidesOfACoarseRevolveIsBuilt) {
+    const auto polygon = [](const std::vector<Vec2>& corners) {
+        Profile out;
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            out.push_back(line(corners[i], corners[(i + 1) % corners.size()]));
+        }
+        return out;
+    };
+    struct Case {
+        std::vector<Vec2> one, other;
+        double angle;
+    };
+    for (const Case& c :
+         {Case{{{1.433, 2.011}, {5.580, 2.011}, {5.234, 6.535}},
+               {{-5.207, 5.856}, {-7.615, 5.856}, {-10.146, 6.911}},
+               2 * kPi},
+          // Its facets fold over on the way finer.
+          Case{{{4.65178, 2.08046}, {9.50882, 2.08046}, {9.50882, 4.11645}, {4.65178, 4.11645}},
+               {{-1.59409, 0.972267}, {-4.10921, 0.972267}, {-6.09187, 5.4687}},
+               5.25751}}) {
+        SCOPED_TRACE(c.angle);
+        Profile profile = polygon(c.one);
+        for (auto& entity : polygon(c.other)) profile.push_back(entity);
+        Document part;
+        part.setType(DocumentType::Part);
+        auto sketch = std::make_shared<hz::doc::Sketch>();
+        for (const auto& entity : profile) sketch->addEntity(entity);
+        part.addSketch(sketch);
+        auto revolve = std::make_unique<hz::doc::RevolveFeature>(sketch, Vec3(0, 0, 0),
+                                                                 Vec3(0, 1, 0), c.angle);
+        ASSERT_TRUE(revolve->setParameter("segments", 7));
+        part.featureTree().addFeature(std::move(revolve));
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        EXPECT_NE(part.exactSolid(), nullptr);
+        ASSERT_NE(part.solid(), nullptr);
+        EXPECT_TRUE(hz::topo::GeometryValidator::isGeometricallyValid(*part.solid()))
+            << hz::topo::GeometryValidator::report(*part.solid());
     }
 }
 

@@ -904,11 +904,19 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
 - Consumes: Task 6.
 - Produces: a profile with regions on both sides of the axis is turned side by side and joined by `exact::combine`. One region that itself crosses the axis is still refused, as today.
 
-- [ ] **Step 1: Write the failing tests.** `RegressionSet.RegionsOnBothSidesOfTheAxisAreRefused` becomes `…AreJoined`. A square at 5 to 8 on one side and one at 6 to 9 on the other, turned 360°, 180° and 90°, each to its closed form; mirror images of each other turned 360° are one ring.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
-- [ ] **Step 5: Commit:** `feat(kernel): revolve regions on both sides of the axis`.
+- [x] **Step 1: Write the failing tests.** `RegressionSet.RegionsOnBothSidesOfTheAxisAreRefused` becomes `…AreJoined`. A square at 5 to 8 on one side and one at 6 to 9 on the other, turned 360°, 180° and 90°, each to its closed form; mirror images of each other turned 360° are one ring.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest** (as Task 12).
+- [x] **Step 5: Commit:** `feat(kernel): revolve regions on both sides of the axis`.
+
+**As built.** What was asked for, with these to add:
+
+- **Two Booleans' operands, not one for each region.** The regions of one side turn clear of one another, as they did, so each side is one operand (`Revolve.cpp`, `sidesOf`), and there is one Boolean however many regions there are.
+- **`ExactProfile.cpp` did not change.** It gives the regions; which side each lies to is the revolve's to say.
+- **Names** are the regions' own (`<feature>~region<r>/…`), counted in the profile's order, whichever side they lie to. Flush faces of the two sides are one, with the name of the side that reaches furthest.
+- **A step thinner than chords are deep.** The facets of the two sides start from opposite sides of the axis, so at 7 segments they need not line up, and a thin step between the two could pass through itself and fail the revolve. Such a revolve is cut with `FacetPlan::apart`. That gave up where the facets folded over on the way finer; it goes on now (`FacetExact.cpp`).
+- **Checked** on 3,600 random profiles, a shape on either side, by closed form. 14 were refused, all because the two shapes touch on the axis, which the check of the sketch says of any two loops that meet. The rest were right.
 
 ---
 

@@ -29,6 +29,10 @@ work, not "post-1.0".
   longer changes the part, or how long a cut takes. When one of them cannot be
   made, its feature says why. A fillet, chamfer, shell or draft still works on
   flat facets, and so does what follows it.
+- **A revolve of shapes on both sides of the axis** is built, and exact. What
+  the two sides make is joined where it meets: two squares, one on either
+  side, turn into one ring. One shape that crosses the axis itself is still
+  refused.
 - **Thousands of holes.** A plate with 900 holes in a pattern takes about 2
   seconds to rebuild, a fifth of what it did, and one with 3,600 takes 12,
   where it took more than three minutes. A plate extruded with thousands of
@@ -204,10 +208,9 @@ work, not "post-1.0".
   part's facets once, when it opens, where earlier versions kept both;
   neither is measured on another line. Refused, where earlier versions built them from facets, each "could
   not be built exactly" with why: a revolve whose profile has an arc
-  reaching the axis between its ends (a horn torus), a revolve of regions
-  on both sides of the axis, and a sketch whose curves miss each other by
-  more than a thousandth of the part's size (parts under about a
-  micrometre). A sheet whose scale would cut a curved face of an exact part
+  reaching the axis between its ends (a horn torus), and a sketch whose
+  curves miss each other by more than a thousandth of the part's size
+  (parts under about a micrometre). A sheet whose scale would cut a curved face of an exact part
   into more than 640,000 facets (above about 54:1 for a torus 100 mm
   across) is not opened, and says which face and why. A revolve whose face
   comes to a cusp at a pole is built, and shown and measured from its

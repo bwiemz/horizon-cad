@@ -104,7 +104,8 @@ public:
     /// through part of one the profile caps it at each end, and the caps meet along the axis
     /// where the profile ran along it. A hole in the profile is a cavity (a shell of its own)
     /// through a whole turn, and an inner loop of each cap through part of one; each region is a
-    /// shell of its own. Nothing is a Boolean.
+    /// shell of its own. Nothing is a Boolean but where regions lie on both sides of the axis:
+    /// what those of one side make is joined to what the others make (exact::combine).
     ///
     /// Its faces have master's Stable logical names: `<featureID>/revolved:<entity>`
     /// (ProfileValidationResult's edgeSources), `<featureID>/cap_start` and `/cap_end`, a hole's
@@ -119,8 +120,7 @@ public:
     /// @return nullptr, with @p reason, where master refuses the profile, the angle or the axis
     ///         (in master's words, as Revolve::execute gives them), or with "could not be built
     ///         exactly: <why>" where only the exact construction cannot build it (an arc that
-    ///         reaches the axis between its ends, a horn's cusp; regions on both sides of the
-    ///         axis).
+    ///         reaches the axis between its ends, a horn's cusp).
     static std::unique_ptr<topo::Solid> exact(
         const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
         const draft::SketchPlane& plane, const math::Vec3& axisPoint,
