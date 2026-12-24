@@ -42,6 +42,10 @@ constexpr double kLeastSine = 0.05;
 /// another there or only meets it.
 constexpr double kALittleWay = 1.0 / 64.0;
 
+/// How far beside a section, as parts of its length, two faces are looked at to tell whether they
+/// lie on one another there.
+constexpr std::array<double, 2> kBeside = {1.0 / 8.0, 1.0 / 64.0};
+
 /// How often the imprint is made again for the places the sections end at.
 constexpr int kRounds = 4;
 
@@ -447,7 +451,9 @@ private:
 };
 
 /// Makes one of what runs together on a face: where a solid touches itself along a line, both its
-/// faces cross the other's there, each in a section of its own, or one of them in an edge.
+/// faces cross the other's there, each in a section of its own, or one of them in an edge. Not
+/// where it does so along more than that, as a part read from a file may that is of two bodies, one
+/// standing on the other: which of those faces is next round the edge could not be told.
 class Sharer {
 public:
     Sharer(const Operand& a, const Operand& b, Imprint& imprint,
@@ -464,7 +470,7 @@ public:
         into_.resize(strands_.size());
         std::iota(into_.begin(), into_.end(), std::size_t{0});
         for (const int s : {kFirst, kSecond}) {
-            for (const std::vector<std::size_t>& on : on_[at(s)]) compareOn(on);
+            for (const std::vector<std::size_t>& on : on_[at(s)]) compareOn(on, 1 - s);
         }
         if (!wanted_.empty() || !any_) return;
         std::vector<bool> gone(sections, false);
@@ -497,8 +503,8 @@ private:
         for (const int s : {kFirst, kSecond}) on_[at(s)].resize(operand_[at(s)]->faces.size());
         const auto put = [&](const std::shared_ptr<const geo::Curve3>& curve, double t0, double t1,
                              int start, int end, double tolerance, int piece) {
-            strands_.push_back(
-                {curve.get(), t0, t1, start, end, tolerance, piece, curveBounds(*curve, t0, t1)});
+            strands_.push_back({curve.get(), t0, t1, start, end, tolerance, piece,
+                                curveBounds(*curve, t0, t1, UvPiece::kRoughly)});
         };
         for (std::size_t k = 0; k < out_.all.size(); ++k) {
             const Section& section = out_.all[k];
@@ -527,7 +533,8 @@ private:
         return k;
     }
 
-    void compareOn(const std::vector<std::size_t>& on) {
+    /// Compares what is on one face with one another, each being in a face of solid @p other too.
+    void compareOn(const std::vector<std::size_t>& on, int other) {
         if (on.size() < 2) return;
         std::vector<std::pair<std::size_t, BoundingBox>> entries;
         entries.reserve(on.size());
@@ -541,12 +548,14 @@ private:
                 index.query(grown(one.box, reachOf(tolerance_, one.tolerance)));
             std::sort(near.begin(), near.end());
             for (const std::size_t j : near) {
-                if (j > k && !(one.piece >= 0 && strands_[j].piece >= 0)) compare(k, j);
+                if (j > k && !(one.piece >= 0 && strands_[j].piece >= 0)) {
+                    compare(k, j, other);
+                }
             }
         }
     }
 
-    void compare(std::size_t k, std::size_t j) {
+    void compare(std::size_t k, std::size_t j, int other) {
         const Strand& one = strands_[k];
         const Strand& two = strands_[j];
         const double reach = reachOf(tolerance_, one.tolerance, two.tolerance);
@@ -557,14 +566,73 @@ private:
             // A piece stands for the sections that run with it, and else the first of them.
             const std::size_t x = find(k);
             const std::size_t y = find(j);
-            if (x == y) return;
+            if (x == y || lieTogether(k, j, other)) return;
             const bool swap = strands_[y].piece >= 0 || (strands_[x].piece < 0 && y < x);
             into_[swap ? x : y] = swap ? y : x;
             any_ = true;
             return;
         }
+        const std::size_t before = wanted_.size();
         endsOn(one, two, reach);
         endsOn(two, one, reach);
+        if (wanted_.size() > before && lieTogether(k, j, other)) wanted_.resize(before);
+    }
+
+    /// The faces of solid @p s that strand @p k is in, or bounds.
+    std::vector<std::size_t> facesOf(std::size_t k, int s) const {
+        if (strands_[k].piece < 0) {
+            const Section& section = out_.all[k];
+            return {s == kFirst ? section.faceA : section.faceB};
+        }
+        std::vector<std::size_t> faces;
+        for (std::size_t f = 0; f < operand_[at(s)]->faces.size(); ++f) {
+            if (bounds(strands_[k].piece, s, f)) faces.push_back(f);
+        }
+        for (const LyingOn& l : imprint_.pieces[at(strands_[k].piece)].lyingOn) {
+            if (l.solid == s) faces.push_back(l.face);
+        }
+        return faces;
+    }
+
+    /// Whether a face of solid @p s that strand @p k is in and another that strand @p j is in lie
+    /// on one another beside them.
+    bool lieTogether(std::size_t k, std::size_t j, int s) const {
+        const Strand& one = strands_[k];
+        const std::vector<std::size_t> theirs = facesOf(j, s);
+        for (const std::size_t f : facesOf(k, s)) {
+            for (const std::size_t g : theirs) {
+                if (f != g &&
+                    lieTogether(one, operand_[at(s)]->faces[f], operand_[at(s)]->faces[g])) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    bool lieTogether(const Strand& one, const FaceDomain& f, const FaceDomain& g) const {
+        const geo::Surface& mine = *f.face->exactSurface;
+        const geo::Surface& others = *g.face->exactSurface;
+        const auto d = one.curve->derivatives(0.5 * (one.t0 + one.t1));
+        const Vec2 there = mine.invert(d.point);
+        const Vec3 across = mine.normal(there.x, there.y).cross(d.d1);
+        const double speed = across.length();
+        if (!(speed > 0.0)) return false;
+        const double size = d.d1.length() * std::abs(one.t1 - one.t0);  // its length, about
+        const double reach = reachOf(tolerance_, one.tolerance);
+        for (const double part : kBeside) {
+            for (const double way : {part, -part}) {
+                const Vec2 uv = mine.invert(d.point + across * (way * size / speed));
+                const Vec3 p = mine.evaluate(uv.x, uv.y);
+                const Vec2 at = others.invert(p);
+                if ((others.evaluate(at.x, at.y) - p).length() <= reach &&
+                    pointInFace(f, uv, reach) != Where::Outside &&
+                    pointInFace(g, at, reach) != Where::Outside) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /// Whether the place @p part of the way along @p one is on @p two.

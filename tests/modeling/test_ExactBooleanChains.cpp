@@ -578,6 +578,27 @@ std::string meshProblem(const topo::Solid& solid) {
     return problem;
 }
 
+TEST(ExactBooleanChains, OneBodyStandingOnAnotherIsHalved) {
+    // Read as one part from a file, as it can hold them: the floor of one lies on the top of the
+    // other, and the cut through both leaves them as they were.
+    const SolidPtr foot = renamed(block({0, 0, 0}, {20, 20, 10}), "foot");
+    std::vector<std::pair<std::string, SolidPtr>> standing;
+    standing.emplace_back("a block", renamed(block({5, 5, 10}, {15, 15, 20}), "top"));
+    standing.emplace_back("a pin", renamed(pin({10, 10, 10}, 4.0, 10.0), "top"));
+    const SolidPtr half = renamed(block({-1, 10, -1}, {21, 21, 21}), "half");
+    for (const auto& [what, top] : standing) {
+        SCOPED_TRACE(what);
+        const SolidPtr part = exact::gather(std::vector<const topo::Solid*>{foot.get(), top.get()});
+        const double volume = measure(*part).volume;
+        for (const BooleanType type : {kCut, kCommon}) {
+            const BooleanResult result = exact::combine(*part, *half, type);
+            ASSERT_EQ(result.outcome, BooleanOutcome::Made) << result.reason;
+            EXPECT_EQ(result.bodies.size(), 2U);
+            EXPECT_NEAR(measure(result).volume, 0.5 * volume, 1e-9 * volume);
+        }
+    }
+}
+
 TEST(ExactBooleanChains, ABlockThatTouchesItselfAlongAnEdge) {
     // Two notches in a block's top, corner to corner: two of its edges lie together there, and it
     // is one body still. What is joined to it or cut from it there meets both.
