@@ -36,14 +36,6 @@ using hz::model::exact::BlendResult;
 using hz::model::exact::BooleanOutcome;
 using hz::topo::TopologyID;
 
-/// A case by its name.
-BlendCase named(const std::string& name) {
-    for (BlendCase& each : catalogue()) {
-        if (each.name == name) return each;
-    }
-    throw std::runtime_error("no case " + name);
-}
-
 class ExactBlendCase : public ::testing::TestWithParam<std::string> {
 protected:
     const BlendCase one = named(GetParam());

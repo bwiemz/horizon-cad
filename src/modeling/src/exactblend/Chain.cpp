@@ -86,7 +86,7 @@ const topo::HalfEdge* carriesOn(const topo::HalfEdge& along) {
     return found;
 }
 
-Gathered gather(const topo::Solid& part, const std::vector<BlendEdge>& edges) {
+Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges) {
     Gathered gathered;
     std::map<std::size_t, Taken> taken;  // by the edge's place in the part
     std::unordered_map<const topo::Edge*, std::size_t> placeOfEdge;
@@ -105,15 +105,19 @@ Gathered gather(const topo::Solid& part, const std::vector<BlendEdge>& edges) {
             open.push_back(one);
             return;
         }
-        if (at->second.radius != one.radius && gathered.problem.empty()) {
+        const Taken& there = at->second;
+        const Sizes turned = {one.size[1], one.size[0]};
+        if (there.size != (there.along == one.along ? one.size : turned) &&
+            gathered.problem.empty()) {
             gathered.problem = "the edge " + nameOf(one.edge()) +
-                               " is given two radii, or carries on from one with another";
+                               " is given two sizes, or carries on from one with others: choose"
+                               " only one of the edges that carry on from one another";
         }
     };
     std::vector<Taken> chosen;
     chosen.reserve(edges.size());
-    for (const BlendEdge& each : edges) {
-        chosen.push_back({byName.at(each.edge.tag())->halfEdge, each.radius, false});
+    for (const Chosen& each : edges) {
+        chosen.push_back({byName.at(each.edge.tag())->halfEdge, each.size, false});
     }
     std::sort(chosen.begin(), chosen.end(), [&](const Taken& a, const Taken& b) {
         return placeOfEdge.at(&a.edge()) < placeOfEdge.at(&b.edge());
@@ -122,10 +126,10 @@ Gathered gather(const topo::Solid& part, const std::vector<BlendEdge>& edges) {
     while (!open.empty() && gathered.problem.empty()) {
         const Taken from = open.back();
         open.pop_back();
-        if (const topo::HalfEdge* on = carriesOn(*from.along)) take({on, from.radius, true});
+        if (const topo::HalfEdge* on = carriesOn(*from.along)) take({on, from.size, true});
         // Back from its start: its twin runs that way, and what that goes on along is turned too.
         if (const topo::HalfEdge* back = carriesOn(*from.along->twin)) {
-            take({back->twin, from.radius, true});
+            take({back->twin, from.size, true});
         }
     }
     if (!gathered.problem.empty()) return gathered;

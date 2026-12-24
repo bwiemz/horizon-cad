@@ -7,8 +7,8 @@
 #include <string>
 
 #include "../exactboolean/Operand.h"
+#include "Band.h"
 #include "Body.h"
-#include "Roll.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec3.h"
@@ -24,32 +24,32 @@ struct End {
     /// Whether the way out of the blend there, on along the edge, is against the normal of that
     /// face's surface.
     bool reversed = false;
-    std::array<math::Vec3, 2> at;     ///< where the lines the ball touches along come to it
+    std::array<math::Vec3, 2> at;     ///< where the band's two lines come to it
     std::array<double, 2> stop = {};  ///< and their parameters there
     /// From the corner to each of those, along where its surface crosses the face there.
     std::array<Stretch, 2> side;
     /// Whether that runs off the part's own edge there, into the face.
     std::array<bool, 2> beyond = {};
-    /// From the left one to the right, where its surface crosses what the ball leaves.
+    /// From the left one to the right, where its surface crosses the band's.
     Stretch across;
     std::string problem;    ///< why it cannot end there; empty where it can
-    bool tooLarge = false;  ///< whether a smaller ball may, all the same
+    bool tooLarge = false;  ///< whether a smaller blend may, all the same
 };
 
-/// Where the blend @p rolled of @p along stops at the end of that half-edge, or where @p atStart at
+/// Where the blend @p band of @p along stops at the end of that half-edge, or where @p atStart at
 /// its start: all but `across`. @p reach is how far the part reaches.
 ///
 /// The face it ends at is the one between its two faces round the corner, and its surface is
 /// followed past its own border where that face does not go on and one of the two does, as where an
-/// edge comes to an inner corner. A blend stops nowhere on the way there, so what the ball touches
+/// edge comes to an inner corner. A blend stops nowhere on the way there, so where the band ends
 /// is followed from the corner along the one crossing curve of each face with that surface.
 ///
-/// Refused where several faces lie between the two, where the ball passes the end of the edge it
+/// Refused where several faces lie between the two, where the blend passes the end of the edge it
 /// runs down there, and where the edge runs along the face it ends at.
-End endOf(const topo::HalfEdge& along, bool atStart, const Rolled& rolled, double reach,
+End endOf(const topo::HalfEdge& along, bool atStart, const Band& band, double reach,
           const math::ModelTolerance& tolerance);
 
 /// Finds @p end's `across`; why not in its problem.
-void crossAt(End& end, const Rolled& rolled, double reach, const math::ModelTolerance& tolerance);
+void crossAt(End& end, const Band& band, double reach, const math::ModelTolerance& tolerance);
 
 }  // namespace hz::model::exact

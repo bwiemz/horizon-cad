@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <exception>
+#include <iterator>
 #include <memory>
 #include <utility>
 
@@ -132,8 +133,8 @@ std::string faultIn(const std::vector<std::unique_ptr<topo::Solid>>& bodies,
     return {};
 }
 
-/// @p part with @p edges, all of which it has, rounded.
-BlendResult blended(const topo::Solid& part, const std::vector<BlendEdge>& edges,
+/// @p part with @p edges, all of which it has, blended.
+BlendResult blended(const topo::Solid& part, const std::vector<Chosen>& edges, BlendKind kind,
                     const std::string& feature) {
     const math::ModelTolerance tolerance = topo::exactTolerance(part);
     const Operand laid = prepare(part, tolerance);
@@ -145,9 +146,9 @@ BlendResult blended(const topo::Solid& part, const std::vector<BlendEdge>& edges
     std::vector<Tool> tools;
     for (const Group& group : gathered.groups) {
         stopIfCancelled();
-        Tool tool = toolOf(laid, group, feature, tolerance);
-        if (!tool.problem.empty()) return refused(tool.problem);
-        tools.push_back(std::move(tool));
+        Tools made = toolsOf(laid, group, kind, feature, tolerance);
+        if (!made.problem.empty()) return refused(made.problem);
+        std::move(made.all.begin(), made.all.end(), std::back_inserter(tools));
         for (const Taken& one : group.edges) {
             if (one.followed) result.followed.push_back(one.edge().topoId);
         }
@@ -193,22 +194,13 @@ BlendResult blended(const topo::Solid& part, const std::vector<BlendEdge>& edges
     return result;
 }
 
-}  // namespace
-
-BlendResult fillet(const topo::Solid& part, const std::vector<BlendEdge>& edges,
-                   const std::string& feature) {
-    std::vector<topo::TopologyID> ids;
-    ids.reserve(edges.size());
-    for (const BlendEdge& each : edges) ids.push_back(each.edge);
-    if (std::string why = problemOf(part, ids); !why.empty()) return refused(std::move(why));
-    for (const BlendEdge& each : edges) {
-        if (!isLength(each.radius)) return refused("the fillet's radius must be more than 0");
-    }
+BlendResult run(const topo::Solid& part, const std::vector<Chosen>& edges, BlendKind kind,
+                const std::string& feature) {
     BlendResult result;
     try {
-        result = blended(part, edges, feature);
+        result = blended(part, edges, kind, feature);
     } catch (const std::exception& e) {
-        result = refused(std::string("the edges could not be rounded: ") + e.what());
+        result = refused(std::string("the edges could not be blended: ") + e.what());
     }
     if (!BooleanCancellation::requested()) return result;
     BlendResult cancelled = refused("cancelled");
@@ -216,13 +208,33 @@ BlendResult fillet(const topo::Solid& part, const std::vector<BlendEdge>& edges,
     return cancelled;
 }
 
+}  // namespace
+
+BlendResult fillet(const topo::Solid& part, const std::vector<BlendEdge>& edges,
+                   const std::string& feature) {
+    std::vector<topo::TopologyID> ids;
+    std::vector<Chosen> chosen;
+    for (const BlendEdge& each : edges) {
+        ids.push_back(each.edge);
+        chosen.push_back({each.edge, {each.radius, each.radius}});
+    }
+    if (std::string why = problemOf(part, ids); !why.empty()) return refused(std::move(why));
+    for (const BlendEdge& each : edges) {
+        if (!isLength(each.radius)) return refused("the fillet's radius must be more than 0");
+    }
+    return run(part, chosen, BlendKind::Fillet, feature);
+}
+
 BlendResult chamfer(const topo::Solid& part, const std::vector<topo::TopologyID>& edges,
-                    double onLeft, double onRight, const std::string& /*feature*/) {
+                    double onLeft, double onRight, const std::string& feature) {
     if (std::string why = problemOf(part, edges); !why.empty()) return refused(std::move(why));
     if (!isLength(onLeft) || !isLength(onRight)) {
         return refused("the chamfer's distances must be more than 0");
     }
-    return refused("a chamfer between these faces is not supported yet");
+    std::vector<Chosen> chosen;
+    chosen.reserve(edges.size());
+    for (const topo::TopologyID& edge : edges) chosen.push_back({edge, {onLeft, onRight}});
+    return run(part, chosen, BlendKind::Chamfer, feature);
 }
 
 }  // namespace hz::model::exact

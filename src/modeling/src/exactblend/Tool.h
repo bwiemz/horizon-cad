@@ -14,11 +14,17 @@
 
 namespace hz::model::exact {
 
+enum class BlendKind { Fillet, Chamfer };
+
 struct Tool {
     std::unique_ptr<topo::Solid> body;
     bool convex = false;              ///< it is to be cut; else joined
     std::vector<std::string> blends;  ///< the names of its faces that are to be the part's
-    std::string problem;              ///< why there is none; empty where there is
+};
+
+struct Tools {
+    std::vector<Tool> all;
+    std::string problem;  ///< why there are none; empty where there are
 };
 
 /// What the names of a tool's other faces end in: those that lie on the part's own, and those on
@@ -26,13 +32,17 @@ struct Tool {
 inline constexpr const char* kOnPart = "/on:";
 inline constexpr const char* kAtEnd = "/end:";
 
-/// The tool of @p group on @p part, its blends `<feature>/fillet/<edge>`.
+/// The tools of @p group on @p part, its blends `<feature>/fillet/<edge>` or
+/// `<feature>/chamfer/<edge>`: one for those that touch and all stick out, or are all inner edges.
 ///
-/// Its sides lie on the part's own faces, from the edge to the lines the ball touches along; the
-/// blend is between those; and its ends lie on the faces it ends at (End). It is refused where a
+/// A tool's sides lie on the part's own faces, from the edge to the lines the band meets them in;
+/// the band is between those; and its ends lie on the faces it ends at (End). It is refused where a
 /// side would not lie on its face all over, having an edge of that in it or running past one; the
-/// problem then says what the radius can be at most, where that can be told.
-Tool toolOf(const Operand& part, const Group& group, const std::string& feature,
-            const math::ModelTolerance& tolerance);
+/// problem then says what the size can be at most, where that can be told.
+///
+/// Chamfers that meet at a corner each run on as if they were alone, until the others cut them: the
+/// tool is all of theirs joined.
+Tools toolsOf(const Operand& part, const Group& group, BlendKind kind, const std::string& feature,
+              const math::ModelTolerance& tolerance);
 
 }  // namespace hz::model::exact

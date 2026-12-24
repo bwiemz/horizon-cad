@@ -10,16 +10,23 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "ExactBlendCases.h"
+#include "ExactBooleanCases.h"
+#include "exactboolean/Operand.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Revolve.h"
+#include "horizon/topology/TopologyID.h"
 
 namespace hz::blend_cases {
 
@@ -31,6 +38,13 @@ struct Sample {
     geo::Frame frame;     ///< the section's: its x and y, and z that it is swept along
     bool turns = false;   ///< turned about z instead, x the distance from it and y the height
     double length = 0.0;  ///< of what is swept
+
+    /// @p p in the plane of the section through it.
+    Vec2 flat(const Vec3& p) const {
+        const Vec3 d = p - frame.origin;
+        const Vec2 at(d.dot(frame.x), d.dot(frame.y));
+        return turns ? Vec2(at.length(), d.dot(frame.z)) : at;
+    }
 };
 
 class Random {
@@ -183,15 +197,13 @@ inline Sample balls(Random& random) {
     return turnedRound(random, random.frame(size), profile, at, size);
 }
 
-/// What a ball that touches the two faces of @p made at @p touch, its centre at @p centre, takes
-/// off its edge or adds there: what the two faces and the ball's skin have between them across the
-/// edge, all along it. The faces' own lines and circles are read from their surfaces.
-inline double sliverAt(const Sample& made, const Vec3& centre, const std::array<Vec3, 2>& touch) {
-    const auto flat = [&](const Vec3& p) {
-        const Vec3 d = p - made.frame.origin;
-        const Vec2 at(d.dot(made.frame.x), d.dot(made.frame.y));
-        return made.turns ? Vec2(at.length(), d.dot(made.frame.z)) : at;
-    };
+/// What a blend whose lines on the two faces of the edge of @p made go through @p touch takes off
+/// it or adds there: what is between the faces and the ball's skin, its centre at @p centre, or the
+/// flat from the one line to the other where there is none. The faces' own lines and circles are
+/// read from their surfaces.
+inline double sliverAt(const Sample& made, const std::optional<Vec3>& centre,
+                       const std::array<Vec3, 2>& touch) {
+    const auto flat = [&](const Vec3& p) { return made.flat(p); };
     const auto along = [&](Outline& outline, const geo::Surface& face, const Vec2& from,
                            const Vec2& to) {
         std::optional<Vec2> middle;  // of the circle the face is across the edge
@@ -210,14 +222,113 @@ inline double sliverAt(const Sample& made, const Vec3& centre, const std::array<
     };
     const topo::HalfEdge& edge = *edgeAt(*made.part, made.on).halfEdge;
     const Vec2 corner = flat(made.on);
-    const Vec2 middle = flat(centre);
     const Vec2 left = flat(touch[0]);
     const Vec2 right = flat(touch[1]);
     Outline outline(corner);
     along(outline, *edge.face->exactSurface, corner, left);
-    outline.round(middle, right, (left - middle).cross(right - middle) > 0.0);
+    if (centre) {
+        const Vec2 middle = flat(*centre);
+        outline.round(middle, right, (left - middle).cross(right - middle) > 0.0);
+    } else {
+        outline.to(right);
+    }
     along(outline, *edge.twin->face->exactSurface, right, corner);
     return std::abs(made.turns ? outline.turned() : outline.area() * made.length);
+}
+
+/// Every kind of sample.
+struct Kind {
+    const char* name;
+    Sample (*make)(Random&);
+};
+
+inline std::vector<Kind> kinds() {
+    return {{"ALineAndALineSwept", [](Random& r) { return swept(r, Sides::TwoLines); }},
+            {"ALineAndAnArcSwept", [](Random& r) { return swept(r, Sides::LineAndArc); }},
+            {"TwoArcsSwept", [](Random& r) { return swept(r, Sides::TwoArcs); }},
+            {"ASquareCornerTurned", [](Random& r) { return turned(r, Sides::Square); }},
+            {"ALineAndALineTurned", [](Random& r) { return turned(r, Sides::TwoLines); }},
+            {"ALineAndAnArcTurned", [](Random& r) { return turned(r, Sides::LineAndArc); }},
+            {"TwoArcsTurned", [](Random& r) { return turned(r, Sides::TwoArcs); }},
+            {"Balls", [](Random& r) { return balls(r); }}};
+}
+
+/// A box of 20 by 20 by 10 whose edge along x = 20, z = 10 runs into something that stands in its
+/// way, joined to it or cut out of it. Null where that leaves no single body, or not that edge.
+struct IntoAWall {
+    SolidPtr thing;
+    SolidPtr part;
+    topo::TopologyID edge;  ///< from the corner at y = 0 on
+};
+
+/// What stands in the way is a ball, a rod, a cone, a slanting block or a ring, by @p kind from 0.
+inline IntoAWall intoAWall(Random& random, int kind) {
+    using boolean_cases::Shape;
+    IntoAWall made;
+    const bool cut = random.oneIn(2);
+    const Vec3 at(20 + random.between(-2, 2), 14 + random.between(-1, 1),
+                  10 + random.between(-2, 2));
+    const double size = random.between(2.2, 5);
+    const geo::Frame frame = geo::Frame::fromAxis(at, random.way(), random.way());
+    Shape wall;
+    wall.frame = frame;
+    wall.a = size;
+    wall.c = 30;
+    const Vec3 back = at - frame.z * 15;
+    if (kind == 0) {
+        wall.kind = Shape::Kind::Sphere;
+    } else if (kind == 1) {
+        wall.kind = Shape::Kind::Cylinder;
+        wall.frame.origin = back;
+    } else if (kind == 2) {
+        wall.kind = Shape::Kind::Cone;
+        wall.a = size + 1;
+        wall.b = size - 1;
+        wall.frame.origin = back;
+    } else if (kind == 3) {
+        wall.kind = Shape::Kind::Box;
+        wall.a = wall.b = 2 * size;
+        wall.frame.origin = back - (frame.x + frame.y) * size;
+    } else {
+        wall.kind = Shape::Kind::Torus;
+        wall.a = size + 1;
+        wall.b = 1.6;
+        wall.frame.origin = at + frame.x * wall.a;
+    }
+    made.thing = wall.made();
+    const SolidPtr box = upright("box", rectangle({0, 0}, {20, 20}), 0, 10);
+    auto both =
+        model::exact::combine(*box, *made.thing, cut ? BooleanType::Subtract : BooleanType::Union);
+    if (both.bodies.size() != 1) return made;
+    const Vec3 corner(20, 0, 10);
+    for (const auto& each : both.bodies[0]->edges()) {
+        const Vec3& from = each.halfEdge->origin->point;
+        const Vec3& to = each.halfEdge->twin->origin->point;
+        if ((from - corner).length() + (to - corner).length() < std::abs(from.y - to.y) + 1e-9) {
+            made.edge = each.topoId;
+        }
+    }
+    if (made.edge.isValid()) made.part = std::move(both.bodies[0]);
+    return made;
+}
+
+/// What is left of @p section, swept along the whole of that edge, once the thing in its way is cut
+/// out of it: of all its pieces those from y = 0 on, for past the thing the box's edge is another.
+/// Nothing where that cannot be cut.
+inline std::optional<double> upToTheWall(const Profile& section, const IntoAWall& made) {
+    std::string why;
+    const SolidPtr sliver =
+        madeOr(model::Extrude::exact(section, {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX},
+                                     Vec3::UnitY, 20, "sliver", &why),
+               "sliver", why);
+    const auto left = model::exact::combine(*sliver, *made.thing, BooleanType::Subtract);
+    if (left.outcome != model::exact::BooleanOutcome::Made) return std::nullopt;
+    double volume = 0.0;
+    for (const auto& piece : left.bodies) {
+        if (model::exact::boundsOf(*piece).min().y >= 1e-6) continue;
+        volume += model::MassPropertiesCalculator::compute(*piece).volume;
+    }
+    return volume;
 }
 
 }  // namespace hz::blend_cases

@@ -3,21 +3,32 @@
 // The edges a blend goes along: those chosen, those that carry on smoothly from them, and which of
 // them touch.
 
+#include <array>
 #include <string>
 #include <vector>
 
-#include "horizon/modeling/ExactBlend.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
+#include "horizon/topology/TopologyID.h"
 
 namespace hz::model::exact {
+
+/// By how much an edge is blended, on the left of one of its half-edges and on its right: the
+/// ball's radius, twice, or how far away the lines of a chamfer are.
+using Sizes = std::array<double, 2>;
+
+/// An edge chosen, its sizes by its own half-edge.
+struct Chosen {
+    topo::TopologyID edge;
+    Sizes size = {};
+};
 
 /// An edge to be blended.
 struct Taken {
     /// One of its half-edges: the way it runs, and which of its faces is on the left. The edge's
     /// own first one where it was chosen, and otherwise the one that goes on from the one chosen.
     const topo::HalfEdge* along = nullptr;
-    double radius = 0.0;
+    Sizes size = {};        ///< by that half-edge
     bool followed = false;  ///< not chosen, but it carries on smoothly from one that was
 
     const topo::Edge& edge() const { return *along->edge; }
@@ -39,8 +50,8 @@ struct Gathered {
 const topo::HalfEdge* carriesOn(const topo::HalfEdge& along);
 
 /// @p edges of @p part, which all are edges of it, with every edge that carries on smoothly from
-/// one of them, at either end and from those again, each with the radius of the one it follows.
-/// What comes of it is the same in whatever order they are chosen.
-Gathered gather(const topo::Solid& part, const std::vector<BlendEdge>& edges);
+/// one of them, at either end and from those again, each with the sizes of the one it follows, on
+/// the same sides. What comes of it is the same in whatever order they are chosen.
+Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges);
 
 }  // namespace hz::model::exact

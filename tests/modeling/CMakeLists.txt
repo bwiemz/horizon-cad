@@ -52,6 +52,7 @@ add_executable(hz_modeling_tests
     test_ExactBooleanSplit.cpp
     test_ExactBlend.cpp
     test_ExactBlendRoll.cpp
+    test_ExactChamfer.cpp
     test_ExactFillet.cpp
     test_FacetBooleans.cpp
     test_FacetExact.cpp

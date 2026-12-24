@@ -300,15 +300,22 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 - A radius that is too large is refused with what it can be at most. That is what the edge and its faces allow; something else in the way can still ask for less.
 - An edge that is nearly smooth, or a radius so small that the blend would stand within twice the resolution of the edge, is refused in so many words.
 - Tools whose boxes are clear of one another are applied in one Boolean.
-- Two things in the geometry library came of it. Two circles that stand clear of one another are told apart before the closed form is worked out: a third to two thirds of the time of a round part's Boolean. A stretch that ends where a curve leaves the tolerance is no longer refused for a rounding more than it.
+- Two things in the geometry library came of it. Two circles that stand clear of one another are told apart before the closed form is worked out: a quarter to two thirds of the time of a round part's Boolean. A stretch that ends where a curve leaves the tolerance is no longer refused for a rounding more than it.
 - A blend takes 4 to 7 ms on a small part, nearly all of it the Boolean's.
 
 ### Task 5: Chamfers
 
-- [ ] Failing tests: E1 to E5 with one distance and with two, V1, V2, V4 and V5, all twelve edges of a cube (18 faces, 32 corners), a hole's rim from both sides.
-- [ ] The two lines stand off the edge by the distance on each face, and the surface between them is a plane or a cone where it is one, else ruled and fitted (Task 8).
-- [ ] At a corner each chamfer runs on until the others cut it, as today: no patch.
-- [ ] Commit: `feat(kernel): exact chamfers`.
+- [x] Failing tests: E1 to E5 with one distance and with two, V1, V2, V4 and V5, all twelve edges of a cube (18 faces, 32 corners), a hole's rim from both sides.
+- [x] The two lines stand off the edge by the distance on each face, and the surface between them is a plane or a cone where it is one, else ruled and fitted (Task 8).
+- [x] At a corner each chamfer runs on until the others cut it, as today: no patch.
+- [x] Commit: `feat(kernel): exact chamfers`.
+
+**As built.** `strike` puts a chamfer's two lines where `roll` puts a ball's, and lays a plane, a cone, a cylinder or a flat ring between them; the ends, the tool and what is checked afterwards are the fillets'. What both give is a `Band`. All 19 chamfers of the catalogue due here agree with their formulas, and with OpenCASCADE but for the known four; so do 12,000 random parts with the section, and 540 of 600 whose edge runs into something slanted or round, the rest refused.
+
+- Where one distance is far more than the other, or the faces are round, the flat can leave a face to its wrong side. That is refused, with both distances as they can be at most in the same proportion.
+- Chamfers at a corner are each made as if alone, and joined before they are cut. Of 3,000 random prisms with one to all of their edges bevelled, 2,486 were made, all as `ChamferOp` has them or as cutting by half-spaces does. `ChamferOp` made 946 of those, and none that is refused here.
+- Refused until Task 7: a corner that the part goes round (an L's top edges at its inner corner), and one with both kinds of edge. Until Task 6: edges that carry on from one another.
+- One in a hundred of them is refused because two bevels come to the edge between them all but at one point, as where a corner is square to within a few thousandths of a radian but not quite. What would be left there is too small to tell.
 
 ### Task 6: Smooth chains
 

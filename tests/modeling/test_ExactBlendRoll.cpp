@@ -31,13 +31,6 @@ using hz::geo::SurfaceKind;
 using hz::math::ModelTolerance;
 using hz::topo::TopologyID;
 
-BlendCase named(const std::string& name) {
-    for (BlendCase& each : catalogue()) {
-        if (each.name == name) return each;
-    }
-    throw std::runtime_error("no case " + name);
-}
-
 // ---- What a rolled ball must be
 
 /// Outward from the part.
@@ -58,8 +51,7 @@ Vec3 pointOn(const exact::Line& line, double part) {
 
 /// The ball stands @p radius from both faces, on the side a blend's ball is; its lines lie on them;
 /// and what it leaves has their normals there. All of it to @p off.
-void expectRolls(const exact::Rolled& rolled, const hz::topo::Edge& edge, double radius,
-                 double off) {
+void expectRolls(const exact::Band& rolled, const hz::topo::Edge& edge, double radius, double off) {
     const std::array<const hz::topo::Face*, 2> faces = {edge.halfEdge->face,
                                                         edge.halfEdge->twin->face};
     const double sign = rolled.convex ? -1.0 : 1.0;
@@ -110,7 +102,7 @@ void rollThousand(unsigned seed, const std::function<Sample(Random&)>& kind, int
         for (int k = 0; k < 4; ++k) {
             SCOPED_TRACE(i + k);
             double radius = sample.size * std::pow(10.0, random.between(-3, -0.3));
-            exact::Rolled rolled = exact::roll(*edge.halfEdge, radius, tolerance);
+            exact::Band rolled = exact::roll(*edge.halfEdge, radius, tolerance);
             if (!rolled.problem.empty()) {
                 ++tooLarge;
                 ASSERT_FALSE(rolled.otherKind) << rolled.problem;
@@ -177,7 +169,7 @@ std::array<exact::FaceDomain, 2> facesOf(const hz::topo::Edge& edge,
 
 /// Whether both lines a ball of @p radius touches along stay on their faces.
 bool staysOnBoth(const hz::topo::Edge& edge, double radius, const ModelTolerance& tolerance) {
-    const exact::Rolled rolled = exact::roll(*edge.halfEdge, radius, tolerance);
+    const exact::Band rolled = exact::roll(*edge.halfEdge, radius, tolerance);
     const auto faces = facesOf(edge, tolerance);
     return rolled.problem.empty() && exact::staysOn(faces[0], rolled.touches[0], tolerance) &&
            exact::staysOn(faces[1], rolled.touches[1], tolerance);
@@ -212,7 +204,7 @@ TEST(ExactBlendRoll, ABallOverAHoleBesideTheEdge) {
 TEST(ExactBlendRoll, ABallRounderThanWhatItRollsIn) {
     const auto largestAt = [](const std::string& name, const Vec3& on, double radius) {
         const SolidPtr part = named(name).part();
-        const exact::Rolled rolled =
+        const exact::Band rolled =
             exact::roll(*edgeAt(*part, on).halfEdge, radius, hz::topo::exactTolerance(*part));
         EXPECT_EQ(rolled.problem, "no ball that large rolls along it on both its faces");
         return rolled.largest;
@@ -229,7 +221,7 @@ TEST(ExactBlendRoll, AsLargeAsTheRodItLeavesABall) {
     const Vec3 on(-5, 0, 10);
     const hz::topo::Edge& edge = edgeAt(*part, on);
     const ModelTolerance tolerance = hz::topo::exactTolerance(*part);
-    const exact::Rolled rolled = exact::roll(*edge.halfEdge, 5, tolerance);
+    const exact::Band rolled = exact::roll(*edge.halfEdge, 5, tolerance);
     ASSERT_EQ(rolled.problem, "");
     EXPECT_EQ(rolled.surface->kind(), SurfaceKind::Sphere);
     EXPECT_EQ(rolled.path.curve, nullptr);
@@ -248,7 +240,7 @@ TEST(ExactBlendRoll, WhatHasNoClosedFormSaysSo) {
                                          Vec3::UnitX, 20, "across", &why),
                "across", why);
     const SolidPtr part = one(upright("rod", circle({0, 0}, 5), 0, 10), across, BooleanType::Union);
-    const exact::Rolled rolled =
+    const exact::Band rolled =
         exact::roll(*edgeAt(*part, {4, 3, 5}).halfEdge, 1, hz::topo::exactTolerance(*part));
     EXPECT_TRUE(rolled.otherKind);
     EXPECT_EQ(rolled.problem, "its faces have no common axis or direction");
@@ -256,7 +248,7 @@ TEST(ExactBlendRoll, WhatHasNoClosedFormSaysSo) {
 
 TEST(ExactBlendRoll, AnEdgeThatIsSmoothHasNoBall) {
     const SolidPtr part = named("SlotRimFillet").part();
-    const exact::Rolled rolled =
+    const exact::Band rolled =
         exact::roll(*edgeAt(*part, {12, 4, 3}).halfEdge, 1, hz::topo::exactTolerance(*part));
     EXPECT_FALSE(rolled.otherKind);
     EXPECT_EQ(rolled.problem, "its faces already meet smoothly there");
@@ -267,8 +259,8 @@ TEST(ExactBlendRoll, AnEdgeThatIsSmoothHasNoBall) {
 /// The edges of @p part through @p at, each with @p radius, gathered.
 exact::Gathered gathered(const hz::topo::Solid& part, const std::vector<Vec3>& at,
                          double radius = 1) {
-    std::vector<exact::BlendEdge> chosen;
-    for (const Vec3& on : at) chosen.push_back({edgeAt(part, on).topoId, radius});
+    std::vector<exact::Chosen> chosen;
+    for (const Vec3& on : at) chosen.push_back({edgeAt(part, on).topoId, {radius, radius}});
     return exact::gather(part, chosen);
 }
 
@@ -309,16 +301,30 @@ TEST(ExactBlendChain, ASlotsRimIsTakenWhole) {
     EXPECT_EQ(followedIn(all), 0u);
 }
 
-TEST(ExactBlendChain, TwoRadiiAlongOneChainAreRefused) {
+TEST(ExactBlendChain, TwoSizesAlongOneChainAreRefused) {
     const SolidPtr part = named("SlotRimFillet").part();
-    const TopologyID straight = edgeAt(*part, {6, -4, 6}).topoId;
-    const TopologyID other = edgeAt(*part, {6, 4, 6}).topoId;
-    for (const auto& chosen : {std::vector<exact::BlendEdge>{{straight, 1}, {other, 2}},
-                               {{straight, 1}, {straight, 2}}}) {
-        const std::string why = exact::gather(*part, chosen).problem;
-        EXPECT_NE(why.find("two radii"), std::string::npos) << why;
+    const Vec3 onStraight(6, -4, 6);
+    const Vec3 onOther(6, 4, 6);
+    const hz::topo::Edge& straight = edgeAt(*part, onStraight);
+    const hz::topo::Edge& other = edgeAt(*part, onOther);
+    const auto gathered = [&](const exact::Sizes& one, const exact::Sizes& two, bool twice) {
+        return exact::gather(*part,
+                             {{straight.topoId, one}, {(twice ? straight : other).topoId, two}});
+    };
+    for (const bool twice : {false, true}) {
+        const std::string why = gathered({1, 1}, {2, 2}, twice).problem;
+        EXPECT_NE(why.find("two sizes"), std::string::npos) << why;
+        EXPECT_EQ(gathered({1, 1}, {1, 1}, twice).problem, "");
     }
-    EXPECT_EQ(exact::gather(*part, {{straight, 1}, {straight, 1}, {other, 1}}).problem, "");
+    // Two sizes, each by the sides of its own edge: the same where they are on the same faces.
+    const auto topOnLeft = [](const hz::topo::Edge& edge) {
+        return edge.halfEdge->face->exactSurface->kind() == SurfaceKind::Plane &&
+               std::abs(outwardAt(*edge.halfEdge->face, {}).z) > 0.5;
+    };
+    const exact::Sizes same =
+        topOnLeft(straight) == topOnLeft(other) ? exact::Sizes{1, 2} : exact::Sizes{2, 1};
+    EXPECT_EQ(gathered({1, 2}, same, false).problem, "");
+    EXPECT_NE(gathered({1, 2}, {same[1], same[0]}, false).problem, "");
 }
 
 TEST(ExactBlendChain, ACornerIsNotCarriedOnRound) {

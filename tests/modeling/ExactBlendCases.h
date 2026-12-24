@@ -49,7 +49,7 @@ using model::BooleanType;
 enum class Blend { Fillet, Chamfer };
 
 /// The last of the plan's tasks that is built. A case due by then is made; a later one is refused.
-inline constexpr int kBuiltTo = 4;
+inline constexpr int kBuiltTo = 5;
 
 // ---- Volumes by formula
 
@@ -585,6 +585,14 @@ inline std::vector<BlendCase> catalogue() {
             {{20, 5, 10}}, blend, d, before, before - removed, 11, fails);
     }
     return cases;
+}
+
+/// A case by its name.
+inline BlendCase named(const std::string& name) {
+    for (BlendCase& each : catalogue()) {
+        if (each.name == name) return each;
+    }
+    throw std::runtime_error("no case " + name);
 }
 
 }  // namespace hz::blend_cases

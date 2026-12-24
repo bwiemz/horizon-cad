@@ -20,8 +20,8 @@ using math::Vec3;
 
 namespace {
 
-/// How far past the lines the ball touches along its surface is taken when what it is cut by is
-/// looked for, as a part of what is between them: the cut then runs through both.
+/// How far past its two lines a band's surface is taken when what it is cut by is looked for, as a
+/// part of what is between them: the cut then runs through both.
 constexpr double kPast = 0.1;
 /// As much of a turn as is taken for a whole one, so that it is no more than one.
 constexpr double kTurn = 1.0 - 1e-12;
@@ -146,7 +146,7 @@ Meeting meet(const Leaving& f, const topo::Face& face, const Line& touch, double
         for (const geo::intersect::CurvePoint& p : met2.points) offer(p.point, p.t);
     }
     if (!std::isfinite(best)) {
-        met.problem = "the ball does not come to the face it ends at, " + nameOf(face);
+        met.problem = "it does not come to the face it ends at, " + nameOf(face);
         met.tooLarge = true;
         return met;
     }
@@ -157,7 +157,7 @@ Meeting meet(const Leaving& f, const topo::Face& face, const Line& touch, double
 
 }  // namespace
 
-End endOf(const topo::HalfEdge& along, bool atStart, const Rolled& rolled, double reach,
+End endOf(const topo::HalfEdge& along, bool atStart, const Band& band, double reach,
           const math::ModelTolerance& tolerance) {
     const topo::HalfEdge& in = atStart ? *along.twin : along;  // it comes to the corner
     End end;
@@ -194,7 +194,7 @@ End endOf(const topo::HalfEdge& along, bool atStart, const Rolled& rolled, doubl
     const std::array<const topo::Face*, 2> faces = {along.face, along.twin->face};
     const Vec3 blendWay = atStart ? way * -1.0 : way;
     for (const std::size_t i : {0u, 1u}) {
-        const Line& touch = rolled.touches[i];
+        const Line& touch = band.touches[i];
         // Into the face from the edge.
         const Vec3 toward = outOf(*faces[i], corner).cross(blendWay) * (i == 0 ? 1.0 : -1.0);
         const Meeting met = meet(leaving(*next[i]), *face, touch, atStart ? touch.from : touch.to,
@@ -214,25 +214,40 @@ End endOf(const topo::HalfEdge& along, bool atStart, const Rolled& rolled, doubl
     return end;
 }
 
-void crossAt(End& end, const Rolled& rolled, double reach, const math::ModelTolerance& tolerance) {
-    const geo::Surface& surface = *rolled.surface;
+void crossAt(End& end, const Band& band, double reach, const math::ModelTolerance& tolerance) {
+    const geo::Surface& surface = *band.surface;
     const std::array<Vec2, 2> uv = {surface.invert(end.at[0]), surface.invert(end.at[1])};
-    // Round the ball it runs from the one to the other, less than half way; along it, anywhere.
-    const bool roundIsU = surface.kind() == geo::SurfaceKind::Cylinder;
-    const auto roundOf = [&](const Vec2& p) { return roundIsU ? p.x : p.y; };
-    const bool periodic = roundIsU ? surface.periodicU() : surface.periodicV();
-    const geo::Interval range = roundIsU ? surface.uRange() : surface.vRange();
-    const double a = roundOf(uv[0]);
-    double b = roundOf(uv[1]);
-    if (periodic) b += math::kTwoPi * std::round((a - b) / math::kTwoPi);
-    const double past = kPast * std::abs(a - b);
-    geo::Interval round{std::min(a, b) - past, std::max(a, b) + past};
-    if (!periodic) round = {std::max(round.min, range.min), std::min(round.max, range.max)};
+    // Across the band it runs from the one to the other, round a ball less than half way; along it,
+    // anywhere.
     geo::intersect::UvBox box = boxRound(surface, end.at[0], reach);
-    (roundIsU ? box.u : box.v) = round;
+    if (band.across != RunsAcross::Neither) {
+        const bool isU = band.across == RunsAcross::U;
+        const double a = isU ? uv[0].x : uv[0].y;
+        double b = isU ? uv[1].x : uv[1].y;
+        if (isU ? surface.periodicU() : surface.periodicV()) {
+            b += math::kTwoPi * std::round((a - b) / math::kTwoPi);
+        }
+        const double past = kPast * std::abs(a - b);
+        geo::Interval& across = isU ? box.u : box.v;
+        // What is not periodic keeps to its range, and a cone to its side of its tip.
+        const bool held = isU ? !surface.periodicU() : !surface.periodicV();
+        const geo::Interval within = across;
+        across = {std::min(a, b) - past, std::max(a, b) + past};
+        if (held) {
+            across = {std::max(across.min, within.min), std::min(across.max, within.max)};
+        }
+    }
+    // Of a flat ring round an axis: how far from it.
+    const double near = std::min(uv[0].length(), uv[1].length());
+    const double far = std::max(uv[0].length(), uv[1].length());
+    const auto isBetween = [&](const Vec3& point, double off) {
+        if (band.across != RunsAcross::Neither) return true;
+        const double out = surface.invert(point).length();
+        return out >= near - off && out <= far + off;
+    };
 
     const auto crossed = geo::intersect::intersect(
-        rolled.surface, box, end.face->exactSurface,
+        band.surface, box, end.face->exactSurface,
         boxRound(*end.face->exactSurface, end.corner->point, reach), tolerance);
     if (!crossed.problem.empty()) {
         end.problem =
@@ -243,19 +258,28 @@ void crossAt(End& end, const Rolled& rolled, double reach, const math::ModelTole
     for (const geo::intersect::Branch& branch : crossed.branches) {
         const geo::Curve3& curve = *branch.curve;
         const double period = curve.periodic() ? curve.range().max - curve.range().min : 0.0;
+        const double off = 2.0 * reachOf(tolerance, branch.tolerance);
         const auto at = [&](const Vec3& point) -> std::optional<double> {
             double t = curve.closestParameter(point);
             if (period > 0.0) t = intoWindow(t, branch.t0 - 1e-9 * period, period);
             t = std::clamp(t, branch.t0, branch.t1);
-            const double off = curve.evaluate(t).distanceTo(point);
-            if (off > 2.0 * reachOf(tolerance, branch.tolerance)) return std::nullopt;
+            if (curve.evaluate(t).distanceTo(point) > off) return std::nullopt;
             return t;
         };
         const std::optional<double> from = at(end.at[0]);
         const std::optional<double> to = at(end.at[1]);
         if (!from || !to || *from == *to) continue;
-        ++found;
-        end.across = {branch.curve, *from, *to, branch.tolerance};
+        const auto offer = [&](double until) {
+            if (!isBetween(curve.evaluate(0.5 * (*from + until)), off)) return;
+            ++found;
+            end.across = {branch.curve, *from, until, branch.tolerance};
+        };
+        offer(*to);
+        // A ring is crossed all round by what it may be crossed by only between its two lines.
+        if (band.across == RunsAcross::Neither && period > 0.0 &&
+            branch.t1 - branch.t0 >= kTurn * period) {
+            offer(*to + (*to < *from ? period : -period));
+        }
     }
     if (found != 1) {
         end.problem = "the face it ends at, " + nameOf(*end.face) +

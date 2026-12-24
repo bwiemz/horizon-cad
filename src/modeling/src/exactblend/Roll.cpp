@@ -5,7 +5,6 @@
 #include <optional>
 #include <utility>
 
-#include "../exactboolean/Probe.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec2.h"
@@ -16,13 +15,6 @@ using math::Vec2;
 using math::Vec3;
 
 namespace {
-
-/// What is nearer the axis than this part of the tolerance is on it.
-constexpr double kOnAxis = 0.05;
-/// Halvings in the search for the largest ball: to a billionth of what was asked.
-constexpr int kHalvings = 30;
-/// Places looked at along a line to see that it stays on its face.
-constexpr int kLooks = 16;
 
 /// The ball in the planes across the edge.
 struct Placed {
@@ -116,11 +108,6 @@ std::optional<Placed> place(const EdgeSection& section, double radius, double ne
     return placed;
 }
 
-Line lineAt(const EdgeSection& section, const Vec2& place) {
-    return {section.across.course(place), section.from, section.to,
-            section.across.at(place, section.from)};
-}
-
 std::shared_ptr<const geo::Surface> surfaceOf(const EdgeSection& section, const Placed& placed,
                                               double radius) {
     const Across& across = section.across;
@@ -140,15 +127,10 @@ std::shared_ptr<const geo::Surface> surfaceOf(const EdgeSection& section, const 
     return std::make_shared<geo::Sphere>(round, radius);
 }
 
-double onAxis(const math::ModelTolerance& tolerance) {
-    return kOnAxis * tolerance.linear;
-}
-
 }  // namespace
 
-Rolled roll(const topo::HalfEdge& along, double radius, const math::ModelTolerance& tolerance) {
-    Rolled rolled;
-    rolled.radius = radius;
+Band roll(const topo::HalfEdge& along, double radius, const math::ModelTolerance& tolerance) {
+    Band rolled;
     const EdgeSection section = sectionOf(along, tolerance);
     if (!section.problem.empty()) {
         rolled.problem = section.problem;
@@ -165,33 +147,10 @@ Rolled roll(const topo::HalfEdge& along, double radius, const math::ModelToleran
         return rolled;
     }
     rolled.path = lineAt(section, placed->centre);
-    rolled.surface = surfaceOf(section, *placed, radius);
+    rolled.surface = surfaceOf(section, *placed, radius);  // its normal is out of the ball
+    rolled.across = section.across.turns ? RunsAcross::V : RunsAcross::U;
     for (const std::size_t i : {0u, 1u}) rolled.touches[i] = lineAt(section, placed->touch[i]);
     return rolled;
-}
-
-bool staysOn(const FaceDomain& face, const Line& line, const math::ModelTolerance& tolerance) {
-    const geo::Surface& surface = *face.face->exactSurface;
-    const auto on = [&](const Vec3& p) {
-        return pointInFace(face, surface.invert(p), tolerance.linear) != Where::Outside;
-    };
-    if (!line.curve) return on(line.point);
-    for (int i = 0; i <= kLooks; ++i) {
-        const double t = line.from + (line.to - line.from) * i / kLooks;
-        if (!on(line.curve->evaluate(t))) return false;
-    }
-    return true;
-}
-
-double largestThat(const std::function<bool(double)>& fits, double radius) {
-    if (fits(radius)) return radius;
-    double least = 0.0;
-    double most = radius;
-    for (int i = 0; i < kHalvings; ++i) {
-        const double middle = 0.5 * (least + most);
-        (fits(middle) ? least : most) = middle;
-    }
-    return least;
 }
 
 }  // namespace hz::model::exact

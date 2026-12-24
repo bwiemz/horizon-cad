@@ -8,7 +8,6 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
-#include <initializer_list>
 #include <set>
 #include <string>
 #include <utility>
@@ -16,10 +15,9 @@
 
 #include "ExactBlendCases.h"
 #include "ExactBlendRandom.h"
-#include "ExactBooleanCases.h"
+#include "ExactBlendResults.h"
 #include "ExactBooleanResults.h"
 #include "exactblend/Roll.h"
-#include "exactboolean/Operand.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -28,49 +26,9 @@ namespace {
 
 namespace exact = hz::model::exact;
 using namespace hz::blend_cases;
-using hz::boolean_cases::expectSound;
 using hz::boolean_cases::measure;
-using hz::boolean_cases::Shape;
-using hz::model::exact::BlendResult;
-using hz::model::exact::BooleanOutcome;
-using hz::model::exact::BooleanResult;
-
-struct Rounded {
-    Vec3 on;  ///< the edge, by a point of it
-    double radius;
-};
-
-BlendResult rounded(const hz::topo::Solid& part, std::initializer_list<Rounded> edges) {
-    std::vector<exact::BlendEdge> chosen;
-    for (const Rounded& each : edges) {
-        chosen.push_back({edgeAt(part, each.on).topoId, each.radius});
-    }
-    return exact::fillet(part, chosen, "round");
-}
-
-/// Expects @p result to be one sound body, and gives it.
-SolidPtr expectOne(BlendResult result) {
-    BooleanResult as;
-    as.outcome = result.outcome;
-    as.reason = result.reason;
-    as.bodies = std::move(result.bodies);
-    expectSound(as, 1);
-    return as.bodies.empty() ? nullptr : SolidPtr(std::move(as.bodies[0]));
-}
-
-/// The number a refusal says the radius can be at most; 0 where it says none.
-double mostOf(const std::string& reason) {
-    const std::string says = "it can be at most ";
-    const std::size_t at = reason.find(says);
-    return at == std::string::npos ? 0.0 : std::stod(reason.substr(at + says.size()));
-}
 
 // ---- Of every size, turned every way
-
-struct Kind {
-    const char* name;
-    Sample (*make)(Random&);
-};
 
 class ExactFilletOf : public ::testing::TestWithParam<Kind> {};
 
@@ -112,108 +70,37 @@ TEST_P(ExactFilletOf, IsTheSectionAllAlong) {
     EXPECT_EQ(made, 30);
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    Random, ExactFilletOf,
-    ::testing::Values(
-        Kind{"ALineAndALineSwept", [](Random& r) { return swept(r, Sides::TwoLines); }},
-        Kind{"ALineAndAnArcSwept", [](Random& r) { return swept(r, Sides::LineAndArc); }},
-        Kind{"TwoArcsSwept", [](Random& r) { return swept(r, Sides::TwoArcs); }},
-        Kind{"ASquareCornerTurned", [](Random& r) { return turned(r, Sides::Square); }},
-        Kind{"ALineAndALineTurned", [](Random& r) { return turned(r, Sides::TwoLines); }},
-        Kind{"ALineAndAnArcTurned", [](Random& r) { return turned(r, Sides::LineAndArc); }},
-        Kind{"TwoArcsTurned", [](Random& r) { return turned(r, Sides::TwoArcs); }},
-        Kind{"Balls", [](Random& r) { return balls(r); }}),
-    [](const auto& given) { return std::string(given.param.name); });
+INSTANTIATE_TEST_SUITE_P(Random, ExactFilletOf, ::testing::ValuesIn(kinds()),
+                         [](const auto& given) { return std::string(given.param.name); });
 
 // ---- Where an edge ends
 
-/// The edge of a box where it runs into a ball, a rod, a cone, a ring or a slanting block, that is
-/// joined to it or cut out of it: the blend ends on that thing's own face. It takes off what is
-/// left, of the sliver along the whole of the box's edge, once the thing is cut out of it.
+/// The edge of a box where it runs into something slanted or round: the blend ends on that thing's
+/// own face.
 TEST(ExactFillet, EndsOnSlantedPlanesAndRoundWalls) {
     Random random(5);
     std::array<int, 5> made{};
     for (int i = 0; i < 60; ++i) {
         SCOPED_TRACE(i);
-        const auto kind = static_cast<std::size_t>(i % 5);
-        const bool cut = random.oneIn(2);
-        const Vec3 at(20 + random.between(-2, 2), 14 + random.between(-1, 1),
-                      10 + random.between(-2, 2));
-        const double size = random.between(2.2, 5);
-        hz::geo::Frame frame = hz::geo::Frame::fromAxis(at, random.way(), random.way());
-        const Vec3 back = frame.origin - frame.z * 15;
-        Shape wall;
-        wall.a = size;
-        wall.c = 30;
-        if (kind == 0) {
-            wall.kind = Shape::Kind::Sphere;
-        } else if (kind == 1) {
-            wall.kind = Shape::Kind::Cylinder;
-            frame.origin = back;
-        } else if (kind == 2) {
-            wall.kind = Shape::Kind::Cone;
-            wall.a = size + 1;
-            wall.b = size - 1;
-            frame.origin = back;
-        } else if (kind == 3) {
-            wall.kind = Shape::Kind::Box;
-            wall.a = wall.b = 2 * size;
-            frame.origin = back - (frame.x + frame.y) * size;
-        } else {
-            wall.kind = Shape::Kind::Torus;
-            wall.a = size + 1;
-            wall.b = 1.6;
-            frame.origin = at + frame.x * wall.a;
-        }
-        wall.frame = frame;
-        const SolidPtr thing = wall.made();
-        ASSERT_NE(thing, nullptr);
-        const SolidPtr box = upright("box", rectangle({0, 0}, {20, 20}), 0, 10);
-        const auto both =
-            exact::combine(*box, *thing, cut ? BooleanType::Subtract : BooleanType::Union);
-        if (both.bodies.size() != 1) continue;
-        const hz::topo::Solid& part = *both.bodies[0];
-
-        const double radius = std::pow(10.0, random.between(-1.5, 0.3));
-        const hz::topo::Edge* edge = nullptr;  // from the box's corner on along y
-        for (const auto& each : part.edges()) {
-            const Vec3& from = each.halfEdge->origin->point;
-            const Vec3& to = each.halfEdge->twin->origin->point;
-            const Vec3 corner(20, 0, 10);
-            if ((from - corner).length() + (to - corner).length() <
-                std::abs(from.y - to.y) + 1e-9) {
-                edge = &each;
-            }
-        }
-        if (edge == nullptr) continue;
-        BlendResult result = exact::fillet(part, {{edge->topoId, radius}}, "round");
+        const IntoAWall one = intoAWall(random, i % 5);
+        const double r = std::pow(10.0, random.between(-1.5, 0.3));
+        if (one.part == nullptr) continue;
+        BlendResult result = exact::fillet(*one.part, {{one.edge, r}}, "round");
         if (result.outcome != BooleanOutcome::Made) {
-            EXPECT_NE(result.reason, "");
+            expectRefused(result);
             continue;
         }
         const SolidPtr after = expectOne(std::move(result));
         ASSERT_NE(after, nullptr);
-
-        const Profile section = {
-            std::make_shared<hz::draft::DraftLine>(Vec2(20 - radius, 10), Vec2(20, 10)),
-            std::make_shared<hz::draft::DraftLine>(Vec2(20, 10), Vec2(20, 10 - radius)),
-            std::make_shared<hz::draft::DraftArc>(Vec2(20 - radius, 10 - radius), radius, 0,
-                                                  kPi / 2)};
-        std::string why;
-        const SolidPtr sliver =
-            madeOr(hz::model::Extrude::exact(section, {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX},
-                                             Vec3::UnitY, 20, "sliver", &why),
-                   "sliver", why);
-        const auto left = exact::combine(*sliver, *thing, BooleanType::Subtract);
-        if (left.outcome != BooleanOutcome::Made) continue;
-        double taken = 0.0;
-        for (const auto& piece : left.bodies) {
-            // Past the thing the edge runs on, and is an edge of its own.
-            if (exact::boundsOf(*piece).min().y < 1e-6) taken += measure(*piece).volume;
-        }
-        const double before = measure(part).volume;
-        EXPECT_NEAR(before - measure(*after).volume, taken, 1e-9 * before);
-        ++made[kind];
+        const auto taken = upToTheWall(
+            {std::make_shared<hz::draft::DraftLine>(Vec2(20 - r, 10), Vec2(20, 10)),
+             std::make_shared<hz::draft::DraftLine>(Vec2(20, 10), Vec2(20, 10 - r)),
+             std::make_shared<hz::draft::DraftArc>(Vec2(20 - r, 10 - r), r, 0, kPi / 2)},
+            one);
+        if (!taken) continue;
+        const double before = measure(*one.part).volume;
+        EXPECT_NEAR(before - measure(*after).volume, *taken, 1e-9 * before);
+        ++made[static_cast<std::size_t>(i % 5)];
     }
     for (const int count : made) EXPECT_GE(count, 7);
 }
@@ -277,9 +164,7 @@ TEST(ExactFillet, OfAPartThatHasOneAlready) {
     const SolidPtr part = upright("box", rectangle({0, 0}, {20, 20}), 0, 10);
     const SolidPtr first = expectOne(rounded(*part, {{{20, 20, 5}, 4}}));
     ASSERT_NE(first, nullptr);
-    const BlendResult smooth = rounded(*first, {{{20, 16, 5}, 1}});
-    EXPECT_EQ(smooth.outcome, BooleanOutcome::Refused);
-    EXPECT_NE(smooth.reason, "");
+    expectRefused(rounded(*first, {{{20, 16, 5}, 1}}));
     const SolidPtr after = expectOne(rounded(*first, {{{0, 0, 5}, 2}}));
     ASSERT_NE(after, nullptr);
     EXPECT_NEAR(measure(*part).volume - measure(*after).volume,
@@ -316,10 +201,7 @@ TEST(ExactFillet, WhatIsBesideTheEdgeIsNotRunOver) {
     parts.emplace_back("a boss", one(box, thing(5, 10), BooleanType::Union));
     for (const auto& [what, part] : parts) {
         SCOPED_TRACE(what);
-        const BlendResult over = rounded(*part, {{{20, 10, 10}, 4}});
-        EXPECT_EQ(over.outcome, BooleanOutcome::Refused);
-        EXPECT_TRUE(over.bodies.empty());
-        EXPECT_NE(over.reason, "");
+        expectRefused(rounded(*part, {{{20, 10, 10}, 4}}));
         const SolidPtr clear = expectOne(rounded(*part, {{{20, 10, 10}, 2}}));
         ASSERT_NE(clear, nullptr);
         EXPECT_NEAR(measure(*part).volume - measure(*clear).volume,
@@ -332,9 +214,7 @@ TEST(ExactFillet, AHollowWithinIsNotLost) {
     const SolidPtr box = upright("box", rectangle({0, 0}, {20, 20}), 0, 10);
     const SolidPtr part = one(box, ball({19.3, 10, 9.3}, 0.2), BooleanType::Subtract);
     ASSERT_NE(part, nullptr);
-    const BlendResult over = rounded(*part, {{{20, 10, 10}, 8}});
-    EXPECT_EQ(over.outcome, BooleanOutcome::Refused) << "the hollow would be lost";
-    EXPECT_NE(over.reason, "");
+    expectRefused(rounded(*part, {{{20, 10, 10}, 8}}));  // or the hollow would be lost
     const SolidPtr clear = expectOne(rounded(*part, {{{20, 10, 10}, 1}}));
     ASSERT_NE(clear, nullptr);
     EXPECT_NEAR(measure(*part).volume - measure(*clear).volume,
