@@ -261,7 +261,7 @@ A rim rounded by more than half its radius is one, and is common. As a B-spline 
 
 ### Task 3: The ball on two faces
 
-**Files:** create `exactblend/Roll.{h,cpp}`, `exactblend/Chain.{h,cpp}`; test `test_ExactBlendRoll.cpp`.
+**Files:** create `exactblend/Across.{h,cpp}`, `exactblend/Roll.{h,cpp}`, `exactblend/Chain.{h,cpp}`; test `test_ExactBlendRoll.cpp`.
 
 ```cpp
 struct Rolled {                                    // along one edge, in the edge's direction
@@ -275,11 +275,13 @@ Rolled roll(const topo::Edge& edge, double radius, const math::ModelTolerance& t
 std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>& edges);
 ```
 
-- [ ] Failing tests: for E1 to E5, a thousand random placements each. The path stands a radius from both faces, the contact lines lie on them, and the surface's normals there are the faces'.
-- [ ] Closed forms: the ball's centre is where the two faces' offsets meet, and the offset of a plane, cylinder, cone, ball or torus is another of its kind.
-- [ ] A chain follows an edge through a corner where exactly one edge carries on smoothly between the same kinds of side. `followed` names what it took in.
-- [ ] Refusals: too large for a hollow, for a face's width (the contact line leaves the face), or for the corner it turns. Each names the edge and the largest radius that fits, where that can be told.
-- [ ] Commit: `feat(kernel): a ball rolled along an edge`.
+- [x] Failing tests: for E1 to E5, a thousand random placements each. The path stands a radius from both faces, the contact lines lie on them, and the surface's normals there are the faces'.
+- [x] Closed forms: the ball's centre is where the two faces' offsets meet, and the offset of a plane, cylinder, cone, ball or torus is another of its kind.
+- [x] A chain follows an edge through a corner where exactly one edge carries on smoothly between the same kinds of side. `followed` names what it took in.
+- [x] Refusals: too large for a hollow, for a face's width (the contact line leaves the face), or for the corner it turns. Each names the edge and the largest radius that fits, where that can be told.
+- [x] Commit: `feat(kernel): a ball rolled along an edge`.
+
+**As built.** E1 to E5 are one problem in the plane. Across the edge, in planes square to a line or in half-planes that end at an axis, each face is a straight line or a circle, and so is what it becomes moved by the radius. `sectionOf` finds those planes, and measures that they hold all along the edge; `roll` crosses the two moved faces in them. The lines the ball touches along are whole lines and circles with a stretch marked on them, not courses in (u, v): where a stretch ends is for the face the blend ends at to say (Task 4), and the tool lays the courses. So a face's width is looked at there too: `staysOn` and `largestThat` are what it takes. A chain is followed where the edge's way and the ways its two faces face all carry on. Two radii along one chain are refused.
 
 ### Task 4: Fillets with a closed form
 

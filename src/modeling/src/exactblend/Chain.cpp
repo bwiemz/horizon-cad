@@ -1,0 +1,150 @@
+#include "Chain.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <map>
+#include <numeric>
+#include <string>
+#include <unordered_map>
+#include <utility>
+
+#include "../exactboolean/Operand.h"
+#include "Across.h"
+#include "horizon/math/Vec2.h"
+#include "horizon/math/Vec3.h"
+
+namespace hz::model::exact {
+
+using math::Vec2;
+using math::Vec3;
+
+namespace {
+
+/// Which way @p h runs where it starts, or where it ends.
+Vec3 wayOf(const topo::HalfEdge& h, bool atEnd) {
+    const topo::Edge& edge = *h.edge;
+    const bool own = edge.halfEdge == &h;  // it runs the way the edge does
+    const double t = own == atEnd ? edge.curveEnd : edge.curveStart;
+    const double way = edge.curveEnd < edge.curveStart ? -1.0 : 1.0;
+    return edge.exactCurve->derivatives(t).d1.normalized() * (own ? way : -way);
+}
+
+/// Which way the face of @p h faces where that starts, or where it ends.
+Vec3 facing(const topo::HalfEdge& h, bool atEnd) {
+    const Vec2 uv = h.pcurve->evaluate(atEnd ? h.pcurveEnd : h.pcurveStart);
+    return h.face->exactSurface->normal(uv.x, uv.y) * (h.face->reversed ? -1.0 : 1.0);
+}
+
+bool sameWay(const Vec3& a, const Vec3& b) {
+    return a.dot(b) > 0.0 && a.cross(b).length() <= kSmooth;
+}
+
+bool isExact(const topo::HalfEdge& h) {
+    const auto ready = [](const topo::HalfEdge& one) {
+        return one.pcurve != nullptr && one.face != nullptr && one.face->exactSurface != nullptr;
+    };
+    return h.edge != nullptr && h.edge->exactCurve != nullptr && ready(h) && ready(*h.twin);
+}
+
+/// Sets that grow together.
+class Joined {
+public:
+    explicit Joined(std::size_t count) : m_parent(count) {
+        std::iota(m_parent.begin(), m_parent.end(), std::size_t{0});
+    }
+    /// The least of the set @p i is in.
+    std::size_t firstOf(std::size_t i) {
+        while (m_parent[i] != i) i = m_parent[i] = m_parent[m_parent[i]];
+        return i;
+    }
+    void join(std::size_t i, std::size_t j) {
+        i = firstOf(i);
+        j = firstOf(j);
+        m_parent[std::max(i, j)] = std::min(i, j);
+    }
+
+private:
+    std::vector<std::size_t> m_parent;
+};
+
+}  // namespace
+
+const topo::HalfEdge* carriesOn(const topo::HalfEdge& along) {
+    if (!isExact(along) || along.origin == along.twin->origin) return nullptr;
+    const Vec3 way = wayOf(along, true);
+    const Vec3 left = facing(along, true);
+    const Vec3 right = facing(*along.twin, false);
+    const topo::HalfEdge* found = nullptr;
+    for (const topo::HalfEdge* h = along.next; h != along.twin; h = h->twin->next) {
+        if (!isExact(*h) || !sameWay(way, wayOf(*h, false)) || !sameWay(left, facing(*h, false)) ||
+            !sameWay(right, facing(*h->twin, true))) {
+            continue;
+        }
+        if (found != nullptr) return nullptr;
+        found = h;
+    }
+    return found;
+}
+
+Gathered gather(const topo::Solid& part, const std::vector<BlendEdge>& edges) {
+    Gathered gathered;
+    std::map<std::size_t, Taken> taken;  // by the edge's place in the part
+    std::unordered_map<const topo::Edge*, std::size_t> placeOfEdge;
+    std::unordered_map<std::string, const topo::Edge*> byName;
+    std::size_t count = 0;
+    for (const topo::Edge& edge : part.edges()) {
+        if (!edge.alive) continue;
+        placeOfEdge[&edge] = count++;
+        byName.emplace(edge.topoId.tag(), &edge);
+    }
+
+    std::vector<Taken> open;
+    const auto take = [&](const Taken& one) {
+        const auto [at, fresh] = taken.emplace(placeOfEdge.at(&one.edge()), one);
+        if (fresh) {
+            open.push_back(one);
+            return;
+        }
+        if (at->second.radius != one.radius && gathered.problem.empty()) {
+            gathered.problem = "the edge " + nameOf(one.edge()) +
+                               " is given two radii, or carries on from one with another";
+        }
+    };
+    std::vector<Taken> chosen;
+    chosen.reserve(edges.size());
+    for (const BlendEdge& each : edges) {
+        chosen.push_back({byName.at(each.edge.tag())->halfEdge, each.radius, false});
+    }
+    std::sort(chosen.begin(), chosen.end(), [&](const Taken& a, const Taken& b) {
+        return placeOfEdge.at(&a.edge()) < placeOfEdge.at(&b.edge());
+    });
+    for (const Taken& one : chosen) take(one);
+    while (!open.empty() && gathered.problem.empty()) {
+        const Taken from = open.back();
+        open.pop_back();
+        if (const topo::HalfEdge* on = carriesOn(*from.along)) take({on, from.radius, true});
+        // Back from its start: its twin runs that way, and what that goes on along is turned too.
+        if (const topo::HalfEdge* back = carriesOn(*from.along->twin)) {
+            take({back->twin, from.radius, true});
+        }
+    }
+    if (!gathered.problem.empty()) return gathered;
+
+    std::vector<Taken> all;
+    all.reserve(taken.size());
+    for (const auto& [place, one] : taken) all.push_back(one);
+    Joined joined(all.size());
+    std::unordered_map<const topo::Vertex*, std::size_t> at;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        for (const topo::Vertex* corner : {all[i].along->origin, all[i].along->twin->origin}) {
+            joined.join(i, at.emplace(corner, i).first->second);
+        }
+    }
+    std::map<std::size_t, Group> groups;
+    for (std::size_t i = 0; i < all.size(); ++i) groups[joined.firstOf(i)].edges.push_back(all[i]);
+    gathered.groups.reserve(groups.size());
+    for (auto& [first, group] : groups) gathered.groups.push_back(std::move(group));
+    return gathered;
+}
+
+}  // namespace hz::model::exact
