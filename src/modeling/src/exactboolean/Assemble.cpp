@@ -582,6 +582,7 @@ private:
                 }
             }
         }
+        closeSlits();
         std::vector<Joint> joints;
         joints.reserve(faces_.size());
         for (Made& made : faces_) {
@@ -631,6 +632,28 @@ private:
             loops.push_back(std::move(round));
         }
         return true;
+    }
+
+    /// A loop that runs out along an edge and straight back bounds nothing. It is left where a wall
+    /// of no thickness stands on a face, which pairUp() joined to it on both its sides, and the
+    /// face is one by another way round: the wall's two sides have the edge between them instead.
+    void closeSlits() {
+        for (Made& made : faces_) {
+            if (made.whole || made.loops.size() < 2) continue;
+            const auto closes = [&](const std::vector<int>& loop) {
+                if (loop.size() != 2) return false;
+                Half& out = halves_[at(loop[0])];
+                Half& back = halves_[at(loop[1])];
+                if (out.edge != back.edge || out.forward == back.forward || out.twin == loop[1]) {
+                    return false;
+                }
+                halves_[at(out.twin)].twin = back.twin;
+                halves_[at(back.twin)].twin = out.twin;
+                out.gone = back.gone = true;
+                return true;
+            };
+            std::erase_if(made.loops, closes);
+        }
     }
 
     /// Has @p made answer to the names of @p face too.

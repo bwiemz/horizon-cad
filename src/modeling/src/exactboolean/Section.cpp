@@ -5,18 +5,23 @@
 #include <cmath>
 #include <exception>
 #include <iterator>
+#include <numeric>
 #include <utility>
 
+#include "Extents.h"
 #include "Places.h"
 #include "Probe.h"
 #include "Work.h"
 #include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/math/BoundingBox.h"
+#include "horizon/math/RTree.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
 
 namespace hz::model::exact {
 
+using math::BoundingBox;
 using math::Vec2;
 using math::Vec3;
 
@@ -32,6 +37,10 @@ constexpr double kEndReach = 4.0;
 /// The least sine of the angle two faces cross at for how far a place is off them to say how far it
 /// may be from their crossing.
 constexpr double kLeastSine = 0.05;
+
+/// How far from its end, as a part of it, a section is looked at to tell whether it runs with
+/// another there or only meets it.
+constexpr double kALittleWay = 1.0 / 64.0;
 
 /// How often the imprint is made again for the places the sections end at.
 constexpr int kRounds = 4;
@@ -437,6 +446,219 @@ private:
     std::vector<Vec3> wanted_;
 };
 
+/// Makes one of what runs together on a face: where a solid touches itself along a line, both its
+/// faces cross the other's there, each in a section of its own, or one of them in an edge.
+class Sharer {
+public:
+    Sharer(const Operand& a, const Operand& b, Imprint& imprint,
+           const math::ModelTolerance& tolerance, Sections& out)
+        : operand_{&a, &b}, tolerance_(tolerance), imprint_(imprint), out_(out) {}
+
+    /// The places at which one that runs with another ends and that one has no vertex.
+    const std::vector<Vec3>& wanted() const { return wanted_; }
+
+    void run() {
+        const std::size_t sections = out_.all.size();
+        if (sections == 0) return;
+        gather();
+        into_.resize(strands_.size());
+        std::iota(into_.begin(), into_.end(), std::size_t{0});
+        for (const int s : {kFirst, kSecond}) {
+            for (const std::vector<std::size_t>& on : on_[at(s)]) compareOn(on);
+        }
+        if (!wanted_.empty() || !any_) return;
+        std::vector<bool> gone(sections, false);
+        for (std::size_t k = 0; k < sections; ++k) {
+            const std::size_t first = find(k);
+            if (first == k) continue;
+            hand(k, first);
+            gone[k] = true;
+        }
+        std::vector<Section> kept;
+        for (std::size_t k = 0; k < sections; ++k) {
+            if (!gone[k]) kept.push_back(std::move(out_.all[k]));
+        }
+        out_.all = std::move(kept);
+    }
+
+private:
+    /// A section, or a piece that lies on a face, as it is compared.
+    struct Strand {
+        const geo::Curve3* curve = nullptr;
+        double t0 = 0.0, t1 = 0.0;
+        int start = -1, end = -1;
+        double tolerance = 0.0;
+        int piece = -1;  ///< which of the imprint's; -1 for a section
+        BoundingBox box;
+    };
+
+    /// All the sections, by their places, and after them the pieces on faces that have sections.
+    void gather() {
+        for (const int s : {kFirst, kSecond}) on_[at(s)].resize(operand_[at(s)]->faces.size());
+        const auto put = [&](const std::shared_ptr<const geo::Curve3>& curve, double t0, double t1,
+                             int start, int end, double tolerance, int piece) {
+            strands_.push_back(
+                {curve.get(), t0, t1, start, end, tolerance, piece, curveBounds(*curve, t0, t1)});
+        };
+        for (std::size_t k = 0; k < out_.all.size(); ++k) {
+            const Section& section = out_.all[k];
+            put(section.curve, section.t0, section.t1, section.start, section.end,
+                section.tolerance, -1);
+            on_[kFirst][section.faceA].push_back(k);
+            on_[kSecond][section.faceB].push_back(k);
+        }
+        for (std::size_t p = 0; p < imprint_.pieces.size(); ++p) {
+            const EdgePiece& piece = imprint_.pieces[p];
+            bool made = false;
+            for (const LyingOn& l : piece.lyingOn) {
+                std::vector<std::size_t>& on = on_[at(l.solid)][l.face];
+                if (on.empty()) continue;
+                if (!std::exchange(made, true)) {
+                    put(piece.curve, piece.t0, piece.t1, piece.start, piece.end, piece.tolerance,
+                        static_cast<int>(p));
+                }
+                on.push_back(strands_.size() - 1);
+            }
+        }
+    }
+
+    std::size_t find(std::size_t k) {
+        while (into_[k] != k) k = into_[k] = into_[into_[k]];
+        return k;
+    }
+
+    void compareOn(const std::vector<std::size_t>& on) {
+        if (on.size() < 2) return;
+        std::vector<std::pair<std::size_t, BoundingBox>> entries;
+        entries.reserve(on.size());
+        for (const std::size_t k : on) entries.emplace_back(k, strands_[k].box);
+        math::RTree<std::size_t> index;
+        index.load(entries);
+        for (const std::size_t k : on) {
+            stopIfCancelled();
+            const Strand& one = strands_[k];
+            std::vector<std::size_t> near =
+                index.query(grown(one.box, reachOf(tolerance_, one.tolerance)));
+            std::sort(near.begin(), near.end());
+            for (const std::size_t j : near) {
+                if (j > k && !(one.piece >= 0 && strands_[j].piece >= 0)) compare(k, j);
+            }
+        }
+    }
+
+    void compare(std::size_t k, std::size_t j) {
+        const Strand& one = strands_[k];
+        const Strand& two = strands_[j];
+        const double reach = reachOf(tolerance_, one.tolerance, two.tolerance);
+        if (std::minmax(one.start, one.end) == std::minmax(two.start, two.end)) {
+            for (int i = 1; i <= kStretchSamples; ++i) {
+                if (!isOn(one, static_cast<double>(i) / (kStretchSamples + 1), two, reach)) return;
+            }
+            // A piece stands for the sections that run with it, and else the first of them.
+            const std::size_t x = find(k);
+            const std::size_t y = find(j);
+            if (x == y) return;
+            const bool swap = strands_[y].piece >= 0 || (strands_[x].piece < 0 && y < x);
+            into_[swap ? x : y] = swap ? y : x;
+            any_ = true;
+            return;
+        }
+        endsOn(one, two, reach);
+        endsOn(two, one, reach);
+    }
+
+    /// Whether the place @p part of the way along @p one is on @p two.
+    static bool isOn(const Strand& one, double part, const Strand& two, double reach) {
+        const Vec3 p = one.curve->evaluate(one.t0 + (one.t1 - one.t0) * part);
+        return grown(two.box, reach).contains(p) &&
+               nearestOn(*two.curve, two.t0, two.t1, p).distance <= reach;
+    }
+
+    /// Asks for a vertex on @p two where @p one, which runs with it there, ends.
+    void endsOn(const Strand& one, const Strand& two, double reach) {
+        for (const bool last : {false, true}) {
+            const int v = last ? one.end : one.start;
+            if (v < 0 || v == two.start || v == two.end) continue;
+            const auto from = [&](double part) { return last ? 1.0 - part : part; };
+            if (isOn(one, from(0.0), two, reach) && isOn(one, from(kALittleWay), two, reach) &&
+                isOn(one, from(8.0 * kALittleWay), two, reach)) {
+                wanted_.push_back(imprint_.vertices[at(v)].point);
+            }
+        }
+    }
+
+    /// Whether the piece @p p is a stretch of an edge of face @p f of solid @p s.
+    bool bounds(int p, int s, std::size_t f) const {
+        const std::vector<int>& border = operand_[at(s)]->edgesOf[f];
+        const std::vector<int>& edges = imprint_.pieces[at(p)].of[at(s)];
+        return std::any_of(edges.begin(), edges.end(), [&](int e) {
+            return std::find(border.begin(), border.end(), e) != border.end();
+        });
+    }
+
+    /// Puts what section @p k is on the faces of on them for the strand @p first.
+    void hand(std::size_t k, std::size_t first) {
+        const Section& section = out_.all[k];
+        const Strand& to = strands_[first];
+        double off = std::max(section.tolerance, to.tolerance);
+        for (int i = 1; i <= kStretchSamples; ++i) {
+            const Vec3 p = section.curve->evaluate(section.t0 + (section.t1 - section.t0) * i /
+                                                                    (kStretchSamples + 1));
+            off = std::max(off, nearestOn(*to.curve, to.t0, to.t1, p).distance);
+        }
+        const std::array<std::pair<int, std::size_t>, 2> faces{
+            {{kFirst, section.faceA}, {kSecond, section.faceB}}};
+        for (const auto& [s, f] : faces) {
+            if (isThere(first, s, f)) continue;
+            geo::Pcurve course = courseOn(*operand_[at(s)]->faces[f].face->exactSurface, *to.curve,
+                                          to.t0, to.t1, tolerance_, reachOf(tolerance_, off));
+            if (!course.problem.empty()) {
+                throw Refusal{"the curve where face " +
+                              nameOf(*operand_[kFirst]->faces[section.faceA].face) + " and face " +
+                              nameOf(*operand_[kSecond]->faces[section.faceB].face) +
+                              " cross, which another runs with, has no course on one of them: " +
+                              course.problem};
+            }
+            off = std::max(off, course.deviation);
+            if (to.piece >= 0) {
+                imprint_.pieces[at(to.piece)].lyingOn.push_back({s, f, std::move(course)});
+            } else {
+                out_.all[first].also.push_back({s, f, std::move(course)});
+            }
+        }
+        if (to.piece >= 0) {
+            EdgePiece& piece = imprint_.pieces[at(to.piece)];
+            piece.tolerance = std::max(piece.tolerance, off);
+        } else {
+            Section& one = out_.all[first];
+            one.tolerance = std::max(one.tolerance, off);
+            one.touch = one.touch && section.touch;
+        }
+    }
+
+    /// Whether strand @p k is on face @p f of solid @p s, or bounds it.
+    bool isThere(std::size_t k, int s, std::size_t f) const {
+        const auto sameFace = [&](const auto& on) { return on.solid == s && on.face == f; };
+        if (const int p = strands_[k].piece; p >= 0) {
+            const auto& on = imprint_.pieces[at(p)].lyingOn;
+            return bounds(p, s, f) || std::any_of(on.begin(), on.end(), sameFace);
+        }
+        const Section& section = out_.all[k];
+        return (s == kFirst ? section.faceA : section.faceB) == f ||
+               std::any_of(section.also.begin(), section.also.end(), sameFace);
+    }
+
+    std::array<const Operand*, 2> operand_;
+    math::ModelTolerance tolerance_;
+    Imprint& imprint_;
+    Sections& out_;
+    std::vector<Strand> strands_;
+    std::array<std::vector<std::vector<std::size_t>>, 2> on_;  ///< each face's strands
+    std::vector<std::size_t> into_;                            ///< the strand each is part of
+    bool any_ = false;
+    std::vector<Vec3> wanted_;
+};
+
 }  // namespace
 
 Sections sections(const Operand& a, const Operand& b, Imprint& imprint,
@@ -451,7 +673,16 @@ Sections sections(const Operand& a, const Operand& b, Imprint& imprint,
         for (int round = 0;; ++round) {
             Sectioner sectioner(a, b, imprint, tolerance, touches, out);
             sectioner.run();
-            if (sectioner.wanted().empty()) break;
+            if (sectioner.wanted().empty()) {
+                Sharer sharer(a, b, imprint, tolerance, out);
+                sharer.run();
+                if (sharer.wanted().empty() || round == kRounds) break;
+                also.insert(also.end(), sharer.wanted().begin(), sharer.wanted().end());
+                imprint = exact::imprint(a, b, tolerance, also);
+                if (!imprint.problem.empty()) throw Refusal{imprint.problem};
+                out = {};
+                continue;
+            }
             if (round == kRounds) {
                 throw Refusal{
                     "the curve where two faces cross ends at an edge that does not reach "

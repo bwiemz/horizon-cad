@@ -93,7 +93,7 @@ Vec3 unit(const Vec3& v) {
 /// inside.
 struct Arc {
     bool section = false;
-    bool touch = false;  ///< a section in which the faces only touch
+    bool closes = true;  ///< a section that divides the face, if anything does
     int place = -1;
     const geo::Curve3* curve = nullptr;
     double t0 = 0.0, t1 = 0.0;
@@ -189,11 +189,23 @@ int periodsIn(double x, double period) {
     return period > 0.0 ? static_cast<int>(std::lround(x / period)) : 0;
 }
 
+/// A section on a face, and its course there.
+struct OnFace {
+    int section = -1;
+    const geo::Pcurve* course = nullptr;
+};
+
+/// How many faces of solid @p s @p section is in.
+std::ptrdiff_t facesOf(const Section& section, int s) {
+    return 1 + std::count_if(section.also.begin(), section.also.end(),
+                             [&](const Section::AlsoOn& on) { return on.solid == s; });
+}
+
 /// One face being divided.
 class Splitter {
 public:
     Splitter(const Operand& solid, int which, std::size_t f, const Imprint& imprint,
-             const Sections& sections, const std::vector<int>& onFace,
+             const Sections& sections, const std::vector<OnFace>& onFace,
              const std::vector<std::pair<int, std::size_t>>& lying,
              const math::ModelTolerance& tolerance, FaceSplit& out)
         : solid_(solid),
@@ -207,13 +219,15 @@ public:
           periodV_(topo::vPeriod(surface_)),
           out_(out) {
         for (const auto& ring : domain_.rings) addBorder(ring);
-        for (const int s : onFace) {
-            const Section& section = sections.all[at(s)];
-            const geo::Pcurve& course = which == kFirst ? section.onA : section.onB;
+        for (const OnFace& on : onFace) {
+            const Section& section = sections.all[at(on.section)];
+            const geo::Pcurve& course = *on.course;
             Arc arc;
             arc.section = true;
-            arc.touch = section.touch;
-            arc.place = s;
+            // The other solid is on both sides of it, or on neither, where the faces only touch,
+            // and where two of its faces cross this one.
+            arc.closes = !section.touch && facesOf(section, 1 - which) % 2 == 1;
+            arc.place = on.section;
             arc.curve = section.curve.get();
             arc.t0 = section.t0;
             arc.t1 = section.t1;
@@ -711,7 +725,7 @@ private:
         for (std::size_t a = 0; a < arcs_.size(); ++a) {
             if (!nothing(a)) {
                 kept.push_back(arcs_[a]);
-            } else if (arcs_[a].section && !arcs_[a].touch) {
+            } else if (arcs_[a].section && arcs_[a].closes) {
                 throw Refusal{"a curve where the other solid crosses it does not close, near " +
                               placeOf(arcs_[a].along(0.5))};
             } else if (arcs_[a].border()) {
@@ -1431,10 +1445,15 @@ private:
 Split split(const Operand& solid, int which, const Imprint& imprint, const Sections& sections,
             const math::ModelTolerance& tolerance) {
     Split out;
-    std::vector<std::vector<int>> onFace(solid.faces.size());
+    std::vector<std::vector<OnFace>> onFace(solid.faces.size());
     for (std::size_t s = 0; s < sections.all.size(); ++s) {
         const Section& section = sections.all[s];
-        onFace[which == kFirst ? section.faceA : section.faceB].push_back(static_cast<int>(s));
+        const int number = static_cast<int>(s);
+        onFace[which == kFirst ? section.faceA : section.faceB].push_back(
+            {number, which == kFirst ? &section.onA : &section.onB});
+        for (const Section::AlsoOn& on : section.also) {
+            if (on.solid == which) onFace[on.face].push_back({number, &on.course});
+        }
     }
     std::vector<std::vector<std::pair<int, std::size_t>>> lying(solid.faces.size());
     for (std::size_t p = 0; p < imprint.pieces.size(); ++p) {

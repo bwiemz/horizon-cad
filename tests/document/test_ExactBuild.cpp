@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -778,6 +779,119 @@ TEST(ExactBuild, ARowOfHolesAcrossARod) {
         };
         const double one = rod(1);
         EXPECT_NEAR(rod(count), one * count, one * count * 1e-7);
+    }
+}
+
+// A tool's face through the line in which a body touches itself: both the faces that touch there
+// cross it, in one line of the three.
+TEST(ExactBuild, AFaceThroughTheLineABodyTouchesItselfIn) {
+    constexpr BodyOperation kJoin = BodyOperation::Join;
+    constexpr BodyOperation kCut = BodyOperation::Cut;
+    const Vec3 up(0, 0, 1);
+    struct Shape {
+        std::function<std::unique_ptr<PrimitiveFeature>()> make;
+        Vec3 at, axis;
+        BodyOperation operation = BodyOperation::Join;
+    };
+    struct Case {
+        const char* what;
+        std::vector<Shape> body;
+        Shape tool;
+        double volume, tools, shared;  ///< of the body, the tool, and both; below 0 where not known
+    };
+    const auto box = [](double x, double y, double z) {
+        return [=] { return PrimitiveFeature::makeBox(x, y, z); };
+    };
+    const auto rod = [](double r, double h) {
+        return [=] { return PrimitiveFeature::makeCylinder(r, h); };
+    };
+    const auto ring = [](double r, double tube) {
+        return [=] { return PrimitiveFeature::makeTorus(r, tube); };
+    };
+    const double disc = kPi * 900.0;
+    const std::vector<Shape> rods = {{rod(30, 100), {0, 0, 0}, up}, {rod(30, 100), {60, 0, 0}, up}};
+    const double hoop = 40.0 * kPi * kPi + 90.0 * kPi;
+    const std::vector<Case> cases = {
+        {"a plate whose hole touches its side, halved through the hole",
+         {{box(100, 60, 30), {0, 0, 0}, up}, {rod(20, 60), {50, 20, -10}, up, kCut}},
+         {box(200, 100, 100), {50, -20, -20}, up},
+         180000.0 - 12000.0 * kPi,
+         2e6,
+         90000.0 - 6000.0 * kPi},
+        {"a tube bored to its side, halved through it",
+         {{rod(30, 100), {0, 0, 0}, up}, {rod(20, 120), {0, 10, -10}, up, kCut}},
+         {box(200, 100, 200), {0, -50, -50}, up},
+         disc * 100.0 - 40000.0 * kPi,
+         4e6,
+         disc * 50.0 - 20000.0 * kPi},
+        {"two rods side by side, halved through both",
+         rods,
+         {box(200, 100, 200), {-100, 0, -20}, up},
+         disc * 200.0,
+         4e6,
+         disc * 100.0},
+        {"two rods side by side, a web from their middle",
+         rods,
+         {box(60, 30, 50), {0, 0, 20}, up},
+         disc * 200.0,
+         90000.0,
+         disc * 25.0},
+        {"two rods side by side, a rod through the line they touch in",
+         rods,
+         {rod(45, 40), {30, 45, 30}, up},
+         disc * 200.0,
+         81000.0 * kPi,
+         -1.0},
+        {"a box and a rod that touches it, halved",
+         {{box(60, 60, 60), {0, 0, 0}, up}, {rod(20, 60), {80, 30, 0}, up}},
+         {box(200, 60, 100), {-10, -30, -10}, up},
+         216000.0 + 24000.0 * kPi,
+         1.2e6,
+         108000.0 + 12000.0 * kPi},
+        {"a pin in a ring's hole, halved where they touch",
+         {{ring(5, 2), {0, 0, 0}, up}, {rod(3, 10), {0, 0, -5}, up}},
+         {box(20, 20, 20), {-10, -10, 0}, up},
+         hoop,
+         8000.0,
+         0.5 * hoop},
+        {"a pin in a ring's hole, turned over, halved where they touch",
+         {{ring(5, 2), {0, 0, 0}, up}, {rod(3, 10), {0, 0, 5}, {0, 0, -1}}},
+         {box(20, 20, 20), {-10, -10, 0}, up},
+         hoop,
+         8000.0,
+         0.5 * hoop},
+        {"a bored rod, a pin on it, and a box flush with where they meet",
+         {{rod(30, 20), {30, 30, 40}, {0, 1, 0}},
+          {rod(30, 40), {20, 20, 30}, up, kCut},
+          {rod(10, 30), {10, 40, 40}, {0, -1, 0}}},
+         {box(10, 30, 40), {10, 20, 0}, up},
+         -1.0,
+         12000.0,
+         -1.0},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        const auto with = [&](std::optional<BodyOperation> operation) {
+            Document part;
+            part.setType(hz::doc::DocumentType::Part);
+            for (const Shape& shape : c.body) {
+                add(part, stood(shape.make(), shape.at, shape.axis, shape.operation));
+            }
+            if (operation) add(part, stood(c.tool.make(), c.tool.at, c.tool.axis, *operation));
+            SCOPED_TRACE(operation ? static_cast<int>(*operation) : -1);
+            return massOf(exactPart(part));
+        };
+        const double body = with(std::nullopt);
+        const double shared = with(BodyOperation::Intersect);
+        const double near = 1e-7 * (body + c.tools);
+        if (c.volume >= 0.0) {
+            EXPECT_NEAR(body, c.volume, near);
+        }
+        if (c.shared >= 0.0) {
+            EXPECT_NEAR(shared, c.shared, near);
+        }
+        EXPECT_NEAR(with(kCut), body - shared, near);
+        EXPECT_NEAR(with(kJoin), body + c.tools - shared, near);
     }
 }
 

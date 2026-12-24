@@ -324,6 +324,15 @@ private:
             return leaf.sheet.out.dot(along.cross(leaf.sheet.way)) > 0.0;
         };
         if (aheadIsOut(*next) == aheadIsOut(*last)) return std::nullopt;
+        // Nor is it told by two that leave the edge together, the solid between them or not: where
+        // it touches itself along the edge, which of them is the next is a rounding.
+        for (const Leaf& leaf : round) {
+            const double turn = turnFrom(way, leaf.sheet.way, along);
+            if ((turn - least <= kStandApart && aheadIsOut(leaf) != aheadIsOut(*next)) ||
+                (most - turn <= kStandApart && aheadIsOut(leaf) != aheadIsOut(*last))) {
+                return std::nullopt;
+            }
+        }
         return aheadIsOut(*next) ? Where::Inside : Where::Outside;
     }
 
