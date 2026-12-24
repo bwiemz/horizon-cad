@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cassert>
+#include <optional>
 #include <unordered_set>
+
+#include "horizon/topology/Solid.h"
 
 namespace hz::topo {
 
@@ -198,32 +201,50 @@ math::Vec3 loopNormal(const Face* face) {
     return len > 1e-12 ? n * (1.0 / len) : math::Vec3(0, 0, 0);
 }
 
-double signedVolume(const Shell& shell) {
-    // About a point of the shell's own: about the origin, the rounding grows
-    // as the cube of the distance, and far out it outweighed the volume.
-    math::Vec3 o;
-    for (const Face* face : shell.faces) {
-        if (face && face->outerLoop && face->outerLoop->halfEdge &&
-            face->outerLoop->halfEdge->origin) {
-            o = face->outerLoop->halfEdge->origin->point;
-            break;
-        }
+namespace {
+
+/// The volume the loops of faces enclose, a face's holes among them, as each is added.
+class LoopVolume {
+public:
+    void add(const Face& face) {
+        fan(face.outerLoop);
+        for (const Wire* inner : face.innerLoops) fan(inner);
     }
-    double volume = 0.0;
-    const auto fan = [&volume, &o](const Wire* wire) {
+    double volume() const { return m_sixVolume / 6.0; }
+
+private:
+    void fan(const Wire* wire) {
         if (!wire || !wire->halfEdge || !wire->halfEdge->origin) return;
         const HalfEdge* start = wire->halfEdge;
-        const math::Vec3 a = start->origin->point - o;
+        // About a point of the faces' own: about the origin, the rounding grows as the cube of
+        // the distance, and far out it outweighed the volume.
+        if (!m_origin) m_origin = start->origin->point;
+        const math::Vec3 a = start->origin->point - *m_origin;
         for (const HalfEdge* he = start->next; he && he->next && he->next != start; he = he->next) {
             if (!he->origin || !he->next->origin) return;
-            volume += a.dot((he->origin->point - o).cross(he->next->origin->point - o)) / 6.0;
+            m_sixVolume +=
+                a.dot((he->origin->point - *m_origin).cross(he->next->origin->point - *m_origin));
         }
-    };
-    for (const Face* face : shell.faces) {
-        fan(face->outerLoop);
-        for (const Wire* inner : face->innerLoops) fan(inner);
     }
-    return volume;
+
+    std::optional<math::Vec3> m_origin;
+    double m_sixVolume = 0.0;
+};
+
+}  // namespace
+
+double signedVolume(const Shell& shell) {
+    LoopVolume sum;
+    for (const Face* face : shell.faces) {
+        if (face) sum.add(*face);
+    }
+    return sum.volume();
+}
+
+double signedVolume(const Solid& solid) {
+    LoopVolume sum;
+    for (const Face& face : solid.faces()) sum.add(face);
+    return sum.volume();
 }
 
 }  // namespace hz::topo

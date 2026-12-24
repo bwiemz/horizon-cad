@@ -290,25 +290,34 @@ private:
         }
     }
 
-    /// Along a section in which the faces only touch, pairUp() has parted what is on its two sides.
+    /// Along a line in which two faces only touch, pairUp() has parted what is on its two sides.
     /// Where they are one body all the same, by another way round, its faces are not cut there.
+    /// Such a line is a section, or an edge that lies along it: a round face's seam.
     void closeTouches() {
-        if (std::none_of(sections_.all.begin(), sections_.all.end(),
-                         [](const Section& section) { return section.touch; })) {
-            return;
+        std::map<int, std::vector<int>> along;
+        for (std::size_t h = 0; h < halves_.size(); ++h) {
+            const int e = halves_[h].edge;
+            if (!isSection(e) || section(e).touch) along[e].push_back(static_cast<int>(h));
         }
+        // Both sides of each of two faces are left: were they to cross there, one side of each
+        // would be.
+        std::erase_if(along, [&](const auto& edge) {
+            const std::vector<int>& here = edge.second;
+            return here.size() != 4 || std::any_of(here.begin(), here.end(), [&](int h) {
+                       return std::count_if(here.begin(), here.end(), [&](int t) {
+                                  return sourceOf(halves_[at(h)].region) ==
+                                         sourceOf(halves_[at(t)].region);
+                              }) != 2;
+                   });
+        });
+        if (along.empty()) return;
         Joined joined(regions_.size());
         for (const Half& half : halves_) {
             joined.join(half.region, halves_[at(half.twin)].region);
         }
-        std::map<int, std::vector<int>> along;
-        for (std::size_t h = 0; h < halves_.size(); ++h) {
-            const int e = halves_[h].edge;
-            if (isSection(e) && section(e).touch) along[e].push_back(static_cast<int>(h));
-        }
         for (const auto& [e, here] : along) {
             const int first = joined.firstOf(halves_[at(here.front())].region);
-            if (here.size() != 4 || std::any_of(here.begin(), here.end(), [&](int h) {
+            if (std::any_of(here.begin(), here.end(), [&](int h) {
                     return joined.firstOf(halves_[at(h)].region) != first;
                 })) {
                 continue;

@@ -37,5 +37,7 @@ math::Vec3 loopNormal(const Face* face);
 /// loops' normals point out of what it encloses. Each loop, holes included, is
 /// fanned from its first vertex (the divergence theorem).
 double signedVolume(const Shell& shell);
+/// The same of all a solid's shells together: negative when its loops face into its material.
+double signedVolume(const Solid& solid);
 
 }  // namespace hz::topo

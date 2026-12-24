@@ -43,26 +43,6 @@ static Vec3 newellNormal(const Face* face) {
     return len > 1e-12 ? n * (1.0 / len) : Vec3(0, 0, 1);
 }
 
-/// Signed volume of the solid computed from its face loops (divergence
-/// theorem over loop fans). Positive exactly when the loops' Newell normals
-/// point outward — calibrates convexity tests independently of the kernel's
-/// winding convention.
-static double signedLoopVolume(const Solid& solid) {
-    // About a vertex of the solid's own: about the origin, the rounding grows
-    // as the cube of the distance, and far out the sign was chance.
-    const Vec3 o = solid.vertices().empty() ? Vec3() : solid.vertices().front().point;
-    double vol = 0.0;
-    for (const auto& f : solid.faces()) {
-        auto verts = faceVertices(&f);
-        if (verts.size() < 3) continue;
-        const Vec3 a = verts[0]->point - o;
-        for (size_t i = 1; i + 1 < verts.size(); ++i) {
-            vol += a.dot((verts[i]->point - o).cross(verts[i + 1]->point - o)) / 6.0;
-        }
-    }
-    return vol;
-}
-
 /// Make a degree-1 linear NURBS curve between two points.
 static std::shared_ptr<geo::NurbsCurve> makeLineCurve(const Vec3& a, const Vec3& b) {
     return std::make_shared<geo::NurbsCurve>(std::vector<Vec3>{a, b}, std::vector<double>{1.0, 1.0},
@@ -142,7 +122,7 @@ struct FilletEdgeInfo {
 /// Compute the frame of a fillet edge: adjacent faces, direction, and inward
 /// offset directions. Radius-independent. @p outwardSign is +1 when the
 /// solid's loop Newell normals point outward, -1 when inward (from
-/// signedLoopVolume).
+/// topo::signedVolume).
 static bool computeFilletFrame(const Edge* edge, double outwardSign, FilletEdgeInfo& info) {
     info.originalEdge = edge;
     info.faceA = leftFace(edge);
@@ -1529,7 +1509,7 @@ FilletResult FilletOp::execute(const Solid& inputSolid, const std::vector<Topolo
         return std::move(*split);
     }
 
-    const double outwardSign = signedLoopVolume(inputSolid) >= 0.0 ? 1.0 : -1.0;
+    const double outwardSign = topo::signedVolume(inputSolid) >= 0.0 ? 1.0 : -1.0;
 
     std::vector<FilletEdgeInfo> filletEdges;
     filletEdges.reserve(edgeIds.size());
@@ -1608,7 +1588,7 @@ FilletResult FilletOp::executeVariable(const Solid& inputSolid, const TopologyID
     }
     const Edge* edge = edges.front();
     FilletEdgeInfo info;
-    const double outwardSign = signedLoopVolume(inputSolid) >= 0.0 ? 1.0 : -1.0;
+    const double outwardSign = topo::signedVolume(inputSolid) >= 0.0 ? 1.0 : -1.0;
     if (!computeFilletFrame(edge, outwardSign, info)) {
         result.errorMessage = "Cannot compute fillet geometry for edge: " + edgeId.tag();
         return result;

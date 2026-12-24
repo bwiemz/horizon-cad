@@ -104,24 +104,8 @@ TopologyID instanceId(const TopologyID& original, int instanceIndex) {
 /// times the volume they enclose, about a point of the solid's own (about the
 /// origin, rounding swamped a small part far from it).
 int windingOf(const Solid& solid) {
-    const Vec3* origin = nullptr;
-    double sixVolume = 0.0;
-    const auto loop = [&](const Wire* wire) {
-        if (!wire || !wire->halfEdge || !wire->halfEdge->origin) return;
-        const HalfEdge* start = wire->halfEdge;
-        if (!origin) origin = &start->origin->point;
-        const Vec3 p0 = start->origin->point - *origin;
-        for (const HalfEdge* he = start->next; he && he->next && he->next != start; he = he->next) {
-            if (!he->origin || !he->next->origin) return;
-            sixVolume +=
-                p0.dot((he->origin->point - *origin).cross(he->next->origin->point - *origin));
-        }
-    };
-    for (const auto& face : solid.faces()) {
-        loop(face.outerLoop);
-        for (const Wire* inner : face.innerLoops) loop(inner);
-    }
-    return sixVolume > 0.0 ? 1 : sixVolume < 0.0 ? -1 : 0;
+    const double volume = topo::signedVolume(solid);
+    return volume > 0.0 ? 1 : volume < 0.0 ? -1 : 0;
 }
 
 /// The most @p xform's upper-left 3x3 block M stretches a length: its largest singular value,

@@ -795,6 +795,47 @@ TEST(GeometryValidatorTest, AHoleMayTouchItsOutlineAtACorner) {
     }
 }
 
+// A face may come to one point twice, with a vertex for each: what lies round two pins that touch
+// does. A boundary that crosses itself through the point, or runs back along itself from it, does
+// not bound a face.
+TEST(GeometryValidatorTest, ABoundaryMayTouchItselfAtACorner) {
+    struct Case {
+        const char* what;
+        std::vector<std::pair<double, double>> outline;
+        bool sound;
+    };
+    const std::vector<Case> cases = {
+        {"touching", {{0, 0}, {4, 0}, {2, 2}, {4, 4}, {0, 4}, {2, 2}}, true},
+        {"touching twice",
+         {{0, 0}, {4, 0}, {2, 2}, {4, 4}, {2, 6}, {4, 8}, {0, 8}, {2, 6}, {0, 4}, {2, 2}},
+         true},
+        {"crossing", {{0, 0}, {4, 0}, {2, 2}, {-1, 5}, {5, 5}, {2, 2}}, false},
+        {"running back", {{0, 0}, {4, 0}, {2, 2}, {4, 4}, {0, 4}, {2, 2}, {3, 1}}, false},
+    };
+    for (const Case& c : cases) {
+        for (const bool turned : {false, true}) {
+            SCOPED_TRACE(std::string(c.what) + (turned ? ", turned" : ""));
+            auto outline = c.outline;
+            if (turned) std::reverse(outline.begin(), outline.end());
+            const int n = static_cast<int>(outline.size());
+            std::vector<Vec3> points;
+            for (const double z : {0.0, 1.0}) {
+                for (const auto& [x, y] : outline) points.emplace_back(x, y, z);
+            }
+            std::vector<std::vector<int>> faces(2);
+            for (int i = 0; i < n; ++i) {
+                faces[0].push_back(n - 1 - i);
+                faces[1].push_back(n + i);
+                const int next = (i + 1) % n;
+                faces.push_back({i, next, n + next, n + i});
+            }
+            const auto solid = Assembler::build(points, faces);
+            ASSERT_NE(solid, nullptr);
+            EXPECT_EQ(GV::check(*solid).selfIntersectingLoops == 0, c.sound) << GV::report(*solid);
+        }
+    }
+}
+
 // The feature gate scales the tolerance with the part, and the face checks
 // scaled it again with the face: a plate 100 m by 10 m and 10 mm thick got a
 // tolerance of 10 mm on its long sides, whose two long edges, 10 mm apart,

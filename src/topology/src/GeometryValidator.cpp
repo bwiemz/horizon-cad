@@ -18,6 +18,7 @@
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/BoundingBox.h"
+#include "horizon/math/Constants.h"
 #include "horizon/math/GridCell.h"
 #include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
@@ -134,9 +135,41 @@ bool segmentsCross(const std::pair<double, double>& a, const std::pair<double, d
     return false;
 }
 
+/// Whether p-q and r-s, from a corner they share, go the same way.
+bool sameWay(const std::pair<double, double>& p, const std::pair<double, double>& q,
+             const std::pair<double, double>& r, const std::pair<double, double>& s) {
+    const double ax = q.first - p.first;
+    const double ay = q.second - p.second;
+    const double bx = s.first - r.first;
+    const double by = s.second - r.second;
+    const double along = ax * bx + ay * by;
+    // Finer than the first chord of any circle leaves its tangent.
+    constexpr double kSameWay = 1e-5;
+    return along > 0.0 && std::abs(ax * by - ay * bx) <= kSameWay * along;
+}
+
+/// Whether a loop that comes to one point twice, by @p in and on by @p out, then by @p in2 and on
+/// by @p out2, crosses itself there: the second way through begins on one side of the first and
+/// ends on the other. Each is where the loop is next, or was last, from the point.
+bool crossesAtCorner(const std::pair<double, double>& at, const std::pair<double, double>& in,
+                     const std::pair<double, double>& out, const std::pair<double, double>& in2,
+                     const std::pair<double, double>& out2) {
+    const auto turn = [&](const std::pair<double, double>& to) {
+        const double ax = in.first - at.first;
+        const double ay = in.second - at.second;
+        const double bx = to.first - at.first;
+        const double by = to.second - at.second;
+        const double angle = std::atan2(ax * by - ay * bx, ax * bx + ay * by);
+        return angle < 0.0 ? angle + 2.0 * math::kPi : angle;
+    };
+    const double first = turn(out);
+    return (turn(in2) < first) != (turn(out2) < first);
+}
+
 /// A planar loop crosses itself when two non-adjacent segments intersect.
 /// Adjacent pairs (and the wrap-around pair) share an endpoint by
-/// construction and are skipped.
+/// construction and are skipped. It may touch itself at a corner of each: a
+/// face between two pins that touch has the one point twice.
 bool loopSelfIntersects(const std::vector<Vec3>& pts, const Vec3& normal, double tol) {
     const size_t n = pts.size();
     if (n < 4) {
@@ -183,9 +216,25 @@ bool loopSelfIntersects(const std::vector<Vec3>& pts, const Vec3& normal, double
             if (i2 == j || j2 == i) {
                 continue;  // Shares an endpoint by construction.
             }
-            if (segmentsCross(p2[i], p2[i2], p2[j], p2[j2], tol)) {
-                return true;
+            if (!segmentsCross(p2[i], p2[i2], p2[j], p2[j2], tol)) continue;
+            bool touch = false;
+            for (const size_t one : {i, i2}) {
+                for (const size_t other : {j, j2}) {
+                    if (std::abs(p2[one].first - p2[other].first) > tol ||
+                        std::abs(p2[one].second - p2[other].second) > tol) {
+                        continue;
+                    }
+                    // Along each other from the corner, or through it.
+                    if (sameWay(p2[one], p2[one == i ? i2 : i], p2[other],
+                                p2[other == j ? j2 : j]) ||
+                        crossesAtCorner(p2[one], p2[(one + n - 1) % n], p2[(one + 1) % n],
+                                        p2[(other + n - 1) % n], p2[(other + 1) % n])) {
+                        return true;
+                    }
+                    touch = true;
+                }
             }
+            if (!touch) return true;
         }
     }
     return false;
@@ -717,15 +766,7 @@ bool loopsCross(const std::vector<std::vector<const Vertex*>>& loops,
         if (std::abs(p.first - r.first) > tol || std::abs(p.second - r.second) > tol) {
             return Ends::Apart;
         }
-        const double ax = q.first - p.first;
-        const double ay = q.second - p.second;
-        const double bx = s.first - r.first;
-        const double by = s.second - r.second;
-        const double along = ax * bx + ay * by;
-        // Finer than the first chord of any circle leaves its tangent.
-        constexpr double kSameWay = 1e-5;
-        return along > 0.0 && std::abs(ax * by - ay * bx) <= kSameWay * along ? Ends::SameWay
-                                                                              : Ends::Touch;
+        return sameWay(p, q, r, s) ? Ends::SameWay : Ends::Touch;
     };
     // Two segments cross only where their boxes come within tol: loops, and segments, whose boxes
     // do not are passed over (a plate with 900 holes has 400,000 pairs of them).
