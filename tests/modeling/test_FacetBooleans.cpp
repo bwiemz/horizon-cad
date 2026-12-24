@@ -476,7 +476,9 @@ TEST(FacetExact, EdgesThatTouchAreCutAbreast) {
         {"the same, coarser", true, 10488, 16, 150},
         {"the same, between close corners", true, 1767, 64, 500},
         {"a facet as flat as the tolerance", true, 9134, 12, 150},
-        {"the same, on a tilted pair", false, 7274, 8, 120},
+        // Two chords' facets lie on one another at first. Rounding decides whether the next
+        // halving parts both (182 facets, with fused multiply-adds) or none, and is not kept (66).
+        {"the same, on a tilted pair", false, 7274, 8, 250},
         {"a curve's (u, v) has a tiny gap", false, 7543, 8, 120},
         {"a corner on another facet's side", false, 11548, 24, 400},
     };
