@@ -384,7 +384,8 @@ a user can see. Each is several PRs.
    manifest's `exact_failures`):
    - `occt_euclid_screw`, solid #12: face #709 is a spindle torus (minor
      radius 54.87, major 8.25), and `Torus::invert` takes every torus for a
-     ring. Stage 6, as stage 1 carried it.
+     ring. Stage 6, as stage 1 carried it: since its Task 2 the screw reads
+     exact, with OpenCASCADE's volume, and is off the list.
    - `creo_opencellular_emblem`, solid #119: Creo writes edge #2008's end
      vertex 0.374 mm off its line, beyond the limit of 0.0853. The emblem's
      twelve shells are one surface model, so all twelve bodies master read are

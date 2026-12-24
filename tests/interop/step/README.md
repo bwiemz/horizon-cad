@@ -147,11 +147,8 @@ is listed in its file's `exact_failures`, as the reader names it (`solid <n>`, o
 `solid #<id>` for a file none of whose solids is read). Each entry gives the
 reader's why, as it says it, and the cause. A solid left out that is not listed
 fails the test, and so does a listed one that is read exact. A solid read exact
-whose exact volume cannot be integrated is a failure too. Two solids are listed:
+whose exact volume cannot be integrated is a failure too. One solid is listed:
 
-- `occt_euclid_screw.step`, solid #12. Its face #709 is a spindle torus, its
-  tube wider than its ring, and the kernel's torus inversion takes every torus
-  for a ring. The screw is not read until it handles one.
 - `creo_opencellular_emblem.stp`, solid #119. Creo writes one edge's end vertex
   0.374 mm off its line. The emblem's twelve shells are one surface model, so
   all twelve are left out.

@@ -96,8 +96,9 @@ public:
     /// curve of the profile (ExactProfile's loops) sweeps one face about the axis: a line square
     /// to it a plane (a disc or a ring through a whole turn, a sector of one through part), a line
     /// along it a cylinder, a line on it nothing, any other line a cone to the apex where it
-    /// meets the axis; an arc centred on the axis a sphere, an arc whose circle clears the axis a
-    /// torus, and one whose circle reaches it a NURBS surface of revolution (Ruling 2). Where the
+    /// meets the axis; an arc centred on the axis a sphere, any other a torus, or the part of its
+    /// tube on the arc's side of the axis where that reaches it (a NURBS surface of revolution
+    /// where the arc comes to the axis so nearly along it that it is not known where). Where the
     /// profile meets the axis there is no edge: a face comes to a pole or an apex there, its loop
     /// jumping along it in (u, v). Through a whole turn each curved face has a seam where the
     /// profile lies, at u = 0 along the profile's side of the axis (where master's ring starts);

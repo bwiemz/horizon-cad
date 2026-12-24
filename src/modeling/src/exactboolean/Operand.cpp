@@ -161,6 +161,21 @@ void addBulge(const FaceDomain& domain, BoundingBox& box) {
     }
 }
 
+/// Whether a face over @p v on @p torus runs through where its tube comes nearest its axis, or
+/// from its one pole to the other, and the two sides of that are not told apart at @p tol: the
+/// tube clears the axis by less, or its poles are as near one another and yet not one.
+bool runsThroughANarrowThroat(const geo::Torus& torus, const geo::Interval& v, double tol) {
+    const double major = torus.majorRadius();
+    const double minor = torus.minorRadius();
+    if (torus.reachesAxis()) {
+        const double apart = 2.0 * std::sqrt(std::max(0.0, (minor - major) * (minor + major)));
+        return apart > 0.0 && apart <= tol && v.max - v.min > torus.poleAngle();
+    }
+    if (major - minor > tol) return false;
+    const double throat = math::kPi + math::kTwoPi * std::ceil((v.min - math::kPi) / math::kTwoPi);
+    return throat <= v.max;
+}
+
 /// The box around @p domain's face, its loops laid out.
 BoundingBox boundsOfDomain(const FaceDomain& domain) {
     BoundingBox box;
@@ -340,10 +355,10 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
     };
     if (!face.exactSurface) return refuse("it has no exact surface");
     const geo::Surface& surface = *face.exactSurface;
-    if (const auto* torus = dynamic_cast<const geo::Torus*>(&surface)) {
-        if (!(torus->majorRadius() - std::abs(torus->minorRadius()) > tolerance.linear)) {
-            return refuse("it is a torus whose tube reaches its axis");
-        }
+    const auto* torus = dynamic_cast<const geo::Torus*>(&surface);
+    if (torus != nullptr && !(torus->minorRadius() > 0.0 &&
+                              torus->majorRadius() + torus->minorRadius() > tolerance.linear)) {
+        return refuse("it is a torus with no tube");
     }
     const double periodU = topo::uPeriod(surface);
     const double periodV = topo::vPeriod(surface);
@@ -391,6 +406,9 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
         !window(extent.min.y, extent.max.y, domain.loops, surface, false, allowance,
                 domain.box.v)) {
         return refuse("a loop of it runs past the end of its surface or more than once round it");
+    }
+    if (torus != nullptr && runsThroughANarrowThroat(*torus, domain.box.v, tolerance.linear)) {
+        return refuse("it runs through the middle of a torus too narrow there to tell its sides");
     }
     domain.bounds = boundsOfDomain(domain);
     if (!isFinite(domain.bounds)) return refuse("its surface is not finite");

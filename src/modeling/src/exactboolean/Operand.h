@@ -90,8 +90,8 @@ struct Operand {
 };
 
 /// @p face laid out at @p tolerance; its problem in @p problem when it cannot be (a face, edge or
-/// half-edge with no exact form, a torus whose tube reaches its axis, a loop that does not close,
-/// or something that is not finite).
+/// half-edge with no exact form, a torus too narrow in its middle, a loop that does not close, or
+/// something that is not finite).
 FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
                   std::string& problem);
 

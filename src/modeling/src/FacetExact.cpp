@@ -303,7 +303,8 @@ struct ExactRectangle {
 /// The count FacetResolution::minorSegments gives a face's v (0 where it gives none): a sphere's
 /// from pole to pole, minorSegments over the half turn in proportion to its span (at least 2
 /// where @p poles says it runs from pole to pole), a torus's round its tube, minorSegments a whole
-/// turn in proportion (at least 3 for a whole turn), as master's makeSphere and makeTorus cut them.
+/// turn in proportion (at least 3 for a whole turn, 2 from pole to pole), as master's makeSphere
+/// and makeTorus cut them.
 int minorSteps(const geo::Surface& surface, double v0, double v1, bool poles,
                const FacetResolution& resolution) {
     if (resolution.minorSegments <= 0) return 0;
@@ -316,6 +317,7 @@ int minorSteps(const geo::Surface& surface, double v0, double v1, bool poles,
         case geo::SurfaceKind::Sphere:
             return inProportion(math::kPi, poles ? 2 : 1);
         case geo::SurfaceKind::Torus:
+            if (!surface.periodicV()) return inProportion(math::kTwoPi, poles ? 2 : 1);
             return inProportion(math::kTwoPi,
                                 span + kOnSide * math::kTwoPi >= topo::vPeriod(surface) ? 3 : 1);
         default:

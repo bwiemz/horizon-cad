@@ -60,10 +60,10 @@ std::unique_ptr<topo::Solid> makeCone(const geo::Frame& base, double bottomRadiu
 /// ("torus/patch"). Where the tube clears the axis (majorRadius > minorRadius) it is a `Torus`
 /// bounded by two seams (the outer equator and the tube's circle at u = 0) meeting at one
 /// vertex. Otherwise (a horn, or a spindle whose tube crosses the axis) it is the "apple": the
-/// part of the tube's circle on base.x's side of the axis turned about it, a NURBS surface of
-/// revolution with poles where the circle meets the axis, bounded by one seam (that arc) from
-/// the south pole to the north; a horn's two poles are one vertex, and a tube that clears the
-/// axis by no more than the model resolution is a horn. majorRadius must be positive. A horn's
+/// part of the tube outside the axis, with poles where its circle meets that, bounded by one
+/// seam (the arc on base.x's side) from the south pole to the north; a horn's two poles are one
+/// vertex, and a tube that clears the axis by no more than the model resolution is a horn.
+/// majorRadius must be positive. A horn's
 /// pole is a cusp, as is a spindle's whose surface opens from its pole at under 30 degrees (R/r
 /// above about 0.866): the read point refuses such a face at once, saying so (Ruling 9; the
 /// spec's stage 3 regression list), though it validates and its mass is exact.

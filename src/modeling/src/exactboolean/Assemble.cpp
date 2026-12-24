@@ -762,9 +762,7 @@ private:
             // Where a surface comes to a point a loop through it may wind round or bound a hole, as
             // its run there is taken; and a ball's loops go round it otherwise when its poles are
             // elsewhere.
-            const auto kind = made.surface->kind();
-            if (!made.ordered || kind == geo::SurfaceKind::Sphere ||
-                kind == geo::SurfaceKind::Cone || kind == geo::SurfaceKind::Nurbs) {
+            if (!made.ordered || topo::mayComeToAPoint(*made.surface)) {
                 orderLoops(*face, tolerance_);
             }
         }

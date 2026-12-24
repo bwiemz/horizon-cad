@@ -12,11 +12,14 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <regex>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include "../modeling/PoleSolids.h"
 #include "StepTestText.h"
 #include "horizon/fileio/ImportReport.h"
 #include "horizon/fileio/StepFormat.h"
@@ -1744,8 +1747,9 @@ std::pair<Vec3, Vec3> pointAndNormal(const topo::Face& face) {
 
 /// Expects @p back to be @p solid written and read back with nothing changed: each face on the
 /// same surface (surfaceDiffers), with the same corners, facing the same way; each edge on the
-/// same curve (curveDiffers) over the same points; the same exact volume to 1e-9; clean.
-void expectUnchanged(const topo::Solid& solid, const topo::Solid& back) {
+/// same curve (curveDiffers) over the same points; the same exact volume to @p volumeWithin; clean.
+void expectUnchanged(const topo::Solid& solid, const topo::Solid& back,
+                     double volumeWithin = 1e-9) {
     const double tolerance = topo::exactTolerance(solid).linear;
     EXPECT_EQ(back.faceCount(), solid.faceCount());
     EXPECT_EQ(back.edgeCount(), solid.edgeCount());
@@ -1792,7 +1796,8 @@ void expectUnchanged(const topo::Solid& solid, const topo::Solid& back) {
         EXPECT_TRUE(found) << e.topoId.tag() << ": " << why;
     }
     const double volume = hz::model::MassPropertiesCalculator::compute(solid).volume;
-    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(back).volume, volume, volume * 1e-9);
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(back).volume, volume,
+                volume * volumeWithin);
     EXPECT_EQ(firstIssue(back), "");
 }
 
@@ -2420,4 +2425,108 @@ TEST(StepExact, AFittedEdgeIsWithinItsTolerance) {
     EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*back).volume,
                 hz::model::MassPropertiesCalculator::compute(*crossed).volume, 5e-6)
         << "the curve is a millionth off, along some 30 mm of edge";
+}
+
+namespace {
+
+/// @p text with each torus whose tube crosses its axis written as OpenCASCADE writes it, without
+/// saying which part of it is meant.
+std::string withoutSayingWhichPart(const std::string& text) {
+    static const std::regex kPart(R"(DEGENERATE_(TOROIDAL_SURFACE\([^()]*),\.[TF]\.\))");
+    return std::regex_replace(text, kPart, "$1)");
+}
+
+/// A whole torus of radii @p major and @p minor, its face bounded by a point alone, on @p surface.
+std::string wholeTorus(const std::string& surface) {
+    return hz::step_text::stepFile(R"(#1 = CARTESIAN_POINT('',(1.,2.,3.));
+#2 = DIRECTION('',(0.6,0.,0.8));
+#3 = DIRECTION('',(0.,1.,0.));
+#4 = AXIS2_PLACEMENT_3D('',#1,#2,#3);
+#5 = )" + surface + R"(;
+#6 = VERTEX_POINT('',#1);
+#7 = VERTEX_LOOP('',#6);
+#8 = FACE_BOUND('',#7,.T.);
+#9 = ADVANCED_FACE('',(#8),#5,.T.);
+#10 = CLOSED_SHELL('',(#9));
+#11 = MANIFOLD_SOLID_BREP('whole',#10);
+)");
+}
+
+/// What the disc of radius @p r about @p R from an axis sweeps, turned about it: the part on that
+/// side of the axis for R > 0, or on the other for R < 0.
+double sweptVolume(double R, double r) {
+    const double c = std::sqrt(r * r - R * R);
+    const double area = r * r * std::acos(-R / r) + R * c;
+    return 2.0 * hz::math::kPi * (R * area + 2.0 * c * c * c / 3.0);
+}
+
+}  // namespace
+
+// A torus whose tube crosses its axis falls into two parts there, an apple and a lemon, and a file
+// names the one it means. Whole and cut, written and read back, each is the body it was; so it is
+// where the file says a torus alone, and its edges say which part.
+TEST(StepExact, ATorusWhoseTubeCrossesItsAxisComesBack) {
+    const auto apart = [](const topo::Solid& whole, const topo::Solid& tool) {
+        auto cut = hz::model::exact::combine(whole, tool, hz::model::BooleanType::Subtract);
+        EXPECT_EQ(cut.bodies.size(), 1u) << cut.reason;
+        return cut.bodies.empty() ? nullptr : std::move(cut.bodies.front());
+    };
+    for (const double major : {3.0, -3.0}) {
+        SCOPED_TRACE(major);
+        const double minor = 5.0;
+        const auto whole =
+            hz::pole_solids::fromPoleToPole("part/skin", major, minor, /*spline=*/false);
+        EXPECT_NEAR(volumeOf(*whole), sweptVolume(major, minor), 1e-9 * volumeOf(*whole));
+        std::vector<std::unique_ptr<topo::Solid>> solids;
+        // Clear of its axis, through both its poles, through one, and through its middle.
+        solids.push_back(apart(*whole, *rod({0.8, -20, 1}, {0, 1, 0}, 0.4, 40.0)));
+        solids.push_back(apart(*whole, *rod({0.1, 0.2, -20}, {0, 0, 1}, 0.7, 40.0)));
+        solids.push_back(apart(*whole, *rod({1.0, 0, 0}, {0, 0, 1}, 1.0, 40.0)));
+        solids.push_back(apart(*whole, *hz::model::exact::makeBlock({0, -20, -20}, {20, 20, 20})));
+        solids.push_back(apart(*whole, *hz::model::exact::makeBlock({-20, -20, 1}, {20, 20, 20})));
+        solids.push_back(hz::pole_solids::fromPoleToPole("part/skin", major, minor, false));
+        for (std::size_t i = 0; i < solids.size(); ++i) {
+            SCOPED_TRACE(i);
+            ASSERT_NE(solids[i], nullptr);
+            StepFormat::WriteReport report;
+            const std::string text = StepFormat::toString({solids[i].get()}, {}, &report);
+            EXPECT_TRUE(report.faceted.empty()) << report.faceted.front();
+            const std::string says = major > 0.0 ? ",3.,5.,.T.)" : ",3.,5.,.F.)";
+            EXPECT_NE(text.find("DEGENERATE_TOROIDAL_SURFACE("), std::string::npos);
+            EXPECT_NE(text.find(says), std::string::npos);
+            EXPECT_EQ(text.find("B_SPLINE_SURFACE"), std::string::npos);
+            const std::string plain = withoutSayingWhichPart(text);
+            EXPECT_EQ(plain.find("DEGENERATE"), std::string::npos);
+            for (const std::string& each : {text, plain}) {
+                const auto back = StepFormat::fromString(each);
+                ASSERT_EQ(back.size(), 1u) << StepFormat::lastError();
+                // Where the rods come out is no circle, and what is fitted there is within a
+                // hundred millionth of both.
+                expectUnchanged(*solids[i], *back[0], i < 3 ? 1e-7 : 1e-9);
+            }
+        }
+    }
+}
+
+// The whole of one bounded by a point alone, as a file may give a closed surface: the part it
+// names, and the outer one where it names none. One that touches its axis has one pole.
+TEST(StepExact, AWholeTorusWhoseTubeReachesItsAxisIsThePartItSays) {
+    for (const auto& [surface, major, minor] :
+         {std::tuple{"DEGENERATE_TOROIDAL_SURFACE('',#4,3.,5.,.T.)", 3.0, 5.0},
+          std::tuple{"DEGENERATE_TOROIDAL_SURFACE('',#4,3.,5.,.F.)", -3.0, 5.0},
+          std::tuple{"TOROIDAL_SURFACE('',#4,3.,5.)", 3.0, 5.0},
+          std::tuple{"TOROIDAL_SURFACE('',#4,3.,3.)", 3.0, 3.0}}) {
+        SCOPED_TRACE(surface);
+        const auto in =
+            StepFormat::fromString(wholeTorus(surface), nullptr, nullptr, inMillimetres());
+        ASSERT_EQ(in.size(), 1u) << StepFormat::lastError();
+        EXPECT_EQ(firstIssue(*in[0]), "");
+        const auto* torus =
+            dynamic_cast<const geo::Torus*>(in[0]->faces().front().exactSurface.get());
+        ASSERT_NE(torus, nullptr);
+        EXPECT_EQ(torus->majorRadius(), major);
+        EXPECT_FALSE(in[0]->faces().front().reversed);
+        const double volume = sweptVolume(major, minor);
+        EXPECT_NEAR(volumeOf(*in[0]), volume, 1e-9 * volume);
+    }
 }

@@ -333,6 +333,14 @@ bool positiveFinite(double x) {
     return std::isfinite(x) && x > 0.0;
 }
 
+/// @p f turned half round its z. The inner part of a torus whose tube crosses its axis is across
+/// that from where STEP's u says, and on the side it says of the turned one's.
+geo::Frame halfTurned(geo::Frame f) {
+    f.x = f.x * -1.0;
+    f.y = f.y * -1.0;
+    return f;
+}
+
 /// A surface as written: its id, and whether the normal of the surface written (du x dv) runs
 /// against the normal of the surface it was written for.
 struct WrittenSurface {
@@ -341,15 +349,17 @@ struct WrittenSurface {
 };
 
 /// @p s written as its kind: a PLANE, CYLINDRICAL_SURFACE, CONICAL_SURFACE, SPHERICAL_SURFACE or
-/// TOROIDAL_SURFACE placed by its frame, or its B-spline (writeSurface). STEP's typed surfaces
-/// carry no parameter scale, and their placements are right-handed, so each is written as the
-/// geometry it makes (Ruling 42): a plane through its frame's origin about x × y, with its x; a
-/// surface of revolution about its frame's z with its x. A left-handed frame (a mirror image's),
-/// or a negative axial scale, then runs the surface's u (or v) the other way, and the surface
-/// written faces against it: said in `flipped`. Nullopt, with why in @p why ("its cone's
-/// half-angle is not between 0 and 90 degrees"), where its numbers make none STEP holds (a radius
-/// that is not positive, a cone's half-angle outside (0, pi/2), a scale of 0): the face goes out
-/// on its carrier, as before the exact kernel, and the write report says so.
+/// TOROIDAL_SURFACE placed by its frame, or its B-spline (writeSurface). A torus whose tube crosses
+/// its axis is a DEGENERATE_TOROIDAL_SURFACE, which says which part of it is meant; on the inner
+/// one du x dv points at the tube's middle, and so the surface written faces against it. STEP's
+/// typed surfaces carry no parameter scale, and their placements are right-handed, so each is
+/// written as the geometry it makes (Ruling 42): a plane through its frame's origin about x × y,
+/// with its x; a surface of revolution about its frame's z with its x. A left-handed frame (a
+/// mirror image's), or a negative axial scale, then runs the surface's u (or v) the other way, and
+/// the surface written faces against it: said in `flipped`. Nullopt, with why in @p why ("its
+/// cone's half-angle is not between 0 and 90 degrees"), where its numbers make none STEP holds (a
+/// radius that is not positive, a cone's half-angle outside (0, pi/2), a scale of 0): the face goes
+/// out on its carrier, as before the exact kernel, and the write report says so.
 std::optional<WrittenSurface> writeExactSurface(StepWriter& w, const geo::Surface& s,
                                                 std::string& why) {
     const auto none = [&why](const std::string& because) -> std::optional<WrittenSurface> {
@@ -398,11 +408,24 @@ std::optional<WrittenSurface> writeExactSurface(StepWriter& w, const geo::Surfac
         return revolved(sphere->frame(), 1.0, "SPHERICAL_SURFACE", fmtReal(sphere->radius()));
     }
     if (const auto* torus = dynamic_cast<const geo::Torus*>(&s)) {
-        if (!positiveFinite(torus->majorRadius()) || !positiveFinite(torus->minorRadius())) {
+        const double major = torus->majorRadius();
+        const double minor = torus->minorRadius();
+        if (!positiveFinite(minor) || !std::isfinite(major) || !(major + minor > 0.0) ||
+            major == 0.0) {
             return none("its torus's radii are not positive");
         }
-        return revolved(torus->frame(), 1.0, "TOROIDAL_SURFACE",
-                        fmtReal(torus->majorRadius()) + "," + fmtReal(torus->minorRadius()));
+        if (major >= minor) {
+            return revolved(torus->frame(), 1.0, "TOROIDAL_SURFACE",
+                            fmtReal(major) + "," + fmtReal(minor));
+        }
+        const std::string radii = fmtReal(std::abs(major)) + "," + fmtReal(minor);
+        if (major > 0.0) {
+            return revolved(torus->frame(), 1.0, "DEGENERATE_TOROIDAL_SURFACE", radii + ",.T.");
+        }
+        auto inner = revolved(halfTurned(torus->frame()), 1.0, "DEGENERATE_TOROIDAL_SURFACE",
+                              radii + ",.F.");
+        if (inner) inner->flipped = !inner->flipped;
+        return inner;
     }
     if (const auto* nurbs = dynamic_cast<const geo::NurbsSurface*>(&s)) {
         return WrittenSurface{writeSurface(w, *nurbs), false};
@@ -2609,14 +2632,13 @@ private:
                                            unit.knotsV(), unit.degreeU(), unit.degreeV());
             return reverseSurfaceU(placed);
         }
-        if (const StepList* torus = inst->leaf("TOROIDAL_SURFACE")) {
-            if (torus->size() < 4 || !(*torus)[1].isRef()) return nullptr;
+        if (const auto torus = torusIn(inst)) {
             Vec3 origin;
             Vec3 zAxis;
             Vec3 xAxis;
-            if (!readPlacement((*torus)[1].ref, origin, zAxis, xAxis)) return nullptr;
-            const double major = (*torus)[2].num;
-            const double minor = (*torus)[3].num;
+            if (!readPlacement(torus->placement, origin, zAxis, xAxis)) return nullptr;
+            const double major = torus->major;
+            const double minor = torus->minor;
             // Any torus with a ring: one whose tube is wider than its ring (a
             // spindle torus, round a screw's head in EUCLID's) crosses its
             // axis, a surface of revolution still. No ring is a sphere gone
@@ -2673,14 +2695,22 @@ private:
     /// frame; a B-spline as @p read, the carrier read for it before any turning round. A
     /// SURFACE_OF_LINEAR_EXTRUSION has no typed surface yet: its carrier, a B-spline, is its
     /// exact surface (the one kind that does not come in as the file gives it). Null, and noted,
-    /// where the file's numbers make none. A surface several faces lie on is one surface.
+    /// where the file's numbers make none. A surface several faces lie on is one surface. Of a
+    /// torus whose tube crosses its axis it is the part that @p face's edges are on.
     std::shared_ptr<const geo::Surface> exactSurfaceOf(
-        int faceId, int surfId, const std::shared_ptr<geo::NurbsSurface>& read) {
-        if (const auto it = m_exactSurfaces.find(surfId); it != m_exactSurfaces.end()) {
-            return it->second;
-        }
+        int faceId, int surfId, const std::shared_ptr<geo::NurbsSurface>& read,
+        const topo::Face& face) {
         const StepInstance* inst = m_parser.find(surfId);
         if (inst == nullptr) return nullptr;  // its carrier was read, so it is there
+        const auto torus = torusIn(inst);
+        std::optional<geo::Frame> torusAt;
+        bool inner = false;
+        if (torus) torusAt = readFrame(torus->placement);
+        if (torus && torusAt) inner = isOnTheInnerPart(*torus, *torusAt, face);
+        const std::pair<int, bool> key{surfId, inner};
+        if (const auto it = m_exactSurfaces.find(key); it != m_exactSurfaces.end()) {
+            return it->second;
+        }
         std::shared_ptr<const geo::Surface> exact;
         std::string why;
         if (inst->hasType("B_SPLINE_SURFACE_WITH_KNOTS") || inst->hasType("B_SPLINE_SURFACE")) {
@@ -2720,12 +2750,13 @@ private:
             } else {
                 why = "its sphere's placement or radius cannot be read";
             }
-        } else if (const StepList* torus = inst->leaf("TOROIDAL_SURFACE")) {
-            const auto frame = frameAt(*torus, 1);
-            const double major = positiveAt(*torus, 2);
-            const double minor = positiveAt(*torus, 3);
-            if (frame && major > 0.0 && minor > 0.0) {
-                exact = std::make_shared<geo::Torus>(*frame, major, minor);
+        } else if (torus || inst->hasType("TOROIDAL_SURFACE") ||
+                   inst->hasType("DEGENERATE_TOROIDAL_SURFACE")) {
+            if (torus && torusAt && inner) {
+                exact =
+                    std::make_shared<geo::Torus>(halfTurned(*torusAt), -torus->major, torus->minor);
+            } else if (torus && torusAt && torus->sound()) {
+                exact = std::make_shared<geo::Torus>(*torusAt, torus->major, torus->minor);
             } else {
                 why = "its torus's placement or radii cannot be read";
             }
@@ -2735,8 +2766,73 @@ private:
                       why.empty() ? "its surface cannot be read exactly" : why);
             return nullptr;
         }
-        m_exactSurfaces.emplace(surfId, exact);
+        m_exactSurfaces.emplace(key, exact);
         return exact;
+    }
+
+    /// A file's torus. A DEGENERATE_TOROIDAL_SURFACE is one whose tube crosses its axis, and says
+    /// which of the two parts it falls into there it is: the outer, or the inner.
+    struct FileTorus {
+        int placement = 0;
+        double major = 0.0, minor = 0.0;
+        std::optional<bool> outer;
+
+        bool sound() const { return positiveFinite(major) && positiveFinite(minor); }
+        /// Whether its tube reaches its axis: it is then two parts, or a horn, and no ring.
+        bool reachesAxis() const { return sound() && major <= minor; }
+    };
+
+    /// The torus @p inst is; nothing where it is none, or has no placement.
+    static std::optional<FileTorus> torusIn(const StepInstance* inst) {
+        if (inst == nullptr) return std::nullopt;
+        const StepList* args = inst->leaf("TOROIDAL_SURFACE");
+        const StepList* part = inst->leaf("DEGENERATE_TOROIDAL_SURFACE");
+        if (args == nullptr) args = part;
+        if (args == nullptr || args->size() < 4 || !(*args)[1].isRef()) return std::nullopt;
+        FileTorus torus;
+        torus.placement = (*args)[1].ref;
+        torus.major = (*args)[2].num;
+        torus.minor = (*args)[3].num;
+        if (part != nullptr && !part->empty() && part->back().kind == StepValue::Enum) {
+            torus.outer = part->back().text != "F";
+        }
+        return torus;
+    }
+
+    /// Whether @p face is on the inner part of @p torus: where its tube crosses its axis, the part
+    /// whose tube's middle is across the axis from it. Its edges say, whatever type the file gave
+    /// the surface (OpenCASCADE writes a TOROIDAL_SURFACE for either); the file does where they
+    /// run through its poles alone.
+    static bool isOnTheInnerPart(const FileTorus& torus, const geo::Frame& frame,
+                                 const topo::Face& face) {
+        if (!torus.reachesAxis() || torus.major == torus.minor) return false;
+        double off[2] = {0.0, 0.0};  // the farthest a point of an edge is from the outer, the inner
+        const auto look = [&](const Vec3& p) {
+            const Vec3 d = p - frame.origin;
+            const double z = d.dot(frame.z);
+            const double rho = (d - frame.z * z).length();
+            off[0] = std::max(off[0], std::abs(std::hypot(rho - torus.major, z) - torus.minor));
+            off[1] = std::max(off[1], std::abs(std::hypot(rho + torus.major, z) - torus.minor));
+        };
+        std::vector<const topo::Wire*> wires{face.outerLoop};
+        wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
+        for (const topo::Wire* wire : wires) {
+            if (wire == nullptr) continue;
+            const topo::HalfEdge* he = wire->halfEdge;
+            do {
+                look(he->origin->point);
+                const topo::Edge& e = *he->edge;
+                constexpr int kSteps = 4;
+                for (int k = 1; e.exactCurve != nullptr && k < kSteps; ++k) {
+                    look(e.exactCurve->evaluate(e.curveStart +
+                                                (e.curveEnd - e.curveStart) * k / kSteps));
+                }
+                he = he->next;
+            } while (he != nullptr && he != wire->halfEdge);
+        }
+        constexpr double kAlike = 1e-6;
+        if (!(std::abs(off[0] - off[1]) > kAlike * torus.minor)) return torus.outer == false;
+        return off[1] < off[0];
     }
 
     /// The exact curve of EDGE_CURVE geometry @p curveId: a LINE through its point along its
@@ -2963,19 +3059,21 @@ private:
     /// The loop a whole closed face is bounded by, into @p loopEdges, as
     /// Open CASCADE writes it: a sphere's seam from pole to pole, there and
     /// back, on its placement's x side; a torus's two seam circles through
-    /// a point on its outer equator, each there and back. For a face whose
-    /// only bound is a VERTEX_LOOP; false, said why, for another surface.
+    /// a point on its outer equator, each there and back, or where its tube
+    /// crosses its axis the one arc from pole to pole of the part it is. For
+    /// a face whose only bound is a VERTEX_LOOP; false, said why, for another
+    /// surface.
     bool seamsOf(int faceId, int surfaceId, std::vector<std::pair<EdgeRecord*, bool>>& loopEdges,
                  std::string& error) {
         const StepInstance* surface = m_parser.find(surfaceId);
         const StepList* sphere = surface ? surface->leaf("SPHERICAL_SURFACE") : nullptr;
-        const StepList* torus = surface ? surface->leaf("TOROIDAL_SURFACE") : nullptr;
-        const StepList* args = sphere != nullptr ? sphere : torus;
+        const auto torus = torusIn(surface);
+        const bool isSphere = sphere != nullptr && sphere->size() >= 3 && (*sphere)[1].isRef();
+        const int placement = isSphere ? (*sphere)[1].ref : torus ? torus->placement : 0;
         Vec3 origin;
         Vec3 zAxis;
         Vec3 xAxis;
-        if (args == nullptr || args->size() < (torus != nullptr ? 4u : 3u) || !(*args)[1].isRef() ||
-            !readPlacement((*args)[1].ref, origin, zAxis, xAxis)) {
+        if ((!isSphere && !torus) || !readPlacement(placement, origin, zAxis, xAxis)) {
             error = "face #" + std::to_string(faceId) +
                     " is bounded by a point alone, on a surface that is not a sphere or a torus";
             return false;
@@ -3002,30 +3100,43 @@ private:
             return &m_edges.emplace(-4 * faceId - k, std::move(rec)).first->second;
         };
         // The seams' exact curves: the carriers' circles, in the surface's frame.
-        const auto frame = readFrame((*args)[1].ref);
+        const auto frame = readFrame(placement);
         if (!frame) noteExact("face #" + std::to_string(faceId), "its placement cannot be read");
-        if (sphere != nullptr) {
-            const double r = (*args)[2].num;
-            if (!(r > 0.0)) return false;
-            topo::Vertex* south = vertexAt(origin - zAxis * r, "s");
-            topo::Vertex* north = vertexAt(origin + zAxis * r, "n");
+        // From the south pole to the north by the circle of radius r about centre along x, in the
+        // plane of x and z, as far as the angle reach to either side of x.
+        const auto fromPoleToPole = [&](double centre, double r, double reach) {
+            topo::Vertex* south = vertexAt(origin - zAxis * (r * std::sin(reach)), "s");
+            // Of a horn, whose circle touches the axis, both are at one place, and yet two: there
+            // the solid touches itself.
+            topo::Vertex* north = vertexAt(origin + zAxis * (r * std::sin(reach)), "n");
             EdgeRecord* meridian =
                 seam(1, south, north,
-                     makeArcInFrame(origin, r, -math::kPi / 2.0, math::kPi / 2.0, xAxis, zAxis));
+                     makeArcInFrame(origin + xAxis * centre, r, -reach, reach, xAxis, zAxis));
             if (frame) {
-                // In the plane of x and z, from the south pole to the north.
-                placeSeam(
-                    *meridian->edge,
-                    std::make_shared<geo::CircleCurve>(
-                        geo::Frame::fromAxis(frame->origin, frame->x.cross(frame->z), frame->x), r),
-                    -math::kPi / 2.0, math::kPi / 2.0);
+                placeSeam(*meridian->edge,
+                          std::make_shared<geo::CircleCurve>(
+                              geo::Frame::fromAxis(frame->origin + frame->x * centre,
+                                                   frame->x.cross(frame->z), frame->x),
+                              r),
+                          -reach, reach);
             }
             loopEdges = {{meridian, true}, {meridian, false}};
+        };
+        if (isSphere) {
+            const double r = (*sphere)[2].num;
+            if (!(r > 0.0)) return false;
+            fromPoleToPole(0.0, r, math::kPi / 2.0);
             return true;
         }
-        const double major = (*args)[2].num;
-        const double minor = (*args)[3].num;
-        if (!(minor > 0.0) || !(major > 0.0)) return false;  // as the torus is read
+        const double major = torus->major;
+        const double minor = torus->minor;
+        if (!torus->sound()) return false;  // as the torus is read
+        if (torus->reachesAxis()) {
+            const bool inner = torus->outer == false && major < minor;
+            fromPoleToPole(inner ? -major : major, minor,
+                           std::acos((inner ? major : -major) / minor));
+            return true;
+        }
         topo::Vertex* corner = vertexAt(origin + xAxis * (major + minor), "p");
         EdgeRecord* round =
             seam(1, corner, corner,
@@ -3286,8 +3397,12 @@ private:
         const bool sameSenseFace = (args->size() < 4 || (*args)[3].kind != StepValue::Enum ||
                                     (*args)[3].text != "F") != reversed;
         // The exact face keeps its surface as the file gives it, and says which way it faces.
-        face->exactSurface = exactSurfaceOf(faceId, (*args)[2].ref, face->surface);
-        face->reversed = !sameSenseFace;
+        face->exactSurface = exactSurfaceOf(faceId, (*args)[2].ref, face->surface, *face);
+        // STEP's surfaces face the way du x dv does, and on the inner part of a torus whose tube
+        // crosses its axis that is towards the tube's middle, where the exact one faces away.
+        const auto* torus = dynamic_cast<const geo::Torus*>(face->exactSurface.get());
+        const bool inner = torus != nullptr && torus->majorRadius() < 0.0;
+        face->reversed = sameSenseFace == inner;
         if (!sameSenseFace) {
             face->surface = reverseSurfaceU(*face->surface);
         }
@@ -3325,8 +3440,9 @@ private:
     /// The shells build() built, each as it turned them: the solid's shells, in order.
     std::vector<ShellRef> m_plan;
     std::size_t m_openShells = 0;
-    /// Each typed or B-spline surface's exact surface, by its SURFACE: shared by its faces.
-    std::unordered_map<int, std::shared_ptr<const geo::Surface>> m_exactSurfaces;
+    /// Each typed or B-spline surface's exact surface, by its SURFACE and whether it is the inner
+    /// part of a torus whose tube crosses its axis: shared by its faces.
+    std::map<std::pair<int, bool>, std::shared_ptr<const geo::Surface>> m_exactSurfaces;
     std::string m_exactProblem;
 };
 
@@ -4465,19 +4581,22 @@ std::string faceSense(topo::Face& face, const math::ModelTolerance& tolerance, s
 }
 
 /// Where @p s comes to a point (a pole, an apex) within @p near of @p at, whose place there is
-/// @p uv: that place moved to it; nothing where it comes to none. @p resolution is how small a
-/// point is.
+/// @p uv: that place moved to it; nothing where it comes to none. Of two (a horn torus's poles are
+/// at one place) it is the one the nearer in its parameters. @p resolution is how small a point is.
 std::optional<math::Vec2> pointNear(const geo::Surface& s, const math::Vec2& uv, const Vec3& at,
                                     double near, double resolution) {
     for (const bool alongU : {true, false}) {
         // Only what goes round can close to a point.
         if ((alongU ? topo::uPeriod(s) : topo::vPeriod(s)) == 0.0) continue;
+        std::optional<math::Vec2> found;
         for (const bool up : {true, false}) {
             const auto line = topo::pointBeyond(s, alongU, up, uv, resolution);
             if (!line) continue;
             const math::Vec2 there = alongU ? math::Vec2(uv.x, *line) : math::Vec2(*line, uv.y);
-            if ((s.evaluate(there.x, there.y) - at).length() <= near) return there;
+            if ((s.evaluate(there.x, there.y) - at).length() > near) continue;
+            if (!found || (there - uv).length() < (*found - uv).length()) found = there;
         }
+        if (found) return found;
     }
     return std::nullopt;
 }

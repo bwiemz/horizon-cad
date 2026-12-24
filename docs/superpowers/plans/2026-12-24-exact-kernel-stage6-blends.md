@@ -246,10 +246,11 @@ A rim rounded by more than half its radius is one, and is common. As a B-spline 
 
 **Files:** `AnalyticSurfaces.{h,cpp}`, `SignedDistance.cpp`, `intersect/` (`CurveSurface`, `Coaxial`, `Side`, `PlaneWith`, `General`), `ExactPrimitives.cpp`, `SurfaceRecognition.cpp`.
 
-- [ ] Failing tests: `invert` returns every point of the outer part (R + r cos v > 0) for R/r of 0.999, 0.5, 0.1 and 0; plane, cylinder, cone, ball and torus against one, each against the B-spline form of it.
-- [ ] The surface of a typed `Torus` with R < r is its outer part. The inner one, the lemon, is never a face, and what the closed forms find on it is dropped. R = r is a horn, whose one bad point is a pole.
+- [x] Failing tests: `invert` returns every point of the outer part (R + r cos v > 0) for R/r of 0.999, 0.5, 0.1 and 0; plane, cylinder, cone, ball and torus against one, each against the B-spline form of it.
+- [x] The surface of a typed `Torus` with R < r is one of its two parts. (As planned, the outer one alone. A lemon is a face, too: a revolve makes one, and so does the screw of the STEP corpus.) R > 0 is the outer part, the apple; R < 0 the inner, the lemon; what the closed forms find on the other part is dropped. R = r is a horn, whose one bad point is a pole.
 - [ ] The two tangent tori get a vertex where their edge touches itself, or are refused by name.
-- [ ] The apple revolve makes a typed torus. The torus primitive stays refused where it was.
+- [x] The apple revolve makes a typed torus, and the lemon's. The torus primitive stays refused where it was.
+- [x] STEP: each part is written as the `DEGENERATE_TOROIDAL_SURFACE` it is, and read from that or from a `TOROIDAL_SURFACE`, whose edges say which part it is.
 - [ ] Commit: `feat(geometry): tori whose tube reaches their axis`.
 
 ### Task 3: The ball on two faces

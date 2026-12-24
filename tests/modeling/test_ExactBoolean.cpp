@@ -987,11 +987,13 @@ TEST(ExactBoolean, WhatCannotBeDoneIsSaid) {
         refused(exact::combine(*broken, *box, type), "broken/bottom");
         refused(exact::combine(*box, hz::topo::Solid(), type), "no faces");
     }
-    // A torus whose tube reaches its axis, as an import can hold.
-    const SolidPtr apple = renamed(exact::makeTorus(frameAt({5, 5, 5}), 3, 1), "apple");
-    apple->faces().front().exactSurface =
-        std::make_shared<hz::geo::Torus>(frameAt({5, 5, 5}), 2.0, 3.0);
-    refused(exact::combine(*box, *apple, kCut), "apple/patch");
+    // A torus with no tube, and one of which there is nothing on the side it is of its axis.
+    const SolidPtr ring = renamed(exact::makeTorus(frameAt({5, 5, 5}), 3, 1), "ring");
+    for (const double major : {3.0, -1.0}) {
+        ring->faces().front().exactSurface =
+            std::make_shared<hz::geo::Torus>(frameAt({5, 5, 5}), major, major > 0.0 ? 0.0 : 1.0);
+        refused(exact::combine(*box, *ring, kCut), "ring/patch: it is a torus with no tube");
+    }
 }
 
 TEST(ExactBoolean, WhereTheTwoWaysDisagree) {

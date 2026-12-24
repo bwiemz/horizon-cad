@@ -2502,11 +2502,7 @@ void giveCorners(Solid& solid, const std::vector<HalfEdge*>& out,
 std::string joinHolesAtPoles(Solid& solid, Face& face, const math::ModelTolerance& tolerance) {
     if (face.outerLoop == nullptr || face.innerLoops.empty()) return {};
     const geo::Surface& s = *face.exactSurface;
-    const auto kind = s.kind();
-    if (kind != geo::SurfaceKind::Sphere && kind != geo::SurfaceKind::Cone &&
-        kind != geo::SurfaceKind::Nurbs) {
-        return {};
-    }
+    if (!topo::mayComeToAPoint(s)) return {};
     auto loops = loopsOf(solid, face, tolerance);
     if (!loops) return {};
     Loop& outer = loops->front();

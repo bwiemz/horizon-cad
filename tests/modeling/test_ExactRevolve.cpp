@@ -2,10 +2,10 @@
 // plane, built from whole faces carrying exact geometry. A line square to the axis sweeps a plane
 // (a disc, a ring, or a sector of one), one along it a cylinder, one on it nothing, any other a
 // cone to the point where it meets the axis. An arc centred on the axis sweeps a sphere, one off it
-// a torus where its circle clears the axis and a NURBS surface of revolution where it does not. A
-// partial turn is capped by the profile at each end; a hole in the profile is an inner loop of
-// those caps, or, through a whole turn, a cavity of its own. Where the profile meets the axis
-// there is no edge: a face comes to a pole or an apex there, its loop jumping along it in (u, v).
+// a torus, or the part of one on its side of the axis where its circle reaches it. A partial turn
+// is capped by the profile at each end; a hole in the profile is an inner loop of those caps, or,
+// through a whole turn, a cavity of its own. Where the profile meets the axis there is no edge: a
+// face comes to a pole or an apex there, its loop jumping along it in (u, v).
 // Faces have master's Stable logical names, edges are named after them.
 //
 // Master's logical names were recorded from master's faceted revolve (Revolve::execute, Stable
@@ -27,6 +27,7 @@
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
@@ -120,7 +121,7 @@ Profile apple() {
 }
 
 /// A tangent ogive, 4 high on a base of radius 2: an arc of radius 5 about (-3, 0), across the
-/// axis, from the base's rim to the tip on the axis, a NURBS surface of revolution with one pole.
+/// axis, from the base's rim to the tip on the axis, part of a torus with one pole.
 Profile ogive() {
     auto nose = std::make_shared<DraftArc>(Vec2(-3, 0), 5, 0.0, std::atan2(4.0, 3.0));
     const Vec2 tip = nose->endPoint();
@@ -381,32 +382,89 @@ TEST(ExactRevolve, AnOffAxisCircleIsATorus) {
     expectValidMeshedAndExact(*solid, 2.0 * kPi * kPi * 5.0 * 1.0);
 }
 
-// Ruling 2: an arc off the axis whose circle reaches the axis (r >= R) is no typed torus but a
-// NURBS surface of revolution. The lemon between such an arc and the axis measures what Pappus
-// gives it: 2 pi times its area's moment about the axis, pi (6 sqrt 3 - 8 pi / 3).
-TEST(ExactRevolve, ASpindleArcIsANurbsRevolution) {
+// An arc off the axis whose circle reaches the axis (r >= R) makes the part of a torus's tube on
+// its side of the axis, from pole to pole. The lemon between such an arc and the axis measures
+// what Pappus gives it: 2 pi times its area's moment about the axis, pi (6 sqrt 3 - 8 pi / 3).
+TEST(ExactRevolve, AnArcWhoseCircleReachesTheAxisIsPartOfATorus) {
     const auto solid = revolved(lemon(), kTwoPi);
     ASSERT_NE(solid, nullptr);
     EXPECT_EQ(solid->faceCount(), 1u);
-    EXPECT_EQ(surfaceKinds(*solid), (std::map<SurfaceKind, int>{{SurfaceKind::Nurbs, 1}}));
+    EXPECT_EQ(surfaceKinds(*solid), (std::map<SurfaceKind, int>{{SurfaceKind::Torus, 1}}));
     expectValidMeshedAndExact(*solid, kLemonVolume);
+    const auto* torus =
+        dynamic_cast<const hz::geo::Torus*>(solid->faces().front().exactSurface.get());
+    ASSERT_NE(torus, nullptr);
+    EXPECT_NEAR(torus->majorRadius(), -1.0, 1e-12);
+    EXPECT_NEAR(torus->minorRadius(), 2.0, 1e-12);
+
+    // The solid on the tube's outer side: a post whose side flares out as it rises, between where
+    // the circle of radius 2 about (3/2, 0) is at 130 and at 100 degrees.
+    const auto on = [](double degrees) {
+        const double phi = degrees * kPi / 180.0;
+        return Vec2(1.5 + 2.0 * std::cos(phi), 2.0 * std::sin(phi));
+    };
+    const Vec2 low = on(130.0);
+    const Vec2 high = on(100.0);
+    const Profile post = {arc({1.5, 0}, 2.0, 100.0 * kPi / 180.0, 130.0 * kPi / 180.0),
+                          line(low, {0, low.y}), line({0, low.y}, {0, high.y}),
+                          line({0, high.y}, high)};
+    const auto flared = revolved(post, kTwoPi);
+    ASSERT_NE(flared, nullptr);
+    EXPECT_EQ(surfaceKinds(*flared),
+              (std::map<SurfaceKind, int>{{SurfaceKind::Plane, 2}, {SurfaceKind::Torus, 1}}));
+    // pi times the integral of (3/2 - sqrt(4 - z^2))^2.
+    const auto under = [](double z) {
+        return 6.25 * z - z * z * z / 3.0 -
+               1.5 * (z * std::sqrt(4.0 - z * z) + 4.0 * std::asin(z / 2.0));
+    };
+    expectValidMeshedAndExact(*flared, kPi * (under(high.y) - under(low.y)));
+
+    // An apple, and an ogive, which comes to one pole only.
+    for (const Profile& whole : {apple(), ogive()}) {
+        const auto turned = revolved(whole, kTwoPi);
+        ASSERT_NE(turned, nullptr);
+        EXPECT_EQ(surfaceKinds(*turned).at(SurfaceKind::Torus), 1);
+        const auto issues = hz::topo::validateExact(*turned, hz::topo::exactTolerance(*turned));
+        EXPECT_TRUE(issues.empty()) << issues.front().detail;
+    }
 }
 
-// The final review's K M4: whether an arc's surface is a typed torus or a NURBS surface of
-// revolution is not decided by rounding. The outer half of a disc of radius 1 whose centre lies
-// R = 1 + 1e-12 from the axis (its circle reaches the axis to the model's resolution: a horn torus)
-// is a NURBS surface of revolution, as it is at R = 1 - 1e-12 (Ruling 2); at R = 2 a typed torus.
-// Each measures what Pappus gives the half disc, pi^2 R + 4 pi / 3, its flat side a cylinder.
-TEST(ExactRevolve, AnArcWhoseCircleReachesTheAxisToItsResolutionIsNoTypedTorus) {
-    for (const double R : {1.0 + 1e-12, 1.0 - 1e-12, 2.0}) {
+// Whether a circle touches the axis is for rounding to say, and what is made does not hang on it.
+// The outer half of a disc of radius 1 whose centre lies R = 1 +- 1e-12 from the axis (a horn torus
+// to the model's resolution) lies on a torus, as it does at R = 2. Each measures what Pappus gives
+// the half disc, pi^2 R + 4 pi / 3, its flat side a cylinder.
+TEST(ExactRevolve, AnArcWhoseCircleTouchesTheAxisToRounding) {
+    for (const double R : {1.0 + 1e-12, 1.0, 1.0 - 1e-12, 2.0}) {
         SCOPED_TRACE(R);
         const Profile half = {arc({R, 0}, 1.0, -kPi / 2, kPi / 2), line({R, 1}, {R, -1})};
         const auto solid = revolved(half, kTwoPi);
         ASSERT_NE(solid, nullptr);
-        const SurfaceKind round = R > 1.5 ? SurfaceKind::Torus : SurfaceKind::Nurbs;
-        EXPECT_EQ(surfaceKinds(*solid),
-                  (std::map<SurfaceKind, int>{{round, 1}, {SurfaceKind::Cylinder, 1}}));
+        EXPECT_EQ(surfaceKinds(*solid), (std::map<SurfaceKind, int>{{SurfaceKind::Torus, 1},
+                                                                    {SurfaceKind::Cylinder, 1}}));
         expectValidMeshedAndExact(*solid, kPi * kPi * R + 4.0 * kPi / 3.0);
+    }
+}
+
+// The upper outer quarter of such a disc comes down to the axis along it: at the place the circle
+// touches it, the torus's one pole, or as near the axis but a good way up it, which no pole is, and
+// the face is then a B-spline surface.
+TEST(ExactRevolve, AnArcThatComesToTheAxisAlongIt) {
+    for (const double short_ : {0.0, 1e-12, 5e-4}) {
+        SCOPED_TRACE(short_);
+        auto round = std::make_shared<DraftArc>(Vec2(1, 0), 1, 0.0, kPi - short_);
+        const Vec2 low = round->endPoint();
+        const Profile profile = {round, line(low, {low.x, -1}), line({low.x, -1}, {2, -1}),
+                                 line({2, -1}, {2, 0})};
+        const auto solid = revolved(profile, kTwoPi);
+        ASSERT_NE(solid, nullptr);
+        const SurfaceKind kind = short_ < 1e-6 ? SurfaceKind::Torus : SurfaceKind::Nurbs;
+        EXPECT_EQ(surfaceKinds(*solid).count(kind), 1U);
+        const auto issues = hz::topo::validateExact(*solid, hz::topo::exactTolerance(*solid));
+        EXPECT_TRUE(issues.empty()) << issues.front().detail;
+        const auto mass = hz::model::MassPropertiesCalculator::compute(*solid);
+        ASSERT_TRUE(mass.valid) << mass.problem;
+        // The disc's upper half's moment about the axis, and the cylinder's under it.
+        EXPECT_NEAR(mass.volume, kPi * kPi + 4.0 * kPi, 1e-5);
     }
 }
 
@@ -892,11 +950,12 @@ TEST(ExactRevolve, TheBridgeIsMastersFacets) {
     cases.push_back({"a pole and an apex on a tilted sketch", poleAndApex(), kTwoPi, 288, 544, 258,
                      inclined()});
     cases.push_back({"a washer", washer(), kTwoPi, 66, 192, 128, SketchPlane()});
-    // NURBS surfaces of revolution (Ruling 2), their points inside their first meridian turned to
-    // master's angles (Ruling 24): from a rim to a pole, an ogive (its 160 facets and its base, one
-    // disc; recorded through master's own Stable revolve, re-enabled on this branch, its geometry
-    // pinned in BridgeNumbering.AnOgiveIsNumberedAsMastersWas), and from pole to pole, a lemon
-    // (recorded at 9314271e) and an apple (recorded as the ogive).
+    // Tori whose tube reaches the axis, once NURBS surfaces of revolution (Ruling 2), their points
+    // inside their first meridian turned to master's angles (Ruling 24): from a rim to a pole, an
+    // ogive (its 160 facets and its base, one disc; recorded through master's own Stable revolve,
+    // re-enabled on this branch, its geometry pinned in
+    // BridgeNumbering.AnOgiveIsNumberedAsMastersWas), and from pole to pole, a lemon (recorded at
+    // 9314271e) and an apple (recorded as the ogive).
     cases.push_back({"an ogive", ogive(), kTwoPi, 161, 320, 161, SketchPlane()});
     cases.push_back({"a lemon", lemon(), kTwoPi, 352, 672, 322, SketchPlane()});
     cases.push_back({"an apple", apple(), kTwoPi, 704, 1376, 674, SketchPlane()});

@@ -93,7 +93,8 @@ struct StepWritePart {
 /// exact surface goes out as its kind: a PLANE, CYLINDRICAL_SURFACE,
 /// CONICAL_SURFACE, SPHERICAL_SURFACE or TOROIDAL_SURFACE placed by its frame
 /// (written as the geometry it makes: STEP's placements are right-handed and
-/// carry no parameter scale), or its B-spline; an edge with an exact curve as
+/// carry no parameter scale; a torus whose tube crosses its axis as the
+/// DEGENERATE_TOROIDAL_SURFACE of the part it is), or its B-spline; an edge with an exact curve as
 /// a LINE (its VECTOR's magnitude the line's scale), CIRCLE, ELLIPSE or
 /// B-spline, a closed edge running with its curve and an open one on a
 /// B-spline over its own span of it. No PCURVE is written. A flat face with
@@ -122,7 +123,9 @@ struct StepWritePart {
 /// carriers (Face::surface and Edge::curve, unchanged). A face keeps the surface its file gives
 /// it: a PLANE, CYLINDRICAL_SURFACE, CONICAL_SURFACE, SPHERICAL_SURFACE or TOROIDAL_SURFACE as
 /// that surface (STEP's parametrisations are the kernel's), and a B_SPLINE_SURFACE as that very
-/// B-spline, never recognised as a quadric. A SURFACE_OF_LINEAR_EXTRUSION is the one exception:
+/// B-spline, never recognised as a quadric. Of a torus whose tube crosses its axis
+/// (DEGENERATE_TOROIDAL_SURFACE, or either named TOROIDAL_SURFACE), it is the part its edges are
+/// on, the outer or the inner. A SURFACE_OF_LINEAR_EXTRUSION is the one exception:
 /// with no typed extrusion yet, it comes in as its B-spline carrier. Its surface is never turned
 /// round: Face::reversed says which way the face faces. The reader's rule for it: on a surface
 /// where a loop determines the region it bounds (a plane, a cylinder, a cone, a swept surface's

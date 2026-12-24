@@ -48,6 +48,9 @@ namespace {
 /// Tolerance on the profile-lies-in-a-half-plane test, relative to the
 /// profile's own size so it means the same thing at any modelling scale.
 constexpr double kPlanarityTol = 1e-9;
+/// A circle this near touching the axis, in parts of the model's resolution, touches it: what its
+/// centre and radius are rounded by.
+constexpr double kTouching = 1e-3;
 
 /// Rotate @p point around the axis through @p axisPoint along @p axisDir
 /// (normalized) by @p angle radians.  Rodrigues' rotation formula.
@@ -716,8 +719,8 @@ enum class Sweeps {
     Cylinder,    ///< a line along the axis
     Cone,        ///< any other line, to the apex where it meets the axis
     Sphere,      ///< an arc centred on the axis
-    Torus,       ///< an arc whose circle clears the axis
-    Revolution,  ///< an arc whose circle reaches the axis (Ruling 2): a NURBS surface
+    Torus,       ///< any other arc: a torus, or its part on this side of the axis
+    Revolution,  ///< an arc that ends on the axis beside its circle's pole: a NURBS surface
 };
 
 /// A point of the half-plane the profile turns in: its distance from the axis and its height
@@ -1038,14 +1041,22 @@ private:
         if (std::abs(centre.r) <= axisTol_) {
             out.kind = Sweeps::Sphere;
             out.surface = std::make_shared<geo::Sphere>(frame, rho);
-        } else if (centre.r - rho > axisTol_) {
-            // Its tube clear of the axis by more than the model's resolution: a ring torus. Within
-            // it (a horn torus to its resolution), rounding would decide, so it is the NURBS
-            // surface of revolution, as one reaching the axis is (the final review's K M4).
+        } else if (const auto torus = torusOf(frame, centre, rho, a, b, aOn, bOn)) {
             out.kind = Sweeps::Torus;
-            out.surface = std::make_shared<geo::Torus>(frame, centre.r, rho);
+            out.surface = torus;
+            if (torus->reachesAxis()) {
+                // It runs from pole to pole, and an arc that ends on the axis ends at one.
+                const double turns = std::round(0.5 * (phi0 + phi1) / math::kTwoPi);
+                out.v0 = phi0 - turns * math::kTwoPi;
+                out.v1 = phi1 - turns * math::kTwoPi;
+                if (aOn) out.v0 = std::copysign(torus->poleAngle(), out.v0);
+                if (bOn) out.v1 = std::copysign(torus->poleAngle(), out.v1);
+                out.reversed = out.v1 < out.v0;
+                return true;
+            }
         } else {
-            // Ruling 2: a circle that reaches the axis is no typed torus.
+            // An arc that comes to the axis along it, near enough: where it ends on it is not
+            // where its circle does.
             out.kind = Sweeps::Revolution;
             const geo::CircleCurve own(c.ownFrame(plane_, Vec3{}), rho);
             const auto profile = own.toNurbs(0.0, c.sweep);
@@ -1061,6 +1072,26 @@ private:
         out.v1 = phi1;
         out.reversed = out.v1 < out.v0;
         return true;
+    }
+
+    /// The torus an arc about @p centre of radius @p rho sweeps, from @p a to @p b (on the axis
+    /// where @p aOn, @p bOn say): the part of its tube on the arc's side of the axis, where that
+    /// reaches it. Null where the arc ends on the axis elsewhere than its circle meets it. A circle
+    /// that touches the axis meets it at one place, and one within the model's resolution of it
+    /// may meet it a good way from there.
+    std::shared_ptr<const geo::Torus> torusOf(const geo::Frame& frame, const RH& centre, double rho,
+                                              const RH& a, const RH& b, bool aOn, bool bOn) const {
+        double major = centre.r;
+        // It touches the axis, to rounding.
+        if ((aOn || bOn) && std::abs(major - rho) <= kTouching * axisTol_) major = rho;
+        auto torus = std::make_shared<const geo::Torus>(frame, major, rho);
+        const auto endsAtAPole = [&](const RH& end) {
+            if (!torus->reachesAxis()) return false;
+            const double pole = std::sqrt(std::max(0.0, (rho - major) * (rho + major)));
+            return std::abs(std::abs(end.h - centre.h) - pole) <= axisTol_;
+        };
+        if ((aOn && !endsAtAPole(a)) || (bOn && !endsAtAPole(b))) return nullptr;
+        return torus;
     }
 
     /// Point (u, v) of a plane's own coordinates at radius @p r and angle @p theta round the axis.
