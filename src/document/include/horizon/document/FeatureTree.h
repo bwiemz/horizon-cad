@@ -315,7 +315,9 @@ public:
     /// Whether storedReferences() still go by the names a file of before format 33 has for them,
     /// from when Booleans were done on facets: read as they are called now (FormerNames), or
     /// dropped and reported, by the first build that gets to the feature. Kept with it until then,
-    /// in a file too.
+    /// in a file too. On a Subtract of Combine Bodies, which keeps no name: whether it is one of
+    /// before then, when it took the pieces of a cut body for bodies, so that the build says where
+    /// that made another part.
     bool formerNames() const { return m_formerNames; }
     void setFormerNames(bool former) { m_formerNames = former; }
 

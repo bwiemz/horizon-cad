@@ -2869,6 +2869,15 @@ void FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
         result.names.back().applyTo(*sketch);
     }
     if (!feature.formerNames()) return;
+    // Subtract took the first piece of a body for a body, and the others from it.
+    if (const auto* combine = dynamic_cast<const BooleanFeature*>(&feature);
+        combine != nullptr && combine->booleanType() == model::BooleanType::Subtract &&
+        part.firstBodyInPieces()) {
+        result.notCarried.push_back(
+            owner +
+            ": the pieces a cut left of the first body are one body to it now, and stay; "
+            "all but one of them were lost here before");
+    }
     result.names.push_back(hz::doc::readNames(feature, owner, read, result.notCarried));
     result.names.back().applyTo(feature);
 }

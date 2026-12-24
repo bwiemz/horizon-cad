@@ -296,9 +296,12 @@ ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
     for (std::size_t i = 0; i < tree.featureCount(); ++i) {
         Feature& feature = *tree.feature(i);
         const std::vector<StoredReference> references = feature.storedReferences();
+        const auto* combine = dynamic_cast<const doc::BooleanFeature*>(&feature);
         feature.setFormerNames(
             std::any_of(references.begin(), references.end(),
-                        [](const StoredReference& kept) { return !kept.name.empty(); }));
+                        [](const StoredReference& kept) { return !kept.name.empty(); }) ||
+            // It keeps no name, but took each piece of a body for a body.
+            (combine != nullptr && combine->booleanType() == model::BooleanType::Subtract));
         for (const auto& sketch : feature.sketches()) {
             if (sketch) sketch->setFormerNames(keepsNames(*sketch));
         }

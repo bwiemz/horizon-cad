@@ -865,6 +865,12 @@ std::size_t BuiltPart::bodyCount() const {
     return wholes.size();
 }
 
+bool BuiltPart::firstBodyInPieces() const {
+    return std::count_if(m_bodies.begin(), m_bodies.end(), [this](const Body& body) {
+               return body.whole == m_bodies.front().whole;
+           }) > 1;
+}
+
 void BuiltPart::absorb(BuiltPart other) {
     m_facets.reset();
     for (Body& body : other.m_bodies) {

@@ -1095,6 +1095,38 @@ TEST(Migration, NamesNotYetReadAreKeptAsOldOnes) {
     EXPECT_EQ(saved->leftOut(), std::vector<std::string>{line}) << "said when it is read";
 }
 
+// "Less the second" took each piece of a sawn body for a body, so all but one of the first body's
+// were lost. They stay now (stage 5's Ruling 29), which makes an old part another part: its first
+// build says so, once. One whose first body is whole is what it was, and nothing is said.
+TEST(Migration, ACombineThatLostAPieceSaysThatItKeepsIt) {
+    for (const bool sawn : {true, false}) {
+        SCOPED_TRACE(sawn ? "sawn" : "whole");
+        Document doc;
+        doc.setType(DocumentType::Part);
+        doc.featureTree().addFeature(boxAt("bar", Vec3(40, 10, 10), Vec3(0, 0, 0)));
+        doc.featureTree().addFeature(
+            boxAt("saw", Vec3(2, 30, 30), Vec3(19, -5, sawn ? -5 : 5), BodyOperation::Cut));
+        doc.featureTree().addFeature(boxAt("block", Vec3(10, 10, 20), Vec3(-5, 0, 5)));
+        doc.featureTree().addFeature(
+            std::make_unique<BooleanFeature>(hz::model::BooleanType::Subtract));
+        const double bar = 4000.0 - 2.0 * 10.0 * (sawn ? 10.0 : 5.0) - 5.0 * 10.0 * 5.0;
+
+        Opened opened = openText(asFormat(doc, 32));
+        Document& part = *opened.doc;
+        for (int build = 0; build < 2; ++build) {
+            ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+            EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.exactSolid()).volume,
+                        bar, 1e-9);
+            const std::vector<std::string> said{
+                "feature 4 (Boolean Subtract): the pieces a cut left of the first body are one "
+                "body to it now, and stay; all but one of them were lost here before"};
+            EXPECT_EQ(part.leftOut(), sawn ? said : std::vector<std::string>{})
+                << joined(part.leftOut());
+        }
+        EXPECT_EQ(NativeFormat::documentToJson(part, false).find("formerNames"), std::string::npos);
+    }
+}
+
 // The groove's edge kept by the piece it is on now is the edge it was: where it was.
 TEST(Migration, AGroovesEdgeStaysWhereItWas) {
     Document doc;

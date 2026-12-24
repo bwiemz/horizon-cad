@@ -68,8 +68,9 @@ work, not "post-1.0".
   two is still one body to it. "Less the second" used to take one of its own
   pieces for the second body, and the part lost it with nothing said. Now all
   of the first body's pieces stay, and a part of one body in pieces has
-  nothing to combine. This holds while the part is exact: after a fillet or a
-  shell each piece still counts as a body.
+  nothing to combine. An older part that this changes says so when it opens.
+  This holds while the part is exact: after a fillet or a shell each piece
+  still counts as a body.
 - **Bosses, bores and pockets at the very edge.** One that just touches a side
   of its face or the rim of a round part, or leaves a wall thinner than its
   facets are deep, or of no thickness along a line, is now built, shown and

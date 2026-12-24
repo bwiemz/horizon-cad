@@ -116,6 +116,8 @@ public:
     std::vector<std::unique_ptr<topo::Solid>> takeBodies();
     /// How many bodies an exact part is, as Combine Bodies counts them: the pieces of one are one.
     std::size_t bodyCount() const;
+    /// Whether the first of them, the one Combine Bodies takes the others from, is in pieces.
+    bool firstBodyInPieces() const;
     /// Which of bodies() each shell of the facets last made of them is of.
     const std::vector<std::size_t>& bodyOfShell() const { return m_bodyOfShell; }
 
