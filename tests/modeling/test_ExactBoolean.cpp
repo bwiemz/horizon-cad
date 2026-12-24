@@ -1052,6 +1052,8 @@ TEST(ExactBoolean, HowFarABodyReaches) {
     std::vector<Case> cases;
     cases.push_back({"a block", block({1, 2, 3}, {4, 6, 8}), up, 3, 8});
     cases.push_back({"a block, slanted", block({0, 0, 0}, {3, 3, 3}), slant, -2, 3});
+    cases.push_back(
+        {"a block, a hair off down", block({1, 2, 3}, {4, 6, 8}), Vec3(5e-8, 0, -1), -8, -3});
     cases.push_back({"a ball", exact::makeSphere(frameAt({3, 0, 0}), 2), slant, -1, 3});
     cases.push_back({"a pin", pin({0, 0, 0}, 3, 9), slant, -6 - 3 * tilt, 3 * tilt});
     cases.push_back(

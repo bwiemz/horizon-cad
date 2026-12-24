@@ -170,9 +170,12 @@ std::optional<std::pair<double, double>> reachAlong(const topo::Solid& solid,
     }
     const math::Vec3 up(0.0, 0.0, 1.0);
     const math::Vec3 axis = direction.cross(up);
-    const auto turned = Pattern::transformed(
-        solid, math::Mat4::rotation(math::Quaternion::fromAxisAngle(
-                   axis.normalized(), std::atan2(axis.length(), direction.dot(up)))));
+    // By its own length, however short: normalized() gives none for one a hair off the world's.
+    const double length = axis.length();
+    const math::Vec3 about = length > 0.0 ? axis / length : math::Vec3(1.0, 0.0, 0.0);
+    const auto turned =
+        Pattern::transformed(solid, math::Mat4::rotation(math::Quaternion::fromAxisAngle(
+                                        about, std::atan2(length, direction.dot(up)))));
     const math::BoundingBox box = boundsOf(*turned);
     return along(box, box.min().z, box.max().z, 1.0);
 }

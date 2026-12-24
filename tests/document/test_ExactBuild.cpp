@@ -606,6 +606,23 @@ std::unique_ptr<PrimitiveFeature> stood(std::unique_ptr<PrimitiveFeature> shape,
 
 }  // namespace
 
+// Pointed a hair off straight down, as a turned part's axis comes out: it stands below its base.
+TEST(ExactBuild, AShapePointedAHairOffDownStandsBelowItsBase) {
+    for (const double off : {0.0, 5e-8, 1e-5}) {
+        SCOPED_TRACE(off);
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, stood(PrimitiveFeature::makeCylinder(2, 5), {0, 0, 0}, {off, 0, -1},
+                        BodyOperation::NewBody));
+        exactPart(part);
+        ASSERT_NE(part.solid(), nullptr);
+        for (const auto& corner : part.solid()->vertices()) {
+            EXPECT_LE(corner.point.z, 1e-4);
+            EXPECT_GE(corner.point.z, -5.0 - 1e-4);
+        }
+    }
+}
+
 // Pockets whose corners just reach a round skin: the skin has facets with those corners and those
 // edges, and is not cut finer and finer for them.
 TEST(ExactBuild, APocketWhoseCornersReachTheSkin) {

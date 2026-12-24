@@ -1479,11 +1479,11 @@ math::Mat4 PrimitiveFeature::placement() const {
     const math::Vec3 z(0.0, 0.0, 1.0);
     const math::Vec3 to = m_axisDirection.normalized();
     const math::Vec3 turnAxis = z.cross(to);
-    const double angle = std::atan2(turnAxis.length(), z.dot(to));
-    const math::Quaternion turn =
-        turnAxis.length() > 1e-12
-            ? math::Quaternion::fromAxisAngle(turnAxis.normalized(), angle)
-            : math::Quaternion::fromAxisAngle(math::Vec3(1.0, 0.0, 0.0), angle);
+    const double length = turnAxis.length();
+    // By its own length: normalized() gives none for one a hair off z.
+    const math::Quaternion turn = math::Quaternion::fromAxisAngle(
+        length > 1e-12 ? turnAxis / length : math::Vec3(1.0, 0.0, 0.0),
+        std::atan2(length, z.dot(to)));
     return math::Mat4::translation(m_basePoint) * math::Mat4::rotation(turn);
 }
 
