@@ -694,6 +694,57 @@ TEST(IntersectSingular, TwoCurvesBetweenTheSameTwoPoints) {
     }
 }
 
+TEST(IntersectSingular, RingsOfOneSizeThatCrossOnTop) {
+    // Two rings of one size that lie in a plane and overlap (a pattern of them): their curves cross
+    // where the one's highest line crosses the other's, and there the separation curves as much one
+    // way as the other. The branches were lost at the crossing ("a branch cannot be followed
+    // past"), each of these in its own place.
+    struct Pair {
+        const char* name;
+        Face one, other;
+        double tolerance;
+        std::size_t branches, points;
+    };
+    const auto ring = [](const Vec3& centre, const Vec3& x, double major, double minor,
+                         const UvBox& range) {
+        Face f = torus(Frame::fromAxis(centre, {0, 0, 1}, x), major, minor);
+        f.box = range;
+        return f;
+    };
+    const UvBox whole{0.0, kTwoPi, 0.0, kTwoPi};
+    const Vec3 x{1, 0, 0};
+    const std::vector<Pair> pairs = {
+        {"two of four, 7.5 apart",
+         ring(
+             {72.5, 22.5, 30}, x, 4, 1,
+             {3.4970138552455556, 9.0693567591136173, -1.4831004081147917e-10, 3.1415926536913013}),
+         ring({72.5, 30, 30}, x, 4, 1, whole), 1.2596130358169527e-05, 7u, 2u},
+        {"two of eight, 10.8 apart",
+         ring({11.953471045168461, 14.688610566397355, 32.113828141529723}, x, 12.349223016646004,
+              2.738847591486846,
+              {-0.11705844665156638, 0.45357583092068826, 4.1210677291658451, 6.2831853073100108}),
+         ring({33.598329295766455, 25.51103969169635, 32.113828141529723}, x, 12.349223016646004,
+              2.738847591486846, whole),
+         7.2341981577029231e-06, 4u, 1u},
+        {"two of seven round a middle",
+         ring({0, 20, 24}, x, 12.5, 2,
+              {-0.34294639762110268, 3.8495982431166489, 6.7062526841935242, 12.98943799137311}),
+         ring({23.212453570253842, 28.511314012945782, 24},
+              {-0.22252093395631478, -0.97492791218182362, 0}, 12.5, 2, whole),
+         8.8239194331326547e-06, 16u, 4u},
+    };
+    for (const Pair& pair : pairs) {
+        SCOPED_TRACE(pair.name);
+        ModelTolerance tolerance;
+        tolerance.linear = pair.tolerance;
+        const SurfaceIntersection r = run(pair.one, pair.other, tolerance);
+        EXPECT_TRUE(r.problem.empty()) << r.problem;
+        EXPECT_EQ(r.branches.size(), pair.branches);
+        EXPECT_EQ(r.points.size(), pair.points);
+        for (const auto& p : r.points) EXPECT_EQ(p.contact, Contact::Crossing);
+    }
+}
+
 TEST(IntersectSingular, NoProblemsLeft) {
     // The placements of IntersectGeneral's random tests report no problem, by that suite; here
     // their NURBS forms do not either.

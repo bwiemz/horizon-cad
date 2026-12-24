@@ -279,6 +279,37 @@ TEST(ExactBoolean, OperandsOfSeveralBodies) {
     EXPECT_EQ(hollowed.bodies[1]->shellCount(), 2U);
 }
 
+// Which shells of the operands each body made is of, for a build that keeps count of bodies.
+TEST(ExactBoolean, BodiesKnowWhatTheyAreOf) {
+    using Shells = std::vector<std::size_t>;
+    const SolidPtr bar = renamed(block({0, 0, 0}, {30, 10, 10}), "bar");
+    const SolidPtr saw = renamed(block({12, -5, -5}, {15, 15, 15}), "saw");
+    const BooleanResult sawn = exact::combine(*bar, *saw, kCut);
+    ASSERT_EQ(sawn.bodies.size(), 2U);
+    ASSERT_EQ(sawn.origins.size(), 2U);
+    for (const auto& origin : sawn.origins) {
+        EXPECT_EQ(origin.a, Shells{0});
+        EXPECT_EQ(origin.b, Shells{0});
+    }
+    // One joined to the first of two leaves the other as it was.
+    const SolidPtr boxes = together(renamed(block({0, 0, 0}, {10, 10, 10}), "near"),
+                                    renamed(block({20, 0, 0}, {30, 10, 10}), "far"));
+    const SolidPtr more = renamed(block({5, 2, 2}, {15, 8, 8}), "more");
+    const BooleanResult joined = exact::combine(*boxes, *more, kUnion);
+    ASSERT_EQ(joined.bodies.size(), 2U);
+    ASSERT_EQ(joined.origins.size(), 2U);
+    EXPECT_EQ(joined.origins[0].a, Shells{0});
+    EXPECT_EQ(joined.origins[0].b, Shells{0});
+    EXPECT_EQ(joined.origins[1].a, Shells{1});
+    EXPECT_TRUE(joined.origins[1].b.empty());
+    // One that reaches both makes one body of the two.
+    const SolidPtr bridge = renamed(block({5, 2, 2}, {25, 8, 8}), "bridge");
+    const BooleanResult one = exact::combine(*boxes, *bridge, kUnion);
+    ASSERT_EQ(one.origins.size(), 1U);
+    EXPECT_EQ(one.origins[0].a, (Shells{0, 1}));
+    EXPECT_EQ(one.origins[0].b, Shells{0});
+}
+
 TEST(ExactBoolean, OneInsideTheOther) {
     const SolidPtr big = renamed(block({0, 0, 0}, {20, 20, 20}), "big");
     const SolidPtr small = renamed(pin({10, 10, 5}, 4, 10), "small");

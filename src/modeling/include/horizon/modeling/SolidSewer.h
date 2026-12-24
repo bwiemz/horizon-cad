@@ -32,9 +32,12 @@ namespace hz::model {
 /// unambiguous. Where more do — two bodies touching along an edge, as a Union
 /// of boxes that meet only there makes — each face is paired with the one met
 /// first turning about the edge into the material behind it, its own body's;
-/// and a vertex where shells meet is given to each shell as a copy of its
-/// own. Bodies touching along an edge or at a point come out as separate
-/// shells, each a solid, sharing nothing.
+/// but facets of one face (InputFace::facetOf) with one another, whatever
+/// touches them there: a bore along the inside of a rod's skin goes past it
+/// and the rod's side past the bore, each a face of its own. A vertex where
+/// shells meet is given to each shell as a copy of its own. Bodies touching
+/// along an edge or at a point come out as separate shells, each a solid,
+/// sharing nothing.
 class SolidSewer {
 public:
     /// Distance below which two input points are the same vertex.
@@ -56,6 +59,8 @@ public:
         std::shared_ptr<geo::NurbsSurface> surface;  ///< Used if set; else synthesized.
         /// Copied to the created face's topo::Face::analyticSurface.
         std::shared_ptr<geo::NurbsSurface> analyticSurface;
+        /// The face of another solid that it is a facet of, if any: only told apart, never read.
+        const void* facetOf = nullptr;
     };
 
     /// The planar patch sew() gives a face of @p loop with no surface of its own: the rectangle

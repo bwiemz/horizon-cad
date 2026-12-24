@@ -125,7 +125,7 @@ public:
           tolerance_(tolerance),
           pieces_(imprint.pieces.size()) {}
 
-    std::vector<std::unique_ptr<topo::Solid>> run() {
+    Assembled run() {
         choose();
         pairUp();
         closeTouches();
@@ -1340,12 +1340,15 @@ private:
     // --- Bodies ---------------------------------------------------------------------------
 
     /// Each shell that faces out, with the cavities that lie in it.
-    std::vector<std::unique_ptr<topo::Solid>> bodies() const {
-        std::vector<std::unique_ptr<topo::Solid>> bodies;
+    Assembled bodies() const {
+        Assembled out;
+        std::vector<std::unique_ptr<topo::Solid>>& bodies = out.bodies;
         std::vector<const Part*> outer;
+        std::vector<std::vector<const Part*>> partsOf;  // of each body
         for (const Part& part : parts_) {
             if (part.volume < 0.0) continue;
             outer.push_back(&part);
+            partsOf.push_back({&part});
             bodies.push_back(std::make_unique<topo::Solid>());
             append(*bodies.back(), *part.solid);
         }
@@ -1365,8 +1368,35 @@ private:
                               " lies in no body"};
             }
             append(*bodies[*around], *cavity.solid);
+            partsOf[*around].push_back(&cavity);
         }
-        return bodies;
+        const std::array<ShellPlaces, 2> places{placesOfShells(*operand_[0]->solid),
+                                                placesOfShells(*operand_[1]->solid)};
+        for (const auto& parts : partsOf) out.origins.push_back(originOf(parts, places));
+        return out;
+    }
+
+    using ShellPlaces = std::unordered_map<const topo::Shell*, std::size_t>;
+    static ShellPlaces placesOfShells(const topo::Solid& solid) {
+        ShellPlaces places;
+        for (const topo::Shell& shell : solid.shells()) places.emplace(&shell, places.size());
+        return places;
+    }
+
+    /// The operands' shells that the faces of @p parts are of.
+    BooleanResult::Origin originOf(const std::vector<const Part*>& parts,
+                                   const std::array<ShellPlaces, 2>& places) const {
+        std::array<std::set<std::size_t>, 2> of;
+        for (const Part* part : parts) {
+            for (const auto& [face, made] : part->made) {
+                for (const auto& [solid, index] : faces_[at(made)].sources) {
+                    const auto s = static_cast<std::size_t>(solid);
+                    const auto shell = places[s].find(operand_[s]->faces[index].face->shell);
+                    if (shell != places[s].end()) of[s].insert(shell->second);
+                }
+            }
+        }
+        return {{of[0].begin(), of[0].end()}, {of[1].begin(), of[1].end()}};
     }
 
     bool holdsCavity(const Operand& body, const Part& cavity) const {
@@ -1424,8 +1454,7 @@ Assembled assemble(const Operand& a, const Operand& b, const Imprint& imprint,
         return out;
     }
     try {
-        out.bodies =
-            Assembler(a, b, imprint, sections, one, two, classified, type, tolerance).run();
+        out = Assembler(a, b, imprint, sections, one, two, classified, type, tolerance).run();
     } catch (const Refusal& refusal) {
         out.problem = refusal.why;
     } catch (const std::exception& e) {

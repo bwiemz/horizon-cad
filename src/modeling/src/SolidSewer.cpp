@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "VertexFans.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Constants.h"
@@ -183,6 +184,7 @@ struct IndexedFace {
     std::vector<topo::TopologyID> alsoNamed;
     std::shared_ptr<geo::NurbsSurface> surface;
     std::shared_ptr<geo::NurbsSurface> analyticSurface;
+    const void* facetOf = nullptr;
 };
 
 /// Remove consecutive duplicate indices (and a duplicated closing vertex).
@@ -194,6 +196,37 @@ void dedupeLoop(std::vector<size_t>& loop) {
     }
     while (out.size() > 1 && out.front() == out.back()) out.pop_back();
     loop = std::move(out);
+}
+
+/// Takes out of @p loop what it walks out and straight back: b in a, b, a. Such a stretch bounds
+/// nothing, and the two edges it leaves are each other's. Nothing is left of a loop that is one.
+void dropRetraced(std::vector<size_t>& loop) {
+    std::vector<size_t> out;
+    out.reserve(loop.size());
+    for (const size_t idx : loop) {
+        if (!out.empty() && out.back() == idx) continue;
+        if (out.size() > 1 && out[out.size() - 2] == idx) {
+            out.pop_back();
+        } else {
+            out.push_back(idx);
+        }
+    }
+    // The same over the loop's end.
+    size_t first = 0;
+    size_t last = out.size();
+    while (last - first > 1) {
+        if (out[first] == out[last - 1]) {
+            --last;
+        } else if (last - first > 2 && out[first] == out[last - 2]) {
+            --last;
+        } else if (last - first > 2 && out[first + 1] == out[last - 1]) {
+            ++first;
+        } else {
+            break;
+        }
+    }
+    loop.assign(out.begin() + static_cast<std::ptrdiff_t>(first),
+                out.begin() + static_cast<std::ptrdiff_t>(last));
 }
 
 double loopAreaSq(const std::vector<size_t>& loop, const std::vector<Vec3>& pts) {
@@ -267,6 +300,8 @@ size_t radialTwin(const Vec3& along, const Vec3& normal, const std::vector<Vec3>
 /// Insert welded vertices that lie in the interior of a face edge, so that
 /// adjacent faces sharing a subdivided boundary get matching vertex chains
 /// and twin pairing can succeed.
+/// A sliver with a vertex that near its own longest edge is walked out and
+/// back there, and goes: its neighbours are then each other's.
 void eliminateTJunctions(std::vector<IndexedFace>& faces, const std::vector<Vec3>& pts,
                          double tol) {
     if (pts.empty()) return;
@@ -353,7 +388,7 @@ void eliminateTJunctions(std::vector<IndexedFace>& faces, const std::vector<Vec3
                 if (newLoop.back() != h.idx) newLoop.push_back(h.idx);
             }
         }
-        dedupeLoop(newLoop);
+        if (newLoop.size() > n) dropRetraced(newLoop);
         loop = std::move(newLoop);
     };
     for (auto& face : faces) {
@@ -446,6 +481,7 @@ std::unique_ptr<topo::Solid> SolidSewer::sew(const std::vector<InputFace>& faces
         f.alsoNamed = face.alsoNamed;
         f.surface = face.surface;
         f.analyticSurface = face.analyticSurface;
+        f.facetOf = face.facetOf;
         indexed.push_back(std::move(f));
     }
     // Once every position is in, so which of them are one vertex is settled by
@@ -555,8 +591,10 @@ std::unique_ptr<topo::Solid> SolidSewer::sew(const std::vector<InputFace>& faces
 
     // 5. Twin pairing + edges.
     std::unordered_map<const Face*, Vec3> normalOf;
+    std::unordered_map<const Face*, const void*> facetOf;
     for (size_t i = 0; i < built.size(); ++i) {
         normalOf[built[i].face] = loopNormal(indexed[i].loop, pts);
+        facetOf[built[i].face] = indexed[i].facetOf;
     }
     int edgeIndex = 0;
     for (auto& fb : built) {
@@ -579,6 +617,14 @@ std::unique_ptr<topo::Solid> SolidSewer::sew(const std::vector<InputFace>& faces
                     for (HalfEdge* candidate : it->second) {
                         if (candidate->twin == nullptr && candidate != he)
                             free.push_back(candidate);
+                    }
+                    const void* whole = facetOf.at(fb.face);
+                    const auto another = [&](const HalfEdge* candidate) {
+                        return facetOf.at(candidate->face) != whole;
+                    };
+                    if (free.size() > 1 && whole != nullptr &&
+                        !std::all_of(free.begin(), free.end(), another)) {
+                        free.erase(std::remove_if(free.begin(), free.end(), another), free.end());
                     }
                     HalfEdge* twin = free.empty() ? nullptr : free.front();
                     if (free.size() > 1) {
@@ -638,70 +684,8 @@ std::unique_ptr<topo::Solid> SolidSewer::sew(const std::vector<InputFace>& faces
         built[i].face->shell = shell;
     }
 
-    // 7. A vertex for each fan of faces round it. Bodies that touch along an
-    // edge or at a point were welded there into one vertex that two shells
-    // share, and a shell that pinches to a point shares one with itself: a
-    // vertex no solid has, which the counts (vertex, edge and face) took for
-    // a solid that is not one, or for no solid at all. The faces round a
-    // vertex are walked from one to the next across their edges; each such
-    // fan after the first takes a copy of the vertex, so what touches there
-    // touches without sharing anything.
-    {
-        // In the order the faces were given, so the copies are made, and
-        // numbered, the same way every time.
-        std::vector<Vertex*> order;
-        std::unordered_map<const Vertex*, std::vector<HalfEdge*>> leaving;
-        for (auto& fb : built) {
-            for (auto& loop : fb.hes) {
-                for (HalfEdge* he : loop) {
-                    auto& out = leaving[he->origin];
-                    if (out.empty()) order.push_back(he->origin);
-                    out.push_back(he);
-                }
-            }
-        }
-        std::unordered_map<const HalfEdge*, bool> seen;
-        for (Vertex* vertex : order) {
-            const auto& outgoing = leaving[vertex];
-            if (outgoing.size() < 2) continue;
-            bool kept = false;
-            for (HalfEdge* first : outgoing) {
-                if (seen[first]) continue;
-                // This fan: from one outgoing half-edge to the next, across
-                // the face before it (into the vertex by its twin, out again
-                // by the twin's next).
-                std::vector<HalfEdge*> fan;
-                for (HalfEdge* he = first; he != nullptr && !seen[he];) {
-                    seen[he] = true;
-                    fan.push_back(he);
-                    he = he->twin != nullptr ? he->twin->next : nullptr;
-                }
-                // And the other way, should the fan be open.
-                for (HalfEdge* he = first->prev != nullptr ? first->prev->twin : nullptr;
-                     he != nullptr && !seen[he];
-                     he = he->prev != nullptr ? he->prev->twin : nullptr) {
-                    seen[he] = true;
-                    fan.push_back(he);
-                }
-                if (!kept) {
-                    kept = true;  // the first fan keeps the vertex
-                    continue;
-                }
-                Vertex* copy = solid->allocVertex();
-                copy->point = vertex->point;
-                for (HalfEdge* he : fan) he->origin = copy;
-            }
-        }
-        // Each vertex's outgoing half-edge is one that starts at it.
-        for (auto& v : solid->vertices()) v.halfEdge = nullptr;
-        for (auto& fb : built) {
-            for (auto& loop : fb.hes) {
-                for (HalfEdge* he : loop) {
-                    if (he->origin->halfEdge == nullptr) he->origin->halfEdge = he;
-                }
-            }
-        }
-    }
+    // 7. A vertex for each fan of faces round it.
+    splitVertexFans(*solid);
 
     return solid;
 }

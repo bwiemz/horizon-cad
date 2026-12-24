@@ -484,6 +484,26 @@ static ChamferResult chamferImpl(const Solid& inputSolid, const std::vector<Topo
     }
     if (!solid->checkManifold()) {
         result.errorMessage = "Chamfer produced non-manifold topology";
+        // Where one ends among several facets of a round wall, each was cut on its own at the
+        // corner, and the cuts, often past the facet's own end, do not meet.
+        for (const auto& [id, meeting] : vertexChamfers) {
+            if (meeting.size() != 1) continue;
+            const ChamferEdgeInfo& ce = chamferEdges[meeting.front()];
+            const HalfEdge* first = (ce.v1->id == id ? ce.v1 : ce.v2)->halfEdge;
+            const HalfEdge* he = first;
+            int others = 0;
+            int guard = 0;
+            do {
+                if (he->face != ce.faceA && he->face != ce.faceB) ++others;
+                he = he->twin->next;
+            } while (he != first && ++guard < 64);
+            if (others < 2) continue;
+            result.errorMessage =
+                "a chamfer cannot end yet where more than three faces meet, as where an edge runs "
+                "into a round wall at a slant: edge " +
+                ce.originalEdge->topoId.tag();
+            break;
+        }
         return result;
     }
     // The whole point of the rebuild: refuse to hand back a solid whose loops

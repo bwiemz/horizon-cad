@@ -188,6 +188,7 @@ TEST(GeometryValidatorTest, WellFormedCubePassesEverything) {
     EXPECT_EQ(issues.degenerateFaces, 0);
     EXPECT_EQ(issues.nonPlanarLoops, 0);
     EXPECT_EQ(issues.selfIntersectingLoops, 0);
+    EXPECT_TRUE(GV::selfCrossingFaces(*cube).empty());
     EXPECT_EQ(issues.openShells, 0);
     EXPECT_EQ(issues.edgeCurveMismatches, 0);
     EXPECT_EQ(issues.coincidentVertices, 0);
@@ -240,6 +241,7 @@ TEST(GeometryValidatorTest, SelfIntersectingLoopIsCaught) {
     const auto issues = GV::check(*solid);
     EXPECT_EQ(issues.degenerateFaces, 0) << GV::report(*solid);
     EXPECT_EQ(issues.selfIntersectingLoops, 2) << GV::report(*solid);
+    EXPECT_EQ(GV::selfCrossingFaces(*solid).size(), 2U);
     EXPECT_FALSE(issues.ok());
     EXPECT_NE(GV::report(*solid).find("Self-intersecting loops"), std::string::npos);
 }
@@ -594,6 +596,55 @@ TEST(GeometryValidatorTest, ACornerTouchingAFaceIsNotACrossing) {
     pts[6] = Vec3(0.5, 0.5, 0.0);
     auto solid = makeTriangulatedCube(pts);
     EXPECT_EQ(GV::check(*solid).crossingFaces, 0) << GV::report(*solid);
+}
+
+// A bar lying on a block along its own lowest edge, which crosses two of the
+// block's edges inside both: they touch there, and nothing passes through.
+// Read as crossings, they refused a groove cut to where a rod's side begins.
+TEST(GeometryValidatorTest, AnEdgeLyingAcrossAnotherIsNotACrossing) {
+    const auto barAt = [](double z) {
+        auto pts = cubeCorners();
+        for (const double x : {-1.0, 2.0}) {
+            pts.emplace_back(x, 0.5, z);
+            pts.emplace_back(x, 0.75, z + 0.5);
+            pts.emplace_back(x, 0.25, z + 0.5);
+        }
+        return Assembler::build(pts, {{0, 3, 2, 1},
+                                      {4, 5, 6, 7},
+                                      {0, 1, 5, 4},
+                                      {1, 2, 6, 5},
+                                      {2, 3, 7, 6},
+                                      {3, 0, 4, 7},
+                                      {8, 10, 9},
+                                      {11, 12, 13},
+                                      {8, 9, 12, 11},
+                                      {9, 10, 13, 12},
+                                      {10, 8, 11, 13}});
+    };
+    const auto resting = barAt(1.0);
+    EXPECT_EQ(GV::check(*resting).crossingFaces, 0) << GV::report(*resting);
+    const auto sunk = barAt(0.9);
+    EXPECT_GT(GV::check(*sunk).crossingFaces, 0);
+}
+
+// A cube and the octahedron whose edges bisect its own: every place they meet
+// is an edge on an edge, and the octahedron's faces cut the cube's corners off.
+TEST(GeometryValidatorTest, FacesThatCrossOnlyFromEdgeToEdgeAreCaught) {
+    std::vector<Vec3> pts;
+    for (const Vec3& p : cubeCorners()) pts.push_back(p * 2.0 - Vec3(1.0, 1.0, 1.0));
+    const auto n = static_cast<int>(pts.size());
+    for (const Vec3& p : {Vec3(2, 0, 0), Vec3(0, 2, 0), Vec3(-2, 0, 0), Vec3(0, -2, 0),
+                          Vec3(0, 0, 2), Vec3(0, 0, -2)}) {
+        pts.push_back(p);
+    }
+    std::vector<std::vector<int>> faces = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
+                                           {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+    for (int k = 0; k < 4; ++k) {
+        faces.push_back({n + k, n + (k + 1) % 4, n + 4});
+        faces.push_back({n + (k + 1) % 4, n + k, n + 5});
+    }
+    const auto solid = Assembler::build(pts, faces);
+    EXPECT_GT(GV::check(*solid).crossingFaces, 0);
 }
 
 // Two bodies that overlap are two skins, each sound: a part may hold bodies

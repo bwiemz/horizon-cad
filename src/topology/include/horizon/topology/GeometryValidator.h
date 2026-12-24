@@ -114,6 +114,9 @@ public:
     /// pass through a face, or meet another inside both, are of.
     static std::vector<const Face*> crossingFaces(const Solid& solid, double tol = kDefaultTol);
 
+    /// The faces that Issues::selfIntersectingLoops counts, in the solid's order.
+    static std::vector<const Face*> selfCrossingFaces(const Solid& solid, double tol = kDefaultTol);
+
     /// Human-readable listing of what `check()` found, in the style of
     /// `Solid::validationReport()`.
     static std::string report(const Solid& solid, double tol = kDefaultTol);

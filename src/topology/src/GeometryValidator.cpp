@@ -8,8 +8,10 @@
 #include <initializer_list>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -413,6 +415,27 @@ bool segmentsMeetInside(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3&
     return ((a + d1 * s) - (c + d2 * t)).length() <= eps;
 }
 
+/// One face at an edge of its: its normal, and the way into it from the edge, square to the edge.
+struct Side {
+    Vec3 normal;
+    Vec3 into;
+};
+
+/// Whether a face at one edge and a face at another, where the two edges meet inside both, pass
+/// through one another there: along the line their planes cross in, they go on into both. Faces
+/// that run along that line only on an edge of theirs touch there (a rod that rests on a step,
+/// where its lowest line crosses the step's rim). Two in one plane always overlap.
+bool passThrough(const Side& one, const Side& other) {
+    constexpr double kAlong = 1e-6;  // sines of angles: no nearer an edge, or one another
+    const Vec3 line = one.normal.cross(other.normal);
+    const double length = line.length();
+    if (length <= kAlong) return true;
+    const double intoOne = line.dot(one.into) / length;
+    const double intoOther = line.dot(other.into) / length;
+    return std::abs(intoOne) > kAlong && std::abs(intoOther) > kAlong &&
+           (intoOne > 0.0) == (intoOther > 0.0);
+}
+
 /// Boxes that do not change, indexed once (a linear bounding-volume
 /// hierarchy): put in order along a Z-order curve through their centres, so
 /// that boxes near one another are mostly near in the order, then the order
@@ -588,6 +611,29 @@ int countCrossings(const Solid& solid, double tol, std::set<const Face*>* faces 
         faces->insert({s.he->face, s.he->twin->face});
     };
     const auto less = std::less<const Vertex*>();
+    // The faces at each edge, for those that meet another. A face that is not flat is taken to pass
+    // through what its edge meets.
+    std::unordered_map<const Face*, const FlatFace*> flatOf;
+    const auto sideAt = [&](const HalfEdge* he) -> std::optional<Side> {
+        if (flatOf.empty()) {
+            for (const FlatFace& f : flats.faces) flatOf.emplace(f.face, &f);
+        }
+        const auto flat = flatOf.find(he->face);
+        if (flat == flatOf.end()) return std::nullopt;
+        const Vec3 along = (he->twin->origin->point - he->origin->point).normalized();
+        const Vec3& normal = flat->second->normal;
+        return Side{normal, normal.cross(along)};
+    };
+    const auto cross = [&](const Segment& s, const Segment& o) {
+        for (const HalfEdge* mine : {s.he, static_cast<const HalfEdge*>(s.he->twin)}) {
+            for (const HalfEdge* others : {o.he, static_cast<const HalfEdge*>(o.he->twin)}) {
+                const auto one = sideAt(mine);
+                const auto other = sideAt(others);
+                if (!one || !other || passThrough(*one, *other)) return true;
+            }
+        }
+        return false;
+    };
     for (uint32_t i = 0; i < segments.size(); ++i) {
         const Segment& s = segments[i];
         const Vec3& a = s.a->point;
@@ -604,7 +650,7 @@ int countCrossings(const Solid& solid, double tol, std::set<const Face*>* faces 
                 if (o.shell != s.shell || o.a == s.a || o.a == s.b || o.b == s.a || o.b == s.b) {
                     return;
                 }
-                if (segmentsMeetInside(a, b, o.a->point, o.b->point, tol)) {
+                if (segmentsMeetInside(a, b, o.a->point, o.b->point, tol) && cross(s, o)) {
                     crossedBy(s, {o.he->face, o.he->twin->face});
                 }
                 return;
@@ -875,11 +921,89 @@ bool GeometryValidator::facePlane(const Face& face, Vec3& originOut, Vec3& norma
     return true;
 }
 
+namespace {
+
+/// Counts what is wrong with the loops of @p face, its holes' as well as its outline: the holes
+/// were never looked at, so one off the face's plane, crossing its outline, or outside it
+/// altogether passed every check.
+void checkLoops(const Face& face, double tol, GeometryValidator::Issues& issues) {
+    const double areaTol = tol * tol;
+    const auto pts = loopPoints(face.outerLoop);
+    if (pts.size() < 3) {
+        ++issues.degenerateFaces;
+        return;
+    }
+    const Vec3 areaVec = newell(pts);
+    if (areaVec.length() < areaTol) {
+        ++issues.degenerateFaces;
+        return;
+    }
+    std::vector<std::vector<Vec3>> holes;
+    bool degenerate = false;
+    for (const auto* inner : face.innerLoops) {
+        holes.push_back(loopPoints(inner));
+        if (holes.back().size() < 3 || newell(holes.back()).length() < areaTol) {
+            degenerate = true;
+        }
+    }
+    if (degenerate) {
+        ++issues.degenerateFaces;
+        return;
+    }
+
+    Vec3 origin(0, 0, 0);
+    Vec3 normal(0, 0, 0);
+    if (!GeometryValidator::facePlane(face, origin, normal, tol)) {
+        return;  // Curved carrier: planarity does not apply.
+    }
+
+    // tol, or a ten-millionth of the face (kDefaultTol relative to its
+    // size), whichever is the larger. It was tol times the face's size,
+    // and the feature gate already scales tol with the part: a face 100 m
+    // long in a part that size got a tolerance of 10 mm, and its two long
+    // edges 10 mm apart read as one, a boundary crossing itself.
+    const double planeTol = std::max(tol, GeometryValidator::kDefaultTol * extentOf(pts));
+    const auto onPlane = [&](const std::vector<Vec3>& loop) {
+        return std::all_of(loop.begin(), loop.end(), [&](const Vec3& p) {
+            return std::abs(normal.dot(p - origin)) <= planeTol;
+        });
+    };
+    const bool planar = onPlane(pts) && std::all_of(holes.begin(), holes.end(), onPlane);
+    if (!planar) {
+        ++issues.nonPlanarLoops;
+        return;  // A non-planar loop's 2D projection is meaningless.
+    }
+
+    bool crosses = loopSelfIntersects(pts, normal, planeTol);
+    for (const auto& hole : holes) crosses = crosses || loopSelfIntersects(hole, normal, planeTol);
+    if (!holes.empty()) {
+        const Vec3 ref = std::abs(normal.x) < 0.9 ? Vec3(1, 0, 0) : Vec3(0, 1, 0);
+        const Vec3 u = normal.cross(ref).normalized();
+        const Vec3 v = normal.cross(u);
+        std::vector<std::vector<const Vertex*>> loops{loopVertices(face.outerLoop)};
+        for (const auto* inner : face.innerLoops) loops.push_back(loopVertices(inner));
+        std::vector<Loop2d> loops2d;
+        loops2d.reserve(loops.size());
+        for (const auto& loop : loops) loops2d.push_back(inPlane(loop, pts.front(), u, v));
+        std::vector<bool> touching;
+        crosses = crosses || loopsCross(loops, loops2d, planeTol, touching);
+        touching.resize(loops.size(), false);
+        for (size_t k = 1; k < loops2d.size(); ++k) {
+            if (holeOutside(loops2d[k], loops2d.front(), planeTol, touching[k])) {
+                ++issues.strayHoles;
+            }
+        }
+    }
+    if (crosses) {
+        ++issues.selfIntersectingLoops;
+    }
+}
+
+}  // namespace
+
 GeometryValidator::Issues GeometryValidator::check(const Solid& solid, double tol, Scope scope) {
     const bool everything = scope == Scope::Everything;
     Issues issues;
-    const double areaTol = tol * tol;
-
     // -- Per-half-edge: vertex chain and twin coincidence --------------------
     for (const auto& face : solid.faces()) {
         if (!face.alive) continue;
@@ -948,81 +1072,8 @@ GeometryValidator::Issues GeometryValidator::check(const Solid& solid, double to
     }
 
     // -- Per-face: degeneracy, planarity, self-intersection -------------------
-    // Each loop of a face, its holes as well as its outline: the holes were
-    // never looked at, so one off the face's plane, crossing its outline, or
-    // outside it altogether passed every check.
     for (const auto& face : solid.faces()) {
-        if (!face.alive) continue;
-        const auto pts = loopPoints(face.outerLoop);
-        if (pts.size() < 3) {
-            ++issues.degenerateFaces;
-            continue;
-        }
-        const Vec3 areaVec = newell(pts);
-        if (areaVec.length() < areaTol) {
-            ++issues.degenerateFaces;
-            continue;
-        }
-        std::vector<std::vector<Vec3>> holes;
-        bool degenerate = false;
-        for (const auto* inner : face.innerLoops) {
-            holes.push_back(loopPoints(inner));
-            if (holes.back().size() < 3 || newell(holes.back()).length() < areaTol) {
-                degenerate = true;
-            }
-        }
-        if (degenerate) {
-            ++issues.degenerateFaces;
-            continue;
-        }
-
-        Vec3 origin(0, 0, 0);
-        Vec3 normal(0, 0, 0);
-        if (!facePlane(face, origin, normal, tol)) {
-            continue;  // Curved carrier: planarity does not apply.
-        }
-
-        // tol, or a ten-millionth of the face (kDefaultTol relative to its
-        // size), whichever is the larger. It was tol times the face's size,
-        // and the feature gate already scales tol with the part: a face 100 m
-        // long in a part that size got a tolerance of 10 mm, and its two long
-        // edges 10 mm apart read as one, a boundary crossing itself.
-        const double planeTol = std::max(tol, kDefaultTol * extentOf(pts));
-        const auto onPlane = [&](const std::vector<Vec3>& loop) {
-            return std::all_of(loop.begin(), loop.end(), [&](const Vec3& p) {
-                return std::abs(normal.dot(p - origin)) <= planeTol;
-            });
-        };
-        const bool planar = onPlane(pts) && std::all_of(holes.begin(), holes.end(), onPlane);
-        if (!planar) {
-            ++issues.nonPlanarLoops;
-            continue;  // A non-planar loop's 2D projection is meaningless.
-        }
-
-        bool crosses = loopSelfIntersects(pts, normal, planeTol);
-        for (const auto& hole : holes)
-            crosses = crosses || loopSelfIntersects(hole, normal, planeTol);
-        if (!holes.empty()) {
-            const Vec3 ref = std::abs(normal.x) < 0.9 ? Vec3(1, 0, 0) : Vec3(0, 1, 0);
-            const Vec3 u = normal.cross(ref).normalized();
-            const Vec3 v = normal.cross(u);
-            std::vector<std::vector<const Vertex*>> loops{loopVertices(face.outerLoop)};
-            for (const auto* inner : face.innerLoops) loops.push_back(loopVertices(inner));
-            std::vector<Loop2d> loops2d;
-            loops2d.reserve(loops.size());
-            for (const auto& loop : loops) loops2d.push_back(inPlane(loop, pts.front(), u, v));
-            std::vector<bool> touching;
-            crosses = crosses || loopsCross(loops, loops2d, planeTol, touching);
-            touching.resize(loops.size(), false);
-            for (size_t k = 1; k < loops2d.size(); ++k) {
-                if (holeOutside(loops2d[k], loops2d.front(), planeTol, touching[k])) {
-                    ++issues.strayHoles;
-                }
-            }
-        }
-        if (crosses) {
-            ++issues.selfIntersectingLoops;
-        }
+        if (face.alive) checkLoops(face, tol, issues);
     }
 
     // -- Per-shell: the area vectors of a closed skin sum to zero ------------
@@ -1082,6 +1133,17 @@ GeometryValidator::Issues GeometryValidator::check(const Solid& solid, double to
     }
 
     return issues;
+}
+
+std::vector<const Face*> GeometryValidator::selfCrossingFaces(const Solid& solid, double tol) {
+    std::vector<const Face*> out;
+    for (const auto& face : solid.faces()) {
+        if (!face.alive) continue;
+        Issues issues;
+        checkLoops(face, tol, issues);
+        if (issues.selfIntersectingLoops > 0) out.push_back(&face);
+    }
+    return out;
 }
 
 std::vector<const Face*> GeometryValidator::crossingFaces(const Solid& solid, double tol) {

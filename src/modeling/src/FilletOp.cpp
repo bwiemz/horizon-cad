@@ -7,6 +7,7 @@
 #include <optional>
 #include <set>
 
+#include "VertexFans.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Constants.h"
@@ -362,11 +363,46 @@ static std::optional<FilletStop> rimSection(const FilletEdgeInfo& fe, const Vert
     return stop;
 }
 
+/// The end of a rim's fillet at its last corner @p v, on the face the rim ends
+/// at (through @p v, its normal @p end), as @p segments chords: each place of
+/// the exact section there turned about the rim's axis to that face, as the
+/// torus meets it. None where it is no rim, or does not come to the face.
+static std::optional<std::vector<Vec3>> rimEnd(const FilletEdgeInfo& fe, const Vertex* v,
+                                               const Vec3& end, double r, int segments) {
+    if (!fe.originalEdge->analyticCurve) return std::nullopt;
+    const auto circle = circleOf(*fe.originalEdge->analyticCurve);
+    if (!circle) return std::nullopt;
+    const Vec3 along = circle->axis.cross(v->point - circle->centre);
+    if (along.length() < 1e-12) return std::nullopt;
+    const auto exact = rimSection(fe, v, along.normalized(), r);
+    if (!exact) return std::nullopt;
+    std::vector<Vec3> samples = arcSamples(*exact, segments);
+    for (Vec3& p : samples) {
+        const Vec3 centre = circle->centre + circle->axis * (p - circle->centre).dot(circle->axis);
+        const Vec3 out = p - centre;
+        const Vec3 on = circle->axis.cross(out);
+        // Turned by a it is centre + out cos a + on sin a.
+        const double x = out.dot(end);
+        const double y = on.dot(end);
+        const double most = std::hypot(x, y);
+        const double c = (v->point - centre).dot(end);
+        if (!(most > 1e-9 * out.length()) || !(std::abs(c) <= most)) return std::nullopt;
+        const double middle = std::atan2(y, x);
+        const double aside = std::acos(c / most);
+        double a = std::remainder(middle + aside, 2.0 * hz::math::kPi);
+        const double other = std::remainder(middle - aside, 2.0 * hz::math::kPi);
+        if (std::abs(other) < std::abs(a)) a = other;
+        p = centre + out * std::cos(a) + on * std::sin(a);
+    }
+    return samples;
+}
+
 /// The blend-arc samples of every stop of @p fe, from the faceA tangent to
 /// the faceB tangent.  At a mitered end each sample is carried along the edge
 /// onto the miter plane: the cut of a constant cross-section prism by the
 /// plane bisecting the turn, exactly as a mitered sweep joins two segments.
-/// Every band between consecutive samples therefore stays planar.
+/// Every band between consecutive samples therefore stays planar, but for the
+/// last ones of a rim that ends on a face its axis is not in.
 static std::vector<std::vector<Vec3>> stopSamples(const FilletEdgeInfo& fe, int segments) {
     std::vector<std::vector<Vec3>> out;
     out.reserve(fe.stops.size());
@@ -376,15 +412,37 @@ static std::vector<std::vector<Vec3>> stopSamples(const FilletEdgeInfo& fe, int 
         for (auto& p : samples) p = p + fe.edgeDir * ((through - p).dot(normal) / denom);
     };
     // A rim's corner: its exact section (Phase 164); another's, the
-    // prism's cut by the miter plane.
+    // prism's cut by the miter plane. A rim's last chord, exact at the corner
+    // it comes from, is so at its end too: the prism's cut there and the exact
+    // section at the other end left its bands twisted.
+    const auto rimAt = [&](bool front) {
+        const Vertex* v = front ? fe.v1 : fe.v2;
+        const bool mitered = front ? fe.miterFront : fe.miterBack;
+        return mitered && rimSection(fe, v, front ? fe.miterFrontNormal : fe.miterBackNormal,
+                                     (front ? fe.stops.front() : fe.stops.back()).r)
+                              .has_value();
+    };
+    const auto end = [&](bool front) {
+        std::vector<Vec3>& at = front ? out.front() : out.back();
+        const Vertex* v = front ? fe.v1 : fe.v2;
+        const Vec3& face = front ? *fe.endFrontNormal : *fe.endBackNormal;
+        if (rimAt(!front)) {
+            const double r = (front ? fe.stops.front() : fe.stops.back()).r;
+            if (auto exact = rimEnd(fe, v, face, r, segments)) {
+                at = std::move(*exact);
+                return;
+            }
+        }
+        if (std::abs(fe.edgeDir.dot(face)) > 1e-9) project(at, v->point, face);
+    };
     if (fe.miterFront) {
         if (const auto exact = rimSection(fe, fe.v1, fe.miterFrontNormal, fe.stops.front().r)) {
             out.front() = arcSamples(*exact, segments);
         } else {
             project(out.front(), fe.v1->point, fe.miterFrontNormal);
         }
-    } else if (fe.endFrontNormal && std::abs(fe.edgeDir.dot(*fe.endFrontNormal)) > 1e-9) {
-        project(out.front(), fe.v1->point, *fe.endFrontNormal);  // onto the end face
+    } else if (fe.endFrontNormal) {
+        end(true);  // onto the end face
     }
     if (fe.miterBack) {
         if (const auto exact = rimSection(fe, fe.v2, fe.miterBackNormal, fe.stops.back().r)) {
@@ -392,8 +450,8 @@ static std::vector<std::vector<Vec3>> stopSamples(const FilletEdgeInfo& fe, int 
         } else {
             project(out.back(), fe.v2->point, fe.miterBackNormal);
         }
-    } else if (fe.endBackNormal && std::abs(fe.edgeDir.dot(*fe.endBackNormal)) > 1e-9) {
-        project(out.back(), fe.v2->point, *fe.endBackNormal);
+    } else if (fe.endBackNormal) {
+        end(false);
     }
     return out;
 }
@@ -912,8 +970,9 @@ static FilletResult executeCore(const Solid& inputSolid, std::vector<FilletEdgeI
                         if ((arrivingFace != fe.faceA && arrivingFace != fe.faceB) ||
                             (leavingFace != fe.faceA && leavingFace != fe.faceB)) {
                             result.errorMessage =
-                                "Unsupported fillet-end configuration at vertex (non box-like "
-                                "corner)";
+                                "a fillet cannot end yet where more than three faces meet, as "
+                                "where an edge runs into a round wall at a slant: edge " +
+                                fe.originalEdge->topoId.tag();
                             return false;
                         }
                         // The end face carries the whole arc, not just its chord:
@@ -996,11 +1055,18 @@ static FilletResult executeCore(const Solid& inputSolid, std::vector<FilletEdgeI
                 fd.topoId =
                     TopologyID::make(featureID, "fillet")
                         .child(fe.originalEdge->topoId.tag(), static_cast<int>(s * bands + j));
-                fd.vertices.push_back(hi[j]);
-                fd.vertices.push_back(lo[j]);
-                fd.vertices.push_back(lo[j + 1]);
-                fd.vertices.push_back(hi[j + 1]);
+                fd.vertices = {hi[j], lo[j], lo[j + 1], hi[j + 1]};
                 fd.analyticSurface = analytic;
+                // One a rim's end leaves twisted is two triangles.
+                const Vec3 across = (lo[j + 1] - hi[j]).cross(hi[j + 1] - lo[j]);
+                const double twist = std::abs((lo[j] - hi[j]).dot(across));
+                if (twist > 1e-9 * across.length() * std::max(1.0, (lo[j] - hi[j]).length())) {
+                    NewFaceData half = fd;
+                    half.topoId = fd.topoId.child("half", 1);
+                    half.vertices = {hi[j], lo[j + 1], hi[j + 1]};
+                    fd.vertices.pop_back();
+                    newFaces.push_back(std::move(half));
+                }
                 newFaces.push_back(std::move(fd));
             }
         }
@@ -1236,6 +1302,9 @@ static FilletResult executeCore(const Solid& inputSolid, std::vector<FilletEdgeI
         he->edge = edge;
         twin->edge = edge;
     }
+
+    // Corners in one place were made one above, those of parts of it that only touch there too.
+    splitVertexFans(*solid);
 
     if (!solid->isValid()) {
         result.errorMessage = "Fillet produced invalid topology:\n" + solid->validationReport();

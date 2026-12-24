@@ -997,15 +997,31 @@ private:
         std::optional<std::size_t> smallest;
         for (std::size_t b = 0; b < outlines.size(); ++b) {
             const Bound& bound = bounds[b];
-            if (!wraps && !outlines[b].box.holds(hole.start)) continue;
             if ((smallest && bound.area >= bounds[*smallest].area) ||
                 std::any_of(bound.outer.begin(), bound.outer.end(),
                             [&](int w) { return walks_[at(w)].component == hole.component; })) {
                 continue;
             }
-            if (holds(outlines[b], surface_, hole.start)) smallest = b;
+            const auto around = [&](const Vec2& uv) {
+                return (wraps || outlines[b].box.holds(uv)) && holds(outlines[b], surface_, uv);
+            };
+            // Where the hole touches the region's edge, a point of it is on neither side: of three,
+            // no two are there.
+            const bool first = around(hole.start);
+            const bool second = around(pointAlong(hole, 0.37));
+            if (first == second ? first : around(pointAlong(hole, 0.73))) smallest = b;
         }
         return smallest;
+    }
+
+    /// A point of @p walk, @p part of the way along it by its pieces.
+    static Vec2 pointAlong(const Walk& walk, double part) {
+        const double place = part * static_cast<double>(walk.pieces.size());
+        const auto k = std::min(static_cast<std::size_t>(place), walk.pieces.size() - 1);
+        const UvPiece& piece = walk.pieces[k];
+        const double along = place - static_cast<double>(k);
+        if (piece.curve == nullptr) return piece.a + (piece.b - piece.a) * along;
+        return piece.curve->evaluate(piece.t0 + (piece.t1 - piece.t0) * along) + piece.shift;
     }
 
     /// Which region is on the left of each walk.

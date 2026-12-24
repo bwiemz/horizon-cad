@@ -3,6 +3,7 @@
 // Booleans of solids with exact geometry (exact kernel, stage 5): on their true faces, with no
 // facets.
 
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <optional>
@@ -49,6 +50,13 @@ struct BooleanResult {
     /// are two, and share nothing. One of the operands' that already touches itself along a line
     /// stays one, though what is cut from it leaves nothing else to hold it together.
     std::vector<std::unique_ptr<topo::Solid>> bodies;
+    /// What a body is made of.
+    struct Origin {
+        /// The shells of @p a, and of @p b, whose faces it has: by their places in the solid, each
+        /// once, in order.
+        std::vector<std::size_t> a, b;
+    };
+    std::vector<Origin> origins;  ///< of each of bodies
     std::string reason;
 };
 

@@ -14,6 +14,7 @@
 #include "Split.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::model::exact {
@@ -23,6 +24,7 @@ struct Assembled {
     /// Each one connected body and its cavities, in the order of their faces. None where the
     /// operation leaves nothing.
     std::vector<std::unique_ptr<topo::Solid>> bodies;
+    std::vector<BooleanResult::Origin> origins;  ///< of each of bodies
     std::string problem;  ///< why the bodies cannot be made; empty when they are
 };
 

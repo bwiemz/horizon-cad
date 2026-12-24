@@ -54,6 +54,7 @@ BooleanResult once(const Operand& first, const Operand& second, BooleanType type
     if (!made.problem.empty()) return refused(made.problem);
     BooleanResult result;
     result.bodies = std::move(made.bodies);
+    result.origins = std::move(made.origins);
     result.outcome = result.bodies.empty() ? BooleanOutcome::Empty : BooleanOutcome::Made;
     if (result.bodies.empty()) {
         result.reason = type == BooleanType::Subtract ? "the cut removes the whole body"

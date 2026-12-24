@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include "Clip.h"
@@ -62,6 +63,9 @@ constexpr double kClearOf = 1.25;
 /// A critical point is a point where the separation leaves the tolerance within its piece: its
 /// smaller eigenvalue times the piece's size squared is at least this many tolerances.
 constexpr double kResolved = 8.0;
+/// Of a valley the separation's smaller eigenvalue is under this part of the larger one. Where the
+/// two are nearer one size, the smaller pieces of the pair resolve a critical point.
+constexpr double kValley = 0.25;
 /// Two pieces are one surface to be looked at place by place where the larger eigenvalue times the
 /// size squared is under this many tolerances: between the places looked at (kPlaces a side) the
 /// separation then moves by a twentieth of it at most.
@@ -303,9 +307,11 @@ Critical Contacts::find(const Piece& a, const Piece& b) const {
         return out;
     }
     const double square = piece.size * piece.size;
+    const bool valley = !(std::abs(at.least) > kValley * std::abs(at.most));
+    const double resolving = valley ? at.least : at.most;
     if (!(variation <= kMostVariation * std::abs(at.least)) ||
-        !(std::abs(at.least) * square > kResolved * tol)) {
-        if (variation <= kMostVariation * std::abs(at.most) &&
+        !(std::abs(resolving) * square > kResolved * tol)) {
+        if (valley && variation <= kMostVariation * std::abs(at.most) &&
             std::abs(at.most) * square > kResolved * tol) {
             out.kind = Critical::Kind::Valley;
             out.a = c.a;
@@ -417,10 +423,16 @@ Critical Contacts::classify(const Height& x, double reach) const {
 }
 
 bool Contacts::axesAt(const Height& x, const Vec3& along, Axes& out) const {
+    // Along is the way nearer the one asked for, whichever eigenvalue is the larger there: two
+    // branches that cross may do so where both are of one size.
     const auto axes = [&](const Height& at) {
         const Eigen e = eigen(at.xx, at.xy, at.yy);
         out = {e.most, e.least, at.e[0] * e.x.x + at.e[1] * e.x.y,
                at.e[0] * e.y.x + at.e[1] * e.y.y};
+        if (std::abs(out.across.dot(along)) > std::abs(out.along.dot(along))) {
+            std::swap(out.most, out.least);
+            std::swap(out.across, out.along);
+        }
         if (out.along.dot(along) < 0.0) out.along = out.along * -1.0;
     };
     axes(x);

@@ -30,7 +30,8 @@ namespace hz::model {
 /// - **Past where it started.** A face whose loops wind neither way but run over more than a
 ///   period (a strip round a cylinder whose slanted ends pass one another) is cut across likewise,
 ///   along u or v, until each piece spans less than one: `<face>/piece:<k>` with `<face>/seam:<0
-///   for u, 1 for v>` between them, the holes with the piece they are in.
+///   for u, 1 for v>` between them, the holes with the piece they are in. Where every line across
+///   meets the loop more than twice, or a hole, the part of one that lies in the face cuts it.
 /// - **To a point.** A face one of whose loops winds round it, and no other, where its surface
 ///   comes to a point beyond (a sphere's pole, a cone's apex, a B-spline closed to a point): the
 ///   seam runs from the loop to a new vertex there.
@@ -47,9 +48,16 @@ namespace hz::model {
 ///   none is exact, no seam is laid, and why says so.
 /// - **Where it runs.** u0 is tried first. Where u0 runs through another loop of the face (a
 ///   hole), or a winding loop crosses it more than once, the seam takes the middle of one of the
-///   widest gaps between the loops' vertices and holes instead, up to 16 lines in all. Where each
-///   of those runs through a hole (a tube pierced all round), the seam is in pieces along the one
-///   that runs through the fewest, from each hole to the next: `<face>/seam:<0 or 1>/piece:<k>`.
+///   widest gaps between the loops' vertices and holes instead, up to 16 lines in all. A line
+///   where the two loops it joins touch, or that runs beside a curve of theirs within ten degrees
+///   of it, is taken only where no other will do.
+/// - **From hole to hole.** Where no line is clear (a tube pierced all round; a rim that every
+///   line crosses more than once), the seam is in pieces along one, each across a part of it that
+///   lies in the face, `<face>/seam:<0 or 1>/piece:<k>`: of each line the fewest pieces that lead
+///   from one end to the other, and of the lines the one of fewest pieces that leaves the face
+///   running over no more than a period and joins no two loops where they touch. A loop may cross
+///   the line up to 64 times. Where none of the 16 leaves the face within a period, 16 more are
+///   tried, spread round.
 /// - **Which way round.** On a surface periodic in the seam's direction too (a torus), a seam
 ///   between two loops can run either way round; it runs the way that keeps the face on the side
 ///   its `reversed` says.

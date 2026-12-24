@@ -422,6 +422,53 @@ TEST(BooleanRobustnessTest, AHoleOnThePlatesDiagonalStaysAHole) {
     EXPECT_EQ(holed, 511);
 }
 
+// A hole that touches the outline, or another hole, at a corner of both, as a bore does that runs
+// along the inside of a wall. No bridge leaves its corner there without running along the outline,
+// and it was left out: the face was measured, drawn and exported whole. (One that touches the
+// outline twice parts the face in two, and has no face to be a hole of.)
+TEST(BooleanRobustnessTest, AHoleThatTouchesTheOutlineAtACornerStaysAHole) {
+    const auto diamond = [](double x, double y, double r) {
+        return std::vector<Vec3>{{x + r, y, 0}, {x, y + r, 0}, {x - r, y, 0}, {x, y - r, 0}};
+    };
+    const std::vector<Vec3> outline{{0, 0, 0},   {5, 0, 0},  {10, 0, 0}, {10, 5, 0},
+                                    {10, 10, 0}, {5, 10, 0}, {0, 10, 0}, {0, 5, 0}};
+    struct Case {
+        const char* name;
+        std::vector<std::vector<Vec3>> holes;
+        double area;
+    };
+    const std::vector<Case> cases = {
+        {"on the right", {diamond(8, 5, 2)}, 92.0},
+        {"on top", {diamond(5, 8, 2)}, 92.0},
+        {"on the left", {diamond(2, 5, 2)}, 92.0},
+        {"below", {diamond(5, 2, 2)}, 92.0},
+        {"one on another, on the right", {diamond(8, 5, 2), diamond(4.5, 5, 1.5)}, 87.5},
+        {"all four, and one inside",
+         {diamond(8.5, 5, 1.5), diamond(5, 8.5, 1.5), diamond(1.5, 5, 1.5), diamond(5, 1.5, 1.5),
+          diamond(5, 5, 1)},
+         80.0},
+    };
+    for (const Case& c : cases) {
+        for (const bool reversed : {false, true}) {
+            SCOPED_TRACE(c.name);
+            SCOPED_TRACE(reversed);
+            std::vector<Vec3> round = outline;
+            if (reversed) std::reverse(round.begin(), round.end());
+            double area = 0.0;
+            double least = 0.0;
+            for (const auto& tri : hz::model::BoundaryMesh::triangulatePolygon(
+                     hz::model::BoundaryMesh::keyholePolygon(round, c.holes))) {
+                const double z = 0.5 * (tri[1] - tri[0]).cross(tri[2] - tri[0]).z;
+                const double turned = reversed ? -z : z;
+                area += turned;
+                least = std::min(least, turned);
+            }
+            EXPECT_NEAR(area, c.area, 1e-9);
+            EXPECT_GE(least, -1e-12) << "a triangle turned over, in a hole";
+        }
+    }
+}
+
 // The holes bridged by where they are, not each against all: a face with 2,500 took minutes. A hole
 // that no bridge reaches, inside another, is left out as it was, and stops no bridge after it.
 TEST(BooleanRobustnessTest, AFaceWithThousandsOfHolesIsReadAsOneLoop) {

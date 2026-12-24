@@ -612,6 +612,9 @@ namespace {
 /// given up: 128 times finer in all, a wall of a hundred-thousandth of a round's radius.
 constexpr int kMostHalvings = 7;
 
+/// Where on the line between two places of a contact it is looked at whether it runs along it.
+constexpr std::array<double, 3> kAlongLine = {0.0, 0.31, 1.0};
+
 /// How many more times it is cut for facets that lie on one another where they meet at a thin edge:
 /// the facets it has by then join up all the same, and the part has sixteen times as many.
 constexpr int kMostForFolds = 2;
@@ -750,13 +753,17 @@ public:
                 const bool body = enclosesABody();
                 if (body && folds == 0) {
                     std::vector<FacePlan*> through;
-                    if (plan_.apart && round < kMostHalvings) through = crossing();
+                    bool touches = false;
+                    if (plan_.apart && round < kMostHalvings) through = crossing(touches);
                     if (through.empty()) return std::move(result_);
                     // Facets that fold over on the way finer are better than ones that cross.
                     best = std::move(result_);
                     least = std::numeric_limits<std::size_t>::max();
+                    if (touches) continue;  // no finer, but with a point where each is
                     std::unordered_set<const Edge*> edges;
-                    for (FacePlan* plan : through) cutFiner(*plan, edges);
+                    for (FacePlan* plan : through) {
+                        if (!cutWhereTheyMeet(*plan)) cutFiner(*plan, edges);
+                    }
                     for (const Edge* edge : edges) ++halvings_[edge];
                     continue;
                 }
@@ -781,7 +788,7 @@ public:
             if (round < kMostHalvings) {
                 std::unordered_set<const Edge*> edges;
                 for (FacePlan* plan : crossed) {
-                    if (findCusps(*plan) || findTouches(*plan) || cutRimFiner(*plan)) continue;
+                    if (cutWhereTheyMeet(*plan) || cutRimFiner(*plan)) continue;
                     cutFiner(*plan, edges);
                 }
                 for (const Edge* edge : edges) ++halvings_[edge];
@@ -1598,11 +1605,19 @@ private:
         }
     };
 
-    /// Finds the cusps of @p plan's face: edges of it that leave a corner the same way, whichever
-    /// loops they are of. False where it has none that is not known already.
-    bool findCusps(const FacePlan& plan) {
-        std::unordered_map<const topo::Vertex*, std::vector<Branch>> at;
+    /// Finds where edges of @p plan's face meet without crossing, to be cut alike there from now
+    /// on: cusps, corners on an edge, and touches. False where none is new.
+    bool cutWhereTheyMeet(const FacePlan& plan) {
+        return findCusps(plan) || findCornersOnEdges(plan) || findTouches(plan);
+    }
+
+    /// The corners of @p plan's face, in its loops' order, and the ways its edges leave each by.
+    struct Corners {
         std::vector<const topo::Vertex*> corners;
+        std::unordered_map<const topo::Vertex*, std::vector<Branch>> at;
+    };
+    static Corners cornersOf(const FacePlan& plan) {
+        Corners out;
         for (const Wire* wire : wiresOf(*plan.face)) {
             for (const HalfEdge* he : loopOf(wire)) {
                 const Edge& edge = *he->edge;
@@ -1612,17 +1627,160 @@ private:
                 const Branch to{&edge, ahead ? edge.curveEnd : edge.curveStart, !ahead};
                 for (const auto& [corner, branch] :
                      {std::pair{he->origin, from}, std::pair{he->next->origin, to}}) {
-                    auto& there = at[corner];
-                    if (there.empty()) corners.push_back(corner);
+                    auto& there = out.at[corner];
+                    if (there.empty()) out.corners.push_back(corner);
                     if (std::find(there.begin(), there.end(), branch) == there.end()) {
                         there.push_back(branch);
                     }
                 }
             }
         }
+        return out;
+    }
+
+    /// Finds the corners of @p plan's face that lie on an edge of it away from its ends: a hole's
+    /// wall that touches the side of a part ends there, on the side's own edge. That edge's chord
+    /// past the corner would leave it on the wrong side, however short. False where none is new.
+    bool findCornersOnEdges(const FacePlan& plan) {
+        const Corners face = cornersOf(plan);
+        const double within = 10.0 * tolerance_.linear;
+        std::vector<const Edge*> edges;
+        for (const topo::Vertex* corner : face.corners) {
+            for (const Branch& branch : face.at.at(corner)) {
+                if (importEdges_.count(branch.edge) == 0 &&
+                    std::find(edges.begin(), edges.end(), branch.edge) == edges.end()) {
+                    edges.push_back(branch.edge);
+                }
+            }
+        }
         bool any = false;
-        for (const topo::Vertex* corner : corners) {
-            const auto& there = at[corner];
+        for (const Edge* edge : edges) {
+            const Vec3& start = edge->halfEdge->origin->point;
+            const Vec3& end = edge->halfEdge->next->origin->point;
+            for (const topo::Vertex* corner : face.corners) {
+                const Vec3& p = corner->point;
+                if ((p - start).length() <= within || (p - end).length() <= within) continue;
+                const double t = nearestOn(*edge, p);
+                if ((edge->exactCurve->evaluate(t) - p).length() > within) continue;
+                const auto [place, added] = addTouch(*edge, t, p);
+                if (!added) continue;
+                any = true;
+                for (const Branch& branch : face.at.at(corner)) {
+                    for (const bool ahead : {true, false}) noteBeside({edge, place, ahead}, branch);
+                }
+            }
+        }
+        return any;
+    }
+
+    /// Finds where edges of @p faces touch another of them that they are no edge of: a bore along
+    /// the inside of a rod's skin touches every rim the rod has on the way. A chord of the rim past
+    /// that point would leave the bore's side through the rim, however short. False where none is
+    /// new.
+    bool findEdgesOnFaces(const std::set<FacePlan*>& faces) {
+        constexpr int kTries = 256;
+        const double within = 10.0 * tolerance_.linear;
+        bool any = false;
+        for (const FacePlan& plan : plans_) {
+            if (faces.count(const_cast<FacePlan*>(&plan)) == 0) continue;
+            for (const Wire* wire : wiresOf(*plan.face)) {
+                for (const HalfEdge* he : loopOf(wire)) {
+                    const Edge& edge = *he->edge;
+                    if (!curved(edge) || importEdges_.count(&edge) != 0) continue;
+                    for (const FacePlan* other : faces) {
+                        if (other == &plan || other->face == plan.face ||
+                            (he->twin != nullptr && he->twin->face == other->face)) {
+                            continue;
+                        }
+                        any = findTouchesOn(edge, *plan.face, *other->face, kTries, within) || any;
+                    }
+                }
+            }
+        }
+        return any;
+    }
+
+    /// findEdgesOnFaces, for @p edge, one of @p touching's, and @p face, with @p tries places along
+    /// the edge to start from.
+    bool findTouchesOn(const Edge& edge, const Face& touching, const Face& face, int tries,
+                       double within) {
+        const geo::Surface& surface = *face.exactSurface;
+        const auto pointAt = [&](double share) {
+            return edge.exactCurve->evaluate(edge.curveStart +
+                                             (edge.curveEnd - edge.curveStart) * share);
+        };
+        const auto off = [&](double share) {
+            const Vec3 p = pointAt(share);
+            const math::Vec2 uv = surface.invert(p);
+            return (surface.evaluate(uv.x, uv.y) - p).length();
+        };
+        std::vector<double> dense;
+        for (int i = 0; i <= tries; ++i) dense.push_back(off(static_cast<double>(i) / tries));
+        // One that runs along the surface (another face of the edge's own cylinder) touches it
+        // nowhere in particular.
+        const auto near = std::count_if(dense.begin(), dense.end(),
+                                        [within](double away) { return away <= within; });
+        if (2 * near > tries) return false;
+        bool any = false;
+        for (std::size_t i = 1; i + 1 < dense.size(); ++i) {
+            if (dense[i] > dense[i - 1] || dense[i] > dense[i + 1]) continue;
+            const double share = lowest(off, (static_cast<double>(i) - 1.0) / tries,
+                                        (static_cast<double>(i) + 1.0) / tries);
+            const Vec3 p = pointAt(share);
+            if (off(share) > within || (p - edge.halfEdge->origin->point).length() <= within ||
+                (p - edge.halfEdge->next->origin->point).length() <= within) {
+                continue;
+            }
+            const double t = edge.curveStart + (edge.curveEnd - edge.curveStart) * share;
+            const auto [place, added] = addTouch(edge, t, p);
+            any = cutAlikeAlong(edge, place, p, touching, face) || added || any;
+        }
+        return any;
+    }
+
+    /// Where @p one and @p other touch along a straight line through @p p, on @p edge at @p place:
+    /// the edges that leave that line the same way elsewhere on it are cut alike from now on, as
+    /// those that leave one point of it are. The facets of the two then run along it in strips that
+    /// are as wide at both ends, and not across one another. False where none is new.
+    bool cutAlikeAlong(const Edge& edge, double place, const Vec3& p, const Face& one,
+                       const Face& other) {
+        const double within = 10.0 * tolerance_.linear;
+        const auto on = [&](const Face& face, const Vec3& at) {
+            const math::Vec2 uv = face.exactSurface->invert(at);
+            return (face.exactSurface->evaluate(uv.x, uv.y) - at).length() <= within;
+        };
+        std::vector<Branch> along;
+        for (const auto& branches : beside_) {
+            const Vec3 q = branches.front().edge->exactCurve->evaluate(branches.front().at);
+            const bool same = std::all_of(kAlongLine.begin(), kAlongLine.end(), [&](double share) {
+                const Vec3 between = p + (q - p) * share;
+                return on(one, between) && on(other, between);
+            });
+            if (same) along.insert(along.end(), branches.begin(), branches.end());
+        }
+        bool any = false;
+        for (const Branch& branch : along) {
+            for (const bool ahead : {true, false}) {
+                any = noteBeside({&edge, place, ahead}, branch) || any;
+            }
+        }
+        return any;
+    }
+
+    /// Finds the cusps of @p plan's face: edges of it that leave a corner the same way, whichever
+    /// loops they are of. Two loops that touch at a corner of both have a vertex each there. False
+    /// where it has none that is not known already.
+    bool findCusps(const FacePlan& plan) {
+        const Corners face = cornersOf(plan);
+        const double within = 10.0 * tolerance_.linear;
+        bool any = false;
+        for (std::size_t c = 0; c < face.corners.size(); ++c) {
+            std::vector<Branch> there = face.at.at(face.corners[c]);
+            for (std::size_t d = c + 1; d < face.corners.size(); ++d) {
+                if ((face.corners[d]->point - face.corners[c]->point).length() > within) continue;
+                const std::vector<Branch>& more = face.at.at(face.corners[d]);
+                there.insert(there.end(), more.begin(), more.end());
+            }
             for (std::size_t i = 0; i < there.size(); ++i) {
                 for (std::size_t j = i + 1; j < there.size(); ++j) {
                     any = noteBeside(there[i], there[j]) || any;
@@ -1711,7 +1869,8 @@ private:
     }
 
     /// Cuts @p branch, its edge into @p cut so far, abreast of @p points, another's, both from a
-    /// point they share (@p here of the one, @p from of the other, going @p step), as far as the
+    /// point they share (@p here of the one, @p from of the other, going @p step) or from two
+    /// points of a line that both leave the same way (cutAlikeAlong), as far as the
     /// two run closer than their chords sag: cut each at places of its own there, a chord of the
     /// one that spans several of the other's lies beyond some of them, however short both are.
     void cutBeside(const Branch& branch, Samples& cut, std::ptrdiff_t here,
@@ -1723,12 +1882,15 @@ private:
         const auto end = static_cast<std::ptrdiff_t>(cut.points.size()) - 1;
         const double start = cut.at[static_cast<std::size_t>(here)];
         const Vec3 shared = cut.points[static_cast<std::size_t>(here)];
+        const Vec3 apart = shared - points[static_cast<std::size_t>(from)];
+        const Vec3 shift = apart.length() > 20.0 * tolerance_.linear ? apart : Vec3();
         std::vector<double> at;
         std::vector<Vec3> to;
         const double way = (edge.curveEnd > edge.curveStart) == branch.ahead ? 1.0 : -1.0;
         for (std::ptrdiff_t k = from + step; k > 0 && k < last; k += step) {
-            const Vec3& p = points[static_cast<std::size_t>(k)];
-            const double chord = (p - points[static_cast<std::size_t>(k - step)]).length();
+            const Vec3& theirs = points[static_cast<std::size_t>(k)];
+            const Vec3 p = theirs + shift;
+            const double chord = (theirs - points[static_cast<std::size_t>(k - step)]).length();
             // Along the branch from the last one: the edge may be the leader's own, further on.
             double t = at.empty() ? start : at.back();
             const double speed = edge.exactCurve->derivatives(t).d1.length();
@@ -2153,6 +2315,7 @@ private:
         for (const Wire* w : face.innerLoops) f.holes.push_back(polygon(w));
         f.topoId = face.topoId;
         f.alsoNamed = face.alsoNamed;
+        f.facetOf = &face;
         if (!plan.asItIs) plan.problem = crossingIn(face, f);
         faces_.push_back(std::move(f));
     }
@@ -2185,9 +2348,22 @@ private:
         return outlineProblem(loops);
     }
 
-    /// The face's surface over a box of its (u, v), as NURBS: what each facet of it records.
+    /// The face's surface over a box of its (u, v), as NURBS: what each facet of it records. The
+    /// box is held to the surface's own range, and to once round it: a face that goes all the way
+    /// round has two ends a rounding error more than a period apart where each was found by itself.
     std::shared_ptr<geo::NurbsSurface> idealOf(const Face& face, double u0, double u1, double v0,
                                                double v1, bool& made) {
+        const auto within = [](double& lo, double& hi, const geo::Interval& range, double period) {
+            if (period > 0.0) {
+                hi = std::min(hi, lo + period);
+            } else {
+                lo = std::max(lo, range.min);
+                hi = std::min(hi, range.max);
+            }
+        };
+        const geo::Surface& s = *face.exactSurface;
+        within(u0, u1, s.uRange(), topo::uPeriod(s));
+        within(v0, v1, s.vRange(), topo::vPeriod(s));
         try {
             made = true;
             return face.exactSurface->toNurbs(u0, u1, v0, v1);
@@ -2211,6 +2387,7 @@ private:
                 f.alsoNamed = face.alsoNamed;
             }
             f.analyticSurface = ideal;
+            f.facetOf = &face;
             faces_.push_back(std::move(f));
         }
     }
@@ -2310,23 +2487,8 @@ private:
                              std::to_string(resolution.mostFacetsPerFace) + " a face may be");
             return false;
         }
-        // Its box, within the surface's own range and no more than once round it.
-        const auto within = [](double& lo, double& hi, const geo::Interval& range, double period) {
-            if (period > 0.0) {
-                hi = std::min(hi, lo + period);
-            } else {
-                lo = std::max(lo, range.min);
-                hi = std::min(hi, range.max);
-            }
-        };
-        double u0 = outline.u0;
-        double u1 = outline.u1;
-        double v0 = outline.v0;
-        double v1 = outline.v1;
-        within(u0, u1, s.uRange(), topo::uPeriod(s));
-        within(v0, v1, s.vRange(), topo::vPeriod(s));
         bool made = false;
-        const auto ideal = idealOf(face, u0, u1, v0, v1, made);
+        const auto ideal = idealOf(face, outline.u0, outline.u1, outline.v0, outline.v1, made);
         if (!made) return false;
         std::vector<std::vector<Vec3>> facets;
         facets.reserve(cut.facets.size());
@@ -2592,8 +2754,9 @@ private:
     /// The faces to cut finer where the facets sewn pass through one another, as those either side
     /// of a wall thinner than their chords are deep can: the ones whose facets run inside the
     /// material there, as a round rim's do. The others', a bore's beside it, are on the wall's
-    /// other side already, and nearer to it the finer they are.
-    std::vector<FacePlan*> crossing() {
+    /// other side already, and nearer to it the finer they are. @p touches where one of their edges
+    /// touches another of them: it is cut there from now on, which may be all it takes.
+    std::vector<FacePlan*> crossing(bool& touches) {
         const double tol = std::max(topo::GeometryValidator::kDefaultTol, 1e-9 * size_);
         std::unordered_map<std::string, FacePlan*> named;
         for (FacePlan& plan : plans_) {
@@ -2620,9 +2783,18 @@ private:
             const double depth = (face.exactSurface->evaluate(at.x, at.y) - middle).dot(out);
             if (depth > tolerance_.linear) inside.insert(found->second);
         }
+        touches = findEdgesOnFaces(any);
+        std::set<FacePlan*>& through = inside.empty() ? any : inside;
+        // A flat face whose loops run along one another crosses nothing, and is no polygon either.
+        std::unordered_set<std::string> along;
+        for (const Face* facet : topo::GeometryValidator::selfCrossingFaces(*result_.solid, tol)) {
+            along.insert(logicalFace(facet->topoId.tag()));
+        }
         std::vector<FacePlan*> out;
         for (FacePlan& plan : plans_) {
-            if ((inside.empty() ? any : inside).count(&plan) != 0) out.push_back(&plan);
+            if (through.count(&plan) != 0 || along.count(plan.face->topoId.tag()) != 0) {
+                out.push_back(&plan);
+            }
         }
         return out;
     }
@@ -2715,9 +2887,10 @@ private:
     std::unordered_map<const Edge*, int> halvings_;
     /// Where an edge touches a seam of a face it bounds, and that seam it (findTouches).
     std::unordered_map<const Edge*, std::vector<std::pair<double, Vec3>>> touches_;
-    std::vector<Vec3> places_;                 ///< of all of touches_
-    std::vector<std::vector<Branch>> beside_;  ///< each those that leave one point the same way
-    bool again_ = false;                       ///< a seam has points since the edges were cut
+    std::vector<Vec3> places_;  ///< of all of touches_
+    /// Each those that leave one point, or one line two faces touch along, the same way.
+    std::vector<std::vector<Branch>> beside_;
+    bool again_ = false;  ///< a seam has points since the edges were cut
     std::unordered_map<const Edge*, Samples> samples_;
     std::map<std::pair<Key, Key>, ChordOf> chordOf_;
     std::vector<SolidSewer::InputFace> faces_;
