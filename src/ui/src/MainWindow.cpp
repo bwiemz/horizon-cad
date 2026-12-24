@@ -1608,9 +1608,8 @@ void MainWindow::rebuildScene() {
         if (m_document->solid()) {
             DocTab* tab = activeTab();
             if (tab != nullptr && tab->document != m_document) tab = nullptr;
-            // An imported part's exact counterpart is drawn with the mesh its
-            // build made, as it is; any other part's faceted solid, meshed
-            // here once a build.
+            // An exact part is drawn with the mesh its build made, as it is;
+            // any other part's faceted solid is meshed here once a build.
             std::shared_ptr<const geo::MeshData> mesh = m_document->exactMesh();
             const bool meshed =
                 tab != nullptr && tab->mesh && tab->meshBuild == m_document->builds();

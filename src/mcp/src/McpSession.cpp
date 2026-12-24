@@ -528,7 +528,8 @@ ai::ToolResult McpSession::exportAssembly(const std::string& path, const std::st
         return ai::ToolResult::error(
             "Export an assembly to .step, .stp, .stl, .3mf or .glb (given: " + extension + ").");
     }
-    // One mesh of every component, placed: their parts read whole.
+    // One mesh of every component, placed: their parts read whole, each its
+    // exact one where it has one, as a part's own export is.
     const std::string dir = m_assembly->filePath().empty()
                                 ? std::string()
                                 : fs::path(m_assembly->filePath()).parent_path().string();
@@ -538,8 +539,7 @@ ai::ToolResult McpSession::exportAssembly(const std::string& path, const std::st
         }
     }
     std::vector<uint64_t> missing;
-    const auto solid = m_assembly->drawingSolid(
-        [](const doc::ComponentInstance& comp) { return comp.ownSolid(); }, &missing);
+    const auto solid = m_assembly->placedParts(&missing);
     if (!solid) {
         return ai::ToolResult::error(
             "None of the assembly's parts can be read: there is "
@@ -555,13 +555,9 @@ ai::ToolResult McpSession::exportAssembly(const std::string& path, const std::st
         // that touch keep their own corners, and each stays a closed surface.
         std::vector<std::unique_ptr<topo::Solid>> placed;
         for (const auto& comp : m_assembly->components()) {
-            if (comp.suppressed || comp.ownSolid() == nullptr) continue;
-            const uint64_t id = comp.id;
-            auto one = m_assembly->drawingSolid(
-                [id](const doc::ComponentInstance& c) -> const topo::Solid* {
-                    return c.id == id ? c.ownSolid() : nullptr;
-                });
-            if (one) placed.push_back(std::move(one));
+            if (auto one = m_assembly->placedParts(nullptr, comp.id)) {
+                placed.push_back(std::move(one));
+            }
         }
         std::vector<const topo::Solid*> solids;
         solids.reserve(placed.size());

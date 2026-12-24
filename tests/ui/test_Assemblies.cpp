@@ -219,9 +219,7 @@ hz::doc::Document* openPartOf(MainWindow& w, uint64_t id) {
 }
 
 /// Makes a box part's block @p depth deep, as an edit in its tab does: its tree marked changed, so
-/// a build of it as it was (its tab's, on a worker, begun as the tab opened it: a part made of
-/// primitives has an exact part, which a build for its components alone left out) is not applied
-/// over it.
+/// a build of it as it was (its tab's, on a worker) is not applied over it.
 void deepen(hz::doc::Document& part, double depth) {
     ASSERT_GT(part.featureTree().featureCount(), 0u);
     ASSERT_TRUE(part.featureTree().feature(0)->setParameter("depth", depth));
@@ -1334,7 +1332,7 @@ TEST(AssembliesTest, WhatAnOldComponentsPartLeftOutIsSaidWithItsNameAndTheAssemb
         << tabs->tabText(tabs->currentIndex()).toStdString();
 }
 
-// Stage 3 (Task 12): an assembly saved before format 32 whose mate names a face its part, migrated
+// Stage 3 (Task 12): an assembly saved before format 33 whose mate names a face its part, migrated
 // as it is read (built exactly, its features named Stable), no longer has. Opened, it says so in
 // its report. It keeps the mate, and saving over its file loses nothing, so it is not read in part
 // (Ruling 52; re-baselined: it was read in part, its tab "(incomplete)"). What reading its part, to

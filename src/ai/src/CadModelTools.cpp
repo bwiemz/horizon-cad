@@ -317,14 +317,9 @@ ToolResult addPrimitive(const CadContext& context, const json& in) {
 
 std::vector<topo::TopologyID> edgeIds(const CadContext& context, const json& in) {
     const topo::Solid& solid = solidOf(context);
-    std::set<std::string> known;
-    for (const auto& edge : solid.edges()) {
-        if (edge.alive && edge.topoId.isValid())
-            known.insert(model::logicalEdge(edge.topoId.tag()));
-    }
     std::vector<topo::TopologyID> ids;
     for (const auto& name : strings(in, "edges")) {
-        if (!known.count(name)) {
+        if (model::findEdges(solid, name).empty()) {
             throw ArgError("there is no edge \"" + name + "\"; use ids from list_edges");
         }
         ids.push_back(topo::TopologyID::fromTag(name));
@@ -351,13 +346,8 @@ ToolResult shell(const CadContext& context, const json& in) {
     const double thickness = positive(in, "thickness");
     std::vector<topo::TopologyID> ids;
     if (has(in, "remove_faces")) {
-        std::set<std::string> known;
-        for (const auto& face : solid.faces()) {
-            if (face.alive && face.topoId.isValid())
-                known.insert(model::logicalFace(face.topoId.tag()));
-        }
         for (const auto& name : strings(in, "remove_faces")) {
-            if (!known.count(name)) {
+            if (model::findFace(solid, name) == nullptr) {
                 throw ArgError("there is no face \"" + name + "\"; use ids from list_faces");
             }
             ids.push_back(topo::TopologyID::fromTag(name));

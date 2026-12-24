@@ -1,3 +1,6 @@
+// Format 33 (stage 5, Task 15): a part of format 32 or older has its Booleans done exactly on its
+// first build, which reads each name it kept from when they were done on facets as the part has it
+// now, and says which it cannot.
 // Format 32 (stage 3, Task 11): a part of format 31 or older is migrated on open and says what
 // changed. Its features named the old ways become Stable, and each reference that can no longer
 // mean what it meant is dropped and reported (so the part is read in part); a curve drawn with few
@@ -20,6 +23,7 @@
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
+#include "horizon/document/FormerNames.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -167,9 +171,12 @@ TEST(Migration, AStablePartCarriesItsFacetNames) {
 // fillet or chamfer saved before format 32 on master's first chord of a sphere's meridian, a
 // torus's equator or its tube's circle, or a turned half disc's meridian, so stays on that one
 // chord, as on master, and is not widened to the whole seam (Ruling 40): its part opens with
-// nothing left out, and builds as the same blend on the chord at master's place does. (A blend on
-// one chord of a smooth grid builds on neither: its ends are no box's corners. Master failed so,
-// and the part still does; the whole seam failed otherwise, "a chain of fillets across corners".)
+// nothing left out, and builds as the same blend on the chord at master's place does. A seam's
+// number is that of the default fineness now, whatever its feature's (stage 5, Task 11), so where
+// master's was another the first build reads it as what that chord is called now (Task 15). (A
+// blend on one chord of a smooth grid builds on neither: its ends are no box's corners. Master
+// failed so, and the part still does; the whole seam failed otherwise, "a chain of fillets across
+// corners".)
 TEST(Migration, ABlendOnASeamsFirstChordStaysOnThatChord) {
     struct Case {
         const char* what;
@@ -212,7 +219,7 @@ TEST(Migration, ABlendOnASeamsFirstChordStaysOnThatChord) {
         Document doc;
         doc.setType(DocumentType::Part);
         doc.featureTree().addFeature(c.base(doc));
-        const std::string baseText = asFormat(doc, 32);
+        const std::string baseText = asFormat(doc, 33);
         std::string named = doc.featureTree().feature(0)->featureID() + c.named;
         const std::size_t mark = named.find("{arc}");
         if (mark != std::string::npos) named.replace(mark, 5, entity(*doc.sketches().front(), 0));
@@ -225,20 +232,25 @@ TEST(Migration, ABlendOnASeamsFirstChordStaysOnThatChord) {
         const std::string blendID = saved->featureID();
         doc.featureTree().addFeature(std::move(saved));
 
-        // Today's part: master's name is on the one chord at master's place, and the blend on it.
+        // Today's part: the one chord at master's place, by its name now, and the blend on it.
         Opened now = openText(baseText);
         ASSERT_TRUE(now.doc->rebuildModel()) << now.doc->lastBuildMessage();
         std::string atPlace;
-        int chords = 0;
         for (const auto& e : now.doc->solid()->edges()) {
             if (!e.alive || e.halfEdge == nullptr || e.halfEdge->twin == nullptr) continue;
-            if (hz::model::logicalEdge(e.topoId.tag()) == named) ++chords;
             const Vec3 middle = (e.halfEdge->origin->point + e.halfEdge->twin->origin->point) * 0.5;
             if ((middle - c.at).length() < 1e-9) atPlace = e.topoId.tag();
         }
         ASSERT_FALSE(atPlace.empty()) << "no chord at master's place";
-        EXPECT_GT(chords, 1) << "the seam has several chords";
-        EXPECT_EQ(atPlace, named) << "master's name, kept on its chord";
+        const auto edges = now.doc->solid()->edges();
+        EXPECT_GT(std::count_if(edges.begin(), edges.end(),
+                                [&atPlace](const auto& e) {
+                                    return hz::model::logicalEdge(e.topoId.tag()) == atPlace;
+                                }),
+                  1)
+            << "the seam has several chords";
+        EXPECT_EQ(hz::model::logicalEdge(atPlace), atPlace)
+            << "the seam's name, on its first chord";
         auto onTheChord = blend(atPlace);
         onTheChord->restoreFeatureID(blendID);
         now.doc->featureTree().addFeature(std::move(onTheChord));
@@ -250,8 +262,9 @@ TEST(Migration, ABlendOnASeamsFirstChordStaysOnThatChord) {
         EXPECT_FALSE(opened.doc->readInPart());
         const auto refs = opened.doc->featureTree().feature(1)->storedReferences();
         ASSERT_EQ(refs.size(), 1u);
-        EXPECT_EQ(refs.front().name, named) << "kept as it was";
+        EXPECT_EQ(refs.front().name, named) << "kept as it was, until it is built";
         EXPECT_EQ(opened.doc->rebuildModel(), chordBuilt);
+        EXPECT_EQ(opened.doc->featureTree().feature(1)->storedReferences().front().name, atPlace);
         EXPECT_EQ(opened.doc->lastBuildMessage(), chordSaid)
             << "the blend is on that one chord, not on every chord of the seam";
         if (chordBuilt && opened.doc->solid() != nullptr && now.doc->solid() != nullptr) {
@@ -320,13 +333,13 @@ TEST(Migration, ASixSidedCylinderIsNowRound) {
     EXPECT_NEAR(volumeOf(*opened.doc->exactSolid()), volume, volume * 1e-9);
 }
 
-TEST(Migration, SavedPartsAreVersion32) {
+TEST(Migration, SavedPartsAreVersion33) {
     Document doc;
     doc.setType(DocumentType::Part);
     doc.featureTree().addFeature(PrimitiveFeature::makeBox(1, 2, 3));
-    EXPECT_EQ(json::parse(NativeFormat::documentToJson(doc, false)).at("version").get<int>(), 32);
+    EXPECT_EQ(json::parse(NativeFormat::documentToJson(doc, false)).at("version").get<int>(), 33);
 
-    // An old part opened and saved again is a format 32 part, its features Stable.
+    // An old part opened and saved again is a format 33 part, its features Stable.
     auto old = PrimitiveFeature::makeBox(1, 2, 3);
     old->setNaming(NamingScheme::FromGeometry);
     Document older;
@@ -334,7 +347,7 @@ TEST(Migration, SavedPartsAreVersion32) {
     older.featureTree().addFeature(std::move(old));
     Opened opened = openText(asFormat(older, 25));
     const json saved = json::parse(NativeFormat::documentToJson(*opened.doc, false));
-    EXPECT_EQ(saved.at("version").get<int>(), 32);
+    EXPECT_EQ(saved.at("version").get<int>(), 33);
     EXPECT_EQ(saved.at("featureTree").at(0).value("naming", 1), 3);
 
     // And an assembly, whose mates a later step checks (Task 12).
@@ -343,7 +356,7 @@ TEST(Migration, SavedPartsAreVersion32) {
     component.name = "base";
     component.partPath = "base.hzpart";
     assembly.addComponent(component);
-    EXPECT_EQ(json::parse(NativeFormat::assemblyToJson(assembly, "")).at("version").get<int>(), 32);
+    EXPECT_EQ(json::parse(NativeFormat::assemblyToJson(assembly, "")).at("version").get<int>(), 33);
 }
 
 // An assembly saved before format 32 still opens.
@@ -364,8 +377,9 @@ TEST(Migration, AnAssemblyOfFormat31StillOpens) {
     EXPECT_TRUE(report.empty()) << joined(report.skipped);
 }
 
-// The mesh a part file keeps for an assembly to draw it without building it: one of format 31 or
-// older is master's facets, not the exact part this build makes, and is not read.
+// The mesh a part file keeps for an assembly to draw it without building it: one of format 32 or
+// older is of a part whose Booleans were done on facets, not of the exact part this build makes,
+// and is not read.
 TEST(Migration, AStaleCacheIsDropped) {
     Document doc;
     doc.setType(DocumentType::Part);
@@ -373,13 +387,15 @@ TEST(Migration, AStaleCacheIsDropped) {
     ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
     const auto path = tempPath("hz_test_migration_cache.hzpart");
     ASSERT_TRUE(NativeFormat::save(path.string(), doc));
-    ASSERT_NE(NativeFormat::loadPartMesh(path.string()), nullptr) << "format 32's is read";
+    ASSERT_NE(NativeFormat::loadPartMesh(path.string()), nullptr) << "format 33's is read";
 
     json root = json::parse(readText(path));
     ASSERT_TRUE(root.contains("tessellationCache"));
-    root["version"] = 31;
-    std::ofstream(path, std::ios::binary | std::ios::trunc) << root.dump();
-    EXPECT_EQ(NativeFormat::loadPartMesh(path.string()), nullptr) << "format 31's is not";
+    for (const int older : {32, 31}) {
+        root["version"] = older;
+        std::ofstream(path, std::ios::binary | std::ios::trunc) << root.dump();
+        EXPECT_EQ(NativeFormat::loadPartMesh(path.string()), nullptr) << older << "'s is not";
+    }
 
     // The part itself still opens, and builds.
     Document reopened;
@@ -389,9 +405,9 @@ TEST(Migration, AStaleCacheIsDropped) {
     std::filesystem::remove(path);
 }
 
-// A part of format 32 is not migrated: what it holds is as this build wrote it (a scheme set by
+// A part of format 33 is not migrated: what it holds is as this build wrote it (a scheme set by
 // code or a test stays as it was set).
-TEST(Migration, APartOfFormat32IsNotMigrated) {
+TEST(Migration, AFileOfFormat33IsNotMigrated) {
     Document doc;
     doc.setType(DocumentType::Part);
     auto cylinder = PrimitiveFeature::makeCylinder(2.0, 5.0);
@@ -403,7 +419,15 @@ TEST(Migration, APartOfFormat32IsNotMigrated) {
 
     Opened opened = openText(NativeFormat::documentToJson(doc, false));
     EXPECT_TRUE(opened.report.empty()) << joined(opened.report.skipped);
+    EXPECT_FALSE(opened.doc->migrated());
     EXPECT_EQ(opened.doc->featureTree().feature(0)->naming(), NamingScheme::Positional);
+    EXPECT_FALSE(opened.doc->featureTree().feature(1)->formerNames());
+
+    // One of the next format is refused, as a build of format 32 refuses this one's.
+    Document newer;
+    std::string error;
+    EXPECT_FALSE(NativeFormat::documentFromJson(asFormat(doc, 34), newer, &error));
+    EXPECT_NE(error.find("newer version"), std::string::npos) << error;
 }
 
 // A sketch on a face of a feature named the old way stops following it, and an edge projected
@@ -734,8 +758,8 @@ TEST(Migration, ACoarseFeatureIsSaidToBeRoundNow) {
 // Task 12: a migrated part is marked so (Document::migrated), and its first exact build that fails
 // (a fillet on an edge its migration kept as it was, which the exact build does not have) is left
 // out of it, "after the exact rebuild: <why>", once: a cancelled build is no first build, and a
-// later one says nothing more. A copy of it, as a rebuild on a worker makes one (format 32), is not
-// migrated, so its build applied to the part is the part's; a part of format 32 that fails is not
+// later one says nothing more. A copy of it, as a rebuild on a worker makes one (format 33), is not
+// migrated, so its build applied to the part is the part's; a part of format 33 that fails is not
 // read in part.
 TEST(Migration, AMigratedPartsFirstBuildThatFailsIsLeftOutOnce) {
     Document doc;
@@ -760,7 +784,7 @@ TEST(Migration, AMigratedPartsFirstBuildThatFailsIsLeftOutOnce) {
     ASSERT_TRUE(
         NativeFormat::documentFromJson(NativeFormat::documentToJson(part, false), copy, &error))
         << error;
-    EXPECT_FALSE(copy.migrated()) << "a copy is of format 32";
+    EXPECT_FALSE(copy.migrated()) << "a copy is of format 33";
     EXPECT_FALSE(copy.firstBuildPending());
 
     BuildResult cancelled;
@@ -780,8 +804,8 @@ TEST(Migration, AMigratedPartsFirstBuildThatFailsIsLeftOutOnce) {
     EXPECT_FALSE(part.rebuildModel());
     EXPECT_EQ(part.leftOut(), std::vector<std::string>{failure}) << "said once";
 
-    // Of format 32: its build fails as any does, and nothing is left out.
-    Opened current = openText(asFormat(doc, 32));
+    // Of format 33: its build fails as any does, and nothing is left out.
+    Opened current = openText(asFormat(doc, 33));
     EXPECT_FALSE(current.doc->migrated());
     EXPECT_FALSE(current.doc->rebuildModel());
     EXPECT_FALSE(current.doc->readInPart());
@@ -795,4 +819,395 @@ TEST(Migration, AMigratedPartsFirstBuildThatFailsIsLeftOutOnce) {
     Opened builds = openText(asFormat(plain, 31));
     EXPECT_TRUE(builds.doc->rebuildModel()) << builds.doc->lastBuildMessage();
     EXPECT_FALSE(builds.doc->readInPart());
+}
+
+// ---------------------------------------------------------------------------
+// Format 33 (stage 5, Task 15): names kept from when Booleans were done on facets
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// A box of @p size with a corner at @p at, `id`.
+std::unique_ptr<PrimitiveFeature> boxAt(const std::string& id, const Vec3& size, const Vec3& at,
+                                        BodyOperation operation = BodyOperation::NewBody) {
+    auto box = PrimitiveFeature::makeBox(size.x, size.y, size.z);
+    box->restoreFeatureID(id);
+    EXPECT_TRUE(box->setVector("basePoint", at));
+    box->setOperation(operation);
+    return box;
+}
+
+/// A cylinder of radius @p r and height @p h standing on @p at, 8 facets round, `id`.
+std::unique_ptr<PrimitiveFeature> cylinderAt(const std::string& id, double r, double h,
+                                             const Vec3& at, BodyOperation operation) {
+    auto cylinder = PrimitiveFeature::makeCylinder(r, h);
+    cylinder->restoreFeatureID(id);
+    EXPECT_TRUE(cylinder->setParameter("segments", 8));
+    EXPECT_TRUE(cylinder->setVector("basePoint", at));
+    cylinder->setOperation(operation);
+    return cylinder;
+}
+
+std::unique_ptr<FilletFeature> filletOf(const std::vector<std::string>& edges, double radius) {
+    std::vector<TopologyID> ids;
+    for (const auto& edge : edges) ids.push_back(TopologyID::fromTag(edge));
+    return std::make_unique<FilletFeature>(ids, radius);
+}
+
+/// A plate 40 by 20 by 5 with a groove 4 wide and 2 deep across the middle of its top: `plate` and
+/// `groove`.
+void addGroovedPlate(Document& doc) {
+    doc.setType(DocumentType::Part);
+    doc.featureTree().addFeature(boxAt("plate", Vec3(40, 20, 5), Vec3(0, 0, 0)));
+    doc.featureTree().addFeature(
+        boxAt("groove", Vec3(4, 30, 3), Vec3(18, -5, 3), BodyOperation::Cut));
+}
+
+/// The same plate with a hole of radius 3 through it, at (10, 10), instead: `plate` and `drill`.
+void addDrilledPlate(Document& doc) {
+    doc.setType(DocumentType::Part);
+    doc.featureTree().addFeature(boxAt("plate", Vec3(40, 20, 5), Vec3(0, 0, 0)));
+    doc.featureTree().addFeature(cylinderAt("drill", 3, 10, Vec3(10, 10, -1), BodyOperation::Cut));
+}
+
+/// What feature @p index of @p doc keeps now.
+std::vector<std::string> kept(const Document& doc, std::size_t index) {
+    std::vector<std::string> names;
+    for (const auto& reference : doc.featureTree().feature(index)->storedReferences()) {
+        names.push_back(reference.name);
+    }
+    return names;
+}
+
+/// The middle of the edge of @p doc's part named @p name.
+Vec3 middleOf(const Document& doc, const std::string& name) {
+    const auto edges = hz::model::findEdges(*doc.solid(), name);
+    EXPECT_EQ(edges.size(), 1u) << name;
+    if (edges.empty()) return {};
+    const auto* h = edges.front()->halfEdge;
+    return (h->origin->point + h->twin->origin->point) * 0.5;
+}
+
+}  // namespace
+
+// Review Focus 5: the pieces of the grooved plate's top are numbered the other way round now (the
+// Boolean on facets called the right one 0, the exact one the left), so each name of one finds the
+// other. What is known by such a name is lost, and said; what lies on the top whichever piece it
+// names (a hole's plane) is kept; and the groove's own edge, the only one between the top and that
+// wall, is kept by its name now.
+TEST(Migration, APieceNeverMovesToAnother) {
+    for (const int version : {31, 32}) {
+        SCOPED_TRACE(version);
+        Document doc;
+        addGroovedPlate(doc);
+        const std::string right = "plate/edge:front|top/piece:0";  // x from 22 to 40, then
+        const std::string rim = "edge:groove/right|plate/top/piece:0";
+        doc.featureTree().addFeature(filletOf({right, "plate/edge:back|bottom"}, 0.5));
+        doc.featureTree().addFeature(std::make_unique<ChamferFeature>(
+            std::vector<TopologyID>{TopologyID::fromTag(rim)}, 0.25));
+        doc.featureTree().addFeature(HoleFeature::make("plate/top/piece:0", Vec3(31, 10, 5), 2, 2));
+        doc.featureTree().addFeature(std::make_unique<ShellFeature>(
+            0.5, std::vector<TopologyID>{TopologyID::fromTag("plate/top/piece:0")}));
+        doc.featureTree().feature(5)->setSuppressed(true);
+
+        Opened opened = openText(asFormat(doc, version));
+        Document& part = *opened.doc;
+        EXPECT_TRUE(opened.report.skipped.empty()) << "nothing is known until it is built";
+        EXPECT_TRUE(part.featureTree().feature(2)->formerNames());
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        const std::string lost = notCarried("feature 3 (Fillet)", right, "an edge it rounds",
+                                            "the pieces are numbered anew");
+        EXPECT_EQ(part.leftOut(), std::vector<std::string>{lost}) << joined(part.leftOut());
+        EXPECT_TRUE(part.readInPart());
+        EXPECT_EQ(kept(part, 2), std::vector<std::string>{"plate/edge:back|bottom"});
+        EXPECT_EQ(kept(part, 3), std::vector<std::string>{"edge:groove/right|plate/top/piece:1"});
+        EXPECT_EQ(kept(part, 4), std::vector<std::string>{"plate/top"}) << "the plane of any piece";
+        EXPECT_FALSE(part.featureTree().feature(4)->formerNames());
+
+        // The shell, suppressed, has not been built: its face is read when it is.
+        EXPECT_TRUE(part.featureTree().feature(5)->formerNames());
+        EXPECT_EQ(kept(part, 5), std::vector<std::string>{"plate/top/piece:0"});
+        part.featureTree().feature(5)->setSuppressed(false);
+        part.featureTree().markChanged();
+        part.rebuildModel();
+        EXPECT_TRUE(kept(part, 5).empty());
+        ASSERT_EQ(part.leftOut().size(), 2u) << joined(part.leftOut());
+        EXPECT_EQ(part.leftOut().back(),
+                  notCarried("feature 6 (Shell)", "plate/top/piece:0", "a face it removes",
+                             "the pieces are numbered anew"));
+    }
+}
+
+// The same for the edges of a plate drilled through: the Boolean on facets cut its top and bottom
+// in two at the hole, and their edges with them; each is one again, and a name of a piece is the
+// whole one's. The two pieces of one edge a fillet had are one.
+TEST(Migration, APieceOfWhatIsOneNowIsTheWhole) {
+    for (const int version : {31, 32}) {
+        SCOPED_TRACE(version);
+        Document doc;
+        addDrilledPlate(doc);
+        doc.featureTree().addFeature(
+            filletOf({"plate/edge:left|top/piece:1", "plate/edge:left|top/piece:0"}, 0.5));
+        doc.featureTree().addFeature(std::make_unique<ShellFeature>(
+            0.5, std::vector<TopologyID>{TopologyID::fromTag("plate/bottom/piece:1")}));
+        doc.featureTree().feature(3)->setSuppressed(true);
+
+        Opened opened = openText(asFormat(doc, version));
+        Document& part = *opened.doc;
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        EXPECT_TRUE(part.leftOut().empty()) << joined(part.leftOut());
+        EXPECT_EQ(kept(part, 2), std::vector<std::string>{"plate/edge:left|top"});
+        // Rounded once, all along: a plate of today with the fillet on the whole edge.
+        Document now;
+        addDrilledPlate(now);
+        now.featureTree().addFeature(filletOf({"plate/edge:left|top"}, 0.5));
+        ASSERT_TRUE(now.rebuildModel()) << now.lastBuildMessage();
+        EXPECT_NEAR(volumeOf(*part.solid()), volumeOf(*now.solid()), 1e-9);
+
+        part.featureTree().feature(3)->setSuppressed(false);
+        part.featureTree().markChanged();
+        part.rebuildModel();
+        EXPECT_EQ(kept(part, 3), std::vector<std::string>{"plate/bottom"});
+        EXPECT_FALSE(part.featureTree().feature(3)->formerNames());
+    }
+}
+
+// The lines inside a round face, and its rim's chords, were numbered over the whole part by each
+// Boolean on facets, near the cut or not: after one they are lost. A facet's number was its own, so
+// one the cut left is the facet it was, and is kept; one it cut is not.
+TEST(Migration, AFacetIsKeptWhileItIsThereAndAChordOrASeamOfACutPartIsLost) {
+    for (const int version : {31, 32}) {
+        SCOPED_TRACE(version);
+        Document doc;
+        doc.setType(DocumentType::Part);
+        doc.featureTree().addFeature(
+            cylinderAt("post", 5, 10, Vec3(0, 0, 0), BodyOperation::NewBody));
+        doc.featureTree().addFeature(
+            boxAt("slot", Vec3(20, 2, 2), Vec3(0, -1, 4), BodyOperation::Cut));
+        doc.featureTree().addFeature(filletOf(
+            {"post/side/seam:4", "post/edge:side|top/chord:2", "slot/edge:back|left"}, 0.1));
+        doc.featureTree().addFeature(std::make_unique<ShellFeature>(
+            0.5, std::vector<TopologyID>{TopologyID::fromTag("post/side/facet:3"),
+                                         TopologyID::fromTag("post/side/facet:0")}));
+
+        Opened opened = openText(asFormat(doc, version));
+        Document& part = *opened.doc;
+        part.rebuildModel();
+        const std::vector<std::string> lost = {
+            notCarried("feature 3 (Fillet)", "post/side/seam:4", "an edge it rounds",
+                       "its chords and seams are numbered anew"),
+            notCarried("feature 3 (Fillet)", "post/edge:side|top/chord:2", "an edge it rounds",
+                       "its chords and seams are numbered anew"),
+            notCarried("feature 4 (Shell)", "post/side/facet:0", "a face it removes",
+                       "its facets are cut anew")};
+        const auto& said = part.leftOut();
+        ASSERT_GE(said.size(), lost.size()) << joined(said);
+        EXPECT_TRUE(std::equal(lost.begin(), lost.end(), said.begin())) << joined(said);
+        EXPECT_EQ(kept(part, 2), std::vector<std::string>{"slot/edge:back|left"});
+        EXPECT_EQ(kept(part, 3), std::vector<std::string>{"post/side/facet:3"});
+    }
+}
+
+// A cut that misses the part numbers nothing anew, nor does a body of its own beside it: every name
+// is what it was.
+TEST(Migration, APartNoBooleanHasMetKeepsEveryName) {
+    for (const int version : {31, 32}) {
+        SCOPED_TRACE(version);
+        Document doc;
+        doc.setType(DocumentType::Part);
+        auto post = PrimitiveFeature::makeCylinder(5, 10);
+        post->restoreFeatureID("post");
+        doc.featureTree().addFeature(std::move(post));
+        doc.featureTree().addFeature(
+            boxAt("miss", Vec3(2, 2, 2), Vec3(20, 20, 0), BodyOperation::Cut));
+        doc.featureTree().addFeature(boxAt("beside", Vec3(2, 2, 2), Vec3(30, 0, 0)));
+        const std::vector<std::string> edges = {"post/edge:side|top/chord:4",
+                                                "beside/edge:back|top"};
+        doc.featureTree().addFeature(filletOf(edges, 0.1));
+
+        Opened opened = openText(asFormat(doc, version));
+        opened.doc->rebuildModel();
+        EXPECT_EQ(kept(*opened.doc, 3), edges);
+        EXPECT_FALSE(opened.doc->featureTree().feature(3)->formerNames());
+        for (const auto& line : opened.doc->leftOut()) {
+            EXPECT_EQ(line.find("is not carried over"), std::string::npos) << line;
+        }
+    }
+}
+
+// The build that reads the names is a copy's, on a worker: what it read goes to the part, once,
+// with what it lost; and a part saved before its first build, or with features no build has got to,
+// keeps those names marked as old ones, to be read when it is.
+TEST(Migration, NamesNotYetReadAreKeptAsOldOnes) {
+    Document doc;
+    addGroovedPlate(doc);
+    const std::string lost = "plate/edge:front|top/piece:0";
+    doc.featureTree().addFeature(filletOf({lost, "plate/edge:back|bottom"}, 0.5));
+    auto guide = std::make_shared<hz::draft::DraftLine>(Vec2(0, 0), Vec2(10, 0));
+    guide->setConstruction(true);
+    guide->setSourceEdge("plate/edge:left|top/piece:1");
+    auto unused = std::make_shared<Sketch>();
+    unused->setName("Notes");
+    unused->setFace("plate/top/piece:1");
+    unused->addEntity(guide);
+    doc.addSketch(unused);
+
+    Opened opened = openText(asFormat(doc, 32));
+    Document& part = *opened.doc;
+    const auto copyOf = [](const Document& from) {
+        auto copy = std::make_unique<Document>();
+        std::string error;
+        EXPECT_TRUE(NativeFormat::documentFromJson(NativeFormat::documentToJson(from, false), *copy,
+                                                   &error))
+            << error;
+        return copy;
+    };
+    const auto copy = copyOf(part);
+    EXPECT_FALSE(copy->migrated());
+    EXPECT_TRUE(copy->featureTree().feature(2)->formerNames()) << "saved as an old name still";
+    EXPECT_TRUE(copy->sketches().front()->formerNames());
+
+    const std::string line =
+        notCarried("feature 3 (Fillet)", lost, "an edge it rounds", "the pieces are numbered anew");
+    ASSERT_TRUE(part.applyBuild(copy->buildWithDiagnostics())) << part.lastBuildMessage();
+    EXPECT_EQ(part.leftOut(), std::vector<std::string>{line});
+    EXPECT_EQ(kept(part, 2), std::vector<std::string>{"plate/edge:back|bottom"});
+    EXPECT_FALSE(part.featureTree().feature(2)->formerNames());
+    const Sketch& sketch = *part.sketches().front();
+    EXPECT_EQ(sketch.face(), "plate/top");
+    EXPECT_EQ(sketch.entities().front()->sourceEdge(), "plate/edge:left|top");
+    EXPECT_FALSE(sketch.formerNames());
+
+    // Built again, and saved: nothing more is said, and nothing is marked.
+    ASSERT_TRUE(part.rebuildModel());
+    EXPECT_EQ(part.leftOut(), std::vector<std::string>{line});
+    EXPECT_EQ(NativeFormat::documentToJson(part, false).find("formerNames"), std::string::npos);
+
+    // Rolled back before the fillet, its names are not read; rolled on, they are.
+    Opened back = openText(asFormat(doc, 32));
+    back.doc->featureTree().setRollbackIndex(1);
+    ASSERT_TRUE(back.doc->rebuildModel()) << back.doc->lastBuildMessage();
+    EXPECT_TRUE(back.doc->leftOut().empty()) << joined(back.doc->leftOut());
+    const auto saved = copyOf(*back.doc);
+    EXPECT_TRUE(saved->featureTree().feature(2)->formerNames());
+    saved->featureTree().setRollbackIndex(-1);
+    ASSERT_TRUE(saved->rebuildModel()) << saved->lastBuildMessage();
+    EXPECT_EQ(saved->leftOut(), std::vector<std::string>{line}) << "said when it is read";
+}
+
+// "Less the second" took each piece of a sawn body for a body, so all but one of the first body's
+// were lost. They stay now (stage 5's Ruling 29), which makes an old part another part: its first
+// build says so, once. One whose first body is whole is what it was, and nothing is said.
+TEST(Migration, ACombineThatLostAPieceSaysThatItKeepsIt) {
+    for (const bool sawn : {true, false}) {
+        SCOPED_TRACE(sawn ? "sawn" : "whole");
+        Document doc;
+        doc.setType(DocumentType::Part);
+        doc.featureTree().addFeature(boxAt("bar", Vec3(40, 10, 10), Vec3(0, 0, 0)));
+        doc.featureTree().addFeature(
+            boxAt("saw", Vec3(2, 30, 30), Vec3(19, -5, sawn ? -5 : 5), BodyOperation::Cut));
+        doc.featureTree().addFeature(boxAt("block", Vec3(10, 10, 20), Vec3(-5, 0, 5)));
+        doc.featureTree().addFeature(
+            std::make_unique<BooleanFeature>(hz::model::BooleanType::Subtract));
+        const double bar = 4000.0 - 2.0 * 10.0 * (sawn ? 10.0 : 5.0) - 5.0 * 10.0 * 5.0;
+
+        Opened opened = openText(asFormat(doc, 32));
+        Document& part = *opened.doc;
+        for (int build = 0; build < 2; ++build) {
+            ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+            EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.exactSolid()).volume,
+                        bar, 1e-9);
+            const std::vector<std::string> said{
+                "feature 4 (Boolean Subtract): the pieces a cut left of the first body are one "
+                "body to it now, and stay; all but one of them were lost here before"};
+            EXPECT_EQ(part.leftOut(), sawn ? said : std::vector<std::string>{})
+                << joined(part.leftOut());
+        }
+        EXPECT_EQ(NativeFormat::documentToJson(part, false).find("formerNames"), std::string::npos);
+    }
+}
+
+// The groove's edge kept by the piece it is on now is the edge it was: where it was.
+TEST(Migration, AGroovesEdgeStaysWhereItWas) {
+    Document doc;
+    addGroovedPlate(doc);
+    doc.featureTree().addFeature(filletOf({"edge:groove/left|plate/top/piece:1"}, 0.25));
+    doc.featureTree().feature(2)->setSuppressed(true);
+    Opened opened = openText(asFormat(doc, 32));
+    ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+    const auto now = readFormerName(
+        *opened.doc, opened.doc->featureTree().feature(2)->storedReferences().front());
+    ASSERT_TRUE(now.has_value());
+    EXPECT_EQ(now->name, "edge:groove/left|plate/top/piece:0");
+    EXPECT_NEAR((middleOf(*opened.doc, now->name) - Vec3(18, 10, 5)).length(), 0.0, 1e-9);
+}
+
+// Which piece of an edge a name says cannot be told while the groove that cut it is suppressed: it
+// waits as it is, works as it did, and is read when the groove is back. It was read, and marked
+// read, with the edge whole, and the fillet moved to the other side of the groove when that came
+// back, and nothing was said.
+TEST(Migration, APieceOfWhatIsSuppressedWaits) {
+    Document doc;
+    addGroovedPlate(doc);
+    const std::string right = "plate/edge:front|top/piece:0";  // x from 22 to 40, then
+    doc.featureTree().addFeature(filletOf({right}, 0.5));
+    doc.featureTree().feature(1)->setSuppressed(true);
+    Opened opened = openText(asFormat(doc, 32));
+    Document& part = *opened.doc;
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    EXPECT_TRUE(part.leftOut().empty()) << joined(part.leftOut());
+    EXPECT_TRUE(part.featureTree().feature(2)->formerNames());
+    EXPECT_EQ(kept(part, 2), std::vector<std::string>{right});
+
+    // Saved and opened again, it still waits.
+    Opened again = openText(NativeFormat::documentToJson(part, false));
+    for (Document* each : {opened.doc.get(), again.doc.get()}) {
+        each->featureTree().feature(1)->setSuppressed(false);
+        each->featureTree().markChanged();
+        EXPECT_FALSE(each->rebuildModel()) << "its only edge is lost";
+        ASSERT_FALSE(each->leftOut().empty());
+        EXPECT_EQ(each->leftOut().front(),
+                  notCarried("feature 3 (Fillet)", right, "an edge it rounds",
+                             "the pieces are numbered anew"));
+        EXPECT_TRUE(kept(*each, 2).empty());
+    }
+}
+
+// A Boolean on facets named every edge after the faces beside it, so that a copy's had the copy's
+// number on each side; an exact one keeps the name the edge has, one number for the edge. What was
+// kept by the first is found by the faces.
+TEST(Migration, AnEdgeOfACopyIsFoundByItsFaces) {
+    const auto start = [](Document& doc) {
+        doc.setType(DocumentType::Part);
+        doc.featureTree().addFeature(boxAt("plate", Vec3(100, 30, 5), Vec3(-10, 0, 0)));
+        doc.featureTree().addFeature(
+            boxAt("boss", Vec3(10, 10, 10), Vec3(10, 10, 5), BodyOperation::Join));
+    };
+    const auto rounded = [](Document& doc, const std::string& then, const std::string& now) {
+        doc.featureTree().addFeature(filletOf({then}, 1.0));
+        Opened opened = openText(asFormat(doc, 32));
+        Document& part = *opened.doc;
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        EXPECT_TRUE(part.leftOut().empty()) << joined(part.leftOut());
+        EXPECT_EQ(kept(part, 3), std::vector<std::string>{now});
+        const double sharp = 100 * 30 * 5 + 1000 * (volumeOf(*part.solid()) > 17500 ? 3 : 2);
+        EXPECT_LT(volumeOf(*part.solid()), sharp - 1.0) << "one edge is rounded";
+        EXPECT_GT(volumeOf(*part.solid()), sharp - 4.0);
+    };
+    Document row;
+    start(row);
+    auto pattern = hz::doc::PatternFeature::makeLinear(Vec3(1, 0, 0), 30.0, 3);
+    pattern->restoreFeatureID("pattern_1");
+    pattern->setTargets({"boss"});
+    row.featureTree().addFeature(std::move(pattern));
+    rounded(row, "boss/edge:front/pattern_1:1|top/pattern_1:1", "boss/edge:front|top/pattern_1:1");
+
+    Document mirrored;
+    start(mirrored);
+    auto mirror = hz::doc::MirrorFeature::make(Vec3(40, 0, 0), Vec3(1, 0, 0));
+    mirror->restoreFeatureID("mirror_1");
+    mirror->setTargets({"boss"});
+    mirrored.featureTree().addFeature(std::move(mirror));
+    rounded(mirrored, "boss/edge:front/mirror_1:1|top/mirror_1:1",
+            "boss/edge:front|top/mirror_1:1");
 }

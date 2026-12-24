@@ -2045,6 +2045,11 @@ Details are in the log:
         </translation>
     </message>
     <message>
+        <location filename="../src/ui/src/DrawingWorkbench.cpp" line="+7"/>
+        <source>Drawn from facets: %1</source>
+        <translation type="unfinished">패싯으로 그려짐: %1</translation>
+    </message>
+    <message>
         <location line="+28"/>
         <source>New Drawing from Part or Assembly</source>
         <translation type="unfinished">부품 또는 어셈블리에서 새 도면</translation>

@@ -1,0 +1,209 @@
+// Parts of many features, as a user models them (RandomParts.h), built a feature at a time. Two
+// thousand were built with the exact Boolean and with the Boolean on facets it replaced, and
+// compared; the ones that came out wrong, and what was wrong, are pinned here, with the first of
+// the two thousand as a sample of the rest.
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <ostream>
+#include <string>
+#include <utility>
+
+#include "RandomParts.h"
+#include "horizon/document/Document.h"
+#include "horizon/modeling/MassProperties.h"
+#include "horizon/topology/GeometryValidator.h"
+#include "horizon/topology/Solid.h"
+
+namespace {
+
+using hz::doc::Document;
+using hz::doc::DocumentType;
+using hz::random_parts::partOf;
+using hz::random_parts::Step;
+
+/// Adds @p step to @p part, builds it, and takes it out again where it does not build: empty where
+/// it built, or has nothing to work on; else why not.
+std::string take(Document& part, const Step& step) {
+    auto feature = step.make(part);
+    if (!feature) return {};
+    part.featureTree().addFeature(std::move(feature));
+    if (part.rebuildModel()) return {};
+    std::string why = part.lastBuildMessage();
+    part.featureTree().removeFeature(part.featureTree().featureCount() - 1);
+    EXPECT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    return why.empty() ? "it did not say why" : why;
+}
+
+double volumeOf(const hz::topo::Solid& solid) {
+    return hz::model::MassPropertiesCalculator::compute(solid).volume;
+}
+
+/// What a step came to that once came out wrong.
+struct Once {
+    unsigned seed;
+    std::size_t step;
+    const char* words;  ///< the step's own, so that a changed generator is noticed
+    double volume;      ///< the exact part's, or its facets' after a fillet
+    const char* wrong;  ///< what was wrong with it
+    /// Whether it is shown exactly; else it has a face no mesh can fill (two of its edges leave a
+    /// corner along one another), and is shown, and measured here, from its facets.
+    bool exactly = true;
+};
+void PrintTo(const Once& once, std::ostream* out) {
+    *out << "seed " << once.seed << " step " << once.step << ": " << once.words;
+}
+
+class RandomPartOnceWrong : public testing::TestWithParam<Once> {};
+
+TEST_P(RandomPartOnceWrong, IsBuilt) {
+    const Once& once = GetParam();
+    SCOPED_TRACE(once.wrong);
+    const auto steps = partOf(once.seed);
+    ASSERT_GT(steps.size(), once.step);
+    ASSERT_EQ(steps[once.step].words, once.words);
+    Document part;
+    part.setType(DocumentType::Part);
+    for (std::size_t i = 0; i < once.step; ++i) take(part, steps[i]);
+    const std::size_t before = part.featureTree().featureCount();
+    ASSERT_EQ(take(part, steps[once.step]), "");
+    ASSERT_EQ(part.featureTree().featureCount(), before + 1) << "it had nothing to work on";
+    ASSERT_NE(part.solid(), nullptr);
+    EXPECT_TRUE(hz::topo::GeometryValidator::isGeometricallyValid(*part.solid()))
+        << hz::topo::GeometryValidator::report(*part.solid());
+    if (steps[once.step].finishes || !once.exactly) {
+        EXPECT_NEAR(volumeOf(*part.solid()), once.volume, 1e-6 * once.volume);
+        return;
+    }
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    EXPECT_NEAR(volumeOf(*part.exactSolid()), once.volume, 1e-6 * once.volume);
+    // At 32 facets a turn a thin wall between two round faces is a few hundredths out.
+    EXPECT_NEAR(volumeOf(*part.solid()), once.volume, 0.02 * once.volume);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Seeds, RandomPartOnceWrong,
+    testing::Values(
+        Once{839, 3, "keep shared with cone r 54 to 19, 68 high, at (40, 32.5, 5)", 140852.8598,
+             "refused: a hole that touches its face's outline where that starts was read as "
+             "outside it",
+             false},
+        Once{1255, 2, "join rod r 4, 50 long along y, from (15, -5, 11)", 15145.66024,
+             "two of its facets crossed"},
+        Once{1157, 3, "cut ridge r 4 to 13, 42 high, turned 3.14159 rad at (15, 12.5, -1)",
+             86398.41934, "two of its facets, which only touch, were read as crossing"},
+        Once{677, 6, "cut box 15 x 5 x 12 at (12.5, 27.5, -1)", 14392.4513,
+             "two of its facets crossed"},
+        Once{966, 10, "join rod r 6.6968, 23.2204 high, at (110.549, 23.5931, 23.8029)",
+             166556.6199, "refused: no seam for a ring cut many times"},
+        Once{1326, 6,
+             "cut slot 30.31 long, r 4.27409, 47.5452 high, at (50.9069, 22.2975, 16.3326)",
+             93181.66636, "refused: no seam for a ring cut many times"},
+        Once{884, 7, "combine bodies, joined", 271807.0057,
+             "refused: no seam for a ring cut many times"},
+        Once{1221, 6, "combine bodies, joined", 68573.17067, "refused: two edges run together"},
+        Once{1399, 5, "the part mirrored about x = 20", 22621.15462,
+             "refused: two edges run together"},
+        Once{7, 7, "join slot 40 long, r 6.5, 24 high, at (-5, 2.5, 10)", 128186.9044,
+             "no facets: a round face opened over more than one turn"},
+        Once{662, 5, "cut rod r 8.79935, 34.1946 high, at (30.4554, 25.1935, 17.6582)", 32261.76702,
+             "no facets: a round face opened over more than one turn"},
+        Once{1428, 9, "cut rod r 8.10491, 24.7952 high, at (57.7687, 13.039, 17.1839)", 69065.5023,
+             "no facets: a round face opened over more than one turn"},
+        Once{1951, 4, "join slot 24 long, r 8.5, 14 high, at (15, 32.5, 13)", 96732.42089,
+             "no facets: a round face opened over more than one turn"},
+        Once{325, 9, "7 of it round the middle", 112860.0836,
+             "no facets: a round face opened over more than one turn"},
+        Once{1913, 6, "cut rod r 5, 52 long along x, from (-5, 30, 9)", 127190.469,
+             "a facet with no area"},
+        Once{733, 7, "2 by 2 of it, 7.5 apart", 64709.74137,
+             "refused: rings that cross on top, their curves lost at the crossing"},
+        Once{1114, 2, "4 by 2 of it, 10.8224 apart", 43176.35504,
+             "refused: rings that cross on top, their curves lost at the crossing"},
+        Once{1143, 6, "7 of it round the middle", 9403.624657,
+             "refused: rings that cross on top, their curves lost at the crossing"},
+        Once{1660, 2, "4 of it along x, 6.33712 apart", 147160.3089,
+             "refused: a curve that does not close, at an edge that meets a face at a slant"},
+        Once{1661, 3, "8 of it round the middle", 37473.78035,
+             "refused: a curve that does not close, at an edge that meets a face at a slant"},
+        Once{469, 6, "2 by 3 of it, 5 apart", 33384.62126,
+             "refused: a curve that ends inside both faces, at an edge that meets a face at a "
+             "slant"},
+        Once{1215, 7, "cut rod r 4, 31 long along y, from (10, -5, 16)", 10644.98819,
+             "never came to an end"},
+        Once{401, 4, "fillet 0.5 of the rim r 5.85 at (15, -0)", 68657.32532,
+             "refused: a rim that a side wall cuts, its fillet twisted at the ends"},
+        Once{437, 5, "fillet 1 of the rim r 3 at (0, 32.5)", 113189.8244,
+             "refused: a rim that a side wall cuts, its fillet twisted at the ends"},
+        Once{1002, 5, "fillet 0.372879 of the rim r 10.1614 at (0.335794, 48.1743)", 30175.94814,
+             "refused: a rim that a side wall cuts, its fillet twisted at the ends"},
+        Once{103, 11, "fillet 3 of the upright edge at (60, 0)", 22667.01475,
+             "refused: a part that touches itself at a point, welded there by its fillet"},
+        Once{661, 7, "fillet 6.5 of the upright edge at (55, 0)", 141427.2887,
+             "refused: a part that touches itself at a point, welded there by its fillet"},
+        Once{1473, 1, "cut rod r 2.5, 100 long along x, from (-5, 37.5, 20)", 91832.85413,
+             "measured, drawn and exported without its bore, which touches a side wall"},
+        Once{744, 1, "cut ball r 6.92382 at (36.0731, 24.9747, 20.2008)", 30250.05787,
+             "not shown exactly: half a ball by a wall, its seam along the wall's curve"},
+        Once{500, 1, "cut ball r 4.15428 at (69.5775, 14.6685, 28.6648)", 47473.41006,
+             "not shown exactly: half a ball by a wall, its seam along the wall's curve"},
+        Once{226, 5, "it mirrored about x = 23.6207", 40381.87077,
+             "not shown exactly: half a ball by a wall, its seam along the wall's curve"},
+        Once{841, 2, "combine bodies, less the second", 80583.2891,
+             "not shown exactly: half a ball by a wall, its seam along the wall's curve"}),
+    [](const testing::TestParamInfo<Once>& once) {
+        return "Seed" + std::to_string(once.param.seed) + "Step" + std::to_string(once.param.step);
+    });
+
+/// Whether @p why is one of the reasons a join, a cut, a hole or a copy is refused by design.
+bool isByDesign(const std::string& why) {
+    constexpr std::array<const char*, 4> kReasons{
+        "the bodies do not overlap", "must be shallower than the hole",
+        "cannot be repeated: only a feature that adds or cuts material can be",
+        "cannot be mirrored: only a feature that adds or cuts material can be"};
+    for (const char* reason : kReasons) {
+        if (why.find(reason) != std::string::npos) return true;
+    }
+    return false;
+}
+
+class RandomPartSample : public testing::TestWithParam<std::pair<unsigned, unsigned>> {};
+
+// Every feature up to a fillet, a chamfer or a shell builds, or says why it cannot by design; the
+// facets it leaves are a sound solid that measures as its exact form does.
+TEST_P(RandomPartSample, BuildsAFeatureAtATime) {
+    const auto [first, last] = GetParam();
+    for (unsigned seed = first; seed <= last; ++seed) {
+        Document part;
+        part.setType(DocumentType::Part);
+        std::size_t at = 0;
+        for (const Step& step : partOf(seed)) {
+            SCOPED_TRACE("seed " + std::to_string(seed) + " step " + std::to_string(at++) + ": " +
+                         step.words);
+            const std::string why = take(part, step);
+            if (!step.finishes) {
+                EXPECT_TRUE(why.empty() || isByDesign(why)) << why;
+            }
+            ASSERT_NE(part.solid(), nullptr);
+            EXPECT_TRUE(part.solid()->isValid());
+            EXPECT_TRUE(hz::topo::GeometryValidator::isGeometricallyValid(*part.solid()))
+                << hz::topo::GeometryValidator::report(*part.solid());
+            if (part.exactSolid() == nullptr) continue;
+            const double exact = volumeOf(*part.exactSolid());
+            EXPECT_NEAR(volumeOf(*part.solid()), exact, 0.05 * exact);
+        }
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(Seeds, RandomPartSample,
+                         testing::Values(std::pair{1U, 13U}, std::pair{15U, 27U},
+                                         std::pair{28U, 40U}, std::pair{41U, 50U}),
+                         [](const testing::TestParamInfo<std::pair<unsigned, unsigned>>& seeds) {
+                             return std::to_string(seeds.param.first) + "To" +
+                                    std::to_string(seeds.param.second);
+                         });
+
+}  // namespace

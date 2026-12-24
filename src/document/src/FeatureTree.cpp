@@ -8,10 +8,13 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <system_error>
 
+#include "BuiltPart.h"
 #include "ExactCounterpart.h"
+#include "horizon/document/FormerNames.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -27,6 +30,7 @@
 #include "horizon/modeling/ChamferOp.h"
 #include "horizon/modeling/Draft.h"
 #include "horizon/modeling/EdgeProjection.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactBuild.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Extrude.h"
@@ -40,7 +44,6 @@
 #include "horizon/modeling/Revolve.h"
 #include "horizon/modeling/Shell.h"
 #include "horizon/modeling/Sweep.h"
-#include "horizon/topology/GeometryValidator.h"
 
 namespace hz::doc {
 
@@ -59,6 +62,82 @@ bool countParameter(double value, int min, int max, int& out) {
     if (!std::isfinite(value) || value < min) return false;
     out = value >= max ? max : static_cast<int>(value);
     return true;
+}
+
+}  // namespace
+
+std::vector<const topo::Solid*> BuildContext::solids() const {
+    if (!bodies.empty()) return bodies;
+    return part != nullptr ? std::vector<const topo::Solid*>{part}
+                           : std::vector<const topo::Solid*>{};
+}
+
+std::vector<const topo::Solid*> BuildContext::solidsWith(const std::string& name) const {
+    std::vector<const topo::Solid*> all = solids();
+    const bool ofFacets = name.find("/facet:") != std::string::npos ||
+                          name.find("/seam:") != std::string::npos ||
+                          name.find("/chord:") != std::string::npos;
+    if (bodies.empty() || !ofFacets || !facets) return all;
+    const bool there = std::any_of(all.begin(), all.end(), [&name](const topo::Solid* solid) {
+        return !model::findFaces(*solid, name).empty() || !model::findEdges(*solid, name).empty();
+    });
+    const topo::Solid* faceted = there ? nullptr : facets();
+    return faceted != nullptr ? std::vector<const topo::Solid*>{faceted} : all;
+}
+
+FeatureOutput FeatureOutput::make(const BuildContext& context, const Facets& exact, Facets facets,
+                                  std::string* reason) {
+    FeatureOutput out;
+    if (context.form != BuildContext::Form::Facets) {
+        out.exact = exact(reason);
+        if (!out.exact) return {};
+    }
+    if (context.form == BuildContext::Form::Exact) {
+        out.facets = std::move(facets);
+        return out;
+    }
+    out.faceted = facets(reason);
+    if (!out.faceted) return {};
+    return out;
+}
+
+namespace {
+
+/// @p context, for a caller that wants the body in facets alone.
+BuildContext inFacets(BuildContext context) {
+    context.form = BuildContext::Form::Facets;
+    return context;
+}
+
+/// How far @p solids, a part, reach from @p from along the unit vector @p direction, back (below 0)
+/// and on: the least and the most of it. Nothing where there is no part, or none of it.
+std::optional<std::pair<double, double>> reachOf(const std::vector<const topo::Solid*>& solids,
+                                                 const math::Vec3& from,
+                                                 const math::Vec3& direction) {
+    std::optional<std::pair<double, double>> reach;
+    const auto add = [&reach](double lo, double hi) {
+        reach = reach ? std::make_pair(std::min(reach->first, lo), std::max(reach->second, hi))
+                      : std::make_pair(lo, hi);
+    };
+    for (const topo::Solid* solid : solids) {
+        // An exact body by its surfaces: a cylinder's side has two vertices.
+        const bool exact =
+            !solid->faces().empty() &&
+            std::all_of(solid->faces().begin(), solid->faces().end(), [](const topo::Face& face) {
+                return !face.alive || face.exactSurface != nullptr;
+            });
+        const auto along = exact ? model::exact::reachAlong(*solid, direction) : std::nullopt;
+        if (along) {
+            const double origin = from.dot(direction);
+            add(along->first - origin, along->second - origin);
+            continue;
+        }
+        for (const auto& v : solid->vertices()) {
+            const double at = (v.point - from).dot(direction);
+            add(at, at);
+        }
+    }
+    return reach;
 }
 
 }  // namespace
@@ -209,7 +288,7 @@ std::vector<StoredReference> ExtrudeFeature::storedReferences() const {
     // Its face to go up to while it goes up to one: kept otherwise (a file keeps it, and a change
     // of extent leaves it), it refers to nothing.
     if (m_extent != Extent::UpToFace) return {};
-    return {{StoredReference::Kind::Face, m_upToFace, "the face it goes up to"}};
+    return {{StoredReference::Kind::Face, m_upToFace, "the face it goes up to", /*anyPiece=*/true}};
 }
 
 void ExtrudeFeature::setStoredReference(std::size_t index, std::string name) {
@@ -268,7 +347,7 @@ std::unique_ptr<topo::Solid> ExtrudeFeature::execute(std::unique_ptr<topo::Solid
 std::unique_ptr<topo::Solid> ExtrudeFeature::executeIn(const BuildContext& context,
                                                        std::unique_ptr<topo::Solid> inputSolid,
                                                        std::string* reason) const {
-    return executeWithExact(context, std::move(inputSolid), reason).faceted;
+    return executeWithExact(inFacets(context), std::move(inputSolid), reason).faceted;
 }
 
 FeatureOutput ExtrudeFeature::executeWithExact(const BuildContext& context,
@@ -294,12 +373,19 @@ FeatureOutput ExtrudeFeature::executeWithExact(const BuildContext& context,
         // Built exactly (stage 3); the faceted extrusion every operation not yet converted reads
         // is master's own prism for one loop (Rulings 44 and 45), for several the exact extrusion
         // cut into facets (Ruling 23).
-        auto built =
-            model::Extrude::exactAndBridge(m_sketch->entities(), from, direction, distance,
-                                           m_featureID, m_segments, m_chordTolerance, reason);
-        out.faceted = std::move(built.faceted);
-        out.exact = std::move(built.exact);
-        return out;
+        return FeatureOutput::make(
+            context,
+            [&](std::string* why) {
+                return model::Extrude::exact(m_sketch->entities(), from, direction, distance,
+                                             m_featureID, why);
+            },
+            [this, entities = m_sketch->entities(), from, direction, distance](std::string* why) {
+                return model::Extrude::exactAndBridge(entities, from, direction, distance,
+                                                      m_featureID, m_segments, m_chordTolerance,
+                                                      why)
+                    .faceted;
+            },
+            reason);
     };
     // Along the direction, a plane the sketch's, moved @p by.
     const auto moved = [&plane](const math::Vec3& by) {
@@ -313,26 +399,20 @@ FeatureOutput ExtrudeFeature::executeWithExact(const BuildContext& context,
             return extrude(moved(unit * (-m_distance / 2.0)), m_distance);
         case Extent::ThroughAll:
         case Extent::ThroughAllBoth: {
-            if (!context.part || context.part->vertices().empty()) {
-                return fail("there is no part before it to go through");
-            }
+            const math::Vec3 n = plane.normal();
+            const auto reach = reachOf(context.solids(), plane.origin(), n);
+            if (!reach) return fail("there is no part before it to go through");
             // How far the part reaches along the direction, from the
             // sketch, each way, and a little past it at each end: how far
             // the profile travels to reach each corner's height above the
             // sketch. (Measured straight along a slanted direction, a part
             // above the sketch but behind it sideways was not in front.)
-            const math::Vec3 n = plane.normal();
             const double rise = unit.dot(n);  // height gained per length travelled
             if (std::abs(rise) < 1e-9) {
                 return fail("the direction lies in the sketch plane");
             }
-            double lo = std::numeric_limits<double>::infinity();
-            double hi = -lo;
-            for (const auto& v : context.part->vertices()) {
-                const double along = (v.point - plane.origin()).dot(n) / rise;
-                lo = std::min(lo, along);
-                hi = std::max(hi, along);
-            }
+            const double lo = std::min(reach->first / rise, reach->second / rise);
+            const double hi = std::max(reach->first / rise, reach->second / rise);
             const double margin = 0.01 * (hi - lo) + 1e-6;
             if (m_extent == Extent::ThroughAll) {
                 if (hi <= 1e-9) {
@@ -349,11 +429,12 @@ FeatureOutput ExtrudeFeature::executeWithExact(const BuildContext& context,
             // sketch, where the part now puts it.
             if (m_upToFace.empty()) return fail("no face is chosen to go up to");
             const std::string face = "the face it goes up to (" + m_upToFace + ")";
-            if (!context.part) {
+            const std::vector<const topo::Solid*> part = context.solids();
+            if (part.empty()) {
                 return fail(face + " is not there: there is no part before it");
             }
             std::string why;
-            const auto to = model::planeOfFace(*context.part, m_upToFace, &why);
+            const auto to = model::planeOfFace(context.solidsWith(m_upToFace), m_upToFace, &why);
             if (!to) return fail(face + " " + why);
             if (to->normal.cross(plane.normal()).length() > 1e-9) {
                 return fail(face +
@@ -465,18 +546,18 @@ void RevolveFeature::restoreFeatureID(const std::string& id) {
 
 std::unique_ptr<topo::Solid> RevolveFeature::execute(std::unique_ptr<topo::Solid> inputSolid,
                                                      std::string* reason) const {
-    return executeWithExact(BuildContext{}, std::move(inputSolid), reason).faceted;
+    return executeWithExact(inFacets({}), std::move(inputSolid), reason).faceted;
 }
 
-FeatureOutput RevolveFeature::executeWithExact(const BuildContext& /*context*/,
+FeatureOutput RevolveFeature::executeWithExact(const BuildContext& context,
                                                std::unique_ptr<topo::Solid> /*inputSolid*/,
                                                std::string* reason) const {
     // Placed on a face that has moved, the sketch takes its axis along.
     const math::Mat4 placement = m_sketch->placement();
     const math::Vec3 axisPoint = placement.transformPoint(m_axisPoint);
     const math::Vec3 axisDir = placement.transformDirection(m_axisDir);
-    FeatureOutput out;
     if (naming() != model::NamingScheme::Stable) {
+        FeatureOutput out;
         out.faceted = model::Revolve::execute(m_sketch->entities(), m_sketch->plane(), axisPoint,
                                               axisDir, m_angle, m_featureID, segments(),
                                               m_chordTolerance, reason, naming());
@@ -485,12 +566,29 @@ FeatureOutput RevolveFeature::executeWithExact(const BuildContext& /*context*/,
     // Built exactly (stage 3); the faceted revolve every operation not yet converted reads is
     // master's own revolve for one loop (Rulings 44 and 45), for several the exact revolve cut
     // into facets, numbered as master's where it can be (Rulings 21 and 23).
-    auto built =
-        model::Revolve::exactAndBridge(m_sketch->entities(), m_sketch->plane(), axisPoint, axisDir,
-                                       m_angle, m_featureID, segments(), m_chordTolerance, reason);
-    out.faceted = std::move(built.faceted);
-    out.exact = std::move(built.exact);
-    return out;
+    return FeatureOutput::make(
+        context,
+        [&](std::string* why) {
+            return model::Revolve::exact(m_sketch->entities(), m_sketch->plane(), axisPoint,
+                                         axisDir, m_angle, m_featureID, why);
+        },
+        [this, entities = m_sketch->entities(), plane = m_sketch->plane(), axisPoint,
+         axisDir](std::string* why) {
+            return model::Revolve::exactAndBridge(entities, plane, axisPoint, axisDir, m_angle,
+                                                  m_featureID, segments(), m_chordTolerance, why)
+                .faceted;
+        },
+        reason);
+}
+
+std::map<std::string, std::string> RevolveFeature::formerSeams() const {
+    if (naming() != model::NamingScheme::Stable) return {};
+    const math::Mat4 placement = m_sketch->placement();
+    return model::Revolve::exactAndBridge(m_sketch->entities(), m_sketch->plane(),
+                                          placement.transformPoint(m_axisPoint),
+                                          placement.transformDirection(m_axisDir), m_angle,
+                                          m_featureID, segments(), m_chordTolerance, nullptr)
+        .renamed;
 }
 
 // ---------------------------------------------------------------------------
@@ -979,8 +1077,8 @@ bool BooleanFeature::setParameter(const std::string& name, double value) {
 
 std::unique_ptr<topo::Solid> BooleanFeature::execute(std::unique_ptr<topo::Solid> inputSolid,
                                                      std::string* reason) const {
-    // The part's bodies are its shells (see BodyOperation::NewBody). Fewer
-    // than two leave nothing to combine, and the part passes through.
+    // Which shells of a part in facets are pieces of one body is not known: each is taken for a
+    // body. Fewer than two leave nothing to combine, and the part passes through.
     if (!inputSolid) return failWith(reason, "there are no bodies to combine");
     auto bodies = model::Pattern::separate(*inputSolid);
     if (bodies.size() < 2) return inputSolid;
@@ -998,8 +1096,14 @@ std::unique_ptr<topo::Solid> BooleanFeature::execute(std::unique_ptr<topo::Solid
     return result;
 }
 
+std::optional<bool> BooleanFeature::applyExactly(BuiltPart& part, const BuildContext& /*context*/,
+                                                 std::string* reason) const {
+    const model::BooleanSeries series;
+    return part.combineBodies(m_type, reason);
+}
+
 std::vector<std::unique_ptr<topo::Solid>> BooleanFeature::executeMulti(
-    std::vector<std::unique_ptr<topo::Solid>> bodies) const {
+    std::vector<std::unique_ptr<topo::Solid>> bodies, std::string* reason) const {
     if (bodies.size() < 2) {
         return bodies;  // nothing to combine
     }
@@ -1009,11 +1113,12 @@ std::vector<std::unique_ptr<topo::Solid>> BooleanFeature::executeMulti(
     auto accumulator = std::move(bodies[0]);
     for (size_t i = 1; i < bodies.size(); ++i) {
         if (!accumulator || !bodies[i]) continue;
-        auto combined = model::BooleanOp::execute(*accumulator, *bodies[i], m_type);
-        if (combined) {
-            accumulator = std::move(combined);
+        std::string why;
+        accumulator = model::BooleanOp::execute(*accumulator, *bodies[i], m_type, &why, naming());
+        if (!accumulator) {
+            failWith(reason, "combining body " + std::to_string(i + 1) + " failed: " + why);
+            return {};
         }
-        // If the op fails, keep the current accumulator and skip this operand.
     }
 
     std::vector<std::unique_ptr<topo::Solid>> result;
@@ -1374,16 +1479,15 @@ math::Mat4 PrimitiveFeature::placement() const {
     const math::Vec3 z(0.0, 0.0, 1.0);
     const math::Vec3 to = m_axisDirection.normalized();
     const math::Vec3 turnAxis = z.cross(to);
-    const double angle = std::atan2(turnAxis.length(), z.dot(to));
-    const math::Quaternion turn =
-        turnAxis.length() > 1e-12
-            ? math::Quaternion::fromAxisAngle(turnAxis.normalized(), angle)
-            : math::Quaternion::fromAxisAngle(math::Vec3(1.0, 0.0, 0.0), angle);
+    const double length = turnAxis.length();
+    // By its own length: normalized() gives none for one a hair off z.
+    const math::Quaternion turn = math::Quaternion::fromAxisAngle(
+        length > 1e-12 ? turnAxis / length : math::Vec3(1.0, 0.0, 0.0),
+        std::atan2(length, z.dot(to)));
     return math::Mat4::translation(m_basePoint) * math::Mat4::rotation(turn);
 }
 
-std::unique_ptr<topo::Solid> PrimitiveFeature::facetedAsMaster(std::string* reason) const {
-    const int n = segments();
+std::unique_ptr<topo::Solid> PrimitiveFeature::facetedAsMaster(int n, std::string* reason) const {
     std::unique_ptr<topo::Solid> solid;
     switch (m_kind) {
         case Kind::Box:
@@ -1417,23 +1521,50 @@ std::unique_ptr<topo::Solid> PrimitiveFeature::facetedAsMaster(std::string* reas
 
 std::unique_ptr<topo::Solid> PrimitiveFeature::execute(std::unique_ptr<topo::Solid> inputSolid,
                                                        std::string* reason) const {
-    return executeWithExact(BuildContext{}, std::move(inputSolid), reason).faceted;
+    return executeWithExact(inFacets({}), std::move(inputSolid), reason).faceted;
 }
 
-FeatureOutput PrimitiveFeature::executeWithExact(const BuildContext& /*context*/,
+FeatureOutput PrimitiveFeature::executeWithExact(const BuildContext& context,
                                                  std::unique_ptr<topo::Solid> /*inputSolid*/,
                                                  std::string* reason) const {
-    FeatureOutput out;
     if (naming() != model::NamingScheme::Stable) {
-        out.faceted = facetedAsMaster(reason);
+        FeatureOutput out;
+        out.faceted = facetedAsMaster(segments(), reason);
         return out;
     }
     // A torus whose tube reaches its axis is refused as master refused it (Ruling 2): the exact
     // primitive's apple is for revolves.
     if (m_kind == Kind::Torus && m_p1 >= m_p0) {
         if (reason) *reason = kNoPrimitive;
-        return out;
+        return {};
     }
+    // Its seams have the numbers master gave them at the default fineness, whatever its own is.
+    return FeatureOutput::make(
+        context,
+        [this](std::string* why) {
+            return exactAndFacets(model::PrimitiveFactory::kDefaultSegments, why).exact;
+        },
+        [this](std::string* why) { return exactAndFacets(why).faceted; }, reason);
+}
+
+model::ExactAndBridge PrimitiveFeature::exactAndFacets(std::string* reason) const {
+    constexpr int kDefault = model::PrimitiveFactory::kDefaultSegments;
+    const int n = segments();
+    auto built = exactAndFacets(n, reason);
+    if (built.faceted && isFaceted() && n != kDefault) {
+        if (const auto named = exactAndFacets(kDefault, nullptr).exact) {
+            built.renamed = model::nameSeamsAs(*built.faceted, *built.exact, *named);
+        }
+    }
+    return built;
+}
+
+std::map<std::string, std::string> PrimitiveFeature::formerSeams() const {
+    if (naming() != model::NamingScheme::Stable || !isFaceted()) return {};
+    return exactAndFacets(nullptr).renamed;
+}
+
+model::ExactAndBridge PrimitiveFeature::exactAndFacets(int n, std::string* reason) const {
     // Built in the frame master's placement moves its primitive to: the seam along that frame's
     // x, where master's ring starts, so the bridge's vertices are master's.
     const geo::Frame frame = isPlaced() ? geo::Frame{}.transformed(placement()) : geo::Frame{};
@@ -1469,11 +1600,8 @@ FeatureOutput PrimitiveFeature::executeWithExact(const BuildContext& /*context*/
     // named as the bridge names the same places (Ruling 44).
     // No copy is cut for its names (Ruling 45), so no resolution or description of master's
     // primitive is read.
-    const auto own = [this](std::string& why) { return facetedAsMaster(&why); };
-    auto built = model::buildWithBridge(build, {}, {}, reason, own);
-    out.faceted = std::move(built.faceted);
-    out.exact = std::move(built.exact);
-    return out;
+    const auto own = [this, n](std::string& why) { return facetedAsMaster(n, &why); };
+    return model::buildWithBridge(build, {}, {}, reason, own);
 }
 
 bool PrimitiveFeature::isPlaced() const {
@@ -1630,9 +1758,13 @@ FeatureOutput ImportedBodyFeature::executeWithExact(const BuildContext& context,
                                                     std::unique_ptr<topo::Solid> inputSolid,
                                                     std::string* reason) const {
     FeatureOutput out;
+    if (context.form != BuildContext::Form::Facets) out.exact = exactBody();
+    if (out.exact && context.form == BuildContext::Form::Exact) {
+        out.facets = [this](std::string* why) { return execute(nullptr, why); };
+        return out;
+    }
     out.faceted = executeIn(context, std::move(inputSolid), reason);
-    // A copy of a body as read may be large: made only for a build that keeps it.
-    if (out.faceted && context.keepExact) out.exact = exactBody();
+    if (!out.faceted) return {};
     return out;
 }
 
@@ -1714,71 +1846,20 @@ void FeatureTree::clear() {
 
 namespace {
 
-/// Why `solid` is not a valid solid, in the user's terms, or empty when it is.
-/// Both kinds of check: the combinatorial ones (every edge between exactly two
-/// faces, closed loops, counts Euler–Poincaré allows) and the geometric ones
-/// (flat faces flat, no boundary crossing itself, no face through another, a
-/// closed skin; see
-/// GeometryValidator), at a tolerance that grows with the part.
-std::string solidProblem(const topo::Solid& solid) {
-    if (!solid.checkManifold()) {
-        return "its faces do not close up: an edge is not shared by exactly two faces";
-    }
-    if (!solid.checkEulerFormula()) {
-        return "it has vertex, edge and face counts no solid can have";
-    }
-    math::BoundingBox box;
-    for (const auto& v : solid.vertices()) box.expand(v.point);
-    const double size = box.isValid() ? (box.max() - box.min()).length() : 0.0;
-    const double tol = std::max(topo::GeometryValidator::kDefaultTol, 1e-9 * size);
-    const auto issues =
-        topo::GeometryValidator::check(solid, tol, topo::GeometryValidator::Scope::FailingOnly);
-    if (issues.selfIntersectingLoops > 0) return "a face's boundary crosses itself";
-    if (issues.strayHoles > 0) return "a hole lies outside its face";
-    if (issues.crossingFaces > 0) return "it runs into itself: two of its faces cross";
-    if (issues.nonPlanarLoops > 0) return "a flat face is not flat";
-    if (issues.openShells > 0) return "its skin is not closed";
-    if (issues.degenerateFaces > 0) return "a face has no area";
-    if (issues.degenerateEdges > 0) return "an edge has no length";
-    if (issues.vertexChainErrors > 0 || issues.twinCoincidenceErrors > 0) {
-        return "its edges do not meet where they should";
-    }
-    return {};
-}
-
-/// Pass `solid` on if it is a valid solid; otherwise fail with why. Every
-/// feature's result is held to this, so a malformed solid stops at the
-/// feature that made it instead of corrupting everything built on it.
-std::unique_ptr<topo::Solid> checked(std::unique_ptr<topo::Solid> solid, std::string* reason) {
-    if (!solid) return nullptr;
-    const std::string problem = solidProblem(*solid);
-    if (problem.empty()) return solid;
-    if (reason) *reason = "the result is not a valid solid: " + problem;
-    return nullptr;
-}
-
 /// Run a feature, turning an exception from the kernel (the NURBS constructors
 /// throw on invalid input, for one) into a failure with its reason, instead of
 /// letting it unwind into the caller — ultimately the Qt event loop, which
-/// cannot carry an exception and would terminate the application. The exact
-/// body it built, where it built one (Feature::executeWithExact), goes to
-/// @p exact when given, with a faceted body that passes.
-std::unique_ptr<topo::Solid> executeContained(const Feature& feat,
-                                              std::unique_ptr<topo::Solid> input,
-                                              std::string* reason = nullptr,
-                                              const BuildContext& context = {},
-                                              std::unique_ptr<topo::Solid>* exact = nullptr) {
+/// cannot carry an exception and would terminate the application.
+FeatureOutput executeContained(const Feature& feat, std::unique_ptr<topo::Solid> input,
+                               std::string* reason, const BuildContext& context) {
     try {
-        FeatureOutput out = feat.executeWithExact(context, std::move(input), reason);
-        auto faceted = checked(std::move(out.faceted), reason);
-        if (faceted && exact != nullptr) *exact = std::move(out.exact);
-        return faceted;
+        return feat.executeWithExact(context, std::move(input), reason);
     } catch (const std::exception& e) {
         if (reason) *reason = e.what();
     } catch (...) {
         if (reason) *reason = "unknown error";
     }
-    return nullptr;
+    return {};
 }
 
 /// executeMulti() for buildBodies(), which has no way to say why a feature
@@ -1786,140 +1867,10 @@ std::unique_ptr<topo::Solid> executeContained(const Feature& feat,
 std::vector<std::unique_ptr<topo::Solid>> executeMultiContained(
     const Feature& feat, std::vector<std::unique_ptr<topo::Solid>> bodies) {
     try {
-        return feat.executeMulti(std::move(bodies));
+        return feat.executeMulti(std::move(bodies), nullptr);
     } catch (...) {
         return {};
     }
-}
-
-math::BoundingBox boxOf(const topo::Solid& solid) {
-    math::BoundingBox box;
-    for (const auto& v : solid.vertices()) box.expand(v.point);
-    return box;
-}
-
-/// Whether no two of @p solids have boxes that meet: then none touches
-/// another, and together they are one tool of separate skins.
-bool apart(const std::vector<std::unique_ptr<topo::Solid>>& solids) {
-    math::RTree<size_t> placed;
-    for (size_t i = 0; i < solids.size(); ++i) {
-        const math::BoundingBox box = boxOf(*solids[i]);
-        if (!box.isValid() || !placed.query(box).empty()) return false;
-        placed.insert(i, box);
-    }
-    return true;
-}
-
-/// The reasons BooleanOp gives for a result that is empty, which is no
-/// failure when the tool is combined with one body of several.
-constexpr const char* kCutRemovesAll = "the cut removes the whole body";
-constexpr const char* kNoOverlap = "the bodies do not overlap";
-
-/// combine() for a part whose bodies' boxes meet: the tool with each body on
-/// its own. The CSG reads an operand as one skin, so with two bodies that
-/// overlap, one body's faces inside the other were taken for the part's
-/// outside: points inside the first body only were outside it, a cut through
-/// the overlap lost its walls (and was refused), or was lost altogether.
-std::unique_ptr<topo::Solid> combineBodyByBody(model::BooleanType type,
-                                               std::vector<std::unique_ptr<topo::Solid>> bodies,
-                                               std::unique_ptr<topo::Solid> tool,
-                                               std::string* reason, model::NamingScheme naming) {
-    const auto fail = [reason](std::string why) -> std::unique_ptr<topo::Solid> {
-        if (reason) *reason = std::move(why);
-        return nullptr;
-    };
-    std::vector<std::unique_ptr<topo::Solid>> kept;
-    if (type == model::BooleanType::Union) {
-        // The tool, grown by every body it meets, until it meets no more.
-        bool grew = true;
-        while (grew) {
-            grew = false;
-            for (auto& body : bodies) {
-                if (!body || !boxOf(*tool).intersects(boxOf(*body))) continue;
-                std::string why;
-                auto joined = model::BooleanOp::execute(*tool, *body, type, &why, naming);
-                if (!joined) return fail(why);
-                tool = std::move(joined);
-                body.reset();
-                grew = true;
-            }
-        }
-        for (auto& body : bodies) {
-            if (body) kept.push_back(std::move(body));
-        }
-        kept.push_back(std::move(tool));
-    } else {
-        const math::BoundingBox toolBox = boxOf(*tool);
-        for (auto& body : bodies) {
-            if (!toolBox.intersects(boxOf(*body))) {
-                // Untouched by a cut; outside an intersection.
-                if (type == model::BooleanType::Subtract) kept.push_back(std::move(body));
-                continue;
-            }
-            std::string why;
-            auto result = model::BooleanOp::execute(*body, *tool, type, &why, naming);
-            if (result) {
-                kept.push_back(std::move(result));
-            } else if (why != kCutRemovesAll && why != kNoOverlap) {
-                return fail(why);
-            }
-        }
-        if (kept.empty()) {
-            return fail(type == model::BooleanType::Subtract ? kCutRemovesAll : kNoOverlap);
-        }
-    }
-    auto result = std::make_unique<topo::Solid>();
-    for (const auto& body : kept) model::Pattern::append(*result, *body, math::Mat4::identity());
-    return result;
-}
-
-/// Combine the body a creating feature built (`tool`) with the part so far,
-/// as the feature's operation says. nullptr, with `reason` set, when the
-/// operation cannot be carried out — never an empty part passed off as a
-/// result.
-std::unique_ptr<topo::Solid> combine(BodyOperation operation, std::unique_ptr<topo::Solid> part,
-                                     std::unique_ptr<topo::Solid> tool, std::string* reason,
-                                     model::NamingScheme naming) {
-    const auto fail = [reason](const char* why) -> std::unique_ptr<topo::Solid> {
-        if (reason) *reason = why;
-        return nullptr;
-    };
-    if (!part) {
-        if (operation == BodyOperation::Cut) return fail("there is no body to cut from");
-        if (operation == BodyOperation::Intersect)
-            return fail("there is no body to intersect with");
-        return tool;  // the first body, whatever it was asked to join
-    }
-    if (operation == BodyOperation::NewBody) return model::Pattern::collect(*part, *tool);
-
-    const model::BooleanType type = operation == BodyOperation::Join ? model::BooleanType::Union
-                                    : operation == BodyOperation::Cut
-                                        ? model::BooleanType::Subtract
-                                        : model::BooleanType::Intersect;
-    std::unique_ptr<topo::Solid> result;
-    std::string booleanReason;
-    try {
-        // Bodies whose boxes meet may overlap: each is combined on its own.
-        // Bodies apart are one sound skin, combined as they always were.
-        auto bodies = model::Pattern::separate(*part);
-        bool meet = false;
-        for (size_t i = 0; i < bodies.size() && !meet; ++i) {
-            for (size_t j = i + 1; j < bodies.size() && !meet; ++j) {
-                meet = boxOf(*bodies[i]).intersects(boxOf(*bodies[j]));
-            }
-        }
-        if (meet) {
-            result =
-                combineBodyByBody(type, std::move(bodies), std::move(tool), &booleanReason, naming);
-        } else {
-            result = model::BooleanOp::execute(*part, *tool, type, &booleanReason, naming);
-        }
-    } catch (const std::exception& e) {
-        if (reason) *reason = std::string("the Boolean failed: ") + e.what();
-        return nullptr;
-    }
-    if (!result && reason) *reason = booleanReason;
-    return checked(std::move(result), reason);
 }
 
 /// Whether a feature takes part in the build. Reference geometry (datums) has
@@ -1937,11 +1888,10 @@ bool projects(const Sketch& sketch) {
                        [](const auto& entity) { return !entity->sourceEdge().empty(); });
 }
 
-/// Each edge projected into @p sketch drawn again from @p part, where the
-/// sketch now is: the same entity (its id, its style) in the edge's shape
-/// now. An edge that is gone leaves construction geometry where it was;
-/// one that shapes the part fails it, false and why.
-bool projectAgain(Sketch& sketch, const topo::Solid* part, std::string* reason) {
+/// Each edge projected into @p sketch drawn again from @p part, where the sketch now is: the same
+/// entity (its id, its style) in the edge's shape now. An edge that is gone leaves construction
+/// geometry where it was; one that shapes the part fails it, false and why.
+bool projectAgain(Sketch& sketch, const BuildContext& part, std::string* reason) {
     // Taken first: each is replaced in the drawing as it is drawn again.
     std::vector<std::shared_ptr<draft::DraftEntity>> projected;
     for (const auto& entity : sketch.entities()) {
@@ -1950,8 +1900,9 @@ bool projectAgain(Sketch& sketch, const topo::Solid* part, std::string* reason) 
     for (const auto& entity : projected) {
         const std::string& edge = entity->sourceEdge();
         std::string why = "is not there: there is no part before it";
-        auto again =
-            part != nullptr ? model::projectEdge(*part, edge, sketch.plane(), &why) : nullptr;
+        auto again = !part.solids().empty()
+                         ? model::projectEdge(part.solidsWith(edge), edge, sketch.plane(), &why)
+                         : nullptr;
         if (!again) {
             if (entity->construction()) continue;  // a guide only: it stays
             if (reason) {
@@ -1975,7 +1926,7 @@ bool projectAgain(Sketch& sketch, const topo::Solid* part, std::string* reason) 
 /// feature from the sketch builds on it as it was made ready). False, and
 /// why, when a face is not there or not flat, or an edge that shapes the
 /// part is gone.
-bool prepareSketches(const Feature& feature, const topo::Solid* part, Placed& placed,
+bool prepareSketches(const Feature& feature, const BuildContext& part, Placed& placed,
                      std::string* reason) {
     for (const auto& sketch : feature.sketches()) {
         if (!sketch || placed.count(sketch->id()) != 0) continue;
@@ -1984,12 +1935,13 @@ bool prepareSketches(const Feature& feature, const topo::Solid* part, Placed& pl
         if (follows) {
             const std::string on =
                 "sketch '" + sketch->name() + "' is on a face (" + sketch->face() + ")";
-            if (part == nullptr) {
+            if (part.solids().empty()) {
                 if (reason) *reason = on + ", and there is no part before it";
                 return false;
             }
             std::string why;
-            const auto face = model::planeOfFace(*part, sketch->face(), &why);
+            const auto face =
+                model::planeOfFace(part.solidsWith(sketch->face()), sketch->face(), &why);
             if (!face) {
                 if (reason) *reason = on + " that " + why;
                 return false;
@@ -2002,47 +1954,109 @@ bool prepareSketches(const Feature& feature, const topo::Solid* part, Placed& pl
     return true;
 }
 
+/// Feature::applyExactly() on @p part, which is gone where that fails: some of what the feature
+/// does may have been done to it.
+std::optional<bool> appliedExactly(const Feature& feature, BuiltPart& part,
+                                   const BuildContext& context, std::string* reason) {
+    std::optional<bool> worked = false;
+    try {
+        worked = feature.applyExactly(part, context, reason);
+    } catch (const std::exception& e) {
+        if (reason) *reason = e.what();
+    } catch (...) {
+        if (reason) *reason = "unknown error";
+    }
+    if (worked && !*worked) part = {};
+    return worked;
+}
+
 /// One step of the regeneration rule every build path shares: a creating
 /// feature builds a tool body, combined with the part by its operation; any
-/// other feature transforms the part.
+/// other feature transforms the part: an exact one's bodies where it can
+/// (Feature::applyExactly), else its facets.
 ///
 /// Nothing escapes it. The feature itself is contained (executeContained),
 /// but combining its body with the part (collecting a new body, checking the
 /// result) is kernel code too, and an exception from it would unwind through
 /// every build: out of a worker, or out of a trial build that has put the
 /// feature into the tree and not yet taken it out.
-///
-/// The exact body a creating feature built (Feature::executeWithExact) goes
-/// to @p exactTool when given, once the feature has applied: what the build's
-/// ExactFollower joins to the part's exact solid. @p keepExact says whether
-/// the build keeps it (BuildContext::keepExact).
-std::unique_ptr<topo::Solid> applyFeature(const Feature& feature, std::unique_ptr<topo::Solid> part,
-                                          std::string* reason,
-                                          const std::vector<const Feature*>& before, Placed& placed,
-                                          std::unique_ptr<topo::Solid>* exactTool = nullptr,
-                                          bool keepExact = false) {
+Applied applyFeature(const Feature& feature, BuiltPart& part, std::string* reason,
+                     const std::vector<const Feature*>& before, Placed& placed) {
     try {
-        if (!prepareSketches(feature, part.get(), placed, reason)) return nullptr;
-        BuildContext context;
+        BuildContext context = part.context();
         context.before = before;
-        context.keepExact = exactTool != nullptr && keepExact;
-        if (!feature.createsNewBody()) {
-            return executeContained(feature, std::move(part), reason, context);
+        if (!prepareSketches(feature, context, placed, reason)) return Applied::NoBody;
+        if (feature.createsNewBody()) {
+            FeatureOutput made = executeContained(feature, nullptr, reason, context);
+            return part.combine(feature, std::move(made), reason);
         }
-        context.part = part.get();  // what a through-all extrusion goes through
-        std::unique_ptr<topo::Solid> exact;
-        auto tool = executeContained(feature, nullptr, reason, context, &exact);
-        if (!tool) return nullptr;
-        auto combined = combine(feature.operation(), std::move(part), std::move(tool), reason,
-                                feature.naming());
-        if (combined && exactTool != nullptr) *exactTool = std::move(exact);
-        return combined;
+        if (part.exact()) {
+            if (const auto worked = appliedExactly(feature, part, context, reason)) {
+                return *worked ? Applied::Done : Applied::Failed;
+            }
+        }
+        std::unique_ptr<topo::Solid> input;
+        if (!part.empty()) {
+            input = part.takeFacets(reason);
+            if (!input) return Applied::NotCut;
+        }
+        BuildContext alone;  // the body is the feature's input
+        alone.before = before;
+        auto result = checked(
+            executeContained(feature, std::move(input), reason, inFacets(std::move(alone))).faceted,
+            reason);
+        if (!result) return Applied::Failed;
+        part.become(std::move(result));
+        return Applied::Done;
     } catch (const std::exception& e) {
         if (reason) *reason = e.what();
     } catch (...) {
         if (reason) *reason = "unknown error";
     }
+    return Applied::Failed;
+}
+
+/// The feature named @p id for a pattern or a mirror (@p by) to repeat (@p act), of those before
+/// it; null, and why in @p reason, where it is not there or adds and cuts nothing.
+const Feature* targetNamed(const std::string& id, const std::vector<const Feature*>& before,
+                           const char* act, const char* acted, const char* by,
+                           std::string* reason) {
+    const Feature* target = nullptr;
+    for (const Feature* feature : before) {
+        if (feature->featureID() == id) target = feature;
+    }
+    std::string why;
+    if (target == nullptr) {
+        why = std::string("the feature to ") + act + " (" + id + ") is not before the " + by +
+              ", or is suppressed";
+    } else if (!target->createsNewBody()) {
+        why = target->name() + " cannot be " + acted +
+              ": only a feature that adds or cuts material can be";
+    }
+    if (why.empty()) return target;
+    if (reason) *reason = std::move(why);
     return nullptr;
+}
+
+/// Combines copies of what each of @p targets makes with the exact part @p part, the first of
+/// them as the part stands, the next as that leaves it.
+bool addCopiesOf(const std::vector<const Feature*>& targets, const std::vector<CopyAt>& copies,
+                 BuiltPart& part, const BuildContext& context, const char* act,
+                 std::string* reason) {
+    for (const Feature* target : targets) {
+        // Its body as it was built: against the part as it stands now, for one that goes through
+        // all of it.
+        BuildContext now = part.context();
+        now.before = context.before;
+        std::string why;
+        FeatureOutput made = target->executeWithExact(now, nullptr, &why);
+        if (!made.exact) {
+            if (reason) *reason = target->name() + " to " + act + ": " + why;
+            return false;
+        }
+        if (!part.addCopies(*target, std::move(made), copies, reason)) return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -2082,19 +2096,9 @@ std::unique_ptr<topo::Solid> PatternFeature::executeIn(const BuildContext& conte
     if (!inputSolid) return failWith(reason, "there is no body to pattern");
     std::unique_ptr<topo::Solid> part = std::move(inputSolid);
     for (const std::string& id : m_targets) {
-        const Feature* target = nullptr;
-        for (const Feature* feature : context.before) {
-            if (feature->featureID() == id) target = feature;
-        }
-        if (!target) {
-            return failWith(reason, "the feature to repeat (" + id +
-                                        ") is not before the pattern, or is suppressed");
-        }
-        if (!target->createsNewBody()) {
-            return failWith(reason, target->name() +
-                                        " cannot be repeated: only a feature that adds or cuts "
-                                        "material can be");
-        }
+        const Feature* target =
+            targetNamed(id, context.before, "repeat", "repeated", "pattern", reason);
+        if (!target) return nullptr;
         // Its body as it was built: against the part as it stands now, for
         // one that goes through all of it.
         BuildContext targetContext;
@@ -2139,16 +2143,56 @@ std::unique_ptr<topo::Solid> PatternFeature::executeIn(const BuildContext& conte
             for (const auto& copy : copies) {
                 model::Pattern::append(*together, *copy, math::Mat4::identity());
             }
-            part = combine(operation, std::move(part), std::move(together), reason, naming());
+            part = combineFacets(operation, std::move(part), std::move(together), reason, naming());
             if (!part) return nullptr;
             continue;
         }
         for (auto& copy : copies) {
-            part = combine(operation, std::move(part), std::move(copy), reason, naming());
+            part = combineFacets(operation, std::move(part), std::move(copy), reason, naming());
             if (!part) return nullptr;
         }
     }
     return part;
+}
+
+std::optional<bool> PatternFeature::applyExactly(BuiltPart& part, const BuildContext& context,
+                                                 std::string* reason) const {
+    // All its copies share one budget, as in facets.
+    const model::BooleanSeries series;
+    std::vector<const Feature*> targets;
+    for (const std::string& id : m_targets) {
+        targets.push_back(targetNamed(id, context.before, "repeat", "repeated", "pattern", reason));
+        if (targets.back() == nullptr) return false;
+    }
+    // A copy where another already is, or the original, adds nothing to what they make together: a
+    // pattern of no spacing made thousands. (A repeat is found among the first few.)
+    const std::set<int> suppressed(m_suppressed.begin(), m_suppressed.end());
+    const bool original = !targets.empty() || suppressed.count(0) == 0;
+    std::vector<math::Mat4> there;
+    if (original) there.push_back(instanceTransform(0));
+    std::vector<CopyAt> copies;
+    for (int k = original ? 1 : 0; k < instanceCount(); ++k) {
+        if (suppressed.count(k) != 0) continue;
+        const math::Mat4 at = instanceTransform(k);
+        if (std::any_of(there.begin(), there.end(), [&at](const math::Mat4& one) {
+                return model::Pattern::samePlace(one, at);
+            })) {
+            continue;
+        }
+        if (there.size() < 64) there.push_back(at);
+        // Those of the whole part are named as they always were; a feature's by the pattern, or
+        // two patterns of one separate body would make copies named alike.
+        copies.push_back({at, targets.empty() ? "pattern" : featureID(), k});
+    }
+    if (!targets.empty()) return addCopiesOf(targets, copies, part, context, "repeat", reason);
+    if (!original && copies.empty()) {
+        failWith(reason, "every instance of it is left out");
+        return false;
+    }
+    std::string why;
+    if (part.addCopiesOfPart(copies, original, &why)) return true;
+    failWith(reason, "the instances could not be merged into one body: " + why);
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -2195,7 +2239,7 @@ bool MirrorFeature::setReference(const std::string& name, const std::string& val
 }
 
 std::vector<StoredReference> MirrorFeature::storedReferences() const {
-    return {{StoredReference::Kind::Face, m_face, "the face it mirrors in"}};
+    return {{StoredReference::Kind::Face, m_face, "the face it mirrors in", /*anyPiece=*/true}};
 }
 
 void MirrorFeature::setStoredReference(std::size_t index, std::string name) {
@@ -2211,7 +2255,8 @@ void MirrorFeature::setTargets(std::vector<std::string> targets) {
     }
 }
 
-std::optional<math::Mat4> MirrorFeature::mirrorIn(const topo::Solid& part, std::string* why) const {
+std::optional<math::Mat4> MirrorFeature::mirrorIn(const std::vector<const topo::Solid*>& part,
+                                                  std::string* why) const {
     if (m_face.empty()) return math::Mat4::reflection(m_point, m_normal);
     const auto plane = model::planeOfFace(part, m_face, why);
     if (!plane) return std::nullopt;
@@ -2237,29 +2282,20 @@ std::unique_ptr<topo::Solid> MirrorFeature::executeIn(const BuildContext& contex
                                                       std::string* reason) const {
     if (!inputSolid) return failWith(reason, "there is no body to mirror");
     std::string why;
-    const auto mirror = mirrorIn(*inputSolid, &why);
+    const auto mirror = mirrorIn({inputSolid.get()}, &why);
     if (!mirror) return failWith(reason, "the plane to mirror in: " + why);
     std::unique_ptr<topo::Solid> part = std::move(inputSolid);
     if (m_targets.empty()) {
         // The whole part and its image, one body where they meet.
         auto image = model::Pattern::transformed(*part, *mirror);
         nameImage(*image);
-        return combine(BodyOperation::Join, std::move(part), std::move(image), reason, naming());
+        return combineFacets(BodyOperation::Join, std::move(part), std::move(image), reason,
+                             naming());
     }
     for (const std::string& id : m_targets) {
-        const Feature* target = nullptr;
-        for (const Feature* feature : context.before) {
-            if (feature->featureID() == id) target = feature;
-        }
-        if (!target) {
-            return failWith(reason, "the feature to mirror (" + id +
-                                        ") is not before the mirror, or is suppressed");
-        }
-        if (!target->createsNewBody()) {
-            return failWith(reason, target->name() +
-                                        " cannot be mirrored: only a feature that adds or cuts "
-                                        "material can be");
-        }
+        const Feature* target =
+            targetNamed(id, context.before, "mirror", "mirrored", "mirror", reason);
+        if (!target) return nullptr;
         // Its body as it was built, against the part as it stands now, as a
         // pattern repeats it.
         BuildContext targetContext;
@@ -2269,10 +2305,30 @@ std::unique_ptr<topo::Solid> MirrorFeature::executeIn(const BuildContext& contex
         if (!tool) return failWith(reason, target->name() + " to mirror: " + why);
         auto image = model::Pattern::transformed(*tool, *mirror);
         nameImage(*image);
-        part = combine(target->operation(), std::move(part), std::move(image), reason, naming());
+        part =
+            combineFacets(target->operation(), std::move(part), std::move(image), reason, naming());
         if (!part) return nullptr;
     }
     return part;
+}
+
+std::optional<bool> MirrorFeature::applyExactly(BuiltPart& part, const BuildContext& context,
+                                                std::string* reason) const {
+    const model::BooleanSeries series;
+    std::string why;
+    const auto mirror = mirrorIn(context.solidsWith(m_face), &why);
+    if (!mirror) {
+        failWith(reason, "the plane to mirror in: " + why);
+        return false;
+    }
+    const std::vector<CopyAt> image{{*mirror, featureID(), 1}};
+    if (m_targets.empty()) return part.addCopiesOfPart(image, true, reason);
+    std::vector<const Feature*> targets;
+    for (const std::string& id : m_targets) {
+        targets.push_back(targetNamed(id, context.before, "mirror", "mirrored", "mirror", reason));
+        if (targets.back() == nullptr) return false;
+    }
+    return addCopiesOf(targets, image, part, context, "mirror", reason);
 }
 
 // ---------------------------------------------------------------------------
@@ -2386,10 +2442,11 @@ bool HoleFeature::setReference(const std::string& name, const std::string& value
 
 std::vector<StoredReference> HoleFeature::storedReferences() const {
     std::vector<StoredReference> references = {
-        {StoredReference::Kind::Face, m_face, "the face it is drilled into"}};
+        {StoredReference::Kind::Face, m_face, "the face it is drilled into", /*anyPiece=*/true}};
     // Its face to go up to while it goes up to one, as an extrusion's.
     if (m_extent == Extent::UpToFace) {
-        references.push_back({StoredReference::Kind::Face, m_upToFace, "the face it goes up to"});
+        references.push_back(
+            {StoredReference::Kind::Face, m_upToFace, "the face it goes up to", /*anyPiece=*/true});
     }
     return references;
 }
@@ -2460,7 +2517,7 @@ std::string holeName(const std::string& tag) {
 std::unique_ptr<topo::Solid> HoleFeature::executeIn(const BuildContext& context,
                                                     std::unique_ptr<topo::Solid> inputSolid,
                                                     std::string* reason) const {
-    return executeWithExact(context, std::move(inputSolid), reason).faceted;
+    return executeWithExact(inFacets(context), std::move(inputSolid), reason).faceted;
 }
 
 FeatureOutput HoleFeature::executeWithExact(const BuildContext& context,
@@ -2470,12 +2527,13 @@ FeatureOutput HoleFeature::executeWithExact(const BuildContext& context,
         if (reason) *reason = std::move(why);
         return FeatureOutput{};
     };
-    if (!context.part) {
+    const std::vector<const topo::Solid*> part = context.solids();
+    if (part.empty()) {
         return fail("a hole is drilled into the part: there is no part before it");
     }
     if (m_face.empty()) return fail("no face is chosen to drill into");
     std::string why;
-    const auto face = model::planeOfFace(*context.part, m_face, &why);
+    const auto face = model::planeOfFace(context.solidsWith(m_face), m_face, &why);
     if (!face) return fail("the face it is drilled into (" + m_face + ") " + why);
     const math::Vec3 n = face->normal.normalized();  // out of the part
     const math::Vec3 into = n * -1.0;
@@ -2487,17 +2545,14 @@ FeatureOutput HoleFeature::executeWithExact(const BuildContext& context,
     double depth = m_depth;
     bool pointed = m_pointAngle > 0.0;
     if (m_extent == Extent::ThroughAll) {
-        double reach = 0.0;
-        for (const auto& v : context.part->vertices()) {
-            reach = std::max(reach, (v.point - at).dot(into));
-        }
-        if (!(reach > 1e-9)) return fail("the part is not behind its face");
-        depth = reach * 1.01 + 1e-6;  // out of the far side
+        const auto reach = reachOf(part, at, into);
+        if (!reach || !(reach->second > 1e-9)) return fail("the part is not behind its face");
+        depth = reach->second * 1.01 + 1e-6;  // out of the far side
         pointed = false;
     } else if (m_extent == Extent::UpToFace) {
         if (m_upToFace.empty()) return fail("no face is chosen to go up to");
         const std::string upTo = "the face it goes up to (" + m_upToFace + ")";
-        const auto to = model::planeOfFace(*context.part, m_upToFace, &why);
+        const auto to = model::planeOfFace(context.solidsWith(m_upToFace), m_upToFace, &why);
         if (!to) return fail(upTo + " " + why);
         if (to->normal.cross(n).length() > 1e-9) {
             return fail(upTo + " is at a slant to the face it is drilled into");
@@ -2558,31 +2613,44 @@ FeatureOutput HoleFeature::executeWithExact(const BuildContext& context,
     const math::Vec3 across = (seed - n * seed.dot(n)).normalized();
     const draft::SketchPlane plane(at, across.cross(into), across);
     // Each surface named for what it is (`top`, `wall`, `bottom`, `bore`, `boreFloor`, `sink`).
-    const auto nameForItsLines = [](topo::Solid& solid) {
-        for (auto& f : solid.faces()) {
+    const auto named = [](std::unique_ptr<topo::Solid> solid, const std::string& problem,
+                          std::string* said) {
+        if (!solid) {
+            if (said) *said = "the hole could not be made: " + problem;
+            return solid;
+        }
+        for (auto& f : solid->faces()) {
             if (f.topoId.isValid()) f.topoId = topo::TopologyID::fromTag(holeName(f.topoId.tag()));
         }
-        for (auto& e : solid.edges()) {
+        for (auto& e : solid->edges()) {
             if (e.topoId.isValid()) e.topoId = topo::TopologyID::fromTag(holeName(e.topoId.tag()));
         }
+        return solid;
     };
-    FeatureOutput out;
     if (naming() != model::NamingScheme::Stable) {
-        out.faceted = model::Revolve::execute(profile, plane, at, into, 2.0 * math::kPi,
-                                              m_featureID, m_segments, 0.0, &why, naming());
-    } else {
-        // Built exactly (stage 3); the tool it cuts is master's own revolve of its half-section,
-        // named and numbered as master's (Rulings 44 and 45). It is a Cut: the part after it is
-        // faceted.
-        auto built = model::Revolve::exactAndBridge(profile, plane, at, into, 2.0 * math::kPi,
-                                                    m_featureID, m_segments, 0.0, &why);
-        out.faceted = std::move(built.faceted);
-        out.exact = std::move(built.exact);
+        FeatureOutput out;
+        auto tool = model::Revolve::execute(profile, plane, at, into, 2.0 * math::kPi, m_featureID,
+                                            m_segments, 0.0, &why, naming());
+        out.faceted = named(std::move(tool), why, reason);
+        return out;
     }
-    if (!out.faceted) return fail("the hole could not be made: " + why);
-    nameForItsLines(*out.faceted);
-    if (out.exact) nameForItsLines(*out.exact);
-    return out;
+    // Built exactly (stage 3); its faceted copy is master's own revolve of its half-section, named
+    // and numbered as master's (Rulings 44 and 45).
+    return FeatureOutput::make(
+        context,
+        [&](std::string* said) {
+            auto tool =
+                model::Revolve::exact(profile, plane, at, into, 2.0 * math::kPi, m_featureID, &why);
+            return named(std::move(tool), why, said);
+        },
+        [this, profile, plane, at, into, named](std::string* said) {
+            std::string problem;
+            auto tool = model::Revolve::exactAndBridge(profile, plane, at, into, 2.0 * math::kPi,
+                                                       m_featureID, m_segments, 0.0, &problem)
+                            .faceted;
+            return named(std::move(tool), problem, said);
+        },
+        reason);
 }
 
 const char* bodyOperationName(BodyOperation operation) {
@@ -2608,67 +2676,82 @@ std::optional<BodyOperation> bodyOperationFromName(std::string_view name) {
 }
 
 std::unique_ptr<topo::Solid> FeatureTree::build() const {
-    if (m_features.empty()) {
-        return nullptr;
-    }
-
-    std::unique_ptr<topo::Solid> solid;
+    BuiltPart part;
     std::vector<const Feature*> before;
     Placed placed;
     for (const auto& feat : m_features) {
         if (!takesPart(*feat)) continue;
-        solid = applyFeature(*feat, std::move(solid), nullptr, before, placed);
-        if (!solid) {
+        if (applyFeature(*feat, part, nullptr, before, placed) != Applied::Done) {
             return nullptr;  // Feature failed
         }
         before.push_back(feat.get());
     }
-    return solid;
+    return part.takeFacets(nullptr);
 }
 
 std::vector<std::unique_ptr<topo::Solid>> FeatureTree::buildBodies() const {
-    std::vector<std::unique_ptr<topo::Solid>> bodies;
-    BuildContext context;
+    std::vector<BuiltPart> bodies;
+    std::vector<const Feature*> before;
     Placed placed;
+    // Each body in facets, but one that cannot be cut into them.
+    const auto solidsOf = [](std::vector<BuiltPart>& parts) {
+        std::vector<std::unique_ptr<topo::Solid>> solids;
+        for (BuiltPart& part : parts) {
+            if (auto solid = part.takeFacets(nullptr)) solids.push_back(std::move(solid));
+        }
+        return solids;
+    };
     for (const auto& feat : m_features) {
         if (!takesPart(*feat)) continue;
-        context.part = bodies.empty() ? nullptr : bodies.back().get();
-        if (!prepareSketches(*feat, context.part, placed, nullptr)) continue;
-
+        const bool active = !bodies.empty();
         if (feat->consumesAllBodies()) {
             // Boolean-style combine: replace the whole body list with its result.
-            bodies = executeMultiContained(*feat, std::move(bodies));
-        } else if (feat->createsNewBody() && feat->operation() != BodyOperation::NewBody &&
-                   !bodies.empty()) {
-            // Join / Cut / Intersect the active body, as the product path does.
-            auto tool = executeContained(*feat, nullptr, nullptr, context);
-            if (!tool) continue;
-            auto combined = combine(feat->operation(), std::move(bodies.back()), std::move(tool),
-                                    nullptr, feat->naming());
-            bodies.pop_back();
-            if (combined) bodies.push_back(std::move(combined));
-        } else if (feat->createsNewBody() || bodies.empty()) {
-            // Start a fresh body. Create features ignore any input solid; a
-            // transform with no active body (bodies.empty()) has nothing to act
-            // on, so it too is executed against a null input and simply fails.
-            auto solid = executeContained(*feat, nullptr, nullptr, context);
-            if (solid) {
-                bodies.push_back(std::move(solid));
+            const BuildContext context = active ? bodies.back().context() : BuildContext{};
+            if (!prepareSketches(*feat, context, placed, nullptr)) continue;
+            const bool exact = bodies.size() > 1 &&
+                               std::all_of(bodies.begin(), bodies.end(),
+                                           [](const BuiltPart& part) { return part.exact(); });
+            if (exact) {
+                BuiltPart all;
+                for (BuiltPart& part : bodies) all.absorb(std::move(part));
+                bodies.clear();
+                const BuildContext together = all.context();
+                if (appliedExactly(*feat, all, together, nullptr).value_or(false)) {
+                    bodies.push_back(std::move(all));
+                }
+            } else if (bodies.size() > 1) {
+                auto combined = executeMultiContained(*feat, solidsOf(bodies));
+                bodies.clear();
+                for (auto& solid : combined) {
+                    if (solid) bodies.emplace_back().become(std::move(solid));
+                }
             }
+        } else if (feat->createsNewBody() &&
+                   (feat->operation() == BodyOperation::NewBody || !active)) {
+            // Start a fresh body, whatever it was asked to join; its sketches follow the active
+            // one.
+            BuildContext context = active ? bodies.back().context() : BuildContext{};
+            if (!prepareSketches(*feat, context, placed, nullptr)) continue;
+            context.before = before;
+            context.form = BuildContext::Form::Exact;
+            BuiltPart fresh;
+            const Applied applied =
+                fresh.start(*feat, executeContained(*feat, nullptr, nullptr, context), nullptr);
+            if (applied == Applied::Done) bodies.push_back(std::move(fresh));
         } else {
-            // Transform the active (most-recently-created) body in place.
-            context.part = nullptr;  // the body is the feature's input
-            auto solid = executeContained(*feat, std::move(bodies.back()), nullptr, context);
-            bodies.pop_back();
-            if (solid) {
-                bodies.push_back(std::move(solid));
-            }
-            // If the transform failed, the active body is dropped; the next
-            // create feature starts a new one.
+            // Join / Cut / Intersect the active (most-recently-created) body, as the product path
+            // does, or transform it. A transform with no active body has nothing to act on, so it
+            // too is executed against a null input and simply fails.
+            BuiltPart none;
+            BuiltPart& body = active ? bodies.back() : none;
+            const Applied applied = applyFeature(*feat, body, nullptr, before, placed);
+            if (applied == Applied::NoBody) continue;
+            // If it failed, the active body is dropped; the next create feature starts a new one.
+            if (applied != Applied::Done && active) bodies.pop_back();
         }
-        context.before.push_back(feat.get());
+        before.push_back(feat.get());
     }
-    return bodies;
+    return solidsOf(bodies);
 }
 
 BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
@@ -2683,13 +2766,44 @@ BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
                           : static_cast<int>(m_features.size());
     if (control) control->total = limit;
 
-    std::unique_ptr<topo::Solid> solid;
-    ExactFollower exact(options.exactCounterpart);
+    BuiltPart part;
     std::vector<const Feature*> before;
     Placed placed;
-    // Where each sketch was placed, and the edges projected into it as they
-    // are now, for the document this tree is a copy of.
-    const auto report = [&placed, &result] {
+    const auto cancelled = [control] { return control != nullptr && control->cancel; };
+    const auto failedAt = [&](int i, const std::string& reason) {
+        const std::string feature = "Feature '" + m_features[static_cast<size_t>(i)]->name() + "'";
+        result.failedFeatureIndex = i;
+        result.failureMessage =
+            reason.empty() ? feature + " failed to execute" : feature + " failed: " + reason;
+        result.lastSuccessfulFeature = std::min(result.lastSuccessfulFeature, i - 1);
+    };
+    // The part's facets, and its exact counterpart, made (or reused) for the part as it stands; a
+    // cancel while either is made leaves a cancelled build, no part.
+    const auto finish = [&] {
+        std::string reason;
+        if (!part.empty() && !cancelled() && part.facets(&reason) == nullptr && !cancelled()) {
+            // A feature whose own exact body is sound, but whose facets are not: the features
+            // again, looking at those of each, for the first that cannot be cut. The one it is
+            // reported at is the part's last where the build itself got no further.
+            const int tried = result.failedFeatureIndex >= 0 ? result.failedFeatureIndex : limit;
+            std::optional<std::pair<int, std::string>> notCut;
+            part = replayUpTo(tried, control, &notCut);
+            if (notCut) failedAt(notCut->first, notCut->second);
+        }
+        result.renumbered = part.renumbered();
+        result.bodies = part.bodyCount();
+        result.solid = part.takeFacets(nullptr);
+        if (result.solid && !cancelled()) {
+            bool stopped = false;
+            result.exact = makeCounterpart(part, *result.solid, options.previous, control, stopped);
+        }
+        if (cancelled()) {
+            result.cancelled = true;
+            result.solid.reset();
+            result.exact.reset();
+        }
+        // Where each sketch was placed, and the edges projected into it as they are now, for the
+        // document this tree is a copy of.
         for (const auto& [id, sketch] : placed) {
             if (!sketch->face().empty()) result.placements.emplace(id, sketch->plane());
             auto& projected = result.projections[id];
@@ -2699,92 +2813,115 @@ BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
             if (projected.empty()) result.projections.erase(id);
         }
     };
-    // The part's exact counterpart, made (or reused) for the part as it
-    // stands; a cancel while it is made leaves a cancelled build, no part.
-    const auto finishExact = [&exact, &options, &result, control] {
-        if (!options.exactCounterpart) {
-            result.withoutExact = exact.following();  // one it would have had
-            return;
-        }
-        if (!result.solid || result.cancelled) return;
-        bool cancelled = false;
-        result.exact = exact.make(*result.solid, options.previous, control, cancelled);
-        if (cancelled) {
-            result.cancelled = true;
-            result.solid.reset();
-            result.exact.reset();
-        }
-    };
     // A Boolean in it stops as soon as the build is cancelled, not only the
     // build between features.
     const model::BooleanCancellation stop(control != nullptr ? &control->cancel : nullptr);
     for (int i = 0; i < limit; ++i) {
-        if (control) {
-            if (control->cancel) {
-                result.cancelled = true;
-                return result;
-            }
-            control->done = i;
+        if (cancelled()) {
+            result.cancelled = true;
+            return result;
         }
-        if (!takesPart(*m_features[static_cast<size_t>(i)])) {
+        if (control) control->done = i;
+        const Feature& feature = *m_features[static_cast<size_t>(i)];
+        if (!takesPart(feature)) {
             result.lastSuccessfulFeature = i;  // nothing to fail
             continue;
         }
-        const Feature& feature = *m_features[static_cast<size_t>(i)];
+        readFormerNames(static_cast<std::size_t>(i), part, before, result);
         std::string reason = feature.expressionError();  // Phase 155
-        const bool first = solid == nullptr;
-        // Its exact body kept only where it joins an exact part as a body of it (Ruling 20).
-        const bool keep = exact.accepting() && feature.createsNewBody() &&
-                          (first || feature.operation() == BodyOperation::NewBody);
-        std::unique_ptr<topo::Solid> exactTool;
-        auto next = reason.empty() ? applyFeature(feature, std::move(solid), &reason, before,
-                                                  placed, &exactTool, keep)
-                                   : nullptr;
-        if (!next) {
-            result.failedFeatureIndex = i;
-            result.failureMessage = reason.empty()
-                                        ? "Feature '" + feature.name() + "' failed to execute"
-                                        : "Feature '" + feature.name() + "' failed: " + reason;
-            // The part as it stood before the failing feature: the feature
-            // consumed the solid it failed on, so build it again up to there.
-            // Only a failed build pays for this; a successful one copies
-            // nothing. Its exact counterpart is the one so far.
-            result.solid = replayUpTo(i, control);
-            if (control && control->cancel) {
-                result.cancelled = true;  // cancelled: no part, whatever the replay made
-                result.solid.reset();
-            }
-            finishExact();
-            report();
+        const bool worked = reason.empty();
+        const bool first = part.empty();
+        if (!worked || applyFeature(feature, part, &reason, before, placed) != Applied::Done) {
+            failedAt(i, reason);
+            // The part as it stood before the failing feature: one that works on facets consumed
+            // the solid it failed on, so build it again up to there. Only a failed build pays for
+            // this; a successful one copies nothing.
+            if (!first && part.empty()) part = replayUpTo(i, control);
+            finish();
             return result;
         }
-        solid = std::move(next);
-        exact.follow(feature, first, std::move(exactTool));
         before.push_back(&feature);
         result.lastSuccessfulFeature = i;
     }
 
     if (control) control->done = limit;
-    result.solid = std::move(solid);
-    finishExact();
-    report();
+    finish();
     return result;
 }
 
-std::unique_ptr<topo::Solid> FeatureTree::replayUpTo(int limit, BuildControl* control) const {
-    std::unique_ptr<topo::Solid> solid;
+void FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
+                                  const std::vector<const Feature*>& before,
+                                  BuildResult& result) const {
+    Feature& feature = *m_features[index];
+    const std::vector<std::shared_ptr<Sketch>> sketches = feature.sketches();
+    const auto former = [](const std::shared_ptr<Sketch>& sketch) {
+        return sketch && sketch->formerNames();
+    };
+    if (!feature.formerNames() && std::none_of(sketches.begin(), sketches.end(), former)) return;
+    const BuildContext context = part.context();
+    const FormerNames names(part.renumbered(), before);
+    const auto read = [&](const StoredReference& kept) { return names.read(kept, context); };
+    const std::string owner = ownerName(*this, index);
+    // Which piece of a face a name says cannot be told while no Boolean has cut any: one that would
+    // is suppressed, and may be back. The names wait for it as they are, and work as they do.
+    const bool mayBeCut =
+        !part.renumbered() &&
+        std::any_of(m_features.begin(), m_features.begin() + static_cast<std::ptrdiff_t>(index),
+                    [](const auto& other) { return other->isSuppressed(); });
+    const auto waits = [mayBeCut](const NamesRead& now, const std::vector<StoredReference>& kept) {
+        return mayBeCut && now.references.empty() && !now.face && now.edges.empty() &&
+               std::any_of(kept.begin(), kept.end(), [](const StoredReference& reference) {
+                   return !reference.anyPiece &&
+                          reference.name.find("/piece:") != std::string::npos;
+               });
+    };
+    for (const auto& sketch : sketches) {
+        if (!former(sketch)) continue;
+        NamesRead now = hz::doc::readNames(*sketch, owner, /*used=*/true, read, result.notCarried);
+        std::vector<StoredReference> edges;
+        for (const auto& entity : sketch->entities()) {
+            edges.push_back({StoredReference::Kind::Edge, entity->sourceEdge(), {}, false});
+        }
+        if (waits(now, edges)) continue;
+        now.applyTo(*sketch);
+        result.names.push_back(std::move(now));
+    }
+    if (!feature.formerNames()) return;
+    // Subtract took the first piece of a body for a body, and the others from it.
+    if (const auto* combine = dynamic_cast<const BooleanFeature*>(&feature);
+        combine != nullptr && combine->booleanType() == model::BooleanType::Subtract &&
+        part.firstBodyInPieces()) {
+        result.notCarried.push_back(
+            owner +
+            ": the pieces a cut left of the first body are one body to it now, and stay; "
+            "all but one of them were lost here before");
+    }
+    NamesRead now = hz::doc::readNames(feature, owner, read, result.notCarried);
+    if (waits(now, feature.storedReferences())) return;
+    now.applyTo(feature);
+    result.names.push_back(std::move(now));
+}
+
+BuiltPart FeatureTree::replayUpTo(int limit, BuildControl* control,
+                                  std::optional<std::pair<int, std::string>>* notCut) const {
+    BuiltPart part;
     std::vector<const Feature*> before;
     Placed placed;
     for (int i = 0; i < limit; ++i) {
-        if (control && control->cancel) return nullptr;
+        if (control && control->cancel) return {};
         const Feature& feature = *m_features[static_cast<size_t>(i)];
         if (!takesPart(feature)) continue;
         std::string reason;
-        solid = applyFeature(feature, std::move(solid), &reason, before, placed);
-        if (!solid) return nullptr;  // built the first time; cannot fail now
+        const Applied applied = applyFeature(feature, part, &reason, before, placed);
+        if (applied != Applied::Done) return {};  // built the first time; cannot fail now
+        if (notCut != nullptr && part.facets(&reason) == nullptr) {
+            if (control && control->cancel) return {};
+            *notCut = {i, reason};
+            return replayUpTo(i, control);
+        }
         before.push_back(&feature);
     }
-    return solid;
+    return part;
 }
 
 void FeatureTree::moveFeature(int fromIndex, int toIndex) {

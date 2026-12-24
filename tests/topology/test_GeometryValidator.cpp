@@ -4,6 +4,8 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -186,6 +188,7 @@ TEST(GeometryValidatorTest, WellFormedCubePassesEverything) {
     EXPECT_EQ(issues.degenerateFaces, 0);
     EXPECT_EQ(issues.nonPlanarLoops, 0);
     EXPECT_EQ(issues.selfIntersectingLoops, 0);
+    EXPECT_TRUE(GV::selfCrossingFaces(*cube).empty());
     EXPECT_EQ(issues.openShells, 0);
     EXPECT_EQ(issues.edgeCurveMismatches, 0);
     EXPECT_EQ(issues.coincidentVertices, 0);
@@ -238,6 +241,7 @@ TEST(GeometryValidatorTest, SelfIntersectingLoopIsCaught) {
     const auto issues = GV::check(*solid);
     EXPECT_EQ(issues.degenerateFaces, 0) << GV::report(*solid);
     EXPECT_EQ(issues.selfIntersectingLoops, 2) << GV::report(*solid);
+    EXPECT_EQ(GV::selfCrossingFaces(*solid).size(), 2U);
     EXPECT_FALSE(issues.ok());
     EXPECT_NE(GV::report(*solid).find("Self-intersecting loops"), std::string::npos);
 }
@@ -545,6 +549,26 @@ TEST(GeometryValidatorTest, ACornerPushedThroughTheOppositeFaceIsCaught) {
     EXPECT_FALSE(issues.ok());
     EXPECT_FALSE(GV::isGeometricallyValid(*solid));
     EXPECT_NE(GV::report(*solid).find("Crossing faces"), std::string::npos);
+
+    // Which they are: the two of the bottom, and those that come down to the corner through it.
+    const auto crossing = GV::crossingFaces(*solid);
+    std::set<const Face*> expected;
+    for (const auto& face : solid->faces()) {
+        bool bottom = true;
+        bool corner = false;
+        bool above = false;
+        const HalfEdge* he = face.outerLoop->halfEdge;
+        do {
+            bottom = bottom && he->origin->point.z == 0.0;
+            corner = corner || he->origin->point.z < 0.0;
+            above = above || he->origin->point.z > 0.0;
+            he = he->next;
+        } while (he != face.outerLoop->halfEdge);
+        if (bottom || (corner && above)) expected.insert(&face);
+    }
+    EXPECT_EQ(std::set<const Face*>(crossing.begin(), crossing.end()), expected);
+    EXPECT_EQ(crossing.size(), expected.size()) << "each once";
+    EXPECT_TRUE(GV::crossingFaces(*makeTriangulatedCube(cubeCorners())).empty());
 }
 
 // The same, far out and turned, and a thousandth the size: the check's
@@ -572,6 +596,55 @@ TEST(GeometryValidatorTest, ACornerTouchingAFaceIsNotACrossing) {
     pts[6] = Vec3(0.5, 0.5, 0.0);
     auto solid = makeTriangulatedCube(pts);
     EXPECT_EQ(GV::check(*solid).crossingFaces, 0) << GV::report(*solid);
+}
+
+// A bar lying on a block along its own lowest edge, which crosses two of the
+// block's edges inside both: they touch there, and nothing passes through.
+// Read as crossings, they refused a groove cut to where a rod's side begins.
+TEST(GeometryValidatorTest, AnEdgeLyingAcrossAnotherIsNotACrossing) {
+    const auto barAt = [](double z) {
+        auto pts = cubeCorners();
+        for (const double x : {-1.0, 2.0}) {
+            pts.emplace_back(x, 0.5, z);
+            pts.emplace_back(x, 0.75, z + 0.5);
+            pts.emplace_back(x, 0.25, z + 0.5);
+        }
+        return Assembler::build(pts, {{0, 3, 2, 1},
+                                      {4, 5, 6, 7},
+                                      {0, 1, 5, 4},
+                                      {1, 2, 6, 5},
+                                      {2, 3, 7, 6},
+                                      {3, 0, 4, 7},
+                                      {8, 10, 9},
+                                      {11, 12, 13},
+                                      {8, 9, 12, 11},
+                                      {9, 10, 13, 12},
+                                      {10, 8, 11, 13}});
+    };
+    const auto resting = barAt(1.0);
+    EXPECT_EQ(GV::check(*resting).crossingFaces, 0) << GV::report(*resting);
+    const auto sunk = barAt(0.9);
+    EXPECT_GT(GV::check(*sunk).crossingFaces, 0);
+}
+
+// A cube and the octahedron whose edges bisect its own: every place they meet
+// is an edge on an edge, and the octahedron's faces cut the cube's corners off.
+TEST(GeometryValidatorTest, FacesThatCrossOnlyFromEdgeToEdgeAreCaught) {
+    std::vector<Vec3> pts;
+    for (const Vec3& p : cubeCorners()) pts.push_back(p * 2.0 - Vec3(1.0, 1.0, 1.0));
+    const auto n = static_cast<int>(pts.size());
+    for (const Vec3& p : {Vec3(2, 0, 0), Vec3(0, 2, 0), Vec3(-2, 0, 0), Vec3(0, -2, 0),
+                          Vec3(0, 0, 2), Vec3(0, 0, -2)}) {
+        pts.push_back(p);
+    }
+    std::vector<std::vector<int>> faces = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
+                                           {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+    for (int k = 0; k < 4; ++k) {
+        faces.push_back({n + k, n + (k + 1) % 4, n + 4});
+        faces.push_back({n + (k + 1) % 4, n + k, n + 5});
+    }
+    const auto solid = Assembler::build(pts, faces);
+    EXPECT_GT(GV::check(*solid).crossingFaces, 0);
 }
 
 // Two bodies that overlap are two skins, each sound: a part may hold bodies
@@ -686,6 +759,124 @@ TEST(GeometryValidatorTest, AHolesPlaceIsChecked) {
         auto cube = makeCube();
         addHole(*cube, topOf(*cube), {{0.25, 0.25, 1}, {0.75, 0.25, 1}, {0.5, 0.25, 1}});
         EXPECT_EQ(GV::check(*cube).degenerateFaces, 1) << "a hole with no area";
+    }
+}
+
+// A hole that touches the outline at a corner of both, with a vertex of its own there, is sound:
+// what a bore tangent to its face's edge makes. One that goes out through the corner, or runs
+// along the outline from it, is not.
+TEST(GeometryValidatorTest, AHoleMayTouchItsOutlineAtACorner) {
+    struct Case {
+        const char* what;
+        std::vector<Vec3> hole;
+        bool sound;
+    };
+    const std::vector<Case> cases = {
+        {"touching", {{0, 0, 1}, {0.5, 0.75, 1}, {0.75, 0.5, 1}}, true},
+        {"touching at two", {{0, 0, 1}, {0.25, 0.75, 1}, {1, 1, 1}, {0.75, 0.25, 1}}, true},
+        {"out through it",
+         {{0, 0, 1}, {0.5, 0.75, 1}, {0.75, 0.5, 1}, {0, 0, 1}, {-1, -2, 1}},
+         false},
+        {"along an edge", {{0, 0, 1}, {0.5, 0.75, 1}, {0.75, 0, 1}}, false},
+        {"along a whole edge", {{0, 0, 1}, {0.5, 0.75, 1}, {1, 0, 1}}, false},
+        {"nearly along an edge", {{0, 0, 1}, {0.5, 0.75, 1}, {0.75, 1e-3, 1}}, true},
+    };
+    for (const Case& c : cases) {
+        for (const bool turned : {false, true}) {
+            SCOPED_TRACE(std::string(c.what) + (turned ? ", turned" : ""));
+            auto cube = makeCube();
+            auto hole = c.hole;
+            if (turned) std::reverse(hole.begin(), hole.end());
+            addHole(*cube, topOf(*cube), hole);
+            const auto issues = GV::check(*cube);
+            EXPECT_EQ(issues.selfIntersectingLoops + issues.strayHoles == 0, c.sound)
+                << GV::report(*cube);
+        }
+    }
+}
+
+// So may two holes at corners of both. Not two that go into one another there, though no edge of
+// one crosses an edge of the other but at a corner.
+TEST(GeometryValidatorTest, TwoHolesMayTouchAtCorners) {
+    struct Case {
+        const char* what;
+        std::vector<Vec3> one, two;
+        bool sound;
+    };
+    const std::vector<Vec3> square = {{0.1, 0.1, 1}, {0.1, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.1, 1}};
+    const std::vector<Case> cases = {
+        {"corner to corner",
+         square,
+         {{0.5, 0.5, 1}, {0.5, 0.9, 1}, {0.9, 0.9, 1}, {0.9, 0.5, 1}},
+         true},
+        {"across one another, where each has corners",
+         {{0.1, 0.1, 1}, {0.1, 0.5, 1}, {0.3, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.3, 1}, {0.5, 0.1, 1}},
+         {{0.3, 0.3, 1}, {0.3, 0.5, 1}, {0.3, 0.7, 1}, {0.7, 0.7, 1}, {0.7, 0.3, 1}, {0.5, 0.3, 1}},
+         false},
+        {"from corner to corner through the other",
+         square,
+         {{0.1, 0.1, 1}, {0.5, 0.5, 1}, {0.9, 0.1, 1}, {0.5, 0, 1}},
+         false},
+        {"within the other, from its corner",
+         square,
+         {{0.1, 0.1, 1}, {0.2, 0.4, 1}, {0.4, 0.2, 1}},
+         false},
+        {"one round the other's corner",
+         square,
+         {{0.5, 0.5, 1}, {0.3, 0.7, 1}, {0.7, 0.7, 1}, {0.7, 0.3, 1}},
+         true},
+    };
+    for (const Case& c : cases) {
+        for (const bool turned : {false, true}) {
+            SCOPED_TRACE(std::string(c.what) + (turned ? ", turned" : ""));
+            auto cube = makeCube();
+            addHole(*cube, topOf(*cube), turned ? c.two : c.one);
+            addHole(*cube, topOf(*cube), turned ? c.one : c.two);
+            const auto issues = GV::check(*cube);
+            EXPECT_EQ(issues.selfIntersectingLoops == 0, c.sound) << GV::report(*cube);
+            EXPECT_EQ(issues.strayHoles, 0) << GV::report(*cube);
+        }
+    }
+}
+
+// A face may come to one point twice, with a vertex for each: what lies round two pins that touch
+// does. A boundary that crosses itself through the point, or runs back along itself from it, does
+// not bound a face.
+TEST(GeometryValidatorTest, ABoundaryMayTouchItselfAtACorner) {
+    struct Case {
+        const char* what;
+        std::vector<std::pair<double, double>> outline;
+        bool sound;
+    };
+    const std::vector<Case> cases = {
+        {"touching", {{0, 0}, {4, 0}, {2, 2}, {4, 4}, {0, 4}, {2, 2}}, true},
+        {"touching twice",
+         {{0, 0}, {4, 0}, {2, 2}, {4, 4}, {2, 6}, {4, 8}, {0, 8}, {2, 6}, {0, 4}, {2, 2}},
+         true},
+        {"crossing", {{0, 0}, {4, 0}, {2, 2}, {-1, 5}, {5, 5}, {2, 2}}, false},
+        {"running back", {{0, 0}, {4, 0}, {2, 2}, {4, 4}, {0, 4}, {2, 2}, {3, 1}}, false},
+    };
+    for (const Case& c : cases) {
+        for (const bool turned : {false, true}) {
+            SCOPED_TRACE(std::string(c.what) + (turned ? ", turned" : ""));
+            auto outline = c.outline;
+            if (turned) std::reverse(outline.begin(), outline.end());
+            const int n = static_cast<int>(outline.size());
+            std::vector<Vec3> points;
+            for (const double z : {0.0, 1.0}) {
+                for (const auto& [x, y] : outline) points.emplace_back(x, y, z);
+            }
+            std::vector<std::vector<int>> faces(2);
+            for (int i = 0; i < n; ++i) {
+                faces[0].push_back(n - 1 - i);
+                faces[1].push_back(n + i);
+                const int next = (i + 1) % n;
+                faces.push_back({i, next, n + next, n + i});
+            }
+            const auto solid = Assembler::build(points, faces);
+            ASSERT_NE(solid, nullptr);
+            EXPECT_EQ(GV::check(*solid).selfIntersectingLoops == 0, c.sound) << GV::report(*solid);
+        }
     }
 }
 

@@ -27,8 +27,9 @@ struct ParameterBox {
 };
 
 /// The box of @p curve between @p t0 and @p t1 (either way round). Not valid where a coordinate
-/// is not finite.
-math::BoundingBox curveBounds(const geo::Curve3& curve, double t0, double t1);
+/// is not finite. A B-spline's may be too large by @p slack of its size: the less, the longer it
+/// takes.
+math::BoundingBox curveBounds(const geo::Curve3& curve, double t0, double t1, double slack = 1e-9);
 
 /// Grows @p box, which holds the ends of the stretch of @p curve between @p t0 and @p t1 (either
 /// way round) moved by @p shift, to hold all of that. A B-spline's may reach past it along each

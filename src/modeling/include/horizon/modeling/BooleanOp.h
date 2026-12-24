@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -58,6 +59,10 @@ public:
                                                 const topo::Solid& solidB, BooleanType type,
                                                 std::string* reason = nullptr,
                                                 NamingScheme naming = NamingScheme::Positional);
+
+    /// How many have been run in this process, on every thread: a build whose features are all
+    /// exact runs none (exact::combine does its Booleans).
+    static std::uint64_t runs();
 };
 
 /// Limits on the work of each Boolean run on this thread while it lives, in

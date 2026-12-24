@@ -45,6 +45,7 @@ namespace {
 using hz::test::FilePicker;
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
+using hz::test::PartWindow;
 
 QAction* action(QObject& owner, const char* name) {
     auto* found = owner.findChild<QAction*>(QString::fromLatin1(name));
@@ -105,7 +106,7 @@ void makePlate(MainWindow& w) {
 }  // namespace
 
 TEST(FeatureEditingTest, AnEditIsOneUndoableChange) {
-    MainWindow w;
+    PartWindow w;
     makePlate(w);
     hz::doc::Document& doc = *w.activeDocument();
     Panel panel(w);
@@ -140,7 +141,7 @@ TEST(FeatureEditingTest, AnEditIsOneUndoableChange) {
 }
 
 TEST(FeatureEditingTest, TheEditDialogChangesHowABodyCombines) {
-    MainWindow w;
+    PartWindow w;
     makePlate(w);
     hz::doc::Document& doc = *w.activeDocument();
     Panel panel(w);
@@ -165,7 +166,7 @@ TEST(FeatureEditingTest, TheEditDialogChangesHowABodyCombines) {
 // The window kept the feature from before the form, freed by then, and
 // edited it.
 TEST(FeatureEditingTest, AFeatureGoneWhileItsFormIsOpenIsNotEdited) {
-    MainWindow w;
+    PartWindow w;
     makePlate(w);
     hz::doc::Document& doc = *w.activeDocument();
     Panel panel(w);
@@ -199,7 +200,7 @@ TEST(FeatureEditingTest, AFeatureGoneWhileItsFormIsOpenIsNotEdited) {
 }
 
 TEST(FeatureEditingTest, SuppressAndDeleteFromThePanel) {
-    MainWindow w;
+    PartWindow w;
     makePlate(w);
     hz::doc::Document& doc = *w.activeDocument();
     Panel panel(w);
@@ -228,7 +229,7 @@ TEST(FeatureEditingTest, SuppressAndDeleteFromThePanel) {
 }
 
 TEST(FeatureEditingTest, UndoingAnExtrudeTakesAwayItsBodyAndSketch) {
-    MainWindow w;
+    PartWindow w;
     hz::doc::Document& doc = *w.activeDocument();
     const size_t sketches = doc.sketches().size();
     drawRectangle(doc, 0, 0, 10, 10);
@@ -281,7 +282,7 @@ TEST(FeatureEditingTest, OkWithoutChangesIsNotAnEdit) {
     // A spin box rounds what it shows to its decimals: a 360-degree revolve's
     // 2pi shows as 6.2832. Comparing that with the stored value made OK on an
     // untouched dialog an edit — one that changed the angle.
-    MainWindow w;
+    PartWindow w;
     hz::doc::Document& doc = *w.activeDocument();
     drawRectangle(doc, 2, 0, 4, 5);
     {
@@ -322,7 +323,7 @@ TEST(FeatureEditingTest, WhereADraggedFeatureLands) {
 }
 
 TEST(FeatureEditingTest, AReorderFromThePanelIsUndoable) {
-    MainWindow w;
+    PartWindow w;
     makePlate(w);
     hz::doc::Document& doc = *w.activeDocument();
     Panel panel(w);
@@ -342,7 +343,7 @@ TEST(FeatureEditingTest, AReorderFromThePanelIsUndoable) {
 TEST(FeatureEditingTest, MilestoneTwoAPlateWithAHoleFilletedUndoneSavedAndReopened) {
     // "A user can model a plate with a hole, fillet an edge, undo it, save and
     // reopen it — through the UI."
-    MainWindow w;
+    PartWindow w;
     hz::doc::Document& doc = *w.activeDocument();
     drawRectangle(doc, 0, 0, 10, 10);
     extrude(w, 5.0, std::nullopt);

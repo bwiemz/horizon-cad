@@ -34,6 +34,7 @@
 
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
+using hz::test::PartWindow;
 using hz::ui::MainWindow;
 using hz::ui::VariablesDialog;
 
@@ -200,7 +201,7 @@ TEST(VariablesDialogTest, AFieldTakesAnExpression) {
 // kept with its unit, followed when the variable changes, taken back by
 // undo.
 TEST(VariablesDialogTest, AFeaturesSizeIsAnExpressionOfAVariable) {
-    MainWindow w;
+    PartWindow w;
     {
         FormFiller units(
             QStringLiteral("Document Units"),
@@ -318,7 +319,7 @@ private:
 // A design table: the part built in the configuration chosen in the feature
 // tree, its own variables when none is; each choice one undo step.
 TEST(VariablesDialogTest, TheConfigurationChosenBuildsThePart) {
-    MainWindow w;
+    PartWindow w;
     {
         FormFiller box(QStringLiteral("Box"), FormAnswers()
                                                   .number(QStringLiteral("size0"), 10.0)

@@ -3,11 +3,16 @@
 // Booleans of solids with exact geometry (exact kernel, stage 5): on their true faces, with no
 // facets.
 
+#include <cstddef>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "horizon/math/BoundingBox.h"
+#include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
@@ -26,6 +31,11 @@ math::BoundingBox boundsOf(const topo::Face& face);
 /// The box around @p solid: its live faces' together. Not valid when one of them has none.
 math::BoundingBox boundsOf(const topo::Solid& solid);
 
+/// How far @p solid reaches along the unit vector @p direction: the least and the most of p . d
+/// over its points p, by boundsOf of it turned that way. Nothing where that has no box.
+std::optional<std::pair<double, double>> reachAlong(const topo::Solid& solid,
+                                                    const math::Vec3& direction);
+
 enum class BooleanOutcome {
     Made,      ///< there are bodies
     Empty,     ///< the operation leaves nothing, and @c reason says so
@@ -40,6 +50,13 @@ struct BooleanResult {
     /// are two, and share nothing. One of the operands' that already touches itself along a line
     /// stays one, though what is cut from it leaves nothing else to hold it together.
     std::vector<std::unique_ptr<topo::Solid>> bodies;
+    /// What a body is made of.
+    struct Origin {
+        /// The shells of @p a, and of @p b, whose faces it has: by their places in the solid, each
+        /// once, in order.
+        std::vector<std::size_t> a, b;
+    };
+    std::vector<Origin> origins;  ///< of each of bodies
     std::string reason;
 };
 
@@ -67,5 +84,19 @@ BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType ty
 /// One solid that holds a copy of each of @p solids, in their order; what is not there is passed
 /// over. Null for none.
 std::unique_ptr<topo::Solid> gather(const std::vector<std::unique_ptr<topo::Solid>>& solids);
+std::unique_ptr<topo::Solid> gather(const std::vector<const topo::Solid*>& solids);
+
+/// What the faces and edges of a body that were given other names are called now, by what they
+/// were.
+struct NewNames {
+    std::map<std::string, std::string> faces;
+    std::map<std::string, std::string> edges;
+};
+
+/// Names the faces and edges of @p bodies apart, which combine() did for each on its own: one that
+/// goes by the name of another body's, or by the whole name of its pieces, becomes the next
+/// `/piece:<k>` of it, in the order of the bodies. (A tool that cuts two bodies leaves a face of
+/// its own in each.) What it renamed, for each of the bodies.
+std::vector<NewNames> nameApart(const std::vector<topo::Solid*>& bodies);
 
 }  // namespace hz::model::exact

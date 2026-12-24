@@ -1,6 +1,8 @@
 #include "horizon/modeling/BooleanOp.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <deque>
 #include <stdexcept>
 #include <string>
@@ -24,6 +26,9 @@ using hz::math::BoundingBox;
 using hz::math::Vec3;
 
 namespace {
+
+/// BooleanOp::runs().
+std::atomic<std::uint64_t> runsSoFar{0};
 
 /// The sewer's tight default weld tolerance (matches SolidSewer::sew's
 /// default), used on paths where no CSG-eps seams exist to reconcile.
@@ -150,9 +155,14 @@ std::unique_ptr<topo::Solid> sewChecked(const std::vector<SolidSewer::InputFace>
 
 }  // namespace
 
+std::uint64_t BooleanOp::runs() {
+    return runsSoFar.load(std::memory_order_relaxed);
+}
+
 std::unique_ptr<topo::Solid> BooleanOp::execute(const topo::Solid& solidA,
                                                 const topo::Solid& solidB, BooleanType type,
                                                 std::string* reason, NamingScheme naming) {
+    runsSoFar.fetch_add(1, std::memory_order_relaxed);
     const auto fail = [reason](const char* why) -> std::unique_ptr<topo::Solid> {
         if (reason) *reason = why;
         return nullptr;

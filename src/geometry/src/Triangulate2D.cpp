@@ -177,6 +177,47 @@ public:
         return p;
     }
 
+    /// Makes a-b, two vertices of the region, an edge within it and marks it constrained, the
+    /// triangles altered in @p changed; false where it cannot be one (recover), or lies outside.
+    bool joinInside(int a, int b, std::vector<int>& changed) {
+        if (a == b) {
+            return false;
+        }
+        if (const auto [t, k] = findEdge(a, b); t != kNone) {
+            const int across = tri(t).n[static_cast<std::size_t>(k)];
+            if (!tri(t).inside && (across == kNone || !tri(across).inside)) {
+                return false;
+            }
+            m_constrained.insert(key(a, b));
+            return true;
+        }
+        // It sets off through a triangle of the region, and crosses no wall: it stays inside.
+        const std::vector<int> around = fan(a);
+        const bool inside = std::any_of(around.begin(), around.end(), [&](int t) {
+            const int k = indexOf(tri(t), a);
+            return tri(t).inside &&
+                   orient(a, tri(t).v[static_cast<std::size_t>((k + 1) % 3)], b) > 0 &&
+                   orient(a, tri(t).v[static_cast<std::size_t>((k + 2) % 3)], b) < 0;
+        });
+        if (!inside) {
+            return false;
+        }
+        m_flipped = &changed;
+        const bool made = recover(a, b) == Recovery::Done;
+        if (made) {
+            m_constrained.insert(key(a, b));
+        }
+        std::vector<std::pair<int, int>> stack;
+        for (const int t : changed) {
+            for (int k = 0; k < 3; ++k) {
+                stack.emplace_back(t, k);
+            }
+        }
+        flipAll(stack);
+        m_flipped = nullptr;
+        return made;
+    }
+
     /// The triangles of the region, once fillRegion has found them.
     void markInside(const std::vector<int>& inside) {
         for (const int t : inside) {
@@ -186,6 +227,8 @@ public:
 
     /// The index in the points of vertex @p v, which is not the super-triangle's.
     int pointOf(int v) const { return v < m_first_super ? v : v - 3; }
+    /// The vertex that is point @p p.
+    int vertexOf(int p) const { return p < m_first_super ? p : p + 3; }
     std::size_t triangleCount() const { return m_tris.size(); }
 
 private:
@@ -280,6 +323,13 @@ public:
                 }
             }
         }
+        flipAll(stack);
+    }
+
+private:
+    /// Flips each edge of @p stack (a triangle, and the index across from the edge) that is not
+    /// Delaunay and not constrained, and the edges beside it in turn.
+    void flipAll(std::vector<std::pair<int, int>>& stack) {
         while (!stack.empty()) {
             const auto [ti, k] = stack.back();
             stack.pop_back();
@@ -304,6 +354,7 @@ public:
         }
     }
 
+public:
     struct Fill {
         std::vector<int> inside;
         /// The first edge across which the parities of two triangles disagree, if any.
@@ -350,6 +401,59 @@ public:
             }
         }
         return fill;
+    }
+
+    /// A hole that is not inside the outer loop (0 for @c in), or is inside another (@c in).
+    struct Misplaced {
+        int hole = kNone;
+        int in = kNone;
+    };
+
+    /// The first hole of the region that lies elsewhere than inside the outer loop and outside
+    /// every other hole, told by the loops that a way in from outside crosses: each wall
+    /// @p wallOf one of them (0 the outer loop, k > 0 hole k - 1), none crossing another.
+    Misplaced misplacedHole(const std::unordered_map<std::uint64_t, int>& wallOf) const {
+        struct Where {
+            bool seen = false;
+            bool inOuter = false;
+            int hole = 0;
+        };
+        std::vector<Where> where(m_tris.size());
+        std::vector<int> queue;
+        for (std::size_t t = 0; t < m_tris.size(); ++t) {
+            if (m_tris[t].alive && touchesSuper(m_tris[t])) {
+                where[t].seen = true;
+                queue.push_back(static_cast<int>(t));
+            }
+        }
+        for (std::size_t i = 0; i < queue.size(); ++i) {
+            const Tri& t = tri(queue[i]);
+            for (std::size_t k = 0; k < 3; ++k) {
+                const int nb = t.n[k];
+                if (nb == kNone || where[static_cast<std::size_t>(nb)].seen) {
+                    continue;
+                }
+                Where next = where[static_cast<std::size_t>(queue[i])];
+                const auto wall = wallOf.find(key(t.v[(k + 1) % 3], t.v[(k + 2) % 3]));
+                if (wall != wallOf.end()) {
+                    if (wall->second == 0) {
+                        next.inOuter = !next.inOuter;
+                    } else if (next.hole == wall->second) {
+                        next.hole = 0;
+                    } else if (next.hole != 0) {
+                        return {wall->second, next.hole};
+                    } else {
+                        next.hole = wall->second;
+                    }
+                }
+                if (next.hole != 0 && !next.inOuter) {
+                    return {next.hole, 0};
+                }
+                where[static_cast<std::size_t>(nb)] = next;
+                queue.push_back(nb);
+            }
+        }
+        return {};
     }
 
     const Tri& triangle(int i) const { return tri(i); }
@@ -484,6 +588,10 @@ private:
         u.n = {u_b, n_b, ti};
         relink(u_c, ui, ti);
         relink(n_b, ti, ui);
+        if (m_flipped != nullptr) {
+            m_flipped->push_back(ti);
+            m_flipped->push_back(ui);
+        }
         for (const int v : t.v) {
             m_vtri[static_cast<std::size_t>(v)] = ti;
         }
@@ -597,6 +705,7 @@ private:
     std::vector<int> m_vtri;
     std::vector<int> m_free;
     std::vector<int> m_stamp;
+    std::vector<int>* m_flipped = nullptr;  ///< while set, the triangles flips alter
     std::unordered_set<std::uint64_t> m_constrained;
     std::unordered_set<std::uint64_t> m_walls;
     int m_first_super = 0;
@@ -690,11 +799,21 @@ std::string segmentName(std::size_t loop, std::size_t i, std::size_t loop_size) 
            "-" + std::to_string((i + 1) % loop_size) + ")";
 }
 
-/// A segment that crosses, or has an endpoint on, segment (loop, i): named for the message.
-std::string partnerOf(const std::vector<Vec2>& pts, const std::vector<int>& rep,
-                      const std::vector<std::size_t>& starts,
-                      const std::vector<const std::vector<Vec2>*>& loops, std::size_t loop,
-                      std::size_t i) {
+/// The most crossings told of: each is found by looking at every segment.
+constexpr std::size_t kMostCrossings = 256;
+
+/// A segment in another's way.
+struct Partner {
+    std::size_t loop = 0;
+    std::size_t segment = 0;
+    bool crosses = false;  ///< or only touches it
+};
+
+/// A segment that crosses, or has an endpoint on, segment (loop, i).
+std::optional<Partner> partnerOf(const std::vector<Vec2>& pts, const std::vector<int>& rep,
+                                 const std::vector<std::size_t>& starts,
+                                 const std::vector<const std::vector<Vec2>*>& loops,
+                                 std::size_t loop, std::size_t i) {
     const auto endpoints = [&](std::size_t l, std::size_t k) {
         const std::size_t n = loops[l]->size();
         return std::pair<const Vec2&, const Vec2&>(
@@ -722,12 +841,11 @@ std::string partnerOf(const std::vector<Vec2>& pts, const std::vector<int>& rep,
             const bool on = (o1 == 0 && between(a, b, c)) || (o2 == 0 && between(a, b, d)) ||
                             (o3 == 0 && between(c, d, a)) || (o4 == 0 && between(c, d, b));
             if (crosses || (on && !shares)) {
-                return std::string(crosses ? "it crosses " : "it touches ") + loopName(l) +
-                       " segment " + std::to_string(k);
+                return Partner{l, k, crosses};
             }
         }
     }
-    return {};
+    return std::nullopt;
 }
 
 /// Why points spread over the box from @p lo to @p hi are beyond the exact predicates; empty
@@ -824,22 +942,15 @@ RegionTriangulation::RegionTriangulation(const std::vector<Vec2>& givenOuter,
     PointGrid& grid = m_state->grid;
     std::vector<int> rep;
     std::vector<std::size_t> loop_starts;  // the first boundary index of each loop
+    bool touching = false;                 // two loops have a point in common
     for (const auto* loop : loops) {
         loop_starts.push_back(result.points.size());
         for (std::size_t i = 0; i < loop->size(); ++i) {
             const Vec2& p = (*loop)[i];
             const int index = static_cast<int>(result.points.size());
             const int earlier = grid.find(p);
-            if (earlier >= 0 && result.problem.empty()) {
-                const std::size_t li = loop_starts.size() - 1;
-                const std::size_t ej = loopOf(loop_starts, static_cast<std::size_t>(earlier));
-                if (ej != li) {
-                    result.problem =
-                        pointName(li, i) + " coincides with " +
-                        pointName(ej, static_cast<std::size_t>(earlier) - loop_starts[ej]) +
-                        ": the loops touch";
-                }
-            }
+            touching = touching ||
+                       (earlier >= 0 && static_cast<std::size_t>(earlier) < loop_starts.back());
             rep.push_back(earlier >= 0 ? earlier : index);
             if (earlier < 0) {
                 grid.add(p, index);
@@ -878,13 +989,29 @@ RegionTriangulation::RegionTriangulation(const std::vector<Vec2>& givenOuter,
             inserted.push_back(static_cast<int>(i));
         }
     }
+    // Each loop's box: a point outside it is outside the loop, at a glance (each of 10,000 holes
+    // was held against every segment of all the others).
+    struct Box {
+        Vec2 lo, hi;
+    };
+    std::vector<Box> boxes(merged.size());
+    for (std::size_t li = 0; li < merged.size(); ++li) {
+        if (merged[li].empty()) continue;
+        boxes[li] = {merged[li].front(), merged[li].front()};
+        for (const Vec2& p : merged[li]) extend(boxes[li].lo, boxes[li].hi, p);
+    }
+    const auto outsideLoop = [&](std::size_t li, const Vec2& p) {
+        const Box& box = boxes[li];
+        return merged[li].empty() || p.x < box.lo.x || p.x > box.hi.x || p.y < box.lo.y ||
+               p.y > box.hi.y || math::classifyPoint(merged[li], p) == math::Containment::Outside;
+    };
     for (const Vec2& p : interior) {
         if (grid.find(p) >= 0 || math::classifyPoint(merged[0], p) != math::Containment::Inside) {
             continue;
         }
         bool in_hole = false;
         for (std::size_t li = 1; li < merged.size() && !in_hole; ++li) {
-            in_hole = math::classifyPoint(merged[li], p) != math::Containment::Outside;
+            in_hole = !outsideLoop(li, p);
         }
         if (in_hole) {
             continue;
@@ -953,6 +1080,7 @@ RegionTriangulation::RegionTriangulation(const std::vector<Vec2>& givenOuter,
     // A segment a loop runs along an even number of times (a slit, a bridge) is an edge but
     // not a wall.
     std::unordered_map<std::uint64_t, int> uses;
+    std::unordered_map<std::uint64_t, int> wall_of;  // the loop each wall is of, if two touch
     for (std::size_t li = 0; li < loops.size(); ++li) {
         const std::size_t n = loops[li]->size();
         for (std::size_t i = 0; i < n; ++i) {
@@ -973,23 +1101,50 @@ RegionTriangulation::RegionTriangulation(const std::vector<Vec2>& givenOuter,
             if (r == Recovery::Done) {
                 if (a != b && uses[edgeKey(a, b)] % 2 == 1) {
                     cdt.markWall(a, b);
+                    if (touching) {
+                        wall_of.emplace(edgeKey(a, b), static_cast<int>(li));
+                    }
                 }
-            } else if (result.problem.empty()) {
-                const std::string partner =
+            } else if (result.problem.empty() || result.crossings.size() < kMostCrossings) {
+                const std::optional<Partner> partner =
                     r == Recovery::Blocked
                         ? partnerOf(result.points, rep, loop_starts, loops, li, i)
-                        : std::string();
-                result.problem = segmentName(li, i, n) + " cannot be kept: " +
-                                 (r == Recovery::GaveUp
-                                      ? "edge recovery gave up"
-                                      : (partner.empty() ? "the loops cross or touch" : partner));
+                        : std::nullopt;
+                if (partner) {
+                    result.crossings.push_back(
+                        {static_cast<std::uint32_t>(base + i),
+                         static_cast<std::uint32_t>(loop_starts[partner->loop] +
+                                                    partner->segment)});
+                }
+                if (!result.problem.empty()) {
+                    continue;
+                }
+                std::string why =
+                    r == Recovery::GaveUp ? "edge recovery gave up" : "the loops cross or touch";
+                if (partner) {
+                    why = (partner->crosses ? "it crosses " : "it touches ") +
+                          loopName(partner->loop) + " segment " + std::to_string(partner->segment);
+                }
+                result.problem = segmentName(li, i, n) + " cannot be kept: " + why;
             }
         }
     }
     cdt.lawson();
 
-    // With the loops simple, one vertex of a hole says where the hole is.
-    for (std::size_t k = 1; k < merged.size() && result.problem.empty(); ++k) {
+    // Where loops touch, a vertex of a hole may lie on another loop, and the hole pass through it
+    // there: the triangles say where each is.
+    if (touching && result.problem.empty()) {
+        const Cdt::Misplaced misplaced = cdt.misplacedHole(wall_of);
+        if (misplaced.hole != kNone) {
+            result.problem =
+                loopName(static_cast<std::size_t>(misplaced.hole)) +
+                (misplaced.in == 0
+                     ? " is not inside the outer loop"
+                     : " is inside " + loopName(static_cast<std::size_t>(misplaced.in)));
+        }
+    }
+    // With the loops simple and apart, one vertex of a hole says where the hole is.
+    for (std::size_t k = 1; k < merged.size() && !touching && result.problem.empty(); ++k) {
         if (merged[k].empty()) {
             continue;
         }
@@ -999,7 +1154,7 @@ RegionTriangulation::RegionTriangulation(const std::vector<Vec2>& givenOuter,
             break;
         }
         for (std::size_t j = 1; j < merged.size(); ++j) {
-            if (j != k && math::classifyPoint(merged[j], p) != math::Containment::Outside) {
+            if (j != k && !outsideLoop(j, p)) {
                 result.problem = loopName(k) + " is inside " + loopName(j);
                 break;
             }
@@ -1077,6 +1232,21 @@ bool RegionTriangulation::insert(const Vec2& point) {
         s.refresh(cdt, t);
     }
     return true;
+}
+
+bool RegionTriangulation::join(std::uint32_t a, std::uint32_t b) {
+    State& s = *m_state;
+    if (!s.cdt || !s.result.problem.empty() || a >= s.result.points.size() ||
+        b >= s.result.points.size()) {
+        return false;
+    }
+    std::vector<int> changed;
+    const bool made = s.cdt->joinInside(s.cdt->vertexOf(static_cast<int>(a)),
+                                        s.cdt->vertexOf(static_cast<int>(b)), changed);
+    for (const int t : changed) {
+        s.refresh(*s.cdt, t);
+    }
+    return made;
 }
 
 const Triangulation2D& RegionTriangulation::result() const {

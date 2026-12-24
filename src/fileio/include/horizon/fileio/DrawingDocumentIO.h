@@ -1,10 +1,14 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "horizon/document/FormerNames.h"
 #include "horizon/math/Units.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/GeometricTolerance.h"
@@ -45,6 +49,21 @@ struct DrawingDatumSpec {
     std::string label;
 };
 
+/// What a view says of the part's edges, each by an edge's name.
+struct DrawingViewNotes {
+    std::vector<DrawingDimensionSpec> dimensions;
+    /// The holes called out in it, each by an edge of the hole: its logical
+    /// name, without the piece of the circle (model::withoutPiece).
+    std::vector<std::string> holeCallouts;
+    /// Its geometric tolerances and datum feature symbols (format 5).
+    std::vector<DrawingToleranceSpec> tolerances;
+    std::vector<DrawingDatumSpec> datums;
+
+    bool empty() const {
+        return dimensions.empty() && holeCallouts.empty() && tolerances.empty() && datums.empty();
+    }
+};
+
 /// Where a view was on the sheet when it was saved (Phase 150): what it is,
 /// and its rectangle. What was drawn in it is carried from there to where
 /// the view is drawn when the sheet is opened: the part may have changed
@@ -60,7 +79,7 @@ struct DrawingViewFrame {
 /// One view of a drawing, as saved: how it looks at the part, and where and
 /// how large it sits on the sheet. Its geometry is not saved: it is projected
 /// again from the part when the drawing is read (Principle 9).
-struct DrawingViewSpec {
+struct DrawingViewSpec : DrawingViewNotes {
     model::StandardView kind = model::StandardView::Front;  ///< its label
     model::ViewProjection projection;
     double scale = 1.0;    ///< sheet mm per model mm
@@ -77,13 +96,10 @@ struct DrawingViewSpec {
     math::Vec2 detailCenter;  ///< a detail's circle, in its source's view space
     double detailRadius = 0.0;
     bool showCentreLines = true;
-    std::vector<DrawingDimensionSpec> dimensions;
-    /// The holes called out in it, each by an edge of the hole: its logical
-    /// name, without the piece of the circle (model::withoutPiece).
-    std::vector<std::string> holeCallouts;
-    /// Its geometric tolerances and datum feature symbols (format 5).
-    std::vector<DrawingToleranceSpec> tolerances;
-    std::vector<DrawingDatumSpec> datums;
+    /// Those by names a sheet saved before part format 33 has for the edges, from when a part's
+    /// Booleans were done on facets: read as the part has them now (readFormerNames), and drawn
+    /// then. One that cannot be told stays here, and is not drawn, never on another edge.
+    DrawingViewNotes former;
 };
 
 /// What a hole feature of the part says of its holes, for their callouts.
@@ -132,6 +148,9 @@ struct DrawingDocumentSpec {
     /// so does the file saved from it: they are said, and the sheet is not read in part for them
     /// (Ruling 41).
     std::vector<std::string> notDrawn;
+    /// What readFormerNames() could not tell of its views' `former`: each as build() says what is
+    /// lost, and why. Not saved: told again when it is read again.
+    std::vector<std::pair<std::string, std::string>> formerLost;
 };
 
 /// Reads/writes `.hzdwg` drawing documents.
@@ -145,6 +164,11 @@ struct DrawingDocumentSpec {
 /// role, label and source: sections and details. A version 1 file (part and
 /// gap only) still reads, as the four standard views laid out by its gap at
 /// 1:1.
+///
+/// "partFormat" says the part format whose names its edges go by. A sheet
+/// without it, or of 32 or older, has those of before exact Booleans
+/// (DrawingViewSpec::former). It is no new version: an older build opens no
+/// part of format 33, whatever its sheet says.
 class DrawingDocumentIO {
 public:
     /// Write a `.hzdwg` describing @p spec. The part's path is written relative
@@ -192,6 +216,24 @@ public:
     static std::vector<std::string> notDrawnOf(const std::vector<std::string>& lost,
                                                const std::vector<std::string>& reasons = {});
 
+    /// Reads one name of an edge of a part, from before format 33 (doc::readFormerName); nothing
+    /// where the part cannot say.
+    using FormerNameReader =
+        std::function<std::optional<doc::FormerNames::Read>(const std::string& edge)>;
+    /// Reads each name @p spec's views have kept from before part format 33
+    /// (DrawingViewSpec::former) as @p read has it now, and moves what it can tell to what the view
+    /// draws; the rest is kept as it was, and said in the spec's formerLost. Done by load(), and by
+    /// whoever builds a spec readSpec() read.
+    static void readFormerNames(DrawingDocumentSpec& spec, const FormerNameReader& read);
+    /// The edges of @p solid that @p name, kept by a sheet, is for: as model::findEdges() finds
+    /// them, but for a pattern's copies, each an edge of its own.
+    static std::vector<const topo::Edge*> edgesOf(const topo::Solid& solid,
+                                                  const std::string& name);
+    /// Whether @p kept, a name a sheet of @p solid keeps, is for the edge that goes by @p edge now:
+    /// the two may differ, an edge of a face that took in one flush with it having a name of each.
+    static bool sameEdge(const topo::Solid& solid, const std::string& kept,
+                         const std::string& edge);
+
     /// The most a chord of a view of an exact part sags on paper, in millimetres (stage 3).
     static constexpr double kChordOnPaper = 0.01;
 
@@ -228,9 +270,8 @@ public:
     /// an imported rim over about 325 mm in radius sags a little more than 0.01 mm on paper at
     /// 1:1).
     /// Its edges are named so that dimensions, callouts, tolerances and datums find theirs by
-    /// model::logicalEdge as on the faceted part: a curve's chords logically
-    /// (model::nameEdgesLogically), a chord of an exact edge inside one face (a seam) as that
-    /// edge. Every other line inside a face is `<face>/line:<n>/of:<m>/at:<k>` (Rulings 31, 34
+    /// model::logicalEdge as on the faceted part: a chord of an exact edge as that edge. Every
+    /// other line inside a face is `<face>/line:<n>/of:<m>/at:<k>` (Rulings 31, 34
     /// and 36), the face's n-th of its m lines, a name of this copy alone: the lines depend on the
     /// tolerance and on the face, and so their names carry the tolerance's step k and the face's
     /// count m. A dimension placed on one resolves on a copy cut at that step of a face cut into

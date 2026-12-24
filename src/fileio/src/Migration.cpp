@@ -12,6 +12,7 @@
 
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
+#include "horizon/document/FormerNames.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -232,99 +233,47 @@ std::optional<std::string> roundedOff(const Feature& feature) {
     return std::nullopt;
 }
 
-/// "feature <k> (<its name>)": feature @p index of @p tree, as a report names it.
-std::string ownerOf(const doc::FeatureTree& tree, std::size_t index) {
-    return "feature " + std::to_string(index + 1) + " (" + tree.feature(index)->name() + ")";
+/// Whether @p sketch keeps any name of the part's.
+bool keepsNames(const doc::Sketch& sketch) {
+    return !sketch.face().empty() ||
+           std::any_of(sketch.entities().begin(), sketch.entities().end(),
+                       [](const auto& entity) { return !entity->sourceEdge().empty(); });
 }
 
-std::string notCarried(const std::string& owner, const std::string& name, const std::string& what,
-                       const char* why) {
-    return owner + ": its reference to " + name + ", " + what + ", is not carried over (" + why +
-           ")";
-}
-
-}  // namespace
-
-ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
-    ImportReport report;
-    if (fileVersion > kLastFacetedFormat) return report;
-    // Its first build is its first exact one: what that fails on is said too (Document::migrated).
-    doc.setMigrated(true);
+/// Each reference @p doc's features and sketches keep judged, and each feature named Stable, as a
+/// part of format 31 or older needs (see migrateToExact).
+void nameStable(doc::Document& doc, ImportReport& report) {
     doc::FeatureTree& tree = doc.featureTree();
     const std::size_t count = tree.featureCount();
     Judge judge(tree);  // of the names as they were made, before any feature is named Stable
-
-    // Each sketch's face and projected edges are found before the first feature made from it.
-    std::map<const doc::Sketch*, std::size_t> firstUse;
-    for (std::size_t i = 0; i < count; ++i) {
-        for (const auto& sketch : tree.feature(i)->sketches()) {
-            if (sketch) firstUse.emplace(sketch.get(), i);  // the first is kept
-        }
-    }
-
-    bool changed = false;
-    std::set<const doc::Sketch*> judged;
-    const auto judgeSketch = [&](doc::Sketch& sketch, std::size_t holder) {
-        if (!judged.insert(&sketch).second) return;
-        const bool used = holder < count;
-        const std::string owner = used ? ownerOf(tree, holder) : "sketch '" + sketch.name() + "'";
-        const std::string& face = sketch.face();
-        if (!face.empty()) {
-            if (const char* why = judge.lost(face)) {
-                report.skipped.push_back(notCarried(
-                    owner, face,
-                    used ? "the face sketch '" + sketch.name() + "' is on" : "the face it is on",
-                    why));
-                // It no longer follows the face, and stays where its last build placed it.
-                sketch.setFace("");
-                changed = true;
-            }
-        }
-        for (const auto& entity : sketch.entities()) {
-            const std::string& edge = entity->sourceEdge();
-            if (edge.empty()) continue;
-            if (const char* why = judge.lost(edge)) {
-                report.skipped.push_back(
-                    notCarried(owner, edge,
-                               used ? "an edge projected into sketch '" + sketch.name() + "'"
-                                    : "an edge projected into it",
-                               why));
-                // It is no longer drawn again from the edge, and stays as it was last drawn.
-                entity->setSourceEdge("");
-                changed = true;
-            }
-        }
+    const doc::NameReader read = [&judge](const StoredReference& kept) {
+        const char* why = judge.lost(kept.name);
+        return doc::FormerNames::Read{why == nullptr ? kept.name : std::string(), why};
     };
 
+    // Each sketch's face and projected edges are found before the first feature made from it.
+    std::set<const doc::Sketch*> judged;
+    const std::size_t before = report.skipped.size();
     for (std::size_t i = 0; i < count; ++i) {
         Feature& feature = *tree.feature(i);
+        const std::string owner = doc::ownerName(tree, i);
         for (const auto& sketch : feature.sketches()) {
-            if (sketch && firstUse.at(sketch.get()) == i) judgeSketch(*sketch, i);
+            if (!sketch || !judged.insert(sketch.get()).second) continue;
+            doc::readNames(*sketch, owner, /*used=*/true, read, report.skipped).applyTo(*sketch);
         }
-        const std::vector<StoredReference> references = feature.storedReferences();
-        std::vector<std::size_t> dropped;
-        for (std::size_t r = 0; r < references.size(); ++r) {
-            const StoredReference& reference = references[r];
-            if (reference.name.empty()) continue;
-            if (const char* why = judge.lost(reference.name)) {
-                report.skipped.push_back(
-                    notCarried(ownerOf(tree, i), reference.name, reference.what, why));
-                dropped.push_back(r);
-            }
-        }
-        // From the last to the first: a list is one shorter after each.
-        for (auto r = dropped.rbegin(); r != dropped.rend(); ++r)
-            feature.setStoredReference(*r, "");
-        changed = changed || !dropped.empty();
+        doc::readNames(feature, owner, read, report.skipped).applyTo(feature);
         if (auto rounded = roundedOff(feature)) {
-            report.approximated.push_back(ownerOf(tree, i) + ": " + *rounded);
+            report.approximated.push_back(owner + ": " + *rounded);
         }
     }
     // A sketch no feature is made from is placed by no build: judged against the whole part.
     for (const auto& sketch : doc.sketches()) {
-        if (sketch) judgeSketch(*sketch, count);
+        if (!sketch || !judged.insert(sketch.get()).second) continue;
+        doc::readNames(*sketch, doc::ownerName(*sketch), /*used=*/false, read, report.skipped)
+            .applyTo(*sketch);
     }
 
+    bool changed = report.skipped.size() > before;
     for (std::size_t i = 0; i < count; ++i) {
         Feature& feature = *tree.feature(i);
         if (feature.naming() == model::NamingScheme::Stable) continue;
@@ -332,6 +281,34 @@ ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
         changed = true;
     }
     if (changed) tree.markChanged();
+}
+
+}  // namespace
+
+ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
+    ImportReport report;
+    if (fileVersion > kLastFormatCutInFacets) return report;
+    if (fileVersion <= kLastFacetedFormat) nameStable(doc, report);
+    // Its first build is its first exact one: what that fails on is said too (Document::migrated),
+    // and the names kept are read by the build as it gets to them (doc::FormerNames).
+    doc.setMigrated(true);
+    doc::FeatureTree& tree = doc.featureTree();
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        Feature& feature = *tree.feature(i);
+        const std::vector<StoredReference> references = feature.storedReferences();
+        const auto* combine = dynamic_cast<const doc::BooleanFeature*>(&feature);
+        feature.setFormerNames(
+            std::any_of(references.begin(), references.end(),
+                        [](const StoredReference& kept) { return !kept.name.empty(); }) ||
+            // It keeps no name, but took each piece of a body for a body.
+            (combine != nullptr && combine->booleanType() == model::BooleanType::Subtract));
+        for (const auto& sketch : feature.sketches()) {
+            if (sketch) sketch->setFormerNames(keepsNames(*sketch));
+        }
+    }
+    for (const auto& sketch : doc.sketches()) {
+        if (sketch) sketch->setFormerNames(keepsNames(*sketch));
+    }
     return report;
 }
 

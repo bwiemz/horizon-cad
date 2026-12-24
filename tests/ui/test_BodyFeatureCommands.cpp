@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 
+#include "UiTestSupport.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/drafting/DraftLine.h"
@@ -24,7 +25,7 @@
 
 using hz::doc::BodyOperation;
 using hz::math::Vec2;
-using hz::ui::MainWindow;
+using hz::test::PartWindow;
 
 namespace {
 
@@ -85,7 +86,7 @@ double partVolume(const hz::doc::Document& doc) {
 }  // namespace
 
 TEST(BodyFeatureCommandsTest, ExtrudeAsksForTheOperationAndRefusesACutThatLeavesNothing) {
-    MainWindow w;
+    PartWindow w;
     hz::doc::Document& doc = *w.activeDocument();
     auto* extrude = w.findChild<QAction*>(QStringLiteral("action_extrude"));
     ASSERT_NE(extrude, nullptr);
@@ -131,7 +132,7 @@ TEST(BodyFeatureCommandsTest, ExtrudeAsksForTheOperationAndRefusesACutThatLeaves
 TEST(BodyFeatureCommandsTest, AShapeFromTheRectangleToolExtrudes) {
     // The Rectangle tool commits one DraftRectangle, not four lines; the
     // profile reader used to reject it (blaming a circle).
-    MainWindow w;
+    PartWindow w;
     hz::doc::Document& doc = *w.activeDocument();
     doc.draftDocument().addEntity(
         std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(6, 4)));

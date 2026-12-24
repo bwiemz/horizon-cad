@@ -347,9 +347,11 @@ TEST(ExactBooleanRobust, StopsWhenCancelled) {
     // Cancelled at one moment after another, all through it.
     const auto [plate, pins] = plateAndPins(kOptimised ? 30 : 8);
     using Clock = std::chrono::steady_clock;
-    const auto began = Clock::now();
+    const auto first = Clock::now();
     ASSERT_EQ(exact::combine(*plate, *pins, BooleanType::Subtract).outcome, BooleanOutcome::Made);
-    const Clock::duration whole = Clock::now() - began;
+    // The least it has taken: on a busy machine the first can take several times as long as those
+    // after it, and most moments would come when they are done.
+    Clock::duration whole = Clock::now() - first;
     int stopped = 0;
     for (int moment = 0; moment < 12; ++moment) {
         SCOPED_TRACE(moment);
@@ -364,13 +366,17 @@ TEST(ExactBooleanRobust, StopsWhenCancelled) {
                 cancelled = true;
             });
             BooleanResult result;
+            const Clock::time_point began = Clock::now();
             {
                 const hz::model::BooleanCancellation scope(&cancelled);
                 result = exact::combine(*plate, *pins, BooleanType::Subtract);
             }
             const Clock::time_point ended = Clock::now();
             user.join();
-            if (result.outcome != BooleanOutcome::Cancelled) continue;  // it was done first
+            if (result.outcome != BooleanOutcome::Cancelled) {  // it was done first
+                whole = std::min(whole, ended - began);
+                continue;
+            }
             ++stopped;
             EXPECT_EQ(result.reason, "cancelled");
             EXPECT_TRUE(result.bodies.empty());

@@ -34,6 +34,7 @@ add_library(hz_fileio STATIC
     src/StlExporter.cpp
     src/StepFormat.cpp
     src/StepAssemblyFiles.cpp
+    src/AssemblySheet.cpp
     src/AssemblyStepExport.cpp
     src/GltfExport.cpp
     src/StlExport.cpp

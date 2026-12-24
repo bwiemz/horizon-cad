@@ -125,7 +125,7 @@ public:
           tolerance_(tolerance),
           pieces_(imprint.pieces.size()) {}
 
-    std::vector<std::unique_ptr<topo::Solid>> run() {
+    Assembled run() {
         choose();
         pairUp();
         closeTouches();
@@ -290,25 +290,34 @@ private:
         }
     }
 
-    /// Along a section in which the faces only touch, pairUp() has parted what is on its two sides.
+    /// Along a line in which two faces only touch, pairUp() has parted what is on its two sides.
     /// Where they are one body all the same, by another way round, its faces are not cut there.
+    /// Such a line is a section, or an edge that lies along it: a round face's seam.
     void closeTouches() {
-        if (std::none_of(sections_.all.begin(), sections_.all.end(),
-                         [](const Section& section) { return section.touch; })) {
-            return;
+        std::map<int, std::vector<int>> along;
+        for (std::size_t h = 0; h < halves_.size(); ++h) {
+            const int e = halves_[h].edge;
+            if (!isSection(e) || section(e).touch) along[e].push_back(static_cast<int>(h));
         }
+        // Both sides of each of two faces are left: were they to cross there, one side of each
+        // would be.
+        std::erase_if(along, [&](const auto& edge) {
+            const std::vector<int>& here = edge.second;
+            return here.size() != 4 || std::any_of(here.begin(), here.end(), [&](int h) {
+                       return std::count_if(here.begin(), here.end(), [&](int t) {
+                                  return sourceOf(halves_[at(h)].region) ==
+                                         sourceOf(halves_[at(t)].region);
+                              }) != 2;
+                   });
+        });
+        if (along.empty()) return;
         Joined joined(regions_.size());
         for (const Half& half : halves_) {
             joined.join(half.region, halves_[at(half.twin)].region);
         }
-        std::map<int, std::vector<int>> along;
-        for (std::size_t h = 0; h < halves_.size(); ++h) {
-            const int e = halves_[h].edge;
-            if (isSection(e) && section(e).touch) along[e].push_back(static_cast<int>(h));
-        }
         for (const auto& [e, here] : along) {
             const int first = joined.firstOf(halves_[at(here.front())].region);
-            if (here.size() != 4 || std::any_of(here.begin(), here.end(), [&](int h) {
+            if (std::any_of(here.begin(), here.end(), [&](int h) {
                     return joined.firstOf(halves_[at(h)].region) != first;
                 })) {
                 continue;
@@ -573,6 +582,7 @@ private:
                 }
             }
         }
+        closeSlits();
         std::vector<Joint> joints;
         joints.reserve(faces_.size());
         for (Made& made : faces_) {
@@ -622,6 +632,28 @@ private:
             loops.push_back(std::move(round));
         }
         return true;
+    }
+
+    /// A loop that runs out along an edge and straight back bounds nothing. It is left where a wall
+    /// of no thickness stands on a face, which pairUp() joined to it on both its sides, and the
+    /// face is one by another way round: the wall's two sides have the edge between them instead.
+    void closeSlits() {
+        for (Made& made : faces_) {
+            if (made.whole || made.loops.size() < 2) continue;
+            const auto closes = [&](const std::vector<int>& loop) {
+                if (loop.size() != 2) return false;
+                Half& out = halves_[at(loop[0])];
+                Half& back = halves_[at(loop[1])];
+                if (out.edge != back.edge || out.forward == back.forward || out.twin == loop[1]) {
+                    return false;
+                }
+                halves_[at(out.twin)].twin = back.twin;
+                halves_[at(back.twin)].twin = out.twin;
+                out.gone = back.gone = true;
+                return true;
+            };
+            std::erase_if(made.loops, closes);
+        }
     }
 
     /// Has @p made answer to the names of @p face too.
@@ -1340,12 +1372,15 @@ private:
     // --- Bodies ---------------------------------------------------------------------------
 
     /// Each shell that faces out, with the cavities that lie in it.
-    std::vector<std::unique_ptr<topo::Solid>> bodies() const {
-        std::vector<std::unique_ptr<topo::Solid>> bodies;
+    Assembled bodies() const {
+        Assembled out;
+        std::vector<std::unique_ptr<topo::Solid>>& bodies = out.bodies;
         std::vector<const Part*> outer;
+        std::vector<std::vector<const Part*>> partsOf;  // of each body
         for (const Part& part : parts_) {
             if (part.volume < 0.0) continue;
             outer.push_back(&part);
+            partsOf.push_back({&part});
             bodies.push_back(std::make_unique<topo::Solid>());
             append(*bodies.back(), *part.solid);
         }
@@ -1365,8 +1400,35 @@ private:
                               " lies in no body"};
             }
             append(*bodies[*around], *cavity.solid);
+            partsOf[*around].push_back(&cavity);
         }
-        return bodies;
+        const std::array<ShellPlaces, 2> places{placesOfShells(*operand_[0]->solid),
+                                                placesOfShells(*operand_[1]->solid)};
+        for (const auto& parts : partsOf) out.origins.push_back(originOf(parts, places));
+        return out;
+    }
+
+    using ShellPlaces = std::unordered_map<const topo::Shell*, std::size_t>;
+    static ShellPlaces placesOfShells(const topo::Solid& solid) {
+        ShellPlaces places;
+        for (const topo::Shell& shell : solid.shells()) places.emplace(&shell, places.size());
+        return places;
+    }
+
+    /// The operands' shells that the faces of @p parts are of.
+    BooleanResult::Origin originOf(const std::vector<const Part*>& parts,
+                                   const std::array<ShellPlaces, 2>& places) const {
+        std::array<std::set<std::size_t>, 2> of;
+        for (const Part* part : parts) {
+            for (const auto& [face, made] : part->made) {
+                for (const auto& [solid, index] : faces_[at(made)].sources) {
+                    const auto s = static_cast<std::size_t>(solid);
+                    const auto shell = places[s].find(operand_[s]->faces[index].face->shell);
+                    if (shell != places[s].end()) of[s].insert(shell->second);
+                }
+            }
+        }
+        return {{of[0].begin(), of[0].end()}, {of[1].begin(), of[1].end()}};
     }
 
     bool holdsCavity(const Operand& body, const Part& cavity) const {
@@ -1424,8 +1486,7 @@ Assembled assemble(const Operand& a, const Operand& b, const Imprint& imprint,
         return out;
     }
     try {
-        out.bodies =
-            Assembler(a, b, imprint, sections, one, two, classified, type, tolerance).run();
+        out = Assembler(a, b, imprint, sections, one, two, classified, type, tolerance).run();
     } catch (const Refusal& refusal) {
         out.problem = refusal.why;
     } catch (const std::exception& e) {

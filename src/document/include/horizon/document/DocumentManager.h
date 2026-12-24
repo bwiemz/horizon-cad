@@ -83,7 +83,7 @@ public:
     void adoptDocument(std::shared_ptr<Document> document);
     /// Open an assembly file (deduplicated by canonical path). Returns
     /// nullptr on load failure or when no assembly loader is set. One of
-    /// format 31 or older (AssemblyDocument::migrated) has the components its
+    /// format 32 or older (AssemblyDocument::migrated) has the components its
     /// mates name resolved, and each mate whose geometry they no longer have
     /// said in its unresolvedMates (AssemblyMates::unresolved): kept, and not
     /// read in part, since saving over its file loses nothing (Ruling 52).
@@ -208,7 +208,7 @@ private:
         const std::string& key, std::uint64_t version,
         const std::function<std::shared_ptr<const geo::MeshData>()>& make);
 
-    /// Each mate of @p assembly, just read from a file of format 31 or older,
+    /// Each mate of @p assembly, just read from a file of format 32 or older,
     /// that finds nothing in its components resolved: its unresolvedMates.
     void noteUnresolvedMates(AssemblyDocument& assembly);
 

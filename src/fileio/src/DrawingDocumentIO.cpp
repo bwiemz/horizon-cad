@@ -21,7 +21,9 @@
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/fileio/AtomicFile.h"
+#include "horizon/fileio/Migration.h"
 #include "horizon/fileio/NativeFormat.h"
+#include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/FacetResolution.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/Naming.h"
@@ -155,9 +157,9 @@ bool usableScale(double s) {
 }
 
 /// Name the edges of @p copy, a sheet's copy of the exact part @p exact (DrawingDocumentIO::
-/// cutForSheet; Ruling 31): logically (model::nameEdgesLogically), so that a curve's chords
-/// share its logical name, as the faceted part's do; a chord of an exact edge inside one face (a
-/// cylinder's seam) keeps the name model::facetExact gave it, its exact edge's; and every other
+/// cutForSheet; Ruling 31): a chord of an exact edge keeps the name model::facetExact gave it, its
+/// exact edge's, as the faceted part's do, so that a curve's chords share its logical name; any
+/// other line between two faces is named after them (model::nameEdgesLogically); and every other
 /// line inside a face is `<face>/line:<n>/of:<m>/at:<step>`, in storage order, of the face's
 /// @p m such lines (Ruling 36), @p step the copy's tolerance step (Ruling 34): a name the faceted
 /// part's lines (`<face>/seam:<n>`), a copy at another step and a face cut into another number of
@@ -186,8 +188,6 @@ void nameForSheet(topo::Solid& copy, const topo::Solid& exact, int step) {
             he->twin->face == nullptr) {
             continue;
         }
-        const std::string logical = model::logicalFace(he->face->topoId.tag());
-        if (logical != model::logicalFace(he->twin->face->topoId.tag())) continue;  // two faces'
         const bool onExact = !was.empty() && (exactNames.count(was) != 0 ||
                                               (was.find("/chord:") != std::string::npos &&
                                                exactNames.count(model::logicalEdge(was)) != 0));
@@ -195,6 +195,8 @@ void nameForSheet(topo::Solid& copy, const topo::Solid& exact, int step) {
             e.topoId = topo::TopologyID::fromTag(was);
             continue;
         }
+        const std::string logical = model::logicalFace(he->face->topoId.tag());
+        if (logical != model::logicalFace(he->twin->face->topoId.tag())) continue;  // two faces'
         face = logical;
         ++lines[face];
     }
@@ -213,25 +215,179 @@ void nameForSheet(topo::Solid& copy, const topo::Solid& exact, int step) {
 
 namespace {
 
-/// The edge of @p solid a dimension names: the edge of that name, or a chord
-/// of the curve of that name (a circle is one edge of many chords). An
-/// empty ID when the solid has neither.
-topo::TopologyID edgeNamed(const topo::Solid& solid, const std::string& name) {
-    for (const topo::Edge& e : solid.edges()) {
-        if (e.topoId.tag() == name) return e.topoId;
-    }
-    for (const topo::Edge& e : solid.edges()) {
-        if (model::logicalEdge(e.topoId.tag()) == name) return e.topoId;
-    }
-    return {};
-}
-
 json dimensionsJson(const std::vector<DrawingDimensionSpec>& dimensions) {
     json out = json::array();
     for (const DrawingDimensionSpec& d : dimensions) {
         out.push_back({{"edge", d.edge}, {"kind", dimensionKindName(d.kind)}});
     }
     return out;
+}
+
+/// Writes @p notes into a view's entry @p view, what there is none of left out but for the
+/// dimensions, which every entry has.
+void writeNotes(const DrawingViewNotes& notes, json& view) {
+    view["dimensions"] = dimensionsJson(notes.dimensions);
+    if (!notes.holeCallouts.empty()) view["holeCallouts"] = notes.holeCallouts;
+    if (!notes.tolerances.empty()) {
+        json frames = json::array();
+        for (const DrawingToleranceSpec& t : notes.tolerances) {
+            frames.push_back({{"edge", t.edge},
+                              {"characteristic", model::Gdt::key(t.frame.characteristic)},
+                              {"tolerance", t.frame.tolerance},
+                              {"diameter", t.frame.diameterZone},
+                              {"condition", model::Gdt::conditionKey(t.frame.modifier)},
+                              {"datums", t.frame.datumRefs}});
+        }
+        view["tolerances"] = std::move(frames);
+    }
+    if (!notes.datums.empty()) {
+        json datums = json::array();
+        for (const DrawingDatumSpec& d : notes.datums) {
+            datums.push_back({{"edge", d.edge}, {"label", d.label}});
+        }
+        view["datums"] = std::move(datums);
+    }
+}
+
+/// Reads what @p v, a view's entry, says of the part's edges into @p notes, each datum letter one
+/// not in @p datumLabels yet. What it cannot read is said in @p leftOut, as @p entry's; false, with
+/// why in @p why, where it has more than a view keeps, said of @p at.
+bool readNotes(const json& v, const std::string& entry, const std::string& at,
+               DrawingViewNotes& notes, std::set<std::string>& datumLabels,
+               std::vector<std::string>& leftOut, std::string& why) {
+    constexpr std::size_t kMaxPerView = DrawingDocumentIO::kMaxPerView;
+    const auto fail = [&why](std::string said) {
+        why = std::move(said);
+        return false;
+    };
+    // Each is measured again from the part when the sheet is
+    // drawn: as many as a view has room for, no more.
+    const auto dims = v.find("dimensions");
+    if (dims != v.end() && dims->is_array()) {
+        if (dims->size() > kMaxPerView) {
+            return fail(at + " has " + std::to_string(dims->size()) + " dimensions; at most " +
+                        std::to_string(kMaxPerView) + " are read");
+        }
+        std::size_t dimensionIndex = 0;
+        for (const auto& d : *dims) {
+            const std::string dimension =
+                entry + ", dimension " + std::to_string(++dimensionIndex) + ": ";
+            if (!d.is_object()) {
+                leftOut.push_back(dimension + "it is not a dimension");
+                continue;
+            }
+            const auto kind = dimensionKindNamed(text(d, "kind"));
+            const std::string edge = text(d, "edge");
+            if (!kind) {
+                leftOut.push_back(dimension + "not a kind of dimension this version reads");
+            } else if (edge.empty()) {
+                leftOut.push_back(dimension + "it names no edge");
+            } else {
+                notes.dimensions.push_back({edge, *kind});
+            }
+        }
+    }
+    // Version 4: the holes called out, each by an edge of it.
+    const auto callouts = v.find("holeCallouts");
+    if (callouts != v.end() && callouts->is_array()) {
+        if (callouts->size() > kMaxPerView) {
+            return fail(at + " has " + std::to_string(callouts->size()) +
+                        " hole callouts; at most " + std::to_string(kMaxPerView) + " are read");
+        }
+        std::size_t calloutIndex = 0;
+        for (const auto& c : *callouts) {
+            ++calloutIndex;
+            if (!c.is_string() || c.get<std::string>().empty()) {
+                leftOut.push_back(entry + ", hole callout " + std::to_string(calloutIndex) +
+                                  ": it names no edge");
+                continue;
+            }
+            notes.holeCallouts.push_back(c.get<std::string>());
+        }
+    }
+    // Version 5: geometric tolerances and datum feature
+    // symbols. One the standard does not allow is left out.
+    const auto frames = v.find("tolerances");
+    if (frames != v.end() && frames->is_array()) {
+        if (frames->size() > kMaxPerView) {
+            return fail(at + " has " + std::to_string(frames->size()) + " tolerances; at most " +
+                        std::to_string(kMaxPerView) + " are read");
+        }
+        std::size_t frameIndex = 0;
+        for (const auto& f : *frames) {
+            const std::string what = entry + ", tolerance " + std::to_string(++frameIndex) + ": ";
+            if (!f.is_object()) {
+                leftOut.push_back(what + "it is not a tolerance");
+                continue;
+            }
+            DrawingToleranceSpec tolerance;
+            tolerance.edge = text(f, "edge");
+            const auto characteristic = model::Gdt::characteristicNamed(text(f, "characteristic"));
+            const auto condition = model::Gdt::conditionNamed(text(f, "condition", "none"));
+            const auto datums = f.find("datums");
+            const bool letters =
+                datums == f.end() || (datums->is_array() && datums->size() <= 3 &&
+                                      std::all_of(datums->begin(), datums->end(),
+                                                  [](const json& d) { return d.is_string(); }));
+            if (tolerance.edge.empty()) {
+                leftOut.push_back(what + "it names no edge");
+                continue;
+            }
+            if (!characteristic) {
+                leftOut.push_back(what + "not a characteristic this version reads");
+                continue;
+            }
+            if (!condition) {
+                leftOut.push_back(what + "not a material condition this version reads");
+                continue;
+            }
+            if (!letters) {
+                leftOut.push_back(what + "its datums are not datum letters");
+                continue;
+            }
+            tolerance.frame.characteristic = *characteristic;
+            tolerance.frame.tolerance = number(f, "tolerance", 0.0);
+            tolerance.frame.modifier = *condition;
+            tolerance.frame.diameterZone = flag(f, "diameter", false);
+            if (datums != f.end()) {
+                for (const auto& d : *datums) {
+                    tolerance.frame.datumRefs.push_back(d.get<std::string>());
+                }
+            }
+            const std::string wrong = model::Gdt::check(tolerance.frame);
+            if (!wrong.empty()) {
+                leftOut.push_back(what + wrong);
+                continue;
+            }
+            notes.tolerances.push_back(std::move(tolerance));
+        }
+    }
+    const auto datums = v.find("datums");
+    if (datums != v.end() && datums->is_array()) {
+        if (datums->size() > kMaxPerView) {
+            return fail(at + " has " + std::to_string(datums->size()) + " datums; at most " +
+                        std::to_string(kMaxPerView) + " are read");
+        }
+        std::size_t datumIndex = 0;
+        for (const auto& d : *datums) {
+            const std::string what = entry + ", datum " + std::to_string(++datumIndex) + ": ";
+            DrawingDatumSpec datum;
+            if (d.is_object()) {
+                datum.edge = text(d, "edge");
+                datum.label = text(d, "label");
+            }
+            if (!d.is_object() || datum.edge.empty()) {
+                leftOut.push_back(what + "it names no edge");
+            } else if (!model::Gdt::usableDatumLabel(datum.label)) {
+                leftOut.push_back(what + "its letter is not one or two capitals (not I, O, Q)");
+            } else if (!datumLabels.insert(datum.label).second) {
+                leftOut.push_back(what + "datum " + datum.label + " is on the sheet already");
+            } else {
+                notes.datums.push_back(std::move(datum));
+            }
+        }
+    }
+    return true;
 }
 
 }  // namespace
@@ -244,11 +400,13 @@ std::string DrawingDocumentIO::serialise(const std::string& path, const DrawingD
     json root;
     root["format"] = "hzdwg";
     const bool gdt = std::any_of(spec.views.begin(), spec.views.end(), [](const auto& v) {
-        return !v.tolerances.empty() || !v.datums.empty();
+        return !v.tolerances.empty() || !v.datums.empty() || !v.former.tolerances.empty() ||
+               !v.former.datums.empty();
     });
     const bool callouts =
-        std::any_of(spec.views.begin(), spec.views.end(),
-                    [](const DrawingViewSpec& v) { return !v.holeCallouts.empty(); });
+        std::any_of(spec.views.begin(), spec.views.end(), [](const DrawingViewSpec& v) {
+            return !v.holeCallouts.empty() || !v.former.holeCallouts.empty();
+        });
     const bool auxiliary = std::any_of(spec.views.begin(), spec.views.end(), [](const auto& v) {
         return v.role == model::ViewRole::Auxiliary;
     });
@@ -272,6 +430,7 @@ std::string DrawingDocumentIO::serialise(const std::string& path, const DrawingD
         }
     }
     root["part"] = part;
+    root["partFormat"] = kLastFormatCutInFacets + 1;
     root["gap"] = spec.gap;
     root["scale"] = spec.scale;
     root["units"] = {{"length", std::string(math::symbolOf(spec.lengthUnit))}};
@@ -311,28 +470,9 @@ std::string DrawingDocumentIO::serialise(const std::string& path, const DrawingD
                          {"source", v.source},
                          {"detailCenter", json::array({v.detailCenter.x, v.detailCenter.y})},
                          {"detailRadius", v.detailRadius},
-                         {"centreLines", v.showCentreLines},
-                         {"dimensions", dimensionsJson(v.dimensions)}});
-        if (!v.holeCallouts.empty()) views.back()["holeCallouts"] = v.holeCallouts;
-        if (!v.tolerances.empty()) {
-            json frames = json::array();
-            for (const DrawingToleranceSpec& t : v.tolerances) {
-                frames.push_back({{"edge", t.edge},
-                                  {"characteristic", model::Gdt::key(t.frame.characteristic)},
-                                  {"tolerance", t.frame.tolerance},
-                                  {"diameter", t.frame.diameterZone},
-                                  {"condition", model::Gdt::conditionKey(t.frame.modifier)},
-                                  {"datums", t.frame.datumRefs}});
-            }
-            views.back()["tolerances"] = std::move(frames);
-        }
-        if (!v.datums.empty()) {
-            json datums = json::array();
-            for (const DrawingDatumSpec& d : v.datums) {
-                datums.push_back({{"edge", d.edge}, {"label", d.label}});
-            }
-            views.back()["datums"] = std::move(datums);
-        }
+                         {"centreLines", v.showCentreLines}});
+        writeNotes(v, views.back());
+        if (!v.former.empty()) writeNotes(v.former, views.back()["former"]);
     }
     root["views"] = views;
     if (spec.annotations) {
@@ -433,6 +573,7 @@ bool DrawingDocumentIO::readSpec(const std::string& path, DrawingDocumentSpec& o
             if (std::isfinite(w) && w > 0.0) t.width = w;
             if (std::isfinite(h) && h > 0.0) t.height = h;
         }
+        const bool named = number(root, "partFormat", 0.0) > kLastFormatCutInFacets;
         const auto views = root.find("views");
         // Each view is a projection of the whole part: a file asking for
         // thousands made its reading as long as it liked (kMaxViews).
@@ -518,146 +659,19 @@ bool DrawingDocumentIO::readSpec(const std::string& path, DrawingDocumentSpec& o
                                              (*centre)[1].get<double>()};
                     }
                     view.showCentreLines = flag(v, "centreLines", true);
-                    // Each is measured again from the part when the sheet is
-                    // drawn: as many as a view has room for, no more.
-                    const auto dims = v.find("dimensions");
-                    if (dims != v.end() && dims->is_array()) {
-                        if (dims->size() > kMaxPerView) {
-                            return fail(at + " has " + std::to_string(dims->size()) +
-                                        " dimensions; at most " + std::to_string(kMaxPerView) +
-                                        " are read");
-                        }
-                        std::size_t dimensionIndex = 0;
-                        for (const auto& d : *dims) {
-                            const std::string dimension =
-                                entry + ", dimension " + std::to_string(++dimensionIndex) + ": ";
-                            if (!d.is_object()) {
-                                spec.leftOut.push_back(dimension + "it is not a dimension");
-                                continue;
-                            }
-                            const auto kind = dimensionKindNamed(text(d, "kind"));
-                            const std::string edge = text(d, "edge");
-                            if (!kind) {
-                                spec.leftOut.push_back(
-                                    dimension + "not a kind of dimension this version reads");
-                            } else if (edge.empty()) {
-                                spec.leftOut.push_back(dimension + "it names no edge");
-                            } else {
-                                view.dimensions.push_back({edge, *kind});
-                            }
-                        }
+                    // Sheets of before part format 33 name edges as they were then.
+                    std::string why;
+                    if (!readNotes(v, entry, at,
+                                   named ? static_cast<DrawingViewNotes&>(view) : view.former,
+                                   datumLabels, spec.leftOut, why)) {
+                        return fail(why);
                     }
-                    // Version 4: the holes called out, each by an edge of it.
-                    const auto callouts = v.find("holeCallouts");
-                    if (callouts != v.end() && callouts->is_array()) {
-                        if (callouts->size() > kMaxPerView) {
-                            return fail(at + " has " + std::to_string(callouts->size()) +
-                                        " hole callouts; at most " + std::to_string(kMaxPerView) +
-                                        " are read");
-                        }
-                        std::size_t calloutIndex = 0;
-                        for (const auto& c : *callouts) {
-                            ++calloutIndex;
-                            if (!c.is_string() || c.get<std::string>().empty()) {
-                                spec.leftOut.push_back(entry + ", hole callout " +
-                                                       std::to_string(calloutIndex) +
-                                                       ": it names no edge");
-                                continue;
-                            }
-                            view.holeCallouts.push_back(c.get<std::string>());
-                        }
-                    }
-                    // Version 5: geometric tolerances and datum feature
-                    // symbols. One the standard does not allow is left out.
-                    const auto frames = v.find("tolerances");
-                    if (frames != v.end() && frames->is_array()) {
-                        if (frames->size() > kMaxPerView) {
-                            return fail(at + " has " + std::to_string(frames->size()) +
-                                        " tolerances; at most " + std::to_string(kMaxPerView) +
-                                        " are read");
-                        }
-                        std::size_t frameIndex = 0;
-                        for (const auto& f : *frames) {
-                            const std::string what =
-                                entry + ", tolerance " + std::to_string(++frameIndex) + ": ";
-                            if (!f.is_object()) {
-                                spec.leftOut.push_back(what + "it is not a tolerance");
-                                continue;
-                            }
-                            DrawingToleranceSpec tolerance;
-                            tolerance.edge = text(f, "edge");
-                            const auto characteristic =
-                                model::Gdt::characteristicNamed(text(f, "characteristic"));
-                            const auto condition =
-                                model::Gdt::conditionNamed(text(f, "condition", "none"));
-                            const auto datums = f.find("datums");
-                            const bool letters =
-                                datums == f.end() ||
-                                (datums->is_array() && datums->size() <= 3 &&
-                                 std::all_of(datums->begin(), datums->end(),
-                                             [](const json& d) { return d.is_string(); }));
-                            if (tolerance.edge.empty()) {
-                                spec.leftOut.push_back(what + "it names no edge");
-                                continue;
-                            }
-                            if (!characteristic) {
-                                spec.leftOut.push_back(what +
-                                                       "not a characteristic this version reads");
-                                continue;
-                            }
-                            if (!condition) {
-                                spec.leftOut.push_back(
-                                    what + "not a material condition this version reads");
-                                continue;
-                            }
-                            if (!letters) {
-                                spec.leftOut.push_back(what + "its datums are not datum letters");
-                                continue;
-                            }
-                            tolerance.frame.characteristic = *characteristic;
-                            tolerance.frame.tolerance = number(f, "tolerance", 0.0);
-                            tolerance.frame.modifier = *condition;
-                            tolerance.frame.diameterZone = flag(f, "diameter", false);
-                            if (datums != f.end()) {
-                                for (const auto& d : *datums) {
-                                    tolerance.frame.datumRefs.push_back(d.get<std::string>());
-                                }
-                            }
-                            const std::string why = model::Gdt::check(tolerance.frame);
-                            if (!why.empty()) {
-                                spec.leftOut.push_back(what + why);
-                                continue;
-                            }
-                            view.tolerances.push_back(std::move(tolerance));
-                        }
-                    }
-                    const auto datums = v.find("datums");
-                    if (datums != v.end() && datums->is_array()) {
-                        if (datums->size() > kMaxPerView) {
-                            return fail(at + " has " + std::to_string(datums->size()) +
-                                        " datums; at most " + std::to_string(kMaxPerView) +
-                                        " are read");
-                        }
-                        std::size_t datumIndex = 0;
-                        for (const auto& d : *datums) {
-                            const std::string what =
-                                entry + ", datum " + std::to_string(++datumIndex) + ": ";
-                            DrawingDatumSpec datum;
-                            if (d.is_object()) {
-                                datum.edge = text(d, "edge");
-                                datum.label = text(d, "label");
-                            }
-                            if (!d.is_object() || datum.edge.empty()) {
-                                spec.leftOut.push_back(what + "it names no edge");
-                            } else if (!model::Gdt::usableDatumLabel(datum.label)) {
-                                spec.leftOut.push_back(
-                                    what + "its letter is not one or two capitals (not I, O, Q)");
-                            } else if (!datumLabels.insert(datum.label).second) {
-                                spec.leftOut.push_back(what + "datum " + datum.label +
-                                                       " is on the sheet already");
-                            } else {
-                                view.datums.push_back(std::move(datum));
-                            }
+                    if (const auto former = v.find("former");
+                        named && former != v.end() && former->is_object()) {
+                        std::set<std::string> theirs;  // a letter of theirs may be another's now
+                        if (!readNotes(*former, entry + ", from before", at, view.former, theirs,
+                                       spec.leftOut, why)) {
+                            return fail(why);
                         }
                     }
                 }
@@ -729,12 +743,16 @@ bool DrawingDocumentIO::load(const std::string& path, DrawingDocumentSpec& outSp
         return fail("its part \"" + spec.partPath + "\" could not be read: " + partError);
     }
     if (!partDoc.rebuildModel() || partDoc.solid() == nullptr) {
-        // Why, where the build says (the final review's A M4): a part migrated to format 32 can
+        // Why, where the build says (the final review's A M4): a part migrated to format 33 can
         // fail on any refusal of the regression list.
         const std::string& why = partDoc.lastBuildMessage();
         return fail("its part \"" + spec.partPath + "\" did not rebuild" +
                     (why.empty() ? std::string() : ": " + why));
     }
+    readFormerNames(spec, [&partDoc](const std::string& edge) {
+        return doc::readFormerName(partDoc, {doc::StoredReference::Kind::Edge, edge, {}});
+    });
+    outSpec = spec;
     const std::vector<HoleNote> holes = holesOf(partDoc);
     // An exact part is drawn from its exact faces, cut for the sheet's largest scale (stage 3); a
     // sheet of it laid out anew at the scale its faceted part chooses, as before. Any other part
@@ -758,6 +776,90 @@ bool DrawingDocumentIO::load(const std::string& path, DrawingDocumentSpec& outSp
     // What it finds no edge for is said, not drawn (stage 3), with why; the spec keeps it.
     outSpec.notDrawn = notDrawnOf(lost, reasons);
     return true;
+}
+
+std::vector<const topo::Edge*> DrawingDocumentIO::edgesOf(const topo::Solid& solid,
+                                                          const std::string& name) {
+    std::vector<const topo::Edge*> found = model::findEdges(solid, name);
+    const std::string whole = model::wholeEdgeName(name);
+    std::erase_if(found, [&](const topo::Edge* edge) {
+        return model::wholeEdgeName(edge->topoId.tag()) != whole &&
+               !model::isFlushEdge(*edge, name) && !model::isFlushEdge(*edge, whole);
+    });
+    return found;
+}
+
+bool DrawingDocumentIO::sameEdge(const topo::Solid& solid, const std::string& kept,
+                                 const std::string& edge) {
+    const std::string named = model::logicalEdge(edge);
+    if (model::logicalEdge(kept) == named) return true;
+    const std::vector<const topo::Edge*> edges = edgesOf(solid, kept);
+    return std::any_of(edges.begin(), edges.end(), [&named](const topo::Edge* e) {
+        return model::logicalEdge(e->topoId.tag()) == named;
+    });
+}
+
+void DrawingDocumentIO::readFormerNames(DrawingDocumentSpec& spec, const FormerNameReader& read) {
+    spec.formerLost.clear();
+    std::set<std::string> letters;  // the sheet's datums, each on one feature
+    for (const DrawingViewSpec& v : spec.views) {
+        for (const DrawingDatumSpec& d : v.datums) letters.insert(d.label);
+    }
+    std::size_t index = 0;
+    for (DrawingViewSpec& v : spec.views) {
+        const std::string view = "view " + std::to_string(++index) + ": ";
+        // The name of @p edge now, for one of @p held; empty, and why said, where it has none.
+        const auto nowOf = [&](const std::string& edge, const std::string& what, bool room) {
+            const std::optional<doc::FormerNames::Read> now = read(edge);
+            std::string why;
+            if (!now) {
+                why = "the part does not say what it is now";
+            } else if (now->lost != nullptr) {
+                why = now->lost;
+            } else if (!room) {
+                why = "the view has as many as it keeps";
+            } else {
+                return now->name;
+            }
+            spec.formerLost.emplace_back(
+                view + what,
+                "on " + edge + ", which is not carried over (" + why + "): place it again");
+            return std::string();
+        };
+        // Each of @p former whose name can be told now, moved to @p to; the others stay.
+        const auto move = [&](auto& former, auto& to, const auto& edgeOf, const auto& whatOf) {
+            std::erase_if(former, [&](auto& note) {
+                std::string now = nowOf(edgeOf(note), whatOf(note), to.size() < kMaxPerView);
+                if (now.empty()) return false;
+                to.push_back(note);
+                edgeOf(to.back()) = std::move(now);
+                return true;
+            });
+        };
+        const auto edge = [](auto& note) -> std::string& { return note.edge; };
+        move(v.former.dimensions, v.dimensions, edge, [](const DrawingDimensionSpec& d) {
+            return std::string("a ") + dimensionKindName(d.kind);
+        });
+        move(
+            v.former.holeCallouts, v.holeCallouts,
+            [](std::string& callout) -> std::string& { return callout; },
+            [](const std::string&) { return std::string("a hole callout"); });
+        move(v.former.tolerances, v.tolerances, edge,
+             [](const DrawingToleranceSpec&) { return std::string("a tolerance frame"); });
+        std::erase_if(v.former.datums, [&](DrawingDatumSpec& d) {
+            const std::string what = "datum " + d.label;
+            if (letters.count(d.label) != 0) {
+                spec.formerLost.emplace_back(view + what,
+                                             "on " + d.edge + ": the sheet has another now");
+                return false;
+            }
+            std::string now = nowOf(d.edge, what, v.datums.size() < kMaxPerView);
+            if (now.empty()) return false;
+            letters.insert(d.label);
+            v.datums.push_back({std::move(now), d.label});
+            return true;
+        });
+    }
 }
 
 double DrawingDocumentIO::sheetScale(const DrawingDocumentSpec& spec, const topo::Solid& faceted,
@@ -951,6 +1053,21 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
         return model::DrawingGenerator::sheetLayout(solid, spec.sheet, spec.titleBlock, spec.gap,
                                                     nullptr, spec.scale);
     }
+    // By names of before that could not be told: not drawn, and why.
+    if (lost != nullptr) {
+        for (const auto& [what, why] : spec.formerLost) {
+            lost->push_back(what);
+            if (reasons != nullptr) reasons->push_back(why);
+        }
+    }
+    // The names, without their pieces, of the edges one kept by @p name is for now.
+    const auto namesOf = [&solid](const std::string& name) {
+        std::set<std::string> names{name};
+        for (const topo::Edge* edge : edgesOf(solid, name)) {
+            names.insert(model::withoutPiece(model::logicalEdge(edge->topoId.tag())));
+        }
+        return names;
+    };
     model::Drawing drawing;
     for (const DrawingViewSpec& v : spec.views) {
         const bool fromProjection =
@@ -987,19 +1104,27 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
         view.showCentreLines = v.showCentreLines;
         // Measured from the part as it is: an edge it no longer has is said.
         for (const DrawingDimensionSpec& d : v.dimensions) {
-            const topo::TopologyID edge = edgeNamed(solid, d.edge);
+            const std::vector<const topo::Edge*> edges = edgesOf(solid, d.edge);
             bool found = false;
             if (d.kind == DrawingDimensionSpec::Kind::Length) {
-                // A length only for a straight edge: a curve's chords would be
-                // measured along whichever came first.
+                // A length only for a straight edge: a curve's chords would be measured along
+                // whichever came first. And for one: of an edge in several pieces now, none is it.
+                const std::string name =
+                    edges.empty() ? d.edge : model::logicalEdge(edges.front()->topoId.tag());
+                const bool one = std::all_of(edges.begin(), edges.end(), [&name](const auto* e) {
+                    return model::logicalEdge(e->topoId.tag()) == name;
+                });
                 model::LinearDimension dim;
-                found = model::DrawingDimensioner::isStraight(solid, d.edge) &&
-                        model::DrawingDimensioner::dimensionEdge(solid, edge, dim);
+                found = !edges.empty() && one &&
+                        model::DrawingDimensioner::isStraight(solid, name) &&
+                        model::DrawingDimensioner::dimensionEdge(solid, edges.front()->topoId, dim);
                 if (found) view.dimensions.push_back(dim);
             } else {
+                // Any piece of a circle or an arc has its radius.
                 model::RadialDimension dim;
-                found = model::DrawingDimensioner::dimensionRadius(
-                    solid, edge, d.kind == DrawingDimensionSpec::Kind::Diameter, dim);
+                found = !edges.empty() && model::DrawingDimensioner::dimensionRadius(
+                                              solid, edges.front()->topoId,
+                                              d.kind == DrawingDimensionSpec::Kind::Diameter, dim);
                 if (found) view.radialDimensions.push_back(dim);
             }
             if (!found) {
@@ -1013,17 +1138,19 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
         for (const std::string& callout : v.holeCallouts) {
             const std::string named = model::withoutPiece(model::logicalEdge(callout));
             const HoleNote* hole = holes != nullptr ? holeOfEdge(*holes, named) : nullptr;
-            const bool shown = std::any_of(
-                view.edges.begin(), view.edges.end(), [&named](const model::ProjectedEdge& e) {
-                    return model::withoutPiece(model::logicalEdge(e.sourceEdge.tag())) == named;
+            const std::set<std::string> names = namesOf(named);
+            const auto shown = std::find_if(
+                view.edges.begin(), view.edges.end(), [&names](const model::ProjectedEdge& e) {
+                    return names.count(
+                               model::withoutPiece(model::logicalEdge(e.sourceEdge.tag()))) != 0;
                 });
-            if (hole == nullptr || !shown) {
+            if (hole == nullptr || shown == view.edges.end()) {
                 say("view " + std::to_string(drawing.views.size() + 1) + ": a hole callout",
                     callout);
                 continue;
             }
             model::HoleCallout note;
-            note.edge = named;
+            note.edge = model::withoutPiece(model::logicalEdge(shown->sourceEdge.tag()));
             note.count = instancesOf(solid, *hole);
             note.kind = hole->kind;
             note.depth = hole->depth;
@@ -1038,7 +1165,7 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
         // Each frame and datum on the edge it names, wherever the view shows
         // it now: one the view no longer shows is said. One on a hole the
         // view calls out goes on the callout's edge, to hang under it.
-        const auto shown = [&view, holes](const std::string& edge) -> const model::ProjectedEdge* {
+        const auto shown = [&](const std::string& edge) -> const model::ProjectedEdge* {
             std::string named = model::withoutPiece(model::logicalEdge(edge));
             const HoleNote* hole = holes != nullptr ? holeOfEdge(*holes, named) : nullptr;
             if (hole != nullptr) {
@@ -1046,8 +1173,9 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
                     if (holeOfEdge(*holes, c.edge) == hole) named = c.edge;
                 }
             }
+            const std::set<std::string> names = namesOf(named);
             for (const model::ProjectedEdge& e : view.edges) {
-                if (model::withoutPiece(model::logicalEdge(e.sourceEdge.tag())) == named) {
+                if (names.count(model::withoutPiece(model::logicalEdge(e.sourceEdge.tag())))) {
                     return &e;
                 }
             }

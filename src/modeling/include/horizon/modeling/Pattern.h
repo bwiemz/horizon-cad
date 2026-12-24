@@ -90,7 +90,14 @@ public:
     /// its outer shell first, then the cavities it encloses. A cavity that
     /// nothing encloses is a body of its own. For a writer that must say
     /// which shell is which (STEP's BREP_WITH_VOIDS).
-    static std::vector<std::vector<const topo::Shell*>> bodyShells(const topo::Solid& solid);
+    ///
+    /// Which is which is told by the volume a shell's exact faces enclose, and
+    /// which body a cavity is in by a point of it where more than one body's
+    /// box is round it. A shell with a face that is not exact is measured on
+    /// its facets or by its corners; so is one whose exact faces cannot be
+    /// integrated, which @p notes, when given, is told of with why.
+    static std::vector<std::vector<const topo::Shell*>> bodyShells(
+        const topo::Solid& solid, std::vector<std::string>* notes = nullptr);
 
     /// A deep copy of @p source moved by @p xform, with every carrier and
     /// ideal moved with it and every TopologyID kept.  This is how a component
@@ -108,19 +115,16 @@ public:
     /// what is measured as the STEP reader's do (topo::ToleranceGrowth), and
     /// the copy is validated. Where any of that fails (a matrix that flattens
     /// the solid, a pcurve that cannot be fitted), the copy keeps no exact
-    /// geometry, as for `append`.
-    ///
-    /// This overload does not say why (Ruling 4: master never did); a caller
-    /// that must know whether a copy stayed exact, and why not, calls the
-    /// overload with `problem`.
+    /// geometry, as for `append`, and @p problem (when given) says why; it is
+    /// empty where the copy has it, or where @p source had none. Nothing is
+    /// lost through a matrix that moves, turns, mirrors or scales evenly.
     static std::unique_ptr<topo::Solid> transformed(const topo::Solid& source,
-                                                    const math::Mat4& xform);
+                                                    const math::Mat4& xform,
+                                                    std::string* problem = nullptr);
 
-    /// `transformed`, saying in @p problem (when given) why the copy has no
-    /// exact geometry where @p source had it; empty where it has, or where
-    /// @p source had none.
-    static std::unique_ptr<topo::Solid> transformed(const topo::Solid& source,
-                                                    const math::Mat4& xform, std::string* problem);
+    /// Whether @p a and @p b move a point to the same place, to the last few
+    /// digits: the same copy twice.
+    static bool samePlace(const math::Mat4& a, const math::Mat4& b);
 
     /// Circular pattern: @p count instances rotated @p angleStepRad apart
     /// about the axis through @p axisPoint along @p axisDir.

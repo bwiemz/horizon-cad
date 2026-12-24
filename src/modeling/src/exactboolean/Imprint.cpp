@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <map>
 #include <numeric>
 #include <optional>
+#include <set>
+#include <tuple>
 #include <utility>
 
 #include "Places.h"
@@ -24,8 +27,10 @@ using math::Vec3;
 
 namespace {
 
-/// Two edges running together: the first solid's edge @c a over @c onA, the second's @c b.
+/// Two edges running together: @c a over @c onA, and @c b, the first solid's and the second's, or
+/// both of one that touches itself along them.
 struct Together {
+    std::array<int, 2> of{kFirst, kSecond};  ///< whose each is
     int a = 0, b = 0;
     geo::Interval onA, onB;
 };
@@ -40,6 +45,15 @@ struct Along {
 
 /// How many places along a stretch are looked at to tell whether it keeps close to something.
 constexpr int kStretchSamples = 7;
+
+/// Rounds of the search for where three surfaces meet, and the step, in resolutions, it has
+/// settled at.
+constexpr int kMeetingRounds = 12;
+constexpr double kSettled = 1e-3;
+/// The least volume their three normals may span for that to be a place.
+constexpr double kLeastDeterminant = 1e-5;
+/// Two places this near one another, in resolutions, are as good as one.
+constexpr double kOnePlace = 0.1;
 
 std::size_t at(int i) {
     return static_cast<std::size_t>(i);
@@ -64,6 +78,8 @@ public:
         cornersInFaces();
         edgesWithFaces();
         aroundGivenPlaces();
+        ownEdgesTogether();
+        carryMarks();
         cutEdges();
         shareEdges();
         layAlongFaces();
@@ -331,7 +347,8 @@ private:
                               [&](const Vec3& p) {
                                   return nearestOn(curve(eb), onB.min, onB.max, p).distance;
                               })) {
-                    together_.push_back({a, static_cast<int>(b), {from.t, to.t}, onB});
+                    together_.push_back(
+                        {{kFirst, kSecond}, a, static_cast<int>(b), {from.t, to.t}, onB});
                 }
             }
         }
@@ -383,41 +400,109 @@ private:
         const Operand& a = solid(kFirst);
         for (std::size_t i = 0; i < a.edges.size(); ++i) {
             stopIfCancelled();
-            const EdgeDomain& ea = a.edges[i];
-            for (const std::size_t j : nearEdges(kSecond, ea.bounds, 0.0)) {
-                charge(kWorkPerPair);
-                const EdgeDomain& eb = solid(kSecond).edges[j];
-                const double reach = reachOf(tolerance_, ea.edge->tolerance, eb.edge->tolerance);
-                const auto met = geo::intersect::intersect(curve(ea), {ea.lo, ea.hi}, curve(eb),
-                                                           {eb.lo, eb.hi}, within(reach));
-                const int na = static_cast<int>(i);
-                const int nb = static_cast<int>(j);
-                if (!met.problem.empty()) {
-                    throw Refusal{"where " + edgeName(kFirst, na) + " meets " +
-                                  edgeName(kSecond, nb) + " could not be found: " + met.problem};
-                }
-                for (const auto& p : met.points) meet(na, p.tA, nb, p.tB, p.point, reach);
-                for (const auto& o : met.overlaps) {
-                    const bool same = o.sameDirection;
-                    meet(na, o.onA.min, nb, same ? o.onB.min : o.onB.max,
-                         curve(ea).evaluate(o.onA.min), reach);
-                    meet(na, o.onA.max, nb, same ? o.onB.max : o.onB.min,
-                         curve(ea).evaluate(o.onA.max), reach);
-                    together_.push_back({na, nb, o.onA, o.onB});
-                }
+            for (const std::size_t j : nearEdges(kSecond, a.edges[i].bounds, 0.0)) {
+                edgeWithEdge({kFirst, kSecond}, static_cast<int>(i), static_cast<int>(j));
             }
         }
     }
 
-    /// The edges @p a of the first solid and @p b of the second meet at @p point: one vertex on
-    /// both.
-    void meet(int a, double ta, int b, double tb, const Vec3& point, double reach) {
-        const EdgeDomain& ea = edge(kFirst, a);
-        const EdgeDomain& eb = edge(kSecond, b);
+    /// Where edge @p a of solid @p of[0] and @p b of @p of[1] meet, and where they run together.
+    void edgeWithEdge(const std::array<int, 2>& of, int a, int b) {
+        charge(kWorkPerPair);
+        const EdgeDomain& ea = edge(of[0], a);
+        const EdgeDomain& eb = edge(of[1], b);
+        const double reach = reachOf(tolerance_, ea.edge->tolerance, eb.edge->tolerance);
+        const auto met = geo::intersect::intersect(curve(ea), {ea.lo, ea.hi}, curve(eb),
+                                                   {eb.lo, eb.hi}, within(reach));
+        if (!met.problem.empty()) {
+            throw Refusal{"where " + edgeName(of[0], a) + " meets " + edgeName(of[1], b) +
+                          " could not be found: " + met.problem};
+        }
+        for (const auto& p : met.points) meet(of, a, p.tA, b, p.tB, p.point, reach);
+        for (const auto& o : met.overlaps) {
+            const bool same = o.sameDirection;
+            meet(of, a, o.onA.min, b, same ? o.onB.min : o.onB.max, curve(ea).evaluate(o.onA.min),
+                 reach);
+            meet(of, a, o.onA.max, b, same ? o.onB.max : o.onB.min, curve(ea).evaluate(o.onA.max),
+                 reach);
+            together_.push_back({of, a, b, o.onA, o.onB});
+        }
+    }
+
+    /// Two edges of one solid may run together, where it touches itself along them, or meet with
+    /// no corner there: nothing to it, but on a face or an edge of the other they are to be told
+    /// apart, or be one. Those that run along the same one are compared.
+    void ownEdgesTogether() {
+        // By whose they are, and the face or the edge of the other that they run along.
+        std::map<std::tuple<int, bool, std::size_t>, std::vector<int>> beside;
+        for (const Along& a : along_) beside[{a.solid, true, a.face}].push_back(a.edge);
+        for (const Together& t : together_) {
+            beside[{kFirst, false, at(t.b)}].push_back(t.a);
+            beside[{kSecond, false, at(t.a)}].push_back(t.b);
+        }
+        std::set<std::tuple<int, int, int>> pairs;
+        for (auto& [where, edges] : beside) {
+            const int s = std::get<0>(where);
+            std::sort(edges.begin(), edges.end());
+            edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+            for (std::size_t i = 0; i < edges.size(); ++i) {
+                stopIfCancelled();
+                const BoundingBox box = grown(edge(s, edges[i]).bounds, reachOf(tolerance_, 0.0));
+                for (std::size_t j = i + 1; j < edges.size(); ++j) {
+                    if (box.intersects(edge(s, edges[j]).bounds)) {
+                        pairs.emplace(s, edges[i], edges[j]);
+                    }
+                }
+            }
+        }
+        for (const auto& [s, a, b] : pairs) edgeWithEdge({s, s}, a, b);
+    }
+
+    /// What is on one of two edges that run together is on the other: a corner of a solid that
+    /// touches its own edge there is known to the other solid's edge along it, and not to that one.
+    void carryMarks() {
+        for (bool changed = true; std::exchange(changed, false);) {
+            stopIfCancelled();
+            for (const Together& t : together_) {
+                changed = carry(t.of[0], t.a, t.onA, t.of[1], t.b, t.onB) || changed;
+                changed = carry(t.of[1], t.b, t.onB, t.of[0], t.a, t.onA) || changed;
+            }
+        }
+    }
+
+    /// Puts each vertex on edge @p a of solid @p sa on its stretch @p onA on edge @p b of
+    /// @p sb, which runs with it over @p onB; whether any was not there.
+    bool carry(int sa, int a, const geo::Interval& onA, int sb, int b, const geo::Interval& onB) {
+        const EdgeDomain& eb = edge(sb, b);
+        bool any = false;
+        const std::vector<EdgeMark> marks = marks_[at(sa)][at(a)];
+        for (const EdgeMark& m : marks) {
+            if (m.t < onA.min || m.t > onA.max) continue;
+            const auto& there = marks_[at(sb)][at(b)];
+            if (std::any_of(there.begin(), there.end(),
+                            [&](const EdgeMark& n) { return n.vertex == m.vertex; })) {
+                continue;
+            }
+            const SharedVertex& vertex = out_.vertices[at(m.vertex)];
+            const Nearest nearest = nearestOn(curve(eb), onB.min, onB.max, vertex.point);
+            if (nearest.distance > reachOf(tolerance_, eb.edge->tolerance, vertex.tolerance)) {
+                continue;
+            }
+            mark(sb, b, nearest.t, m.vertex);
+            any = true;
+        }
+        return any;
+    }
+
+    /// The edges @p a of solid @p of[0] and @p b of @p of[1] meet at @p point: one vertex on both.
+    void meet(const std::array<int, 2>& of, int a, double ta, int b, double tb, const Vec3& point,
+              double reach) {
+        const EdgeDomain& ea = edge(of[0], a);
+        const EdgeDomain& eb = edge(of[1], b);
         // A vertex on both already, with the first edge within reach of the second all the way
         // from there: the same meeting.
-        for (const EdgeMark& m : marks_[at(kFirst)][at(a)]) {
-            const auto& onB = marks_[at(kSecond)][at(b)];
+        for (const EdgeMark& m : marks_[at(of[0])][at(a)]) {
+            const auto& onB = marks_[at(of[1])][at(b)];
             const auto twin = std::find_if(onB.begin(), onB.end(),
                                            [&](const EdgeMark& n) { return n.vertex == m.vertex; });
             if (twin == onB.end()) continue;
@@ -432,8 +517,9 @@ private:
         const double own = std::max(ea.edge->tolerance, eb.edge->tolerance);
         int v = places_.near(point, own);
         if (v < 0) v = places_.add(point, 0.0);
-        mark(kFirst, a, ta, v);
-        mark(kSecond, b, tb, v);
+        mark(of[0], a, ta, v);
+        mark(of[1], b, tb, v);
+        if (of[0] == of[1]) putInFaces(1 - of[0], v);
     }
 
     /// The surface's point nearest @p point: its distance, and its (u, v) in @p uv.
@@ -561,7 +647,61 @@ private:
                 return;
             }
         }
-        putThrough(s, e, other, f, t, point);
+        const std::optional<Meeting> all = whereAllMeet(domain, on, t, point, reach);
+        putThrough(s, e, other, f, all ? all->t : t, all ? all->point : point);
+    }
+
+    /// A place on an edge, and where along it.
+    struct Meeting {
+        double t = 0.0;
+        Vec3 point;
+    };
+
+    /// Where the faces on both sides of @p domain meet the surface of @p on, near where its curve
+    /// does (@p point, at @p t): the curve stands off those faces by a fraction of the resolution,
+    /// and where it runs through the surface at a slant that is many times as far along it, past
+    /// what the curves the other two pairs of the three cross in come within. None where the two
+    /// are as good as one place.
+    std::optional<Meeting> whereAllMeet(const EdgeDomain& domain, const FaceDomain& on, double t,
+                                        const Vec3& point, double reach) const {
+        const topo::HalfEdge* h = domain.edge->halfEdge;
+        if (h == nullptr || h->twin == nullptr || !h->face || !h->twin->face) return std::nullopt;
+        const std::array<const geo::Surface*, 3> surfaces{h->face->exactSurface.get(),
+                                                          h->twin->face->exactSurface.get(),
+                                                          on.face->exactSurface.get()};
+        Vec3 p = point;
+        for (int i = 0;; ++i) {
+            // Newton's step to where the three tangent planes meet.
+            std::array<Vec3, 3> n;
+            std::array<double, 3> off;
+            for (std::size_t k = 0; k < 3; ++k) {
+                const Vec2 uv = surfaces[k]->invert(p);
+                n[k] = surfaces[k]->normal(uv.x, uv.y);
+                off[k] = (surfaces[k]->evaluate(uv.x, uv.y) - p).dot(n[k]);
+            }
+            const double det = n[0].dot(n[1].cross(n[2]));
+            if (!(std::abs(det) > kLeastDeterminant)) return std::nullopt;
+            const Vec3 step = (n[1].cross(n[2]) * off[0] + n[2].cross(n[0]) * off[1] +
+                               n[0].cross(n[1]) * off[2]) /
+                              det;
+            p = p + step;
+            if (step.length() <= kSettled * tolerance_.linear) break;
+            if (i == kMeetingRounds) return std::nullopt;
+        }
+        if (!((p - point).length() > kOnePlace * tolerance_.linear)) return std::nullopt;
+        // It is on the edge, which keeps to the surface from the one place to the other, and as
+        // much in the face as that.
+        const Nearest nearest = nearestOn(curve(domain), domain.lo, domain.hi, p);
+        Vec2 uv;
+        if (nearest.distance > reach || offSurface(on, p, uv) > reach ||
+            pointInFace(on, uv, reach) == Where::Outside ||
+            !keepsNear(domain, t, nearest.t, reach, [&](const Vec3& q) {
+                Vec2 unused;
+                return offSurface(on, q, unused);
+            })) {
+            return std::nullopt;
+        }
+        return Meeting{nearest.t, p};
     }
 
     /// One vertex at @p point, on edge @p e of solid @p s at @p t and in face @p f of @p other.
@@ -624,13 +764,13 @@ private:
             return i;
         };
         for (const Together& t : together_) {
-            for (const int p : out_.piecesOf[at(kFirst)][at(t.a)]) {
+            for (const int p : out_.piecesOf[at(t.of[0])][at(t.a)]) {
                 const EdgePiece& one = out_.pieces[at(p)];
                 const double middle = 0.5 * (one.t0 + one.t1);
                 if (middle < t.onA.min || middle > t.onA.max) continue;
-                const int q = partnerOf(one, t.b);
+                const int q = partnerOf(one, t.of[1], t.b);
                 if (q < 0) {
-                    throw Refusal{edgeName(kFirst, t.a) + " and " + edgeName(kSecond, t.b) +
+                    throw Refusal{edgeName(t.of[0], t.a) + " and " + edgeName(t.of[1], t.b) +
                                   " run together near " + placeOf(middleOf(one)) +
                                   " but not from corner to corner"};
                 }
@@ -665,13 +805,13 @@ private:
         }
     }
 
-    /// The piece of edge @p g of the second solid that runs with @p one; -1 where there is none.
-    int partnerOf(const EdgePiece& one, int g) const {
+    /// The piece of edge @p g of solid @p s that runs with @p one; -1 where there is none.
+    int partnerOf(const EdgePiece& one, int s, int g) const {
         const Vec3 middle = middleOf(one);
-        const EdgeDomain& other = edge(kSecond, g);
+        const EdgeDomain& other = edge(s, g);
         int partner = -1;
         double least = 0.0;
-        for (const int q : out_.piecesOf[at(kSecond)][at(g)]) {
+        for (const int q : out_.piecesOf[at(s)][at(g)]) {
             const EdgePiece& two = out_.pieces[at(q)];
             const bool sameEnds = (two.start == one.start && two.end == one.end) ||
                                   (two.start == one.end && two.end == one.start);

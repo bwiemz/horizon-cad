@@ -14,6 +14,7 @@
 #include "horizon/math/Quaternion.h"
 #include "horizon/modeling/InterferenceChecker.h"
 #include "horizon/modeling/Pattern.h"
+#include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::doc {
@@ -24,15 +25,26 @@ InterferenceReport AssemblyDocument::findInterference() const {
 
 AssemblyDocument::InterferenceInput AssemblyDocument::interferenceInput() const {
     InterferenceInput input;
+    std::vector<std::pair<const topo::Solid*, math::Mat4>> facets;
+    bool anyFaceted = false;
     for (const auto& comp : m_components) {
         if (comp.suppressed) continue;
-        const topo::Solid* solid = comp.solid();  // a part's, or a subassembly's
-        if (solid == nullptr) {
+        const auto parts = comp.parts();
+        if (parts.empty()) {
             input.unchecked.push_back(comp.id);
             continue;
         }
-        input.placed.push_back(model::Pattern::transformed(*solid, comp.transform));
-        input.ids.push_back(comp.id);
+        for (const ComponentInstance::Placed& part : parts) {
+            const math::Mat4 at = comp.transform * part.at;
+            input.placed.push_back(model::Pattern::transformed(*part.solid, at));
+            input.ids.push_back(comp.id);
+            facets.emplace_back(part.facets(), at);
+            anyFaceted = anyFaceted || !topo::hasExactFaces(*part.solid);
+        }
+    }
+    for (const auto& [solid, at] : facets) {
+        input.facets.push_back(
+            anyFaceted && solid != nullptr ? model::Pattern::transformed(*solid, at) : nullptr);
     }
     return input;
 }
@@ -46,6 +58,10 @@ bool ComponentInstance::isAssembly() const {
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     return extension == ".hzasm";
+}
+
+const topo::Solid* ComponentInstance::Placed::facets() const {
+    return document != nullptr && document->solid() != solid ? document->solid() : nullptr;
 }
 
 const topo::Solid* ComponentInstance::ownSolid() const {
@@ -66,6 +82,29 @@ const topo::Solid* ComponentInstance::solid() const {
         m_mirroredSolidBuild = build;
     }
     return m_mirroredSolid.get();
+}
+
+std::vector<ComponentInstance::Placed> ComponentInstance::parts() const {
+    const math::Mat4 at = mirrored ? ownMirror() : math::Mat4::identity();
+    if (resolvedPart) {
+        const topo::Solid* part = resolvedPart->exactOrFacetedSolid();
+        if (part == nullptr) return {};
+        return {{part, at, std::string(), resolvedPart.get()}};
+    }
+    if (ownSolid() == nullptr) return {};
+    std::vector<Placed> parts;
+    if (resolvedAssembly) {
+        for (const ComponentInstance& child : resolvedAssembly->components()) {
+            if (child.suppressed) continue;
+            for (const Placed& part : child.parts()) {
+                parts.push_back({part.solid, at * child.transform * part.at,
+                                 AssemblyDocument::namePrefix(child.id) + part.within,
+                                 part.document});
+            }
+        }
+    }
+    if (parts.empty()) parts.push_back({ownSolid(), at, std::string(), nullptr});
+    return parts;
 }
 
 math::Mat4 ComponentInstance::ownMirror() {
@@ -193,33 +232,63 @@ std::unique_ptr<topo::Solid> AssemblyDocument::drawingSolid(
             if (missing != nullptr) missing->push_back(comp.id);
             continue;
         }
-        // Placed straight into the one solid: each part copied once.
-        const std::size_t facesBefore = gathered->faces().size();
-        const std::size_t edgesBefore = gathered->edges().size();
-        // A mirrored one (Phase 162) through its own mirror: the copy is
-        // reversed as it is made, and faces out.
-        model::Pattern::append(
+        // A mirrored one (Phase 162) through its own mirror.
+        appendNamed(
             *gathered, *part,
-            comp.mirrored ? comp.transform * ComponentInstance::ownMirror() : comp.transform);
-        // Its names its own: a balloon or dimension on one instance of a
-        // part names that instance, not every instance of the part.
-        const std::string prefix = namePrefix(comp.id);
-        auto& faces = gathered->faces();
-        for (std::size_t i = facesBefore; i < faces.size(); ++i) {
-            faces[i].topoId = topo::TopologyID::fromTag(prefix + faces[i].topoId.tag());
-        }
-        auto& edges = gathered->edges();
-        for (std::size_t i = edgesBefore; i < edges.size(); ++i) {
-            edges[i].topoId = topo::TopologyID::fromTag(prefix + edges[i].topoId.tag());
-        }
+            comp.mirrored ? comp.transform * ComponentInstance::ownMirror() : comp.transform,
+            namePrefix(comp.id));
         any = true;
     }
     return any ? std::move(gathered) : nullptr;
 }
 
+std::unique_ptr<topo::Solid> AssemblyDocument::placedParts(std::vector<uint64_t>* missing,
+                                                           std::optional<uint64_t> only) const {
+    auto gathered = std::make_unique<topo::Solid>();
+    bool any = false;
+    for (const auto& comp : m_components) {
+        if (comp.suppressed || (only && comp.id != *only)) continue;
+        const std::vector<ComponentInstance::Placed> parts = comp.parts();
+        if (parts.empty() && missing != nullptr) missing->push_back(comp.id);
+        for (const auto& part : parts) {
+            appendNamed(*gathered, *part.solid, comp.transform * part.at,
+                        namePrefix(comp.id) + part.within);
+            any = true;
+        }
+    }
+    return any ? std::move(gathered) : nullptr;
+}
+
+void AssemblyDocument::appendNamed(topo::Solid& gathered, const topo::Solid& part,
+                                   const math::Mat4& at, const std::string& prefix) {
+    // Placed straight into the one solid: each part copied once.
+    const std::size_t facesBefore = gathered.faces().size();
+    const std::size_t edgesBefore = gathered.edges().size();
+    model::Pattern::append(gathered, part, at);
+    // Its names its own: a balloon or dimension on one instance of a
+    // part names that instance, not every instance of the part.
+    auto& faces = gathered.faces();
+    for (std::size_t i = facesBefore; i < faces.size(); ++i) {
+        faces[i].topoId = topo::TopologyID::fromTag(prefix + faces[i].topoId.tag());
+        for (topo::TopologyID& also : faces[i].alsoNamed) {
+            also = topo::TopologyID::fromTag(prefix + also.tag());
+        }
+    }
+    auto& edges = gathered.edges();
+    for (std::size_t i = edgesBefore; i < edges.size(); ++i) {
+        edges[i].topoId = topo::TopologyID::fromTag(prefix + edges[i].topoId.tag());
+    }
+}
+
 std::size_t AssemblyDocument::InterferenceInput::faceCount() const {
     std::size_t faces = 0;
-    for (const auto& solid : placed) faces += solid ? solid->faceCount() : 0;
+    // Two exact solids of twenty-five faces each, one through the other, take about as long as two
+    // of a thousand facets.
+    constexpr std::size_t kFacetsPerExactFace = 40;
+    for (const auto& solid : placed) {
+        if (!solid) continue;
+        faces += solid->faceCount() * (topo::hasExactFaces(*solid) ? kFacetsPerExactFace : 1);
+    }
     return faces;
 }
 
@@ -230,16 +299,36 @@ InterferenceReport AssemblyDocument::measureInterference(const InterferenceInput
     std::vector<const topo::Solid*> solids;
     solids.reserve(input.placed.size());
     for (const auto& s : input.placed) solids.push_back(s.get());
-    for (const auto& pair : model::InterferenceChecker::check(solids, cancelled)) {
-        ComponentInterference ci;
-        ci.componentA = input.ids[pair.indexA];
-        ci.componentB = input.ids[pair.indexB];
-        ci.volume = pair.volume;
-        ci.volumeResolved = pair.volumeResolved;
-        ci.problem = pair.problem;
-        report.pairs.push_back(std::move(ci));
-    }
+    report.pairs = interferingComponents(
+        solids, input.ids, cancelled, [&input](std::size_t k) -> std::unique_ptr<topo::Solid> {
+            if (k >= input.facets.size() || !input.facets[k]) return nullptr;
+            return model::Pattern::transformed(*input.facets[k], math::Mat4::identity());
+        });
     return report;
+}
+
+std::vector<ComponentInterference> interferingComponents(
+    const std::vector<const topo::Solid*>& solids, const std::vector<uint64_t>& ids,
+    const std::atomic<bool>* cancelled,
+    const std::function<std::unique_ptr<topo::Solid>(std::size_t)>& facets) {
+    std::vector<std::size_t> owners(ids.begin(), ids.end());
+    std::vector<ComponentInterference> pairs;
+    std::map<std::pair<uint64_t, uint64_t>, std::size_t> known;
+    for (auto& pair : model::InterferenceChecker::check(solids, owners, cancelled, facets)) {
+        const auto [a, b] = std::minmax(ids[pair.indexA], ids[pair.indexB]);
+        const auto [at, first] = known.emplace(std::make_pair(a, b), pairs.size());
+        if (first) {
+            pairs.push_back({ids[pair.indexA], ids[pair.indexB], pair.volume, pair.volumeResolved,
+                             std::move(pair.problem)});
+            continue;
+        }
+        // More of the parts the two place. A volume one pair of them has not is not theirs.
+        ComponentInterference& both = pairs[at->second];
+        both.volumeResolved = both.volumeResolved && pair.volumeResolved;
+        both.volume = both.volumeResolved ? both.volume + pair.volume : 0.0;
+        if (both.problem.empty()) both.problem = std::move(pair.problem);
+    }
+    return pairs;
 }
 
 void AssemblyDocument::restore(AssemblyState state) {

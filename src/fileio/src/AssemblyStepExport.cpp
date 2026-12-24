@@ -46,9 +46,9 @@ void sayBuiltBefore(std::vector<std::string>& said, int index, const std::string
 /// @p sources; none where it cannot be read. The part open (the component's, or a tab's), built
 /// as it is written (not needsBuild: a tab's, with its counterpart, or one with none by design),
 /// is written as it is: its counterpart shared, or a copy of its faceted solid, which the window
-/// may build again while the export is finished. One built without its counterpart (for its
-/// components alone) or not since its features changed is a snapshot of it, to be built; one not
-/// open, its file read again into a copy. The part is never built here.
+/// may build again while the export is finished. One not built since its features changed is a
+/// snapshot of it, to be built; one not open, its file read again into a copy. The part is never
+/// built here.
 std::optional<std::size_t> readSource(const doc::ComponentInstance& comp, const std::string& file,
                                       doc::DocumentManager& documents,
                                       std::vector<AssemblyStepJob::Source>& sources) {

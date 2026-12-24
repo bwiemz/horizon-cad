@@ -123,8 +123,9 @@ std::shared_ptr<AssemblyDocument> DocumentManager::openAssembly(const std::strin
     m_assemblies.push_back(doc);
     m_assembliesByPath[key] = doc;
     watchFile(key);
-    // One of format 31 or older names its parts' faces as master's builds named them: what its
-    // mates no longer find in the parts as they are built now is said, never solved on another.
+    // One of format 32 or older names its parts' faces and edges as they were when Booleans were
+    // done on facets: read as the parts have them now, and what its mates no longer find is said,
+    // never solved on another.
     if (doc->migrated()) noteUnresolvedMates(*doc);
     return doc;
 }
@@ -145,6 +146,7 @@ void DocumentManager::noteUnresolvedMates(AssemblyDocument& assembly) {
         if (mated.count(comp.id) == 0 || comp.state == ComponentState::Resolved) continue;
         resolveComponent(comp, ComponentState::Resolved, dir, nullptr, within);
     }
+    AssemblyMates::readFormerNames(assembly);
     // Said, not left out (Ruling 52): the assembly keeps each mate and writes it as it was read.
     assembly.setUnresolvedMates(AssemblyMates::unresolved(assembly));
 }
@@ -169,17 +171,6 @@ std::vector<std::string> eraseEntriesFor(std::map<std::string, std::weak_ptr<T>>
         }
     }
     return erased;
-}
-
-/// A component's part that no tab shows is drawn and measured from its
-/// faceted part (Document::exactOrFacetedMesh of solid() alone): built
-/// without the exact counterpart, whose mesh would be made for it alone. Such
-/// a build leaves it to be built again (Document::needsBuild) before a tab
-/// shows it; one a tab shows is drawn with its counterpart's mesh.
-BuildOptions facetedOnly() {
-    BuildOptions options;
-    options.exactCounterpart = false;
-    return options;
 }
 
 }  // namespace
@@ -297,13 +288,9 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
     if (mode == ComponentState::Resolved) {
         auto part = openPart(fullPath, /*keep=*/false);
         if (!part) return false;
-        // Built for its components alone, without its exact counterpart; one
-        // the user has open in a tab, as the tab shows it.
-        if (!part->solid() && part->featureTree().featureCount() > 0) {
-            const bool shown =
-                std::find(m_documents.begin(), m_documents.end(), part) != m_documents.end();
-            part->rebuildModel(shown ? BuildOptions{} : facetedOnly());
-        }
+        // Built as a tab of it would be: drawn, checked for interference and
+        // drawn on sheets by its exact part.
+        if (!part->solid() && part->featureTree().featureCount() > 0) part->rebuildModel();
         m_partsLeftOut[key] = part->leftOut();
         instance.resolvedPart = part;
         if (part->solid()) instance.cachedMesh = modelMesh(*part);
@@ -349,7 +336,7 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
         if (m_partLoader) {
             Document temp;
             if (m_partLoader(fullPath, temp)) {
-                temp.rebuildModel(facetedOnly());
+                temp.rebuildModel();
                 // Said in its assembly's report (componentsLeftOut): the component is drawn as
                 // this read and build made it.
                 m_partsLeftOut[key] = temp.leftOut();

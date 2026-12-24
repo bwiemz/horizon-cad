@@ -110,7 +110,12 @@ static std::string dumpJson(const json& root, int indent) {
 /// (migrateToExact), saying what changed. An older build would build the
 /// part from facets, and its tessellation cache would show it round where
 /// the build is not.
-static constexpr int kFormatVersion = 32;
+/// 33: a part's Booleans are exact (stage 5): a face they cut is one face again, or pieces numbered
+/// by the exact Boolean, and so are its edges; what a part, an assembly or a sheet keeps by name
+/// has the names of that. A name still from before, which no build has got to yet, says so:
+/// "formerNames" on a feature or a sketch, "formerName" on a mate's side. A part of 32 or older is
+/// migrated when it is read. An older build would take one piece for another, or find none.
+static constexpr int kFormatVersion = 33;
 
 /// A sketch's plane: its origin, normal and x axis.
 static json planeToJson(const draft::SketchPlane& plane) {
@@ -204,6 +209,12 @@ static long long intField(const json& obj, const char* key, long long fallback, 
 static uint64_t idFrom(const json& j) {
     if (j.is_number_unsigned()) return j.get<uint64_t>();
     throw std::out_of_range("an id is not a whole number");
+}
+
+/// Whether @p obj says `key` is true; anything but a true is no.
+static bool boolField(const json& obj, const char* key) {
+    const auto it = obj.find(key);
+    return it != obj.end() && it->is_boolean() && it->get<bool>();
 }
 
 /// An id field, read as idFrom reads one; @p fallback when it is absent.
@@ -794,6 +805,7 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
         skObj["plane"] = planeToJson(sketch->drawnPlane());
         if (!sketch->face().empty()) skObj["face"] = sketch->face();
         if (const auto& placed = sketch->placed()) skObj["placed"] = planeToJson(*placed);
+        if (sketch->formerNames()) skObj["formerNames"] = true;
 
         json skEntities = json::array();
         for (const auto& entity : sketch->entities()) {
@@ -1006,6 +1018,7 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
         }
         // Phase 104. ("suppressed" is taken: a pattern's skipped instances.)
         if (feat->isSuppressed()) fObj["featureSuppressed"] = true;
+        if (feat->formerNames()) fObj["formerNames"] = true;
         // Phase 106. Absent: positional names, as every file before it.
         if (feat->naming() != model::NamingScheme::Positional) {
             fObj["naming"] = static_cast<int>(feat->naming());
@@ -1502,6 +1515,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                     sketch->setFace(skObj.at("face").get<std::string>());
                 }
                 if (skObj.contains("placed")) sketch->setPlaced(planeFromJson(skObj.at("placed")));
+                sketch->setFormerNames(boolField(skObj, "formerNames"));
                 if (skObj.contains("id")) {
                     sketch->setId(idFrom(skObj.at("id")));
                 }
@@ -1582,6 +1596,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                     if (feature->createsNewBody()) feature->setOperation(operation);
                     feature->setSuppressed(suppressed);
                     feature->setNaming(naming);
+                    feature->setFormerNames(boolField(fObj, "formerNames"));
                     // Phase 155. What is not text is left out: the value
                     // beside it stands.
                     if (const auto expressions = fObj.find("expressions");
@@ -2101,9 +2116,9 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                                   }),
                    sketches.end());
 
-    // A part built from facets (format 31 or older) is built exactly now, its features named
-    // Stable: what that changes is said with what the read left out (spec: Migration).
-    if (fileVersion <= kLastFacetedFormat) {
+    // A part built from facets (format 31 or older), or whose Booleans were (32), is built exactly
+    // now: what that changes is said with what the read left out (spec: Migration).
+    if (fileVersion <= kLastFormatCutInFacets) {
         const ImportReport migrated = migrateToExact(doc, fileVersion);
         if (report != nullptr) {
             report->skipped.insert(report->skipped.end(), migrated.skipped.begin(),
@@ -2274,6 +2289,7 @@ static json buildAssemblyRoot(const doc::AssemblyDocument& asmDoc, const std::st
             json obj = {{"componentId", ref.componentId}, {"faceTag", ref.faceId.tag()}};
             if (ref.kind == doc::ReferenceKind::Edge) obj["kind"] = "edge";
             if (ref.kind == doc::ReferenceKind::Datum) obj["kind"] = "datum";
+            if (ref.formerName) obj["formerName"] = true;
             return obj;
         };
         mObj["a"] = side(mate.a);
@@ -2429,6 +2445,7 @@ static bool loadAssemblyRoot(const json& root, doc::AssemblyDocument& asmDoc,
             if (*kind == "edge") ref.kind = doc::ReferenceKind::Edge;
             if (*kind == "datum") ref.kind = doc::ReferenceKind::Datum;
         }
+        ref.formerName = boolField(obj, "formerName");
         return ref;
     };
 
@@ -2570,8 +2587,15 @@ static bool loadAssemblyChecked(const json& root, doc::AssemblyDocument& asmDoc,
     try {
         if (loadAssemblyRoot(root, asmDoc, filePath, &noted)) {
             asmDoc.setLeftOut({noted.skipped.begin() + before, noted.skipped.end()});
-            // Its mates name faces of parts built from facets: checked when it is opened.
-            asmDoc.setMigrated(fileVersion <= kLastFacetedFormat);
+            // Its mates name faces and edges of parts whose Booleans were done on facets: read as
+            // the parts have them now when it is opened.
+            const bool before = fileVersion <= kLastFormatCutInFacets;
+            asmDoc.setMigrated(before);
+            for (doc::Mate& mate : asmDoc.mates()) {
+                for (doc::MateReference* side : {&mate.a, &mate.b}) {
+                    if (before) side->formerName = side->kind != doc::ReferenceKind::Datum;
+                }
+            }
             return true;
         }
         return fail(error, "this is not a Horizon assembly (its type is not \"hzasm\")");
@@ -2667,11 +2691,11 @@ std::shared_ptr<geo::MeshData> NativeFormat::loadPartMesh(const std::string& fil
     }
 
     if (!root.contains("tessellationCache")) return nullptr;
-    // The cache of a part of format 31 or older is master's facets, not the part this build makes
-    // of it (format 32 builds it exactly): the part is built instead.
+    // The cache of a part of format 32 or older is of facets, or of what Booleans on facets made,
+    // not of the part this build makes of it: the part is built instead.
     if (const auto version = root.find("version");
         version == root.end() || !version->is_number_integer() ||
-        version->get<long long>() <= kLastFacetedFormat) {
+        version->get<long long>() <= kLastFormatCutInFacets) {
         return nullptr;
     }
 

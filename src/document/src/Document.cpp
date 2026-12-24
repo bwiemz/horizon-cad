@@ -6,15 +6,18 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
 #include "ExactCounterpart.h"
 #include "horizon/document/Commands.h"
+#include "horizon/document/FormerNames.h"
 #include "horizon/document/UndoStack.h"
 #include "horizon/geometry/MeshData.h"
 #include "horizon/math/Expression.h"
 #include "horizon/math/Quantity.h"
+#include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/SolidTessellator.h"
 
 namespace hz::doc {
@@ -113,6 +116,7 @@ void Document::clear() {
     m_leftOut.clear();
     m_migrated = false;
     m_firstBuildPending = false;
+    m_renumbered = false;
     m_lengthUnit = math::LengthUnit::Millimetre;
 
     m_editedSketch.reset();
@@ -120,9 +124,9 @@ void Document::clear() {
 
     m_featureTree.clear();
     m_solid.reset();
+    m_bodies = 0;
     m_exact.reset();
     m_exactKept.reset();
-    m_builtWithoutExact = false;
     m_lastBuildMessage.clear();
     m_failedFeatureIndex = -1;
     m_built = false;
@@ -134,7 +138,7 @@ bool Document::rebuildModel(const BuildOptions& options) {
 
 BuildResult Document::buildWithDiagnostics(BuildControl* control, BuildOptions options) {
     applyExpressions();
-    if (options.exactCounterpart && !options.previous) options.previous = m_exactKept;
+    if (!options.previous) options.previous = m_exactKept;
     return m_featureTree.buildWithDiagnostics(control, options);
 }
 
@@ -144,6 +148,11 @@ const topo::Solid* Document::exactSolid() const {
 
 std::shared_ptr<const topo::Solid> Document::sharedExactSolid() const {
     return m_exact ? m_exact->solid : nullptr;
+}
+
+std::size_t Document::bodyCount() const {
+    if (m_solid == nullptr) return 0;
+    return m_bodies > 0 ? m_bodies : model::Pattern::separate(*m_solid).size();
 }
 
 std::shared_ptr<const geo::MeshData> Document::exactMesh() const {
@@ -263,13 +272,15 @@ bool Document::applyBuild(BuildResult result) {
     if (result.cancelled) return m_failedFeatureIndex < 0;
     ++m_builds;
     m_solid = std::move(result.solid);
+    m_bodies = result.bodies;
     m_exact = std::move(result.exact);
     if (m_exact) m_exactKept = m_exact;
-    m_builtWithoutExact = result.withoutExact;
+    m_renumbered = result.renumbered;
     m_lastBuildMessage = result.failureMessage;
     m_failedFeatureIndex = result.failedFeatureIndex;
     m_built = true;
     m_builtRevision = m_featureTree.revision();
+    readFormerNames(result);
     // A migrated part's first exact build that fails: what it fails on is a reference no longer
     // found, said once with what its reading left out (spec: Migration).
     if (std::exchange(m_firstBuildPending, false) && m_failedFeatureIndex >= 0) {
@@ -291,6 +302,50 @@ bool Document::applyBuild(BuildResult result) {
         }
     }
     return m_failedFeatureIndex < 0;
+}
+
+FormerNames Document::formerNames() const {
+    std::vector<const Feature*> features;
+    features.reserve(m_featureTree.featureCount());
+    for (std::size_t i = 0; i < m_featureTree.featureCount(); ++i) {
+        features.push_back(m_featureTree.feature(i));
+    }
+    return {m_renumbered, std::move(features)};
+}
+
+void Document::readFormerNames(const BuildResult& result) {
+    // As the build read them, which for a build of a copy were the copy's; a build of the document
+    // itself has kept them already.
+    for (const NamesRead& names : result.names) {
+        if (names.feature.empty()) {
+            const auto sketch = findSketch(names.sketch);
+            if (sketch && sketch->formerNames()) names.applyTo(*sketch);
+            continue;
+        }
+        for (std::size_t i = 0; i < m_featureTree.featureCount(); ++i) {
+            Feature& feature = *m_featureTree.feature(i);
+            if (feature.featureID() == names.feature && feature.formerNames()) {
+                names.applyTo(feature);
+            }
+        }
+    }
+    m_leftOut.insert(m_leftOut.end(), result.notCarried.begin(), result.notCarried.end());
+    // A sketch no feature is made from is placed by no build: read of the whole part, once it is
+    // built whole.
+    if (m_failedFeatureIndex >= 0 || m_featureTree.rollbackIndex() >= 0 || m_solid == nullptr) {
+        return;
+    }
+    std::set<const Sketch*> used;
+    for (std::size_t i = 0; i < m_featureTree.featureCount(); ++i) {
+        for (const auto& sketch : m_featureTree.feature(i)->sketches()) used.insert(sketch.get());
+    }
+    const auto read = [this](const StoredReference& kept) {
+        return readFormerName(*this, kept).value_or(FormerNames::Read{kept.name, nullptr});
+    };
+    for (const auto& sketch : m_sketches) {
+        if (!sketch->formerNames() || used.count(sketch.get()) != 0) continue;
+        readNames(*sketch, ownerName(*sketch), /*used=*/false, read, m_leftOut).applyTo(*sketch);
+    }
 }
 
 void Document::addSketch(std::shared_ptr<Sketch> sketch) {

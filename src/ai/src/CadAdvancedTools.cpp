@@ -86,7 +86,8 @@ ToolResult draft(const CadContext& context, const json& in) {
 }
 
 ToolResult combineBodies(const CadContext& context, const json& in) {
-    if (solidOf(context).shellCount() < 2) {
+    solidOf(context);
+    if (context.document.bodyCount() < 2) {
         throw ArgError(
             "the part is one body: there is nothing to combine (make bodies with "
             "operation \"new\" first)");
@@ -146,31 +147,24 @@ Target targetOf(const CadContext& context, const json& in, const char* key) {
     const topo::Solid& solid = solidOf(context);
     if (has(spec, "face")) {
         const std::string name = faceNameOf(context, text(spec, "face"));
-        const double outward = model::outwardSign(solid);
-        for (const auto& face : solid.faces()) {
-            if (!face.alive || !face.topoId.isValid()) continue;
-            const std::string logical = model::logicalFace(face.topoId.tag());
-            if (logical != name && model::wholeFaceName(logical) != name) continue;
-            const auto plane = model::planeOf(face, outward);
-            if (!plane) throw ArgError("face \"" + name + "\" is not flat");
-            target.kind = Target::Kind::Face;
-            target.a = plane->origin;
-            target.normal = plane->normal;
-            return target;
-        }
-        throw ArgError("there is no face \"" + name + "\"; use list_faces");
+        const topo::Face* face = model::findFace(solid, name);
+        if (face == nullptr) throw ArgError("there is no face \"" + name + "\"; use list_faces");
+        const auto plane = model::planeOf(*face, model::outwardSign(solid));
+        if (!plane) throw ArgError("face \"" + name + "\" is not flat");
+        target.kind = Target::Kind::Face;
+        target.a = plane->origin;
+        target.normal = plane->normal;
+        return target;
     }
     if (has(spec, "edge")) {
         const std::string name = text(spec, "edge");
         // Its pieces (a Boolean splits a straight edge; a curve is chords):
         // straight when they all lie along one line.
         std::vector<std::pair<Vec3, Vec3>> pieces;
-        for (const auto& edge : solid.edges()) {
-            if (!edge.alive || !edge.topoId.isValid() || !edge.halfEdge) continue;
-            if (edge.topoId.tag().find("/seam:") != std::string::npos) continue;
-            if (model::logicalEdge(edge.topoId.tag()) != name) continue;
-            const topo::HalfEdge* he = edge.halfEdge;
-            if (!he->origin || !he->next || !he->next->origin) continue;
+        for (const topo::Edge* edge : model::findEdges(solid, name)) {
+            if (edge->topoId.tag().find("/seam:") != std::string::npos) continue;
+            const topo::HalfEdge* he = edge->halfEdge;
+            if (!he || !he->origin || !he->next || !he->next->origin) continue;
             pieces.emplace_back(he->origin->point, he->next->origin->point);
         }
         if (pieces.empty()) throw ArgError("there is no edge \"" + name + "\"; use list_edges");

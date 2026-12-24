@@ -2057,6 +2057,11 @@ Details stehen im Protokoll:
         </translation>
     </message>
     <message>
+        <location filename="../src/ui/src/DrawingWorkbench.cpp" line="+7"/>
+        <source>Drawn from facets: %1</source>
+        <translation type="unfinished">Aus Facetten gezeichnet: %1</translation>
+    </message>
+    <message>
         <location line="+28"/>
         <source>New Drawing from Part or Assembly</source>
         <translation type="unfinished">Neue Zeichnung aus Teil oder Baugruppe</translation>

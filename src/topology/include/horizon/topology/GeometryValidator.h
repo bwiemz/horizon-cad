@@ -109,6 +109,14 @@ public:
     /// Convenience: `check(solid, tol, Scope::FailingOnly).ok()`.
     static bool isGeometricallyValid(const Solid& solid, double tol = kDefaultTol);
 
+    /// The faces that Issues::crossingFaces is about, each once, in the
+    /// solid's order: those an edge passes through, and those the edges that
+    /// pass through a face, or meet another inside both, are of.
+    static std::vector<const Face*> crossingFaces(const Solid& solid, double tol = kDefaultTol);
+
+    /// The faces that Issues::selfIntersectingLoops counts, in the solid's order.
+    static std::vector<const Face*> selfCrossingFaces(const Solid& solid, double tol = kDefaultTol);
+
     /// Human-readable listing of what `check()` found, in the style of
     /// `Solid::validationReport()`.
     static std::string report(const Solid& solid, double tol = kDefaultTol);

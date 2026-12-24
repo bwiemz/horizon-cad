@@ -929,7 +929,7 @@ ExactAndBridge buildExactAndBridge(const ProfileRegions& found, const draft::Ske
     }
     return buildWithBridge(
         [&](std::string& why) { return extrudeExactly(found, plane, offset, featureID, why); },
-        resolution, {}, reason, own);
+        FacetPlan{resolution, {}, false}, {}, reason, own);
 }
 
 }  // namespace

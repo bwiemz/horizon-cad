@@ -23,20 +23,7 @@ MateFrame MateFrame::transformed(const math::Mat4& m) const {
 }
 
 const topo::Face* MateGeometry::findFace(const topo::Solid& solid, const topo::TopologyID& id) {
-    if (!id.isValid()) return nullptr;
-
-    const topo::Face* facet = nullptr;
-    const topo::Face* descendant = nullptr;
-    for (const auto& face : solid.faces()) {
-        if (face.topoId == id) return &face;
-        // A facet of the curved face it names (Stable names): its ideal is
-        // the face's. Before a pattern copy's, which is a descendant too.
-        if (facet == nullptr && logicalFace(face.topoId.tag()) == id.tag()) facet = &face;
-        if (descendant == nullptr && face.topoId.isDescendantOf(id)) {
-            descendant = &face;
-        }
-    }
-    return facet != nullptr ? facet : descendant;
+    return model::findFace(solid, id.tag());
 }
 
 std::optional<MateFrame> MateGeometry::frameForFace(const topo::Face& face) {
@@ -191,6 +178,11 @@ std::optional<MateFrame> MateGeometry::frameForFace(const topo::Face& face) {
         b(2 * i + 1) = e2.dot(p);
     }
     Eigen::Vector3d sol = A.colPivHouseholderQr().solve(b);
+    // The normals across a narrow piece of a cone are all but square to a line too: one across the
+    // cone, that no cylinder of these points has for its axis.
+    if ((A * sol - b).lpNorm<Eigen::Infinity>() > fitTol) {
+        return conicalFrame(points, normals, fitTol);
+    }
 
     MateFrame frame;
     frame.kind = MateFrameKind::Cylindrical;
@@ -246,17 +238,21 @@ std::optional<MateFrame> MateGeometry::conicalFrame(const std::vector<Vec3>& poi
 
 std::optional<MateFrame> MateGeometry::frameForEdge(const topo::Solid& solid,
                                                     const std::string& edge) {
-    // Its chords' ends: every point of it the part keeps.
+    // Its chords' ends: every point of it the part keeps. Where no edge goes by the name, those of
+    // the face flush with one that did.
     std::vector<Vec3> points;
-    for (const auto& e : solid.edges()) {
-        const topo::HalfEdge* he = e.halfEdge;
-        if (!e.topoId.isValid() || he == nullptr || he->origin == nullptr || he->next == nullptr ||
-            he->next->origin == nullptr) {
-            continue;
+    for (const bool flush : {false, true}) {
+        if (!points.empty()) break;
+        for (const auto& e : solid.edges()) {
+            const topo::HalfEdge* he = e.halfEdge;
+            if (!e.topoId.isValid() || he == nullptr || he->origin == nullptr ||
+                he->next == nullptr || he->next->origin == nullptr) {
+                continue;
+            }
+            if (flush ? !isFlushEdge(e, edge) : wholeEdgeName(e.topoId.tag()) != edge) continue;
+            points.push_back(he->origin->point);
+            points.push_back(he->next->origin->point);
         }
-        if (wholeEdgeName(e.topoId.tag()) != edge) continue;
-        points.push_back(he->origin->point);
-        points.push_back(he->next->origin->point);
     }
     if (points.size() < 2) return std::nullopt;
     Vec3 far = points.front();

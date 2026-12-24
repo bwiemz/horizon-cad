@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -135,6 +136,37 @@ void nameAsMasters(topo::Solid& bridge, topo::Solid& exact, const MastersFacets&
 /// meets them is numbered as on master.
 void nameAsMastersNamed(topo::Solid& own, topo::Solid& exact);
 
+/// Gives the edges of @p exact, and the lines of @p facets named after them (nameAsMasters,
+/// nameAsMastersNamed), the names @p named has: the same body built again, its edges in the same
+/// order, named after a faceted copy of another fineness. Where master numbered a seam by how many
+/// facets come before it (a sphere's, a hole's in a revolve), its number would change with the
+/// fineness; this gives one body one naming. A line of @p facets that had a name so taken has the
+/// one it left free. Nothing is renamed where the two are not the same body. Gives what @p facets
+/// called each seam and line it renamed, with what they are called now.
+std::map<std::string, std::string> nameSeamsAs(topo::Solid& facets, topo::Solid& exact,
+                                               const topo::Solid& named);
+
+/// Gives the facets of the faces @p faces names, and the chords of the edges @p edges does, the
+/// names of what those are called now (exact::NewNames), each with its own number, and the lines
+/// inside those faces with them.
+void nameFacetsAnew(topo::Solid& facets, const std::map<std::string, std::string>& faces,
+                    const std::map<std::string, std::string>& edges);
+
+/// Name @p facets, the copy of @p exact, what an exact Boolean made, cut into facets
+/// (model::facetExact, nameBridgeEdges), as the faceted copies @p own of the features it was made
+/// from name the same places (stage 5): each facet with the corners of a facet of the same face
+/// there, each chord and each line inside a face between the points of one there, takes its name.
+/// So a feature's faces that no Boolean touched are numbered as before it, and so are the facets of
+/// a face it cut that it left whole. The rest of a face or an edge that a copy numbers (a facet
+/// beside a hole) are numbered on from the copy's last: a name saved for a facet that is gone is no
+/// other facet's. A copy's facets (a pattern's, a mirror's) are named `<face>/facet:<k>/<copy>`, as
+/// the facets of the original they were moved from are, not `<face>/<copy>/facet:<k>` as facetExact
+/// names those it cuts from the copy's face `<face>/<copy>`: the two are one name here.
+/// A chord still has the name of the edge of @p exact it lies on, and nothing else has: a face the
+/// Boolean cut has the seam it was given then, which may be named as another line of the copy was.
+void nameAsTheirFeatures(topo::Solid& facets, const topo::Solid& exact,
+                         const std::vector<const topo::Solid*>& own);
+
 /// Name the edges of @p own, master's own faceted construction of a sheet's flange with its faces
 /// named after the sketch (Ruling 28), as the bridge copy cut from @p exact named them (Ruling 45):
 /// each chord of an exact edge `<edge>/chord:<k>` from the edge's half-edge's origin (its name
@@ -187,14 +219,27 @@ void nameFacePieces(topo::Solid& solid);
 /// `/piece:<k>` at its end, or nothing where it has none.
 std::string wholeOf(const std::string& tag);
 
-/// The face of @p solid that @p name is for: the one with that name; else the first that took in
-/// the one of that name, being flush with it (topo::Face::alsoNamed); else, for a piece of a face
-/// (`<face>/piece:<k>`) that is in one piece now, that face. Null where there is none.
+/// Whether @p edge is between two faces of which one took in a face flush with it, and @p name is
+/// that of the edge that was between the one taken in and the other: the names of both faces, and
+/// of the faces they are pieces of, whichever of each make @p name (edgeNameBetween). In an
+/// assembly's solid, whose names are its parts' after `c<id>/`, too.
+bool isFlushEdge(const topo::Edge& edge, const std::string& name);
+
+/// The faces of @p solid that a reference to @p name is for, on an exact solid or one in facets:
+/// the one with that name; else the facets of the curved face with it (logicalFace); else those
+/// that took in the one of that name, being flush with it (topo::Face::alsoNamed); else what is
+/// left of it, the faces whose names go on from it (its pieces, a pattern's copies of it); else,
+/// for a piece (`<face>/piece:<k>`) of a face that is in one piece now, that face. A piece that is
+/// gone from a face still in several is none of the others. In the solid's order; none where there
+/// is none.
+std::vector<const topo::Face*> findFaces(const topo::Solid& solid, const std::string& name);
+/// The first of findFaces(); null where there is none.
 const topo::Face* findFace(const topo::Solid& solid, const std::string& name);
 
-/// The edges of @p solid that @p name is for: the one with that name; else those between two faces
-/// that each have, or took in the one of, the names it is made of (edgeNameBetween); else, for a
-/// piece of an edge that is in one piece now, that edge.
+/// The edges of @p solid that a reference to @p name is for, as findFaces() finds faces: the one
+/// with that name; else the chords of the curve with it (logicalEdge); else those between two faces
+/// that each have, or took in the one of, the names it is made of (edgeNameBetween); else what is
+/// left of it; else, for a piece of an edge that is in one piece now, that edge.
 std::vector<const topo::Edge*> findEdges(const topo::Solid& solid, const std::string& name);
 
 }  // namespace hz::model

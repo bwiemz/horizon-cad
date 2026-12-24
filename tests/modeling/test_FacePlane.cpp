@@ -3,9 +3,12 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
 #include "horizon/math/Mat4.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
@@ -26,6 +29,12 @@ TEST(FacePlaneTest, AFaceIsNamedWholeWithoutItsPieces) {
         << "a pattern's copy is a face of its own";
     EXPECT_EQ(wholeFaceName("box/top/piece:1/pattern_2:1"), "box/top/pattern_2:1");
     EXPECT_EQ(wholeFaceName("revolve_1/side:e4/facet:2"), "revolve_1/side:e4/facet:2");
+    // An edge's, each of its faces in pieces or not: the other face's name after one's piece went
+    // with the number, and all a cut face's edges had one name.
+    EXPECT_EQ(wholeFaceName("box/edge:bottom/piece:1|left"), "box/edge:bottom|left");
+    EXPECT_EQ(wholeFaceName("box/edge:front/piece:10|top/piece:0/piece:2"), "box/edge:front|top");
+    EXPECT_EQ(wholeFaceName("edge:box/top/piece:0|cut/wall/chord:3"),
+              "edge:box/top|cut/wall/chord:3");
 }
 
 TEST(FacePlaneTest, ABoxsFacesFaceOutOfIt) {
@@ -95,4 +104,59 @@ TEST(FacePlaneTest, ASplitFaceIsFoundWhole) {
     if (!top) FAIL() << "no plane for the top in two";
     EXPECT_NEAR(top->normal.z, 1.0, 1e-9);
     EXPECT_NEAR(top->origin.z, 5.0, 1e-9);
+}
+
+// A part in several exact bodies: the face named whole is the pieces in all of them; one that took
+// another in, flush with it, is found by either's name; and a curved one has no plane.
+TEST(FacePlaneTest, AFaceOfSeveralBodiesIsFoundWhole) {
+    using hz::model::BooleanType;
+    namespace exact = hz::model::exact;
+    const auto block = [](const Vec3& lo, const Vec3& hi, const std::string& feature) {
+        auto solid = exact::makeBlock(lo, hi);
+        hz::model::scopeToFeature(*solid, feature);
+        hz::model::nameEdgesLogically(*solid);
+        return solid;
+    };
+    const auto bar = block({0, 0, 0}, {10, 4, 5}, "bar");
+    const auto cut =
+        exact::combine(*bar, *block({4, -1, -1}, {6, 5, 6}, "saw"), BooleanType::Subtract);
+    ASSERT_EQ(cut.bodies.size(), 2U) << cut.reason;
+    std::string top;
+    std::string side;
+    for (const auto& face : bar->faces()) {
+        const auto plane = planeOfFace(*bar, face.topoId.tag());
+        ASSERT_TRUE(plane.has_value());
+        if (plane->normal.z > 0.5) top = face.topoId.tag();
+        if (plane->normal.x > 0.5) side = face.topoId.tag();
+    }
+    const std::vector<const hz::topo::Solid*> parts{cut.bodies[0].get(), cut.bodies[1].get()};
+    const auto whole = planeOfFace(parts, top);
+    if (!whole) FAIL() << "no plane for the top in two bodies";
+    EXPECT_NEAR(whole->normal.z, 1.0, 1e-12);
+    EXPECT_NEAR(whole->origin.z, 5.0, 1e-12);
+    const auto end = planeOfFace(parts, side);
+    if (!end) FAIL() << "no plane for a face one body has";
+    EXPECT_NEAR(end->origin.x, 10.0, 1e-12);
+    std::string why;
+    EXPECT_FALSE(planeOfFace(parts, "bar/none", &why).has_value());
+    EXPECT_EQ(why, "is not there");
+
+    // Joined to a block as high beside it, the two tops are one, by either's name.
+    const auto beside = block({10, 0, 0}, {20, 4, 5}, "beside");
+    const auto joined = exact::combine(*bar, *beside, BooleanType::Union);
+    ASSERT_EQ(joined.bodies.size(), 1U) << joined.reason;
+    EXPECT_EQ(joined.bodies[0]->faceCount(), 6U);
+    for (const std::string feature : {"bar", "beside"}) {
+        const auto one = planeOfFace({joined.bodies[0].get()}, feature + top.substr(3));
+        if (!one) FAIL() << "no plane for the top by its name in " << feature;
+        EXPECT_NEAR(one->normal.z, 1.0, 1e-12);
+        EXPECT_NEAR(one->origin.z, 5.0, 1e-12);
+    }
+    auto round = exact::makeCylinder(hz::geo::Frame{}, 3.0, 5.0);
+    hz::model::scopeToFeature(*round, "pin");
+    for (const auto& face : round->faces()) {
+        EXPECT_EQ(planeOfFace({round.get()}, face.topoId.tag()).has_value(),
+                  face.topoId.tag().find("side") == std::string::npos)
+            << face.topoId.tag();
+    }
 }

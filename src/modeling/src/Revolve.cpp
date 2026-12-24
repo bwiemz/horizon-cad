@@ -30,6 +30,7 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactBuild.h"
 #include "horizon/modeling/ProfileValidator.h"
 #include "horizon/modeling/SolidSewer.h"
@@ -509,11 +510,8 @@ std::unique_ptr<topo::Solid> Revolve::execute(
     if (naming == NamingScheme::Stable) {
         // The exact revolve's bridge copy: master's facets, named for the exact faces and edges
         // they lie on, and numbered as master's.
-        if (auto refused = placementRefusal(found, plane, axisPoint, axisDir)) {
-            return fail(std::move(*refused));
-        }
-        return buildExactAndBridge(found, plane, axisPoint, axisDir, angle, featureID, segments,
-                                   chordTolerance, reason)
+        return exactAndBridge(profile, plane, axisPoint, axisDir, angle, featureID, segments,
+                              chordTolerance, reason)
             .faceted;
     }
     if (found.isSingleLoop()) {
@@ -1222,8 +1220,41 @@ private:
     std::vector<Gap> gaps_;
 };
 
+/// Where a profile's regions lie about the axis.
+struct Sides {
+    std::vector<Vec3> points;        ///< of all their loops (keyPoints)
+    Vec3 refDir;                     ///< from the axis toward the furthest of them
+    double reach = 0.0;              ///< how far that one is
+    std::vector<size_t> regions[2];  ///< those on that side of the axis, and those on the other
+};
+
+/// Where the regions of @p found lie: each to one side, with its holes (master checked that).
+/// @p axisDir is a unit vector.
+Sides sidesOf(const ProfileRegions& found, const draft::SketchPlane& plane, const Vec3& axisPoint,
+              const Vec3& axisDir) {
+    Sides out;
+    std::vector<Vec3> ways;
+    for (const ProfileRegion& region : found.regions) {
+        auto points = keyPoints(region.outer, plane, axisPoint, axisDir);
+        double own = 0.0;
+        ways.push_back(sideOf(points, axisPoint, axisDir, own));
+        out.points.insert(out.points.end(), points.begin(), points.end());
+        for (const auto& hole : region.holes) {
+            points = keyPoints(hole, plane, axisPoint, axisDir);
+            out.points.insert(out.points.end(), points.begin(), points.end());
+        }
+    }
+    out.refDir = sideOf(out.points, axisPoint, axisDir, out.reach);
+    for (size_t r = 0; r < ways.size(); ++r) {
+        out.regions[ways[r].dot(out.refDir) < 0.0 ? 1 : 0].push_back(r);
+    }
+    return out;
+}
+
 /// The exact revolve of the regions @p found (which master turns) by @p angle about the axis
-/// through @p axisPoint along @p axisDirection, or null with why it cannot be built exactly.
+/// through @p axisPoint along @p axisDirection, or null with why it cannot be built exactly. Those
+/// on one side of the axis turn clear of one another; what each side makes is joined to the
+/// other's (exact::combine).
 std::unique_ptr<topo::Solid> revolveExactly(const ProfileRegions& found,
                                             const draft::SketchPlane& plane, const Vec3& axisPoint,
                                             const Vec3& axisDirection, double angle,
@@ -1234,30 +1265,15 @@ std::unique_ptr<topo::Solid> revolveExactly(const ProfileRegions& found,
         why = "its axis is not a finite line";
         return nullptr;
     }
-    // Which side of the axis the whole profile lies to: each loop lies to one (master checked
-    // that), and every loop to the same one.
-    std::vector<Vec3> points;
-    for (const ProfileRegion& region : found.regions) {
-        auto outer = keyPoints(region.outer, plane, axisPoint, axis);
-        points.insert(points.end(), outer.begin(), outer.end());
-        for (const auto& hole : region.holes) {
-            auto p = keyPoints(hole, plane, axisPoint, axis);
-            points.insert(points.end(), p.begin(), p.end());
-        }
-    }
-    double reach = 0.0;
-    const Vec3 refDir = sideOf(points, axisPoint, axis, reach);
+    const Sides sides = sidesOf(found, plane, axisPoint, axis);
+    const double reach = sides.reach;
     if (!(reach > 0.0)) {
         why = "the profile has no extent off the axis";
         return nullptr;
     }
     double lowest = std::numeric_limits<double>::infinity();
     double highest = -lowest;
-    for (const Vec3& p : points) {
-        if (radialOf(p, axisPoint, axis).dot(refDir) < -kPlanarityTol * reach) {
-            why = "its regions lie on both sides of the axis";
-            return nullptr;
-        }
+    for (const Vec3& p : sides.points) {
         const double h = (p - axisPoint).dot(axis);
         lowest = std::min(lowest, h);
         highest = std::max(highest, h);
@@ -1265,34 +1281,53 @@ std::unique_ptr<topo::Solid> revolveExactly(const ProfileRegions& found,
     const math::ModelTolerance resolution =
         math::ModelTolerance::forExtent(std::hypot(2.0 * reach, highest - lowest));
 
-    auto solid = std::make_unique<topo::Solid>();
-    ExactRevolution build(*solid, plane, axisPoint, axis, refDir, angle, kPlanarityTol * reach,
-                          resolution.linear);
     // Named as master named its faceted revolve's: the first region for the feature, the others
     // `<feature>~region<r>`, and each hole's faces `<feature>~hole<k>`, counted through the
     // regions.
-    int holeCount = 0;
+    std::vector<size_t> holesBefore(found.regions.size() + 1, 0);
     for (size_t r = 0; r < found.regions.size(); ++r) {
-        auto region = exact::regionOf(found.regions[r], &why);
-        if (!region) return nullptr;
-        if (build.mirrored()) {
-            exact::reverse(region->outer);
-            for (exact::Loop& hole : region->holes) exact::reverse(hole);
-        }
-        std::vector<std::string> holeSources;
-        holeSources.reserve(region->holes.size());
-        for (size_t k = 0; k < region->holes.size(); ++k) {
-            holeSources.push_back(featureID + "~hole" + std::to_string(holeCount++));
-        }
-        if (!build.addRegion(*region,
-                             r == 0 ? featureID : featureID + "~region" + std::to_string(r),
-                             holeSources, why)) {
-            return nullptr;
-        }
+        holesBefore[r + 1] = holesBefore[r] + found.regions[r].holes.size();
     }
-    if (!build.coverGaps(why)) return nullptr;
-    nameEdgesLogically(*solid);
-    return solid;
+    std::unique_ptr<topo::Solid> turned[2];
+    for (int side = 0; side < 2; ++side) {
+        if (sides.regions[side].empty()) continue;
+        auto solid = std::make_unique<topo::Solid>();
+        ExactRevolution build(*solid, plane, axisPoint, axis,
+                              sides.refDir * (side == 0 ? 1.0 : -1.0), angle, kPlanarityTol * reach,
+                              resolution.linear);
+        for (const size_t r : sides.regions[side]) {
+            auto region = exact::regionOf(found.regions[r], &why);
+            if (!region) return nullptr;
+            if (build.mirrored()) {
+                exact::reverse(region->outer);
+                for (exact::Loop& hole : region->holes) exact::reverse(hole);
+            }
+            std::vector<std::string> holeSources;
+            holeSources.reserve(region->holes.size());
+            for (size_t k = 0; k < region->holes.size(); ++k) {
+                holeSources.push_back(featureID + "~hole" + std::to_string(holesBefore[r] + k));
+            }
+            if (!build.addRegion(*region,
+                                 r == 0 ? featureID : featureID + "~region" + std::to_string(r),
+                                 holeSources, why)) {
+                return nullptr;
+            }
+        }
+        if (!build.coverGaps(why)) return nullptr;
+        nameEdgesLogically(*solid);
+        turned[side] = std::move(solid);
+    }
+    if (!turned[1]) return std::move(turned[0]);
+    exact::BooleanResult joined = exact::combine(*turned[0], *turned[1], BooleanType::Union);
+    if (joined.outcome != exact::BooleanOutcome::Made) {
+        why = joined.outcome == exact::BooleanOutcome::Cancelled
+                  ? joined.reason
+                  : "what its regions on the two sides of the axis make could not be joined: " +
+                        joined.reason;
+        return nullptr;
+    }
+    if (joined.bodies.size() == 1) return std::move(joined.bodies.front());
+    return exact::gather(joined.bodies);
 }
 
 /// Points welded as SolidSewer::sew welds them, within its weld tolerance: a point of master's
@@ -1465,11 +1500,30 @@ ExactAndBridge buildExactAndBridge(const ProfileRegions& found, const draft::Ske
                                featureID, segments, chordTolerance, &why, NamingScheme::Stable);
         };
     }
+    // What the two sides of the axis make can leave a step thinner than chords are deep, their
+    // facets starting from the two sides.
+    const bool twoSides = !sidesOf(found, plane, axisPoint, axisDir).regions[1].empty();
     return buildWithBridge(
         [&](std::string& why) {
             return revolveExactly(found, plane, axisPoint, axisDir, angle, featureID, why);
         },
-        resolution, masters, reason, own);
+        FacetPlan{resolution, {}, twoSides}, masters, reason, own);
+}
+
+/// The exact revolve of @p found, its seams named after master's copy of it at the default
+/// fineness, whatever the revolve's own is; as they are built where there is no such copy.
+std::unique_ptr<topo::Solid> buildNamed(const ProfileRegions& found,
+                                        const draft::SketchPlane& plane, const Vec3& axisPoint,
+                                        const Vec3& axisDir, double angle,
+                                        const std::string& featureID, std::string* reason) {
+    auto named = buildExactAndBridge(found, plane, axisPoint, axisDir, angle, featureID,
+                                     Revolve::kDefaultSegments, 0.0, nullptr);
+    if (named.exact) return std::move(named.exact);
+    return buildExactly(
+        [&](std::string& why) {
+            return revolveExactly(found, plane, axisPoint, axisDir, angle, featureID, why);
+        },
+        reason);
 }
 
 }  // namespace
@@ -1485,11 +1539,8 @@ std::unique_ptr<topo::Solid> Revolve::exact(
         if (reason) *reason = std::move(*refused);
         return nullptr;
     }
-    return buildExactly(
-        [&](std::string& why) {
-            return revolveExactly(found, plane, axisPoint, axisDirection, angle, featureID, why);
-        },
-        reason);
+    return buildNamed(found, plane, axisPoint, axisDirection.normalized(), angle, featureID,
+                      reason);
 }
 
 Revolve::ExactAndBridge Revolve::exactAndBridge(
@@ -1505,8 +1556,16 @@ Revolve::ExactAndBridge Revolve::exactAndBridge(
     auto refused = refusal(found, axisDirection, angle);
     if (!refused) refused = placementRefusal(found, plane, axisPoint, axisDirection.normalized());
     if (refused) return fail(std::move(*refused));
-    return buildExactAndBridge(found, plane, axisPoint, axisDirection.normalized(), angle,
-                               featureID, segments, chordTolerance, reason);
+    const Vec3 axis = axisDirection.normalized();
+    auto built = buildExactAndBridge(found, plane, axisPoint, axis, angle, featureID, segments,
+                                     chordTolerance, reason);
+    if (built.exact && built.faceted && (segments != kDefaultSegments || chordTolerance > 0.0)) {
+        if (const auto named =
+                buildNamed(found, plane, axisPoint, axis, angle, featureID, nullptr)) {
+            built.renamed = nameSeamsAs(*built.faceted, *built.exact, *named);
+        }
+    }
+    return built;
 }
 
 }  // namespace hz::model

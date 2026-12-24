@@ -23,6 +23,8 @@ struct MeshData;
 
 namespace hz::doc {
 
+class FormerNames;
+
 class UndoStack;
 
 /// Kind of content a Document represents.
@@ -164,14 +166,19 @@ public:
     /// feature failed.
     bool applyBuild(BuildResult result);
 
+    /// Reads the names files of before format 33 keep of this part, a mate's or a sheet's, as it
+    /// was last built (hz::doc::readFormerName).
+    FormerNames formerNames() const;
+
     /// The solid produced by the last rebuildModel() call (may be null).
     const topo::Solid* solid() const { return m_solid.get(); }
     topo::Solid* solid() { return m_solid.get(); }
 
     /// The part's exact counterpart from the last build (BuildResult::exact):
-    /// the part built exactly (its imported bodies as read, its primitives),
-    /// beside solid(), their faceted copy, while only bodies built exactly
-    /// have made the part. Null when it has none.
+    /// the part built exactly, beside solid(), its faceted copy, while every
+    /// feature that has made it is exact: its imported bodies as read, what it
+    /// is extruded and revolved from, and their joins, cuts and holes. Null
+    /// when it has none.
     const topo::Solid* exactSolid() const;
     /// exactSolid(), shared: for a reader on another thread (a measurement on
     /// a worker), which keeps it while the part is rebuilt or closed. It is
@@ -189,6 +196,10 @@ public:
     const topo::Solid* exactOrFacetedSolid() const {
         return exactSolid() != nullptr ? exactSolid() : solid();
     }
+    /// How many bodies the part has, as Combine Bodies counts them
+    /// (doc::BooleanFeature): a body that a cut has left in pieces is one, and
+    /// a cavity is none. 0 without a solid.
+    std::size_t bodyCount() const;
     /// The mesh the part is shown with: its exact counterpart's (exactMesh()),
     /// made by its build; else solid() tessellated now at its display
     /// tolerance (model::SolidTessellator::displayTolerance). Null without a
@@ -202,8 +213,8 @@ public:
     /// be meshed, or the two volumes that disagree), for a tooltip or a log;
     /// the kind is said apart (exactNoteKind). Empty with None.
     const std::string& exactNote() const;
-    /// The last counterpart a build made, shown or not (a feature after the
-    /// bodies built exactly hides it, and its undo shows it again): what the
+    /// The last counterpart a build made, shown or not (a feature that works
+    /// on facets hides it, and its undo shows it again): what the
     /// next build of this document, or of a copy of it, reuses while the exact
     /// part it was made from is the part's still (BuildOptions::previous).
     const std::shared_ptr<const ExactCounterpart>& exactCounterpart() const { return m_exactKept; }
@@ -219,6 +230,7 @@ public:
     void setSolid(std::unique_ptr<topo::Solid> solid) {
         m_solid = std::move(solid);
         m_exact.reset();
+        m_bodies = 0;
         ++m_builds;
     }
 
@@ -237,13 +249,10 @@ public:
 
     /// Whether the model has not been built since the feature tree last
     /// changed. A build that failed counts: its partial solid and its failure
-    /// stand until the tree changes, rather than being built again. One built
-    /// without the exact counterpart it would have (an imported part built
-    /// for an assembly's component) is built again, with it, before it is
-    /// shown.
+    /// stand until the tree changes, rather than being built again.
     bool needsBuild() const {
         return m_featureTree.featureCount() > 0 &&
-               (!m_built || m_builtRevision != m_featureTree.revision() || m_builtWithoutExact);
+               (!m_built || m_builtRevision != m_featureTree.revision());
     }
 
     // --- Document type ---
@@ -295,12 +304,14 @@ public:
 
     // --- Migrated (stage 3) ---
 
-    /// Read from a part of format 31 or older, built from facets, and migrated to format 32's
-    /// exact build as it was read (io::migrateToExact). Its first build applied is its first
-    /// exact one: one that fails (a feature on a reference its migration kept, which the exact
-    /// build does not have) is left out of it (leftOut), "after the exact rebuild: <why>", once,
-    /// and it is read in part. Not saved, nor copied with it: a copy, of format 32, is not
-    /// migrated.
+    /// Read from a part of format 32 or older, whose Booleans were done on facets (of 31 or
+    /// older, built from facets altogether), and migrated to format 33's exact build as it was
+    /// read (io::migrateToExact). Its first build applied is its first wholly exact one: one that
+    /// fails (a feature on a reference its migration kept, which the exact build does not have) is
+    /// left out of it (leftOut), "after the exact rebuild: <why>", once, and it is read in part;
+    /// so is each reference the build could not carry over (BuildResult::notCarried). Not saved,
+    /// nor copied with it: a copy, of format 33, is not migrated, and keeps which names are still
+    /// from before (Feature::formerNames).
     bool migrated() const { return m_migrated; }
     /// How the line its first exact build's failure is left out with begins (leftOut), the
     /// build's message after it.
@@ -323,6 +334,10 @@ public:
     void setLengthUnit(math::LengthUnit unit) { m_lengthUnit = unit; }
 
 private:
+    /// Takes the names of before format 33 that a build read, and reads those of sketches no
+    /// feature is made from.
+    void readFormerNames(const BuildResult& result);
+
     draft::DraftDocument m_draftDoc;
     draft::LayerManager m_layerManager;
     cstr::ConstraintSystem m_constraintSystem;
@@ -334,20 +349,21 @@ private:
     std::string m_filePath;
     std::vector<std::string> m_leftOut;
     bool m_migrated = false;
+    bool m_renumbered = false;         ///< a Boolean has met it (BuildResult::renumbered)
     bool m_firstBuildPending = false;  ///< its first exact build not yet applied
     std::vector<std::shared_ptr<Sketch>> m_sketches;
     std::shared_ptr<Sketch> m_editedSketch;
     FeatureTree m_featureTree;
     std::unique_ptr<topo::Solid> m_solid;
+    std::size_t m_bodies = 0;  ///< of an exact part, as the last build has it (BuildResult::bodies)
     std::shared_ptr<const ExactCounterpart> m_exact;      ///< shown: the last build's
     std::shared_ptr<const ExactCounterpart> m_exactKept;  ///< kept: the last one made
     std::string m_lastBuildMessage;
     int m_failedFeatureIndex = -1;
     std::uint64_t m_builds = 0;
     std::uint64_t m_serial = 0;
-    bool m_built = false;              ///< a build has been applied...
-    uint64_t m_builtRevision = 0;      ///< ...for this revision of the feature tree
-    bool m_builtWithoutExact = false;  ///< ...without its exact counterpart
+    bool m_built = false;          ///< a build has been applied...
+    uint64_t m_builtRevision = 0;  ///< ...for this revision of the feature tree
     DocumentType m_type = DocumentType::Drawing;
     math::LengthUnit m_lengthUnit = math::LengthUnit::Millimetre;
 };

@@ -85,19 +85,27 @@ FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle = math::kTwoP
 /// - A plane is one face, with its holes; so is a face with no exact surface
 ///   whose carrier is flat, or with neither whose outline lies in a plane.
 ///   Its loops run as the face's do: round its outward normal.
-/// - A curved face is a grid uniform in its own (u, v), over the rectangle
-///   its outer loop bounds there (a side of it may be a pole or an apex). Its
-///   columns are the most chords of the edges along u, its rows of those
-///   along v, and the edges of a side alone on it are cut to match (so a
-///   periodic face's columns are the largest count of its edges); a
-///   direction with no edges along it (a sphere's u) is cut as its widest
-///   iso-curve is. Where FacetResolution::minorSegments is set, a sphere's
-///   rows and a torus's count round its tube are as many as it says, the
-///   edges along them cut alike (as master's primitives are), and are not
-///   raised: an edge another face cuts finer leaves the face refused. Its facets are
-///   `<face>/facet:<k>`, row by row from its first corner; a face of one facet keeps its tag. Each
-///   records the face's surface as NURBS over that rectangle (topo::Face::analyticSurface), one
-///   shared by all of them.
+/// - A curved face its outer loop bounds as a rectangle of its (u, v) (a side of it may be a pole
+///   or an apex), without holes, is a grid uniform in it. Its columns are the most chords of the
+///   edges along u, its rows of those along v, and the edges of a side alone on it are cut to match
+///   (so a periodic face's columns are the largest count of its edges); a direction with no edges
+///   along it (a sphere's u) is cut as its widest iso-curve is. Where
+///   FacetResolution::minorSegments is set, a sphere's rows and a torus's count round its tube are
+///   as many as it says, the edges along them cut alike (as master's primitives are), and are not
+///   raised.
+/// - Any other curved face (one with holes, or whose outline runs at a slant, over its seam or
+///   round a pole), and one of the first kind whose opposite sides cannot be cut alike, keeps that
+///   grid's flat facets where no edge crosses them, and is cut into flat triangles beside its
+///   outline and its holes, every corner on the surface.
+/// - `<face>/facet:<k>` names a curved face's facets, row by row from its first corner; a face of
+///   one facet keeps its tag. Each records the face's surface as NURBS over the rectangle of its
+///   (u, v) (topo::Face::analyticSurface), one shared by all of them.
+/// - Each face is as fine as its feature asks (FacetPlan::byFeature), and an edge as the finer of
+///   its two faces. Edges that touch without crossing, or leave a corner the same way, are cut at
+///   the same places, so that their chords do not cross. Where a face cannot be cut soundly on its
+///   edges' points (chords that cross, a facet that would face inward), it and its edges are cut
+///   finer, as often as it takes; where facets would fold over an edge, twice at most; and with
+///   FacetPlan::apart, where facets of two of its faces cross.
 /// - Each chord of an edge is `<edge>/chord:<k>`, counted along the edge from
 ///   its half-edge's origin; an edge of one chord keeps its tag; an edge with
 ///   no name names no chord. A chord of a curve records it as NURBS over the
@@ -113,10 +121,12 @@ FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle = math::kTwoP
 ///
 /// No solid, and the error says why, where a face has no boundary, a curved
 /// face has no surface (`face <tag> has no surface to facet`, as for
-/// facetCurved), a curved face with no carrier is not such a rectangle or has
-/// holes, its opposite sides cannot be cut alike, an import's curved face
-/// cannot be cut even as its outline (as for facetCurved), or the facets do
-/// not close.
+/// facetCurved), a curved face with no carrier cannot be cut soundly at 4096 steps a turn (the
+/// error names it, and what was wrong), an import's curved face cannot be cut even as its outline
+/// (as for facetCurved), or the facets do not close.
+FacetedSolid facetExact(const topo::Solid& exact, const FacetPlan& plan);
+
+/// facetExact with every face at one @p resolution.
 FacetedSolid facetExact(const topo::Solid& exact, const FacetResolution& resolution);
 
 /// Whether @p solid is described by curves, as a STEP file describes one: an

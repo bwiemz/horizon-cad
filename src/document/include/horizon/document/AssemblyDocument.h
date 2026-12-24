@@ -76,6 +76,26 @@ struct ComponentInstance {
     const topo::Solid* solid() const;
     /// Its part's solid as the part is made, not mirrored.
     const topo::Solid* ownSolid() const;
+    /// One part it places: its solid as the part is made (the exact one where
+    /// it has one, Document::exactOrFacetedSolid), and where that goes in
+    /// the component, before the component's own transform.
+    struct Placed {
+        const topo::Solid* solid = nullptr;
+        math::Mat4 at;
+        /// What goes before its names in the component's: "", or, for a part
+        /// of a subassembly, "c<id>/" for each assembly down to it.
+        std::string within;
+        /// The part, whose solid it is. Null for a subassembly known by its
+        /// gathered solid alone.
+        const Document* document = nullptr;
+
+        /// The part in facets, where `solid` is its exact form; else null.
+        const topo::Solid* facets() const;
+    };
+    /// Each part it places, mirrored if it is: its own part, or those of a
+    /// subassembly at every depth, but the ones suppressed there. Empty when
+    /// solid() is null.
+    std::vector<Placed> parts() const;
     /// The mesh it is drawn with: `cachedMesh`, mirrored if it is. Null
     /// when it has none.
     std::shared_ptr<const geo::MeshData> mesh() const;
@@ -115,6 +135,10 @@ struct MateReference {
     uint64_t componentId = 0;
     topo::TopologyID faceId;  ///< the name of what it refers to, of its kind
     ReferenceKind kind = ReferenceKind::Face;
+    /// Whether it still goes by the name a file of before format 33 has for it, from when a part's
+    /// Booleans were done on facets: read as it is called now once its component is resolved
+    /// (AssemblyMates::readFormerNames). It finds nothing until then.
+    bool formerName = false;
 };
 
 /// A mate constraint between two component faces.
@@ -137,11 +161,22 @@ struct ComponentInterference {
     double volume = 0.0;          ///< Shared material, in model units cubed.
     bool volumeResolved = false;  ///< False if the overlap could not be measured.
     /// Why the pair could not be worked out, when it could not, as the
-    /// checker said it (model::InterferencePair::problem): a face of either
-    /// that the read point cannot mesh, which face and why. Empty otherwise,
+    /// checker said it (model::InterferencePair::problem). Empty otherwise,
     /// and for an overlap the Boolean could not resolve.
     std::string problem;
 };
+
+/// The components, @p ids of each of @p solids (placed), that share material:
+/// each two once, by all the solids of theirs, and no two solids of one. The
+/// volume of two is that of each pair of their solids together. Once
+/// @p cancelled is set, the pairs found by then. @p facets gives the facets of
+/// one of @p solids by its place, placed as it is (model::InterferenceChecker::
+/// Facets): an exact part is checked by them against one that has no other
+/// form.
+std::vector<ComponentInterference> interferingComponents(
+    const std::vector<const topo::Solid*>& solids, const std::vector<uint64_t>& ids,
+    const std::atomic<bool>* cancelled = nullptr,
+    const std::function<std::unique_ptr<topo::Solid>(std::size_t)>& facets = {});
 
 /// Result of an assembly interference check.
 struct InterferenceReport {
@@ -316,14 +351,19 @@ public:
     /// passed — resolve them first for a complete answer.
     InterferenceReport findInterference() const;
 
-    /// What an interference check measures: each unsuppressed, resolved
-    /// component's solid, placed. Copies — so the measuring can run on a
-    /// worker thread while the assembly is edited.
+    /// What an interference check measures: each part an unsuppressed,
+    /// resolved component places (one, or a subassembly's several), placed.
+    /// Copies — so the measuring can run on a worker thread while the
+    /// assembly is edited.
     struct InterferenceInput {
         std::vector<std::unique_ptr<topo::Solid>> placed;
+        /// Of each that is exact, its part in facets, placed alike, where another
+        /// is not exact; else null.
+        std::vector<std::unique_ptr<topo::Solid>> facets;
         std::vector<uint64_t> ids;        ///< the component of each placed solid
         std::vector<uint64_t> unchecked;  ///< components with no solid to check
-        /// Faces in all the placed solids: how long the measuring will take.
+        /// Faces in all the placed solids, an exact one counted as forty facets: how long the
+        /// measuring will take.
         std::size_t faceCount() const;
     };
     InterferenceInput interferenceInput() const;
@@ -339,6 +379,15 @@ public:
     std::unique_ptr<topo::Solid> drawingSolid(
         const std::function<const topo::Solid*(const ComponentInstance&)>& partOf,
         std::vector<uint64_t>* missing = nullptr) const;
+    /// The same of each component's parts as they are (ComponentInstance::
+    /// parts: the exact one where a part has one), named alike: what an
+    /// export's triangles are made from. @p only: of that component alone.
+    std::unique_ptr<topo::Solid> placedParts(std::vector<uint64_t>* missing = nullptr,
+                                             std::optional<uint64_t> only = std::nullopt) const;
+    /// @p part placed at @p at (mirrored, faces reversed to face out, where
+    /// that mirrors) into @p gathered, @p prefix before each of its names.
+    static void appendNamed(topo::Solid& gathered, const topo::Solid& part, const math::Mat4& at,
+                            const std::string& prefix);
     /// The prefix drawingSolid() gives the names of component @p id.
     static std::string namePrefix(uint64_t id);
     /// The unsuppressed components as one mesh (Phase 159): each one's mesh
@@ -346,8 +395,10 @@ public:
     /// names them. What a parent assembly shows of this one, as one of its
     /// components. Null when no component has a mesh.
     std::shared_ptr<geo::MeshData> drawingMesh() const;
-    /// Measure @p input. Once @p cancelled is set, measuring stops between
-    /// pairs, and the report holds only the pairs measured by then.
+    /// Measure @p input: each two components once, by all the parts they
+    /// place, and no two parts of one component. Once @p cancelled is set,
+    /// measuring stops between pairs, and the report holds only the pairs
+    /// measured by then.
     static InterferenceReport measureInterference(const InterferenceInput& input,
                                                   const std::atomic<bool>* cancelled = nullptr);
 
@@ -372,10 +423,10 @@ public:
 
     // --- Migrated (stage 3) ---
 
-    /// Read from a file of format 31 or older, when its parts were built from facets: its mates
-    /// name its parts' faces and edges as master's builds named them, and are checked against
-    /// the parts as they are built now when it is opened (DocumentManager::openAssembly). Not
-    /// saved.
+    /// Read from a file of format 32 or older, when its parts were built from facets, or their
+    /// Booleans done on them: its mates name its parts' faces and edges as those builds named them
+    /// (MateReference::formerName), and are read as the parts are built now when it is opened
+    /// (DocumentManager::openAssembly). Not saved.
     bool migrated() const { return m_migrated; }
     void setMigrated(bool migrated) { m_migrated = migrated; }
     /// A migrated one's mates that find nothing in its parts as they are built now, each as

@@ -589,6 +589,28 @@ TEST_F(CadToolsTest, CombineSeparateBodies) {
     EXPECT_NEAR(combined["solid"]["volume_mm3"].get<double>(), 1500.0, 1e-6);
 }
 
+TEST_F(CadToolsTest, ABodyCutInTwoIsOneToCombine) {
+    box(30, 10, 10);
+    ok("add_primitive", {{"shape", "box"},
+                         {"size_x", 4},
+                         {"size_y", 30},
+                         {"size_z", 30},
+                         {"position", {10, -5, -5}},
+                         {"operation", "cut"}});
+    EXPECT_EQ(ok("get_document_info")["solid"]["shells"], 2);
+    EXPECT_NE(fails("combine_bodies", {{"operation", "union"}}).find("one body"),
+              std::string::npos);
+    // Less another body, both its pieces are kept.
+    ok("add_primitive", {{"shape", "box"},
+                         {"size_x", 5},
+                         {"size_y", 10},
+                         {"size_z", 10},
+                         {"position", {25, 0, 0}},
+                         {"operation", "new"}});
+    const json less = ok("combine_bodies", {{"operation", "subtract"}});
+    EXPECT_NEAR(less["solid"]["volume_mm3"].get<double>(), 2100.0, 1e-6);
+}
+
 TEST_F(CadToolsTest, SketchOnADatumPlane) {
     const json datum =
         ok("add_datum", {{"kind", "plane"}, {"origin", {0, 0, 5}}, {"normal", {0, 0, 1}}});
@@ -636,6 +658,34 @@ TEST_F(CadToolsTest, MeasureWhatWasMade) {
     EXPECT_NEAR(gap["angle_deg"].get<double>(), 0.0, 1e-9);
     fails("measure", {{"from", {{"face", "nope"}}}, {"to", {{"point", {0, 0, 0}}}}});
     fails("measure", {{"from", 5}, {"to", {{"point", {0, 0, 0}}}}});
+}
+
+// Two boxes joined flush have one top, by one of its two names; a tool given the other, which a
+// feature may keep, takes that top, and its edge, as the build does.
+TEST_F(CadToolsTest, AFlushFaceIsTakenByEitherName) {
+    box(10, 10, 10);
+    ok("add_primitive", {{"shape", "box"},
+                         {"size_x", 10},
+                         {"size_y", 10},
+                         {"size_z", 10},
+                         {"position", {10, 0, 0}},
+                         {"operation", "join"}});
+    const std::string first = document.featureTree().feature(0)->featureID();
+    const std::string second = document.featureTree().feature(1)->featureID();
+    ASSERT_EQ(ok("list_faces", {{"facing", {0, 0, 1}}})["faces"].size(), 1u);
+    for (const std::string& id : {first, second}) {
+        const json height =
+            ok("measure", {{"from", {{"face", id + "/top"}}}, {"to", {{"face", id + "/bottom"}}}});
+        EXPECT_NEAR(height["distance"].get<double>(), 10.0, 1e-9) << id;
+        const json width = ok("measure", {{"from", {{"edge", id + "/edge:front|top"}}},
+                                          {"to", {{"edge", id + "/edge:back|top"}}}});
+        EXPECT_NEAR(width["distance"].get<double>(), 10.0, 1e-9) << id;
+    }
+    ok("shell", {{"thickness", 1}, {"remove_faces", json::array({second + "/top"})}});
+    document.undoStack().undo();
+    ok("fillet", {{"edges", json::array({first + "/edge:front|top"})}, {"radius", 1}});
+    document.undoStack().undo();
+    fails("fillet", {{"edges", json::array({first + "/edge:front|none"})}, {"radius", 1}});
 }
 
 TEST_F(CadToolsTest, DeleteAndSuppressFeature) {

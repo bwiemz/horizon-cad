@@ -15,6 +15,7 @@ add_library(hz_modeling STATIC
     src/MeshCsg.cpp
     src/FragmentMerge.cpp
     src/SolidSewer.cpp
+    src/VertexFans.cpp
     src/BooleanOp.cpp
     src/FilletOp.cpp
     src/ChamferOp.cpp
@@ -31,6 +32,8 @@ add_library(hz_modeling STATIC
     src/Pattern.cpp
     src/Naming.cpp
     src/Faceting.cpp
+    src/FacetExact.cpp
+    src/RegionFacets.cpp
     src/ExactBuild.cpp
     src/ReferenceGeometry.cpp
     src/InterferenceChecker.cpp

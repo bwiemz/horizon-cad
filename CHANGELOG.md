@@ -19,6 +19,78 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Joins, cuts, holes, patterns and mirrors are exact.** A part built from
+  sketches, primitives and STEP bodies stays exact through Join, Cut, Keep
+  the intersection, Combine Bodies, Pattern, Mirror and every kind of hole. A
+  bore is one round face, not a ring of flats: it looks round, the part's
+  volume is the true one, its rim projects into a sketch as a real circle, and
+  STEP gets a cylinder. A face cut by a hole stays one face, and the flush
+  faces of two joined bodies become one. How many segments a feature has no
+  longer changes the part, or how long a cut takes. When one of them cannot be
+  made, its feature says why. A fillet, chamfer, shell or draft still works on
+  flat facets, and so does what follows it.
+- **Interference is found on the true shapes.** A pin as large as its hole
+  now fits: before, the flats of one cut into the flats of the other, and
+  every such fit was reported as a clash. Where two components do clash, the
+  volume they share is exact, however small the overlap is. A motion study
+  checks each step the same way, and a pair that cannot be checked is listed
+  with the reason. Components with a filleted, shelled or otherwise faceted
+  part are still checked on their facets, and so is what is checked against
+  one: a ball beside a filleted housing took most of a minute, and takes a
+  moment.
+- **Assemblies are drawn and exported from their exact parts.** A drawing of
+  an assembly is as smooth as its scale needs, as a drawing of one part
+  already was, and so are STL, 3MF and GLB files the AI assistant exports of
+  one. A part that has to be drawn from its facets is named, with the reason.
+- **A hollow part inside another keeps its hollow.** A shaft with a closed
+  hollow, gathered with a sleeve round it, could lose the hollow to the sleeve
+  when bodies were separated, patterned or written to STEP.
+- **Old files keep what they refer to.** A hole or a cut used to split the
+  faces and edges beside it in two, and a fillet, a sketch, a mate, a
+  dimension, a hole callout or a tolerance could be on one of the halves. When
+  such a file is opened, each is now on the whole face or edge. One that
+  cannot be told is never put on another face. That is a piece of a face
+  still in several pieces, or a single flat or line of a round face that a
+  cut has changed. A part leaves it out, and an assembly or a sheet keeps it
+  without using it. Either way it is listed when the file opens. Parts,
+  assemblies and 2D drawings are now saved as format 33, which earlier
+  versions refuse to open.
+- **Edges of a face that a cut has split are told apart.** Some of them went
+  by one name in mates and projected edges, so the wrong edge, or none, could
+  be used.
+- **A revolve of shapes on both sides of the axis** is built, and exact. What
+  the two sides make is joined where it meets: two squares, one on either
+  side, turn into one ring. One shape that crosses the axis itself is still
+  refused.
+- **Thousands of holes.** A plate with 900 holes in a pattern takes about 2
+  seconds to rebuild, a fifth of what it did, and one with 3,600 takes 12,
+  where it took more than three minutes. A plate extruded with thousands of
+  holes in its sketch has its volume again: past some 4,000 it was given up.
+- **Combine Bodies keeps a body that a cut left in pieces.** A body sawn in
+  two is still one body to it. "Less the second" used to take one of its own
+  pieces for the second body, and the part lost it with nothing said. Now all
+  of the first body's pieces stay, and a part of one body in pieces has
+  nothing to combine. An older part that this changes says so when it opens.
+  This holds while the part is exact: after a fillet or a shell each piece
+  still counts as a body.
+- **Bosses, bores and pockets at the very edge.** One that just touches a side
+  of its face or the rim of a round part, or leaves a wall thinner than its
+  facets are deep, or of no thickness along a line, is now built, shown and
+  exported right. Such a thin wall could come out with a slit in it. What is
+  cut or joined afterwards may go straight through the line where the part
+  touches itself, as a cut that halves two rods standing side by side does.
+- **A shape pointed almost straight down goes down.** An extrusion, a hole or
+  a primitive less than a ten-millionth off straight down, as an axis worked
+  out from other numbers can be, was built upwards from its base.
+- **A fillet or chamfer that ends on a round wall at a slant is refused for
+  now.** Where an edge runs into the side of a round post other than square on,
+  it used to be built, ending on one of the post's flats. The post is one round
+  face now, and a fillet that ends on one comes with the next stage. Its
+  feature says so. Many fillets that failed before are built.
+- **A hole on a plate's diagonal is not filled in.** In a plate extruded with
+  holes in its sketch, a hole whose corners line up with the plate's could be
+  closed when the next feature read the plate, and the cut after it gave a
+  broken part.
 - **Round parts from STEP files written with few decimals.** Many programs
   write six decimals or fewer, which puts the end of a ball's seam a hair
   beside its pole, and a cone's a hair beside its tip. A ball, a dome or a
@@ -162,8 +234,7 @@ work, not "post-1.0".
   named as before, so those features give the results they gave; `segments`
   and `chordTolerance` now shape only it. A sheet's faces are named after
   its sketch, the same in every build, so a hole on a flange no longer fails
-  on the next rebuild. Parts, assemblies and 2D drawings are now saved as
-  format 32, which earlier versions refuse to open. A part of format 31 or
+  on the next rebuild. A part of format 31 or
   older is rebuilt exactly when it opens, and the report of what was not
   read says what changed: a feature drawn with fewer than 12 sides a
   turn ("drawn as a 6-sided prism before; round now"), and every stored
@@ -182,10 +253,9 @@ work, not "post-1.0".
   part's facets once, when it opens, where earlier versions kept both;
   neither is measured on another line. Refused, where earlier versions built them from facets, each "could
   not be built exactly" with why: a revolve whose profile has an arc
-  reaching the axis between its ends (a horn torus), a revolve of regions
-  on both sides of the axis, and a sketch whose curves miss each other by
-  more than a thousandth of the part's size (parts under about a
-  micrometre). A sheet whose scale would cut a curved face of an exact part
+  reaching the axis between its ends (a horn torus), and a sketch whose
+  curves miss each other by more than a thousandth of the part's size
+  (parts under about a micrometre). A sheet whose scale would cut a curved face of an exact part
   into more than 640,000 facets (above about 54:1 for a torus 100 mm
   across) is not opened, and says which face and why. A revolve whose face
   comes to a cusp at a pole is built, and shown and measured from its

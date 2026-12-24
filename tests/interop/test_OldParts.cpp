@@ -115,7 +115,7 @@ const ImportedBodyFeature* openedText(Document& part, const std::string& step,
     hz::io::ImportReport report;
     EXPECT_TRUE(NativeFormat::documentFromJson(oldPartFile(step, source), part, &error, &report))
         << error;
-    // Its migration to format 32 says nothing of an imported body: it keeps its names, and it
+    // Its migration to format 33 says nothing of an imported body: it keeps its names, and it
     // has no segments.
     for (const auto& line : report.skipped) {
         EXPECT_EQ(line.find("is not carried over"), std::string::npos) << line;

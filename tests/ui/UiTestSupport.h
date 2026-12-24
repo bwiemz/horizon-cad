@@ -40,6 +40,16 @@
 
 namespace hz::test {
 
+/// A window whose part is built before a command returns, for tests of what a command makes. A
+/// MainWindow builds a part on a worker when its last build took 300 ms or more, and the part is
+/// the one before until then: on a slow machine (a sanitizer's build, a Debug one) such a test
+/// read it too soon. Building on a worker has tests of its own, which ask for it
+/// (RebuildMode::Always) and wait.
+class PartWindow : public ui::MainWindow {
+public:
+    PartWindow() { setRebuildMode(RebuildMode::Never); }
+};
+
 /// What a screen reader would call @p widget; empty when nothing names it.
 inline QString accessibleName(QWidget* widget) {
     QAccessibleInterface* face = QAccessible::queryAccessibleInterface(widget);

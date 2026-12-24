@@ -34,7 +34,9 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/BoundaryMesh.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
@@ -1377,6 +1379,57 @@ TEST(TrimmedFaceMesher, APlateWithAHoleMeshesWatertight) {
         const Summary s =
             checkMeshes(*copy, meshValid(*copy, options, 60.0), options, slackFor(60.0));
         EXPECT_NEAR(s.volume, volume, totalArea(s) * options.chordTolerance);
+    }
+}
+
+// Loops that touch at a point, chords of one that would cut across another, and a sliver between
+// two arcs each nearer its chord than the tolerance: the exact Boolean makes all three.
+TEST(TrimmedFaceMesher, LoopsThatTouchOrNearlyMeshWatertight) {
+    using model::BooleanType;
+    const auto cylinder = [](double x, double y, double z, double radius, double height) {
+        return model::exact::makeCylinder(geo::Frame::fromAxis({x, y, z}, {0, 0, 1}, {1, 0, 0}),
+                                          radius, height);
+    };
+    const auto bar = model::exact::makeBlock({0, 0, 0}, {40, 10, 10});
+    const auto disc = cylinder(0, 0, 0, 10.0, 10.0);
+    struct Case {
+        std::string what;
+        const topo::Solid* part;
+        std::unique_ptr<topo::Solid> tool;
+        BooleanType type;
+        double volume;
+    };
+    std::vector<Case> cases;
+    cases.push_back({"a pocket that touches both sides of its bar", bar.get(),
+                     cylinder(20, 5, 5, 5.0, 6.0), BooleanType::Subtract,
+                     4000.0 - 125.0 * math::kPi});
+    cases.push_back({"a boss as wide as its bar", bar.get(), cylinder(20, 5, 10, 5.0, 4.0),
+                     BooleanType::Union, 4000.0 + 100.0 * math::kPi});
+    // (Not at 0, where the two walls' seams lie on one another: each closes, but not told apart by
+    // where their points are, as checkMeshes tells them.)
+    for (const double turn : {0.3, 0.9273, 2.0}) {
+        for (const double wall : {0.0, 1e-4, 0.01}) {
+            const double out = 7.0 - wall;
+            cases.push_back(
+                {"a pocket " + std::to_string(wall) + " from a rim, at " + std::to_string(turn),
+                 disc.get(), cylinder(out * std::cos(turn), out * std::sin(turn), 5, 3.0, 6.0),
+                 BooleanType::Subtract, (1000.0 - 45.0) * math::kPi});
+        }
+    }
+    for (const double by : {1e-2, 1e-3}) {
+        const double half = std::acos((3.0 - by) / 3.0);
+        cases.push_back({"a sliver " + std::to_string(by) + " deep", bar.get(),
+                         cylinder(20, 13.0 - by, 0, 3.0, 10.0), BooleanType::Intersect,
+                         90.0 * (half - std::sin(half) * std::cos(half))});
+    }
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        const auto made = model::exact::combine(*c.part, *c.tool, c.type);
+        ASSERT_EQ(made.bodies.size(), 1U) << made.reason;
+        const MeshOptions options;
+        const auto meshes = meshValid(*made.bodies[0], options, 45.0);
+        const Summary s = checkMeshes(*made.bodies[0], meshes, options, slackFor(45.0));
+        EXPECT_NEAR(s.volume, c.volume, totalArea(s) * options.chordTolerance);
     }
 }
 

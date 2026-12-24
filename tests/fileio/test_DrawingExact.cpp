@@ -3,9 +3,9 @@
 // sags more than 0.01 mm on paper at the sheet's largest scale (model::facetExact at 0.01 / scale
 // mm, its edges named logically), where it was drawn from the faceted part, whose 32 sides put a
 // cylinder's outline up to a quarter of a millimetre inside on a 1:1 sheet of a 50 mm radius. A
-// part that has none (a cut makes it faceted) is drawn as before. Dimensions find their edges on
-// the copy by their logical names; an import beside a primitive is cut as its own bridge cuts it
-// (Ruling 17).
+// part that has none (a fillet or a chamfer makes it faceted) is drawn as before. Dimensions find
+// their edges on the copy by their logical names; an import beside a primitive is cut as its own
+// bridge cuts it (Ruling 17).
 
 #include <gtest/gtest.h>
 
@@ -24,12 +24,14 @@
 
 #include "../TimeLimits.h"
 #include "StepTestText.h"
+#include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DimensionStyle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftText.h"
+#include "horizon/fileio/AssemblySheet.h"
 #include "horizon/fileio/DrawingDocumentIO.h"
 #include "horizon/fileio/DrawingExport.h"
 #include "horizon/fileio/NativeFormat.h"
@@ -84,6 +86,14 @@ std::unique_ptr<PrimitiveFeature> cylinder(int segments = 45) {
     feature->restoreFeatureID("primitive_1");
     EXPECT_TRUE(feature->setParameter("segments", segments));
     return feature;
+}
+
+/// A chamfer of 5 on that cylinder's top rim: it works on facets, and leaves the part in them.
+std::unique_ptr<hz::doc::ChamferFeature> chamferedTop() {
+    return std::make_unique<hz::doc::ChamferFeature>(
+        std::vector<hz::topo::TopologyID>{
+            hz::topo::TopologyID::fromTag("primitive_1/edge:side|top")},
+        5.0);
 }
 
 /// A part of @p features, built, saved at @p path.
@@ -247,43 +257,162 @@ TEST(DrawingExact, ATwoToOneViewHalvesTheTolerance) {
     EXPECT_LE(offTheCircle(viewOf(atTwo, StandardView::Top), 50.0) * 2.0, kOnPaper);
 }
 
-// A part with a cut has no exact part: it is drawn from its faceted part, as before. Each view has
-// the lines, of each kind and visibility, that master's drawing of the same part has
+// Stage 5: what a Boolean made is drawn from its exact faces. Two blocks joined side by side have
+// one top, one front and one bottom: no view has a line where they met, and an edge of the two is
+// one line, end to end, where the facets drew the join.
+TEST(DrawingExact, AFlushFaceHasNoLine) {
+    const TempFolder folder("flush");
+    Document part;
+    part.featureTree().addFeature(PrimitiveFeature::makeBox(30, 20, 10));
+    auto beside = PrimitiveFeature::makeBox(30, 20, 10);
+    ASSERT_TRUE(beside->setVector("basePoint", Vec3(30, 0, 0)));
+    beside->setOperation(hz::doc::BodyOperation::Join);
+    part.featureTree().addFeature(std::move(beside));
+    savePart(folder.file("joined.hzpart"), part);
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    EXPECT_EQ(part.exactSolid()->faceCount(), 6u);
+
+    const Drawing drawing = loadSheet(folder, folder.file("joined.hzpart"), standardSheet(1.0));
+    ASSERT_EQ(drawing.views.size(), 4u);
+    for (const StandardView kind : {StandardView::Front, StandardView::Top}) {
+        SCOPED_TRACE(static_cast<int>(kind));
+        const DrawingView& view = viewOf(drawing, kind);
+        double longest = 0.0;
+        for (const ProjectedEdge& e : view.edges) {
+            longest = std::max(longest, (e.b - e.a).length());
+            const bool atTheJoin = std::abs(e.a.x - 30.0) < 1e-6 || std::abs(e.b.x - 30.0) < 1e-6;
+            EXPECT_FALSE(atTheJoin) << e.sourceEdge.tag();
+        }
+        EXPECT_NEAR(longest, 60.0, 1e-9);
+    }
+    std::set<std::string> edges;
+    for (const ProjectedEdge& e : viewOf(drawing, StandardView::Isometric).edges) {
+        edges.insert(e.sourceEdge.tag());
+    }
+    EXPECT_EQ(edges.size(), 12u) << "a block's";
+}
+
+// Ruling 20, stage 5 Task 16: an assembly's sheet is drawn from its components' exact parts, each
+// part cut once, however many place it, and gathered as their facets are: a 45-sided cylinder's
+// outlines, 0.12 mm inside in facets, lie within 0.01 mm on paper of it at the sheet's scale, for
+// each component, one in a subassembly and mirrored ones too. A part with no exact part is drawn
+// from its facets, as it was.
+TEST(DrawingExact, ComponentsAreDrawnExactly) {
+    using hz::doc::AssemblyDocument;
+    using hz::doc::ComponentInstance;
+    const auto part = std::make_shared<Document>();
+    part->setType(hz::doc::DocumentType::Part);
+    part->featureTree().addFeature(cylinder());
+    ASSERT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
+    const auto faceted = std::make_shared<Document>();
+    faceted->setType(hz::doc::DocumentType::Part);
+    faceted->featureTree().addFeature(cylinder());
+    faceted->featureTree().addFeature(std::make_unique<hz::doc::FilletFeature>(
+        std::vector<hz::topo::TopologyID>{
+            hz::topo::TopologyID::fromTag("primitive_1/edge:side|top")},
+        5.0));
+    ASSERT_TRUE(faceted->rebuildModel()) << faceted->lastBuildMessage();
+    ASSERT_EQ(faceted->exactSolid(), nullptr) << "a fillet leaves the part faceted";
+
+    const auto at = [](const std::shared_ptr<Document>& of, double x) {
+        ComponentInstance c;
+        c.name = "at" + std::to_string(static_cast<int>(x));
+        c.resolvedPart = of;
+        c.state = hz::doc::ComponentState::Resolved;
+        c.transform = hz::math::Mat4::translation(Vec3(x, 0, 0));
+        return c;
+    };
+    const auto inner = std::make_shared<AssemblyDocument>();
+    inner->addComponent(at(part, 0.0));
+    AssemblyDocument assembly;
+    const std::uint64_t one = assembly.addComponent(at(part, 0.0));
+    ComponentInstance mirrored = at(part, 200.0);
+    mirrored.mirrored = true;
+    const std::uint64_t image = assembly.addComponent(mirrored);
+    ComponentInstance subassembly = at(nullptr, 400.0);
+    subassembly.resolvedAssembly = inner;
+    subassembly.assemblySolid =
+        inner->drawingSolid([](const ComponentInstance& c) { return c.ownSolid(); });
+    const std::uint64_t sub = assembly.addComponent(subassembly);
+    const std::uint64_t old = assembly.addComponent(at(faceted, 600.0));
+
+    hz::io::AssemblySheet sheet;
+    EXPECT_TRUE(sheet.empty());
+    for (const ComponentInstance& c : assembly.components()) {
+        if (c.resolvedPart) {
+            sheet.place(c, *c.resolvedPart);
+        } else {
+            EXPECT_TRUE(sheet.placeSubassembly(c));
+        }
+    }
+    EXPECT_TRUE(sheet.exact());
+    const auto facets = sheet.faceted();
+    ASSERT_NE(facets, nullptr);
+    EXPECT_EQ(facets->faceCount(), 3 * part->solid()->faceCount() + faceted->solid()->faceCount());
+
+    std::size_t coarser = 0;
+    for (const double scale : {0.5, 2.0}) {
+        SCOPED_TRACE(scale);
+        std::vector<std::string> coarse;
+        const auto solid = sheet.cutFor(scale, &coarse);
+        ASSERT_NE(solid, nullptr);
+        EXPECT_TRUE(coarse.empty());
+        EXPECT_GT(solid->faceCount(), coarser);
+        coarser = solid->faceCount();
+        const DrawingView front =
+            hz::model::DrawingGenerator::makeView(*solid, StandardView::Front);
+        for (const double centre : {0.0, 200.0, 400.0}) {
+            SCOPED_TRACE(centre);
+            const auto [inside, ends] = silhouetteInside(front, centre, 50.0);
+            EXPECT_EQ(ends, 4);
+            EXPECT_LE(inside * scale, kOnPaper);
+            EXPECT_GE(inside, -1e-9);
+        }
+        EXPECT_GT(silhouetteInside(front, 600.0, 50.0).first, 0.1) << "in its own facets";
+        // Named after its components, and after the edge whatever the sheet's scale.
+        const auto has = [&solid](const std::string& edge) {
+            return std::any_of(solid->edges().begin(), solid->edges().end(), [&](const auto& e) {
+                return hz::model::logicalEdge(e.topoId.tag()) == edge;
+            });
+        };
+        for (const std::uint64_t id : {one, image, sub, old}) {
+            const std::string within =
+                id == sub ? AssemblyDocument::namePrefix(inner->components().front().id) : "";
+            EXPECT_TRUE(
+                has(AssemblyDocument::namePrefix(id) + within + "primitive_1/edge:bottom|side"))
+                << id;
+        }
+    }
+}
+
+// A part with a chamfer has no exact part: it is drawn from its faceted part, as before. Each view
+// has the lines, of each kind and visibility, that master's drawing of the same part has
 // (DrawingGenerator::sheetLayout, unchanged since 6e822892), and draws the edges, of each kind,
-// that master drew, recorded at 6e822892. Which of a view's lines are seen and which hidden is
-// not recorded: where a line lies in a face, rounding decides (DrawingProjection casts a ray from
-// each piece's middle), so a 1e-9 mm move of the part moves up to 208 lines of a view between
-// the two on Linux, and Windows' and macOS's builds of master's own cylinder (its points from
-// their libm's sin and cos) drew up to 18 differently from Linux (re-baselined from the line
-// counts recorded on Linux, 364/328, 672/18, 263/431 and 518/175: CI's Windows and macOS builds
-// failed them, the totals too, since a straight edge whose pieces part is two lines).
+// that master drew (the part was a cylinder with a slab cut away, faceted then: a cut leaves it
+// exact since stage 5; the chamfered one's edges are recorded at 117b14b, before it). Which of a
+// view's lines are seen and which hidden is not recorded: where a line lies in a face, rounding
+// decides (DrawingProjection casts a ray from each piece's middle), so a 1e-9 mm move of the part
+// moves up to 208 lines of a view between the two on Linux, and Windows' and macOS's builds of
+// master's own cylinder (its points from their libm's sin and cos) drew up to 18 differently from
+// Linux (re-baselined from the line counts recorded on Linux, 364/328, 672/18, 263/431 and 518/175:
+// CI's Windows and macOS builds failed them, the totals too, since a straight edge whose pieces
+// part is two lines).
 TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
     const TempFolder folder("faceted");
     Document part;
     part.featureTree().addFeature(cylinder(32));
-    auto sketch = std::make_shared<hz::doc::Sketch>();
-    const auto line = [&sketch](Vec2 a, Vec2 b) {
-        sketch->addEntity(std::make_shared<hz::draft::DraftLine>(a, b));
-    };
-    line({0, -60}, {60, -60});
-    line({60, -60}, {60, 60});
-    line({60, 60}, {0, 60});
-    line({0, 60}, {0, -60});
-    part.addSketch(sketch);
-    auto slab = std::make_unique<hz::doc::ExtrudeFeature>(sketch, Vec3(0, 0, 1), 20.0);
-    slab->setOperation(hz::doc::BodyOperation::Cut);
-    part.featureTree().addFeature(std::move(slab));
-    savePart(folder.file("cut.hzpart"), part);
-    ASSERT_EQ(part.exactSolid(), nullptr) << "a cut leaves the part faceted";
+    part.featureTree().addFeature(chamferedTop());
+    savePart(folder.file("chamfered.hzpart"), part);
+    ASSERT_EQ(part.exactSolid(), nullptr) << "a chamfer leaves the part faceted";
 
-    const Drawing drawing = loadSheet(folder, folder.file("cut.hzpart"), standardSheet(0.0));
+    const Drawing drawing = loadSheet(folder, folder.file("chamfered.hzpart"), standardSheet(0.0));
     const Drawing master = hz::model::DrawingGenerator::sheetLayout(
         *part.solid(), hz::model::Sheet{}, hz::model::TitleBlock{}, 10.0);
     EXPECT_EQ(kindsOf(drawing), kindsOf(master));
     ASSERT_EQ(drawing.views.size(), 4u);
     EXPECT_DOUBLE_EQ(drawing.views[0].scale, 1.0);
     // The edges each view draws, by kind: Edge, Tangent, Silhouette (0, 1, 2). Front, Top, Right,
-    // Isometric, as master drew them at 6e822892.
+    // Isometric, as master drew them.
     std::vector<std::map<int, std::size_t>> drawn;
     for (const DrawingView& v : drawing.views) {
         std::map<int, std::set<std::string>> edges;
@@ -295,34 +424,23 @@ TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
         drawn.push_back(std::move(counts));
     }
     const std::vector<std::map<int, std::size_t>> masters{
-        {{0, 66}, {2, 2}}, {{0, 66}}, {{0, 68}, {2, 2}}, {{0, 68}, {2, 2}}};
+        {{0, 96}, {2, 4}}, {{0, 96}}, {{0, 96}, {2, 4}}, {{0, 96}, {2, 4}}};
     EXPECT_EQ(drawn, masters);
 }
 
-// Ruling 54 (the re-review's m1): a part with no exact part (a cut leaves it faceted) is drawn from
-// its faceted solid, whose lines between facets are `<face>/seam:<n>`, and its sheet draws them. A
-// length on its side's last seam, lost after its `segments` are lowered (that seam is gone), is
-// said to be on an edge the part no longer has, not on "a line between primitive_1/side's facets,
-// which a sheet of the exact part does not draw": that is an exact part's sheet's reason.
+// Ruling 54 (the re-review's m1): a part with no exact part (a chamfer leaves it faceted) is drawn
+// from its faceted solid, whose lines between facets are `<face>/seam:<n>`, and its sheet draws
+// them. A length on its side's last seam, lost after its `segments` are lowered (that seam is
+// gone), is said to be on an edge the part no longer has, not on "a line between primitive_1/side's
+// facets, which a sheet of the exact part does not draw": that is an exact part's sheet's reason.
 TEST(DrawingExact, ALostLineOfAFacetedPartsSheetIsNotGivenTheExactPartsReason) {
     const TempFolder folder("seam");
-    const std::string path = folder.file("cut.hzpart");
+    const std::string path = folder.file("chamfered.hzpart");
     Document part;
     part.featureTree().addFeature(cylinder(32));
-    auto sketch = std::make_shared<hz::doc::Sketch>();
-    const auto line = [&sketch](Vec2 a, Vec2 b) {
-        sketch->addEntity(std::make_shared<hz::draft::DraftLine>(a, b));
-    };
-    line({0, -60}, {60, -60});
-    line({60, -60}, {60, 60});
-    line({60, 60}, {0, 60});
-    line({0, 60}, {0, -60});
-    part.addSketch(sketch);
-    auto slab = std::make_unique<hz::doc::ExtrudeFeature>(sketch, Vec3(0, 0, 1), 20.0);
-    slab->setOperation(hz::doc::BodyOperation::Cut);
-    part.featureTree().addFeature(std::move(slab));
+    part.featureTree().addFeature(chamferedTop());
     savePart(path, part);
-    ASSERT_EQ(part.exactSolid(), nullptr) << "a cut leaves the part faceted";
+    ASSERT_EQ(part.exactSolid(), nullptr) << "a chamfer leaves the part faceted";
 
     // The side's seam of the highest number, which 8 segments do not make.
     std::string last;
@@ -728,4 +846,61 @@ TEST(DrawingExact, ASheetAtAMillionToOneSaysWhyWithinASecond) {
             }
         }
     }
+}
+
+// A sheet calls the part's edges what the part does, exact or in facets: a length on a copy of a
+// boss, placed while the part was exact, is there still when a chamfer elsewhere leaves it in
+// facets. The sheet named a copy's edges after the faces beside them, as the part's facets do not,
+// and the length was lost.
+TEST(DrawingExact, ALengthOnACopyOutlivesAChamferElsewhere) {
+    const TempFolder folder("copies");
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    const auto box = [&part](const std::string& id, const Vec3& size, const Vec3& at,
+                             hz::doc::BodyOperation operation) {
+        auto feature = PrimitiveFeature::makeBox(size.x, size.y, size.z);
+        feature->restoreFeatureID(id);
+        EXPECT_TRUE(feature->setVector("basePoint", at));
+        feature->setOperation(operation);
+        part.featureTree().addFeature(std::move(feature));
+    };
+    box("plate", Vec3(100, 30, 5), Vec3(0, 0, 0), hz::doc::BodyOperation::NewBody);
+    box("boss", Vec3(12, 10, 10), Vec3(10, 10, 5), hz::doc::BodyOperation::Join);
+    auto row = hz::doc::PatternFeature::makeLinear(Vec3(1, 0, 0), 30.0, 3);
+    row->restoreFeatureID("row");
+    row->setTargets({"boss"});
+    part.featureTree().addFeature(std::move(row));
+    const std::string path = folder.file("part.hzpart");
+    savePart(path, part);
+    ASSERT_NE(part.exactSolid(), nullptr);
+
+    DrawingDocumentSpec spec;
+    spec.partPath = path;
+    spec.views = DrawingDocumentIO::viewsOf(
+        hz::model::DrawingGenerator::sheetLayout(*part.solid(), spec.sheet, spec.titleBlock));
+    ASSERT_FALSE(spec.views.empty());
+    // Every name the sheet has for an edge between two faces is one the part has.
+    const auto sheet = DrawingDocumentIO::cutForSheet(*part.exactSolid(), 1.0);
+    ASSERT_NE(sheet, nullptr);
+    for (const auto& edge : sheet->edges()) {
+        const std::string name = hz::model::logicalEdge(edge.topoId.tag());
+        EXPECT_EQ(hz::model::findEdges(*part.exactSolid(), name).size(), 1u) << name;
+        EXPECT_EQ(hz::model::findEdges(*part.solid(), name).size(), 1u) << name;
+    }
+    const std::string copy = "boss/edge:front|top/row:2";
+    spec.views.front().dimensions.push_back({copy, hz::io::DrawingDimensionSpec::Kind::Length});
+    const auto lengthOn = [&folder, &path, &spec, &copy] {
+        const Drawing drawing = loadSheet(folder, path, spec);
+        for (const auto& dimension : drawing.views.front().dimensions) {
+            if (hz::model::logicalEdge(dimension.edge.tag()) == copy) return dimension.value;
+        }
+        return 0.0;
+    };
+    EXPECT_NEAR(lengthOn(), 12.0, 1e-9);
+    part.featureTree().addFeature(std::make_unique<hz::doc::ChamferFeature>(
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag("plate/edge:left|top")},
+        1.0));
+    savePart(path, part);
+    ASSERT_EQ(part.exactSolid(), nullptr);
+    EXPECT_NEAR(lengthOn(), 12.0, 1e-9);
 }

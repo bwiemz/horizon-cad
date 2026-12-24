@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <map>
+#include <string>
 
 #include "horizon/math/Vec3.h"
 
@@ -54,6 +56,20 @@ struct FacetResolution {
 
     /// Whether aroundAxis applies: it is positive and the axis has a direction.
     bool turnsAboutAnAxis() const;
+};
+
+/// How finely each face of a part made by several features is cut: at the fineness of the feature
+/// that made it, whatever the others' is, so that a feature's faces that no other touches are cut
+/// as its own faceted copy is.
+struct FacetPlan {
+    FacetResolution standard;  ///< a face's whose feature is not in byFeature
+    /// By a feature's name: what a face's own name has before its first '/', or before a '~' (an
+    /// extrusion's hole's, `extrude_1~hole0/side:e5`).
+    std::map<std::string, FacetResolution> byFeature;
+    /// Cut finer where facets of two faces pass through one another, as those either side of a
+    /// wall thinner than their chords are deep can. For a body whose facets do: it takes looking
+    /// for them each time it is cut.
+    bool apart = false;
 };
 
 }  // namespace hz::model

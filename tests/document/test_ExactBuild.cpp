@@ -1,0 +1,2025 @@
+// The build carries the exact part (stage 5): joins, cuts, intersections and holes are Booleans on
+// the exact bodies, what a feature reads of the part is read from them, and the part's facets are
+// cut from them once, at the end, or for a feature that works on facets.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "../TimeLimits.h"
+#include "BuiltPart.h"
+#include "horizon/document/Document.h"
+#include "horizon/document/FeatureTree.h"
+#include "horizon/document/Sketch.h"
+#include "horizon/drafting/DraftArc.h"
+#include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftPolyline.h"
+#include "horizon/drafting/SketchPlane.h"
+#include "horizon/geometry/MeshData.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
+#include "horizon/math/Constants.h"
+#include "horizon/math/Mat4.h"
+#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/EdgeProjection.h"
+#include "horizon/modeling/FacePlane.h"
+#include "horizon/modeling/MassProperties.h"
+#include "horizon/modeling/Naming.h"
+#include "horizon/modeling/Pattern.h"
+#include "horizon/topology/ExactTolerance.h"
+#include "horizon/topology/ExactValidator.h"
+#include "horizon/topology/Solid.h"
+
+using hz::doc::BodyOperation;
+using hz::doc::Document;
+using hz::doc::ExtrudeFeature;
+using hz::doc::HoleFeature;
+using hz::doc::MirrorFeature;
+using hz::doc::PatternFeature;
+using hz::doc::PrimitiveFeature;
+using hz::doc::RevolveFeature;
+using hz::doc::Sketch;
+using hz::math::kPi;
+using hz::math::Vec2;
+using hz::math::Vec3;
+
+namespace {
+
+std::shared_ptr<Sketch> outline(const std::vector<Vec2>& corners) {
+    auto sketch = std::make_shared<Sketch>();
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        sketch->addEntity(
+            std::make_shared<hz::draft::DraftLine>(corners[i], corners[(i + 1) % corners.size()]));
+    }
+    return sketch;
+}
+
+std::shared_ptr<Sketch> polygon(const std::vector<Vec2>& corners) {
+    auto sketch = std::make_shared<Sketch>();
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        sketch->addEntity(
+            std::make_shared<hz::draft::DraftLine>(corners[i], corners[(i + 1) % corners.size()]));
+    }
+    return sketch;
+}
+
+std::shared_ptr<Sketch> rectangle(double x0, double y0, double x1, double y1) {
+    return outline({{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}});
+}
+
+std::shared_ptr<Sketch> circle(double x, double y, double r) {
+    auto sketch = std::make_shared<Sketch>();
+    sketch->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(x, y), r));
+    return sketch;
+}
+
+std::unique_ptr<ExtrudeFeature> extrude(std::shared_ptr<Sketch> profile, double height,
+                                        BodyOperation operation) {
+    auto feature = std::make_unique<ExtrudeFeature>(std::move(profile), Vec3(0, 0, 1), height);
+    feature->setOperation(operation);
+    return feature;
+}
+
+std::unique_ptr<RevolveFeature> revolve(std::shared_ptr<Sketch> profile, double angle,
+                                        BodyOperation operation) {
+    auto feature =
+        std::make_unique<RevolveFeature>(std::move(profile), Vec3(), Vec3(0, 1, 0), angle);
+    feature->setOperation(operation);
+    return feature;
+}
+
+/// Adds @p feature to @p part, a sketch it draws on with it, and gives it back.
+template <typename F>
+F* add(Document& part, std::unique_ptr<F> feature) {
+    F* added = feature.get();
+    for (const auto& sketch : feature->sketches()) part.addSketch(sketch);
+    part.featureTree().addFeature(std::move(feature));
+    return added;
+}
+
+/// The mass properties as the window shows them.
+double massOf(const hz::topo::Solid& solid) {
+    return hz::model::MassPropertiesCalculator::computeIdeal(solid).properties.volume;
+}
+
+std::set<std::string> faceNames(const hz::topo::Solid& solid) {
+    std::set<std::string> names;
+    for (const auto& face : solid.faces()) names.insert(face.topoId.tag());
+    return names;
+}
+
+/// The exact part @p part builds, its facets sound and named after it.
+const hz::topo::Solid& exactPart(Document& part) {
+    static const hz::topo::Solid kNone;
+    const bool built = part.rebuildModel();
+    EXPECT_TRUE(built) << part.lastBuildMessage();
+    EXPECT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    if (!built || part.exactSolid() == nullptr) return kNone;
+    const hz::topo::Solid& exact = *part.exactSolid();
+    const auto issues = hz::topo::validateExact(exact, hz::topo::exactTolerance(exact));
+    EXPECT_TRUE(issues.empty()) << issues.size() << " issues, the first: "
+                                << (issues.empty() ? "" : issues.front().detail);
+    std::set<std::string> logical;
+    for (const auto& name : faceNames(*part.solid())) logical.insert(hz::model::logicalFace(name));
+    EXPECT_EQ(logical, faceNames(exact));
+    EXPECT_EQ(faceNames(exact).size(), exact.faceCount()) << "two faces of one name";
+    EXPECT_EQ(part.solid()->shellCount(), exact.shellCount());
+    return exact;
+}
+
+/// A 40 x 30 plate, 10 thick, its corner at the origin.
+const hz::doc::Feature* plate(Document& part) {
+    part.setType(hz::doc::DocumentType::Part);
+    return add(part, extrude(rectangle(0, 0, 40, 30), 10.0, BodyOperation::NewBody));
+}
+
+}  // namespace
+
+// A plate with a hole through it: seven faces, the hole one cylinder, and the mass the window
+// shows its closed form. Until stage 5 the hole left the part in facets alone.
+TEST(ExactBuild, APlateWithAHoleStaysExact) {
+    Document part;
+    const std::string id = plate(part)->featureID();
+    auto hole = HoleFeature::make(id + "/cap_top", Vec3(15, 12, 10), 6.0, 5.0);
+    ASSERT_TRUE(hole->setParameter("extent", 1));
+    const std::string drill = add(part, std::move(hole))->featureID();
+    const hz::topo::Solid& exact = exactPart(part);
+    EXPECT_EQ(exact.faceCount(), 7u);
+    EXPECT_EQ(exact.shellCount(), 1u);
+    const double volume = 12000.0 - kPi * 9.0 * 10.0;
+    EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+    const hz::topo::Face* wall = hz::model::findFace(exact, drill + "/wall");
+    ASSERT_NE(wall, nullptr);
+    const auto* cylinder = dynamic_cast<const hz::geo::Cylinder*>(wall->exactSurface.get());
+    ASSERT_NE(cylinder, nullptr);
+    EXPECT_NEAR(cylinder->radius(), 3.0, 1e-12);
+    // Its facets' are less, by the polygon's corners.
+    EXPECT_GT(massOf(*part.solid()), volume - 1e-6);
+    ASSERT_NE(part.exactMesh(), nullptr);
+}
+
+// Each kind of hole, blind and through, on a flat face of the plate and on the floor of a pocket
+// cut before it, to its closed form.
+TEST(ExactBuild, EveryHoleKind) {
+    const double r = 2.0;
+    const double point = kPi * r * r * (r / std::tan(59.0 * kPi / 180.0)) / 3.0;
+    for (const bool inPocket : {false, true}) {
+        for (int type = 0; type < 3; ++type) {
+            for (const bool through : {false, true}) {
+                SCOPED_TRACE((inPocket ? "in a pocket, type " : "type ") + std::to_string(type) +
+                             (through ? ", through" : ", blind"));
+                Document part;
+                std::string face = plate(part)->featureID() + "/cap_top";
+                double volume = 12000.0;
+                double top = 10.0;
+                if (inPocket) {
+                    auto pocket = extrude(rectangle(5, 5, 30, 25), 2.0, BodyOperation::Cut);
+                    pocket->sketch()->setPlane(
+                        hz::draft::SketchPlane(Vec3(0, 0, 8), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+                    face = add(part, std::move(pocket))->featureID() + "/cap_bottom";
+                    volume -= 25.0 * 20.0 * 2.0;
+                    top = 8.0;
+                }
+                auto hole = HoleFeature::make(face, Vec3(15, 12, top), 2 * r, 5.0);
+                ASSERT_TRUE(hole->setParameter("type", type));
+                ASSERT_TRUE(hole->setParameter("extent", through ? 1 : 0));
+                ASSERT_TRUE(hole->setParameter("boreDiameter", 7.0));
+                ASSERT_TRUE(hole->setParameter("boreDepth", 3.0));
+                ASSERT_TRUE(hole->setParameter("sinkDiameter", 8.0));
+                ASSERT_TRUE(hole->setParameter("sinkAngle", kPi / 2));
+                add(part, std::move(hole));
+                const double depth = through ? top : 5.0;
+                double drilled = kPi * r * r * depth + (through ? 0.0 : point);
+                if (type == 1) drilled += kPi * (3.5 * 3.5 - r * r) * 3.0;
+                if (type == 2) {
+                    drilled += kPi * 2.0 * (4.0 * 4.0 + 4.0 * r + r * r) / 3.0 - kPi * r * r * 2.0;
+                }
+                volume -= drilled;
+                const hz::topo::Solid& exact = exactPart(part);
+                EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+                const std::size_t own = (type == 0   ? 1u
+                                         : type == 1 ? 3u
+                                                     : 2u) +
+                                        (through ? 0u : 1u);
+                EXPECT_EQ(exact.faceCount(), 6u + (inPocket ? 5u : 0u) + own);
+            }
+        }
+    }
+}
+
+TEST(ExactBuild, JoinCutAndIntersectOfExtrudesAndRevolves) {
+    // A disc and a post on it, a groove turned in the post, and a slab that keeps half.
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    add(part, revolve(rectangle(0, 0, 10, 4), 2 * kPi, BodyOperation::NewBody));
+    add(part, revolve(rectangle(0, 2, 5, 20), 2 * kPi, BodyOperation::Join));
+    double volume = kPi * (100.0 * 4.0 + 25.0 * 16.0);
+    EXPECT_NEAR(massOf(exactPart(part)), volume, volume * 1e-9);
+    EXPECT_EQ(part.exactSolid()->shellCount(), 1u);
+    add(part, revolve(rectangle(4, 10, 6, 12), 2 * kPi, BodyOperation::Cut));
+    volume -= kPi * (25.0 - 16.0) * 2.0;
+    EXPECT_NEAR(massOf(exactPart(part)), volume, volume * 1e-9);
+    // x above 0 alone.
+    auto half = std::make_unique<ExtrudeFeature>(rectangle(0, -20, 20, 40), Vec3(0, 0, 1), 60.0);
+    half->sketch()->setPlane(hz::draft::SketchPlane(Vec3(0, 0, -30), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+    half->setOperation(BodyOperation::Intersect);
+    add(part, std::move(half));
+    EXPECT_NEAR(massOf(exactPart(part)), volume / 2, volume * 1e-9);
+}
+
+// BodyOperationsTest's parts of several bodies, on their exact bodies: a cut takes from each body
+// it meets, a join takes in each it meets and leaves the others, an intersection keeps each one's
+// share; and where bodies combined each alone have faces of one name, each has a name of its own.
+TEST(ExactBuild, SeveralBodies) {
+    const auto overlapping = [](Document& part) {
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, extrude(rectangle(0, 0, 10, 10), 10.0, BodyOperation::NewBody));
+        add(part, extrude(rectangle(5, 0, 15, 10), 10.0, BodyOperation::NewBody));
+    };
+    Document cut;
+    overlapping(cut);
+    add(cut, extrude(rectangle(1, -1, 3, 11), 10.0, BodyOperation::Cut));
+    EXPECT_NEAR(massOf(exactPart(cut)), 1800.0, 1e-6);
+    EXPECT_EQ(cut.exactSolid()->shellCount(), 3u) << "the slot cuts the first body in two";
+
+    Document pocketed;
+    overlapping(pocketed);
+    add(pocketed, extrude(rectangle(6, 2, 8, 4), 5.0, BodyOperation::Cut));
+    EXPECT_NEAR(massOf(exactPart(pocketed)), 2000.0 - 2 * 20.0, 1e-6) << "taken from both";
+    EXPECT_EQ(pocketed.exactSolid()->shellCount(), 2u);
+
+    Document joined;
+    overlapping(joined);
+    add(joined, extrude(rectangle(30, 0, 40, 10), 10.0, BodyOperation::NewBody));
+    add(joined, extrude(rectangle(2, 2, 12, 4), 20.0, BodyOperation::Join));
+    EXPECT_NEAR(massOf(exactPart(joined)), 1500.0 + 1000.0 + 200.0, 1e-6);
+    EXPECT_EQ(joined.exactSolid()->shellCount(), 2u) << "the two it met, and the one apart";
+
+    Document common;
+    overlapping(common);
+    add(common, extrude(rectangle(8, 0, 9, 10), 10.0, BodyOperation::Intersect));
+    EXPECT_NEAR(massOf(exactPart(common)), 200.0, 1e-6);
+    EXPECT_EQ(common.exactSolid()->shellCount(), 2u) << "each body's share, a body each";
+
+    // A cut that takes one body whole leaves the other; one that takes both fails.
+    Document one;
+    one.setType(hz::doc::DocumentType::Part);
+    add(one, extrude(rectangle(0, 0, 10, 10), 10.0, BodyOperation::NewBody));
+    add(one, extrude(rectangle(20, 0, 30, 10), 10.0, BodyOperation::NewBody));
+    add(one, extrude(rectangle(-1, -1, 11, 11), 12.0, BodyOperation::Cut));
+    EXPECT_NEAR(massOf(exactPart(one)), 1000.0, 1e-6);
+    add(one, extrude(rectangle(19, -1, 31, 11), 12.0, BodyOperation::Cut));
+    EXPECT_FALSE(one.rebuildModel());
+    EXPECT_NE(one.lastBuildMessage().find("the cut removes the whole body"), std::string::npos)
+        << one.lastBuildMessage();
+    EXPECT_NEAR(massOf(*one.exactSolid()), 1000.0, 1e-6) << "the part as it was before it";
+
+    // A row of blocks, each meeting the next, and a bar over the first two alone: joined with
+    // the bar, those two are one body, which the third meets and is not joined to.
+    Document row;
+    row.setType(hz::doc::DocumentType::Part);
+    for (int k = 0; k < 3; ++k) {
+        add(row, extrude(rectangle(9 * k, 0, 9 * k + 10, 10), 10.0, BodyOperation::NewBody));
+    }
+    add(row, extrude(rectangle(2, 2, 12, 4), 20.0, BodyOperation::Join));
+    exactPart(row);
+    double most = 0.0;
+    double all = 0.0;
+    for (const auto& shell : hz::model::MassPropertiesCalculator::shellVolumes(*row.exactSolid())) {
+        most = std::max(most, shell.volume);
+        all += shell.volume;
+    }
+    // Which it is joined to is all that it, or what it has joined, overlaps.
+    EXPECT_NEAR(all, 2800.0 + 200.0, 1e-6);
+    EXPECT_NEAR(most, 2800.0 + 200.0, 1e-6);
+}
+
+// FeatureTree::build(), buildBodies(), a document's build and the replay a failed one ends with
+// give one solid.
+TEST(ExactBuild, EveryBuildPathAgrees) {
+    Document part;
+    const std::string id = plate(part)->featureID();
+    add(part, HoleFeature::make(id + "/cap_top", Vec3(15, 12, 10), 6.0, 5.0));
+    add(part, extrude(circle(30, 15, 4), 25.0, BodyOperation::Join));
+    exactPart(part);
+    const auto same = [&part](const hz::topo::Solid& other, const char* what) {
+        EXPECT_EQ(faceNames(other), faceNames(*part.solid())) << what;
+        EXPECT_EQ(other.edges().size(), part.solid()->edges().size()) << what;
+        ASSERT_EQ(other.vertices().size(), part.solid()->vertices().size()) << what;
+        auto mine = part.solid()->vertices().begin();
+        for (const auto& vertex : other.vertices()) {
+            EXPECT_EQ((vertex.point - (mine++)->point).length(), 0.0) << what;
+        }
+    };
+    const auto built = part.featureTree().build();
+    ASSERT_NE(built, nullptr);
+    same(*built, "build()");
+    const auto bodies = part.featureTree().buildBodies();
+    ASSERT_EQ(bodies.size(), 1u);
+    same(*bodies[0], "buildBodies()");
+
+    // A chamfer that fails leaves the exact part as it was; one that fails after another has worked
+    // on the facets has it built again.
+    const std::string side =
+        "/side:e" + std::to_string(part.sketches().front()->entities()[0]->id());
+    const auto chamfer = [](const std::string& edge) {
+        return std::make_unique<hz::doc::ChamferFeature>(
+            std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(edge)}, 1.0);
+    };
+    add(part, chamfer(id + "/no_such_edge"));
+    const auto failed = part.featureTree().buildWithDiagnostics();
+    EXPECT_EQ(failed.failedFeatureIndex, 3);
+    ASSERT_NE(failed.solid, nullptr);
+    same(*failed.solid, "the part a failed feature leaves");
+    ASSERT_NE(failed.exact, nullptr) << "and it is exact still";
+    add(part, chamfer(hz::model::edgeNameBetween(id + "/cap_bottom", id + side)));
+    part.featureTree().moveFeature(4, 3);
+    const auto replayed = part.featureTree().buildWithDiagnostics();
+    EXPECT_EQ(replayed.failedFeatureIndex, 4) << replayed.failureMessage;
+    ASSERT_NE(replayed.solid, nullptr);
+    EXPECT_NEAR(massOf(*replayed.solid), massOf(*part.solid()) - 0.5 * 40.0, 1e-6);
+}
+
+// Features stage 6 converts work on the part's facets, and the part is in facets from there on.
+TEST(ExactBuild, AFilletAfterAHoleStillBuilds) {
+    Document part;
+    const std::string id = plate(part)->featureID();
+    const std::string side =
+        "side:e" + std::to_string(part.sketches().front()->entities()[0]->id());
+    add(part, HoleFeature::make(id + "/cap_top", Vec3(15, 12, 10), 6.0, 5.0));
+    const double drilled = massOf(exactPart(part));
+    const std::string edge = hz::model::edgeNameBetween(id + "/cap_top", id + "/" + side);
+    add(part, std::make_unique<hz::doc::FilletFeature>(
+                  std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(edge)}, 2.0));
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    EXPECT_EQ(part.exactSolid(), nullptr);
+    EXPECT_TRUE(part.exactNote().empty()) << part.exactNote();
+    EXPECT_NEAR(massOf(*part.solid()), drilled - (1.0 - kPi / 4) * 4.0 * 40.0, 1.0);
+    // A hole after it is drilled in the facets.
+    add(part, HoleFeature::make(id + "/cap_top", Vec3(30, 12, 10), 6.0, 5.0));
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    EXPECT_EQ(part.exactSolid(), nullptr);
+}
+
+// A sketch on the floor of a pocket follows it.
+TEST(ExactBuild, ASketchOnACutFace) {
+    Document part;
+    plate(part);
+    auto pocket = extrude(rectangle(5, 5, 35, 25), 4.0, BodyOperation::Cut);
+    pocket->sketch()->setPlane(hz::draft::SketchPlane(Vec3(0, 0, 6), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+    ExtrudeFeature* cut = add(part, std::move(pocket));
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    const std::string floor = cut->featureID() + "/cap_bottom";
+    const auto plane = hz::model::planeOfFace(*part.exactSolid(), floor);
+    ASSERT_TRUE(plane.has_value());
+    EXPECT_NEAR(plane->origin.z, 6.0, 1e-12);
+    auto boss = std::make_unique<ExtrudeFeature>(circle(0, 0, 3), Vec3(0, 0, 1), 10.0);
+    boss->sketch()->setPlane(hz::draft::SketchPlane(plane->origin, plane->normal, Vec3(1, 0, 0)));
+    boss->sketch()->setFace(floor);
+    boss->setOperation(BodyOperation::Join);
+    add(part, std::move(boss));
+    EXPECT_NEAR(massOf(exactPart(part)), 12000.0 - 30.0 * 20.0 * 4.0 + kPi * 9.0 * 10.0, 1e-6);
+    // The pocket deeper, its floor lower: the boss goes with it.
+    cut->sketch()->setPlane(hz::draft::SketchPlane(Vec3(0, 0, 4), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+    ASSERT_TRUE(cut->setParameter("distance", 6.0));
+    part.featureTree().markChanged();
+    EXPECT_NEAR(massOf(exactPart(part)), 12000.0 - 30.0 * 20.0 * 6.0 + kPi * 9.0 * 10.0, 1e-6);
+    double top = 0.0;
+    for (const auto& v : part.exactSolid()->vertices()) top = std::max(top, v.point.z);
+    EXPECT_NEAR(top, 14.0, 1e-9);
+}
+
+// The rim of a hole projected into a sketch is the circle it is, whatever the hole's fineness;
+// and on a slanted plane, where it is no circle, a line of points on it.
+TEST(ExactBuild, AProjectedRimIsACircle) {
+    for (const int segments : {8, 32, 512}) {
+        SCOPED_TRACE(segments);
+        Document part;
+        const std::string id = plate(part)->featureID();
+        auto hole = HoleFeature::make(id + "/cap_top", Vec3(15, 12, 10), 6.0, 5.0);
+        ASSERT_TRUE(hole->setParameter("extent", 1));
+        ASSERT_TRUE(hole->setParameter("segments", segments));
+        const std::string drill = add(part, std::move(hole))->featureID();
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        const std::string rim = hz::model::edgeNameBetween(id + "/cap_top", drill + "/wall");
+        std::string why;
+        const auto drawn =
+            hz::model::projectEdge(std::vector<const hz::topo::Solid*>{part.exactSolid()}, rim,
+                                   hz::draft::SketchPlane(), &why);
+        ASSERT_NE(drawn, nullptr) << why;
+        const auto* ring = dynamic_cast<const hz::draft::DraftCircle*>(drawn.get());
+        ASSERT_NE(ring, nullptr);
+        EXPECT_NEAR(ring->radius(), 3.0, 1e-12);
+        EXPECT_NEAR(ring->center().x, 15.0, 1e-12);
+        EXPECT_NEAR(ring->center().y, 12.0, 1e-12);
+
+        // In a build: a ring of the rim's circle and one drawn round it, stood on the plate.
+        auto sketch = std::make_shared<Sketch>();
+        auto projected = drawn->clone();
+        projected->setSourceEdge(rim);
+        sketch->addEntity(std::move(projected));
+        sketch->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(15, 12), 5.0));
+        add(part, extrude(sketch, 20.0, BodyOperation::Join));
+        const double volume = 12000.0 - kPi * 90.0 + kPi * (25.0 - 9.0) * 10.0;
+        EXPECT_NEAR(massOf(exactPart(part)), volume, volume * 1e-9);
+    }
+}
+
+// The exact part is one at any fineness of its features: its faces, their names, its mass, bit for
+// bit; and the time its Booleans take is one too.
+TEST(ExactBuild, SegmentsDoNotChangeTheResult) {
+    struct Made {
+        std::set<std::string> faces;
+        std::set<std::string> edges;
+        double mass = 0.0;
+        double seconds = 1e300;
+    };
+    const auto made = [](int segments) {
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        const auto named = [segments](auto feature, const char* id) {
+            feature->restoreFeatureID(id);
+            EXPECT_TRUE(feature->setParameter("segments", segments));
+            return feature;
+        };
+        // One sketch line's id is as good as another's: the profiles are the same in each part.
+        static const auto turned = rectangle(0, 0, 10, 4);
+        static const auto post = circle(0, 0, 3);
+        add(part, named(revolve(turned, 2 * kPi, BodyOperation::NewBody), "revolve_1"));
+        auto up = std::make_unique<ExtrudeFeature>(post, Vec3(0, 0, 1), 20.0);
+        up->setOperation(BodyOperation::Join);
+        add(part, named(std::move(up), "extrude_1"));
+        auto ball = PrimitiveFeature::makeSphere(4.0);
+        ball->setOperation(BodyOperation::Cut);
+        EXPECT_TRUE(ball->setVector("basePoint", Vec3(9, 2, 3)));
+        add(part, named(std::move(ball), "primitive_1"));
+
+        Made out;
+        for (int k = 0; k < 5; ++k) {
+            hz::doc::BuiltPart built;
+            const auto start = std::chrono::steady_clock::now();
+            for (std::size_t f = 0; f < part.featureTree().featureCount(); ++f) {
+                const auto& feature = *part.featureTree().feature(f);
+                std::string why;
+                auto body = feature.executeWithExact(built.context(), nullptr, &why);
+                EXPECT_EQ(built.combine(feature, std::move(body), &why), hz::doc::Applied::Done)
+                    << why;
+            }
+            const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+            out.seconds = std::min(out.seconds, took.count());
+            if (k > 0) continue;
+            for (const hz::topo::Solid* body : built.bodies()) {
+                out.mass += massOf(*body);
+                for (const auto& face : body->faces()) out.faces.insert(face.topoId.tag());
+                for (const auto& edge : body->edges()) out.edges.insert(edge.topoId.tag());
+            }
+        }
+        return out;
+    };
+    const Made coarse = made(8);
+    const Made fine = made(512);
+    EXPECT_EQ(coarse.faces, fine.faces);
+    EXPECT_EQ(coarse.edges, fine.edges);
+    EXPECT_EQ(coarse.mass, fine.mass);
+    EXPECT_GT(coarse.mass, 0.0);
+#if HZ_TIME_LIMITS
+    EXPECT_LT(fine.seconds, 2.0 * coarse.seconds);
+#endif
+}
+
+// What the exact Boolean refuses fails with its reason, at the feature that asked for it, and the
+// part is as it was before it: here a join whose cylinder comes out of the box's side by a few
+// millionths of its size, and what a block shares with one it meets by as little.
+TEST(ExactBuild, ARefusalNamesTheFeatureAndTheReason) {
+    struct Case {
+        BodyOperation operation;
+        std::shared_ptr<Sketch> profile;
+        const char* what;
+    };
+    for (const Case& c :
+         {Case{BodyOperation::Join, circle(7 + 5e-6, 5, 3), "the join"},
+          Case{BodyOperation::Intersect, rectangle(10 - 5e-6, 0, 20, 10), "the intersection"}}) {
+        SCOPED_TRACE(c.what);
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, extrude(rectangle(0, 0, 10, 10), 10.0, BodyOperation::NewBody));
+        add(part, extrude(c.profile, 10.0, c.operation));
+        EXPECT_FALSE(part.rebuildModel());
+        EXPECT_EQ(part.failedFeatureIndex(), 1);
+        const std::string said = "Feature 'Extrude' failed: " + std::string(c.what) +
+                                 " could not be made: a part of face ";
+        EXPECT_EQ(part.lastBuildMessage().rfind(said, 0), 0u) << part.lastBuildMessage();
+        EXPECT_NE(
+            part.lastBuildMessage().find("/cap_bottom is thinner than can be told, near (10, 5, "),
+            std::string::npos)
+            << part.lastBuildMessage();
+        ASSERT_NE(part.exactSolid(), nullptr) << "the part before it";
+        EXPECT_NEAR(massOf(*part.exactSolid()), 1000.0, 1e-9);
+    }
+}
+
+// Bosses and bores that touch the edge of the face they are on: as wide as their bar, tangent to
+// one side of it or to a round rim, or to each other. The part is exact, its facets sound (they
+// are checked as they are made) and its display is meshed from it.
+TEST(ExactBuild, WhatTouchesAnEdgeIsBuilt) {
+    const auto at = [](std::shared_ptr<Sketch> sketch, double z, double height,
+                       BodyOperation operation) {
+        sketch->setPlane(hz::draft::SketchPlane(Vec3(0, 0, z), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+        return extrude(std::move(sketch), height, operation);
+    };
+    const auto check = [](Document& part, double volume, const std::string& what) {
+        SCOPED_TRACE(what);
+        EXPECT_NEAR(massOf(exactPart(part)), volume, volume * 1e-9);
+        ASSERT_NE(part.exactMesh(), nullptr);
+        EXPECT_FALSE(part.exactMesh()->indices.empty());
+    };
+    constexpr BodyOperation kJoin = BodyOperation::Join;
+    constexpr BodyOperation kCut = BodyOperation::Cut;
+    // On a bar 10 wide: touching one side of it, and both.
+    for (const double r : {3.0, 5.0}) {
+        const std::string of = ", radius " + std::to_string(r);
+        const auto barWith = [&](double z, double height, BodyOperation operation, double change,
+                                 const std::string& what) {
+            Document part;
+            part.setType(hz::doc::DocumentType::Part);
+            add(part, extrude(rectangle(0, 0, 40, 10), 10.0, BodyOperation::NewBody));
+            add(part, at(circle(20, 10 - r, r), z, height, operation));
+            check(part, 4000.0 + change, what + of);
+        };
+        const double disc = kPi * r * r;
+        barWith(10, 5, kJoin, disc * 5, "a boss on a bar");
+        barWith(0, 15, kJoin, disc * 5, "a post through a bar");
+        barWith(-1, 12, kCut, -disc * 10, "a bore through a bar");
+        barWith(0, 10, kCut, -disc * 10, "a bore as deep as its bar");
+        barWith(5, 5, kCut, -disc * 5, "a pocket in a bar");
+    }
+    // On a disc: at its rim, wherever the rim's chords meet, and next to one another.
+    for (const double r : {2.0, 5.0, 8.0}) {
+        for (const double turn : {0.0, 0.9273, 2.0}) {
+            const std::string of =
+                ", radius " + std::to_string(r) + ", turned " + std::to_string(turn);
+            const auto discWith = [&](double z, double height, BodyOperation operation,
+                                      double change, const std::string& what) {
+                Document part;
+                part.setType(hz::doc::DocumentType::Part);
+                add(part, extrude(circle(0, 0, 10), 10.0, BodyOperation::NewBody));
+                add(part, at(circle((10 - r) * std::cos(turn), (10 - r) * std::sin(turn), r), z,
+                             height, operation));
+                check(part, kPi * 1000.0 + change, what + of);
+            };
+            const double disc = kPi * r * r;
+            discWith(10, 5, kJoin, disc * 5, "a pin at a rim");
+            discWith(-1, 12, kCut, -disc * 10, "a bore at a rim");
+            discWith(5, 5, kCut, -disc * 5, "a pocket at a rim");
+        }
+    }
+    for (const BodyOperation operation : {kJoin, kCut}) {
+        Document part;
+        plate(part);
+        add(part, at(circle(12, 15, 5), operation == kJoin ? 10 : 6, 4, operation));
+        add(part, at(circle(20, 15, 3), operation == kJoin ? 10 : 6, 4, operation));
+        check(part, 12000.0 + (operation == kJoin ? 1 : -1) * kPi * 34.0 * 4.0, "two that touch");
+    }
+}
+
+namespace {
+
+/// @p shape stood at @p at along @p axis, doing @p operation, cut into @p perTurn facets a turn.
+std::unique_ptr<PrimitiveFeature> stood(std::unique_ptr<PrimitiveFeature> shape, const Vec3& at,
+                                        const Vec3& axis, BodyOperation operation,
+                                        double perTurn = 0.0) {
+    shape->setVector("basePoint", at);
+    shape->setVector("axisDirection", axis);
+    shape->setOperation(operation);
+    if (perTurn > 0.0) shape->setParameter("segments", perTurn);
+    return shape;
+}
+
+}  // namespace
+
+// Pointed a hair off straight down, as a turned part's axis comes out: it stands below its base.
+TEST(ExactBuild, AShapePointedAHairOffDownStandsBelowItsBase) {
+    for (const double off : {0.0, 5e-8, 1e-5}) {
+        SCOPED_TRACE(off);
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, stood(PrimitiveFeature::makeCylinder(2, 5), {0, 0, 0}, {off, 0, -1},
+                        BodyOperation::NewBody));
+        exactPart(part);
+        ASSERT_NE(part.solid(), nullptr);
+        for (const auto& corner : part.solid()->vertices()) {
+            EXPECT_LE(corner.point.z, 1e-4);
+            EXPECT_GE(corner.point.z, -5.0 - 1e-4);
+        }
+    }
+}
+
+// Pockets whose corners just reach a round skin: the skin has facets with those corners and those
+// edges, and is not cut finer and finer for them.
+TEST(ExactBuild, APocketWhoseCornersReachTheSkin) {
+    const Vec3 up(0, 0, 1);
+    const auto check = [&](std::unique_ptr<PrimitiveFeature> body, const Vec3& size, const Vec3& at,
+                           double volume, std::size_t most) {
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, stood(std::move(body), {0, 0, 0}, up, BodyOperation::NewBody));
+        add(part,
+            stood(PrimitiveFeature::makeBox(size.x, size.y, size.z), at, up, BodyOperation::Cut));
+        EXPECT_NEAR(massOf(exactPart(part)), volume, volume * 1e-9);
+        ASSERT_NE(part.solid(), nullptr);
+        EXPECT_LT(part.solid()->faceCount(), most);
+        EXPECT_NE(part.exactMesh(), nullptr);
+    };
+    const double rod = kPi * 50.0 * 50.0 * 40.0;
+    {
+        SCOPED_TRACE("one corner");
+        check(PrimitiveFeature::makeCylinder(50, 40), {30, 40, 40}, {0, 0, 10}, rod - 36000.0, 100);
+    }
+    {
+        SCOPED_TRACE("all four");
+        check(PrimitiveFeature::makeCylinder(50, 40), {60, 80, 40}, {-30, -40, 10}, rod - 144000.0,
+              100);
+    }
+    {
+        SCOPED_TRACE("a hollow in a ball");
+        check(PrimitiveFeature::makeSphere(30), {10, 10, 20}, {10, 10, -10}, 36000.0 * kPi - 2000.0,
+              700);
+    }
+}
+
+// What touches a round skin from inside, at one point of it: the skin and the hole are cut alike
+// there, at any fineness, and the part and what the cut took are the whole body again.
+TEST(ExactBuild, AHoleThatTouchesASkinFromInside) {
+    struct Case {
+        const char* what;
+        std::function<std::unique_ptr<PrimitiveFeature>()> body;
+        double volume, radius;
+        Vec3 at;
+    };
+    const double ball = kPi * 500.0 / 3.0;
+    const std::vector<Case> cases = {
+        {"a ball's side", [] { return PrimitiveFeature::makeSphere(5); }, ball, 2.0, {3, 0, 0}},
+        {"its pole", [] { return PrimitiveFeature::makeSphere(5); }, ball, 1.0, {0, 0, -4}},
+        {"its side, from end to end",
+         [] { return PrimitiveFeature::makeSphere(5); },
+         ball,
+         2.0,
+         {3, -8, 0}},
+    };
+    for (const Case& c : cases) {
+        for (const double perTurn : {16.0, 32.0, 90.0}) {
+            SCOPED_TRACE(std::string(c.what) + ", at " + std::to_string(perTurn));
+            const auto with = [&](BodyOperation operation) {
+                Document part;
+                part.setType(hz::doc::DocumentType::Part);
+                add(part, stood(c.body(), {0, 0, 0}, {0, 0, 1}, BodyOperation::NewBody, perTurn));
+                add(part, stood(PrimitiveFeature::makeCylinder(c.radius, 16), c.at, {0, 1, 0},
+                                operation, perTurn));
+                const double volume = massOf(exactPart(part));
+                EXPECT_LT(part.solid()->faceCount(),
+                          static_cast<std::size_t>(1.2 * perTurn * perTurn));
+                return volume;
+            };
+            const double left = with(BodyOperation::Cut);
+            const double taken = with(BodyOperation::Intersect);
+            EXPECT_NEAR(left + taken, c.volume, c.volume * 1e-7);
+        }
+    }
+}
+
+// A hole at a rod's skin whose lowest line touches the rod's foot: its edge runs along the foot's
+// rim nearer than the two can be told apart for a good way, on either side of it by the edge's own
+// fit. The facets have the same points there, at any fineness.
+TEST(ExactBuild, AHoleThatRunsAlongARim) {
+    for (const bool cone : {false, true}) {
+        for (const double perTurn : {32.0, 100.0, 128.0, 180.0, 256.0, 1000.0}) {
+            SCOPED_TRACE(std::string(cone ? "a cone" : "a rod") + " at " + std::to_string(perTurn));
+            Document part;
+            part.setType(hz::doc::DocumentType::Part);
+            if (cone) {
+                add(part, stood(PrimitiveFeature::makeCone(3, 2, 3), {4, 3, 4}, {0, 0, -1},
+                                BodyOperation::NewBody, perTurn));
+                add(part, stood(PrimitiveFeature::makeCylinder(2, 2), {1, 2, 2}, {0, 1, 0},
+                                BodyOperation::Join, perTurn));
+            } else {
+                add(part, stood(PrimitiveFeature::makeCylinder(4, 12), {0, 0, 0}, {0, 0, 1},
+                                BodyOperation::NewBody, perTurn));
+                add(part, stood(PrimitiveFeature::makeCylinder(2, 16), {4, -8, 2}, {0, 1, 0},
+                                BodyOperation::Cut, perTurn));
+            }
+            ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+            const double volume = cone ? 78.1298737387 : 574.599105767;
+            const double facets =
+                hz::model::MassPropertiesCalculator::compute(*part.solid()).volume;
+            EXPECT_NEAR(facets, volume, volume * 10.0 / (perTurn * perTurn));
+            EXPECT_LT(part.solid()->faceCount(), static_cast<std::size_t>(8 * perTurn));
+        }
+    }
+}
+
+// A pocket that just reaches a rod's side, and a body joined to the rod flush with the pocket's
+// floor: at the floor's height the pocket's rim and the joint round the rod touch at one point,
+// which both are cut at.
+TEST(ExactBuild, ABodyFlushWithAPocketThatReachesTheSide) {
+    const Vec3 up(0, 0, 1);
+    const double rod = 17000.0 * kPi;
+    const double beside = 900.0 * std::acos(1.0 / 3.0) - 10.0 * std::sqrt(800.0);
+    const double apart = std::sqrt(2000.0);
+    const double lens =
+        1800.0 * std::acos(apart / 60.0) - 0.5 * apart * std::sqrt(3600.0 - apart * apart);
+    for (const double perTurn : {16.0, 32.0, 64.0, 180.0}) {
+        for (const bool round : {false, true}) {
+            SCOPED_TRACE(std::string(round ? "a round body, " : "a block, ") +
+                         std::to_string(perTurn));
+            Document part;
+            part.setType(hz::doc::DocumentType::Part);
+            add(part, stood(PrimitiveFeature::makeCylinder(30, 20), {0, 0, 0}, up,
+                            BodyOperation::NewBody, perTurn));
+            add(part, stood(PrimitiveFeature::makeCylinder(10, 20), {0, 20, 10}, up,
+                            BodyOperation::Cut, perTurn));
+            if (round) {
+                add(part, stood(PrimitiveFeature::makeCylinder(30, 10), {20, 40, 0}, up,
+                                BodyOperation::Join, perTurn));
+            } else {
+                add(part, stood(PrimitiveFeature::makeBox(100, 40, 10), {-50, 10, 0}, up,
+                                BodyOperation::Join, perTurn));
+            }
+            const double volume =
+                round ? rod + 9000.0 * kPi - 10.0 * lens : rod + 40000.0 - 10.0 * beside;
+            EXPECT_NEAR(massOf(exactPart(part)), volume, volume * 1e-9);
+            ASSERT_NE(part.solid(), nullptr);
+            EXPECT_LT(part.solid()->faceCount(), static_cast<std::size_t>(12 * perTurn));
+        }
+    }
+}
+
+// A cone, a pin and a ring joined, the ring touching the pin's end at one point of its rim.
+TEST(ExactBuild, ARimThatTouchesARing) {
+    for (const double perTurn : {16.0, 32.0, 100.0}) {
+        SCOPED_TRACE(perTurn);
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, stood(PrimitiveFeature::makeCone(3, 0, 4), {1, 3, 1}, {0, 0, 1},
+                        BodyOperation::NewBody, perTurn));
+        add(part, stood(PrimitiveFeature::makeCylinder(1, 1), {1, 4, 4}, {0, -1, 0},
+                        BodyOperation::Join, perTurn));
+        add(part, stood(PrimitiveFeature::makeTorus(5, 3), {2, 4, 4}, {0, 1, 0},
+                        BodyOperation::Join, perTurn));
+        const double volume = massOf(exactPart(part));
+        ASSERT_NE(part.solid(), nullptr);
+        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume, volume,
+                    volume * 40.0 / (perTurn * perTurn));
+        EXPECT_LT(part.solid()->faceCount(), static_cast<std::size_t>(perTurn * perTurn));
+    }
+}
+
+// A rod with a row of holes across it: the corners of each on lines along the rod with the others',
+// to within the edges' own fit, and its facets no more for that.
+TEST(ExactBuild, ARowOfHolesAcrossARod) {
+    struct Row {
+        double radius, pitch;
+        int count;
+    };
+    for (const Row& row : {Row{2.0, 5.0, 8}, Row{3.0, 9.0, 15}, Row{3.0, 10.0, 25}}) {
+        const double radius = row.radius;
+        const double pitch = row.pitch;
+        const int count = row.count;
+        SCOPED_TRACE(std::to_string(count) + " of radius " + std::to_string(radius));
+        const auto rod = [&](int holes) {
+            Document part;
+            part.setType(hz::doc::DocumentType::Part);
+            add(part, extrude(circle(0, 0, 10), pitch * holes, BodyOperation::NewBody));
+            auto drawn = std::make_shared<Sketch>(
+                hz::draft::SketchPlane(Vec3(0, -20, 0), Vec3(0, 1, 0), Vec3(1, 0, 0)));
+            const double way = drawn->plane().localToWorld(Vec2(0, 1)).z;
+            for (int i = 0; i < holes; ++i) {
+                drawn->addEntity(std::make_shared<hz::draft::DraftCircle>(
+                    Vec2(0, way * pitch * (i + 0.5)), radius));
+            }
+            auto cut = std::make_unique<ExtrudeFeature>(drawn, Vec3(0, 1, 0), 40.0);
+            cut->setOperation(BodyOperation::Cut);
+            add(part, std::move(cut));
+            const double volume = massOf(exactPart(part));
+            EXPECT_LT(part.solid()->faceCount(), static_cast<std::size_t>(220 * holes));
+            return volume;
+        };
+        const double one = rod(1);
+        EXPECT_NEAR(rod(count), one * count, one * count * 1e-7);
+    }
+}
+
+// A tool's face through the line in which a body touches itself: both the faces that touch there
+// cross it, in one line of the three.
+TEST(ExactBuild, AFaceThroughTheLineABodyTouchesItselfIn) {
+    constexpr BodyOperation kJoin = BodyOperation::Join;
+    constexpr BodyOperation kCut = BodyOperation::Cut;
+    const Vec3 up(0, 0, 1);
+    struct Shape {
+        std::function<std::unique_ptr<PrimitiveFeature>()> make;
+        Vec3 at, axis;
+        BodyOperation operation = BodyOperation::Join;
+    };
+    struct Case {
+        const char* what;
+        std::vector<Shape> body;
+        Shape tool;
+        double volume, tools, shared;  ///< of the body, the tool, and both; below 0 where not known
+    };
+    const auto box = [](double x, double y, double z) {
+        return [=] { return PrimitiveFeature::makeBox(x, y, z); };
+    };
+    const auto rod = [](double r, double h) {
+        return [=] { return PrimitiveFeature::makeCylinder(r, h); };
+    };
+    const auto ring = [](double r, double tube) {
+        return [=] { return PrimitiveFeature::makeTorus(r, tube); };
+    };
+    const double disc = kPi * 900.0;
+    const std::vector<Shape> rods = {{rod(30, 100), {0, 0, 0}, up}, {rod(30, 100), {60, 0, 0}, up}};
+    const double hoop = 40.0 * kPi * kPi + 90.0 * kPi;
+    const std::vector<Case> cases = {
+        {"a plate whose hole touches its side, halved through the hole",
+         {{box(100, 60, 30), {0, 0, 0}, up}, {rod(20, 60), {50, 20, -10}, up, kCut}},
+         {box(200, 100, 100), {50, -20, -20}, up},
+         180000.0 - 12000.0 * kPi,
+         2e6,
+         90000.0 - 6000.0 * kPi},
+        {"a tube bored to its side, halved through it",
+         {{rod(30, 100), {0, 0, 0}, up}, {rod(20, 120), {0, 10, -10}, up, kCut}},
+         {box(200, 100, 200), {0, -50, -50}, up},
+         disc * 100.0 - 40000.0 * kPi,
+         4e6,
+         disc * 50.0 - 20000.0 * kPi},
+        {"two rods side by side, halved through both",
+         rods,
+         {box(200, 100, 200), {-100, 0, -20}, up},
+         disc * 200.0,
+         4e6,
+         disc * 100.0},
+        {"two rods side by side, a web from their middle",
+         rods,
+         {box(60, 30, 50), {0, 0, 20}, up},
+         disc * 200.0,
+         90000.0,
+         disc * 25.0},
+        {"two rods side by side, a rod through the line they touch in",
+         rods,
+         {rod(45, 40), {30, 45, 30}, up},
+         disc * 200.0,
+         81000.0 * kPi,
+         -1.0},
+        {"a box and a rod that touches it, halved",
+         {{box(60, 60, 60), {0, 0, 0}, up}, {rod(20, 60), {80, 30, 0}, up}},
+         {box(200, 60, 100), {-10, -30, -10}, up},
+         216000.0 + 24000.0 * kPi,
+         1.2e6,
+         108000.0 + 12000.0 * kPi},
+        {"a pin in a ring's hole, halved where they touch",
+         {{ring(5, 2), {0, 0, 0}, up}, {rod(3, 10), {0, 0, -5}, up}},
+         {box(20, 20, 20), {-10, -10, 0}, up},
+         hoop,
+         8000.0,
+         0.5 * hoop},
+        {"a pin in a ring's hole, turned over, halved where they touch",
+         {{ring(5, 2), {0, 0, 0}, up}, {rod(3, 10), {0, 0, 5}, {0, 0, -1}}},
+         {box(20, 20, 20), {-10, -10, 0}, up},
+         hoop,
+         8000.0,
+         0.5 * hoop},
+        {"a bored rod, a pin on it, and a box flush with where they meet",
+         {{rod(30, 20), {30, 30, 40}, {0, 1, 0}},
+          {rod(30, 40), {20, 20, 30}, up, kCut},
+          {rod(10, 30), {10, 40, 40}, {0, -1, 0}}},
+         {box(10, 30, 40), {10, 20, 0}, up},
+         -1.0,
+         12000.0,
+         -1.0},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        const auto with = [&](std::optional<BodyOperation> operation) {
+            Document part;
+            part.setType(hz::doc::DocumentType::Part);
+            for (const Shape& shape : c.body) {
+                add(part, stood(shape.make(), shape.at, shape.axis, shape.operation));
+            }
+            if (operation) add(part, stood(c.tool.make(), c.tool.at, c.tool.axis, *operation));
+            SCOPED_TRACE(operation ? static_cast<int>(*operation) : -1);
+            return massOf(exactPart(part));
+        };
+        const double body = with(std::nullopt);
+        const double shared = with(BodyOperation::Intersect);
+        const double near = 1e-7 * (body + c.tools);
+        if (c.volume >= 0.0) {
+            EXPECT_NEAR(body, c.volume, near);
+        }
+        if (c.shared >= 0.0) {
+            EXPECT_NEAR(shared, c.shared, near);
+        }
+        EXPECT_NEAR(with(kCut), body - shared, near);
+        EXPECT_NEAR(with(kJoin), body + c.tools - shared, near);
+    }
+}
+
+// What a cylinder shares with the block it barely runs into: a sliver between two edges, both
+// nearer their chords than the display's tolerance.
+TEST(ExactBuild, ASliverBetweenTwoEdgesIsShown) {
+    for (const double by : {1e-2, 1e-4}) {
+        SCOPED_TRACE(by);
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, extrude(rectangle(0, 0, 10, 10), 10.0, BodyOperation::NewBody));
+        add(part, extrude(circle(13 - by, 5, 3), 10.0, BodyOperation::Intersect));
+        const double half = std::acos((3.0 - by) / 3.0);
+        const double volume = 10.0 * 9.0 * (half - std::sin(half) * std::cos(half));
+        EXPECT_NEAR(massOf(exactPart(part)), volume, 1e-9);
+        EXPECT_EQ(part.exactSolid()->faceCount(), 4u);
+        EXPECT_NE(part.exactMesh(), nullptr);
+    }
+}
+
+// A bore near a round rim leaves a wall thinner than the rim's chords are deep: the rim is cut
+// finer there, where the facets' own Boolean used to open a slit.
+TEST(ExactBuild, AWallThinnerThanItsFacetsIsKept) {
+    for (const double wall : {0.3, 0.03, 0.001}) {
+        for (const bool through : {false, true}) {
+            SCOPED_TRACE(std::to_string(wall) + (through ? ", through" : ", blind"));
+            Document part;
+            part.setType(hz::doc::DocumentType::Part);
+            add(part, extrude(circle(0, 0, 100), 10.0, BodyOperation::NewBody));
+            const double out = 100.0 - wall - 5.0;
+            auto bore = circle(out * 0.6, out * 0.8, 5);
+            bore->setPlane(
+                hz::draft::SketchPlane(Vec3(0, 0, through ? -1 : 5), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+            add(part, extrude(std::move(bore), 12.0, BodyOperation::Cut));
+            const double volume = kPi * (1e5 - 25.0 * (through ? 10.0 : 5.0));
+            EXPECT_NEAR(massOf(exactPart(part)), volume, volume * 1e-9);
+            EXPECT_NE(part.exactMesh(), nullptr);
+            // Round it whole: its facets, 32 to the turn, enclose 0.6% less; with a slit, the
+            // rim's would be what they were.
+            EXPECT_GT(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume,
+                      volume * 0.995);
+        }
+    }
+}
+
+namespace {
+
+/// A box whose exact form is sound, and whose facets cannot be made.
+class NoFacets : public hz::doc::ImportedBodyFeature {
+public:
+    explicit NoFacets(std::shared_ptr<const hz::topo::Solid> body)
+        : ImportedBodyFeature(std::move(body), "part.step") {}
+
+    std::unique_ptr<hz::topo::Solid> execute(std::unique_ptr<hz::topo::Solid> /*input*/,
+                                             std::string* reason) const override {
+        if (reason) *reason = "it has no facets";
+        return nullptr;
+    }
+};
+
+/// The exact form of a box from the origin, @p size each way, as an import has it.
+std::shared_ptr<const hz::topo::Solid> exactBox(double size) {
+    hz::doc::BuildContext context;
+    context.form = hz::doc::BuildContext::Form::Exact;
+    return PrimitiveFeature::makeBox(size, size, size)->executeWithExact(context, nullptr).exact;
+}
+
+}  // namespace
+
+// A part whose facets cannot be cut fails at the first feature whose own part's cannot, whichever
+// feature the build got to, and the part is as it was before it.
+TEST(ExactBuild, FacetsThatFailNameTheirFeature) {
+    for (const bool alsoFails : {false, true}) {
+        SCOPED_TRACE(alsoFails);
+        Document part;
+        plate(part);
+        const auto body = exactBox(5.0);
+        ASSERT_NE(body, nullptr);
+        auto bad = std::make_unique<NoFacets>(body);
+        ASSERT_NE(bad->exactBody(), nullptr);
+        add(part, std::move(bad));
+        auto beside = extrude(rectangle(60, 0, 70, 10), 5.0, BodyOperation::NewBody);
+        add(part, std::move(beside));
+        if (alsoFails) add(part, extrude(rectangle(-9, -9, 99, 99), 50.0, BodyOperation::Cut));
+        EXPECT_FALSE(part.rebuildModel());
+        EXPECT_EQ(part.failedFeatureIndex(), 1);
+        EXPECT_EQ(part.lastBuildMessage(), "Feature 'Imported' failed: it has no facets");
+        ASSERT_NE(part.solid(), nullptr);
+        EXPECT_NEAR(massOf(*part.solid()), 12000.0, 1e-6) << "the plate";
+        EXPECT_EQ(part.featureTree().build(), nullptr);
+    }
+}
+
+// Part 2's second reading: a sketch of two profiles makes two bodies, and each meets the part on
+// its own. They went into the Boolean as one, and where one was clear of the part the Join held it
+// twice.
+TEST(ExactBuild, EachProfileOfASketchIsABodyOfItsOwn) {
+    const auto two = [](double x0, double x1, double y0, double y1, double apart) {
+        auto sketch = rectangle(x0, y0, x1, y1);
+        const auto second = rectangle(x0 + apart, y0, x1 + apart, y1);
+        for (const auto& line : second->entities()) {
+            sketch->addEntity(line);
+        }
+        return sketch;
+    };
+    const auto at = [](std::shared_ptr<Sketch> sketch, double z) {
+        sketch->setPlane(hz::draft::SketchPlane(Vec3(0, 0, z), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+        return sketch;
+    };
+    const auto start = [](Document& part, std::shared_ptr<Sketch> sketch) {
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, extrude(std::move(sketch), 10.0, BodyOperation::NewBody));
+    };
+    Document oneClear;
+    start(oneClear, rectangle(0, 0, 10, 10));
+    add(oneClear, extrude(at(two(2, 8, 2, 8, 18), 5), 10.0, BodyOperation::Join));
+    EXPECT_NEAR(massOf(exactPart(oneClear)), 1000.0 + 180.0 + 360.0, 1e-6);
+    EXPECT_EQ(oneClear.exactSolid()->shellCount(), 2u);
+
+    Document onOne;
+    start(onOne, two(0, 10, 0, 10, 20));
+    add(onOne, extrude(at(rectangle(2, 2, 8, 8), 5), 10.0, BodyOperation::Join));
+    EXPECT_NEAR(massOf(exactPart(onOne)), 2000.0 + 180.0, 1e-6);
+    EXPECT_EQ(onOne.exactSolid()->shellCount(), 2u);
+
+    Document onEach;
+    start(onEach, two(0, 10, 0, 10, 20));
+    add(onEach, extrude(at(two(2, 8, 2, 8, 20), 5), 10.0, BodyOperation::Join));
+    EXPECT_NEAR(massOf(exactPart(onEach)), 2000.0 + 360.0, 1e-6);
+    EXPECT_EQ(onEach.exactSolid()->shellCount(), 2u);
+
+    // A bridge between the two, and a mirror image of what one of them carries.
+    Document bridged;
+    start(bridged, two(0, 10, 0, 10, 20));
+    add(bridged, extrude(at(rectangle(5, 4, 25, 6), 2), 3.0, BodyOperation::Join));
+    EXPECT_NEAR(massOf(exactPart(bridged)), 2000.0 + 10.0 * 2.0 * 3.0, 1e-6);
+    EXPECT_EQ(bridged.exactSolid()->shellCount(), 1u);
+}
+
+// The bodies of one import are joined and cut each on its own too, their facets the import's.
+TEST(ExactBuild, EachBodyOfAnImportIsABodyOfItsOwn) {
+    const auto first = exactBox(10.0);
+    ASSERT_NE(first, nullptr);
+    auto both = hz::model::Pattern::transformed(*first, hz::math::Mat4::identity());
+    hz::model::Pattern::append(*both, *first, hz::math::Mat4::translation(Vec3(20, 0, 0)));
+    int number = 0;
+    for (auto& face : both->faces()) {
+        face.topoId = hz::topo::TopologyID::make("import", "face:" + std::to_string(number++));
+    }
+    hz::model::nameEdgesLogically(*both);
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    add(part, std::make_unique<hz::doc::ImportedBodyFeature>(
+                  std::shared_ptr<const hz::topo::Solid>(std::move(both)), "part.step"));
+    add(part, extrude(rectangle(2, 2, 8, 8), 15.0, BodyOperation::Join));
+    EXPECT_NEAR(massOf(exactPart(part)), 2000.0 + 36.0 * 5.0, 1e-6);
+    EXPECT_EQ(part.exactSolid()->shellCount(), 2u);
+    add(part, extrude(rectangle(-1, 4, 31, 6), 4.0, BodyOperation::Cut));
+    EXPECT_NEAR(massOf(exactPart(part)), 2180.0 - 2.0 * 10.0 * 2.0 * 4.0, 1e-6);
+    EXPECT_EQ(part.exactSolid()->shellCount(), 2u);
+}
+
+namespace {
+
+/// A box that counts how often its facets are made.
+class CountsFacets : public hz::doc::ImportedBodyFeature {
+public:
+    CountsFacets(std::shared_ptr<const hz::topo::Solid> body, int& made)
+        : ImportedBodyFeature(std::move(body), "part.step"), m_made(made) {}
+
+    std::unique_ptr<hz::topo::Solid> execute(std::unique_ptr<hz::topo::Solid> input,
+                                             std::string* reason) const override {
+        ++m_made;
+        return ImportedBodyFeature::execute(std::move(input), reason);
+    }
+
+private:
+    int& m_made;
+};
+
+}  // namespace
+
+// A feature's own facets are made once for it and once for all its copies, however many there are:
+// they were made for each copy, all of them each time, and 196 posts took 22 s.
+TEST(ExactBuild, FacetsOfAFeatureAreNotMadeForEachCopy) {
+    const auto body = exactBox(5.0);
+    ASSERT_NE(body, nullptr);
+    for (const int copies : {2, 12, 60}) {
+        SCOPED_TRACE(copies);
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        int made = 0;
+        auto post = std::make_unique<CountsFacets>(body, made);
+        const std::string id = post->featureID();
+        add(part, std::move(post));
+        auto row = PatternFeature::makeLinear(Vec3(1, 0, 0), 10.0, copies);
+        row->setTargets({id});
+        add(part, std::move(row));
+        EXPECT_NEAR(massOf(exactPart(part)), copies * 125.0, 1e-6);
+        EXPECT_EQ(part.exactSolid()->shellCount(), static_cast<std::size_t>(copies));
+        EXPECT_LE(made, 2);
+    }
+}
+
+// A cancel stops an exact Boolean as it does one of the facets, and no part is left of the build.
+TEST(ExactBuild, ACancelStopsIt) {
+    class CancelsAsItIsBuilt : public ExtrudeFeature {
+    public:
+        CancelsAsItIsBuilt(std::shared_ptr<Sketch> sketch, hz::doc::BuildControl& control)
+            : ExtrudeFeature(std::move(sketch), Vec3(0, 0, 1), 20.0), m_control(control) {}
+        hz::doc::FeatureOutput executeWithExact(const hz::doc::BuildContext& context,
+                                                std::unique_ptr<hz::topo::Solid> input,
+                                                std::string* reason) const override {
+            auto out = ExtrudeFeature::executeWithExact(context, std::move(input), reason);
+            m_control.cancel = true;
+            return out;
+        }
+
+    private:
+        hz::doc::BuildControl& m_control;
+    };
+    Document part;
+    plate(part);
+    hz::doc::BuildControl control;
+    auto cut = std::make_unique<CancelsAsItIsBuilt>(circle(15, 12, 3), control);
+    cut->setOperation(BodyOperation::Cut);
+    add(part, std::move(cut));
+    add(part, extrude(circle(30, 12, 3), 20.0, BodyOperation::Cut));
+    const auto result = part.featureTree().buildWithDiagnostics(&control);
+    EXPECT_TRUE(result.cancelled);
+    EXPECT_EQ(result.solid, nullptr);
+    EXPECT_EQ(result.exact, nullptr);
+}
+
+// A build whose features are all exact runs no Boolean of facets.
+TEST(ExactBuild, NoBspRunsOnAnExactPart) {
+    Document part;
+    const std::string id = plate(part)->featureID();
+    add(part, HoleFeature::make(id + "/cap_top", Vec3(15, 12, 10), 6.0, 5.0));
+    add(part, extrude(circle(30, 15, 4), 25.0, BodyOperation::Join));
+    add(part, extrude(rectangle(-1, 20, 41, 31), 5.0, BodyOperation::Cut));
+    auto keep = extrude(rectangle(0, 0, 38, 30), 40.0, BodyOperation::Intersect);
+    add(part, std::move(keep));
+    const auto before = hz::model::BooleanOp::runs();
+    exactPart(part);
+    EXPECT_NE(part.featureTree().build(), nullptr);
+    EXPECT_FALSE(part.featureTree().buildBodies().empty());
+    EXPECT_EQ(hz::model::BooleanOp::runs(), before);
+}
+
+// Where two bodies overlap, a Boolean of each alone gives them faces of one name: one of the two
+// has the next piece's, and a name kept for the first still finds it.
+TEST(ExactBuild, BodiesCutApartHaveNamesOfTheirOwn) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    add(part, extrude(rectangle(0, 0, 10, 10), 10.0, BodyOperation::NewBody));
+    add(part, extrude(rectangle(5, 0, 15, 10), 10.0, BodyOperation::NewBody));
+    const std::string pocket =
+        add(part, extrude(rectangle(6, 2, 8, 4), 5.0, BodyOperation::Cut))->featureID();
+    const hz::topo::Solid& exact = exactPart(part);
+    std::set<std::string> floors;
+    for (const std::string& name : faceNames(exact)) {
+        if (name.rfind(pocket + "/cap_top", 0) == 0) floors.insert(name);
+    }
+    EXPECT_EQ(floors.size(), 2u);
+    std::set<std::string> edges;
+    for (const auto& edge : exact.edges()) {
+        EXPECT_TRUE(edges.insert(edge.topoId.tag()).second) << edge.topoId.tag();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Patterns, mirror and Combine Bodies
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// What @p part builds, in a row's @p count copies of its feature @p of, @p spacing apart along x.
+PatternFeature* repeat(Document& part, const std::string& of, double spacing, int count,
+                       std::vector<int> left = {}) {
+    auto pattern = PatternFeature::makeLinear(Vec3(1, 0, 0), spacing, count, std::move(left));
+    if (!of.empty()) pattern->setTargets({of});
+    return add(part, std::move(pattern));
+}
+
+/// The area a row of @p n circles of radius @p r, @p apart from one to the next, covers.
+double rowOfCircles(int n, double r, double apart) {
+    const double lens =
+        2 * r * r * std::acos(apart / (2 * r)) - apart / 2 * std::sqrt(4 * r * r - apart * apart);
+    return n * kPi * r * r - (n - 1) * lens;
+}
+
+/// The facets @p solid has of @p face by itself, not of a copy of it, by their part of the name.
+std::set<std::string> facetsOf(const hz::topo::Solid& solid, const std::string& face) {
+    std::set<std::string> numbers;
+    for (const std::string& name : faceNames(solid)) {
+        if (name.rfind(face + "/facet:", 0) != 0) continue;
+        const std::string number = name.substr(face.size());
+        if (number.find('/', 1) == std::string::npos) numbers.insert(number);
+    }
+    return numbers;
+}
+
+/// @p solid's volume by its facets.
+double facetedVolume(const hz::topo::Solid& solid) {
+    return hz::model::MassPropertiesCalculator::compute(solid).volume;
+}
+
+}  // namespace
+
+// A hundred holes: one cylinder each, named for its place in the grid, and the volume in closed
+// form. They are cut together: one at a time, every cut goes through all the plate has by then.
+TEST(ExactBuild, AGridOfHoles) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    const std::string id =
+        add(part, extrude(rectangle(0, 0, 200, 200), 10.0, BodyOperation::NewBody))->featureID();
+    auto hole = HoleFeature::make(id + "/cap_top", Vec3(10, 10, 10), 4.0, 5.0);
+    ASSERT_TRUE(hole->setParameter("extent", 1));
+    const std::string drill = add(part, std::move(hole))->featureID();
+    auto* pattern = repeat(part, drill, 20.0, 10);
+    ASSERT_TRUE(pattern->setSecondDirection(Vec3(0, 1, 0), 20.0, 10));
+    const auto runs = hz::model::BooleanOp::runs();
+    const auto began = std::chrono::steady_clock::now();
+    const hz::topo::Solid& exact = exactPart(part);
+    const std::chrono::duration<double> took = std::chrono::steady_clock::now() - began;
+    EXPECT_EQ(hz::model::BooleanOp::runs(), runs) << "a Boolean of facets";
+    EXPECT_EQ(exact.faceCount(), 106u);
+    EXPECT_EQ(exact.shellCount(), 1u);
+    const double volume = 400000.0 - 4000.0 * kPi;
+    EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+    // Instance 37 of the grid: column 7 of row 3.
+    const std::string copy = "/" + pattern->featureID() + ":37";
+    const hz::topo::Face* wall = hz::model::findFace(exact, drill + "/wall" + copy);
+    ASSERT_NE(wall, nullptr);
+    const auto* cylinder = dynamic_cast<const hz::geo::Cylinder*>(wall->exactSurface.get());
+    ASSERT_NE(cylinder, nullptr);
+    EXPECT_NEAR(cylinder->frame().origin.x, 150.0, 1e-9);
+    EXPECT_NEAR(cylinder->frame().origin.y, 70.0, 1e-9);
+    // Its facets are named as the hole's own are, and for the copy: as they always were.
+    const std::set<std::string> facets = faceNames(*part.solid());
+    const std::set<std::string> own = facetsOf(*part.solid(), drill + "/wall");
+    EXPECT_FALSE(own.empty());
+    for (const std::string& facet : own) {
+        EXPECT_EQ(facets.count(drill + "/wall" + facet + copy), 1u) << facet;
+    }
+#if HZ_TIME_LIMITS
+#ifdef NDEBUG
+    EXPECT_LT(took.count(), 5.0);
+#endif
+#endif
+}
+
+// Nine hundred holes, and four hundred plates that overlap: what each costs grows with how many
+// there are, not with how many pairs of them. (The bridging of a face's holes, the check that they
+// do not cross, and joining the plates one by one, took 45 s and 29 s of it.)
+TEST(ExactBuild, ManyCopies) {
+    struct Case {
+        const char* what;
+        double apart;
+        int across;
+        std::size_t faces;
+        double volume;
+    };
+    constexpr double kSide = 30 * 6.0 + 2.0;
+    for (const Case& c : {Case{"holes", 6.0, 30, 906, 5.0 * (kSide * kSide - 900 * 4.0 * kPi)},
+                          Case{"plates", 3.0, 20, 406, 3.0 * (61.0 * 61.0 - 400 * kPi * 0.25)}}) {
+        SCOPED_TRACE(c.what);
+        const bool holes = c.across == 30;
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, extrude(rectangle(0, 0, holes ? kSide : 4.0, holes ? kSide : 4.0),
+                          holes ? 5.0 : 3.0, BodyOperation::NewBody));
+        auto drill = extrude(holes ? circle(4, 4, 2) : circle(2, 2, 0.5), 5.0, BodyOperation::Cut);
+        ASSERT_TRUE(drill->setParameter("segments", 16));
+        const std::string id = add(part, std::move(drill))->featureID();
+        auto* pattern = repeat(part, holes ? id : std::string(), c.apart, c.across);
+        ASSERT_TRUE(pattern->setSecondDirection(Vec3(0, 1, 0), c.apart, c.across));
+        const auto began = std::chrono::steady_clock::now();
+        const hz::topo::Solid& exact = exactPart(part);
+        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - began;
+        EXPECT_EQ(exact.shellCount(), 1u);
+        EXPECT_EQ(exact.faceCount(), c.faces);
+        EXPECT_NEAR(massOf(exact), c.volume, c.volume * 1e-9);
+#if HZ_TIME_LIMITS
+#ifdef NDEBUG
+        EXPECT_LT(took.count(), 15.0);
+#endif
+#endif
+    }
+}
+
+// Bodies a cut leaves clear of one another, though the box of each holds some of the other: what
+// joins or cuts both meets them as one part.
+TEST(ExactBuild, BodiesClearOfOneAnotherWhoseBoxesMeet) {
+    Document part;
+    plate(part);
+    // A channel from corner to corner leaves two triangles.
+    const std::vector<Vec2> channel{{-1, -1}, {3, -1}, {41, 27.5}, {41, 31}, {37, 31}, {-1, 2.5}};
+    add(part, extrude(polygon(channel), 10.0, BodyOperation::Cut));
+    ASSERT_EQ(exactPart(part).shellCount(), 2u);
+    const double halves = massOf(*part.exactSolid());
+    add(part, extrude(circle(20, 15, 6), 10.0, BodyOperation::Join));
+    EXPECT_EQ(exactPart(part).shellCount(), 1u);
+    const double joined = massOf(*part.exactSolid());
+    EXPECT_GT(joined, halves);
+    EXPECT_LT(joined, halves + 360.0 * kPi);
+    // Down the middle, both ways: four corners, and nothing of the round.
+    add(part, extrude(rectangle(13, -1, 27, 31), 10.0, BodyOperation::Cut));
+    EXPECT_EQ(exactPart(part).shellCount(), 4u);
+    add(part, extrude(rectangle(0, 0, 40, 30), 10.0, BodyOperation::Join));
+    const hz::topo::Solid& whole = exactPart(part);
+    EXPECT_EQ(whole.shellCount(), 1u);
+    EXPECT_EQ(whole.faceCount(), 6u);
+    EXPECT_NEAR(massOf(whole), 12000.0, 1e-5);
+}
+
+// Holes that run into one another make a slot with a scalloped wall, whether each reaches only the
+// next or several on.
+TEST(ExactBuild, OverlappingHolesInARow) {
+    for (const double apart : {4.0, 2.5, 1.0}) {
+        SCOPED_TRACE(apart);
+        Document part;
+        plate(part);
+        const std::string drill =
+            add(part, extrude(circle(4, 15, 3), 10.0, BodyOperation::Cut))->featureID();
+        repeat(part, drill, apart, 9);
+        const hz::topo::Solid& exact = exactPart(part);
+        const double volume = 12000.0 - 10.0 * rowOfCircles(9, 3.0, apart);
+        EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+        // The first and the last are one wall each, the others two.
+        EXPECT_EQ(exact.faceCount(), 6u + 2u + 2u * 7u);
+    }
+}
+
+TEST(ExactBuild, ABoltCircleOnAFlange) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    const std::string id =
+        add(part, extrude(circle(0, 0, 50), 10.0, BodyOperation::NewBody))->featureID();
+    add(part, extrude(circle(0, 0, 15), 10.0, BodyOperation::Cut));
+    auto hole = HoleFeature::make(id + "/cap_top", Vec3(35, 0, 10), 8.0, 5.0);
+    ASSERT_TRUE(hole->setParameter("extent", 1));
+    ASSERT_TRUE(hole->setParameter("type", 1));
+    ASSERT_TRUE(hole->setParameter("boreDiameter", 14.0));
+    ASSERT_TRUE(hole->setParameter("boreDepth", 4.0));
+    const std::string drill = add(part, std::move(hole))->featureID();
+    auto bolts = PatternFeature::makeCircular(Vec3(), Vec3(0, 0, 1), kPi / 3, 6);
+    bolts->setTargets({drill});
+    add(part, std::move(bolts));
+    const hz::topo::Solid& exact = exactPart(part);
+    EXPECT_EQ(exact.faceCount(), 3u + 1u + 6u * 3u);
+    const double volume =
+        kPi * ((2500.0 - 225.0) * 10.0 - 6.0 * (16.0 * 10.0 + (49.0 - 16.0) * 4.0));
+    EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+}
+
+TEST(ExactBuild, AGridWithInstancesLeftOut) {
+    Document part;
+    plate(part);
+    const std::string drill =
+        add(part, extrude(circle(4, 4, 1.5), 10.0, BodyOperation::Cut))->featureID();
+    // Five by four, less the second, the last of the first row, and one inside.
+    auto* pattern = repeat(part, drill, 8.0, 5, {1, 4, 12});
+    ASSERT_TRUE(pattern->setSecondDirection(Vec3(0, 1, 0), 7.0, 4));
+    const hz::topo::Solid& exact = exactPart(part);
+    EXPECT_EQ(exact.faceCount(), 6u + 17u);
+    const double volume = 12000.0 - 17.0 * kPi * 2.25 * 10.0;
+    EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+    const std::string of = "/" + pattern->featureID() + ":";
+    std::set<int> there;
+    for (const std::string& name : faceNames(exact)) {
+        const std::size_t at = name.find(of);
+        if (at != std::string::npos) there.insert(std::stoi(name.substr(at + of.size())));
+    }
+    std::set<int> meant;
+    for (int k = 1; k < 20; ++k) {
+        if (k != 1 && k != 4 && k != 12) meant.insert(k);
+    }
+    EXPECT_EQ(there, meant);
+}
+
+// What each operation repeated gives: copies joined where they reach the part and bodies of their
+// own where they do not, one more body each for a new body, and what all have in common.
+TEST(ExactBuild, CopiesCombineAsTheirFeatureDoes) {
+    const double post = kPi * 4.0 * 20.0;
+    {
+        // Posts from the plate's foot up: the last two stand clear of it, one across its edge.
+        Document part;
+        plate(part);
+        const std::string id =
+            add(part, extrude(circle(10, 15, 2), 20.0, BodyOperation::Join))->featureID();
+        repeat(part, id, 10.0, 6);
+        const hz::topo::Solid& exact = exactPart(part);
+        EXPECT_EQ(exact.shellCount(), 3u);
+        const double volume = 12000.0 + 3 * post / 2 + (post - post / 4) + 2 * post;
+        EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+    }
+    {
+        Document part;
+        plate(part);
+        const std::string id =
+            add(part, extrude(circle(10, 15, 2), 20.0, BodyOperation::NewBody))->featureID();
+        repeat(part, id, 10.0, 4);
+        const hz::topo::Solid& exact = exactPart(part);
+        EXPECT_EQ(exact.shellCount(), 5u);
+        EXPECT_NEAR(massOf(exact), 12000.0 + 4 * post, 12000.0 * 1e-9);
+    }
+    {
+        // Each copy keeps what it has in common with what the last left.
+        Document part;
+        plate(part);
+        const std::string id =
+            add(part, extrude(rectangle(0, 5, 20, 25), 20.0, BodyOperation::Intersect))
+                ->featureID();
+        repeat(part, id, 5.0, 3);
+        const hz::topo::Solid& exact = exactPart(part);
+        EXPECT_NEAR(massOf(exact), 10.0 * 20.0 * 10.0, 2000.0 * 1e-9);
+    }
+    {
+        // Cuts that miss the part leave it as it is.
+        Document part;
+        plate(part);
+        const std::string id =
+            add(part, extrude(circle(10, 15, 2), 10.0, BodyOperation::Cut))->featureID();
+        repeat(part, id, 25.0, 40);
+        const hz::topo::Solid& exact = exactPart(part);
+        EXPECT_NEAR(massOf(exact), 12000.0 - 2 * post / 2, 12000.0 * 1e-9);
+    }
+}
+
+// A pattern of the whole part: bodies of their own where they are clear of one another, one where
+// they meet, and each copy's facets the part's own, moved.
+TEST(ExactBuild, ThePartRepeated) {
+    for (const double apart : {50.0, 40.0, 30.0}) {
+        SCOPED_TRACE(apart);
+        Document part;
+        const std::string id = plate(part)->featureID();
+        auto hole = HoleFeature::make(id + "/cap_top", Vec3(20, 15, 10), 6.0, 5.0);
+        ASSERT_TRUE(hole->setParameter("extent", 1));
+        const std::string drill = add(part, std::move(hole))->featureID();
+        const double facetsOfOne = facetedVolume(*[&] {
+            exactPart(part);
+            return part.solid();
+        }());
+        add(part, PatternFeature::makeLinear(Vec3(1, 0, 0), apart, 3));
+        const hz::topo::Solid& exact = exactPart(part);
+        const double bored = kPi * 9.0 * 10.0;
+        const double one = 12000.0 - bored;
+        const std::string wall = drill + "/wall";
+        if (apart == 50.0) {
+            EXPECT_EQ(exact.shellCount(), 3u);
+            EXPECT_EQ(exact.faceCount(), 21u);
+            EXPECT_NEAR(massOf(exact), 3 * one, 3 * one * 1e-9);
+            EXPECT_NEAR(facetedVolume(*part.solid()), 3 * facetsOfOne, 3 * facetsOfOne * 1e-12);
+        } else {
+            // End to end, or a quarter over one another and clear of the holes: one plate.
+            EXPECT_EQ(exact.shellCount(), 1u);
+            EXPECT_EQ(exact.faceCount(), 9u);
+            const double volume = 300.0 * (40.0 + 2 * apart) - 3 * bored;
+            EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+        }
+        const std::set<std::string> facets = faceNames(*part.solid());
+        const std::set<std::string> own = facetsOf(*part.solid(), wall);
+        EXPECT_FALSE(own.empty());
+        for (const char* copy : {"/pattern:1", "/pattern:2"}) {
+            EXPECT_NE(hz::model::findFace(exact, wall + copy), nullptr) << copy;
+            for (const std::string& facet : own) {
+                EXPECT_EQ(facets.count(wall + facet + copy), 1u) << facet << copy;
+            }
+        }
+    }
+}
+
+// Without its first, and with bodies of which some are what a Boolean left and others are not.
+TEST(ExactBuild, SeveralBodiesRepeated) {
+    Document part;
+    plate(part);
+    add(part, extrude(circle(20, 15, 5), 20.0, BodyOperation::Cut));
+    add(part, extrude(circle(20, 15, 3), 25.0, BodyOperation::NewBody));
+    add(part, PatternFeature::makeLinear(Vec3(0, 1, 0), 35.0, 3, {0}));
+    const hz::topo::Solid& exact = exactPart(part);
+    EXPECT_EQ(exact.shellCount(), 4u);
+    const double volume = 2 * (12000.0 - 250.0 * kPi + 225.0 * kPi);
+    EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+    for (const std::string& name : faceNames(exact)) {
+        EXPECT_NE(name.find("/pattern:"), std::string::npos) << name;
+    }
+    // A cut through all of them: each body on its own, and their facets named for the copies.
+    add(part, extrude(rectangle(18, -100, 22, 200), 3.0, BodyOperation::Cut));
+    EXPECT_NEAR(massOf(exactPart(part)), volume - 2 * 3.0 * (4.0 * 30.0), volume * 0.02);
+}
+
+// Repeated along x, then along y: the second's copy of the first body would go by the name of the
+// first's. Each face and edge has a name of its own, and its facets go by it.
+TEST(ExactBuild, ThePartRepeatedTwice) {
+    for (const double apart : {50.0, 38.0}) {
+        SCOPED_TRACE(apart);
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, extrude(circle(0, 0, 20), 5.0, BodyOperation::NewBody));
+        add(part, PatternFeature::makeLinear(Vec3(1, 0, 0), apart, 2));
+        add(part, PatternFeature::makeLinear(Vec3(0, 1, 0), apart, 2));
+        const hz::topo::Solid& exact = exactPart(part);
+        EXPECT_EQ(exact.shellCount(), apart == 50.0 ? 4u : 1u);
+        std::set<std::string> edges;
+        for (const auto& edge : exact.edges()) {
+            EXPECT_TRUE(edges.insert(edge.topoId.tag()).second) << edge.topoId.tag();
+        }
+        std::set<std::string> chords;
+        for (const auto& edge : part.solid()->edges()) {
+            const std::string whole = hz::model::logicalEdge(edge.topoId.tag());
+            if (whole.find("/seam:") == std::string::npos) chords.insert(whole);
+        }
+        for (const std::string& edge : edges) {
+            if (edge.find("/seam:") == std::string::npos) {
+                EXPECT_EQ(chords.count(edge), 1u) << edge;
+            }
+        }
+        std::set<std::string> facets;
+        for (const auto& face : part.solid()->faces()) {
+            EXPECT_TRUE(facets.insert(face.topoId.tag()).second) << face.topoId.tag();
+        }
+    }
+}
+
+// Copies where the original is, or where another copy is, are the one body; and a pattern with
+// every instance left out says so.
+TEST(ExactBuild, CopiesInOnePlace) {
+    Document part;
+    plate(part);
+    const std::string cut =
+        add(part, extrude(circle(10, 15, 3), 10.0, BodyOperation::Cut))->featureID();
+    auto round = PatternFeature::makeCircular(Vec3(20, 15, 0), Vec3(0, 0, 1), kPi / 2, 9);
+    round->setTargets({cut});
+    add(part, std::move(round));
+    add(part, PatternFeature::makeLinear(Vec3(1, 0, 0), 0.0, 1000));
+    const hz::topo::Solid& exact = exactPart(part);
+    EXPECT_EQ(exact.faceCount(), 10u);
+    EXPECT_EQ(exact.shellCount(), 1u);
+    const double volume = 12000.0 - 4 * 90.0 * kPi;
+    EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+
+    add(part, PatternFeature::makeLinear(Vec3(1, 0, 0), 50.0, 2, {0, 1}));
+    EXPECT_FALSE(part.rebuildModel());
+    EXPECT_NE(part.lastBuildMessage().find("every instance of it is left out"), std::string::npos)
+        << part.lastBuildMessage();
+    ASSERT_NE(part.exactSolid(), nullptr);
+}
+
+// Half a part mirrored in the face it was cut at is one body: no edge is left at the plane, and
+// the faces either side of it, flat and round, are one.
+TEST(ExactBuild, AMirroredHalfIsOnePart) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    const auto* half = add(part, extrude(rectangle(0, 0, 30, 20), 8.0, BodyOperation::NewBody));
+    add(part, extrude(circle(20, 10, 4), 8.0, BodyOperation::Cut));
+    // Half a boss, on the plane.
+    auto boss = std::make_shared<Sketch>();
+    boss->addEntity(std::make_shared<hz::draft::DraftArc>(Vec2(0, 10), 6.0, -kPi / 2, kPi / 2));
+    boss->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(0, 16), Vec2(0, 4)));
+    add(part, extrude(boss, 15.0, BodyOperation::Join));
+    std::string side;
+    for (const auto& face : exactPart(part).faces()) {
+        const auto* plane = dynamic_cast<const hz::geo::Plane*>(face.exactSurface.get());
+        if (plane && std::abs(plane->frame().origin.x) < 1e-9 &&
+            std::abs(plane->frame().z.x) > 0.5) {
+            side = face.topoId.tag();
+        }
+    }
+    ASSERT_NE(side, "");
+    auto mirror = MirrorFeature::make(Vec3(), Vec3(1, 0, 0));
+    ASSERT_TRUE(mirror->setReference("planeFace", side));
+    const std::string image = "/" + add(part, std::move(mirror))->featureID() + ":1";
+    const hz::topo::Solid& exact = exactPart(part);
+    EXPECT_EQ(exact.shellCount(), 1u);
+    // The plate's six, two holes, and the boss's side and top.
+    EXPECT_EQ(exact.faceCount(), 10u);
+    const double volume = 60.0 * 20.0 * 8.0 - 2 * kPi * 16.0 * 8.0 + kPi * 36.0 * 7.0;
+    EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+    for (const auto& edge : exact.edges()) {
+        const Vec3 a = edge.halfEdge->origin->point;
+        const Vec3 b = edge.halfEdge->twin->origin->point;
+        const bool seam = edge.halfEdge->face == edge.halfEdge->twin->face;
+        EXPECT_TRUE(seam || std::abs(a.x) > 1e-9 || std::abs(b.x) > 1e-9 || (a - b).length() < 1e-9)
+            << edge.topoId.tag();
+    }
+    // The plate's top goes by its own name and by its image's.
+    const std::string top = half->featureID() + "/cap_top";
+    ASSERT_NE(hz::model::findFace(exact, top), nullptr);
+    EXPECT_EQ(hz::model::findFace(exact, top), hz::model::findFace(exact, top + image));
+}
+
+// A drilled cone and a ring, mirrored clear of themselves: each image is valid and the right way
+// out, and measures as what it is the image of.
+TEST(ExactBuild, MirroredCurvedFaces) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    add(part,
+        revolve(outline({{0, 0}, {8, 0}, {3, 12}, {0, 12}}), 2 * kPi, BodyOperation::NewBody));
+    auto across = extrude(circle(0, 5, 2), 30.0, BodyOperation::Cut);
+    across->sketch()->setPlane(
+        hz::draft::SketchPlane(Vec3(0, 0, -15), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+    add(part, std::move(across));
+    add(part, revolve(circle(14, 3, 2), 2 * kPi, BodyOperation::NewBody));
+    const double volume = massOf(exactPart(part));
+    const std::size_t faces = part.exactSolid()->faceCount();
+    const double ring = 2 * kPi * 14.0 * kPi * 4.0;
+    EXPECT_GT(volume, ring);
+    // In a slanted plane, well off.
+    add(part, MirrorFeature::make(Vec3(40, 10, 0), Vec3(2, 1, 0.5)));
+    const hz::topo::Solid& exact = exactPart(part);
+    EXPECT_EQ(exact.shellCount(), 4u);
+    EXPECT_EQ(exact.faceCount(), 2 * faces);
+    EXPECT_NEAR(massOf(exact), 2 * volume, 2 * volume * 1e-9);
+}
+
+TEST(ExactBuild, AMirroredFeature) {
+    Document part;
+    const std::string id = plate(part)->featureID();
+    const std::string drill =
+        add(part, HoleFeature::make(id + "/cap_top", Vec3(8, 12, 10), 6.0, 5.0))->featureID();
+    const std::string boss =
+        add(part, extrude(circle(8, 24, 3), 16.0, BodyOperation::Join))->featureID();
+    auto mirror = MirrorFeature::make(Vec3(20, 0, 0), Vec3(1, 0, 0));
+    mirror->setTargets({drill, boss});
+    const std::string image = "/" + add(part, std::move(mirror))->featureID() + ":1";
+    const hz::topo::Solid& exact = exactPart(part);
+    EXPECT_EQ(exact.shellCount(), 1u);
+    const double point = kPi * 9.0 * (3.0 / std::tan(59.0 * kPi / 180.0)) / 3.0;
+    const double volume = 12000.0 + 2 * (kPi * 9.0 * 6.0 - kPi * 9.0 * 5.0 - point);
+    EXPECT_NEAR(massOf(exact), volume, volume * 1e-9);
+    EXPECT_NE(hz::model::findFace(exact, drill + "/wall" + image), nullptr);
+}
+
+TEST(ExactBuild, CombineBodies) {
+    const auto three = [](Document& part, hz::model::BooleanType type) {
+        plate(part);
+        add(part, extrude(circle(10, 15, 5), 20.0, BodyOperation::NewBody));
+        add(part, extrude(circle(12, 15, 4), 30.0, BodyOperation::NewBody));
+        add(part, std::make_unique<hz::doc::BooleanFeature>(type));
+        return massOf(exactPart(part));
+    };
+    // The third's section less the second's, and the two together.
+    const double inBoth = 2.0 * 0.0 + [] {
+        const double d = 2, r = 5, s = 4;
+        const double a = std::acos((d * d + r * r - s * s) / (2 * d * r));
+        const double b = std::acos((d * d + s * s - r * r) / (2 * d * s));
+        return r * r * (a - std::sin(2 * a) / 2) + s * s * (b - std::sin(2 * b) / 2);
+    }();
+    const double both = kPi * 41.0 - inBoth;
+    {
+        Document part;
+        const double volume = 12000.0 + 10.0 * both + 10.0 * kPi * 16.0;
+        EXPECT_NEAR(three(part, hz::model::BooleanType::Union), volume, volume * 1e-9);
+        EXPECT_EQ(part.exactSolid()->shellCount(), 1u);
+        const auto bodies = part.featureTree().buildBodies();
+        ASSERT_EQ(bodies.size(), 1u);
+        EXPECT_EQ(bodies.front()->faceCount(), part.solid()->faceCount());
+    }
+    {
+        Document part;
+        const double volume = 12000.0 - 10.0 * both;
+        EXPECT_NEAR(three(part, hz::model::BooleanType::Subtract), volume, volume * 1e-9);
+    }
+    {
+        Document part;
+        const double volume = 10.0 * inBoth;
+        EXPECT_NEAR(three(part, hz::model::BooleanType::Intersect), volume, volume * 1e-9);
+    }
+}
+
+// A body that a cut has left in pieces is one body still to Combine Bodies. The shells of the part
+// were its bodies: "the first less the others" was then one piece of the first, whichever came
+// first, and its other pieces were gone, and what a new body has in common with it was nothing.
+TEST(ExactBuild, ABodyInPiecesIsStillOneToCombine) {
+    const auto slotted = [](Document& part) {
+        plate(part);
+        add(part, extrude(rectangle(10, -1, 14, 31), 10.0, BodyOperation::Cut));
+    };
+    struct Case {
+        hz::model::BooleanType type;
+        double volume;
+        std::size_t shells;
+    };
+    for (const Case& c : {Case{hz::model::BooleanType::Union, 10800.0, 2},
+                          Case{hz::model::BooleanType::Subtract, 9800.0, 2},
+                          Case{hz::model::BooleanType::Intersect, 1000.0, 1}}) {
+        SCOPED_TRACE(static_cast<int>(c.type));
+        Document part;
+        slotted(part);
+        EXPECT_EQ(exactPart(part).shellCount(), 2u);
+        EXPECT_EQ(part.bodyCount(), 1u) << "one, in two pieces";
+        add(part, extrude(rectangle(20, 10, 30, 20), 10.0, BodyOperation::NewBody));
+        EXPECT_EQ(exactPart(part).shellCount(), 3u);
+        EXPECT_EQ(part.bodyCount(), 2u);
+        add(part, std::make_unique<hz::doc::BooleanFeature>(c.type));
+        const hz::topo::Solid& exact = exactPart(part);
+        EXPECT_NEAR(massOf(exact), c.volume, 1e-6);
+        EXPECT_EQ(exact.shellCount(), c.shells);
+        EXPECT_EQ(part.bodyCount(), 1u);
+        double listed = 0.0;
+        for (const auto& body : part.featureTree().buildBodies()) listed += massOf(*body);
+        EXPECT_NEAR(listed, c.volume, 1e-6);
+    }
+    {
+        SCOPED_TRACE("alone, it is left as it is");
+        Document part;
+        slotted(part);
+        add(part, std::make_unique<hz::doc::BooleanFeature>(hz::model::BooleanType::Subtract));
+        EXPECT_NEAR(massOf(exactPart(part)), 10800.0, 1e-6);
+    }
+    {
+        SCOPED_TRACE("cut from a body begun before it");
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, extrude(rectangle(5, 10, 20, 20), 20.0, BodyOperation::NewBody));
+        add(part, extrude(rectangle(0, 0, 40, 30), 10.0, BodyOperation::NewBody));
+        // Two slots that miss the first body, and leave the second in three pieces.
+        add(part, extrude(rectangle(-1, 1, 41, 2), 10.0, BodyOperation::Cut));
+        add(part, extrude(rectangle(-1, 28, 41, 29), 10.0, BodyOperation::Cut));
+        EXPECT_EQ(exactPart(part).shellCount(), 4u);
+        EXPECT_EQ(part.bodyCount(), 2u);
+        add(part, std::make_unique<hz::doc::BooleanFeature>(hz::model::BooleanType::Subtract));
+        EXPECT_NEAR(massOf(exactPart(part)), 1500.0, 1e-6);
+    }
+    {
+        SCOPED_TRACE("pieces that touch along a line, one body when the cut was on facets");
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, extrude(rectangle(0, 0, 40, 30), 20.0, BodyOperation::NewBody));
+        auto rod = PrimitiveFeature::makeCylinder(8, 60);
+        ASSERT_TRUE(rod->setVector("basePoint", Vec3(-5, 7.5, 8)));
+        ASSERT_TRUE(rod->setVector("axisDirection", Vec3(1, 0, 0)));
+        rod->setOperation(BodyOperation::Cut);
+        add(part, std::move(rod));
+        const double left = massOf(exactPart(part));
+        EXPECT_EQ(part.exactSolid()->shellCount(), 2u);
+        add(part, extrude(rectangle(10, 20, 20, 40), 20.0, BodyOperation::NewBody));
+        add(part, std::make_unique<hz::doc::BooleanFeature>(hz::model::BooleanType::Subtract));
+        EXPECT_NEAR(massOf(exactPart(part)), left - 2000.0, 1e-6);
+    }
+}
+
+// Which body a piece is of, whatever has been done to it since.
+TEST(ExactBuild, PiecesKeepTheirBody) {
+    const auto bodies = [](Document& part) {
+        exactPart(part);
+        return part.bodyCount();
+    };
+    {
+        SCOPED_TRACE("joined to another body, a piece is of the one begun first");
+        Document part;
+        plate(part);
+        add(part, extrude(rectangle(10, -1, 14, 31), 10.0, BodyOperation::Cut));
+        add(part, extrude(rectangle(50, 0, 60, 30), 10.0, BodyOperation::NewBody));
+        EXPECT_EQ(bodies(part), 2u);
+        add(part, extrude(rectangle(35, 10, 55, 20), 10.0, BodyOperation::Join));
+        EXPECT_EQ(bodies(part), 1u);
+        EXPECT_EQ(part.exactSolid()->shellCount(), 2u);
+        add(part, extrude(rectangle(70, 0, 80, 30), 10.0, BodyOperation::Join));
+        EXPECT_EQ(bodies(part), 2u) << "joined to nothing, a body of its own";
+    }
+    {
+        SCOPED_TRACE("copies of a part are bodies as many as it has");
+        Document part;
+        plate(part);
+        add(part, extrude(rectangle(10, -1, 14, 31), 10.0, BodyOperation::Cut));
+        add(part, PatternFeature::makeLinear(Vec3(1, 0, 0), 50.0, 3));
+        EXPECT_EQ(bodies(part), 3u);
+        EXPECT_EQ(part.exactSolid()->shellCount(), 6u);
+        add(part, std::make_unique<hz::doc::BooleanFeature>(hz::model::BooleanType::Subtract));
+        EXPECT_NEAR(massOf(exactPart(part)), 10800.0, 1e-6);
+    }
+    {
+        SCOPED_TRACE("a piece all inside what is joined to it");
+        Document part;
+        plate(part);
+        add(part, extrude(rectangle(10, -1, 14, 31), 10.0, BodyOperation::Cut));
+        add(part, extrude(rectangle(50, 0, 60, 30), 10.0, BodyOperation::NewBody));
+        add(part, extrude(rectangle(-5, -5, 12, 35), 15.0, BodyOperation::Join));
+        EXPECT_EQ(bodies(part), 2u);
+        EXPECT_EQ(part.exactSolid()->shellCount(), 3u);
+        // And two at once, of two bodies.
+        auto two = rectangle(13, -5, 45, 35);
+        const auto other = rectangle(48, -5, 65, 35);
+        for (const auto& line : other->entities()) two->addEntity(line);
+        add(part, extrude(two, 15.0, BodyOperation::Join));
+        EXPECT_EQ(bodies(part), 2u);
+        EXPECT_EQ(part.exactSolid()->shellCount(), 3u);
+    }
+    {
+        SCOPED_TRACE("nothing left of its skin");
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        // One in the notch of the other, and what each has in common with a rod inside it.
+        add(part, extrude(polygon({{0, 0}, {40, 0}, {40, 10}, {10, 10}, {10, 40}, {0, 40}}), 10.0,
+                          BodyOperation::NewBody));
+        add(part, extrude(rectangle(12, 12, 40, 40), 10.0, BodyOperation::NewBody));
+        auto rods = circle(5, 30, 2);
+        rods->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(30, 30), 2.0));
+        const auto up = std::make_shared<Sketch>(
+            hz::draft::SketchPlane(Vec3(0, 0, 2), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+        for (const auto& round : rods->entities()) up->addEntity(round);
+        add(part, extrude(up, 6.0, BodyOperation::Intersect));
+        EXPECT_EQ(bodies(part), 2u);
+        EXPECT_NEAR(massOf(*part.exactSolid()), 2 * kPi * 4.0 * 6.0, 1e-6);
+    }
+}
+
+// Which of the bodies would not combine, by its number, and why; the part before it stays.
+TEST(ExactBuild, CombineSaysWhichBodyFailed) {
+    Document part;
+    plate(part);
+    add(part, extrude(circle(10, 15, 5), 20.0, BodyOperation::NewBody));
+    add(part, extrude(circle(100, 15, 5), 20.0, BodyOperation::NewBody));
+    add(part, std::make_unique<hz::doc::BooleanFeature>(hz::model::BooleanType::Intersect));
+    EXPECT_FALSE(part.rebuildModel());
+    EXPECT_NE(part.lastBuildMessage().find("combining body 3 failed: the bodies do not overlap"),
+              std::string::npos)
+        << part.lastBuildMessage();
+    ASSERT_NE(part.exactSolid(), nullptr);
+    EXPECT_EQ(part.exactSolid()->shellCount(), 3u);
+    // The list of bodies has none left, rather than what the others made without it.
+    EXPECT_TRUE(part.featureTree().buildBodies().empty());
+}
+
+// A pattern that fails at its second feature, its first already repeated, leaves the part as it
+// was before the pattern.
+TEST(ExactBuild, APatternThatFailsLeavesThePartAsItWas) {
+    Document part;
+    plate(part);
+    const std::string cut =
+        add(part, extrude(circle(5, 15, 3), 10.0, BodyOperation::Cut))->featureID();
+    const double volume = massOf(exactPart(part));
+    auto* pattern = repeat(part, cut, 10.0, 3);
+    pattern->setTargets({cut, "not_there"});
+    EXPECT_FALSE(part.rebuildModel());
+    EXPECT_NE(part.lastBuildMessage().find("the feature to repeat (not_there) is not before the "
+                                           "pattern, or is suppressed"),
+              std::string::npos)
+        << part.lastBuildMessage();
+    ASSERT_NE(part.exactSolid(), nullptr);
+    EXPECT_NEAR(massOf(*part.exactSolid()), volume, volume * 1e-12);
+    EXPECT_EQ(part.exactSolid()->faceCount(), 7u);
+}
+
+// Holes and posts that touch the next in a row, or in a grid: each two share one line, where both
+// have the seam their own facets begin at. Four in a row or more were refused.
+TEST(ExactBuild, RowsAndGridsThatTouch) {
+    const double each = kPi * 4.0;
+    for (const auto& [across, up] :
+         std::vector<std::pair<int, int>>{{2, 1}, {4, 1}, {8, 1}, {4, 4}}) {
+        for (const bool holes : {true, false}) {
+            SCOPED_TRACE(std::to_string(across) + " by " + std::to_string(up) +
+                         (holes ? " holes" : " posts"));
+            Document part;
+            part.setType(hz::doc::DocumentType::Part);
+            if (holes) {
+                add(part,
+                    extrude(rectangle(-4, -4, 4 * across, 4 * up), 10.0, BodyOperation::NewBody));
+            }
+            for (int j = 0; j < up; ++j) {
+                const auto* one =
+                    add(part, extrude(circle(0, 4 * j, 2), 10.0,
+                                      holes ? BodyOperation::Cut : BodyOperation::Join));
+                auto row = PatternFeature::makeLinear(Vec3(1, 0, 0), 4.0, across);
+                row->setTargets({one->featureID()});
+                add(part, std::move(row));
+            }
+            const double all = across * up * each * 10.0;
+            const double want = holes ? (4.0 * across + 4.0) * (4.0 * up + 4.0) * 10.0 - all : all;
+            EXPECT_NEAR(massOf(exactPart(part)), want, 1e-7 * want);
+        }
+    }
+}
+
+// Bars across two posts that touch: the bar's top has a boundary that comes to the touch twice,
+// which its facets were refused for.
+TEST(ExactBuild, ABarAcrossPostsThatTouch) {
+    // Of a post of radius 2, what is within 1 of its middle.
+    const double within = 2.0 * (std::sqrt(3.0) + 4.0 * std::asin(0.5));
+    for (const bool joined : {true, false}) {
+        SCOPED_TRACE(joined ? "joined" : "cut");
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, extrude(circle(0, 0, 2), 10.0, BodyOperation::Join));
+        add(part, extrude(circle(4, 0, 2), 10.0, BodyOperation::Join));
+        auto bar = rectangle(-3, -1, 7, 1);
+        bar->setPlane(hz::draft::SketchPlane(Vec3(0, 0, 3), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+        add(part, extrude(bar, 3.0, joined ? BodyOperation::Join : BodyOperation::Cut));
+        const double posts = 2.0 * kPi * 4.0 * 10.0;
+        const double want = posts + (joined ? 60.0 : 0.0) - 2.0 * within * 3.0;
+        EXPECT_NEAR(massOf(exactPart(part)), want, 1e-7 * want);
+    }
+}
+
+// Which way a part's faces face was told by their outlines alone, so that a thin tube on a base,
+// most of whose ends are holes, was taken for inside out: it was shelled outwards, a sketch or a
+// mate on its underside faced into it, and an edge was rounded as a hollow is.
+TEST(ExactBuild, AThinTubeOnABaseFacesOut) {
+    std::vector<double> shelled;
+    std::vector<double> rounded;
+    for (const bool fromFarEnd : {false, true}) {
+        SCOPED_TRACE(fromFarEnd ? "sketched at its far end" : "sketched at its near end");
+        const auto tube = [&](Document& part) {
+            part.setType(hz::doc::DocumentType::Part);
+            auto wall = rectangle(-20, -20, 20, 20);
+            const auto inside = rectangle(-18, -18, 18, 18);
+            for (const auto& line : inside->entities()) wall->addEntity(line);
+            const double foot = fromFarEnd ? 300.0 : 0.0;
+            wall->setPlane(hz::draft::SketchPlane(Vec3(0, 0, foot), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+            add(part, std::make_unique<ExtrudeFeature>(wall, Vec3(0, 0, fromFarEnd ? -1 : 1), 300));
+            auto base = extrude(rectangle(-40, -40, 40, 40), 6.0, BodyOperation::Join);
+            base->restoreFeatureID("base");
+            add(part, std::move(base));
+        };
+        const double volume = 294.0 * (40.0 * 40.0 - 36.0 * 36.0) + 6.0 * 80.0 * 80.0;
+        Document part;
+        tube(part);
+        EXPECT_NEAR(massOf(exactPart(part)), volume, 1e-6);
+        EXPECT_EQ(hz::model::outwardSign(*part.solid()), 1.0);
+        const auto under = hz::model::planeOfFace(*part.solid(), "base/cap_bottom");
+        ASSERT_TRUE(under.has_value());
+        EXPECT_NEAR(under->normal.z, -1.0, 1e-12);
+
+        add(part, std::make_unique<hz::doc::ShellFeature>(
+                      0.5, std::vector<hz::topo::TopologyID>{
+                               hz::topo::TopologyID::fromTag("base/cap_bottom")}));
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        shelled.push_back(massOf(*part.solid()));
+        for (const auto& vertex : part.solid()->vertices()) {
+            EXPECT_LE(std::abs(vertex.point.x), 40.0 + 1e-9);
+        }
+
+        Document blended;
+        tube(blended);
+        ASSERT_TRUE(blended.rebuildModel()) << blended.lastBuildMessage();
+        const auto corner = std::find_if(
+            blended.solid()->edges().begin(), blended.solid()->edges().end(), [](const auto& e) {
+                const Vec3 a = e.halfEdge->origin->point;
+                const Vec3 b = e.halfEdge->twin->origin->point;
+                return a.x > 39.0 && a.y > 39.0 && b.x > 39.0 && b.y > 39.0;
+            });
+        ASSERT_NE(corner, blended.solid()->edges().end());
+        add(blended, std::make_unique<hz::doc::FilletFeature>(
+                         std::vector<hz::topo::TopologyID>{corner->topoId}, 4.0));
+        ASSERT_TRUE(blended.rebuildModel()) << blended.lastBuildMessage();
+        rounded.push_back(volume - massOf(*blended.solid()));
+    }
+    EXPECT_NEAR(shelled[0], 48762.5, 1e-6);
+    EXPECT_NEAR(shelled[1], shelled[0], 1e-6);
+    // Off the corner, within what its facets leave.
+    EXPECT_NEAR(rounded[0], (1.0 - kPi / 4.0) * 16.0 * 6.0, 0.5);
+    EXPECT_NEAR(rounded[1], rounded[0], 1e-7);
+}
+
+// Two cylinders end to end are one round face, and the edge between them is gone: a fillet of it is
+// refused, not put on every line between the face's facets.
+TEST(ExactBuild, AnEdgeInsideOneFaceIsNoEdge) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    const auto post = [&part](const std::string& id, double radius, double z) {
+        auto cylinder = PrimitiveFeature::makeCylinder(radius, 10.0);
+        cylinder->restoreFeatureID(id);
+        EXPECT_TRUE(cylinder->setVector("basePoint", Vec3(0, 0, z)));
+        cylinder->setOperation(BodyOperation::Join);
+        return add(part, std::move(cylinder));
+    };
+    post("low", 5.0, 0.0);
+    auto* high = post("high", 4.0, 5.0);
+    const std::string edge = "edge:high/side|low/top";
+    add(part, std::make_unique<hz::doc::FilletFeature>(
+                  std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(edge)}, 0.5));
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    ASSERT_TRUE(high->setParameter("radius", 5.0));
+    part.featureTree().markChanged();
+    EXPECT_FALSE(part.rebuildModel());
+    EXPECT_NE(part.lastBuildMessage().find("Edge not found"), std::string::npos)
+        << part.lastBuildMessage();
+
+    Document sides;
+    sides.setType(hz::doc::DocumentType::Part);
+    for (const double z : {0.0, 10.0}) {
+        auto cylinder = PrimitiveFeature::makeCylinder(5.0, 10.0);
+        cylinder->restoreFeatureID(z > 0.0 ? "high" : "low");
+        ASSERT_TRUE(cylinder->setVector("basePoint", Vec3(0, 0, z)));
+        cylinder->setOperation(BodyOperation::Join);
+        add(sides, std::move(cylinder));
+    }
+    exactPart(sides);
+    for (const auto& e : sides.solid()->edges()) {
+        EXPECT_FALSE(hz::model::isFlushEdge(e, "edge:high/side|low/side")) << e.topoId.tag();
+    }
+}

@@ -18,13 +18,16 @@
 #include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
 #include "SplineSolids.h"
+#include "horizon/drafting/SketchPlane.h"
 #include "horizon/geometry/curves/IntersectionCurve.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
@@ -500,6 +503,41 @@ TEST(ExactBooleanChains, ThreeCutsArePutBackInAnotherOrder) {
     }
 }
 
+TEST(ExactBooleanChains, AFaceWithASeamCutAcrossHasTwoNames) {
+    // A bore through a ball, its side cut up by two combs and a cross until what is left of it
+    // goes round it more than once: it has a seam, and is cut across too, along the same way.
+    const std::vector<Vec2> comb = {{-4, 0}, {4, 0},  {4, 2},  {-2, 2}, {-2, 4}, {4, 4},
+                                    {4, 6},  {-2, 6}, {-2, 8}, {4, 8},  {4, 10}, {-4, 10}};
+    const std::vector<Vec2> cross = {{-6, -1}, {6, -1}, {6, 1},  {1, 1},
+                                     {1, 6},   {-1, 6}, {-1, 1}, {-6, 1}};
+    const Vec3 up(0, 0, 1);
+    const Vec3 down(std::cos(kPi / 6.0), -std::sin(kPi / 6.0), 0.0);
+    const Vec3 along(std::cos(kPi / 3.0), std::sin(kPi / 3.0), 0.0);
+    const auto swept = [&](const Vec3& from, const Vec3& way, const std::vector<Vec2>& corners) {
+        return Shape{
+            Shape::Kind::Prism, geo::Frame::fromAxis(from, way, up), 1.0, 1.0, 50.0, corners};
+    };
+    const std::vector<Shape> tools = {
+        {Shape::Kind::Cylinder,
+         geo::Frame::fromAxis({25, -1, -4}, {-1, 0, 0}, up),
+         4.0,
+         0.0,
+         50.0,
+         {}},
+        swept({-23.150635094610958, 9.9019237886466946, -6}, down, comb),
+        swept({-15.964101615137757, -19.650635094610966, -8}, along, comb),
+        swept({2, -25, 4}, {0, 1, 0}, cross)};
+    SolidPtr part = renamed(exact::makeSphere(geo::Frame(), 18.0), "ball");
+    for (std::size_t k = 0; k < tools.size(); ++k) {
+        SCOPED_TRACE(k);
+        const SolidPtr tool = renamed(tools[k].made(), "tool" + std::to_string(k));
+        BooleanResult left = exact::combine(*part, *tool, kCut);
+        ASSERT_EQ(left.outcome, BooleanOutcome::Made) << left.reason;
+        part = exact::gather(left.bodies);
+        expectNamesApart(*part);
+    }
+}
+
 TEST(ExactBooleanChains, ABoreAcrossTheRimIsFilledInAgain) {
     // The rim of a first bore, cut in two by a second and made whole when that is filled in: from
     // what the second Boolean left of the first one's curves, and what the third found of them.
@@ -529,6 +567,119 @@ TEST(ExactBooleanChains, ABoreAcrossTheRimIsFilledInAgain) {
         if (!copied) {
             EXPECT_EQ(back->edgeCount(), bored->edgeCount());
         }
+    }
+}
+
+/// Why @p solid's exact faces do not mesh as they are drawn, or "".
+std::string meshProblem(const topo::Solid& solid) {
+    std::string problem;
+    using hz::model::BoundaryMesh;
+    BoundaryMesh::extractFacePolygons(solid, BoundaryMesh::defaultChordTolerance(solid), &problem);
+    return problem;
+}
+
+TEST(ExactBooleanChains, OneBodyStandingOnAnotherIsHalved) {
+    // Read as one part from a file, as it can hold them: the floor of one lies on the top of the
+    // other, and the cut through both leaves them as they were.
+    const SolidPtr foot = renamed(block({0, 0, 0}, {20, 20, 10}), "foot");
+    std::vector<std::pair<std::string, SolidPtr>> standing;
+    standing.emplace_back("a block", renamed(block({5, 5, 10}, {15, 15, 20}), "top"));
+    standing.emplace_back("a pin", renamed(pin({10, 10, 10}, 4.0, 10.0), "top"));
+    const SolidPtr half = renamed(block({-1, 10, -1}, {21, 21, 21}), "half");
+    for (const auto& [what, top] : standing) {
+        SCOPED_TRACE(what);
+        const SolidPtr part = exact::gather(std::vector<const topo::Solid*>{foot.get(), top.get()});
+        const double volume = measure(*part).volume;
+        for (const BooleanType type : {kCut, kCommon}) {
+            const BooleanResult result = exact::combine(*part, *half, type);
+            ASSERT_EQ(result.outcome, BooleanOutcome::Made) << result.reason;
+            EXPECT_EQ(result.bodies.size(), 2U);
+            EXPECT_NEAR(measure(result).volume, 0.5 * volume, 1e-9 * volume);
+        }
+    }
+}
+
+TEST(ExactBooleanChains, ABlockThatTouchesItselfAlongAnEdge) {
+    // Two notches in a block's top, corner to corner: two of its edges lie together there, and it
+    // is one body still. What is joined to it or cut from it there meets both.
+    const SolidPtr whole = renamed(block({0, 0, 0}, {20, 20, 20}), "block");
+    const SolidPtr half = one(*whole, *renamed(block({-1, -1, 10}, {10, 10, 21}), "left"), kCut);
+    ASSERT_NE(half, nullptr);
+    const SolidPtr part = one(*half, *renamed(block({10, 10, 10}, {21, 21, 21}), "right"), kCut);
+    ASSERT_NE(part, nullptr);
+    EXPECT_NEAR(measure(*part).volume, 6000.0, 1e-9 * 6000.0);
+    std::vector<std::pair<std::string, SolidPtr>> others;
+    others.emplace_back("half of the one notch", block({0, 0, 10}, {10, 10, 15}));
+    others.emplace_back("a block in both", block({5, 5, 10}, {15, 15, 15}));
+    others.emplace_back("a block across", block({5, 8, 12}, {15, 12, 25}));
+    others.emplace_back("a slab over all", block({-5, -5, 15}, {25, 25, 18}));
+    others.emplace_back("a pin about the edges", pin({10, 10, 5}, 3.0, 10.0));
+    others.emplace_back("a pin that passes them", pin({12, 10, 5}, 2.0, 10.0));
+    others.emplace_back("a rod through them", rod({0, 0, 15}, {20, 20, 15}, 2.0, {0, 0, 1}));
+    for (auto& [name, tool] : others) {
+        SCOPED_TRACE(name);
+        const SolidPtr other = renamed(std::move(tool), "other");
+        expectAllAddUp(*part, *other, true);
+    }
+}
+
+TEST(ExactBooleanChains, ARodWhoseHolesNoStraightSeamPasses) {
+    // Through a rod, tunnels of a comb's shape, one over another and turned until they are all
+    // round it: every line along the rod meets the holes many times over. Its side is laid out from
+    // seams that go between them, whole or in parts.
+    const SolidPtr bar = renamed(pin({0, 0, 0}, 10.0, 100.0), "bar");
+    const auto comb = [](double z, double angle, int teeth) {
+        std::vector<Vec2> outline{{-4.0, 0.0}};
+        for (int k = 0; k < teeth; ++k) {
+            const double low = 4.0 * k;
+            outline.insert(outline.end(), {{4.0, low}, {4.0, low + 2.0}});
+            if (k + 1 < teeth)
+                outline.insert(outline.end(), {{-2.0, low + 2.0}, {-2.0, low + 4.0}});
+        }
+        outline.emplace_back(-4.0, 4.0 * teeth - 2.0);
+        Profile profile;
+        addLoop(profile, outline);
+        const Vec3 across{std::cos(angle), std::sin(angle), 0.0};
+        const Vec3 along{std::sin(angle), -std::cos(angle), 0.0};
+        const hz::draft::SketchPlane plane(Vec3{0, 0, z} - along * 15.0, along, across);
+        std::string why;
+        SolidPtr made = hz::model::Extrude::exact(profile, plane, along, 30.0, "comb", &why);
+        EXPECT_NE(made, nullptr) << why;
+        return made;
+    };
+    SolidPtr part = renamed(pin({0, 0, 0}, 10.0, 100.0), "bar");
+    double cut = 0.0;
+    for (int k = 0; k < 5; ++k) {
+        SCOPED_TRACE(k);
+        const SolidPtr tool =
+            renamed(comb(4.0 + 18.0 * k, 0.2 * kPi * k, 4), "comb" + std::to_string(k));
+        const BooleanResult common = exact::combine(*bar, *tool, kCommon);
+        expectSound(common, 1);
+        cut += measure(common).volume;
+        part = one(*part, *tool, kCut);
+        ASSERT_NE(part, nullptr);
+        EXPECT_EQ(meshProblem(*part), "");
+        EXPECT_NEAR(measure(*part).volume, kPi * 1e4 - cut, kFitted * kPi * 1e4);
+    }
+}
+
+TEST(ExactBooleanChains, HalfABallSunkBesideAWall) {
+    // A ball centred on a block's top, near enough a wall to come through it: the pocket's face
+    // is the ball's lower half less a cap, and a seam from its pole ran along the wall's curve
+    // where it left the corner, too near it to be meshed.
+    const SolidPtr base = renamed(block({0, 0, 0}, {40, 55, 14}), "block");
+    constexpr double kRadius = 2.0;
+    for (const double from : {0.0, 0.02, 0.2, 0.37, 1.0, 1.5, 1.9, 1.98}) {
+        SCOPED_TRACE(from);
+        const SolidPtr ball =
+            renamed(exact::makeSphere(frameAt({40.0 - from, 51.0, 14.0}), kRadius), "ball");
+        const SolidPtr part = one(*base, *ball, kCut);
+        ASSERT_NE(part, nullptr);
+        EXPECT_EQ(meshProblem(*part), "");
+        const double beyond = kRadius - from;
+        const double cap = kPi * beyond * beyond * (3.0 * kRadius - beyond) / 3.0;
+        const double sunk = 0.5 * (4.0 / 3.0 * kPi * kRadius * kRadius * kRadius - cap);
+        EXPECT_NEAR(measure(*part).volume, 40.0 * 55.0 * 14.0 - sunk, 1e-9 * 30800.0);
     }
 }
 

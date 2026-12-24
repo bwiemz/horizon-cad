@@ -578,7 +578,7 @@ In random runs, none was refused and none was wrong: 5,400 operations in chains 
 
 Parts cut three times and then put back together, in another order, are harder. Of 2,234 on every kind of solid none was wrong and three were refused, each on a ring; of 2,287 on balls none was refused. The three are left open, for Task 10's record:
 
-- a face left of a ring that no straight seam opens, as every line round it crosses one of its loops more than once, or a hole more than twice;
+- a face left of a ring that no straight seam opens, as every line round it crosses one of its loops more than once, or a hole more than twice (mended in Task 17);
 - a ring and a plane whose crossing takes more steps than are allowed;
 - an edge on a ring whose course by the edge of its face cannot be laid to the tolerance.
 
@@ -781,16 +781,16 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - A flat face with holes stays one face with inner loops, as stage 3's holed extrusions have.
   - `ChamferOp` keeps the holes of the faces it changes, as `FilletOp` does.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `FacetExact.ADrilledRod`, `.ASlantedCut`, `.ABallWithABore`, `.ARingWithABore`, `.AConeWithoutItsTip`: watertight, `Solid::isValid`, every face flat to its tolerance, every corner within tolerance of its surface, volumes that converge as the facets are refined, and names `<face>/facet:<k>` and `<edge>/chord:<k>`.
   - `FacetExact.EachFeatureAtItsOwnFineness`: a 64-segment pin in a 16-segment rod.
   - `FacetExact.UntouchedFacesAreCutAsBefore`: a face the Boolean left whole has the corners and the facet numbers of its feature's own faceted copy (stage 3's Rulings 44 and 45), for every primitive, extrusion, revolve and hole tool. Any it cannot match is listed, and Task 15 then reports references to it.
   - `FacetExact.WhatStillReadsFacetsWorks`: chamfer, fillet, shell and draft on a plate with a hole, a bracket with a boss, a drilled rod and a plate with 20 holes. Each builds wherever it builds on today's BSP result, and all six rows of the table above but the rim's chamfer build.
   - The chamfer of the holed extrusion that stage 3 broke is mended and pinned already (#258).
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** Expect PASS.
-- [ ] **Step 5: Commit:** `feat(kernel): cut any exact solid into facets, each face at its feature's fineness`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** Expect PASS.
+- [x] **Step 5: Commit:** `feat(kernel): cut any exact solid into facets, each face at its feature's fineness`.
 
 ---
 
@@ -824,7 +824,7 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - `ExactFollower` keeps bodies through Booleans. A body whose fingerprint is unchanged keeps its mesh, now also after a rename or a reorder (stage 3's #12); `meshBody` no longer walks every body's vertices for each one.
   - A failure reads: "Feature 'Extrude' failed: the cut could not be made: <reason>".
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `ExactBuild.APlateWithAHoleStaysExact`: `exactSolid()` is not null after a hole, has 7 faces, and its mass is exact to 1e-9 through the properties the window shows.
   - `ExactBuild.EveryHoleKind`: simple, counterbored and countersunk, blind and through, on a flat face and on a face made by an earlier cut, each to its closed form.
   - `ExactBuild.JoinCutAndIntersectOfExtrudesAndRevolves`; `.SeveralBodies`: today's `BodyOperationsTest` cases, exact.
@@ -834,10 +834,21 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - `ExactBuild.SegmentsDoNotChangeTheResult`: 8 and 512 segments give the same exact solid, and the Boolean takes the same time within a factor of 2 (Release).
   - `ExactBuild.ARefusalNamesTheFeatureAndTheReason`; `.FacetsThatFailNameTheirFeature`; `.ACancelStopsIt`.
   - `ExactBuild.NoBspRunsOnAnExactPart`: a counter in `BooleanOp` stays at 0 through a build of extrudes, holes and cuts.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest.** The suites that pin the BSP's numbers fail from here to Task 17. List them in the commit message and change none of them yet.
-- [ ] **Step 5: Commit:** `feat(document): exact Joins, Cuts, Intersects and holes`. Open part 2's draft PR.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest.** The suites that pin the BSP's numbers fail from here to Task 17. List them in the commit message and change none of them yet.
+- [x] **Step 5: Commit:** `feat(document): exact Joins, Cuts, Intersects and holes`. Open part 2's draft PR.
+
+**As built.** What was asked for, with these to add:
+
+- **A curve that is not a circle projects into a sketch as a polyline,** 32 to the turn, not as a spline: a profile can be drawn with one, and it is what the facets gave.
+- **A seam's name does not change with `segments`.** Master numbered some seams (a ball's, a hole's in a revolve) by the facets before them, so the exact body's names moved with a setting that no longer shapes it. They are the ones it has at the default fineness (`nameSeamsAs`). A file saved at another fineness has the old number: Task 15 maps it.
+- **What touches is built.** The BSP joined or cut a boss, bore or pocket that touches an edge of its face, and the exact Boolean does too, but nothing after it could read a face two of whose loops meet at a point. The triangulator, the validator of facets and the display's mesher now can, where both loops have a vertex there. Loops that cross there, or run along one another, are still faults.
+- **Walls thinner than chords are deep.** The facets either side of such a wall pass through one another. The build looks for that in the facets it made, and cuts them again (`FacetPlan::apart`) with only the faces finer whose facets run through the material. The display's mesher halves only the boundary chords that cut across another.
+- **The facets of a face with holes** were joined to them by a bridge that could run through another hole's corner and fill it (`BoundaryMesh::keyholePolygon`). A hole on a square plate's diagonal was enough. That was so on master, wherever a plate extruded with a hole met another feature.
+- **An assembly's component** copies each imported body once a build. A cancel while the facets are cut is seen before the counterpart's step.
+- **Refused:** what a tool runs into, or out of, by less than about a millionth of the part's size.
+- **Window tests changed here,** since they said that any second feature turns a part into facets: `ExactDisplay.FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets` and `GuiThreadFreeTest.TheModelIsTessellatedOnceForEachBuild`.
 
 ---
 
@@ -855,7 +866,7 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - Copies are named as today (`Pattern`'s instance names, `nameImage`).
   - `Pattern::transformed` always says why a copy lost its exact form (Rulings 4 and 5), and a sheared sphere keeps one, through Task 7's poles.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `ExactBuild.AGridOfHoles`: 10 × 10 holes of r = 2 in a 200 × 200 × 10 plate: 106 faces, volume 400,000 − 4,000π, in one Boolean.
   - `ExactBuild.OverlappingHolesInARow`: a slot made of 9 overlapping holes; volume by the closed form for a row of overlapping circles.
   - `ExactBuild.ABoltCircleOnAFlange`, `.AGridWithInstancesLeftOut`.
@@ -863,10 +874,23 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - `ExactBuild.MirroredCurvedFaces`: a drilled cone and a ring; valid, the right way out, the same volume.
   - `ExactBuild.CombineSaysWhichBodyFailed`.
   - `ExactTransform.ACopyThatLosesItsFormSaysWhy`, `.AShearedBallStaysExact`.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
-- [ ] **Step 5: Commit:** `feat(document): exact Combine Bodies, patterns and mirror`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest** (as Task 12).
+- [x] **Step 5: Commit:** `feat(document): exact Combine Bodies, patterns and mirror`.
+
+**As built.** What was asked for, with these to add:
+
+- **Rounds, not joins first.** Copies that meet one another are not joined into one tool before they go in: they go in in rounds, each of copies clear of one another, as one tool each. Four rounds do for a grid that overlaps both ways, and a tool of joined copies would be a second part as large as the first.
+- **Whole-part patterns.** A copy whose bounds meet no other instance's keeps the part's bodies as they are, as many as it has. The bodies of the others are joined where they meet.
+- **Two whole-part patterns in a row** would name two copies `/pattern:1`. They are kept apart as `/piece:<k>`, facets, chords and seam lines too (`nameApart` says what it renamed, `nameFacetsAnew` renames the facets).
+- **A copy's facets keep their old names**, `X/facet:3/pattern_1:2`, though the face they are cut from is `X/pattern_1:2`.
+- **A pattern, mirror or Combine Bodies that fails** may have done some of its work. The part it was given is gone then, and the build makes it again without it.
+- **Copies in one place** are one: a pattern of no spacing, or right round a circle and on, costs what one copy does. A pattern whose every instance is left out fails and says so.
+- **The part knows its bodies are clear of one another** when one Boolean made them, though their boxes meet, and combines them as one operand. Joining 400 overlapping plates one by one took 29 s, and takes 4 s.
+- **Many holes.** What each of a face's holes cost grew with how many there were: bridging them into one loop (`BoundaryMesh::keyholePolygon`), the check that they do not cross (`GeometryValidator`), where each lies (`RegionTriangulation`), and finding the faces of two solids that are one place (`Classify`). A plate with 900 holes took 45 s to build and check, and takes 2; with 3,600 it takes 12. The volume of a face with more than some 4,000 round holes was given up, its boundary having more pieces than any face was allowed; it is allowed 64 for each edge now.
+- **A sheared ball already kept its form,** and so did cones, tubes and rings, but for one matrix in 400: fitting an edge to the moved surface could settle in the wrong place, from a pole above all. It looks again where a point lands suddenly far off (`Pcurve.cpp`).
+- **Red until Task 17:** `PersistentNamingTest.ACutPatternCopyIsStillOneSide` joins `ACutCylinderIsStillOneSide`. Both want the pieces the BSP cut a facet into.
 
 ---
 
@@ -880,11 +904,19 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
 - Consumes: Task 6.
 - Produces: a profile with regions on both sides of the axis is turned side by side and joined by `exact::combine`. One region that itself crosses the axis is still refused, as today.
 
-- [ ] **Step 1: Write the failing tests.** `RegressionSet.RegionsOnBothSidesOfTheAxisAreRefused` becomes `…AreJoined`. A square at 5 to 8 on one side and one at 6 to 9 on the other, turned 360°, 180° and 90°, each to its closed form; mirror images of each other turned 360° are one ring.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
-- [ ] **Step 5: Commit:** `feat(kernel): revolve regions on both sides of the axis`.
+- [x] **Step 1: Write the failing tests.** `RegressionSet.RegionsOnBothSidesOfTheAxisAreRefused` becomes `…AreJoined`. A square at 5 to 8 on one side and one at 6 to 9 on the other, turned 360°, 180° and 90°, each to its closed form; mirror images of each other turned 360° are one ring.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest** (as Task 12).
+- [x] **Step 5: Commit:** `feat(kernel): revolve regions on both sides of the axis`.
+
+**As built.** What was asked for, with these to add:
+
+- **Two Booleans' operands, not one for each region.** The regions of one side turn clear of one another, as they did, so each side is one operand (`Revolve.cpp`, `sidesOf`), and there is one Boolean however many regions there are.
+- **`ExactProfile.cpp` did not change.** It gives the regions; which side each lies to is the revolve's to say.
+- **Names** are the regions' own (`<feature>~region<r>/…`), counted in the profile's order, whichever side they lie to. Flush faces of the two sides are one, with the name of the side that reaches furthest.
+- **A step thinner than chords are deep.** The facets of the two sides start from opposite sides of the axis, so at 7 segments they need not line up, and a thin step between the two could pass through itself and fail the revolve. Such a revolve is cut with `FacetPlan::apart`. That gave up where the facets folded over on the way finer; it goes on now (`FacetExact.cpp`).
+- **Checked** on 3,600 random profiles, a shape on either side, by closed form. 14 were refused, all because the two shapes touch on the axis, which the check of the sketch says of any two loops that meet. The rest were right.
 
 ---
 
@@ -911,15 +943,24 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - The report is the one stage 3 made ("Not Everything Was Read"), and a part read in part is not saved over its file without asking, as now.
   - Mates and dimensions kept in assemblies and drawings are found by the same functions. One that is not found is reported, as now.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - One file of format 32 and one of 31 for each row of the table, written by hand from today's names, with the feature, mate, dimension, hole callout and GD&T that keep them.
   - `Migration.APieceNeverMovesToAnother` (Review Focus 5): a grooved plate whose pieces today's build numbers the other way round.
   - `PersistentNaming.*`: names hold when a hole moves, grows until it breaks an edge, and is suppressed and brought back.
   - `Migration.AFileOfFormat33IsNotMigrated`; a build of format 32 refuses a file of 33 as it does any newer one.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
-- [ ] **Step 5: Commit:** `feat(fileio): format 33, and references across exact Booleans`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest** (as Task 12).
+- [x] **Step 5: Commit:** `feat(fileio): format 33, and references across exact Booleans`.
+
+**As built.** What was asked for, with these to add:
+
+- **Judged where it is kept, not all at once.** Only the build knows what a Boolean made of a face, and a suppressed feature, or one after the rollback bar, is not built. So each feature, sketch, mate and view that keeps old names is marked, and read when the part it names has been built (`doc::FormerNames`, `FeatureTree::readFormerNames`). The mark is saved, so a file saved before that is read right later.
+- **Any chord or seam is lost once a Boolean has met the part,** on faces it never touched too: the BSP numbered the lines of the whole part in one go. A facet is kept where that very facet is still there. Where no Boolean met the part, every name is kept, and a seam numbered at another fineness than the default is mapped (`Feature::formerSeams`; Task 12's note).
+- **More is kept than the table says.** What takes only the plane, axis or line of what it names is served by any piece of it (`StoredReference::anyPiece`): a hole, a mirror, a sketch's plane, a mate. A mate on one facet of a hole's wall is on the wall. Without that, every such mate in an old assembly would have been lost, since a hole's facets are all numbered anew. And an edge that is the only one between two faces is that edge, whichever piece of a face it is on.
+- **Assemblies and sheets keep what they lose,** marked, and it finds nothing (Rulings 41 and 52). A sheet has a list of its own for them (`former`), and says which part format its names are of (`partFormat`). Its own version did not change: an older build opens no part of format 33 anyway.
+- **`wholeFaceName` was wrong on master.** It dropped what followed a piece's number up to the next `/`, so `plate/edge:bottom/piece:1|left` became `plate/edge:bottom`, as did the edges of that piece with every other face. A mate or a projected edge on one of them could find another.
+- **Taken at its word:** a chord's name in a part whose Boolean has since been taken out, in a build before this one. No Boolean met the part, so it is kept, though it was numbered by one.
 
 ---
 
@@ -939,16 +980,28 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
   - **Drawings:** hole callouts, diameters and centre marks read exact cylinders. A sheet no longer shows an edge between flush faces.
   - The leftovers of stage 3's list: `Extrude::exact()` and `exactAndBridge().exact` give one naming (K M5), a mesh is held once and not twice (#14), and the kernel paths it lists as untested have tests.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `InterferenceChecker.SharedVolumeIsExact` (two rods crossing: 269.370327528061); `.APinInItsHoleDoesNotInterfere` at equal radii, and does at 1e-3 more.
   - `StepExact.ADrilledBracketComesBack`: written and read again: the same faces, names of surfaces and volume to 1e-9. The interop job reads it with OpenCASCADE as one valid closed solid.
   - `StepExact.AFittedEdgeIsWithinItsTolerance`, read back.
   - `DrawingExact.ComponentsAreDrawnExactly`; `DrawingExact.AFlushFaceHasNoLine`; `HoleCallouts.AfterAnExactCut`.
   - `Pattern.ACavityIsToldByItsVolume`.
-- [ ] **Step 2: Run them, expect failure.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them, then the full ctest** (as Task 12).
-- [ ] **Step 5: Commit:** `feat: interference, export and drawings read exact Boolean results`.
+- [x] **Step 2: Run them, expect failure.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them, then the full ctest** (as Task 12).
+- [x] **Step 5: Commit:** `feat: interference, export and drawings read exact Boolean results`.
+
+**As built.** What was asked for, with these to add:
+
+- **A subassembly is checked part by part.** Each part in it is held against what is outside it, on its exact faces, and what they share is one pair with their volumes together. Gathered into one solid, parts that overlap inside the subassembly would have been refused. A solid of several bodies is taken body by body for the same reason, so where its own bodies overlap, what they share counts twice, as it does in its volume.
+- **A fit within the resolution may still not be measured.** Between a millionth and a hundred-thousandth of a millimetre of play the exact Intersect sometimes refuses, and the pair is listed as not checked, with why. Of 400 random plates and bolts none was refused, at 6 ms a pair; on their facets a pair took 54 ms and a third could not be measured.
+- **Components are always built with their exact part.** The option to build one without it is gone: nothing used it once assemblies were drawn, checked and exported exactly.
+- **An assembly's sheet is cut part by part** (`fileio::AssemblySheet`), each part once for each scale however often it is placed. One that cannot be cut is drawn from its facets, and named with why.
+- **The mesh is held once** (#14): a part of several bodies keeps the joined mesh and where each body is in it. The volumes of all its bodies are measured in one pass (#12).
+- **Which body a cavity is in** is asked of the shells themselves: a point of it is tried against each body whose box is round it, on their exact faces where they have them, else on their triangles. A shell whose exact faces cannot be measured is measured by its corners, and a STEP export's report says so.
+- **One naming** (K M5) had come with stage 3's own fixes; `ExactExtrude.ItsNamesAreTheSameBothWays` now pins it.
+- **The untested paths:** most of stage 3's list has had tests since stage 4's fixes; line coverage of the kernel's own tests was read to find the rest. New tests hold a stretched copy that fails late, what a failed construction says, a sketch's gap too wide for its size, and the rounding allowance of every kind of surface and curve far from the origin. What stays untested in `Pattern::transformed` is its taking up of a rounding shortfall, which none of 60,000 random stretches of the primitives needed; the reader's tests hold the same call. Two of those 60,000 could not be stretched exactly and said why (a ball's and a cone's refitted course). Nothing in the application stretches an exact part unevenly.
+- **OpenCASCADE** reads and checks four brackets too, each already the result of two Booleans, joined with, cut by and intersected with a crossing drill, one as wide as the bore, a boss round the bore and a pin that fits it. All 312 Booleans agree.
 
 ---
 
@@ -961,11 +1014,21 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
 - Consumes: everything above.
 - Produces: a green ctest, and the list the owner's decision 1 asks for.
 
-- [ ] **Step 1: Run every model there is,** before and after: the samples (`hz_make_samples`), `tests/interop/old_parts`, every part the suites build, and 2,000 seeded feature trees of 3 to 12 features (extrude, revolve, primitive, hole, pattern, mirror, combine, then fillet, chamfer or shell). For each keep whether it builds, its volume against the BSP's at 512 facets, and its failure's reason.
-- [ ] **Step 2: Each model that built and now fails** is fixed, or listed in the spec's regression list and pinned in `RegressionSet` with its reason. A fillet, chamfer or shell that worked on the BSP's facets and fails on the new ones counts.
-- [ ] **Step 3: Re-baseline.** For each changed expectation the comment says what it was and why it moved: a face in one piece, a flush edge gone, a volume no longer from below, a chord numbered by its edge. `DownstreamNumbering`'s tables for joins, cuts and patterns are recorded again. Those for faces no Boolean touches must not change.
-- [ ] **Step 4: Run the full ctest.** Expect PASS, with nothing skipped or disabled.
-- [ ] **Step 5: Commit:** `test: the regression set and re-baselines for exact Booleans`.
+- [x] **Step 1: Run every model there is,** before and after: the samples (`hz_make_samples`), `tests/interop/old_parts`, every part the suites build, and 2,000 seeded feature trees of 3 to 12 features (extrude, revolve, primitive, hole, pattern, mirror, combine, then fillet, chamfer or shell). For each keep whether it builds, its volume against the BSP's at 512 facets, and its failure's reason.
+- [x] **Step 2: Each model that built and now fails** is fixed, or listed in the spec's regression list and pinned in `RegressionSet` with its reason. A fillet, chamfer or shell that worked on the BSP's facets and fails on the new ones counts.
+- [x] **Step 3: Re-baseline.** For each changed expectation the comment says what it was and why it moved: a face in one piece, a flush edge gone, a volume no longer from below, a chord numbered by its edge. `DownstreamNumbering`'s tables for joins, cuts and patterns are recorded again. Those for faces no Boolean touches must not change.
+- [x] **Step 4: Run the full ctest.** Expect PASS, with nothing skipped or disabled.
+- [x] **Step 5: Commit:** `test: the regression set and re-baselines for exact Booleans`.
+
+**As built.** One class is refused that was built before, and is in the spec's list. The rest that failed was mended. The numbers:
+
+- **2,000 random parts,** each built by both kernels a feature at a time (`tests/document/RandomParts.h`, 17 minutes of one core on the new one, 20 on the old). Of 13,148 steps that change the body, 23 that failed before are built, and none is lost. Of 1,148 fillets, chamfers and shells, 52 that failed are built and 10 are lost, each a fillet or chamfer whose edge runs into a round wall at a slant. No facets came out unsound, but one part's at a tolerance finer than its own. The slowest part takes 20 s, where it took 40.
+- **What still fails** of the body steps, 237, says why, and failed before as well: 152 repeat or mirror a Combine Bodies, which adds or cuts nothing by itself; 58 share nothing with the part; 25 are counterbores or countersinks deeper than their hole. Two are a groove whose sharp tip just reaches a flat face, all along a circle: sound exactly, but the two sides' facets cross on that circle.
+- **What the set found wrong** lay in the seams, the crossings of two surfaces, the cutting into facets and the sewing. Thirty-two parts that showed it are pinned in `test_RandomParts`, with every step's volume, and the smallest forms of them in the kernel's own tests.
+- **Combine Bodies goes by bodies, not pieces.** A sawn body less another lost its second piece, on master as well; which piece stayed was the Boolean's order, and the exact one's order differs in a third of ordinary cuts. The build now says which body each piece is of (`exact::BooleanResult::origins`). A part in facets has no such record: there each piece is still a body.
+- **A wall of no thickness** (a bore that touches the inside of its rod along a line) was the last of them. Both sides are cut alike along the line, and their facets paired each with its own face's.
+- **Re-baselined** with the reason beside each: `DownstreamNumbering` (a groove leaves a side whole, and a cut right through numbers its pieces by place), `BridgeNumbering` (one seam's number) and `PersistentNaming` (a cut cylinder's side is one face until it is cut in two). The tables of faces no Boolean touches did not change.
+- **Left for later:** a face with a cusp is shown from facets (8 of the 2,000 parts), for stage 6 with cusp meshing; a fillet that ends on a round wall at a slant, which is stage 6 itself; and that groove, whose two edges on one circle would have to be cut alike.
 
 ---
 
@@ -979,12 +1042,19 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
 - Consumes: everything above.
 - Produces: the stage's record.
 
-- [ ] **Step 1: Measure** Task 10's table again, then in the application's build: the bracket sample at 32 facets a turn against `2c1e905` (no slower), the same at 1e-4 relative accuracy (faster), and a plate drilled by 100 separate hole features. The sample is filleted before it is drilled, so its holes are still the BSP's (Decision 3). Measure it with its holes made first as well. Each overshoot is a ruling with its numbers.
-- [ ] **Step 2: See it.** Run the window offscreen and take pictures of a drilled rod, a flush join, a patterned plate and a ball cut flat, each shaded with its edges. Check that no seam, facet or flush edge shows. Put them in the PR.
-- [ ] **Step 3: Second reader** over all of part 2, as part 1 had.
-- [ ] **Step 4: Write the record:** the spec's *Landed* note, with what is refused and what stage 6 inherits; the CHANGELOG in a user's words; README's rows; the rulings.
-- [ ] **Step 5: Run the full ctest and clang-format-15.** Expect PASS and clean.
-- [ ] **Step 6: Commit:** `docs(kernel): stage 5's landed note, budgets and rulings`.
+- [x] **Step 1: Measure** Task 10's table again, then in the application's build: the bracket sample at 32 facets a turn against `2c1e905` (no slower), the same at 1e-4 relative accuracy (faster), and a plate drilled by 100 separate hole features. The sample is filleted before it is drilled, so its holes are still the BSP's (Decision 3). Measure it with its holes made first as well. Each overshoot is a ruling with its numbers.
+- [x] **Step 2: See it.** Run the window offscreen and take pictures of a drilled rod, a flush join, a patterned plate and a ball cut flat, each shaded with its edges. Check that no seam, facet or flush edge shows. Put them in the PR.
+- [x] **Step 3: Second reader** over all of part 2, as part 1 had.
+- [x] **Step 4: Write the record:** the spec's *Landed* note, with what is refused and what stage 6 inherits; the CHANGELOG in a user's words; README's rows; the rulings.
+- [x] **Step 5: Run the full ctest and clang-format-15.** Expect PASS and clean.
+- [x] **Step 6: Commit:** `docs(kernel): stage 5's landed note, budgets and rulings`.
+
+**As built.** What was asked for, with these to add:
+
+- **Measured** on an idle machine, twice each. Two of Task 10's 34 cases are over, as they were (Ruling 1); the bracket sample is 2.4 % slower (Ruling 30). At an accuracy of a ten-thousandth, the bracket without its fillet takes 7.5 ms where the old kernel, which needs 50 facets to the turn for that, takes 9.0. A plate with 100 holes, each a feature, takes 1.2 s for 10.3.
+- **The pictures** are one file, `docs/superpowers/notes/images/exact-kernel-stage5.jpg`. The four parts' volumes are the closed forms'.
+- **Second reading.** Four readers, by layer. What they found is in the rulings, each mended in a commit of its own with a test, or carried in the spec.
+- **After it,** the readers' own programs were run again on fresh seeds: 65,000 Booleans and 75,000 steps of random parts, none wrong. Each refusal left was one before too.
 
 ---
 

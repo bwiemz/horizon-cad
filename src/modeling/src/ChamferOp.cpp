@@ -22,21 +22,6 @@ using hz::math::Vec3;
 // Helpers (same as FilletOp — duplicated to keep each op self-contained)
 // ---------------------------------------------------------------------------
 
-/// The edges a reference names: the edge itself, or — once an operation has
-/// split it into pieces — every piece (its descendants).
-static std::vector<const Edge*> findEdges(const Solid& solid, const TopologyID& id) {
-    std::vector<const Edge*> chords;
-    std::vector<const Edge*> pieces;
-    for (const auto& e : solid.edges()) {
-        if (e.topoId == id) return {&e};
-        // The chords of the curve it names (Stable names), not a pattern
-        // copy's, which are its descendants too.
-        if (logicalEdge(e.topoId.tag()) == id.tag()) chords.push_back(&e);
-        if (e.topoId.isDescendantOf(id)) pieces.push_back(&e);
-    }
-    return chords.empty() ? pieces : chords;
-}
-
 // ---------------------------------------------------------------------------
 // Chamfer geometry for a single edge
 // ---------------------------------------------------------------------------
@@ -230,7 +215,7 @@ static ChamferResult chamferImpl(const Solid& inputSolid, const std::vector<Topo
 
     std::vector<std::pair<const Edge*, const TopologyID*>> chosen;
     for (const auto& eid : edgeIds) {
-        const auto edges = findEdges(inputSolid, eid);
+        const auto edges = findEdges(inputSolid, eid.tag());
         if (edges.empty()) {
             result.errorMessage = "Edge not found: " + eid.tag();
             return result;
@@ -499,6 +484,26 @@ static ChamferResult chamferImpl(const Solid& inputSolid, const std::vector<Topo
     }
     if (!solid->checkManifold()) {
         result.errorMessage = "Chamfer produced non-manifold topology";
+        // Where one ends among several facets of a round wall, each was cut on its own at the
+        // corner, and the cuts, often past the facet's own end, do not meet.
+        for (const auto& [id, meeting] : vertexChamfers) {
+            if (meeting.size() != 1) continue;
+            const ChamferEdgeInfo& ce = chamferEdges[meeting.front()];
+            const HalfEdge* first = (ce.v1->id == id ? ce.v1 : ce.v2)->halfEdge;
+            const HalfEdge* he = first;
+            int others = 0;
+            int guard = 0;
+            do {
+                if (he->face != ce.faceA && he->face != ce.faceB) ++others;
+                he = he->twin->next;
+            } while (he != first && ++guard < 64);
+            if (others < 2) continue;
+            result.errorMessage =
+                "a chamfer cannot end yet where more than three faces meet, as where an edge runs "
+                "into a round wall at a slant: edge " +
+                ce.originalEdge->topoId.tag();
+            break;
+        }
         return result;
     }
     // The whole point of the rebuild: refuse to hand back a solid whose loops

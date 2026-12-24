@@ -12,6 +12,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -45,9 +46,16 @@ using topo::Wire;
 constexpr int kChords = topo::kLoopSamples - 1;
 /// The lines a seam may take, tried in turn: u0, then the middles of the widest gaps.
 constexpr std::size_t kLines = 16;
+/// How often one loop may meet a line that a seam runs along from hole to hole.
+constexpr std::size_t kMostMeetings = 64;
 /// Two loops nearer each other than this, in tolerances, on a line a seam may take touch there or
 /// nearly: any other line is taken before it.
 constexpr double kApart = 100.0;
+/// The cosine of ten degrees: a curve that leaves a corner nearer than this to the way a seam would
+/// go from there leaves a sliver between the two that no mesh of the face can fill (none at all
+/// where it leaves along the seam, as a wall's curve does on a ball centred on the rim): any other
+/// line is taken before it.
+constexpr double kAlong = 0.98480775301220806;
 /// Bisection and golden-section steps: enough to reach the last bit of a double.
 constexpr int kSteps = 200;
 
@@ -304,10 +312,9 @@ struct Crossing {
 /// whose value is within its join's allowance of one, otherwise inside a pcurve where it passes
 /// a line between two of its samples, or a sample and a turn (or lands on one). One that turns
 /// back within the resolution of a line only touches it: farther past, it would cross a seam laid
-/// there, however loose its ends are. Past two, more are not looked for.
+/// there, however loose its ends are. Past @p enough, more are not looked for.
 std::vector<Crossing> crossingsOf(const Loop& loop, const geo::Surface& s, int dir, double c,
-                                  double period) {
-    constexpr std::size_t kEnough = 2;
+                                  double period, std::size_t enough = 2) {
     const std::size_t n = loop.ring.size();
     const auto nearest = [&](double x) { return c + std::round((x - c) / period) * period; };
     std::vector<Crossing> found;
@@ -323,7 +330,7 @@ std::vector<Crossing> crossingsOf(const Loop& loop, const geo::Surface& s, int d
     }
     const std::vector<Turn>& turns = loop.turns[static_cast<std::size_t>(dir)];
     auto turn = turns.begin();
-    for (std::size_t k = 0; k < n && found.size() <= kEnough; ++k) {
+    for (std::size_t k = 0; k < n && found.size() <= enough; ++k) {
         const HalfEdge& h = *loop.ring[k];
         // In periods from c, so that a line is a whole number of them, and a vertex on one is that
         // number and no rounding more: past it, the line would be met again beside it.
@@ -341,14 +348,14 @@ std::vector<Crossing> crossingsOf(const Loop& loop, const geo::Surface& s, int d
             const double ta = topo::loopSampleParameter(h, i, topo::kLoopSamples);
             const double tb = topo::loopSampleParameter(h, i + 1, topo::kLoopSamples);
             if (!std::isfinite(a) || !std::isfinite(b) || std::fabs(b - a) > 2.0) {
-                return std::vector<Crossing>(kEnough + 1);  // not a chain that tells anything
+                return std::vector<Crossing>(enough + 1);  // not a chain that tells anything
             }
             if (i > 0 && a == std::round(a)) found.push_back({k, false, ta, ta, c + a * period});
             // The lines strictly between one place and the next.
             const auto between = [&](double from, double to, double tFrom, double tTo) {
                 const double most = std::max(from, to);
                 for (double j = std::floor(std::min(from, to)) + 1.0;
-                     j < most && found.size() <= kEnough; j += 1.0) {
+                     j < most && found.size() <= enough; j += 1.0) {
                     found.push_back({k, false, tFrom, tTo, c + j * period});
                 }
             };
@@ -782,6 +789,29 @@ std::optional<Vec3> meetingPlace(Loop& loop, const Crossing& x, int dir,
     std::optional<Split> split;
     if (!placeCrossing(loop, x, dir, tolerance, leaving, split).empty()) return std::nullopt;
     return split ? split->point : leaving->origin->point;
+}
+
+/// Whether @p loop, where it meets a line of parameter @p dir at @p x, leaves there or comes there
+/// along the way a seam would go on it (kAlong): up the other parameter where @p up, else down it.
+bool runsAlong(const Loop& loop, const Crossing& x, const geo::Surface& s, int dir, bool up) {
+    const HalfEdge& leaving = *loop.ring[x.index];
+    const auto along = [&](const HalfEdge& h, double t, double sign) {
+        const Vec2 uv = h.pcurve->evaluate(t);
+        const Vec2 d = h.pcurve->derivative(t) * sign;
+        const auto on = s.derivatives(uv.x, uv.y);
+        const Vec3 way = on.du * d.x + on.dv * d.y;
+        const Vec3 seam = (dir == 0 ? on.dv : on.du) * (up ? 1.0 : -1.0);
+        return way.dot(seam) > kAlong * way.length() * seam.length();
+    };
+    if (!x.atOrigin) {
+        const double t = 0.5 * (x.lo + x.hi);
+        const double on = leaving.pcurveEnd >= leaving.pcurveStart ? 1.0 : -1.0;
+        return along(leaving, t, on) || along(leaving, t, -on);
+    }
+    const HalfEdge& coming = *leaving.prev;
+    return along(leaving, leaving.pcurveStart,
+                 leaving.pcurveEnd >= leaving.pcurveStart ? 1.0 : -1.0) ||
+           along(coming, coming.pcurveEnd, coming.pcurveEnd >= coming.pcurveStart ? -1.0 : 1.0);
 }
 
 // ---- the seam ----
@@ -1311,6 +1341,61 @@ struct Ends {
     bool up = true;  ///< it runs along the other parameter, not against it
 };
 
+/// A range of a parameter.
+struct Span {
+    double least = 0.0, most = 0.0;
+
+    void take(double x) {
+        least = std::min(least, x);
+        most = std::max(most, x);
+    }
+};
+
+/// What parameter @p dir runs over along @p loop from where it crosses a line of it at @p a
+/// to where it does at @p b, and on from there to where it started, both against that line. Where
+/// the two are one, all of it, from there round, and nothing.
+std::array<Span, 2> spansBetween(const Loop& loop, int dir, const Crossing& a, const Crossing& b) {
+    // The chord each is on, or starts.
+    const auto chordOf = [&](const Crossing& x) {
+        std::size_t k = x.index * kChords;
+        if (x.atOrigin) return k;
+        for (int i = 0; i + 1 < kChords; ++i, ++k) {
+            const auto [least, most] = std::minmax(loop.chain[k].t0, loop.chain[k].t1);
+            if (std::min(x.lo, x.hi) >= least && std::max(x.lo, x.hi) <= most &&
+                !(x.lo == x.hi && x.lo == loop.chain[k].t1)) {
+                break;
+            }
+        }
+        return k;
+    };
+    const std::size_t n = loop.chain.size();
+    const std::size_t first = chordOf(a);
+    const std::size_t past = (chordOf(b) + n - first) % n;  // from the first
+    const double round = coord(loop.chain.back().b, dir) - coord(loop.chain.front().a, dir);
+    std::vector<Span> turnsOn(n);
+    std::vector<char> turns(n, 0);
+    for (const Turn& turn : loop.turns[static_cast<std::size_t>(dir)]) {
+        if (turns[turn.chord] == 0) turnsOn[turn.chord] = {turn.at, turn.at};
+        turnsOn[turn.chord].take(turn.at);
+        turns[turn.chord] = 1;
+    }
+    std::array<Span, 2> spans;
+    for (std::size_t i = 1; i <= n; ++i) {
+        const std::size_t k = (first + i) % n;
+        // Unwrapped on from where it starts.
+        const double by = (first + i >= n ? round : 0.0) - a.level;
+        const std::size_t part = past == 0 || past >= i ? 0 : 1;
+        if (i < n || past != 0) spans[part].take(coord(loop.chain[k].a, dir) + by);
+        // What turns back on the chords the line itself crosses is on both sides of it: neither's.
+        if (turns[k] != 0 && i != n && i != past) {
+            const std::size_t its = past == 0 || past > i ? 0 : 1;
+            spans[its].take(turnsOn[k].least + by);
+            spans[its].take(turnsOn[k].most + by);
+        }
+    }
+    return spans;
+}
+
 /// A stretch of such a seam's line inside the face, by the other parameter where it starts and
 /// ends, as the loops there have it. A loop is where its wire is; none is a pole.
 struct Stretch {
@@ -1318,95 +1403,236 @@ struct Stretch {
     const Wire* toLoop = nullptr;
     double from = 0.0, to = 0.0;
     double length = 0.0;
+    bool back = false;      ///< the seam comes to it at its end, and goes on from where it starts
+    Crossing fromAt, toAt;  ///< of its loops
+
+    /// Where the seam comes to it, and where it leaves it.
+    const Crossing& first() const { return back ? toAt : fromAt; }
+    const Crossing& last() const { return back ? fromAt : toAt; }
+    const Wire* lastLoop() const { return back ? fromLoop : toLoop; }
 };
 
-/// The other parameter than @p dir where @p loop crosses the line @p c of it, each time, as the
-/// loop's chain has it; nothing where one cannot be placed, or they lie on two copies of the line.
-std::optional<std::vector<double>> placesOn(Loop& loop, const geo::Surface& s, int dir, double c,
-                                            double period, const math::ModelTolerance& tolerance) {
-    const std::vector<Crossing> xs = crossingsOf(loop, s, dir, c, period);
-    std::vector<double> places;
+/// Whether @p loop crosses the seam's line where it meets it at @p x; false where it only touches
+/// it, or runs along it.
+bool passes(const Loop& loop, const Crossing& x, int dir) {
+    if (!x.atOrigin && x.lo != x.hi) return true;
+    const std::size_t n = loop.chain.size();
+    std::size_t after = x.index * kChords;
+    if (!x.atOrigin) {
+        while (after + 1 < n && loop.chain[after].t0 != x.lo) ++after;
+    }
+    const double before = coord(loop.chain[(after + n - 1) % n].a, dir) -
+                          coord(loop.chain[(after + n - 1) % n].b, dir);
+    const double next = coord(loop.chain[after].b, dir) - coord(loop.chain[after].a, dir);
+    return before * next < 0.0;
+}
+
+/// The other parameter than @p dir where @p loop crosses the line @p c of it, each time and in
+/// order, as the loop's chain has it; nothing where one cannot be placed, where it touches the
+/// line without crossing it, or where they lie on two copies of the line.
+std::optional<std::vector<std::pair<double, Crossing>>> placesOn(
+    Loop& loop, const geo::Surface& s, int dir, double c, double period,
+    const math::ModelTolerance& tolerance) {
+    const std::vector<Crossing> xs = crossingsOf(loop, s, dir, c, period, kMostMeetings);
+    if (xs.size() > kMostMeetings) return std::nullopt;
+    const bool simple = xs.size() <= 2;
+    std::vector<std::pair<double, Crossing>> places;
     for (const Crossing& x : xs) {
         HalfEdge* leaving = nullptr;
         std::optional<Split> split;
         if (std::abs(x.level - xs.front().level) > 0.5 * period ||
+            (!simple && !passes(loop, x, dir)) ||
             !placeCrossing(loop, x, dir, tolerance, leaving, split).empty()) {
             return std::nullopt;
         }
-        places.push_back(crossingAlong(loop, x, dir, split, leaving));
+        places.emplace_back(crossingAlong(loop, x, dir, split, leaving), x);
     }
-    std::sort(places.begin(), places.end());
+    std::sort(places.begin(), places.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
     return places;
 }
 
-/// The stretches of the line @p c of parameter @p dir from one end to the other, between the
-/// holes among @p loops it runs through: each once in and once out. Nothing where it meets one
-/// otherwise, or meets an end other than once.
+/// The stretches of the line @p c of parameter @p dir that lead from one end to the other, from
+/// hole to hole among @p loops, as few as do: one that runs from a loop back to itself is not
+/// among them, for a seam there would cut the face in two. Nothing where none lead there, or a
+/// loop does not cross the line as one of its kind does: a hole goes out as often as in, and an
+/// end that winds round crosses it once more one way than the other.
 std::optional<std::vector<Stretch>> stretchesOn(std::vector<Loop>& loops, const Ends& ends,
                                                 const geo::Surface& s, int dir, double c,
                                                 const math::ModelTolerance& tolerance) {
     const double period = periodOf(s, dir);
     const double other = periodOf(s, 1 - dir);
-    // Measured the way the seam runs. A hole is from where the line enters it to where it leaves.
+    // Measured the way the seam runs. Each time a loop crosses the line, the face starts there or
+    // ends; the copies of a loop a period on are other places of the line.
     const double way = ends.up ? 1.0 : -1.0;
-    struct Hole {
+    struct Met {
         const Wire* wire = nullptr;
-        double in = 0.0, out = 0.0;
+        std::vector<double> at;    ///< in order, the way the seam runs
+        std::vector<Crossing> by;  ///< the same
     };
-    std::vector<Hole> holes;
-    std::optional<double> start;
-    std::optional<double> end;
-    if (ends.low) start = way * *ends.low;
-    if (ends.high) end = way * *ends.high;
+    struct Place {
+        double at = 0.0;
+        std::size_t node = 0;
+        Crossing by;
+    };
+    std::optional<Met> first;
+    std::optional<Met> second;
+    std::vector<Met> holes;
+    if (ends.low) first = Met{nullptr, {way * *ends.low}, {Crossing{}}};
+    if (ends.high) second = Met{nullptr, {way * *ends.high}, {Crossing{}}};
     for (Loop& loop : loops) {
         const auto places = placesOn(loop, s, dir, c, period, tolerance);
         if (!places) return std::nullopt;
-        if (&loop == ends.first || &loop == ends.second) {
-            if (places->size() != 1) return std::nullopt;
-            (&loop == ends.first ? start : end) = way * places->front();
-            continue;
+        Met met{loop.wire, {}, {}};
+        for (const auto& [x, by] : *places) {
+            met.at.push_back(way * x);
+            met.by.push_back(by);
         }
-        if (places->empty()) continue;
-        if (places->size() != 2) return std::nullopt;
-        const double one = way * places->front();
-        const double two = way * places->back();
-        holes.push_back({loop.wire, std::min(one, two), std::max(one, two)});
+        if (!ends.up) {
+            std::reverse(met.at.begin(), met.at.end());
+            std::reverse(met.by.begin(), met.by.end());
+        }
+        const bool end = &loop == ends.first || &loop == ends.second;
+        if ((met.at.size() % 2 == 1) != end) return std::nullopt;
+        if (end) {
+            (&loop == ends.first ? first : second) = std::move(met);
+        } else if (!met.at.empty()) {
+            holes.push_back(std::move(met));
+        }
     }
-    const Wire* firstWire = ends.first != nullptr ? ends.first->wire : nullptr;
-    const Wire* lastWire = ends.second != nullptr ? ends.second->wire : nullptr;
-    if (!start) {
-        // Round from one hole to itself.
+    const bool round = !first;  // from one hole round to itself
+    if (round) {
         if (holes.empty() || !(other > 0.0)) return std::nullopt;
-        firstWire = lastWire = holes.front().wire;
-        start = holes.front().out;
-        end = holes.front().in + other;
+        first = holes.front();
         holes.erase(holes.begin());
+        second = first;
     }
-    if (!end) return std::nullopt;
-    const auto onFrom = [&](double x) {
-        return other > 0.0 ? x + std::ceil((*start - x) / other) * other : x;
+    if (!second) return std::nullopt;
+    // The end is the copy of it next after the start; the two sides of a seam the other way round
+    // are one place: from the one all round to the other.
+    const auto moved = [other](Met met, double periods) {
+        for (double& x : met.at) x += periods * other;
+        return met;
     };
-    end = onFrom(*end);
-    // The two sides of a seam the other way round are one place: from the one all round to the
-    // other.
-    if (other > 0.0 && *end - *start < 1e-9 * other) *end += other;
+    if (other > 0.0) {
+        const double gap = first->at.back() - second->at.back();
+        double periods = std::ceil(gap / other);
+        if (second->at.back() + periods * other - first->at.back() < 1e-9 * other) periods += 1.0;
+        second = moved(*second, periods);
+    }
+    // Every place on the line from the start to the end, by the loop that is there.
+    std::vector<const Wire*> nodes{first->wire, second->wire};
+    std::vector<Place> places;
+    const auto place = [&](const Met& met, std::size_t node) {
+        for (std::size_t k = 0; k < met.at.size(); ++k) {
+            places.push_back({met.at[k], node, met.by[k]});
+        }
+    };
+    place(*first, 0);
+    place(*second, 1);
+    const double from = first->at.front();
+    const double to = second->at.back();
+    for (const Met& hole : holes) {
+        const double periods = other > 0.0 ? std::ceil((from - hole.at.front()) / other) : 0.0;
+        for (double k = periods;; k += 1.0) {
+            const Met copy = moved(hole, k);
+            if (copy.at.front() > to) break;
+            place(copy, nodes.size());
+            nodes.push_back(hole.wire);
+            if (!(other > 0.0)) break;
+        }
+    }
+    std::sort(places.begin(), places.end(),
+              [](const Place& a, const Place& b) { return a.at < b.at; });
+    // From a hole's first place the line is in the hole, from any other start in the face.
+    struct Way {
+        std::size_t from = 0, to = 0;  ///< places
+    };
+    std::vector<Way> ways;
+    bool inside = !round;
+    for (std::size_t k = 0; k + 1 < places.size(); ++k) {
+        if (!(places[k + 1].at > places[k].at)) return std::nullopt;
+        if (inside && places[k].node != places[k + 1].node) ways.push_back({k, k + 1});
+        inside = !inside;
+    }
+    // The fewest that lead from the first loop to the second, and of as many the shortest.
+    using Cost = std::pair<std::size_t, double>;
+    const Cost never{std::numeric_limits<std::size_t>::max(), 0.0};
+    std::vector<Cost> cost(nodes.size(), never);
+    std::vector<std::optional<Stretch>> by(nodes.size());
+    std::vector<std::size_t> cameFrom(nodes.size(), 0);
+    cost[0] = {0, 0.0};
+    for (bool changed = true; std::exchange(changed, false);) {
+        for (const Way& w : ways) {
+            const Place& a = places[w.from];
+            const Place& b = places[w.to];
+            const double length = b.at - a.at;
+            for (const bool back : {false, true}) {
+                const std::size_t start = back ? b.node : a.node;
+                const std::size_t end = back ? a.node : b.node;
+                if (cost[start] == never) continue;
+                const Cost there{cost[start].first + 1, cost[start].second + length};
+                if (!(there < cost[end])) continue;
+                cost[end] = there;
+                cameFrom[end] = start;
+                by[end] = Stretch{nodes[a.node], nodes[b.node], way * a.at, way * b.at,
+                                  length,        back,          a.by,       b.by};
+                changed = true;
+            }
+        }
+    }
+    if (cost[1] == never) return std::nullopt;
     std::vector<Stretch> stretches;
-    for (Hole& hole : holes) {
-        const double in = onFrom(hole.in);
-        hole.out += in - hole.in;
-        hole.in = in;
+    for (std::size_t node = 1; node != 0; node = cameFrom[node]) {
+        const std::optional<Stretch>& stretch = by[node];
+        if (!stretch) return std::nullopt;
+        stretches.push_back(*stretch);
     }
-    std::sort(holes.begin(), holes.end(), [](const Hole& a, const Hole& b) { return a.in < b.in; });
-    double at = *start;
-    const Wire* on = firstWire;
-    holes.push_back({lastWire, *end, *end});
-    for (const Hole& hole : holes) {
-        if (!(hole.in > at)) return std::nullopt;
-        stretches.push_back({on, hole.wire, way * at, way * hole.in, hole.in - at});
-        at = hole.out;
-        on = hole.wire;
-    }
+    std::reverse(stretches.begin(), stretches.end());
     return stretches;
+}
+
+/// By how much more than a period of parameter @p dir the face with @p loops runs over once it is
+/// opened along @p seam, a line of that parameter: along each loop the seam runs to, by how much it
+/// comes past the line on the side that is not its own.
+double spanPast(const std::vector<Loop>& loops, const std::vector<Stretch>& seam, int dir,
+                double period) {
+    const auto loopOf = [&](const Wire* wire) {
+        return std::find_if(loops.begin(), loops.end(),
+                            [&](const Loop& loop) { return loop.wire == wire; });
+    };
+    Span past;
+    const auto take = [&](const Wire* wire, const Crossing& comes, const Crossing& leaves) {
+        const auto loop = loopOf(wire);
+        if (loop == loops.end()) return;  // a pole
+        const auto spans = spansBetween(*loop, dir, comes, leaves);
+        if (loop->winds[static_cast<std::size_t>(dir)] != 0.0) {
+            // Once round, from the line to it a period on.
+            const bool on = loop->winds[static_cast<std::size_t>(dir)] > 0.0;
+            past.least = std::min(past.least, on ? spans[0].least : -spans[0].most);
+            past.most = std::max(past.most, (on ? spans[0].most : -spans[0].least) - period);
+            return;
+        }
+        // One part of it is on one side of the line and one on the other: which, as they lie.
+        const Span one{std::min(0.0, spans[0].least), std::max(0.0, spans[1].most)};
+        const Span other{std::min(0.0, spans[1].least), std::max(0.0, spans[0].most)};
+        const Span& least = one.most - one.least < other.most - other.least ? one : other;
+        past.take(least.least);
+        past.take(least.most);
+    };
+    const Stretch& first = seam.front();
+    const Stretch& last = seam.back();
+    const Wire* start = first.back ? first.toLoop : first.fromLoop;
+    if (start != nullptr && start == last.lastLoop()) {
+        take(start, last.last(), first.first());
+    } else {
+        take(start, first.first(), first.first());
+        take(last.lastLoop(), last.last(), last.last());
+    }
+    for (std::size_t k = 0; k + 1 < seam.size(); ++k) {
+        take(seam[k].lastLoop(), seam[k].last(), seam[k + 1].first());
+    }
+    return past.most - past.least;
 }
 
 /// The vertex where the loop of @p wire crosses the line @p c of parameter @p dir nearest
@@ -1423,7 +1649,7 @@ Vertex* vertexOn(Solid& solid, Face& face, const Wire* wire, int dir, double c, 
     HalfEdge* nearest = nullptr;
     std::optional<Split> splitThere;
     double least = std::numeric_limits<double>::infinity();
-    for (const Crossing& x : crossingsOf(*loop, s, dir, c, periodOf(s, dir))) {
+    for (const Crossing& x : crossingsOf(*loop, s, dir, c, periodOf(s, dir), kMostMeetings)) {
         HalfEdge* leaving = nullptr;
         std::optional<Split> split;
         if (!placeCrossing(*loop, x, dir, tolerance, leaving, split).empty()) return nullptr;
@@ -1452,34 +1678,44 @@ HalfEdge* leavingOn(const Face& face, const Wire* wire, const Vertex* v, std::si
 
 /// Lays a seam of @p face along parameter @p dir through its holes, where no line is clear of
 /// them (a tube pierced all round): on the one of @p lines that runs through the fewest, in a
-/// piece from each to the next. Empty on success; else why.
+/// piece from each to the next; where none of those will do, or each leaves the face running over
+/// more than a period, on one of as many more spread evenly round. Empty on success; else why.
 std::string seamThrough(Solid& solid, Face& face, int dir, std::vector<Loop>& loops,
                         const Ends& ends, const std::vector<double>& lines,
                         const math::ModelTolerance& tolerance) {
     const geo::Surface& s = *face.exactSurface;
     std::vector<Stretch> best;
-    bool bestMeets = false;  // two of the loops touch on it, or nearly
+    // Whether the face runs over more than a period then; whether two of the loops touch on it, or
+    // nearly; and how many pieces it is in.
+    std::tuple<bool, bool, std::size_t> least{true, true, 0};
     double line = 0.0;
-    for (const double c : lines) {
+    const double all = periodOf(s, dir);
+    const auto tryLine = [&](double c) {
         auto stretches = stretchesOn(loops, ends, s, dir, c, tolerance);
-        if (!stretches) continue;
+        if (!stretches) return;
         const bool meets =
             std::any_of(stretches->begin(), stretches->end(), [&](const Stretch& stretch) {
                 const double speed = speedAlong(s, 1 - dir, isoPoint(dir, c, stretch.from));
                 return stretch.length * speed <= kApart * tolerance.linear;
             });
-        if (!best.empty() &&
-            std::make_pair(meets, stretches->size()) >= std::make_pair(bestMeets, best.size())) {
-            continue;
-        }
+        const bool past = spanPast(loops, *stretches, dir, all) > 1e-9 * all;
+        const std::tuple<bool, bool, std::size_t> its{past, meets, stretches->size()};
+        if (!best.empty() && its >= least) return;
         best = std::move(*stretches);
-        bestMeets = meets;
+        least = its;
         line = c;
+    };
+    for (const double c : lines) tryLine(c);
+    if (best.empty() || std::get<0>(least)) {
+        // By the golden section, which no corner is at for being at a half or a third.
+        constexpr double kGolden = 0.6180339887498949;
+        for (std::size_t k = 1; k <= kLines; ++k) {
+            const double part = kGolden * static_cast<double>(k);
+            tryLine(lines.front() + all * (part - std::floor(part)));
+        }
     }
     if (best.empty()) {
-        return kNoSeam +
-               "every line round it a seam could take crosses one of its loops more than once, "
-               "or a hole more than twice";
+        return kNoSeam + "no line round it leads from one end of a seam to the other";
     }
     // Into the surface's own window: a B-spline has nothing past its knots.
     const geo::Interval range = dir == 0 ? s.uRange() : s.vRange();
@@ -1505,10 +1741,11 @@ std::string seamThrough(Solid& solid, Face& face, int dir, std::vector<Loop>& lo
         joins.push_back(join);
     }
     // What is joined so far is one loop, the first one's.
-    const Wire* sewn = best.front().fromLoop != nullptr ? best.front().fromLoop : best[0].toLoop;
+    const Stretch& begun = best.front();
+    const Wire* sewn = begun.back || begun.fromLoop == nullptr ? begun.toLoop : begun.fromLoop;
     for (std::size_t k = 0; k < best.size(); ++k) {
         // From a loop, always: the first piece from a pole is laid from the hole to it.
-        const bool turned = joins[k][0] == nullptr;
+        const bool turned = best[k].back || joins[k][0] == nullptr;
         Vertex* from = joins[k][turned ? 1 : 0];
         Vertex* to = joins[k][turned ? 0 : 1];
         const double w0 = turned ? best[k].to : best[k].from;
@@ -1516,8 +1753,9 @@ std::string seamThrough(Solid& solid, Face& face, int dir, std::vector<Loop>& lo
         if (to == nullptr) to = poleAt(w1);
         const std::size_t limit = 2 * solid.edges().size() + 1;
         HalfEdge* ha = leavingOn(face, sewn, from, limit);
-        const bool toPole = (turned ? best[k].fromLoop : best[k].toLoop) == nullptr;
-        HalfEdge* hb = toPole ? nullptr : leavingOn(face, best[k].toLoop, to, limit);
+        const Wire* next = turned ? best[k].fromLoop : best[k].toLoop;
+        const bool toPole = next == nullptr;
+        HalfEdge* hb = toPole ? nullptr : leavingOn(face, next, to, limit);
         if (ha == nullptr || (!toPole && hb == nullptr)) {
             return kNoSeam + "a loop it joins does not close";
         }
@@ -1603,6 +1841,12 @@ std::string seamAlong(Solid& solid, Face& face, int dir, std::vector<Loop>& loop
                 if (!meeting) meeting = std::make_pair(xa.front(), far);
                 continue;
             }
+        }
+        // Nor along a curve that leaves the corner it starts from, where any other will do.
+        if (runsAlong(a, xa.front(), s, dir, up) ||
+            (far.loop != nullptr && runsAlong(*far.loop, far.crossing, s, dir, !up))) {
+            if (!meeting) meeting = std::make_pair(xa.front(), far);
+            continue;
         }
         return laySeam(solid, face, dir, period, a, xa.front(), far, tolerance);
     }
@@ -1752,19 +1996,13 @@ struct Across {
 };
 
 /// Works out the cut of @p face, whose outer loop is @p loop, along the line @p c of parameter
-/// @p dir. Empty on success; else why it cannot go there.
-std::string planAcross(const Face& face, Loop& loop, int dir, double c,
-                       const math::ModelTolerance& tolerance, Across& out) {
+/// @p dir between where the loop crosses it at @p xs. Empty on success; else why it cannot go
+/// there.
+std::string planBetween(const Face& face, Loop& loop, int dir, double c,
+                        const std::array<Crossing, 2>& xs, const math::ModelTolerance& tolerance,
+                        Across& out) {
     out = Across{};
     out.line = c;
-    // This one line, and not its copies a period away, which the loop may meet too.
-    const std::pair<double, double> span = spanOf(loop, dir);
-    const std::vector<Crossing> xs =
-        crossingsOf(loop, *face.exactSurface, dir, c, 4.0 * (span.second - span.first));
-    if (xs.size() != 2) {
-        return kNoSeam + "the line across it that halves it meets its loop " +
-               (xs.size() < 2 ? "less" : "more") + " than twice";
-    }
     const std::array<const HalfEdge*, 2> on{loop.ring[xs[0].index], loop.ring[xs[1].index]};
     if (on[0]->twin == on[1] && !xs[0].atOrigin && !xs[1].atOrigin) {
         // It leaves the face's own seam and comes back to it from the other side.
@@ -1813,6 +2051,143 @@ std::string planAcross(const Face& face, Loop& loop, int dir, double c,
         return kNoSeam + "its two loops meet where it would be cut";
     }
     return {};
+}
+
+/// Where @p loop crosses the line @p c of parameter @p dir: this one line, and not its copies a
+/// period away, which the loop may meet too.
+std::vector<Crossing> crossingsAcross(const Loop& loop, const geo::Surface& s, int dir, double c,
+                                      std::size_t enough = 2) {
+    const std::pair<double, double> span = spanOf(loop, dir);
+    return crossingsOf(loop, s, dir, c, 4.0 * (span.second - span.first), enough);
+}
+
+/// planBetween where the line @p c crosses @p loop twice, in and out.
+std::string planAcross(const Face& face, Loop& loop, int dir, double c,
+                       const math::ModelTolerance& tolerance, Across& out) {
+    const std::vector<Crossing> xs = crossingsAcross(loop, *face.exactSurface, dir, c);
+    if (xs.size() != 2) {
+        return kNoSeam + "the line across it that halves it meets its loop " +
+               (xs.size() < 2 ? "less" : "more") + " than twice";
+    }
+    return planBetween(face, loop, dir, c, {xs[0], xs[1]}, tolerance, out);
+}
+
+/// Works out the cut of @p face, whose outer loop is @p loop, along a part of one of @p lines of
+/// parameter @p dir, where each meets the loop more often than twice, or a hole: of the stretches
+/// inside the face, clear of its other loops @p holes, the one that leaves the wider piece the
+/// narrowest. False where none leaves both narrower than the face.
+bool planPartAcross(const Face& face, Loop& loop, std::vector<Loop*>& holes, int dir,
+                    const std::vector<double>& lines, const math::ModelTolerance& tolerance,
+                    Across& out) {
+    const geo::Surface& s = *face.exactSurface;
+    const double other = periodOf(s, 1 - dir);
+    const std::pair<double, double> span = spanOf(loop, dir);
+    double least = (1.0 - 1e-6) * (span.second - span.first);
+    bool found = false;
+    for (const double c : lines) {
+        const std::vector<Crossing> xs = crossingsAcross(loop, s, dir, c, kMostMeetings);
+        if (xs.size() % 2 != 0 || xs.size() > kMostMeetings ||
+            !std::all_of(xs.begin(), xs.end(),
+                         [&](const Crossing& x) { return passes(loop, x, dir); })) {
+            continue;
+        }
+        std::vector<std::pair<double, Crossing>> along;
+        for (const Crossing& x : xs) {
+            HalfEdge* leaving = nullptr;
+            std::optional<Split> split;
+            if (!placeCrossing(loop, x, dir, tolerance, leaving, split).empty()) break;
+            along.emplace_back(crossingAlong(loop, x, dir, split, leaving), x);
+        }
+        if (along.size() != xs.size()) continue;
+        std::sort(along.begin(), along.end(),
+                  [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::vector<double> taken;
+        bool placed = true;
+        for (Loop* hole : holes) {
+            const auto places = placesOn(*hole, s, dir, c, periodOf(s, dir), tolerance);
+            placed = placed && places.has_value();
+            if (!places) continue;
+            for (const auto& at : *places) taken.push_back(at.first);
+        }
+        if (!placed) continue;
+        for (std::size_t k = 0; k + 1 < along.size(); k += 2) {
+            const auto& [from, a] = along[k];
+            const auto& [to, b] = along[k + 1];
+            const bool clear =
+                std::none_of(taken.begin(), taken.end(), [from = from, to = to, other](double x) {
+                    if (other > 0.0) x += std::ceil((from - x) / other) * other;
+                    return x >= from && x <= to;
+                });
+            const auto [one, rest] = spansBetween(loop, dir, a, b);
+            const double width = std::max(one.most - one.least, rest.most - rest.least);
+            Across plan;
+            if (!clear || !(width < least) ||
+                !planBetween(face, loop, dir, c, {a, b}, tolerance, plan).empty()) {
+                continue;
+            }
+            least = width;
+            out = plan;
+            found = true;
+        }
+    }
+    return found;
+}
+
+/// Where a loop comes to a pole or an apex and leaves it again.
+struct AtPole {
+    std::size_t join = 0;  ///< the half-edge that leaves it, in its loop's ring
+    int dir = 0;           ///< the parameter that runs along it
+    Vec2 comes, leaves;    ///< where, as the loop's chain has it
+};
+
+/// Where @p loop comes to a pole or an apex of @p s.
+std::vector<AtPole> polesOn(const Loop& loop, const geo::Surface& s) {
+    std::vector<AtPole> found;
+    const std::size_t n = loop.ring.size();
+    const std::size_t perEdge = loop.chain.size() / n;
+    for (std::size_t k = 0; k < n; ++k) {
+        const std::size_t before = k == 0 ? n - 1 : k - 1;
+        const Vec2 comes = loop.chain[(before + 1) * perEdge - 1].b;
+        const Vec2 leaves = loop.chain[k * perEdge].a;
+        for (const int dir : {0, 1}) {
+            const double period = periodOf(s, dir);
+            if (!(period > 0.0)) continue;
+            const double allowance = loop.allowances[before];
+            if (topo::runsAlongPoint(s, comes, comes + isoPoint(dir, period, 0.0), allowance) &&
+                topo::runsAlongPoint(s, comes, leaves, allowance)) {
+                found.push_back({k, dir, comes, leaves});
+                break;
+            }
+        }
+    }
+    return found;
+}
+
+/// @p loop's chain again from its half-edge @p first, the way round @p sense says.
+topo::LoopPolygon chainFrom(const Loop& loop, std::size_t first, const geo::Surface& s,
+                            topo::LoopSense sense) {
+    std::vector<const HalfEdge*> walk(loop.ring.begin(), loop.ring.end());
+    std::vector<double> allowances = loop.allowances;
+    const auto by = static_cast<std::ptrdiff_t>(first);
+    std::rotate(walk.begin(), walk.begin() + by, walk.end());
+    std::rotate(allowances.begin(), allowances.begin() + by, allowances.end());
+    topo::LoopPolygon chain;
+    topo::unwrapLoop(walk, topo::kLoopSamples, s, topo::uPeriod(s), topo::vPeriod(s), allowances,
+                     chain, sense);
+    return chain;
+}
+
+/// The loops of @p face as loopsOf() has them, the outer one, where it comes to a pole, the way
+/// round that a face's must run there: in (u, v) nothing else says which way it turns at it.
+std::optional<std::vector<Loop>> loopsAsTheyRun(const Solid& solid, const Face& face,
+                                                const math::ModelTolerance& tolerance) {
+    auto loops = loopsOf(solid, face, tolerance);
+    if (!loops || face.outerLoop == nullptr) return loops;
+    Loop& outer = loops->front();
+    if (!polesOn(outer, *face.exactSurface).empty()) {
+        outer.chain = chainFrom(outer, 0, *face.exactSurface, topo::loopSense(face, true));
+    }
+    return loops;
 }
 
 /// Whether @p loop's chain spans more than a period in parameter @p dir, as the validator has it:
@@ -1866,18 +2241,43 @@ bool liesIn(const Loop& loop, const Loop& around, const geo::Surface& s) {
     return 2 * in > kPoints;
 }
 
+/// The name of a cut across @p face along parameter @p dir: `<face>/seam:<dir>`, or where the face
+/// has a seam that goes by it, the next number of the same parity that none has.
+topo::TopologyID cutNameOf(const Face& face, int dir) {
+    std::vector<const Wire*> wires{face.outerLoop};
+    wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
+    const auto isTaken = [&](const std::string& name) {
+        for (const Wire* wire : wires) {
+            const HalfEdge* h = wire->halfEdge;
+            do {
+                const std::string& tag = h->edge->topoId.tag();
+                if (tag.compare(0, name.size(), name) == 0 &&
+                    (tag.size() == name.size() || tag[name.size()] == '/')) {
+                    return true;
+                }
+                h = h->next;
+            } while (h != wire->halfEdge);
+        }
+        return false;
+    };
+    for (int k = dir;; k += 2) {
+        topo::TopologyID name = face.topoId.child("seam", k);
+        if (!isTaken(name.tag())) return name;
+    }
+}
+
 /// Cuts @p face, whose loop spans more than a period in parameter @p dir (a band whose loops
 /// wound round its surface both ways, seamed along u; a strip that runs on past where it
 /// started), in two along an iso-curve of that parameter: the one that halves its span, or where
 /// that will not do another that leaves each piece less than a period, as every face's region must
 /// be. The cut is a new edge between the two (topo::euler::makeEdgeFace), on the surface's own
 /// iso-curve, as a seam is; the pieces share the face's surfaces and sense, and are its pieces,
-/// `<face>/piece:0` and `/piece:1`; the cut is `<face>/seam:<dir>`. Its holes go to the piece they
+/// `<face>/piece:0` and `/piece:1`; the cut is named by cutNameOf(). Its holes go to the piece they
 /// are in. Empty on success; else why.
 std::string cutAcross(Solid& solid, Face& face, int dir, const math::ModelTolerance& tolerance) {
     const geo::Surface& s = *face.exactSurface;
     const double period = periodOf(s, dir);
-    auto read = loopsOf(solid, face, tolerance);
+    auto read = loopsAsTheyRun(solid, face, tolerance);
     if (!read) return kNoSeam + "its loop does not close with its seam";
     Loop& loop = read->front();
     std::vector<const Loop*> holes;
@@ -1891,11 +2291,13 @@ std::string cutAcross(Solid& solid, Face& face, int dir, const math::ModelTolera
         low <= high ? std::make_pair(low, high) : std::make_pair(span.first, span.first + period);
     Across cutAt;
     std::string why;
+    std::vector<double> lines;
     for (std::size_t k = 0; k < kLines; ++k) {
         const std::size_t steps = (k + 1) / 2;
         const double off = static_cast<double>(steps) / static_cast<double>(kLines + 1);
         const double part = 0.5 + (k % 2 == 0 ? off : -off);
         const double c = from0 + (to0 - from0) * part;
+        lines.push_back(c);
         std::string whyNot =
             clearOf(c, holes, dir, period)
                 ? planAcross(face, loop, dir, c, tolerance, cutAt)
@@ -1906,7 +2308,11 @@ std::string cutAcross(Solid& solid, Face& face, int dir, const math::ModelTolera
         }
         if (k == 0) why = std::move(whyNot);
     }
-    if (!why.empty()) return why;
+    if (!why.empty()) {
+        std::vector<Loop*> others;
+        for (std::size_t k = 1; k < read->size(); ++k) others.push_back(&(*read)[k]);
+        if (!planPartAcross(face, loop, others, dir, lines, tolerance, cutAt)) return why;
+    }
     const double c = cutAt.line;
     std::array<HalfEdge*, 2>& leaving = cutAt.leaving;
     const std::array<double, 2>& at = cutAt.at;
@@ -1957,10 +2363,11 @@ std::string cutAcross(Solid& solid, Face& face, int dir, const math::ModelTolera
 
     // Cut: the face keeps the side from b's crossing round to a's, the new face the rest.
     const topo::TopologyID whole = face.topoId;
+    const topo::TopologyID name = whole.isValid() ? cutNameOf(face, dir) : topo::TopologyID();
     const topo::MEFResult made = topo::euler::makeEdgeFace(solid, leaving[0], leaving[1]);
     Edge* cut = made.edge;
     Face* piece = made.newFace;
-    if (whole.isValid()) cut->topoId = whole.child("seam", dir);
+    cut->topoId = name;
     cut->exactCurve = curve;
     cut->curveStart = from;
     cut->curveEnd = to;
@@ -1983,7 +2390,7 @@ std::string cutAcross(Solid& solid, Face& face, int dir, const math::ModelTolera
         piece->topoId = whole.child("piece", 1);
     }
     if (holes.empty()) return {};
-    const auto rest = loopsOf(solid, *piece, tolerance);
+    const auto rest = loopsAsTheyRun(solid, *piece, tolerance);
     if (!rest) return kNoSeam + "a piece of it does not close where it was cut";
     for (const Loop* hole : holes) {
         if (!liesIn(*hole, rest->front(), s)) continue;
@@ -1997,10 +2404,11 @@ std::string cutAcross(Solid& solid, Face& face, int dir, const math::ModelTolera
 /// Cuts @p face across (cutAcross) until no piece of it spans more than a period, either way.
 /// Empty on success, or where it spans less; else why.
 std::string cutToPeriods(Solid& solid, Face& face, const math::ModelTolerance& tolerance) {
+    constexpr std::size_t kMostPieces = 64;  // each cut leaves pieces narrower than it had
     std::vector<Face*> pieces{&face};
-    while (!pieces.empty()) {
+    for (std::size_t cuts = 0; !pieces.empty();) {
         Face& piece = *pieces.back();
-        const auto loops = loopsOf(solid, piece, tolerance);
+        const auto loops = loopsAsTheyRun(solid, piece, tolerance);
         if (!loops) return kNoSeam + "a piece of it does not close where it was cut";
         const geo::Surface& s = *piece.exactSurface;
         const bool wide = spansMoreThanAPeriod(loops->front(), s, 0);
@@ -2008,6 +2416,7 @@ std::string cutToPeriods(Solid& solid, Face& face, const math::ModelTolerance& t
             pieces.pop_back();
             continue;
         }
+        if (++cuts > kMostPieces) return kNoSeam + "it runs round its surface too many times";
         const std::size_t count = solid.faces().size();
         if (std::string why = cutAcross(solid, piece, wide ? 0 : 1, tolerance); !why.empty()) {
             return why;
@@ -2040,50 +2449,6 @@ std::string seamAndCut(Solid& solid, Face& face, std::vector<Loop>& loops,
     }
     if (std::string why = seamAlong(solid, face, 0, loops, tolerance); !why.empty()) return why;
     return cutAcross(solid, face, 1, tolerance);
-}
-
-/// Where a loop comes to a pole or an apex and leaves it again.
-struct AtPole {
-    std::size_t join = 0;  ///< the half-edge that leaves it, in its loop's ring
-    int dir = 0;           ///< the parameter that runs along it
-    Vec2 comes, leaves;    ///< where, as the loop's chain has it
-};
-
-/// Where @p loop comes to a pole or an apex of @p s.
-std::vector<AtPole> polesOn(const Loop& loop, const geo::Surface& s) {
-    std::vector<AtPole> found;
-    const std::size_t n = loop.ring.size();
-    const std::size_t perEdge = loop.chain.size() / n;
-    for (std::size_t k = 0; k < n; ++k) {
-        const std::size_t before = k == 0 ? n - 1 : k - 1;
-        const Vec2 comes = loop.chain[(before + 1) * perEdge - 1].b;
-        const Vec2 leaves = loop.chain[k * perEdge].a;
-        for (const int dir : {0, 1}) {
-            const double period = periodOf(s, dir);
-            if (!(period > 0.0)) continue;
-            const double allowance = loop.allowances[before];
-            if (topo::runsAlongPoint(s, comes, comes + isoPoint(dir, period, 0.0), allowance) &&
-                topo::runsAlongPoint(s, comes, leaves, allowance)) {
-                found.push_back({k, dir, comes, leaves});
-                break;
-            }
-        }
-    }
-    return found;
-}
-
-/// @p loop's chain again from its half-edge @p first, the way round @p sense says.
-topo::LoopPolygon chainFrom(const Loop& loop, std::size_t first, const geo::Surface& s,
-                            topo::LoopSense sense) {
-    std::vector<const HalfEdge*> walk(loop.ring.begin(), loop.ring.end());
-    std::vector<double> allowances = loop.allowances;
-    const auto by = static_cast<std::ptrdiff_t>(first);
-    std::rotate(walk.begin(), walk.begin() + by, walk.end());
-    std::rotate(allowances.begin(), allowances.begin() + by, allowances.end());
-    topo::LoopPolygon chain;
-    topo::unwrapLoop(walk, topo::kLoopSamples, s, topo::uPeriod(s), topo::vPeriod(s), allowances,
-                     chain, sense);
-    return chain;
 }
 
 /// A hole of a face that comes to a pole its outer loop comes to.
@@ -2268,7 +2633,10 @@ std::string layItsSeams(Solid& solid, Face& face, const math::ModelTolerance& to
         }
         if (face.outerLoop == nullptr) {
             if (dir >= 0) return kNoSeam + "a loop winds round it, and it has no outer loop";
-            return seamsRound(solid, face, *loops, tolerance);
+            if (std::string why = seamsRound(solid, face, *loops, tolerance); !why.empty()) {
+                return why;
+            }
+            return cutToPeriods(solid, face, tolerance);
         }
         if (dir < 0) return cutToPeriods(solid, face, tolerance);
         if (both) return seamAndCut(solid, face, *loops, tolerance);

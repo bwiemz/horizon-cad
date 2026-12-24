@@ -25,9 +25,7 @@ namespace {
 
 constexpr double kTurn = 2.0 * std::numbers::pi;
 
-/// How finely a B-spline in space is boxed, against the size of its control points, and how many
-/// times a stretch is halved for it at most.
-constexpr double kSplineSlack = 1e-9;
+/// How many times a stretch of a B-spline is halved for its box at most.
 constexpr int kMaxHalvings = 40;
 
 /// Calls @p f with each angle of @p at + k pi that lies between @p t0 and @p t1.
@@ -97,10 +95,10 @@ BoundingBox splineBounds(const geo::NurbsCurve& c, double t0, double t1, const F
 }
 
 /// The box of a B-spline in space, where one length is as long along every axis.
-BoundingBox splineBounds(const geo::NurbsCurve& c, double t0, double t1) {
-    return splineBounds(c, t0, t1, [](const BoundingBox& hull) {
-        const double slack = kSplineSlack * hull.diagonal();
-        return Vec3(slack, slack, slack);
+BoundingBox splineBounds(const geo::NurbsCurve& c, double t0, double t1, double slack) {
+    return splineBounds(c, t0, t1, [slack](const BoundingBox& hull) {
+        const double by = slack * hull.diagonal();
+        return Vec3(by, by, by);
     });
 }
 
@@ -147,7 +145,7 @@ bool isFinite(const BoundingBox& box) {
            std::isfinite(box.diagonal());
 }
 
-BoundingBox curveBounds(const geo::Curve3& curve, double t0, double t1) {
+BoundingBox curveBounds(const geo::Curve3& curve, double t0, double t1, double slack) {
     // A box takes no notice of a coordinate that is not a number, so the ends are looked at.
     if (!std::isfinite(t0) || !std::isfinite(t1) || !isFinite(curve.evaluate(t0)) ||
         !isFinite(curve.evaluate(t1))) {
@@ -172,12 +170,12 @@ BoundingBox curveBounds(const geo::Curve3& curve, double t0, double t1) {
             break;
         case geo::CurveKind::Nurbs:
             if (const auto* spline = dynamic_cast<const geo::NurbsCurve*>(&curve)) {
-                box = splineBounds(*spline, t0, t1);
+                box = splineBounds(*spline, t0, t1, slack);
             }
             break;
         case geo::CurveKind::Intersection:
             if (const auto* section = dynamic_cast<const geo::IntersectionCurve*>(&curve)) {
-                box = splineBounds(*section->fit(), t0, t1);
+                box = splineBounds(*section->fit(), t0, t1, slack);
             }
             break;
     }

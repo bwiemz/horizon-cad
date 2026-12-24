@@ -1,8 +1,12 @@
 #include "horizon/modeling/ExactBoolean.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <exception>
+#include <map>
 #include <optional>
+#include <set>
 #include <utility>
 
 #include "exactboolean/Assemble.h"
@@ -13,7 +17,10 @@
 #include "exactboolean/Section.h"
 #include "exactboolean/Split.h"
 #include "exactboolean/Work.h"
+#include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
+#include "horizon/math/Quaternion.h"
+#include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
 
 namespace hz::model::exact {
@@ -47,6 +54,7 @@ BooleanResult once(const Operand& first, const Operand& second, BooleanType type
     if (!made.problem.empty()) return refused(made.problem);
     BooleanResult result;
     result.bodies = std::move(made.bodies);
+    result.origins = std::move(made.origins);
     result.outcome = result.bodies.empty() ? BooleanOutcome::Empty : BooleanOutcome::Made;
     if (result.bodies.empty()) {
         result.reason = type == BooleanType::Subtract ? "the cut removes the whole body"
@@ -95,7 +103,82 @@ BooleanResult combineOrThrow(const topo::Solid& a, const topo::Solid& b, Boolean
     return again.outcome == BooleanOutcome::Refused ? std::move(made) : std::move(again);
 }
 
+/// Gives each of @p named (what names there are, by body) that shares its name with another body's,
+/// or whose name another body has pieces of, the next name of a piece of it. What it was and is
+/// called goes into @p into's @p kind, by body.
+void namePiecesApart(const std::vector<std::vector<topo::TopologyID*>>& named,
+                     std::vector<NewNames>& into,
+                     std::map<std::string, std::string> NewNames::*kind) {
+    std::map<std::string, std::set<std::size_t>> bodiesOf;
+    for (std::size_t b = 0; b < named.size(); ++b) {
+        for (const topo::TopologyID* id : named[b]) bodiesOf[id->tag()].insert(b);
+    }
+    const auto elsewhere = [&](const std::string& name, std::size_t body) {
+        const auto others = [&](const std::set<std::size_t>& in) {
+            return in.size() > 1 || in.count(body) == 0;
+        };
+        if (others(bodiesOf.at(name))) return true;
+        const std::string piece = name + "/piece:";
+        for (auto it = bodiesOf.lower_bound(piece);
+             it != bodiesOf.end() && it->first.compare(0, piece.size(), piece) == 0; ++it) {
+            if (others(it->second)) return true;
+        }
+        return false;
+    };
+    struct Shared {
+        topo::TopologyID* id;
+        std::string name;
+        std::size_t body;
+    };
+    std::vector<Shared> shared;
+    for (std::size_t b = 0; b < named.size(); ++b) {
+        for (topo::TopologyID* id : named[b]) {
+            if (elsewhere(id->tag(), b)) shared.push_back({id, id->tag(), b});
+        }
+    }
+    std::set<std::string> taken;
+    for (const auto& [name, bodies] : bodiesOf) taken.insert(name);
+    std::map<std::string, int> last;
+    for (auto& [id, name, body] : shared) {
+        int& k = last.emplace(name, -1).first->second;
+        do {
+            *id = topo::TopologyID::fromTag(name).child("piece", ++k);
+        } while (!taken.insert(id->tag()).second);
+        (into[body].*kind)[name] = id->tag();
+    }
+}
+
 }  // namespace
+
+std::optional<std::pair<double, double>> reachAlong(const topo::Solid& solid,
+                                                    const math::Vec3& direction) {
+    const auto along = [](const math::BoundingBox& box, double lo, double hi, double sense) {
+        if (!box.isValid()) return std::optional<std::pair<double, double>>{};
+        return std::optional(sense > 0.0 ? std::make_pair(lo, hi) : std::make_pair(-hi, -lo));
+    };
+    // Along an axis of the world, as it stands.
+    if (std::abs(direction.x) == 1.0 || std::abs(direction.y) == 1.0 ||
+        std::abs(direction.z) == 1.0) {
+        const math::BoundingBox box = boundsOf(solid);
+        if (std::abs(direction.x) == 1.0) {
+            return along(box, box.min().x, box.max().x, direction.x);
+        }
+        if (std::abs(direction.y) == 1.0) {
+            return along(box, box.min().y, box.max().y, direction.y);
+        }
+        return along(box, box.min().z, box.max().z, direction.z);
+    }
+    const math::Vec3 up(0.0, 0.0, 1.0);
+    const math::Vec3 axis = direction.cross(up);
+    // By its own length, however short: normalized() gives none for one a hair off the world's.
+    const double length = axis.length();
+    const math::Vec3 about = length > 0.0 ? axis / length : math::Vec3(1.0, 0.0, 0.0);
+    const auto turned =
+        Pattern::transformed(solid, math::Mat4::rotation(math::Quaternion::fromAxisAngle(
+                                        about, std::atan2(length, direction.dot(up)))));
+    const math::BoundingBox box = boundsOf(*turned);
+    return along(box, box.min().z, box.max().z, 1.0);
+}
 
 BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType type) {
     BooleanResult result;
@@ -112,13 +195,37 @@ BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType ty
 }
 
 std::unique_ptr<topo::Solid> gather(const std::vector<std::unique_ptr<topo::Solid>>& solids) {
+    std::vector<const topo::Solid*> all;
+    all.reserve(solids.size());
+    for (const auto& solid : solids) all.push_back(solid.get());
+    return gather(all);
+}
+
+std::unique_ptr<topo::Solid> gather(const std::vector<const topo::Solid*>& solids) {
     std::unique_ptr<topo::Solid> all;
-    for (const auto& solid : solids) {
+    for (const topo::Solid* solid : solids) {
         if (solid == nullptr) continue;
         if (all == nullptr) all = std::make_unique<topo::Solid>();
         append(*all, *solid);
     }
     return all;
+}
+
+std::vector<NewNames> nameApart(const std::vector<topo::Solid*>& bodies) {
+    std::vector<std::vector<topo::TopologyID*>> faces(bodies.size());
+    std::vector<std::vector<topo::TopologyID*>> edges(bodies.size());
+    for (std::size_t b = 0; b < bodies.size(); ++b) {
+        for (topo::Face& face : bodies[b]->faces()) {
+            if (face.alive && face.topoId.isValid()) faces[b].push_back(&face.topoId);
+        }
+        for (topo::Edge& edge : bodies[b]->edges()) {
+            if (edge.alive && edge.topoId.isValid()) edges[b].push_back(&edge.topoId);
+        }
+    }
+    std::vector<NewNames> renamed(bodies.size());
+    namePiecesApart(faces, renamed, &NewNames::faces);
+    namePiecesApart(edges, renamed, &NewNames::edges);
+    return renamed;
 }
 
 }  // namespace hz::model::exact

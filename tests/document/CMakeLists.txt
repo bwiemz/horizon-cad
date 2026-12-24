@@ -14,14 +14,17 @@ add_executable(hz_document_tests
     test_SketchFollow.cpp
     test_UndoStack.cpp
     test_BodyOperations.cpp
+    test_BoxTrees.cpp
     test_FeatureReasons.cpp
     test_ModelCommands.cpp
     test_EntityCommands.cpp
     test_ExactCounterpart.cpp
     test_ExactConstruction.cpp
+    test_ExactBuild.cpp
     test_BridgeNumbering.cpp
     test_RegressionSet.cpp
     test_DownstreamNumbering.cpp
+    test_RandomParts.cpp
 )
 
 target_link_libraries(hz_document_tests

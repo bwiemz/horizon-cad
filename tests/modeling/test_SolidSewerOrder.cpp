@@ -17,6 +17,7 @@
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/SolidSewer.h"
+#include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 
@@ -126,6 +127,34 @@ TEST(SolidSewerTest, ThreeNearCoincidentPointsAreOneVertexWhicheverOrderTheyCome
 
     EXPECT_EQ(forward, reversed);
     EXPECT_EQ(forward, middleFirst);
+}
+
+// A sliver: a face whose third corner lies on the edge between its other two. That corner is put on
+// the edge, and the face then runs out along it and back, and bounds nothing; it was sewn as a face
+// with no area, and the solid was refused for it.
+TEST(SolidSewerTest, ASliverThatRunsOutAndBackIsLeftOut) {
+    const std::vector<Vec3> p = {{0, 0, 0}, {4, 0, 0}, {4, 3, 0}, {0, 3, 0},    {0, 0, 2},
+                                 {4, 0, 2}, {4, 3, 2}, {0, 3, 2}, {1.5, 0, 2.0}};
+    const std::vector<std::pair<std::string, std::vector<int>>> faces = {
+        {"bottom", {0, 3, 2, 1}}, {"top", {4, 5, 6, 7}},  {"front", {0, 1, 5, 8, 4}},
+        {"right", {1, 2, 6, 5}},  {"back", {2, 3, 7, 6}}, {"left", {3, 0, 4, 7}},
+        {"sliver", {4, 8, 5}},
+    };
+    std::vector<SolidSewer::InputFace> input;
+    for (const auto& [name, corners] : faces) {
+        SolidSewer::InputFace in;
+        in.topoId = TopologyID::make("box", name);
+        for (const int k : corners) in.points.push_back(p[static_cast<size_t>(k)]);
+        input.push_back(std::move(in));
+    }
+    const auto solid = SolidSewer::sew(input);
+    ASSERT_NE(solid, nullptr);
+    EXPECT_TRUE(solid->isValid()) << solid->validationReport();
+    EXPECT_TRUE(GeometryValidator::isGeometricallyValid(*solid))
+        << GeometryValidator::report(*solid);
+    EXPECT_EQ(solid->faceCount(), 6u);
+    EXPECT_EQ(solid->edgeCount(), 13u);
+    EXPECT_EQ(solid->vertexCount(), 9u);
 }
 
 // A STEP file with one absurd coordinate brought the welder positions its grid could not count.

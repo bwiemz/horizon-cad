@@ -31,6 +31,14 @@ struct Section {
     geo::Pcurve onA, onB;              ///< its course on each, in any period
     double tolerance = 0.0;            ///< the farthest it and its courses stand from either
     bool touch = false;                ///< the faces touch there and do not cross
+
+    /// A face the same stretch is in besides those two, and its course there.
+    struct AlsoOn {
+        int solid = kFirst;
+        std::size_t face = 0;
+        geo::Pcurve course;
+    };
+    std::vector<AlsoOn> also;  ///< where a solid touches itself along it
 };
 
 /// Two faces that lie on one another over a region.
@@ -63,6 +71,10 @@ struct Sections {
 /// place where several of the curves meet, the place where one ends and the next begins with no
 /// edge there (a spline surface's corner line), and one place on a curve that closes and meets no
 /// vertex.
+///
+/// Where a solid touches itself along a line, the other's face crosses both its faces there: one
+/// section, in all three (Section::also). Where the line is an edge of that solid too, as a seam
+/// is, there is no section but that edge's piece, which lies on them all (EdgePiece::lyingOn).
 ///
 /// Where a section comes to an edge at a place that edge has no vertex at (one that touches the
 /// other face, and met it a little way off), @p imprint is made again with that place given, and

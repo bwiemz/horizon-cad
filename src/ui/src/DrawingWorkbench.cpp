@@ -11,8 +11,10 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "horizon/document/AssemblyDocument.h"
@@ -20,6 +22,7 @@
 #include "horizon/document/Commands.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/DocumentManager.h"
+#include "horizon/document/FormerNames.h"
 #include "horizon/document/UndoStack.h"
 #include "horizon/drafting/DraftDocument.h"
 #include "horizon/drafting/DraftEntity.h"
@@ -322,12 +325,15 @@ double DrawingWorkbench::scaleOf(const io::DrawingDocumentSpec& spec, const Sour
     if (!laidOutAnew) {
         return io::DrawingDocumentIO::sheetScale(spec, *source.faceted, spec.titleBlock);
     }
-    // The faceted part's layout chooses it, as before: once for each paper, title block and gap.
+    // The faceted part's layout chooses it, as before, clear of an assembly's parts list: once for
+    // each paper, title block and gap.
+    model::TitleBlock room = spec.titleBlock;
+    if (!source.partsList.rows.empty()) room.height += source.partsList.height();
     const std::array<double, 5> key{spec.sheet.widthMm(), spec.sheet.heightMm(), spec.sheet.margin,
-                                    spec.titleBlock.height, spec.gap};
+                                    room.height, spec.gap};
     const auto& laidOut = source.laidOut;
     if (laidOut && laidOut->first == key) return laidOut->second;
-    const double scale = io::DrawingDocumentIO::sheetScale(spec, *source.faceted, spec.titleBlock);
+    const double scale = io::DrawingDocumentIO::sheetScale(spec, *source.faceted, room);
     source.laidOut = std::make_pair(key, scale);
     return scale;
 }
@@ -335,15 +341,19 @@ double DrawingWorkbench::scaleOf(const io::DrawingDocumentSpec& spec, const Sour
 std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::cutFor(const Source& from,
                                                                          double scale,
                                                                          std::string* error) {
-    std::string why;
-    auto solid = io::DrawingDocumentIO::cutForSheet(*from.exact, scale, &why);
-    if (!solid) {
-        if (error != nullptr) *error = "its part could not be drawn: " + why;
-        return nullptr;
-    }
     auto source = std::make_shared<Source>();
-    source->solid = std::move(solid);
+    if (from.assembly) {
+        source->solid = from.assembly->cutFor(scale, &source->coarse);
+    } else {
+        std::string why;
+        source->solid = io::DrawingDocumentIO::cutForSheet(*from.exact, scale, &why);
+        if (!source->solid) {
+            if (error != nullptr) *error = "its part could not be drawn: " + why;
+            return nullptr;
+        }
+    }
     source->exact = from.exact;
+    source->assembly = from.assembly;
     source->faceted = from.faceted;
     source->scale = scale;
     source->laidOut = from.laidOut;
@@ -356,8 +366,9 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::cutFor(const S
 }
 
 std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
-    const io::DrawingDocumentSpec& spec, std::string* error) {
+    io::DrawingDocumentSpec& spec, std::string* error) {
     const std::string& path = spec.partPath;
+    constexpr auto kEdge = doc::StoredReference::Kind::Edge;
     auto source = std::make_shared<Source>();
     source->files = {path};
     if (!isAssemblyPath(path)) {
@@ -366,6 +377,9 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         if (part == nullptr) return nullptr;
         // Its holes as the document drawn from has them: its tab's, or its file's.
         source->holes = io::DrawingDocumentIO::holesOf(*part);
+        io::DrawingDocumentIO::readFormerNames(spec, [part](const std::string& edge) {
+            return doc::readFormerName(*part, {kEdge, edge, {}});
+        });
         // Its own copies: its tab may rebuild meanwhile.
         auto faceted = model::Pattern::transformed(*part->solid(), math::Mat4::identity());
         const topo::Solid* exact = part->exactSolid();
@@ -395,7 +409,7 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
     }
 
     // Each part read once, from its tab or its file, however many times the
-    // assembly places it; the gathered solid is a copy, so what was read
+    // assembly places it; the sheet's parts are copies, so what was read
     // goes when this is done.
     const std::filesystem::path folder = std::filesystem::path(path).parent_path();
     const auto resolved = [&folder](const std::string& partPath) {
@@ -403,43 +417,78 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         return (part.is_relative() ? folder / part : part).lexically_normal().string();
     };
     std::vector<std::unique_ptr<doc::Document>> read;
-    std::vector<std::shared_ptr<const topo::Solid>> subassemblies;  // held while gathered
-    std::map<std::string, const topo::Solid*> parts;
-    const auto partOf = [&](const doc::ComponentInstance& c) -> const topo::Solid* {
+    struct Placed {
+        const doc::Document* part = nullptr;
+        doc::ComponentInstance subassembly;  // resolved, where it is one
+    };
+    std::map<std::string, Placed> parts;
+    // Of what each file's names are, for those the sheet has from before.
+    std::map<std::string, std::function<std::optional<doc::FormerNames::Read>(const std::string&)>>
+        names;
+    const auto partOf = [&](const doc::ComponentInstance& c) -> const Placed& {
         const std::string file = resolved(c.partPath);
-        const auto known = parts.find(file);
-        if (known != parts.end()) return known->second;
+        const auto [known, first] = parts.try_emplace(file);
+        Placed& placed = known->second;
+        if (!first) return placed;
+        source->files.push_back(file);
         if (c.isAssembly()) {
             // A subassembly (Phase 159): its components gathered, drawn as
             // one; its files, at every depth, the drawing's too.
             doc::ComponentInstance sub = c;
             sub.partPath = file;
-            const topo::Solid* solid = nullptr;
             if (m_host.documents().resolveComponent(sub, doc::ComponentState::Resolved, {}, nullptr,
                                                     {doc::DocumentManager::canonicalPath(path)}) &&
                 sub.assemblySolid) {
-                subassemblies.push_back(sub.assemblySolid);
-                solid = subassemblies.back().get();
                 filesOf(*sub.resolvedAssembly, source->files);
+                names[file] = [within = sub.resolvedAssembly](const std::string& edge) {
+                    return doc::readFormerName(*within, {kEdge, edge, {}});
+                };
+                placed.subassembly = std::move(sub);
             }
-            parts.emplace(file, solid);
-            source->files.push_back(file);
-            return solid;
+            return placed;
         }
-        // Each its faceted part: an assembly's sheet is drawn from its components as they
-        // resolve, without exact parts (stage 3).
         read.push_back(std::make_unique<doc::Document>());
         const doc::Document* part = partDocument(file, *read.back(), nullptr);
-        const topo::Solid* solid = part != nullptr ? part->solid() : nullptr;
-        parts.emplace(file, solid);
-        source->files.push_back(file);
-        return solid;
+        if (part != nullptr && part->solid() != nullptr) {
+            names[file] = [part](const std::string& edge) {
+                return doc::readFormerName(*part, {kEdge, edge, {}});
+            };
+            placed.part = part;
+        }
+        return placed;
     };
-    source->solid = assembly->drawingSolid(partOf, &source->missing);
-    if (!source->solid) {
+    auto sheet = std::make_shared<io::AssemblySheet>();
+    for (const doc::ComponentInstance& c : assembly->components()) {
+        if (c.suppressed) continue;
+        const Placed& placed = partOf(c);
+        if (placed.part != nullptr) {
+            sheet->place(c, *placed.part);
+            continue;
+        }
+        // Each use of a subassembly's file: the one read, where this component has it.
+        doc::ComponentInstance sub = placed.subassembly;
+        sub.id = c.id;
+        sub.transform = c.transform;
+        sub.mirrored = c.mirrored;
+        if (!sheet->placeSubassembly(sub)) source->missing.push_back(c.id);
+    }
+    if (sheet->empty()) {
         if (error != nullptr) *error = "none of its components could be drawn";
         return nullptr;
     }
+    io::DrawingDocumentIO::readFormerNames(
+        spec, [&](const std::string& edge) -> std::optional<doc::FormerNames::Read> {
+            for (const doc::ComponentInstance& c : assembly->components()) {
+                const std::string prefix = doc::AssemblyDocument::namePrefix(c.id);
+                if (edge.compare(0, prefix.size(), prefix) != 0) continue;
+                const auto of = names.find(resolved(c.partPath));
+                if (of == names.end()) return std::nullopt;
+                auto read = of->second(edge.substr(prefix.size()));
+                if (read && read->lost == nullptr) read->name = prefix + read->name;
+                return read;
+            }
+            return doc::FormerNames::Read{edge, nullptr};  // of a component no longer placed
+        });
 
     // Its bill of materials: the parts list, and a balloon on the first of
     // each part drawn.
@@ -456,14 +505,21 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
             break;
         }
     }
-    return source;
+    // Its parts with an exact part are drawn from its faces, cut for the sheet's largest scale.
+    if (!sheet->exact()) {
+        source->solid = sheet->faceted();
+        return source;
+    }
+    source->faceted = sheet->faceted();
+    source->assembly = std::move(sheet);
+    return cutFor(*source, scaleOf(spec, *source), error);
 }
 
 std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceFor(Sheet& sheet,
                                                                             std::string* error) {
     if (!sheet.source) {
         sheet.source = sourceOf(sheet.spec, error);
-    } else if (sheet.source->exact) {
+    } else if (sheet.source->cut()) {
         // Cut again where the sheet's largest scale has changed: no chord sags more than
         // 0.01 mm on paper at the scale it is drawn at.
         const double scale = scaleOf(sheet.spec, *sheet.source);
@@ -504,7 +560,7 @@ void DrawingWorkbench::draw(doc::Document& document, io::DrawingDocumentSpec& sp
         // An exact part's cut copy at the scale its faceted part's layout chose (scaleOf).
         double chosen = 1.0;
         drawing = model::DrawingGenerator::sheetLayout(*solid, spec.sheet, room, spec.gap, &chosen,
-                                                       source.exact ? source.scale : spec.scale);
+                                                       source.cut() ? source.scale : spec.scale);
         titleBlock.scale = model::DrawingGenerator::scaleName(chosen);
     } else {
         std::vector<std::string> lost;
@@ -562,6 +618,11 @@ void DrawingWorkbench::draw(doc::Document& document, io::DrawingDocumentSpec& sp
         m_host.showStatus(tr("%n component(s) could not be drawn: their parts could not be read",
                              nullptr, static_cast<int>(source.missing.size())),
                           15000);
+    }
+    if (!source.coarse.empty()) {
+        QStringList which;
+        for (const std::string& part : source.coarse) which << QString::fromStdString(part);
+        m_host.showStatus(tr("Drawn from facets: %1").arg(which.join(QStringLiteral("; "))), 15000);
     }
 
     document.draftDocument().removeEntities(before);
@@ -1239,20 +1300,21 @@ bool DrawingWorkbench::addEdgeDimension(doc::Document& document, std::size_t vie
                            .arg(io::DrawingDocumentIO::kMaxPerView),
                        error);
     }
-    if (std::any_of(dimensions.begin(), dimensions.end(),
-                    [&](const auto& d) { return d.edge == tag; })) {
-        return refused(
-            m_host,
-            tr("%1: that edge is dimensioned already; Remove Dimension removes it").arg(verb),
-            error);
-    }
-
     // A circle or arc is dimensioned by its diameter or radius, anything else
     // by its length: measured from the part as it is.
     std::string why;
     const auto source = sourceFor(*sheet, &why);
     if (!source) return refused(m_host, tr("%1: %2").arg(verb, QString::fromStdString(why)), error);
     const topo::Solid* solid = source->solid.get();
+    if (std::any_of(dimensions.begin(), dimensions.end(), [&](const auto& d) {
+            return io::DrawingDocumentIO::sameEdge(*solid, d.edge, tag);
+        })) {
+        return refused(
+            m_host,
+            tr("%1: that edge is dimensioned already; Remove Dimension removes it").arg(verb),
+            error);
+    }
+
     const topo::Edge* named = nullptr;
     for (const topo::Edge& e : solid->edges()) {
         if (model::logicalEdge(e.topoId.tag()) == tag) {
@@ -1311,8 +1373,6 @@ bool DrawingWorkbench::removeEdgeDimensions(doc::Document& document, std::size_t
     }
     auto& dimensions = sheet->spec.views[view].dimensions;
     const std::string tag = model::logicalEdge(edge);
-    auto removed =
-        std::erase_if(dimensions, [&](const io::DrawingDimensionSpec& d) { return d.edge == tag; });
     // The callout of that edge's hole too, from whichever edge of it: by the
     // hole when the part's holes are known, else by the edge.
     const std::string named = model::withoutPiece(tag);
@@ -1320,11 +1380,18 @@ bool DrawingWorkbench::removeEdgeDimensions(doc::Document& document, std::size_t
     const auto source = sourceFor(*sheet, &unread);
     const io::HoleNote* hole =
         source ? io::DrawingDocumentIO::holeOfEdge(source->holes, named) : nullptr;
+    // One kept by another name of the same edge too.
+    const auto sameEdge = [&](const std::string& given) {
+        return source && io::DrawingDocumentIO::sameEdge(*source->solid, given, tag);
+    };
     const auto ofThatEdge = [&](const std::string& given) {
         const std::string other = model::withoutPiece(model::logicalEdge(given));
-        return other == named ||
+        return other == named || sameEdge(given) ||
                (hole != nullptr && io::DrawingDocumentIO::holeOfEdge(source->holes, other) == hole);
     };
+    auto removed = std::erase_if(dimensions, [&](const io::DrawingDimensionSpec& d) {
+        return d.edge == tag || sameEdge(d.edge);
+    });
     io::DrawingViewSpec& shown = sheet->spec.views[view];
     removed += std::erase_if(shown.holeCallouts, ofThatEdge);
     removed += std::erase_if(shown.tolerances,

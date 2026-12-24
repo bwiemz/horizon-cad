@@ -1,6 +1,7 @@
 add_executable(hz_modeling_tests
     test_PrimitiveFactory.cpp
     test_ExactPrimitives.cpp
+    test_ExactBuild.cpp
     test_ExactExtrude.cpp
     test_ExactRevolve.cpp
     test_ExactLoopGeometry.cpp
@@ -49,6 +50,7 @@ add_executable(hz_modeling_tests
     test_ExactBooleanPoles.cpp
     test_ExactBooleanSection.cpp
     test_ExactBooleanSplit.cpp
+    test_FacetBooleans.cpp
     test_FacetExact.cpp
     test_Measure.cpp
     test_DrawingProjection.cpp

@@ -25,6 +25,7 @@
 
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
+using hz::test::PartWindow;
 using hz::ui::MainWindow;
 
 namespace {
@@ -69,7 +70,7 @@ bool waitFor(Done done, int ms = 20000) {
 // A feature added is built once. It was built twice: first to try it, always
 // on the GUI thread, then again to show it.
 TEST(GuiThreadFreeTest, AFeatureAddedIsBuiltOnce) {
-    MainWindow w;
+    PartWindow w;
     box(w);
     auto& doc = *w.activeDocument();
     const auto builds = doc.builds();
@@ -82,7 +83,7 @@ TEST(GuiThreadFreeTest, AFeatureAddedIsBuiltOnce) {
 // A feature that fails itself is withdrawn: the part and the undo history are
 // as they were, with nothing to redo, and the reason is given.
 TEST(GuiThreadFreeTest, AFeatureThatFailsItselfIsWithdrawn) {
-    MainWindow w;
+    PartWindow w;
     box(w);
     auto& doc = *w.activeDocument();
     box(w, 100.0, QStringLiteral("Keep the intersection"));  // touches nothing
@@ -143,16 +144,29 @@ TEST(GuiThreadFreeTest, APartOpenedIsBuiltOnAWorker) {
 
 // The model is tessellated once for each build: the scene is rebuilt for
 // more than a new model (a sketch opened and closed), and tessellated it
-// every time.
+// every time. (Shells, which are still made of facets: an exact part is
+// drawn with its build's own mesh, and never tessellated here.)
 TEST(GuiThreadFreeTest, TheModelIsTessellatedOnceForEachBuild) {
-    MainWindow w;
+    PartWindow w;
+    const auto shell = [&](double thickness, const char* face) {
+        FormFiller filler(QStringLiteral("Shell"),
+                          FormAnswers()
+                              .number(QStringLiteral("thickness"), thickness)
+                              .check(QStringLiteral("faces"), {QString::fromLatin1(face)}));
+        trigger(w, "action_shell");
+        EXPECT_TRUE(filler.seen());
+    };
     box(w);
-    const auto tessellations = w.tessellations();
+    box(w, 5.0);
+    EXPECT_EQ(w.tessellations(), 0u) << "an exact part";
+    shell(1.0, "facing (0, 0, 1)");
+    EXPECT_EQ(w.activeDocument()->exactSolid(), nullptr);
+    EXPECT_EQ(w.tessellations(), 1u);
     trigger(w, "action_sketch_xy");
     trigger(w, "action_sketch_finish");
-    EXPECT_EQ(w.tessellations(), tessellations) << "the same model";
-    box(w, 5.0);
-    EXPECT_EQ(w.tessellations(), tessellations + 1) << "a new one";
+    EXPECT_EQ(w.tessellations(), 1u) << "the same model";
+    box(w, 30.0);
+    EXPECT_EQ(w.tessellations(), 2u) << "a new one";
 }
 
 // A large file is read on a worker (here, any: Always), and its tab comes

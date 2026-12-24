@@ -53,8 +53,7 @@ struct MateFrame {
 /// Extracts mate frames from B-Rep faces.
 class MateGeometry {
 public:
-    /// Find a face by TopologyID: exact tag match preferred, otherwise the
-    /// first face whose ID descends from @p id (genealogy resolution).
+    /// The face a reference to @p id is for (model::findFace).
     static const topo::Face* findFace(const topo::Solid& solid, const topo::TopologyID& id);
 
     /// Extract a mate frame from a face (in the part's local coordinates).
@@ -64,9 +63,10 @@ public:
     static std::optional<MateFrame> frameForFace(const topo::Face& face);
 
     /// The frame of the edge named @p edge (a whole edge name,
-    /// model::wholeEdgeName: all its chords) in @p solid (Phase 160): a Line
-    /// for a straight edge, a Circle for a round one; nullopt when it is
-    /// not there, or neither.
+    /// model::wholeEdgeName: all its chords) in @p solid (Phase 160), or of
+    /// the one that took its place where a face of it was joined flush to
+    /// another (model::isFlushEdge): a Line for a straight edge, a Circle for
+    /// a round one; nullopt when it is not there, or neither.
     static std::optional<MateFrame> frameForEdge(const topo::Solid& solid, const std::string& edge);
 
 private:

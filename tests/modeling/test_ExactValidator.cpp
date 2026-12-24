@@ -4,6 +4,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
@@ -21,10 +23,14 @@
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
+#include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
+#include "horizon/math/Vec3.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/TrimmedFaceMesher.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
@@ -1583,4 +1589,69 @@ TEST(ExactValidator, AFaceOfTenThousandHolesInASecond) {
 #else
     EXPECT_LT(took, 20.0);
 #endif
+}
+
+// How far two measures of one gap may part in rounding grows with how far from the origin what they
+// are computed from lies: the solid's points, the surface's own numbers and the curve's, 16 units
+// in the last place of each. For every kind of surface and curve a face can have.
+TEST(ExactValidator, RoundingGrowsWithTheDistanceFromTheOrigin) {
+    const auto frameAt = [](double far) {
+        return geo::Frame::fromAxis(Vec3(far, 0, 0), Vec3(0, 0, 1));
+    };
+    const auto cut = [&frameAt](double far) {
+        // Half a rod, cut aslant: an ellipse, and where a second rod crosses it a fitted curve.
+        const auto rod = model::exact::makeCylinder(frameAt(far), 5.0, 30.0);
+        const auto block = model::exact::makeBox(
+            geo::Frame::fromAxis(Vec3(far, 0, 20), Vec3(0.3, 0, 1).normalized()), 40, 40, 40);
+        const auto cross = model::exact::makeCylinder(
+            geo::Frame::fromAxis(Vec3(far - 20, 0, 8), Vec3(1, 0, 0)), 3.0, 40.0);
+        auto less = model::exact::combine(*rod, *block, model::BooleanType::Subtract);
+        EXPECT_EQ(less.bodies.size(), 1u) << less.reason;
+        auto made = model::exact::combine(*less.bodies.at(0), *cross, model::BooleanType::Subtract);
+        EXPECT_EQ(made.bodies.size(), 1u) << made.reason;
+        return std::move(made.bodies.at(0));
+    };
+    const auto stretched = [&frameAt](double far) {
+        return model::Pattern::transformed(*model::exact::makeCylinder(frameAt(far), 5.0, 30.0),
+                                           math::Mat4::scale({1.0, 1.5, 1.0}));
+    };
+    using Maker = std::function<std::unique_ptr<topo::Solid>(double)>;
+    const std::vector<Maker> makers = {
+        [&](double far) { return model::exact::makeBox(frameAt(far), 5, 5, 5); },
+        [&](double far) { return model::exact::makeCylinder(frameAt(far), 5, 10); },
+        [&](double far) { return model::exact::makeCone(frameAt(far), 5, 2, 10); },
+        [&](double far) { return model::exact::makeSphere(frameAt(far), 5); },
+        [&](double far) { return model::exact::makeTorus(frameAt(far), 10, 3); },
+        cut,
+        stretched,
+    };
+    constexpr double kFar = 1e6;
+    const double unit = 16.0 * std::numeric_limits<double>::epsilon();
+    std::set<geo::SurfaceKind> surfaces;
+    std::set<geo::CurveKind> curves;
+    for (const Maker& make : makers) {
+        for (const double far : {0.0, kFar}) {
+            const auto solid = make(far);
+            ASSERT_NE(solid, nullptr);
+            for (const auto& face : solid->faces()) {
+                const topo::HalfEdge* he = face.outerLoop->halfEdge;
+                do {
+                    const double rounding = topo::pcurveRounding(*solid, *he);
+                    if (far == 0.0) {
+                        EXPECT_GT(rounding, 0.0);
+                        EXPECT_LT(rounding, unit * 1000.0);
+                    } else {
+                        // The solid's points, the surface and the curve: each at least that far.
+                        EXPECT_GT(rounding, unit * 2.9 * kFar) << face.topoId.tag();
+                        EXPECT_LT(rounding, unit * 20.0 * kFar) << face.topoId.tag();
+                    }
+                    surfaces.insert(face.exactSurface->kind());
+                    curves.insert(he->edge->exactCurve->kind());
+                    he = he->next;
+                } while (he != face.outerLoop->halfEdge);
+            }
+        }
+    }
+    EXPECT_EQ(surfaces.size(), 6u) << "every kind of surface";
+    EXPECT_EQ(curves.size(), 5u) << "every kind of curve";
 }

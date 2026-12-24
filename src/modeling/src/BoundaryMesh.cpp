@@ -3,13 +3,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "horizon/geometry/curves/NurbsCurve.h"
+#include "horizon/math/BoundingBox.h"
+#include "horizon/math/RTree.h"
 #include "horizon/modeling/TrimmedFaceMesher.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
@@ -101,6 +106,17 @@ bool segmentsCross(const P2& a, const P2& b, const P2& c, const P2& d) {
            ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0));
 }
 
+/// Whether @p p lies on the segment ab between its ends, to within a billionth of its length.
+bool onSegment(const P2& p, const P2& a, const P2& b) {
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double length2 = dx * dx + dy * dy;
+    const double along = (p.x - a.x) * dx + (p.y - a.y) * dy;
+    constexpr double kNear = 1e-9;
+    return along > kNear * length2 && along < (1.0 - kNear) * length2 &&
+           std::abs(cross2(a, b, p)) <= kNear * length2;
+}
+
 /// Twice the signed area of a 2D loop: positive when counterclockwise.
 double area2Of(const std::vector<P2>& loop) {
     double area = 0.0;
@@ -185,38 +201,140 @@ std::vector<Vec3> BoundaryMesh::keyholePolygon(const std::vector<Vec3>& outer,
     std::sort(pending.begin(), pending.end(),
               [&maxX](const Hole& a, const Hole& b) { return maxX(a) > maxX(b); });
 
-    // Whether the bridge a-b crosses any edge of the polygon or of a hole.
-    const auto blocked = [&](const P2& a, const P2& b, size_t from) {
-        const auto crossesLoop = [&](const std::vector<P2>& loop) {
-            for (size_t i = 0; i < loop.size(); ++i) {
-                if (segmentsCross(a, b, loop[i], loop[(i + 1) % loop.size()])) return true;
-            }
-            return false;
-        };
-        if (crossesLoop(poly2)) return true;
-        for (size_t k = from; k < pending.size(); ++k) {
-            if (crossesLoop(pending[k].pts2)) return true;
+    // Every edge a bridge may cross, by where it is: the outline's, the
+    // holes' (a hole's stay when it is bridged in) and the bridges'. Of a
+    // plate with 900 holes each bridge was tried against all 15,000.
+    struct Side {
+        P2 from, to;
+        size_t hole;  // whose it is; kNoHole the outline's or a bridge's
+    };
+    constexpr size_t kNoHole = std::numeric_limits<size_t>::max();
+    std::vector<Side> sides;
+    double scale = 0.0;
+    const auto addLoop = [&](const std::vector<P2>& loop, size_t hole) {
+        for (size_t i = 0; i < loop.size(); ++i) {
+            sides.push_back({loop[i], loop[(i + 1) % loop.size()], hole});
+            scale = std::max({scale, std::abs(loop[i].x), std::abs(loop[i].y)});
         }
-        return false;
+    };
+    addLoop(poly2, kNoHole);
+    for (size_t k = 0; k < pending.size(); ++k) addLoop(pending[k].pts2, k);
+    // Wide enough for onSegment()'s billionth of a bridge, and for rounding.
+    const double slack = 1e-8 * scale;
+    const auto boxOf = [slack](const P2& a, const P2& b) {
+        return math::BoundingBox(Vec3(std::min(a.x, b.x) - slack, std::min(a.y, b.y) - slack, 0.0),
+                                 Vec3(std::max(a.x, b.x) + slack, std::max(a.y, b.y) + slack, 0.0));
+    };
+    math::RTree<size_t> index;
+    {
+        std::vector<std::pair<size_t, math::BoundingBox>> entries;
+        entries.reserve(sides.size());
+        for (size_t i = 0; i < sides.size(); ++i) {
+            entries.emplace_back(i, boxOf(sides[i].from, sides[i].to));
+        }
+        index.load(std::move(entries));
+    }
+    std::vector<bool> leftOut(pending.size(), false);
+
+    // Whether the bridge a-b crosses any edge of the polygon or of a hole;
+    // and whether it passes through a corner of any: crossing no edge there,
+    // it could run on through a hole, in at one corner and out at another.
+    struct Met {
+        bool blocked = false;
+        bool through = false;
+    };
+    const auto meets = [&](const P2& a, const P2& b) {
+        Met met;
+        for (const size_t i : index.query(boxOf(a, b))) {
+            const Side& side = sides[i];
+            if (side.hole != kNoHole && leftOut[side.hole]) continue;
+            if (segmentsCross(a, b, side.from, side.to)) {
+                met.blocked = true;
+                break;
+            }
+            met.through = met.through || onSegment(side.from, a, b);
+        }
+        return met;
+    };
+
+    // Where hole k touches the polygon at a corner of both (a bore that runs
+    // along the inside of a wall and just touches it): the hole's corner and
+    // the polygon's, the one of those there whose inside the hole leaves into.
+    // No bridge leaves a corner on the outline's own side, and the hole was
+    // left out: its face came out whole.
+    struct Shared {
+        size_t ofHole;
+        size_t ofPolygon;
+    };
+    const double onePlace = 1e-9 * scale;
+    const auto within = [onePlace](const P2& a, const P2& b) {
+        return std::abs(a.x - b.x) <= onePlace && std::abs(a.y - b.y) <= onePlace;
+    };
+    const auto shared = [&](size_t k) -> std::optional<Shared> {
+        const std::vector<P2>& pts = pending[k].pts2;
+        for (size_t h = 0; h < pts.size(); ++h) {
+            const std::vector<size_t> near = index.query(boxOf(pts[h], pts[h]));
+            const bool met = std::any_of(near.begin(), near.end(), [&](size_t i) {
+                return sides[i].hole != k &&
+                       (within(sides[i].from, pts[h]) || within(sides[i].to, pts[h]));
+            });
+            if (!met) continue;
+            const P2& out = pts[(h + 1) % pts.size()];
+            const P2& in = pts[(h + pts.size() - 1) % pts.size()];
+            for (size_t i = 0; i < poly2.size(); ++i) {
+                if (!within(poly2[i], pts[h])) continue;
+                const P2& prev = poly2[(i + poly2.size() - 1) % poly2.size()];
+                const P2& next = poly2[(i + 1) % poly2.size()];
+                const bool convex = cross2(prev, poly2[i], next) >= 0.0;
+                const auto inside = [&](const P2& p) {
+                    const bool leftOfPrev = cross2(prev, poly2[i], p) > 0.0;
+                    const bool leftOfNext = cross2(poly2[i], next, p) > 0.0;
+                    return convex ? leftOfPrev && leftOfNext : leftOfPrev || leftOfNext;
+                };
+                if (inside(out) && inside(in)) return Shared{h, i};
+            }
+        }
+        return std::nullopt;
     };
 
     for (size_t k = 0; k < pending.size(); ++k) {
         const Hole& hole = pending[k];
+        if (const auto touching = shared(k)) {
+            // ..., p, h+1, ..., h-1, p, ...
+            const auto splice = [&touching](auto& loop, const auto& of) {
+                auto in = of;
+                std::rotate(in.begin(), in.begin() + static_cast<std::ptrdiff_t>(touching->ofHole),
+                            in.end());
+                std::rotate(in.begin(), in.begin() + 1, in.end());
+                const auto at = static_cast<std::ptrdiff_t>(touching->ofPolygon);
+                in.back() = loop[touching->ofPolygon];
+                loop.insert(loop.begin() + at + 1, in.begin(), in.end());
+            };
+            splice(poly, hole.pts);
+            splice(poly2, hole.pts2);
+            continue;
+        }
         // The hole's rightmost point, bridged to the nearest point of the
-        // polygon the bridge reaches without crossing anything.
+        // polygon the bridge reaches without crossing anything, or passing
+        // through a corner while there is another.
         size_t h = 0;
         for (size_t i = 1; i < hole.pts2.size(); ++i) {
             if (hole.pts2[i].x > hole.pts2[h].x) h = i;
         }
-        const P2& hp = hole.pts2[h];
+        const P2 hp = hole.pts2[h];
         size_t best = poly2.size();
-        double bestDist = 0.0;
+        // The polygon's points from the nearest out (of two as near, the
+        // earlier in the loop first), as a heap: few are ever taken from it.
+        std::vector<std::pair<double, size_t>> nearest(poly2.size());
         for (size_t i = 0; i < poly2.size(); ++i) {
             const double dx = poly2[i].x - hp.x;
             const double dy = poly2[i].y - hp.y;
-            const double dist = dx * dx + dy * dy;
-            if (best != poly2.size() && dist >= bestDist) continue;
-            if (blocked(hp, poly2[i], k)) continue;
+            nearest[i] = {dx * dx + dy * dy, i};
+        }
+        std::make_heap(nearest.begin(), nearest.end(), std::greater<>());
+        for (; !nearest.empty(); nearest.pop_back()) {
+            std::pop_heap(nearest.begin(), nearest.end(), std::greater<>());
+            const size_t i = nearest.back().second;
             // The bridge must leave the polygon's vertex into its inside:
             // between the edges that meet there.
             const size_t n = poly2.size();
@@ -226,33 +344,33 @@ std::vector<Vec3> BoundaryMesh::keyholePolygon(const std::vector<Vec3>& outer,
             const bool leftOfPrev = cross2(prev, poly2[i], hp) > 0.0;
             const bool leftOfNext = cross2(poly2[i], next, hp) > 0.0;
             if (convex ? !(leftOfPrev && leftOfNext) : !(leftOfPrev || leftOfNext)) continue;
-            best = i;
-            bestDist = dist;
+            const Met met = meets(hp, poly2[i]);
+            if (met.blocked) continue;
+            if (!met.through) {
+                best = i;
+                break;
+            }
+            // Through a corner: the nearest such, where every one is.
+            if (best == poly2.size()) best = i;
         }
-        if (best == poly2.size()) continue;  // unreachable: left out
+        if (best == poly2.size()) {  // unreachable: left out
+            leftOut[k] = true;
+            continue;
+        }
 
         // ..., p, h, h+1, ..., h-1, h, p, ...
-        std::vector<Vec3> spliced;
-        std::vector<P2> spliced2;
-        spliced.reserve(poly.size() + hole.pts.size() + 2);
-        spliced2.reserve(poly.size() + hole.pts.size() + 2);
-        for (size_t i = 0; i <= best; ++i) {
-            spliced.push_back(poly[i]);
-            spliced2.push_back(poly2[i]);
-        }
-        for (size_t j = 0; j <= hole.pts.size(); ++j) {
-            const size_t at = (h + j) % hole.pts.size();
-            spliced.push_back(hole.pts[at]);
-            spliced2.push_back(hole.pts2[at]);
-        }
-        spliced.push_back(poly[best]);
-        spliced2.push_back(poly2[best]);
-        for (size_t i = best + 1; i < poly.size(); ++i) {
-            spliced.push_back(poly[i]);
-            spliced2.push_back(poly2[i]);
-        }
-        poly = std::move(spliced);
-        poly2 = std::move(spliced2);
+        const auto splice = [best, h](auto& loop, const auto& of) {
+            auto in = of;
+            std::rotate(in.begin(), in.begin() + static_cast<std::ptrdiff_t>(h), in.end());
+            in.push_back(of[h]);
+            in.push_back(loop[best]);
+            loop.insert(loop.begin() + static_cast<std::ptrdiff_t>(best) + 1, in.begin(), in.end());
+        };
+        const size_t bridge = sides.size();
+        sides.push_back({poly2[best], hp, kNoHole});
+        index.insert(bridge, boxOf(poly2[best], hp));
+        splice(poly, hole.pts);
+        splice(poly2, hole.pts2);
     }
     return poly;
 }

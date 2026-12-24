@@ -505,9 +505,16 @@ TEST(ExactBooleanCoincident, PairsOnAGridAddUp) {
         const auto [a, b] = gridPair(round, seed, true);
         expectAddsUp(*a, *b, refused, true);
     }
-    // A rim whose vertex is where the seam starts, and that turns back there, is not cut beside it.
+    // A rim with a vertex where it turns back is not cut beside it: the seam is laid clear of
+    // there, and no edge is short.
     const auto [ring, rod] = gridPair(1, 933, true);
-    EXPECT_EQ(countsOf(exact::combine(*ring, *rod, kCut)), (Counts{4, 5, 3}));
+    const BooleanResult clear = exact::combine(*ring, *rod, kCut);
+    EXPECT_EQ(countsOf(clear), (Counts{4, 6, 4}));
+    ASSERT_EQ(clear.bodies.size(), 1U);
+    for (const auto& edge : clear.bodies[0]->edges()) {
+        const Vec3 middle = edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
+        EXPECT_GT((middle - edge.halfEdge->origin->point).length(), 0.5) << edge.topoId.tag();
+    }
     for (const auto& [why, times] : refused) ADD_FAILURE() << times << " refused: " << why;
 }
 

@@ -7,13 +7,16 @@
 #include <cstring>
 #include <exception>
 #include <iomanip>
+#include <optional>
 #include <sstream>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/IntersectionCurve.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
@@ -107,7 +110,7 @@ public:
     }
 
     /// A curve by its definition: its kind, its line, frame and radii, or a B-spline's degree,
-    /// control points, weights and knots.
+    /// control points, weights and knots (its own, or its fit's where two surfaces cross).
     Hash& curve(const geo::Curve3& c) {
         word(static_cast<std::uint64_t>(c.kind()));
         if (const auto* line = dynamic_cast<const geo::LineCurve*>(&c)) {
@@ -126,6 +129,10 @@ public:
             word(spline->controlPoints().size());
             for (const math::Vec3& p : spline->controlPoints()) point(p);
             return reals(spline->weights()).reals(spline->knots());
+        }
+        if (const auto* found = dynamic_cast<const geo::IntersectionCurve*>(&c)) {
+            // Its fit is what is drawn; the surfaces it is on are the faces'.
+            return real(found->tolerance()).curve(*found->fit());
         }
         for (const double f : {0.13, 0.5, 0.87}) point(c.evaluate(within(c.range(), f)));
         return *this;
@@ -380,51 +387,56 @@ Check holdToFacets(const topo::Solid& exact, double exactVolume,
     return check;
 }
 
-/// Each body's faces of the part's faceted copy, and the shells they make, found by their names.
+/// The faces and the volume of each of @p count bodies' own part of @p faceted, the part's faceted
+/// copy, whose shells are each of the body @p bodyOfShell says; for those @p wanted marks.
 struct Facets {
     std::vector<std::vector<const topo::Face*>> faces;  ///< by body
-    std::vector<std::vector<bool>> shells;  ///< by body: which shells of the faceted copy are its
-    /// A facet that names no body's face, as holdToFacets would say it (ExactNoteKind::NotChecked).
-    std::string note;
+    /// By body: the volume its shells enclose, their sign normalised away as
+    /// MassPropertiesCalculator::compute normalises a solid's; nothing where it cannot be measured.
+    std::vector<std::optional<double>> volumes;
+    std::vector<std::string> problems;  ///< by body: why it cannot
 };
-
-/// The faces and shells of @p faceted, the part's faceted copy, that each of @p bodies, its exact
-/// bodies, has, for those @p wanted marks. Each faceted face is named after its exact face
-/// (model::logicalFace of its name, as holdToFacets reads it), and each exact face after its
-/// feature (`<feature>/...`), so that its name is one of one body's faces'. A body is a shell of
-/// the faceted copy, or more (a cavity's), and never part of one, as no Boolean has joined two:
-/// each shell is the body its first face names, with all its faces, and holdToFacets says any of
-/// them that names a face of no other of that body's. A shell whose first face names no body's
-/// face is said in `note`.
-Facets facetsOf(const topo::Solid& faceted, const std::vector<std::unique_ptr<topo::Solid>>& bodies,
-                const std::vector<bool>& wanted) {
+Facets facetsOf(const topo::Solid& faceted, const std::vector<std::size_t>& bodyOfShell,
+                const std::vector<bool>& wanted, const std::atomic<bool>* cancel) {
+    const std::size_t count = wanted.size();
     Facets out;
-    out.faces.resize(bodies.size());
-    out.shells.assign(bodies.size(), std::vector<bool>(faceted.shells().size(), false));
-    std::unordered_map<std::string, std::size_t> bodyOf;
-    for (std::size_t k = 0; k < bodies.size(); ++k) {
-        for (const auto& face : bodies[k]->faces()) {
-            if (face.alive) bodyOf.emplace(face.topoId.tag(), k);
-        }
-    }
-    std::size_t index = 0;
-    for (const auto& shell : faceted.shells()) {
-        const std::size_t at = index++;
-        const auto first =
-            std::find_if(shell.faces.begin(), shell.faces.end(),
-                         [](const topo::Face* f) { return f != nullptr && f->alive; });
-        if (first == shell.faces.end()) continue;
-        const std::string& name = (*first)->topoId.tag();
-        const auto found = bodyOf.find(model::logicalFace(name));
-        if (found == bodyOf.end()) {
-            if (out.note.empty()) out.note = "its facet " + name + " names no face of it";
-            continue;
-        }
-        const std::size_t body = found->second;
-        if (!wanted[body]) continue;
-        out.shells[body][at] = true;
+    out.faces.resize(count);
+    out.volumes.resize(count);
+    out.problems.resize(count);
+    // Its shells, by body, and those of all the bodies wanted.
+    std::vector<std::vector<bool>> shells(count);
+    std::vector<bool> all(faceted.shells().size(), false);
+    std::size_t at = 0;
+    for (const topo::Shell& shell : faceted.shells()) {
+        const std::size_t index = at++;
+        if (index >= bodyOfShell.size() || !wanted[bodyOfShell[index]]) continue;
+        const std::size_t body = bodyOfShell[index];
+        shells[body].resize(all.size(), false);
+        shells[body][index] = true;
+        all[index] = true;
         for (const topo::Face* face : shell.faces) {
             if (face != nullptr && face->alive) out.faces[body].push_back(face);
+        }
+    }
+    const auto measured = [&](std::size_t body, const std::vector<model::ShellVolume>& volumes) {
+        double volume = 0.0;
+        for (std::size_t i = 0; i < volumes.size() && i < shells[body].size(); ++i) {
+            if (shells[body][i]) volume += volumes[i].volume;
+        }
+        volume = std::abs(volume);
+        if (volume > 0.0 && std::isfinite(volume)) out.volumes[body] = volume;
+    };
+    std::string problem;
+    // All at once; one by one only where some shell cannot be measured, for which.
+    const auto volumes =
+        model::MassPropertiesCalculator::shellVolumes(faceted, false, &problem, cancel, all);
+    for (std::size_t body = 0; body < count; ++body) {
+        if (shells[body].empty()) continue;
+        if (!volumes.empty()) {
+            measured(body, volumes);
+        } else if (cancel == nullptr || !*cancel) {
+            measured(body, model::MassPropertiesCalculator::shellVolumes(
+                               faceted, false, &out.problems[body], cancel, shells[body]));
         }
     }
     return out;
@@ -439,12 +451,11 @@ struct Meshed {
 };
 
 /// @p body, one of the part's exact bodies, meshed on its own at @p tolerance (the part's),
-/// measured, and held to its facets alone: @p facets, its faces of @p faceted, which make the
-/// shells @p shells marks (facetsOf). Its note says why it cannot be shown exactly, as the part's
-/// would for it alone. Stops between faces once @p control is cancelled.
-Meshed meshBody(const topo::Solid& body, double tolerance, const topo::Solid& faceted,
-                const std::vector<const topo::Face*>& facets, const std::vector<bool>& shells,
-                const BuildControl* control) {
+/// measured, and held to its facets alone: the @p at-th of @p facets, of a faceted copy of at most
+/// @p limit edges. Its note says why it cannot be shown exactly, as the part's would for it alone.
+/// Stops between faces once @p control is cancelled.
+Meshed meshBody(const topo::Solid& body, double tolerance, const Facets& facets, std::size_t at,
+                std::size_t limit, const BuildControl* control) {
     Meshed meshed;
     const std::atomic<bool>* cancel = control != nullptr ? &control->cancel : nullptr;
     const auto stopped = [control] { return control != nullptr && control->cancel; };
@@ -487,33 +498,17 @@ Meshed meshBody(const topo::Solid& body, double tolerance, const topo::Solid& fa
         return meshed;
     }
     exactVolume = std::abs(exactVolume);
-    if (facets.empty()) {
-        // Nothing to hold it to: no face of the faceted copy is named after one of its own.
-        meshed.kind = ExactNoteKind::NotChecked;
-        meshed.note = "no facet of the part names a face of it";
-        return meshed;
-    }
-    // Its facets' volume: the shells its faces make, by their polygons, their sign normalised
-    // away as MassPropertiesCalculator::compute normalises a solid's.
-    const auto facetShells =
-        model::MassPropertiesCalculator::shellVolumes(faceted, false, &problem, cancel, shells);
-    if (stopped()) {
-        meshed.cancelled = true;
-        return meshed;
-    }
-    double facetedVolume = 0.0;
-    for (std::size_t i = 0; i < facetShells.size() && i < shells.size(); ++i) {
-        if (shells[i]) facetedVolume += facetShells[i].volume;
-    }
-    facetedVolume = std::abs(facetedVolume);
-    if (facetShells.empty() || !(facetedVolume > 0.0) || !std::isfinite(facetedVolume)) {
+    const std::optional<double>& facetsVolume = facets.volumes[at];
+    if (!facetsVolume) {
         meshed.kind = ExactNoteKind::NotChecked;
         meshed.note = "its facets cannot be measured (" +
-                      (problem.empty() ? std::string("they enclose nothing") : problem) + ")";
+                      (facets.problems[at].empty() ? std::string("they enclose nothing")
+                                                   : facets.problems[at]) +
+                      ")";
         return meshed;
     }
     const Check check =
-        holdToFacets(body, exactVolume, facets, faceted.edges().size(), facetedVolume, control);
+        holdToFacets(body, exactVolume, facets.faces[at], limit, *facetsVolume, control);
     if (check.cancelled) {
         meshed.cancelled = true;
         return meshed;
@@ -529,8 +524,10 @@ Meshed meshBody(const topo::Solid& body, double tolerance, const topo::Solid& fa
 
 /// The meshes of @p bodies, each with one, as one: each one's vertices, triangles (their corners
 /// and faces counted on from those of the meshes before it), faces' names and edges after the
-/// last's. The names are as they are: each body's are its own feature's.
-geo::MeshData joined(const std::vector<BodyMesh>& bodies) {
+/// last's. The names are as they are: no two bodies have a face or an edge of one name. Where each
+/// is in it goes to @p stretches.
+geo::MeshData joined(const std::vector<BodyMesh>& bodies,
+                     std::vector<BodyMesh::Stretch>& stretches) {
     geo::MeshData out;
     std::size_t positions = 0;
     std::size_t indices = 0;
@@ -552,6 +549,9 @@ geo::MeshData joined(const std::vector<BodyMesh>& bodies) {
         const geo::MeshData& mesh = *body.mesh;
         const auto vertexBase = static_cast<std::uint32_t>(out.positions.size() / 3);
         const auto faceBase = static_cast<std::uint32_t>(out.faceTags.size());
+        stretches.push_back({out.positions.size() / 3, mesh.positions.size() / 3,
+                             out.indices.size(), mesh.indices.size(), out.faceTags.size(),
+                             mesh.faceTags.size(), out.edges.size(), mesh.edges.size()});
         out.positions.insert(out.positions.end(), mesh.positions.begin(), mesh.positions.end());
         out.normals.insert(out.normals.end(), mesh.normals.begin(), mesh.normals.end());
         for (const std::uint32_t i : mesh.indices) out.indices.push_back(vertexBase + i);
@@ -578,62 +578,42 @@ std::shared_ptr<const ExactCounterpart> unmade(const char* why) noexcept {
 
 }  // namespace
 
-void ExactFollower::follow(const Feature& feature, bool first,
-                           std::unique_ptr<topo::Solid> exactTool) noexcept {
-    try {
-        const auto* imported = dynamic_cast<const ImportedBodyFeature*>(&feature);
-        const bool newBody = first || feature.operation() == BodyOperation::NewBody;
-        if (!newBody || (exactTool == nullptr && imported == nullptr)) {
-            // The part is no longer bodies built exactly: none, by design.
-            m_open = false;
-            m_bodies.clear();
-            m_note.clear();
-            m_noteKept = false;
-            m_would = false;
-            return;
-        }
-        if (!m_open || !m_note.empty()) return;
-        if (!m_keep) {
-            // A body it would have had (an import's is not copied to tell whether it is exact,
-            // as a build keeping none never shows a note).
-            m_would = true;
-            return;
-        }
-        if (exactTool == nullptr) {
-            // An import whose body has no exact form: the part has none, and says why. Made
-            // from what it says, it is kept for reuse as one made from a body.
-            m_bodies.clear();
-            m_noteKept = true;
-            m_note = imported->note().empty()
-                         ? "imported body \"" + imported->source() + "\" has no exact form"
-                         : imported->note();
-            return;
-        }
-        // Kept as it is, a body of its own: meshed on its own, then joined to the others (make()).
-        m_bodies.push_back(std::move(exactTool));
-    } catch (...) {
-        m_open = false;
-        m_bodies.clear();
-        m_noteKept = false;
-        m_note = "its exact form could not be gathered";
-    }
+std::shared_ptr<const geo::MeshData> ExactCounterpart::meshOf(std::size_t k) const {
+    const BodyMesh& body = bodies.at(k);
+    if (!body.within || mesh == nullptr) return body.mesh;
+    const BodyMesh::Stretch& at = *body.within;
+    const auto cut = [](const auto& all, std::size_t first, std::size_t count) {
+        const auto from = all.begin() + static_cast<std::ptrdiff_t>(first);
+        return std::decay_t<decltype(all)>(from, from + static_cast<std::ptrdiff_t>(count));
+    };
+    auto out = std::make_shared<geo::MeshData>();
+    out->positions = cut(mesh->positions, 3 * at.vertex, 3 * at.vertices);
+    out->normals = cut(mesh->normals, 3 * at.vertex, 3 * at.vertices);
+    out->indices = cut(mesh->indices, at.index, at.indices);
+    for (std::uint32_t& i : out->indices) i -= static_cast<std::uint32_t>(at.vertex);
+    out->triangleFaces = cut(mesh->triangleFaces, at.index / 3, at.indices / 3);
+    for (std::uint32_t& f : out->triangleFaces) f -= static_cast<std::uint32_t>(at.face);
+    out->faceTags = cut(mesh->faceTags, at.face, at.faces);
+    out->edges = cut(mesh->edges, at.edge, at.edges);
+    return out;
 }
 
-std::shared_ptr<const ExactCounterpart> ExactFollower::make(
-    const topo::Solid& faceted, const std::shared_ptr<const ExactCounterpart>& previous,
-    BuildControl* control, bool& cancelled) noexcept {
+std::shared_ptr<const ExactCounterpart> makeCounterpart(
+    BuiltPart& part, const topo::Solid& faceted,
+    const std::shared_ptr<const ExactCounterpart>& previous, BuildControl* control,
+    bool& cancelled) noexcept {
     cancelled = false;
     try {
-        if (m_bodies.empty() && m_note.empty()) return nullptr;
+        if (!part.exact() && part.note().empty()) return nullptr;
         auto made = std::make_shared<ExactCounterpart>();
         std::vector<std::uint64_t> definitions;  // each body's, in order
-        if (!m_note.empty()) {
+        if (!part.exact()) {
             made->noteKind = ExactNoteKind::ShownFromFacets;
-            made->note = m_note;
-            if (m_noteKept) made->madeFrom = "note: " + m_note;
+            made->note = part.note();
+            made->madeFrom = "note: " + part.note();
         } else {
-            definitions.reserve(m_bodies.size());
-            for (const auto& body : m_bodies) definitions.push_back(definitionOf(*body));
+            for (const topo::Solid* body : part.bodies())
+                definitions.push_back(definitionOf(*body));
             made->madeFrom = madeFrom(definitions);
         }
         if (previous && !previous->madeFrom.empty() && previous->madeFrom == made->madeFrom) {
@@ -643,7 +623,7 @@ std::shared_ptr<const ExactCounterpart> ExactFollower::make(
             reused->bodiesMeshed = 0;
             return reused;
         }
-        if (!m_note.empty()) return made;
+        if (!part.exact()) return made;
 
         // Gathered, meshed, measured and held to its facets: a step of its own, done however it
         // ends.
@@ -666,17 +646,18 @@ std::shared_ptr<const ExactCounterpart> ExactFollower::make(
 
         // Each body at the part's display tolerance, of all its bodies; a previous body meshed at
         // it, alike and named alike, is taken as it was.
+        std::vector<std::unique_ptr<topo::Solid>> bodies = part.takeBodies();
         std::vector<const topo::Solid*> parts;
-        parts.reserve(m_bodies.size());
-        for (const auto& body : m_bodies) parts.push_back(body.get());
+        parts.reserve(bodies.size());
+        for (const auto& body : bodies) parts.push_back(body.get());
         const double tolerance = model::SolidTessellator::displayTolerance(parts);
-        std::unordered_map<std::uint64_t, const BodyMesh*> before;
-        if (previous) {
-            for (const BodyMesh& body : previous->bodies) before.emplace(body.fingerprint, &body);
+        std::unordered_map<std::uint64_t, std::size_t> before;
+        for (std::size_t k = 0; previous && k < previous->bodies.size(); ++k) {
+            before.emplace(previous->bodies[k].fingerprint, k);
         }
-        made->bodies.resize(m_bodies.size());
-        std::vector<bool> fresh(m_bodies.size(), false);
-        for (std::size_t k = 0; k < m_bodies.size(); ++k) {
+        made->bodies.resize(bodies.size());
+        std::vector<bool> fresh(bodies.size(), false);
+        for (std::size_t k = 0; k < bodies.size(); ++k) {
             BodyMesh& body = made->bodies[k];
             body.fingerprint = meshedFrom(definitions[k], tolerance);
             const auto found = before.find(body.fingerprint);
@@ -684,21 +665,22 @@ std::shared_ptr<const ExactCounterpart> ExactFollower::make(
                 fresh[k] = true;
                 continue;
             }
-            const BodyMesh& kept = *found->second;
-            body.mesh = kept.mesh;
+            const BodyMesh& kept = previous->bodies[found->second];
+            body.mesh = previous->meshOf(found->second);
             body.kind = kept.kind;
             body.note = kept.note;
         }
         // The others meshed now, each on its own, and each held to its own facets.
-        const Facets facets = facetsOf(faceted, m_bodies, fresh);
-        for (std::size_t k = 0; k < m_bodies.size(); ++k) {
+        const Facets facets = facetsOf(faceted, part.bodyOfShell(), fresh,
+                                       control != nullptr ? &control->cancel : nullptr);
+        for (std::size_t k = 0; k < bodies.size(); ++k) {
             if (!fresh[k]) continue;
             if (stopped()) {
                 cancelled = true;
                 return nullptr;
             }
-            Meshed meshed = meshBody(*m_bodies[k], tolerance, faceted, facets.faces[k],
-                                     facets.shells[k], control);
+            Meshed meshed =
+                meshBody(*bodies[k], tolerance, facets, k, faceted.edges().size(), control);
             if (meshed.cancelled) {
                 cancelled = true;
                 return nullptr;
@@ -708,8 +690,8 @@ std::shared_ptr<const ExactCounterpart> ExactFollower::make(
             made->bodies[k].kind = meshed.kind;
             made->bodies[k].note = std::move(meshed.note);
         }
-        // Shown exactly only while every body is, and every facet is a body's; else each body's
-        // note, in order, and then the facet's, of the kind the first says.
+        // Shown exactly only while every body is; else each body's note, in order, of the kind the
+        // first says.
         ExactNoteKind kind = ExactNoteKind::None;
         std::string notes;
         for (const BodyMesh& body : made->bodies) {
@@ -718,29 +700,30 @@ std::shared_ptr<const ExactCounterpart> ExactFollower::make(
             if (!notes.empty()) notes += "; ";
             notes += body.note;
         }
-        if (!facets.note.empty()) {
-            if (kind == ExactNoteKind::None) kind = ExactNoteKind::NotChecked;
-            if (!notes.empty()) notes += "; ";
-            notes += facets.note;
-        }
         if (kind != ExactNoteKind::None) {
             made->noteKind = kind;
             made->note = std::move(notes);
             return made;
         }
 
-        // The part, its bodies joined as the part gathers their facets (follow()), each freed once
-        // it is joined; and its mesh, theirs one after the other. Both, or neither.
-        std::shared_ptr<const geo::MeshData> shown =
-            made->bodies.size() == 1 ? made->bodies.front().mesh
-                                     : std::make_shared<const geo::MeshData>(joined(made->bodies));
-        std::unique_ptr<topo::Solid> part = std::move(m_bodies.front());
-        for (std::size_t k = 1; k < m_bodies.size(); ++k) {
-            model::Pattern::append(*part, *m_bodies[k], math::Mat4::identity());
-            m_bodies[k].reset();
+        // The part, its bodies gathered as the part gathers their facets, each freed once
+        // it is joined; and its mesh, theirs one after the other, which holds them from then on.
+        // Both, or neither.
+        std::shared_ptr<const geo::MeshData> shown = made->bodies.front().mesh;
+        if (made->bodies.size() > 1) {
+            std::vector<BodyMesh::Stretch> stretches;
+            shown = std::make_shared<const geo::MeshData>(joined(made->bodies, stretches));
+            for (std::size_t k = 0; k < stretches.size(); ++k) {
+                made->bodies[k].within = stretches[k];
+                made->bodies[k].mesh.reset();
+            }
         }
-        m_bodies.clear();
-        made->solid = std::shared_ptr<const topo::Solid>(std::move(part));
+        std::unique_ptr<topo::Solid> whole = std::move(bodies.front());
+        for (std::size_t k = 1; k < bodies.size(); ++k) {
+            model::Pattern::append(*whole, *bodies[k], math::Mat4::identity());
+            bodies[k].reset();
+        }
+        made->solid = std::shared_ptr<const topo::Solid>(std::move(whole));
         made->mesh = std::move(shown);
         return made;
     } catch (const std::exception& e) {

@@ -22,6 +22,8 @@
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/fileio/NativeFormat.h"
+#include "horizon/math/Mat4.h"
+#include "horizon/math/Quaternion.h"
 #include "horizon/modeling/MateGeometry.h"
 
 using namespace hz::doc;
@@ -215,6 +217,115 @@ TEST(MotionStudyTest, AHingeTurnsThroughItsAngle) {
         EXPECT_NEAR(std::abs(arm.at(2, 2)), 1.0, 1e-6) << "still flat on the base";
         EXPECT_NEAR(heightOf(arm), 2.0, 1e-6);
     }
+}
+
+namespace {
+
+/// The first face of @p part whose mate frame @p wanted takes; there must be one.
+template <typename Wanted>
+TopologyID faceOf(const Document& part, const Wanted& wanted) {
+    std::vector<TopologyID> found;
+    for (const auto& face : part.solid()->faces()) {
+        const auto frame = hz::model::MateGeometry::frameForFace(face);
+        if (frame && wanted(*frame)) found.push_back(face.topoId);
+    }
+    EXPECT_FALSE(found.empty());
+    return found.empty() ? TopologyID() : found.front();
+}
+
+}  // namespace
+
+// Stage 5 Task 16: a study looks for clashes on the parts' exact faces. A pin as large as its bore
+// slides through it from end to end, turned so that its facets and the bore's would cross, and
+// clashes at no step; one a tenth of a millimetre larger clashes at each it is in the bore at, by
+// the ring it is larger by.
+TEST(MotionStudyTest, APinSlidesInTheBoreItFits) {
+    const fs::path dir = fs::temp_directory_path() / "hz_motion_APinSlidesInTheBoreItFits";
+    fs::create_directories(dir);
+    DocumentManager documents;
+    documents.setPartLoader(
+        [](const std::string& path, Document& doc) { return NativeFormat::load(path, doc); });
+    documents.setMeshLoader(
+        [](const std::string& path) { return NativeFormat::loadPartMesh(path); });
+
+    Document block;
+    block.setType(DocumentType::Part);
+    block.featureTree().addFeature(PrimitiveFeature::makeBox(20, 20, 10));
+    auto bore = PrimitiveFeature::makeCylinder(4.0, 12.0);
+    bore->setOperation(BodyOperation::Cut);
+    ASSERT_TRUE(bore->setVector("basePoint", Vec3(10, 10, -1)));
+    block.featureTree().addFeature(std::move(bore));
+    ASSERT_TRUE(block.rebuildModel()) << block.lastBuildMessage();
+    ASSERT_TRUE(NativeFormat::save((dir / "block.hzpart").string(), block));
+    const auto isTop = [](const hz::model::MateFrame& frame) {
+        return frame.kind == hz::model::MateFrameKind::Planar && frame.direction.z > 0.99;
+    };
+    const auto isRound = [](const hz::model::MateFrame& frame) {
+        return frame.kind == hz::model::MateFrameKind::Cylindrical;
+    };
+
+    for (const double radius : {4.0, 4.1}) {
+        SCOPED_TRACE(radius);
+        Document pin;
+        pin.setType(DocumentType::Part);
+        pin.featureTree().addFeature(PrimitiveFeature::makeCylinder(radius, 10.0));
+        ASSERT_TRUE(pin.rebuildModel()) << pin.lastBuildMessage();
+        const std::string file = radius > 4.0 ? "tight.hzpart" : "pin.hzpart";
+        ASSERT_TRUE(NativeFormat::save((dir / file).string(), pin));
+
+        AssemblyDocument assembly;
+        ComponentInstance held;
+        held.partPath = (dir / "block.hzpart").string();
+        const uint64_t blockId = assembly.addComponent(held);
+        ComponentInstance slid;
+        slid.partPath = (dir / file).string();
+        slid.transform = Mat4::translation(Vec3(10, 10, 0)) *
+                         Mat4::rotation(hz::math::Quaternion::fromAxisAngle(Vec3(0, 0, 1), 0.37));
+        const uint64_t pinId = assembly.addComponent(slid);
+        Mate ground;
+        ground.type = MateType::Fixed;
+        ground.a.componentId = blockId;
+        assembly.addMate(ground);
+        Mate about;
+        about.type = MateType::Concentric;
+        about.a = {blockId, faceOf(block, isRound)};
+        about.b = {pinId, faceOf(pin, isRound)};
+        assembly.addMate(about);
+        Mate slide;
+        slide.type = MateType::Distance;
+        slide.a = {blockId, faceOf(block, isTop)};
+        slide.b = {pinId, faceOf(pin, isTop)};
+        const uint64_t driver = assembly.addMate(slide);
+
+        std::string why;
+        const auto input = prepareMotion(assembly, documents, driver, &why);
+        ASSERT_TRUE(input.has_value()) << why;
+        MotionStudy study;
+        study.mate = driver;
+        study.from = 0.0;
+        study.to = 12.5;
+        study.steps = 5;
+        study.checkInterference = true;
+        const MotionResult motion = runMotion(*input, study);
+        ASSERT_TRUE(motion.complete) << motion.why;
+        ASSERT_EQ(motion.frames.size(), 6u);
+        for (const MotionFrame& frame : motion.frames) {
+            SCOPED_TRACE(frame.value);
+            EXPECT_NEAR(std::abs(heightOf(frame.placements.at(pinId))), frame.value, 1e-6);
+            // In the bore for the ten it is long, less what it has slid by.
+            const double within = 10.0 - frame.value;
+            if (radius == 4.0 || within < 0.0) {
+                EXPECT_TRUE(frame.clashes.empty());
+                continue;
+            }
+            if (within < 1e-6) continue;  // resting on its end
+            ASSERT_EQ(frame.clashes.size(), 1u);
+            const double ring = std::numbers::pi * (radius * radius - 16.0) * within;
+            EXPECT_NEAR(frame.clashes[0].volume, ring, 1e-5 * ring);
+        }
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 // An Angle mate measures the angle between its faces unsigned, 0 to 180

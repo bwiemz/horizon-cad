@@ -4,13 +4,10 @@
 #include <exception>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <utility>
 
 #include "exactboolean/Operand.h"
 #include "exactboolean/Probe.h"
-#include "horizon/math/BoundingBox.h"
-#include "horizon/math/Vec3.h"
 #include "horizon/modeling/MassProperties.h"
 
 namespace hz::model {
@@ -20,48 +17,6 @@ namespace {
 /// How many times its estimated error a shell's coarse volume must be, the way its role wants it
 /// (an outer shell's positive, a void's negative), for the coarse pass to settle it.
 constexpr double kSignMargin = 4.0;
-
-/// Each shell of @p whole's solid alone, in the solid's order, as pointInSolid reads one: its
-/// faces and the box round them, no edges.
-std::vector<exact::Operand> shellsOf(exact::Operand whole) {
-    std::unordered_map<const topo::Shell*, std::size_t> placeOf;
-    for (const topo::Shell& shell : whole.solid->shells()) placeOf.emplace(&shell, placeOf.size());
-    std::vector<exact::Operand> shells(placeOf.size());
-    for (exact::FaceDomain& face : whole.faces) {
-        const auto place = placeOf.find(face.face->shell);
-        if (place == placeOf.end()) continue;
-        exact::Operand& shell = shells[place->second];
-        shell.bounds.expand(face.bounds);
-        shell.faces.push_back(std::move(face));
-    }
-    for (exact::Operand& shell : shells) {
-        shell.solid = whole.solid;
-        std::vector<std::pair<std::size_t, math::BoundingBox>> entries;
-        entries.reserve(shell.faces.size());
-        for (const exact::FaceDomain& face : shell.faces) {
-            entries.emplace_back(entries.size(), face.bounds);
-        }
-        shell.index.load(std::move(entries));
-    }
-    return shells;
-}
-
-/// Whether @p shell is inside @p other, by the first place on it that says; nothing where none
-/// does.
-std::optional<bool> isInside(const exact::Operand& shell, const exact::Operand& other,
-                             const math::ModelTolerance& tolerance) {
-    if (!shell.bounds.intersects(other.bounds)) return false;
-    for (const exact::FaceDomain& face : shell.faces) {
-        for (const math::Vec3& p : exact::placesIn(face, tolerance)) {
-            const exact::Probed probed = exact::pointInSolid(other, p, tolerance);
-            // Which way the other faces is not known yet either.
-            if (probed.facesIn) return true;
-            if (!probed.problem.empty() || probed.where == exact::Where::On) continue;
-            return probed.where == exact::Where::Inside;
-        }
-    }
-    return std::nullopt;
-}
 
 /// Whether each shell of @p solid bounds a void, by how many of the others it is inside; nothing
 /// for one of which that cannot be told.
@@ -73,14 +28,14 @@ std::vector<std::optional<bool>> voidsOf(const topo::Solid& solid,
     std::vector<std::optional<bool>> voids(count);
     exact::Operand whole = exact::prepare(solid, tolerance);
     if (!whole.problem.empty()) return voids;
-    const std::vector<exact::Operand> shells = shellsOf(std::move(whole));
+    const std::vector<exact::Operand> shells = exact::shellsOf(std::move(whole));
     for (std::size_t i = 0; i < count; ++i) {
         bool known = true;
         bool isVoid = false;
         for (std::size_t j = 0; j < count && known; ++j) {
             if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) return voids;
             if (i == j) continue;
-            const std::optional<bool> inside = isInside(shells[i], shells[j], tolerance);
+            const std::optional<bool> inside = exact::isInside(shells[i], shells[j], tolerance);
             known = inside.has_value();
             if (inside.value_or(false)) isVoid = !isVoid;
         }

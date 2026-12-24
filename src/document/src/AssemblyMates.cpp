@@ -9,6 +9,7 @@
 #include "horizon/document/Document.h"
 #include "horizon/document/DocumentManager.h"
 #include "horizon/document/FeatureTree.h"
+#include "horizon/document/FormerNames.h"
 #include "horizon/modeling/MateGeometry.h"
 
 namespace hz::doc {
@@ -21,7 +22,7 @@ namespace {
 std::optional<model::MateFrame> frameOf(const AssemblyDocument& assembly,
                                         const MateReference& ref) {
     const ComponentInstance* comp = assembly.component(ref.componentId);
-    if (comp == nullptr) return std::nullopt;
+    if (comp == nullptr || ref.formerName) return std::nullopt;
     // A datum of its part (Phase 160): a plane, an axis or a point, as the
     // part keeps it.
     if (ref.kind == ReferenceKind::Datum) {
@@ -149,6 +150,24 @@ std::vector<std::string> AssemblyMates::unresolved(const AssemblyDocument& assem
     return lost;
 }
 
+void AssemblyMates::readFormerNames(AssemblyDocument& assembly) {
+    for (Mate& mate : assembly.mates()) {
+        for (MateReference* side : {&mate.a, &mate.b}) {
+            if (!side->formerName) continue;
+            const ComponentInstance* comp = assembly.component(side->componentId);
+            if (comp == nullptr) continue;
+            const auto kind = side->kind == ReferenceKind::Edge ? StoredReference::Kind::Edge
+                                                                : StoredReference::Kind::Face;
+            // A mate takes the frame of what it names: a plane, an axis, a line.
+            const auto now = readFormerName(
+                *comp, StoredReference{kind, side->faceId.tag(), {}, /*anyPiece=*/true});
+            if (!now || now->lost != nullptr) continue;
+            side->faceId = topo::TopologyID::fromTag(now->name);
+            side->formerName = false;
+        }
+    }
+}
+
 model::AssemblySolveResult AssemblyMates::solve(const Options& options) const {
     std::vector<model::SolverComponent> components = m_components;
     if (options.hold) {
@@ -202,6 +221,7 @@ MatePlacement placeByMates(AssemblyDocument& assembly, DocumentManager& document
             documents.resolveComponent(comp, ComponentState::Resolved, dir);
         }
     }
+    AssemblyMates::readFormerNames(assembly);
     const auto mates = AssemblyMates::gather(assembly, &out.why);
     if (!mates) return out;
     out.gathered = true;

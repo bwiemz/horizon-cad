@@ -454,6 +454,7 @@ bool AssemblyWorkbench::beginDrag(std::uint64_t component, const QPointF& at,
                 m_host.documents().resolveComponent(c, doc::ComponentState::Resolved, dir);
             }
         }
+        doc::AssemblyMates::readFormerNames(*asmDoc);
         std::string why;
         auto mates = doc::AssemblyMates::gather(*asmDoc, &why);
         if (!mates) {

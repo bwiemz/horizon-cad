@@ -24,8 +24,10 @@
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/MeshData.h"
 #include "horizon/math/Mat4.h"
+#include "horizon/math/Quaternion.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/PrimitiveFactory.h"
@@ -332,7 +334,7 @@ TEST(AssemblyDocumentTest, InterferenceIsMeasuredFromCopiesTheAssemblyCanChangeU
     place(asmDoc, block, hz::math::Vec3(0, 0, 0));
     const uint64_t moved = place(asmDoc, block, hz::math::Vec3(8, 0, 0));
     const auto input = asmDoc.interferenceInput();
-    EXPECT_EQ(input.faceCount(), 12u);
+    EXPECT_EQ(input.faceCount(), 2u * 6u * 40u) << "exact faces, each counted as forty facets";
 
     // Moved clear after the input was taken: the measurement is of the input.
     asmDoc.component(moved)->transform = hz::math::Mat4::translation(hz::math::Vec3(50, 0, 0));
@@ -373,6 +375,131 @@ TEST(AssemblyDocument, AnInterferenceSaysWhyItWasNotMeasured) {
     EXPECT_EQ(std::max(pair.componentA, pair.componentB), 9u);
     EXPECT_FALSE(pair.volumeResolved);
     EXPECT_EQ(pair.problem.rfind(side + ": ", 0), 0u) << pair.problem;
+}
+
+namespace {
+
+/// A 20 x 20 x 10 block, its corner at the origin, bored through at (10, 10) to a radius of 4.
+std::shared_ptr<Document> boredPart() {
+    auto part = std::make_shared<Document>();
+    part->setType(DocumentType::Part);
+    part->featureTree().addFeature(PrimitiveFeature::makeBox(20, 20, 10));
+    auto bore = PrimitiveFeature::makeCylinder(4.0, 12.0);
+    bore->setOperation(BodyOperation::Cut);
+    EXPECT_TRUE(bore->setVector("basePoint", Vec3(10, 10, -1)));
+    part->featureTree().addFeature(std::move(bore));
+    EXPECT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
+    EXPECT_NE(part->exactSolid(), nullptr) << part->exactNote();
+    return part;
+}
+
+/// A pin of @p radius, 10 long, up from the origin.
+std::shared_ptr<Document> pinPart(double radius) {
+    auto part = std::make_shared<Document>();
+    part->setType(DocumentType::Part);
+    part->featureTree().addFeature(PrimitiveFeature::makeCylinder(radius, 10.0));
+    EXPECT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
+    return part;
+}
+
+/// @p inner, its geometry read, placed at @p at in @p assembly: a subassembly.
+uint64_t placeAssembly(AssemblyDocument& assembly, const std::shared_ptr<AssemblyDocument>& inner,
+                       const Mat4& at) {
+    ComponentInstance c;
+    c.partPath = "inner.hzasm";
+    c.resolvedAssembly = inner;
+    c.assemblySolid =
+        inner->drawingSolid([](const ComponentInstance& child) { return child.ownSolid(); });
+    c.state = ComponentState::Resolved;
+    c.transform = at;
+    return assembly.addComponent(c);
+}
+
+}  // namespace
+
+// Stage 5 Task 16: components are checked on their parts' exact faces. A pin as large as its bore
+// is in it without interfering, however it is turned there, where its facets and the bore's
+// crossed; one a hundredth of a millimetre larger shares just the ring it is larger by.
+TEST(AssemblyDocumentTest, APinInItsBoreDoesNotInterfere) {
+    const auto block = boredPart();
+    const Mat4 turned = Mat4::translation(Vec3(10, 10, 0)) *
+                        Mat4::rotation(hz::math::Quaternion::fromAxisAngle(Vec3(0, 0, 1), 0.37));
+    AssemblyDocument fits;
+    place(fits, block, Vec3(0, 0, 0));
+    fits.component(place(fits, pinPart(4.0), Vec3(0, 0, 0)))->transform = turned;
+    EXPECT_TRUE(fits.findInterference().pairs.empty());
+
+    AssemblyDocument tight;
+    place(tight, block, Vec3(0, 0, 0));
+    tight.component(place(tight, pinPart(4.01), Vec3(0, 0, 0)))->transform = turned;
+    const auto report = tight.findInterference();
+    ASSERT_EQ(report.pairs.size(), 1u);
+    EXPECT_TRUE(report.pairs[0].volumeResolved) << report.pairs[0].problem;
+    const double ring = std::numbers::pi * (4.01 * 4.01 - 16.0) * 10.0;
+    EXPECT_NEAR(report.pairs[0].volume, ring, 1e-8 * ring);
+}
+
+// Each part a subassembly places is checked, on its exact faces, against what is outside the
+// subassembly, wherever in it it is: not against the others in it. What they share with one other
+// component is one pair, its volume theirs together.
+TEST(AssemblyDocumentTest, ASubassemblysPartsAreCheckedEachButNotAgainstOneAnother) {
+    const auto block = boxPart(10, 10, 10);
+    auto innermost = std::make_shared<AssemblyDocument>();
+    place(*innermost, block, Vec3(0, 0, 0));
+    place(*innermost, block, Vec3(10, 0, 0));
+    place(*innermost, block, Vec3(4, 0, 9));  // 1 into both
+    auto inner = std::make_shared<AssemblyDocument>();
+    placeAssembly(*inner, innermost, Mat4::translation(Vec3(0, 5, 0)));
+    AssemblyDocument outer;
+    const uint64_t sub = placeAssembly(outer, inner, Mat4::translation(Vec3(100, 0, 0)));
+    EXPECT_TRUE(outer.findInterference().pairs.empty()) << "it is placed as it is";
+
+    const uint64_t rod = place(outer, pinPart(2.0), Vec3(0, 0, 0));
+    // Along +x at y = 10, z = 5, from x = 105 on: 5 long in each of the two below.
+    outer.component(rod)->transform =
+        Mat4::translation(Vec3(105, 10, 5)) *
+        Mat4::rotation(hz::math::Quaternion::fromAxisAngle(Vec3(0, 1, 0), std::numbers::pi / 2));
+    const auto input = outer.interferenceInput();
+    EXPECT_EQ(input.placed.size(), 4u);
+    const auto report = outer.findInterference();
+    ASSERT_EQ(report.pairs.size(), 1u);
+    EXPECT_EQ(std::min(report.pairs[0].componentA, report.pairs[0].componentB), std::min(sub, rod));
+    EXPECT_EQ(std::max(report.pairs[0].componentA, report.pairs[0].componentB), std::max(sub, rod));
+    EXPECT_TRUE(report.pairs[0].volumeResolved) << report.pairs[0].problem;
+    EXPECT_NEAR(report.pairs[0].volume, 40.0 * std::numbers::pi, 1e-7);
+}
+
+// What an assembly's triangles are exported from: each part as it is, exact where it is, named and
+// placed as in the drawing's solid, at every depth.
+TEST(AssemblyDocumentTest, ThePlacedPartsAreExact) {
+    auto inner = std::make_shared<AssemblyDocument>();
+    const uint64_t pin = place(*inner, pinPart(2.0), Vec3(1, 0, 0));
+    AssemblyDocument outer;
+    const uint64_t block = place(outer, boredPart(), Vec3(0, 0, 0));
+    const uint64_t sub = placeAssembly(outer, inner, Mat4::translation(Vec3(50, 0, 0)));
+    ComponentInstance lightweight;
+    const uint64_t light = outer.addComponent(lightweight);
+
+    std::vector<uint64_t> missing;
+    const auto placed = outer.placedParts(&missing);
+    ASSERT_NE(placed, nullptr);
+    EXPECT_EQ(missing, std::vector<uint64_t>{light});
+    EXPECT_EQ(placed->faceCount(), 7u + 3u);
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*placed).volume,
+                4000.0 - 160.0 * std::numbers::pi + 40.0 * std::numbers::pi, 1e-6);
+    const std::string prefix =
+        AssemblyDocument::namePrefix(sub) + AssemblyDocument::namePrefix(pin);
+    const auto drawn = outer.drawingSolid([](const ComponentInstance& c) { return c.ownSolid(); });
+    ASSERT_NE(drawn, nullptr);
+    for (const auto* solid : {placed.get(), drawn.get()}) {
+        EXPECT_TRUE(std::any_of(solid->faces().begin(), solid->faces().end(), [&](const auto& f) {
+            return f.topoId.tag().rfind(prefix, 0) == 0;
+        }));
+    }
+    const auto alone = outer.placedParts(nullptr, block);
+    ASSERT_NE(alone, nullptr);
+    EXPECT_EQ(alone->faceCount(), 7u);
+    EXPECT_EQ(outer.placedParts(nullptr, light), nullptr);
 }
 
 // An assembly drawn is its components as one solid: each part placed, its
@@ -990,7 +1117,7 @@ std::string joined(const std::vector<std::string>& lines) {
 
 }  // namespace
 
-// Review Focus 4, assembly side: an assembly saved before format 32, its mate on one facet of a
+// Review Focus 4, assembly side: an assembly saved before format 33, its mate on one facet of a
 // cylinder, `primitive_1/side/facet:7`, of a part saved then too. The bridge numbers the
 // cylinder's facets as master did (Ruling 21), and the name is kept as it is (Ruling 40): the mate
 // finds that facet, itself and not the side it is of, nothing is reported, and it is gathered.
@@ -1022,13 +1149,13 @@ TEST(AssemblyDocument, AnOldMateOnAFacetResolves) {
     EXPECT_EQ(found->topoId.tag(), facet) << "the facet, not widened to its side";
 }
 
-// An assembly saved before format 32 is checked once its components are read: a mate on a face
+// An assembly saved before format 33 is checked once its components are read: a mate on a face
 // its part, migrated (built exactly, its features named Stable), no longer has (the part's
 // cylinder named the old way, by position, then) is said, as a mate that cannot be placed is
 // (AssemblyDocument::unresolvedMates); never solved on another face. The assembly keeps the mate,
 // and saving over its file loses nothing, so it is not read in part (Ruling 52, Ruling 41's
 // treatment for sheets; re-baselined: the mate was left out and the assembly read in part). The
-// same assembly saved at format 32 is not checked: a mate that cannot be placed says so when it is
+// same assembly saved at format 33 is not checked: a mate that cannot be placed says so when it is
 // placed, as before.
 TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     const TempFolder folder("gone");
@@ -1062,7 +1189,7 @@ TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     }
 
     const std::string current = folder.file("current.hzasm");
-    writeMated(current, part, side, "primitive_1/side/facet:3", 32);
+    writeMated(current, part, side, "primitive_1/side/facet:3", 33);
     DocumentManager documents;
     readNatively(documents);
     const auto assembly = documents.openAssembly(current);
@@ -1072,9 +1199,147 @@ TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     EXPECT_TRUE(assembly->unresolvedMates().empty()) << joined(assembly->unresolvedMates());
 }
 
+// Format 33: an assembly of 32 or older keeps its faces and edges by names of when its parts' cuts
+// were done on facets, each a part's name now or one it cannot tell. A mate takes the plane, the
+// axis or the line of what it names, so a facet of a hole's wall, every one numbered anew, is the
+// wall, and a piece of a face is the face: both parts where they were, on the very same frames. A
+// flat facet's is no other's, so of one that is gone nothing is told: the mate is kept as it was,
+// marked as an old name in the assembly's file too, and finds nothing, though that name is another
+// facet's now.
+TEST(AssemblyDocument, AnOldMateOnAHolesWallIsOnTheWall) {
+    const TempFolder folder("wall");
+    Document plate;
+    plate.setType(DocumentType::Part);
+    auto block = PrimitiveFeature::makeBox(40.0, 20.0, 5.0);
+    block->restoreFeatureID("plate");
+    plate.featureTree().addFeature(std::move(block));
+    auto drill = PrimitiveFeature::makeCylinder(3.0, 10.0);
+    drill->restoreFeatureID("drill");
+    ASSERT_TRUE(drill->setParameter("segments", 8));
+    ASSERT_TRUE(drill->setVector("basePoint", Vec3(10, 10, -1)));
+    drill->setOperation(BodyOperation::Cut);
+    plate.featureTree().addFeature(std::move(drill));
+    const std::string part = folder.file("plate.hzpart");
+
+    for (const int version : {31, 32}) {
+        SCOPED_TRACE(version);
+        writeAsFormat(hz::io::NativeFormat::documentToJson(plate, false), part, version);
+        const std::string path = folder.file("old" + std::to_string(version) + ".hzasm");
+        writeMated(path, part, "drill/side/facet:2", "drill/side/facet:5", version);
+        DocumentManager documents;
+        readNatively(documents);
+        const auto assembly = documents.openAssembly(path);
+        ASSERT_NE(assembly, nullptr);
+        EXPECT_TRUE(assembly->unresolvedMates().empty()) << joined(assembly->unresolvedMates());
+        const auto& mate = assembly->mates().front();
+        EXPECT_EQ(mate.a.faceId.tag(), "drill/side");
+        EXPECT_FALSE(mate.a.formerName);
+        const auto wall = hz::model::MateGeometry::findFace(*assembly->components().front().solid(),
+                                                            mate.a.faceId);
+        ASSERT_NE(wall, nullptr);
+        const auto frame = hz::model::MateGeometry::frameForFace(*wall);
+        ASSERT_TRUE(frame.has_value());
+        EXPECT_EQ(frame->kind, hz::model::MateFrameKind::Cylindrical);
+        EXPECT_NEAR(frame->radius, 3.0, 1e-9);
+        EXPECT_NEAR(frame->origin.x, 10.0, 1e-9);
+        EXPECT_NEAR(frame->origin.y, 10.0, 1e-9);
+        std::string why;
+        EXPECT_TRUE(AssemblyMates::gather(*assembly, &why).has_value()) << why;
+
+        // A piece of the top, whole again, and of its edge; saved then, by its name now.
+        writeMated(path, part, "plate/top/piece:1", "plate/bottom/piece:0", version);
+        DocumentManager later;
+        readNatively(later);
+        const auto second = later.openAssembly(path);
+        ASSERT_NE(second, nullptr);
+        EXPECT_TRUE(second->unresolvedMates().empty()) << joined(second->unresolvedMates());
+        EXPECT_EQ(second->mates().front().a.faceId.tag(), "plate/top");
+        EXPECT_EQ(second->mates().front().b.faceId.tag(), "plate/bottom");
+        EXPECT_EQ(hz::io::NativeFormat::assemblyToJson(*second, path).find("formerName"),
+                  std::string::npos);
+    }
+
+    // A seam of the wall is a number of no one's now: kept, and nothing found by it.
+    writeAsFormat(hz::io::NativeFormat::documentToJson(plate, false), part, 32);
+    const std::string path = folder.file("lost.hzasm");
+    AssemblyDocument lost;
+    ComponentInstance comp;
+    comp.name = "plate";
+    comp.partPath = part;
+    const uint64_t one = lost.addComponent(comp);
+    comp.transform = Mat4::translation(Vec3(0, 0, 9));
+    const uint64_t two = lost.addComponent(comp);
+    Mate mate;
+    mate.type = MateType::Coincident;
+    mate.a = {one, hz::topo::TopologyID::fromTag("drill/side/seam:1")};
+    mate.a.kind = hz::doc::ReferenceKind::Edge;
+    mate.b = {two, hz::topo::TopologyID::fromTag("plate/top")};
+    const uint64_t id = lost.addMate(mate);
+    writeAsFormat(hz::io::NativeFormat::assemblyToJson(lost, path), path, 32);
+    DocumentManager documents;
+    readNatively(documents);
+    const auto assembly = documents.openAssembly(path);
+    ASSERT_NE(assembly, nullptr);
+    EXPECT_EQ(assembly->unresolvedMates(),
+              std::vector<std::string>{"mate " + std::to_string(id) +
+                                       " references geometry that could not be resolved"});
+    EXPECT_EQ(assembly->mates().front().a.faceId.tag(), "drill/side/seam:1");
+    EXPECT_FALSE(assembly->readInPart());
+    // Saved so, and opened again, by this format: an old name still.
+    ASSERT_TRUE(hz::io::NativeFormat::saveAssembly(path, *assembly));
+    DocumentManager again;
+    readNatively(again);
+    const auto reopened = again.openAssembly(path);
+    ASSERT_NE(reopened, nullptr);
+    EXPECT_FALSE(reopened->migrated());
+    EXPECT_TRUE(reopened->mates().front().a.formerName);
+    EXPECT_FALSE(reopened->mates().front().b.formerName) << "a whole face's was its name";
+    std::string why;
+    EXPECT_FALSE(AssemblyMates::gather(*reopened, &why).has_value());
+}
+
+// The solid an assembly is drawn from has its parts' names after each component's `c<id>/`: a face
+// flush with another that took it in goes by both names there too, and so does an edge of it.
+TEST(AssemblyDocument, AFlushFaceIsFoundByEitherNameInAnAssembly) {
+    auto part = std::make_shared<Document>();
+    part->setType(DocumentType::Part);
+    for (const double x : {0.0, 10.0}) {
+        auto box = PrimitiveFeature::makeBox(10.0, 10.0, 10.0);
+        box->restoreFeatureID(x == 0.0 ? "one" : "two");
+        ASSERT_TRUE(box->setVector("basePoint", Vec3(x, 0, 0)));
+        if (x != 0.0) box->setOperation(BodyOperation::Join);
+        part->featureTree().addFeature(std::move(box));
+    }
+    ASSERT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
+    AssemblyDocument assembly;
+    std::vector<std::string> prefixes;
+    for (const double x : {0.0, 50.0}) {
+        ComponentInstance comp;
+        comp.name = "bar";
+        comp.resolvedPart = part;
+        comp.state = ComponentState::Resolved;
+        comp.transform = Mat4::translation(Vec3(x, 0, 0));
+        prefixes.push_back(AssemblyDocument::namePrefix(assembly.addComponent(comp)));
+    }
+    const auto drawn = assembly.drawingSolid([](const ComponentInstance& c) { return c.solid(); });
+    ASSERT_NE(drawn, nullptr);
+    for (const std::string& prefix : prefixes) {
+        SCOPED_TRACE(prefix);
+        const auto* top = hz::model::findFace(*drawn, prefix + "one/top");
+        ASSERT_NE(top, nullptr);
+        EXPECT_EQ(hz::model::findFace(*drawn, prefix + "two/top"), top);
+        const auto rail = hz::model::findEdges(*drawn, prefix + "one/edge:front|top");
+        ASSERT_EQ(rail.size(), 1u);
+        EXPECT_EQ(hz::model::findEdges(*drawn, prefix + "two/edge:front|top"), rail);
+    }
+    EXPECT_NE(hz::model::findFace(*drawn, prefixes[0] + "two/top"),
+              hz::model::findFace(*drawn, prefixes[1] + "two/top"));
+    EXPECT_TRUE(hz::model::findEdges(*drawn, "c99/two/edge:front|top").empty());
+}
+
 // Ruling 54 (the re-review's m4): what a component's part left out when it was read for an
 // assembly is said when an assembly opens (DocumentManager::componentsLeftOut). Saved again at
-// format 32 in the same session, the part's file carries its mesh, which the next resolve reads
+// format 33 in the same session, the part's file carries its mesh, which the next resolve reads
 // without reading the part: it has nothing left out, and an assembly opened then says nothing of
 // it, not the lines of the earlier read.
 TEST(AssemblyDocument, APartReadFromItsCacheKeepsNoLinesOfAnEarlierRead) {

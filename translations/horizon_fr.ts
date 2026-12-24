@@ -2057,6 +2057,11 @@ Les détails figurent dans le journal :
         </translation>
     </message>
     <message>
+        <location filename="../src/ui/src/DrawingWorkbench.cpp" line="+7"/>
+        <source>Drawn from facets: %1</source>
+        <translation type="unfinished">Dessiné à partir des facettes : %1</translation>
+    </message>
+    <message>
         <location line="+28"/>
         <source>New Drawing from Part or Assembly</source>
         <translation type="unfinished">Nouvelle mise en plan à partir d&apos;une pièce ou d&apos;un assemblage</translation>

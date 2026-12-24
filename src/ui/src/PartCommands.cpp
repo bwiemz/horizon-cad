@@ -20,7 +20,6 @@
 #include "horizon/math/Constants.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/FacePlane.h"
-#include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/ReferenceGeometry.h"
 #include "horizon/modeling/Revolve.h"
 #include "horizon/render/Camera.h"
@@ -521,9 +520,7 @@ void PartCommands::onBooleanIntersect() {
 
 void PartCommands::combineBodies(model::BooleanType type, const QString& verb) {
     if (!requirePart(verb)) return;
-    // Bodies, not shells: a cavity is a shell of the body around it.
-    const topo::Solid* solid = part().solid();
-    if (!solid || model::Pattern::separate(*solid).size() < 2) {
+    if (part().bodyCount() < 2) {
         m_host.showStatus(
             tr("%1 combines the part's bodies, and it has fewer than two (make one with "
                "Result: New body)")
