@@ -259,13 +259,13 @@ private:
             b.segment.push_back(std::move(segment));
             b.pole.push_back(std::move(pole));
         }
-        if (wires.size() > 1) joinTouching(s, b);
+        joinTouching(s, b);
         return {};
     }
 
-    /// Where two loops touch, each comes to the one point by curves of its own, a hair apart in
-    /// (u, v): makes them one place there, the first's, which the triangulation then takes for
-    /// one point.
+    /// Where two loops touch, or one comes to a corner it has been at, each comes to the one point
+    /// by curves of its own, a hair apart in (u, v): makes them one place there, the first's, which
+    /// the triangulation then takes for one point.
     void joinTouching(const geo::Surface& s, Boundary& b) const {
         const auto hashOf = [](const Vec3& p) {
             std::size_t h = 0;
@@ -274,6 +274,8 @@ private:
             }
             return h;
         };
+        const double pu = topo::uPeriod(s);
+        const double pv = topo::vPeriod(s);
         std::unordered_multimap<std::size_t, std::pair<std::size_t, std::size_t>> corners;
         for (std::size_t l = 0; l < b.uv.size(); ++l) {
             for (std::size_t i = 0; i < b.uv[l].size(); ++i) {
@@ -289,8 +291,14 @@ private:
                 for (auto at = from; at != to; ++at) {
                     const auto [other, j] = at->second;
                     const Vec3& q = b.xyz[other][j];
-                    if (other == l || p.x != q.x || p.y != q.y || p.z != q.z) continue;
-                    // Not a seam's other side, a period away.
+                    if (p.x != q.x || p.y != q.y || p.z != q.z) continue;
+                    // Not a seam's other side, a period away: nor one of a hole so narrow that
+                    // what is between is within the tolerance too.
+                    const Vec2 apart = b.uv[l][i] - b.uv[other][j];
+                    if ((pu > 0.0 && std::fabs(apart.x) > 0.25 * pu) ||
+                        (pv > 0.0 && std::fabs(apart.y) > 0.25 * pv)) {
+                        continue;
+                    }
                     const Vec2 between = (b.uv[l][i] + b.uv[other][j]) * 0.5;
                     if ((s.evaluate(between.x, between.y) - p).length() > opt_.chordTolerance) {
                         continue;

@@ -32,6 +32,7 @@
 #include "horizon/math/Units.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/FacetResolution.h"
 #include "horizon/modeling/Faceting.h"
@@ -904,4 +905,27 @@ TEST(FacetExact, AFaceFromPoleToPoleIsCutAtItsGridsCapUnderAFineTolerance) {
     EXPECT_LT(seconds, 20.0 * HZ_UNOPTIMIZED_SLOWDOWN) << "unoptimized: a generous bound";
 #endif
 #endif
+}
+
+// A ring less a pin that leaves its tube straight on, along the circle the pin ends in: the skin
+// and the hole part there by no angle at all, so facets kept apart are not to be had however fine.
+// It stops at a few times what the part takes, and gives the facets it has.
+TEST(FacetExact, WhatNoFinenessPartsIsNotCutWithoutEnd) {
+    const auto named = [](std::unique_ptr<topo::Solid> solid, const std::string& name) {
+        for (auto& face : solid->faces()) {
+            face.topoId = topo::TopologyID::fromTag(name + "/" + face.topoId.tag());
+        }
+        return solid;
+    };
+    const auto ring = named(exact::makeTorus(geo::Frame{}, 5.0, 2.0), "ring");
+    const auto pin = named(
+        exact::makeCylinder(geo::Frame::fromAxis(Vec3(5, 0, 0), Vec3(0, 1, 0)), 2.0, 12.0), "pin");
+    const auto cut = exact::combine(*ring, *pin, hz::model::BooleanType::Subtract);
+    ASSERT_EQ(cut.bodies.size(), 1u) << cut.reason;
+    hz::model::FacetPlan plan;
+    plan.standard.segmentsPerTurn = 16;
+    plan.apart = true;
+    const auto faceted = facetExact(*cut.bodies.front(), plan);
+    ASSERT_NE(faceted.solid, nullptr) << faceted.error;
+    EXPECT_LT(faceted.solid->faceCount(), 60000u);
 }

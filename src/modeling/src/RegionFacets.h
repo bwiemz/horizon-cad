@@ -45,6 +45,14 @@ struct RegionCorner {
     std::size_t point = 0;
 };
 
+/// What a region is to have corners at though its outline is not there, on the surface each: points
+/// of space, and lines between two of them that are to be facets' sides.
+struct RegionPins {
+    std::vector<RegionCorner> corners;
+    std::vector<std::array<std::size_t, 2>> lines;  ///< between which of corners
+    std::vector<std::array<std::size_t, 3>> whole;  ///< to be one facet: no grid point is inside
+};
+
 /// A region cut into facets.
 struct RegionFacets {
     /// The points inside the region that facets have corners at, on the surface: numbered on from
@@ -64,8 +72,9 @@ struct RegionFacets {
 std::string outlineProblem(const std::vector<std::vector<RegionCorner>>& loops);
 
 /// The region of @p surface's (u, v) inside the first of @p loops and outside the others, cut into
-/// facets with every corner on the surface: an outline's own, @p points of them, or a point of
-/// @p grid inside.
+/// facets with every corner on the surface: an outline's own, one of @p points, or a point of
+/// @p grid inside; @p pins, those of them inside the region or on a corner of its outline, are
+/// corners too, and their lines sides, where none crosses another.
 ///
 /// - Where the surface is straight one way (a cylinder, a cone, an extruded spline), the facets
 ///   run all the way across from one stretch of the outline to the other, none wider than its
@@ -83,6 +92,7 @@ std::string outlineProblem(const std::vector<std::vector<RegionCorner>>& loops);
 /// the outline's corners may be off the surface) faces the other way from the surface under it.
 RegionFacets cutRegion(const geo::Surface& surface, const RegionGrid& grid,
                        const std::vector<std::vector<RegionCorner>>& loops,
-                       const std::vector<math::Vec3>& points, double flat, double slack);
+                       const std::vector<math::Vec3>& points, const RegionPins& pins, double flat,
+                       double slack);
 
 }  // namespace hz::model::detail

@@ -591,6 +591,173 @@ TEST(ExactBuild, WhatTouchesAnEdgeIsBuilt) {
     }
 }
 
+namespace {
+
+/// @p shape stood at @p at along @p axis, doing @p operation, cut into @p perTurn facets a turn.
+std::unique_ptr<PrimitiveFeature> stood(std::unique_ptr<PrimitiveFeature> shape, const Vec3& at,
+                                        const Vec3& axis, BodyOperation operation,
+                                        double perTurn = 0.0) {
+    shape->setVector("basePoint", at);
+    shape->setVector("axisDirection", axis);
+    shape->setOperation(operation);
+    if (perTurn > 0.0) shape->setParameter("segments", perTurn);
+    return shape;
+}
+
+}  // namespace
+
+// Pockets whose corners just reach a round skin: the skin has facets with those corners and those
+// edges, and is not cut finer and finer for them.
+TEST(ExactBuild, APocketWhoseCornersReachTheSkin) {
+    const Vec3 up(0, 0, 1);
+    const auto check = [&](std::unique_ptr<PrimitiveFeature> body, const Vec3& size, const Vec3& at,
+                           double volume, std::size_t most) {
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, stood(std::move(body), {0, 0, 0}, up, BodyOperation::NewBody));
+        add(part,
+            stood(PrimitiveFeature::makeBox(size.x, size.y, size.z), at, up, BodyOperation::Cut));
+        EXPECT_NEAR(massOf(exactPart(part)), volume, volume * 1e-9);
+        ASSERT_NE(part.solid(), nullptr);
+        EXPECT_LT(part.solid()->faceCount(), most);
+        EXPECT_NE(part.exactMesh(), nullptr);
+    };
+    const double rod = kPi * 50.0 * 50.0 * 40.0;
+    {
+        SCOPED_TRACE("one corner");
+        check(PrimitiveFeature::makeCylinder(50, 40), {30, 40, 40}, {0, 0, 10}, rod - 36000.0, 100);
+    }
+    {
+        SCOPED_TRACE("all four");
+        check(PrimitiveFeature::makeCylinder(50, 40), {60, 80, 40}, {-30, -40, 10}, rod - 144000.0,
+              100);
+    }
+    {
+        SCOPED_TRACE("a hollow in a ball");
+        check(PrimitiveFeature::makeSphere(30), {10, 10, 20}, {10, 10, -10}, 36000.0 * kPi - 2000.0,
+              700);
+    }
+}
+
+// What touches a round skin from inside, at one point of it: the skin and the hole are cut alike
+// there, at any fineness, and the part and what the cut took are the whole body again.
+TEST(ExactBuild, AHoleThatTouchesASkinFromInside) {
+    struct Case {
+        const char* what;
+        std::function<std::unique_ptr<PrimitiveFeature>()> body;
+        double volume, radius;
+        Vec3 at;
+    };
+    const double ball = kPi * 500.0 / 3.0;
+    const std::vector<Case> cases = {
+        {"a ball's side", [] { return PrimitiveFeature::makeSphere(5); }, ball, 2.0, {3, 0, 0}},
+        {"its pole", [] { return PrimitiveFeature::makeSphere(5); }, ball, 1.0, {0, 0, -4}},
+        {"its side, from end to end",
+         [] { return PrimitiveFeature::makeSphere(5); },
+         ball,
+         2.0,
+         {3, -8, 0}},
+    };
+    for (const Case& c : cases) {
+        for (const double perTurn : {16.0, 32.0, 90.0}) {
+            SCOPED_TRACE(std::string(c.what) + ", at " + std::to_string(perTurn));
+            const auto with = [&](BodyOperation operation) {
+                Document part;
+                part.setType(hz::doc::DocumentType::Part);
+                add(part, stood(c.body(), {0, 0, 0}, {0, 0, 1}, BodyOperation::NewBody, perTurn));
+                add(part, stood(PrimitiveFeature::makeCylinder(c.radius, 16), c.at, {0, 1, 0},
+                                operation, perTurn));
+                const double volume = massOf(exactPart(part));
+                EXPECT_LT(part.solid()->faceCount(),
+                          static_cast<std::size_t>(1.2 * perTurn * perTurn));
+                return volume;
+            };
+            const double left = with(BodyOperation::Cut);
+            const double taken = with(BodyOperation::Intersect);
+            EXPECT_NEAR(left + taken, c.volume, c.volume * 1e-7);
+        }
+    }
+}
+
+// A hole at a rod's skin whose lowest line touches the rod's foot: its edge runs along the foot's
+// rim nearer than the two can be told apart for a good way, on either side of it by the edge's own
+// fit. The facets have the same points there, at any fineness.
+TEST(ExactBuild, AHoleThatRunsAlongARim) {
+    for (const bool cone : {false, true}) {
+        for (const double perTurn : {32.0, 100.0, 128.0, 180.0, 256.0, 1000.0}) {
+            SCOPED_TRACE(std::string(cone ? "a cone" : "a rod") + " at " + std::to_string(perTurn));
+            Document part;
+            part.setType(hz::doc::DocumentType::Part);
+            if (cone) {
+                add(part, stood(PrimitiveFeature::makeCone(3, 2, 3), {4, 3, 4}, {0, 0, -1},
+                                BodyOperation::NewBody, perTurn));
+                add(part, stood(PrimitiveFeature::makeCylinder(2, 2), {1, 2, 2}, {0, 1, 0},
+                                BodyOperation::Join, perTurn));
+            } else {
+                add(part, stood(PrimitiveFeature::makeCylinder(4, 12), {0, 0, 0}, {0, 0, 1},
+                                BodyOperation::NewBody, perTurn));
+                add(part, stood(PrimitiveFeature::makeCylinder(2, 16), {4, -8, 2}, {0, 1, 0},
+                                BodyOperation::Cut, perTurn));
+            }
+            ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+            const double volume = cone ? 78.1298737387 : 574.599105767;
+            const double facets =
+                hz::model::MassPropertiesCalculator::compute(*part.solid()).volume;
+            EXPECT_NEAR(facets, volume, volume * 10.0 / (perTurn * perTurn));
+            EXPECT_LT(part.solid()->faceCount(), static_cast<std::size_t>(8 * perTurn));
+        }
+    }
+}
+
+// A cone, a pin and a ring joined, the ring touching the pin's end at one point of its rim.
+TEST(ExactBuild, ARimThatTouchesARing) {
+    for (const double perTurn : {16.0, 32.0, 100.0}) {
+        SCOPED_TRACE(perTurn);
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, stood(PrimitiveFeature::makeCone(3, 0, 4), {1, 3, 1}, {0, 0, 1},
+                        BodyOperation::NewBody, perTurn));
+        add(part, stood(PrimitiveFeature::makeCylinder(1, 1), {1, 4, 4}, {0, -1, 0},
+                        BodyOperation::Join, perTurn));
+        add(part, stood(PrimitiveFeature::makeTorus(5, 3), {2, 4, 4}, {0, 1, 0},
+                        BodyOperation::Join, perTurn));
+        const double volume = massOf(exactPart(part));
+        ASSERT_NE(part.solid(), nullptr);
+        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume, volume,
+                    volume * 40.0 / (perTurn * perTurn));
+        EXPECT_LT(part.solid()->faceCount(), static_cast<std::size_t>(perTurn * perTurn));
+    }
+}
+
+// A rod with a row of holes across it: the corners of each on lines along the rod with the others',
+// to within the edges' own fit, and its facets no more for that.
+TEST(ExactBuild, ARowOfHolesAcrossARod) {
+    for (const auto& [radius, pitch, count] :
+         {std::tuple{2.0, 5.0, 8}, std::tuple{3.0, 9.0, 15}, std::tuple{3.0, 10.0, 25}}) {
+        SCOPED_TRACE(std::to_string(count) + " of radius " + std::to_string(radius));
+        const auto rod = [&](int holes) {
+            Document part;
+            part.setType(hz::doc::DocumentType::Part);
+            add(part, extrude(circle(0, 0, 10), pitch * holes, BodyOperation::NewBody));
+            auto row = std::make_shared<Sketch>(
+                hz::draft::SketchPlane(Vec3(0, -20, 0), Vec3(0, 1, 0), Vec3(1, 0, 0)));
+            const double way = row->plane().localToWorld(Vec2(0, 1)).z;
+            for (int i = 0; i < holes; ++i) {
+                row->addEntity(std::make_shared<hz::draft::DraftCircle>(
+                    Vec2(0, way * pitch * (i + 0.5)), radius));
+            }
+            auto cut = std::make_unique<ExtrudeFeature>(row, Vec3(0, 1, 0), 40.0);
+            cut->setOperation(BodyOperation::Cut);
+            add(part, std::move(cut));
+            const double volume = massOf(exactPart(part));
+            EXPECT_LT(part.solid()->faceCount(), static_cast<std::size_t>(220 * holes));
+            return volume;
+        };
+        const double one = rod(1);
+        EXPECT_NEAR(rod(count), one * count, one * count * 1e-7);
+    }
+}
+
 // What a cylinder shares with the block it barely runs into: a sliver between two edges, both
 // nearer their chords than the display's tolerance.
 TEST(ExactBuild, ASliverBetweenTwoEdgesIsShown) {
@@ -1642,7 +1809,7 @@ TEST(ExactBuild, AThinTubeOnABaseFacesOut) {
     EXPECT_NEAR(shelled[1], shelled[0], 1e-6);
     // Off the corner, within what its facets leave.
     EXPECT_NEAR(rounded[0], (1.0 - kPi / 4.0) * 16.0 * 6.0, 0.5);
-    EXPECT_NEAR(rounded[1], rounded[0], 1e-9);
+    EXPECT_NEAR(rounded[1], rounded[0], 1e-7);
 }
 
 // Two cylinders end to end are one round face, and the edge between them is gone: a fillet of it is

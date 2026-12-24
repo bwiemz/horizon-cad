@@ -26,8 +26,10 @@ using math::Vec3;
 namespace {
 
 /// How near a line of the grid a corner is on it, and how near one another two corners are on one
-/// line along the way the surface is straight, in cells: rounding, not a tolerance of the part's.
+/// line along the way the surface is straight, in cells: at the least, rounding (nearOnLine); and
+/// at the most, on a cell far smaller than the part.
 constexpr double kOnLine = 1e-9;
+constexpr double kMostOnLine = 1e-4;
 
 /// How much of a cell a direction the surface is straight along is drawn as: so little that the
 /// triangulation, which keeps points apart by their distance, joins each point to its neighbours
@@ -52,16 +54,32 @@ double distanceToChord(const Vec2& p, const Vec2& a, const Vec2& b) {
     return (p - (a + ab * t)).length();
 }
 
-/// @p loops in cells of @p grid, a corner within kOnLine of a line that bounds strips or cells
+/// How near is on one line (kOnLine) for corners up to @p slack off where they should be on
+/// @p surface: a row of holes across a rod has its corners on lines along it, each hole's as far
+/// off them as its fitted edges are.
+double nearOnLine(const geo::Surface& surface, const RegionGrid& grid, double slack) {
+    if (grid.bends(0) == grid.bends(1)) return kOnLine;
+    const std::size_t along = grid.bends(0) ? 1 : 0;
+    double wide = 0.0;
+    for (const int end : {0, grid.cells[along]}) {
+        const Vec2 a = along == 1 ? grid.node(0, end) : grid.node(end, 0);
+        const Vec2 b = along == 1 ? grid.node(1, end) : grid.node(end, 1);
+        wide = std::max(wide, (surface.evaluate(b.x, b.y) - surface.evaluate(a.x, a.y)).length());
+    }
+    return wide > 0.0 ? std::clamp(slack / wide, kOnLine, kMostOnLine) : kOnLine;
+}
+
+/// @p loops in cells of @p grid, a corner within @p onOne of a line that bounds strips or cells
 /// moved onto it, and the corners of a surface straight one way that are on one line that way (a
 /// slot's straight side) all given that line's own place.
 std::vector<std::vector<Vec2>> inCells(const RegionGrid& grid,
-                                       const std::vector<std::vector<RegionCorner>>& loops) {
+                                       const std::vector<std::vector<RegionCorner>>& loops,
+                                       double onOne) {
     std::vector<std::vector<Vec2>> out;
     out.reserve(loops.size());
-    const auto onLine = [](double x) {
+    const auto onLine = [onOne](double x) {
         const double line = std::round(x);
-        return std::abs(x - line) <= kOnLine ? line : x;
+        return std::abs(x - line) <= onOne ? line : x;
     };
     for (const auto& loop : loops) {
         std::vector<Vec2>& to = out.emplace_back();
@@ -84,7 +102,7 @@ std::vector<std::vector<Vec2>> inCells(const RegionGrid& grid,
     for (std::size_t first = 0; first < places.size();) {
         std::size_t last = first;
         double line = *places[first];
-        while (last < places.size() && *places[last] - *places[first] <= kOnLine) {
+        while (last < places.size() && *places[last] - *places[first] <= onOne) {
             if (*places[last] == std::round(*places[last])) line = *places[last];
             ++last;
         }
@@ -151,11 +169,12 @@ void openTouching(const std::vector<std::vector<RegionCorner>>& loops,
             }
             if (together.size() < 2) continue;
             for (const Corner& corner : together) {
-                // Two gaps have less than a whole turn between them, and so have two parts.
+                // Two gaps have less than a whole turn between them, and so have two parts; two
+                // that run on together from here, with nothing between them, just that.
                 const bool roundGap =
                     std::any_of(together.begin(), together.end(), [&](const Corner& other) {
                         return &other != &corner &&
-                               corner.inside + other.inside > math::kTwoPi + 1e-12;
+                               corner.inside + other.inside > math::kTwoPi - 1e-9;
                     });
                 const double outward = roundGap ? 1.0 : -1.0;
                 moves.emplace_back(corner.place,
@@ -167,10 +186,11 @@ void openTouching(const std::vector<std::vector<RegionCorner>>& loops,
     for (const auto& [place, to] : moves) at[place.loop][place.corner] = to;
 }
 
-/// The grid's points strictly inside its box and no nearer than kKeepAway to a chord of @p loops,
-/// row by row.
+/// The grid's points strictly inside its box and no nearer than kKeepAway to a chord of @p loops or
+/// to one of @p chords, row by row.
 std::vector<std::pair<int, int>> nodesInside(const RegionGrid& grid,
-                                             const std::vector<std::vector<Vec2>>& loops) {
+                                             const std::vector<std::vector<Vec2>>& loops,
+                                             const std::vector<std::array<Vec2, 2>>& chords) {
     const int nu = grid.cells[0];
     const int nv = grid.cells[1];
     if (nu < 2 || nv < 2) return {};
@@ -183,21 +203,23 @@ std::vector<std::pair<int, int>> nodesInside(const RegionGrid& grid,
         return static_cast<int>(
             std::floor(std::min(x + kKeepAway, static_cast<double>(cells) - 0.5)));
     };
-    for (const auto& loop : loops) {
-        for (std::size_t k = 0; k < loop.size(); ++k) {
-            const Vec2& a = loop[k];
-            const Vec2& b = loop[(k + 1) % loop.size()];
-            for (int j = first(std::min(a.y, b.y)); j <= last(std::max(a.y, b.y), nv); ++j) {
-                for (int i = first(std::min(a.x, b.x)); i <= last(std::max(a.x, b.x), nu); ++i) {
-                    if (distanceToChord({static_cast<double>(i), static_cast<double>(j)}, a, b) <
-                        kKeepAway) {
-                        near[static_cast<std::size_t>(j - 1) * columns +
-                             static_cast<std::size_t>(i - 1)] = 1;
-                    }
+    const auto keepAwayFrom = [&](const Vec2& a, const Vec2& b) {
+        for (int j = first(std::min(a.y, b.y)); j <= last(std::max(a.y, b.y), nv); ++j) {
+            for (int i = first(std::min(a.x, b.x)); i <= last(std::max(a.x, b.x), nu); ++i) {
+                if (distanceToChord({static_cast<double>(i), static_cast<double>(j)}, a, b) <
+                    kKeepAway) {
+                    near[static_cast<std::size_t>(j - 1) * columns +
+                         static_cast<std::size_t>(i - 1)] = 1;
                 }
             }
         }
+    };
+    for (const auto& loop : loops) {
+        for (std::size_t k = 0; k < loop.size(); ++k) {
+            keepAwayFrom(loop[k], loop[(k + 1) % loop.size()]);
+        }
     }
+    for (const auto& [a, b] : chords) keepAwayFrom(a, b);
     std::vector<std::pair<int, int>> out;
     for (int j = 1; j < nv; ++j) {
         for (int i = 1; i < nu; ++i) {
@@ -209,6 +231,92 @@ std::vector<std::pair<int, int>> nodesInside(const RegionGrid& grid,
     }
     return out;
 }
+
+/// A region's pins put into its triangulation.
+class Pinned {
+public:
+    /// @p at are @p loops in @p grid's cells (inCells), and @p triangulation of them alone so far.
+    Pinned(const RegionGrid& grid, const std::vector<std::vector<RegionCorner>>& loops,
+           const std::vector<std::vector<Vec2>>& at, const RegionPins& pins,
+           geo::RegionTriangulation& triangulation) {
+        // Where each is in the triangulation: on both sides of a seam two; outside the region none.
+        std::vector<std::vector<Spot>> spots;
+        for (std::size_t k = 0; k < pins.corners.size(); ++k) {
+            const RegionCorner& pin = pins.corners[k];
+            std::vector<Spot>& here = spots.emplace_back();
+            std::size_t index = 0;
+            for (std::size_t w = 0; w < loops.size(); ++w) {
+                for (std::size_t c = 0; c < loops[w].size(); ++c, ++index) {
+                    if (loops[w][c].point != pin.point) continue;
+                    here.push_back({at[w][c], triangulation.result().boundaryVertex[index]});
+                }
+            }
+            if (here.empty()) {
+                Vec2 p = grid.at(pin.uv);
+                if (grid.bends(0) != grid.bends(1)) (grid.bends(0) ? p.y : p.x) *= kFlattened;
+                if (!triangulation.insert(p)) continue;
+                here.push_back(
+                    {p, static_cast<std::uint32_t>(triangulation.result().points.size() - 1)});
+                inside_.push_back(k);
+            }
+            for (const Spot& spot : here) chords_.push_back({spot.place, spot.place});
+        }
+        for (const auto& line : pins.lines) {
+            const Spot* from = nullptr;
+            const Spot* to = nullptr;
+            for (const Spot& a : spots[line[0]]) {
+                for (const Spot& b : spots[line[1]]) {
+                    if (from == nullptr ||
+                        (b.place - a.place).length() < (to->place - from->place).length()) {
+                        from = &a;
+                        to = &b;
+                    }
+                }
+            }
+            if (from == nullptr || from->vertex == to->vertex ||
+                !triangulation.join(from->vertex, to->vertex)) {
+                continue;
+            }
+            chords_.push_back({from->place, to->place});
+            sides_.insert({from->vertex, to->vertex});
+            sides_.insert({to->vertex, from->vertex});
+        }
+        for (const auto& [a, b, c] : pins.whole) {
+            if (spots[a].size() != 1 || spots[b].size() != 1 || spots[c].size() != 1) continue;
+            whole_.push_back(
+                {spots[a].front().place, spots[b].front().place, spots[c].front().place});
+        }
+    }
+
+    /// Whether @p p is inside one of the pins' triangles that are to be one facet.
+    bool keepsWhole(const Vec2& p) const {
+        return std::any_of(whole_.begin(), whole_.end(), [&](const std::array<Vec2, 3>& t) {
+            const double turn = (t[1] - t[0]).cross(t[2] - t[0]);
+            return turn * (t[1] - t[0]).cross(p - t[0]) > 0.0 &&
+                   turn * (t[2] - t[1]).cross(p - t[1]) > 0.0 &&
+                   turn * (t[0] - t[2]).cross(p - t[2]) > 0.0;
+        });
+    }
+
+    /// Which of the pins are points inside the region, in the order the triangulation has them
+    /// after its outline's.
+    const std::vector<std::size_t>& inside() const { return inside_; }
+    /// The lines between them and the pins themselves, in cells.
+    const std::vector<std::array<Vec2, 2>>& chords() const { return chords_; }
+    /// The lines that are sides of triangles, each both ways, by the triangulation's points.
+    const std::set<std::pair<std::uint32_t, std::uint32_t>>& sides() const { return sides_; }
+
+private:
+    struct Spot {
+        Vec2 place;  ///< in cells
+        std::uint32_t vertex = 0;
+    };
+
+    std::vector<std::size_t> inside_;
+    std::vector<std::array<Vec2, 2>> chords_;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> sides_;
+    std::vector<std::array<Vec2, 3>> whole_;
+};
 
 /// Lines across the strips of a surface straight one way, each between a stretch of the outline
 /// whose corners stand off the strips it crosses (a hole's) and one that has its corners on their
@@ -516,20 +624,25 @@ void turnFlatOnes(std::vector<Triangle>& triangles, const std::vector<std::size_
 /// Which two triangles each side inside the region is shared by, and what they make together.
 class Pairs {
 public:
-    Pairs(const std::vector<Triangle>& triangles, const std::vector<Vec2>& at)
-        : triangles_(triangles), at_(at) {}
+    using Side = std::pair<std::uint32_t, std::uint32_t>;
+
+    /// Those of @p kept, each both ways, stay sides.
+    Pairs(const std::vector<Triangle>& triangles, const std::vector<Vec2>& at,
+          const std::set<Side>& kept)
+        : triangles_(triangles), at_(at), kept_(kept) {}
 
     /// The triangles of each strip across the grid together, and in pairs those of a cell of it,
     /// where @p flat says that four corners are in one plane; the rest as they are.
     /// Counter-clockwise.
     template <typename Flat>
     std::vector<std::vector<std::uint32_t>> merged(const RegionGrid& grid, const Flat& flat) const {
-        std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> sideOf;
+        Sides sideOf;
         std::vector<char> taken(triangles_.size(), 0);
         std::vector<std::vector<std::uint32_t>> out;
         for (std::size_t t = 0; t < triangles_.size(); ++t) {
             for (std::size_t s = 0; s < 3; ++s) {
-                sideOf[{triangles_[t][s], triangles_[t][(s + 1) % 3]}] = t;
+                const Side side{triangles_[t][s], triangles_[t][(s + 1) % 3]};
+                if (kept_.count(side) == 0) sideOf[side] = t;
             }
         }
         if (grid.bends(0) != grid.bends(1)) {
@@ -564,7 +677,7 @@ public:
     }
 
 private:
-    using Sides = std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t>;
+    using Sides = std::map<Side, std::size_t>;
 
     /// The strip triangle @p t is of: all the triangles joined to it with their corners on the same
     /// two lines the surface is straight along, as one facet, and marks them taken. Empty, with
@@ -661,6 +774,7 @@ private:
 
     const std::vector<Triangle>& triangles_;
     const std::vector<Vec2>& at_;
+    const std::set<Side>& kept_;
 };
 
 /// How far @p d is off the plane of @p a, @p b and @p c; none where they are in a line.
@@ -687,13 +801,14 @@ std::string outlineProblem(const std::vector<std::vector<RegionCorner>>& loops) 
 
 RegionFacets cutRegion(const geo::Surface& surface, const RegionGrid& grid,
                        const std::vector<std::vector<RegionCorner>>& loops,
-                       const std::vector<Vec3>& points, double flat, double slack) {
+                       const std::vector<Vec3>& points, const RegionPins& pins, double flat,
+                       double slack) {
     RegionFacets out;
     if (loops.empty() || loops.front().size() < 3) {
         out.problem = "its outline has fewer than three corners";
         return out;
     }
-    std::vector<std::vector<Vec2>> cells = inCells(grid, loops);
+    std::vector<std::vector<Vec2>> cells = inCells(grid, loops, nearOnLine(surface, grid, slack));
     openTouching(loops, cells);
     // The outline by itself first: the points inside are of use only where it is sound.
     const std::vector<std::vector<Vec2>> holes(cells.begin() + 1, cells.end());
@@ -702,8 +817,10 @@ RegionFacets cutRegion(const geo::Surface& surface, const RegionGrid& grid,
         out.problem = triangulation.result().problem;
         return out;
     }
-    for (const auto& [i, j] : nodesInside(grid, cells)) {
-        triangulation.insert({static_cast<double>(i), static_cast<double>(j)});
+    const Pinned pinned(grid, loops, cells, pins, triangulation);
+    for (const auto& [i, j] : nodesInside(grid, cells, pinned.chords())) {
+        const Vec2 node(static_cast<double>(i), static_cast<double>(j));
+        if (!pinned.keepsWhole(node)) triangulation.insert(node);
     }
     Fences(surface, grid, cells).putInto(triangulation, out.wanted);
     const geo::Triangulation2D& made = triangulation.result();
@@ -718,6 +835,10 @@ RegionFacets cutRegion(const geo::Surface& surface, const RegionGrid& grid,
             pointOf.push_back(corner.point);
             uvOf.push_back(corner.uv);
         }
+    }
+    for (const std::size_t pin : pinned.inside()) {
+        pointOf.push_back(pins.corners[pin].point);
+        uvOf.push_back(pins.corners[pin].uv);
     }
     for (std::size_t k = pointOf.size(); k < made.points.size(); ++k) {
         // On the grid's lines; a fence's anywhere along one.
@@ -753,9 +874,12 @@ RegionFacets cutRegion(const geo::Surface& surface, const RegionGrid& grid,
             chords.insert(std::min(chord, PointPair{chord.second, chord.first}));
         }
     }
+    for (const auto& [a, b] : pinned.sides()) {
+        if (pointOf[a] < pointOf[b]) chords.insert({pointOf[a], pointOf[b]});
+    }
     turnFlatOnes(triangles, pointOf, place, chords, flat);
     auto facets =
-        Pairs(triangles, made.points)
+        Pairs(triangles, made.points, pinned.sides())
             .merged(grid, [&](std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d) {
                 return offPlane(place(a), place(b), place(c), place(d)) <= flat;
             });
