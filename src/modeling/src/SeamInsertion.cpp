@@ -2241,13 +2241,38 @@ bool liesIn(const Loop& loop, const Loop& around, const geo::Surface& s) {
     return 2 * in > kPoints;
 }
 
+/// The name of a cut across @p face along parameter @p dir: `<face>/seam:<dir>`, or where the face
+/// has a seam that goes by it, the next number of the same parity that none has.
+topo::TopologyID cutNameOf(const Face& face, int dir) {
+    std::vector<const Wire*> wires{face.outerLoop};
+    wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
+    const auto isTaken = [&](const std::string& name) {
+        for (const Wire* wire : wires) {
+            const HalfEdge* h = wire->halfEdge;
+            do {
+                const std::string& tag = h->edge->topoId.tag();
+                if (tag.compare(0, name.size(), name) == 0 &&
+                    (tag.size() == name.size() || tag[name.size()] == '/')) {
+                    return true;
+                }
+                h = h->next;
+            } while (h != wire->halfEdge);
+        }
+        return false;
+    };
+    for (int k = dir;; k += 2) {
+        topo::TopologyID name = face.topoId.child("seam", k);
+        if (!isTaken(name.tag())) return name;
+    }
+}
+
 /// Cuts @p face, whose loop spans more than a period in parameter @p dir (a band whose loops
 /// wound round its surface both ways, seamed along u; a strip that runs on past where it
 /// started), in two along an iso-curve of that parameter: the one that halves its span, or where
 /// that will not do another that leaves each piece less than a period, as every face's region must
 /// be. The cut is a new edge between the two (topo::euler::makeEdgeFace), on the surface's own
 /// iso-curve, as a seam is; the pieces share the face's surfaces and sense, and are its pieces,
-/// `<face>/piece:0` and `/piece:1`; the cut is `<face>/seam:<dir>`. Its holes go to the piece they
+/// `<face>/piece:0` and `/piece:1`; the cut is named by cutNameOf(). Its holes go to the piece they
 /// are in. Empty on success; else why.
 std::string cutAcross(Solid& solid, Face& face, int dir, const math::ModelTolerance& tolerance) {
     const geo::Surface& s = *face.exactSurface;
@@ -2338,10 +2363,11 @@ std::string cutAcross(Solid& solid, Face& face, int dir, const math::ModelTolera
 
     // Cut: the face keeps the side from b's crossing round to a's, the new face the rest.
     const topo::TopologyID whole = face.topoId;
+    const topo::TopologyID name = whole.isValid() ? cutNameOf(face, dir) : topo::TopologyID();
     const topo::MEFResult made = topo::euler::makeEdgeFace(solid, leaving[0], leaving[1]);
     Edge* cut = made.edge;
     Face* piece = made.newFace;
-    if (whole.isValid()) cut->topoId = whole.child("seam", dir);
+    cut->topoId = name;
     cut->exactCurve = curve;
     cut->curveStart = from;
     cut->curveEnd = to;

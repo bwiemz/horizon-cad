@@ -503,6 +503,41 @@ TEST(ExactBooleanChains, ThreeCutsArePutBackInAnotherOrder) {
     }
 }
 
+TEST(ExactBooleanChains, AFaceWithASeamCutAcrossHasTwoNames) {
+    // A bore through a ball, its side cut up by two combs and a cross until what is left of it
+    // goes round it more than once: it has a seam, and is cut across too, along the same way.
+    const std::vector<Vec2> comb = {{-4, 0}, {4, 0},  {4, 2},  {-2, 2}, {-2, 4}, {4, 4},
+                                    {4, 6},  {-2, 6}, {-2, 8}, {4, 8},  {4, 10}, {-4, 10}};
+    const std::vector<Vec2> cross = {{-6, -1}, {6, -1}, {6, 1},  {1, 1},
+                                     {1, 6},   {-1, 6}, {-1, 1}, {-6, 1}};
+    const Vec3 up(0, 0, 1);
+    const Vec3 down(std::cos(kPi / 6.0), -std::sin(kPi / 6.0), 0.0);
+    const Vec3 along(std::cos(kPi / 3.0), std::sin(kPi / 3.0), 0.0);
+    const auto swept = [&](const Vec3& from, const Vec3& way, const std::vector<Vec2>& corners) {
+        return Shape{
+            Shape::Kind::Prism, geo::Frame::fromAxis(from, way, up), 1.0, 1.0, 50.0, corners};
+    };
+    const std::vector<Shape> tools = {
+        {Shape::Kind::Cylinder,
+         geo::Frame::fromAxis({25, -1, -4}, {-1, 0, 0}, up),
+         4.0,
+         0.0,
+         50.0,
+         {}},
+        swept({-23.150635094610958, 9.9019237886466946, -6}, down, comb),
+        swept({-15.964101615137757, -19.650635094610966, -8}, along, comb),
+        swept({2, -25, 4}, {0, 1, 0}, cross)};
+    SolidPtr part = renamed(exact::makeSphere(geo::Frame(), 18.0), "ball");
+    for (std::size_t k = 0; k < tools.size(); ++k) {
+        SCOPED_TRACE(k);
+        const SolidPtr tool = renamed(tools[k].made(), "tool" + std::to_string(k));
+        BooleanResult left = exact::combine(*part, *tool, kCut);
+        ASSERT_EQ(left.outcome, BooleanOutcome::Made) << left.reason;
+        part = exact::gather(left.bodies);
+        expectNamesApart(*part);
+    }
+}
+
 TEST(ExactBooleanChains, ABoreAcrossTheRimIsFilledInAgain) {
     // The rim of a first bore, cut in two by a second and made whole when that is filled in: from
     // what the second Boolean left of the first one's curves, and what the third found of them.
