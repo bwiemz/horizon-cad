@@ -13,8 +13,8 @@ parts with OpenCASCADE, blends the same edges there, and compares:
   millionth of the part, and that it is valid. So the formulas are held to a
   kernel that is not ours, for the blends still to come too;
 - "faces": how many it has, those side by side on one surface counted once;
-- "ours": Horizon CAD's volume with the formula's, and its area with
-  OpenCASCADE's;
+- "ours": Horizon CAD's volume with the formula's;
+- "area": its area with that of what OpenCASCADE makes;
 - "result": Horizon CAD's result file read by OpenCASCADE, with the volume,
   area and solids Horizon CAD found (and what OpenCASCADE's laying the edges
   on the faces can come to allowed for, as occt_booleans.py does);
@@ -54,6 +54,10 @@ KNOWN: dict[str, dict[str, str]] = {
     "BoxThreeAtACornerChamfer": {"theirs": PATCHED, "faces": PATCHED},
     "BoxAllTwelveChamfer": {"theirs": PATCHED, "faces": PATCHED},
     "NotchThreeInsideChamfer": {"theirs": PATCHED, "faces": PATCHED},
+    "PyramidTipFillet": {
+        "area": "OpenCASCADE lays a fitted patch where four edges meet, 0.0016 short of the piece "
+        "of a ball that is here; by hand the whole is 1006.370946877"
+    },
     "FrustumRimChamfer": {"theirs": "OpenCASCADE makes no chamfer of a cone's rim here"},
 }
 
@@ -141,7 +145,7 @@ def differences(blend: dict[str, Any], found: dict[str, Any]) -> list[tuple[str,
     small = TOLERANCE * ours["area"]
     same = not theirs.error and abs(theirs.volume - volume) <= least  # they make the same shape
     if same and abs(theirs.area - ours["area"]) > small + theirs.area_off:
-        off.append(("ours", f"area {ours['area']:.12g}, not {theirs.area:.12g}"))
+        off.append(("area", f"{ours['area']:.12g}, not {theirs.area:.12g}"))
     result = Reading(**found["ours"])
     if result.error:
         return [*off, ("result", result.error)]

@@ -290,18 +290,23 @@ TEST(ExactChamfer, SaysWhatItCanBeAtMost) {
     EXPECT_NE(why.find(says), std::string::npos) << why;
 }
 
-/// What is still to come is refused by name: corners that the part goes round, and corners of both
-/// kinds of edge.
-TEST(ExactChamfer, CornersStillToComeAreRefused) {
-    const auto refusal = [](const SolidPtr& part, std::initializer_list<Vec3> on) {
-        return expectRefused(bevelled(*part, on, 1, 1));
-    };
+/// Two that the part goes round are cut where they meet, also where one of them runs on at its
+/// other end into two more; corners of both kinds of edge are refused by name.
+TEST(ExactChamfer, AtACornerThatThePartGoesRound) {
     // An L, 20 high: its inner edge is up, at (8, 5).
     const SolidPtr ell = upright("ell", polygon(hz::blend_cases::detail::ell()), 0, 20);
-    EXPECT_NE(refusal(ell, {{14, 5, 20}, {8, 12, 20}}).find("a corner that the part goes round"),
-              std::string::npos);
-    EXPECT_NE(refusal(ell, {{14, 5, 20}, {8, 5, 10}}).find("one of them sticks out"),
-              std::string::npos);
+    const Sliver s = sliverOf(Blend::Chamfer, 1);
+    const double before = measure(*ell).volume;
+    const SolidPtr two = expectOne(bevelled(*ell, {{14, 5, 20}, {8, 12, 20}}, 1, 1));
+    ASSERT_NE(two, nullptr);
+    EXPECT_NEAR(before - measure(*two).volume, 27 * s.area + 2 * s.moment, 1e-10);
+    const SolidPtr four =
+        expectOne(bevelled(*ell, {{14, 5, 20}, {8, 12, 20}, {20, 2.5, 20}, {20, 5, 10}}, 1, 1));
+    ASSERT_NE(four, nullptr);
+    EXPECT_NEAR(before - measure(*four).volume,
+                52 * s.area + 2 * s.moment - sharedAtCorner(Blend::Chamfer, 1), 1e-10);
+    const std::string why = expectRefused(bevelled(*ell, {{14, 5, 20}, {8, 5, 10}}, 1, 1));
+    EXPECT_NE(why.find("one of them sticks out"), std::string::npos) << why;
 }
 
 }  // namespace

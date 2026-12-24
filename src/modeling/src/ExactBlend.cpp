@@ -6,13 +6,19 @@
 #include <exception>
 #include <iterator>
 #include <memory>
+#include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "ExactMass.h"
 #include "exactblend/Chain.h"
+#include "exactblend/Order.h"
 #include "exactblend/Tool.h"
+#include "exactblend/Web.h"
 #include "exactboolean/Operand.h"
 #include "exactboolean/Work.h"
+#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec3.h"
@@ -49,20 +55,20 @@ bool isLength(double size) {
     return std::isfinite(size) && size > 0.0;
 }
 
-/// How many edges @p face has, and its corners.
+/// The half-edges round @p face, and in how many loops.
 struct Outline {
-    std::size_t edges = 0;
-    std::vector<math::Vec3> corners;
+    std::vector<const topo::HalfEdge*> edges;
+    std::size_t loops = 0;
 };
 
 Outline outlineOf(const topo::Face& face) {
     Outline outline;
     const auto walk = [&](const topo::Wire* wire) {
         if (wire == nullptr) return;
+        ++outline.loops;
         const topo::HalfEdge* h = wire->halfEdge;
         do {
-            ++outline.edges;
-            outline.corners.push_back(h->origin->point);
+            outline.edges.push_back(h);
             h = h->next;
         } while (h != wire->halfEdge);
     };
@@ -71,17 +77,43 @@ Outline outlineOf(const topo::Face& face) {
     return outline;
 }
 
-/// Whether @p made, a face of the part, is all of @p given, a tool's: its edges as many and its
-/// corners the same.
+/// Whether @p at is on @p edge.
+bool isOn(const topo::Edge& edge, const math::Vec3& at, double close) {
+    const geo::Curve3& curve = *edge.exactCurve;
+    const double from = std::min(edge.curveStart, edge.curveEnd);
+    const double to = std::max(edge.curveStart, edge.curveEnd);
+    double t = curve.closestParameter(at);
+    if (curve.periodic()) t = intoWindow(t, from, curve.range().max - curve.range().min);
+    return (t >= from && t <= to && curve.evaluate(t).distanceTo(at) <= close) ||
+           curve.evaluate(from).distanceTo(at) <= close ||
+           curve.evaluate(to).distanceTo(at) <= close;
+}
+
+/// Whether @p made, a face of the part, is all of @p given, a tool's: with no corner that has not,
+/// and the same border. Two edges of that may be one here, where the part's own go on in them.
 bool isWhole(const topo::Face& made, const topo::Face& given, double close) {
     const Outline is = outlineOf(made);
     const Outline was = outlineOf(given);
-    if (is.edges != was.edges) return false;
-    return std::all_of(was.corners.begin(), was.corners.end(), [&](const math::Vec3& corner) {
-        return std::any_of(is.corners.begin(), is.corners.end(), [&](const math::Vec3& other) {
-            return corner.distanceTo(other) <= close;
+    if (is.loops != was.loops) return false;
+    const auto isGiven = [&](const topo::HalfEdge* corner) {
+        return std::any_of(was.edges.begin(), was.edges.end(), [&](const topo::HalfEdge* each) {
+            return corner->origin->point.distanceTo(each->origin->point) <= close;
         });
-    });
+    };
+    const auto there = [&](const topo::HalfEdge* one) {
+        const topo::Edge& edge = *one->edge;
+        const math::Vec3 middle =
+            edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
+        const auto isBorder = [&](const math::Vec3& at) {
+            return std::any_of(is.edges.begin(), is.edges.end(), [&](const topo::HalfEdge* each) {
+                return isOn(*each->edge, at,
+                            std::max({close, edge.tolerance, each->edge->tolerance}));
+            });
+        };
+        return isBorder(one->origin->point) && isBorder(middle);
+    };
+    return std::all_of(is.edges.begin(), is.edges.end(), isGiven) &&
+           std::all_of(was.edges.begin(), was.edges.end(), there);
 }
 
 const topo::Face* faceNamed(const topo::Solid& solid, const std::string& name) {
@@ -133,29 +165,12 @@ std::string faultIn(const std::vector<std::unique_ptr<topo::Solid>>& bodies,
     return {};
 }
 
-/// @p part with @p edges, all of which it has, blended.
-BlendResult blended(const topo::Solid& part, const std::vector<Chosen>& edges, BlendKind kind,
-                    const std::string& feature) {
-    const math::ModelTolerance tolerance = topo::exactTolerance(part);
-    const Operand laid = prepare(part, tolerance);
-    if (!laid.problem.empty()) return refused(laid.problem);
-    const Gathered gathered = gather(part, edges);
-    if (!gathered.problem.empty()) return refused(gathered.problem);
-
-    BlendResult result;
-    std::vector<Tool> tools;
-    for (const Group& group : gathered.groups) {
-        stopIfCancelled();
-        Tools made = toolsOf(laid, group, kind, feature, tolerance);
-        if (!made.problem.empty()) return refused(made.problem);
-        std::move(made.all.begin(), made.all.end(), std::back_inserter(tools));
-        for (const Taken& one : group.edges) {
-            if (one.followed) result.followed.push_back(one.edge().topoId);
-        }
-    }
-
-    // All that are to be joined, and then all that are to be cut: together where they are clear of
-    // one another.
+/// @p part with what @p tools hold joined to it, and then cut from it: together where they are
+/// clear of one another. Why not in @p problem.
+std::vector<std::unique_ptr<topo::Solid>> applied(const topo::Solid& part,
+                                                  const std::vector<Tool>& tools,
+                                                  std::string& problem) {
+    std::vector<std::unique_ptr<topo::Solid>> bodies;
     std::unique_ptr<topo::Solid> made;
     for (const bool convex : {false, true}) {
         std::vector<const Tool*> left;
@@ -181,24 +196,85 @@ BlendResult blended(const topo::Solid& part, const std::vector<Chosen>& edges, B
             const auto all = gather(now);
             BooleanResult next = combine(made ? *made : part, *all,
                                          convex ? BooleanType::Subtract : BooleanType::Union);
-            if (next.outcome != BooleanOutcome::Made) return refused(next.reason);
-            result.bodies = std::move(next.bodies);
-            made = gather(result.bodies);
+            if (next.outcome != BooleanOutcome::Made) {
+                problem = next.reason;
+                return {};
+            }
+            bodies = std::move(next.bodies);
+            made = gather(bodies);
             left = std::move(later);
         }
     }
-    if (std::string fault = faultIn(result.bodies, part, tools, tolerance); !fault.empty()) {
-        return refused(std::move(fault));
+    problem = faultIn(bodies, part, tools, topo::exactTolerance(part));
+    return bodies;
+}
+
+/// @p part with @p edges, all of which it has, blended.
+BlendResult blended(const topo::Solid& part, const std::vector<Chosen>& edges, bool round,
+                    const std::string& feature) {
+    const math::ModelTolerance tolerance = topo::exactTolerance(part);
+    Operand laid = prepare(part, tolerance);
+    if (!laid.problem.empty()) return refused(laid.problem);
+    Gathered gathered = gather(part, edges);
+    if (!gathered.problem.empty()) return refused(gathered.problem);
+    const Passes passes = passesOf(gathered.groups, round);
+    if (!passes.problem.empty()) return refused(passes.problem);
+    const std::vector<math::Vec3> corners =
+        round ? cornersInOrder(gathered.groups, laid.bounds) : std::vector<math::Vec3>{};
+
+    BlendResult result;
+    std::set<std::string> taken;  // the part's edges that are blended
+    for (const Group& group : gathered.groups) {
+        for (const Taken& one : group.edges) {
+            taken.insert(one.edge().topoId.tag());
+            if (one.followed) result.followed.push_back(one.edge().topoId);
+        }
+    }
+    std::unique_ptr<topo::Solid> made;  // what the passes so far leave
+    for (std::size_t pass = 0; pass < passes.all.size(); ++pass) {
+        const topo::Solid& now = made ? *made : part;
+        if (passes.all.size() > 1) {
+            const Again again = chosenAgain(passes.all[pass], now, tolerance);
+            if (!again.problem.empty()) return refused(again.problem);
+            if (made) laid = prepare(now, tolerance);
+            if (!laid.problem.empty()) return refused(laid.problem);
+            gathered = gather(now, again.edges);
+            if (!gathered.problem.empty()) return refused(gathered.problem);
+        }
+        const Naming naming{feature, round, numbered(now, corners, tolerance)};
+        std::vector<Tool> tools;
+        for (const Group& group : gathered.groups) {
+            stopIfCancelled();
+            Tools of = toolsOf(laid, group, naming, tolerance);
+            if (!of.problem.empty()) return refused(of.problem);
+            std::move(of.all.begin(), of.all.end(), std::back_inserter(tools));
+        }
+        // One of the part's that carries on only from what an earlier pass left.
+        for (const Group& group : gathered.groups) {
+            for (const Taken& one : group.edges) {
+                const topo::TopologyID& id = one.edge().topoId;
+                const bool isParts = std::any_of(
+                    part.edges().begin(), part.edges().end(),
+                    [&id](const topo::Edge& edge) { return edge.alive && edge.topoId == id; });
+                if (made && one.followed && isParts && taken.insert(id.tag()).second) {
+                    result.followed.push_back(id);
+                }
+            }
+        }
+        std::string problem;
+        result.bodies = applied(now, tools, problem);
+        if (!problem.empty()) return refused(std::move(problem));
+        made = gather(result.bodies);
     }
     result.outcome = BooleanOutcome::Made;
     return result;
 }
 
-BlendResult run(const topo::Solid& part, const std::vector<Chosen>& edges, BlendKind kind,
+BlendResult run(const topo::Solid& part, const std::vector<Chosen>& edges, bool round,
                 const std::string& feature) {
     BlendResult result;
     try {
-        result = blended(part, edges, kind, feature);
+        result = blended(part, edges, round, feature);
     } catch (const std::exception& e) {
         result = refused(std::string("the edges could not be blended: ") + e.what());
     }
@@ -216,13 +292,13 @@ BlendResult fillet(const topo::Solid& part, const std::vector<BlendEdge>& edges,
     std::vector<Chosen> chosen;
     for (const BlendEdge& each : edges) {
         ids.push_back(each.edge);
-        chosen.push_back({each.edge, {each.radius, each.radius}});
+        chosen.push_back({each.edge, {each.radius, each.radius}, {}, false});
     }
     if (std::string why = problemOf(part, ids); !why.empty()) return refused(std::move(why));
     for (const BlendEdge& each : edges) {
         if (!isLength(each.radius)) return refused("the fillet's radius must be more than 0");
     }
-    return run(part, chosen, BlendKind::Fillet, feature);
+    return run(part, chosen, true, feature);
 }
 
 BlendResult chamfer(const topo::Solid& part, const std::vector<topo::TopologyID>& edges,
@@ -233,8 +309,9 @@ BlendResult chamfer(const topo::Solid& part, const std::vector<topo::TopologyID>
     }
     std::vector<Chosen> chosen;
     chosen.reserve(edges.size());
-    for (const topo::TopologyID& edge : edges) chosen.push_back({edge, {onLeft, onRight}});
-    return run(part, chosen, BlendKind::Chamfer, feature);
+    for (const topo::TopologyID& edge : edges)
+        chosen.push_back({edge, {onLeft, onRight}, {}, false});
+    return run(part, chosen, false, feature);
 }
 
 }  // namespace hz::model::exact

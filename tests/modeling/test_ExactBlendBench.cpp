@@ -26,3 +26,21 @@ TEST(ExactBlendBench, DISABLED_ASlotsRim) {
         expectWithin(name, milliseconds([&] { (void)one.made(*part); }, 101), 12);
     }
 }
+
+TEST(ExactBlendBench, DISABLED_ABoxAllRound) {
+    for (const std::string name : {"BoxAllTwelveFillet", "BoxAllTwelveChamfer"}) {
+        const BlendCase one = named(name);
+        const SolidPtr part = one.part();
+        ASSERT_EQ(one.made(*part).outcome, hz::model::exact::BooleanOutcome::Made);
+        expectWithin(name, milliseconds([&] { (void)one.made(*part); }, 51), 25);
+    }
+}
+
+TEST(ExactBlendBench, DISABLED_OneEdge) {
+    for (const std::string name : {"BoxEdgeFillet", "BoxEdgeChamfer"}) {
+        const BlendCase one = named(name);
+        const SolidPtr part = one.part();
+        ASSERT_EQ(one.made(*part).outcome, hz::model::exact::BooleanOutcome::Made);
+        expectWithin(name, milliseconds([&] { (void)one.made(*part); }, 101), 4);
+    }
+}

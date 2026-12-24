@@ -57,7 +57,7 @@ TEST_P(ExactBlendAlongOf, IsTheSectionAllAlong) {
     const auto [kind, blend] = GetParam();
     const bool round = blend == Blend::Fillet;
     Random random(14);
-    int made = 0, closed = 0, open = 0;
+    int made = 0, closed = 0, open = 0, back = 0;
     for (int i = 0; i < 16; ++i) {
         SCOPED_TRACE(i);
         const Chained chain = chained(random, kind);
@@ -71,11 +71,6 @@ TEST_P(ExactBlendAlongOf, IsTheSectionAllAlong) {
                          : bevelledRim(*chain.part, chain.on[which], level, wall);
         };
         BlendResult result = blended();
-        if (chain.meetsItself) {
-            const std::string why = expectRefused(result);
-            EXPECT_NE(why.find("back to where it starts at a corner"), std::string::npos) << why;
-            continue;
-        }
         if (result.outcome != BooleanOutcome::Made) {
             const std::string why = expectRefused(result);
             // Two are said left first. In the same proportion, so that the less of them does.
@@ -95,7 +90,7 @@ TEST_P(ExactBlendAlongOf, IsTheSectionAllAlong) {
         const SolidPtr after = expectOne(std::move(result));
         ASSERT_NE(after, nullptr);
         ++made;
-        ++(chain.closes ? closed : open);
+        ++(chain.closes ? closed : chain.meetsItself ? back : open);
         EXPECT_EQ(after->faceCount(), chain.part->faceCount() + chain.bands);
         const Sliver ball = sliverOf(Blend::Fillet, level);
         const double area = round ? ball.area : level * wall / 2;
@@ -107,6 +102,7 @@ TEST_P(ExactBlendAlongOf, IsTheSectionAllAlong) {
     EXPECT_GE(made, 6);
     EXPECT_GE(closed, 2);
     EXPECT_GE(open, 2);
+    EXPECT_GE(back, 2);
 }
 
 std::string nameOf(const ::testing::TestParamInfo<Along>& given) {
@@ -259,8 +255,10 @@ TEST(ExactBlendAlong, DoesNotFoldOntoItself) {
     }
 }
 
-/// Edges that go round to where they start and meet there at a corner are refused in those words.
-TEST(ExactBlendAlong, DoesNotComeBackToACorner) {
+// ---- Back to where it starts
+
+/// Edges that go round to where they start and meet there at a corner are cut there.
+TEST(ExactBlendAlong, ComesBackToACorner) {
     // A drop: a half round and two lines that meet at (-10, 0).
     const Vec2 tip(-10, 0);
     const double angle = std::acos(5.0 / 10.0);  // of where the lines touch the round, from -x
@@ -271,11 +269,20 @@ TEST(ExactBlendAlong, DoesNotComeBackToACorner) {
         std::make_shared<hz::draft::DraftLine>(upper, tip),
         std::make_shared<hz::draft::DraftLine>(tip, lower)};
     const SolidPtr part = upright("drop", outline, 0, 6);
-    for (const std::string& why : {expectRefused(rounded(*part, {{{5, 0, 6}, 1}})),
-                                   expectRefused(bevelled(*part, {{5, 0, 6}}, 1, 1))}) {
-        EXPECT_NE(why.find("those that carry on from it come back to where it starts at a corner"),
-                  std::string::npos)
-            << why;
+    const double turn = 2 * (kPi - angle);
+    const double length = 5 * turn + 2 * std::sqrt(75.0);
+    for (const Blend blend : {Blend::Fillet, Blend::Chamfer}) {
+        SCOPED_TRACE(blend == Blend::Fillet ? "round" : "bevel");
+        BlendResult result = blend == Blend::Fillet ? rounded(*part, {{{5, 0, 6}, 1}})
+                                                    : bevelled(*part, {{5, 0, 6}}, 1, 1);
+        EXPECT_EQ(result.followed.size(), 2u);
+        const SolidPtr after = expectOne(std::move(result));
+        ASSERT_NE(after, nullptr);
+        EXPECT_EQ(after->faceCount(), part->faceCount() + 3);
+        const Sliver s = sliverOf(blend, 1);
+        EXPECT_NEAR(measure(*part).volume - measure(*after).volume,
+                    length * s.area - s.moment * (turn + 2 * std::tan((2 * kPi - turn) / 2)),
+                    1e-10);
     }
 }
 

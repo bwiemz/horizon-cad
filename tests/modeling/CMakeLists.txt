@@ -53,6 +53,7 @@ add_executable(hz_modeling_tests
     test_ExactBlend.cpp
     test_ExactBlendBench.cpp
     test_ExactBlendChain.cpp
+    test_ExactBlendCorner.cpp
     test_ExactBlendRoll.cpp
     test_ExactChamfer.cpp
     test_ExactFillet.cpp

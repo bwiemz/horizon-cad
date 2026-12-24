@@ -21,6 +21,8 @@ using Sizes = std::array<double, 2>;
 struct Chosen {
     topo::TopologyID edge;
     Sizes size = {};
+    std::string name = {};  ///< what its blend is named after; its own name where there is none
+    bool followed = false;  ///< not chosen itself (Taken::followed)
 };
 
 /// An edge to be blended.
@@ -30,6 +32,8 @@ struct Taken {
     const topo::HalfEdge* along = nullptr;
     Sizes size = {};        ///< by that half-edge
     bool followed = false;  ///< not chosen, but it carries on smoothly from one that was
+    std::size_t place = 0;  ///< the edge's among the part's
+    std::string name = {};  ///< what its blend is named after
 
     const topo::Edge& edge() const { return *along->edge; }
 };
@@ -65,5 +69,8 @@ Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges);
 
 /// The chains @p group falls into, each running the way its first edge in the part's order does.
 std::vector<Chain> chainsOf(const Group& group);
+
+/// Whether the material round the edge of @p along is less than half a turn, half way along it.
+bool sticksOut(const topo::HalfEdge& along);
 
 }  // namespace hz::model::exact

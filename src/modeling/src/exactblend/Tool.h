@@ -9,12 +9,11 @@
 
 #include "../exactboolean/Operand.h"
 #include "Chain.h"
+#include "Web.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::model::exact {
-
-enum class BlendKind { Fillet, Chamfer };
 
 struct Tool {
     std::unique_ptr<topo::Solid> body;
@@ -27,22 +26,20 @@ struct Tools {
     std::string problem;  ///< why there are none; empty where there are
 };
 
-/// What the names of a tool's other faces end in: those that lie on the part's own, and those on
-/// the surface of the face a blend ends at. None of the first is to be seen on the part.
-inline constexpr const char* kOnPart = "/on:";
-inline constexpr const char* kAtEnd = "/end:";
-
-/// The tools of @p group on @p part, its blends `<feature>/fillet/<edge>` or
-/// `<feature>/chamfer/<edge>`: one for those that touch and all stick out, or are all inner edges.
+/// The tools of @p group on @p part, all edges of which stick out where any two of them meet, or
+/// all are inner ones: one for those that touch.
 ///
-/// A tool's sides lie on the part's own faces, from the edge to the lines the band meets them in;
-/// the band is between those; and its ends lie on the faces it ends at (End). It is refused where a
-/// side would not lie on its face all over, having an edge of that in it or running past one; the
-/// problem then says what the size can be at most, where that can be told.
+/// A tool's sides lie on the part's own faces, from the edges to the lines the bands meet them in;
+/// the bands are between those; and where a blend stops its end lies on the faces it ends at
+/// (Corner). It is refused where a side would not lie on its face all over, having an edge of that
+/// in it or running past one; the problem then says what the size can be at most, where that can be
+/// told.
 ///
-/// Chamfers that meet at a corner each run on as if they were alone, until the others cut them: the
-/// tool is all of theirs joined.
-Tools toolsOf(const Operand& part, const Group& group, BlendKind kind, const std::string& feature,
+/// Two that meet at a corner cross in a mitre there, also where the part goes round it. Of more,
+/// fillets have a piece of the one ball that touches all the faces, and are refused where there is
+/// none; and chamfers each run on as if they were alone, until the others cut them: the tool is all
+/// of theirs joined.
+Tools toolsOf(const Operand& part, const Group& group, const Naming& naming,
               const math::ModelTolerance& tolerance);
 
 }  // namespace hz::model::exact

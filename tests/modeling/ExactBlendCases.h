@@ -49,7 +49,7 @@ using model::BooleanType;
 enum class Blend { Fillet, Chamfer };
 
 /// The last of the plan's tasks that is built. A case due by then is made; a later one is refused.
-inline constexpr int kBuiltTo = 6;
+inline constexpr int kBuiltTo = 7;
 
 // ---- Volumes by formula
 
@@ -86,6 +86,76 @@ inline double sharedAtCorner(Blend blend, double size) {
     const double cube = size * size * size;
     if (blend == Blend::Chamfer) return 0.75 * cube;
     return 3.0 * size * sliverOf(blend, size).area - cube * (1.0 - kPi / 6.0);
+}
+
+/// An edge between two planes that starts at @p from and runs along the unit @p way for @p length;
+/// the planes' ways out of the material, which is less than half a turn round it. It ends on the
+/// planes through its two ends whose normals are @p first and @p last, of two of the latter on
+/// whichever comes sooner: these halve the sliver between them.
+struct FlatEdge {
+    Vec3 way;
+    double length = 0.0;
+    std::array<Vec3, 2> out;
+    Vec3 first;
+    std::vector<Vec3> last;
+
+    /// What a blend takes off it.
+    double removed(Blend blend, double size) const {
+        // From the edge to where the blend is, across it: along a ball's round between the two
+        // places it touches the planes at, or a flat's line. How much longer or shorter the sliver
+        // is than the edge grows with how far from that, for all the planes go through its ends.
+        const Vec3 bisector = (out[0] + out[1]).normalized() * -1.0;
+        const double sine = -bisector.dot(out[0]);  // of half the angle between the planes
+        const Vec3 side = (out[0] - out[1]).normalized();
+        const double half = kPi / 2 - std::asin(sine);  // that the ball's round turns
+        const double cosine = std::sqrt(1.0 - sine * sine);
+        const auto at = [&](double s) {  // -1 to 1
+            if (blend == Blend::Chamfer) {
+                return bisector * (size * cosine) + side * (s * size * sine);
+            }
+            return bisector * (size / sine - size * std::cos(half * s)) +
+                   side * (size * std::sin(half * s));
+        };
+        const auto along = [&](double s) {
+            if (blend == Blend::Chamfer) return side * (size * sine);
+            return bisector * (size * half * std::sin(half * s)) +
+                   side * (size * half * std::cos(half * s));
+        };
+        const auto until = [&](const Vec3& q, const Vec3& plane) {
+            return -q.dot(plane) / way.dot(plane);
+        };
+        const auto element = [&](double s) {
+            const Vec3 q = at(s);
+            double more = 1e300;
+            for (const Vec3& plane : last) more = std::min(more, until(q, plane));
+            more -= until(q, first);
+            return std::abs(q.cross(along(s)).dot(way)) * (length / 2.0 + more / 3.0);
+        };
+        return integral(element, -1.0, 0.0) + integral(element, 0.0, 1.0);
+    }
+};
+
+/// What a ball takes off the tip at @p tip of planes whose ways out are @p out, in their order
+/// round it, each of which it touches: from there to the planes across the edges through its
+/// centre, which is @p centre.
+inline double removedAtTip(const Vec3& tip, const std::vector<Vec3>& out, const Vec3& centre,
+                           double radius) {
+    double volume = 0.0;
+    double angles = 0.0;  // between the edges, on the faces
+    const std::size_t n = out.size();
+    const auto edge = [&](std::size_t i) {  // between the planes i and i + 1, down from the tip
+        const Vec3 way = out[i].cross(out[(i + 1) % n]).normalized();
+        return way.dot(centre - tip) > 0.0 ? way : way * -1.0;
+    };
+    for (std::size_t i = 0; i < n; ++i) {
+        const Vec3 way = edge(i);
+        const Vec3 foot = way * way.dot(centre - tip) + tip - centre;
+        for (const std::size_t f : {i, (i + 1) % n}) {
+            volume += std::abs((out[f] * radius).cross(foot).dot(tip - centre)) / 6.0;
+        }
+        angles += std::acos(std::clamp(way.dot(edge((i + 1) % n)), -1.0, 1.0));
+    }
+    return volume - radius * radius * radius / 3.0 * (2.0 * kPi - angles);
 }
 
 /// The outline of a section, run counter-clockwise from its first point and closed to it: what it
@@ -295,6 +365,16 @@ namespace detail {
 inline SolidPtr box() {
     return upright("box", rectangle({0, 0}, {20, 20}), 0, 10);
 }
+/// A pyramid 20 by 20 and 12 high.
+inline SolidPtr pyramid() {
+    const std::vector<Vec2> side = {{0, 0}, {20, 0}, {10, 12}};
+    std::string why;
+    return one(alongY("roof", side, 20),
+               madeOr(model::Extrude::exact(polygon(side), {Vec3(), Vec3::UnitX, Vec3::UnitY},
+                                            Vec3::UnitX, 20, "gable", &why),
+                      "gable", why),
+               BooleanType::Intersect);
+}
 inline SolidPtr plate() {
     return upright("plate", rectangle({-20, -20}, {20, 20}), -5, 5);
 }
@@ -382,6 +462,33 @@ inline std::vector<BlendCase> catalogue() {
         }
         add("BoxAllTwelve", "E1 V5", round ? 7 : 5, box, all, blend, 2, 4000,
             4000 - 200 * s.area + 8 * corner, round ? 26 : 18, off(0));
+    }
+
+    // A pyramid's tip, where four faces meet: one of the edges that go up to it, which ends on two
+    // of them, and all four.
+    for (const Blend blend : kBoth) {
+        const bool round = blend == kFillet;
+        const double size = 1.5;
+        const Vec3 tip(10, 10, 12);
+        const std::vector<Vec3> out = {Vec3(-12, 0, 10).normalized(), Vec3(0, -12, 10).normalized(),
+                                       Vec3(12, 0, 10).normalized(), Vec3(0, 12, 10).normalized()};
+        const FlatEdge up{(tip - Vec3()).normalized(),
+                          tip.length(),
+                          {out[0], out[1]},
+                          Vec3::UnitZ,
+                          {out[2], out[3]}};
+        add("PyramidEdge", "E1 V3", 7, pyramid, {{5, 5, 6}}, blend, size, 1600,
+            1600 - up.removed(blend, size), 6, fails);
+        if (!round) continue;
+        // Its centre is right below the tip, and the edges end where that is across them.
+        const Vec3 centre = tip - Vec3::UnitZ * (size / out[0].z);
+        FlatEdge below = up;
+        below.length -= up.way.dot(tip - centre);
+        below.last = {up.way};
+        add("PyramidTip", "E1 V7", 7, pyramid, {{5, 5, 6}, {15, 5, 6}, {15, 15, 6}, {5, 15, 6}},
+            blend, size, 1600,
+            1600 - 4 * below.removed(blend, size) - removedAtTip(tip, out, centre, size), 10,
+            fails);
     }
 
     // A wedge's sharp edge, whose faces are 36.87 degrees apart; an L's inner edge; a notch's three

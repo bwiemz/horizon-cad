@@ -133,8 +133,8 @@ TEST(ExactBlendCatalogue, TheFormulasGiveThePlansNumbers) {
 TEST(ExactBlendCatalogue, EachRowHasACase) {
     const std::set<std::string> rows = {"E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "R1", "R2",
                                         "R3", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8"};
-    const std::map<std::string, int> kToCome = {{"V3", 7}, {"V7", 7}, {"E6", 8}, {"E7", 8},
-                                                {"E8", 9}, {"V8", 9}, {"R3", 10}};
+    const std::map<std::string, int> kToCome = {
+        {"E6", 8}, {"E7", 8}, {"E8", 9}, {"V8", 9}, {"R3", 10}};
     std::set<std::string> found;
     std::set<std::string> seen;
     for (const BlendCase& each : catalogue()) {

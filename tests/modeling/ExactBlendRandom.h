@@ -348,8 +348,10 @@ struct Chained {
     bool within = false;       ///< the level face is inside of the outline
     double length = 0.0;       ///< of the edges
     double turn = 0.0;         ///< how far they turn to the left in all
-    double slant = 0.0;        ///< what the walls it ends at lean over it: the sum of their cot
-    double least = 0.0;        ///< the least radius of those that a band turns round within
+    /// What the walls it ends at lean over it, the sum of their cot, or itself where it ends at its
+    /// own start.
+    double slant = 0.0;
+    double least = 0.0;  ///< the least radius of those that a band turns round within
 
     /// What blends of @p area across, that with a @p moment about the wall, take or add in all.
     double volume(double area, double moment) const {
@@ -357,27 +359,9 @@ struct Chained {
     }
 };
 
-inline Chained chained(Random& random, int kind) {
-    Chained made;
-    const int sides = 3 + static_cast<int>(random.between(0, 4.999));
-    std::vector<Vec2> corners;
-    for (int i = 0; i < sides; ++i) {
-        const double angle = 2 * kPi * (i + random.between(-0.2, 0.2)) / sides;
-        const double out = random.between(8, 12) * (sides > 4 && random.oneIn(4) ? 0.5 : 1);
-        corners.emplace_back(out * std::cos(angle), out * std::sin(angle));
-    }
-    const auto at = [&](int i) { return corners[static_cast<std::size_t>((i + sides) % sides)]; };
-    const auto way = [&](int i) { return (at(i + 1) - at(i)).normalized(); };
-    // Each corner: how far it turns, and round what radius; 0 for a sharp one.
-    std::vector<double> turns, radii;
-    for (int i = 0; i < sides; ++i) {
-        const double turn = std::atan2(way(i - 1).cross(way(i)), way(i - 1).dot(way(i)));
-        const double room =
-            0.45 * std::min((at(i) - at(i - 1)).length(), (at(i + 1) - at(i)).length());
-        turns.push_back(turn);
-        radii.push_back(
-            random.oneIn(5) ? 0.0 : room / std::tan(std::abs(turn) / 2) * random.between(0.1, 1));
-    }
+/// An outline of lines and arcs, run counter-clockwise, some of its corners sharp and some of its
+/// lines and arcs in two pieces.
+struct RandomOutline {
     struct Piece {
         std::shared_ptr<draft::DraftEntity> entity;
         Vec2 middle;
@@ -387,24 +371,54 @@ inline Chained chained(Random& random, int kind) {
         int sharp = -1;      ///< the sharp corner before it
     };
     std::vector<Piece> pieces;
+    std::vector<Vec2> corners;
+    std::vector<double> turns;  ///< how far each corner turns to the left
+};
+
+/// @p sharp: one in how many corners is not rounded.
+inline RandomOutline randomOutline(Random& random, int sharp = 5) {
+    RandomOutline made;
+    const int sides = 3 + static_cast<int>(random.between(0, 4.999));
+    for (int i = 0; i < sides; ++i) {
+        const double angle = 2 * kPi * (i + random.between(-0.2, 0.2)) / sides;
+        const double out = random.between(8, 12) * (sides > 4 && random.oneIn(4) ? 0.5 : 1);
+        made.corners.emplace_back(out * std::cos(angle), out * std::sin(angle));
+    }
+    const auto at = [&](int i) {
+        return made.corners[static_cast<std::size_t>((i + sides) % sides)];
+    };
+    const auto way = [&](int i) { return (at(i + 1) - at(i)).normalized(); };
+    // Each corner: how far it turns, and round what radius; 0 for a sharp one.
+    std::vector<double> radii;
+    for (int i = 0; i < sides; ++i) {
+        const double turn = std::atan2(way(i - 1).cross(way(i)), way(i - 1).dot(way(i)));
+        const double room =
+            0.45 * std::min((at(i) - at(i - 1)).length(), (at(i + 1) - at(i)).length());
+        made.turns.push_back(turn);
+        radii.push_back(random.oneIn(sharp)
+                            ? 0.0
+                            : room / std::tan(std::abs(turn) / 2) * random.between(0.1, 1));
+    }
     std::size_t runs = 0;
     for (int i = 0; i < sides; ++i) {
         const std::size_t c = static_cast<std::size_t>(i);
         const std::size_t n = static_cast<std::size_t>((i + 1) % sides);
-        const auto cut = [&](std::size_t k) { return radii[k] * std::tan(std::abs(turns[k]) / 2); };
+        const auto cut = [&](std::size_t k) {
+            return radii[k] * std::tan(std::abs(made.turns[k]) / 2);
+        };
         const Vec2 from = at(i) + way(i) * cut(c);
         const Vec2 to = at(i + 1) - way(i) * cut(n);
         if (radii[c] > 0) {
-            const double side = turns[c] > 0 ? 1 : -1;
+            const double side = made.turns[c] > 0 ? 1 : -1;
             const Vec2 left(-way(i - 1).y, way(i - 1).x);
             const Vec2 centre = at(i) - way(i - 1) * cut(c) + left * (side * radii[c]);
             const Vec2 out = left * -side;
             const double start = std::atan2(out.y, out.x);
             const int parts = random.oneIn(4) ? 2 : 1;
             for (int k = 0; k < parts; ++k) {
-                const double a = start + turns[c] * k / parts;
-                const double b = start + turns[c] * (k + 1) / parts;
-                Piece piece;
+                const double a = start + made.turns[c] * k / parts;
+                const double b = start + made.turns[c] * (k + 1) / parts;
+                RandomOutline::Piece piece;
                 piece.entity = std::make_shared<draft::DraftArc>(centre, radii[c], std::min(a, b),
                                                                  std::max(a, b));
                 const double half = (a + b) / 2;
@@ -413,7 +427,7 @@ inline Chained chained(Random& random, int kind) {
                 piece.turn = b - a;
                 piece.round = side * radii[c];
                 piece.of = runs;
-                pieces.push_back(piece);
+                made.pieces.push_back(piece);
             }
             ++runs;
         }
@@ -421,35 +435,48 @@ inline Chained chained(Random& random, int kind) {
         for (int k = 0; k < parts; ++k) {
             const Vec2 a = from + (to - from) * (static_cast<double>(k) / parts);
             const Vec2 b = from + (to - from) * (static_cast<double>(k + 1) / parts);
-            Piece piece;
+            RandomOutline::Piece piece;
             piece.entity = std::make_shared<draft::DraftLine>(a, b);
             piece.middle = (a + b) * 0.5;
             piece.length = (b - a).length();
             piece.of = runs;
             if (k == 0 && radii[c] == 0) piece.sharp = i;
-            pieces.push_back(piece);
+            made.pieces.push_back(piece);
         }
         ++runs;
     }
-    Profile outline;
-    for (const Piece& piece : pieces) outline.push_back(piece.entity);
+    return made;
+}
 
+/// What stands on or is sunk into a block with an outline, and the level face round or within that:
+/// 0 a post's top, 1 a pocket's rim, 2 a post's foot, 3 a pocket's floor.
+struct Outlined {
+    SolidPtr part;
+    std::string name;
+    bool convex = false;  ///< the edges round the level face stick out
+    bool within = false;  ///< that face is inside of the outline
+    double z = 0.0;       ///< its height
+};
+
+inline Outlined standing(const RandomOutline& of, int kind) {
+    Outlined made;
+    Profile outline;
+    for (const RandomOutline::Piece& piece : of.pieces) outline.push_back(piece.entity);
     const auto block = [&](double low, double height) {
         return upright("block", rectangle({-20, -20}, {20, 20}), low, height);
     };
-    double z = 0;
     switch (kind) {
         case 0:
             made.name = "ARim";
             made.part = upright("post", outline, 0, 7);
             made.within = made.convex = true;
-            z = 7;
+            made.z = 7;
             break;
         case 1:
             made.name = "APocketsRim";
             made.part = one(block(0, 10), upright("drill", outline, 3, 12), BooleanType::Subtract);
             made.convex = true;
-            z = 10;
+            made.z = 10;
             break;
         case 2:
             made.name = "AFoot";
@@ -459,9 +486,22 @@ inline Chained chained(Random& random, int kind) {
             made.name = "APocketsFloor";
             made.part = one(block(0, 10), upright("drill", outline, 3, 12), BooleanType::Subtract);
             made.within = true;
-            z = 3;
+            made.z = 3;
             break;
     }
+
+    return made;
+}
+
+inline Chained chained(Random& random, int kind) {
+    const RandomOutline outline = randomOutline(random);
+    const std::vector<RandomOutline::Piece>& pieces = outline.pieces;
+    Outlined of = standing(outline, kind);
+    Chained made;
+    made.part = std::move(of.part);
+    made.name = of.name;
+    made.convex = of.convex;
+    made.within = of.within;
 
     const std::size_t all = pieces.size();
     const auto sharp = [&](std::size_t i) { return pieces[i % all].sharp >= 0; };
@@ -479,8 +519,8 @@ inline Chained chained(Random& random, int kind) {
     made.least = 1e9;
     std::set<std::size_t> bands;
     for (std::size_t i = first; i < first + count; ++i) {
-        const Piece& piece = pieces[i % all];
-        made.on.emplace_back(piece.middle.x, piece.middle.y, z);
+        const RandomOutline::Piece& piece = pieces[i % all];
+        made.on.emplace_back(piece.middle.x, piece.middle.y, of.z);
         made.length += piece.length;
         made.turn += piece.turn;
         bands.insert(piece.of);
@@ -491,9 +531,169 @@ inline Chained chained(Random& random, int kind) {
     if (!made.closes) {
         for (const std::size_t end : {first, first + count}) {
             const int corner = pieces[end % all].sharp;
-            made.slant += std::tan(turns[static_cast<std::size_t>(corner)] - kPi / 2);
+            const double turn = outline.turns[static_cast<std::size_t>(corner)];
+            // At a wall, or half way to where it comes from.
+            made.slant += made.meetsItself ? std::tan(turn / 2) : std::tan(turn - kPi / 2);
         }
     }
+    return made;
+}
+
+// ---- Whole rims
+
+/// The section of a blend beside a level face: how far over that it reaches, at each depth.
+struct Beside {
+    Blend blend = Blend::Fillet;
+    double level = 0.0, wall = 0.0;  ///< how far on each face
+
+    double at(double depth) const {
+        if (blend == Blend::Chamfer) return level * (1.0 - depth / wall);
+        return level - std::sqrt(std::max(0.0, depth * (2.0 * level - depth)));
+    }
+    /// The integral over the depth of what this reaches, times what @p other does.
+    double with(const Beside& other) const {
+        // By the root of the depth, in which both are smooth.
+        return integral([&](double u) { return this->at(u * u) * other.at(u * u) * 2.0 * u; }, 0.0,
+                        std::sqrt(std::min(wall, other.wall)));
+    }
+    double area() const {
+        return blend == Blend::Chamfer ? level * wall / 2 : sliverOf(blend, level).area;
+    }
+};
+
+/// All of an outline's edges on its level face to be blended, each chain of them by a size of its
+/// own, and some of the upright edges at its sharp corners by a ball.
+struct Rim {
+    struct Edge {
+        Vec3 on;  ///< the middle of it
+        double level = 0.0, wall = 0.0;
+    };
+    Outlined of;
+    std::vector<Edge> edges;     ///< one of each chain
+    std::vector<Edge> uprights;  ///< their radius twice
+    double volume = 0.0;         ///< what it is all to take off, or to add where less than 0
+    std::size_t faces = 0;       ///< how many more there are to be
+    int sharp = 0;               ///< corners where two blends meet
+    int round = 0;               ///< those that the part goes round
+    int balls = 0, turns = 0;    ///< and those with a rounded upright edge, in and round
+};
+
+/// A chain's size: at most @p most.
+inline Beside besideOf(Random& random, Blend blend, double most, bool even) {
+    const double level = most * random.between(0.2, 1);
+    return {blend, level, blend == Blend::Fillet || even ? level : most * random.between(0.2, 1)};
+}
+
+/// The largest blend that fits all round @p outline, roughly: the arcs it goes round within, and
+/// half of each line less what its corners take of it.
+inline double mostRound(const RandomOutline& outline, bool within) {
+    double most = 2.5;
+    double shortest = 1e9;
+    double lean = 1;
+    for (const RandomOutline::Piece& piece : outline.pieces) {
+        const double round = within ? piece.round : -piece.round;
+        if (round > 0) most = std::min(most, round);
+        if (piece.round == 0) shortest = std::min(shortest, piece.length);
+        if (piece.sharp < 0) continue;
+        const double turn = outline.turns[static_cast<std::size_t>(piece.sharp)];
+        lean = std::max(lean, 1 / std::abs(std::sin(turn)));
+    }
+    return std::min(most, 0.45 * shortest / (2 * lean));
+}
+
+/// @p uprights: whether there are any; then all the sizes are one, so that a ball rolls into each.
+inline Rim rimOf(Random& random, int kind, Blend blend, bool uprights) {
+    constexpr double kHeight = 7.0;  // what stands on the level face, or that stands on
+    const bool within = kind == 0 || kind == 3;
+    const auto sharp = [](const RandomOutline::Piece& piece) { return piece.sharp >= 0; };
+    // Every other outline with a corner that turns in.
+    const bool turnsIn = random.oneIn(2);
+    RandomOutline outline;
+    double most = 0.0;
+    const auto counts = [&](const RandomOutline::Piece& piece) {
+        return sharp(piece) &&
+               (!turnsIn || outline.turns[static_cast<std::size_t>(piece.sharp)] < 0);
+    };
+    do {
+        outline = randomOutline(random, 2);
+        most = mostRound(outline, within);
+    } while (most < 0.25 || std::none_of(outline.pieces.begin(), outline.pieces.end(), counts));
+    Rim made;
+    made.of = standing(outline, kind);
+    const double inside = within ? 1 : -1;
+    const std::size_t all = outline.pieces.size();
+
+    // A chamfer's two distances are one for all left faces and one for all right ones: which of
+    // them is a chain's on the level face is how its edge runs.
+    const Beside same = besideOf(random, blend, most, true);
+    const Beside bevel = besideOf(random, blend, most, false);
+    const auto sizeOf = [&](const Vec3& on) -> Beside {
+        if (blend == Blend::Fillet) {
+            return uprights || random.oneIn(4) ? same : besideOf(random, blend, most, false);
+        }
+        const topo::Face& left = *edgeAt(*made.of.part, on).halfEdge->face;
+        const Vec2 uv = left.exactSurface->invert(on);
+        const bool isLevel = std::abs(left.exactSurface->normal(uv.x, uv.y).z) > 0.5;
+        return isLevel ? bevel : Beside{blend, bevel.wall, bevel.level};
+    };
+
+    // The chains, from sharp corner to sharp corner.
+    const auto first = static_cast<std::size_t>(
+        std::find_if(outline.pieces.begin(), outline.pieces.end(), sharp) - outline.pieces.begin());
+    struct Chain {
+        Beside size;
+        double length = 0.0, turn = 0.0;
+        int from = -1;  // the sharp corner
+    };
+    std::vector<Chain> chains;
+    std::set<std::size_t> bands;
+    for (std::size_t k = 0; k < all; ++k) {
+        const RandomOutline::Piece& piece = outline.pieces[(first + k) % all];
+        if (sharp(piece)) {
+            chains.push_back(
+                {sizeOf({piece.middle.x, piece.middle.y, made.of.z}), 0.0, 0.0, piece.sharp});
+            made.edges.push_back({{piece.middle.x, piece.middle.y, made.of.z},
+                                  chains.back().size.level,
+                                  chains.back().size.wall});
+        }
+        chains.back().length += piece.length;
+        chains.back().turn += piece.turn;
+        bands.insert(piece.of);
+    }
+    made.faces = bands.size();
+
+    double taken = 0.0;  // by what sticks out, of the sign of the level face's edges
+    for (std::size_t c = 0; c < chains.size(); ++c) {
+        Chain& next = chains[c];
+        Chain& before = chains[(c + chains.size() - 1) % chains.size()];
+        const double turn = outline.turns[static_cast<std::size_t>(next.from)];
+        const bool goesRound = inside * turn < 0;
+        if (uprights && random.oneIn(2)) {
+            // As if it had been round before.
+            const double radius = goesRound ? same.level * random.between(0.3, 1.5) : same.level;
+            const double cut = std::tan(std::abs(turn) / 2);
+            next.length += radius * (std::abs(turn) - 2 * cut);
+            next.turn += turn;
+            taken += (goesRound ? -1 : 1) * kHeight * radius * radius * (cut - std::abs(turn) / 2);
+            const Vec2 at = outline.corners[static_cast<std::size_t>(next.from)];
+            const double middle = made.of.z + (kind == 0 || kind == 1 ? -kHeight / 2 : kHeight / 2);
+            made.uprights.push_back({{at.x, at.y, middle}, radius, radius});
+            made.faces += 2;  // the ball's, and what goes over it
+            ++(goesRound ? made.turns : made.balls);
+            continue;
+        }
+        // Between the two is the angle of the level face there.
+        const double angle = kPi - inside * turn;
+        taken -= (2 * next.size.with(before.size) +
+                  (next.size.with(next.size) + before.size.with(before.size)) * std::cos(angle)) /
+                 (2 * std::sin(angle));
+        ++(goesRound ? made.round : made.sharp);
+    }
+    for (const Chain& chain : chains) {
+        taken += chain.size.area() * chain.length -
+                 inside * chain.size.with(chain.size) / 2 * chain.turn;
+    }
+    made.volume = made.of.convex ? taken : -taken;
     return made;
 }
 

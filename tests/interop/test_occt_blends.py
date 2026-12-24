@@ -83,7 +83,7 @@ class Comparison(unittest.TestCase):
     def test_each_of_the_comparisons(self) -> None:
         for whose, key, value, kinds in (
             ("theirs", "volume", 980.01, ["theirs"]),
-            ("theirs", "area", AREA + 0.01, ["ours"]),
+            ("theirs", "area", AREA + 0.01, ["area"]),
             ("theirs", "valid", False, ["theirs"]),
             ("theirs", "solids", 2, ["theirs"]),
             ("theirs", "faces", 8, ["faces"]),

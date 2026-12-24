@@ -334,11 +334,25 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 
 ### Task 7: Corners
 
-- [ ] Failing tests: V3 to V7. Every order of the same edges gives the same volume, faces and names. The box with all twelve edges has 26 faces and 48 edges.
-- [ ] V4: the two blends are cut where they meet. V5 and V7: the ball that touches all the faces, and the piece of it between the blends' ends. V6: the odd edge first, then the other two as a chain over it.
-- [ ] A group is one tool, built whole. Groups of both kinds of edge are two tools: the inner edges' is joined first.
-- [ ] What is outside the catalogue is refused by name, with the corner's faces.
-- [ ] Commit: `feat(kernel): fillets that meet at a corner`.
+- [x] Failing tests: V3 to V7. Every order of the same edges gives the same volume, faces and names. The box with all twelve edges has 26 faces and 48 edges.
+- [x] V4: the two blends are cut where they meet. V5 and V7: the ball that touches all the faces, and the piece of it between the blends' ends. V6: the odd edge first, then the other two as a chain over it.
+- [x] A group is one tool, built whole. Groups of both kinds of edge are two tools: the inner edges' is joined first.
+- [x] What is outside the catalogue is refused by name, with the corner's faces.
+- [x] Commit: `feat(kernel): fillets that meet at a corner`.
+
+**As built.** Blends that go over into one another or meet are one body, a `Web`: the bands along the edges, and a `Corner` wherever one of them ends. A corner is one of three things: where a blend ends on the faces there, now one or several (`stopOf`); where two are cut by one another (`mitreOf`); or a piece of the ball that touches all the faces (`ballOf`), however many edges come to it. A box with all twelve edges rounded has its 26 faces and 48 edges. The same edges in any order give the same names: the ball's pieces are numbered by where they lie on the part. An L's corner is done in two passes (`Order`): the inner edge first, and the others on what that leaves, found again there by where they lie.
+
+- All of the catalogue due here agrees with its formulas. So do three kinds of part beside it, each with a formula of its own:
+  - random rims of posts and pockets with sharp and rounded corners, each piece with a size of its own where a corner allows it: 2,772 of 2,800 made, all of them right to 1e-10. The rest would leave a face between two blends that is too thin to tell, or are a few hundred resolutions in size;
+  - random bodies with flat faces, all edges rounded, by Steiner's formula;
+  - corners of two arcs, or of an arc and a line, where rings and rods are cut by one another.
+- OpenCASCADE reads all 46 results of the catalogue as Horizon CAD measures them, and makes the same of them but for five that are known. The fifth is new: where four edges meet at a pyramid's tip it lays a fitted patch, and its area is 0.0016 short of the ball's. Worked out by hand, ours is right to ten digits.
+- Task 6's chains that come back to where they start at a sharp corner are made now.
+- **Refused, by the name of the edge, which has its two faces in it:** three or more radii at a corner that are not all the same, a corner where some edges are blended and one between them is not, both kinds of edge at a corner but for the L's, and an edge that comes to a corner another carries on through.
+- **Mended in the intersection library:**
+  - Two rods of one radius whose axes cross meet in two ellipses. That is a closed form now, where curves were fitted. Two equal fillets at a corner are such rods.
+  - A line past the tip of a cone that is nearly flat could go through it and be said to miss it. The cone's other half is within the resolution there, and the meeting was put on that. CI's fuzzer found it, as a point under such a cone that counted as inside it. Curves are now measured against the half they are asked about.
+- A box rounded all round takes 16.7 ms, where 25 is asked. **Bevelled it takes 44**: each chamfer is a body of its own, and they are joined one by one. That is for Task 10, with the slot's rim.
 
 ### Task 8: Fitted blends
 

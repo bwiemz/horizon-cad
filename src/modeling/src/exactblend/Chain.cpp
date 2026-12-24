@@ -99,8 +99,10 @@ Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges) {
     }
 
     std::vector<Taken> open;
-    const auto take = [&](const Taken& one) {
-        const auto [at, fresh] = taken.emplace(placeOfEdge.at(&one.edge()), one);
+    const auto take = [&](Taken one) {
+        one.place = placeOfEdge.at(&one.edge());
+        if (one.name.empty()) one.name = one.edge().topoId.tag();
+        const auto [at, fresh] = taken.emplace(one.place, one);
         if (fresh) {
             open.push_back(one);
             return;
@@ -117,7 +119,8 @@ Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges) {
     std::vector<Taken> chosen;
     chosen.reserve(edges.size());
     for (const Chosen& each : edges) {
-        chosen.push_back({byName.at(each.edge.tag())->halfEdge, each.size, false});
+        chosen.push_back(
+            {byName.at(each.edge.tag())->halfEdge, each.size, each.followed, 0, each.name});
     }
     std::sort(chosen.begin(), chosen.end(), [&](const Taken& a, const Taken& b) {
         return placeOfEdge.at(&a.edge()) < placeOfEdge.at(&b.edge());
@@ -174,13 +177,26 @@ std::vector<Chain> chainsOf(const Group& group) {
         }
         for (const topo::HalfEdge* h = start; h != nullptr;) {
             const Taken& one = *left.at(h->edge);
-            chain.edges.push_back({h, first.size, one.followed});
+            chain.edges.push_back({h, first.size, one.followed, one.place, one.name});
             left.erase(h->edge);
             h = next(*h);
         }
         chains.push_back(std::move(chain));
     }
     return chains;
+}
+
+bool sticksOut(const topo::HalfEdge& along) {
+    const topo::Edge& edge = *along.edge;
+    const double middle = 0.5 * (edge.curveStart + edge.curveEnd);
+    const Vec3 at = edge.exactCurve->evaluate(middle);
+    const bool onward = (edge.halfEdge == &along) == (edge.curveEnd > edge.curveStart);
+    const Vec3 way = edge.exactCurve->derivatives(middle).d1 * (onward ? 1.0 : -1.0);
+    const auto out = [&at](const topo::Face& face) {
+        const Vec2 uv = face.exactSurface->invert(at);
+        return face.exactSurface->normal(uv.x, uv.y) * (face.reversed ? -1.0 : 1.0);
+    };
+    return out(*along.face).cross(out(*along.twin->face)).dot(way) > 0.0;
 }
 
 }  // namespace hz::model::exact
