@@ -98,6 +98,17 @@ Corner& failed(Corner& corner, std::size_t at, std::string why, bool tooLarge = 
     return corner;
 }
 
+/// What of @p line there is within @p reach of @p near, and no more than once round.
+geo::Interval rangeRound(const geo::Curve3& line, double near, double reach) {
+    const geo::Interval range = line.range();
+    if (line.periodic()) {
+        const double half = 0.5 * kTurn * (range.max - range.min);
+        return {near - half, near + half};
+    }
+    const double half = reach / line.derivatives(near).d1.length();
+    return {std::max(range.min, near - half), std::min(range.max, near + half)};
+}
+
 /// The first place from where @p f leaves its corner, along its curve toward @p touch, that is on
 /// both: on @p touch's line, where the surface of the face @p f is at crosses that.
 struct Meeting {
@@ -142,10 +153,8 @@ Meeting meet(const Leaving& f, const topo::Face& face, const Line& touch, double
         offer(touch.point, 0.0);
     } else {
         const geo::Curve3& line = *touch.curve;
-        const double half = line.periodic() ? 0.5 * kTurn * (line.range().max - line.range().min)
-                                            : reach / line.derivatives(near).d1.length();
         const auto met2 =
-            geo::intersect::intersect(line, {near - half, near + half}, face.exactSurface,
+            geo::intersect::intersect(line, rangeRound(line, near, reach), face.exactSurface,
                                       boxRound(*face.exactSurface, corner, reach), tolerance);
         if (!met2.problem.empty()) {
             met.problem =
@@ -214,13 +223,6 @@ Vec3 wayOf(const Arrival& end) {
 /// Into the face on that side of @p end's edge, square to it.
 Vec3 into(const Arrival& end, std::size_t side, const Vec3& corner) {
     return outOf(faceOf(end, side), corner).cross(wayOf(end)) * (side == 0 ? 1.0 : -1.0);
-}
-
-/// What of @p line there is within @p reach of @p near, and no more than once round.
-geo::Interval rangeRound(const geo::Curve3& line, double near, double reach) {
-    const double half = line.periodic() ? 0.5 * kTurn * (line.range().max - line.range().min)
-                                        : reach / line.derivatives(near).d1.length();
-    return {near - half, near + half};
 }
 
 /// Where a line of one band and a line of another's cross, nearest @p corner.
@@ -822,7 +824,7 @@ Corner ballOf(const std::vector<Arrival>& ends, double radius, double reach,
     const Vec3 up = out.cross(corner.places[touch[0][0]].at - centre->at);
     patch.surface =
         std::make_shared<geo::Sphere>(geo::Frame::fromAxis(centre->at, up, out), radius);
-    patch.reversed = ends.front().band->facesEdge;
+    patch.reversed = true;  // a ball's own way out is to the corner, whichever a band's is
     corner.caps.push_back(std::move(patch));
     return corner;
 }

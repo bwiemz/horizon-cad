@@ -358,11 +358,23 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 
 **Files:** create `exactblend/Canal.{h,cpp}` (the surface a ball leaves along a curve, as a B-spline).
 
-- [ ] Failing tests: E6 and E7. Two rods r = 8 and 5 with a ball of 1, at 90, 60 and 30 degrees; a rod cut at 45 degrees; a rod into a cone; an imported B-spline face. Volumes against a quadrature made in the test, and against OpenCASCADE.
-- [ ] The path is `geo::intersect` of the offset faces where both are typed. Where one is a B-spline, march on the two faces' (u, v) from the edge.
-- [ ] Across, the surface is an exact arc. Along, it is fitted through the path's points and derivatives, halving where it is off by more than a twentieth of the tolerance. If that takes more than 200 spans on the rods, the fit goes to quintics.
-- [ ] Equal rods crossing, where the ball's path has a corner of its own, are refused by name if they do not come out.
-- [ ] Commit: `feat(kernel): fillets where no closed form is`.
+- [x] Failing tests: E6 and E7. Two rods r = 8 and 5 with a ball of 1, at 90, 60 and 30 degrees; a rod cut at 45 degrees; a rod into a cone; an imported B-spline face. Volumes against a quadrature made in the test, and against OpenCASCADE.
+- [x] The path is `geo::intersect` of the offset faces where both are typed. Where one is a B-spline, march on the two faces' (u, v) from the edge.
+- [x] Across, the surface is an exact arc. Along, it is fitted through the path's points and derivatives, halving where it is off by more than a twentieth of the tolerance. If that takes more than 200 spans on the rods, the fit goes to quintics.
+- [x] Equal rods crossing, where the ball's path has a corner of its own, are refused by name if they do not come out.
+- [x] Commit: `feat(kernel): fillets where no closed form is`.
+
+**As built.** One way serves E6 and E7, fillets and chamfers. The ball is not found by crossing the offset faces: it is solved for at each place of the edge, touching both faces in the plane square to the two there, whatever they are. Across, the surface is an exact arc (a line for a chamfer); along, spans of degree five through the place, its slope and its bend, halved until they hold to a twentieth of the tolerance at two places between. The crossing rods take 46 to 71 spans (`ExactBlendCases.h`'s sizes), and the edges of B-spline faces that are planes or cylinders in truth come out as those do, to 1e-10.
+
+- The catalogue has 72 cases now, 26 of them new: crossing rods, a rod cut aslant, a rod out of a cone and out of a ball, an oval rod's rim and foot, and a box's corner and a slot's rim with B-splines for faces, each rounded and bevelled. Their volumes are integrals the tests work out themselves (`ExactBlendWalls.h`), to 1e-9 of the part.
+- Beside it: 24 random crossings of any size, tilt and place, by the same integral; 13 cases of the catalogue with every face turned into a B-spline; and seven parts written to STEP, read back, blended, written and read again.
+- **Where OpenCASCADE differs, it is off.** It reads all 72 results as Horizon CAD measures them. It makes 14 of the new ones otherwise, and three chamfers at a corner as before. Its own fillet where rods cross at 30 degrees is off by a twentieth of itself. What a ball cannot reach there, counted place by place with neither program, is 66.799 at 30 degrees, 30.819 at 60 and 24.190 at 90; the integral says 66.798, 30.818 and 24.189, and OpenCASCADE 63.07, 30.75 and 24.60. Of an oval's rim and foot the volume is a closed form in the oval's length and area, and ours is that. They are listed as known in `occt_blends.py`, with why.
+- **Two rods of one size** are refused by name: their edge comes to a corner of its own on either side.
+- Crossing rods take 120 to 270 ms rounded and 70 to 175 bevelled, where 80 is asked. That too is for Task 10.
+- **Refused still:** a fillet on a part that is all B-splines and has a fillet already (an L's corner), for what the surfaces take to cross. That is a blend on a blend, for Task 9.
+- **Mended in the Boolean:**
+  - A place where a blend only touches a face no longer makes it start again, unless it divides both. Every fitted blend was done twice for it.
+  - An edge that leaves a border as a tangent of it is the farthest from it at its end, and was asked for everywhere but there. And beside a sharp corner it is near the next face too, whose border it was taken to be on. Two fillets that differ by half a percent at a corner leave such an edge, and were refused in the Boolean's words. CI's macOS build found it: the tests of Tasks 4 to 7 drew their random parts with the standard library's distributions, which are others on each platform. They are drawn alike everywhere now. Of 2,800 more random rims 53 are refused, all for the one reason of Task 7: a face between two blends that is too thin to tell.
 
 ### Task 9: Blends on blends
 

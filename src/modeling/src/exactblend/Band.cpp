@@ -12,8 +12,10 @@ namespace {
 constexpr double kOnAxis = 0.05;
 /// Halvings in the search for the largest size: to a billionth of what was asked.
 constexpr int kHalvings = 30;
-/// Places looked at along a line to see that it stays on its face.
+/// Places looked at along a line to see that it stays on its face, and along a fitted one, which
+/// may bend anywhere.
 constexpr int kLooks = 16;
+constexpr int kLooksFitted = 128;
 
 }  // namespace
 
@@ -32,8 +34,9 @@ bool staysOn(const FaceDomain& face, const Line& line, const math::ModelToleranc
         return pointInFace(face, surface.invert(p), tolerance.linear) != Where::Outside;
     };
     if (!line.curve) return on(line.point);
-    for (int i = 0; i <= kLooks; ++i) {
-        const double t = line.from + (line.to - line.from) * i / kLooks;
+    const int looks = line.curve->kind() == geo::CurveKind::Nurbs ? kLooksFitted : kLooks;
+    for (int i = 0; i <= looks; ++i) {
+        const double t = line.from + (line.to - line.from) * i / looks;
         if (!on(line.curve->evaluate(t))) return false;
     }
     return true;

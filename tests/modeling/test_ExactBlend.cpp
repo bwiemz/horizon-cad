@@ -16,6 +16,7 @@
 
 #include "ExactBlendCases.h"
 #include "ExactBooleanResults.h"
+#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/modeling/ChamferOp.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/FacetResolution.h"
@@ -48,7 +49,12 @@ TEST_P(ExactBlendCase, IsThePartItIsSaidToBe) {
     for (const auto& issue : hz::model::checkExact(*part, hz::topo::exactTolerance(*part))) {
         ADD_FAILURE() << issue.detail;
     }
-    EXPECT_NEAR(measure(*part).volume, one.before, 1e-11 * one.before);
+    // An edge that is fitted is where it should be only to a part of the tolerance.
+    const auto& all = part->edges();
+    const bool fitted = std::any_of(all.begin(), all.end(), [](const hz::topo::Edge& edge) {
+        return edge.alive && edge.exactCurve->kind() == hz::geo::CurveKind::Intersection;
+    });
+    EXPECT_NEAR(measure(*part).volume, one.before, (fitted ? 1e-9 : 1e-11) * one.before);
     const std::vector<TopologyID> edges = one.edges(*part);
     EXPECT_EQ(std::set<TopologyID>(edges.begin(), edges.end()).size(), one.on.size());
 }
@@ -133,8 +139,7 @@ TEST(ExactBlendCatalogue, TheFormulasGiveThePlansNumbers) {
 TEST(ExactBlendCatalogue, EachRowHasACase) {
     const std::set<std::string> rows = {"E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "R1", "R2",
                                         "R3", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8"};
-    const std::map<std::string, int> kToCome = {
-        {"E6", 8}, {"E7", 8}, {"E8", 9}, {"V8", 9}, {"R3", 10}};
+    const std::map<std::string, int> kToCome = {{"E8", 9}, {"V8", 9}, {"R3", 10}};
     std::set<std::string> found;
     std::set<std::string> seen;
     for (const BlendCase& each : catalogue()) {

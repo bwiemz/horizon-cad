@@ -52,7 +52,8 @@ enum class Facing { SameWay, OppositeWays };
 
 struct Sections {
     std::vector<Section> all;
-    /// Whether any touch along a curve without crossing, by Facing.
+    /// Whether any touch, without crossing, along a curve that runs inside both and could divide
+    /// them, by Facing.
     std::array<bool, 2> touch{};
     std::vector<SharedOverlap> overlaps;
     std::string problem;  ///< why the faces' crossings could not be found; else empty

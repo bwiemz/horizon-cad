@@ -5,6 +5,7 @@
 #include <optional>
 #include <utility>
 
+#include "Canal.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec2.h"
@@ -132,9 +133,9 @@ std::shared_ptr<const geo::Surface> surfaceOf(const EdgeSection& section, const 
 Band roll(const topo::HalfEdge& along, double radius, const math::ModelTolerance& tolerance) {
     Band rolled;
     const EdgeSection section = sectionOf(along, tolerance);
+    if (section.otherKind) return rollAnywhere(along, radius, tolerance);
     if (!section.problem.empty()) {
         rolled.problem = section.problem;
-        rolled.otherKind = section.otherKind;
         return rolled;
     }
     rolled.convex = section.convex;

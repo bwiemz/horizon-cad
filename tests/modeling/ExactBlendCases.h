@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "ExactBlendWalls.h"
 #include "ExactShapes.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -26,6 +27,7 @@
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/math/Mat4.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
@@ -33,6 +35,7 @@
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/Revolve.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
@@ -49,7 +52,7 @@ using model::BooleanType;
 enum class Blend { Fillet, Chamfer };
 
 /// The last of the plan's tasks that is built. A case due by then is made; a later one is refused.
-inline constexpr int kBuiltTo = 7;
+inline constexpr int kBuiltTo = 8;
 
 // ---- Volumes by formula
 
@@ -297,13 +300,36 @@ inline SolidPtr one(const SolidPtr& a, const SolidPtr& b, BooleanType type) {
     return std::move(result.bodies.front());
 }
 
-/// The edge of @p part that passes through @p at.
+/// A rod of @p radius from @p at along the unit @p way for @p length.
+inline SolidPtr rodAlong(const std::string& name, const Vec3& at, const Vec3& way, double radius,
+                         double length) {
+    const Vec3 x = std::abs(way.x) < 0.7 ? way.cross(Vec3::UnitX) : way.cross(Vec3::UnitY);
+    std::string why;
+    return madeOr(model::Extrude::exact(circle({0, 0}, radius), {at, way, x.normalized()}, way,
+                                        length, name, &why),
+                  name, why);
+}
+
+/// @p part scaled by @p by, unevenly: every face and edge of it is a B-spline then.
+inline SolidPtr scaled(const SolidPtr& part, const Vec3& by) {
+    std::string why;
+    SolidPtr made = model::Pattern::transformed(*part, math::Mat4::scale(by), &why);
+    if (!why.empty()) made = nullptr;
+    return madeOr(std::move(made), "scaled part", why);
+}
+
+/// @p part as it is, but for its faces, which are B-splines.
+inline SolidPtr asSplines(const SolidPtr& part) {
+    return scaled(scaled(part, Vec3(1, 1, 2)), Vec3(1, 1, 0.5));
+}
+
+/// The edge of @p part that passes through @p at: within what a fitted one may be off.
 inline const topo::Edge& edgeAt(const topo::Solid& part, const Vec3& at) {
     const topo::Edge* found = nullptr;
     for (const topo::Edge& edge : part.edges()) {
         if (!edge.alive || !edge.exactCurve) continue;
         double t = edge.exactCurve->closestParameter(at);
-        if (edge.exactCurve->evaluate(t).distanceTo(at) > 1e-7) continue;
+        if (edge.exactCurve->evaluate(t).distanceTo(at) > 1e-6) continue;
         const double from = std::min(edge.curveStart, edge.curveEnd);
         const double to = std::max(edge.curveStart, edge.curveEnd);
         if (edge.exactCurve->periodic()) {
@@ -420,9 +446,9 @@ inline Outline plain(const std::vector<Vec2>& corners) {
 
 }  // namespace detail
 
-/// Every case. The rows of the plan's catalogue it has none for are test_ExactBlend.cpp's kToCome.
-inline std::vector<BlendCase> catalogue() {
-    using namespace detail;
+namespace detail {
+
+inline std::vector<BlendCase> allCases() {
     constexpr Blend kFillet = Blend::Fillet;
     constexpr Blend kChamfer = Blend::Chamfer;
     constexpr std::array<Blend, 2> kBoth = {kFillet, kChamfer};
@@ -691,12 +717,131 @@ inline std::vector<BlendCase> catalogue() {
             },
             {{20, 5, 10}}, blend, d, before, before - removed, 11, fails);
     }
+    // A rod 5 round out of one 8 round, from the middle of that at 90, 60 and 30 degrees to it, and
+    // the hole it leaves right through it; a rod cut off at 45 degrees; one that stands out of a
+    // cone, and one out of a ball beside its middle. The volumes before are what each line along
+    // the rod has outside the other, or in it.
+    for (const Blend blend : kBoth) {
+        const bool round = blend == kFillet;
+        const auto change = [round](const EdgeRoundRod& edge) {
+            return round ? edge.rounded(1) : edge.bevelled(1);
+        };
+        const Vec3 up = Vec3::UnitZ;
+        for (const int degrees : {90, 60, 30}) {
+            const double sine = std::sin(degrees * kPi / 180);
+            const Vec3 way(sine, 0, std::cos(degrees * kPi / 180));
+            const double within =
+                overDisc(5, [&](double, double y) { return std::sqrt(64 - y * y); }) / sine;
+            const double tall = 64 * kPi * 80;
+            const Wall rod = Wall::rod({}, way, 5);
+            const Wall other = Wall::rod({}, up, 8);
+            const auto edge = [&](double side) {
+                return EdgeRoundRod{rod, other, {1, side}, 8 / sine};
+            };
+            const std::string at = std::to_string(degrees);
+            const auto post = [] { return upright("tall", circle({0, 0}, 8), -40, 80); };
+            const double joined = tall + 25 * kPi * 38 - within;
+            add(
+                "RodsAt" + at, "E6 R1", 8,
+                [post, way] {
+                    return one(post(), rodAlong("side", {}, way, 5, 38), BooleanType::Union);
+                },
+                {edge(1).even(10, 0)}, blend, 1, joined, joined + change(edge(1)), 6, fails);
+            const double bored = tall - 2 * within;
+            add(
+                "RodThroughRodAt" + at, "E6 R1", 8,
+                [post, way] {
+                    return one(post(), rodAlong("drill", way * -38, way, 5, 76),
+                               BooleanType::Subtract);
+                },
+                {edge(-1).even(10, 0)}, blend, 1, bored, bored - change(edge(-1)), 5, fails);
+        }
+
+        const Vec3 slanted = Vec3(1, 0, 1).normalized();
+        add(
+            "RodCutAslant", "E6 R1", 8,
+            [slanted] {
+                return one(upright("rod", circle({0, 0}, 5), -10, 30),
+                           rodAlong("knife", {}, slanted, 60, 60), BooleanType::Subtract);
+            },
+            {{0, 5, 0}}, blend, 1, 250 * kPi,
+            250 * kPi - change({Wall::rod({}, up, 5), Wall::plane({}, slanted), {-1, -1}}), 4,
+            fails);
+
+        const double wide = 0.4;  // for each unit down from its tip, 25 up
+        const double cone = kPi * wide * wide * 45 * 45 * 45 / 3 + 9 * kPi * 30 -
+                            overDisc(3, [&](double up, double y) {
+                                const double far = wide * (25 - up);
+                                return std::sqrt(far * far - y * y);
+                            });
+        const Wall out = Wall::rod({}, Vec3::UnitX, 3);
+        const EdgeRoundRod onCone{out, Wall::cone({0, 0, 25}, up * -1, std::atan(wide)), {1, 1}, 9};
+        add(
+            "RodOutOfCone", "E6 R1", 8,
+            [wide] {
+                return one(turned("cone", {{0, -20}, {45 * wide, -20}, {0, 25}}),
+                           rodAlong("side", {}, Vec3::UnitX, 3, 30), BooleanType::Union);
+            },
+            {onCone.even(10, 0)}, blend, 1, cone, cone + change(onCone), 5, fails);
+        const double balled = 4000 * kPi / 3 + 9 * kPi * 30 - overDisc(3, [](double x, double y) {
+                                  return std::sqrt(100 - (4 + x) * (4 + x) - y * y);
+                              });
+        const EdgeRoundRod onBall{
+            Wall::rod({0, 4, 0}, Vec3::UnitX, 3), Wall::ball({}, 10), {1, 1}, 9};
+        add(
+            "RodOutOfBall", "E6 R1", 8,
+            [] {
+                return one(ball({0, 0, 0}, 10), rodAlong("side", {0, 4, 0}, Vec3::UnitX, 3, 30),
+                           BooleanType::Union);
+            },
+            {onBall.even(10, 0)}, blend, 1, balled, balled + change(onBall), 4, fails);
+    }
+
+    // B-splines. An oval rod 14 by 10, its rim, and its foot on a plate of flat faces: square to
+    // the edge the sliver is the same all along, and it turns once. A box's corner and a slot's rim
+    // with nothing but B-splines for faces.
+    for (const Blend blend : kBoth) {
+        const bool round = blend == kFillet;
+        const Sliver s = sliverOf(blend, 1);
+        const double about =
+            4 * integral([](double t) { return std::hypot(7 * std::sin(t), 5 * std::cos(t)); }, 0,
+                         kPi / 2);
+        const auto oval = [] { return scaled(cylinder(), Vec3(1.4, 1, 1)); };
+        add("OvalRim", "E7 R1", 8, oval, {{-7, 0, 10}}, blend, 1, 350 * kPi,
+            350 * kPi - about * s.area + 2 * kPi * s.moment, 4, fails);
+        add(
+            "OvalFoot", "E7 R1", 8, [oval] { return one(plate(), oval(), BooleanType::Union); },
+            {{-7, 0, 0}}, blend, 1, 8000 + 350 * kPi,
+            8000 + 350 * kPi + about * s.area + 2 * kPi * s.moment, 9,
+            round ? off(-0.0649) : fails);
+        for (const char* name : {"BoxThreeAtACorner", "SlotRim"}) {
+            const std::string kind = round ? "Fillet" : "Chamfer";
+            const auto same = std::find_if(cases.begin(), cases.end(), [&](const BlendCase& each) {
+                return each.name == name + kind;
+            });
+            BlendCase bent = *same;
+            bent.name += "OfSplines";
+            bent.rows += " E7";
+            bent.task = 8;
+            bent.part = [flat = same->part] { return asSplines(flat()); };
+            if (bent.name.starts_with("Slot")) bent.faceted = fails;
+            cases.push_back(std::move(bent));
+        }
+    }
     return cases;
+}
+
+}  // namespace detail
+
+/// Every case. The rows of the plan's catalogue it has none for are test_ExactBlend.cpp's kToCome.
+inline const std::vector<BlendCase>& catalogue() {
+    static const std::vector<BlendCase> kCases = detail::allCases();
+    return kCases;
 }
 
 /// A case by its name.
 inline BlendCase named(const std::string& name) {
-    for (BlendCase& each : catalogue()) {
+    for (const BlendCase& each : catalogue()) {
         if (each.name == name) return each;
     }
     throw std::runtime_error("no case " + name);

@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "../PortableRandom.h"
 #include "ExactBlendCases.h"
 #include "ExactBooleanCases.h"
 #include "exactboolean/Operand.h"
@@ -53,10 +54,8 @@ struct Sample {
 class Random {
 public:
     explicit Random(unsigned seed) : m_engine(seed) {}
-    double between(double a, double b) {
-        return std::uniform_real_distribution<double>(a, b)(m_engine);
-    }
-    bool oneIn(int n) { return std::uniform_int_distribution<int>(1, n)(m_engine) == 1; }
+    double between(double a, double b) { return test::Uniform(a, b)(m_engine); }
+    bool oneIn(int n) { return test::UniformInt(1, n)(m_engine) == 1; }
     Vec3 way() {
         for (;;) {
             const Vec3 v(between(-1, 1), between(-1, 1), between(-1, 1));

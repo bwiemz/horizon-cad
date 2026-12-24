@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 
+#include "Canal.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
@@ -119,9 +120,9 @@ Band strike(const topo::HalfEdge& along, const std::array<double, 2>& away,
             const math::ModelTolerance& tolerance) {
     Band band;
     const EdgeSection section = sectionOf(along, tolerance);
+    if (section.otherKind) return strikeAnywhere(along, away, tolerance);
     if (!section.problem.empty()) {
         band.problem = section.problem;
-        band.otherKind = section.otherKind;
         return band;
     }
     band.convex = section.convex;

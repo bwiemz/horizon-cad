@@ -20,19 +20,25 @@ using math::Vec3;
 
 namespace {
 
-/// Which way @p h runs where it starts, or where it ends.
-Vec3 wayOf(const topo::HalfEdge& h, bool atEnd) {
-    const topo::Edge& edge = *h.edge;
-    const bool own = edge.halfEdge == &h;  // it runs the way the edge does
-    const double t = own == atEnd ? edge.curveEnd : edge.curveStart;
-    const double way = edge.curveEnd < edge.curveStart ? -1.0 : 1.0;
-    return edge.exactCurve->derivatives(t).d1.normalized() * (own ? way : -way);
-}
-
 /// Which way the face of @p h faces where that starts, or where it ends.
 Vec3 facing(const topo::HalfEdge& h, bool atEnd) {
     const Vec2 uv = h.pcurve->evaluate(atEnd ? h.pcurveEnd : h.pcurveStart);
     return h.face->exactSurface->normal(uv.x, uv.y) * (h.face->reversed ? -1.0 : 1.0);
+}
+
+/// Which way @p h runs where it starts, or where it ends. Where its curve is fitted, square to its
+/// two faces, which is nearer: a fit keeps its places, and its ends' ways only as far as those do.
+Vec3 wayOf(const topo::HalfEdge& h, bool atEnd) {
+    constexpr double kLeastSine = 0.1;
+    const topo::Edge& edge = *h.edge;
+    const bool own = edge.halfEdge == &h;  // it runs the way the edge does
+    const double t = own == atEnd ? edge.curveEnd : edge.curveStart;
+    const double onward = own == (edge.curveEnd >= edge.curveStart) ? 1.0 : -1.0;
+    const Vec3 way = edge.exactCurve->derivatives(t).d1.normalized() * onward;
+    if (edge.exactCurve->kind() != geo::CurveKind::Intersection) return way;
+    const Vec3 both = facing(h, atEnd).cross(facing(*h.twin, !atEnd));
+    if (both.length() < kLeastSine) return way;
+    return both.normalized() * (both.dot(way) < 0.0 ? -1.0 : 1.0);
 }
 
 bool sameWay(const Vec3& a, const Vec3& b) {

@@ -72,11 +72,12 @@ void expectRolls(const exact::Band& rolled, const hz::topo::Edge& edge, double r
             }
             EXPECT_NEAR(outOf(*faces[i], touch), 0.0, off);
             EXPECT_LT((touch + normal * (sign * radius) - centre).length(), off);
-            // The surface's own normal points out of the ball, and the face's the same way where
-            // the ball is in the material.
+            // The band's normal on the edge's side of it points out of the ball, and the face's the
+            // same way where the ball is in the material.
             const Vec2 uv = rolled.surface->invert(touch);
             EXPECT_LT((rolled.surface->evaluate(uv.x, uv.y) - touch).length(), off);
-            EXPECT_LT((rolled.surface->normal(uv.x, uv.y) + normal * sign).length(), 1e-9);
+            const Vec3 out = rolled.surface->normal(uv.x, uv.y) * (rolled.facesEdge ? 1.0 : -1.0);
+            EXPECT_LT((out + normal * sign).length(), std::max(1e-9, off / radius));
         }
     }
     // It lies on the edge's side of the ball: the line between the two it touches along, moved
@@ -105,7 +106,6 @@ void rollThousand(unsigned seed, const std::function<Sample(Random&)>& kind, int
             exact::Band rolled = exact::roll(*edge.halfEdge, radius, tolerance);
             if (!rolled.problem.empty()) {
                 ++tooLarge;
-                ASSERT_FALSE(rolled.otherKind) << rolled.problem;
                 EXPECT_EQ(rolled.problem, "no ball that large rolls along it on both its faces");
                 ASSERT_GT(rolled.largest, 0.0);
                 ASSERT_LT(rolled.largest, radius);
@@ -232,25 +232,42 @@ TEST(ExactBlendRoll, AsLargeAsTheRodItLeavesABall) {
     EXPECT_NE(rolled.touches[1 - top].curve, nullptr);
 }
 
-TEST(ExactBlendRoll, WhatHasNoClosedFormSaysSo) {
-    // Two rods that cross.
+TEST(ExactBlendRoll, WhereNoClosedFormIsItIsFitted) {
+    // Two rods that cross: along the edge the ball touches a new place of each all the way.
     std::string why;
     const SolidPtr across =
         madeOr(hz::model::Extrude::exact(circle({0, 0}, 3), {{-10, 0, 5}, Vec3::UnitX, Vec3::UnitY},
                                          Vec3::UnitX, 20, "across", &why),
                "across", why);
     const SolidPtr part = one(upright("rod", circle({0, 0}, 5), 0, 10), across, BooleanType::Union);
-    const exact::Band rolled =
-        exact::roll(*edgeAt(*part, {4, 3, 5}).halfEdge, 1, hz::topo::exactTolerance(*part));
-    EXPECT_TRUE(rolled.otherKind);
-    EXPECT_EQ(rolled.problem, "its faces have no common axis or direction");
+    const Vec3 on(4, 3, 5);
+    const hz::topo::Edge& edge = edgeAt(*part, on);
+    const ModelTolerance tolerance = hz::topo::exactTolerance(*part);
+    for (const double radius : {0.01, 0.1, 1.0}) {
+        SCOPED_TRACE(radius);
+        const exact::Band rolled = exact::roll(*edge.halfEdge, radius, tolerance);
+        ASSERT_EQ(rolled.problem, "");
+        EXPECT_FALSE(rolled.convex);
+        EXPECT_EQ(rolled.surface->kind(), SurfaceKind::Nurbs);
+        // Its middle is where the middle of the edge is only as nearly as the two run alike.
+        for (const std::size_t i : {0u, 1u}) {
+            const hz::topo::HalfEdge* side = i == 0 ? edge.halfEdge : edge.halfEdge->twin;
+            const hz::topo::Face& face = *side->face;
+            for (int k = 0; k <= 200; ++k) {
+                const Vec3 centre = pointOn(rolled.path, k / 200.0);
+                const Vec3 touch = pointOn(rolled.touches[i], k / 200.0);
+                EXPECT_NEAR(outOf(face, touch), 0.0, 0.1 * tolerance.linear);
+                EXPECT_NEAR(outOf(face, centre), radius, 0.1 * tolerance.linear);
+                EXPECT_NEAR((touch - centre).length(), radius, 0.1 * tolerance.linear);
+            }
+        }
+    }
 }
 
 TEST(ExactBlendRoll, AnEdgeThatIsSmoothHasNoBall) {
     const SolidPtr part = named("SlotRimFillet").part();
     const exact::Band rolled =
         exact::roll(*edgeAt(*part, {12, 4, 3}).halfEdge, 1, hz::topo::exactTolerance(*part));
-    EXPECT_FALSE(rolled.otherKind);
     EXPECT_EQ(rolled.problem, "its faces already meet smoothly there");
 }
 

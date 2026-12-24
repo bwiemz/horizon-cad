@@ -838,8 +838,9 @@ private:
     }
 
     /// Where @p piece, which keeps to the surface of @p on, runs: inside the face where any place
-    /// along it is, for it is cut wherever it crosses the border.
-    static Where whereAlong(const EdgePiece& piece, const FaceDomain& on, double reach) {
+    /// along it is, for it is cut wherever it crosses the border. One that leaves the border as a
+    /// tangent of it is the farthest from it at its end.
+    Where whereAlong(const EdgePiece& piece, const FaceDomain& on, double reach) const {
         Where where = Where::On;
         for (int i = 1; i <= kStretchSamples; ++i) {
             const double t = piece.t0 + (piece.t1 - piece.t0) * i / (kStretchSamples + 1);
@@ -848,6 +849,13 @@ private:
             const Where here = pointInFace(on, uv, reach);
             if (here == Where::Inside) return here;
             if (here == Where::Outside) where = here;
+        }
+        for (const int end : {piece.start, piece.end}) {
+            if (where != Where::On) break;
+            const SharedVertex& vertex = out_.vertices[at(end)];
+            Vec2 uv;
+            offSurface(on, vertex.point, uv);
+            where = pointInFace(on, uv, std::max(reach, reachOf(tolerance_, vertex.tolerance)));
         }
         return where;
     }
@@ -863,6 +871,12 @@ private:
 
     /// Each piece that runs inside a face of the other solid given its course there.
     void layAlongFaces() {
+        struct Beside {
+            int piece = -1, solid = 0;
+            std::size_t face = 0;
+            std::string why;
+        };
+        std::vector<Beside> beside;
         for (const Along& a : along_) {
             const int other = 1 - a.solid;
             const FaceDomain& on = face(other, a.face);
@@ -880,11 +894,12 @@ private:
                 if (where == Where::Outside) continue;
                 if (where == Where::On) {
                     if (isOnBorderOf(piece, other, a.face)) continue;
-                    // Within reach of the face and of its border both, yet farther than that from
-                    // the border's edge: neither on it nor clear of it.
-                    throw Refusal{edgeName(a.solid, a.edge) + " runs too close to the border of " +
-                                  faceName(other, a.face) + " to tell it from that, near " +
-                                  placeOf(middle)};
+                    beside.push_back({p, other, a.face,
+                                      edgeName(a.solid, a.edge) +
+                                          " runs too close to the border of " +
+                                          faceName(other, a.face) + " to tell it from that, near " +
+                                          placeOf(middle)});
+                    continue;
                 }
                 if (std::any_of(piece.lyingOn.begin(), piece.lyingOn.end(), [&](const LyingOn& l) {
                         return l.solid == other && l.face == a.face;
@@ -904,6 +919,26 @@ private:
                 piece.lyingOn.push_back(std::move(lying));
             }
         }
+        // Within reach of a face and of its border both, yet farther than that from the border's
+        // edge: neither on it nor clear of it. Where the edge runs inside the next face past that
+        // border, as beside a sharp corner, it is there that it lies.
+        for (const Beside& b : beside) {
+            const std::vector<LyingOn>& lying = out_.pieces[at(b.piece)].lyingOn;
+            if (std::none_of(lying.begin(), lying.end(), [&](const LyingOn& l) {
+                    return l.solid == b.solid && isNextTo(b.solid, l.face, b.face);
+                })) {
+                throw Refusal{b.why};
+            }
+        }
+    }
+
+    /// Whether faces @p f and @p g of solid @p s have an edge between them.
+    bool isNextTo(int s, std::size_t f, std::size_t g) const {
+        const std::vector<int>& one = solid(s).edgesOf[f];
+        const std::vector<int>& two = solid(s).edgesOf[g];
+        return std::any_of(one.begin(), one.end(), [&](int e) {
+            return std::find(two.begin(), two.end(), e) != two.end();
+        });
     }
 
     /// Each face's vertices.

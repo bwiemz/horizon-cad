@@ -50,6 +50,18 @@ PATCHED = (
     "three chamfers at a corner run on here until they cut one another, as they always have; "
     "OpenCASCADE cuts the corner off with a flat patch"
 )
+ROLLED = (
+    "OpenCASCADE's own blend where rods cross is off, by up to a twentieth of itself: what a ball "
+    "cannot reach, counted place by place with neither program, is what the formula says"
+)
+BENT = (
+    "OpenCASCADE's own blend along a B-spline face is off: of the same slot with planes and "
+    "cylinders for faces it makes what the formula says"
+)
+OVAL = (
+    "OpenCASCADE's own blend along a B-spline face is off: what it takes is a closed form in the "
+    "oval's length and area"
+)
 KNOWN: dict[str, dict[str, str]] = {
     "BoxThreeAtACornerChamfer": {"theirs": PATCHED, "faces": PATCHED},
     "BoxAllTwelveChamfer": {"theirs": PATCHED, "faces": PATCHED},
@@ -59,6 +71,21 @@ KNOWN: dict[str, dict[str, str]] = {
         "of a ball that is here; by hand the whole is 1006.370946877"
     },
     "FrustumRimChamfer": {"theirs": "OpenCASCADE makes no chamfer of a cone's rim here"},
+    "RodsAt60Fillet": {"theirs": ROLLED},
+    "RodsAt30Fillet": {"theirs": ROLLED},
+    "RodThroughRodAt90Fillet": {"theirs": ROLLED},
+    "RodThroughRodAt60Fillet": {"theirs": ROLLED},
+    "RodThroughRodAt30Fillet": {"theirs": ROLLED},
+    "RodCutAslantFillet": {"area": ROLLED},
+    "RodOutOfConeFillet": {"area": ROLLED},
+    "RodOutOfBallFillet": {"theirs": ROLLED},
+    "OvalRimFillet": {"theirs": OVAL},
+    "OvalFootFillet": {"theirs": OVAL},
+    "OvalRimChamfer": {"theirs": OVAL},
+    "OvalFootChamfer": {"theirs": OVAL},
+    "SlotRimFilletOfSplines": {"theirs": BENT},
+    "SlotRimChamferOfSplines": {"theirs": BENT},
+    "BoxThreeAtACornerChamferOfSplines": {"theirs": PATCHED, "faces": PATCHED},
 }
 
 

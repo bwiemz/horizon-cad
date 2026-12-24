@@ -89,16 +89,30 @@ bool isOn(const topo::Edge& edge, const math::Vec3& at, double close) {
            curve.evaluate(to).distanceTo(at) <= close;
 }
 
+/// Whether what @p corner starts at is a corner of @p face only by a seam of the face beside it,
+/// which has to come to an edge somewhere.
+bool isSeamsEnd(const topo::HalfEdge& corner, const topo::Face& face) {
+    const topo::HalfEdge* h = &corner;
+    do {
+        const topo::Face* other = h->twin->face;
+        if (h->face != &face && other != &face && h->face != other) return false;
+        h = h->twin->next;
+    } while (h != &corner);
+    return true;
+}
+
 /// Whether @p made, a face of the part, is all of @p given, a tool's: with no corner that has not,
-/// and the same border. Two edges of that may be one here, where the part's own go on in them.
+/// but where a seam ends, and the same border. Two edges of that may be one here, where the part's
+/// own go on in them.
 bool isWhole(const topo::Face& made, const topo::Face& given, double close) {
     const Outline is = outlineOf(made);
     const Outline was = outlineOf(given);
     if (is.loops != was.loops) return false;
     const auto isGiven = [&](const topo::HalfEdge* corner) {
-        return std::any_of(was.edges.begin(), was.edges.end(), [&](const topo::HalfEdge* each) {
-            return corner->origin->point.distanceTo(each->origin->point) <= close;
-        });
+        return isSeamsEnd(*corner, made) ||
+               std::any_of(was.edges.begin(), was.edges.end(), [&](const topo::HalfEdge* each) {
+                   return corner->origin->point.distanceTo(each->origin->point) <= close;
+               });
     };
     const auto there = [&](const topo::HalfEdge* one) {
         const topo::Edge& edge = *one->edge;

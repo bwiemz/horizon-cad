@@ -16,6 +16,7 @@
 #include "ExactBlendCases.h"
 #include "ExactBlendRandom.h"
 #include "ExactBlendResults.h"
+#include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftLine.h"
@@ -23,6 +24,7 @@
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/Extrude.h"
+#include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 
@@ -121,7 +123,7 @@ TEST_P(ExactBlendRimOf, IsCutWhereTheBlendsMeet) {
 TEST_P(ExactBlendRimAndUprights, AreAllRounded) {
     const int kind = GetParam();
     const Blend blend = Blend::Fillet;
-    Random random(3);
+    Random random(5);
     int balls = 0, turns = 0;
     for (int i = 0; i < 16; ++i) {
         SCOPED_TRACE(i);
@@ -371,6 +373,42 @@ TEST(ExactBlendCorner, TheBallsPiecesAreNumberedByWhereTheyAre) {
         EXPECT_EQ(is, *first);
         std::reverse(edges.begin(), edges.end());
         std::rotate(edges.begin(), edges.begin() + 5, edges.end());
+    }
+}
+
+/// Two of nearly one size at a corner. The larger takes a strip of the smaller one's side beside
+/// the edge between the two, the wider the more they differ. One narrower than the part's
+/// resolution is none; one a little wider is there, though the most of it is as near the edge as
+/// that, and at a sharp corner near the other side too. On macOS, where the random rims were others
+/// until this, the Boolean refused one.
+TEST(ExactBlendCorner, OfNearlyOneSize) {
+    for (const double degrees : {30.0, 45.0, 60.0, 90.0, 135.0}) {
+        const double angle = degrees * kPi / 180;
+        const Vec2 along(20 * std::cos(angle), 20 * std::sin(angle));
+        const SolidPtr part =
+            hz::boolean_cases::prism({{0, 0}, {20, 0}, Vec2(20, 0) + along, along}, 0, 10, "part");
+        ASSERT_NE(part, nullptr);
+        const double resolution = hz::topo::exactTolerance(*part).linear;
+        const double before = measure(*part).volume;
+        for (const double radius : {0.1, 0.5, 2.0}) {
+            for (const double width :
+                 {1e-9, 1e-3, 0.5, 0.95, 1.02, 1.1, 1.2, 1.3, 1.6, 2.0, 5.0, 100.0}) {
+                SCOPED_TRACE(std::to_string(degrees) + " degrees, " + std::to_string(radius) +
+                             ", a strip of " + std::to_string(width));
+                const double more =
+                    std::sqrt(2 * radius * width * resolution * std::sin(angle)) + radius;
+                BlendResult result =
+                    rounded(*part, {{{10, 0, 10}, radius}, {{along.x / 2, along.y / 2, 10}, more}});
+                const SolidPtr after = expectOne(std::move(result));
+                ASSERT_NE(after, nullptr);
+                const hz::blend_cases::Beside one{Blend::Fillet, radius, radius};
+                const hz::blend_cases::Beside two{Blend::Fillet, more, more};
+                const double off = 20 * (one.area() + two.area()) - one.with(two) / std::sin(angle);
+                // Two that differ by less than the resolution meet in one place, as if of one size.
+                const double merged = more - radius < resolution ? 20 * (more - radius) : 0.0;
+                EXPECT_NEAR(before - measure(*after).volume, off, 1e-10 * before + merged);
+            }
+        }
     }
 }
 

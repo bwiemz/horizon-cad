@@ -46,8 +46,6 @@ struct Band {
     /// there is none of this one and one can be told: a ball's radius, or how far a line is from
     /// the edge.
     double largest = 0.0;
-    /// Whether that is only because the faces are of no kind a closed form is known for.
-    bool otherKind = false;
 };
 
 /// What is as near an axis as this is on it.

@@ -54,6 +54,7 @@ add_library(hz_modeling STATIC
     src/exactboolean/Work.cpp
     src/ExactBoolean.cpp
     src/exactblend/Across.cpp
+    src/exactblend/Canal.cpp
     src/exactblend/Order.cpp
     src/exactblend/Roll.cpp
     src/exactblend/Chain.cpp
