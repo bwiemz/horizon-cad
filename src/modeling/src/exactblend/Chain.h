@@ -44,6 +44,15 @@ struct Gathered {
     std::string problem;        ///< why they cannot be blended; empty where they can
 };
 
+/// Edges that carry on smoothly from one another: each `along` starts where the one before it ends.
+struct Chain {
+    std::vector<Taken> edges;
+    bool closes = false;  ///< the first carries on from the last, or it is one ring
+
+    const topo::Vertex* start() const { return edges.front().along->origin; }
+    const topo::Vertex* end() const { return edges.back().along->twin->origin; }
+};
+
 /// The half-edge that carries on smoothly from the end of @p along: it leaves the same corner the
 /// way @p along comes to it, and the face on each side of it faces the way the one there did. Null
 /// where there is none, or more than one, or where @p along is a ring and ends at its own start.
@@ -53,5 +62,8 @@ const topo::HalfEdge* carriesOn(const topo::HalfEdge& along);
 /// one of them, at either end and from those again, each with the sizes of the one it follows, on
 /// the same sides. What comes of it is the same in whatever order they are chosen.
 Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges);
+
+/// The chains @p group falls into, each running the way its first edge in the part's order does.
+std::vector<Chain> chainsOf(const Group& group);
 
 }  // namespace hz::model::exact

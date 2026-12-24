@@ -49,7 +49,7 @@ using model::BooleanType;
 enum class Blend { Fillet, Chamfer };
 
 /// The last of the plan's tasks that is built. A case due by then is made; a later one is refused.
-inline constexpr int kBuiltTo = 5;
+inline constexpr int kBuiltTo = 6;
 
 // ---- Volumes by formula
 

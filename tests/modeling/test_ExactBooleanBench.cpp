@@ -10,15 +10,13 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstddef>
-#include <cstdio>
-#include <functional>
 #include <random>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "BenchTimes.h"
 #include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
 #include "ExactShapes.h"
@@ -28,6 +26,8 @@
 #include "horizon/topology/Solid.h"
 
 using namespace hz::boolean_cases;
+using hz::bench::expectWithin;
+using hz::bench::milliseconds;
 using hz::math::Vec3;
 using hz::model::BooleanType;
 namespace exact = hz::model::exact;
@@ -36,25 +36,6 @@ namespace {
 
 constexpr std::array<BooleanType, 3> kAll = {BooleanType::Union, BooleanType::Subtract,
                                              BooleanType::Intersect};
-
-/// How long @p work takes, in milliseconds: the median of @p runs.
-double milliseconds(const std::function<void()>& work, int runs = 9) {
-    std::vector<double> took;
-    for (int i = 0; i < runs; ++i) {
-        const auto start = std::chrono::steady_clock::now();
-        work();
-        const std::chrono::duration<double, std::milli> one =
-            std::chrono::steady_clock::now() - start;
-        took.push_back(one.count());
-    }
-    std::sort(took.begin(), took.end());
-    return took[took.size() / 2];
-}
-
-void expectWithin(const std::string& name, double took, double budget) {
-    std::printf("%-52s %8.2f ms   budget %4.0f\n", name.c_str(), took, budget);
-    EXPECT_LE(took, budget) << name;
-}
 
 /// @p across by as many pins, 4 apart, as one tool: each from @p foot, @p high.
 SolidPtr pinsAcross(int across, double radius, double foot, double high) {

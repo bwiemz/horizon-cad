@@ -4,11 +4,14 @@
 // a ring or a ball on (E1 to E5 of the catalogue of stage 6), of every size and turned every way.
 // For the tests and the fuzzer: no GoogleTest.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -329,6 +332,169 @@ inline std::optional<double> upToTheWall(const Profile& section, const IntoAWall
         volume += model::MassPropertiesCalculator::compute(*piece).volume;
     }
     return volume;
+}
+
+/// A chain of edges that carry on smoothly from one another, all in one level plane: the rim or the
+/// foot of an upright wall whose outline has some of its corners rounded, and some of its lines and
+/// arcs in two pieces.
+struct Chained {
+    SolidPtr part;
+    std::string name;
+    std::vector<Vec3> on;      ///< the middle of each edge of it, in order
+    std::size_t bands = 0;     ///< how many surfaces they are blended in: pieces of one share it
+    bool closes = false;       ///< all the corners are rounded
+    bool meetsItself = false;  ///< all but one
+    bool convex = false;       ///< the edges stick out
+    bool within = false;       ///< the level face is inside of the outline
+    double length = 0.0;       ///< of the edges
+    double turn = 0.0;         ///< how far they turn to the left in all
+    double slant = 0.0;        ///< what the walls it ends at lean over it: the sum of their cot
+    double least = 0.0;        ///< the least radius of those that a band turns round within
+
+    /// What blends of @p area across, that with a @p moment about the wall, take or add in all.
+    double volume(double area, double moment) const {
+        return area * length + (within ? -1.0 : 1.0) * moment * (turn + slant);
+    }
+};
+
+inline Chained chained(Random& random, int kind) {
+    Chained made;
+    const int sides = 3 + static_cast<int>(random.between(0, 4.999));
+    std::vector<Vec2> corners;
+    for (int i = 0; i < sides; ++i) {
+        const double angle = 2 * kPi * (i + random.between(-0.2, 0.2)) / sides;
+        const double out = random.between(8, 12) * (sides > 4 && random.oneIn(4) ? 0.5 : 1);
+        corners.emplace_back(out * std::cos(angle), out * std::sin(angle));
+    }
+    const auto at = [&](int i) { return corners[static_cast<std::size_t>((i + sides) % sides)]; };
+    const auto way = [&](int i) { return (at(i + 1) - at(i)).normalized(); };
+    // Each corner: how far it turns, and round what radius; 0 for a sharp one.
+    std::vector<double> turns, radii;
+    for (int i = 0; i < sides; ++i) {
+        const double turn = std::atan2(way(i - 1).cross(way(i)), way(i - 1).dot(way(i)));
+        const double room =
+            0.45 * std::min((at(i) - at(i - 1)).length(), (at(i + 1) - at(i)).length());
+        turns.push_back(turn);
+        radii.push_back(
+            random.oneIn(5) ? 0.0 : room / std::tan(std::abs(turn) / 2) * random.between(0.1, 1));
+    }
+    struct Piece {
+        std::shared_ptr<draft::DraftEntity> entity;
+        Vec2 middle;
+        double length = 0.0, turn = 0.0;
+        double round = 0.0;  ///< its radius where it turns to the left, less than 0 to the right
+        std::size_t of = 0;  ///< which line or arc it is a piece of
+        int sharp = -1;      ///< the sharp corner before it
+    };
+    std::vector<Piece> pieces;
+    std::size_t runs = 0;
+    for (int i = 0; i < sides; ++i) {
+        const std::size_t c = static_cast<std::size_t>(i);
+        const std::size_t n = static_cast<std::size_t>((i + 1) % sides);
+        const auto cut = [&](std::size_t k) { return radii[k] * std::tan(std::abs(turns[k]) / 2); };
+        const Vec2 from = at(i) + way(i) * cut(c);
+        const Vec2 to = at(i + 1) - way(i) * cut(n);
+        if (radii[c] > 0) {
+            const double side = turns[c] > 0 ? 1 : -1;
+            const Vec2 left(-way(i - 1).y, way(i - 1).x);
+            const Vec2 centre = at(i) - way(i - 1) * cut(c) + left * (side * radii[c]);
+            const Vec2 out = left * -side;
+            const double start = std::atan2(out.y, out.x);
+            const int parts = random.oneIn(4) ? 2 : 1;
+            for (int k = 0; k < parts; ++k) {
+                const double a = start + turns[c] * k / parts;
+                const double b = start + turns[c] * (k + 1) / parts;
+                Piece piece;
+                piece.entity = std::make_shared<draft::DraftArc>(centre, radii[c], std::min(a, b),
+                                                                 std::max(a, b));
+                const double half = (a + b) / 2;
+                piece.middle = centre + Vec2(std::cos(half), std::sin(half)) * radii[c];
+                piece.length = radii[c] * std::abs(b - a);
+                piece.turn = b - a;
+                piece.round = side * radii[c];
+                piece.of = runs;
+                pieces.push_back(piece);
+            }
+            ++runs;
+        }
+        const int parts = random.oneIn(4) ? 2 : 1;
+        for (int k = 0; k < parts; ++k) {
+            const Vec2 a = from + (to - from) * (static_cast<double>(k) / parts);
+            const Vec2 b = from + (to - from) * (static_cast<double>(k + 1) / parts);
+            Piece piece;
+            piece.entity = std::make_shared<draft::DraftLine>(a, b);
+            piece.middle = (a + b) * 0.5;
+            piece.length = (b - a).length();
+            piece.of = runs;
+            if (k == 0 && radii[c] == 0) piece.sharp = i;
+            pieces.push_back(piece);
+        }
+        ++runs;
+    }
+    Profile outline;
+    for (const Piece& piece : pieces) outline.push_back(piece.entity);
+
+    const auto block = [&](double low, double height) {
+        return upright("block", rectangle({-20, -20}, {20, 20}), low, height);
+    };
+    double z = 0;
+    switch (kind) {
+        case 0:
+            made.name = "ARim";
+            made.part = upright("post", outline, 0, 7);
+            made.within = made.convex = true;
+            z = 7;
+            break;
+        case 1:
+            made.name = "APocketsRim";
+            made.part = one(block(0, 10), upright("drill", outline, 3, 12), BooleanType::Subtract);
+            made.convex = true;
+            z = 10;
+            break;
+        case 2:
+            made.name = "AFoot";
+            made.part = one(block(-5, 5), upright("post", outline, 0, 7), BooleanType::Union);
+            break;
+        default:
+            made.name = "APocketsFloor";
+            made.part = one(block(0, 10), upright("drill", outline, 3, 12), BooleanType::Subtract);
+            made.within = true;
+            z = 3;
+            break;
+    }
+
+    const std::size_t all = pieces.size();
+    const auto sharp = [&](std::size_t i) { return pieces[i % all].sharp >= 0; };
+    std::size_t first =
+        static_cast<std::size_t>(random.between(0, static_cast<double>(all) - 1e-6));
+    std::size_t back = 0;
+    while (back < all && !sharp(first)) {
+        first = (first + all - 1) % all;
+        ++back;
+    }
+    made.closes = back == all;
+    std::size_t count = 1;
+    while (count < all && !sharp(first + count)) ++count;
+    made.meetsItself = !made.closes && count == all;
+    made.least = 1e9;
+    std::set<std::size_t> bands;
+    for (std::size_t i = first; i < first + count; ++i) {
+        const Piece& piece = pieces[i % all];
+        made.on.emplace_back(piece.middle.x, piece.middle.y, z);
+        made.length += piece.length;
+        made.turn += piece.turn;
+        bands.insert(piece.of);
+        const double round = made.within ? piece.round : -piece.round;
+        if (round > 0) made.least = std::min(made.least, round);
+    }
+    made.bands = bands.size();
+    if (!made.closes) {
+        for (const std::size_t end : {first, first + count}) {
+            const int corner = pieces[end % all].sharp;
+            made.slant += std::tan(turns[static_cast<std::size_t>(corner)] - kPi / 2);
+        }
+    }
+    return made;
 }
 
 }  // namespace hz::blend_cases

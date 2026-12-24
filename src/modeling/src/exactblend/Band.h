@@ -38,7 +38,8 @@ struct Band {
     RunsAcross across = RunsAcross::U;
     /// Where it meets the left face, and the right one.
     std::array<Line, 2> touches;
-    Line path;  ///< of the ball's centre, for one that a ball leaves
+    bool rolled = false;  ///< whether a ball leaves it
+    Line path;            ///< of that ball's centre
     /// Why there is none; empty where there is.
     std::string problem;
     /// The largest size on the left, of those in the same proportion, that there is one of, where

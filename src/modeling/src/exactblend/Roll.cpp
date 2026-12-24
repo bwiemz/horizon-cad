@@ -146,6 +146,7 @@ Band roll(const topo::HalfEdge& along, double radius, const math::ModelTolerance
             largestThat([&](double r) { return place(section, r, near).has_value(); }, radius);
         return rolled;
     }
+    rolled.rolled = true;
     rolled.path = lineAt(section, placed->centre);
     rolled.surface = surfaceOf(section, *placed, radius);  // its normal is out of the ball
     rolled.across = section.across.turns ? RunsAcross::V : RunsAcross::U;

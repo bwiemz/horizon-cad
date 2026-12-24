@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Across.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
@@ -25,6 +26,8 @@ namespace {
 constexpr double kPast = 0.1;
 /// As much of a turn as is taken for a whole one, so that it is no more than one.
 constexpr double kTurn = 1.0 - 1e-12;
+/// Places looked at along a line to see whether it is on a surface.
+constexpr int kLooks = 4;
 
 /// The unit way out of the material of @p face at @p point.
 Vec3 outOf(const topo::Face& face, const Vec3& point) {
@@ -155,6 +158,28 @@ Meeting meet(const Leaving& f, const topo::Face& face, const Line& touch, double
     return met;
 }
 
+/// Whether the band @p after, which goes on from another on @p surface, is on that all over.
+bool isOn(const geo::Surface& surface, const Band& after, const math::ModelTolerance& tolerance) {
+    const double side = after.facesEdge ? 1.0 : -1.0;
+    const auto facing = [](const geo::Surface& on, const Vec3& at) {
+        const Vec2 uv = on.invert(at);
+        return std::pair(on.evaluate(uv.x, uv.y), on.normal(uv.x, uv.y));
+    };
+    for (const Line& line : after.touches) {
+        for (int i = 0; i <= kLooks; ++i) {
+            const double t = line.from + (line.to - line.from) * i / kLooks;
+            const Vec3 at = line.curve ? line.curve->evaluate(t) : line.point;
+            const auto [there, way] = facing(surface, at);
+            const Vec3 own = facing(*after.surface, at).second * side;
+            if (there.distanceTo(at) > tolerance.linear || way.cross(own).length() > kSmooth) {
+                return false;
+            }
+            if (line.curve == nullptr) break;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 End endOf(const topo::HalfEdge& along, bool atStart, const Band& band, double reach,
@@ -211,6 +236,77 @@ End endOf(const topo::HalfEdge& along, bool atStart, const Band& band, double re
         end.side[i] = met.run;
         end.beyond[i] = met.backward;
     }
+    return end;
+}
+
+End jointOf(const Taken& from, const Band& before, const Taken& to, const Band& after,
+            const math::ModelTolerance& tolerance) {
+    End end;
+    end.corner = to.along->origin;
+    const auto place = [](const Line& line, double t) {
+        return line.curve ? line.curve->evaluate(t) : line.point;
+    };
+    const std::string both = nameOf(from.edge()) + " and " + nameOf(to.edge());
+    double off = 0.0;
+    for (const std::size_t i : {0u, 1u}) {
+        end.at[i] = place(before.touches[i], before.touches[i].to);
+        off = std::max(off, end.at[i].distanceTo(place(after.touches[i], after.touches[i].from)));
+    }
+    const Vec3 centre = place(before.path, before.path.to);
+    off = std::max(off, centre.distanceTo(place(after.path, after.path.from)));
+    if (off > tolerance.linear || before.convex != after.convex) {
+        return failed(std::move(end), "it does not go over from one to the other of " + both);
+    }
+
+    // On each side the faces are one, or there is one edge between them.
+    const std::array<const topo::HalfEdge*, 2> between = {
+        from.along->next == to.along ? nullptr : from.along->next,
+        from.along->twin->prev == to.along->twin ? nullptr : to.along->twin->next};
+    const std::array<const topo::HalfEdge*, 2> meets = {
+        to.along, from.along->twin};  // what follows that edge round the corner
+    for (const std::size_t i : {0u, 1u}) {
+        const topo::HalfEdge* h = between[i];
+        if (h == nullptr) continue;
+        if (h->twin->next != meets[i]) {
+            return failed(std::move(end), "several edges lie between " + both +
+                                              " where they meet, which is not supported yet");
+        }
+        if (h->face == h->twin->face) continue;  // its own seam
+        const Leaving leaves = leaving(*h);
+        const geo::Curve3& curve = *leaves.edge->exactCurve;
+        const double sense = leaves.to < leaves.from ? -1.0 : 1.0;
+        const double period = curve.periodic() ? curve.range().max - curve.range().min : 0.0;
+        const double t = curve.closestParameter(end.at[i]);
+        double run = (t - leaves.from) * sense;
+        if (period > 0.0) run -= period * std::floor(run / period);
+        const double close = 2.0 * reachOf(tolerance, leaves.edge->tolerance);
+        if (curve.evaluate(t).distanceTo(end.at[i]) > close || run < 0.0) {
+            return failed(std::move(end), "it does not go over from one to the other of " + both +
+                                              " along the edge " + nameOf(*leaves.edge));
+        }
+        if (run > std::abs(leaves.to - leaves.from) &&
+            curve.evaluate(leaves.to).distanceTo(end.at[i]) > close) {
+            return failed(std::move(end),
+                          "it would run past the end of the edge " + nameOf(*leaves.edge) +
+                              ", which it crosses",
+                          true);
+        }
+        end.side[i] = {leaves.edge->exactCurve, leaves.from, leaves.from + sense * run,
+                       leaves.edge->tolerance};
+    }
+
+    if (isOn(*before.surface, after, tolerance)) return end;
+    if (!before.rolled) {
+        const Vec3 across = end.at[1] - end.at[0];
+        end.across = {std::make_shared<geo::LineCurve>(end.at[0], across.normalized()), 0.0,
+                      across.length(), off};
+        return end;
+    }
+    const Vec3 out = end.at[0] - centre;
+    const Vec3 last = end.at[1] - centre;
+    const geo::Frame round = geo::Frame::fromAxis(centre, out.cross(last), out);
+    end.across = {std::make_shared<geo::CircleCurve>(round, out.length()), 0.0,
+                  std::atan2(last.dot(round.y), last.dot(round.x)), off};
     return end;
 }
 

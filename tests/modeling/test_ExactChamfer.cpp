@@ -290,8 +290,8 @@ TEST(ExactChamfer, SaysWhatItCanBeAtMost) {
     EXPECT_NE(why.find(says), std::string::npos) << why;
 }
 
-/// What is still to come is refused by name: corners that the part goes round, corners of both
-/// kinds of edge, and edges that carry on from one another.
+/// What is still to come is refused by name: corners that the part goes round, and corners of both
+/// kinds of edge.
 TEST(ExactChamfer, CornersStillToComeAreRefused) {
     const auto refusal = [](const SolidPtr& part, std::initializer_list<Vec3> on) {
         return expectRefused(bevelled(*part, on, 1, 1));
@@ -302,8 +302,6 @@ TEST(ExactChamfer, CornersStillToComeAreRefused) {
               std::string::npos);
     EXPECT_NE(refusal(ell, {{14, 5, 20}, {8, 5, 10}}).find("one of them sticks out"),
               std::string::npos);
-    const SolidPtr slot = named("SlotRimChamfer").part();
-    EXPECT_NE(refusal(slot, {{6, -4, 6}}).find("carry on from one another"), std::string::npos);
 }
 
 }  // namespace

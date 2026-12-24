@@ -151,4 +151,36 @@ Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges) {
     return gathered;
 }
 
+std::vector<Chain> chainsOf(const Group& group) {
+    std::unordered_map<const topo::Edge*, const Taken*> left;
+    for (const Taken& one : group.edges) left.emplace(&one.edge(), &one);
+    // Where each carries on from the other, and from no other as well.
+    const auto next = [&](const topo::HalfEdge& along) -> const topo::HalfEdge* {
+        const topo::HalfEdge* on = carriesOn(along);
+        if (on == nullptr || left.count(on->edge) == 0) return nullptr;
+        return carriesOn(*on->twin) == along.twin ? on : nullptr;
+    };
+    std::vector<Chain> chains;
+    for (const Taken& first : group.edges) {
+        if (left.count(&first.edge()) == 0) continue;
+        Chain chain;
+        const topo::HalfEdge* start = first.along;
+        chain.closes = start->origin == start->twin->origin;
+        while (!chain.closes) {
+            const topo::HalfEdge* before = next(*start->twin);
+            if (before == nullptr) break;
+            start = before->twin;
+            chain.closes = start == first.along;
+        }
+        for (const topo::HalfEdge* h = start; h != nullptr;) {
+            const Taken& one = *left.at(h->edge);
+            chain.edges.push_back({h, first.size, one.followed});
+            left.erase(h->edge);
+            h = next(*h);
+        }
+        chains.push_back(std::move(chain));
+    }
+    return chains;
+}
+
 }  // namespace hz::model::exact

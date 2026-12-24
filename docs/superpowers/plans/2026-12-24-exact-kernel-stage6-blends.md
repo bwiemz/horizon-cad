@@ -314,15 +314,23 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 
 - Where one distance is far more than the other, or the faces are round, the flat can leave a face to its wrong side. That is refused, with both distances as they can be at most in the same proportion.
 - Chamfers at a corner are each made as if alone, and joined before they are cut. Of 3,000 random prisms with one to all of their edges bevelled, 2,486 were made, all as `ChamferOp` has them or as cutting by half-spaces does. `ChamferOp` made 946 of those, and none that is refused here.
-- Refused until Task 7: a corner that the part goes round (an L's top edges at its inner corner), and one with both kinds of edge. Until Task 6: edges that carry on from one another.
+- Refused until Task 7: a corner that the part goes round (an L's top edges at its inner corner), and one with both kinds of edge. Until Task 6, edges that carried on from one another were too.
 - One in a hundred of them is refused because two bevels come to the edge between them all but at one point, as where a corner is square to within a few thousandths of a radian but not quite. What would be left there is too small to tell.
 
 ### Task 6: Smooth chains
 
-- [ ] Failing tests: the slot's rim; a plate's rim over corners rounded by 4 with a ball of 1, of 4 and of 5 (refused); a chain that closes and one that ends at two walls; one edge of a slot chosen gives the same part as all four.
-- [ ] One tool for the chain: neighbouring pieces share their cross-section edge, which goes when the two blend faces are one surface.
-- [ ] A budget test: the slot's rim within 12 ms, tool and all, where three Booleans to make the tool take it to 42.
-- [ ] Commit: `feat(kernel): fillets and chamfers along smooth edges`.
+- [x] Failing tests: the slot's rim; a plate's rim over corners rounded by 4 with a ball of 1, of 4 and of 5 (refused); a chain that closes and one that ends at two walls; one edge of a slot chosen gives the same part as all four.
+- [x] One tool for the chain: neighbouring pieces share their cross-section edge, which goes when the two blend faces are one surface.
+- [x] A budget test: the slot's rim within 12 ms, tool and all, where three Booleans to make the tool take it to 42.
+- [x] Commit: `feat(kernel): fillets and chamfers along smooth edges`.
+
+**As built.** A chain is one tool body: its bands lie end to end, and what lies between them where one goes over into the next (an arc of the ball, or a straight line for a chamfer) is an edge of the tool only where the two are on surfaces of their own. A ball as large as a rounded corner leaves an eighth of itself there. Of 12,000 random chains, over arcs and lines, some of them split, round posts and pockets, 6,658 were made, all as the formula has them; 4,612 come back to where they start at a sharp corner and are refused until Task 7; the rest were too large, and what was said to fit did.
+
+- A chain that runs into itself is refused and says what fits: across a narrow place, from its one end to its other, and where the ball is just as wide as what it goes round. So the top of a slot cannot be rounded over in full, by half its width, but by a thousandth less it can.
+- **The budget is not met.** The slot's rim takes 16.5 ms rounded and 13.0 ms bevelled, where 12 was asked (`ExactBlendBench`). The tool is 0.5 ms of that. The rest is the Boolean's, more than a third of it in confirming that edges of the one body lie on faces of the other, which here they do by the way the tool is made. That is for Task 10, with the other budgets.
+- **Found in the intersection library** (stage 4), and mended there:
+  - Where a wall ends at a smooth corner, the next wall's round edge crosses it at the corner of both their boxes, at a point and no more. One in sixteen random chains was refused for it. Of 20,000 random pairs like that, 23 are still refused, all with walls over 1,000 times as round as the blend; none gives a curve that is not there.
+  - Where two curves come to a cusp, rounding made a second point beside it and a curve of a few tolerances between them, or the cusp was refused: 325 of 1,440 tried, now 10. It showed as a test that failed when built with fused multiply-add.
 
 ### Task 7: Corners
 
