@@ -795,6 +795,50 @@ TEST(GeometryValidatorTest, AHoleMayTouchItsOutlineAtACorner) {
     }
 }
 
+// So may two holes at corners of both. Not two that go into one another there, though no edge of
+// one crosses an edge of the other but at a corner.
+TEST(GeometryValidatorTest, TwoHolesMayTouchAtCorners) {
+    struct Case {
+        const char* what;
+        std::vector<Vec3> one, two;
+        bool sound;
+    };
+    const std::vector<Vec3> square = {{0.1, 0.1, 1}, {0.1, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.1, 1}};
+    const std::vector<Case> cases = {
+        {"corner to corner",
+         square,
+         {{0.5, 0.5, 1}, {0.5, 0.9, 1}, {0.9, 0.9, 1}, {0.9, 0.5, 1}},
+         true},
+        {"across one another, where each has corners",
+         {{0.1, 0.1, 1}, {0.1, 0.5, 1}, {0.3, 0.5, 1}, {0.5, 0.5, 1}, {0.5, 0.3, 1}, {0.5, 0.1, 1}},
+         {{0.3, 0.3, 1}, {0.3, 0.5, 1}, {0.3, 0.7, 1}, {0.7, 0.7, 1}, {0.7, 0.3, 1}, {0.5, 0.3, 1}},
+         false},
+        {"from corner to corner through the other",
+         square,
+         {{0.1, 0.1, 1}, {0.5, 0.5, 1}, {0.9, 0.1, 1}, {0.5, 0, 1}},
+         false},
+        {"within the other, from its corner",
+         square,
+         {{0.1, 0.1, 1}, {0.2, 0.4, 1}, {0.4, 0.2, 1}},
+         false},
+        {"one round the other's corner",
+         square,
+         {{0.5, 0.5, 1}, {0.3, 0.7, 1}, {0.7, 0.7, 1}, {0.7, 0.3, 1}},
+         true},
+    };
+    for (const Case& c : cases) {
+        for (const bool turned : {false, true}) {
+            SCOPED_TRACE(std::string(c.what) + (turned ? ", turned" : ""));
+            auto cube = makeCube();
+            addHole(*cube, topOf(*cube), turned ? c.two : c.one);
+            addHole(*cube, topOf(*cube), turned ? c.one : c.two);
+            const auto issues = GV::check(*cube);
+            EXPECT_EQ(issues.selfIntersectingLoops == 0, c.sound) << GV::report(*cube);
+            EXPECT_EQ(issues.strayHoles, 0) << GV::report(*cube);
+        }
+    }
+}
+
 // A face may come to one point twice, with a vertex for each: what lies round two pins that touch
 // does. A boundary that crosses itself through the point, or runs back along itself from it, does
 // not bound a face.

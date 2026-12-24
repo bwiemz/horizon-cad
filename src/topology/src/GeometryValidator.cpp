@@ -750,13 +750,68 @@ Loop2d inPlane(const std::vector<const Vertex*>& loop, const Vec3& origin, const
     return out;
 }
 
+/// Whether @p p is inside @p loop, by its crossing number; nothing where it is on its boundary.
+std::optional<bool> isInside(const std::pair<double, double>& p, const Loop2d& loop, double tol) {
+    bool inside = false;
+    double distance = std::numeric_limits<double>::infinity();
+    for (size_t i = 0, j = loop.size() - 1; i < loop.size(); j = i++) {
+        const auto& a = loop[i];
+        const auto& b = loop[j];
+        const double dx = b.first - a.first;
+        const double dy = b.second - a.second;
+        const double len2 = dx * dx + dy * dy;
+        const double t =
+            len2 > 0.0 ? std::clamp(((p.first - a.first) * dx + (p.second - a.second) * dy) / len2,
+                                    0.0, 1.0)
+                       : 0.0;
+        distance = std::min(distance,
+                            std::hypot(p.first - a.first - t * dx, p.second - a.second - t * dy));
+        if ((a.second > p.second) != (b.second > p.second)) {
+            const double x = a.first + (p.second - a.second) * dx / (b.second - a.second);
+            if (p.first < x) inside = !inside;
+        }
+    }
+    if (distance <= tol) return std::nullopt;
+    return inside;
+}
+
+/// Whether @p hole lies outside @p outer: a corner of it off the outline's
+/// boundary is not inside it; the first, or where it is @p touching the
+/// outline, and may go through it there, any. A hole whose every corner is on
+/// the outline says nothing either way, and is not counted.
+bool holeOutside(const Loop2d& hole, const Loop2d& outer, double tol, bool touching) {
+    for (const auto& p : hole) {
+        const auto inside = isInside(p, outer, tol);
+        if (!inside) continue;
+        if (!*inside) return true;
+        if (!touching) return false;
+    }
+    return false;
+}
+
+/// Whether @p one, which touches @p other and does not cross it but where a corner of each is, has
+/// any of itself inside it: a corner, or the middle of an edge from one such place to another.
+bool reachesInto(const Loop2d& one, const Loop2d& other, double tol) {
+    for (size_t i = 0; i < one.size(); ++i) {
+        const auto& p = one[i];
+        const auto& q = one[(i + 1) % one.size()];
+        if (isInside(p, other, tol).value_or(false) ||
+            isInside({0.5 * (p.first + q.first), 0.5 * (p.second + q.second)}, other, tol)
+                .value_or(false)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Whether the outer loop and the holes of a flat face cross one another: a
 /// hole that crosses the outline, or another hole. Segments that share a
 /// vertex, or have one each at one place, touch there and are not counted (a
 /// hole may touch its outline at a point; holeOutside() says whether it goes
 /// through it there): @p touching then says which holes touch the outline.
-/// Two that leave that place the same way lie on one another, and are. Each
-/// loop's own crossings are loopSelfIntersects'.
+/// Two that leave that place the same way lie on one another, and are, and so
+/// are two holes that touch and go into one another there. Each loop's own
+/// crossings are loopSelfIntersects'.
 bool loopsCross(const std::vector<std::vector<const Vertex*>>& loops,
                 const std::vector<Loop2d>& loops2d, double tol, std::vector<bool>& touching) {
     touching.assign(loops.size(), false);
@@ -795,6 +850,7 @@ bool loopsCross(const std::vector<std::vector<const Vertex*>>& loops,
     for (size_t a = 0; a < loops.size(); ++a) {
         for (size_t b = a + 1; b < loops.size(); ++b) {
             if (boxes[a].clearOf(boxes[b], apart)) continue;
+            bool touches = false;
             const size_t na = loops[a].size();
             const size_t nb = loops[b].size();
             for (size_t i = 0; i < na; ++i) {
@@ -810,7 +866,7 @@ bool loopsCross(const std::vector<std::vector<const Vertex*>>& loops,
                     const auto& r = loops2d[b][j];
                     const auto& s = loops2d[b][j2];
                     if (!segmentsCross(p, q, r, s, tol)) continue;
-                    if (a == 0) touching[b] = true;
+                    touches = true;
                     if (loops[a][i] == loops[b][j] || loops[a][i] == loops[b][j2] ||
                         loops[a][i2] == loops[b][j] || loops[a][i2] == loops[b][j2]) {
                         continue;
@@ -824,40 +880,14 @@ bool loopsCross(const std::vector<std::vector<const Vertex*>>& loops,
                     if (!touch) return true;
                 }
             }
-        }
-    }
-    return false;
-}
-
-/// Whether @p hole lies outside @p outer: a corner of it off the outline's
-/// boundary is not inside it (by its crossing number); the first, or where it
-/// is @p touching the outline, and may go through it there, any. A hole whose
-/// every corner is on the outline says nothing either way, and is not counted.
-bool holeOutside(const Loop2d& hole, const Loop2d& outer, double tol, bool touching) {
-    for (const auto& p : hole) {
-        bool inside = false;
-        double distance = std::numeric_limits<double>::infinity();
-        for (size_t i = 0, j = outer.size() - 1; i < outer.size(); j = i++) {
-            const auto& a = outer[i];
-            const auto& b = outer[j];
-            const double dx = b.first - a.first;
-            const double dy = b.second - a.second;
-            const double len2 = dx * dx + dy * dy;
-            const double t =
-                len2 > 0.0
-                    ? std::clamp(((p.first - a.first) * dx + (p.second - a.second) * dy) / len2,
-                                 0.0, 1.0)
-                    : 0.0;
-            distance = std::min(
-                distance, std::hypot(p.first - a.first - t * dx, p.second - a.second - t * dy));
-            if ((a.second > p.second) != (b.second > p.second)) {
-                const double x = a.first + (p.second - a.second) * dx / (b.second - a.second);
-                if (p.first < x) inside = !inside;
+            if (!touches) continue;
+            if (a == 0) {
+                touching[b] = true;
+            } else if (reachesInto(loops2d[a], loops2d[b], tol) ||
+                       reachesInto(loops2d[b], loops2d[a], tol)) {
+                return true;
             }
         }
-        if (distance <= tol) continue;
-        if (!inside) return true;
-        if (!touching) return false;
     }
     return false;
 }
