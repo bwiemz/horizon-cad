@@ -2062,7 +2062,7 @@ private:
             if (dense[i] > dense[i - 1] || dense[i] > dense[i + 1]) continue;
             const double share = lowest(off, (static_cast<double>(i) - 1.0) / tries,
                                         (static_cast<double>(i) + 1.0) / tries);
-            const Vec3 p = pointAt(share);
+            const Vec3 p = sharedTouch(pointAt(share), within);
             if (off(share) > within || (p - edge.halfEdge->origin->point).length() <= within ||
                 (p - edge.halfEdge->next->origin->point).length() <= within) {
                 continue;
@@ -2077,6 +2077,16 @@ private:
             }
         }
         return any;
+    }
+
+    /// The place an edge is known to touch something at @p within reach of @p p, or @p p where
+    /// there is none: two rims that touch, each of a face the other's touches, have one point there
+    /// and not one each.
+    Vec3 sharedTouch(const Vec3& p, double within) const {
+        const auto known = std::find_if(places_.begin(), places_.end(), [&](const Vec3& place) {
+            return (place - p).length() <= within;
+        });
+        return known != places_.end() ? *known : p;
     }
 
     /// Where @p one and @p other touch along a straight line through @p p, on @p edge at @p place:

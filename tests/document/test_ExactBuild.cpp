@@ -727,6 +727,42 @@ TEST(ExactBuild, AHoleThatRunsAlongARim) {
     }
 }
 
+// A pocket that just reaches a rod's side, and a body joined to the rod flush with the pocket's
+// floor: at the floor's height the pocket's rim and the joint round the rod touch at one point,
+// which both are cut at.
+TEST(ExactBuild, ABodyFlushWithAPocketThatReachesTheSide) {
+    const Vec3 up(0, 0, 1);
+    const double rod = 17000.0 * kPi;
+    const double beside = 900.0 * std::acos(1.0 / 3.0) - 10.0 * std::sqrt(800.0);
+    const double apart = std::sqrt(2000.0);
+    const double lens =
+        1800.0 * std::acos(apart / 60.0) - 0.5 * apart * std::sqrt(3600.0 - apart * apart);
+    for (const double perTurn : {16.0, 32.0, 64.0, 180.0}) {
+        for (const bool round : {false, true}) {
+            SCOPED_TRACE(std::string(round ? "a round body, " : "a block, ") +
+                         std::to_string(perTurn));
+            Document part;
+            part.setType(hz::doc::DocumentType::Part);
+            add(part, stood(PrimitiveFeature::makeCylinder(30, 20), {0, 0, 0}, up,
+                            BodyOperation::NewBody, perTurn));
+            add(part, stood(PrimitiveFeature::makeCylinder(10, 20), {0, 20, 10}, up,
+                            BodyOperation::Cut, perTurn));
+            if (round) {
+                add(part, stood(PrimitiveFeature::makeCylinder(30, 10), {20, 40, 0}, up,
+                                BodyOperation::Join, perTurn));
+            } else {
+                add(part, stood(PrimitiveFeature::makeBox(100, 40, 10), {-50, 10, 0}, up,
+                                BodyOperation::Join, perTurn));
+            }
+            const double volume =
+                round ? rod + 9000.0 * kPi - 10.0 * lens : rod + 40000.0 - 10.0 * beside;
+            EXPECT_NEAR(massOf(exactPart(part)), volume, volume * 1e-9);
+            ASSERT_NE(part.solid(), nullptr);
+            EXPECT_LT(part.solid()->faceCount(), static_cast<std::size_t>(12 * perTurn));
+        }
+    }
+}
+
 // A cone, a pin and a ring joined, the ring touching the pin's end at one point of its rim.
 TEST(ExactBuild, ARimThatTouchesARing) {
     for (const double perTurn : {16.0, 32.0, 100.0}) {
