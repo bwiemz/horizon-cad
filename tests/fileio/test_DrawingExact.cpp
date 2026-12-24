@@ -847,3 +847,60 @@ TEST(DrawingExact, ASheetAtAMillionToOneSaysWhyWithinASecond) {
         }
     }
 }
+
+// A sheet calls the part's edges what the part does, exact or in facets: a length on a copy of a
+// boss, placed while the part was exact, is there still when a chamfer elsewhere leaves it in
+// facets. The sheet named a copy's edges after the faces beside them, as the part's facets do not,
+// and the length was lost.
+TEST(DrawingExact, ALengthOnACopyOutlivesAChamferElsewhere) {
+    const TempFolder folder("copies");
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    const auto box = [&part](const std::string& id, const Vec3& size, const Vec3& at,
+                             hz::doc::BodyOperation operation) {
+        auto feature = PrimitiveFeature::makeBox(size.x, size.y, size.z);
+        feature->restoreFeatureID(id);
+        EXPECT_TRUE(feature->setVector("basePoint", at));
+        feature->setOperation(operation);
+        part.featureTree().addFeature(std::move(feature));
+    };
+    box("plate", Vec3(100, 30, 5), Vec3(0, 0, 0), hz::doc::BodyOperation::NewBody);
+    box("boss", Vec3(12, 10, 10), Vec3(10, 10, 5), hz::doc::BodyOperation::Join);
+    auto row = hz::doc::PatternFeature::makeLinear(Vec3(1, 0, 0), 30.0, 3);
+    row->restoreFeatureID("row");
+    row->setTargets({"boss"});
+    part.featureTree().addFeature(std::move(row));
+    const std::string path = folder.file("part.hzpart");
+    savePart(path, part);
+    ASSERT_NE(part.exactSolid(), nullptr);
+
+    DrawingDocumentSpec spec;
+    spec.partPath = path;
+    spec.views = DrawingDocumentIO::viewsOf(
+        hz::model::DrawingGenerator::sheetLayout(*part.solid(), spec.sheet, spec.titleBlock));
+    ASSERT_FALSE(spec.views.empty());
+    // Every name the sheet has for an edge between two faces is one the part has.
+    const auto sheet = DrawingDocumentIO::cutForSheet(*part.exactSolid(), 1.0);
+    ASSERT_NE(sheet, nullptr);
+    for (const auto& edge : sheet->edges()) {
+        const std::string name = hz::model::logicalEdge(edge.topoId.tag());
+        EXPECT_EQ(hz::model::findEdges(*part.exactSolid(), name).size(), 1u) << name;
+        EXPECT_EQ(hz::model::findEdges(*part.solid(), name).size(), 1u) << name;
+    }
+    const std::string copy = "boss/edge:front|top/row:2";
+    spec.views.front().dimensions.push_back({copy, hz::io::DrawingDimensionSpec::Kind::Length});
+    const auto lengthOn = [&folder, &path, &spec, &copy] {
+        const Drawing drawing = loadSheet(folder, path, spec);
+        for (const auto& dimension : drawing.views.front().dimensions) {
+            if (hz::model::logicalEdge(dimension.edge.tag()) == copy) return dimension.value;
+        }
+        return 0.0;
+    };
+    EXPECT_NEAR(lengthOn(), 12.0, 1e-9);
+    part.featureTree().addFeature(std::make_unique<hz::doc::ChamferFeature>(
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag("plate/edge:left|top")},
+        1.0));
+    savePart(path, part);
+    ASSERT_EQ(part.exactSolid(), nullptr);
+    EXPECT_NEAR(lengthOn(), 12.0, 1e-9);
+}

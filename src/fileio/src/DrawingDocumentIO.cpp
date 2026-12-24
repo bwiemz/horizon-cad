@@ -157,9 +157,9 @@ bool usableScale(double s) {
 }
 
 /// Name the edges of @p copy, a sheet's copy of the exact part @p exact (DrawingDocumentIO::
-/// cutForSheet; Ruling 31): logically (model::nameEdgesLogically), so that a curve's chords
-/// share its logical name, as the faceted part's do; a chord of an exact edge inside one face (a
-/// cylinder's seam) keeps the name model::facetExact gave it, its exact edge's; and every other
+/// cutForSheet; Ruling 31): a chord of an exact edge keeps the name model::facetExact gave it, its
+/// exact edge's, as the faceted part's do, so that a curve's chords share its logical name; any
+/// other line between two faces is named after them (model::nameEdgesLogically); and every other
 /// line inside a face is `<face>/line:<n>/of:<m>/at:<step>`, in storage order, of the face's
 /// @p m such lines (Ruling 36), @p step the copy's tolerance step (Ruling 34): a name the faceted
 /// part's lines (`<face>/seam:<n>`), a copy at another step and a face cut into another number of
@@ -188,8 +188,6 @@ void nameForSheet(topo::Solid& copy, const topo::Solid& exact, int step) {
             he->twin->face == nullptr) {
             continue;
         }
-        const std::string logical = model::logicalFace(he->face->topoId.tag());
-        if (logical != model::logicalFace(he->twin->face->topoId.tag())) continue;  // two faces'
         const bool onExact = !was.empty() && (exactNames.count(was) != 0 ||
                                               (was.find("/chord:") != std::string::npos &&
                                                exactNames.count(model::logicalEdge(was)) != 0));
@@ -197,6 +195,8 @@ void nameForSheet(topo::Solid& copy, const topo::Solid& exact, int step) {
             e.topoId = topo::TopologyID::fromTag(was);
             continue;
         }
+        const std::string logical = model::logicalFace(he->face->topoId.tag());
+        if (logical != model::logicalFace(he->twin->face->topoId.tag())) continue;  // two faces'
         face = logical;
         ++lines[face];
     }

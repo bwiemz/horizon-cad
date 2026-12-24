@@ -1356,6 +1356,11 @@ bool isFlushEdge(const topo::Edge& edge, const std::string& name) {
         (h->face->alsoNamed.empty() && h->twin->face->alsoNamed.empty())) {
         return false;
     }
+    // Between two facets of one face, or along its seam: no edge of it, though the face has the
+    // names of both that one was between.
+    if (logicalFace(h->face->topoId.tag()) == logicalFace(h->twin->face->topoId.tag())) {
+        return false;
+    }
     // Each name of a face, and of the face it is a piece of.
     const auto namesOf = [](const topo::Face& face) {
         std::vector<std::string> names;

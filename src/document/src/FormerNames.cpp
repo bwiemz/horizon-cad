@@ -40,6 +40,33 @@ bool wholeBetweenPieces(const topo::Edge& edge, const std::string& logical) {
                                   model::logicalFace(h->twin->face->topoId.tag())) == logical;
 }
 
+/// What the edge between two faces that was named whole @p name, no piece in it, is called now:
+/// that name, but where the part has no such edge and has one between those two faces. A Boolean on
+/// facets named every edge anew by its faces, which a copy's own names are not (the copy's number
+/// is of the edge, not of each face), nor a hole's (its faces are in the order it has them).
+std::string edgeNow(const std::string& name, const std::vector<const topo::Solid*>& part) {
+    std::set<std::string> between;
+    for (const topo::Solid* solid : part) {
+        for (const topo::Edge& edge : solid->edges()) {
+            if (!edge.alive) continue;
+            std::string whole = model::wholeFaceName(model::logicalEdge(edge.topoId.tag()));
+            if (whole == name || model::isFlushEdge(edge, name)) return name;
+            const topo::HalfEdge* h = edge.halfEdge;
+            if (h == nullptr || h->twin == nullptr || h->face == nullptr ||
+                h->twin->face == nullptr) {
+                continue;
+            }
+            const auto faceName = [](const topo::Face& face) {
+                return model::wholeFaceName(model::logicalFace(face.topoId.tag()));
+            };
+            if (model::edgeNameBetween(faceName(*h->face), faceName(*h->twin->face)) == name) {
+                between.insert(std::move(whole));
+            }
+        }
+    }
+    return between.size() == 1 ? *between.begin() : name;
+}
+
 /// What the face or edge named whole @p name, no piece in it, is called now that is in one piece in
 /// @p part, or why it cannot be told: its pieces are numbered anew, or the part has none of it.
 FormerNames::Read inOnePiece(StoredReference::Kind kind, const std::string& name,
@@ -120,8 +147,10 @@ FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildCont
         if (kept.anyPiece && hasRound(round, part.solids())) return {std::move(round), nullptr};
         return {{}, kFacetsAnew};
     }
-    if (whole == name || kept.anyPiece) return {whole, nullptr};
-    return inOnePiece(kept.kind, whole, part.solids());
+    const std::string now =
+        kept.kind == StoredReference::Kind::Edge ? edgeNow(whole, part.solids()) : whole;
+    if (whole == name || kept.anyPiece) return {now, nullptr};
+    return inOnePiece(kept.kind, now, part.solids());
 }
 
 std::string FormerNames::withSeamsNow(const std::string& name) const {

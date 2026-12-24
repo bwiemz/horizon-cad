@@ -874,8 +874,10 @@ TEST(DownstreamNumbering, AHolesNames) {
 // `edge:bottom/piece:0|front` was 14 long and its neighbour 6, and a copy cut from the exact box,
 // which numbered them the other way round, read 6 for the first and said nothing (stage 3's
 // regression set). A drilled bottom is one face now, its edges the box's own; so the box is grooved
-// too, and the groove cuts them in two, 12 and 6 long, numbered by where they lie. The name of a
-// piece there is none of is not drawn. (A sheet of before finds the edges it named:
+// too, and the groove cuts them in two, 12 and 6 long, called on the sheet what the part calls them
+// (until part 2's second reading, after the pieces of the faces beside them, so that a fillet
+// anywhere, which leaves the part in facets, lost each). The name of a piece there is none of is
+// not drawn. (A sheet of before finds the edges it named:
 // test_DrawingDocumentIO.)
 TEST(DownstreamNumbering, ASheetsLengthMeasuresTheEdgeItNames) {
     const auto dir = std::filesystem::temp_directory_path() / "hz_downstream_numbering";
@@ -896,11 +898,15 @@ TEST(DownstreamNumbering, ASheetsLengthMeasuresTheEdgeItNames) {
     spec.views = hz::io::DrawingDocumentIO::viewsOf(
         hz::model::DrawingGenerator::sheetLayout(solid, spec.sheet, spec.titleBlock));
     const std::vector<std::pair<std::string, double>> lengths = {
-        {"primitive_1/edge:bottom/piece:0|front", 12.0},
-        {"primitive_1/edge:bottom/piece:1|front", 6.0},
+        {"primitive_1/edge:bottom|front/piece:1", 12.0},
+        {"primitive_1/edge:bottom|front/piece:0", 6.0},
         {"primitive_1/edge:back|bottom/piece:0", 12.0},
         {"primitive_1/edge:front|top", 20.0}};
-    const std::string none = "primitive_1/edge:bottom/piece:2|front";
+    const std::string none = "primitive_1/edge:bottom|front/piece:2";
+    for (const auto& length : lengths) {
+        EXPECT_EQ(hz::model::findEdges(*part.exactSolid(), length.first).size(), 1u);
+        EXPECT_EQ(hz::model::findEdges(solid, length.first).size(), 1u);
+    }
     ASSERT_FALSE(spec.views.empty());
     for (const auto& length : lengths) {
         spec.views.front().dimensions.push_back(

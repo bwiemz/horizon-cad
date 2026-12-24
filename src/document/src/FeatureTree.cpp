@@ -2862,11 +2862,29 @@ void FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
     const FormerNames names(part.renumbered(), before);
     const auto read = [&](const StoredReference& kept) { return names.read(kept, context); };
     const std::string owner = ownerName(*this, index);
+    // Which piece of a face a name says cannot be told while no Boolean has cut any: one that would
+    // is suppressed, and may be back. The names wait for it as they are, and work as they do.
+    const bool mayBeCut =
+        !part.renumbered() &&
+        std::any_of(m_features.begin(), m_features.begin() + static_cast<std::ptrdiff_t>(index),
+                    [](const auto& other) { return other->isSuppressed(); });
+    const auto waits = [mayBeCut](const NamesRead& now, const std::vector<StoredReference>& kept) {
+        return mayBeCut && now.references.empty() && !now.face && now.edges.empty() &&
+               std::any_of(kept.begin(), kept.end(), [](const StoredReference& reference) {
+                   return !reference.anyPiece &&
+                          reference.name.find("/piece:") != std::string::npos;
+               });
+    };
     for (const auto& sketch : sketches) {
         if (!former(sketch)) continue;
-        result.names.push_back(
-            hz::doc::readNames(*sketch, owner, /*used=*/true, read, result.notCarried));
-        result.names.back().applyTo(*sketch);
+        NamesRead now = hz::doc::readNames(*sketch, owner, /*used=*/true, read, result.notCarried);
+        std::vector<StoredReference> edges;
+        for (const auto& entity : sketch->entities()) {
+            edges.push_back({StoredReference::Kind::Edge, entity->sourceEdge(), {}, false});
+        }
+        if (waits(now, edges)) continue;
+        now.applyTo(*sketch);
+        result.names.push_back(std::move(now));
     }
     if (!feature.formerNames()) return;
     // Subtract took the first piece of a body for a body, and the others from it.
@@ -2878,8 +2896,10 @@ void FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
             ": the pieces a cut left of the first body are one body to it now, and stay; "
             "all but one of them were lost here before");
     }
-    result.names.push_back(hz::doc::readNames(feature, owner, read, result.notCarried));
-    result.names.back().applyTo(feature);
+    NamesRead now = hz::doc::readNames(feature, owner, read, result.notCarried);
+    if (waits(now, feature.storedReferences())) return;
+    now.applyTo(feature);
+    result.names.push_back(std::move(now));
 }
 
 BuiltPart FeatureTree::replayUpTo(int limit, BuildControl* control,

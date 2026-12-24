@@ -270,9 +270,8 @@ public:
     /// an imported rim over about 325 mm in radius sags a little more than 0.01 mm on paper at
     /// 1:1).
     /// Its edges are named so that dimensions, callouts, tolerances and datums find theirs by
-    /// model::logicalEdge as on the faceted part: a curve's chords logically
-    /// (model::nameEdgesLogically), a chord of an exact edge inside one face (a seam) as that
-    /// edge. Every other line inside a face is `<face>/line:<n>/of:<m>/at:<k>` (Rulings 31, 34
+    /// model::logicalEdge as on the faceted part: a chord of an exact edge as that edge. Every
+    /// other line inside a face is `<face>/line:<n>/of:<m>/at:<k>` (Rulings 31, 34
     /// and 36), the face's n-th of its m lines, a name of this copy alone: the lines depend on the
     /// tolerance and on the face, and so their names carry the tolerance's step k and the face's
     /// count m. A dimension placed on one resolves on a copy cut at that step of a face cut into

@@ -27,7 +27,10 @@ struct ComponentInstance;
 ///
 /// - Where no Boolean has met the part, its names are as they were, but for the seams of a
 ///   primitive or a revolve not at the default fineness, which had a number of that fineness
-///   (model::nameSeamsAs): read as what they are called now.
+///   (model::nameSeamsAs): read as what they are called now. A piece's is as it was too, and is
+///   read again at the next build while a feature before the one that keeps it is suppressed: that
+///   may be the Boolean that cut the face, whose pieces are numbered anew when it is back
+///   (FeatureTree::readFormerNames).
 /// - After one, a whole face's or edge's name is what it was. A piece's (`/piece:<k>`) is that of
 ///   the whole where that is in one piece now, as most are that facets had cut in two; the pieces
 ///   of one still in several are numbered anew, and lost, but for the only edge between two faces,

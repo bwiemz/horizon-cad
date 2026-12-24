@@ -1141,3 +1141,73 @@ TEST(Migration, AGroovesEdgeStaysWhereItWas) {
     EXPECT_EQ(now->name, "edge:groove/left|plate/top/piece:0");
     EXPECT_NEAR((middleOf(*opened.doc, now->name) - Vec3(18, 10, 5)).length(), 0.0, 1e-9);
 }
+
+// Which piece of an edge a name says cannot be told while the groove that cut it is suppressed: it
+// waits as it is, works as it did, and is read when the groove is back. It was read, and marked
+// read, with the edge whole, and the fillet moved to the other side of the groove when that came
+// back, and nothing was said.
+TEST(Migration, APieceOfWhatIsSuppressedWaits) {
+    Document doc;
+    addGroovedPlate(doc);
+    const std::string right = "plate/edge:front|top/piece:0";  // x from 22 to 40, then
+    doc.featureTree().addFeature(filletOf({right}, 0.5));
+    doc.featureTree().feature(1)->setSuppressed(true);
+    Opened opened = openText(asFormat(doc, 32));
+    Document& part = *opened.doc;
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    EXPECT_TRUE(part.leftOut().empty()) << joined(part.leftOut());
+    EXPECT_TRUE(part.featureTree().feature(2)->formerNames());
+    EXPECT_EQ(kept(part, 2), std::vector<std::string>{right});
+
+    // Saved and opened again, it still waits.
+    Opened again = openText(NativeFormat::documentToJson(part, false));
+    for (Document* each : {opened.doc.get(), again.doc.get()}) {
+        each->featureTree().feature(1)->setSuppressed(false);
+        each->featureTree().markChanged();
+        EXPECT_FALSE(each->rebuildModel()) << "its only edge is lost";
+        ASSERT_FALSE(each->leftOut().empty());
+        EXPECT_EQ(each->leftOut().front(),
+                  notCarried("feature 3 (Fillet)", right, "an edge it rounds",
+                             "the pieces are numbered anew"));
+        EXPECT_TRUE(kept(*each, 2).empty());
+    }
+}
+
+// A Boolean on facets named every edge after the faces beside it, so that a copy's had the copy's
+// number on each side; an exact one keeps the name the edge has, one number for the edge. What was
+// kept by the first is found by the faces.
+TEST(Migration, AnEdgeOfACopyIsFoundByItsFaces) {
+    const auto start = [](Document& doc) {
+        doc.setType(DocumentType::Part);
+        doc.featureTree().addFeature(boxAt("plate", Vec3(100, 30, 5), Vec3(-10, 0, 0)));
+        doc.featureTree().addFeature(
+            boxAt("boss", Vec3(10, 10, 10), Vec3(10, 10, 5), BodyOperation::Join));
+    };
+    const auto rounded = [](Document& doc, const std::string& then, const std::string& now) {
+        doc.featureTree().addFeature(filletOf({then}, 1.0));
+        Opened opened = openText(asFormat(doc, 32));
+        Document& part = *opened.doc;
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        EXPECT_TRUE(part.leftOut().empty()) << joined(part.leftOut());
+        EXPECT_EQ(kept(part, 3), std::vector<std::string>{now});
+        const double sharp = 100 * 30 * 5 + 1000 * (volumeOf(*part.solid()) > 17500 ? 3 : 2);
+        EXPECT_LT(volumeOf(*part.solid()), sharp - 1.0) << "one edge is rounded";
+        EXPECT_GT(volumeOf(*part.solid()), sharp - 4.0);
+    };
+    Document row;
+    start(row);
+    auto pattern = hz::doc::PatternFeature::makeLinear(Vec3(1, 0, 0), 30.0, 3);
+    pattern->restoreFeatureID("pattern_1");
+    pattern->setTargets({"boss"});
+    row.featureTree().addFeature(std::move(pattern));
+    rounded(row, "boss/edge:front/pattern_1:1|top/pattern_1:1", "boss/edge:front|top/pattern_1:1");
+
+    Document mirrored;
+    start(mirrored);
+    auto mirror = hz::doc::MirrorFeature::make(Vec3(40, 0, 0), Vec3(1, 0, 0));
+    mirror->restoreFeatureID("mirror_1");
+    mirror->setTargets({"boss"});
+    mirrored.featureTree().addFeature(std::move(mirror));
+    rounded(mirrored, "boss/edge:front/mirror_1:1|top/mirror_1:1",
+            "boss/edge:front|top/mirror_1:1");
+}
