@@ -3805,14 +3805,18 @@ TEST(BridgeNumbering, PrimitivesAreNumberedAsMastersWere) {
                      std::size(kPlacedCylinder),
                      {},
                      true});
-    // The meridian at u = 0, from pole to pole: named after master's chord at the south pole,
-    // `band/seam:49`, which keeps its name.
+    // The meridian at u = 0, from pole to pole: named after master's chord at the south pole. At
+    // this fineness that is `band/seam:49`, and it kept the name. But master counted the lines
+    // before it, so the seam had another name at each fineness, and what was placed on it was lost
+    // when the count was changed. Since stage 5 it goes by its name at the default fineness, 32
+    // facets a turn, whatever its own (model::nameSeamsAs): `band/seam:961`. A file of before finds
+    // it by the old one (formerSeams, below).
     cases.push_back({"a sphere",
                      PrimitiveFeature::makeSphere(3.0),
                      kSphere,
                      std::size(kSphere),
                      {"E primitive_1/band/seam:2", "E primitive_1/band/seam:18",
-                      "E primitive_1/band/seam:34"}});
+                      "E primitive_1/band/seam:34", "E primitive_1/band/seam:49"}});
     cases.push_back({"a frustum",
                      PrimitiveFeature::makeCone(3.0, 1.0, 4.0),
                      kFrustum,
@@ -3852,6 +3856,12 @@ TEST(BridgeNumbering, PrimitivesAreNumberedAsMastersWere) {
         expectNumberedAsMasters(*out.faceted, c.table, c.size, nullptr, c.gone);
         expectChordsOnTheirEdges(*out.faceted, *out.exact);
     }
+    auto ball = PrimitiveFeature::makeSphere(3.0);
+    ball->restoreFeatureID("primitive_1");
+    ASSERT_TRUE(ball->setParameter("segments", 8));
+    const auto former = ball->formerSeams();
+    ASSERT_EQ(former.count("primitive_1/band/seam:49"), 1u);
+    EXPECT_EQ(former.at("primitive_1/band/seam:49"), "primitive_1/band/seam:961");
 }
 
 TEST(BridgeNumbering, ExtrusionsAreNumberedAsMastersWere) {

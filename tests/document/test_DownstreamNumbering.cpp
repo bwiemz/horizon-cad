@@ -1,11 +1,23 @@
-// Ruling 44: the faceted body of a converted feature whose master construction is one
-// construction (a primitive, a single loop's extrude or revolve, a hole's tool, a sheet's flange)
-// is master's own construction, so that what an operation after it numbers by the order it meets
-// the body's faces (a Boolean's pieces of a face it splits, the chords and seams it names again)
-// is numbered as on master: a reference saved on master names, after the operation, the place it
-// named. The tables are master's at 6e822892, recorded through master's own features: each face's
-// name with the centroid of its outer loop, each edge's with its midpoint, at 8 segments a turn
-// ("{k}" in a name is the k-th entity of the sketch, "e<id>" in the tag).
+// What an operation names the faces, the edges and the facets it leaves, and where each is: a
+// reference saved to one names, when the part is built again, the place it named. Each table is a
+// part's names at 8 segments a turn, each face's with the centroid of its outer loop, each edge's
+// with its midpoint ("{k}" in a name is the k-th entity of the sketch, "e<id>" in the tag).
+//
+// The shell's table is master's at 6e822892 (Ruling 44): the faceted body of a converted feature is
+// master's own construction, so what no Boolean touches is numbered as it was. The others were
+// master's too, and were recorded again when the exact Boolean came (stage 5). The solids are the
+// same, their volumes to twelve figures. What moved, in all of them:
+//  - A face with a hole is one face. It was two, `<face>/piece:0` and `piece:1`, cut from one
+//  another
+//    along lines through the hole; those lines are gone (`edge:<face>/piece:0|<face>/piece:1`), and
+//    an edge they ended on is whole again (`edge:bottom|front`, not `edge:bottom/piece:0|front`).
+//  - A rim is one edge, its chords numbered round it, 0 to 7; they were numbered 0 to 3 in each
+//  piece.
+//  - A round face an operation cut, a hole's wall or a boss's side, has facets of its own, numbered
+//    past those of the feature's own body (8 to 15, their lines with them): none of them is a facet
+//    that a reference saved before the cut names. Its `seam:0` is the line its surface starts at,
+//    where the feature's own body has it; it was whichever line the Boolean met first.
+// A file of before is read by what it named, or told what it lost (test_Migration).
 
 #include <gtest/gtest.h>
 
@@ -53,32 +65,28 @@ struct Place {
 };
 
 // clang-format off
-// join: 16 faces, 40 edges, 4452.54833996.
+// join: 15 faces, 36 edges, 4452.54833996.
 const Place kJoin[] = {
-    {"E edge:primitive_1/top/piece:0|primitive_2/side/chord:0", 11.4142135624, 13.4142135624, 10},
-    {"E edge:primitive_1/top/piece:0|primitive_2/side/chord:1", 13.4142135624, 11.4142135624, 10},
-    {"E edge:primitive_1/top/piece:0|primitive_2/side/chord:2", 13.4142135624, 8.58578643763, 10},
-    {"E edge:primitive_1/top/piece:0|primitive_2/side/chord:3", 11.4142135624, 6.58578643763, 10},
-    {"E edge:primitive_1/top/piece:1|primitive_2/side/chord:0", 8.58578643763, 6.58578643763, 10},
-    {"E edge:primitive_1/top/piece:1|primitive_2/side/chord:1", 6.58578643763, 8.58578643763, 10},
-    {"E edge:primitive_1/top/piece:1|primitive_2/side/chord:2", 6.58578643763, 11.4142135624, 10},
-    {"E edge:primitive_1/top/piece:1|primitive_2/side/chord:3", 8.58578643763, 13.4142135624, 10},
+    {"E edge:primitive_1/top|primitive_2/side/chord:0", 13.4142135624, 11.4142135624, 10},
+    {"E edge:primitive_1/top|primitive_2/side/chord:1", 11.4142135624, 13.4142135624, 10},
+    {"E edge:primitive_1/top|primitive_2/side/chord:2", 8.58578643763, 13.4142135624, 10},
+    {"E edge:primitive_1/top|primitive_2/side/chord:3", 6.58578643763, 11.4142135624, 10},
+    {"E edge:primitive_1/top|primitive_2/side/chord:4", 6.58578643763, 8.58578643763, 10},
+    {"E edge:primitive_1/top|primitive_2/side/chord:5", 8.58578643763, 6.58578643763, 10},
+    {"E edge:primitive_1/top|primitive_2/side/chord:6", 11.4142135624, 6.58578643763, 10},
+    {"E edge:primitive_1/top|primitive_2/side/chord:7", 13.4142135624, 8.58578643763, 10},
     {"E primitive_1/edge:back|bottom", 10, 20, 0},
     {"E primitive_1/edge:back|left", 0, 20, 5},
     {"E primitive_1/edge:back|right", 20, 20, 5},
-    {"E primitive_1/edge:back|top/piece:0", 15, 20, 10},
-    {"E primitive_1/edge:back|top/piece:1", 5, 20, 10},
+    {"E primitive_1/edge:back|top", 10, 20, 10},
     {"E primitive_1/edge:bottom|front", 10, 0, 0},
     {"E primitive_1/edge:bottom|left", 0, 10, 0},
     {"E primitive_1/edge:bottom|right", 20, 10, 0},
     {"E primitive_1/edge:front|left", 0, 0, 5},
     {"E primitive_1/edge:front|right", 20, 0, 5},
-    {"E primitive_1/edge:front|top/piece:0", 15, 0, 10},
-    {"E primitive_1/edge:front|top/piece:1", 5, 0, 10},
-    {"E primitive_1/edge:left|top/piece:1", 0, 10, 10},
-    {"E primitive_1/edge:right|top/piece:0", 20, 10, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:0", 10, 17, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:1", 10, 3, 10},
+    {"E primitive_1/edge:front|top", 10, 0, 10},
+    {"E primitive_1/edge:left|top", 0, 10, 10},
+    {"E primitive_1/edge:right|top", 20, 10, 10},
     {"E primitive_2/edge:side|top/chord:0", 13.4142135624, 11.4142135624, 20},
     {"E primitive_2/edge:side|top/chord:1", 11.4142135624, 13.4142135624, 20},
     {"E primitive_2/edge:side|top/chord:2", 8.58578643763, 13.4142135624, 20},
@@ -87,53 +95,52 @@ const Place kJoin[] = {
     {"E primitive_2/edge:side|top/chord:5", 8.58578643763, 6.58578643763, 20},
     {"E primitive_2/edge:side|top/chord:6", 11.4142135624, 6.58578643763, 20},
     {"E primitive_2/edge:side|top/chord:7", 13.4142135624, 8.58578643763, 20},
-    {"E primitive_2/side/seam:0", 12.8284271247, 12.8284271247, 15},
-    {"E primitive_2/side/seam:1", 14, 10, 15},
-    {"E primitive_2/side/seam:2", 10, 14, 15},
-    {"E primitive_2/side/seam:3", 7.17157287525, 12.8284271247, 15},
-    {"E primitive_2/side/seam:4", 6, 10, 15},
-    {"E primitive_2/side/seam:5", 7.17157287525, 7.17157287525, 15},
-    {"E primitive_2/side/seam:6", 10, 6, 15},
-    {"E primitive_2/side/seam:7", 12.8284271247, 7.17157287525, 15},
+    {"E primitive_2/side/seam:0", 14, 10, 15},
+    {"E primitive_2/side/seam:10", 7.17157287525, 12.8284271247, 15},
+    {"E primitive_2/side/seam:11", 6, 10, 15},
+    {"E primitive_2/side/seam:12", 7.17157287525, 7.17157287525, 15},
+    {"E primitive_2/side/seam:13", 10, 6, 15},
+    {"E primitive_2/side/seam:14", 12.8284271247, 7.17157287525, 15},
+    {"E primitive_2/side/seam:8", 12.8284271247, 12.8284271247, 15},
+    {"E primitive_2/side/seam:9", 10, 14, 15},
     {"F primitive_1/back", 10, 20, 5},
     {"F primitive_1/bottom", 10, 10, 0},
     {"F primitive_1/front", 10, 0, 5},
     {"F primitive_1/left", 0, 10, 5},
     {"F primitive_1/right", 20, 10, 5},
-    {"F primitive_1/top/piece:0", 15.2754430963, 9.85638894307, 10},
-    {"F primitive_1/top/piece:1", 5.61111111111, 10.4038127306, 10},
-    {"F primitive_2/side/facet:0", 13.4142135624, 11.4142135624, 15},
-    {"F primitive_2/side/facet:1", 11.4142135624, 13.4142135624, 15},
-    {"F primitive_2/side/facet:2", 8.58578643763, 13.4142135624, 15},
-    {"F primitive_2/side/facet:3", 6.58578643763, 11.4142135624, 15},
-    {"F primitive_2/side/facet:4", 6.58578643763, 8.58578643763, 15},
-    {"F primitive_2/side/facet:5", 8.58578643763, 6.58578643763, 15},
-    {"F primitive_2/side/facet:6", 11.4142135624, 6.58578643763, 15},
-    {"F primitive_2/side/facet:7", 13.4142135624, 8.58578643763, 15},
+    {"F primitive_1/top", 10, 10, 10},
+    {"F primitive_2/side/facet:10", 8.58578643763, 13.4142135624, 15},
+    {"F primitive_2/side/facet:11", 6.58578643763, 11.4142135624, 15},
+    {"F primitive_2/side/facet:12", 6.58578643763, 8.58578643763, 15},
+    {"F primitive_2/side/facet:13", 8.58578643763, 6.58578643763, 15},
+    {"F primitive_2/side/facet:14", 11.4142135624, 6.58578643763, 15},
+    {"F primitive_2/side/facet:15", 13.4142135624, 8.58578643763, 15},
+    {"F primitive_2/side/facet:8", 13.4142135624, 11.4142135624, 15},
+    {"F primitive_2/side/facet:9", 11.4142135624, 13.4142135624, 15},
     {"F primitive_2/top", 10, 10, 20},
 };
-// cut: 18 faces, 50 edges, 5025.44155877.
+// cut: 16 faces, 42 edges, 5025.44155877.
 const Place kCut[] = {
-    {"E edge:extrude_1/side:{0}|primitive_1/bottom/piece:0", 14, 7, 0},
-    {"E edge:extrude_1/side:{0}|primitive_1/top/piece:1", 14, 7, 10},
-    {"E edge:extrude_1/side:{1}|primitive_1/bottom/piece:0/chord:0", 21.0606601718, 7.43933982822, 0},
-    {"E edge:extrude_1/side:{1}|primitive_1/bottom/piece:0/chord:1", 22.5606601718, 8.93933982822, 0},
-    {"E edge:extrude_1/side:{1}|primitive_1/bottom/piece:1/chord:0", 22.5606601718, 11.0606601718, 0},
-    {"E edge:extrude_1/side:{1}|primitive_1/bottom/piece:1/chord:1", 21.0606601718, 12.5606601718, 0},
-    {"E edge:extrude_1/side:{1}|primitive_1/top/piece:0/chord:0", 22.5606601718, 11.0606601718, 10},
-    {"E edge:extrude_1/side:{1}|primitive_1/top/piece:0/chord:1", 21.0606601718, 12.5606601718, 10},
-    {"E edge:extrude_1/side:{1}|primitive_1/top/piece:1/chord:0", 21.0606601718, 7.43933982822, 10},
-    {"E edge:extrude_1/side:{1}|primitive_1/top/piece:1/chord:1", 22.5606601718, 8.93933982822, 10},
-    {"E edge:extrude_1/side:{2}|primitive_1/bottom/piece:1", 14, 13, 0},
-    {"E edge:extrude_1/side:{2}|primitive_1/top/piece:0", 14, 13, 10},
-    {"E edge:extrude_1/side:{3}|primitive_1/bottom/piece:0/chord:0", 5.43933982822, 8.93933982822, 0},
-    {"E edge:extrude_1/side:{3}|primitive_1/bottom/piece:0/chord:1", 6.93933982822, 7.43933982822, 0},
-    {"E edge:extrude_1/side:{3}|primitive_1/bottom/piece:1/chord:0", 6.93933982822, 12.5606601718, 0},
-    {"E edge:extrude_1/side:{3}|primitive_1/bottom/piece:1/chord:1", 5.43933982822, 11.0606601718, 0},
-    {"E edge:extrude_1/side:{3}|primitive_1/top/piece:0/chord:0", 6.93933982822, 12.5606601718, 10},
-    {"E edge:extrude_1/side:{3}|primitive_1/top/piece:0/chord:1", 5.43933982822, 11.0606601718, 10},
-    {"E edge:extrude_1/side:{3}|primitive_1/top/piece:1/chord:0", 5.43933982822, 8.93933982822, 10},
-    {"E edge:extrude_1/side:{3}|primitive_1/top/piece:1/chord:1", 6.93933982822, 7.43933982822, 10},
+    {"E edge:extrude_1/side:{0}|primitive_1/bottom", 14, 7, 0},
+    {"E edge:extrude_1/side:{0}|primitive_1/top", 14, 7, 10},
+    {"E edge:extrude_1/side:{1}|primitive_1/bottom/chord:0", 21.0606601718, 7.43933982822, 0},
+    {"E edge:extrude_1/side:{1}|primitive_1/bottom/chord:1", 22.5606601718, 8.93933982822, 0},
+    {"E edge:extrude_1/side:{1}|primitive_1/bottom/chord:2", 22.5606601718, 11.0606601718, 0},
+    {"E edge:extrude_1/side:{1}|primitive_1/bottom/chord:3", 21.0606601718, 12.5606601718, 0},
+    {"E edge:extrude_1/side:{1}|primitive_1/top/chord:0", 21.0606601718, 7.43933982822, 10},
+    {"E edge:extrude_1/side:{1}|primitive_1/top/chord:1", 22.5606601718, 8.93933982822, 10},
+    {"E edge:extrude_1/side:{1}|primitive_1/top/chord:2", 22.5606601718, 11.0606601718, 10},
+    {"E edge:extrude_1/side:{1}|primitive_1/top/chord:3", 21.0606601718, 12.5606601718, 10},
+    {"E edge:extrude_1/side:{2}|primitive_1/bottom", 14, 13, 0},
+    {"E edge:extrude_1/side:{2}|primitive_1/top", 14, 13, 10},
+    {"E edge:extrude_1/side:{3}|primitive_1/bottom/chord:0", 6.93933982822, 12.5606601718, 0},
+    {"E edge:extrude_1/side:{3}|primitive_1/bottom/chord:1", 5.43933982822, 11.0606601718, 0},
+    {"E edge:extrude_1/side:{3}|primitive_1/bottom/chord:2", 5.43933982822, 8.93933982822, 0},
+    {"E edge:extrude_1/side:{3}|primitive_1/bottom/chord:3", 6.93933982822, 7.43933982822, 0},
+    {"E edge:extrude_1/side:{3}|primitive_1/top/chord:0", 6.93933982822, 12.5606601718, 10},
+    {"E edge:extrude_1/side:{3}|primitive_1/top/chord:1", 5.43933982822, 11.0606601718, 10},
+    {"E edge:extrude_1/side:{3}|primitive_1/top/chord:2", 5.43933982822, 8.93933982822, 10},
+    {"E edge:extrude_1/side:{3}|primitive_1/top/chord:3", 6.93933982822, 7.43933982822, 10},
     {"E extrude_1/edge:side:{0}|side:{1}", 20, 7, 5},
     {"E extrude_1/edge:side:{0}|side:{3}", 8, 7, 5},
     {"E extrude_1/edge:side:{1}|side:{2}", 20, 13, 5},
@@ -144,26 +151,18 @@ const Place kCut[] = {
     {"E extrude_1/side:{3}/seam:0", 5.87867965644, 12.1213203436, 5},
     {"E extrude_1/side:{3}/seam:1", 5, 10, 5},
     {"E extrude_1/side:{3}/seam:2", 5.87867965644, 7.87867965644, 5},
-    {"E primitive_1/edge:back|bottom/piece:1", 15, 20, 0},
+    {"E primitive_1/edge:back|bottom", 15, 20, 0},
     {"E primitive_1/edge:back|left", 0, 20, 5},
     {"E primitive_1/edge:back|right", 30, 20, 5},
-    {"E primitive_1/edge:back|top/piece:0", 15, 20, 10},
-    {"E primitive_1/edge:bottom/piece:0|bottom/piece:1/chord:0", 2.5, 10, 0},
-    {"E primitive_1/edge:bottom/piece:0|bottom/piece:1/chord:1", 26.5, 10, 0},
-    {"E primitive_1/edge:bottom/piece:0|front", 15, 0, 0},
-    {"E primitive_1/edge:bottom/piece:0|left", 0, 5, 0},
-    {"E primitive_1/edge:bottom/piece:0|right", 30, 5, 0},
-    {"E primitive_1/edge:bottom/piece:1|left", 0, 15, 0},
-    {"E primitive_1/edge:bottom/piece:1|right", 30, 15, 0},
+    {"E primitive_1/edge:back|top", 15, 20, 10},
+    {"E primitive_1/edge:bottom|front", 15, 0, 0},
+    {"E primitive_1/edge:bottom|left", 0, 10, 0},
+    {"E primitive_1/edge:bottom|right", 30, 10, 0},
     {"E primitive_1/edge:front|left", 0, 0, 5},
     {"E primitive_1/edge:front|right", 30, 0, 5},
-    {"E primitive_1/edge:front|top/piece:1", 15, 0, 10},
-    {"E primitive_1/edge:left|top/piece:0", 0, 15, 10},
-    {"E primitive_1/edge:left|top/piece:1", 0, 5, 10},
-    {"E primitive_1/edge:right|top/piece:0", 30, 15, 10},
-    {"E primitive_1/edge:right|top/piece:1", 30, 5, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:0", 2.5, 10, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:1", 26.5, 10, 10},
+    {"E primitive_1/edge:front|top", 15, 0, 10},
+    {"E primitive_1/edge:left|top", 0, 10, 10},
+    {"E primitive_1/edge:right|top", 30, 10, 10},
     {"F extrude_1/side:{0}", 14, 7, 5},
     {"F extrude_1/side:{1}/facet:0", 21.0606601718, 7.43933982822, 5},
     {"F extrude_1/side:{1}/facet:1", 22.5606601718, 8.93933982822, 5},
@@ -175,13 +174,11 @@ const Place kCut[] = {
     {"F extrude_1/side:{3}/facet:2", 5.43933982822, 8.93933982822, 5},
     {"F extrude_1/side:{3}/facet:3", 6.93933982822, 7.43933982822, 5},
     {"F primitive_1/back", 15, 20, 5},
-    {"F primitive_1/bottom/piece:0", 14.9542283553, 4.56, 0},
-    {"F primitive_1/bottom/piece:1", 15.3340669579, 14.3278688525, 0},
+    {"F primitive_1/bottom", 15, 10, 0},
     {"F primitive_1/front", 15, 0, 5},
     {"F primitive_1/left", 0, 10, 5},
     {"F primitive_1/right", 30, 10, 5},
-    {"F primitive_1/top/piece:0", 15.3340669579, 14.3278688525, 10},
-    {"F primitive_1/top/piece:1", 14.9542283553, 4.56, 10},
+    {"F primitive_1/top", 15, 10, 10},
 };
 // shell: 20 faces, 50 edges, 299.813275223.
 const Place kShell[] = {
@@ -256,203 +253,181 @@ const Place kShell[] = {
     {"F shell_1/inner:primitive_1/side/facet:6", 1.41421356237, -3.41421356237, 5.5},
     {"F shell_1/inner:primitive_1/side/facet:7", 3.41421356237, -1.41421356237, 5.5},
 };
-// pattern: 32 faces, 96 edges, 7660.58874503.
+// pattern: 30 faces, 84 edges, 7660.58874503.
 const Place kPattern[] = {
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/piece:0/chord:0", 19.7071067812, 9.29289321881, 0},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/piece:0/chord:1", 18.7071067812, 8.29289321881, 0},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/piece:0/chord:2", 17.2928932188, 8.29289321881, 0},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/piece:0/chord:3", 16.2928932188, 9.29289321881, 0},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/piece:1/chord:0", 16.2928932188, 10.7071067812, 0},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/piece:1/chord:1", 17.2928932188, 11.7071067812, 0},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/piece:1/chord:2", 18.7071067812, 11.7071067812, 0},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/piece:1/chord:3", 19.7071067812, 10.7071067812, 0},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/piece:0/chord:0", 16.2928932188, 10.7071067812, 10},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/piece:0/chord:1", 17.2928932188, 11.7071067812, 10},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/piece:0/chord:2", 18.7071067812, 11.7071067812, 10},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/piece:0/chord:3", 19.7071067812, 10.7071067812, 10},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/piece:1/chord:0", 19.7071067812, 9.29289321881, 10},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/piece:1/chord:1", 18.7071067812, 8.29289321881, 10},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/piece:1/chord:2", 17.2928932188, 8.29289321881, 10},
-    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/piece:1/chord:3", 16.2928932188, 9.29289321881, 10},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/piece:0/chord:0", 29.7071067812, 9.29289321881, 0},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/piece:0/chord:1", 28.7071067812, 8.29289321881, 0},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/piece:0/chord:2", 27.2928932188, 8.29289321881, 0},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/piece:0/chord:3", 26.2928932188, 9.29289321881, 0},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/piece:1/chord:0", 26.2928932188, 10.7071067812, 0},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/piece:1/chord:1", 27.2928932188, 11.7071067812, 0},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/piece:1/chord:2", 28.7071067812, 11.7071067812, 0},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/piece:1/chord:3", 29.7071067812, 10.7071067812, 0},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/piece:0/chord:0", 26.2928932188, 10.7071067812, 10},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/piece:0/chord:1", 27.2928932188, 11.7071067812, 10},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/piece:0/chord:2", 28.7071067812, 11.7071067812, 10},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/piece:0/chord:3", 29.7071067812, 10.7071067812, 10},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/piece:1/chord:0", 29.7071067812, 9.29289321881, 10},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/piece:1/chord:1", 28.7071067812, 8.29289321881, 10},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/piece:1/chord:2", 27.2928932188, 8.29289321881, 10},
-    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/piece:1/chord:3", 26.2928932188, 9.29289321881, 10},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:0/chord:0", 9.70710678119, 9.29289321881, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:0/chord:1", 8.70710678119, 8.29289321881, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:0/chord:2", 7.29289321881, 8.29289321881, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:0/chord:3", 6.29289321881, 9.29289321881, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:1/chord:0", 6.29289321881, 10.7071067812, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:1/chord:1", 7.29289321881, 11.7071067812, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:1/chord:2", 8.70710678119, 11.7071067812, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:1/chord:3", 9.70710678119, 10.7071067812, 0},
-    {"E edge:hole_1/wall|primitive_1/top/piece:0/chord:0", 6.29289321881, 10.7071067812, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:0/chord:1", 7.29289321881, 11.7071067812, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:0/chord:2", 8.70710678119, 11.7071067812, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:0/chord:3", 9.70710678119, 10.7071067812, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:1/chord:0", 9.70710678119, 9.29289321881, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:1/chord:1", 8.70710678119, 8.29289321881, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:1/chord:2", 7.29289321881, 8.29289321881, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:1/chord:3", 6.29289321881, 9.29289321881, 10},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/chord:0", 19.7071067812, 9.29289321881, 0},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/chord:1", 18.7071067812, 8.29289321881, 0},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/chord:2", 17.2928932188, 8.29289321881, 0},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/chord:3", 16.2928932188, 9.29289321881, 0},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/chord:4", 16.2928932188, 10.7071067812, 0},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/chord:5", 17.2928932188, 11.7071067812, 0},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/chord:6", 18.7071067812, 11.7071067812, 0},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/bottom/chord:7", 19.7071067812, 10.7071067812, 0},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/chord:0", 19.7071067812, 10.7071067812, 10},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/chord:1", 18.7071067812, 11.7071067812, 10},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/chord:2", 17.2928932188, 11.7071067812, 10},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/chord:3", 16.2928932188, 10.7071067812, 10},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/chord:4", 16.2928932188, 9.29289321881, 10},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/chord:5", 17.2928932188, 8.29289321881, 10},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/chord:6", 18.7071067812, 8.29289321881, 10},
+    {"E edge:hole_1/wall/pattern_1:1|primitive_1/top/chord:7", 19.7071067812, 9.29289321881, 10},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/chord:0", 29.7071067812, 9.29289321881, 0},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/chord:1", 28.7071067812, 8.29289321881, 0},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/chord:2", 27.2928932188, 8.29289321881, 0},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/chord:3", 26.2928932188, 9.29289321881, 0},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/chord:4", 26.2928932188, 10.7071067812, 0},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/chord:5", 27.2928932188, 11.7071067812, 0},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/chord:6", 28.7071067812, 11.7071067812, 0},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/bottom/chord:7", 29.7071067812, 10.7071067812, 0},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/chord:0", 29.7071067812, 10.7071067812, 10},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/chord:1", 28.7071067812, 11.7071067812, 10},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/chord:2", 27.2928932188, 11.7071067812, 10},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/chord:3", 26.2928932188, 10.7071067812, 10},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/chord:4", 26.2928932188, 9.29289321881, 10},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/chord:5", 27.2928932188, 8.29289321881, 10},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/chord:6", 28.7071067812, 8.29289321881, 10},
+    {"E edge:hole_1/wall/pattern_1:2|primitive_1/top/chord:7", 29.7071067812, 9.29289321881, 10},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:0", 9.70710678119, 9.29289321881, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:1", 8.70710678119, 8.29289321881, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:2", 7.29289321881, 8.29289321881, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:3", 6.29289321881, 9.29289321881, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:4", 6.29289321881, 10.7071067812, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:5", 7.29289321881, 11.7071067812, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:6", 8.70710678119, 11.7071067812, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:7", 9.70710678119, 10.7071067812, 0},
+    {"E edge:hole_1/wall|primitive_1/top/chord:0", 9.70710678119, 10.7071067812, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:1", 8.70710678119, 11.7071067812, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:2", 7.29289321881, 11.7071067812, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:3", 6.29289321881, 10.7071067812, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:4", 6.29289321881, 9.29289321881, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:5", 7.29289321881, 8.29289321881, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:6", 8.70710678119, 8.29289321881, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:7", 9.70710678119, 9.29289321881, 10},
     {"E hole_1/wall/pattern_1:1/seam:0", 20, 10, 5},
-    {"E hole_1/wall/pattern_1:1/seam:1", 19.4142135624, 8.58578643763, 5},
-    {"E hole_1/wall/pattern_1:1/seam:2", 18, 8, 5},
-    {"E hole_1/wall/pattern_1:1/seam:3", 16.5857864376, 8.58578643763, 5},
-    {"E hole_1/wall/pattern_1:1/seam:4", 16, 10, 5},
-    {"E hole_1/wall/pattern_1:1/seam:5", 16.5857864376, 11.4142135624, 5},
-    {"E hole_1/wall/pattern_1:1/seam:6", 18, 12, 5},
-    {"E hole_1/wall/pattern_1:1/seam:7", 19.4142135624, 11.4142135624, 5},
     {"E hole_1/wall/pattern_1:2/seam:0", 30, 10, 5},
-    {"E hole_1/wall/pattern_1:2/seam:1", 29.4142135624, 8.58578643763, 5},
-    {"E hole_1/wall/pattern_1:2/seam:2", 28, 8, 5},
-    {"E hole_1/wall/pattern_1:2/seam:3", 26.5857864376, 8.58578643763, 5},
-    {"E hole_1/wall/pattern_1:2/seam:4", 26, 10, 5},
-    {"E hole_1/wall/pattern_1:2/seam:5", 26.5857864376, 11.4142135624, 5},
-    {"E hole_1/wall/pattern_1:2/seam:6", 28, 12, 5},
-    {"E hole_1/wall/pattern_1:2/seam:7", 29.4142135624, 11.4142135624, 5},
     {"E hole_1/wall/seam:0", 10, 10, 5},
-    {"E hole_1/wall/seam:1", 9.41421356237, 8.58578643763, 5},
-    {"E hole_1/wall/seam:2", 8, 8, 5},
-    {"E hole_1/wall/seam:3", 6.58578643763, 8.58578643763, 5},
-    {"E hole_1/wall/seam:4", 6, 10, 5},
-    {"E hole_1/wall/seam:5", 6.58578643763, 11.4142135624, 5},
-    {"E hole_1/wall/seam:6", 8, 12, 5},
-    {"E hole_1/wall/seam:7", 9.41421356237, 11.4142135624, 5},
-    {"E primitive_1/edge:back|bottom/piece:1", 20, 20, 0},
+    {"E hole_1/wall/seam:10", 6.58578643763, 8.58578643763, 5},
+    {"E hole_1/wall/seam:10/pattern_1:1", 16.5857864376, 8.58578643763, 5},
+    {"E hole_1/wall/seam:10/pattern_1:2", 26.5857864376, 8.58578643763, 5},
+    {"E hole_1/wall/seam:11", 6, 10, 5},
+    {"E hole_1/wall/seam:11/pattern_1:1", 16, 10, 5},
+    {"E hole_1/wall/seam:11/pattern_1:2", 26, 10, 5},
+    {"E hole_1/wall/seam:12", 6.58578643763, 11.4142135624, 5},
+    {"E hole_1/wall/seam:12/pattern_1:1", 16.5857864376, 11.4142135624, 5},
+    {"E hole_1/wall/seam:12/pattern_1:2", 26.5857864376, 11.4142135624, 5},
+    {"E hole_1/wall/seam:13", 8, 12, 5},
+    {"E hole_1/wall/seam:13/pattern_1:1", 18, 12, 5},
+    {"E hole_1/wall/seam:13/pattern_1:2", 28, 12, 5},
+    {"E hole_1/wall/seam:14", 9.41421356237, 11.4142135624, 5},
+    {"E hole_1/wall/seam:14/pattern_1:1", 19.4142135624, 11.4142135624, 5},
+    {"E hole_1/wall/seam:14/pattern_1:2", 29.4142135624, 11.4142135624, 5},
+    {"E hole_1/wall/seam:8", 9.41421356237, 8.58578643763, 5},
+    {"E hole_1/wall/seam:8/pattern_1:1", 19.4142135624, 8.58578643763, 5},
+    {"E hole_1/wall/seam:8/pattern_1:2", 29.4142135624, 8.58578643763, 5},
+    {"E hole_1/wall/seam:9", 8, 8, 5},
+    {"E hole_1/wall/seam:9/pattern_1:1", 18, 8, 5},
+    {"E hole_1/wall/seam:9/pattern_1:2", 28, 8, 5},
+    {"E primitive_1/edge:back|bottom", 20, 20, 0},
     {"E primitive_1/edge:back|left", 0, 20, 5},
     {"E primitive_1/edge:back|right", 40, 20, 5},
-    {"E primitive_1/edge:back|top/piece:0", 20, 20, 10},
-    {"E primitive_1/edge:bottom/piece:0|bottom/piece:1/chord:0", 35, 10, 0},
-    {"E primitive_1/edge:bottom/piece:0|bottom/piece:1/chord:1", 3, 10, 0},
-    {"E primitive_1/edge:bottom/piece:0|bottom/piece:1/chord:2", 13, 10, 0},
-    {"E primitive_1/edge:bottom/piece:0|bottom/piece:1/chord:3", 23, 10, 0},
-    {"E primitive_1/edge:bottom/piece:0|front", 20, 0, 0},
-    {"E primitive_1/edge:bottom/piece:0|left", 0, 5, 0},
-    {"E primitive_1/edge:bottom/piece:0|right", 40, 5, 0},
-    {"E primitive_1/edge:bottom/piece:1|left", 0, 15, 0},
-    {"E primitive_1/edge:bottom/piece:1|right", 40, 15, 0},
+    {"E primitive_1/edge:back|top", 20, 20, 10},
+    {"E primitive_1/edge:bottom|front", 20, 0, 0},
+    {"E primitive_1/edge:bottom|left", 0, 10, 0},
+    {"E primitive_1/edge:bottom|right", 40, 10, 0},
     {"E primitive_1/edge:front|left", 0, 0, 5},
     {"E primitive_1/edge:front|right", 40, 0, 5},
-    {"E primitive_1/edge:front|top/piece:1", 20, 0, 10},
-    {"E primitive_1/edge:left|top/piece:0", 0, 15, 10},
-    {"E primitive_1/edge:left|top/piece:1", 0, 5, 10},
-    {"E primitive_1/edge:right|top/piece:0", 40, 15, 10},
-    {"E primitive_1/edge:right|top/piece:1", 40, 5, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:0", 35, 10, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:1", 3, 10, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:2", 13, 10, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:3", 23, 10, 10},
-    {"F hole_1/wall/facet:0", 9.70710678119, 9.29289321881, 5},
-    {"F hole_1/wall/facet:0/pattern_1:1", 19.7071067812, 9.29289321881, 5},
-    {"F hole_1/wall/facet:0/pattern_1:2", 29.7071067812, 9.29289321881, 5},
-    {"F hole_1/wall/facet:1", 8.70710678119, 8.29289321881, 5},
-    {"F hole_1/wall/facet:1/pattern_1:1", 18.7071067812, 8.29289321881, 5},
-    {"F hole_1/wall/facet:1/pattern_1:2", 28.7071067812, 8.29289321881, 5},
-    {"F hole_1/wall/facet:2", 7.29289321881, 8.29289321881, 5},
-    {"F hole_1/wall/facet:2/pattern_1:1", 17.2928932188, 8.29289321881, 5},
-    {"F hole_1/wall/facet:2/pattern_1:2", 27.2928932188, 8.29289321881, 5},
-    {"F hole_1/wall/facet:3", 6.29289321881, 9.29289321881, 5},
-    {"F hole_1/wall/facet:3/pattern_1:1", 16.2928932188, 9.29289321881, 5},
-    {"F hole_1/wall/facet:3/pattern_1:2", 26.2928932188, 9.29289321881, 5},
-    {"F hole_1/wall/facet:4", 6.29289321881, 10.7071067812, 5},
-    {"F hole_1/wall/facet:4/pattern_1:1", 16.2928932188, 10.7071067812, 5},
-    {"F hole_1/wall/facet:4/pattern_1:2", 26.2928932188, 10.7071067812, 5},
-    {"F hole_1/wall/facet:5", 7.29289321881, 11.7071067812, 5},
-    {"F hole_1/wall/facet:5/pattern_1:1", 17.2928932188, 11.7071067812, 5},
-    {"F hole_1/wall/facet:5/pattern_1:2", 27.2928932188, 11.7071067812, 5},
-    {"F hole_1/wall/facet:6", 8.70710678119, 11.7071067812, 5},
-    {"F hole_1/wall/facet:6/pattern_1:1", 18.7071067812, 11.7071067812, 5},
-    {"F hole_1/wall/facet:6/pattern_1:2", 28.7071067812, 11.7071067812, 5},
-    {"F hole_1/wall/facet:7", 9.70710678119, 10.7071067812, 5},
-    {"F hole_1/wall/facet:7/pattern_1:1", 19.7071067812, 10.7071067812, 5},
-    {"F hole_1/wall/facet:7/pattern_1:2", 29.7071067812, 10.7071067812, 5},
+    {"E primitive_1/edge:front|top", 20, 0, 10},
+    {"E primitive_1/edge:left|top", 0, 10, 10},
+    {"E primitive_1/edge:right|top", 40, 10, 10},
+    {"F hole_1/wall/facet:10", 7.29289321881, 8.29289321881, 5},
+    {"F hole_1/wall/facet:10/pattern_1:1", 17.2928932188, 8.29289321881, 5},
+    {"F hole_1/wall/facet:10/pattern_1:2", 27.2928932188, 8.29289321881, 5},
+    {"F hole_1/wall/facet:11", 6.29289321881, 9.29289321881, 5},
+    {"F hole_1/wall/facet:11/pattern_1:1", 16.2928932188, 9.29289321881, 5},
+    {"F hole_1/wall/facet:11/pattern_1:2", 26.2928932188, 9.29289321881, 5},
+    {"F hole_1/wall/facet:12", 6.29289321881, 10.7071067812, 5},
+    {"F hole_1/wall/facet:12/pattern_1:1", 16.2928932188, 10.7071067812, 5},
+    {"F hole_1/wall/facet:12/pattern_1:2", 26.2928932188, 10.7071067812, 5},
+    {"F hole_1/wall/facet:13", 7.29289321881, 11.7071067812, 5},
+    {"F hole_1/wall/facet:13/pattern_1:1", 17.2928932188, 11.7071067812, 5},
+    {"F hole_1/wall/facet:13/pattern_1:2", 27.2928932188, 11.7071067812, 5},
+    {"F hole_1/wall/facet:14", 8.70710678119, 11.7071067812, 5},
+    {"F hole_1/wall/facet:14/pattern_1:1", 18.7071067812, 11.7071067812, 5},
+    {"F hole_1/wall/facet:14/pattern_1:2", 28.7071067812, 11.7071067812, 5},
+    {"F hole_1/wall/facet:15", 9.70710678119, 10.7071067812, 5},
+    {"F hole_1/wall/facet:15/pattern_1:1", 19.7071067812, 10.7071067812, 5},
+    {"F hole_1/wall/facet:15/pattern_1:2", 29.7071067812, 10.7071067812, 5},
+    {"F hole_1/wall/facet:8", 9.70710678119, 9.29289321881, 5},
+    {"F hole_1/wall/facet:8/pattern_1:1", 19.7071067812, 9.29289321881, 5},
+    {"F hole_1/wall/facet:8/pattern_1:2", 29.7071067812, 9.29289321881, 5},
+    {"F hole_1/wall/facet:9", 8.70710678119, 8.29289321881, 5},
+    {"F hole_1/wall/facet:9/pattern_1:1", 18.7071067812, 8.29289321881, 5},
+    {"F hole_1/wall/facet:9/pattern_1:2", 28.7071067812, 8.29289321881, 5},
     {"F primitive_1/back", 20, 20, 5},
-    {"F primitive_1/bottom/piece:0", 19.7441543013, 5.67221375624, 0},
-    {"F primitive_1/bottom/piece:1", 20.4053631851, 14.9280584128, 0},
+    {"F primitive_1/bottom", 20, 10, 0},
     {"F primitive_1/front", 20, 0, 5},
     {"F primitive_1/left", 0, 10, 5},
     {"F primitive_1/right", 40, 10, 5},
-    {"F primitive_1/top/piece:0", 19.7441543013, 14.3277862438, 10},
-    {"F primitive_1/top/piece:1", 20.4053631851, 5.07194158716, 10},
+    {"F primitive_1/top", 20, 10, 10},
 };
-// extrude: 22 faces, 60 edges, 1586.08030253.
+// extrude: 20 faces, 54 edges, 1586.08030253.
 const Place kExtrude[] = {
-    {"E edge:extrude_1/cap_bottom/piece:0|hole_1/wall/chord:0", 6.53033008589, 2.28033008589, 0},
-    {"E edge:extrude_1/cap_bottom/piece:0|hole_1/wall/chord:1", 5.46966991411, 2.28033008589, 0},
-    {"E edge:extrude_1/cap_bottom/piece:0|hole_1/wall/chord:2", 4.71966991411, 1.53033008589, 0},
-    {"E edge:extrude_1/cap_bottom/piece:0|hole_1/wall/chord:3", 4.71966991411, 0.46966991411, 0},
-    {"E edge:extrude_1/cap_bottom/piece:1|hole_1/wall/chord:0", 5.46966991411, -0.28033008589, 0},
-    {"E edge:extrude_1/cap_bottom/piece:1|hole_1/wall/chord:1", 6.53033008589, -0.28033008589, 0},
-    {"E edge:extrude_1/cap_bottom/piece:1|hole_1/wall/chord:2", 7.28033008589, 0.46966991411, 0},
-    {"E edge:extrude_1/cap_bottom/piece:1|hole_1/wall/chord:3", 7.28033008589, 1.53033008589, 0},
-    {"E edge:extrude_1/cap_top/piece:0|hole_1/wall/chord:0", 4.71966991411, 0.46966991411, 6},
-    {"E edge:extrude_1/cap_top/piece:0|hole_1/wall/chord:1", 4.71966991411, 1.53033008589, 6},
-    {"E edge:extrude_1/cap_top/piece:0|hole_1/wall/chord:2", 5.46966991411, 2.28033008589, 6},
-    {"E edge:extrude_1/cap_top/piece:0|hole_1/wall/chord:3", 6.53033008589, 2.28033008589, 6},
-    {"E edge:extrude_1/cap_top/piece:1|hole_1/wall/chord:0", 7.28033008589, 1.53033008589, 6},
-    {"E edge:extrude_1/cap_top/piece:1|hole_1/wall/chord:1", 7.28033008589, 0.46966991411, 6},
-    {"E edge:extrude_1/cap_top/piece:1|hole_1/wall/chord:2", 6.53033008589, -0.28033008589, 6},
-    {"E edge:extrude_1/cap_top/piece:1|hole_1/wall/chord:3", 5.46966991411, -0.28033008589, 6},
-    {"E extrude_1/edge:cap_bottom/piece:0|cap_bottom/piece:1/chord:0", 8.53033008589, 3.53033008589, 0},
-    {"E extrude_1/edge:cap_bottom/piece:0|cap_bottom/piece:1/chord:1", 2.46966991411, -2.53033008589, 0},
-    {"E extrude_1/edge:cap_bottom/piece:0|side:{2}", 5, 5, 0},
-    {"E extrude_1/edge:cap_bottom/piece:0|side:{3}/chord:0", -1.76776695297, -4.26776695297, 0},
-    {"E extrude_1/edge:cap_bottom/piece:0|side:{3}/chord:1", -4.26776695297, -1.76776695297, 0},
-    {"E extrude_1/edge:cap_bottom/piece:0|side:{3}/chord:2", -4.26776695297, 1.76776695297, 0},
-    {"E extrude_1/edge:cap_bottom/piece:0|side:{3}/chord:3", -1.76776695297, 4.26776695297, 0},
-    {"E extrude_1/edge:cap_bottom/piece:1|side:{0}", 10, -5, 0},
-    {"E extrude_1/edge:cap_bottom/piece:1|side:{1}/chord:0", 21.767766953, 4.26776695297, 0},
-    {"E extrude_1/edge:cap_bottom/piece:1|side:{1}/chord:1", 24.267766953, 1.76776695297, 0},
-    {"E extrude_1/edge:cap_bottom/piece:1|side:{1}/chord:2", 24.267766953, -1.76776695297, 0},
-    {"E extrude_1/edge:cap_bottom/piece:1|side:{1}/chord:3", 21.767766953, -4.26776695297, 0},
-    {"E extrude_1/edge:cap_bottom/piece:1|side:{2}", 15, 5, 0},
-    {"E extrude_1/edge:cap_top/piece:0|cap_top/piece:1/chord:0", 2.46966991411, -2.53033008589, 6},
-    {"E extrude_1/edge:cap_top/piece:0|cap_top/piece:1/chord:1", 8.53033008589, 3.53033008589, 6},
-    {"E extrude_1/edge:cap_top/piece:0|side:{2}", 5, 5, 6},
-    {"E extrude_1/edge:cap_top/piece:0|side:{3}/chord:0", -1.76776695297, 4.26776695297, 6},
-    {"E extrude_1/edge:cap_top/piece:0|side:{3}/chord:1", -4.26776695297, 1.76776695297, 6},
-    {"E extrude_1/edge:cap_top/piece:0|side:{3}/chord:2", -4.26776695297, -1.76776695297, 6},
-    {"E extrude_1/edge:cap_top/piece:0|side:{3}/chord:3", -1.76776695297, -4.26776695297, 6},
-    {"E extrude_1/edge:cap_top/piece:1|side:{0}", 10, -5, 6},
-    {"E extrude_1/edge:cap_top/piece:1|side:{1}/chord:0", 21.767766953, -4.26776695297, 6},
-    {"E extrude_1/edge:cap_top/piece:1|side:{1}/chord:1", 24.267766953, -1.76776695297, 6},
-    {"E extrude_1/edge:cap_top/piece:1|side:{1}/chord:2", 24.267766953, 1.76776695297, 6},
-    {"E extrude_1/edge:cap_top/piece:1|side:{1}/chord:3", 21.767766953, 4.26776695297, 6},
-    {"E extrude_1/edge:cap_top/piece:1|side:{2}", 15, 5, 6},
+    {"E edge:extrude_1/cap_bottom|hole_1/wall/chord:0", 7.28033008589, 1.53033008589, 0},
+    {"E edge:extrude_1/cap_bottom|hole_1/wall/chord:1", 6.53033008589, 2.28033008589, 0},
+    {"E edge:extrude_1/cap_bottom|hole_1/wall/chord:2", 5.46966991411, 2.28033008589, 0},
+    {"E edge:extrude_1/cap_bottom|hole_1/wall/chord:3", 4.71966991411, 1.53033008589, 0},
+    {"E edge:extrude_1/cap_bottom|hole_1/wall/chord:4", 4.71966991411, 0.46966991411, 0},
+    {"E edge:extrude_1/cap_bottom|hole_1/wall/chord:5", 5.46966991411, -0.28033008589, 0},
+    {"E edge:extrude_1/cap_bottom|hole_1/wall/chord:6", 6.53033008589, -0.28033008589, 0},
+    {"E edge:extrude_1/cap_bottom|hole_1/wall/chord:7", 7.28033008589, 0.46966991411, 0},
+    {"E edge:extrude_1/cap_top|hole_1/wall/chord:0", 7.28033008589, 1.53033008589, 6},
+    {"E edge:extrude_1/cap_top|hole_1/wall/chord:1", 6.53033008589, 2.28033008589, 6},
+    {"E edge:extrude_1/cap_top|hole_1/wall/chord:2", 5.46966991411, 2.28033008589, 6},
+    {"E edge:extrude_1/cap_top|hole_1/wall/chord:3", 4.71966991411, 1.53033008589, 6},
+    {"E edge:extrude_1/cap_top|hole_1/wall/chord:4", 4.71966991411, 0.46966991411, 6},
+    {"E edge:extrude_1/cap_top|hole_1/wall/chord:5", 5.46966991411, -0.28033008589, 6},
+    {"E edge:extrude_1/cap_top|hole_1/wall/chord:6", 6.53033008589, -0.28033008589, 6},
+    {"E edge:extrude_1/cap_top|hole_1/wall/chord:7", 7.28033008589, 0.46966991411, 6},
+    {"E extrude_1/edge:cap_bottom|side:{0}", 10, -5, 0},
+    {"E extrude_1/edge:cap_bottom|side:{1}/chord:0", 21.767766953, -4.26776695297, 0},
+    {"E extrude_1/edge:cap_bottom|side:{1}/chord:1", 24.267766953, -1.76776695297, 0},
+    {"E extrude_1/edge:cap_bottom|side:{1}/chord:2", 24.267766953, 1.76776695297, 0},
+    {"E extrude_1/edge:cap_bottom|side:{1}/chord:3", 21.767766953, 4.26776695297, 0},
+    {"E extrude_1/edge:cap_bottom|side:{2}", 10, 5, 0},
+    {"E extrude_1/edge:cap_bottom|side:{3}/chord:0", -1.76776695297, 4.26776695297, 0},
+    {"E extrude_1/edge:cap_bottom|side:{3}/chord:1", -4.26776695297, 1.76776695297, 0},
+    {"E extrude_1/edge:cap_bottom|side:{3}/chord:2", -4.26776695297, -1.76776695297, 0},
+    {"E extrude_1/edge:cap_bottom|side:{3}/chord:3", -1.76776695297, -4.26776695297, 0},
+    {"E extrude_1/edge:cap_top|side:{0}", 10, -5, 6},
+    {"E extrude_1/edge:cap_top|side:{1}/chord:0", 21.767766953, -4.26776695297, 6},
+    {"E extrude_1/edge:cap_top|side:{1}/chord:1", 24.267766953, -1.76776695297, 6},
+    {"E extrude_1/edge:cap_top|side:{1}/chord:2", 24.267766953, 1.76776695297, 6},
+    {"E extrude_1/edge:cap_top|side:{1}/chord:3", 21.767766953, 4.26776695297, 6},
+    {"E extrude_1/edge:cap_top|side:{2}", 10, 5, 6},
+    {"E extrude_1/edge:cap_top|side:{3}/chord:0", -1.76776695297, 4.26776695297, 6},
+    {"E extrude_1/edge:cap_top|side:{3}/chord:1", -4.26776695297, 1.76776695297, 6},
+    {"E extrude_1/edge:cap_top|side:{3}/chord:2", -4.26776695297, -1.76776695297, 6},
+    {"E extrude_1/edge:cap_top|side:{3}/chord:3", -1.76776695297, -4.26776695297, 6},
     {"E extrude_1/edge:side:{0}|side:{1}", 20, -5, 3},
     {"E extrude_1/edge:side:{0}|side:{3}", 0, -5, 3},
     {"E extrude_1/edge:side:{1}|side:{2}", 20, 5, 3},
     {"E extrude_1/edge:side:{2}|side:{3}", 0, 5, 3},
     {"E extrude_1/side:{1}/seam:0", 23.5355339059, -3.53553390593, 3},
-    {"E extrude_1/side:{1}/seam:1", 25, -1.22464679915e-15, 3},
+    {"E extrude_1/side:{1}/seam:1", 25, 0, 3},
     {"E extrude_1/side:{1}/seam:2", 23.5355339059, 3.53553390593, 3},
     {"E extrude_1/side:{3}/seam:0", -3.53553390593, 3.53553390593, 3},
-    {"E extrude_1/side:{3}/seam:1", -5, 6.12323399574e-16, 3},
+    {"E extrude_1/side:{3}/seam:1", -5, 0, 3},
     {"E extrude_1/side:{3}/seam:2", -3.53553390593, -3.53553390593, 3},
     {"E hole_1/wall/seam:0", 7.5, 1, 3},
-    {"E hole_1/wall/seam:1", 7.06066017178, -0.0606601717798, 3},
-    {"E hole_1/wall/seam:2", 6, -0.5, 3},
-    {"E hole_1/wall/seam:3", 4.93933982822, -0.0606601717798, 3},
-    {"E hole_1/wall/seam:4", 4.5, 1, 3},
-    {"E hole_1/wall/seam:5", 4.93933982822, 2.06066017178, 3},
-    {"E hole_1/wall/seam:6", 6, 2.5, 3},
-    {"E hole_1/wall/seam:7", 7.06066017178, 2.06066017178, 3},
-    {"F extrude_1/cap_bottom/piece:0", 1.63473577175, 1.11651359074, 0},
-    {"F extrude_1/cap_bottom/piece:1", 13.8022513515, -0.350248252596, 0},
-    {"F extrude_1/cap_top/piece:0", 1.63473577175, 1.11651359074, 6},
-    {"F extrude_1/cap_top/piece:1", 14.194021791, -0.477856566792, 6},
+    {"E hole_1/wall/seam:10", 4.93933982822, -0.0606601717798, 3},
+    {"E hole_1/wall/seam:11", 4.5, 1, 3},
+    {"E hole_1/wall/seam:12", 4.93933982822, 2.06066017178, 3},
+    {"E hole_1/wall/seam:13", 6, 2.5, 3},
+    {"E hole_1/wall/seam:14", 7.06066017178, 2.06066017178, 3},
+    {"E hole_1/wall/seam:8", 7.06066017178, -0.0606601717798, 3},
+    {"E hole_1/wall/seam:9", 6, -0.5, 3},
+    {"F extrude_1/cap_bottom", 10, 0, 0},
+    {"F extrude_1/cap_top", 10, 0, 6},
     {"F extrude_1/side:{0}", 10, -5, 3},
     {"F extrude_1/side:{1}/facet:0", 21.767766953, -4.26776695297, 3},
     {"F extrude_1/side:{1}/facet:1", 24.267766953, -1.76776695297, 3},
@@ -463,30 +438,30 @@ const Place kExtrude[] = {
     {"F extrude_1/side:{3}/facet:1", -4.26776695297, 1.76776695297, 3},
     {"F extrude_1/side:{3}/facet:2", -4.26776695297, -1.76776695297, 3},
     {"F extrude_1/side:{3}/facet:3", -1.76776695297, -4.26776695297, 3},
-    {"F hole_1/wall/facet:0", 7.28033008589, 0.46966991411, 3},
-    {"F hole_1/wall/facet:1", 6.53033008589, -0.28033008589, 3},
-    {"F hole_1/wall/facet:2", 5.46966991411, -0.28033008589, 3},
-    {"F hole_1/wall/facet:3", 4.71966991411, 0.46966991411, 3},
-    {"F hole_1/wall/facet:4", 4.71966991411, 1.53033008589, 3},
-    {"F hole_1/wall/facet:5", 5.46966991411, 2.28033008589, 3},
-    {"F hole_1/wall/facet:6", 6.53033008589, 2.28033008589, 3},
-    {"F hole_1/wall/facet:7", 7.28033008589, 1.53033008589, 3},
+    {"F hole_1/wall/facet:10", 5.46966991411, -0.28033008589, 3},
+    {"F hole_1/wall/facet:11", 4.71966991411, 0.46966991411, 3},
+    {"F hole_1/wall/facet:12", 4.71966991411, 1.53033008589, 3},
+    {"F hole_1/wall/facet:13", 5.46966991411, 2.28033008589, 3},
+    {"F hole_1/wall/facet:14", 6.53033008589, 2.28033008589, 3},
+    {"F hole_1/wall/facet:15", 7.28033008589, 1.53033008589, 3},
+    {"F hole_1/wall/facet:8", 7.28033008589, 0.46966991411, 3},
+    {"F hole_1/wall/facet:9", 6.53033008589, -0.28033008589, 3},
 };
-// revolve: 36 faces, 85 edges, 209.939901909.
+// revolve: 34 faces, 80 edges, 209.939901909.
 const Place kRevolve[] = {
-    {"E edge:hole_1/wall|revolve_1/revolved:{2}/piece:0/chord:0", 2.9267766953, -0.176776695297, 5},
-    {"E edge:hole_1/wall|revolve_1/revolved:{2}/piece:0/chord:1", 2.6767766953, -0.426776695297, 5},
-    {"E edge:hole_1/wall|revolve_1/revolved:{2}/piece:0/chord:2", 2.3232233047, -0.426776695297, 5},
-    {"E edge:hole_1/wall|revolve_1/revolved:{2}/piece:0/chord:3", 2.0732233047, -0.176776695297, 5},
-    {"E edge:hole_1/wall|revolve_1/revolved:{2}/piece:1/chord:0", 2.0732233047, 0.176776695297, 5},
-    {"E edge:hole_1/wall|revolve_1/revolved:{2}/piece:1/chord:1", 2.3232233047, 0.426776695297, 5},
-    {"E edge:hole_1/wall|revolve_1/revolved:{2}/piece:1/chord:2", 2.6767766953, 0.426776695297, 5},
-    {"E edge:hole_1/wall|revolve_1/revolved:{2}/piece:1/chord:3", 2.9267766953, 0.176776695297, 5},
-    {"E hole_1/bottom/seam:0", 2.75, -5.12188434238e-17, 1.84978484524},
-    {"E hole_1/bottom/seam:1", 2.6767766953, -0.176776695297, 1.84978484524},
+    {"E edge:hole_1/wall|revolve_1/revolved:{2}/chord:0", 2.9267766953, 0.176776695297, 5},
+    {"E edge:hole_1/wall|revolve_1/revolved:{2}/chord:1", 2.6767766953, 0.426776695297, 5},
+    {"E edge:hole_1/wall|revolve_1/revolved:{2}/chord:2", 2.3232233047, 0.426776695297, 5},
+    {"E edge:hole_1/wall|revolve_1/revolved:{2}/chord:3", 2.0732233047, 0.176776695297, 5},
+    {"E edge:hole_1/wall|revolve_1/revolved:{2}/chord:4", 2.0732233047, -0.176776695297, 5},
+    {"E edge:hole_1/wall|revolve_1/revolved:{2}/chord:5", 2.3232233047, -0.426776695297, 5},
+    {"E edge:hole_1/wall|revolve_1/revolved:{2}/chord:6", 2.6767766953, -0.426776695297, 5},
+    {"E edge:hole_1/wall|revolve_1/revolved:{2}/chord:7", 2.9267766953, -0.176776695297, 5},
+    {"E hole_1/bottom/seam:0", 2.6767766953, -0.176776695297, 1.84978484524},
+    {"E hole_1/bottom/seam:1", 2.75, 0, 1.84978484524},
     {"E hole_1/bottom/seam:2", 2.5, -0.25, 1.84978484524},
     {"E hole_1/bottom/seam:3", 2.3232233047, -0.176776695297, 1.84978484524},
-    {"E hole_1/bottom/seam:4", 2.25, -8.18350134025e-17, 1.84978484524},
+    {"E hole_1/bottom/seam:4", 2.25, 0, 1.84978484524},
     {"E hole_1/bottom/seam:5", 2.3232233047, 0.176776695297, 1.84978484524},
     {"E hole_1/bottom/seam:6", 2.5, 0.25, 1.84978484524},
     {"E hole_1/bottom/seam:7", 2.6767766953, 0.176776695297, 1.84978484524},
@@ -498,66 +473,61 @@ const Place kRevolve[] = {
     {"E hole_1/edge:bottom|wall/chord:5", 2.3232233047, 0.426776695297, 2},
     {"E hole_1/edge:bottom|wall/chord:6", 2.6767766953, 0.426776695297, 2},
     {"E hole_1/edge:bottom|wall/chord:7", 2.9267766953, 0.176776695297, 2},
-    {"E hole_1/wall/seam:0", 3, -2.43882596462e-17, 3.5},
-    {"E hole_1/wall/seam:1", 2.85355339059, -0.353553390593, 3.5},
-    {"E hole_1/wall/seam:2", 2.5, -0.5, 3.5},
-    {"E hole_1/wall/seam:3", 2.14644660941, -0.353553390593, 3.5},
-    {"E hole_1/wall/seam:4", 2, -8.56205996036e-17, 3.5},
-    {"E hole_1/wall/seam:5", 2.14644660941, 0.353553390593, 3.5},
-    {"E hole_1/wall/seam:6", 2.5, 0.5, 3.5},
-    {"E hole_1/wall/seam:7", 2.85355339059, 0.353553390593, 3.5},
-    {"E revolve_1/edge:revolved:{0}/piece:0|revolved:{0}/piece:1/chord:0", -4.5924254968e-16, -2.5, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:0|revolved:{0}/piece:1/chord:1", 1.53080849893e-16, 2.5, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:0|revolved:{1}/chord:0", 3.41421356237, -1.41421356237, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:0|revolved:{1}/chord:1", 1.41421356237, -3.41421356237, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:0|revolved:{1}/chord:2", 1.41421356237, 3.41421356237, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:0|revolved:{1}/chord:3", 3.41421356237, 1.41421356237, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:0|revolved:{3}/chord:0", 0.353553390593, -0.853553390593, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:0|revolved:{3}/chord:1", 0.853553390593, -0.353553390593, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:0|revolved:{3}/chord:2", 0.853553390593, 0.353553390593, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:0|revolved:{3}/chord:3", 0.353553390593, 0.853553390593, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:1|revolved:{1}/chord:0", -1.41421356237, -3.41421356237, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:1|revolved:{1}/chord:1", -3.41421356237, -1.41421356237, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:1|revolved:{1}/chord:2", -3.41421356237, 1.41421356237, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:1|revolved:{1}/chord:3", -1.41421356237, 3.41421356237, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:1|revolved:{3}/chord:0", -0.353553390593, 0.853553390593, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:1|revolved:{3}/chord:1", -0.853553390593, 0.353553390593, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:1|revolved:{3}/chord:2", -0.853553390593, -0.353553390593, 0},
-    {"E revolve_1/edge:revolved:{0}/piece:1|revolved:{3}/chord:3", -0.353553390593, -0.853553390593, 0},
-    {"E revolve_1/edge:revolved:{1}|revolved:{2}/piece:0/chord:0", -3.41421356237, -1.41421356237, 5},
-    {"E revolve_1/edge:revolved:{1}|revolved:{2}/piece:0/chord:1", -1.41421356237, -3.41421356237, 5},
-    {"E revolve_1/edge:revolved:{1}|revolved:{2}/piece:0/chord:2", 1.41421356237, -3.41421356237, 5},
-    {"E revolve_1/edge:revolved:{1}|revolved:{2}/piece:0/chord:3", 3.41421356237, -1.41421356237, 5},
-    {"E revolve_1/edge:revolved:{1}|revolved:{2}/piece:1/chord:0", 3.41421356237, 1.41421356237, 5},
-    {"E revolve_1/edge:revolved:{1}|revolved:{2}/piece:1/chord:1", 1.41421356237, 3.41421356237, 5},
-    {"E revolve_1/edge:revolved:{1}|revolved:{2}/piece:1/chord:2", -1.41421356237, 3.41421356237, 5},
-    {"E revolve_1/edge:revolved:{1}|revolved:{2}/piece:1/chord:3", -3.41421356237, 1.41421356237, 5},
-    {"E revolve_1/edge:revolved:{2}/piece:0|revolved:{2}/piece:1/chord:0", 3.5, 0, 5},
-    {"E revolve_1/edge:revolved:{2}/piece:0|revolved:{2}/piece:1/chord:1", 1.5, -3.06161699787e-17, 5},
-    {"E revolve_1/edge:revolved:{2}/piece:0|revolved:{2}/piece:1/chord:2", -2.5, 3.06161699787e-16, 5},
-    {"E revolve_1/edge:revolved:{2}/piece:0|revolved:{3}/chord:0", 0.853553390593, -0.353553390593, 5},
-    {"E revolve_1/edge:revolved:{2}/piece:0|revolved:{3}/chord:1", 0.353553390593, -0.853553390593, 5},
-    {"E revolve_1/edge:revolved:{2}/piece:0|revolved:{3}/chord:2", -0.353553390593, -0.853553390593, 5},
-    {"E revolve_1/edge:revolved:{2}/piece:0|revolved:{3}/chord:3", -0.853553390593, -0.353553390593, 5},
-    {"E revolve_1/edge:revolved:{2}/piece:1|revolved:{3}/chord:0", -0.853553390593, 0.353553390593, 5},
-    {"E revolve_1/edge:revolved:{2}/piece:1|revolved:{3}/chord:1", -0.353553390593, 0.853553390593, 5},
-    {"E revolve_1/edge:revolved:{2}/piece:1|revolved:{3}/chord:2", 0.353553390593, 0.853553390593, 5},
-    {"E revolve_1/edge:revolved:{2}/piece:1|revolved:{3}/chord:3", 0.853553390593, 0.353553390593, 5},
+    {"E hole_1/wall/seam:0", 3, 0, 3.5},
+    {"E hole_1/wall/seam:10", 2.14644660941, -0.353553390593, 3.5},
+    {"E hole_1/wall/seam:11", 2, 0, 3.5},
+    {"E hole_1/wall/seam:12", 2.14644660941, 0.353553390593, 3.5},
+    {"E hole_1/wall/seam:13", 2.5, 0.5, 3.5},
+    {"E hole_1/wall/seam:14", 2.85355339059, 0.353553390593, 3.5},
+    {"E hole_1/wall/seam:8", 2.85355339059, -0.353553390593, 3.5},
+    {"E hole_1/wall/seam:9", 2.5, -0.5, 3.5},
+    {"E revolve_1/edge:revolved:{0}|revolved:{1}/chord:0", 3.41421356237, 1.41421356237, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{1}/chord:1", 1.41421356237, 3.41421356237, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{1}/chord:2", -1.41421356237, 3.41421356237, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{1}/chord:3", -3.41421356237, 1.41421356237, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{1}/chord:4", -3.41421356237, -1.41421356237, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{1}/chord:5", -1.41421356237, -3.41421356237, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{1}/chord:6", 1.41421356237, -3.41421356237, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{1}/chord:7", 3.41421356237, -1.41421356237, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{3}/chord:0", 0.853553390593, 0.353553390593, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{3}/chord:1", 0.353553390593, 0.853553390593, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{3}/chord:2", -0.353553390593, 0.853553390593, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{3}/chord:3", -0.853553390593, 0.353553390593, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{3}/chord:4", -0.853553390593, -0.353553390593, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{3}/chord:5", -0.353553390593, -0.853553390593, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{3}/chord:6", 0.353553390593, -0.853553390593, 0},
+    {"E revolve_1/edge:revolved:{0}|revolved:{3}/chord:7", 0.853553390593, -0.353553390593, 0},
+    {"E revolve_1/edge:revolved:{1}|revolved:{2}/chord:0", 3.41421356237, 1.41421356237, 5},
+    {"E revolve_1/edge:revolved:{1}|revolved:{2}/chord:1", 1.41421356237, 3.41421356237, 5},
+    {"E revolve_1/edge:revolved:{1}|revolved:{2}/chord:2", -1.41421356237, 3.41421356237, 5},
+    {"E revolve_1/edge:revolved:{1}|revolved:{2}/chord:3", -3.41421356237, 1.41421356237, 5},
+    {"E revolve_1/edge:revolved:{1}|revolved:{2}/chord:4", -3.41421356237, -1.41421356237, 5},
+    {"E revolve_1/edge:revolved:{1}|revolved:{2}/chord:5", -1.41421356237, -3.41421356237, 5},
+    {"E revolve_1/edge:revolved:{1}|revolved:{2}/chord:6", 1.41421356237, -3.41421356237, 5},
+    {"E revolve_1/edge:revolved:{1}|revolved:{2}/chord:7", 3.41421356237, -1.41421356237, 5},
+    {"E revolve_1/edge:revolved:{2}|revolved:{3}/chord:0", 0.853553390593, 0.353553390593, 5},
+    {"E revolve_1/edge:revolved:{2}|revolved:{3}/chord:1", 0.353553390593, 0.853553390593, 5},
+    {"E revolve_1/edge:revolved:{2}|revolved:{3}/chord:2", -0.353553390593, 0.853553390593, 5},
+    {"E revolve_1/edge:revolved:{2}|revolved:{3}/chord:3", -0.853553390593, 0.353553390593, 5},
+    {"E revolve_1/edge:revolved:{2}|revolved:{3}/chord:4", -0.853553390593, -0.353553390593, 5},
+    {"E revolve_1/edge:revolved:{2}|revolved:{3}/chord:5", -0.353553390593, -0.853553390593, 5},
+    {"E revolve_1/edge:revolved:{2}|revolved:{3}/chord:6", 0.353553390593, -0.853553390593, 5},
+    {"E revolve_1/edge:revolved:{2}|revolved:{3}/chord:7", 0.853553390593, -0.353553390593, 5},
     {"E revolve_1/revolved:{1}/seam:0", 2.82842712475, 2.82842712475, 2.5},
     {"E revolve_1/revolved:{1}/seam:1", 4, 0, 2.5},
-    {"E revolve_1/revolved:{1}/seam:2", 2.44929359829e-16, 4, 2.5},
+    {"E revolve_1/revolved:{1}/seam:2", 0, 4, 2.5},
     {"E revolve_1/revolved:{1}/seam:3", -2.82842712475, 2.82842712475, 2.5},
-    {"E revolve_1/revolved:{1}/seam:4", -4, 4.89858719659e-16, 2.5},
+    {"E revolve_1/revolved:{1}/seam:4", -4, 0, 2.5},
     {"E revolve_1/revolved:{1}/seam:5", -2.82842712475, -2.82842712475, 2.5},
-    {"E revolve_1/revolved:{1}/seam:6", -7.34788079488e-16, -4, 2.5},
+    {"E revolve_1/revolved:{1}/seam:6", 0, -4, 2.5},
     {"E revolve_1/revolved:{1}/seam:7", 2.82842712475, -2.82842712475, 2.5},
     {"E revolve_1/revolved:{3}/seam:0", 0.707106781187, 0.707106781187, 2.5},
     {"E revolve_1/revolved:{3}/seam:1", 1, 0, 2.5},
-    {"E revolve_1/revolved:{3}/seam:2", 6.12323399574e-17, 1, 2.5},
+    {"E revolve_1/revolved:{3}/seam:2", 0, 1, 2.5},
     {"E revolve_1/revolved:{3}/seam:3", -0.707106781187, 0.707106781187, 2.5},
-    {"E revolve_1/revolved:{3}/seam:4", -1, 1.22464679915e-16, 2.5},
+    {"E revolve_1/revolved:{3}/seam:4", -1, 0, 2.5},
     {"E revolve_1/revolved:{3}/seam:5", -0.707106781187, -0.707106781187, 2.5},
-    {"E revolve_1/revolved:{3}/seam:6", -1.83697019872e-16, -1, 2.5},
+    {"E revolve_1/revolved:{3}/seam:6", 0, -1, 2.5},
     {"E revolve_1/revolved:{3}/seam:7", 0.707106781187, -0.707106781187, 2.5},
     {"F hole_1/bottom/facet:0", 2.78451779686, -0.117851130198, 1.8998565635},
     {"F hole_1/bottom/facet:1", 2.6178511302, -0.284517796864, 1.8998565635},
@@ -567,16 +537,15 @@ const Place kRevolve[] = {
     {"F hole_1/bottom/facet:5", 2.3821488698, 0.284517796864, 1.8998565635},
     {"F hole_1/bottom/facet:6", 2.6178511302, 0.284517796864, 1.8998565635},
     {"F hole_1/bottom/facet:7", 2.78451779686, 0.117851130198, 1.8998565635},
-    {"F hole_1/wall/facet:0", 2.9267766953, -0.176776695297, 3.5},
-    {"F hole_1/wall/facet:1", 2.6767766953, -0.426776695297, 3.5},
-    {"F hole_1/wall/facet:2", 2.3232233047, -0.426776695297, 3.5},
-    {"F hole_1/wall/facet:3", 2.0732233047, -0.176776695297, 3.5},
-    {"F hole_1/wall/facet:4", 2.0732233047, 0.176776695297, 3.5},
-    {"F hole_1/wall/facet:5", 2.3232233047, 0.426776695297, 3.5},
-    {"F hole_1/wall/facet:6", 2.6767766953, 0.426776695297, 3.5},
-    {"F hole_1/wall/facet:7", 2.9267766953, 0.176776695297, 3.5},
-    {"F revolve_1/revolved:{0}/piece:0", 1.68994949366, -2.09345661158e-16, 0},
-    {"F revolve_1/revolved:{0}/piece:1", -1.41777219078, -0.178924517536, 0},
+    {"F hole_1/wall/facet:10", 2.3232233047, -0.426776695297, 3.5},
+    {"F hole_1/wall/facet:11", 2.0732233047, -0.176776695297, 3.5},
+    {"F hole_1/wall/facet:12", 2.0732233047, 0.176776695297, 3.5},
+    {"F hole_1/wall/facet:13", 2.3232233047, 0.426776695297, 3.5},
+    {"F hole_1/wall/facet:14", 2.6767766953, 0.426776695297, 3.5},
+    {"F hole_1/wall/facet:15", 2.9267766953, 0.176776695297, 3.5},
+    {"F hole_1/wall/facet:8", 2.9267766953, -0.176776695297, 3.5},
+    {"F hole_1/wall/facet:9", 2.6767766953, -0.426776695297, 3.5},
+    {"F revolve_1/revolved:{0}", 0, 0, 0},
     {"F revolve_1/revolved:{1}/facet:0", 3.41421356237, 1.41421356237, 2.5},
     {"F revolve_1/revolved:{1}/facet:1", 1.41421356237, 3.41421356237, 2.5},
     {"F revolve_1/revolved:{1}/facet:2", -1.41421356237, 3.41421356237, 2.5},
@@ -585,8 +554,7 @@ const Place kRevolve[] = {
     {"F revolve_1/revolved:{1}/facet:5", -1.41421356237, -3.41421356237, 2.5},
     {"F revolve_1/revolved:{1}/facet:6", 1.41421356237, -3.41421356237, 2.5},
     {"F revolve_1/revolved:{1}/facet:7", 3.41421356237, -1.41421356237, 2.5},
-    {"F revolve_1/revolved:{2}/piece:0", -0.00799016050296, -1.67084208306, 5},
-    {"F revolve_1/revolved:{2}/piece:1", 0.253609326654, 1.38349835322, 5},
+    {"F revolve_1/revolved:{2}", 0, 0, 5},
     {"F revolve_1/revolved:{3}/facet:0", 0.853553390593, 0.353553390593, 2.5},
     {"F revolve_1/revolved:{3}/facet:1", 0.353553390593, 0.853553390593, 2.5},
     {"F revolve_1/revolved:{3}/facet:2", -0.353553390593, 0.853553390593, 2.5},
@@ -596,68 +564,58 @@ const Place kRevolve[] = {
     {"F revolve_1/revolved:{3}/facet:6", 0.353553390593, -0.853553390593, 2.5},
     {"F revolve_1/revolved:{3}/facet:7", 0.853553390593, -0.353553390593, 2.5},
 };
-// hole: 16 faces, 44 edges, 3886.86291501.
+// hole: 14 faces, 36 edges, 3886.86291501.
 const Place kHole[] = {
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:0/chord:0", 7.70710678119, 9.29289321881, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:0/chord:1", 6.70710678119, 8.29289321881, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:0/chord:2", 6.70710678119, 11.7071067812, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:0/chord:3", 7.70710678119, 10.7071067812, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:1/chord:0", 5.29289321881, 8.29289321881, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:1/chord:1", 4.29289321881, 9.29289321881, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:1/chord:2", 4.29289321881, 10.7071067812, 0},
-    {"E edge:hole_1/wall|primitive_1/bottom/piece:1/chord:3", 5.29289321881, 11.7071067812, 0},
-    {"E edge:hole_1/wall|primitive_1/top/piece:0/chord:0", 7.70710678119, 9.29289321881, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:0/chord:1", 6.70710678119, 8.29289321881, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:0/chord:2", 6.70710678119, 11.7071067812, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:0/chord:3", 7.70710678119, 10.7071067812, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:1/chord:0", 5.29289321881, 8.29289321881, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:1/chord:1", 4.29289321881, 9.29289321881, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:1/chord:2", 4.29289321881, 10.7071067812, 10},
-    {"E edge:hole_1/wall|primitive_1/top/piece:1/chord:3", 5.29289321881, 11.7071067812, 10},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:0", 7.70710678119, 9.29289321881, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:1", 6.70710678119, 8.29289321881, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:2", 5.29289321881, 8.29289321881, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:3", 4.29289321881, 9.29289321881, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:4", 4.29289321881, 10.7071067812, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:5", 5.29289321881, 11.7071067812, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:6", 6.70710678119, 11.7071067812, 0},
+    {"E edge:hole_1/wall|primitive_1/bottom/chord:7", 7.70710678119, 10.7071067812, 0},
+    {"E edge:hole_1/wall|primitive_1/top/chord:0", 7.70710678119, 10.7071067812, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:1", 6.70710678119, 11.7071067812, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:2", 5.29289321881, 11.7071067812, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:3", 4.29289321881, 10.7071067812, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:4", 4.29289321881, 9.29289321881, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:5", 5.29289321881, 8.29289321881, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:6", 6.70710678119, 8.29289321881, 10},
+    {"E edge:hole_1/wall|primitive_1/top/chord:7", 7.70710678119, 9.29289321881, 10},
     {"E hole_1/wall/seam:0", 8, 10, 5},
-    {"E hole_1/wall/seam:1", 7.41421356237, 8.58578643763, 5},
-    {"E hole_1/wall/seam:2", 6, 8, 5},
-    {"E hole_1/wall/seam:3", 4.58578643763, 8.58578643763, 5},
-    {"E hole_1/wall/seam:4", 4, 10, 5},
-    {"E hole_1/wall/seam:5", 4.58578643763, 11.4142135624, 5},
-    {"E hole_1/wall/seam:6", 6, 12, 5},
-    {"E hole_1/wall/seam:7", 7.41421356237, 11.4142135624, 5},
-    {"E primitive_1/edge:back|bottom/piece:0", 13, 20, 0},
-    {"E primitive_1/edge:back|bottom/piece:1", 3, 20, 0},
+    {"E hole_1/wall/seam:10", 4.58578643763, 8.58578643763, 5},
+    {"E hole_1/wall/seam:11", 4, 10, 5},
+    {"E hole_1/wall/seam:12", 4.58578643763, 11.4142135624, 5},
+    {"E hole_1/wall/seam:13", 6, 12, 5},
+    {"E hole_1/wall/seam:14", 7.41421356237, 11.4142135624, 5},
+    {"E hole_1/wall/seam:8", 7.41421356237, 8.58578643763, 5},
+    {"E hole_1/wall/seam:9", 6, 8, 5},
+    {"E primitive_1/edge:back|bottom", 10, 20, 0},
     {"E primitive_1/edge:back|left", 0, 20, 5},
     {"E primitive_1/edge:back|right", 20, 20, 5},
-    {"E primitive_1/edge:back|top/piece:0", 13, 20, 10},
-    {"E primitive_1/edge:back|top/piece:1", 3, 20, 10},
-    {"E primitive_1/edge:bottom/piece:0|bottom/piece:1/chord:0", 6, 4, 0},
-    {"E primitive_1/edge:bottom/piece:0|bottom/piece:1/chord:1", 6, 16, 0},
-    {"E primitive_1/edge:bottom/piece:0|front", 13, 0, 0},
-    {"E primitive_1/edge:bottom/piece:0|right", 20, 10, 0},
-    {"E primitive_1/edge:bottom/piece:1|front", 3, 0, 0},
-    {"E primitive_1/edge:bottom/piece:1|left", 0, 10, 0},
+    {"E primitive_1/edge:back|top", 10, 20, 10},
+    {"E primitive_1/edge:bottom|front", 10, 0, 0},
+    {"E primitive_1/edge:bottom|left", 0, 10, 0},
+    {"E primitive_1/edge:bottom|right", 20, 10, 0},
     {"E primitive_1/edge:front|left", 0, 0, 5},
     {"E primitive_1/edge:front|right", 20, 0, 5},
-    {"E primitive_1/edge:front|top/piece:0", 13, 0, 10},
-    {"E primitive_1/edge:front|top/piece:1", 3, 0, 10},
-    {"E primitive_1/edge:left|top/piece:1", 0, 10, 10},
-    {"E primitive_1/edge:right|top/piece:0", 20, 10, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:0", 6, 16, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:1", 6, 4, 10},
-    {"F hole_1/wall/facet:0", 7.70710678119, 9.29289321881, 5},
-    {"F hole_1/wall/facet:1", 6.70710678119, 8.29289321881, 5},
-    {"F hole_1/wall/facet:2", 5.29289321881, 8.29289321881, 5},
-    {"F hole_1/wall/facet:3", 4.29289321881, 9.29289321881, 5},
-    {"F hole_1/wall/facet:4", 4.29289321881, 10.7071067812, 5},
-    {"F hole_1/wall/facet:5", 5.29289321881, 11.7071067812, 5},
-    {"F hole_1/wall/facet:6", 6.70710678119, 11.7071067812, 5},
-    {"F hole_1/wall/facet:7", 7.70710678119, 10.7071067812, 5},
+    {"E primitive_1/edge:front|top", 10, 0, 10},
+    {"E primitive_1/edge:left|top", 0, 10, 10},
+    {"E primitive_1/edge:right|top", 20, 10, 10},
+    {"F hole_1/wall/facet:10", 5.29289321881, 8.29289321881, 5},
+    {"F hole_1/wall/facet:11", 4.29289321881, 9.29289321881, 5},
+    {"F hole_1/wall/facet:12", 4.29289321881, 10.7071067812, 5},
+    {"F hole_1/wall/facet:13", 5.29289321881, 11.7071067812, 5},
+    {"F hole_1/wall/facet:14", 6.70710678119, 11.7071067812, 5},
+    {"F hole_1/wall/facet:15", 7.70710678119, 10.7071067812, 5},
+    {"F hole_1/wall/facet:8", 7.70710678119, 9.29289321881, 5},
+    {"F hole_1/wall/facet:9", 6.70710678119, 8.29289321881, 5},
     {"F primitive_1/back", 10, 20, 5},
-    {"F primitive_1/bottom/piece:0", 13.0661129381, 10.0679993056, 0},
-    {"F primitive_1/bottom/piece:1", 3.33333333333, 9.55632584345, 0},
+    {"F primitive_1/bottom", 10, 10, 0},
     {"F primitive_1/front", 10, 0, 5},
     {"F primitive_1/left", 0, 10, 5},
     {"F primitive_1/right", 20, 10, 5},
-    {"F primitive_1/top/piece:0", 12.5777777778, 9.79295206028, 10},
-    {"F primitive_1/top/piece:1", 3.33333333333, 9.55632584345, 10},
+    {"F primitive_1/top", 10, 10, 10},
 };
 // clang-format on
 
@@ -723,16 +681,16 @@ std::map<std::string, Vec3> placesOf(const hz::topo::Solid& solid) {
     return places;
 }
 
-/// @p solid names every face and edge as @p masters named it at the same place (within 1e-9 of
-/// 100, the parts' reach), and names nothing master did not.
+/// @p solid names every face and edge as @p recorded names it, at the same place (within 1e-9 of
+/// 100, the parts' reach), and names nothing else.
 template <std::size_t N>
-void expectNamedAsMasters(const hz::topo::Solid& solid, const Place (&masters)[N],
-                          const Profile& profile = {}) {
+void expectNames(const hz::topo::Solid& solid, const Place (&recorded)[N],
+                 const Profile& profile = {}) {
     const auto places = placesOf(solid);
-    std::set<std::string> recorded;
-    for (const Place& place : masters) {
+    std::set<std::string> known;
+    for (const Place& place : recorded) {
         const std::string tag = canonical(named(place.tag, profile));
-        recorded.insert(tag);
+        known.insert(tag);
         const auto found = places.find(tag);
         if (found == places.end()) {
             ADD_FAILURE() << tag << " is gone";
@@ -741,7 +699,7 @@ void expectNamedAsMasters(const hz::topo::Solid& solid, const Place (&masters)[N
         EXPECT_LT((found->second - Vec3(place.x, place.y, place.z)).length(), 1e-7) << tag;
     }
     for (const auto& entry : places) {
-        EXPECT_EQ(recorded.count(entry.first), 1u) << entry.first << " is no name of master's";
+        EXPECT_EQ(known.count(entry.first), 1u) << entry.first << " is a new name";
     }
 }
 
@@ -803,9 +761,9 @@ const hz::topo::Solid& built(Document& part) {
 
 }  // namespace
 
-// A box joined by a cylinder standing in it: the top's pieces round the cylinder, and the
-// cylinder's chords and seams where they meet it, as master numbered them.
-TEST(DownstreamNumbering, AJoinNamesAsMastersDid) {
+// A box joined by a cylinder standing in it: the top round the cylinder, one face (its two pieces
+// on master), and the cylinder's side above it.
+TEST(DownstreamNumbering, AJoinsNames) {
     Document part;
     part.setType(DocumentType::Part);
     part.featureTree().addFeature(box(20, 20, 10, "primitive_1"));
@@ -815,11 +773,12 @@ TEST(DownstreamNumbering, AJoinNamesAsMastersDid) {
     ASSERT_TRUE(cylinder->setVector("basePoint", Vec3(10, 10, 0)));
     cylinder->setOperation(hz::doc::BodyOperation::Join);
     part.featureTree().addFeature(std::move(cylinder));
-    expectNamedAsMasters(built(part), kJoin);
+    expectNames(built(part), kJoin);
 }
 
-// A box less a slot (lines and arcs) extruded through it.
-TEST(DownstreamNumbering, ACutNamesAsMastersDid) {
+// A box less a slot (lines and arcs) extruded through it. The slot is as high as the box, so its
+// round ends are left as they were, and keep their facets' numbers.
+TEST(DownstreamNumbering, ACutsNames) {
     Document part;
     part.setType(DocumentType::Part);
     part.featureTree().addFeature(box(30, 20, 10, "primitive_1"));
@@ -832,7 +791,7 @@ TEST(DownstreamNumbering, ACutNamesAsMastersDid) {
     ASSERT_TRUE(cut->setParameter("segments", 8));
     cut->setOperation(hz::doc::BodyOperation::Cut);
     part.featureTree().addFeature(std::move(cut));
-    expectNamedAsMasters(built(part), kCut, profile);
+    expectNames(built(part), kCut, profile);
 }
 
 // A cylinder shelled through its top.
@@ -850,11 +809,11 @@ TEST(DownstreamNumbering, AShellNamesAsMastersDid) {
         1.0, std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(*top)});
     shell->restoreFeatureID("shell_1");
     part.featureTree().addFeature(std::move(shell));
-    expectNamedAsMasters(built(part), kShell);
+    expectNames(built(part), kShell);
 }
 
 // A box with a hole through it, the hole patterned three times along it.
-TEST(DownstreamNumbering, APatternNamesAsMastersDid) {
+TEST(DownstreamNumbering, APatternsNames) {
     Document part;
     part.setType(DocumentType::Part);
     part.featureTree().addFeature(box(40, 20, 10, "primitive_1"));
@@ -863,11 +822,11 @@ TEST(DownstreamNumbering, APatternNamesAsMastersDid) {
     row->restoreFeatureID("pattern_1");
     row->setTargets({"hole_1"});
     part.featureTree().addFeature(std::move(row));
-    expectNamedAsMasters(built(part), kPattern);
+    expectNames(built(part), kPattern);
 }
 
-// A slot (lines and arcs) extruded, with a hole through it off its middle: its caps' pieces.
-TEST(DownstreamNumbering, AnExtrudeWithArcsNamesAsMastersDid) {
+// A slot (lines and arcs) extruded, with a hole through it off its middle.
+TEST(DownstreamNumbering, ADrilledExtrudesNames) {
     Document part;
     part.setType(DocumentType::Part);
     const Profile profile = slot(0, 0, 20, 5);
@@ -879,11 +838,11 @@ TEST(DownstreamNumbering, AnExtrudeWithArcsNamesAsMastersDid) {
     ASSERT_TRUE(extrude->setParameter("segments", 8));
     part.featureTree().addFeature(std::move(extrude));
     drill(part, Vec3(6, 1, 6), 3, 8);
-    expectNamedAsMasters(built(part), kExtrude, profile);
+    expectNames(built(part), kExtrude, profile);
 }
 
 // A ring turned from a rectangle on the XZ plane about the z axis, a blind hole into its top.
-TEST(DownstreamNumbering, ARevolveNamesAsMastersDid) {
+TEST(DownstreamNumbering, ADrilledRevolvesNames) {
     Document part;
     part.setType(DocumentType::Part);
     const Profile profile = {line({1, 0}, {4, 0}), line({4, 0}, {4, 5}), line({4, 5}, {1, 5}),
@@ -898,29 +857,37 @@ TEST(DownstreamNumbering, ARevolveNamesAsMastersDid) {
     ASSERT_TRUE(revolve->setParameter("segments", 8));
     part.featureTree().addFeature(std::move(revolve));
     drill(part, Vec3(2.5, 0, 5), 1, 8, false, 3.0);
-    expectNamedAsMasters(built(part), kRevolve, profile);
+    expectNames(built(part), kRevolve, profile);
 }
 
-// A box drilled through off its middle: its bottom's and top's two pieces, as master numbered
-// them (the bridge cut from the exact box numbered its bottom's the other way round).
-TEST(DownstreamNumbering, AHoleNamesAsMastersDid) {
+// A box drilled through off its middle.
+TEST(DownstreamNumbering, AHolesNames) {
     Document part;
     part.setType(DocumentType::Part);
     part.featureTree().addFeature(box(20, 20, 10, "primitive_1"));
     drill(part, Vec3(6, 10, 10), 4, 8);
-    expectNamedAsMasters(built(part), kHole);
+    expectNames(built(part), kHole);
 }
 
-// The regression set's example (Task 16): a sheet saved with a length on an edge of a piece of a
-// drilled box's bottom measures what it measured on master, 14 (and its neighbour 6), where the
-// bridge cut from the exact box read 6 for it, saying nothing.
-TEST(DownstreamNumbering, ASheetsLengthOnAPiecesEdgeMeasuresAsOnMaster) {
+// A length on a sheet measures the edge it names, one of two pieces and never the other. Recorded
+// on master with the edges that a drilled box's bottom, in two pieces, had:
+// `edge:bottom/piece:0|front` was 14 long and its neighbour 6, and a copy cut from the exact box,
+// which numbered them the other way round, read 6 for the first and said nothing (stage 3's
+// regression set). A drilled bottom is one face now, its edges the box's own; so the box is grooved
+// too, and the groove cuts them in two, 12 and 6 long, numbered by where they lie. The name of a
+// piece there is none of is not drawn. (A sheet of before finds the edges it named:
+// test_DrawingDocumentIO.)
+TEST(DownstreamNumbering, ASheetsLengthMeasuresTheEdgeItNames) {
     const auto dir = std::filesystem::temp_directory_path() / "hz_downstream_numbering";
     std::filesystem::create_directories(dir);
     Document part;
     part.setType(DocumentType::Part);
     part.featureTree().addFeature(box(20, 20, 10, "primitive_1"));
     drill(part, Vec3(6, 10, 10), 4, 32);
+    auto groove = box(2, 30, 3, "primitive_2");
+    ASSERT_TRUE(groove->setVector("basePoint", Vec3(12, -5, -1)));
+    groove->setOperation(hz::doc::BodyOperation::Cut);
+    part.featureTree().addFeature(std::move(groove));
     const hz::topo::Solid& solid = built(part);
     const std::string partPath = (dir / "drilled.hzpart").string();
     ASSERT_TRUE(hz::io::NativeFormat::save(partPath, part));
@@ -929,14 +896,17 @@ TEST(DownstreamNumbering, ASheetsLengthOnAPiecesEdgeMeasuresAsOnMaster) {
     spec.views = hz::io::DrawingDocumentIO::viewsOf(
         hz::model::DrawingGenerator::sheetLayout(solid, spec.sheet, spec.titleBlock));
     const std::vector<std::pair<std::string, double>> lengths = {
-        {"primitive_1/edge:bottom/piece:0|front", 14.0},
+        {"primitive_1/edge:bottom/piece:0|front", 12.0},
         {"primitive_1/edge:bottom/piece:1|front", 6.0},
-        {"primitive_1/edge:back|bottom/piece:0", 14.0}};
+        {"primitive_1/edge:back|bottom/piece:0", 12.0},
+        {"primitive_1/edge:front|top", 20.0}};
+    const std::string none = "primitive_1/edge:bottom/piece:2|front";
     ASSERT_FALSE(spec.views.empty());
     for (const auto& length : lengths) {
         spec.views.front().dimensions.push_back(
             {length.first, hz::io::DrawingDimensionSpec::Kind::Length});
     }
+    spec.views.front().dimensions.push_back({none, hz::io::DrawingDimensionSpec::Kind::Length});
     const std::string sheet = (dir / "drilled.hzdwg").string();
     ASSERT_TRUE(hz::io::DrawingDocumentIO::save(sheet, spec));
     hz::io::DrawingDocumentSpec read;
@@ -953,5 +923,6 @@ TEST(DownstreamNumbering, ASheetsLengthOnAPiecesEdgeMeasuresAsOnMaster) {
         ASSERT_NE(found, measured.end()) << length.first << " is not drawn";
         EXPECT_NEAR(found->second, length.second, 1e-9) << length.first;
     }
+    EXPECT_EQ(measured.count(none), 0u);
     std::filesystem::remove_all(dir);
 }

@@ -1234,6 +1234,57 @@ a user can see. Each is several PRs.
    merged. Replaces the BSP CSG for exact operands, then everywhere; holes,
    patterns, combine bodies and mirror become exact. *Seen:* clean holes in
    curved parts, Booleans that do not slow with accuracy.
+
+   *Regression list,* one class refused: what the Boolean on facets built and
+   the exact one does not, with its reason. Before is the end of part 1
+   (`117b14b`), whose parts still ran the Boolean on facets. The set, run on
+   both:
+   - 2,000 random parts of 3 to 12 features (`tests/document/RandomParts.h`):
+     extrudes, revolves, primitives, holes, patterns, mirrors and combined
+     bodies, then a fillet, a chamfer or a shell. Half of them stand on round
+     numbers, so that faces are flush and walls are tangent. Neither kernel
+     crashed. Of 13,148 steps that change the body, 23 that failed before are
+     built and none is lost. Of 1,148 fillets, chamfers and shells, 52 that failed
+     are built and 10 are lost, all of the class below. Where the two differ in
+     volume by more than 0.4%, the new one is the nearer to the exact value
+     each time there is one to tell by. The parts that came out wrong on the
+     way are pinned in `tests/document/test_RandomParts.cpp`;
+   - the samples: each opens in both, whichever saved it. The bracket and the
+     pin are as they were. The plate is exact now (58262.306563, 15 faces);
+     its facets enclose what they did in 201 faces for 206;
+   - `tests/interop/old_parts` and the interop suite: 62 of 62;
+   - every test. What was expected otherwise is recorded where it moved.
+
+   Refused. The feature fails with its reason:
+   - *A fillet or a chamfer of an edge that runs into a round wall at a
+     slant,* as where a post stands through a block's front edge, off its
+     axis. The reason is "a fillet cannot end yet where more than three faces
+     meet, as where an edge runs into a round wall at a slant". The wall is one
+     face now and has a corner where it meets the edge, so its facets have
+     one there too, and four of them meet. Before, the edge ended inside one
+     flat of the post. Fillets are cut from facets until stage 6, whose
+     blends end on the wall itself
+     (`RegressionSet.AnEdgeThatRunsIntoARoundWallAtASlantIsNotRoundedYet`).
+
+   Built, but shown and measured from its facets, with a note:
+   - *A face with a cusp:* two of its edges leave a corner along one another,
+     as where a cut only just touches a rim (8 of the 2,000 parts). The read
+     point's mesher cannot fill it. Carried to stage 6 with cusp meshing.
+
+   Lost on the way, and mended before it landed:
+   - *A wall of no thickness.* A bore that touches the inside of the rod it is
+     in, along a line, is sound exactly; the facets either side of the line
+     crossed when a later cut left the rod's ends cut at other places than
+     the bore's. Each edge that touches a face it is not on has a corner
+     there now, and what leaves such a line is cut alike along it
+     (`RegressionSet.AWallOfNoThicknessIsCutIntoFacets`).
+   - *A body in pieces, combined.* "Less the second" takes the part's second
+     body, and took a piece of the first for it, in the order the Boolean gave
+     them: the exact one gives them in another. A body is now one body to
+     Combine Bodies however many pieces a cut leaves of it, for as long as the
+     part is exact (`ExactBuild.ABodyInPiecesIsStillOneToCombine`). Before,
+     the pieces it took were lost with nothing said, so an old part that
+     combined such a body is another part now: it has all of the body.
 6. **Exact blends.** Constant radius fillets between any two supported faces
    (rolling ball: cylinders and tori for analytic pairs, NURBS within
    tolerance otherwise), chamfers, vertex blends, variable radius; then shell,

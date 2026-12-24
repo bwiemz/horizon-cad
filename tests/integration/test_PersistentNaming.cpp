@@ -778,10 +778,30 @@ TEST(PersistentNamingTest, ARoundedRimIsOneFace) {
     }
 }
 
-// A cylinder a cut parts in two is still one side (Phase 139 review): the
+/// The logical names of the faces of @p solid named `<prefix>...`; whether any has a facet numbered
+/// past @p ownFacets, the first number of those a cut left otherwise than the feature made them.
+std::pair<std::set<std::string>, bool> sidesNamed(const hz::topo::Solid& solid,
+                                                  const std::string& prefix, int ownFacets) {
+    std::set<std::string> sides;
+    bool anew = false;
+    for (const auto& face : solid.faces()) {
+        const std::string& tag = face.topoId.tag();
+        if (tag.rfind(prefix, 0) != 0) continue;
+        sides.insert(hz::model::logicalFace(tag));
+        const std::size_t facet = tag.find("/facet:");
+        if (facet != std::string::npos)
+            anew = anew || std::stoi(tag.substr(facet + 7)) >= ownFacets;
+    }
+    return {sides, anew};
+}
+
+// A cylinder with a notch in it is still one side (Phase 139 review): the
 // pieces of its facets, `side/facet:<k>/piece:<n>`, were grouped as
 // `side/piece:<n>`, each group the first or second piece of every facet,
-// whichever half of the cylinder that was.
+// whichever half of the cylinder that was. Since the exact Boolean (stage 5)
+// no facet is in pieces: the side is one face, and the facets beside the
+// notch are cut from it anew and numbered past the cylinder's own. Only a
+// cut right through parts the side, and its pieces are then its two ends.
 TEST(PersistentNamingTest, ACutCylinderIsStillOneSide) {
     hz::doc::FeatureTree tree;
     auto cylinder = hz::doc::PrimitiveFeature::makeCylinder(5.0, 10.0);
@@ -794,20 +814,41 @@ TEST(PersistentNamingTest, ACutCylinderIsStillOneSide) {
     const auto built = tree.buildWithDiagnostics();
     ASSERT_NE(built.solid, nullptr) << built.failureMessage;
 
-    bool pieces = false;
-    std::set<std::string> sides;
-    for (const auto& face : built.solid->faces()) {
-        const std::string& tag = face.topoId.tag();
-        if (tag.rfind(id + "/side/", 0) != 0) continue;
-        pieces = pieces || tag.find("/piece:") != std::string::npos;
-        sides.insert(hz::model::logicalFace(tag));
-    }
-    EXPECT_TRUE(pieces) << "the notch parts the facets it crosses";
+    const auto [sides, anew] = sidesNamed(*built.solid, id + "/side/", 32);
+    EXPECT_TRUE(anew) << "the notch changes the facets it crosses";
     EXPECT_EQ(sides, std::set<std::string>{id + "/side"});
     const hz::topo::Face* found =
         hz::model::MateGeometry::findFace(*built.solid, TopologyID::fromTag(id + "/side"));
     ASSERT_NE(found, nullptr);
     EXPECT_NE(found->analyticSurface, nullptr) << "the cylinder, for a concentric mate";
+
+    // Right through, the cylinder is two, and its side two pieces, each one end of it.
+    auto through = hz::doc::PrimitiveFeature::makeBox(30, 30, 2);
+    ASSERT_TRUE(through->setVector("basePoint", Vec3(-15, -15, 4)));
+    through->setOperation(BodyOperation::Cut);
+    tree.addFeature(std::move(through));
+    const auto parted = tree.buildWithDiagnostics();
+    ASSERT_NE(parted.solid, nullptr) << parted.failureMessage;
+    std::map<std::string, std::pair<double, double>> heights;
+    for (const auto& face : parted.solid->faces()) {
+        const std::string side = hz::model::logicalFace(face.topoId.tag());
+        if (side.rfind(id + "/side", 0) != 0) continue;
+        auto& [low, high] = heights.emplace(side, std::pair{1e9, -1e9}).first->second;
+        const auto* he = face.outerLoop->halfEdge;
+        do {
+            low = std::min(low, he->origin->point.z);
+            high = std::max(high, he->origin->point.z);
+            he = he->next;
+        } while (he != face.outerLoop->halfEdge);
+    }
+    ASSERT_EQ(heights.size(), 2u);
+    ASSERT_TRUE(heights.count(id + "/side/piece:0") && heights.count(id + "/side/piece:1"));
+    for (const auto& [side, height] : heights) {
+        EXPECT_NEAR(height.second - height.first, 4.0, 1e-9) << side;
+    }
+    found = hz::model::MateGeometry::findFace(*parted.solid, TopologyID::fromTag(id + "/side"));
+    ASSERT_NE(found, nullptr) << "a mate saved on the side before it was parted";
+    EXPECT_NE(found->analyticSurface, nullptr);
 }
 
 // An older loft's twisted level, cut into triangles named `<side>/facet:<k>`
@@ -844,7 +885,8 @@ TEST(PersistentNamingTest, AnOlderLoftsTwistedSideIsOneFace) {
 
 // A pattern copy's side a later cut parts is still one side (Phase 139
 // review): the piece comes after the copy's `/pattern:1`, where it was kept,
-// so the copy's side was two, and a mate saved on it found neither.
+// so the copy's side was two, and a mate saved on it found neither. (As
+// above, the side is one face since stage 5, its facets there anew.)
 TEST(PersistentNamingTest, ACutPatternCopyIsStillOneSide) {
     hz::doc::FeatureTree tree;
     auto cylinder = hz::doc::PrimitiveFeature::makeCylinder(5.0, 10.0);
@@ -859,15 +901,8 @@ TEST(PersistentNamingTest, ACutPatternCopyIsStillOneSide) {
     const auto built = tree.buildWithDiagnostics();
     ASSERT_NE(built.solid, nullptr) << built.failureMessage;
 
-    bool pieces = false;
-    std::set<std::string> sides;
-    for (const auto& face : built.solid->faces()) {
-        const std::string& tag = face.topoId.tag();
-        if (tag.rfind(id + "/side/", 0) != 0) continue;
-        pieces = pieces || tag.find("/pattern:1/piece:") != std::string::npos;
-        sides.insert(hz::model::logicalFace(tag));
-    }
-    EXPECT_TRUE(pieces) << "the notch parts the copy's facets";
+    const auto [sides, anew] = sidesNamed(*built.solid, id + "/side/", 32);
+    EXPECT_TRUE(anew) << "the notch changes the facets it crosses";
     EXPECT_EQ(sides, (std::set<std::string>{id + "/side", id + "/side/pattern:1"}));
     const hz::topo::Face* found = hz::model::MateGeometry::findFace(
         *built.solid, TopologyID::fromTag(id + "/side/pattern:1"));

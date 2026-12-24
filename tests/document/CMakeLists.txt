@@ -23,6 +23,7 @@ add_executable(hz_document_tests
     test_BridgeNumbering.cpp
     test_RegressionSet.cpp
     test_DownstreamNumbering.cpp
+    test_RandomParts.cpp
 )
 
 target_link_libraries(hz_document_tests

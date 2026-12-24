@@ -578,7 +578,7 @@ In random runs, none was refused and none was wrong: 5,400 operations in chains 
 
 Parts cut three times and then put back together, in another order, are harder. Of 2,234 on every kind of solid none was wrong and three were refused, each on a ring; of 2,287 on balls none was refused. The three are left open, for Task 10's record:
 
-- a face left of a ring that no straight seam opens, as every line round it crosses one of its loops more than once, or a hole more than twice;
+- a face left of a ring that no straight seam opens, as every line round it crosses one of its loops more than once, or a hole more than twice (mended in Task 17);
 - a ring and a plane whose crossing takes more steps than are allowed;
 - an edge on a ring whose course by the edge of its face cannot be laid to the tolerance.
 
@@ -1014,11 +1014,21 @@ Four readers went over Tasks 1 to 10, each over a part of them, with programs of
 - Consumes: everything above.
 - Produces: a green ctest, and the list the owner's decision 1 asks for.
 
-- [ ] **Step 1: Run every model there is,** before and after: the samples (`hz_make_samples`), `tests/interop/old_parts`, every part the suites build, and 2,000 seeded feature trees of 3 to 12 features (extrude, revolve, primitive, hole, pattern, mirror, combine, then fillet, chamfer or shell). For each keep whether it builds, its volume against the BSP's at 512 facets, and its failure's reason.
-- [ ] **Step 2: Each model that built and now fails** is fixed, or listed in the spec's regression list and pinned in `RegressionSet` with its reason. A fillet, chamfer or shell that worked on the BSP's facets and fails on the new ones counts.
-- [ ] **Step 3: Re-baseline.** For each changed expectation the comment says what it was and why it moved: a face in one piece, a flush edge gone, a volume no longer from below, a chord numbered by its edge. `DownstreamNumbering`'s tables for joins, cuts and patterns are recorded again. Those for faces no Boolean touches must not change.
-- [ ] **Step 4: Run the full ctest.** Expect PASS, with nothing skipped or disabled.
-- [ ] **Step 5: Commit:** `test: the regression set and re-baselines for exact Booleans`.
+- [x] **Step 1: Run every model there is,** before and after: the samples (`hz_make_samples`), `tests/interop/old_parts`, every part the suites build, and 2,000 seeded feature trees of 3 to 12 features (extrude, revolve, primitive, hole, pattern, mirror, combine, then fillet, chamfer or shell). For each keep whether it builds, its volume against the BSP's at 512 facets, and its failure's reason.
+- [x] **Step 2: Each model that built and now fails** is fixed, or listed in the spec's regression list and pinned in `RegressionSet` with its reason. A fillet, chamfer or shell that worked on the BSP's facets and fails on the new ones counts.
+- [x] **Step 3: Re-baseline.** For each changed expectation the comment says what it was and why it moved: a face in one piece, a flush edge gone, a volume no longer from below, a chord numbered by its edge. `DownstreamNumbering`'s tables for joins, cuts and patterns are recorded again. Those for faces no Boolean touches must not change.
+- [x] **Step 4: Run the full ctest.** Expect PASS, with nothing skipped or disabled.
+- [x] **Step 5: Commit:** `test: the regression set and re-baselines for exact Booleans`.
+
+**As built.** One class is refused that was built before, and is in the spec's list. The rest that failed was mended. The numbers:
+
+- **2,000 random parts,** each built by both kernels a feature at a time (`tests/document/RandomParts.h`, 17 minutes of one core on the new one, 20 on the old). Of 13,148 steps that change the body, 23 that failed before are built, and none is lost. Of 1,148 fillets, chamfers and shells, 52 that failed are built and 10 are lost, each a fillet or chamfer whose edge runs into a round wall at a slant. No facets came out unsound, but one part's at a tolerance finer than its own. The slowest part takes 20 s, where it took 40.
+- **What still fails** of the body steps, 237, says why, and failed before as well: 152 repeat or mirror a Combine Bodies, which adds or cuts nothing by itself; 58 share nothing with the part; 25 are counterbores or countersinks deeper than their hole. Two are a groove whose sharp tip just reaches a flat face, all along a circle: sound exactly, but the two sides' facets cross on that circle.
+- **What the set found wrong** lay in the seams, the crossings of two surfaces, the cutting into facets and the sewing. Thirty-two parts that showed it are pinned in `test_RandomParts`, with every step's volume, and the smallest forms of them in the kernel's own tests.
+- **Combine Bodies goes by bodies, not pieces.** A sawn body less another lost its second piece, on master as well; which piece stayed was the Boolean's order, and the exact one's order differs in a third of ordinary cuts. The build now says which body each piece is of (`exact::BooleanResult::origins`). A part in facets has no such record: there each piece is still a body.
+- **A wall of no thickness** (a bore that touches the inside of its rod along a line) was the last of them. Both sides are cut alike along the line, and their facets paired each with its own face's.
+- **Re-baselined** with the reason beside each: `DownstreamNumbering` (a groove leaves a side whole, and a cut right through numbers its pieces by place), `BridgeNumbering` (one seam's number) and `PersistentNaming` (a cut cylinder's side is one face until it is cut in two). The tables of faces no Boolean touches did not change.
+- **Left for later:** a face with a cusp is shown from facets (8 of the 2,000 parts), for stage 6 with cusp meshing; a fillet that ends on a round wall at a slant, which is stage 6 itself; and that groove, whose two edges on one circle would have to be cut alike.
 
 ---
 
