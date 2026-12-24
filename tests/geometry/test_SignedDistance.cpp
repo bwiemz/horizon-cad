@@ -97,8 +97,8 @@ TEST(SignedDistance, KnownValues) {
 
 TEST(SignedDistance, NoDistanceWhereNoneIsGiven) {
     const Frame f = Frame::fromAxis({0, 0, 0}, {0, 0, 1});
-    EXPECT_FALSE(signedDistance(Torus(f, 1.0, 1.0), {3, 0, 0}).has_value());  // horn torus
-    EXPECT_FALSE(signedDistance(Torus(f, 1.0, 2.0), {3, 0, 0}).has_value());  // spindle torus
+    EXPECT_FALSE(signedDistance(Torus(f, 1.0, 0.0), {3, 0, 0}).has_value());   // no tube
+    EXPECT_FALSE(signedDistance(Torus(f, -2.0, 2.0), {3, 0, 0}).has_value());  // across its axis
     EXPECT_FALSE(signedDistance(Plane(f), {std::nan(""), 0, 0}).has_value());
     EXPECT_FALSE(signedDistance(NurbsSurface::makeSphere({0, 0, 0}, 1.0), {3, 0, 0}).has_value());
 }

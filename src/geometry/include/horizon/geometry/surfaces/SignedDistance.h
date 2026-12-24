@@ -14,9 +14,10 @@ namespace hz::geo {
 /// it) and scales. A cone counts both nappes; a point on a cone's axis, equally far from both,
 /// takes the side of the first.
 ///
-/// Nullopt where no distance is given: a NURBS surface (no closed form), a torus whose tube
-/// reaches its axis (R <= r: a spindle or horn torus, refused before stage 6), or a point or
-/// surface that is not finite.
+/// A torus whose tube reaches its axis is the part of the tube on one side of it (see Torus).
+///
+/// Nullopt where no distance is given: a NURBS surface (no closed form), a torus with no tube, or a
+/// point or surface that is not finite.
 std::optional<double> signedDistance(const Surface& s, const math::Vec3& p);
 
 }  // namespace hz::geo

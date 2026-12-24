@@ -3,6 +3,7 @@ add_executable(hz_geometry_tests
     test_SurfaceBuilder.cpp
     test_NurbsSurface.cpp
     test_AnalyticSurfaces.cpp
+    test_TorusToItsAxis.cpp
     test_SurfaceRecognition.cpp
     test_Curve3.cpp
     test_Pcurve.cpp

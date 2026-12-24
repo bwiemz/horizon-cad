@@ -230,6 +230,10 @@ private:
                 double& f) const;
     Event firstEvent(const Station& from, const Station& to, int d, double length,
                      const Station* home) const;
+    /// Whether a leg over @p k0 to @p k1, past the edge @p e from the part @p f of it on, is
+    /// farther past it than the tolerance somewhere on its way.
+    bool farPast(const Side& side, const Knot<math::Vec2>& k0, const Knot<math::Vec2>& k1,
+                 const Edge& e, double f) const;
     bool stopAt(const Station& from, const Station& to, int d, double length, const Event& e,
                 Station& at) const;
     /// The place at a surface's knot, by its derivatives on the side the parameter grows from

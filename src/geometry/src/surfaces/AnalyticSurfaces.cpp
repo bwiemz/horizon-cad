@@ -357,6 +357,12 @@ SurfaceKind Torus::kind() const {
     return SurfaceKind::Torus;
 }
 
+double Torus::poleAngle() const {
+    // Where R + r cos v = 0, from its sine: a cosine near 1 or -1 tells little of its angle.
+    const double sine = (minorRadius_ - majorRadius_) * (minorRadius_ + majorRadius_);
+    return std::atan2(std::sqrt(std::max(0.0, sine)), -majorRadius_);
+}
+
 math::Vec3 Torus::evaluate(double u, double v) const {
     const double rho = majorRadius_ + minorRadius_ * std::cos(v);
     return frame_.origin + radial(frame_, u) * rho + frame_.z * (minorRadius_ * std::sin(v));
@@ -382,19 +388,31 @@ Interval Torus::uRange() const {
     return {0.0, kTwoPi};
 }
 Interval Torus::vRange() const {
+    if (reachesAxis()) return {-poleAngle(), poleAngle()};
     return {0.0, kTwoPi};
 }
 bool Torus::periodicU() const {
     return true;
 }
 bool Torus::periodicV() const {
-    return true;
+    return !reachesAxis();
+}
+
+math::Vec3 Torus::normal(double u, double v) const {
+    if (!reachesAxis()) return Surface::normal(u, v);
+    // Away from the tube's centre, whatever rounding makes of the radius at a pole.
+    const math::Vec3 n = radial(frame_, u) * std::cos(v) + frame_.z * std::sin(v);
+    return frame_.x.cross(frame_.y).dot(frame_.z) < 0.0 ? n * -1.0 : n;
 }
 
 math::Vec2 Torus::invert(const math::Vec3& point) const {
     const math::Vec3 p = point - frame_.origin;
-    const double v = std::atan2(p.dot(frame_.z), radialDistance(frame_, p) - majorRadius_);
-    return {longitude(frame_, p), wrapAngle(v)};
+    const double height = p.dot(frame_.z);
+    const double v = std::atan2(height, radialDistance(frame_, p) - majorRadius_);
+    if (!reachesAxis()) return {longitude(frame_, p), wrapAngle(v)};
+    // Beyond the poles there is no more of the circle: the nearer pole is the nearest point.
+    const double most = poleAngle();
+    return {longitude(frame_, p), std::abs(v) <= most ? v : std::copysign(most, height)};
 }
 
 std::unique_ptr<Surface> Torus::transformed(const math::Mat4& m) const {

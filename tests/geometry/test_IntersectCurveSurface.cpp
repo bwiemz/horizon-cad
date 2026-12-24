@@ -885,10 +885,10 @@ TEST(CurveSurface, WhatItCannotDoItSaysAndNeverThrows) {
     EXPECT_FALSE(
         intersect(line, {-5.0, 5.0}, sphere, {{0.0, kTwoPi + 0.5}, box.v}, tol).problem.empty());
     EXPECT_FALSE(intersect(line, {-5.0, 5.0}, nullptr, box, tol).problem.empty());
-    // A spindle torus is refused.
-    const auto spindle = std::make_shared<Torus>(world, 1.0, 2.0);
+    // A torus with no tube is refused.
+    const auto none = std::make_shared<Torus>(world, 1.0, 0.0);
     EXPECT_FALSE(
-        intersect(line, {-5.0, 5.0}, spindle, {{0.0, kTwoPi}, {0.0, kTwoPi}}, tol).problem.empty());
+        intersect(line, {-5.0, 5.0}, none, {{0.0, kTwoPi}, {0.0, kTwoPi}}, tol).problem.empty());
     // A curve that is not finite.
     const LineCurve bad({nan, 0, 0}, {1, 0, 0});
     EXPECT_FALSE(intersect(bad, {-5.0, 5.0}, sphere, box, tol).problem.empty());

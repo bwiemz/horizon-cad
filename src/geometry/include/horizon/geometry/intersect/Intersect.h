@@ -256,9 +256,9 @@ CurveCurveIntersection intersect2d(const Curve2D& a, Interval ra, const Curve2D&
 /// the true surfaces, each branch an IntersectionCurve. The same inputs give the same results in
 /// the same order.
 ///
-/// Work is bounded: a ceiling reached sets @c problem and keeps what was found. A torus whose tube
-/// reaches its axis, a cylinder or a sphere of negative radius, and a box not finite, empty or
-/// wider than a period are refused. Nothing throws.
+/// Work is bounded: a ceiling reached sets @c problem and keeps what was found. A torus with no
+/// tube, a cylinder or a sphere of negative radius, and a box not finite, empty or wider than a
+/// period are refused. Nothing throws.
 SurfaceIntersection intersect(std::shared_ptr<const Surface> a, const UvBox& boxA,
                               std::shared_ptr<const Surface> b, const UvBox& boxB,
                               const math::ModelTolerance& tol, const Options& options = {});

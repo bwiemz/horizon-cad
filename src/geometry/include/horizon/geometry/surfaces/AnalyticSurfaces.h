@@ -147,12 +147,26 @@ private:
 };
 
 /// A torus: S(u, v) = origin + (R + r cos v)(cos u x + sin u y) + r sin v z, with
-/// major radius R about the frame's z axis, minor radius r, and u and v both
-/// periodic in [0, 2 pi).
+/// major radius R about the frame's z axis, minor radius r, u periodic in
+/// [0, 2 pi).
+///
+/// Where R > r it is a ring, and v is periodic in [0, 2 pi) too. Otherwise the
+/// tube reaches the axis, and the surface is what the part of the tube's circle
+/// on u's side of the axis (R + r cos v >= 0) sweeps: v runs from one pole on the
+/// axis to the other, as a ball's latitude does, and does not repeat. For
+/// R > 0 that is the tube's outer part, an apple; R = r is a horn, whose two
+/// poles are one point; for R < 0, more than -r, it is the smaller part of a circle
+/// whose centre is across the axis, a lemon. No tube crosses itself.
 class Torus : public Surface {
 public:
     /// A torus about the frame's z axis.
     Torus(const Frame& frame, double majorRadius, double minorRadius);
+
+    /// Whether the tube reaches the axis: v then runs from pole to pole.
+    bool reachesAxis() const { return !(majorRadius_ > minorRadius_); }
+    /// The v of the pole above the frame's origin, the one below being at minus it: in (0, pi],
+    /// where the tube reaches the axis.
+    double poleAngle() const;
 
     /// The radius of the circle the tube's centre follows.
     double majorRadius() const { return majorRadius_; }
@@ -168,9 +182,11 @@ public:
     Interval vRange() const override;
     bool periodicU() const override;
     bool periodicV() const override;
-    /// The nearest point of the minor circle in the point's meridian plane; a
-    /// point on the axis gives u = 0. Assumes R >= r (a ring torus): a spindle
-    /// torus's tube crosses the axis, so the other half-plane may hold a nearer point.
+    /// Defined at a pole too, as the limit along the meridian at u.
+    math::Vec3 normal(double u, double v) const override;
+    /// The nearest point of the minor circle in the point's meridian plane, or
+    /// of the part of it the surface has: a pole, for a point nearest one. A
+    /// point on the axis gives u = 0.
     math::Vec2 invert(const math::Vec3& point) const override;
     std::unique_ptr<Surface> transformed(const math::Mat4& m) const override;
     std::shared_ptr<NurbsSurface> toNurbs(double u0, double u1, double v0,

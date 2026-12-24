@@ -75,6 +75,9 @@ constexpr int kClipRounds = 100;
 /// A stretch of an overlap shorter than this (relative to 1 + |t|) is a point where the curve
 /// grazes the box, not a stretch.
 constexpr double kMinStretch = 1e-12;
+/// What a curve runs on past a tip the surface ends at, within the tolerance of the surface yet, is
+/// no longer than this many tolerances where the surface turns by an angle there and not a sliver.
+constexpr double kPastATip = 64.0;
 
 }  // namespace
 
@@ -304,9 +307,9 @@ std::string surfaceProblem(const Surface& s) {
         }
         case SurfaceKind::Torus: {
             const auto& torus = static_cast<const Torus&>(s);
-            if (!(torus.minorRadius() > 0.0) || !(torus.majorRadius() > torus.minorRadius()) ||
-                !std::isfinite(torus.majorRadius())) {
-                return "a torus whose tube reaches its axis is not supported before stage 6";
+            if (!(torus.minorRadius() > 0.0) || !(torus.majorRadius() > -torus.minorRadius()) ||
+                !std::isfinite(torus.majorRadius()) || !std::isfinite(torus.minorRadius())) {
+                return "a degenerate torus";
             }
             break;
         }
@@ -480,7 +483,46 @@ void Classifier::overlap(double a, double b, double tolerance) {
                 stretches.emplace_back(begin, end);
         }
     }
-    for (const auto& st : stretches) splitStretch(st.first, st.second, meetings, tolerance);
+    for (const auto& st : stretches) {
+        for (const auto& part : cutAtTips(st.first, st.second)) {
+            splitStretch(part.first, part.second, meetings, tolerance);
+        }
+    }
+}
+
+std::vector<std::pair<double, double>> Classifier::cutAtTips(double a, double b) const {
+    std::vector<std::pair<double, double>> parts;
+    std::vector<double> at{a};
+    if (s_.kind() == SurfaceKind::Torus && !s_.periodicV()) {
+        const double most = static_cast<const Torus&>(s_).poleAngle();
+        for (const double v : {-most, most}) {
+            const Vec3 tip = s_.evaluate(0.0, v);
+            const double t = inRange(c_.closestParameter(tip));
+            if (t > a && t < b && (c_.evaluate(t) - tip).length() <= tol_.linear) at.push_back(t);
+        }
+        std::sort(at.begin(), at.end());
+    }
+    at.push_back(b);
+    // The surface turns back at a tip, or goes on at an angle on the axis's other side: a curve
+    // that runs straight on is within the tolerance of it for a little longer.
+    const auto isPast = [&](double from, double to) {
+        const double most = kPastATip * tol_.linear;
+        const Vec3 p = c_.evaluate(from);
+        return (c_.evaluate(0.5 * (from + to)) - p).length() <= most &&
+               (c_.evaluate(to) - p).length() <= most;
+    };
+    for (std::size_t i = 0; i + 1 < at.size(); ++i) {
+        if (at.size() > 2 && isPast(at[i], at[i + 1])) continue;
+        parts.emplace_back(at[i], at[i + 1]);
+    }
+    if (parts.empty()) parts.emplace_back(a, b);
+    return parts;
+}
+
+double Classifier::inRange(double t) const {
+    if (!c_.periodic()) return t;
+    const double period = c_.range().max - c_.range().min;
+    return t + period * std::ceil((t0_ - t) / period);
 }
 
 bool Classifier::continuousAt(double t, const Vec2& ref, Vec2& out) const {
@@ -737,6 +779,10 @@ public:
 
     void run() {
         if (!validate()) return;
+        if (runsOffIt()) {
+            detail::intersectGeneral(c_, {t0_, t1_}, s_, box_, tol_, out_);
+            return;
+        }
         if (!buildChunks()) return;
         // A curve that lies on its surface comes out as a polynomial of rounding.
         bool allZero = !chunks_.empty();
@@ -786,11 +832,57 @@ private:
         return true;
     }
 
+    /// The surface as a torus whose tube reaches its axis, or null: its equation holds on the part
+    /// of the tube's circle across the axis too, which is no part of it.
+    const Torus* turnedPart() const {
+        if (s_.kind() != SurfaceKind::Torus || s_.periodicV()) return nullptr;
+        return &static_cast<const Torus&>(s_);
+    }
+
+    /// Whether the curve lies on the surface's equation all along, and not on the surface: past a
+    /// pole it runs on, round the rest of the tube's circle.
+    bool runsOffIt() const {
+        const Torus* torus = turnedPart();
+        if (torus == nullptr) return false;
+        const Frame& f = torus->frame();
+        bool off = false;
+        const int n = detail::kReachSamples;
+        for (int i = 0; i <= n; ++i) {
+            const double t = t0_ + (t1_ - t0_) * i / n;
+            const math::Vec3 p = c_.evaluate(t) - f.origin;
+            const double rho = std::hypot(p.dot(f.x), p.dot(f.y));
+            const auto fromTube = [&](double x) {
+                return std::abs(std::hypot(x - torus->majorRadius(), p.dot(f.z)) -
+                                torus->minorRadius());
+            };
+            if (std::min(fromTube(rho), fromTube(-rho)) > tol_.linear) return false;
+            off = off || std::abs(sd(t)) > tol_.linear;
+        }
+        return off;
+    }
+
     // --- the points ------------------------------------------------------------------------
+
+    /// Adds to @p nodes where the curve is nearest each pole of a torus whose tube reaches its
+    /// axis. The distance to it may be least there, and the equation, which knows no pole, does not
+    /// say.
+    void addPoles(std::vector<double>& nodes) const {
+        const Torus* torus = turnedPart();
+        if (torus == nullptr) return;
+        for (const double v : {-torus->poleAngle(), torus->poleAngle()}) {
+            const double t = inRange(c_.closestParameter(torus->evaluate(0.0, v)));
+            const auto next = std::lower_bound(nodes.begin(), nodes.end(), t);
+            const double close = detail::kNodeMerge * (1.0 + std::abs(t));
+            if (!(t > t0_) || !(t < t1_) || *next - t <= close || t - *(next - 1) <= close)
+                continue;
+            nodes.insert(next, t);
+        }
+    }
 
     void findPoints() {
         // The nodes: the ends of the range and the polynomial's critical points in it.
-        const std::vector<double> nodes = detail::chunkNodes(form_, chunks_, t0_, t1_, true);
+        std::vector<double> nodes = detail::chunkNodes(form_, chunks_, t0_, t1_, true);
+        addPoles(nodes);
         std::vector<Node> measured(nodes.size());
         for (std::size_t i = 0; i < nodes.size(); ++i) {
             measured[i].t = nodes[i];

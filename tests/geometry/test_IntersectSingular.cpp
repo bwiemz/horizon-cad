@@ -764,3 +764,25 @@ TEST(IntersectSingular, NoProblemsLeft) {
     }
     EXPECT_GT(met, 150);
 }
+
+TEST(IntersectSingular, ASeamPassedJustBeforeAPole) {
+    // A small circle through a ball's pole comes to it beside the seam, and across it a hundredth
+    // of the way out or nearer: two branches that meet there, neither of which runs on past it.
+    const Face ball = sphere(at({0, 0, 0}, {0, 0, 1}), 1.5);
+    const Frame& f = static_cast<const Sphere&>(*ball.s).frame();
+    const Vec3 pole = f.origin + f.z * 1.5;
+    for (const double round : {0.3, 0.7}) {  // the circle's angle at the ball's centre
+        for (int i = -12; i <= 12; ++i) {
+            SCOPED_TRACE(std::to_string(round) + ", " + std::to_string(i));
+            const double aside = 0.005 * i;
+            // The circle's centre is a quarter turn from the way it leaves the pole.
+            const Vec3 to = f.x * -std::sin(aside) + f.y * std::cos(aside);
+            const Vec3 centre = f.z * std::cos(round) + to * std::sin(round);
+            const SurfaceIntersection r = run(ball, plane(at(pole, centre), 6.0));
+            EXPECT_TRUE(r.problem.empty()) << r.problem;
+            double length = 0.0;
+            for (const Branch& b : r.branches) length += lengthOf(b);
+            EXPECT_NEAR(length, kTwoPi * 1.5 * std::sin(round), 1e-3);
+        }
+    }
+}

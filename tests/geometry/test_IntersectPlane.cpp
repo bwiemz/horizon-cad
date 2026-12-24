@@ -783,9 +783,12 @@ TEST(IntersectPlane, WhatCannotBeIntersectedSaysSo) {
     EXPECT_FALSE(intersect(plane, {{1, 1}, {-1, 1}}, plane, box, tol).problem.empty());
     const auto cyl = std::make_shared<Cylinder>(f, 1.0);
     EXPECT_FALSE(intersect(cyl, {{0, 7}, {-1, 1}}, plane, box, tol).problem.empty());
-    const auto spindle = std::make_shared<Torus>(f, 1.0, 1.5);
-    const SurfaceIntersection s = intersect(spindle, {{0, kTwoPi}, {0, kTwoPi}}, plane, box, tol);
-    EXPECT_NE(s.problem.find("not supported before stage 6"), std::string::npos) << s.problem;
+    // A torus with no tube, and one across the axis from itself.
+    for (const Torus& none : {Torus(f, 1.0, 0.0), Torus(f, -1.5, 1.5)}) {
+        const auto torus = std::make_shared<Torus>(none);
+        const SurfaceIntersection s = intersect(torus, {{0, kTwoPi}, {0, 1}}, plane, box, tol);
+        EXPECT_NE(s.problem.find("degenerate"), std::string::npos) << s.problem;
+    }
     Frame bad = f;
     bad.origin.x = nan;
     EXPECT_FALSE(intersect(std::make_shared<Plane>(bad), box, plane, box, tol).problem.empty());

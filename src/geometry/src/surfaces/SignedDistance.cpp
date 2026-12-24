@@ -64,10 +64,18 @@ double sphereDistance(const Sphere& s, const math::Vec3& p) {
 double torusDistance(const Torus& s, const math::Vec3& p) {
     const Meridian m = meridianOf(s.frame(), p);
     // The tube's centre circle is at radial distance R in every meridian plane: the nearest
-    // point of the torus is r from it, along the line to the point (R > r keeps the tube off the
-    // axis, so no point is nearer in the opposite half-plane).
-    return handedness(s.frame()) *
-           (std::hypot(m.radial - s.majorRadius(), m.height) - s.minorRadius());
+    // point of the torus is r from it, along the line to the point. No point is nearer in the
+    // opposite half-plane, which is this one's mirror in the axis.
+    const double side = handedness(s.frame());
+    const double across = m.radial - s.majorRadius();
+    if (s.reachesAxis() && std::abs(std::atan2(m.height, across)) > s.poleAngle()) {
+        // Nearest a pole, where the circle ends: within an apple, past the tip of a lemon.
+        const double pole =
+            std::sqrt((s.minorRadius() - s.majorRadius()) * (s.minorRadius() + s.majorRadius()));
+        const double d = std::hypot(m.radial, std::abs(m.height) - pole);
+        return s.majorRadius() < 0.0 ? side * d : -side * d;
+    }
+    return side * (std::hypot(across, m.height) - s.minorRadius());
 }
 
 }  // namespace
@@ -90,7 +98,7 @@ std::optional<double> signedDistance(const Surface& s, const math::Vec3& p) {
             break;
         case SurfaceKind::Torus: {
             const auto& torus = static_cast<const Torus&>(s);
-            if (!(torus.minorRadius() > 0.0) || !(torus.majorRadius() > torus.minorRadius())) {
+            if (!(torus.minorRadius() > 0.0) || !(torus.majorRadius() > -torus.minorRadius())) {
                 return std::nullopt;
             }
             d = torusDistance(torus, p);

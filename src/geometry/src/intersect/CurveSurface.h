@@ -143,7 +143,7 @@ protected:
     /// nearest point.
     double slope(double t) const override;
 
-    /// The surface: a typed one's frame and sizes (a torus whose tube reaches its axis refused);
+    /// The surface: a typed one's frame and sizes;
     /// a NURBS surface's degrees.
     bool validateSurface();
     /// The box: finite, not empty, at most a period wide in a periodic direction.
@@ -155,6 +155,9 @@ protected:
 
     /// The point at @p r.t, placed in the box (dropped outside it), with its measured tolerance.
     void addPoint(const Raw& r) override;
+
+    /// The parameter @p t of a closed curve brought by whole turns to the range's first.
+    double inRange(double t) const;
 
     /// The curve over [a, b] lies on the surface within @p tolerance: its stretches inside the box,
     /// each with its pcurve, cut where a periodic parameter passes the box's edge or the curve
@@ -177,6 +180,9 @@ private:
     /// Where the curve over [a, b] meets the planes of a typed surface's box's edges, in order:
     /// crosses them, or comes within the tolerance of one and turns back.
     std::vector<double> edgeMeetings(double a, double b) const;
+    /// The stretch [a, b] cut where it passes a tip the surface ends at (a pole of a torus whose
+    /// tube reaches its axis), without what follows the surface past one by the tolerance alone.
+    std::vector<std::pair<double, double>> cutAtTips(double a, double b) const;
     /// The places along [a, b] an overlap is looked at to be cut: even ones, the @p meetings with
     /// the box's edges, and a place between each two of those.
     static std::vector<double> clipPlaces(double a, double b, const std::vector<double>& meetings);

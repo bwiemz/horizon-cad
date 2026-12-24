@@ -84,8 +84,9 @@ Curve torusIso(const Torus& s, bool alongV, double fixed) {
         return circle(f.origin + radialOf(f, fixed) * s.majorRadius(), radialOf(f, fixed), f.z,
                       s.minorRadius());
     }
+    const double rho = s.majorRadius() + s.minorRadius() * std::cos(fixed);
     return circle(f.origin + f.z * (s.minorRadius() * std::sin(fixed)), f.x, f.y,
-                  s.majorRadius() + s.minorRadius() * std::cos(fixed));
+                  s.reachesAxis() ? snapped(rho, s.minorRadius()) : rho);
 }
 
 /// @p t taken into [lo, hi]: round the seam where the direction closes, held to it otherwise.

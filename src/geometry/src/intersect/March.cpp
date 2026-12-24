@@ -501,6 +501,17 @@ bool Tracer::passes(const Station& from, const Station& to, int d, double length
     return meet(a_, b_, s.p, along, a, b, p) && (p - s.p).length() <= kSamePlace * tol_;
 }
 
+bool Tracer::farPast(const Side& side, const Knot<Vec2>& k0, const Knot<Vec2>& k1, const Edge& e,
+                     double f) const {
+    for (const double part : kMeasureAt) {
+        const Vec2 uv = hermite(k0, k1, f + (1.0 - f) * part);
+        const SurfaceDerivatives d = side.at(uv).d;
+        const double past = e.out * (componentOf(uv, e.alongV) - e.value);
+        if (past * (e.alongV ? d.du : d.dv).length() > tol_) return true;
+    }
+    return false;
+}
+
 Tracer::Event Tracer::firstEvent(const Station& from, const Station& to, int d, double length,
                                  const Station* home) const {
     Event first;
@@ -527,6 +538,15 @@ Tracer::Event Tracer::firstEvent(const Station& from, const Station& to, int d, 
             if (e.out != 0) {
                 const double margin = side.margin(y, !e.alongV);
                 found.f = firstPast(e.out * g0, e.out * s0, e.out * g1, e.out * s1, margin, on);
+                const Interval& across = e.alongV ? side.box().u : side.box().v;
+                if (found.f > 1.0 && margin >= across.max - across.min) {
+                    // It ends at a pole, where the parameter means nothing and every margin is
+                    // wide: it has passed the edge if it was farther past it on the way than the
+                    // tolerance.
+                    const double f =
+                        firstPast(e.out * g0, e.out * s0, e.out * g1, e.out * s1, 0.0, on);
+                    if (f <= 1.0 && farPast(side, k0, k1, e, f)) found.f = f;
+                }
             } else {
                 // A spine's kink at a knot is stepped up to.
                 if (spine_) continue;
