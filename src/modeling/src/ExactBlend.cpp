@@ -429,9 +429,10 @@ std::optional<Sizes> fitting(const topo::Solid& part, const std::vector<Chosen>&
         }
         if (!why) ++lost;
         over = next;
-        const bool isSmaller =
-            why && why->smaller && why->size == next && (*why->smaller)[0] < next[0];
-        next = isSmaller ? *why->smaller : inFewDigits({0.5 * next[0], 0.5 * next[1]});
+        next = inFewDigits({0.5 * over[0], 0.5 * over[1]});
+        if (why && why->smaller && why->size == over && (*why->smaller)[0] < over[0]) {
+            next = *why->smaller;
+        }
     }
     // And up again towards the last that does not, but from the largest there can be.
     const bool isTold = tries == 0 && tooLarge.smaller && !refusal.isLater;

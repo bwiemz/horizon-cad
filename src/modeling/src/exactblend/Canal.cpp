@@ -38,6 +38,8 @@ constexpr double kAngle = 0.2 * kSmooth;
 /// gone along in at least.
 constexpr double kTurn = 0.35;
 constexpr int kSteps = 4;
+/// How near a share of an edge, or of a ball's size, is taken for another.
+constexpr double kNearShare = 1e-3;
 /// A step is halved this often at most, and a span; and there are at most so many of either.
 constexpr int kHalvings = 20;
 constexpr std::size_t kMost = 4096;
@@ -568,33 +570,38 @@ private:
         } else {
             last.off = offset(m_part.share[0]);
         }
-        double off = 0.0;
-        double step = last.off / kGrowth;
-        for (int halved = 0; even && off != last.off;) {
-            const double next =
-                std::abs(last.off - off) <= 1.5 * std::abs(step) ? last.off : off + step;
-            const Vec3& one = even->foot[0].out;
-            const Vec3& two = even->foot[1].out;
-            const Vec3 by =
-                solved(one, two, way, {next - off, next - off, 0.0}, one.cross(two).dot(way));
-            const std::optional<Even> then =
-                evenIn(at, way, next, even->at + by, {even->foot[0].uv, even->foot[1].uv});
-            if (then && (then->at - even->at - by).length() <= 0.5 * by.length() &&
-                isRound(*then, next)) {
-                off = next;
-                even = then;
-                if (halved > 0) --halved, step *= 2.0;
-            } else if (++halved <= kHalvings) {
-                step *= 0.5;
-            } else {
-                even.reset();
-            }
-        }
+        even = grownTo(*even, at, way, last.off);
         if (even && m_part.changes()) {  // the way it goes on is another
             last.foot = even->foot;
             even = evenIn(even->at, way, even->at, last);
         }
         if (!even) noneThere();
+        return even;
+    }
+
+    /// @p even, in the plane through @p at across @p way, grown or shrunk until it is @p to off:
+    /// step by step, each no farther than it goes on from the last.
+    std::optional<Even> grownTo(Even even, const Vec3& at, const Vec3& way, double to) const {
+        double step = (to - even.off) / kGrowth;
+        for (int halved = 0; even.off != to;) {
+            const double off = even.off;
+            const double next = std::abs(to - off) <= 1.5 * std::abs(step) ? to : off + step;
+            const Vec3& one = even.foot[0].out;
+            const Vec3& two = even.foot[1].out;
+            const Vec3 by =
+                solved(one, two, way, {next - off, next - off, 0.0}, one.cross(two).dot(way));
+            const std::optional<Even> then =
+                evenIn(at, way, next, even.at + by, {even.foot[0].uv, even.foot[1].uv});
+            if (then && (then->at - even.at - by).length() <= 0.5 * by.length() &&
+                isRound(*then, next)) {
+                even = *then;
+                if (halved > 0) --halved, step *= 2.0;
+            } else if (++halved <= kHalvings) {
+                step *= 0.5;
+            } else {
+                return std::nullopt;
+            }
+        }
         return even;
     }
 
@@ -665,7 +672,8 @@ private:
     bool goOnTo(const Even& even) {
         const Node& last = m_nodes.back();
         const std::optional<Node> next = nodeOf(last.t + even.at.distanceTo(last.even.at), even);
-        std::optional<Spans> spans = next ? spansOf(last, *next) : std::nullopt;
+        if (!next) return false;
+        std::optional<Spans> spans = spansOf(last, *next);
         if (!spans) return false;
         m_nodes.push_back(*next);
         m_spans.push_back(std::move(*spans));
@@ -699,7 +707,7 @@ private:
             if (even && goOnTo(*even)) {
                 if (ends) {
                     m_end = m_nodes.size() - 1;
-                    return true;
+                    return goesAllAlong() || noneThere();
                 }
                 if (halved > 0) --halved, step *= 2.0;
             } else if (!m_problem.empty()) {
@@ -711,6 +719,66 @@ private:
             }
         }
         return noneThere();
+    }
+
+    /// Whether the nodes go along all of the edge, and once. Where two stretches of it are so near
+    /// each other that the ball does not go through between them, its path turns back along the
+    /// other, and leaves the edge past there. (At the ends of one that is not closed, what the
+    /// ball is beside is a little within them or past them: it stands across its own path.)
+    bool goesAllAlong() const {
+        const double length = Measured(m_along).length();
+        std::optional<double> last = shareOf(m_nodes.front().even);
+        double all = 0.0;
+        for (std::size_t i = 1; last && i < m_nodes.size(); ++i) {
+            const Even& one = m_nodes[i - 1].even;
+            const Even& two = m_nodes[i].even;
+            const std::optional<double> next = shareOf(two);
+            const std::optional<double> by =
+                next ? shareBetween(one, *last, two, *next, length) : std::nullopt;
+            if (!by) return false;
+            all += *by;
+            last = next;
+        }
+        return last && (!m_closed || std::abs(all - 1.0) < kNearShare);
+    }
+
+    /// How far along the edge, as a share of its parameters, the ball at @p even stands beside: it
+    /// is let shrink there until it is where the faces meet. An end, where that is past it.
+    std::optional<double> shareOf(const Even& even) const {
+        const std::optional<Even> corner = grownTo(even, even.at, even.along, 0.0);
+        if (!corner) return std::nullopt;
+        const double to = m_from + m_run;
+        const Nearest nearest = nearestOn(*m_along.edge->exactCurve, std::min(m_from, to),
+                                          std::max(m_from, to), corner->at);
+        const double share = (nearest.t - m_from) / m_run;
+        const bool atEnd = !m_closed && (share < kNearShare || share > 1.0 - kNearShare);
+        const double fit = std::max(m_tolerance.linear, m_along.edge->tolerance);
+        if (!atEnd && !(nearest.distance < fit + kNearShare * std::abs(even.off))) {
+            return std::nullopt;
+        }
+        return share;
+    }
+
+    /// How much of the edge, @p length long, the ball goes by from @p one, which is beside @p from
+    /// of it, to @p two, beside @p to; nothing where it leaves some out: however near one another
+    /// two places of its path are, what is beside them is not.
+    std::optional<double> shareBetween(const Even& one, double from, const Even& two, double to,
+                                       double length) const {
+        double by = to - from;
+        if (m_closed) by -= std::round(by);
+        const double size = std::abs(one.off);
+        if (std::abs(by) * length <= 0.5 * size) return by;
+        if (one.at.distanceTo(two.at) < 1e-6 * size) return std::nullopt;
+        const Vec3 at = (one.at + two.at) * 0.5;
+        const std::optional<Even> middle = evenIn(at, unitOf(one.along + two.along), at, one);
+        if (!middle) return std::nullopt;
+        const std::optional<double> beside = shareOf(*middle);
+        if (!beside) return std::nullopt;
+        const std::optional<double> before = shareBetween(one, from, *middle, *beside, length);
+        if (!before) return std::nullopt;
+        const std::optional<double> after = shareBetween(*middle, *beside, two, to, length);
+        if (!after) return std::nullopt;
+        return *before + *after;
     }
 
     /// The place on the path @p by on from @p last, or back where that is under nothing.
@@ -835,7 +903,7 @@ private:
             spans = past.atStart ? spansOf(*next, last) : spansOf(last, *next);
             m_problem.clear();
         }
-        if (spans && past.nodes.size() < kMost) {
+        if (next && spans && past.nodes.size() < kMost) {
             past.done += by;
             past.nodes.push_back(*next);
             past.spans.push_back(std::move(*spans));

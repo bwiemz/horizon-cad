@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -252,6 +253,106 @@ TEST(ExactBlendMany, ASizeThatIsSaidIsMade) {
     }
     EXPECT_GT(refused, 10);
 }
+
+// What two rings have in common, a slip with a sharp edge all round and a neck in the middle, whole
+// and with a piece off either end, so that the edge has ends: a ball that does not go through the
+// neck turns back there, and on along the other side of it. That is not all of the edge. (All that
+// is beyond the neck was once cut off, and nothing said.)
+class ExactBlendNeck : public ::testing::TestWithParam<int> {
+protected:
+    void SetUp() override {
+        using hz::geo::Frame;
+        using hz::model::exact::makeTorus;
+        const Frame thin =
+            Frame::fromAxis({0.34109, -2.9616, -3.919}, Vec3(0.9503, 0.05689, -0.3061));
+        const Frame thick =
+            Frame::fromAxis({0.26242, -3.7684, -0.070516}, Vec3(0.4918, 0.6856, 0.5367));
+        part_ = one(renamed(makeTorus(thin, 3.559, 0.73148), "a"),
+                    renamed(makeTorus(thick, 3.1114, 1.4473), "b"), BooleanType::Intersect);
+        ASSERT_NE(part_, nullptr);
+        if (GetParam() != 0) {
+            const double from = GetParam() == 1 ? -25.4617 : -0.547;
+            const Frame at = Frame::fromAxis({-10, from, -10}, Vec3(0, 0, 1));
+            part_ = one(part_, renamed(hz::model::exact::makeBox(at, 20, 20, 20), "c"),
+                        BooleanType::Subtract);
+            ASSERT_NE(part_, nullptr);
+        }
+        for (const hz::topo::Edge& edge : part_->edges()) {
+            if (!edge.alive || isSmooth(edge)) continue;
+            if (edge.topoId.tag().find("a/patch|b/patch") != std::string::npos) edge_ = &edge;
+        }
+        ASSERT_NE(edge_, nullptr);
+    }
+
+    Asked round(double radius) const {
+        Asked asked;
+        asked.edges.push_back({edge_->topoId, radius});
+        asked.onLeft = asked.onRight = radius;
+        return asked;
+    }
+
+    void expectMade(double radius) const {
+        const Asked asked = round(radius);
+        const BlendResult made = asked.of(*part_);
+        ASSERT_EQ(made.outcome, BooleanOutcome::Made) << made.reason;
+        EXPECT_GT(volumeOf(made), 0.99 * measure(*part_).volume);
+        std::mt19937 rng(7);
+        EXPECT_EQ(wrongWith(*part_, asked, made, rng, 300), "");
+    }
+
+    SolidPtr part_;
+    const hz::topo::Edge* edge_ = nullptr;
+};
+
+TEST_P(ExactBlendNeck, IsNotTakenForAnEndOfTheEdge) {
+    expectMade(0.02);
+    for (const double radius : {0.04, 0.144}) {
+        SCOPED_TRACE(radius);
+        EXPECT_NEAR(fittingOf(expectRefused(round(radius).of(*part_))), 0.0225, 1e-3);
+    }
+    expectMade(0.0224);
+}
+
+// What measures these blends is to know, all along the edge, what a ball takes and what not, for
+// one too large for the neck as well: where it does not, all is taken to be well.
+TEST_P(ExactBlendNeck, IsKnownOnBothItsSides) {
+    const auto tolerance = hz::topo::exactTolerance(*part_);
+    const double near = 20.0 * tolerance.linear;
+    const hz::model::exact::Operand laid = hz::model::exact::prepare(*part_, tolerance);
+    for (const double radius : {0.02, 0.04}) {
+        SCOPED_TRACE(radius);
+        std::optional<Blended> blend = Blended::of(*edge_, true, radius, radius);
+        ASSERT_TRUE(blend.has_value());
+        blend->part = &laid;
+        blend->tolerance = tolerance;
+        constexpr int kPlaces = 40;
+        int known = 0;
+        for (int i = 2; i <= kPlaces - 2; ++i) {
+            SCOPED_TRACE(i);
+            const double t =
+                edge_->curveStart + (edge_->curveEnd - edge_->curveStart) * i / kPlaces;
+            const Vec3 on = edge_->exactCurve->evaluate(t);
+            for (const Blended::Section& section : blend->through(on)) {
+                if (section.on.distanceTo(on) > near) continue;
+                const Vec3 centre = section.at;
+                const Vec3 way = (on - centre).normalized();
+                const Vec3 between = (on + centre + way * radius) * 0.5;  // the edge and the ball
+                const Blended::Holds held = blend->holds(between, near);
+                if (radius < 0.0225) {
+                    EXPECT_EQ(held, Blended::Holds::Yes);
+                } else {  // by the neck another ball may be there
+                    EXPECT_NE(held, Blended::Holds::Unsure);
+                }
+                EXPECT_EQ(blend->holds(centre, near), Blended::Holds::No);
+                ++known;
+                break;
+            }
+        }
+        EXPECT_GE(known, radius < 0.0225 ? kPlaces - 3 : kPlaces / 2);
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(Slips, ExactBlendNeck, ::testing::Range(0, 3));
 
 // An edge that is all but smoothly followed by the next is not gone on over, nor ended at: what is
 // said is that, and no size.

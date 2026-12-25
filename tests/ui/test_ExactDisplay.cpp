@@ -659,7 +659,7 @@ TEST(ExactDisplay, MassPropertiesSaysWhereAThinPartsEstimateStops) {
     ASSERT_TRUE(dir.isValid());
     Document coin;
     coin.setType(hz::doc::DocumentType::Part);
-    auto cylinder = hz::doc::PrimitiveFeature::makeCylinder(10.0, 1e-3);
+    auto cylinder = hz::doc::PrimitiveFeature::makeCylinder(10.0, 1e-4);
     ASSERT_TRUE(cylinder->setVector("axisDirection", Vec3(1, 1, 0)));
     coin.featureTree().addFeature(std::move(cylinder));
     const QString path = dir.filePath(QStringLiteral("coin.hzpart"));
@@ -685,7 +685,7 @@ TEST(ExactDisplay, MassPropertiesSaysWhereAThinPartsEstimateStops) {
     EXPECT_NE(text.find("Exact (integrated on its exact faces; its volume and area to within "),
               std::string::npos)
         << text;
-    EXPECT_NE(text.find("Volume: 0.3141593 "), std::string::npos) << "pi 100 1e-3: " << text;
+    EXPECT_NE(text.find("Volume: 0.03141593 "), std::string::npos) << "pi 100 1e-4: " << text;
 }
 
 // Task 10: File > Export > STL and glTF write the mesh the part's build kept (Document::exactMesh)

@@ -13,6 +13,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <random>
 #include <set>
@@ -206,7 +207,14 @@ struct Blended {
         made.along = way;
         made.t = edge->exactCurve->closestParameter(at);
         made.on = edge->exactCurve->evaluate(made.t);
-        if (const auto corner = meet(left, 0.0, right, 0.0, at, way, made.on)) made.on = *corner;
+        // Where the walls meet beyond the ball: the edge's place nearest it may be on its other
+        // side.
+        const std::optional<Vec3> corner =
+            round ? shrunkFrom(at, way) : meet(left, 0.0, right, 0.0, at, way, made.on);
+        if (corner) {
+            made.on = *corner;
+            made.t = edge->exactCurve->closestParameter(made.on);
+        }
         if (round) {
             made.first = at + left.out(at) * (side * onLeft);
             made.other = at + right.out(at) * (side * onLeft);
@@ -436,15 +444,17 @@ struct Blended {
 private:
     bool isClosed() const { return edge->halfEdge->origin == edge->halfEdge->twin->origin; }
 
-    /// Whether the ball only turns, as in the end of a rod as large as itself: it has no sections.
+    /// Whether the ball only turns, as in the end of a rod as large as itself, or is not known
+    /// anywhere: it has no sections.
     bool standsStill() const {
         if (!round) return false;
         if (places.empty()) lay();
+        const auto known = [](const std::optional<Place>& place) { return place.has_value(); };
+        const auto first = std::find_if(places.begin(), places.end(), known);
         const auto stays = [&](const std::optional<Place>& place) {
-            return !place || !places.front() ||
-                   place->at.distanceTo(places.front()->at) <= 1e-6 * onLeft;
+            return !place || place->at.distanceTo((*first)->at) <= 1e-6 * onLeft;
         };
-        return std::all_of(places.begin(), places.end(), stays);
+        return first == places.end() || std::all_of(first, places.end(), stays);
     }
 
     /// The ball's centre, or a place where the walls cross, and which way that runs on.
@@ -469,15 +479,56 @@ private:
     /// of two that touch both walls in that plane, the one that is come to so.
     std::optional<Place> grownAt(const Vec3& on, const Vec3& way) const {
         if (!round) return centreAt(on, way, on);
-        constexpr int kSteps = 12;
-        const double step = -side * onLeft / kSteps;
-        std::optional<Place> at = Place{on, way};
-        for (int k = 1; at && k <= kSteps; ++k) {
-            const Vec3 one = left.out(at->at);
-            const Vec3 two = right.out(at->at);
-            at = centreAt(on, way, at->at + (one + two) * (step / (1.0 + one.dot(two))), k * step);
+        const auto at = grown(on, 0.0, -side * onLeft, on, way);
+        return at ? centreAt(on, way, *at) : std::nullopt;
+    }
+
+    /// Where the ball at @p centre comes to when it shrinks to nothing in the plane there across
+    /// @p way.
+    std::optional<Vec3> shrunkFrom(const Vec3& centre, const Vec3& way) const {
+        return grown(centre, -side * onLeft, 0.0, centre, way);
+    }
+
+    /// Where the centre that is @p deep from both walls at @p at, in the plane at @p on across
+    /// @p way, comes to as that goes to @p to: by steps that go about where the walls there say, so
+    /// that it is not found on another path.
+    std::optional<Vec3> grown(Vec3 at, double deep, double to, const Vec3& on,
+                              const Vec3& way) const {
+        constexpr int kHalvings = 16;
+        double step = (to - deep) / 12.0;
+        for (int halved = 0; deep != to;) {
+            const double next = std::abs(to - deep) <= 1.5 * std::abs(step) ? to : deep + step;
+            const Vec3 one = left.out(at);
+            const Vec3 two = right.out(at);
+            const Vec3 by =
+                (two.cross(way) + way.cross(one)) * ((next - deep) / one.dot(two.cross(way)));
+            const std::optional<Vec3> then = meet(left, next, right, next, on, way, at + by);
+            if (then && then->distanceTo(at + by) <= 0.5 * by.length()) {
+                at = *then;
+                deep = next;
+                if (halved > 0) --halved, step *= 2.0;
+            } else if (++halved <= kHalvings) {
+                step *= 0.5;
+            } else {
+                return std::nullopt;
+            }
         }
         return at;
+    }
+
+    /// The place about @p step on along the path from @p last, or back where that is less than
+    /// nothing: halved, until the path goes straight on but for a little.
+    std::optional<Place> onwards(const Place& last, double& step) const {
+        constexpr int kHalvings = 24;
+        for (int halved = 0; halved < kHalvings; ++halved, step *= 0.5) {
+            const Vec3 next = last.at + last.way * step;
+            const std::optional<Place> at = centreAt(next, last.way, next);
+            if (at && at->way.dot(last.way) > 0.98 &&
+                at->at.distanceTo(last.at) < 1.1 * std::abs(step)) {
+                return at;
+            }
+        }
+        return std::nullopt;
     }
 
     /// Lays the places: evenly along the edge, and on past the ends of one that has any, a
@@ -490,18 +541,23 @@ private:
             const double t = edge->curveStart + (edge->curveEnd - edge->curveStart) * i / kPlaces;
             places.push_back(grownAt(edge->exactCurve->evaluate(t), along(t)));
         }
-        if (isClosed()) return;
+        if (isClosed()) {
+            if (round && !goOn(places)) layAround();
+            return;
+        }
         for (const double sense : {1.0, -1.0}) {
             std::optional<Place> last = sense > 0.0 ? places.back() : places.front();
             const auto section = last ? sectionAt(last->at, last->way) : std::nullopt;
             if (!section) continue;
             std::vector<std::optional<Place>> on;
             double step = sense * section->wide() / 32;
-            for (int i = 0; last && i < kPast; ++i) {
+            double turned = 0.0;  // once round is enough
+            for (int i = 0; last && turned < 2.0 * std::numbers::pi && i < kPast; ++i) {
                 step *= 1.04;
-                const Vec3 next = last->at + last->way * step;
-                last = centreAt(next, last->way, next);
+                const Vec3 was = last->way;
+                last = onwards(*last, step);
                 on.push_back(last);
+                if (last) turned += std::acos(std::min(1.0, was.dot(last->way)));
             }
             if (sense > 0.0) {
                 places.insert(places.end(), on.begin(), on.end());
@@ -509,6 +565,62 @@ private:
                 places.insert(places.begin(), on.rbegin(), on.rend());
             }
         }
+    }
+
+    /// Whether each of @p all is there and is before the next one.
+    static bool goOn(const std::vector<std::optional<Place>>& all) {
+        for (std::size_t i = 1; i < all.size(); ++i) {
+            const std::optional<Place>& one = all[i - 1];
+            const std::optional<Place>& two = all[i];
+            if (!one || !two || one->way.dot(two->way) < 0.5) return false;
+            const Vec3 between = two->at - one->at;
+            if (between.dot(one->way) < 0.0 || between.dot(two->way) < 0.0) return false;
+        }
+        return true;
+    }
+
+    /// Lays the places of an edge that closes along the ball's own path: the planes square to the
+    /// edge miss that, or meet it more than once, where the ball is about as round as the edge.
+    void layAround() const {
+        // From where the path runs most as the edge does.
+        std::optional<Place> first;
+        double most = 0.0;
+        for (std::size_t i = 0; i < places.size(); ++i) {
+            const double t = edge->curveStart + (edge->curveEnd - edge->curveStart) *
+                                                    static_cast<double>(i) /
+                                                    static_cast<double>(places.size() - 1);
+            const double as = places[i] ? places[i]->way.dot(along(t)) : 0.0;
+            if (as > most) {
+                most = as;
+                first = places[i];
+            }
+        }
+        places.assign(1, first);
+        if (!first) return;
+        constexpr std::size_t kMost = 20000;
+        double step = 0.1 * onLeft;
+        double done = 0.0;
+        while (places.size() < kMost) {
+            const Place last = *places.back();
+            const std::optional<Place> at = onwards(last, step);
+            if (!at) break;
+            const double before = (last.at - first->at).dot(first->way);
+            const double after = (at->at - first->at).dot(first->way);
+            if (done > 0.0 && before < 0.0 && after >= 0.0) {  // round again, or past beside it
+                const double part = before / (before - after);
+                const std::optional<Place> there =
+                    centreAt(first->at, first->way, last.at + (at->at - last.at) * part);
+                if (there && there->at.distanceTo(first->at) < 1e-6 * onLeft) {
+                    places.push_back(first);
+                    return;
+                }
+            }
+            places.push_back(at);
+            done += step;
+            step *= 1.3;
+        }
+        places.clear();
+        places.push_back(std::nullopt);  // not known
     }
 
     /// Between the two places @p section touches the walls at, and beyond the ball or the line
@@ -533,7 +645,18 @@ private:
         const Vec3 square = up.cross(b - a).normalized();
         const double beyond = (from - a).dot(square) * (a.dot(square) > 0.0 ? -1.0 : 1.0);
         if (std::abs(beyond) < near) return std::nullopt;
-        return beyond > 0.0;
+        if (beyond < 0.0) return false;
+        // Past a foot of the flat, it is where it can be seen from that; it may be over a groove.
+        const double along = (from - a).dot(b - a) / (b - a).dot(b - a);
+        if (along >= 0.0 && along <= 1.0) return true;
+        const Vec3& foot = along < 0.0 ? section.first : section.other;
+        constexpr int kSteps = 16;
+        for (int k = 1; k < kSteps; ++k) {
+            const Vec3 between = foot + (p - foot) * (static_cast<double>(k) / kSteps);
+            const double out = std::max(side * left.off(between), side * right.off(between));
+            if (out > near) return std::nullopt;
+        }
+        return true;
     }
 
     bool isOnPart(const Vec3& at) const {
@@ -569,8 +692,9 @@ private:
             t -= period * std::floor((t - lo) / period);
         }
         if (t < lo || t > hi) return false;
-        // On a curve that ends, what is past its end is nearest that.
-        if (edge->exactCurve->evaluate(t).distanceTo(section.on) > 1e-6 * section.wide()) {
+        // On a curve that ends, what is past its end is nearest that. The curve may be a fit.
+        const double fit = std::max(tolerance.linear, edge->tolerance);
+        if (edge->exactCurve->evaluate(t).distanceTo(section.on) > 1e-6 * section.wide() + fit) {
             return false;
         }
         if (!isClosed() && std::min(section.on.distanceTo(first.point),
