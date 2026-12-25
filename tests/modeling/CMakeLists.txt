@@ -50,6 +50,18 @@ add_executable(hz_modeling_tests
     test_ExactBooleanPoles.cpp
     test_ExactBooleanSection.cpp
     test_ExactBooleanSplit.cpp
+    test_ExactBlend.cpp
+    test_ExactBlendBench.cpp
+    test_ExactBlendChain.cpp
+    test_ExactBlendChanging.cpp
+    test_ExactBlendCorner.cpp
+    test_ExactBlendFitted.cpp
+    test_ExactBlendMany.cpp
+    test_ExactBlendOnBlend.cpp
+    test_ExactBlendRobust.cpp
+    test_ExactBlendRoll.cpp
+    test_ExactChamfer.cpp
+    test_ExactFillet.cpp
     test_FacetBooleans.cpp
     test_FacetExact.cpp
     test_Measure.cpp

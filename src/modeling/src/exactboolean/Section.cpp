@@ -107,25 +107,38 @@ private:
                nameOf(*face(kSecond, g).face);
     }
 
+    static bool isKnownToTouch(const FaceDomain& one, const FaceDomain& other) {
+        return std::find(one.touches.begin(), one.touches.end(), other.face->exactSurface.get()) !=
+               one.touches.end();
+    }
+
     void facesMeet(std::size_t f, std::size_t g) {
         const FaceDomain& a = face(kFirst, f);
         const FaceDomain& b = face(kSecond, g);
-        geo::intersect::Options options;
-        options.cancelled = BooleanCancellation::flag();
-        const auto met = geo::intersect::intersect(
-            a.face->exactSurface, a.box, b.face->exactSurface, b.box, tolerance_, options);
+        // An edge of the one that is in the other divides both there already.
+        if (isKnownToTouch(a, b) || isKnownToTouch(b, a)) return;
+        // They share what both have of it, whatever that is.
+        if (a.face->exactSurface == b.face->exactSurface) {
+            out_.overlaps.push_back({f, g, true});
+            return;
+        }
+        const auto met =
+            surfacesMeet(a.face->exactSurface, a.box, b.face->exactSurface, b.box, tolerance_);
         if (!met.problem.empty()) {
             throw Refusal{"where " + bothNames(f, g) + " meet could not be found: " + met.problem};
         }
-        for (const auto& o : met.overlaps) out_.overlaps.push_back({f, g, o});
+        for (const auto& o : met.overlaps) out_.overlaps.push_back({f, g, o.sameSense});
         for (std::size_t i = 0; i < met.branches.size(); ++i) {
             const bool fitted = met.branches[i].curve->kind() == geo::CurveKind::Intersection;
             charge(fitted ? kWorkPerFit : kWorkPerBranch);
             const geo::intersect::Branch& branch = met.branches[i];
             if (branch.contact != geo::intersect::Contact::Crossing) {
                 const Facing facing = facingAlong(branch, a, b);
-                out_.touch[static_cast<std::size_t>(facing)] = true;
-                if (touches_ != facing) continue;
+                if (touches_ != facing) {
+                    bool& touch = out_.touch[static_cast<std::size_t>(facing)];
+                    touch = touch || dividesBoth(branch, f, g, met);
+                    continue;
+                }
             }
             reachVertices(branch, f, g);
             for (const Stretch& s : cut(branch, marksOn(branch, f, g, met), f, g)) {
@@ -341,29 +354,49 @@ private:
         return pointInFace(on, on.face->exactSurface->invert(p), reach);
     }
 
-    void keep(const geo::intersect::Branch& branch, const Stretch& s, std::size_t f,
-              std::size_t g) {
-        const double reach = reachOf(tolerance_, branch.tolerance);
+    /// Whether a stretch of a branch is anywhere inside both faces, and where it is outside one.
+    struct Runs {
         bool inside = false;
-        bool outside = false;
-        Vec3 out;
+        std::optional<Vec3> outside;
+    };
+    Runs runs(const geo::intersect::Branch& branch, const Stretch& s, std::size_t f,
+              std::size_t g) const {
+        const double reach = reachOf(tolerance_, branch.tolerance);
+        Runs runs;
         for (int i = 1; i <= kStretchSamples; ++i) {
             const Vec3 p = branch.curve->evaluate(s.t0 + (s.t1 - s.t0) * i / (kStretchSamples + 1));
             const Where a = placeIn(kFirst, f, p, reach);
             const Where b = placeIn(kSecond, g, p, reach);
-            if (a == Where::Outside || b == Where::Outside) {
-                outside = true;
-                out = p;
-            }
-            inside = inside || (a == Where::Inside && b == Where::Inside);
+            if (a == Where::Outside || b == Where::Outside) runs.outside = p;
+            runs.inside = runs.inside || (a == Where::Inside && b == Where::Inside);
         }
-        if (inside && outside) {
+        return runs;
+    }
+
+    /// Whether the faces, which touch along @p branch, would be divided there if they were to be: a
+    /// stretch of it is inside both. A blend touches the faces it is between along edges of its
+    /// own, which divide them already.
+    bool dividesBoth(const geo::intersect::Branch& branch, std::size_t f, std::size_t g,
+                     const geo::intersect::SurfaceIntersection& met) const {
+        try {
+            const std::vector<Stretch> all = cut(branch, marksOn(branch, f, g, met), f, g);
+            return std::any_of(all.begin(), all.end(),
+                               [&](const Stretch& s) { return runs(branch, s, f, g).inside; });
+        } catch (const Refusal&) {
+            return true;  // whoever divides them is told
+        }
+    }
+
+    void keep(const geo::intersect::Branch& branch, const Stretch& s, std::size_t f,
+              std::size_t g) {
+        const Runs on = runs(branch, s, f, g);
+        if (on.inside && on.outside) {
             throw Refusal{"the curve where " + bothNames(f, g) +
                           " cross leaves one of them at no place that was found, near " +
-                          placeOf(out)};
+                          placeOf(*on.outside)};
         }
         // Neither: it is on an edge all the way, which divides the faces there already.
-        if (!inside) return;
+        if (!on.inside) return;
         Section section;
         section.curve = branch.curve;
         section.t0 = s.t0;

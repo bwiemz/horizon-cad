@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "Clip.h"
 #include "Fit.h"
 #include "Side.h"
 #include "Singular.h"
@@ -100,19 +101,14 @@ bool meetNearest(const Side& sideA, const Side& sideB, Spot& a, Spot& b, math::V
 Station stationAt(const Side& sideA, const Side& sideB, const math::Vec3& p, const Spot& a,
                   const Spot& b);
 
-/// Thrown out of an intersection that Options::cancelled stops.
-struct Cancelled {};
-
 /// The branches two surfaces' boxes hold, traced from the places found on them.
 class Tracer {
 public:
     Tracer(const Side& a, const Side& b, SurfaceIntersection& out,
            const std::atomic<bool>* cancelled = nullptr);
 
-    /// Throws Cancelled once it is to stop.
-    void stopIfCancelled() const {
-        if (cancelled_ != nullptr && cancelled_->load(std::memory_order_relaxed)) throw Cancelled{};
-    }
+    /// Counts a step, or what takes as long as @p many (countSteps()).
+    void step(std::size_t many = 1) const { countSteps(out_, cancelled_, many); }
 
     /// The spine through the place of the surfaces next to @p r.
     Spine spine(const Ridge& r);
@@ -212,6 +208,9 @@ private:
     bool leaves(const Station& s, int d, Event& e) const;
     /// @p s as it is inside the boxes, where it is on the edge of one that a surface is bent at.
     Station withinBoxes(Station s) const;
+    /// Whether the boxes hold no more of what leaves the place @p s, where the surfaces are
+    /// parallel, than the tolerance: they lie on either side of an edge of both.
+    bool betweenEdges(const Station& s) const;
     /// Whether the place @p s is at a corner of a surface: a branch leaves it either way.
     bool atBend(const Station& s, Start& before, Start& after) const;
     /// Goes on past the seams and the creases the traces ended at.
@@ -221,6 +220,8 @@ private:
     Station midwayOf(const Station& start, int d, const std::vector<Leg>& legs) const;
 
     double stray(const Station& from, const Station& to, int d, double length, double f) const;
+    /// The parts of a leg halfway from each knot of the surfaces it passes to the next.
+    std::vector<double> betweenKnots(const Station& from, const Station& to) const;
     bool step(const Station& from, int d, double h, Station& to, double& length) const;
     double firstStep(const Station& s) const;
     bool landing(const Station& from, int d, std::size_t hub, Station& to, double& length,
@@ -230,6 +231,10 @@ private:
                 double& f) const;
     Event firstEvent(const Station& from, const Station& to, int d, double length,
                      const Station* home) const;
+    /// Whether a leg over @p k0 to @p k1, past the edge @p e from the part @p f of it on, is
+    /// farther past it than the tolerance somewhere on its way.
+    bool farPast(const Side& side, const Knot<math::Vec2>& k0, const Knot<math::Vec2>& k1,
+                 const Edge& e, double f) const;
     bool stopAt(const Station& from, const Station& to, int d, double length, const Event& e,
                 Station& at) const;
     /// The place at a surface's knot, by its derivatives on the side the parameter grows from

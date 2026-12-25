@@ -41,10 +41,16 @@ constexpr double kFitShare = 0.1;
 /// it settles to.
 constexpr int kMeetSteps = 16;
 constexpr double kSettled = 1e-4;
+/// A place that near both surfaces is as much farther from where they meet as the sine of their
+/// angle is small: under one over this it settles nearer in proportion.
+constexpr double kSettledSine = 2e3;
 /// Two unit normals and a plane whose determinant is under this meet nowhere in particular.
 constexpr double kNoMeeting = 1e-13;
 /// Where the surfaces cross at a smaller sine than this, which way the branch runs is rounding's.
 constexpr double kNoDirection = 1e-6;
+/// Two boxes' edges run along one line, and the branches there across it, where their angle to one
+/// another is under this part of the branches' to them.
+constexpr double kAlongLine = 1e-3;
 /// The cosine of the most a branch turns in one leg (half a radian).
 constexpr double kMostTurn = 0.8775825618903728;
 /// How far a leg bulges from its chord at most, over its length: an eighth of that turn.
@@ -140,7 +146,8 @@ bool solve(const Side& sideA, const Side& sideB, Spot& a, Spot& b, Vec3& p, cons
         a = sideA.at(sideA.follow(a, p));
         b = sideB.at(sideB.follow(b, p));
         const double gap = std::max((a.d.point - p).length(), (b.d.point - p).length());
-        if (gap <= std::max(settled, rounding)) {
+        const double near = settled * std::min(1.0, kSettledSine * std::abs(det));
+        if (gap <= std::max(near, rounding)) {
             p = (a.d.point + b.d.point) * 0.5;
             return true;
         }
@@ -149,6 +156,25 @@ bool solve(const Side& sideA, const Side& sideB, Spot& a, Spot& b, Vec3& p, cons
         last = length;
     }
     return false;
+}
+
+/// The most of @p off over (0, 1): of what it is at kMeasureAt, and where the parabola through the
+/// largest of those and its neighbours has its peak.
+template <class Off>
+double peakOf(const Off& off) {
+    std::array<double, kMeasureAt.size()> at{};
+    for (std::size_t i = 0; i < at.size(); ++i) at[i] = off(kMeasureAt[i]);
+    const std::size_t top =
+        static_cast<std::size_t>(std::max_element(at.begin(), at.end()) - at.begin());
+    const std::size_t mid = std::clamp<std::size_t>(top, 1, at.size() - 2);
+    const double before = kMeasureAt[mid] - kMeasureAt[mid - 1];
+    const double after = kMeasureAt[mid + 1] - kMeasureAt[mid];
+    const double fall = (at[mid] - at[mid - 1]) / before;
+    const double rise = (at[mid + 1] - at[mid]) / after;
+    // Its slopes midway to either neighbour are these; between them it passes zero.
+    const double turn = kMeasureAt[mid] + 0.5 * (fall * after + rise * before) / (fall - rise);
+    if (!(fall > rise) || !(turn > 0.0 && turn < 1.0)) return at[top];
+    return std::max(at[top], off(turn));
 }
 
 /// Whether two stations at one place, on either side of a knot, are those of a corner there.
@@ -352,6 +378,24 @@ double Tracer::stray(const Station& from, const Station& to, int d, double lengt
     return std::max(off(a_, from.a, from.ra, to.a, to.ra), off(b_, from.b, from.rb, to.b, to.rb));
 }
 
+std::vector<double> Tracer::betweenKnots(const Station& from, const Station& to) const {
+    std::vector<double> at;
+    for (const bool onB : {false, true}) {
+        const Vec2& x = (onB ? from.b : from.a).uv;
+        const Vec2& y = (onB ? to.b : to.a).uv;
+        for (const Edge& k : (onB ? b_ : a_).edges()) {
+            if (k.kind != Edge::Kind::Knot) continue;
+            const double x0 = componentOf(x, k.alongV);
+            const double f = (k.value - x0) / (componentOf(y, k.alongV) - x0);
+            if (f > 0.0 && f < 1.0) at.push_back(f);
+        }
+    }
+    std::sort(at.begin(), at.end());
+    for (std::size_t i = 0; i + 1 < at.size(); ++i) at[i] = 0.5 * (at[i] + at[i + 1]);
+    if (!at.empty()) at.pop_back();
+    return at;
+}
+
 double Tracer::firstStep(const Station& s) const {
     if (spine_) return kSpineStep * reach_;
     // The branch's curvature: n_A . C'' and n_B . C'' are the surfaces' own.
@@ -405,10 +449,15 @@ bool Tracer::landing(const Station& from, int d, std::size_t hub, Station& to, d
     const double dist = way.length();
     if (!(dist > 0.0)) return false;
     ray = -1;
-    double best = kMostTurn;
+    // An arc comes to the end of its chord at the angle it leaves its start, on the other side:
+    // that tells two branches apart whose ways out of the point are nearly one.
+    const Vec3 chord = way / dist;
+    const Vec3 onward = from.t * static_cast<double>(d);
+    const Vec3 in = chord * (2.0 * chord.dot(onward)) - onward;
+    double best = -1.0;
     for (std::size_t i = 0; i < h.rays.size(); ++i) {
-        const double with = -h.rays[i].out.dot(way) / dist;
-        if (with > best) {
+        const double with = -h.rays[i].out.dot(in);
+        if (-h.rays[i].out.dot(chord) > kMostTurn && with > best) {
             best = with;
             ray = static_cast<int>(i);
         }
@@ -501,6 +550,17 @@ bool Tracer::passes(const Station& from, const Station& to, int d, double length
     return meet(a_, b_, s.p, along, a, b, p) && (p - s.p).length() <= kSamePlace * tol_;
 }
 
+bool Tracer::farPast(const Side& side, const Knot<Vec2>& k0, const Knot<Vec2>& k1, const Edge& e,
+                     double f) const {
+    for (const double part : kMeasureAt) {
+        const Vec2 uv = hermite(k0, k1, f + (1.0 - f) * part);
+        const SurfaceDerivatives d = side.at(uv).d;
+        const double past = e.out * (componentOf(uv, e.alongV) - e.value);
+        if (past * (e.alongV ? d.du : d.dv).length() > tol_) return true;
+    }
+    return false;
+}
+
 Tracer::Event Tracer::firstEvent(const Station& from, const Station& to, int d, double length,
                                  const Station* home) const {
     Event first;
@@ -527,6 +587,15 @@ Tracer::Event Tracer::firstEvent(const Station& from, const Station& to, int d, 
             if (e.out != 0) {
                 const double margin = side.margin(y, !e.alongV);
                 found.f = firstPast(e.out * g0, e.out * s0, e.out * g1, e.out * s1, margin, on);
+                const Interval& across = e.alongV ? side.box().u : side.box().v;
+                if (found.f > 1.0 && margin >= across.max - across.min) {
+                    // It ends at a pole, where the parameter means nothing and every margin is
+                    // wide: it has passed the edge if it was farther past it on the way than the
+                    // tolerance.
+                    const double f =
+                        firstPast(e.out * g0, e.out * s0, e.out * g1, e.out * s1, 0.0, on);
+                    if (f <= 1.0 && farPast(side, k0, k1, e, f)) found.f = f;
+                }
             } else {
                 // A spine's kink at a knot is stepped up to.
                 if (spine_) continue;
@@ -793,6 +862,46 @@ bool Tracer::leaves(const Station& s, int d, Event& e) const {
     return false;
 }
 
+bool Tracer::betweenEdges(const Station& s) const {
+    if (spine_ || !(s.a.n.cross(s.b.n).length() <= kNoDirection)) return false;
+    /// The unit way out of the box over its edge, and how far inside that the place is.
+    struct Border {
+        Vec3 out;
+        double inside = 0.0;
+    };
+    const auto bordersOf = [&](const Side& on, const Spot& at) {
+        std::vector<Border> all;
+        for (const Edge& e : on.edges()) {
+            if (e.kind != Edge::Kind::Box) continue;
+            const Vec3 along = (e.alongV ? at.d.dv : at.d.du).normalized();
+            const Vec3 off = (e.alongV ? at.d.du : at.d.dv) * static_cast<double>(e.out);
+            const Vec3 out = off - along * off.dot(along);
+            const double inside = e.out * (e.value - componentOf(at.uv, e.alongV)) * out.length();
+            if (std::abs(inside) <= tol_) all.push_back({out.normalized(), inside});
+        }
+        return all;
+    };
+    const std::vector<Border> ofB = bordersOf(b_, s.b);
+    for (const Border& x : bordersOf(a_, s.a)) {
+        for (const Border& y : ofB) {
+            if (x.out.dot(y.out) > 0.0) continue;
+            // The branches run where the surfaces' curvatures are the same, at an angle to the
+            // edge whose tangent is this.
+            const Vec3 line = s.a.n.cross(x.out);
+            const double same = s.a.n.dot(s.b.n) < 0.0 ? -1.0 : 1.0;
+            const double most = b_.bend(s.b, x.out, x.out) * same - a_.bend(s.a, x.out, x.out);
+            const double least = b_.bend(s.b, line, line) * same - a_.bend(s.a, line, line);
+            const double steep = std::sqrt(std::abs(least / most));
+            const double sine = std::isfinite(steep) ? steep / std::hypot(1.0, steep) : 1.0;
+            if (x.out.cross(y.out).length() <= kAlongLine * sine &&
+                x.inside + y.inside <= tol_ * sine) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 Station Tracer::withinBoxes(Station s) const {
     for (const bool onB : {false, true}) {
         for (const Edge& k : (onB ? b_ : a_).edges()) {
@@ -854,7 +963,7 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
         return end;
     };
     while (true) {
-        stopIfCancelled();
+        step();
         if (++steps_ > kMostSteps || legs.size() > kMostLegs) {
             addProblem(out_.problem, "a branch takes more steps than are allowed");
             return end;
@@ -873,10 +982,17 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
         double length = 0.0;
         int hub = -1;
         int ray = -1;
+        // The nearest first: two points may be close together, and one step lead to either.
+        std::vector<std::pair<double, std::size_t>> near;
         for (std::size_t i = 0; i < hubs_.size(); ++i) {
             const Vec3 way = hubs_[i].p - at.p;
             const double dist = way.length();
             if (dist > kHubAhead * h || !(way.dot(at.t) * d > 0.5 * dist)) continue;
+            near.emplace_back(dist, i);
+        }
+        std::sort(near.begin(), near.end());
+        for (const auto& [dist, i] : near) {
+            if (dist > kHubAhead * h) break;
             if (landing(at, d, i, to, length, ray)) {
                 hub = static_cast<int>(i);
                 break;
@@ -917,9 +1033,14 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
             }
             double off = stray(at, to, d, length, 0.5);
             // A spine stands midway between the surfaces, half their separation from each.
-            // Its leg may pass a knot, where its pcurves bend on either side of the middle.
+            // Its leg may pass a knot, where its pcurves bend on either side of the middle, and
+            // more than one, between which there may be anything.
             if (spine_) {
                 for (const double f : {0.2, 0.8}) off = std::max(off, stray(at, to, d, length, f));
+                for (const double f : betweenKnots(at, to)) {
+                    if (off > allowed) break;
+                    off = std::max(off, stray(at, to, d, length, f));
+                }
                 off -= 0.5 * std::max(std::abs(at.h), std::abs(to.h));
                 off = std::max(off, offSpine(at, to, d, length));
             }
@@ -1171,7 +1292,7 @@ void Tracer::from(const Station& found) {
     };
     inside(a_, s.a);
     inside(b_, s.b);
-    if (s.sine == 0.0) return;
+    if (s.sine == 0.0 || betweenEdges(s)) return;
     if (!spine_) s = withinBoxes(s);
     pending_.clear();
     Start before;
@@ -1262,6 +1383,7 @@ void Tracer::fromHubs() {
             s.b = b_.at(ray.b);
             s.a.n = hub.a.n;
             s.b.n = hub.b.n;
+            if (betweenEdges(s)) continue;
             // Which way n_A x n_B runs along it: a little way out. Along a seam that is also which
             // of its two ends the branch bends in from.
             // The point is known to within the tolerance's fraction, and may be just short of it.
@@ -1597,29 +1719,28 @@ void Tracer::finish() {
     dropCovered();
     countAtHubs();
     for (const Trace& t : traces_) {
-        stopIfCancelled();
+        step();
         const Knots knots = knotsOf(t);
         const std::vector<Knot<Vec3>>& ps = knots.p;
         const std::vector<Knot<Vec2>>& as = knots.a;
         const std::vector<Knot<Vec2>>& bs = knots.b;
         const auto measured = [&](const Side& side, const std::vector<Knot<Vec2>>& ks) {
-            double off = 0.0;
-            const auto measure = [&](const Vec2& uv, const Vec3& p) {
-                off = std::max(off, (side.point(uv) - p).length());
+            const auto gap = [&](const Vec2& uv, const Vec3& p) {
+                const double off = (side.point(uv) - p).length();
                 // A box's margin may leave a place past the end of a B-spline surface: there is
                 // none of it there.
-                if (side.pastEnd(uv)) {
-                    off = std::max(off, (side.surface().evaluate(uv.x, uv.y) - p).length());
-                }
+                return side.pastEnd(uv)
+                           ? std::max(off, (side.surface().evaluate(uv.x, uv.y) - p).length())
+                           : off;
             };
-            for (std::size_t i = 0; i < ks.size(); ++i) {
-                measure(ks[i].value, ps[i].value);
-                if (i + 1 == ks.size()) break;
-                for (const double f : kMeasureAt) {
-                    measure(hermite(ks[i], ks[i + 1], f), hermite(ps[i], ps[i + 1], f));
-                }
+            double most = gap(ks.back().value, ps.back().value);
+            for (std::size_t i = 0; i + 1 < ks.size(); ++i) {
+                const auto off = [&](double f) {
+                    return gap(hermite(ks[i], ks[i + 1], f), hermite(ps[i], ps[i + 1], f));
+                };
+                most = std::max({most, gap(ks[i].value, ps[i].value), peakOf(off)});
             }
-            return off;
+            return most;
         };
         const double offA = measured(a_, as);
         const double offB = measured(b_, bs);

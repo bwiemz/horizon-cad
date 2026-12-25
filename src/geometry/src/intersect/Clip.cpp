@@ -94,8 +94,10 @@ private:
 /// A circle or an ellipse: c + a cos s x + b sin s y.
 class EllipseCarrier final : public Carrier {
 public:
-    EllipseCarrier(const Vec3& c, const Vec3& x, const Vec3& y, double a, double b, bool circle)
-        : c_(c), x_(x), y_(y), a_(a), b_(b), circle_(circle) {}
+    EllipseCarrier(const Vec3& c, const Vec3& x, const Vec3& y, double a, double b, bool circle,
+                   double half = kPi)
+        : c_(c), x_(x), y_(y), a_(a), b_(b), circle_(circle), half_(half) {}
+    bool has(double s) const override { return std::abs(std::remainder(s, kTwoPi)) <= half_; }
     Vec3 evaluate(double s) const override {
         return c_ + x_ * (a_ * std::cos(s)) + y_ * (b_ * std::sin(s));
     }
@@ -135,11 +137,13 @@ private:
     Vec3 c_, x_, y_;
     double a_, b_;
     bool circle_;
+    double half_;
 };
 
 // --- a surface's poles -------------------------------------------------------------------------
 
-/// The points where a typed surface's u means nothing: a sphere's poles, a cone's apex.
+/// The points where a typed surface's u means nothing: a sphere's poles, a cone's apex, and where a
+/// torus's tube comes to its axis.
 void poles(const Surface& s, std::vector<Vec3>& out) {
     if (s.kind() == SurfaceKind::Sphere) {
         const auto& c = static_cast<const Sphere&>(s);
@@ -149,6 +153,12 @@ void poles(const Surface& s, std::vector<Vec3>& out) {
         const auto& c = static_cast<const Cone&>(s);
         const double t = std::tan(c.halfAngle());
         if (t != 0.0) out.push_back(c.frame().origin - c.frame().z * (c.radius() / t));
+    } else if (s.kind() == SurfaceKind::Torus) {
+        const auto& c = static_cast<const Torus&>(s);
+        if (!c.reachesAxis()) return;
+        const Vec3 up = c.frame().z * (c.minorRadius() * std::sin(c.poleAngle()));
+        out.push_back(c.frame().origin + up);
+        out.push_back(c.frame().origin - up);
     }
 }
 
@@ -437,7 +447,7 @@ private:
         const auto keeps = [&](std::size_t i) {
             const double wide = clearOf(i);
             const Vec3 middle = c.evaluate(cuts[i].to + 0.5 * wide);
-            if (!inside(middle)) return false;
+            if (!c.has(cuts[i].to + 0.5 * wide) || !inside(middle)) return false;
             const Vec3 p = c.evaluate(cuts[i].to);
             const Vec3 q = c.evaluate(cuts[i].to + wide);
             return std::max((p - middle).length(), (q - middle).length()) >
@@ -625,6 +635,11 @@ std::shared_ptr<const Carrier> lineCarrier(const Vec3& o, const Vec3& d) {
 std::shared_ptr<const Carrier> circleCarrier(const Vec3& c, const Vec3& x, const Vec3& y,
                                              double radius) {
     return std::make_shared<EllipseCarrier>(c, x, y, radius, radius, true);
+}
+
+std::shared_ptr<const Carrier> arcCarrier(const Vec3& c, const Vec3& x, const Vec3& y,
+                                          double radius, double half) {
+    return std::make_shared<EllipseCarrier>(c, x, y, radius, radius, true, half);
 }
 
 std::shared_ptr<const Carrier> ellipseCarrier(const Vec3& c, const Vec3& x, const Vec3& y, double a,

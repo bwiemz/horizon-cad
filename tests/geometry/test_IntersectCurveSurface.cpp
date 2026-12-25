@@ -885,10 +885,10 @@ TEST(CurveSurface, WhatItCannotDoItSaysAndNeverThrows) {
     EXPECT_FALSE(
         intersect(line, {-5.0, 5.0}, sphere, {{0.0, kTwoPi + 0.5}, box.v}, tol).problem.empty());
     EXPECT_FALSE(intersect(line, {-5.0, 5.0}, nullptr, box, tol).problem.empty());
-    // A spindle torus is refused.
-    const auto spindle = std::make_shared<Torus>(world, 1.0, 2.0);
+    // A torus with no tube is refused.
+    const auto none = std::make_shared<Torus>(world, 1.0, 0.0);
     EXPECT_FALSE(
-        intersect(line, {-5.0, 5.0}, spindle, {{0.0, kTwoPi}, {0.0, kTwoPi}}, tol).problem.empty());
+        intersect(line, {-5.0, 5.0}, none, {{0.0, kTwoPi}, {0.0, kTwoPi}}, tol).problem.empty());
     // A curve that is not finite.
     const LineCurve bad({nan, 0, 0}, {1, 0, 0});
     EXPECT_FALSE(intersect(bad, {-5.0, 5.0}, sphere, box, tol).problem.empty());
@@ -2691,6 +2691,114 @@ TEST(CurveSurface, ACircleThroughAConesApexMeetsItThereOnce) {
             }
         }
     }
+}
+
+// Lines and circles that pass a cone's apex by a few tolerances, the cone from a needle to one so
+// flat that its two nappes are nearer one another than the tolerance for thousands of tolerances
+// about the apex. A box on one nappe asks about that one: the curve goes through it as often as its
+// side of it says, odd or even, and each place where the two meet is a point found or runs up to
+// one within the tolerance. (The other nappe's crossing, a hair on, once was the same place, placed
+// on that nappe and so in no box: the curve had passed through the cone and met nothing.)
+TEST(CurveSurface, PastAConesApexOnlyTheNappeOfTheBoxCounts) {
+    const ModelTolerance tol;
+    std::mt19937 rng(20261224u);
+    const hz::test::Uniform any(-1.0, 1.0);
+    const hz::test::Uniform unit(0.0, 1.0);
+    int through = 0;
+    for (int i = 0; i < 900; ++i) {
+        // Half angles by how far they are from flat, or from a needle.
+        const double narrow = std::pow(10.0, -5.0 * unit(rng));
+        const double half = i % 3 == 0 ? narrow : 0.5 * kPi - narrow;
+        const double t = std::tan(half);
+        const Frame f = tilted();
+        const double r = i % 2 == 0 ? 0.0 : 0.5;
+        const auto cone = std::make_shared<Cone>(f, r, half);
+        const double tip = -r / t;
+        const Vec3 apex = f.origin + f.z * tip;
+        // The nappe's far edge is about 2 from the apex.
+        const double up = i % 4 < 2 ? 1.0 : -1.0;
+        const double far = tip + up * 2.0 * std::cos(half);
+        const UvBox box{{0.0, kTwoPi}, {std::min(tip, far), std::max(tip, far)}};
+
+        const double beside = tol.linear * std::pow(10.0, -1.0 + 5.0 * unit(rng));
+        const Vec3 at = apex + Vec3{any(rng), any(rng), any(rng)} * beside;
+        const Vec3 along = Vec3{any(rng), any(rng), any(rng)}.normalized();
+        std::shared_ptr<Curve3> curve = std::make_shared<LineCurve>(at - along * 0.5, along);
+        if (i % 5 == 0) {
+            const Vec3 bend = along.cross(Vec3{any(rng), any(rng), any(rng)}).normalized();
+            curve = std::make_shared<CircleCurve>(
+                Frame::fromAxis(at + bend, along.cross(bend),
+                                bend * -std::cos(0.5) - along * std::sin(0.5)),
+                1.0);
+        }
+        // Which side of the nappe a point is on: away from the axis, or within it.
+        const auto side = [&](double at_t) {
+            const Vec3 p = curve->evaluate(at_t) - apex;
+            const double height = up * p.dot(f.z);
+            return std::hypot(p.dot(f.x), p.dot(f.y)) * std::cos(half) - height * std::sin(half);
+        };
+        const auto off = [&](double at_t) {
+            const Vec3 p = curve->evaluate(at_t) - apex;
+            const double height = up * p.dot(f.z);
+            const double radial = std::hypot(p.dot(f.x), p.dot(f.y));
+            if (radial * std::sin(half) + height * std::cos(half) < 0.0) return p.length();
+            return std::abs(side(at_t));
+        };
+        if (off(0.0) < 10 * tol.linear || off(1.0) < 10 * tol.linear) continue;
+        // Where it meets the nappe: signs between places close together near the apex.
+        std::vector<double> places{0.0, 1.0};
+        for (int k = 0; k <= 400; ++k) {
+            const double away = 0.5 * std::pow(10.0, -9.0 * k / 400.0);
+            places.push_back(0.5 - away);
+            places.push_back(0.5 + away);
+        }
+        std::sort(places.begin(), places.end());
+        std::vector<double> meetings;
+        for (std::size_t k = 0; k + 1 < places.size(); ++k) {
+            double lo = places[k];
+            double hi = places[k + 1];
+            if ((side(lo) < 0.0) == (side(hi) < 0.0)) continue;
+            for (int n = 0; n < 60; ++n) {
+                const double mid = 0.5 * (lo + hi);
+                ((side(mid) < 0.0) == (side(lo) < 0.0) ? lo : hi) = mid;
+            }
+            meetings.push_back(0.5 * (lo + hi));
+        }
+        // And where it comes nearest without passing through.
+        const double nearest = *std::min_element(
+            places.begin(), places.end(), [&](double l, double h) { return off(l) < off(h); });
+        if (off(nearest) <= 0.9 * tol.linear) meetings.push_back(nearest);
+        const bool passes = (side(0.0) < 0.0) != (side(1.0) < 0.0);
+        if (passes) ++through;
+        for (const bool closedForms : {true, false}) {
+            SCOPED_TRACE("curve " + std::to_string(i) + ", narrow " + std::to_string(narrow) +
+                         ", beside " + std::to_string(beside / tol.linear) + " tolerances" +
+                         (closedForms ? "" : ", the general path"));
+            Options options;
+            options.closedForms = closedForms;
+            const auto got = intersect(*curve, {0.0, 1.0}, cone, box, tol, options);
+            EXPECT_EQ(got.problem, "");
+            EXPECT_TRUE(got.overlaps.empty());
+            int crossings = 0;
+            for (const CurvePoint& p : got.points) {
+                if (p.contact == Contact::Crossing) ++crossings;
+                EXPECT_LE(off(p.t), 1.01 * tol.linear);
+            }
+            EXPECT_EQ(crossings % 2 != 0, passes) << crossings << " of " << meetings.size();
+            for (const double m : meetings) {
+                const bool found =
+                    std::any_of(got.points.begin(), got.points.end(), [&](const CurvePoint& p) {
+                        for (int k = 0; k <= 50; ++k) {
+                            if (off(m + (p.t - m) * k / 50.0) > 1.01 * tol.linear) return false;
+                        }
+                        return true;
+                    });
+                EXPECT_TRUE(found) << "the meeting at " << m;
+            }
+        }
+        if (::testing::Test::HasFailure() && i > 300) break;
+    }
+    EXPECT_GT(through, 200);
 }
 
 // A line or a circle that starts at a cone's apex but for its last digits, and leaves the cone at

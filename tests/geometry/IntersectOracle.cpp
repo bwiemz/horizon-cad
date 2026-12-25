@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -35,6 +36,8 @@ constexpr int kSamples = 64;
 constexpr int kIsoLines = 64;
 constexpr int kAlongIso = 160;
 constexpr int kBranchSamples = 400;
+/// A place found farther than this from a branch is looked for on it more finely.
+constexpr double kFar = 1e-7;
 /// After a jump of more samples than this a projection looks for its foot afresh.
 constexpr int kNearJump = 16;
 
@@ -135,11 +138,40 @@ public:
         if (lows.size() > 4) lows.resize(4);
         double best = std::numeric_limits<double>::infinity();
         for (const std::pair<double, int>& low : lows) best = std::min(best, near(p, low.second));
+        // Not on it, it seems. The curve may turn back between two samples, down one side of a
+        // narrow dip and up the other, of which one search finds one.
+        if (best > kFar * kFar) {
+            for (const std::pair<double, int>& low : lows) {
+                best = std::min(best, finely(p, low.second));
+            }
+        }
         return std::sqrt(best);
     }
     double near(const Vec3& p, int k) const {
-        double lo = param(std::max(k - 1, 0));
-        double hi = param(std::min(k + 1, kBranchSamples));
+        const double d =
+            search(p, param(std::max(k - 1, 0)), param(std::min(k + 1, kBranchSamples)));
+        return std::min(d, (points_[static_cast<std::size_t>(k)] - p).lengthSquared());
+    }
+    /// near(), every low of a sixty-fourth of the stretch searched.
+    double finely(const Vec3& p, int k) const {
+        const double lo = param(std::max(k - 1, 0));
+        const double hi = param(std::min(k + 1, kBranchSamples));
+        constexpr int n = 64;
+        const auto at = [&](int i) { return lo + (hi - lo) * i / n; };
+        std::array<double, n + 1> d{};
+        for (int i = 0; i <= n; ++i) {
+            d[static_cast<std::size_t>(i)] = (b_.curve->evaluate(at(i)) - p).lengthSquared();
+        }
+        double best = std::numeric_limits<double>::infinity();
+        for (int i = 0; i <= n; ++i) {
+            const auto j = static_cast<std::size_t>(i);
+            if ((i > 0 && d[j - 1] < d[j]) || (i < n && d[j + 1] < d[j])) continue;
+            best = std::min(best, search(p, at(std::max(i - 1, 0)), at(std::min(i + 1, n))));
+        }
+        return best;
+    }
+    /// The least squared distance over [@p lo, @p hi] by golden section.
+    double search(const Vec3& p, double lo, double hi) const {
         const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
         const auto at = [&](double t) { return (b_.curve->evaluate(t) - p).lengthSquared(); };
         double x1 = hi - golden * (hi - lo);
@@ -161,7 +193,7 @@ public:
                 f2 = at(x2);
             }
         }
-        return std::min({f1, f2, (points_[static_cast<std::size_t>(k)] - p).lengthSquared()});
+        return std::min(f1, f2);
     }
     const std::vector<Vec3>& points() const { return points_; }
     double param(int i) const {

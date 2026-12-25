@@ -27,6 +27,7 @@
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Revolve.h"
 #include "horizon/topology/Solid.h"
 
@@ -35,6 +36,18 @@ namespace hz::boolean_cases {
 inline constexpr double kPi = std::numbers::pi;
 
 using SolidPtr = std::unique_ptr<topo::Solid>;
+
+/// @p solid with its edges named as a feature names them.
+inline SolidPtr named(SolidPtr solid) {
+    model::nameEdgesLogically(*solid);
+    return solid;
+}
+
+/// @p solid with its names those of the feature @p to.
+inline SolidPtr renamed(SolidPtr solid, const std::string& to) {
+    model::scopeToFeature(*solid, to);
+    return named(std::move(solid));
+}
 
 /// The place of @p p in the axes of @p f.
 inline math::Vec3 placeIn(const geo::Frame& f, const math::Vec3& p) {

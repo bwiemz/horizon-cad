@@ -419,28 +419,25 @@ std::unique_ptr<Solid> makeTorus(const geo::Frame& frame, double majorRadius, do
         bd.edge(up, down, std::make_shared<geo::CircleCurve>(tube, minorRadius), 0.0, math::kTwoPi);
         return solid;
     }
-    // The apple: the arc of the tube's circle on base.x's side of the axis, from the south pole
-    // round to the north, turned a whole turn about the axis.
-    const geo::Frame arcFrame = meridianFrame(base, majorRadius, 0.0, minorRadius);
-    const double sweep = math::kTwoPi - 2.0 * std::acos(std::min(1.0, majorRadius / minorRadius));
-    const auto arc = std::make_shared<geo::CircleCurve>(arcFrame, minorRadius);
-    const auto profile = arc->toNurbs(0.0, sweep);
-    auto surface = std::make_shared<geo::NurbsSurface>(
-        geo::NurbsSurface::makeRevolution(*profile, base.origin, base.z, math::kTwoPi));
-    const double v0 = surface->vMin();
-    const double v1 = surface->vMax();
-    const double u1 = surface->uMax();
-    // The poles, on the axis; a horn's circle meets it once, so its two poles are one point.
+    // The apple: the part of the tube outside the axis, from the south pole round to the north.
+    const auto surface = std::make_shared<geo::Torus>(base, majorRadius, minorRadius);
+    const double pole = surface->poleAngle();
+    // The poles, on the axis. A horn's circle meets it once, and its two poles are in one place: it
+    // touches itself there, each side with a vertex of its own.
     const double reach = std::sqrt(minorRadius * minorRadius - majorRadius * majorRadius);
     Vertex* south = bd.vertex(base.origin - base.z * reach);
-    Vertex* north = reach == 0.0 ? south : bd.vertex(base.origin + base.z * reach);
-    Face* patch = bd.face("torus", "patch", std::move(surface));
+    Vertex* north = bd.vertex(base.origin + base.z * reach);
+    Face* patch = bd.face("torus", "patch", surface);
     HalfEdge* up = bd.halfEdge(south);
     HalfEdge* down = bd.halfEdge(north);
     bd.loop(patch, {up, down}, true);
-    setLinePcurve(up, {u1, v0}, {u1, v1});
-    setLinePcurve(down, {0.0, v1}, {0.0, v0});
-    bd.edge(up, down, arc, 0.0, sweep);
+    setLinePcurve(up, {math::kTwoPi, -pole}, {math::kTwoPi, pole});
+    setLinePcurve(down, {0.0, pole}, {0.0, -pole});
+    // The tube's circle on base.x's side, from the south pole on.
+    bd.edge(up, down,
+            std::make_shared<geo::CircleCurve>(meridianFrame(base, majorRadius, 0.0, minorRadius),
+                                               minorRadius),
+            0.0, 2.0 * pole);
     return solid;
 }
 

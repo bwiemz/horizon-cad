@@ -374,6 +374,14 @@ void Side::findPoles() {
         }
         return;
     }
+    if (s_->kind() == SurfaceKind::Torus) {
+        // Where the tube comes to the axis, and turns sharply there.
+        if (placer_.periodicV()) return;
+        for (const double v : {domainV_.min, domainV_.max}) {
+            if (reaches(v)) poles_.push_back({s_->evaluate(box_.u.min, v), false, v, false});
+        }
+        return;
+    }
     if (!nurbs_) return;
     // An edge of the domain that is one point.
     for (const bool alongV : {false, true}) {

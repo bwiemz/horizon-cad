@@ -655,21 +655,23 @@ TEST(ExactPrimitives, TurnedPrimitivesSeamAlongTheFramesX) {
     }
 }
 
-// A horn torus (R = r) is the apple of a tube that touches the axis: its two poles are one
-// vertex, and its volume is the ring torus's, 2 pi^2 R r^2. Its pole is a cusp (its arc meets the
-// axis along it), which the read point does not mesh yet: it refuses it at once, saying so, where
-// it refined toward the cusp for some 12 s before failing. So too a spindle near a horn. Tracked
-// in the spec (docs/superpowers/specs/2026-11-24-exact-kernel-design.md): stage 3's regression
-// list, "A revolve whose profile has an arc reaching the axis between its ends" (a horn torus),
-// and its carried list, "Stage 6, the spindle torus and cusps" (Ruling 9).
+// A horn torus (R = r) is the apple of a tube that touches the axis: its two poles are in one
+// place, each with its own vertex, and its volume is the ring torus's, 2 pi^2 R r^2. Its pole is a
+// cusp (its arc meets the axis along it), which the read point does not mesh yet: it refuses it at
+// once, saying so, where it refined toward the cusp for some 12 s before failing. So too a spindle
+// near a horn. Tracked in the spec (docs/superpowers/specs/2026-11-24-exact-kernel-design.md):
+// stage 3's regression list, "A revolve whose profile has an arc reaching the axis between its
+// ends" (a horn torus), and its carried list, "Stage 6, the spindle torus and cusps" (Ruling 9).
 TEST(ExactPrimitives, AHornTorusIsAnAppleWithOnePole) {
     for (const geo::Frame& frame : placements()) {
         const auto horn = model::exact::makeTorus(frame, 2, 2);
         ASSERT_NE(horn, nullptr);
         EXPECT_EQ(horn->faceCount(), 1u);
         EXPECT_EQ(horn->edgeCount(), 1u);
-        EXPECT_EQ(horn->vertexCount(), 1u);
+        ASSERT_EQ(horn->vertexCount(), 2u);
         EXPECT_NEAR(horn->vertices().front().point.distanceTo(frame.origin), 0.0, 1e-12);
+        EXPECT_NEAR(horn->vertices().back().point.distanceTo(frame.origin), 0.0, 1e-12);
+        EXPECT_TRUE(horn->isValid()) << horn->validationReport();
         expectGeometryMeetsTopology(*horn);
         const auto issues = topo::validateExact(*horn, topo::exactTolerance(*horn));
         EXPECT_TRUE(issues.empty()) << issues.front().detail;

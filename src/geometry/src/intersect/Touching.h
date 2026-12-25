@@ -41,12 +41,22 @@ private:
     void branchesLeave(const Spine::Left& end, std::vector<Trace>& pieces);
     /// Adds the points a spine's two branches meet at between the places @p x and @p y.
     void branchesMeet(const Ridge& x, const Ridge& y);
+    /// The same where the separation turns once between them at most.
+    void branchesMeetBetween(const Ridge& x, const Ridge& y);
     /// Adds the place between @p from and @p to on a piece of a touching where the surfaces change
     /// sides, and the cut it makes.
     void changesSides(const Trace& t, double from, double to, std::vector<Tracer::Cut>& cuts);
+    /// A place of the spine between @p x and @p y where the separation turns; false where it does
+    /// not from the one to the other.
+    bool turning(const Ridge& x, const Ridge& y, Ridge& out) const;
+    /// From a place @p r of the spine where rounding hides two branches, @p step tolerances the one
+    /// way or the other: the last place where it does, @p in, and one past it. False where the
+    /// spine ends before that; @p in is then the last place looked at.
+    bool hiddenTo(const Ridge& r, double step, Ridge& in, Ridge& past) const;
     /// Of a spine two branches run along, so near one another at its place @p r that rounding hides
-    /// them: the point where they cross, if they do. False if not.
-    bool branchesTogether(const Ridge& r);
+    /// them: the point where they cross, if they do. False if not; @p end is then true where that
+    /// is for there being none past it on one side: they turn into one there.
+    bool branchesTogether(const Ridge& r, bool* end = nullptr);
     void addPoint(const Critical& c, double radius);
     bool inBoxes(const Ridge& r) const;
     /// Whether the spine from @p front to @p back, @p length long and level all along, is the

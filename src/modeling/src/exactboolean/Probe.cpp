@@ -95,11 +95,24 @@ bool passes(const BoundingBox& box, double by, const Vec3& from, const Vec3& dir
            slab(from.z, direction.z, box.min().z, box.max().z);
 }
 
+/// Where a line goes through a face, and whether it leaves the solid there, by how that faces.
+struct Passage {
+    double t = 0.0;
+    bool leaves = false;
+};
+
 /// What one line said.
 struct Cast {
-    bool clear = false;   ///< it met nothing doubtful
-    int leaves = 0;       ///< how often it leaves the solid, less how often it enters
+    bool clear = false;  ///< it met nothing doubtful
+    std::vector<Passage> passages;
     std::string problem;  ///< what the intersection library could not do
+
+    /// How often it leaves the solid, less how often it enters.
+    int leaves() const {
+        int all = 0;
+        for (const Passage& at : passages) all += at.leaves ? 1 : -1;
+        return all;
+    }
 };
 
 Cast castLine(const Operand& operand, const Vec3& point, const Vec3& direction, double reach,
@@ -122,7 +135,7 @@ Cast castLine(const Operand& operand, const Vec3& point, const Vec3& direction, 
             if (where == Where::On || at.contact != geo::intersect::Contact::Crossing) return cast;
             const double across = surface.normal(at.uv.x, at.uv.y).dot(direction);
             if (std::abs(across) < kGrazing) return cast;
-            cast.leaves += (across > 0.0) != face.face->reversed ? 1 : -1;
+            cast.passages.push_back({at.t, (across > 0.0) != face.face->reversed});
         }
     }
     cast.clear = true;
@@ -241,13 +254,13 @@ Probed pointInSolid(const Operand& operand, const Vec3& point,
             Cast cast = castLine(operand, point, direction, reach, tolerance);
             if (!cast.problem.empty()) probed.problem = std::move(cast.problem);
             if (!cast.clear) continue;
-            if (cast.leaves < 0) {
+            if (cast.leaves() < 0) {
                 probed.facesIn = true;
                 continue;
             }
             probed.problem.clear();
             probed.facesIn = false;
-            probed.where = cast.leaves > 0 ? Where::Inside : Where::Outside;
+            probed.where = cast.leaves() > 0 ? Where::Inside : Where::Outside;
             return probed;
         }
         std::ostringstream why;
@@ -295,6 +308,39 @@ std::optional<bool> isInside(const Operand& shell, const Operand& other,
             if (probed.facesIn) return true;
             if (!probed.problem.empty() || probed.where == Where::On) continue;
             return probed.where == Where::Inside;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<bool> facesOut(const Operand& shell, const math::ModelTolerance& tolerance) {
+    constexpr int kMostLines = 12;
+    int lines = 0;
+    const double reach = 1.25 * shell.bounds.diagonal() + 16.0 * tolerance.linear;
+    for (const FaceDomain& face : shell.faces) {
+        const geo::Surface& surface = *face.face->exactSurface;
+        for (const Vec3& p : placesIn(face, tolerance)) {
+            if (++lines > kMostLines) return std::nullopt;
+            // The way most square to the face, so that it goes well through it.
+            const Vec2 uv = surface.invert(p);
+            const Vec3 normal = surface.normal(uv.x, uv.y);
+            const auto& ways = probeDirections();
+            const Vec3& way = *std::max_element(
+                ways.begin(), ways.end(), [&normal](const Vec3& a, const Vec3& b) {
+                    return std::abs(a.dot(normal)) < std::abs(b.dot(normal));
+                });
+            Cast cast = castLine(shell, p - way * reach, way, 2.0 * reach, tolerance);
+            if (!cast.clear || cast.passages.empty() || cast.passages.size() % 2 != 0) continue;
+            std::sort(cast.passages.begin(), cast.passages.end(),
+                      [](const Passage& a, const Passage& b) { return a.t < b.t; });
+            const bool out = !cast.passages.front().leaves;
+            bool byTurns = true;
+            for (std::size_t i = 1; i < cast.passages.size() && byTurns; ++i) {
+                const Passage& last = cast.passages[i - 1];
+                byTurns = cast.passages[i].leaves != last.leaves &&
+                          cast.passages[i].t - last.t > tolerance.linear;
+            }
+            if (byTurns) return out;
         }
     }
     return std::nullopt;

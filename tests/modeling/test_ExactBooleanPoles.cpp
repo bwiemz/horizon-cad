@@ -16,6 +16,7 @@
 
 #include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
+#include "PoleSolids.h"
 #include "exactboolean/Poles.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Vec2.h"
@@ -454,8 +455,14 @@ TEST(ExactBooleanPoles, BesideAConesTip) {
 
 TEST(ExactBooleanPoles, ASpindlesPole) {
     // A ring whose tube is fatter than it is wide comes to two points on its axis, which are
-    // poles like a ball's, and cannot be moved.
-    const SolidPtr spindle = named(exact::makeTorus(geo::Frame{}, 3.0, 4.0));
+    // poles like a ball's, and cannot be moved; so does the part of the tube within it, a lemon.
+    // As a torus, and as a B-spline.
+    std::vector<std::pair<std::string, SolidPtr>> wholes;
+    wholes.emplace_back("an apple", named(exact::makeTorus(geo::Frame{}, 3.0, 4.0)));
+    wholes.emplace_back("an apple's spline", named(hz::pole_solids::splineApple(3.0, 4.0)));
+    wholes.emplace_back("a lemon", named(hz::pole_solids::lemon(3.0, 7.0, false)));
+    wholes.emplace_back("a lemon's spline", named(hz::pole_solids::lemon(3.0, 7.0)));
+    wholes.emplace_back("a flat lemon", named(hz::pole_solids::lemon(3.0, 5.0, false)));
     std::vector<SolidPtr> tools;
     tools.push_back(beyond({0, 0, 1}, 1.0));
     tools.push_back(beyond({1, 0, 0}, 0.0));
@@ -464,8 +471,41 @@ TEST(ExactBooleanPoles, ASpindlesPole) {
     tools.push_back(pin({0, 0, -20}, 1.0, 40.0));
     tools.push_back(pin({1, 0, -20}, 1.0, 40.0, {0.2, 0.4, 0}));
     for (std::size_t i = 0; i < tools.size(); ++i) {
+        const SolidPtr tool = renamed(std::move(tools[i]), "t");
+        for (const auto& [name, whole] : wholes) {
+            SCOPED_TRACE(name + ", tool " + std::to_string(i));
+            expectAllAddUp(*whole, *tool);
+        }
+    }
+}
+
+TEST(ExactBooleanPoles, AnEdgeSmoothlyThroughAPole) {
+    // An apple that is all but a ball, and a ball whose skin goes through its pole: where the two
+    // meet goes on there without a corner, but not in the apple's (u, v).
+    for (const double wide : {1e-4, 1e-3, 2e-3, 0.1}) {
+        const SolidPtr apple = named(exact::makeTorus(geo::Frame{}, wide, 1.0));
+        const Vec3 pole(0, 0, std::sqrt((1.0 - wide) * (1.0 + wide)));
+        for (const double turn : {0.0, 0.5, 0.25 * kPi, 0.5 * kPi, 2.0, 1.5 * kPi}) {
+            SCOPED_TRACE(testing::Message() << wide << ' ' << turn);
+            geo::Frame f;
+            f.origin = pole + Vec3(0.6 * std::cos(turn), 0.6 * std::sin(turn), -0.8) * 0.7;
+            expectAllAddUp(*apple, *renamed(exact::makeSphere(f, 0.7), "t"));
+        }
+    }
+}
+
+TEST(ExactBooleanPoles, ARingThatTouchesItself) {
+    // A ring as wide as its tube, whose hole is one point: it has a corner there on each side of
+    // it, and its one edge goes from the one to the other, which are in one place.
+    const SolidPtr ring = named(exact::makeTorus(geo::Frame{}, 4.0, 4.0));
+    std::vector<SolidPtr> tools;
+    for (const double at : {-2.0, -1.0, 0.0, 1.0, 3.5}) tools.push_back(beyond({0, 0, 1}, at));
+    tools.push_back(beyond({1, 0, 0}, 1.0));
+    tools.push_back(beyond({0.3, 0.1, 1}, 1.5));
+    tools.push_back(pin({4, 0, -20}, 1.0, 40.0, {0.2, 0.4, 0}));
+    for (std::size_t i = 0; i < tools.size(); ++i) {
         SCOPED_TRACE("tool " + std::to_string(i));
-        expectAllAddUp(*spindle, *renamed(std::move(tools[i]), "t"));
+        expectAllAddUp(*ring, *renamed(std::move(tools[i]), "t"));
     }
 }
 

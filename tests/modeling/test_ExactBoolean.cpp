@@ -524,6 +524,50 @@ TEST(ExactBoolean, RingsThatOnlyTouchAreTwoBodies) {
     }
 }
 
+TEST(ExactBoolean, RingsWhoseTopsTouch) {
+    // The circles along the tops of two tori touch, and so do the two branches of their section
+    // there: the edges have a vertex at that place, and none passes it twice. A little off it they
+    // pass one another by, or cross at two places close together: between those the faces may lie
+    // within the tolerance of one another all over, and are refused.
+    struct Rings {
+        double major, minor, other, tube;
+        bool inside;
+    };
+    std::map<std::string, int> refused;
+    int made = 0;
+    for (const Rings& r : {Rings{3, 2, 5, 1, true}, Rings{2, 1, 3, 2, false}}) {
+        const double apart = r.inside ? r.other - r.major : r.major + r.other;
+        const SolidPtr one = renamed(exact::makeTorus(frameAt({}), r.major, r.minor), "one");
+        const Vec3 place(r.inside ? -r.major : r.major, 0, r.minor);
+        for (const double miss : {0.0, 1e-6, -1e-6, 1e-4, -1e-4}) {
+            SCOPED_TRACE(std::to_string(r.major) + " " + std::to_string(miss));
+            const Vec3 to(apart + miss, 0, r.minor - r.tube);
+            const SolidPtr two = renamed(exact::makeTorus(frameAt(to), r.other, r.tube), "two");
+            const bool twice = miss != 0.0 && (miss > 0.0) == r.inside;
+            const int added = expectAddsUp(*one, *two, refused);
+            made += twice ? 0 : added;
+            if (miss != 0.0) continue;
+            for (const BooleanType type : {kUnion, kCut, kCommon}) {
+                const BooleanResult result = exact::combine(*one, *two, type);
+                ASSERT_EQ(result.bodies.size(), 1U);
+                int there = 0;
+                for (const auto& e : result.bodies[0]->edges()) {
+                    for (const auto* half : {e.halfEdge, e.halfEdge->next}) {
+                        there += (half->origin->point - place).length() < 1e-3 ? 1 : 0;
+                    }
+                }
+                EXPECT_EQ(there, 4);
+            }
+        }
+    }
+    EXPECT_EQ(made, 2 * 3 * 3);
+    for (const auto& [reason, count] : refused) {
+        EXPECT_TRUE(reason.find("lies on face") != std::string::npos ||
+                    reason.find("run too close together") != std::string::npos)
+            << reason;
+    }
+}
+
 TEST(ExactBoolean, NothingIsLeftWhereASeamWas) {
     // Half a frustum: the flat's hyperbolas are whole wherever the cone's seam ran, even across
     // one of them.
@@ -987,11 +1031,13 @@ TEST(ExactBoolean, WhatCannotBeDoneIsSaid) {
         refused(exact::combine(*broken, *box, type), "broken/bottom");
         refused(exact::combine(*box, hz::topo::Solid(), type), "no faces");
     }
-    // A torus whose tube reaches its axis, as an import can hold.
-    const SolidPtr apple = renamed(exact::makeTorus(frameAt({5, 5, 5}), 3, 1), "apple");
-    apple->faces().front().exactSurface =
-        std::make_shared<hz::geo::Torus>(frameAt({5, 5, 5}), 2.0, 3.0);
-    refused(exact::combine(*box, *apple, kCut), "apple/patch");
+    // A torus with no tube, and one of which there is nothing on the side it is of its axis.
+    const SolidPtr ring = renamed(exact::makeTorus(frameAt({5, 5, 5}), 3, 1), "ring");
+    for (const double major : {3.0, -1.0}) {
+        ring->faces().front().exactSurface =
+            std::make_shared<hz::geo::Torus>(frameAt({5, 5, 5}), major, major > 0.0 ? 0.0 : 1.0);
+        refused(exact::combine(*box, *ring, kCut), "ring/patch: it is a torus with no tube");
+    }
 }
 
 TEST(ExactBoolean, WhereTheTwoWaysDisagree) {

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <numbers>
 #include <utility>
 
 #include "Clip.h"
@@ -265,33 +266,59 @@ ClosedForm withTorus(const Operands& ops, const Plane& plane, const Torus& torus
     const double along = flat.normal.dot(frame.z);
     const double lean = (flat.normal - frame.z * along).length();
     const double off = flat.distance(frame.origin);
-    if (lean * (major + minor) <= kAligned * ops.tol.linear) {
+    if (lean * (std::abs(major) + minor) <= kAligned * ops.tol.linear) {
         // Square to the axis, at this height.
         f.solved = true;
         const double z = -off / along;
+        const double side = z < 0.0 ? -1.0 : 1.0;
+        const double size = largest(frame.origin) + std::abs(major) + minor;
         const auto circle = [&](double height, double radius) {
             return circleCarrier(frame.origin + frame.z * height, frame.x, frame.y, radius);
         };
-        if (withinTolerance(std::abs(z) - minor, ops.tol, largest(frame.origin) + major)) {
-            const double side = z < 0.0 ? -1.0 : 1.0;
-            f.curves.push_back(
-                {circle(side * 0.5 * (std::abs(z) + minor), major), Contact::Touching});
+        bool atPole = false;
+        if (torus.reachesAxis()) {
+            const double pole = minor * std::sin(torus.poleAngle());
+            atPole = withinTolerance(std::abs(z) - pole, ops.tol, size);
+            if (atPole) {
+                // It touches the tip there. Within an apple it is on the way through the side.
+                f.points.push_back({frame.origin + frame.z * (side * 0.5 * (std::abs(z) + pole)),
+                                    Contact::Touching});
+            }
+        }
+        if (withinTolerance(std::abs(z) - minor, ops.tol, size)) {
+            // The top of the tube's circle, where that is on the torus's side of the axis.
+            if (!atPole && major > 0.0) {
+                f.curves.push_back(
+                    {circle(side * 0.5 * (std::abs(z) + minor), major), Contact::Touching});
+            }
             return f;
         }
         if (std::abs(z) > minor) return f;
         const double w = std::sqrt((minor - std::abs(z)) * (minor + std::abs(z)));
-        f.curves.push_back({circle(z, major + w), Contact::Crossing});
-        f.curves.push_back({circle(z, major - w), Contact::Crossing});
+        for (const double radius : {major + w, major - w}) {
+            // One no wider than nothing is on the part of the circle the surface does not have; and
+            // a tip that touches the plane may stand through it, by less than the tolerance.
+            if (!(radius > 0.0) || (atPole && radius != major + w)) continue;
+            if (atPole && !(major > 0.0)) continue;
+            f.curves.push_back({circle(z, radius), Contact::Crossing});
+        }
         return f;
     }
     if (std::abs(along) * minor + std::abs(off) <= kAligned * ops.tol.linear) {
-        // Through the axis: the tube's circle on either side.
+        // Through the axis: the tube's circle on either side, or as much of it as the torus has.
+        // The two parts of that meet at the poles.
         f.solved = true;
+        const double half = torus.reachesAxis() ? torus.poleAngle() : std::numbers::pi;
+        if (torus.reachesAxis()) {
+            const Vec3 up = frame.z * (minor * std::sin(torus.poleAngle()));
+            f.meetings.push_back(frame.origin + up);
+            if (2.0 * up.length() > ops.tol.linear) f.meetings.push_back(frame.origin - up);
+        }
         const Vec3 out = frame.z.cross(flat.normal);
         const Vec3 e = out / out.length();
         for (const double side : {1.0, -1.0}) {
             f.curves.push_back(
-                {circleCarrier(frame.origin + e * (side * major), e * side, frame.z, minor),
+                {arcCarrier(frame.origin + e * (side * major), e * side, frame.z, minor, half),
                  Contact::Crossing});
         }
         return f;

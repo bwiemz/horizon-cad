@@ -3,6 +3,7 @@ add_executable(hz_geometry_tests
     test_SurfaceBuilder.cpp
     test_NurbsSurface.cpp
     test_AnalyticSurfaces.cpp
+    test_TorusToItsAxis.cpp
     test_SurfaceRecognition.cpp
     test_Curve3.cpp
     test_Pcurve.cpp
@@ -31,6 +32,9 @@ target_link_libraries(hz_geometry_tests
         GTest::gtest
         GTest::gtest_main
 )
+
+# How the intersection library puts together what it could not do.
+target_include_directories(hz_geometry_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/geometry/src)
 
 include(GoogleTest)
 gtest_discover_tests(hz_geometry_tests DISCOVERY_TIMEOUT 120)

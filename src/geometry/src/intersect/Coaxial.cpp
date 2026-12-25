@@ -10,6 +10,8 @@
 // of the meridians is a touching circle, and meridians that are one line or one circle are one
 // surface. The same plane geometry, across the axis instead of along it, gives two cylinders with
 // parallel axes, and along the line of their centres two spheres.
+//
+// Two cylinders of one radius whose axes cross meet in two ellipses.
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +40,10 @@ constexpr double kNearlyOne = 4.0;
 constexpr int kApexSamples = 8;
 /// Two lines whose directions' cross product is below this are parallel, to rounding.
 constexpr double kParallel = 1e-15;
+/// The least the sine of the angle two cylinders cross at is, in tolerances over their radius, for
+/// them to be taken as crossing: at less than that the one lies along the other for a good part of
+/// it, within the tolerance.
+constexpr double kLeastCrossing = 100.0;
 
 double largest(const Vec3& v) {
     return std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
@@ -50,6 +56,10 @@ struct Meridian {
     double radius = 0.0, slope = 0.0;
     Interval heights;  ///< a line's, over its box
     Vec2 centre;       ///< a circle's, (x, z)
+    /// Of a circle that reaches the axis (a torus's, whose tube does), the side of it the surface
+    /// has: 1 for x > 0, -1 for x < 0; 0 for any other meridian, all of which counts.
+    double side = 0.0;
+    double end = 0.0;  ///< the angle at the centre, from that side, to where it comes to the axis
     /// Its mirror in the axis.
     Meridian mirrored() const {
         Meridian m = *this;
@@ -58,14 +68,40 @@ struct Meridian {
             m.slope = -slope;
         } else {
             m.centre.x = -centre.x;
+            m.side = -side;
         }
         return m;
     }
     Vec2 at(double z) const { return {radius + slope * z, z}; }
+    /// The angle at the centre of the direction to @p p, from the side the surface has.
+    double angleOf(const Vec2& p) const {
+        return std::atan2(p.y - centre.y, side * (p.x - centre.x));
+    }
     /// The signed distance of @p p from it.
     double distance(const Vec2& p) const {
         if (line) return (p.x - radius - slope * p.y) / std::hypot(1.0, slope);
+        if (side != 0.0 && std::abs(angleOf(p)) > end) {
+            // Nearest an end of it: within an apple, or past a lemon's tip.
+            const double pole = centre.y + std::copysign(radius * std::sin(end), p.y - centre.y);
+            const double d = (p - Vec2{0.0, pole}).length();
+            return side * centre.x < 0.0 ? d : -d;
+        }
         return (p - centre).length() - radius;
+    }
+    /// The heights at which the surface comes to a point on the axis with its sides at an angle: a
+    /// cone's apex, or a torus's two poles.
+    std::vector<double> tips() const {
+        if (line && slope != 0.0) return {-radius / slope};
+        if (side == 0.0) return {};
+        const double up = radius * std::sin(end);
+        return {centre.y - up, centre.y + up};
+    }
+    /// The place the fraction @p f of the way along it from its tip @p tip to @p place, on it.
+    Vec2 from(double tip, const Vec2& place, double f) const {
+        if (line) return at(tip + (place.y - tip) * f);
+        const double start = tip < centre.y ? -end : end;
+        const double t = start + (angleOf(place) - start) * f;
+        return centre + Vec2{side * std::cos(t), std::sin(t)} * radius;
     }
 };
 
@@ -205,7 +241,7 @@ double reachOf(const Surface& s, const UvBox& box) {
         }
         case SurfaceKind::Torus: {
             const auto& c = static_cast<const Torus&>(s);
-            return c.majorRadius() + c.minorRadius();
+            return std::abs(c.majorRadius()) + c.minorRadius();
         }
         default:
             return static_cast<const Sphere&>(s).radius();
@@ -242,6 +278,10 @@ Meridian meridianOf(const Surface& s, const UvBox& box, const Axis& axis) {
             const auto& c = static_cast<const Torus&>(s);
             m.centre = {c.majorRadius(), at};
             m.radius = c.minorRadius();
+            if (c.reachesAxis()) {
+                m.side = 1.0;
+                m.end = c.poleAngle();
+            }
             break;
         }
         default:
@@ -259,19 +299,33 @@ Meetings meet(const Meridian& a, const Meridian& b, const math::ModelTolerance& 
     return circleCircle(a.centre, a.radius, b.centre, b.radius, tol, size);
 }
 
-/// Whether the circle at @p place is the apex's of @p cone: the other meridian stays within the
-/// tolerance of the generator from the apex to it. The two then meet at the apex, a point.
-bool isApexs(const Meridian& cone, const Meridian& other, const Vec2& place,
-             const math::ModelTolerance& tol, double size) {
-    if (!cone.line || cone.slope == 0.0) return false;
-    const double apex = -cone.radius / cone.slope;
-    for (int i = 0; i <= kApexSamples; ++i) {
-        const Vec2 p = cone.at(apex + (place.y - apex) * i / kApexSamples);
-        const double d =
-            std::min(std::abs(other.distance(p)), std::abs(other.mirrored().distance(p)));
-        if (!withinTolerance(d, tol, size)) return false;
+/// Whether the circle at @p place is that of a tip of @p pointed: the other meridian stays within
+/// the tolerance of its own from the tip to it. The two then meet at the tip, a point.
+bool isTips(const Meridian& pointed, const Meridian& other, const Vec2& place,
+            const math::ModelTolerance& tol, double size) {
+    const auto stays = [&](double tip) {
+        for (int i = 0; i <= kApexSamples; ++i) {
+            const Vec2 p = pointed.from(tip, place, static_cast<double>(i) / kApexSamples);
+            const double d =
+                std::min(std::abs(other.distance(p)), std::abs(other.mirrored().distance(p)));
+            if (!withinTolerance(d, tol, size)) return false;
+        }
+        return true;
+    };
+    const std::vector<double> tips = pointed.tips();
+    return std::any_of(tips.begin(), tips.end(), stays);
+}
+
+/// The height @p other comes to the axis at beside @p tip, on it: a sphere's pole, or a tip of its
+/// own; @p tip itself where it has none so near.
+double axisHeight(const Meridian& other, double tip, const math::ModelTolerance& tol) {
+    if (!other.line && other.side == 0.0 && other.centre.x == 0.0) {
+        return other.centre.y + (tip < other.centre.y ? -other.radius : other.radius);
     }
-    return true;
+    for (const double z : other.tips()) {
+        if (std::abs(z - tip) <= 2.0 * tol.linear) return z;
+    }
+    return tip;
 }
 
 ClosedForm revolutions(const Operands& ops, const Axis& axis, double size) {
@@ -283,9 +337,13 @@ ClosedForm revolutions(const Operands& ops, const Axis& axis, double size) {
     const Meridian a = meridianOf(swap ? *ops.b : *ops.a, swap ? ops.boxB : ops.boxA, axis);
     const Meridian b = meridianOf(swap ? *ops.a : *ops.b, swap ? ops.boxA : ops.boxB, axis);
     std::vector<Meridian> second{b};
-    if (b.line || b.centre.x != 0.0) second.push_back(b.mirrored());
+    if (b.line || b.centre.x != 0.0 || b.side != 0.0) second.push_back(b.mirrored());
+    // Whether a place is on the side of the axis a surface has.
+    const auto has = [](const Meridian& m, const Vec2& at) { return m.side * at.x >= 0.0; };
     bool atApex = false;
     for (const Meridian& other : second) {
+        // Across the axis from one another: they share its tips at most.
+        if (a.side * other.side < 0.0) continue;
         const Meetings m = meet(a, other, ops.tol, size);
         if (m.one) {
             f.curves.clear();
@@ -298,7 +356,8 @@ ClosedForm revolutions(const Operands& ops, const Axis& axis, double size) {
             return f;
         }
         for (const Meetings::Place& p : m.places) {
-            if (isApexs(a, other, p.at, ops.tol, size) || isApexs(other, a, p.at, ops.tol, size)) {
+            if (!has(a, p.at) || !has(other, p.at)) continue;
+            if (isTips(a, other, p.at, ops.tol, size) || isTips(other, a, p.at, ops.tol, size)) {
                 atApex = true;
                 continue;
             }
@@ -308,24 +367,22 @@ ClosedForm revolutions(const Operands& ops, const Axis& axis, double size) {
                 {circleCarrier(axis.o + axis.z * p.at.y, axis.x, axis.y, r), p.contact});
         }
     }
-    // An apex on the other surface, or beside it on either side with no circle between.
-    for (const auto& [cone, other] : {std::pair<const Meridian&, const Meridian&>{a, b},
-                                      std::pair<const Meridian&, const Meridian&>{b, a}}) {
-        if (!cone.line || cone.slope == 0.0) continue;
-        const Vec2 apex{0.0, -cone.radius / cone.slope};
-        const double d = other.distance(apex);
-        if (!withinTolerance(d, ops.tol, size)) continue;
-        // Midway along the axis to the other surface: a sphere's pole, or a second cone's apex.
-        double to = apex.y;
-        if (other.line) {
-            if (other.slope != 0.0) to = -other.radius / other.slope;
-            if (std::abs(to - apex.y) > 2.0 * ops.tol.linear) to = apex.y;
-        } else if (other.centre.x == 0.0) {
-            to = other.centre.y + (apex.y < other.centre.y ? -other.radius : other.radius);
+    // A tip on the other surface, or beside it on either side with no circle between.
+    std::vector<double> found;
+    for (const auto& [pointed, other] : {std::pair<const Meridian&, const Meridian&>{a, b},
+                                         std::pair<const Meridian&, const Meridian&>{b, a}}) {
+        for (const double tip : pointed.tips()) {
+            if (!withinTolerance(other.distance({0.0, tip}), ops.tol, size)) continue;
+            // Midway along the axis to the other surface.
+            const double at = 0.5 * (tip + axisHeight(other, tip, ops.tol));
+            const bool again = std::any_of(found.begin(), found.end(), [&](double z) {
+                return std::abs(z - at) <= 2.0 * ops.tol.linear;
+            });
+            if (again) continue;
+            found.push_back(at);
+            f.points.push_back({axis.o + axis.z * at, Contact::Touching});
+            atApex = false;
         }
-        f.points.push_back({axis.o + axis.z * (0.5 * (apex.y + to)), Contact::Touching});
-        atApex = false;
-        break;
     }
     if (atApex) f.problem = "a circle about an apex was found, and not the apex";
     return f;
@@ -380,6 +437,36 @@ ClosedForm parallelCylinders(const Operands& ops, const Cylinder& a, const Cylin
     return f;
 }
 
+/// Two cylinders of one radius whose axes cross: where their surfaces do is all in the two planes
+/// midway between the axes, an ellipse in each. The two cross where they are both farthest from the
+/// axes' plane, and there the surfaces touch.
+ClosedForm crossingCylinders(const Operands& ops, const Cylinder& a, const Cylinder& b) {
+    ClosedForm f;
+    const Frame& fa = a.frame();
+    const Frame& fb = b.frame();
+    const double r = 0.5 * (a.radius() + b.radius());
+    const Vec3 za = fa.z;
+    const Vec3 zb = fa.z.dot(fb.z) < 0.0 ? fb.z * -1.0 : fb.z;
+    const Vec3 across = za.cross(zb);
+    const double sine = across.length();
+    if (sine * r <= kLeastCrossing * ops.tol.linear) return f;
+    // Where the one axis is nearest to the other, and how far they pass from one another.
+    const Vec3 up = across / sine;
+    const Vec3 between = fb.origin - fa.origin;
+    const double apart = between.dot(up);
+    if (std::abs(apart) + std::abs(a.radius() - b.radius()) > kAligned * ops.tol.linear) return f;
+    const Vec3 centre = fa.origin + za * (between.cross(zb).dot(up) / sine) + up * (0.5 * apart);
+    f.solved = true;
+    f.meetings = {centre + up * r, centre - up * r};
+    for (const double side : {1.0, -1.0}) {
+        // Its long axis is as far from both axes: it is where that is a radius from them.
+        const Vec3 way = (za + zb * side).normalized();
+        f.curves.push_back(
+            {ellipseCarrier(centre, way, up, r / za.cross(way).length(), r), Contact::Crossing});
+    }
+    return f;
+}
+
 /// The axis the two share, if they share one: within a small fraction of the tolerance over both
 /// boxes.
 std::optional<Axis> sharedAxis(const Operands& ops) {
@@ -413,8 +500,10 @@ ClosedForm coaxial(const Operands& ops) {
                           static_cast<const Sphere&>(*ops.b));
     }
     if (ka == SurfaceKind::Cylinder && kb == SurfaceKind::Cylinder) {
-        return parallelCylinders(ops, static_cast<const Cylinder&>(*ops.a),
-                                 static_cast<const Cylinder&>(*ops.b));
+        const auto& a = static_cast<const Cylinder&>(*ops.a);
+        const auto& b = static_cast<const Cylinder&>(*ops.b);
+        ClosedForm f = parallelCylinders(ops, a, b);
+        return f.solved ? f : crossingCylinders(ops, a, b);
     }
     const std::optional<Axis> axis = sharedAxis(ops);
     if (!axis) return {};

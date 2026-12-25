@@ -2255,20 +2255,24 @@ TEST(TrimmedFaceMesher, ACuspAtAPoleIsRefusedAtOnceAndAnApexOrATipStillMeshes) {
     const double limit = (HZ_TIME_LIMITS ? 0.5 : 5.0) * HZ_UNOPTIMIZED_SLOWDOWN;
     for (const double major : {2.0, 1.9, 1.74}) {
         SCOPED_TRACE(major);
-        const auto apple = model::exact::makeTorus(geo::Frame{}, major, 2.0);
-        const auto start = std::chrono::steady_clock::now();
-        const auto meshes = meshAtAThousandth(*apple);
-        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
-        ASSERT_EQ(meshes.size(), 1u);
-        EXPECT_EQ(meshes.front().problem, model::detail::kCuspRefusal);
-        EXPECT_TRUE(meshes.front().triangles.empty());
-        EXPECT_LT(took.count(), limit);
+        for (const auto& apple : {model::exact::makeTorus(geo::Frame{}, major, 2.0),
+                                  pole_solids::splineApple(major, 2.0)}) {
+            const auto start = std::chrono::steady_clock::now();
+            const auto meshes = meshAtAThousandth(*apple);
+            const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+            ASSERT_EQ(meshes.size(), 1u);
+            EXPECT_EQ(meshes.front().problem, model::detail::kCuspRefusal);
+            EXPECT_TRUE(meshes.front().triangles.empty());
+            EXPECT_LT(took.count(), limit);
+        }
     }
     const double kPi = math::kPi;
     const std::unique_ptr<topo::Solid> meshed[] = {
         model::exact::makeTorus(geo::Frame{}, 1.72, 2.0),  // R/r 0.86: an opening of 30.7 degrees
         pole_solids::bSplineCone(4.0 * std::tan(5.0 * kPi / 180.0), 4.0),
+        pole_solids::splineApple(1.72, 2.0),
         pole_solids::lemon(1.96, 2.0),
+        pole_solids::lemon(1.96, 2.0, false),
     };
     for (const auto& solid : meshed) {
         ASSERT_NE(solid, nullptr);

@@ -191,6 +191,21 @@ bool joins(const geo::Surface& surface, const Vec2& a, const Vec2& b, double all
     return runsAlongPoint(surface, a, b, allowance);
 }
 
+bool mayComeToAPoint(const geo::Surface& surface) {
+    switch (surface.kind()) {
+        case geo::SurfaceKind::Plane:
+        case geo::SurfaceKind::Cylinder:
+            return false;
+        case geo::SurfaceKind::Torus:
+            return !surface.periodicV();  // where its tube reaches its axis it does not close
+        case geo::SurfaceKind::Cone:
+        case geo::SurfaceKind::Sphere:
+        case geo::SurfaceKind::Nurbs:
+            break;
+    }
+    return true;
+}
+
 std::optional<double> pointBeyond(const geo::Surface& surface, bool alongU, bool up,
                                   const Vec2& from, double allowance) {
     if (const auto* cone = dynamic_cast<const geo::Cone*>(&surface)) {
@@ -199,9 +214,7 @@ std::optional<double> pointBeyond(const geo::Surface& surface, bool alongU, bool
         const double apex = -cone->radius() / rate;
         return (apex > from.y) == up ? std::make_optional(apex) : std::nullopt;
     }
-    if (surface.kind() != geo::SurfaceKind::Sphere && surface.kind() != geo::SurfaceKind::Nurbs) {
-        return std::nullopt;
-    }
+    if (!mayComeToAPoint(surface)) return std::nullopt;
     const geo::Interval range = alongU ? surface.vRange() : surface.uRange();
     const double end = up ? range.max : range.min;
     const Vec2 a = alongU ? Vec2(from.x, end) : Vec2(end, from.y);

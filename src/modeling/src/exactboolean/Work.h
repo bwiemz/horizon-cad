@@ -3,6 +3,9 @@
 // How much an exact Boolean may do before it gives up, and when it is to stop.
 
 #include <cstddef>
+#include <memory>
+
+#include "horizon/geometry/intersect/Intersect.h"
 
 namespace hz::model::exact {
 
@@ -12,6 +15,7 @@ inline constexpr std::size_t kWorkPerFace = 10'000;   ///< laid out, divided, bu
 inline constexpr std::size_t kWorkPerPair = 2'000;    ///< of faces or edges that may meet
 inline constexpr std::size_t kWorkPerBranch = 5'000;  ///< a curve that two faces cross in
 inline constexpr std::size_t kWorkPerFit = 100'000;   ///< one of no closed form
+inline constexpr std::size_t kWorkPerStep = 20;  ///< of where two surfaces meet (surfacesMeet())
 
 /// Holds the work done on this thread while it lives to what one Boolean of solids of @p faces
 /// faces in all may do, and to what is left of the series it is part of (BooleanSeries), which it
@@ -35,5 +39,18 @@ void charge(std::size_t work);
 
 /// Throws a Refusal once the operation is cancelled, for loops that count nothing.
 void stopIfCancelled();
+
+/// Where @p a and @p b meet over their boxes (geo::intersect::intersect), for an operation: stopped
+/// with it, with the problem "cancelled", and its steps counted (workSoFar()). They are held to no
+/// limit here, for it has its own.
+geo::intersect::SurfaceIntersection surfacesMeet(const std::shared_ptr<const geo::Surface>& a,
+                                                 const geo::intersect::UvBox& boxA,
+                                                 const std::shared_ptr<const geo::Surface>& b,
+                                                 const geo::intersect::UvBox& boxB,
+                                                 const math::ModelTolerance& tolerance);
+
+/// All that has been counted on this thread, by every operation on it: what one took is how much
+/// more it is after it. About as much each time as the time it took, and the same everywhere.
+std::size_t workSoFar();
 
 }  // namespace hz::model::exact

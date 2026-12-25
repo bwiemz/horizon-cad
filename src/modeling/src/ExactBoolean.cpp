@@ -12,6 +12,7 @@
 #include "exactboolean/Assemble.h"
 #include "exactboolean/Classify.h"
 #include "exactboolean/Imprint.h"
+#include "exactboolean/Known.h"
 #include "exactboolean/Operand.h"
 #include "exactboolean/Poles.h"
 #include "exactboolean/Section.h"
@@ -80,13 +81,26 @@ BooleanResult attempt(const Operand& first, const Operand& second, BooleanType t
     return more ? std::move(parted) : std::move(made);
 }
 
-BooleanResult combineOrThrow(const topo::Solid& a, const topo::Solid& b, BooleanType type) {
+/// Tells the faces of @p operand what they are known to have but an edge in common with.
+void tell(Operand& operand, const Touching& touching) {
+    if (touching.empty()) return;
+    for (FaceDomain& face : operand.faces) {
+        for (const auto& [one, other] : touching) {
+            if (face.face->exactSurface == one) face.touches.push_back(other.get());
+        }
+    }
+}
+
+BooleanResult combineOrThrow(const topo::Solid& a, const topo::Solid& b, BooleanType type,
+                             const Touching& touching) {
     const math::ModelTolerance tolerance =
         math::ModelTolerance::forExtent(topo::exactExtent({&a, &b}));
-    const Operand first = prepare(a, tolerance);
+    Operand first = prepare(a, tolerance);
     if (!first.problem.empty()) return refused(first.problem);
-    const Operand second = prepare(b, tolerance);
+    Operand second = prepare(b, tolerance);
     if (!second.problem.empty()) return refused(second.problem);
+    tell(first, touching);
+    tell(second, touching);
     const WorkScope work(first.faces.size() + second.faces.size());
     BooleanResult made = attempt(first, second, type, tolerance);
     if (made.outcome != BooleanOutcome::Refused || BooleanCancellation::requested()) return made;
@@ -181,9 +195,14 @@ std::optional<std::pair<double, double>> reachAlong(const topo::Solid& solid,
 }
 
 BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType type) {
+    return combine(a, b, type, {});
+}
+
+BooleanResult combine(const topo::Solid& a, const topo::Solid& b, BooleanType type,
+                      const Touching& touching) {
     BooleanResult result;
     try {
-        result = combineOrThrow(a, b, type);
+        result = combineOrThrow(a, b, type, touching);
     } catch (const std::exception& e) {
         result = refused(std::string("the bodies could not be combined: ") + e.what());
     }

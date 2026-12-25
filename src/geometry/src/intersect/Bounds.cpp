@@ -78,9 +78,15 @@ constexpr double kWeightRounding = 1e-12;
 /// How near the middle of a range, in its length, a knot takes the split: no piece is then left
 /// with a span much shorter than itself but where a box starts beside a knot.
 constexpr double kNearKnot = 1e-2;
-/// A net's first or last span is no longer than this, in the larger of its parameters: a box's
-/// edge meant to lie on a knot, and beside it by rounding.
-constexpr double kNoSpan = 1e-13;
+/// A net's first or last span is none where its points are no farther apart than this many times
+/// the rounding in a difference of them: a box's edge meant to lie on a knot, and beside it by what
+/// the place it was found from was off. The way such a span runs is rounding's in the third digit.
+constexpr double kNoSpan = 1e3;
+/// Nor is one dropped that is longer than this part of the tolerance, which far from the origin the
+/// rounding is not small beside.
+constexpr double kNoSpanOfTolerance = 1e-2;
+/// A span is looked at for that where it is no longer than this, of all of its net.
+constexpr double kShortSpan = 1e-3;
 
 bool finite(const Vec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
@@ -435,28 +441,35 @@ bool splitNet(const NurbsSurface& s, bool alongV, double at, std::shared_ptr<Nur
     return true;
 }
 
-/// @p r without a span of no size at either end, where @p knots are its net's. What is left out
-/// is smaller than the rounding every bound allows for, and its control points, that far apart,
-/// would say the net runs any way at all.
-Interval withoutSlivers(Interval r, const std::vector<double>& knots) {
-    const double no = kNoSpan * std::max(std::abs(r.min), std::abs(r.max));
-    const auto first = std::upper_bound(knots.begin(), knots.end(), r.min);
-    const auto last = std::lower_bound(knots.begin(), knots.end(), r.max);
-    if (first == knots.end() || last == knots.begin()) return r;
-    const Interval inner{*first - r.min <= no ? *first : r.min,
-                         r.max - *(last - 1) <= no ? *(last - 1) : r.max};
-    return inner.max - inner.min > no ? inner : r;
+/// The largest coordinate of a point of @p net.
+double largestCoordinate(const NurbsSurface& net) {
+    double largest = 0.0;
+    for (const auto& row : net.controlPoints()) {
+        for (const Vec3& p : row) largest = std::max(largest, largestCoordinate(p));
+    }
+    return largest;
 }
 
-std::shared_ptr<NurbsSurface> withoutSlivers(std::shared_ptr<NurbsSurface> net) {
+/// @p net without a span of no size at either end. What is left out is far smaller than the
+/// @p tolerance, and its control points, that near one another, would say the net runs any way at
+/// all.
+std::shared_ptr<NurbsSurface> withoutSlivers(std::shared_ptr<NurbsSurface> net, double tolerance) {
+    const double none = std::min(kNoSpan * kDifferenceRounding * largestCoordinate(*net),
+                                 kNoSpanOfTolerance * tolerance);
     std::shared_ptr<NurbsSurface> lo;
     std::shared_ptr<NurbsSurface> hi;
     for (const bool alongV : {false, true}) {
-        const Interval whole =
-            alongV ? Interval{net->vMin(), net->vMax()} : Interval{net->uMin(), net->uMax()};
-        const Interval inner = withoutSlivers(whole, alongV ? net->knotsV() : net->knotsU());
-        if (inner.min > whole.min && splitNet(*net, alongV, inner.min, lo, hi)) net = hi;
-        if (inner.max < whole.max && splitNet(*net, alongV, inner.max, lo, hi)) net = lo;
+        for (const bool atEnd : {false, true}) {
+            const std::vector<double>& knots = alongV ? net->knotsV() : net->knotsU();
+            const Interval r =
+                alongV ? Interval{net->vMin(), net->vMax()} : Interval{net->uMin(), net->uMax()};
+            const double at = atEnd ? *(std::lower_bound(knots.begin(), knots.end(), r.max) - 1)
+                                    : *std::upper_bound(knots.begin(), knots.end(), r.min);
+            const double span = atEnd ? r.max - at : at - r.min;
+            if (!(at > r.min && at < r.max && span <= kShortSpan * (r.max - r.min))) continue;
+            if (!splitNet(*net, alongV, at, lo, hi)) continue;
+            if (polygonLength(atEnd ? *hi : *lo, alongV) <= none) net = atEnd ? lo : hi;
+        }
     }
     return net;
 }
@@ -537,12 +550,13 @@ std::pair<Segment, Segment> halves(const Segment& parent) {
     return {segmentOf(parent, left), segmentOf(parent, right)};
 }
 
-Patch patchOf(const Surface& s, const UvBox& box) {
+Patch patchOf(const Surface& s, const UvBox& box, double tolerance) {
     Patch p;
     p.surface = &s;
     p.box = box;
+    p.tolerance = tolerance;
     try {
-        p.net = withoutSlivers(s.toNurbs(box.u.min, box.u.max, box.v.min, box.v.max));
+        p.net = withoutSlivers(s.toNurbs(box.u.min, box.u.max, box.v.min, box.v.max), tolerance);
     } catch (const std::exception&) {
         p.net = nullptr;  // a box toNurbs refuses: the caller says so
     }
@@ -553,11 +567,12 @@ Patch patchOf(const Surface& s, const UvBox& box) {
 Patch patchOf(const Patch& parent, const UvBox& box) {
     if (parent.surface == nullptr) return {};
     if (!parent.net || parent.surface->kind() != SurfaceKind::Nurbs) {
-        return patchOf(*parent.surface, box);
+        return patchOf(*parent.surface, box, parent.tolerance);
     }
     Patch p;
     p.surface = parent.surface;
     p.box = box;
+    p.tolerance = parent.tolerance;
     try {
         p.net = parent.net->toNurbs(box.u.min, box.u.max, box.v.min, box.v.max);
     } catch (const std::exception&) {
@@ -577,6 +592,7 @@ std::pair<Patch, Patch> halves(const Patch& parent, bool alongV, double at) {
         Patch b;
         if (splitNet(*parent.net, alongV, at, a.net, b.net)) {
             a.surface = b.surface = parent.surface;
+            a.tolerance = b.tolerance = parent.tolerance;
             a.box = low;
             b.box = high;
             finish(a);

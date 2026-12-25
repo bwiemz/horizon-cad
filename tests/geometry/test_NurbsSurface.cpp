@@ -1123,7 +1123,7 @@ TEST(NurbsSurfaceTyped, SecondDerivativesAgreeWithDifferencesOfFirstDerivatives)
                 expectVecNear(d.point, s.evaluate(u, v), 1e-12);
                 expectVecNear(d.du, p.du, 1e-12);
                 expectVecNear(d.dv, p.dv, 1e-12);
-                const auto first = [&](double a, double b) {
+                const auto first = [&s = s](double a, double b) {
                     return s.evaluateWithDerivatives(a, b);
                 };
                 const Vec3 duu = (first(u + h, v).du - first(u - h, v).du) / (2 * h);

@@ -17,6 +17,7 @@
 //   n_A x n_B, with its pcurves in the boxes' windows and its measured tolerance.
 
 #include <atomic>
+#include <cstddef>
 #include <limits>
 #include <memory>
 #include <string>
@@ -55,6 +56,17 @@ struct Operands {
     const std::atomic<bool>* cancelled = nullptr;  ///< Options::cancelled
 };
 
+/// Thrown out of an intersection that Options::cancelled stops.
+struct Cancelled {};
+
+/// Counts a step in @p out, or what takes as long as @p many (SurfaceIntersection::steps), and
+/// throws Cancelled once @p cancelled says that it is to stop.
+inline void countSteps(SurfaceIntersection& out, const std::atomic<bool>* cancelled,
+                       std::size_t many = 1) {
+    out.steps += many;
+    if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) throw Cancelled{};
+}
+
 /// A piece of a carrier as a curve.
 struct Built {
     std::shared_ptr<const Curve3> curve;
@@ -85,6 +97,9 @@ public:
     virtual double period() const = 0;
     /// The piece over [@p s0, @p s1] (at most a period), run backwards when @p reversed.
     virtual Built build(double s0, double s1, bool reversed) const = 0;
+    /// Whether the surfaces meet at @p s of it: everywhere, but for a circle run round part of its
+    /// turn, which is cut at that part's ends (ClosedForm::meetings).
+    virtual bool has(double /*s*/) const { return true; }
 };
 
 /// The line through @p o along the unit vector @p d; s is the distance from o.
@@ -92,6 +107,10 @@ std::shared_ptr<const Carrier> lineCarrier(const math::Vec3& o, const math::Vec3
 /// The circle about @p c in the plane of the orthonormal @p x and @p y.
 std::shared_ptr<const Carrier> circleCarrier(const math::Vec3& c, const math::Vec3& x,
                                              const math::Vec3& y, double radius);
+/// The same circle where only the part of it no more than the angle @p half from @p x, either way,
+/// is on the surfaces.
+std::shared_ptr<const Carrier> arcCarrier(const math::Vec3& c, const math::Vec3& x,
+                                          const math::Vec3& y, double radius, double half);
 /// The ellipse about @p c with semi-axes @p a along @p x and @p b along @p y.
 std::shared_ptr<const Carrier> ellipseCarrier(const math::Vec3& c, const math::Vec3& x,
                                               const math::Vec3& y, double a, double b);
@@ -151,7 +170,8 @@ inline constexpr const char* kSharedByCurve =
 
 /// A plane with any typed surface, in closed form where it has one in its position.
 ClosedForm planeWith(const Operands& ops);
-/// Coaxial surfaces of revolution, two spheres and parallel cylinders.
+/// Coaxial surfaces of revolution, two spheres, parallel cylinders, and two of one radius whose
+/// axes cross.
 ClosedForm coaxial(const Operands& ops);
 
 /// The general path (General.cpp): any two surfaces, by subdivision and marching.

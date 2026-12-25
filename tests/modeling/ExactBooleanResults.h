@@ -123,16 +123,16 @@ inline std::vector<std::string> sorted(const std::multiset<std::string>& names) 
     return {names.begin(), names.end()};
 }
 
-/// @p solid with its edges named as a feature names them.
-inline SolidPtr named(SolidPtr solid) {
-    model::nameEdgesLogically(*solid);
-    return solid;
-}
-
-/// @p solid with its names those of the feature @p to.
-inline SolidPtr renamed(SolidPtr solid, const std::string& to) {
-    model::scopeToFeature(*solid, to);
-    return named(std::move(solid));
+/// @p across by as many pins, 4 apart, as one tool: each from @p foot, @p high.
+inline SolidPtr pinsAcross(int across, double radius, double foot, double high) {
+    std::vector<SolidPtr> pins;
+    for (int i = 0; i < across; ++i) {
+        for (int j = 0; j < across; ++j) {
+            pins.push_back(renamed(pin(math::Vec3(4 * i + 2, 4 * j + 2, foot), radius, high),
+                                   "p" + std::to_string(i * across + j)));
+        }
+    }
+    return model::exact::gather(pins);
 }
 
 /// The three Booleans of @p a and @p b, expected sound, and to add up: V(A) + V(B) = V(A or B) +

@@ -16,10 +16,12 @@ endfunction()
 
 # ThreadSanitizer (HZ_ENABLE_TSAN): data races between the GUI thread and the
 # workers that rebuild models, import files and check interference. It cannot
-# be combined with AddressSanitizer.
+# be combined with AddressSanitizer. With -O1, as its documentation advises, the
+# kernel's tests take a third of the time they do in a plain Debug build, whose
+# asserts stay.
 function(hz_enable_tsan target)
     if(NOT MSVC)
-        target_compile_options(${target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+        target_compile_options(${target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer -O1)
         target_link_options(${target} PRIVATE -fsanitize=thread)
     endif()
 endfunction()

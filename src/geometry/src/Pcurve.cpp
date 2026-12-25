@@ -484,12 +484,16 @@ std::optional<Form> circleOnRevolved(const Surface& s, const Frame& fr, const Ci
     // circle's centre, for a torus), so it does not come from inverting a pole.
     const Vec3 h = n.cross(fr.z);
     Vec3 ref = (sphere != nullptr ? start : cc.frame().origin) - fr.origin;
-    const double scaleRef = sphere != nullptr ? sphere->radius() : torus->majorRadius();
+    const double scaleRef = sphere != nullptr ? sphere->radius() : std::abs(torus->majorRadius());
     if (sphere != nullptr && onAxis(fr, start, limit)) {
         // The arc leaves a pole, or a place as near one as the arc may stand off the ball: it goes
         // the way its middle is, which keeps v in range for an arc that does not cross a pole.
         ref = cc.evaluate(0.5 * (t0 + t1)) - fr.origin;
     }
+    // A tube that reaches the axis has its middle's side of it, wherever its centre is.
+    const bool turned = torus != nullptr && torus->reachesAxis();
+    const Vec3 middle = cc.evaluate(0.5 * (t0 + t1)) - fr.origin;
+    if (turned) ref = middle;
     const double ra = ref.dot(fr.x);
     const double rb = ref.dot(fr.y);
     const double hx = h.dot(fr.x);
@@ -499,13 +503,17 @@ std::optional<Form> circleOnRevolved(const Surface& s, const Frame& fr, const Ci
     const double u0 = wrapTwoPi(std::atan2(side * hy, side * hx));
     const Vec3 e1 = fr.x * std::cos(u0) + fr.y * std::sin(u0);
     const Vec3 p = start - fr.origin;
+    const double sigma = sgn(n.dot(e1.cross(fr.z)));
     double psi0 = 0.0;
     if (sphere != nullptr) {
         psi0 = std::atan2(p.dot(fr.z), p.dot(e1));
+    } else if (turned) {
+        // From the middle, which is between the poles: an end may be at one, and v is not round.
+        psi0 = std::atan2(middle.dot(fr.z), middle.dot(e1) - torus->majorRadius()) -
+               0.5 * sigma * (t1 - t0);
     } else {
         psi0 = wrapTwoPi(std::atan2(p.dot(fr.z), p.dot(e1) - torus->majorRadius()));
     }
-    const double sigma = sgn(n.dot(e1.cross(fr.z)));
     Form f;
     f.curve = std::make_shared<Line2D>(Vec2(u0, psi0), Vec2(u0, psi0 + sigma * (t1 - t0)));
     f.start = 0.0;

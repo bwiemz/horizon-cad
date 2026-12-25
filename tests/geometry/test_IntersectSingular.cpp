@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "IntersectCases.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
 
 namespace {
 
@@ -643,9 +645,11 @@ TEST(IntersectSingular, ACuspIsNoCrossing) {
     struct Patch {
         double back, side;
     };
+    std::vector<Patch> patches = {{0.28, 0.7},  {0.205, 0.75}, {0.28, 0.75},
+                                  {0.32, 0.75}, {0.14, 0.9},   {0.305, 0.9}};
+    for (int i = 0; i < 8; ++i) patches.push_back({0.1 + 0.04 * i, i % 2 == 0 ? 0.75 : 0.9});
     int refused = 0;
-    for (const Patch& p :
-         {Patch{0.205, 0.75}, {0.28, 0.75}, {0.32, 0.75}, {0.14, 0.9}, {0.305, 0.9}}) {
+    for (const Patch& p : patches) {
         for (const double way : {1.0, -1.0}) {
             SCOPED_TRACE(std::to_string(p.back) + ", " + std::to_string(way));
             const Interval along = way > 0.0 ? Interval{-p.back, 1.0} : Interval{-1.0, p.back};
@@ -665,7 +669,10 @@ TEST(IntersectSingular, ACuspIsNoCrossing) {
             EXPECT_EQ(r.branches.size(), 2u);
             for (const Branch& b : r.branches) {
                 EXPECT_NE(b.startPoint == 0, b.endPoint == 0);
-                EXPECT_NEAR(b.curve->evaluate(b.startPoint == 0 ? b.t1 : b.t0).x, way, 1e-6);
+                // A narrow patch ends at its side before it ends at x = 1.
+                const Vec3 end = b.curve->evaluate(b.startPoint == 0 ? b.t1 : b.t0);
+                const double far = std::min(1.0, std::cbrt(2.0 * p.side * p.side));
+                EXPECT_NEAR(end.x, way * (end.y < 0.0 ? far : 1.0), 1e-6);
             }
         }
     }
@@ -763,4 +770,215 @@ TEST(IntersectSingular, NoProblemsLeft) {
         }
     }
     EXPECT_GT(met, 150);
+}
+
+TEST(IntersectSingular, ASeamPassedJustBeforeAPole) {
+    // A small circle through a ball's pole comes to it beside the seam, and across it a hundredth
+    // of the way out or nearer: two branches that meet there, neither of which runs on past it.
+    const Face ball = sphere(at({0, 0, 0}, {0, 0, 1}), 1.5);
+    const Frame& f = static_cast<const Sphere&>(*ball.s).frame();
+    const Vec3 pole = f.origin + f.z * 1.5;
+    for (const double round : {0.3, 0.7}) {  // the circle's angle at the ball's centre
+        for (int i = -12; i <= 12; ++i) {
+            SCOPED_TRACE(std::to_string(round) + ", " + std::to_string(i));
+            const double aside = 0.005 * i;
+            // The circle's centre is a quarter turn from the way it leaves the pole.
+            const Vec3 to = f.x * -std::sin(aside) + f.y * std::cos(aside);
+            const Vec3 centre = f.z * std::cos(round) + to * std::sin(round);
+            const SurfaceIntersection r = run(ball, plane(at(pole, centre), 6.0));
+            EXPECT_TRUE(r.problem.empty()) << r.problem;
+            double length = 0.0;
+            for (const Branch& b : r.branches) length += lengthOf(b);
+            EXPECT_NEAR(length, kTwoPi * 1.5 * std::sin(round), 1e-3);
+        }
+    }
+}
+
+// ---- Where a wall and the round edge of the next one cross
+
+namespace {
+
+/// An upright wall of radius @p wall, and a round of radius @p ball that runs off level from the
+/// wall's edge at @p corner, along it there, a quarter down over the wall's side: their middles are
+/// on the far side, turned by @p turned. They cross at the corner, where both boxes end but for
+/// what each goes on past it.
+std::array<Face, 2> wallAndRound(const Vec3& corner, double turned, double wall, double ball,
+                                 double wallPast, double roundPast) {
+    const Vec3 out(-std::sin(turned), std::cos(turned), 0.0);
+    const Vec3 on(std::cos(turned), std::sin(turned), 0.0);
+    const Vec3 up = Vec3::UnitZ;
+    Face a{std::make_shared<Cylinder>(Frame::fromAxis(corner - out * wall, up, out), wall), {}};
+    a.box = {{-wallPast / wall, std::min(0.4, 3.0 / wall)}, {-5.0, 2.0}};
+    const Vec3 middle = (out + up) * -std::sqrt(0.5);
+    Face b{std::make_shared<Cylinder>(Frame::fromAxis(corner - out * ball, on, middle), ball), {}};
+    // The wall runs on against `on`, as the round does along it.
+    const double at = b.s->invert(corner).x;
+    b.box = {{at, at + 0.5 * kPi}, {-roundPast, 2.0}};
+    return {a, b};
+}
+
+}  // namespace
+
+TEST(IntersectSingular, ACrossingAtTheCornerOfBothBoxes) {
+    // The boxes share the corner and no more, but for what rounding makes of either's edges.
+    Placing place(21);
+    for (int i = 0; i < 150; ++i) {
+        SCOPED_TRACE(i);
+        const Vec3 corner(10 * place.unit(), 10 * place.unit(), 5 * place.unit());
+        const double wall = std::pow(10.0, 1.0 + 1.5 * place.unit());
+        const double ball = std::pow(10.0, -0.8 + 1.2 * place.unit());
+        const auto rounding = [&] {
+            const double sign = place.unit();
+            return sign < -0.5 ? 0.0 : std::copysign(std::pow(10.0, -13 + 4 * place.unit()), sign);
+        };
+        const auto [a, b] =
+            wallAndRound(corner, kPi * place.unit(), wall, ball, rounding(), rounding());
+        for (const bool swapped : {false, true}) {
+            const SurfaceIntersection r = swapped ? run(b, a) : run(a, b);
+            EXPECT_EQ(r.problem, "");
+            EXPECT_TRUE(r.branches.empty());
+            for (const auto& p : r.points) EXPECT_LE((p.point - corner).length(), 1e-6);
+        }
+    }
+}
+
+TEST(IntersectSingular, BranchesInANarrowStripOfBothBoxes) {
+    // They share a strip beside the corner, down to ten tolerances wide: the branch in it is there.
+    for (const double strip : {1e-2, 1e-3, 1e-4, 1e-5}) {
+        for (const double ball : {0.25, 1.0, 2.0}) {
+            for (int i = 0; i < 8; ++i) {
+                SCOPED_TRACE(std::to_string(strip) + ", " + std::to_string(ball) + ", " +
+                             std::to_string(i));
+                const Vec3 corner(3, -2, 1);
+                const auto [a, b] = wallAndRound(
+                    corner, 0.7 * i, 5.0, ball, i % 3 == 0 ? 0.0 : strip, i % 3 == 1 ? 0.0 : strip);
+                const SurfaceIntersection r = run(a, b);
+                EXPECT_EQ(r.problem, "");
+                double length = 0.0;
+                for (const Branch& branch : r.branches) length += lengthOf(branch);
+                // z^2 / ball is x^2 / wall on it.
+                const double wide = i % 3 == 2 ? 2.0 * strip : strip;
+                EXPECT_NEAR(length, wide * std::hypot(1.0, std::sqrt(ball / 5.0)),
+                            0.02 * wide + 2e-6);
+            }
+        }
+    }
+}
+
+TEST(IntersectSingular, BoxesThatMeetAtOneCornerWhereTheSurfacesAreNearlyTangent) {
+    // A leaning cylinder and one along y, that part by a hair's angle at the one corner their boxes
+    // share, moved by what rounding leaves.
+    const Vec3 lean(-0.099014754297667443, -0.099014754297667443, 0.9901475429766744);
+    const Vec3 from(8.0294361527212459, 8.0294361527212459, -5.3941127694561146);
+    const Vec3 seam(-0.70014004201400493, -0.70014004201400504, -0.140028008402801);
+    const Vec3 corner(9.0900496, 7.0999752, 4.0995043);
+    Face b = cylinder(Frame::fromAxis({8.0950124378879114, -7.0099256195800228, 4}, {0, 1, 0},
+                                      {-0.67100532076094643, 0, -0.74145253355187846}),
+                      1.0);
+    b.box = {{2.4060288164379258, 3.8771564907729852}, {-0.090049628100911328, 14.10990086725784}};
+    Placing place(5);
+    for (int i = 0; i < 120; ++i) {
+        SCOPED_TRACE(i);
+        const double by = i % 6 == 0 ? 0.0 : std::pow(10.0, -15.0 + i % 6);
+        const double x = by * place.unit();
+        const double y = by * place.unit();
+        const double z = by * place.unit();
+        Face a = cylinder(Frame::fromAxis(from + Vec3(x, y, z), lean, seam), 2.0);
+        a.box = {{2.3611450660313889, 3.9220402411481956},
+                 {0.11519167366297932, 10.296551664191693}};
+        const ModelTolerance tol{3e-6};
+        const SurfaceIntersection r = i % 2 == 0 ? run(a, b, tol) : run(b, a, tol);
+        EXPECT_EQ(r.problem, "");
+        for (const Branch& branch : r.branches) EXPECT_LE(lengthOf(branch), 1e-4);
+        for (const auto& p : r.points) EXPECT_LE((p.point - corner).length(), 1e-4);
+    }
+}
+
+TEST(IntersectSingular, ACurveOfTouchingFoundJustPastItsBox) {
+    // As in a pocket's floor rounded by a ball a fifth as round as its corner: the place that is
+    // found first is past the wall's box, by less than the tolerance.
+    const Face wall{
+        std::make_shared<Cylinder>(
+            Frame::fromAxis({3.1171648690594655, -0.39823347319726554, 3.0}, {0.0, 0.0, 1.0},
+                            {0.81720227816358137, -0.57635096648158102, 0.0}),
+            0.90550514607254939),
+        {{0.0, 0.7245433986026244}, {0.0, 7.0}}};
+    const Face round{
+        std::make_shared<Cylinder>(
+            Frame::fromAxis({1.5877390252532506, -3.8577185504170548, 3.1614778621290158},
+                            {0.57635096648158068, 0.81720227816358182, 0.0},
+                            {-0.57784927249056406, 0.40754167674254627, 0.70710678118654757}),
+            0.16147786212901569),
+        {{2.3561944901923448, 3.9269908169872427}, {-1.2797562265056254e-16, 3.7085851496165469}}};
+    for (const double tolerance : {1e-6, 2e-6, 5.7e-6, 5.744562646538028e-6, 6e-6, 1e-5}) {
+        SCOPED_TRACE(tolerance);
+        ModelTolerance tol;
+        tol.linear = tolerance;
+        EXPECT_EQ(run(wall, round, tol).problem, "");
+        EXPECT_EQ(run(round, wall, tol).problem, "");
+    }
+}
+
+// The surface between a wall and the band of a ball that rolls round its foot: a saddle and its
+// tangent plane, which meet at a corner of both boxes only. The saddle's box is to start at a knot,
+// and starts beside it by what the place it was found from is off. A box that starts a few hundred
+// roundings before the knot once left a piece that runs any way at all for all the subdivision
+// knows, and took all that is allowed.
+TEST(IntersectSingular, ABoxThatStartsJustBesideAKnot) {
+    const Frame f = Frame::fromAxis({9.0, 19.0, 5.0}, {1.0, 2.0, 2.0}, {0.0, 0.3, 1.0});
+    // z = (v^2 - u^2) / 2 for u and v from -1 to 1, with a knot at u = 0.
+    const std::vector<double> u{-1.0, -0.5, 0.5, 1.0};
+    const std::vector<double> uu{1.0, 0.0, 0.0, 1.0};
+    const std::vector<double> v{-1.0, 0.0, 1.0};
+    const std::vector<double> vv{1.0, -1.0, 1.0};
+    std::vector<std::vector<Vec3>> points;
+    for (std::size_t i = 0; i < u.size(); ++i) {
+        points.emplace_back();
+        for (std::size_t j = 0; j < v.size(); ++j) {
+            points.back().push_back(f.origin + f.x * u[i] + f.y * v[j] +
+                                    f.z * ((vv[j] - uu[i]) / 2));
+        }
+    }
+    const auto saddle = std::make_shared<NurbsSurface>(
+        points, std::vector<std::vector<double>>(4, std::vector<double>(3, 1.0)),
+        std::vector<double>{-1, -1, -1, 0, 1, 1, 1}, std::vector<double>{-1, -1, -1, 1, 1, 1}, 2,
+        2);
+    const Face flat = plane(f);
+    const ModelTolerance tol;
+    for (double gap = 1e-15; gap < 1e-7; gap *= std::sqrt(10.0)) {
+        for (const bool after : {false, true}) {
+            SCOPED_TRACE(std::to_string(std::log10(gap)) + (after ? " after" : " before"));
+            const SurfaceIntersection r =
+                intersect(saddle, {{after ? gap : -gap, 1.0}, {0.0, 1.0}}, flat.s,
+                          {{-5.0, 0.0}, {-5.0, 5.0}}, tol, general());
+            EXPECT_EQ(r.problem, "");
+            EXPECT_TRUE(r.branches.empty());
+            ASSERT_EQ(r.points.size(), 1u);
+            EXPECT_LT(r.points[0].point.distanceTo(f.origin), tol.linear);
+        }
+    }
+}
+
+// So far from the origin that a strip a few hundred roundings wide is wider than the tolerance:
+// what crosses the surface in it is still found.
+TEST(IntersectSingular, AStripBesideAKnotFarFromTheOrigin) {
+    const Frame f = Frame::fromAxis({3e5, 2e5, -1e5}, {1.0, 2.0, 2.0}, {0.0, 0.3, 1.0});
+    const std::vector<double> u{-1.0, -0.5, 0.5, 1.0};
+    std::vector<std::vector<Vec3>> points;
+    for (const double x : u) points.push_back({f.origin + f.x * x - f.y, f.origin + f.x * x + f.y});
+    const auto sheet = std::make_shared<NurbsSurface>(
+        points, std::vector<std::vector<double>>(4, std::vector<double>(2, 1.0)),
+        std::vector<double>{-1, -1, -1, 0, 1, 1, 1}, std::vector<double>{-1, -1, 1, 1}, 2, 1);
+    const ModelTolerance tol{1e-8, 1e-10};
+    const double strip = 4e-7;
+    const UvBox box{{-strip, 1.0}, {-1.0, 1.0}};
+    const Vec3 through = f.origin - f.x * (strip / 2);
+    const auto line = std::make_shared<hz::geo::LineCurve>(through, f.z);
+    const auto with = intersect(*line, {-1.0, 1.0}, sheet, box, tol, general());
+    EXPECT_EQ(with.problem, "");
+    EXPECT_EQ(with.points.size(), 1u);
+    const Face wall = plane(at(through, f.x), 5.0);
+    const SurfaceIntersection r = intersect(sheet, box, wall.s, wall.box, tol, general());
+    EXPECT_EQ(r.problem, "");
+    EXPECT_EQ(r.branches.size(), 1u);
 }

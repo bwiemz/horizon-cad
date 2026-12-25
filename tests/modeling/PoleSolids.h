@@ -261,33 +261,47 @@ inline std::unique_ptr<topo::Solid> bSplineCone(double r, double h) {
     return as.take();
 }
 
-/// A lemon about z: the arc of the circle of radius @p r about (-@p R, 0, 0) (R < r) on the
-/// x > 0 side of the axis, turned a whole turn, a B-spline surface with a pole at each tip. Its
-/// tips are sharp (their opening angle atan(sqrt(r^2 - R^2) / R)) but close in further out, the
-/// other way from an apple's: no cusp.
-inline std::unique_ptr<topo::Solid> lemon(double R, double r) {
+/// What the arc of the circle of radius @p r about (@p R, 0, 0) on the x > 0 side of the axis
+/// sweeps about z in a whole turn: an apple for 0 < R < r, a lemon for -r < R < 0. One face from
+/// pole to pole, seamed at u = 0: a torus, or where @p spline a B-spline surface.
+inline std::unique_ptr<topo::Solid> fromPoleToPole(const std::string& name, double R, double r,
+                                                   bool spline) {
     const double reach = std::sqrt(r * r - R * R);
     geo::Frame f;
-    f.origin = {-R, 0, 0};
-    f.x = math::Vec3{R, 0, -reach} / r;  // the south tip
-    f.y = math::Vec3{reach, 0, R} / r;   // out from the axis, then up
+    f.origin = {R, 0, 0};
+    f.x = math::Vec3{-R, 0, -reach} / r;  // the south tip
+    f.y = math::Vec3{reach, 0, -R} / r;   // out from the axis, then up
     f.z = f.x.cross(f.y);
-    const double sweep = 2.0 * std::acos(R / r);
+    const double sweep = 2.0 * std::acos(-R / r);
     const auto arc = std::make_shared<geo::CircleCurve>(f, r);
-    const auto surface = std::make_shared<geo::NurbsSurface>(geo::NurbsSurface::makeRevolution(
-        *arc->toNurbs(0.0, sweep), {0, 0, 0}, {0, 0, 1}, math::kTwoPi));
-    const double v0 = surface->vMin();
-    const double v1 = surface->vMax();
-    const double u1 = surface->uMax();
+    std::shared_ptr<const geo::Surface> surface = std::make_shared<geo::Torus>(geo::Frame{}, R, r);
+    if (spline) {
+        surface = std::make_shared<geo::NurbsSurface>(geo::NurbsSurface::makeRevolution(
+            *arc->toNurbs(0.0, sweep), {0, 0, 0}, {0, 0, 1}, math::kTwoPi));
+    }
+    const geo::Interval v = surface->vRange();
+    const double u1 = surface->uRange().max;
     Assembly as;
     topo::Vertex* south = as.vertex({0, 0, -reach});
     topo::Vertex* north = as.vertex({0, 0, reach});
-    topo::Face* face = as.face("lemon/skin", surface);
-    topo::HalfEdge* up = as.line(south, {u1, v0}, {u1, v1});
-    topo::HalfEdge* down = as.line(north, {0.0, v1}, {0.0, v0});
+    topo::Face* face = as.face(name, surface);
+    topo::HalfEdge* up = as.line(south, {u1, v.min}, {u1, v.max});
+    topo::HalfEdge* down = as.line(north, {0.0, v.max}, {0.0, v.min});
     as.loop(face, {up, down});
     as.edge(up, down, arc, 0.0, sweep);
     return as.take();
+}
+
+/// The lemon of the circle of radius @p r about (-@p R, 0, 0). Its tips are sharp (their opening
+/// angle atan(sqrt(r^2 - R^2) / R)) but close in further out, the other way from an apple's: no
+/// cusp.
+inline std::unique_ptr<topo::Solid> lemon(double R, double r, bool spline = true) {
+    return fromPoleToPole("lemon/skin", -R, r, spline);
+}
+
+/// The apple of the circle of radius @p r about (@p R, 0, 0), a B-spline surface.
+inline std::unique_ptr<topo::Solid> splineApple(double R, double r) {
+    return fromPoleToPole("apple/skin", R, r, true);
 }
 
 }  // namespace hz::pole_solids

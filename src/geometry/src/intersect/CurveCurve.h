@@ -137,6 +137,9 @@ protected:
     /// B ends where its domain does (a NURBS, an intersection curve's fit, that does not close).
     bool bBounded_ = false;
     Interval bDomain_;
+    /// How far on B is where it was: its period, or all of its domain where that ends at the place
+    /// it starts at, though B does not run on there. 0 for one that is open.
+    double bLap_ = 0.0;
 
 private:
     /// Where a parameter of B lies against B's range.

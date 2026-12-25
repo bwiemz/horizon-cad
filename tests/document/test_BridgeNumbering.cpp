@@ -4060,12 +4060,12 @@ TEST(BridgeNumbering, RevolvesAreNumberedAsMastersWere) {
     }
 }
 
-// NURBS surfaces of revolution from pole to pole, a lemon and an apple, at 12 segments, where a
-// NURBS surface's u is no angle between its rational arcs' knots (Ruling 24: their points inside
-// are their first meridian turned to master's angles): every place is master's. The seam (the
-// arc at u = 0) is named after master's edge at its first chord, which keeps that name, as above:
-// master's names of its other chords (the lemon's three of four, the apple's seven of eight) are
-// gone (re-baselined from four and eight); a quarter turn has no seam.
+// Surfaces of revolution from pole to pole, a lemon and an apple, at 12 segments, their points
+// inside their first meridian turned to master's angles (Ruling 24: as the NURBS surfaces they
+// were, a u between their rational arcs' knots was no angle): every place is master's. The seam
+// (the arc at u = 0) is named after master's edge at its first chord, which keeps that name, as
+// above: master's names of its other chords (the lemon's three of four, the apple's seven of eight)
+// are gone (re-baselined from four and eight); a quarter turn has no seam.
 TEST(BridgeNumbering, ALemonAndAnAppleAreNumberedAsMastersWere) {
     struct Case {
         const char* what;
@@ -4204,8 +4204,8 @@ TEST(BridgeNumbering, VerticesARoundingApartAreOnePlace) {
     expectChordsOnTheirEdges(*out.faceted, *out.exact);
 }
 
-// A NURBS surface of revolution from a rim to a pole, an ogive's nose, at 12 segments (Ruling 24:
-// its points inside its first meridian turned to master's angles), and its flat base, one disc as
+// A surface of revolution from a rim to a pole, an ogive's nose, at 12 segments (Ruling 24: its
+// points inside its first meridian turned to master's angles), and its flat base, one disc as
 // master's whole turn made it: every place is master's. Its seam (the arc at u = 0, two chords)
 // is named after master's edge at its first chord, which keeps that name (Ruling 51): master's
 // name of its second chord is gone (re-baselined: both were).

@@ -38,6 +38,7 @@ add_library(hz_geometry STATIC
     src/intersect/Fit.cpp
     src/intersect/General.cpp
     src/intersect/March.cpp
+    src/intersect/Nappe.cpp
     src/intersect/SharedRegion.cpp
     src/intersect/Side.cpp
     src/intersect/Singular.cpp

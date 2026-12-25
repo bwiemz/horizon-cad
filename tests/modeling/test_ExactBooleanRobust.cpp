@@ -129,7 +129,6 @@ void check(const ShapePair& pair, std::mt19937& rng, Tally& tally, int points,
 /// Several blocks of pairs, for them to be run beside one another.
 class ExactBooleanRobustBlocks : public ::testing::TestWithParam<int> {
 protected:
-    static constexpr int kBlocks = 10;
     static constexpr int kPairs = kOptimised ? 300 : HZ_SANITIZED != 0 ? 6 : 20;  ///< in each
 
     /// Expects no more than @p in of every 1,000 operations refused, of them all.

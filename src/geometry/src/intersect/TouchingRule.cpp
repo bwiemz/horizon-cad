@@ -130,8 +130,24 @@ double leastByGoldenSection(F&& f, double a, double b) {
 }  // namespace
 
 void addProblem(std::string& problem, const std::string& what) {
-    if (!problem.empty()) problem += "; ";
-    problem += what;
+    constexpr std::size_t kMost = 3;
+    const std::string between = "; ";
+    const std::string more = "and more";
+    if (problem.empty()) {
+        problem = what;
+        return;
+    }
+    if ((between + problem + between).find(between + what + between) != std::string::npos) return;
+    std::size_t said = 1;
+    for (std::size_t at = problem.find(between); at != std::string::npos;
+         at = problem.find(between, at + between.size())) {
+        ++said;
+    }
+    if (said < kMost) {
+        problem += between + what;
+    } else if (problem.find(more) == std::string::npos) {
+        problem += between + more;
+    }
 }
 
 TouchingRule::TouchingRule(const Curve3& c, Interval range, const math::ModelTolerance& tol,
@@ -239,7 +255,8 @@ bool TouchingRule::flatStretch(double before, double first, double last, double 
     Vec3 from;
     worst = 0.0;
     for (int i = 0; i < kRunSamples; ++i) {
-        const double t = a + (b - a) * i / (kRunSamples - 1);
+        // The last is the band's edge itself: a hair past it may be outside.
+        const double t = i + 1 == kRunSamples ? b : a + (b - a) * i / (kRunSamples - 1);
         const double v = sd(t);
         if (!std::isfinite(v)) return false;
         along[static_cast<std::size_t>(i)] = side * v;

@@ -1637,6 +1637,52 @@ TEST(CurveCurve, CoaxialCirclesWithinTheToleranceAreOneOverlap) {
     }
 }
 
+TEST(CurveCurve, CirclesThatStandClearOfOneAnotherDoNotMeet) {
+    // Two rims about one axis are told apart before the closed form is worked out, as any two are
+    // that stand clear by more than the tolerance: apart by a little more, they do not meet; by a
+    // little less, they do. The general path, which does not look first, says the same.
+    const ModelTolerance tol;
+    const Frame f = Frame::fromAxis({3.0, -1.0, 20.0}, Vec3{0.1, 0.2, 1.0}, {1.0, 0.0, 0.0});
+    const auto moved = [&](double x, double z) {
+        Frame g = f;
+        g.origin = f.origin + f.x * x + f.z * z;
+        return g;
+    };
+    for (const double apart : {0.5, 0.9, 1.1, 2.0}) {
+        const double gap = apart * tol.linear;
+        const Frame leaning = Frame::fromAxis(f.origin + f.z * (3.0 * std::sin(0.4) + gap),
+                                              f.z * std::cos(0.4) + f.x * std::sin(0.4), f.y);
+        const std::vector<std::pair<std::string, CircleCurve>> others = {
+            {"above", CircleCurve(moved(0, gap), 5)},
+            {"within, about one centre", CircleCurve(f, 5 - gap)},
+            {"round it, about one centre", CircleCurve(f, 5 + gap)},
+            {"within, beside", CircleCurve(moved(1.5, 0), 3.5 - gap)},
+            {"beside", CircleCurve(moved(7 + gap, 0), 2)},
+        };
+        const CircleCurve one(f, 5);
+        for (const auto& [what, other] : others) {
+            for (const Options& o : {Options{}, generalOnly()}) {
+                for (const bool swapped : {false, true}) {
+                    const CurveCurveIntersection r =
+                        swapped ? intersect(other, {0.0, kTwoPi}, one, {0.0, kTwoPi}, tol, o)
+                                : intersect(one, {0.0, kTwoPi}, other, {0.0, kTwoPi}, tol, o);
+                    if (o.closedForms) {
+                        EXPECT_EQ(r.problem, "") << what << " " << apart;
+                    } else if (!r.problem.empty()) {
+                        continue;  // rims that run on side by side can be too much for it
+                    }
+                    EXPECT_EQ(r.points.empty() && r.overlaps.empty(), apart > 1.0)
+                        << what << " " << apart;
+                }
+            }
+        }
+        // Leaning, its lowest place by the other's plane but well within it.
+        const CurveCurveIntersection r =
+            intersect(one, {0.0, kTwoPi}, CircleCurve(leaning, 3), {0.0, kTwoPi}, tol);
+        EXPECT_TRUE(r.problem.empty() && r.points.empty() && r.overlaps.empty()) << apart;
+    }
+}
+
 TEST(CurveCurve, ACurveWithNoLengthIsAProblem) {
     // Review round 1, M1 (pov): a NURBS whose control points are one point has no length over its
     // range; it is a problem in 3D as in 2D, whichever argument it is, never a silent empty result.
@@ -1887,6 +1933,88 @@ TEST(CurveCurve, AClosedNurbsAgainstAWindowOfItsCopyAtItsSeamIsAnOverlap) {
                 EXPECT_LE(o.tolerance, tol.linear) << what;
             }
             EXPECT_NEAR(onB, 0.5, 1e-6) << what;
+        }
+    }
+}
+
+/// A B-spline that closes: to the last digit, or as one that was fitted does, to a part of the
+/// tolerance. A part of it that has nothing where the whole closes is not met there, though what
+/// runs along it there goes from its one end to its other; and a part that starts or ends there
+/// is, whichever end of it that is.
+TEST(CurveCurve, APartOfAClosedNurbsIsNotMetWhereTheWholeCloses) {
+    const Frame f = tilted();
+    const CircleCurve circle(f, 3.0);
+    const std::shared_ptr<NurbsCurve> turnOf = circle.toNurbs(0.0, kTwoPi);
+    const std::shared_ptr<NurbsCurve> over = circle.toNurbs(-0.5, 0.5);
+    const LineCurve through(at(f, {3.0, 0.0}), (along(f, {1.0, 0.3})).normalized());
+    const ModelTolerance tol;
+    const auto angleOf = [&](const Vec3& p) {
+        return std::atan2((p - f.origin).dot(f.y), (p - f.origin).dot(f.x));
+    };
+    struct Part {
+        double from;
+        double to;
+        bool isThere;
+    };
+    for (const double gap : {0.0, 0.01, 0.3}) {
+        std::vector<Vec3> points = turnOf->controlPoints();
+        points.back() = points.back() + f.z * (gap * tol.linear);
+        const NurbsCurve whole(points, turnOf->weights(), turnOf->knots(), turnOf->degree());
+        const Interval all = whole.range();
+        const double turn = all.max - all.min;
+        for (const Part& part : {Part{0.3, 0.5, false}, Part{0.7, 0.8, false}, Part{0.0, 0.2, true},
+                                 Part{0.7, 1.0, true}, Part{0.0, 1.0, true}}) {
+            const Interval on{all.min + part.from * turn, all.min + part.to * turn};
+            for (const bool swapped : {false, true}) {
+                SCOPED_TRACE(::testing::Message() << "gap " << gap << ", " << part.from << " to "
+                                                  << part.to << (swapped ? " swapped" : ""));
+                const auto met = [&](const Curve3& a, Interval ra) {
+                    return swapped ? intersect(whole, on, a, ra, tol)
+                                   : intersect(a, ra, whole, on, tol);
+                };
+                const CurveCurveIntersection along = met(*over, over->range());
+                EXPECT_EQ(along.problem, "");
+                EXPECT_TRUE(along.points.empty());
+                EXPECT_EQ(along.overlaps.empty(), !part.isThere);
+                double common = 0.0;  // of the turn, in radians
+                for (const auto& o : along.overlaps) {
+                    const Interval& own = swapped ? o.onB : o.onA;
+                    common += angleOf(over->evaluate(own.max)) - angleOf(over->evaluate(own.min));
+                }
+                const bool isWhole = part.from == 0.0 && part.to == 1.0;
+                EXPECT_NEAR(common, !part.isThere ? 0.0 : isWhole ? 1.0 : 0.5, 1e-6);
+
+                const CurveCurveIntersection across = met(through, {-1.0, 1.0});
+                EXPECT_EQ(across.problem, "");
+                // One that closes to the last digit has one seam there, one with a gap its two
+                // ends.
+                const std::size_t ends = isWhole && gap > 0.0 ? 2 : 1;
+                EXPECT_EQ(across.points.size(), part.isThere ? ends : 0u);
+                for (const auto& p : across.points) {
+                    EXPECT_NEAR(swapped ? p.tB : p.tA, 0.0, 1e-6);
+                    const double onWhole = swapped ? p.tA : p.tB;
+                    EXPECT_LE((whole.evaluate(onWhole) - whole.evaluate(all.min)).length(), 1e-6);
+                }
+            }
+        }
+
+        // One that starts, or ends, where what runs over the closure does: that place, no more.
+        const double before = whole.closestParameter(over->evaluate(over->range().min));
+        const double after = whole.closestParameter(over->evaluate(over->range().max));
+        for (const Interval& on :
+             {Interval{after, after + 0.2 * turn}, Interval{before - 0.2 * turn, before}}) {
+            for (const bool swapped : {false, true}) {
+                SCOPED_TRACE(::testing::Message() << "gap " << gap << ", " << on.min << " to "
+                                                  << on.max << (swapped ? " swapped" : ""));
+                const CurveCurveIntersection met =
+                    swapped ? intersect(whole, on, *over, over->range(), tol)
+                            : intersect(*over, over->range(), whole, on, tol);
+                EXPECT_EQ(met.problem, "");
+                EXPECT_TRUE(met.overlaps.empty());
+                ASSERT_EQ(met.points.size(), 1u);
+                const double end = on.min == after ? on.min : on.max;
+                EXPECT_LE((met.points.front().point - whole.evaluate(end)).length(), 1e-6);
+            }
         }
     }
 }

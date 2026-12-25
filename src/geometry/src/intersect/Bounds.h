@@ -61,6 +61,7 @@ struct Patch {
     /// meets at most once: see atMostOneCrossing).
     math::Vec3 axis{0.0, 0.0, 1.0};
     double halfAngle = kWholeSphere;
+    double tolerance = 0.0;  ///< that the surface is met with to within
 };
 
 /// The segment of @p c over @p range (its own toNurbs).
@@ -79,8 +80,10 @@ double splitPoint(const Interval& r, const std::vector<double>& knots, int degre
 /// copy of the net per knot as cutting each half by toNurbs would make).
 std::pair<Segment, Segment> halves(const Segment& parent);
 
-/// The patch of @p s over @p box (its own toNurbs).
-Patch patchOf(const Surface& s, const UvBox& box);
+/// The patch of @p s over @p box (its own toNurbs), of a surface that is met with to within
+/// @p tolerance: a strip of it along an edge of the box that is far narrower than that is left out
+/// where its points say nothing of which way it runs.
+Patch patchOf(const Surface& s, const UvBox& box, double tolerance);
 /// The patch of @p parent's surface over @p box, a part of @p parent's box: cut from the parent's
 /// net where that keeps the surface's own parameters (a NURBS surface), from the surface
 /// otherwise.

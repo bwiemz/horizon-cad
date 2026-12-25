@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "../TimeLimits.h"
+#include "PoleSolids.h"
 #include "StepTestText.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/Frame.h"
@@ -619,7 +620,7 @@ TEST(FacetExact, RoundARevolvesAxisEveryCircleAndFaceTakesItsCount) {
 // points miss the turned profile's. About the axis its points inside are its first meridian turned
 // to equal angles: every vertex of the apple's bridge lies at a twelfth of a turn, and on the face.
 TEST(FacetExact, AnAppleIsCutAtEqualAnglesRoundItsAxis) {
-    const auto apple = exact::makeTorus(geo::Frame{}, 1.0, 2.0);
+    const auto apple = hz::pole_solids::splineApple(1.0, 2.0);
     ASSERT_NE(apple, nullptr);
     const auto even = facetExact(*apple, FacetResolution{12, 0.0});
     ASSERT_NE(even.solid, nullptr) << even.error;
@@ -633,6 +634,12 @@ TEST(FacetExact, AnAppleIsCutAtEqualAnglesRoundItsAxis) {
         const auto uv = surface.invert(v.point);
         EXPECT_LT((surface.evaluate(uv.x, uv.y) - v.point).length(), 1e-9);
     }
+    // A torus's u is an angle: cut evenly in it, it is cut there too.
+    const auto typed =
+        facetExact(*exact::makeTorus(geo::Frame{}, 1.0, 2.0), FacetResolution{12, 0.0});
+    ASSERT_NE(typed.solid, nullptr) << typed.error;
+    EXPECT_EQ(typed.solid->faceCount(), round.solid->faceCount());
+    EXPECT_LT(offTheAngles(*typed.solid, 12), 1e-12);
 }
 
 namespace {

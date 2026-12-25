@@ -41,10 +41,10 @@ struct Section {
     std::vector<AlsoOn> also;  ///< where a solid touches itself along it
 };
 
-/// Two faces that lie on one another over a region.
+/// Two faces whose surfaces lie on one another where they are, or near it.
 struct SharedOverlap {
     std::size_t faceA = 0, faceB = 0;
-    geo::intersect::Overlap region;
+    bool sameSense = true;  ///< whether the surfaces' normals are one way
 };
 
 /// Faces that touch: with their solids on the same side of them, or on opposite sides.
@@ -52,7 +52,8 @@ enum class Facing { SameWay, OppositeWays };
 
 struct Sections {
     std::vector<Section> all;
-    /// Whether any touch along a curve without crossing, by Facing.
+    /// Whether any touch, without crossing, along a curve that runs inside both and could divide
+    /// them, by Facing.
     std::array<bool, 2> touch{};
     std::vector<SharedOverlap> overlaps;
     std::string problem;  ///< why the faces' crossings could not be found; else empty

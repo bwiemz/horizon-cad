@@ -20,6 +20,7 @@ struct Work {
     bool ofSeries = false;  ///< the limit is what the series has left
 };
 thread_local Work t_work;
+thread_local std::size_t t_soFar = 0;
 
 }  // namespace
 
@@ -37,6 +38,7 @@ WorkScope::WorkScope(std::size_t faces)
         left = cap - std::min(cap, *series_);
     }
     t_work = {kWorkPerFace * faces, std::min(own, left), left < own};
+    t_soFar += t_work.done;
 }
 
 WorkScope::~WorkScope() {
@@ -47,6 +49,7 @@ WorkScope::~WorkScope() {
 void charge(std::size_t work) {
     stopIfCancelled();
     t_work.done += work;
+    t_soFar += work;
     if (t_work.done <= t_work.limit) return;
     throw Refusal{t_work.ofSeries ? "combining them all would take far longer than any part needs"
                                   : "combining them would take far longer than any part needs"};
@@ -54,6 +57,22 @@ void charge(std::size_t work) {
 
 void stopIfCancelled() {
     if (BooleanCancellation::requested()) throw Refusal{"cancelled"};
+}
+
+geo::intersect::SurfaceIntersection surfacesMeet(const std::shared_ptr<const geo::Surface>& a,
+                                                 const geo::intersect::UvBox& boxA,
+                                                 const std::shared_ptr<const geo::Surface>& b,
+                                                 const geo::intersect::UvBox& boxB,
+                                                 const math::ModelTolerance& tolerance) {
+    geo::intersect::Options options;
+    options.cancelled = BooleanCancellation::flag();
+    auto met = geo::intersect::intersect(a, boxA, b, boxB, tolerance, options);
+    t_soFar += kWorkPerStep * met.steps;
+    return met;
+}
+
+std::size_t workSoFar() {
+    return t_soFar;
 }
 
 }  // namespace hz::model::exact

@@ -103,10 +103,14 @@ bool runsAlongPoint(const geo::Surface& surface, const math::Vec2& from, const m
 /// no speed (u at a pole) every value of it is the same point.
 bool joins(const geo::Surface& surface, const math::Vec2& a, const math::Vec2& b, double allowance);
 
+/// Whether @p surface is of a kind that may come to a point its loops run through: a sphere, a
+/// cone, a torus whose tube reaches its axis, a B-spline.
+bool mayComeToAPoint(const geo::Surface& surface);
+
 /// Where @p surface comes to a point beyond @p from, going along v where @p alongU (from a loop
 /// that winds round it along u), else along u: up that parameter where @p up, else down it. The
-/// value of that parameter at a sphere's or a B-spline's pole, a point to within @p allowance, or
-/// at a cone's apex; nothing where the surface has none that way.
+/// value of that parameter at a sphere's, a torus's or a B-spline's pole, a point to within
+/// @p allowance, or at a cone's apex; nothing where the surface has none that way.
 std::optional<double> pointBeyond(const geo::Surface& surface, bool alongU, bool up,
                                   const math::Vec2& from, double allowance);
 

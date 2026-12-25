@@ -77,6 +77,9 @@ struct SurfaceIntersection {
     /// Empty when the result is complete; otherwise what could not be finished and where. What
     /// was found stays in the other fields.
     std::string problem;
+    /// How many steps it took, along branches and over pairs of patches: what it cost, the same
+    /// every time. None where a closed form gave it.
+    std::size_t steps = 0;
 };
 
 /// A point where a curve meets a surface.
@@ -256,9 +259,9 @@ CurveCurveIntersection intersect2d(const Curve2D& a, Interval ra, const Curve2D&
 /// the true surfaces, each branch an IntersectionCurve. The same inputs give the same results in
 /// the same order.
 ///
-/// Work is bounded: a ceiling reached sets @c problem and keeps what was found. A torus whose tube
-/// reaches its axis, a cylinder or a sphere of negative radius, and a box not finite, empty or
-/// wider than a period are refused. Nothing throws.
+/// Work is bounded: a ceiling reached sets @c problem and keeps what was found. A torus with no
+/// tube, a cylinder or a sphere of negative radius, and a box not finite, empty or wider than a
+/// period are refused. Nothing throws.
 SurfaceIntersection intersect(std::shared_ptr<const Surface> a, const UvBox& boxA,
                               std::shared_ptr<const Surface> b, const UvBox& boxB,
                               const math::ModelTolerance& tol, const Options& options = {});

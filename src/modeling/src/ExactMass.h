@@ -117,4 +117,26 @@ ShellVolumes measureShellVolumes(const topo::Solid& solid, bool coarse,
                                  const std::atomic<bool>* cancelled,
                                  const std::vector<bool>& which = {});
 
+/// A solid, and how many times what it holds is counted: less than none where it is taken off.
+struct Counted {
+    const topo::Solid* solid = nullptr;
+    double times = 1.0;
+    double off = 0.0;  ///< how far its faces may stand off where they are meant to be
+};
+
+/// What sumOfVolumes gives.
+struct VolumeSum {
+    double volume = 0.0;
+    /// How far off that may be: by the quadrature's estimate, by what the edges' tolerances and
+    /// the faces' leave uncertain, and by rounding.
+    double error = 0.0;
+    std::string problem;  ///< why there is none; empty where there is
+};
+
+/// The volumes of @p solids, all with exact faces that face out of them, summed as often as each
+/// counts. A face that several have, on the one surface within the one border, is integrated once,
+/// and not at all where it cancels: what an operation left as it was takes no time in what it
+/// changed. Nothing throws.
+VolumeSum sumOfVolumes(const std::vector<Counted>& solids);
+
 }  // namespace hz::model::detail

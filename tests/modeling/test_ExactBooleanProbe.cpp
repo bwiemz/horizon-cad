@@ -464,10 +464,14 @@ TEST(ExactBooleanProbe, WhatCannotBeCutIsSaid) {
     box->edges()[4].exactCurve = nullptr;
     EXPECT_NE(problem(*box), "");
 
-    // A ring torus's face put on a torus whose tube reaches its axis, as an import can hold.
+    // A ring whose tube clears its axis by a nanometre, all round: what is beside the axis on the
+    // one side is within the tolerance of what is on the other.
     auto torus = exact::makeTorus(geo::Frame{}, 4.0, 1.0);
-    torus->faces().front().exactSurface = std::make_shared<geo::Torus>(geo::Frame{}, 1.0, 1.0);
-    EXPECT_NE(problem(*torus).find("reaches its axis"), std::string::npos) << problem(*torus);
+    torus->faces().front().exactSurface =
+        std::make_shared<geo::Torus>(geo::Frame{}, 1.0 + 1e-9, 1.0);
+    EXPECT_NE(problem(*torus).find("too narrow"), std::string::npos) << problem(*torus);
+    // One that touches it is pinched to a point there, with a corner on each side of it.
+    EXPECT_EQ(problem(*exact::makeTorus(geo::Frame{}, 1.0, 1.0)), "");
 
     box = exact::makeBox(geo::Frame{}, 1, 2, 3);
     box->vertices().front().point.x = std::nan("");
