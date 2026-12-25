@@ -327,7 +327,7 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 **As built.** A chain is one tool body: its bands lie end to end, and what lies between them where one goes over into the next (an arc of the ball, or a straight line for a chamfer) is an edge of the tool only where the two are on surfaces of their own. A ball as large as a rounded corner leaves an eighth of itself there. Of 12,000 random chains, over arcs and lines, some of them split, round posts and pockets, 6,658 were made, all as the formula has them; 4,612 come back to where they start at a sharp corner and are refused until Task 7; the rest were too large, and what was said to fit did.
 
 - A chain that runs into itself is refused and says what fits: across a narrow place, from its one end to its other, and where the ball is just as wide as what it goes round. So the top of a slot cannot be rounded over in full, by half its width, but by a thousandth less it can.
-- **The budget is not met.** The slot's rim takes 16.5 ms rounded and 13.0 ms bevelled, where 12 was asked (`ExactBlendBench`). The tool is 0.5 ms of that. The rest is the Boolean's, more than a third of it in confirming that edges of the one body lie on faces of the other, which here they do by the way the tool is made. That is for Task 10, with the other budgets.
+- **The budget is not met.** The slot's rim takes 16.5 ms rounded and 13.0 ms bevelled, where 12 was asked (`ExactBlendBench`). The tool is 0.5 ms of that. The rest is the Boolean's, more than a third of it in confirming that edges of the one body lie on faces of the other, which here they do by the way the tool is made. That is for Task 10, with the other budgets. *(Met there: 5.1 and 3.4 ms.)*
 - **Mended in the intersection library:**
   - Where a wall ends at a smooth corner, the next wall's round edge crosses it at the corner of both their boxes, at a point and no more. One in sixteen random chains was refused for it, since stage 4. Of 20,000 random pairs like that master refuses 4,878 and this 23, all with walls over 1,000 times as round as the blend; none gives a curve that is not there.
   - Where two curves come to a cusp and end. Task 3's own mending of branches that touch had made it worse: of 1,440 cusps it got 190 wrong, with a second point beside the cusp, where master had refused 419 and got none wrong. Now none is wrong and 9 are refused. A test caught it on macOS, whose compiler joins a product and a sum into one step, as the local build that does the same would have. **From here on every change to the geometry library is run in that build too, before it is pushed.**
@@ -395,7 +395,7 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 - [x] R3: a radius given at places along the edge, straight between them. Between two planes the surface is a cone and exact. Otherwise it is fitted. `FilletOp::executeVariable`'s tests pass on it.
 - [ ] Random blends on stage 5's random solids: 20,000 edges, each right by its own checks and by OpenCASCADE's volume for 500 of them, or refused by name. The grid seeds too, and three sizes of part.
 - [ ] A fuzz target, `fuzz_exact_blend`, beside the Boolean's.
-- [ ] Budgets, Release, on the machine stage 5's were set for:
+- [x] Budgets, Release, on the machine stage 5's were set for:
 
   | Case | Budget |
   |---|---|
@@ -414,6 +414,25 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 - The catalogue has six cases more, a box's edge, an inner edge, two rims and crossing rods among them. The rods' volume is an integral over the walls and the round, worked out in the test from the edge's length and nothing of the kernel's: 3.048836646, and the kernel has 3.048836639. `test_ExactBlendChanging.cpp` adds slanted ends, an oval's rim, a slot with two lines that change, a mitre, and what `FilletOp::executeVariable`'s tests ask.
 - **OpenCASCADE** lays a smooth law through the radii it is given, so it is given the straight one at 257 places. Along straight edges it comes to the same volume: 2e-7 of 10. Round a circle its radius does not run evenly with the length: the one its own law has at 22.5 degrees stands at 22.33. Those are listed as known, with why.
 - **Not supported yet, by name:** a radius that changes at a corner where three or more edges are rounded, and along an edge that is done in passes with others (an L's corner).
+
+**As built, the budgets.** All of them are met. A blend's Boolean spent most of its time finding again what the bodies say already, for a tool is made from the part it is applied to:
+
+| Case | Budget | Before | Now |
+|---|---|---|---|
+| a box's edge, rounded / bevelled | 4 ms | 3.2 / 2.6 | 1.5 / 1.2 |
+| a rod's rim, rounded / bevelled | 4 ms | 4.8 / not timed | 1.2 / 1.2 |
+| a slot's rim, rounded / bevelled | 12 ms | 9.2 / 7.4 | 5.1 / 3.4 |
+| a box, all twelve edges, rounded / bevelled | 25 ms | 16.8 / 43.9 | 10.8 / 20.5 |
+| two rods crossing at 90, 60, 30 degrees, rounded | 80 ms | 162, 196, 262 | 41, 56, 63 |
+| the same at 60, bevelled | 80 ms | 135 | 71 |
+| one edge in a part of 500 faces | 45 ms | 93 | 43 |
+
+- **On one surface.** An edge of the one solid beside a face on the very surface that a face of the other is on lies on that; two edges that are all of one curve are one; and two faces on one surface share what both have of it. Nothing of it is searched for. A course that an edge has already on a surface is not fitted again.
+- **What only touches.** Whoever makes the tool tells the Boolean which of its faces have but an edge in common with which surfaces (`Known.h`): a fillet's with the planes, rods, balls and cones it rolls on, a chamfer's with planes. That search was the slowest there is, for two faces that go over into one another touch all along. Of 186 fillets with extreme changes of radius, eight more are made for it, and the slowest takes 0.6 s and not 3.4. Rings and B-splines are searched as before: a ball that rolls on such a one may meet it again.
+- **The volumes that are to add up** are summed over all the faces at once (`detail::sumOfVolumes`), and a face that two of the solids have is left out where it cancels. That took two thirds of the time in the part of 500 faces.
+- **Blends that run on into one another** are joined two by two and not one after another.
+
+**From macOS.** Two of the random tests failed there on Task 9's head, and nowhere else: several draws in one call are taken in the order the compiler likes, so Clang had other parts than GCC. The parts were right. The one test compared with cuts by blocks ten times as large, whose resolution is coarser, and off by 8e-9 of 994; it now compares with what is behind the planes, to 1e-10. The other looked for an edge closer than the part's resolution. Every draw now has its place in the order, and the kernel's tests are run in a Clang build with fused arithmetic as well.
 
 ---
 

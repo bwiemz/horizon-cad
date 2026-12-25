@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <optional>
 #include <sstream>
 #include <unordered_map>
 #include <utility>
@@ -323,6 +324,28 @@ double reachOf(const math::ModelTolerance& tolerance, double own, double other) 
 geo::Pcurve courseOn(const geo::Surface& surface, const geo::Curve3& curve, double from, double to,
                      const math::ModelTolerance& tolerance, double reach) {
     return geo::pcurveOn(surface, curve, from, to, kCourseFit * tolerance.linear, reach);
+}
+
+std::optional<geo::Pcurve> ownCourse(const geo::Surface& surface, const topo::Edge& edge,
+                                     double from, double to) {
+    const bool onward = from == edge.curveStart && to == edge.curveEnd;
+    if (!onward && !(from == edge.curveEnd && to == edge.curveStart)) return std::nullopt;
+    if (edge.halfEdge == nullptr) return std::nullopt;
+    for (const bool first : {true, false}) {
+        const topo::HalfEdge* h = first ? edge.halfEdge : edge.halfEdge->twin;
+        if (h == nullptr || h->face == nullptr || h->face->exactSurface.get() != &surface ||
+            h->pcurve == nullptr) {
+            continue;
+        }
+        geo::Pcurve course;
+        course.curve = h->pcurve;
+        const bool along = first == onward;
+        course.start = along ? h->pcurveStart : h->pcurveEnd;
+        course.end = along ? h->pcurveEnd : h->pcurveStart;
+        course.deviation = course.standOff = edge.tolerance;
+        return course;
+    }
+    return std::nullopt;
 }
 
 double intoWindow(double x, double from, double period) {

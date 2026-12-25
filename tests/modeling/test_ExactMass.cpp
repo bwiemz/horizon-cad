@@ -1423,3 +1423,60 @@ TEST(ExactMass, StopsAtItsCeiling) {
     EXPECT_EQ(finer.properties.volume, free.properties.volume);
     EXPECT_NE(finer.note.find("as far as"), std::string::npos) << finer.note;
 }
+
+// ---- Several solids at once
+
+TEST(ExactMass, WhatACutTakesIsWhatThePartHasLess) {
+    using namespace hz::boolean_cases;
+    using hz::model::detail::sumOfVolumes;
+    const SolidPtr plate = renamed(block({0, 0, 0}, {20, 20, 4}), "plate");
+    const SolidPtr drill = renamed(pin(Vec3(10, 10, 1), 3.0, 6.0), "drill");
+    for (const double away : {0.0, 1e4}) {  // where the second is, each is measured by itself
+        const auto to = hz::math::Mat4::translation({away, -away, 0});
+        const auto part = hz::model::Pattern::transformed(*plate, to);
+        const auto tool = hz::model::Pattern::transformed(*drill, to);
+        const auto less = hz::model::exact::combine(*part, *tool, hz::model::BooleanType::Subtract);
+        const auto more = hz::model::exact::combine(*part, *tool, hz::model::BooleanType::Union);
+        const auto both =
+            hz::model::exact::combine(*part, *tool, hz::model::BooleanType::Intersect);
+        for (const auto* made : {&less, &more, &both}) ASSERT_EQ(made->bodies.size(), 1U);
+
+        const auto bored = sumOfVolumes({{part.get(), 1.0}, {less.bodies[0].get(), -1.0}});
+        ASSERT_EQ(bored.problem, "");
+        EXPECT_NEAR(bored.volume, 27 * std::numbers::pi, 1e-9 * 1600 + bored.error);
+        EXPECT_LT(bored.error, 1e-5);
+        // Together they have what the two have.
+        const auto none = sumOfVolumes({{part.get(), 1.0},
+                                        {tool.get(), 1.0},
+                                        {more.bodies[0].get(), -1.0},
+                                        {both.bodies[0].get(), -1.0}});
+        ASSERT_EQ(none.problem, "");
+        EXPECT_LE(std::abs(none.volume), none.error);
+        EXPECT_LT(none.error, 1e-5);
+        // Half as much more of the tool does not.
+        const auto over = sumOfVolumes({{part.get(), 1.0},
+                                        {tool.get(), 1.5},
+                                        {more.bodies[0].get(), -1.0},
+                                        {both.bodies[0].get(), -1.0}});
+        EXPECT_NEAR(over.volume, 27 * std::numbers::pi, 1e-5);
+        EXPECT_GT(std::abs(over.volume), over.error);
+    }
+}
+
+TEST(ExactMass, WhatIsInTwoSolidsTheSameCostsNothing) {
+    using namespace hz::boolean_cases;
+    using hz::model::detail::sumOfVolumes;
+    const SolidPtr plate = renamed(block({0, 0, 0}, {20, 20, 4}), "plate");
+    const auto same = hz::model::Pattern::transformed(*plate, hz::math::Mat4::identity());
+    const auto none = sumOfVolumes({{plate.get(), 1.0}, {plate.get(), -1.0}});
+    ASSERT_EQ(none.problem, "");
+    EXPECT_EQ(none.volume, 0.0);
+    EXPECT_EQ(none.error, 0.0);
+    // Off by as much as its faces may be, each of which is counted.
+    const auto loose = sumOfVolumes({{plate.get(), 2.0, 1e-3}});
+    ASSERT_EQ(loose.problem, "");
+    EXPECT_NEAR(loose.volume, 3200, 1e-8);
+    EXPECT_NEAR(loose.error, 2.0 * 1e-3 * 1120, 1e-6);
+    const auto thrice = sumOfVolumes({{plate.get(), 2.0}, {same.get(), 1.0}});
+    EXPECT_NEAR(thrice.volume, 4800, 1e-8);
+}

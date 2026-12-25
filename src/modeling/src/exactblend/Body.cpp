@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <utility>
 
 #include "../exactboolean/Assemble.h"
@@ -99,8 +100,12 @@ std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance,
                 h->face = face;
                 const Stretch& along = m_edges[at(way.edge)].along;
                 const Stretch run = way.forward ? along : along.back();
-                geo::Pcurve course = courseOn(*given.surface, *run.curve, run.from, run.to,
-                                              tolerance, 2.0 * reachOf(tolerance, along.tolerance));
+                std::optional<geo::Pcurve> own;
+                if (run.of != nullptr) own = ownCourse(*given.surface, *run.of, run.from, run.to);
+                geo::Pcurve course =
+                    own ? *std::move(own)
+                        : courseOn(*given.surface, *run.curve, run.from, run.to, tolerance,
+                                   2.0 * reachOf(tolerance, along.tolerance));
                 if (!course.problem.empty()) {
                     problem =
                         "an edge of it could not be laid on " + given.name + ": " + course.problem;

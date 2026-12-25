@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "../exactboolean/Known.h"
 #include "../exactboolean/Operand.h"
 #include "Chain.h"
 #include "Web.h"
@@ -19,6 +20,7 @@ struct Tool {
     std::unique_ptr<topo::Solid> body;
     bool convex = false;              ///< it is to be cut; else joined
     std::vector<std::string> blends;  ///< the names of its faces that are to be the part's
+    Touching touching;                ///< how those lie to the faces they are between
 };
 
 struct Tools {

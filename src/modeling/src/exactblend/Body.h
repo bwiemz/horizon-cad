@@ -20,12 +20,13 @@ namespace hz::model::exact {
 struct Stretch {
     std::shared_ptr<const geo::Curve3> curve;
     double from = 0.0, to = 0.0;
-    double tolerance =
-        0.0;  ///< how far it may stand off what it is on, where that is more than none
+    /// How far it may stand off what it is on, where that is more than none.
+    double tolerance = 0.0;
+    const topo::Edge* of = nullptr;  ///< the edge that it is of, where that lies on such faces
 
     math::Vec3 start() const { return curve->evaluate(from); }
     math::Vec3 end() const { return curve->evaluate(to); }
-    Stretch back() const { return {curve, to, from, tolerance}; }
+    Stretch back() const { return {curve, to, from, tolerance, of}; }
 };
 
 class Body {

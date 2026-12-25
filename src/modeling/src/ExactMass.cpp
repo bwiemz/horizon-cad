@@ -13,11 +13,13 @@
 #include <cstddef>
 #include <exception>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -2105,6 +2107,127 @@ ShellVolumes measureShellVolumes(const topo::Solid& solid, bool coarse,
         out.problem = "the solid could not be measured: an unknown fault";
     }
     return out;
+}
+
+namespace {
+
+/// What a face is: its surface, and its border as that goes round what the surface's normal has on
+/// its left.
+struct Whole {
+    /// A half-edge's course and its edge's, from one parameter to another, one way or the other.
+    using Side = std::tuple<const geo::Curve2D*, const geo::Curve3*, double, double, bool>;
+
+    const geo::Surface* surface = nullptr;
+    std::vector<Side> border;
+
+    bool operator<(const Whole& other) const {
+        return std::tie(surface, border) < std::tie(other.surface, other.border);
+    }
+};
+
+/// Nothing where @p face has no such border.
+std::optional<Whole> wholeOf(const Face& face) {
+    Whole whole;
+    whole.surface = face.exactSurface.get();
+    if (whole.surface == nullptr) return std::nullopt;
+    std::vector<const topo::Wire*> wires{face.outerLoop};
+    wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
+    for (const topo::Wire* wire : wires) {
+        std::vector<const HalfEdge*> ring;
+        if (wire == nullptr || !topo::loopHalfEdges(face, *wire, kMaxStretches, ring)) {
+            return std::nullopt;
+        }
+        for (const HalfEdge* h : ring) {
+            if (h->pcurve == nullptr || h->edge == nullptr) return std::nullopt;
+            const auto [low, high] = std::minmax(h->pcurveStart, h->pcurveEnd);
+            whole.border.emplace_back(h->pcurve.get(), h->edge->exactCurve.get(), low, high,
+                                      (h->pcurveStart < h->pcurveEnd) != face.reversed);
+        }
+    }
+    std::sort(whole.border.begin(), whole.border.end());
+    return whole;
+}
+
+/// What rounding leaves uncertain of a volume, for each unit of it.
+constexpr double kVolumeRounding = 1e-12;
+
+VolumeSum sumOrThrow(const std::vector<Counted>& solids) {
+    VolumeSum sum;
+    if (solids.empty()) return sum;
+    const double size = topo::exactExtent(*solids.front().solid);
+    const Vec3 origin = middleOf(*solids.front().solid);
+    if (std::max({std::fabs(origin.x), std::fabs(origin.y), std::fabs(origin.z)}) > kFar * size) {
+        // Each is moved to be measured, and then no two have a face in common.
+        for (const Counted& each : solids) {
+            const ExactMeasure all =
+                measure(*each.solid, nullptr, nullptr, 1e-10, kMostSolidEvaluations);
+            if (!all.properties.valid) {
+                sum.problem = all.properties.problem;
+                return sum;
+            }
+            sum.volume += each.times * all.properties.volume;
+            sum.error += std::fabs(each.times) *
+                         ((all.estimatedError + kVolumeRounding) * all.properties.volume +
+                          each.off * all.properties.surfaceArea);
+        }
+        return sum;
+    }
+
+    /// A face, how many times what is behind it counts, and how far it may stand off in all.
+    struct Share {
+        const Face* face;
+        double times, off;
+    };
+    std::vector<Share> shares;
+    std::map<Whole, std::size_t> seen;
+    for (const Counted& each : solids) {
+        for (const Face& face : each.solid->faces()) {
+            if (!face.alive) continue;
+            const double off = std::fabs(each.times) * each.off;
+            if (std::optional<Whole> whole = wholeOf(face)) {
+                const auto [at, fresh] = seen.emplace(*std::move(whole), shares.size());
+                if (!fresh) {
+                    Share& share = shares[at->second];
+                    share.times += share.face->reversed == face.reversed ? each.times : -each.times;
+                    share.off += off;
+                    continue;
+                }
+            }
+            shares.push_back({&face, each.times, off});
+        }
+    }
+    const math::ModelTolerance tolerance = topo::exactTolerance(*solids.front().solid);
+    Work work;
+    for (const Share& share : shares) {
+        if (share.times == 0.0) continue;
+        Pass pass;
+        pass.measures.origin = origin;
+        if (!addFace(pass, *share.face, size, tolerance, kRelativeAccuracy, work, nullptr)) {
+            sum.problem = pass.problem;
+            return sum;
+        }
+        const double volume = pass.measures.sums[0] / kSumFactors[0];
+        sum.volume += share.times * volume;
+        sum.error += std::fabs(share.times) * (pass.volumeError + pass.volumeBoundary +
+                                               kVolumeRounding * std::fabs(volume)) +
+                     share.off * pass.measures.area;
+    }
+    if (!std::isfinite(sum.volume) || !std::isfinite(sum.error)) sum.problem = "it is not finite";
+    return sum;
+}
+
+}  // namespace
+
+VolumeSum sumOfVolumes(const std::vector<Counted>& solids) {
+    VolumeSum sum;
+    try {
+        return sumOrThrow(solids);
+    } catch (const std::exception& e) {
+        sum.problem = std::string("the solids could not be measured: ") + e.what();
+    } catch (...) {
+        sum.problem = "the solids could not be measured: an unknown fault";
+    }
+    return sum;
 }
 
 ExactMeasure measureExact(const topo::Solid& solid, const Material* material,

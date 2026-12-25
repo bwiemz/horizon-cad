@@ -107,9 +107,21 @@ private:
                nameOf(*face(kSecond, g).face);
     }
 
+    static bool isKnownToTouch(const FaceDomain& one, const FaceDomain& other) {
+        return std::find(one.touches.begin(), one.touches.end(), other.face->exactSurface.get()) !=
+               one.touches.end();
+    }
+
     void facesMeet(std::size_t f, std::size_t g) {
         const FaceDomain& a = face(kFirst, f);
         const FaceDomain& b = face(kSecond, g);
+        // An edge of the one that is in the other divides both there already.
+        if (isKnownToTouch(a, b) || isKnownToTouch(b, a)) return;
+        // They share what both have of it, whatever that is.
+        if (a.face->exactSurface == b.face->exactSurface) {
+            out_.overlaps.push_back({f, g, true});
+            return;
+        }
         geo::intersect::Options options;
         options.cancelled = BooleanCancellation::flag();
         const auto met = geo::intersect::intersect(
@@ -117,7 +129,7 @@ private:
         if (!met.problem.empty()) {
             throw Refusal{"where " + bothNames(f, g) + " meet could not be found: " + met.problem};
         }
-        for (const auto& o : met.overlaps) out_.overlaps.push_back({f, g, o});
+        for (const auto& o : met.overlaps) out_.overlaps.push_back({f, g, o.sameSense});
         for (std::size_t i = 0; i < met.branches.size(); ++i) {
             const bool fitted = met.branches[i].curve->kind() == geo::CurveKind::Intersection;
             charge(fitted ? kWorkPerFit : kWorkPerBranch);

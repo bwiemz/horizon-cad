@@ -154,6 +154,14 @@ private:
         for (const int s : {kFirst, kSecond}) {
             const Operand& o = solid(s);
             marks_[at(s)].resize(o.edges.size());
+            beside_[at(s)].resize(o.edges.size());
+            for (std::size_t f = 0; f < o.faces.size(); ++f) {
+                for (const int e : o.edgesOf[f]) {
+                    Beside& beside = beside_[at(s)][at(e)];
+                    if (o.edges[at(e)].edge->halfEdge->face == o.faces[f].face) beside[0] = f;
+                    if (o.edges[at(e)].edge->halfEdge->twin->face == o.faces[f].face) beside[1] = f;
+                }
+            }
             insideOf_[at(s)].resize(o.faces.size());
             std::vector<std::pair<const topo::Vertex*, int>> shared;
             for (std::size_t k = 0; k < o.vertices.size(); ++k) {
@@ -412,6 +420,14 @@ private:
         const EdgeDomain& ea = edge(of[0], a);
         const EdgeDomain& eb = edge(of[1], b);
         const double reach = reachOf(tolerance_, ea.edge->tolerance, eb.edge->tolerance);
+        if (&curve(ea) == &curve(eb) && ea.lo == eb.lo && ea.hi == eb.hi) {  // one and the same
+            const geo::Interval all{ea.lo, ea.hi};
+            for (const double t : {ea.lo, ea.hi}) {
+                meet(of, a, t, b, t, curve(ea).evaluate(t), reach);
+            }
+            together_.push_back({of, a, b, all, all});
+            return;
+        }
         const auto met = geo::intersect::intersect(curve(ea), {ea.lo, ea.hi}, curve(eb),
                                                    {eb.lo, eb.hi}, within(reach));
         if (!met.problem.empty()) {
@@ -600,9 +616,42 @@ private:
         }
     }
 
+    /// The places in the operand's faces of those beside each edge of solid @p s.
+    using Beside = std::array<std::size_t, 2>;
+
+    /// Whether edge @p e of solid @p s is one of a face on the very surface that @p on has: the
+    /// two solids share it where one was made from the other, as a blend's tool is.
+    bool isOnItsSurface(int s, int e, const FaceDomain& on) const {
+        const auto same = [&](std::size_t f) {
+            return face(s, f).face->exactSurface == on.face->exactSurface;
+        };
+        const Beside& beside = beside_[at(s)][at(e)];
+        return same(beside[0]) || same(beside[1]);
+    }
+
+    /// Whether edge @p e of solid @p s can meet @p on only in a corner of its own, or where it
+    /// meets an edge of that: it is on a surface that @p on has but an edge in common with, or of a
+    /// face that has but another edge in common with that of @p on.
+    bool isKnownToMiss(int s, int e, const FaceDomain& on) const {
+        const auto touches = [](const FaceDomain& one, const FaceDomain& other) {
+            const geo::Surface* surface = other.face->exactSurface.get();
+            return std::find(one.touches.begin(), one.touches.end(), surface) != one.touches.end();
+        };
+        const Beside& beside = beside_[at(s)][at(e)];
+        return std::any_of(beside.begin(), beside.end(), [&](std::size_t f) {
+            return touches(on, face(s, f)) || touches(face(s, f), on);
+        });
+    }
+
     void edgeWithFace(int s, int e, int other, std::size_t f) {
         const EdgeDomain& domain = edge(s, e);
         const FaceDomain& on = face(other, f);
+        // Nothing to look for. Which pieces of it are in the face is seen once it is cut.
+        if (isOnItsSurface(s, e, on)) {
+            along_.push_back({s, e, f, {domain.lo, domain.hi}});
+            return;
+        }
+        if (isKnownToMiss(s, e, on)) return;
         const double reach = reachOf(tolerance_, domain.edge->tolerance);
         const auto met = geo::intersect::intersect(curve(domain), {domain.lo, domain.hi},
                                                    on.face->exactSurface, on.box, within(reach));
@@ -909,8 +958,13 @@ private:
                 LyingOn lying;
                 lying.solid = other;
                 lying.face = a.face;
+                std::optional<geo::Pcurve> own;
+                if (piece.curve == domain.edge->exactCurve) {
+                    own = ownCourse(surface, *domain.edge, piece.t0, piece.t1);
+                }
                 lying.course =
-                    courseOn(surface, *piece.curve, piece.t0, piece.t1, tolerance_, reach);
+                    own ? *std::move(own)
+                        : courseOn(surface, *piece.curve, piece.t0, piece.t1, tolerance_, reach);
                 if (!lying.course.problem.empty()) {
                     throw Refusal{edgeName(a.solid, a.edge) + " has no course on " +
                                   faceName(other, a.face) + ": " + lying.course.problem};
@@ -972,7 +1026,8 @@ private:
     Imprint& out_;
     Places places_;
     std::array<std::vector<std::vector<EdgeMark>>, 2> marks_;  ///< of each edge
-    std::array<std::vector<std::vector<int>>, 2> insideOf_;    ///< each face's
+    std::array<std::vector<Beside>, 2> beside_;
+    std::array<std::vector<std::vector<int>>, 2> insideOf_;  ///< each face's
     std::vector<Together> together_;
     std::vector<Along> along_;
     std::vector<int> given_;  ///< the vertices of also_

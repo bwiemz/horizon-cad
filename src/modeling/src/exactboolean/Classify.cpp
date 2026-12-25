@@ -141,7 +141,7 @@ private:
                     first.emplace(roundOf(region, false), &region);
                 }
             }
-            const bool sameNormal = overlap.region.sameSense;
+            const bool sameNormal = overlap.sameSense;
             for (const auto* regions : {&others.regions, &others.thin}) {
                 for (const FaceRegion& region : *regions) {
                     const auto [round, asked] =

@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
-#include <optional>
 #include <set>
 #include <sstream>
 #include <utility>
@@ -68,26 +67,29 @@ public:
             alone.push_back(made(own, corners, tools.problem));
             if (!tools.problem.empty()) return tools;
         }
-        // Each with one it touches: two that do not are no one body.
-        for (std::size_t first = 0; first < alone.size(); ++first) {
-            if (alone[first].body == nullptr) continue;
-            Tool tool;
-            tool.convex = alone[first].convex;
-            std::set<const topo::Vertex*> reached;
-            std::optional<std::size_t> next = first;
-            while (next && tools.problem.empty()) {
-                reached.insert(alone[*next].corners.begin(), alone[*next].corners.end());
-                join(tool, std::move(alone[*next]), tools.problem);
-                next.reset();
-                for (std::size_t i = first; i < alone.size() && !next; ++i) {
-                    const bool meets = std::any_of(
-                        alone[i].corners.begin(), alone[i].corners.end(),
-                        [&](const topo::Vertex* corner) { return reached.count(corner) != 0; });
-                    if (alone[i].body != nullptr && meets) next = i;
+        // Each with one it touches, for two that do not are no one body; and those two by two, so
+        // that most of the joins are of small ones.
+        for (bool joined = true; joined;) {
+            joined = false;
+            std::vector<Alone> left;
+            for (std::size_t i = 0; i < alone.size(); ++i) {
+                if (alone[i].body == nullptr) continue;
+                const auto other =
+                    std::find_if(alone.begin() + static_cast<std::ptrdiff_t>(i) + 1, alone.end(),
+                                 [&](const Alone& each) { return touch(alone[i], each); });
+                if (other != alone.end()) {
+                    join(alone[i], std::move(*other), tools.problem);
+                    if (!tools.problem.empty()) return tools;
+                    joined = true;
                 }
+                left.push_back(std::move(alone[i]));
             }
-            if (!tools.problem.empty()) return tools;
-            tools.all.push_back(std::move(tool));
+            alone = std::move(left);
+        }
+        tools.all.reserve(alone.size());
+        for (Alone& each : alone) {
+            tools.all.push_back({std::move(each.body), each.convex, std::move(each.names),
+                                 std::move(each.touching)});
         }
         return tools;
     }
@@ -100,6 +102,7 @@ private:
         std::string edge;                               ///< the first of its edges
         std::vector<std::string> names;                 ///< of its blends
         std::vector<const topo::Vertex*> corners = {};  ///< where it runs on into others
+        Touching touching = {};
     };
 
     /// How the blends of @p chains meet at each of the corners they end at. Why they cannot, where
@@ -252,6 +255,15 @@ private:
                 return alone;
             }
         }
+        for (const Web::Piece& piece : web.pieces) {
+            for (const std::size_t i : {0u, 1u}) {
+                const topo::HalfEdge& along = *piece.one.along;
+                const geo::Surface* on = (i == 0 ? along : *along.twin).face->exactSurface.get();
+                if (piece.band.touches[i].curve && staysOff(piece.band, *on)) {
+                    alone.touching.emplace_back(piece.band.surface.get(), on);
+                }
+            }
+        }
         alone.convex = web.pieces.front().band.convex;
         alone.body = bodyOf(web, m_naming, m_making.tolerance, alone.names, problem);
         if (alone.body == nullptr) {
@@ -261,24 +273,59 @@ private:
         return alone;
     }
 
-    /// Joins @p alone to @p tool.
-    static void join(Tool& tool, Alone alone, std::string& problem) {
-        tool.blends.insert(tool.blends.end(), alone.names.begin(), alone.names.end());
-        if (tool.body == nullptr) {
-            tool.body = std::move(alone.body);
-            return;
+    /// Whether a blend's band keeps to one side of @p surface, which it goes over into, wherever
+    /// there is a face on that: both a ball and what is straight across do of a plane; and a ball
+    /// that is rounder than those, as every one is that rolls on them, of a cylinder, a sphere and
+    /// the one nappe of a cone.
+    bool staysOff(const Band& band, const geo::Surface& surface) const {
+        switch (surface.kind()) {
+            case geo::SurfaceKind::Plane:
+                return true;
+            case geo::SurfaceKind::Cylinder:
+            case geo::SurfaceKind::Sphere:
+                return band.rolled;
+            case geo::SurfaceKind::Cone:
+                return band.rolled &&
+                       1 == std::count_if(m_making.part.faces.begin(), m_making.part.faces.end(),
+                                          [&](const FaceDomain& each) {
+                                              return each.face->exactSurface.get() == &surface;
+                                          });
+            case geo::SurfaceKind::Torus:
+            case geo::SurfaceKind::Nurbs:
+                return false;
         }
-        BooleanResult both = combine(*tool.body, *alone.body, BooleanType::Union);
+        return false;
+    }
+
+    /// Whether @p one and @p other run on into one another at a corner.
+    static bool touch(const Alone& one, const Alone& other) {
+        return other.body != nullptr &&
+               std::any_of(one.corners.begin(), one.corners.end(), [&](const topo::Vertex* corner) {
+                   return std::find(other.corners.begin(), other.corners.end(), corner) !=
+                          other.corners.end();
+               });
+    }
+
+    /// Joins @p other to @p one.
+    static void join(Alone& one, Alone other, std::string& problem) {
+        const auto add = [](auto& to, const auto& from) {
+            to.insert(to.end(), from.begin(), from.end());
+        };
+        add(one.names, other.names);
+        add(one.corners, other.corners);
+        add(one.touching, other.touching);
+        BooleanResult both = combine(*one.body, *other.body, BooleanType::Union, one.touching);
+        other.body.reset();
         if (both.outcome != BooleanOutcome::Made || both.bodies.size() != 1) {
-            problem = "the blend of the edge " + alone.edge +
+            problem = "the blend of the edge " + other.edge +
                       " could not be joined to those it meets" +
                       (both.reason.empty() ? std::string() : ": " + both.reason);
             return;
         }
-        tool.body = std::move(both.bodies.front());
-        for (const std::string& name : tool.blends) {
+        one.body = std::move(both.bodies.front());
+        for (const std::string& name : one.names) {
             const auto left = std::count_if(
-                tool.body->faces().begin(), tool.body->faces().end(),
+                one.body->faces().begin(), one.body->faces().end(),
                 [&](const topo::Face& face) { return face.alive && face.topoId.tag() == name; });
             if (left != 1) {
                 problem = name + " would be cut away, or in two, by the others it meets";

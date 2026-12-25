@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -72,6 +73,8 @@ struct FaceDomain {
     std::vector<std::vector<const topo::HalfEdge*>> rings;
     std::vector<UvPiece> pieces;  ///< the loops again, as winding numbers are taken of
     std::vector<FaceSide> sides;  ///< each edge once, a seam too
+    /// Surfaces that it is known to have nothing in common with but one of its edges (Known.h).
+    std::vector<const geo::Surface*> touches;
 };
 
 /// One solid of a Boolean.
@@ -122,6 +125,12 @@ double reachOf(const math::ModelTolerance& tolerance, double own, double other =
 /// is measured along it (an area, a volume) is not off by as much as things may stand apart.
 geo::Pcurve courseOn(const geo::Surface& surface, const geo::Curve3& curve, double from, double to,
                      const math::ModelTolerance& tolerance, double reach);
+
+/// The course that @p edge, all of it from @p from to @p to, either way, has already on a face of
+/// its own that is on this very @p surface; none where it has none. It stands off no farther than
+/// the edge's tolerance.
+std::optional<geo::Pcurve> ownCourse(const geo::Surface& surface, const topo::Edge& edge,
+                                     double from, double to);
 
 /// @p x moved by whole periods to the first such place at or above @p from; @p x itself where
 /// @p period is 0.

@@ -178,23 +178,17 @@ std::string faultIn(const std::vector<std::unique_ptr<topo::Solid>>& bodies,
         }
     }
     // What the part has more or less is what the tools hold.
-    double off = 0.0;
-    double allowed = 0.0;
-    const auto count = [&](const topo::Solid& solid, double sign, double skin = 0.0) {
-        const detail::ExactMeasure measured = detail::measureExact(solid, nullptr, nullptr);
-        off += sign * measured.properties.volume;
-        allowed += (measured.estimatedError + 1e-12) * measured.properties.volume +
-                   skin * measured.properties.surfaceArea;
-        return measured.properties.valid;
-    };
-    bool valid = count(part, 1.0);
+    std::vector<detail::Counted> solids = {{&part, 1.0}};
     for (const Tool& tool : tools) {
         // Its sides may stand off the part's faces by as much as the model's resolution.
-        valid = valid && count(*tool.body, tool.convex ? -1.0 : 1.0, tolerance.linear);
+        solids.push_back({tool.body.get(), tool.convex ? -1.0 : 1.0, tolerance.linear});
     }
-    for (const auto& body : bodies) valid = valid && count(*body, -1.0);
-    if (!valid) return "what it holds could not be measured";
-    if (std::abs(off) > allowed) return "it would take in more of the part than its edges";
+    for (const auto& body : bodies) solids.push_back({body.get(), -1.0});
+    const detail::VolumeSum over = detail::sumOfVolumes(solids);
+    if (!over.problem.empty()) return "what it holds could not be measured";
+    if (std::abs(over.volume) > over.error) {
+        return "it would take in more of the part than its edges";
+    }
     return {};
 }
 
@@ -212,6 +206,7 @@ std::vector<std::unique_ptr<topo::Solid>> applied(const topo::Solid& part,
         }
         while (!left.empty()) {
             std::vector<const topo::Solid*> now;
+            Touching touching;
             std::vector<math::BoundingBox> taken;
             std::vector<const Tool*> later;
             for (const Tool* tool : left) {
@@ -222,13 +217,15 @@ std::vector<std::unique_ptr<topo::Solid>> applied(const topo::Solid& part,
                 if (clear) {
                     now.push_back(tool->body.get());
                     taken.push_back(box);
+                    touching.insert(touching.end(), tool->touching.begin(), tool->touching.end());
                 } else {
                     later.push_back(tool);
                 }
             }
             const auto all = gather(now);
-            BooleanResult next = combine(made ? *made : part, *all,
-                                         convex ? BooleanType::Subtract : BooleanType::Union);
+            BooleanResult next =
+                combine(made ? *made : part, *all,
+                        convex ? BooleanType::Subtract : BooleanType::Union, touching);
             if (next.outcome != BooleanOutcome::Made) {
                 problem = next.reason;
                 return {};

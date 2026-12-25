@@ -37,18 +37,6 @@ namespace {
 constexpr std::array<BooleanType, 3> kAll = {BooleanType::Union, BooleanType::Subtract,
                                              BooleanType::Intersect};
 
-/// @p across by as many pins, 4 apart, as one tool: each from @p foot, @p high.
-SolidPtr pinsAcross(int across, double radius, double foot, double high) {
-    std::vector<SolidPtr> pins;
-    for (int i = 0; i < across; ++i) {
-        for (int j = 0; j < across; ++j) {
-            pins.push_back(renamed(pin(Vec3(4 * i + 2, 4 * j + 2, foot), radius, high),
-                                   "p" + std::to_string(i * across + j)));
-        }
-    }
-    return exact::gather(pins);
-}
-
 const std::array<const char*, 7> kNames = {"box",    "cylinder", "cone",  "frustum",
                                            "sphere", "ring",     "sector"};
 constexpr unsigned kRing = 5;

@@ -268,7 +268,7 @@ Web::Piece pieceOf(const Taken& one, const Part& part, const Sizes& size, const 
     const topo::Edge& edge = one.edge();
     const bool own = one.along == edge.halfEdge;
     piece.course = {edge.exactCurve, own ? edge.curveStart : edge.curveEnd,
-                    own ? edge.curveEnd : edge.curveStart, edge.tolerance};
+                    own ? edge.curveEnd : edge.curveStart, edge.tolerance, &edge};
     if (!one.stops.empty()) {
         // By the way the edge itself runs, whichever way it is gone along.
         const std::vector<Part> all = partsOf(one.stops);
