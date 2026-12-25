@@ -28,6 +28,20 @@ namespace {
 /// How often, and to what part of it, a size that is to be said is made less until it fits.
 constexpr int kTries = 40;
 constexpr double kLess = 0.999;
+/// How often the largest size that fits is halved in on: until it is known to this part of the
+/// least that is any help. One whose whole body has to be sound less often, as each is a whole
+/// body; and of that this much is said, for one that only just misses itself has edges too close to
+/// be told apart.
+constexpr int kHalvings = 40;
+constexpr double kFine = 1e-3;
+constexpr int kBodies = 14;
+constexpr double kClear = 0.99;
+/// The places looked at from either end of a band to its middle to see that it keeps to one side of
+/// a face, and by how much of the tolerance it may be over: more than it stands off its fit.
+constexpr int kPlaces = 48;
+constexpr double kOffAPlane = 0.05;
+/// A face this many times as wide as the resolution can be told well from none.
+constexpr double kNarrow = 100.0;
 /// The digits of a length in what is said to a person: a radius a hair too large is told from the
 /// largest there can be.
 constexpr int kDigits = 10;
@@ -241,7 +255,7 @@ private:
         Web web = webOf(chains, sizes, runsOn, m_making);
         if (web.problem.empty()) finish(web, m_making);
         if (!web.problem.empty()) {
-            problem = why(chains, sizes, runsOn, web);
+            problem = why({chains, sizes, runsOn}, web);
             return alone;
         }
         for (std::size_t c = 0; c < web.corners.size(); ++c) {
@@ -264,12 +278,28 @@ private:
                 }
             }
         }
+        // One that goes over into another touches the face that is the other's own at a place, if
+        // it does not cross that: too little to be found by how the surfaces lie.
+        for (std::size_t c = 0; c < web.corners.size(); ++c) {
+            if (web.corners[c].ends.size() != 2) continue;
+            const std::vector<Arrival> arrivals = web.arrivals(c);
+            for (const std::size_t e : {0u, 1u}) {
+                const Band& band = *arrivals[e].band;
+                if (band.surface->kind() != geo::SurfaceKind::Nurbs) continue;
+                for (const std::size_t i : {0u, 1u}) {
+                    const auto beside = [i](const Arrival& end) {
+                        return (i == 0 ? end.along : end.along->twin)->face;
+                    };
+                    const topo::Face* face = beside(arrivals[1 - e]);
+                    if (face != beside(arrivals[e]) && passes(band, *face->exactSurface)) {
+                        alone.touching.emplace_back(band.surface.get(), face->exactSurface.get());
+                    }
+                }
+            }
+        }
         alone.convex = web.pieces.front().band.convex;
         alone.body = bodyOf(web, m_naming, m_making.tolerance, alone.names, problem);
-        if (alone.body == nullptr) {
-            problem = std::string("the ") + (m_making.round ? "fillet" : "chamfer") +
-                      " of the edge " + alone.edge + " is not a sound body: " + problem;
-        }
+        if (alone.body == nullptr) problem = whyUnsound({chains, sizes, runsOn}, problem);
         return alone;
     }
 
@@ -295,6 +325,44 @@ private:
                 return false;
         }
         return false;
+    }
+
+    /// Whether a blend's band is on one side of @p surface from end to end, though it may touch it:
+    /// no ball of it reaches through that, and no straight line across it, whose two ends are on
+    /// one side of a plane.
+    bool passes(const Band& band, const geo::Surface& surface) const {
+        const bool isPlane = surface.kind() == geo::SurfaceKind::Plane;
+        if (surface.kind() == geo::SurfaceKind::Nurbs || (!band.rolled && !isPlane)) return false;
+        if (!band.touches[0].curve || !band.touches[1].curve) return false;
+        if (band.rolled && !band.path.curve) return false;
+        const auto offAt = [&](const Vec3& at) {
+            const Vec2 uv = surface.invert(at);
+            return (at - surface.evaluate(uv.x, uv.y)).dot(surface.normal(uv.x, uv.y));
+        };
+        // How far from it the least is of what is there, on either side.
+        const auto from = [&](double t, double side) {
+            const Vec3 left = band.touches[0].curve->evaluate(t);
+            if (!band.rolled) {
+                return std::min(side * offAt(left),
+                                side * offAt(band.touches[1].curve->evaluate(t)));
+            }
+            const Vec3 centre = band.path.curve->evaluate(t);
+            return side * offAt(centre) - centre.distanceTo(left);
+        };
+        const double lo = std::min(band.touches[0].from, band.touches[1].from);
+        const double hi = std::max(band.touches[0].to, band.touches[1].to);
+        const double side = from(0.5 * (lo + hi), 1.0) >= 0.0 ? 1.0 : -1.0;
+        // Closer and closer to its ends, where it is to touch: there the first that it leaves by is
+        // what tells.
+        const double least = -kOffAPlane * m_making.tolerance.linear;
+        for (int i = 1; i <= kPlaces; ++i) {
+            const double by = 0.5 * (hi - lo) * i / kPlaces;
+            if (from(lo + by, side) < least || from(hi - by, side) < least) return false;
+        }
+        for (double by = 0.5 * (hi - lo) / kPlaces; by > 1e-6 * (hi - lo); by *= 0.5) {
+            if (from(lo + by, side) < least || from(hi - by, side) < least) return false;
+        }
+        return from(lo, side) >= least && from(hi, side) >= least;
     }
 
     /// Whether @p one and @p other run on into one another at a corner.
@@ -334,39 +402,103 @@ private:
         }
     }
 
-    /// What is said of @p chains, which cannot be blended by @p asked as @p web has it.
-    std::string why(const std::vector<Chain>& chains, const std::vector<Sizes>& asked,
-                    const std::function<bool(const topo::Vertex&)>& runsOn, const Web& web) const {
-        const Taken& one = web.pieces[web.at].one;
-        const Sizes& own = one.size;
+    /// What is to be one body: its chains, how large each is to be, and whether its corners are cut
+    /// by the others.
+    struct Wanted {
+        const std::vector<Chain>& chains;
+        const std::vector<Sizes>& sizes;
+        const std::function<bool(const topo::Vertex&)>& runsOn;
+    };
+
+    /// How far a body is made to see whether it can be.
+    enum class UpTo { ItsBands, ItsCorners, AllOfIt };
+
+    /// Whether @p wanted can be made up to @p upTo, with those of its chains that are of @p own
+    /// size of @p size instead.
+    bool fits(const Wanted& wanted, const Sizes& own, const Sizes& size, UpTo upTo) const {
+        std::vector<Sizes> sizes = wanted.sizes;
+        for (Sizes& each : sizes) {
+            if (each == own) each = size;
+        }
+        Web web = webOf(wanted.chains, sizes, wanted.runsOn, m_making);
+        if (web.problem.empty() && upTo != UpTo::ItsBands) finish(web, m_making);
+        if (!web.problem.empty() || upTo != UpTo::AllOfIt) return web.problem.empty();
+        std::vector<std::string> names;
+        std::string problem;
+        return bodyOf(web, m_naming, m_making.tolerance, names, problem) != nullptr;
+    }
+
+    /// That @p one, one of @p wanted, cannot be blended for @p reason.
+    std::string cannot(const Taken& one, const std::string& reason) const {
+        return "the edge " + nameOf(one.edge()) +
+               (one.followed ? ", which carries on from one that is chosen," : "") + " cannot be " +
+               (m_making.round ? "rounded" : "bevelled") + " by " +
+               (one.stops.empty() ? "" : "up to ") + said(one.size) + ": " + reason;
+    }
+
+    static std::string said(const Sizes& size) {
+        return lengthSaid(size[0]) + (size[0] == size[1] ? "" : " and " + lengthSaid(size[1]));
+    }
+
+    /// Of the sizes in the proportion of @p own, and with it those of the same size, the others as
+    /// they are, the largest that @p wanted can be made of up to @p upTo, in words; empty for none.
+    std::string atMost(const Wanted& wanted, const Sizes& own, UpTo upTo) const {
         const bool even = own[0] == own[1];
-        const auto said = [&](const Sizes& size) {
-            return lengthSaid(size[0]) + (even ? "" : " and " + lengthSaid(size[1]));
-        };
-        std::string text = "the edge " + nameOf(one.edge()) +
-                           (one.followed ? ", which carries on from one that is chosen," : "") +
-                           " cannot be " + (m_making.round ? "rounded" : "bevelled") + " by " +
-                           (one.stops.empty() ? "" : "up to ") + said(own) + ": " + web.problem;
-        if (!web.tooLarge) return text;
-        // In the same proportion, and with it those of the same size: the others as they are.
         const auto withLeft = [&](double left) { return Sizes{left, own[1] * (left / own[0])}; };
-        const auto fits = [&](const Sizes& size) {
-            std::vector<Sizes> sizes = asked;
-            for (Sizes& each : sizes) {
-                if (each == own) each = size;
-            }
-            return webOf(chains, sizes, runsOn, m_making).problem.empty();
-        };
-        const double most = largestThat([&](double left) { return fits(withLeft(left)); }, own[0]);
-        if (!(most > 0.0)) return text;
-        double left = shortOf(most, [&](double each) { return fits(withLeft(each)); });
+        const auto fit = [&](double left) { return fits(wanted, own, withLeft(left), upTo); };
+        // One that leaves a face about as wide as can be told is no help: none is looked for there.
+        const double least = 2.0 * kNarrow * m_making.tolerance.linear;
+        double most = 0.0;
+        double over = own[0];
+        const bool all = upTo == UpTo::AllOfIt;
+        for (int i = 0; i < (all ? kBodies : kHalvings) && over > least; ++i) {
+            if (over - most <= kFine * least) break;
+            const double middle = 0.5 * (most + over);
+            (fit(middle) ? most : over) = middle;
+        }
+        if (all) most *= kClear;
+        if (!(most > least)) return {};
+        double left = shortOf(most, fit);
         for (int i = 0; i < kTries; ++i) {
             // Said in few digits the proportion is another, which may not fit where that did.
             const Sizes size = {left, even ? left : shorter(withLeft(left)[1])};
-            if (fits(size)) return text + "; it can be at most " + said(size);
+            if (fits(wanted, own, size, upTo)) {
+                // What its bands and corners allow may still run into itself.
+                if (upTo != UpTo::AllOfIt && !fits(wanted, own, size, UpTo::AllOfIt)) {
+                    std::string less = atMost(wanted, own, UpTo::AllOfIt);
+                    if (!less.empty()) return less;
+                }
+                return "; it can be at most " + said(size);
+            }
             left = shorter(left * kLess);
         }
-        return text;
+        return {};
+    }
+
+    /// What is said of @p wanted, which cannot be made as @p web has it.
+    std::string why(const Wanted& wanted, const Web& web) const {
+        const Taken& one = web.pieces[web.at].one;
+        std::string text = cannot(one, web.problem);
+        if (!web.tooLarge) return text;
+        // What it crosses at its corners is looked at where it came as far as that.
+        const bool isCrossed =
+            webOf(wanted.chains, wanted.sizes, wanted.runsOn, m_making).problem.empty();
+        return text + atMost(wanted, one.size, isCrossed ? UpTo::ItsCorners : UpTo::ItsBands);
+    }
+
+    /// What is said of @p wanted, whose body is not sound for @p fault: that it is too large, where
+    /// a smaller one is.
+    std::string whyUnsound(const Wanted& wanted, const std::string& fault) const {
+        const Taken* largest = &wanted.chains.front().edges.front();
+        for (const Chain& chain : wanted.chains) {
+            const Taken& one = chain.edges.front();
+            if (one.size[0] > largest->size[0]) largest = &one;
+        }
+        const std::string most = atMost(wanted, largest->size, UpTo::AllOfIt);
+        if (!most.empty()) return cannot(*largest, "its blend would run into itself") + most;
+        return std::string("the ") + (m_making.round ? "fillet" : "chamfer") + " of the edge " +
+               nameOf(wanted.chains.front().edges.front().edge()) +
+               " is not a sound body: " + fault;
     }
 
     /// @p length to @p digits, no more than it is.
@@ -382,8 +514,7 @@ private:
         const double unit = std::pow(10.0, std::floor(std::log10(most)) - 2);
         const double round = std::round(most / unit) * unit;
         if (std::abs(round - most) <= 2.0 * m_making.tolerance.linear && fits(round)) return round;
-        const double less = most - 100.0 * m_making.tolerance.linear;
-        return less > 0.0 ? shorter(less) : most;
+        return shorter(most - kNarrow * m_making.tolerance.linear);
     }
 
     Making m_making;

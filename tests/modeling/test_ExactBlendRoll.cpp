@@ -12,21 +12,28 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ExactBlendCases.h"
 #include "ExactBlendRandom.h"
+#include "ExactBlendResults.h"
+#include "ExactBooleanResults.h"
 #include "exactblend/Chain.h"
 #include "exactblend/Roll.h"
 #include "exactboolean/Operand.h"
+#include "horizon/drafting/DraftArc.h"
+#include "horizon/drafting/DraftLine.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/SignedDistance.h"
+#include "horizon/modeling/Revolve.h"
 #include "horizon/topology/ExactTolerance.h"
 
 namespace {
 
 namespace exact = hz::model::exact;
 using namespace hz::blend_cases;
+using hz::boolean_cases::measure;
 using hz::geo::SurfaceKind;
 using hz::math::ModelTolerance;
 using hz::topo::TopologyID;
@@ -260,6 +267,58 @@ TEST(ExactBlendRoll, WhereNoClosedFormIsItIsFitted) {
                 EXPECT_NEAR(outOf(face, centre), radius, 0.1 * tolerance.linear);
                 EXPECT_NEAR((touch - centre).length(), radius, 0.1 * tolerance.linear);
             }
+        }
+    }
+}
+
+/// A wedge of a ball, or all of it but a wedge, whose straight edge runs from the ball's one pole
+/// to the other: it ends where the ball's own angle is any.
+TEST(ExactBlendRoll, FromPoleToPoleOfABall) {
+    static constexpr double kBall = 6.0;
+    const auto wedge = [](double angle) {
+        const Profile half = {
+            std::make_shared<hz::draft::DraftArc>(Vec2(0, 0), kBall, -kPi / 2, kPi / 2),
+            std::make_shared<hz::draft::DraftLine>(Vec2(0, kBall), Vec2(0, -kBall))};
+        std::string why;
+        SolidPtr made = hz::model::Revolve::exact(half, {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX},
+                                                  Vec3(), Vec3::UnitZ, angle, "w", &why);
+        return madeOr(std::move(made), "wedge", why);
+    };
+    // What lies between the edge and the blend, over the angle from the middle of the two walls: a
+    // sector of it as wide as nothing and @p far from the edge is of all the ball's height there.
+    const auto within = [](double far) {
+        return 2.0 / 3.0 * (std::pow(kBall, 3) - std::pow(kBall * kBall - far * far, 1.5));
+    };
+    for (const double angle : {0.57, 1.5, 3.0, 4.0, 5.6}) {
+        const SolidPtr part = wedge(angle);
+        const double before = 2.0 / 3.0 * angle * std::pow(kBall, 3);
+        const double half = angle < kPi ? angle / 2 : kPi - angle / 2;  // between the walls
+        for (const double size : {0.05, 0.6}) {
+            SCOPED_TRACE(::testing::Message() << angle << " wide, " << size);
+            // By how far round the ball's section is from where it is nearest to the edge.
+            const double away = size / std::sin(half);
+            const double left =
+                2 * integral(
+                        [&](double round) {
+                            const double at = std::asin(size * std::sin(round) / away);
+                            const double far = away * std::cos(at) - size * std::cos(round);
+                            return within(far) * size * std::cos(round) / (away * std::cos(at));
+                        },
+                        0, kPi / 2);
+            const SolidPtr round = expectOne(rounded(*part, {{Vec3(), size}}));
+            ASSERT_NE(round, nullptr);
+            EXPECT_EQ(round->faceCount(), 4u);
+            EXPECT_NEAR(measure(*round).volume, before + (angle < kPi ? -left : left),
+                        1e-10 * before);
+
+            const double cut =
+                2 *
+                integral([&](double at) { return within(size * std::cos(half) / std::cos(at)); }, 0,
+                         half);
+            const SolidPtr flat = expectOne(bevelled(*part, {Vec3()}, size, size));
+            ASSERT_NE(flat, nullptr);
+            EXPECT_EQ(flat->faceCount(), 4u);
+            EXPECT_NEAR(measure(*flat).volume, before + (angle < kPi ? -cut : cut), 1e-10 * before);
         }
     }
 }

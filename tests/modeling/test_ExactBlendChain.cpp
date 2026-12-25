@@ -213,6 +213,66 @@ TEST(ExactBlendAlong, FromAWallAndBackToIt) {
     }
 }
 
+// ---- Over corners that lean
+
+/// The top and the foot of a box whose sides lean in by so much of its height, with its uprights
+/// rounded: the round of an upright goes over into a side along a line that leans over the blend. A
+/// ball goes over where it comes to that; a chamfer has a piece between, measured on the face that
+/// it is over. All of one has a volume by an integral over its sections, and what is refused says
+/// what fits.
+class ExactBlendLeaning : public ::testing::TestWithParam<double> {};
+
+TEST_P(ExactBlendLeaning, GoesOverEachCorner) {
+    DraftedBox box;
+    box.lean = GetParam();
+    const SolidPtr part = drafted(box);
+    EXPECT_NEAR(measure(*part).volume, box.volume(), 1e-10 * box.volume());
+    int fitted = 0;
+    for (const bool top : {true, false}) {
+        const Vec3 on(10, top ? 10 * box.lean : 0, top ? 10 : 0);
+        for (const Blend blend : {Blend::Fillet, Blend::Chamfer}) {
+            const bool round = blend == Blend::Fillet;
+            for (double size : {0.05, 0.3, 1.99}) {
+                SCOPED_TRACE(::testing::Message()
+                             << (top ? "top " : "foot ") << (round ? "round " : "bevel ") << size);
+                const auto blended = [&] {
+                    return round ? rounded(*part, {{on, size}}) : bevelled(*part, {on}, size, size);
+                };
+                BlendResult result = blended();
+                if (result.outcome != BooleanOutcome::Made) {
+                    const std::string why = expectRefused(result);
+                    const double most = mostOf(why);
+                    ASSERT_GT(most, 0.3) << why;
+                    EXPECT_LT(most, size) << why;
+                    size = most;
+                    result = blended();
+                    ++fitted;
+                }
+                EXPECT_EQ(result.followed.size(), 7u);
+                const SolidPtr after = expectOne(std::move(result));
+                ASSERT_NE(after, nullptr);
+                const bool between = !round && box.lean > 0;
+                EXPECT_EQ(after->faceCount(), 10u + 8u + (between ? 8u : 0u));
+                const std::set<std::string> names = facesOf(*after);
+                const auto over =
+                    std::count_if(names.begin(), names.end(), [](const std::string& name) {
+                        return name.find("/over:") != std::string::npos;
+                    });
+                EXPECT_EQ(over, between ? 8 : 0);
+                EXPECT_NEAR(box.volume() - measure(*after).volume,
+                            round ? box.rounded(size, top) : box.bevelled(size, top),
+                            1e-9 * box.volume());
+            }
+        }
+    }
+    if (box.lean >= 0.1) {
+        EXPECT_GE(fitted, 1);
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(Leans, ExactBlendLeaning,
+                         ::testing::Values(0.0, 0.003, 0.03, 0.1, 0.4, 0.8));
+
 // ---- What does not fit
 
 /// An outline of two round ends joined by a neck: the blend of its rim runs into itself where the
@@ -252,6 +312,32 @@ TEST(ExactBlendAlong, DoesNotFoldOntoItself) {
         const SolidPtr after = expectOne(rounded(*part, {{on, 3.999}}));
         ASSERT_NE(after, nullptr);
         EXPECT_EQ(after->faceCount(), part->faceCount() + 4);
+    }
+}
+
+/// The blend of a sharp edge and that of an inside corner on the two sides of one face: they may
+/// come to one another, but where they are wider together than it is, neither is what it is alone.
+TEST(ExactBlendAlong, OfASharpEdgeDoesNotRunIntoThatOfAnInsideOne) {
+    // A step 2 high and 20 long: its nose at (10, 5), and the corner under it at (10, 3).
+    const SolidPtr part =
+        upright("step", polygon({{0, 0}, {20, 0}, {20, 3}, {10, 3}, {10, 5}, {0, 5}}), 0, 20);
+    const Vec3 nose(10, 5, 10), under(10, 3, 10);
+    const double area = sliverOf(Blend::Fillet, 1).area;
+    for (const auto& [sharp, inside] : {std::pair{0.8, 1.1}, {1.0, 1.0}, {0.5, 1.5}}) {
+        SCOPED_TRACE(sharp);
+        const SolidPtr after = expectOne(rounded(*part, {{nose, sharp}, {under, inside}}));
+        ASSERT_NE(after, nullptr);
+        EXPECT_NEAR(measure(*after).volume - measure(*part).volume,
+                    20 * area * (inside * inside - sharp * sharp), 1e-9);
+    }
+    for (const auto& [sharp, inside] : {std::pair{1.0, 1.01}, {1.5, 1.5}, {0.5, 1.9}}) {
+        SCOPED_TRACE(sharp);
+        const std::string why = expectRefused(rounded(*part, {{nose, sharp}, {under, inside}}));
+        EXPECT_NE(why.find("would run into the blend of another edge"), std::string::npos) << why;
+    }
+    for (const double size : {1.2, 1.9}) {
+        const std::string why = expectRefused(bevelled(*part, {nose, under}, size, size));
+        EXPECT_NE(why.find("would run into the blend of another edge"), std::string::npos) << why;
     }
 }
 

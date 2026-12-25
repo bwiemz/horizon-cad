@@ -57,7 +57,9 @@ BlendResult fillet(const topo::Solid& part, const std::vector<BlendEdge>& edges,
 
 /// @p part with each of @p edges bevelled from a line @p onLeft away from it on its left face
 /// (its half-edge's) to one @p onRight away on its right face (the twin's), both measured straight
-/// and square to the edge. Otherwise as fillet(), its new faces `<feature>/chamfer/<edge>`.
+/// and square to the edge. Otherwise as fillet(), its new faces `<feature>/chamfer/<edge>`, and
+/// `<feature>/chamfer/<edge>/over:0` or `:1` for a piece between two edges that carry on from one
+/// another over a corner that leans.
 BlendResult chamfer(const topo::Solid& part, const std::vector<topo::TopologyID>& edges,
                     double onLeft, double onRight, const std::string& feature);
 

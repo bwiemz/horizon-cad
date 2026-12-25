@@ -123,18 +123,6 @@ inline std::vector<std::string> sorted(const std::multiset<std::string>& names) 
     return {names.begin(), names.end()};
 }
 
-/// @p solid with its edges named as a feature names them.
-inline SolidPtr named(SolidPtr solid) {
-    model::nameEdgesLogically(*solid);
-    return solid;
-}
-
-/// @p solid with its names those of the feature @p to.
-inline SolidPtr renamed(SolidPtr solid, const std::string& to) {
-    model::scopeToFeature(*solid, to);
-    return named(std::move(solid));
-}
-
 /// @p across by as many pins, 4 apart, as one tool: each from @p foot, @p high.
 inline SolidPtr pinsAcross(int across, double radius, double foot, double high) {
     std::vector<SolidPtr> pins;

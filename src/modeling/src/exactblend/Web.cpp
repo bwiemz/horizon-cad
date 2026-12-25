@@ -360,8 +360,9 @@ Web webOf(const std::vector<Chain>& chains, const std::vector<Sizes>& sizes,
                 }
                 continue;
             }
-            if (!put(pieces.size() == 1 ? ringOf(arrival(to))
-                                        : jointOf(arrival(from), arrival(to), tolerance),
+            if (!put(pieces.size() == 1
+                         ? ringOf(arrival(to))
+                         : jointOf(arrival(from), arrival(to), piece.one.size, tolerance),
                      piece.one.along->origin, {from, to})) {
                 return web;
             }
@@ -622,15 +623,20 @@ private:
             for (std::size_t k = 0; k < corner.caps.size(); ++k) {
                 const Corner::Cap& cap = corner.caps[k];
                 std::string name;
-                if (cap.isPatch) {
+                if (cap.kind == Corner::Cap::Kind::Patch) {
                     name = m_naming.patch(*m_web.of[c]);
+                    m_names.push_back(name);
+                } else if (cap.kind == Corner::Cap::Kind::Over) {
+                    // By the end of its edge that it is at, as that runs itself.
+                    const topo::HalfEdge& along = *arrivals[cap.of].along;
+                    const bool atStart =
+                        arrivals[cap.of].atStart == (along.edge->halfEdge == &along);
+                    name = m_naming.blend(pieceBy(arrivals[cap.of]).one) + kOver +
+                           (atStart ? "0" : "1");
                     m_names.push_back(name);
                 } else {
                     const Arrival& of = arrivals[cap.of];
-                    const auto piece =
-                        std::find_if(m_web.pieces.begin(), m_web.pieces.end(),
-                                     [&](const Web::Piece& each) { return &each.band == of.band; });
-                    name = m_naming.blend(piece->one) + kAtEnd + (of.atStart ? "0" : "1") +
+                    name = m_naming.blend(pieceBy(of).one) + kAtEnd + (of.atStart ? "0" : "1") +
                            (corner.caps.size() > 1 ? "." + std::to_string(k) : "");
                 }
                 std::vector<Leg> legs;
@@ -640,6 +646,11 @@ private:
                 }
             }
         }
+    }
+
+    const Web::Piece& pieceBy(const Arrival& of) const {
+        return *std::find_if(m_web.pieces.begin(), m_web.pieces.end(),
+                             [&](const Web::Piece& each) { return &each.band == of.band; });
     }
 
     void put(const std::shared_ptr<const geo::Surface>& surface, bool reversed,

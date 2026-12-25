@@ -27,8 +27,10 @@ Band rollAnywhere(const topo::HalfEdge& along, double radius, const math::ModelT
 
 /// The same for a cut straight across, from a line @p away[0] from the edge on the left face to one
 /// @p away[1] from it on the right one, measured in the plane square to the edge: strike() for
-/// those no closed form is known for.
+/// those no closed form is known for. Along @p part of the edge; and to the @p walls instead of its
+/// own faces, where there are any, as past a corner that another face comes up to.
 Band strikeAnywhere(const topo::HalfEdge& along, const std::array<double, 2>& away,
-                    const math::ModelTolerance& tolerance);
+                    const math::ModelTolerance& tolerance, const Part& part = {},
+                    const std::array<const topo::Face*, 2>& walls = {});
 
 }  // namespace hz::model::exact

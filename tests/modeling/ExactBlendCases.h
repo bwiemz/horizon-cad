@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "ExactBlendDraft.h"
 #include "ExactBlendWalls.h"
 #include "ExactShapes.h"
 #include "horizon/drafting/DraftArc.h"
@@ -358,6 +359,34 @@ inline const topo::Edge& edgeAt(const topo::Solid& part, const Vec3& at) {
     }
     if (found == nullptr) throw std::runtime_error("no edge of the case's part passes there");
     return *found;
+}
+
+/// @p box, its foot's corner at the origin and its sides as x and y run.
+inline SolidPtr drafted(const DraftedBox& box) {
+    const double in = box.lean * box.height;
+    const std::vector<Vec2> side = {
+        {0, 0}, {box.side, 0}, {box.side - in, box.height}, {in, box.height}};
+    std::string why;
+    const SolidPtr sharp =
+        one(alongY("roof", side, box.side),
+            madeOr(model::Extrude::exact(polygon(side), {Vec3(), Vec3::UnitX, Vec3::UnitY},
+                                         Vec3::UnitX, box.side, "gable", &why),
+                   "gable", why),
+            BooleanType::Intersect);
+    std::vector<model::exact::BlendEdge> uprights;
+    for (const double x : {0.0, box.side}) {
+        for (const double y : {0.0, box.side}) {
+            const Vec3 foot(x, y, 0);
+            const Vec3 way(x > 0 ? -box.lean : box.lean, y > 0 ? -box.lean : box.lean, 1);
+            uprights.push_back(
+                {edgeAt(*sharp, foot + way * (box.height / 2)).topoId, box.radius, {}});
+        }
+    }
+    auto made = model::exact::fillet(*sharp, uprights, "uprights");
+    if (made.bodies.size() != 1) {
+        throw std::runtime_error("the case's uprights were not rounded: " + made.reason);
+    }
+    return std::move(made.bodies.front());
 }
 
 // ---- The cases
@@ -937,6 +966,22 @@ inline std::vector<BlendCase> allCases() {
             },
             {{10, 17, 4}, {10, 17, 10}}, blend, 1, stepped, stepped + taken(1) - taken(-1), 11,
             fails);
+    }
+
+    // The top and the foot of a box whose sides lean in, with its uprights rounded.
+    for (const Blend blend : kBoth) {
+        const bool round = blend == kFillet;
+        const DraftedBox leaning;
+        for (const bool top : {true, false}) {
+            const Vec3 on(leaning.side / 2, top ? leaning.lean * leaning.height : 0.0,
+                          top ? leaning.height : 0.0);
+            // A chamfer has a piece of its own between two that go over into one another.
+            add(
+                top ? "DraftedRim" : "DraftedFoot", "E8 E6 R2", 10,
+                [leaning] { return drafted(leaning); }, {on}, blend, 1, leaning.volume(),
+                leaning.volume() - (round ? leaning.rounded(1, top) : leaning.bevelled(1, top)),
+                round ? 18 : 26, fails);
+        }
     }
 
     // Radii that change along an edge, evenly from 1 to 2, or up to 2 in the middle and back: what

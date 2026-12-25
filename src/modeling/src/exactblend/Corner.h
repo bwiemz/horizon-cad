@@ -11,6 +11,7 @@
 #include "../exactboolean/Operand.h"
 #include "Band.h"
 #include "Body.h"
+#include "Chain.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec3.h"
@@ -71,7 +72,11 @@ struct Corner {
         bool reversed = false;
         std::vector<Step> round;  ///< its border, in any order
         std::size_t of = 0;       ///< the arrival it goes by
-        bool isPatch = false;     ///< a piece of the ball, not of a face's surface
+        enum class Kind {
+            End,    ///< on the surface of a face the blend ends at
+            Patch,  ///< a piece of the ball
+            Over    ///< of the blend itself, between two that go over into one another
+        } kind = Kind::End;
     };
 
     std::vector<Place> places;  ///< the part's own corner first
@@ -97,11 +102,18 @@ struct Corner {
 Corner stopOf(const Arrival& end, double reach, const math::ModelTolerance& tolerance);
 
 /// Where the blend @p from, which ends there, goes over into @p to, which starts there and carries
-/// on from it: in the plane across them both.
+/// on from it, both of @p size: in the plane across them both, where the edge between two of their
+/// faces is in that.
 ///
-/// Refused where the two do not come to the same there, and where they pass the end of an edge
-/// between two faces that they go over.
-Corner jointOf(const Arrival& from, const Arrival& to, const math::ModelTolerance& tolerance);
+/// Where that edge leans over the one or the other, as on a part with a draft, a ball goes over
+/// where its line comes to it. A chamfer is measured in the planes square to the part's edge: past
+/// the corner, or before it, to the face it has not left there, or has come to already. That piece
+/// is a face of its own, between the two.
+///
+/// Refused where the two do not come to the same there, as where edges on both their sides lean
+/// each its own way, and where they pass the end of an edge between two faces that they go over.
+Corner jointOf(const Arrival& from, const Arrival& to, const Sizes& size,
+               const math::ModelTolerance& tolerance);
 
 /// The same of two parts of one edge, at a place of that, @p at, which is no corner of the part.
 Corner jointWithin(const Arrival& from, const Arrival& to, const Corner::Place& at,

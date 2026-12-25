@@ -27,6 +27,9 @@ namespace hz::model::exact {
 /// the surface of the face a blend ends at. None of the first is to be seen on the part.
 inline constexpr const char* kOnPart = "/on:";
 inline constexpr const char* kAtEnd = "/end:";
+/// And what the name of a chamfer's piece between two of its edges ends in: `0` or `1`, by which
+/// end of the edge it is named by it is at.
+inline constexpr const char* kOver = "/over:";
 
 /// The blends of one body.
 struct Web {

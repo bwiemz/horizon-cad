@@ -319,6 +319,16 @@ struct Breaks {
         }
         return true;
     }
+
+    /// How far apart the two breaks are that @p at lies between; without end where it lies between
+    /// none.
+    double spanAt(double at) const {
+        if (knots.size() < 2) return std::numeric_limits<double>::infinity();
+        if (period > 0.0) at -= std::floor((at - knots.front()) / period) * period;
+        const auto after = std::clamp(std::upper_bound(knots.begin(), knots.end(), at),
+                                      knots.begin() + 1, knots.end() - 1);
+        return *after - *(after - 1);
+    }
 };
 
 /// How a face's surface is integrated in its inner direction, from the reference to a point.
@@ -514,6 +524,7 @@ struct Strip {
     Vec3 area;              ///< its vector area, on the right of the edge
     Vec3 normal;            ///< the surface's normal there
     double run = 0.0;       ///< how far the edge itself runs
+    double inward = 0.0;    ///< and the surface, by its parameter in the inner direction
     double rounding = 0.0;  ///< of how fast (u, v) runs across the inner direction
 };
 
@@ -792,6 +803,7 @@ private:
             if (!putOnSurface(*s.edgeOf, c.point, c.d1, uv, &d, &here)) return false;
             if (strip == nullptr) return true;
             strip->run = c.d1.length();
+            strip->inward = (alongV_ ? here.dv : here.du).length();
             // A spline's direction is a difference of its points over the span between two knots.
             const double fast = alongV_ ? here.du.length() : here.dv.length();
             const double runs = std::fabs(alongV_ ? d.x : d.y);
@@ -813,6 +825,11 @@ private:
         } else {
             uv = s.from + (s.to - s.from) * t;
             d = s.to - s.from;
+        }
+        if (strip != nullptr && rule_.kind == InnerRule::Kind::Spans) {
+            const geo::SurfaceDerivatives here = surface_.derivativesAt(uv);
+            strip->run = (here.du * d.x + here.dv * d.y).length();
+            strip->inward = (alongV_ ? here.dv : here.du).length();
         }
         return true;
     }
@@ -1466,7 +1483,8 @@ private:
         const double half = 0.5 * (s.t1 - s.t0);
         const double centre = 0.5 * (s.t0 + s.t1);
         std::array<Terms, 15> f{};
-        double length = 0.0;  // of the edge, where it is the edge that is followed
+        double length = 0.0;  // of the edge, where it is that or a B-spline's that is followed
+        double inward = 0.0;  // of the lines to it, by how much of the span of its knots it runs
         Terms rounding{};
         Terms missed{};  // by the inner integrals
         for (std::size_t j = 0; j < 15; ++j) {
@@ -1489,6 +1507,11 @@ private:
                 for (std::size_t k = 0; k < kTerms; ++k) s.strip[k] += weight * std::fabs(f[j][k]);
             }
             if (multiplier == 0.0) continue;
+            if (rule_.kind == InnerRule::Kind::Spans) {
+                inward += weight * std::fabs(multiplier) * strip.inward *
+                          std::fabs((alongV_ ? uv.y : uv.x) - stretch.reference) /
+                          otherBreaks_.spanAt(alongV_ ? uv.x : uv.y);
+            }
             Terms g{};
             Terms off{};
             if (!inner(uv, stretch.reference, g, off)) return false;
@@ -1499,12 +1522,14 @@ private:
             }
         }
         // Points moved by their rounding move each integral by that over the area it is taken over,
-        // and an edge's by that along its length.
+        // and an edge's by that along its length. So do a B-spline's control points, whose
+        // differences its derivatives are: on a face far narrower than it is long they leave more
+        // of its area uncertain, whichever way it is narrow, than its own points do.
         double over = 0.0;
         for (std::size_t j = 0; j < 15; ++j) {
             over += kKronrodWeights[std::min(j, 14 - j)] * std::fabs(f[j][kArea] * half);
         }
-        for (double& x : rounding) x += grain_ * (over + length / size_);
+        for (double& x : rounding) x += grain_ * (over + (length + inward) / size_);
         // f[j] at -x_j for j < 8 (j = 7 the middle), at +x_(14-j) for j > 7.
         s.worst = 0.0;
         for (std::size_t k = 0; k < kTerms; ++k) {

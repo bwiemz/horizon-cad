@@ -17,6 +17,7 @@
 #include "exactblend/Tool.h"
 #include "exactblend/Web.h"
 #include "exactboolean/Operand.h"
+#include "exactboolean/Probe.h"
 #include "exactboolean/Work.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/math/BoundingBox.h"
@@ -96,6 +97,9 @@ Outline outlineOf(const topo::Face& face) {
     return outline;
 }
 
+/// What is wrong with a blend that takes away what another is to be on, or is on it.
+constexpr const char* kIntoAnother = " would run into the blend of another edge";
+
 /// Whether @p at is on @p edge.
 bool isOn(const topo::Edge& edge, const math::Vec3& at, double close) {
     const geo::Curve3& curve = *edge.exactCurve;
@@ -156,12 +160,45 @@ const topo::Face* faceNamed(const topo::Solid& solid, const std::string& name) {
     return nullptr;
 }
 
-/// Why @p bodies are not @p part with every one of @p tools taken off it or put on it whole; empty
-/// where they are.
-std::string faultIn(const std::vector<std::unique_ptr<topo::Solid>>& bodies,
-                    const topo::Solid& part, const std::vector<Tool>& tools,
-                    const math::ModelTolerance& tolerance) {
-    for (const Tool& tool : tools) {
+/// Whether anything of @p tools is put on @p end, a face that is left where another of them, taken
+/// off @p part, ends: that takes away what it is to be on. Else there is only the part behind it.
+bool isBuiltOn(const topo::Face& end, const Operand& part, const std::vector<const Tool*>& tools,
+               const math::ModelTolerance& tolerance) {
+    std::string problem;
+    const FaceDomain face = layOut(end, tolerance, problem);
+    const std::vector<math::Vec3> places =
+        problem.empty() ? placesIn(face, tolerance) : std::vector<math::Vec3>{};
+    if (!places.empty()) {
+        return std::any_of(places.begin(), places.end(), [&](const math::Vec3& at) {
+            return pointInSolid(part, at, tolerance).where != Where::Inside;
+        });
+    }
+    // Too narrow for any: by what is beside it.
+    const Outline outline = outlineOf(end);
+    return std::any_of(outline.edges.begin(), outline.edges.end(), [&](const topo::HalfEdge* h) {
+        const std::string beside = h->twin->face->topoId.tag();
+        return std::any_of(tools.begin(), tools.end(), [&](const Tool* tool) {
+            return !tool->convex && faceNamed(*tool->body, beside) != nullptr;
+        });
+    });
+}
+
+std::vector<std::unique_ptr<topo::Solid>> applied(const Operand& laid,
+                                                  const std::vector<const Tool*>& tools,
+                                                  std::string& problem);
+
+/// Why @p bodies are not the part @p laid with every one of @p tools taken off it or put on it
+/// whole; empty where they are.
+std::string faultIn(const std::vector<std::unique_ptr<topo::Solid>>& bodies, const Operand& laid,
+                    const std::vector<const Tool*>& tools, const math::ModelTolerance& tolerance) {
+    for (const Tool* each : tools) {
+        const Tool& tool = *each;
+        // What is wrong with one that is as it should be alone is another's doing.
+        const auto faulty = [&](const std::string& name, const std::string& how) {
+            std::string alone;
+            if (tools.size() > 1) applied(laid, {each}, alone);
+            return name + (tools.size() > 1 && alone.empty() ? kIntoAnother : how);
+        };
         for (const std::string& name : tool.blends) {
             bool whole = false;
             for (const auto& body : bodies) {
@@ -169,19 +206,24 @@ std::string faultIn(const std::vector<std::unique_ptr<topo::Solid>>& bodies,
                 whole = whole || (made != nullptr && isWhole(*made, *faceNamed(*tool.body, name),
                                                              4.0 * tolerance.linear));
                 for (const topo::Face& face : body->faces()) {
-                    if (face.alive && face.topoId.tag().rfind(name + kOnPart, 0) == 0) {
-                        return name + " would not lie on the part's faces all along";
+                    if (!face.alive) continue;
+                    if (face.topoId.tag().rfind(name + kOnPart, 0) == 0) {
+                        return faulty(name, " would not lie on the part's faces all along");
+                    }
+                    if (tool.convex && face.topoId.tag().rfind(name + kAtEnd, 0) == 0 &&
+                        isBuiltOn(face, laid, tools, tolerance)) {
+                        return name + kIntoAnother;
                     }
                 }
             }
-            if (!whole) return name + " would run into something else of the part";
+            if (!whole) return faulty(name, " would run into something else of the part");
         }
     }
     // What the part has more or less is what the tools hold.
-    std::vector<detail::Counted> solids = {{&part, 1.0}};
-    for (const Tool& tool : tools) {
+    std::vector<detail::Counted> solids = {{laid.solid, 1.0}};
+    for (const Tool* tool : tools) {
         // Its sides may stand off the part's faces by as much as the model's resolution.
-        solids.push_back({tool.body.get(), tool.convex ? -1.0 : 1.0, tolerance.linear});
+        solids.push_back({tool->body.get(), tool->convex ? -1.0 : 1.0, tolerance.linear});
     }
     for (const auto& body : bodies) solids.push_back({body.get(), -1.0});
     const detail::VolumeSum over = detail::sumOfVolumes(solids);
@@ -192,17 +234,17 @@ std::string faultIn(const std::vector<std::unique_ptr<topo::Solid>>& bodies,
     return {};
 }
 
-/// @p part with what @p tools hold joined to it, and then cut from it: together where they are
-/// clear of one another. Why not in @p problem.
-std::vector<std::unique_ptr<topo::Solid>> applied(const topo::Solid& part,
-                                                  const std::vector<Tool>& tools,
+/// The part @p laid with what @p tools hold joined to it, and then cut from it: together where they
+/// are clear of one another. Why not in @p problem.
+std::vector<std::unique_ptr<topo::Solid>> applied(const Operand& laid,
+                                                  const std::vector<const Tool*>& tools,
                                                   std::string& problem) {
     std::vector<std::unique_ptr<topo::Solid>> bodies;
     std::unique_ptr<topo::Solid> made;
     for (const bool convex : {false, true}) {
         std::vector<const Tool*> left;
-        for (const Tool& tool : tools) {
-            if (tool.convex == convex) left.push_back(&tool);
+        for (const Tool* tool : tools) {
+            if (tool->convex == convex) left.push_back(tool);
         }
         while (!left.empty()) {
             std::vector<const topo::Solid*> now;
@@ -224,7 +266,7 @@ std::vector<std::unique_ptr<topo::Solid>> applied(const topo::Solid& part,
             }
             const auto all = gather(now);
             BooleanResult next =
-                combine(made ? *made : part, *all,
+                combine(made ? *made : *laid.solid, *all,
                         convex ? BooleanType::Subtract : BooleanType::Union, touching);
             if (next.outcome != BooleanOutcome::Made) {
                 problem = next.reason;
@@ -235,7 +277,7 @@ std::vector<std::unique_ptr<topo::Solid>> applied(const topo::Solid& part,
             left = std::move(later);
         }
     }
-    problem = faultIn(bodies, part, tools, topo::exactTolerance(part));
+    problem = faultIn(bodies, laid, tools, topo::exactTolerance(*laid.solid));
     return bodies;
 }
 
@@ -292,7 +334,10 @@ BlendResult blended(const topo::Solid& part, const std::vector<Chosen>& edges, b
             }
         }
         std::string problem;
-        result.bodies = applied(now, tools, problem);
+        std::vector<const Tool*> all;
+        all.reserve(tools.size());
+        for (const Tool& tool : tools) all.push_back(&tool);
+        result.bodies = applied(laid, all, problem);
         if (!problem.empty()) return refused(std::move(problem));
         made = gather(result.bodies);
     }

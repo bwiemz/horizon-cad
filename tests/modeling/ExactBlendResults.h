@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ExactBlendCases.h"
+#include "ExactBlendOracle.h"
 #include "ExactBooleanResults.h"
 #include "horizon/modeling/ExactBlend.h"
 
@@ -57,13 +58,6 @@ inline std::string expectRefused(const BlendResult& result) {
     EXPECT_TRUE(result.bodies.empty());
     EXPECT_NE(result.reason, "");
     return result.reason;
-}
-
-/// What a refusal says the size can be at most, the first where it says two; 0 where it says none.
-inline double mostOf(const std::string& reason) {
-    const std::string says = "it can be at most ";
-    const std::size_t at = reason.find(says);
-    return at == std::string::npos ? 0.0 : std::stod(reason.substr(at + says.size()));
 }
 
 }  // namespace hz::blend_cases
