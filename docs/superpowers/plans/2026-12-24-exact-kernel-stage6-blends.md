@@ -491,35 +491,119 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 
 **Files:** `FeatureTree.cpp` (`FilletFeature` and `ChamferFeature::applyExactly`), `BuiltPart.{h,cpp}`, `ExactPrimitives.cpp`.
 
-- [ ] Failing tests: a part stays exact through a fillet and a chamfer, and through what follows; the bracket sample is exact; a fillet on a loft still runs on facets; a refused blend names its feature and its edge.
-- [ ] A blend's facets are cut across its arc as finely as the feature asks (`arcSegments`, `chordTolerance`), which no longer shapes the part.
-- [ ] A chain that took in edges says so in the feature's note.
-- [ ] The cone's one threshold.
-- [ ] Commit: `feat(document): exact fillets and chamfers`.
+- [x] Failing tests: a part stays exact through a fillet and a chamfer, and through what follows; the bracket sample is exact; a fillet on a loft still runs on facets; a refused blend names its feature and its edge.
+- [x] A blend's facets are cut across its arc as finely as the feature asks (`arcSegments`, `chordTolerance`), which no longer shapes the part.
+- [x] A chain that took in edges says so in the feature's note.
+- [x] The cone's one threshold.
+- [x] Commit: `feat(document): exact fillets and chamfers`.
+
+**As built.** `FilletFeature` and `ChamferFeature` hand their edges to `exact::fillet` and `exact::chamfer`, body by body (`BuiltPart::blend`), where the part is exact. A fillet's segments and tolerance say only how finely its facets are cut. A blend that is refused fails its feature with the kernel's reason, and the part before it stays. A fillet of a loft or a sweep runs on facets as it did.
+
+- **A chain.** The feature tree says "OK, edges added: 2" of a fillet or a chamfer that took in the edges that run on smoothly from those chosen, with a line of explanation on the item.
+- **The cone's threshold** is `PrimitiveFactory::coneRadii`, which the exact cone and the one in facets both ask.
+- **The bracket sample** is exact through its fillet.
+- **The view** draws a chamfered part from its exact faces. What still makes it change to facets is a loft, as its test now has it.
 
 ### Task 12: Cusps, and what still has no mesh
 
-- [ ] Failing tests: each item of the carried list's three rows on meshes, and the 8 random parts of stage 5 with a cusped face, shown from their exact faces.
-- [ ] The mesher grades toward a cusp, down to where the face is thinner than the chord tolerance, and stops there. A budget refuses a face that would take too many triangles, with the reason.
-- [ ] The horn revolve builds. `ExactConstruction`'s regression entry for it goes.
-- [ ] Commit: `feat(modeling): faces that come to a cusp are meshed`.
+- [x] Failing tests: each item of the carried list's three rows on meshes, and the 8 random parts of stage 5 with a cusped face, shown from their exact faces.
+- [x] The mesher grades toward a cusp, down to where the face is thinner than the chord tolerance, and stops there. A budget refuses a face that would take too many triangles, with the reason.
+- [x] The horn revolve builds. `ExactConstruction`'s regression entry for it goes.
+- [x] Commit: `feat(modeling): faces that come to a cusp are meshed`.
+
+**As built, the mesher.**
+
+- **Rows close up towards a point** as fast as the face narrows there, down to where it is thinner than the chord tolerance, and end there. Horns, apples, lemons, slices of all of them, and the cut faces whose two edges leave a corner along one another are meshed. A lemon slice that took 200,000 triangles and 23 s takes 308 and 3 ms.
+- **A face too fine for its budget is refused before its first triangle,** with the reason.
+- **Slivers:** where two of a face's edges are within their tolerances of one another, their points are laid so that they do not cross, and a face with nothing between its edges has them cut until it has. How far a triangle turns is not asked of one too thin to say.
+- **A round of refinement costs what it changes.** It looked at every triangle, also where a front of splits went round a face a cell at a time. The same meshes are a sixth quicker. One that was given up after a minute, at a hundred-thousandth of its size, is made in 3 s.
+- **Uneven parameters:** a face fitted along an edge has that edge's parameter, and that may run a hundred times faster in one place. Its columns are laid by what each place needs.
+- **Measured** on the 10,552 solids and 51,253 faces that the random blends leave, at 1e-4 of their size: all meshed, where 90 were refused, watertight and right in volume. 158 million triangles for 174 million.
+- *Left:* a ball's face takes two to seven times the triangles it needs. The mesher holds the surface at each side's middle in (u, v) to that triangle, also where that place lies over the next one. Asking instead how far the side is from the surface took 29% off the whole sweep, but that is another promise than the one it gives. It is for stage 7.
+
+**As built, the facets.** What crossed where two faces leave a curve along one another:
+
+- A touch that lands beside a corner already there is that corner.
+- Arcs of one circle that overlap, each another face's, are cut at the same places.
+- Where facets fold over, their edges are cut alike before they are cut finer.
+
+So a groove whose tip reaches a face, a pin that ends on a ring's own circle and a hole along a rim build. *A limit:* a pin of 2.9 in a ring whose hole is 3, at 16 facets to the turn, is refused: "two of its faces cross". At 32 it builds.
+
+**As built, revolves.** An arc that touches the axis, or starts there along it, is turned: a horn, each side of the touch a face (`…/piece:0` and `:1`). *A limit:* an arc that touches the axis and ends a hair past that, still on it to the model's resolution, says so.
+
+**As built, the random parts.** All 2,000 are exact and shown from their exact faces: 14,216 steps, none noted. 877 steps are refused, each by a rule that says why. 17 shells are lost (they leave an open body); they are Task 15's. The parts that failed on the way are pinned in `test_RandomParts.cpp`.
+
+**As built, the fuzzers** make horns too, and have one cut through its cusp among their seeds. The grid that takes its extent from 17 places along each edge stays: no fault is known from it.
 
 ### Task 13: Saved files, and everything that reads a part
 
-- [ ] Format 34 says that a file's names come from exact blends. In an older one, a part with a fillet or a chamfer is read once by the rules of format 33 (`FormerNames`): a whole face or edge is kept, a facet or a piece that is gone is reported, nothing is moved.
-- [ ] A fillet of fewer than 4 segments is reported when an old file opens, as the spec says.
-- [ ] An old fillet that now takes in smooth neighbours is reported too.
-- [ ] STEP writes blends as the cylinders, tori, balls and B-splines they are, and the curves of edges on their faces. OpenCASCADE reads back the same volume and area.
-- [ ] Drawings and the display show a blend's smooth edges as tangent edges, by the switch sheets already have. Mates, measuring and hole callouts read a rounded edge's radius.
-- [ ] Commit: `feat(fileio): format 34, and references across exact fillets`.
+- [x] Format 34 says that a file's names come from exact blends. In an older one, a part with a fillet or a chamfer is read once by the rules of format 33 (`FormerNames`): a whole face or edge is kept, a facet or a piece that is gone is reported, nothing is moved.
+- [x] A fillet of fewer than 4 segments is reported when an old file opens, as the spec says.
+- [x] An old fillet that now takes in smooth neighbours is reported too.
+- [x] STEP writes blends as the cylinders, tori, balls and B-splines they are, and the curves of edges on their faces. OpenCASCADE reads back the same volume and area.
+- [x] Drawings and the display show a blend's smooth edges as tangent edges, by the switch sheets already have. Mates, measuring and hole callouts read a rounded edge's radius.
+- [x] Commit: `feat(fileio): format 34, and references across exact fillets`.
+
+**As built, old files.** Beside what the plan lists, an old reference may be to an edge that is smooth now (two facets of one round met there), or to a line of a round face. Neither is an edge to blend. The blend leaves it out, says so, and goes on with its others. The names of 2,000 random parts of format 33 were read back and compared with where they were. No name went to another face or edge. 1,927 of the parts build. Of the other 73, 63 had a blend on nothing but folds between the facets of one round, 2 on an edge the blend before it takes all of now, or that a coarse rod of 8 sides alone had, and 8 are refused for what the reason says.
+
+**As built, STEP.** Each edge of a curved face goes out as a `SURFACE_CURVE` with its course on that face, or a `SEAM_CURVE` with two. A course must be in step with the edge: at one parameter both are at one place. Ours go by their own length, so `geo::pcurveInStep` lays them out anew, from the edge itself, to 1e-7. A plane's have none; every reader finds those exactly.
+
+| | Before | After |
+|---|---|---|
+| Farthest OpenCASCADE has an edge off its face, 1,657 files | 0.075 mm | 0.0000086 mm |
+| Files with an edge farther off than 1e-6 | 482 | 2 |
+| All those files | 44 MB | 93 MB |
+| The impeller: size, time to write | 0.4 MB, 0.003 s | 2.1 MB, 0.15 s |
+
+The first try wrote 20 MB for the impeller and took 3.2 s. An imported edge stands off its face by up to a few hundredths of a millimetre, and the place beside it on a bent face moves at a rate of its own; with the plain rate, the cubics had to be ten times as many for ten times the accuracy. *What it showed:* OpenCASCADE's own area of a torus is off by up to 2e-3 in four of the random blends. What its own edges enclose, by Green's theorem, is our number.
+
+**As built, readers.** Nothing had to change. `test_BlendReaders.cpp` holds it: over five parts, every edge is drawn as a tangent edge just where it is smooth, a round edge's radius and centre are read exactly from a sheet and for a mate, and a hole with a rounded or bevelled rim can still be called out. *A limit:* a ring-shaped fillet has no frame for a mate; its round edges have.
 
 ### Task 14: The regression set, and part 2's gate
 
-- [ ] Every sample, old part, suite and the 2,000 random parts, on both kernels. Stage 5's list of ten lost blends is empty again. What built before and does not now is listed with its reason.
-- [ ] Volumes that moved are checked against the closed form or OpenCASCADE: the rod with a flat and the cut ball should move, by the amounts in the table above.
-- [ ] The bracket sample no slower than before stage 5 at 32 facets to the turn (8.4 ms). It is over by 0.2 ms now, for the two kernels it runs.
-- [ ] Pictures: a rounded box, crossing rods, a slot, a bore through a fillet. Second readers. The CHANGELOG in a user's words.
-- [ ] Commit: `test: the regression set for exact fillets and chamfers`.
+- [x] Every sample, old part, suite and the 2,000 random parts, on both kernels. Stage 5's list of ten lost blends is empty again. What built before and does not now is listed with its reason.
+- [x] Volumes that moved are checked against the closed form or OpenCASCADE: the rod with a flat and the cut ball should move, by the amounts in the table above.
+- [ ] The bracket sample no slower than before stage 5 at 32 facets to the turn (8.4 ms). *Not met, and carried to Task 17:* see below.
+- [x] Pictures: a rounded box, crossing rods, a slot, a bore through a fillet. Second readers. The CHANGELOG in a user's words.
+- [x] Commit: `test: the regression set for exact fillets and chamfers`.
+
+**As built, the regression set.** `test_RegressionSet.cpp` builds every sample and old part as before and exactly. What the facets had wrong is a test of its own now, `BlendsThatWereWrongOnFacets`: the rod with a flat, the cut ball, the rod's rim and a hole's rim, each to 1e-9 of its closed form. *What built before and does not now: nothing.* The ten blends that stage 5 lost are made.
+
+**As built, the bracket.** A rebuild takes a quarter longer than before this part at 32 facets to the turn: 15.4 ms where part 1 took 12.2 on the same machine, which is about 10.8 ms by the budget's. At 256 it takes 54 ms where it took 119. Of its work, a fifth is the exact fillet, a fifth the two holes, and nearly another the facets of each hole and extrusion, which nothing reads once the part is exact. They are there for the shell and the draft. When those are exact (Task 17), a feature's facets are only made where something asks for them.
+
+**As built, random parts.** They stopped at their fillet. Seven in ten now go on for up to four features more, and some of those are rounded again: 16,979 steps for 14,216. 15,934 end exact and none is noted. 1,026 steps are refused, each by a rule that says why, and 17 shells are lost, as they leave the part open (Task 15). It found:
+
+- **A side that a hole just touches.** A bore or a round that comes up to a flat side touches it along a line. That line divides whatever is flush with the side, but was no edge of the side itself, so the two did not have the same regions. Every join and cut there was refused, and a mirror about that side. The line is on both faces now (`Flusher`).
+
+**As built, what review found after part 1 was merged.**
+
+- **The search for a size that fits** had its limit only once a whole blend was tried. What came before it, a surface fitted to every wall at each of forty sizes, had none, and took minutes on a rim of 32 spline faces. One limit holds for all of it now (`Search`), and the ball's steps count in it.
+- **A short piece of a spline** came back as the whole of it, where its parameters ran over less than 1e-12.
+
+**As built, rims of many spline faces.** Some were refused with "a branch cannot be followed past". Where one round goes over into the next it touches the next one's wall, along a stretch too short to be found by going along it. The Boolean is told of such contacts, but only for planes, cylinders and the like. A B-spline that is one of those everywhere, to a twentieth of the tolerance, counts as it now. All of 42 such rims are made, of 20 to 48 sides, in half the time. *A limit:* walls that are of no kind are still followed, and a rim of many short ones could be refused.
+
+**As built, the pictures** are one file, `docs/superpowers/notes/images/exact-kernel-stage6.jpg`. OpenCASCADE reads all four from their STEP files as sound solids of our volume, to a hundred-thousandth of a cubic millimetre.
+
+**As built, what part 2's second readers found.** Three read Tasks 11 to 14: old files and names, the mesher, and STEP with the kernel. Fifteen findings held up. Each is fixed and has a test.
+
+- **A reference could move without a word** where the feature that had numbered the pieces was deleted or suppressed after the file was read, and the part was built again. A sheet's dimensions and an assembly's mates could too. A file now keeps the features it was saved with (`formerFeatures`), and a numbered piece waits, or is said to be lost, while one of them is gone.
+- **A round that was 4 to 15 flats to the turn** was not said to be round now, where it had been a rod or a hole and not a fillet; and one that is still in facets was.
+- **A very fine chord tolerance on a fillet** took minutes to cut into facets. A face is cut into 32,768 at most.
+- **A fillet narrower than the chord tolerance** was drawn folded over itself, with thirty times its area, and one round the rims of a cross hole took up to seventy times the triangles it needs. Both came with Task 12's cusps: a strip that is thin all along was taken for one that comes to a point.
+- **A horn of a thousandth** (a circle turned about its own tangent) could not be built: the sewer dropped the smallest facets beside its cusp.
+- **STEP courses.** Three were written in the wrong place. Past the join of a closed B-spline wall one was up to 1.6 mm off. A closed edge that runs back down a B-spline with uneven knots was up to 1.4 mm off. And both sides of a ring's long seam were written in the same place once the ring had a hole.
+- **A cut flush with a side that a hole touches** was refused where it reached less than a twentieth of the line of touch: the hole's wall and the side stand apart too little there, and were not looked at farther out.
+- **The search for a size that fits** was limited by a count that followed neither the time nor the part: the rims of 64 plain holes were refused after a fifth of a second with no size, and those of a bore through a waved wall after ten seconds. It counts places on B-splines now, which is where the time goes: over 477 blends that is within a factor of two of the time taken.
+
+Random parts, tried to confirm the fixes, showed five more:
+
+- **A closed B-spline face came apart where it was moved** far from the origin: its two ends were compared more closely than a place there is rounded to, so it was closed no longer, and the part was wrong without a word. A fillet where two rods cross was, in three of 18 sizes, eighty metres out. Ends that meet are now one row of points, which no move can part, and a blend made at the origin is checked again where it goes back to.
+- **A horn turned part of the way round** was refused in three cuts of four: its cusp was met from above and from below, and the two were put in one order round the corner.
+- **Some horns had no poles where multiply and add are one step** (Apple's processors), and were not drawn. Part 1 has this too.
+- **The mesh of a needle's tip** halved the long sides, which do not bend, until it was refused.
+- **One ring in a thousand cut by a ball could not be drawn**: the edge's course on the ball turns sharply beside the pole, and the search for the edge's places on it stopped at the turn. A course that is not its edge's at all is said to be so at once, where that took minutes.
+
+*Left as they are, and safe:* two rods of almost one size (8 and 7.99) refuse a small fillet with a message that helps nobody; a mesh beside a horn's cusp can be refused as facets where it is drawn; a handful of courses in a thousand cannot be laid out to a tenth of a nanometre on a part of a kilometre, and are left out of the STEP file, whose reader lays them out itself; a patch over one of several corners is numbered by its place, so it can be lost when a corner before it goes.
 
 ---
 
@@ -552,7 +636,7 @@ BlendResult reface(const topo::Solid& solid, const std::map<const topo::Face*, s
 
 - [ ] `applyExactly` for both. `Shell::Method::Prism`, which files older than the offset shell carry, builds through the exact one too: the shape is the same, and its names are read once by format 34's rules.
 - [ ] The regression set again, with shells and drafts after blends and before them. The readers' chains from the Review Focus.
-- [ ] Budgets: a shelled box 8 ms; the shelled bracket 40 ms.
+- [ ] Budgets: a shelled box 8 ms; the shelled bracket 40 ms; the bracket itself 8.4 ms, carried from Task 14: no facets of a hole or an extrusion where nothing reads them.
 - [ ] Commit: `feat(document): exact shells and drafts`.
 
 ### Task 18: The stage gate
