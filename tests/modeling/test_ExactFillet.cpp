@@ -4,13 +4,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstddef>
-#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -303,23 +302,27 @@ TEST(ExactFillet, StopsForACancelWhereverItHasGotTo) {
     int stopped = 0;
     for (std::chrono::duration<double> delay(1e-4); delay.count() < 100.0; delay *= 1.4) {
         std::atomic<bool> cancelled{false};
-        std::condition_variable over;
-        std::mutex mutex;
-        bool isOver = false;
+        std::atomic<bool> isOver{false};
+        // Looks at the clock rather than waiting on a condition for that long: GCC 11's
+        // ThreadSanitizer does not see such a wait let go of its mutex, and reports a race.
         std::thread canceller([&] {
-            std::unique_lock lock(mutex);
-            if (!over.wait_for(lock, delay, [&] { return isOver; })) cancelled = true;
+            const auto begun = std::chrono::steady_clock::now();
+            while (!isOver) {
+                const std::chrono::duration<double> left =
+                    delay - (std::chrono::steady_clock::now() - begun);
+                if (left.count() <= 0.0) {
+                    cancelled = true;
+                    return;
+                }
+                std::this_thread::sleep_for(std::min(left, std::chrono::duration<double>(1e-3)));
+            }
         });
         BlendResult result;
         {
             const hz::model::BooleanCancellation stop(&cancelled);
             EXPECT_NO_THROW(result = rods.made(*part));
         }
-        {
-            const std::lock_guard lock(mutex);
-            isOver = true;
-        }
-        over.notify_one();
+        isOver = true;
         canceller.join();
         if (result.outcome == BooleanOutcome::Made) break;
         ASSERT_EQ(result.outcome, BooleanOutcome::Cancelled) << result.reason;
