@@ -238,7 +238,9 @@ INSTANTIATE_TEST_SUITE_P(Catalogue, ExactBlendOfSplines,
                                            "ShaftShoulderChamfer", "HoleFloorFillet",
                                            "CutBallRimChamfer", "TwoBallsNeckFillet",
                                            "FlatRodEdgeFillet", "TwoRodsBetweenChamfer",
-                                           "EdgeIntoPostFillet"),
+                                           "EdgeIntoPostFillet", "EllCornerFillet",
+                                           "RimOverAFilletFillet", "BothEdgesOfAChamferFillet",
+                                           "HoleThroughAFilletChamfer", "StepThroughAFilletFillet"),
                          [](const auto& given) { return given.param; });
 
 }  // namespace

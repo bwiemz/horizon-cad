@@ -114,7 +114,8 @@ class Cells {
 public:
     explicit Cells(const Side& side) : side_(side) {
         const bool nurbs = side.surface().kind() == SurfaceKind::Nurbs;
-        cells_.push_back(make(side.box(), nurbs ? patchOf(side.surface(), side.box()) : Patch{}));
+        cells_.push_back(make(
+            side.box(), nurbs ? patchOf(side.surface(), side.box(), side.tolerance()) : Patch{}));
     }
     const Cell& operator[](int i) const { return cells_[static_cast<std::size_t>(i)]; }
     std::size_t count() const { return cells_.size(); }

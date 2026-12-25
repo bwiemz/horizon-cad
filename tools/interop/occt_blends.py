@@ -79,6 +79,7 @@ KNOWN: dict[str, dict[str, str]] = {
     "RodCutAslantFillet": {"area": ROLLED},
     "RodOutOfConeFillet": {"area": ROLLED},
     "RodOutOfBallFillet": {"theirs": ROLLED},
+    "HoleThroughAFilletFillet": {"theirs": ROLLED},
     "OvalRimFillet": {"theirs": OVAL},
     "OvalFootFillet": {"theirs": OVAL},
     "OvalRimChamfer": {"theirs": OVAL},

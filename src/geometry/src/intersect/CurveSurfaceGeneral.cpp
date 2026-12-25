@@ -264,7 +264,7 @@ public:
         }
         domain_ = searchDomain(root.seg.bounds);
         if (nappe_ && domain_.v.max <= domain_.v.min) return;  // nowhere near the one that counts
-        PatchNode top = patchNode(patchOf(s_, domain_), 0);
+        PatchNode top = patchNode(patchOf(s_, domain_, tol_.linear), 0);
         if (!top.patch.net) {
             fail(std::string("the ") + surfaceName(s_.kind()) +
                  " has no NURBS form where the curve comes near it, or it is not finite");

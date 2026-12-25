@@ -52,7 +52,7 @@ using model::BooleanType;
 enum class Blend { Fillet, Chamfer };
 
 /// The last of the plan's tasks that is built. A case due by then is made; a later one is refused.
-inline constexpr int kBuiltTo = 8;
+inline constexpr int kBuiltTo = 9;
 
 // ---- Volumes by formula
 
@@ -426,6 +426,16 @@ inline SolidPtr slot() {
 inline const std::vector<Vec2>& ell() {
     static const std::vector<Vec2> kCorners = {{0, 0}, {20, 0}, {20, 5}, {8, 5}, {8, 20}, {0, 20}};
     return kCorners;
+}
+
+/// @p part with the edge at @p on blended before.
+inline SolidPtr with(const SolidPtr& part, Blend blend, const Vec3& on, double size) {
+    const topo::TopologyID edge = edgeAt(*part, on).topoId;
+    model::exact::BlendResult result =
+        blend == Blend::Chamfer ? model::exact::chamfer(*part, {edge}, size, size, "first")
+                                : model::exact::fillet(*part, {{edge, size}}, "first");
+    if (result.bodies.size() != 1) throw std::runtime_error("the first blend: " + result.reason);
+    return std::move(result.bodies.front());
 }
 
 /// The volume of @p corners, in x and z, turned about z or swept @p length, that corner @p k of
@@ -827,6 +837,81 @@ inline std::vector<BlendCase> allCases() {
             if (bent.name.starts_with("Slot")) bent.faceted = fails;
             cases.push_back(std::move(bent));
         }
+    }
+
+    // Blends on blends. A box with an upright edge rounded by 4, and its rim over that; one with a
+    // top edge bevelled by 2, and the two edges that leaves; one with a top edge rounded by 6, and
+    // the rim of a hole 1.5 round through it; and one with an upright edge rounded by 6 and a step
+    // cut through that, whose inner edge and outer one both end on the round.
+    for (const Blend blend : kBoth) {
+        const bool round = blend == kFillet;
+        const Sliver s = sliverOf(blend, 1);
+        const Vec3 corner(20, 20, 5);
+        const Vec3 level(10, 20, 10);
+        const auto left = [](double radius) { return sliverOf(kFillet, radius).area; };
+        const double four = 4000 - 10 * left(4);
+        add(
+            "RimOverAFillet", "E8 R2", 9, [corner] { return with(box(), kFillet, corner, 4); },
+            {level}, blend, 1, four, four - (32 + 2 * kPi) * s.area + kPi / 2 * s.moment, 10,
+            fails);
+        if (round) {
+            const Sliver large = sliverOf(blend, 2);
+            const double two = 4000 - 10 * left(2);
+            add(
+                "RimOverAFilletAsLarge", "E8 R2", 9,
+                [corner] { return with(box(), kFillet, corner, 2); }, {level}, blend, 2, two,
+                two - (36 + kPi) * large.area + kPi / 2 * large.moment, 10, fails);
+        }
+
+        const Vec3 slanted = Vec3(0, 1, 1).normalized();
+        const FlatEdge above{Vec3::UnitX, 20, {Vec3::UnitZ, slanted}, Vec3::UnitX, {Vec3::UnitX}};
+        const double bevelled = 4000 - 20 * sliverOf(kChamfer, 2).area;
+        add(
+            "BothEdgesOfAChamfer", "E8 V1", 9, [level] { return with(box(), kChamfer, level, 2); },
+            {{10, 18, 10}, {10, 20, 8}}, blend, 0.5, bevelled,
+            bevelled - 2 * above.removed(blend, 0.5), 9, off(0));
+
+        const Vec3 at(10, 17, 0);
+        const EdgeRoundRod rim{Wall::rod(at, Vec3::UnitZ, 1.5),
+                               Wall::rod({0, 14, 4}, Vec3::UnitX, 6),
+                               {1, -1},
+                               4 + std::sqrt(27.0)};
+        const double holed = 4000 - 20 * left(6) - overDisc(1.5, [](double, double y) {
+                                 return 4 + std::sqrt(36 - (3 + y) * (3 + y));
+                             });
+        add(
+            "HoleThroughAFillet", "E8 E6 R1", 9,
+            [level, at] {
+                return one(with(box(), kFillet, level, 6),
+                           rodAlong("drill", at, Vec3::UnitZ, 1.5, 20), BooleanType::Subtract);
+            },
+            {rim.even(10, 0)}, blend, 0.4, holed,
+            holed - (round ? rim.rounded(0.4) : rim.bevelled(0.4)), 9, fails);
+
+        // How far the box goes at y, and how much of a blend 1 large is u from the wall of the step
+        // at y = 17.
+        const auto far = [](double y) { return 14 + std::sqrt(36 - (y - 14) * (y - 14)); };
+        const auto deep = [round](double u) {
+            return round ? 1 - std::sqrt(std::max(0.0, u * (2 - u))) : 1 - u;
+        };
+        // By u = t * t, in which the round one is smooth.
+        const auto taken = [&](double side) {
+            return integral([&](double t) { return deep(t * t) * far(17 + side * t * t) * 2 * t; },
+                            0, 1);
+        };
+        const double stepped =
+            4000 - 10 * left(6) -
+            6 * integral([](double t) { return 6 * std::cos(t) * (14 + 6 * std::cos(t)); },
+                         std::asin(0.5), kPi / 2);
+        add(
+            "StepThroughAFillet", "E1 V8", 9,
+            [corner] {
+                return one(with(box(), kFillet, corner, 6),
+                           upright("step", rectangle({-1, 17}, {21, 21}), 4, 7),
+                           BooleanType::Subtract);
+            },
+            {{10, 17, 4}, {10, 17, 10}}, blend, 1, stepped, stepped + taken(1) - taken(-1), 11,
+            fails);
     }
     return cases;
 }

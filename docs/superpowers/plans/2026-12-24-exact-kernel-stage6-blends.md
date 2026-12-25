@@ -378,9 +378,17 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 
 ### Task 9: Blends on blends
 
-- [ ] Failing tests: V8 and E8. Fillet an upright edge, then the rim over it, at (4, 1), (2, 2) and (1, 3: refused with its reason); a blend that ends on another; the rim of a hole drilled through a blend; a chamfer then a fillet of its edges; ten such steps in a chain.
-- [ ] An edge that is already smooth is not rounded: "the faces already meet smoothly there".
-- [ ] Commit: `test(kernel): fillets on fillets`.
+- [x] Failing tests: V8 and E8. Fillet an upright edge, then the rim over it, at (4, 1), (2, 2) and (1, 3: refused with its reason); a blend that ends on another; the rim of a hole drilled through a blend; a chamfer then a fillet of its edges; ten such steps in a chain.
+- [x] An edge that is already smooth is not rounded: "its faces already meet smoothly there".
+- [x] Commit: `test(kernel): fillets on fillets`.
+
+**As built.** A blend's faces are faces like any other, so nothing had to be added for them. The catalogue has nine cases more, each by formula and by OpenCASCADE, and `test_ExactBlendOnBlend.cpp` a part of thirteen steps, eleven of them blends, each of which takes off what its formula says to 1e-9 of the part. Both edges of a crossing rods' bevel, which is a fitted face, are rounded too, alone, one after the other and together, to the same volume.
+
+**As built, a sliver of a net.** One case was refused and should not have been: an L's corner with B-splines for faces ("the surfaces take more subdivision than is allowed"). The band's box started 5.6e-13 before a knot, and a span that short has control points whose differences are rounding's, so its normals point every way and no bound holds. Such a span was left out up to 1e-13 of its parameter; now it is by its length, up to a thousand times the rounding of its points and never more than a hundredth of the tolerance. A box that starts anywhere from 1e-15 to 1e-7 beside a knot is tested.
+
+**As built, OpenCASCADE.** One new case differs: the rounded rim of a hole 1.5 round through a fillet of 6. What a ball of 0.4 cannot reach there, counted place by place with neither program, is 0.94159; the formula and this kernel have 0.941586, OpenCASCADE 0.959134.
+
+**As built, a limit.** A rim as large as the round corner it goes over is made where the corner is a cylinder. Where it is a B-spline that only runs like one, the largest that fits is found by search, and "at most 1.999" is said of 2.
 
 ### Task 10: Changing radii, random parts and budgets
 

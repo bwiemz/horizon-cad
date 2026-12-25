@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "IntersectCases.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
 
 namespace {
 
@@ -887,4 +888,68 @@ TEST(IntersectSingular, ACurveOfTouchingFoundJustPastItsBox) {
         EXPECT_EQ(run(wall, round, tol).problem, "");
         EXPECT_EQ(run(round, wall, tol).problem, "");
     }
+}
+
+// The surface between a wall and the band of a ball that rolls round its foot: a saddle and its
+// tangent plane, which meet at a corner of both boxes only. The saddle's box is to start at a knot,
+// and starts beside it by what the place it was found from is off. A box that starts a few hundred
+// roundings before the knot once left a piece that runs any way at all for all the subdivision
+// knows, and took all that is allowed.
+TEST(IntersectSingular, ABoxThatStartsJustBesideAKnot) {
+    const Frame f = Frame::fromAxis({9.0, 19.0, 5.0}, {1.0, 2.0, 2.0}, {0.0, 0.3, 1.0});
+    // z = (v^2 - u^2) / 2 for u and v from -1 to 1, with a knot at u = 0.
+    const std::vector<double> u{-1.0, -0.5, 0.5, 1.0};
+    const std::vector<double> uu{1.0, 0.0, 0.0, 1.0};
+    const std::vector<double> v{-1.0, 0.0, 1.0};
+    const std::vector<double> vv{1.0, -1.0, 1.0};
+    std::vector<std::vector<Vec3>> points;
+    for (std::size_t i = 0; i < u.size(); ++i) {
+        points.emplace_back();
+        for (std::size_t j = 0; j < v.size(); ++j) {
+            points.back().push_back(f.origin + f.x * u[i] + f.y * v[j] +
+                                    f.z * ((vv[j] - uu[i]) / 2));
+        }
+    }
+    const auto saddle = std::make_shared<NurbsSurface>(
+        points, std::vector<std::vector<double>>(4, std::vector<double>(3, 1.0)),
+        std::vector<double>{-1, -1, -1, 0, 1, 1, 1}, std::vector<double>{-1, -1, -1, 1, 1, 1}, 2,
+        2);
+    const Face flat = plane(f);
+    const ModelTolerance tol;
+    for (double gap = 1e-15; gap < 1e-7; gap *= std::sqrt(10.0)) {
+        for (const bool after : {false, true}) {
+            SCOPED_TRACE(std::to_string(std::log10(gap)) + (after ? " after" : " before"));
+            const SurfaceIntersection r =
+                intersect(saddle, {{after ? gap : -gap, 1.0}, {0.0, 1.0}}, flat.s,
+                          {{-5.0, 0.0}, {-5.0, 5.0}}, tol, general());
+            EXPECT_EQ(r.problem, "");
+            EXPECT_TRUE(r.branches.empty());
+            ASSERT_EQ(r.points.size(), 1u);
+            EXPECT_LT(r.points[0].point.distanceTo(f.origin), tol.linear);
+        }
+    }
+}
+
+// So far from the origin that a strip a few hundred roundings wide is wider than the tolerance:
+// what crosses the surface in it is still found.
+TEST(IntersectSingular, AStripBesideAKnotFarFromTheOrigin) {
+    const Frame f = Frame::fromAxis({3e5, 2e5, -1e5}, {1.0, 2.0, 2.0}, {0.0, 0.3, 1.0});
+    const std::vector<double> u{-1.0, -0.5, 0.5, 1.0};
+    std::vector<std::vector<Vec3>> points;
+    for (const double x : u) points.push_back({f.origin + f.x * x - f.y, f.origin + f.x * x + f.y});
+    const auto sheet = std::make_shared<NurbsSurface>(
+        points, std::vector<std::vector<double>>(4, std::vector<double>(2, 1.0)),
+        std::vector<double>{-1, -1, -1, 0, 1, 1, 1}, std::vector<double>{-1, -1, 1, 1}, 2, 1);
+    const ModelTolerance tol{1e-8, 1e-10};
+    const double strip = 4e-7;
+    const UvBox box{{-strip, 1.0}, {-1.0, 1.0}};
+    const Vec3 through = f.origin - f.x * (strip / 2);
+    const auto line = std::make_shared<hz::geo::LineCurve>(through, f.z);
+    const auto with = intersect(*line, {-1.0, 1.0}, sheet, box, tol, general());
+    EXPECT_EQ(with.problem, "");
+    EXPECT_EQ(with.points.size(), 1u);
+    const Face wall = plane(at(through, f.x), 5.0);
+    const SurfaceIntersection r = intersect(sheet, box, wall.s, wall.box, tol, general());
+    EXPECT_EQ(r.problem, "");
+    EXPECT_EQ(r.branches.size(), 1u);
 }
