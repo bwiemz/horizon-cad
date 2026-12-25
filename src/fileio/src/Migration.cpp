@@ -38,6 +38,8 @@ constexpr const char* kBuiltFromPieces = "built from pieces before";  // Ruling 
 /// Chords a turn from which a curve drawn with them looked round; a count under it looked like
 /// intent (spec: Migration).
 constexpr int kRoundFrom = 12;
+/// Flats across a fillet's quarter turn from which it looked round.
+constexpr int kFilletRoundFrom = 4;
 
 /// The parts a name is made of, between its separators: its source (`extrude_3` in
 /// `extrude_3/cap_top` and in `extrude_3~hole0/side:e5`), the sources of the faces an edge parts
@@ -168,6 +170,17 @@ const char* Judge::lost(const std::string& name) {
     return nullptr;
 }
 
+/// What a fillet cut in fewer flats than kFilletRoundFrom was, as format 33 cut them still; nullopt
+/// for one cut finer, or no fillet.
+std::optional<std::string> filletRoundedOff(const Feature& feature) {
+    const auto* fillet = dynamic_cast<const doc::FilletFeature*>(&feature);
+    if (fillet == nullptr) return std::nullopt;
+    const int n = fillet->facetResolution().stepsFor(fillet->radius(), 0.5 * math::kPi);
+    if (n >= kFilletRoundFrom) return std::nullopt;
+    return "its arcs were cut in " + std::to_string(n) + (n == 1 ? " flat" : " flats") +
+           " before; round now";
+}
+
 /// What converted @p feature, drawn with fewer than kRoundFrom chords a turn before, was, in
 /// words for what it is; nullopt for one drawn finer, or with nothing round.
 std::optional<std::string> roundedOff(const Feature& feature) {
@@ -230,7 +243,46 @@ std::optional<std::string> roundedOff(const Feature& feature) {
         return "its bends were drawn with " + std::to_string(chords) +
                (chords == 1 ? " chord each" : " chords each") + roundNow;
     }
-    return std::nullopt;
+    return filletRoundedOff(feature);
+}
+
+/// Whether @p feature leaves the part it is in in facets, in this build as before.
+bool leavesFacets(const Feature& feature) {
+    if (const auto* imported = dynamic_cast<const doc::ImportedBodyFeature*>(&feature)) {
+        return !imported->note().empty();
+    }
+    return dynamic_cast<const doc::LoftFeature*>(&feature) != nullptr ||
+           dynamic_cast<const doc::SweepFeature*>(&feature) != nullptr ||
+           dynamic_cast<const doc::DraftFeature*>(&feature) != nullptr ||
+           dynamic_cast<const doc::ShellFeature*>(&feature) != nullptr;
+}
+
+/// Whether the part of @p tree, in facets when its file of format @p fileVersion was written, is
+/// round now: a part of format 32 was in facets from its first Boolean on, or anything else done to
+/// it, and one of 33 from its first blend.
+bool isRoundNow(const doc::FeatureTree& tree, int fileVersion) {
+    bool inFacets = fileVersion <= kLastFacetedFormat;
+    bool first = true;
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        const Feature& feature = *tree.feature(i);
+        if (feature.isSuppressed() || feature.isConstruction()) continue;
+        if (leavesFacets(feature)) return false;
+        const bool apart = feature.createsNewBody() &&
+                           (first || feature.operation() == doc::BodyOperation::NewBody);
+        if (feature.blends() || (fileVersion <= kLastFormatCutInFacets && !apart)) inFacets = true;
+        first = false;
+    }
+    return inFacets;
+}
+
+/// What each feature of @p tree, drawn in few flats before and round now, was, a line each.
+void sayRoundNow(const doc::FeatureTree& tree, int fileVersion, ImportReport& report) {
+    if (!isRoundNow(tree, fileVersion)) return;
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        if (auto rounded = roundedOff(*tree.feature(i))) {
+            report.approximated.push_back(doc::ownerName(tree, i) + ": " + *rounded);
+        }
+    }
 }
 
 /// Whether @p sketch keeps any name of the part's.
@@ -262,9 +314,6 @@ void nameStable(doc::Document& doc, ImportReport& report) {
             doc::readNames(*sketch, owner, /*used=*/true, read, report.skipped).applyTo(*sketch);
         }
         doc::readNames(feature, owner, read, report.skipped).applyTo(feature);
-        if (auto rounded = roundedOff(feature)) {
-            report.approximated.push_back(owner + ": " + *rounded);
-        }
     }
     // A sketch no feature is made from is placed by no build: judged against the whole part.
     for (const auto& sketch : doc.sketches()) {
@@ -287,27 +336,48 @@ void nameStable(doc::Document& doc, ImportReport& report) {
 
 ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
     ImportReport report;
-    if (fileVersion > kLastFormatCutInFacets) return report;
-    if (fileVersion <= kLastFacetedFormat) nameStable(doc, report);
-    // Its first build is its first exact one: what that fails on is said too (Document::migrated),
-    // and the names kept are read by the build as it gets to them (doc::FormerNames).
-    doc.setMigrated(true);
+    const doc::NameAge age = nameAgeOf(fileVersion);
+    if (age == doc::NameAge::Now) return report;
     doc::FeatureTree& tree = doc.featureTree();
+    bool blended = false;
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        blended = blended || tree.feature(i)->blends();
+    }
+    if (age == doc::NameAge::BeforeBlends && !blended) return report;
+    if (fileVersion <= kLastFacetedFormat) nameStable(doc, report);
+    sayRoundNow(tree, fileVersion, report);
+    // What the part is made of now is what every name given so far goes by, here and in the
+    // assemblies and sheets that have the part.
+    std::vector<doc::FormerFeature> former;
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        const Feature& feature = *tree.feature(i);
+        former.push_back({feature.featureID(), !feature.isSuppressed()});
+    }
+    tree.setFormerFeatures(std::move(former));
+    // Its first build is its first exact one: what that fails on is said too (Document::migrated),
+    // and the names kept are read by the build as it gets to them (doc::FormerNames). One of
+    // format 33 may have some from before that itself.
+    doc.setMigrated(true);
+    const auto mark = [age](auto& keeper, bool keeps) {
+        if (keeper.namesGiven() != doc::NameAge::BeforeBooleans) {
+            keeper.setNamesGiven(keeps ? age : doc::NameAge::Now);
+        }
+    };
     for (std::size_t i = 0; i < tree.featureCount(); ++i) {
         Feature& feature = *tree.feature(i);
         const std::vector<StoredReference> references = feature.storedReferences();
         const auto* combine = dynamic_cast<const doc::BooleanFeature*>(&feature);
-        feature.setFormerNames(
-            std::any_of(references.begin(), references.end(),
-                        [](const StoredReference& kept) { return !kept.name.empty(); }) ||
-            // It keeps no name, but took each piece of a body for a body.
-            (combine != nullptr && combine->booleanType() == model::BooleanType::Subtract));
+        mark(feature,
+             std::any_of(references.begin(), references.end(),
+                         [](const StoredReference& kept) { return !kept.name.empty(); }) ||
+                 // It keeps no name, but took each piece of a body for a body.
+                 (combine != nullptr && combine->booleanType() == model::BooleanType::Subtract));
         for (const auto& sketch : feature.sketches()) {
-            if (sketch) sketch->setFormerNames(keepsNames(*sketch));
+            if (sketch) mark(*sketch, keepsNames(*sketch));
         }
     }
     for (const auto& sketch : doc.sketches()) {
-        if (sketch) sketch->setFormerNames(keepsNames(*sketch));
+        if (sketch) mark(*sketch, keepsNames(*sketch));
     }
     return report;
 }

@@ -483,6 +483,8 @@ private:
     /// window's words (exactNoteText), its detail as the tooltip
     /// (Document::exactNote), shown while it has one.
     void updateExactNote();
+    /// The part's features and sketches in their panel, with what the last build said of them.
+    void showFeatures();
     void refreshAllPanels();
     void updateWindowTitle();
 

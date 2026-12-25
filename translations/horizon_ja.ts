@@ -3403,6 +3403,16 @@ begin building your part.</source>
         <translation type="unfinished">ロールバック済み</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>OK, edges added: %1</source>
+        <translation type="unfinished">OK、追加のエッジ: %1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>It also takes the edges that run smoothly on from those chosen: %1</source>
+        <translation type="unfinished">選択したエッジから滑らかに続くエッジも対象になります: %1</translation>
+    </message>
+    <message>
         <location line="+4"/>
         <source>OK</source>
         <translation type="unfinished">OK</translation>

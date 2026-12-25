@@ -17,6 +17,7 @@ add_executable(hz_fileio_tests
     test_StepCurved.cpp
     test_StepExact.cpp
     test_StepPcurves.cpp
+    test_BlendReaders.cpp
     test_StepRounded.cpp
     test_StepBlend.cpp
     test_IntersectionCurveConsumers.cpp

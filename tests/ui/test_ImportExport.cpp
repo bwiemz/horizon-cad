@@ -648,7 +648,7 @@ void expectSavedWhereChosen(const QString& path, const QString& said) {
         }
         EXPECT_EQ(contents(path), before) << "the file it was read from is as it was";
         ASSERT_TRUE(QFileInfo::exists(copy)) << "written as a new file";
-        EXPECT_EQ(formatOf(copy), 33);
+        EXPECT_EQ(formatOf(copy), 34);
         EXPECT_EQ(w.activeDocument()->filePath(), copy.toStdString());
         EXPECT_FALSE(w.activeDocument()->readInPart());
     }
@@ -675,7 +675,7 @@ void expectSavedWhereChosen(const QString& path, const QString& said) {
         EXPECT_TRUE(replace.seen());
     }
     EXPECT_NE(contents(path), before) << "replaced, as confirmed";
-    EXPECT_EQ(formatOf(path), 33);
+    EXPECT_EQ(formatOf(path), 34);
     EXPECT_FALSE(w.activeDocument()->readInPart());
 }
 
@@ -731,19 +731,24 @@ TEST(ImportExport, AMigratedPartThatIsOnlyRoundNowDoesNotSaySomethingWasLeftOut)
         << activeTabText(w).toStdString();
 }
 
-// A part migrated to format 33 whose first build fails (a fillet on an edge its migration kept,
-// which its exact build does not have) is read in part: the failure is left out of it, "after the
-// exact rebuild: <why>", once, and said in the report of what its reading left out when that build
-// is done, on a worker or here; its tab says it is incomplete. One whose first build succeeds
-// says nothing, and a part of format 33 that fails is not read in part: its build fails as any
-// does.
+// A part of an older format, or of 33 with a fillet, whose first build fails (a fillet on an edge
+// its migration kept, which its exact build does not have) is read in part: the failure is left out
+// of it, "after the exact rebuild: <why>", once, and said in the report of what its reading left
+// out when that build is done, on a worker or here; its tab says it is incomplete. One whose first
+// build succeeds says nothing, and a part of today's format that fails is not read in part: its
+// build fails as any does.
 TEST(ImportExport, AMigratedPartThatNoLongerBuildsIsReported) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
-    const QString path = dir.filePath(QStringLiteral("old.hzpart"));
-    writeSquarePart(path, 31, /*filleted=*/true);
+    const QString oldest = dir.filePath(QStringLiteral("old.hzpart"));
+    writeSquarePart(oldest, 31, /*filleted=*/true);
+    const QString last = dir.filePath(QStringLiteral("last.hzpart"));
+    writeSquarePart(last, 33, /*filleted=*/true);
 
-    for (const auto mode : {MainWindow::RebuildMode::Auto, MainWindow::RebuildMode::Never}) {
+    for (const auto& [path, mode] : {std::pair{oldest, MainWindow::RebuildMode::Auto},
+                                     std::pair{oldest, MainWindow::RebuildMode::Never},
+                                     std::pair{last, MainWindow::RebuildMode::Auto}}) {
+        SCOPED_TRACE(path.toStdString());
         SCOPED_TRACE(mode == MainWindow::RebuildMode::Auto ? "built on a worker" : "built here");
         MainWindow w;
         w.setRebuildMode(mode);
@@ -779,9 +784,9 @@ TEST(ImportExport, AMigratedPartThatNoLongerBuildsIsReported) {
     writeSquarePart(builds, 31, /*filleted=*/false);
     const QString later = dir.filePath(QStringLiteral("later.hzpart"));
     writeSquarePart(later, 32, /*filleted=*/false);
-    // A part of format 33, failing as the old one does: not migrated, its failure no loss.
+    // A part of today's format, failing as the old ones do: not migrated, its failure no loss.
     const QString current = dir.filePath(QStringLiteral("current.hzpart"));
-    writeSquarePart(current, 33, /*filleted=*/true);
+    writeSquarePart(current, 34, /*filleted=*/true);
     for (const QString& file : {builds, later, current}) {
         SCOPED_TRACE(file.toStdString());
         MainWindow w;

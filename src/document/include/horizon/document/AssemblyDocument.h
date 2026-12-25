@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "horizon/document/NameAge.h"
 #include "horizon/geometry/MeshData.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Units.h"
@@ -135,10 +136,9 @@ struct MateReference {
     uint64_t componentId = 0;
     topo::TopologyID faceId;  ///< the name of what it refers to, of its kind
     ReferenceKind kind = ReferenceKind::Face;
-    /// Whether it still goes by the name a file of before format 33 has for it, from when a part's
-    /// Booleans were done on facets: read as it is called now once its component is resolved
-    /// (AssemblyMates::readFormerNames). It finds nothing until then.
-    bool formerName = false;
+    /// When that name was given: one of an older file is read as it is called now once its
+    /// component is resolved (AssemblyMates::readFormerNames). It finds nothing until then.
+    NameAge named = NameAge::Now;
 };
 
 /// A mate constraint between two component faces.
@@ -423,9 +423,9 @@ public:
 
     // --- Migrated (stage 3) ---
 
-    /// Read from a file of format 32 or older, when its parts were built from facets, or their
-    /// Booleans done on them: its mates name its parts' faces and edges as those builds named them
-    /// (MateReference::formerName), and are read as the parts are built now when it is opened
+    /// Read from a file of format 33 or older, when its parts were built from facets, or their
+    /// Booleans or blends made on them: its mates name its parts' faces and edges as those builds
+    /// named them (MateReference::named), and are read as the parts are built now when it is opened
     /// (DocumentManager::openAssembly). Not saved.
     bool migrated() const { return m_migrated; }
     void setMigrated(bool migrated) { m_migrated = migrated; }

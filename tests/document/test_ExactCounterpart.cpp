@@ -97,13 +97,23 @@ std::unique_ptr<hz::doc::ExtrudeFeature> cut(double x0, double y0, double x1, do
     return feature;
 }
 
-/// A chamfer of the top rim of the cylinder the first feature of @p part imported: a feature that
-/// works on the part's facets, after which it has no exact part (until stage 6 converts it).
-std::unique_ptr<hz::doc::ChamferFeature> chamfer(const Document& part, double distance = 0.1) {
-    const std::string rim = part.featureTree().feature(0)->featureID() + "/edge:face:0|face:1";
-    return std::make_unique<hz::doc::ChamferFeature>(
-        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(rim)}, distance);
-}
+/// A feature that works on the part's facets, and so leaves it no exact part: it gives them back as
+/// they were, or fails.
+class OnFacets : public hz::doc::Feature {
+public:
+    explicit OnFacets(bool works = true) : m_works(works) {}
+    std::string name() const override { return "On facets"; }
+    std::string featureID() const override { return "on_facets"; }
+    std::unique_ptr<hz::topo::Solid> execute(std::unique_ptr<hz::topo::Solid> input,
+                                             std::string* reason) const override {
+        if (m_works) return input;
+        if (reason) *reason = "it was told to";
+        return nullptr;
+    }
+
+private:
+    bool m_works;
+};
 
 double volumeOf(const hz::topo::Solid& solid) {
     return hz::model::MassPropertiesCalculator::compute(solid).volume;
@@ -501,10 +511,10 @@ TEST(ExactCounterpart, ABooleanAfterItKeepsItAFeatureOnFacetsDropsIt) {
     ASSERT_NE(joined.exactSolid(), nullptr) << joined.exactNote();
     EXPECT_EQ(joined.exactSolid()->shellCount(), 1u);
 
-    // A chamfer works on the facets: no counterpart, by design.
+    // A feature that works on the facets: no counterpart, by design.
     Document onFacets;
     importInto(onFacets, read(hz::step_text::externalStyleCylinder()));
-    onFacets.featureTree().addFeature(chamfer(onFacets));
+    onFacets.featureTree().addFeature(std::make_unique<OnFacets>());
     ASSERT_TRUE(onFacets.rebuildModel()) << onFacets.lastBuildMessage();
     EXPECT_EQ(onFacets.exactSolid(), nullptr);
     EXPECT_FALSE(onFacets.exactMesh());
@@ -759,7 +769,8 @@ TEST(ExactCounterpart, AnUndoAfterAFeatureBringsItBack) {
     ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
     const auto names = faceNames(*part.exactSolid());
 
-    part.undoStack().push(std::make_unique<hz::doc::AddFeatureCommand>(part, chamfer(part)));
+    part.undoStack().push(
+        std::make_unique<hz::doc::AddFeatureCommand>(part, std::make_unique<OnFacets>()));
     ASSERT_TRUE(part.needsBuild());
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     EXPECT_EQ(part.exactSolid(), nullptr);
@@ -808,12 +819,13 @@ TEST(ExactCounterpart, ARebuildWithItsImportsUnchangedReusesIt) {
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     EXPECT_EQ(part.exactSolid(), made);
 
-    part.undoStack().push(std::make_unique<hz::doc::AddFeatureCommand>(part, chamfer(part)));
+    part.undoStack().push(
+        std::make_unique<hz::doc::AddFeatureCommand>(part, std::make_unique<OnFacets>()));
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     EXPECT_EQ(part.exactSolid(), nullptr);
     part.undoStack().undo();
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    EXPECT_EQ(part.exactSolid(), made) << "the one made before the chamfer, not made again";
+    EXPECT_EQ(part.exactSolid(), made) << "the one made before that feature, not made again";
     EXPECT_EQ(part.exactMesh().get(), mesh);
 
     // A worker builds a copy, its imports read again from the part's STEP text. The first such
@@ -974,8 +986,8 @@ TEST(ExactCounterpart, ACancelWhileTheFailedFeaturesPartIsReplayedLeavesNoPart) 
         if (exact) {
             part.featureTree().addFeature(cut(-5, -5, 5, 5, 5.0));  // the whole of it
         } else {
-            part.featureTree().addFeature(chamfer(part));
-            part.featureTree().addFeature(chamfer(part, 50.0));  // wider than it is
+            part.featureTree().addFeature(std::make_unique<OnFacets>());
+            part.featureTree().addFeature(std::make_unique<OnFacets>(false));
         }
         const hz::doc::BuildResult result = part.buildWithDiagnostics(&control);
         ASSERT_EQ(result.failedFeatureIndex, exact ? 1 : 2) << result.failureMessage;
@@ -1064,8 +1076,8 @@ TEST(ExactCounterpart, ALargePartIsMeshedToItsSizeASmallOneToATenth) {
 }
 
 // Ruling 20, as stage 5 has it: every build works on the exact bodies while the part has them, so
-// each copies an import's body as read once. Once the part is in facets (a chamfer), an import
-// after it is not copied, nor one joined to it.
+// each copies an import's body as read once. Once the part is in facets, an import after it is not
+// copied, nor one joined to it.
 TEST(ExactCounterpart, AnImportsBodyIsCopiedOnceByABuildThatWorksOnIt) {
     Document part;
     part.setType(DocumentType::Part);
@@ -1082,7 +1094,7 @@ TEST(ExactCounterpart, AnImportsBodyIsCopiedOnceByABuildThatWorksOnIt) {
     EXPECT_EQ(part.exactSolid()->faceCount(), 3u);
     EXPECT_FALSE(part.needsBuild());
 
-    // After a cut, one more body of the exact part; after a chamfer, one in facets.
+    // After a cut, one more body of the exact part; after a feature on facets, one in facets.
     part.featureTree().addFeature(cut(0, -2, 2, 2, 1.0));
     auto later = std::make_unique<Counting>(read(hz::step_text::cClip(Vec3(10, 0, 0))));
     const Counting* clip = later.get();
@@ -1096,7 +1108,7 @@ TEST(ExactCounterpart, AnImportsBodyIsCopiedOnceByABuildThatWorksOnIt) {
     for (const BodyOperation operation : {BodyOperation::NewBody, BodyOperation::Join}) {
         Document onFacets;
         importInto(onFacets, read(hz::step_text::externalStyleCylinder()));
-        onFacets.featureTree().addFeature(chamfer(onFacets));
+        onFacets.featureTree().addFeature(std::make_unique<OnFacets>());
         auto again = std::make_unique<Counting>(read(hz::step_text::cClip()));
         again->setOperation(operation);
         const Counting* after = again.get();

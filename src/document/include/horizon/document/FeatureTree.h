@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "horizon/document/NameAge.h"
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/math/IdCounter.h"
@@ -84,6 +85,11 @@ struct StoredReference {
     /// Whether only what it lies on is read, the face's plane or the edge's line: any piece of it
     /// serves, all on the one.
     bool anyPiece = false;
+    /// Whether what is made along the edge goes all round it, whichever part of it was chosen: a
+    /// blend's.
+    bool allRound = false;
+    /// When its name was given.
+    NameAge given = NameAge::Now;
 };
 
 /// Abstract base class for parametric modeling features.
@@ -91,6 +97,36 @@ struct StoredReference {
 /// Each feature can produce a solid from an optional input solid.
 /// The FeatureTree replays all features sequentially to rebuild the model.
 class Feature;
+
+/// What has been done to a part that names its faces and edges otherwise than an older build did
+/// (FormerNames).
+struct PartMet {
+    /// A Boolean: one whose tool reached into the box round all of the part, so that done on
+    /// facets it numbered the part's lines and pieces anew, whatever it touched.
+    bool boolean = false;
+    /// A fillet or a chamfer built exactly.
+    bool blend = false;
+    /// A Boolean after such a one.
+    bool booleanAfterBlend = false;
+
+    void take(const PartMet& other) {
+        boolean = boolean || other.boolean;
+        blend = blend || other.blend;
+        booleanAfterBlend = booleanAfterBlend || other.booleanAfterBlend;
+    }
+    /// Whether the pieces of its faces and edges that a name given at @p age may say are numbered
+    /// anew: by a Boolean that was done on facets then.
+    bool piecesAnew(NameAge age) const {
+        return age == NameAge::BeforeBooleans ? boolean : booleanAfterBlend;
+    }
+};
+
+/// A feature a part had when it was read from a file whose names were given by another build
+/// (io::migrateToExact).
+struct FormerFeature {
+    std::string id;      ///< Feature::featureID()
+    bool stood = false;  ///< whether it was built then: it was not suppressed
+};
 
 /// What a feature is built against: the part as it stands before it, and
 /// the features applied before it, in order. Through-all needs the one, a
@@ -233,6 +269,9 @@ public:
     /// `build()` ignores it.
     virtual bool createsNewBody() const { return false; }
 
+    /// Whether it rounds or bevels edges of the part.
+    virtual bool blends() const { return false; }
+
     /// True if this feature consumes the entire current body list and replaces
     /// it (e.g. a Boolean combine, which needs two or more operands). When true,
     /// `buildBodies()` routes the feature through `executeMulti()` instead of the
@@ -312,14 +351,14 @@ public:
         (void)name;
     }
 
-    /// Whether storedReferences() still go by the names a file of before format 33 has for them,
-    /// from when Booleans were done on facets: read as they are called now (FormerNames), or
-    /// dropped and reported, by the first build that gets to the feature. Kept with it until then,
-    /// in a file too. On a Subtract of Combine Bodies, which keeps no name: whether it is one of
-    /// before then, when it took the pieces of a cut body for bodies, so that the build says where
-    /// that made another part.
-    bool formerNames() const { return m_formerNames; }
-    void setFormerNames(bool former) { m_formerNames = former; }
+    /// When the names storedReferences() go by were given. Those of an older file are read as they
+    /// are called now (FormerNames), or dropped and reported, by the first build that gets to the
+    /// feature, and are kept with it until then, in a file too. On a Subtract of Combine Bodies,
+    /// which keeps no name: whether it is one of before exact Booleans, when it took the pieces of
+    /// a cut body for bodies, so that the build says where that made another part.
+    NameAge namesGiven() const { return m_namesGiven; }
+    void setNamesGiven(NameAge given) { m_namesGiven = given; }
+    bool formerNames() const { return m_namesGiven != NameAge::Now; }
 
     /// Whether vector @p name is a point (not a direction).
     static bool isPoint(const std::string& name) {
@@ -370,7 +409,7 @@ private:
     BodyOperation m_operation = BodyOperation::NewBody;
     bool m_suppressed = false;
     model::NamingScheme m_naming = model::NamingScheme::Stable;
-    bool m_formerNames = false;
+    NameAge m_namesGiven = NameAge::Now;
     std::map<std::string, std::string> m_expressions;
     std::string m_expressionError;
 };
@@ -651,8 +690,9 @@ private:
     static math::IdCounter<int> s_nextID;
 };
 
-/// Fillet feature: rounds the given edges (by TopologyID) of the input solid
-/// with a constant radius. Consumes the previous feature's solid.
+/// Fillet feature: rounds the given edges (by TopologyID) of the part, and those that carry on
+/// smoothly from them, with a constant radius. An exact part's are rounded on its true faces
+/// (model::exact::fillet), and it stays exact; a part in facets is rounded in facets.
 class FilletFeature : public Feature {
 public:
     FilletFeature(std::vector<topo::TopologyID> edgeIds, double radius);
@@ -665,14 +705,22 @@ public:
     bool setParameter(const std::string& name, double value) override;
     void restoreFeatureID(const std::string& id) override;
 
+    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
+                                     std::string* reason) const override;
+    /// How the blends of an exact part are cut into facets: as many chords round a whole turn as
+    /// four square edges' blends have, or by the chord tolerance.
+    model::FacetResolution facetResolution() const override;
+
     double radius() const { return m_radius; }
     const std::vector<topo::TopologyID>& edgeIds() const { return m_edgeIds; }
+    bool blends() const override { return true; }
     std::vector<StoredReference> storedReferences() const override;
     void setStoredReference(std::size_t index, std::string name) override;
 
-    /// Chords across each blend arc, the "arcSegments" parameter.  A blend is
-    /// faceted across its arc, so this is what decides how much material the
-    /// fillet actually removes relative to the exact one.
+    /// Chords across a square edge's blend arc, the "arcSegments" parameter. Of an exact part it
+    /// is how finely the blend is shown and handed to what works on facets, and changes nothing of
+    /// its shape. A part in facets has this many across every blend arc, whatever the edge, and
+    /// they decide how much material the fillet removes relative to the exact one.
     /// With a chord tolerance set, this is the count derived from it for the
     /// fillet radius at a square edge; each blend is then cut for the arc it
     /// spans, so a sharper edge's gets more.
@@ -694,8 +742,10 @@ private:
     static math::IdCounter<int> s_nextID;
 };
 
-/// Chamfer feature: bevels the given edges (by TopologyID) of the input solid
-/// by an equal setback distance on both faces. Consumes the previous solid.
+/// Chamfer feature: bevels the given edges (by TopologyID) of the part, and those that carry on
+/// smoothly from them, by an equal setback distance on both faces. An exact part's are bevelled on
+/// its true faces (model::exact::chamfer), and it stays exact; a part in facets is bevelled in
+/// facets.
 class ChamferFeature : public Feature {
 public:
     ChamferFeature(std::vector<topo::TopologyID> edgeIds, double distance);
@@ -708,8 +758,12 @@ public:
     bool setParameter(const std::string& name, double value) override;
     void restoreFeatureID(const std::string& id) override;
 
+    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
+                                     std::string* reason) const override;
+
     double distance() const { return m_distance; }
     const std::vector<topo::TopologyID>& edgeIds() const { return m_edgeIds; }
+    bool blends() const override { return true; }
     std::vector<StoredReference> storedReferences() const override;
     void setStoredReference(std::size_t index, std::string name) override;
 
@@ -1306,8 +1360,8 @@ private:
     static math::IdCounter<int> s_nextID;
 };
 
-/// What a build read of the names of before format 33 that a feature, or a sketch, had kept
-/// (Feature::formerNames, Sketch::formerNames): what a build of a copy gives the document it
+/// What a build read of the names from an older file that a feature, or a sketch, had kept
+/// (Feature::namesGiven, Sketch::namesGiven): what a build of a copy gives the document it
 /// copied.
 struct NamesRead {
     std::string feature;       ///< the feature's id; empty for a sketch
@@ -1336,16 +1390,14 @@ struct BuildResult {
     /// ImportedBodyFeature::exactBody; a primitive, an extrusion, a revolve or
     /// a hole under Stable naming), as a body of its own or joined to, cut
     /// from or shared with the part by the exact Boolean
-    /// (model::exact::combine). Its bodies are gathered as `solid` gathers
-    /// their facets, named as its facets' logical faces and edges are, and
-    /// meshed once for the display. Shared: a later build reuses it while the
-    /// exact part it was made from is as it was (BuildOptions::previous). Null
-    /// when the part has none by design (a feature not built exactly, or one
-    /// that works on facets, such as a fillet).
-    /// One that could not be had (an import not exact, a face that could not
-    /// be meshed or measured, a volume other than its facets') holds no solid
-    /// and says why. Document::exactSolid(), exactMesh() and exactNote() read
-    /// it.
+    /// (model::exact::combine), or blended (model::exact::fillet). Its bodies are gathered as
+    /// `solid` gathers their facets, named as its facets' logical faces and edges are, and meshed
+    /// once for the display. Shared: a later build reuses it while the exact part it was made from
+    /// is as it was (BuildOptions::previous). Null when the part has none by design (a feature not
+    /// built exactly, or one that works on facets, such as a shell). One that could not be had (an
+    /// import not exact, a face that could not be meshed or measured, a volume other than its
+    /// facets') holds no solid and says why. Document::exactSolid(), exactMesh() and exactNote()
+    /// read it.
     std::shared_ptr<const ExactCounterpart> exact;
     int lastSuccessfulFeature = -1;
     std::string failureMessage;
@@ -1357,13 +1409,15 @@ struct BuildResult {
     /// The edges projected into each sketch (Phase 157), drawn again from the
     /// part, by sketch id: each entity keeps the id of the one it replaces.
     std::map<uint64_t, std::vector<std::shared_ptr<draft::DraftEntity>>> projections;
-    /// The names of before format 33 it read, of the features it got to and their sketches, and
-    /// what it could not carry over of them, a line each (referenceNotCarried).
+    /// The names from an older file it read, of the features it got to and their sketches, and
+    /// what it could not carry over of them or means more now, a line each (referenceNotCarried).
     std::vector<NamesRead> names;
     std::vector<std::string> notCarried;
-    /// Whether a Boolean has met the part, so that such names of its own are read as after one
-    /// (FormerNames).
-    bool renumbered = false;
+    /// What has met the part, by which such names of its own are read (FormerNames).
+    PartMet met;
+    /// By the name of a fillet or a chamfer of an exact part (Feature::featureID()), the edges it
+    /// blended beside those it names: they carry on smoothly from them. None for one with none.
+    std::map<std::string, std::vector<std::string>> followed;
     /// How many bodies Combine Bodies would find in an exact part, the pieces of one that a cut has
     /// parted being one; 0 for a part in facets, whose bodies are its shells (BooleanFeature).
     std::size_t bodies = 0;
@@ -1469,11 +1523,23 @@ public:
     /// suppression), which the tree cannot see for itself.
     void markChanged() { ++m_revision; }
 
+    /// The features the part had, in order, when it was read from an older file; none for a part
+    /// not from one. Kept with it for good: a name given then, here, in an assembly or on a sheet,
+    /// goes by what the part was made of then (FormerNames).
+    const std::vector<FormerFeature>& formerFeatures() const { return m_former; }
+    void setFormerFeatures(std::vector<FormerFeature> former) { m_former = std::move(former); }
+    /// Those of them that are not among @p built, by their ids: that stood then before @p keeper,
+    /// for a name of its own; or all, for one that something else keeps, an assembly or a sheet,
+    /// which may have been given before one was suppressed in the file.
+    std::vector<std::string> goneSince(const std::vector<const Feature*>& built,
+                                       const Feature* keeper = nullptr) const;
+
 private:
-    /// Reads the names of before format 33 that feature @p index and its sketches keep, where they
+    /// Reads the names from an older file that feature @p index and its sketches keep, where they
     /// keep any still, as @p part, made of the features @p before it, has them now; into
     /// @p result, and into the feature and the sketches themselves, as a build places a sketch.
-    void readFormerNames(std::size_t index, BuiltPart& part,
+    /// Whether it read the feature's own.
+    bool readFormerNames(std::size_t index, BuiltPart& part,
                          const std::vector<const Feature*>& before, BuildResult& result) const;
     /// Apply the features before @p limit again, for the part as it stood
     /// before a feature that failed. With @p notCut, the part is cut into
@@ -1483,6 +1549,7 @@ private:
     BuiltPart replayUpTo(int limit, BuildControl* control,
                          std::optional<std::pair<int, std::string>>* notCut = nullptr) const;
     std::vector<std::unique_ptr<Feature>> m_features;
+    std::vector<FormerFeature> m_former;
     int m_rollbackIndex = -1;
     uint64_t m_revision = 0;
 };

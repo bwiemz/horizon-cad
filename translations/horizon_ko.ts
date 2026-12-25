@@ -3403,6 +3403,16 @@ begin building your part.</source>
         <translation type="unfinished">롤백됨</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>OK, edges added: %1</source>
+        <translation type="unfinished">정상, 추가된 모서리: %1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>It also takes the edges that run smoothly on from those chosen: %1</source>
+        <translation type="unfinished">선택한 모서리에서 매끄럽게 이어지는 모서리도 포함됩니다: %1</translation>
+    </message>
+    <message>
         <location line="+4"/>
         <source>OK</source>
         <translation type="unfinished">정상</translation>

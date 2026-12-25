@@ -3403,6 +3403,16 @@ begin building your part.</source>
         <translation type="unfinished">已退回</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>OK, edges added: %1</source>
+        <translation type="unfinished">正常，附加的边：%1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>It also takes the edges that run smoothly on from those chosen: %1</source>
+        <translation type="unfinished">还包括与所选边平滑相接的边：%1</translation>
+    </message>
+    <message>
         <location line="+4"/>
         <source>OK</source>
         <translation type="unfinished">正常</translation>

@@ -1,6 +1,7 @@
 #include "horizon/fileio/DrawingDocumentIO.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
 #include <filesystem>
@@ -47,6 +48,9 @@ constexpr int kVersion = 6;
 constexpr int kVersionWithGdt = 5;
 constexpr int kVersionWithCallouts = 4;
 constexpr int kVersionWithoutCallouts = 3;
+/// The key of what a view keeps by names from before, by when they were given.
+constexpr std::array<std::pair<doc::NameAge, const char*>, 2> kFormerNotes{
+    {{doc::NameAge::BeforeBooleans, "former"}, {doc::NameAge::BeforeBlends, "former33"}}};
 constexpr double kHatchSpacing = 3.0;  ///< sheet millimetres between a section's hatch lines
 
 // Each field read by its type, defaulted when missing or of another type: a
@@ -399,14 +403,18 @@ bool DrawingDocumentIO::save(const std::string& path, const DrawingDocumentSpec&
 std::string DrawingDocumentIO::serialise(const std::string& path, const DrawingDocumentSpec& spec) {
     json root;
     root["format"] = "hzdwg";
-    const bool gdt = std::any_of(spec.views.begin(), spec.views.end(), [](const auto& v) {
-        return !v.tolerances.empty() || !v.datums.empty() || !v.former.tolerances.empty() ||
-               !v.former.datums.empty();
+    // Whether any view has some of what @p has looks for, by its names now or from before.
+    const auto anyHas = [&spec](const auto& has) {
+        return std::any_of(spec.views.begin(), spec.views.end(), [&has](const DrawingViewSpec& v) {
+            return has(v) || std::any_of(v.former.begin(), v.former.end(),
+                                         [&has](const auto& notes) { return has(notes.second); });
+        });
+    };
+    const bool gdt = anyHas([](const DrawingViewNotes& notes) {
+        return !notes.tolerances.empty() || !notes.datums.empty();
     });
     const bool callouts =
-        std::any_of(spec.views.begin(), spec.views.end(), [](const DrawingViewSpec& v) {
-            return !v.holeCallouts.empty() || !v.former.holeCallouts.empty();
-        });
+        anyHas([](const DrawingViewNotes& notes) { return !notes.holeCallouts.empty(); });
     const bool auxiliary = std::any_of(spec.views.begin(), spec.views.end(), [](const auto& v) {
         return v.role == model::ViewRole::Auxiliary;
     });
@@ -430,7 +438,7 @@ std::string DrawingDocumentIO::serialise(const std::string& path, const DrawingD
         }
     }
     root["part"] = part;
-    root["partFormat"] = kLastFormatCutInFacets + 1;
+    root["partFormat"] = kLastFormatBlendedInFacets + 1;
     root["gap"] = spec.gap;
     root["scale"] = spec.scale;
     root["units"] = {{"length", std::string(math::symbolOf(spec.lengthUnit))}};
@@ -472,7 +480,11 @@ std::string DrawingDocumentIO::serialise(const std::string& path, const DrawingD
                          {"detailRadius", v.detailRadius},
                          {"centreLines", v.showCentreLines}});
         writeNotes(v, views.back());
-        if (!v.former.empty()) writeNotes(v.former, views.back()["former"]);
+        for (const auto& [age, key] : kFormerNotes) {
+            const auto former = v.former.find(age);
+            if (former == v.former.end() || former->second.empty()) continue;
+            writeNotes(former->second, views.back()[key]);
+        }
     }
     root["views"] = views;
     if (spec.annotations) {
@@ -573,7 +585,10 @@ bool DrawingDocumentIO::readSpec(const std::string& path, DrawingDocumentSpec& o
             if (std::isfinite(w) && w > 0.0) t.width = w;
             if (std::isfinite(h) && h > 0.0) t.height = h;
         }
-        const bool named = number(root, "partFormat", 0.0) > kLastFormatCutInFacets;
+        const double partFormat = number(root, "partFormat", 0.0);
+        const doc::NameAge given = partFormat > kLastFormatBlendedInFacets
+                                       ? doc::NameAge::Now
+                                       : nameAgeOf(static_cast<int>(std::max(partFormat, 0.0)));
         const auto views = root.find("views");
         // Each view is a projection of the whole part: a file asking for
         // thousands made its reading as long as it liked (kMaxViews).
@@ -659,20 +674,31 @@ bool DrawingDocumentIO::readSpec(const std::string& path, DrawingDocumentSpec& o
                                              (*centre)[1].get<double>()};
                     }
                     view.showCentreLines = flag(v, "centreLines", true);
-                    // Sheets of before part format 33 name edges as they were then.
+                    // Sheets of an older part format name edges as they were then.
                     std::string why;
-                    if (!readNotes(v, entry, at,
-                                   named ? static_cast<DrawingViewNotes&>(view) : view.former,
-                                   datumLabels, spec.leftOut, why)) {
+                    DrawingViewNotes notes;
+                    if (!readNotes(v, entry, at, notes, datumLabels, spec.leftOut, why)) {
                         return fail(why);
                     }
-                    if (const auto former = v.find("former");
-                        named && former != v.end() && former->is_object()) {
+                    if (given == doc::NameAge::Now) {
+                        static_cast<DrawingViewNotes&>(view) = std::move(notes);
+                    } else if (!notes.empty()) {
+                        view.former[given] = std::move(notes);
+                    }
+                    for (const auto& [age, key] : kFormerNotes) {
+                        const auto former = v.find(key);
+                        // None is older than the sheet that keeps it.
+                        if (age == given || given == doc::NameAge::BeforeBooleans ||
+                            former == v.end() || !former->is_object()) {
+                            continue;
+                        }
                         std::set<std::string> theirs;  // a letter of theirs may be another's now
-                        if (!readNotes(*former, entry + ", from before", at, view.former, theirs,
+                        DrawingViewNotes older;
+                        if (!readNotes(*former, entry + ", from before", at, older, theirs,
                                        spec.leftOut, why)) {
                             return fail(why);
                         }
+                        if (!older.empty()) view.former[age] = std::move(older);
                     }
                 }
                 spec.views.push_back(view);
@@ -749,8 +775,8 @@ bool DrawingDocumentIO::load(const std::string& path, DrawingDocumentSpec& outSp
         return fail("its part \"" + spec.partPath + "\" did not rebuild" +
                     (why.empty() ? std::string() : ": " + why));
     }
-    readFormerNames(spec, [&partDoc](const std::string& edge) {
-        return doc::readFormerName(partDoc, {doc::StoredReference::Kind::Edge, edge, {}});
+    readFormerNames(spec, [&partDoc](const doc::StoredReference& edge) {
+        return doc::readFormerName(partDoc, edge);
     });
     outSpec = spec;
     const std::vector<HoleNote> holes = holesOf(partDoc);
@@ -805,12 +831,14 @@ void DrawingDocumentIO::readFormerNames(DrawingDocumentSpec& spec, const FormerN
     for (const DrawingViewSpec& v : spec.views) {
         for (const DrawingDatumSpec& d : v.datums) letters.insert(d.label);
     }
-    std::size_t index = 0;
-    for (DrawingViewSpec& v : spec.views) {
-        const std::string view = "view " + std::to_string(++index) + ": ";
+    // What @p v has of @p former, of names given at @p age, by the names they have now.
+    const auto readOf = [&](DrawingViewSpec& v, DrawingViewNotes& former, doc::NameAge age,
+                            const std::string& view) {
         // The name of @p edge now, for one of @p held; empty, and why said, where it has none.
         const auto nowOf = [&](const std::string& edge, const std::string& what, bool room) {
-            const std::optional<doc::FormerNames::Read> now = read(edge);
+            doc::StoredReference kept{doc::StoredReference::Kind::Edge, edge, {}};
+            kept.given = age;
+            const std::optional<doc::FormerNames::Read> now = read(kept);
             std::string why;
             if (!now) {
                 why = "the part does not say what it is now";
@@ -826,9 +854,9 @@ void DrawingDocumentIO::readFormerNames(DrawingDocumentSpec& spec, const FormerN
                 "on " + edge + ", which is not carried over (" + why + "): place it again");
             return std::string();
         };
-        // Each of @p former whose name can be told now, moved to @p to; the others stay.
-        const auto move = [&](auto& former, auto& to, const auto& edgeOf, const auto& whatOf) {
-            std::erase_if(former, [&](auto& note) {
+        // Each of @p from whose name can be told now, moved to @p to; the others stay.
+        const auto move = [&](auto& from, auto& to, const auto& edgeOf, const auto& whatOf) {
+            std::erase_if(from, [&](auto& note) {
                 std::string now = nowOf(edgeOf(note), whatOf(note), to.size() < kMaxPerView);
                 if (now.empty()) return false;
                 to.push_back(note);
@@ -837,16 +865,16 @@ void DrawingDocumentIO::readFormerNames(DrawingDocumentSpec& spec, const FormerN
             });
         };
         const auto edge = [](auto& note) -> std::string& { return note.edge; };
-        move(v.former.dimensions, v.dimensions, edge, [](const DrawingDimensionSpec& d) {
+        move(former.dimensions, v.dimensions, edge, [](const DrawingDimensionSpec& d) {
             return std::string("a ") + dimensionKindName(d.kind);
         });
         move(
-            v.former.holeCallouts, v.holeCallouts,
+            former.holeCallouts, v.holeCallouts,
             [](std::string& callout) -> std::string& { return callout; },
             [](const std::string&) { return std::string("a hole callout"); });
-        move(v.former.tolerances, v.tolerances, edge,
+        move(former.tolerances, v.tolerances, edge,
              [](const DrawingToleranceSpec&) { return std::string("a tolerance frame"); });
-        std::erase_if(v.former.datums, [&](DrawingDatumSpec& d) {
+        std::erase_if(former.datums, [&](DrawingDatumSpec& d) {
             const std::string what = "datum " + d.label;
             if (letters.count(d.label) != 0) {
                 spec.formerLost.emplace_back(view + what,
@@ -859,6 +887,12 @@ void DrawingDocumentIO::readFormerNames(DrawingDocumentSpec& spec, const FormerN
             v.datums.push_back({std::move(now), d.label});
             return true;
         });
+    };
+    std::size_t index = 0;
+    for (DrawingViewSpec& v : spec.views) {
+        const std::string view = "view " + std::to_string(++index) + ": ";
+        for (auto& [age, former] : v.former) readOf(v, former, age, view);
+        std::erase_if(v.former, [](const auto& notes) { return notes.second.empty(); });
     }
 }
 

@@ -828,11 +828,14 @@ TEST(ExactConstruction, APositionalRevolveBuildsAsMasterDid) {
 }
 
 // Decision 1b: a revolve whose exact build fails fails, saying why; master's faceted construction
-// never builds it in its place. A disc that touches the axis turns to a horn, its cusp on the
-// axis, which master faceted and the exact revolve cannot build.
+// never builds it in its place. An arc that touches the axis and ends a hair past that, still on
+// it to the model's resolution, has no exact form; master faceted it.
 TEST(ExactConstruction, AFailedExactRevolveFailsTheFeature) {
+    const double end = kPi + 1e-4;
     auto sketch = std::make_shared<hz::doc::Sketch>();
-    sketch->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(1, 0), 1.0));
+    sketch->addEntity(std::make_shared<hz::draft::DraftArc>(Vec2(1, 0), 1.0, kPi / 2, end));
+    sketch->addEntity(
+        std::make_shared<hz::draft::DraftLine>(Vec2(1 + std::cos(end), std::sin(end)), Vec2(1, 1)));
     std::string masters;
     EXPECT_NE(hz::model::Revolve::execute(sketch->entities(), sketch->plane(), Vec3(),
                                           Vec3(0, 1, 0), 2 * kPi, "x", 32, 0.0, &masters,

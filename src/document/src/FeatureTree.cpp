@@ -30,6 +30,7 @@
 #include "horizon/modeling/ChamferOp.h"
 #include "horizon/modeling/Draft.h"
 #include "horizon/modeling/EdgeProjection.h"
+#include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactBuild.h"
 #include "horizon/modeling/ExactPrimitives.h"
@@ -199,6 +200,14 @@ std::vector<StoredReference> storedList(const std::vector<topo::TopologyID>& ids
     std::vector<StoredReference> references;
     references.reserve(ids.size());
     for (const auto& id : ids) references.push_back({kind, id.tag(), what});
+    return references;
+}
+
+/// The same for the edges a blend goes round.
+std::vector<StoredReference> blendedList(const std::vector<topo::TopologyID>& ids,
+                                         const char* what) {
+    std::vector<StoredReference> references = storedList(ids, StoredReference::Kind::Edge, what);
+    for (StoredReference& reference : references) reference.allRound = true;
     return references;
 }
 
@@ -918,7 +927,7 @@ void FilletFeature::restoreFeatureID(const std::string& id) {
 }
 
 std::vector<StoredReference> FilletFeature::storedReferences() const {
-    return storedList(m_edgeIds, StoredReference::Kind::Edge, "an edge it rounds");
+    return blendedList(m_edgeIds, "an edge it rounds");
 }
 
 void FilletFeature::setStoredReference(std::size_t index, std::string name) {
@@ -967,6 +976,33 @@ std::unique_ptr<topo::Solid> FilletFeature::execute(std::unique_ptr<topo::Solid>
     return std::move(result.solid);
 }
 
+std::optional<bool> FilletFeature::applyExactly(BuiltPart& part, const BuildContext& /*context*/,
+                                                std::string* reason) const {
+    return part.blend(
+        *this, m_edgeIds,
+        [this](const topo::Solid& body, const std::vector<topo::TopologyID>& edges) {
+            std::vector<model::exact::BlendEdge> rounded;
+            rounded.reserve(edges.size());
+            for (const topo::TopologyID& edge : edges) rounded.push_back({edge, m_radius, {}});
+            return model::exact::fillet(body, rounded, m_featureID);
+        },
+        reason);
+}
+
+/// What a face of a fillet is cut into at the most. On facets its fineness was across the blend
+/// alone, up to 1024 there, by the 32 or so along a rim; it is along the edge as well now, and a
+/// tolerance of a hundred-thousandth of a round rim's fillet would ask for over a million.
+constexpr std::size_t kMostFacetsOfABlend = 32768;
+
+model::FacetResolution FilletFeature::facetResolution() const {
+    model::FacetResolution resolution;
+    resolution.segmentsPerTurn = 4 * m_arcSegments;
+    resolution.chordTolerance = m_chordTolerance;
+    resolution.mostFacetsPerFace = kMostFacetsOfABlend;
+    resolution.coarsens = true;
+    return resolution;
+}
+
 // ---------------------------------------------------------------------------
 // ChamferFeature
 // ---------------------------------------------------------------------------
@@ -993,7 +1029,7 @@ void ChamferFeature::restoreFeatureID(const std::string& id) {
 }
 
 std::vector<StoredReference> ChamferFeature::storedReferences() const {
-    return storedList(m_edgeIds, StoredReference::Kind::Edge, "an edge it bevels");
+    return blendedList(m_edgeIds, "an edge it bevels");
 }
 
 void ChamferFeature::setStoredReference(std::size_t index, std::string name) {
@@ -1027,6 +1063,16 @@ std::unique_ptr<topo::Solid> ChamferFeature::execute(std::unique_ptr<topo::Solid
         model::keepEdgeNames(*result.solid, *inputSolid);
     }
     return std::move(result.solid);
+}
+
+std::optional<bool> ChamferFeature::applyExactly(BuiltPart& part, const BuildContext& /*context*/,
+                                                 std::string* reason) const {
+    return part.blend(
+        *this, m_edgeIds,
+        [this](const topo::Solid& body, const std::vector<topo::TopologyID>& edges) {
+            return model::exact::chamfer(body, edges, m_distance, m_distance, m_featureID);
+        },
+        reason);
 }
 
 // ---------------------------------------------------------------------------
@@ -1838,8 +1884,27 @@ Feature* FeatureTree::feature(size_t index) {
     return m_features[index].get();
 }
 
+std::vector<std::string> FeatureTree::goneSince(const std::vector<const Feature*>& built,
+                                                const Feature* keeper) const {
+    std::vector<std::string> gone;
+    const auto end = keeper == nullptr
+                         ? m_former.end()
+                         : std::find_if(m_former.begin(), m_former.end(),
+                                        [id = keeper->featureID()](const FormerFeature& former) {
+                                            return former.id == id;
+                                        });
+    for (auto former = m_former.begin(); former != end; ++former) {
+        const bool isBuilt = std::any_of(
+            built.begin(), built.end(),
+            [&former](const Feature* feature) { return feature->featureID() == former->id; });
+        if ((former->stood || keeper == nullptr) && !isBuilt) gone.push_back(former->id);
+    }
+    return gone;
+}
+
 void FeatureTree::clear() {
     m_features.clear();
+    m_former.clear();
     m_rollbackIndex = -1;
     ++m_revision;
 }
@@ -2006,7 +2071,10 @@ Applied applyFeature(const Feature& feature, BuiltPart& part, std::string* reaso
             executeContained(feature, std::move(input), reason, inFacets(std::move(alone))).faceted,
             reason);
         if (!result) return Applied::Failed;
-        part.become(std::move(result));
+        const bool combines = feature.consumesAllBodies() ||
+                              dynamic_cast<const PatternFeature*>(&feature) != nullptr ||
+                              dynamic_cast<const MirrorFeature*>(&feature) != nullptr;
+        part.become(std::move(result), combines);
         return Applied::Done;
     } catch (const std::exception& e) {
         if (reason) *reason = e.what();
@@ -2790,8 +2858,11 @@ BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
             part = replayUpTo(tried, control, &notCut);
             if (notCut) failedAt(notCut->first, notCut->second);
         }
-        result.renumbered = part.renumbered();
+        result.met = part.met();
         result.bodies = part.bodyCount();
+        for (const auto& [feature, edges] : part.followed()) {
+            if (!edges.empty()) result.followed.emplace(feature, edges);
+        }
         result.solid = part.takeFacets(nullptr);
         if (result.solid && !cancelled()) {
             bool stopped = false;
@@ -2827,7 +2898,7 @@ BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
             result.lastSuccessfulFeature = i;  // nothing to fail
             continue;
         }
-        readFormerNames(static_cast<std::size_t>(i), part, before, result);
+        const bool read = readFormerNames(static_cast<std::size_t>(i), part, before, result);
         std::string reason = feature.expressionError();  // Phase 155
         const bool worked = reason.empty();
         const bool first = part.empty();
@@ -2840,6 +2911,14 @@ BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
             finish();
             return result;
         }
+        // On facets a blend stopped where the edges chosen for it did.
+        if (const auto more = part.followed().find(feature.featureID());
+            read && more != part.followed().end() && !more->second.empty()) {
+            result.notCarried.push_back(ownerName(*this, static_cast<std::size_t>(i)) +
+                                        ": it takes the edges that run smoothly on from those"
+                                        " chosen now, too: " +
+                                        std::to_string(more->second.size()) + " more");
+        }
         before.push_back(&feature);
         result.lastSuccessfulFeature = i;
     }
@@ -2849,7 +2928,7 @@ BuildResult FeatureTree::buildWithDiagnostics(BuildControl* control,
     return result;
 }
 
-void FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
+bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
                                   const std::vector<const Feature*>& before,
                                   BuildResult& result) const {
     Feature& feature = *m_features[index];
@@ -2857,49 +2936,80 @@ void FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
     const auto former = [](const std::shared_ptr<Sketch>& sketch) {
         return sketch && sketch->formerNames();
     };
-    if (!feature.formerNames() && std::none_of(sketches.begin(), sketches.end(), former)) return;
+    if (!feature.formerNames() && std::none_of(sketches.begin(), sketches.end(), former)) {
+        return false;
+    }
     const BuildContext context = part.context();
-    const FormerNames names(part.renumbered(), before);
-    const auto read = [&](const StoredReference& kept) { return names.read(kept, context); };
+    const FormerNames names(part.met(), before, goneSince(before, &feature));
+    const auto read = [&](StoredReference kept) {
+        kept.allRound = kept.allRound && part.exact();  // on facets it rounds the chords chosen
+        FormerNames::Read now = names.read(kept, context);
+        if (!kept.allRound || now.lost != nullptr) return now;
+        // Between facets there was a fold to round where there is none now.
+        if (now.name.find("/seam:") != std::string::npos) {
+            return FormerNames::Read{{}, "it is a line on a face, and no edge"};
+        }
+        std::vector<const topo::Edge*> edges;
+        for (const topo::Solid* body : part.bodies()) {
+            const auto found = model::findEdges(*body, now.name);
+            edges.insert(edges.end(), found.begin(), found.end());
+        }
+        if (!edges.empty() && std::all_of(edges.begin(), edges.end(), [](const topo::Edge* edge) {
+                return model::exact::isSmooth(*edge);
+            })) {
+            return FormerNames::Read{{}, "its faces meet smoothly"};
+        }
+        return now;
+    };
     const std::string owner = ownerName(*this, index);
     // Which piece of a face a name says cannot be told while no Boolean has cut any: one that would
     // is suppressed, and may be back. The names wait for it as they are, and work as they do.
-    const bool mayBeCut =
-        !part.renumbered() &&
+    const bool mayBeBack =
         std::any_of(m_features.begin(), m_features.begin() + static_cast<std::ptrdiff_t>(index),
                     [](const auto& other) { return other->isSuppressed(); });
-    const auto waits = [mayBeCut](const NamesRead& now, const std::vector<StoredReference>& kept) {
-        return mayBeCut && now.references.empty() && !now.face && now.edges.empty() &&
+    const auto waits = [&](const NamesRead& now, NameAge given,
+                           const std::vector<StoredReference>& kept) {
+        return mayBeBack && !names.piecesAnew(given) && now.references.empty() && !now.face &&
+               now.edges.empty() &&
                std::any_of(kept.begin(), kept.end(), [](const StoredReference& reference) {
                    return !reference.anyPiece &&
                           reference.name.find("/piece:") != std::string::npos;
                });
     };
+    // Nor what is of a feature that is not there now: that is found again when it is.
+    const auto hasOfGone = [&names](const std::vector<StoredReference>& kept) {
+        return std::any_of(kept.begin(), kept.end(), [&names](const StoredReference& reference) {
+            return names.isOfGone(reference.name);
+        });
+    };
     for (const auto& sketch : sketches) {
         if (!former(sketch)) continue;
-        NamesRead now = hz::doc::readNames(*sketch, owner, /*used=*/true, read, result.notCarried);
         std::vector<StoredReference> edges;
         for (const auto& entity : sketch->entities()) {
             edges.push_back({StoredReference::Kind::Edge, entity->sourceEdge(), {}, false});
         }
-        if (waits(now, edges)) continue;
+        if (names.isOfGone(sketch->face()) || hasOfGone(edges)) continue;
+        NamesRead now = hz::doc::readNames(*sketch, owner, /*used=*/true, read, result.notCarried);
+        if (waits(now, sketch->namesGiven(), edges)) continue;
         now.applyTo(*sketch);
         result.names.push_back(std::move(now));
     }
-    if (!feature.formerNames()) return;
+    if (!feature.formerNames() || hasOfGone(feature.storedReferences())) return false;
     // Subtract took the first piece of a body for a body, and the others from it.
     if (const auto* combine = dynamic_cast<const BooleanFeature*>(&feature);
         combine != nullptr && combine->booleanType() == model::BooleanType::Subtract &&
-        part.firstBodyInPieces()) {
+        part.firstBodyInPieces() &&
+        (feature.namesGiven() == NameAge::BeforeBooleans || part.met().blend)) {
         result.notCarried.push_back(
             owner +
             ": the pieces a cut left of the first body are one body to it now, and stay; "
             "all but one of them were lost here before");
     }
     NamesRead now = hz::doc::readNames(feature, owner, read, result.notCarried);
-    if (waits(now, feature.storedReferences())) return;
+    if (waits(now, feature.namesGiven(), feature.storedReferences())) return false;
     now.applyTo(feature);
     result.names.push_back(std::move(now));
+    return true;
 }
 
 BuiltPart FeatureTree::replayUpTo(int limit, BuildControl* control,

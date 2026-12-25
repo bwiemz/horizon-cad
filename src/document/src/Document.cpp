@@ -116,7 +116,7 @@ void Document::clear() {
     m_leftOut.clear();
     m_migrated = false;
     m_firstBuildPending = false;
-    m_renumbered = false;
+    m_met = {};
     m_lengthUnit = math::LengthUnit::Millimetre;
 
     m_editedSketch.reset();
@@ -129,6 +129,7 @@ void Document::clear() {
     m_exactKept.reset();
     m_lastBuildMessage.clear();
     m_failedFeatureIndex = -1;
+    m_followed.clear();
     m_built = false;
 }
 
@@ -268,6 +269,11 @@ void Document::applyExpressions() {
     }
 }
 
+std::size_t Document::edgesFollowed(const std::string& feature) const {
+    const auto found = m_followed.find(feature);
+    return found == m_followed.end() ? 0 : found->second.size();
+}
+
 bool Document::applyBuild(BuildResult result) {
     if (result.cancelled) return m_failedFeatureIndex < 0;
     ++m_builds;
@@ -275,9 +281,10 @@ bool Document::applyBuild(BuildResult result) {
     m_bodies = result.bodies;
     m_exact = std::move(result.exact);
     if (m_exact) m_exactKept = m_exact;
-    m_renumbered = result.renumbered;
+    m_met = result.met;
     m_lastBuildMessage = result.failureMessage;
     m_failedFeatureIndex = result.failedFeatureIndex;
+    m_followed = std::move(result.followed);
     m_built = true;
     m_builtRevision = m_featureTree.revision();
     readFormerNames(result);
@@ -306,11 +313,19 @@ bool Document::applyBuild(BuildResult result) {
 
 FormerNames Document::formerNames() const {
     std::vector<const Feature*> features;
+    std::vector<const Feature*> built;
     features.reserve(m_featureTree.featureCount());
+    const int last = m_featureTree.rollbackIndex();
     for (std::size_t i = 0; i < m_featureTree.featureCount(); ++i) {
-        features.push_back(m_featureTree.feature(i));
+        const Feature* feature = m_featureTree.feature(i);
+        features.push_back(feature);
+        const int at = static_cast<int>(i);
+        if (!feature->isSuppressed() && (last < 0 || at <= last) &&
+            (m_failedFeatureIndex < 0 || at < m_failedFeatureIndex)) {
+            built.push_back(feature);
+        }
     }
-    return {m_renumbered, std::move(features)};
+    return {m_met, std::move(features), m_featureTree.goneSince(built)};
 }
 
 void Document::readFormerNames(const BuildResult& result) {
@@ -339,12 +354,21 @@ void Document::readFormerNames(const BuildResult& result) {
     for (std::size_t i = 0; i < m_featureTree.featureCount(); ++i) {
         for (const auto& sketch : m_featureTree.feature(i)->sketches()) used.insert(sketch.get());
     }
-    const auto read = [this](const StoredReference& kept) {
-        return readFormerName(*this, kept).value_or(FormerNames::Read{kept.name, nullptr});
+    bool told = true;
+    const auto read = [this, &told](const StoredReference& kept) {
+        const auto now = readFormerName(*this, kept);
+        told = told && now.has_value();
+        return now.value_or(FormerNames::Read{kept.name, nullptr});
     };
     for (const auto& sketch : m_sketches) {
         if (!sketch->formerNames() || used.count(sketch.get()) != 0) continue;
-        readNames(*sketch, ownerName(*sketch), /*used=*/false, read, m_leftOut).applyTo(*sketch);
+        std::vector<std::string> notCarried;
+        told = true;
+        const NamesRead now =
+            readNames(*sketch, ownerName(*sketch), /*used=*/false, read, notCarried);
+        if (!told) continue;  // it waits for the feature that is not there now
+        now.applyTo(*sketch);
+        m_leftOut.insert(m_leftOut.end(), notCarried.begin(), notCarried.end());
     }
 }
 

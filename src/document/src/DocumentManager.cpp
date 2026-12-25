@@ -123,9 +123,9 @@ std::shared_ptr<AssemblyDocument> DocumentManager::openAssembly(const std::strin
     m_assemblies.push_back(doc);
     m_assembliesByPath[key] = doc;
     watchFile(key);
-    // One of format 32 or older names its parts' faces and edges as they were when Booleans were
-    // done on facets: read as the parts have them now, and what its mates no longer find is said,
-    // never solved on another.
+    // One of an older format names its parts' faces and edges as they were when Booleans or blends
+    // were done on facets: read as the parts have them now, and what its mates no longer find is
+    // said, never solved on another.
     if (doc->migrated()) noteUnresolvedMates(*doc);
     return doc;
 }

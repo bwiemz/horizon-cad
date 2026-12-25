@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -247,6 +249,10 @@ public:
     /// Index of the feature that failed in the last rebuild (-1 = none).
     int failedFeatureIndex() const { return m_failedFeatureIndex; }
 
+    /// How many edges the fillet or chamfer named @p feature (Feature::featureID()) blended beside
+    /// those it was given, in the last build: they carry on smoothly from them. 0 for any other.
+    std::size_t edgesFollowed(const std::string& feature) const;
+
     /// Whether the model has not been built since the feature tree last
     /// changed. A build that failed counts: its partial solid and its failure
     /// stand until the tree changes, rather than being built again.
@@ -304,14 +310,15 @@ public:
 
     // --- Migrated (stage 3) ---
 
-    /// Read from a part of format 32 or older, whose Booleans were done on facets (of 31 or
-    /// older, built from facets altogether), and migrated to format 33's exact build as it was
-    /// read (io::migrateToExact). Its first build applied is its first wholly exact one: one that
-    /// fails (a feature on a reference its migration kept, which the exact build does not have) is
-    /// left out of it (leftOut), "after the exact rebuild: <why>", once, and it is read in part;
-    /// so is each reference the build could not carry over (BuildResult::notCarried). Not saved,
-    /// nor copied with it: a copy, of format 33, is not migrated, and keeps which names are still
-    /// from before (Feature::formerNames).
+    /// Read from a part of an older format whose blends were cut from facets (of 32 or older, with
+    /// its Booleans done on them; of 31 or older, built from them altogether), and migrated to
+    /// today's exact build as it was read (io::migrateToExact). Its first build applied is its
+    /// first wholly exact one: one that fails (a feature on a reference its migration kept, which
+    /// the exact build does not have, or a blend it refuses) is left out of it (leftOut), "after
+    /// the exact rebuild: <why>", once, and it is read in part; so is each reference the build
+    /// could not carry over (BuildResult::notCarried). Not saved, nor copied with it: a copy, of
+    /// today's format, is not migrated, and keeps which names are still from before
+    /// (Feature::namesGiven).
     bool migrated() const { return m_migrated; }
     /// How the line its first exact build's failure is left out with begins (leftOut), the
     /// build's message after it.
@@ -349,7 +356,7 @@ private:
     std::string m_filePath;
     std::vector<std::string> m_leftOut;
     bool m_migrated = false;
-    bool m_renumbered = false;         ///< a Boolean has met it (BuildResult::renumbered)
+    PartMet m_met;                     ///< BuildResult::met
     bool m_firstBuildPending = false;  ///< its first exact build not yet applied
     std::vector<std::shared_ptr<Sketch>> m_sketches;
     std::shared_ptr<Sketch> m_editedSketch;
@@ -360,6 +367,7 @@ private:
     std::shared_ptr<const ExactCounterpart> m_exactKept;  ///< kept: the last one made
     std::string m_lastBuildMessage;
     int m_failedFeatureIndex = -1;
+    std::map<std::string, std::vector<std::string>> m_followed;  ///< BuildResult::followed
     std::uint64_t m_builds = 0;
     std::uint64_t m_serial = 0;
     bool m_built = false;          ///< a build has been applied...
