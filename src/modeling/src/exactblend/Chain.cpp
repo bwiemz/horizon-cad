@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <map>
 #include <numeric>
+#include <set>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -107,6 +109,41 @@ const topo::HalfEdge* carriesOn(const topo::HalfEdge& along) {
     return found;
 }
 
+std::string nearlySmooth(const topo::Solid& part, const std::vector<Chosen>& edges) {
+    // The angles at which two bands that meet are neither one nor cross well enough to be found.
+    constexpr double kNearly = 0.02;
+    constexpr double kDegrees = 57.29577951308232;
+    std::set<std::string> chosen;
+    for (const Chosen& each : edges) chosen.insert(each.edge.tag());
+    for (const topo::Edge& edge : part.edges()) {
+        if (!edge.alive || chosen.count(edge.topoId.tag()) == 0) continue;
+        for (const topo::HalfEdge* along : {edge.halfEdge, edge.halfEdge->twin}) {
+            if (!isExact(*along) || along->origin == along->twin->origin) continue;
+            const auto angle = [](const Vec3& a, const Vec3& b) {
+                return a.dot(b) > 0.0 ? a.cross(b).length() : 1.0;
+            };
+            const Vec3 way = wayOf(*along, true);
+            const Vec3 left = facing(*along, true);
+            const Vec3 right = facing(*along->twin, false);
+            for (const topo::HalfEdge* h = along->next; h != along->twin; h = h->twin->next) {
+                if (!isExact(*h)) continue;
+                const double off =
+                    std::max({angle(way, wayOf(*h, false)), angle(left, facing(*h, false)),
+                              angle(right, facing(*h->twin, true))});
+                if (off <= kSmooth || off > kNearly) continue;
+                std::ostringstream said;
+                said.precision(2);
+                said << "the edge " << nameOf(*h->edge) << " carries on from " << nameOf(edge)
+                     << " but for " << off * kDegrees
+                     << " degrees, which is neither smooth nor a corner: draw them to carry on"
+                        " smoothly";
+                return said.str();
+            }
+        }
+    }
+    return {};
+}
+
 Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges) {
     Gathered gathered;
     std::map<std::size_t, Taken> taken;  // by the edge's place in the part
@@ -122,9 +159,12 @@ Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges) {
     std::vector<Taken> open;
     const auto refuseTwo = [&](const topo::Edge& edge) {
         if (!gathered.problem.empty()) return;
-        gathered.problem = "the edge " + nameOf(edge) +
-                           " is given two sizes, or carries on from one with others: choose"
-                           " only one of the edges that carry on from one another";
+        gathered.problem = "the edge " + nameOf(edge);
+        gathered.problem += edges.size() == 1
+                                ? " carries on round to where the chosen one starts, and the"
+                                  " radius there is not the one at its end"
+                                : " is given two sizes, or carries on from one with others: choose"
+                                  " only one of the edges that carry on from one another";
     };
     // Puts it with those taken; or gives the one that is there already.
     const auto take = [&](Taken one) -> const Taken* {

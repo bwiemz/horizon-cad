@@ -81,6 +81,10 @@ Web webOf(const std::vector<Chain>& chains, const std::vector<Sizes>& sizes,
 /// Finds what costs more to find, once @p web is known to fit; why not in its problem.
 void finish(Web& web, const Making& making);
 
+/// The surface that the face of each piece of @p web is on in its body: one for those that go over
+/// into one another on one.
+std::vector<std::shared_ptr<const geo::Surface>> surfacesOf(const Web& web);
+
 /// The names of a body's blends: `<feature>/fillet/<edge>` or `<feature>/chamfer/<edge>`, with
 /// `/<k>` after it for each piece of an edge along which the size changes one way and then another,
 /// and of a ball's piece `<feature>/blend/corner:<k>`.

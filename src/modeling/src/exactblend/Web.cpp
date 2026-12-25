@@ -25,6 +25,7 @@ namespace {
 
 /// How far a blend is from the edge at least, in tolerances: less is no change.
 constexpr double kLeast = 2.0;
+constexpr const char* kTooLittle = "it would change less of the part than can be told";
 /// Two lines that meet at more than this angle, in radians, do so at one place only, whatever is
 /// this many tolerances from it.
 constexpr double kAngle = 1e-3;
@@ -67,6 +68,20 @@ public:
 private:
     std::vector<std::size_t> m_parent;
 };
+
+/// Which pieces of @p web go over into one another on one surface.
+Together onOneSurface(const Web& web) {
+    Together one(web.pieces.size());
+    std::map<std::pair<std::size_t, std::size_t>, std::size_t> at;
+    for (std::size_t p = 0; p < web.pieces.size(); ++p) {
+        for (const Web::Piece::Tie& tie : web.pieces[p].ties) at[{tie.corner, tie.ending}] = p;
+    }
+    for (std::size_t c = 0; c < web.corners.size(); ++c) {
+        const std::vector<Corner::Ending>& ends = web.corners[c].ends;
+        if (ends.size() == 2 && ends[0].across.empty()) one.join(at[{c, 0}], at[{c, 1}]);
+    }
+    return one;
+}
 
 /// The places of @p web's corners by one count for all: those that a line of no length runs between
 /// are one.
@@ -311,15 +326,17 @@ Web webOf(const std::vector<Chain>& chains, const std::vector<Sizes>& sizes,
                 web.pieces.push_back(pieceOf(one, part, sizes[c], making));
                 const Web::Piece& piece = web.pieces.back();
                 const std::size_t at = web.pieces.size() - 1;
+                if (std::min(sizes[c][0], sizes[c][1]) <= tolerance.linear) {
+                    return std::move(failed(web, at, kTooLittle, false));
+                }
                 if (!piece.band.problem.empty()) {
-                    return std::move(failed(web, at, piece.band.problem, piece.band.largest > 0.0));
+                    return std::move(failed(web, at, piece.band.problem, piece.band.tooLarge));
                 }
                 const Vec3 on =
                     piece.course.curve->evaluate(0.5 * (piece.course.from + piece.course.to));
                 const auto off = geo::signedDistance(*piece.band.surface, on);
                 if (off && std::abs(*off) <= kLeast * tolerance.linear) {
-                    return std::move(failed(
-                        web, at, "it would change less of the part than can be told", false));
+                    return std::move(failed(web, at, kTooLittle, false));
                 }
             }
         }
@@ -575,16 +592,7 @@ private:
 
     /// The blends: one for those that go over into one another on one surface.
     void bands() {
-        Together one(m_web.pieces.size());
-        std::map<std::pair<std::size_t, std::size_t>, std::size_t> at;
-        for (std::size_t p = 0; p < m_web.pieces.size(); ++p) {
-            for (const Web::Piece::Tie& tie : m_web.pieces[p].ties)
-                at[{tie.corner, tie.ending}] = p;
-        }
-        for (std::size_t c = 0; c < m_web.corners.size(); ++c) {
-            const std::vector<Corner::Ending>& ends = m_web.corners[c].ends;
-            if (ends.size() == 2 && ends[0].across.empty()) one.join(at[{c, 0}], at[{c, 1}]);
-        }
+        Together one = onOneSurface(m_web);
         std::map<std::size_t, std::vector<Leg>> legs;
         for (std::size_t p = 0; p < m_web.pieces.size(); ++p) {
             std::vector<Leg>& of = legs[one.firstOf(p)];
@@ -731,6 +739,16 @@ private:
 };
 
 }  // namespace
+
+std::vector<std::shared_ptr<const geo::Surface>> surfacesOf(const Web& web) {
+    Together one = onOneSurface(web);
+    std::vector<std::shared_ptr<const geo::Surface>> surfaces;
+    surfaces.reserve(web.pieces.size());
+    for (std::size_t p = 0; p < web.pieces.size(); ++p) {
+        surfaces.push_back(web.pieces[one.firstOf(p)].band.surface);
+    }
+    return surfaces;
+}
 
 std::unique_ptr<topo::Solid> bodyOf(const Web& web, const Naming& naming,
                                     const math::ModelTolerance& tolerance,

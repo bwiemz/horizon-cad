@@ -192,7 +192,7 @@ void addRandomBlends(const fs::path& work, std::size_t count, nlohmann::json& al
             if (!asked) continue;
             asked->onRight = asked->onLeft;
             exact::BlendResult result = asked->of(*part);
-            const double most = hz::blend_cases::mostOf(result.reason);
+            const double most = hz::blend_cases::fittingOf(result.reason);
             if (most > 0.0) {
                 *asked = hz::blend_cases::scaled(*asked, 0.99 * most / asked->onLeft);
                 result = asked->of(*part);

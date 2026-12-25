@@ -21,6 +21,11 @@ namespace hz::model::exact {
 /// smoothly, and an edge that goes on so goes on smoothly.
 inline constexpr double kSmooth = 1e-6;
 
+/// The unit vector along @p v, however short that is.
+inline math::Vec3 unitOf(const math::Vec3& v) {
+    return v / v.length();
+}
+
 /// The planes square to a straight line, or the half-planes that end at an axis. A place in one of
 /// them is (x, y) along the frame's own x and y, or (distance from the axis, height along it), and
 /// is given in all of them by where the plane is: a distance along the frame's z, or an angle about

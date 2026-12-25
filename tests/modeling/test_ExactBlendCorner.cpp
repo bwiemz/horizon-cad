@@ -299,7 +299,7 @@ TEST(ExactBlendCorner, EveryEdgeOfABodyWithFlatFaces) {
         };
         BlendResult result = roll();
         if (result.outcome != BooleanOutcome::Made) {
-            const double most = mostOf(expectRefused(result));
+            const double most = fittingOf(expectRefused(result));
             ASSERT_GT(most, 0.0) << result.reason;
             EXPECT_LT(most, radius);
             radius = 0.98 * most;

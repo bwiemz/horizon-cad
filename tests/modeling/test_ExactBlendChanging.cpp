@@ -241,9 +241,10 @@ TEST(ExactBlendChanging, WhatCarriesOnHasTheRadiusItEndsWith) {
     ASSERT_NE(made, nullptr);
     EXPECT_EQ(madeIn(*made).size(), 4u);
 
-    // Of one line alone the half-rounds come to the other with two radii.
-    EXPECT_NE(expectRefused(changing(*part, {grows})).find("is given two sizes"),
-              std::string::npos);
+    // Of one line alone all the rest comes back to its start with the radius of its end.
+    EXPECT_NE(
+        expectRefused(changing(*part, {grows})).find("the radius there is not the one at its end"),
+        std::string::npos);
     // And of two that both start small, at opposite ends, each half-round is asked for both.
     const Changing against = from(*part, right, {0, -4, 6}, 2, 1);
     EXPECT_NE(expectRefused(changing(*part, {grows, against})).find("is given two sizes"),
@@ -310,7 +311,7 @@ TEST(ExactBlendChanging, OneThatGetsTooLargeSaysWhatFits) {
     const Vec3 on(20, 10, 10);
     const std::string why = expectRefused(changing(*part, {{on, {{0, 3}, {1, 12}}}}));
     EXPECT_NE(why.find("cannot be rounded by up to 12: "), std::string::npos) << why;
-    const double most = mostOf(why);
+    const double most = fittingOf(why);
     EXPECT_NEAR(most, 10, 0.01);
     const SolidPtr made = expectOne(changing(*part, {{on, {{0, most / 4}, {1, most}}}}));
     EXPECT_NEAR(volumeOf(made), 4000 - 20 * kSquare * most * most * (1 + 0.25 + 0.0625) / 3, 1e-8);

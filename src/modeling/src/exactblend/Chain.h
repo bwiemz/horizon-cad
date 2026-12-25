@@ -75,6 +75,11 @@ const topo::HalfEdge* carriesOn(const topo::HalfEdge& along);
 /// chosen.
 Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges);
 
+/// Where one of @p edges of @p part ends at another that carries on from it but for so little that
+/// it is neither smooth nor a corner, as of an outline drawn in few digits: that, in words. Empty
+/// where none does.
+std::string nearlySmooth(const topo::Solid& part, const std::vector<Chosen>& edges);
+
 /// The chains @p group falls into, each running the way its first edge in the part's order does.
 std::vector<Chain> chainsOf(const Group& group);
 

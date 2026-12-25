@@ -45,7 +45,7 @@ TEST_P(ExactFilletOf, IsTheSectionAllAlong) {
         const hz::topo::Edge& edge = edgeAt(*one.part, one.on);
         BlendResult result = exact::fillet(*one.part, {{edge.topoId, radius}}, "round");
         if (result.outcome != BooleanOutcome::Made) {
-            const double most = mostOf(result.reason);
+            const double most = fittingOf(result.reason);
             ASSERT_GT(most, 0.0) << result.reason;
             EXPECT_LT(most, radius);
             radius = most;
@@ -180,8 +180,7 @@ TEST(ExactFillet, SaysWhatTheRadiusCanBeAtMost) {
     const BlendResult result = rounded(*part, {{{20, 10, 10}, 12}});
     ASSERT_EQ(result.outcome, BooleanOutcome::Refused);
     EXPECT_TRUE(result.bodies.empty());
-    EXPECT_EQ(result.reason.substr(result.reason.find("; ")), "; it can be at most 10")
-        << result.reason;
+    EXPECT_EQ(result.reason.substr(result.reason.find("; ")), "; 10 would fit") << result.reason;
     EXPECT_NE(result.reason.find("cannot be rounded by 12: "), std::string::npos) << result.reason;
     const SolidPtr after = expectOne(rounded(*part, {{{20, 10, 10}, 10}}));
     ASSERT_NE(after, nullptr);

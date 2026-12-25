@@ -814,11 +814,11 @@ inline Asked scaled(Asked asked, double by) {
     return asked;
 }
 
-/// What a refusal says the size can be at most, the first where it says two; 0 where it says none.
-inline double mostOf(const std::string& reason) {
-    const std::string says = "it can be at most ";
-    const auto at = reason.find(says);
-    return at == std::string::npos ? 0.0 : std::strtod(reason.c_str() + at + says.size(), nullptr);
+/// The size a refusal says would fit, the first where it says two; 0 where it says none.
+inline double fittingOf(const std::string& reason) {
+    const auto at = reason.rfind(" would fit");
+    const auto from = at == std::string::npos ? at : reason.rfind("; ", at);
+    return from == std::string::npos ? 0.0 : std::strtod(reason.c_str() + from + 2, nullptr);
 }
 
 }  // namespace hz::blend_cases

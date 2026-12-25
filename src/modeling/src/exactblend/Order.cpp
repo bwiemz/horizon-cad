@@ -1,7 +1,6 @@
 #include "Order.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <utility>
 
@@ -14,14 +13,13 @@ using math::Vec3;
 
 namespace {
 
-/// Where along an edge what is left of it is looked for, from its middle out.
-constexpr std::array<double, 7> kLookAt = {0.5, 0.375, 0.625, 0.25, 0.75, 0.125, 0.875};
 /// A place in order is told from the next by more than this part of the whole (Place).
 constexpr double kCells = 1e6;
 
 /// One of some chains and one of its ends.
 struct ChainEnd {
     std::size_t chain = 0;
+    const Taken* one = nullptr;  ///< the edge there
     Arrival arrival;
 };
 
@@ -29,8 +27,10 @@ std::map<const topo::Vertex*, std::vector<ChainEnd>> endsOf(const std::vector<Ch
     std::map<const topo::Vertex*, std::vector<ChainEnd>> ends;
     for (std::size_t c = 0; c < chains.size(); ++c) {
         if (chains[c].closes) continue;
-        ends[chains[c].start()].push_back({c, {chains[c].edges.front().along, true, nullptr}});
-        ends[chains[c].end()].push_back({c, {chains[c].edges.back().along, false, nullptr}});
+        const Taken& first = chains[c].edges.front();
+        const Taken& last = chains[c].edges.back();
+        ends[chains[c].start()].push_back({c, &first, {first.along, true, nullptr}});
+        ends[chains[c].end()].push_back({c, &last, {last.along, false, nullptr}});
     }
     return ends;
 }
@@ -108,91 +108,93 @@ Passes passesOf(const std::vector<Group>& groups, bool round) {
     return passes;
 }
 
-Again chosenAgain(const std::vector<Taken>& edges, const topo::Solid& after,
-                  const math::ModelTolerance& tolerance) {
-    Again again;
+std::vector<Chosen> chosenOf(const std::vector<Taken>& edges) {
+    std::vector<Chosen> chosen;
+    chosen.reserve(edges.size());
     for (const Taken& one : edges) {
-        const topo::Edge& was = one.edge();
-        const auto at = [&](double part) {
-            return was.curveStart + part * (was.curveEnd - was.curveStart);
-        };
-        const topo::Edge* is = nullptr;
-        double where = 0.0;
-        for (const double part : kLookAt) {
-            const Vec3 place = was.exactCurve->evaluate(at(part));
-            for (const topo::Edge& edge : after.edges()) {
-                if (is != nullptr) break;
-                if (!edge.alive || edge.exactCurve == nullptr) continue;
-                const geo::Curve3& curve = *edge.exactCurve;
-                const double from = std::min(edge.curveStart, edge.curveEnd);
-                const double to = std::max(edge.curveStart, edge.curveEnd);
-                double t = curve.closestParameter(place);
-                if (curve.periodic()) {
-                    t = intoWindow(t, from, curve.range().max - curve.range().min);
-                }
-                if (t < from || t > to ||
-                    curve.evaluate(t).distanceTo(place) >
-                        reachOf(tolerance, edge.tolerance, was.tolerance)) {
-                    continue;
-                }
-                is = &edge;
-                where = t;
-            }
-            if (is == nullptr) continue;
-            const Vec3 now = is->exactCurve->derivatives(where).d1 *
-                             (is->curveEnd < is->curveStart ? -1.0 : 1.0);
-            const Vec3 then = was.exactCurve->derivatives(at(part)).d1 *
-                              (was.curveEnd < was.curveStart ? -1.0 : 1.0);
-            const bool ownWay = one.along == was.halfEdge;
-            const bool turned = (now.dot(then) < 0.0) == ownWay;
-            again.edges.push_back({is->topoId,
-                                   turned ? Sizes{one.size[1], one.size[0]} : one.size,
-                                   {},
-                                   one.name,
-                                   one.followed});
-            break;
-        }
-        if (is == nullptr) {
-            again.problem =
-                "the edge " + nameOf(was) + " is gone once those it goes round are rounded";
+        const bool own = one.along == one.edge().halfEdge;
+        chosen.push_back({one.edge().topoId, own ? one.size : Sizes{one.size[1], one.size[0]},
+                          own ? one.stops : turned(one.stops), one.name, one.followed});
+    }
+    return chosen;
+}
+
+Again chosenAgain(const std::vector<Taken>& edges, const topo::Solid& after) {
+    Again again;
+    std::map<std::string, const topo::Edge*> byName;
+    for (const topo::Edge& edge : after.edges()) {
+        if (edge.alive && edge.exactCurve != nullptr) byName.emplace(edge.topoId.tag(), &edge);
+    }
+    again.edges = chosenOf(edges);
+    for (std::size_t k = 0; k < edges.size(); ++k) {
+        const topo::Edge& was = edges[k].edge();
+        const std::string& name = was.topoId.tag();
+        const std::string piece = name + "/piece:";
+        const auto pieces = byName.lower_bound(piece);
+        const bool inPieces = pieces != byName.end() && pieces->first.rfind(piece, 0) == 0;
+        const auto found = byName.find(name);
+        if (inPieces || found == byName.end()) {
+            again.problem = "the edge " + nameOf(was) + (inPieces ? " is in pieces" : " is gone") +
+                            " once those it goes round are rounded";
             return again;
         }
+        const topo::Edge& is = *found->second;
+        const double middle = 0.5 * (is.curveStart + is.curveEnd);
+        const Vec3 now =
+            is.exactCurve->derivatives(middle).d1 * (is.curveEnd < is.curveStart ? -1.0 : 1.0);
+        const double there = was.exactCurve->closestParameter(is.exactCurve->evaluate(middle));
+        const Vec3 then =
+            was.exactCurve->derivatives(there).d1 * (was.curveEnd < was.curveStart ? -1.0 : 1.0);
+        if (now.dot(then) < 0.0) std::swap(again.edges[k].size[0], again.edges[k].size[1]);
     }
     return again;
 }
 
-std::vector<Vec3> cornersInOrder(const std::vector<Group>& groups,
-                                 const math::BoundingBox& bounds) {
-    std::vector<Vec3> corners;
+std::vector<Cornered> cornersInOrder(const std::vector<Group>& groups,
+                                     const math::BoundingBox& bounds) {
+    std::vector<Cornered> corners;
     for (const Group& group : groups) {
-        for (const auto& [corner, ends] : endsOf(chainsOf(group))) {
-            if (ends.size() > 2) corners.push_back(corner->point);
+        const std::vector<Chain> chains = chainsOf(group);
+        for (const auto& [corner, ends] : endsOf(chains)) {
+            if (ends.size() < 3) continue;
+            Cornered& one = corners.emplace_back();
+            one.at = corner->point;
+            for (const ChainEnd& end : ends) one.edges.insert(end.one->name);
         }
     }
+    // Two in one place come in the order of their edges, for the others are by where they lie.
+    std::sort(corners.begin(), corners.end(),
+              [](const Cornered& a, const Cornered& b) { return a.edges < b.edges; });
     const Vec3 size = bounds.max() - bounds.min();
     std::vector<Place> places;
     places.reserve(corners.size());
-    for (const Vec3& corner : corners) {
-        const Vec3 at = corner - bounds.min();
+    for (const Cornered& corner : corners) {
+        const Vec3 at = corner.at - bounds.min();
         const auto cells = [](double x, double width) {
             return width > 0.0 ? x / width * kCells : 0.0;
         };
         places.push_back({cells(at.x, size.x), cells(at.y, size.y), cells(at.z, size.z)});
     }
-    std::vector<Vec3> ordered;
+    std::vector<Cornered> ordered;
     ordered.reserve(corners.size());
-    for (const std::size_t k : inOrder(places)) ordered.push_back(corners[k]);
+    for (const std::size_t k : inOrder(places)) ordered.push_back(std::move(corners[k]));
     return ordered;
 }
 
-std::map<const topo::Vertex*, std::size_t> numbered(const topo::Solid& part,
-                                                    const std::vector<Vec3>& corners,
+std::map<const topo::Vertex*, std::size_t> numbered(const std::vector<Group>& groups,
+                                                    const std::vector<Cornered>& corners,
                                                     const math::ModelTolerance& tolerance) {
     std::map<const topo::Vertex*, std::size_t> numbers;
-    for (const topo::Vertex& vertex : part.vertices()) {
-        if (!vertex.alive) continue;
-        for (std::size_t k = 0; k < corners.size(); ++k) {
-            if (vertex.point.distanceTo(corners[k]) <= tolerance.linear) numbers[&vertex] = k;
+    if (corners.empty()) return numbers;
+    for (const Group& group : groups) {
+        const std::vector<Chain> chains = chainsOf(group);
+        for (const auto& [corner, ends] : endsOf(chains)) {
+            for (std::size_t k = 0; k < corners.size(); ++k) {
+                if (corner->point.distanceTo(corners[k].at) <= tolerance.linear &&
+                    corners[k].edges.count(ends.front().one->name) != 0) {
+                    numbers[corner] = k;
+                }
+            }
         }
     }
     return numbers;

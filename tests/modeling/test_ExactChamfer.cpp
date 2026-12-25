@@ -60,7 +60,7 @@ TEST_P(ExactChamferOf, IsTheSectionAllAlong) {
         BlendResult result = exact::chamfer(*one.part, {edge.topoId}, away[0], away[1], "bevel");
         if (result.outcome != BooleanOutcome::Made) {
             const std::string reason = expectRefused(result);
-            const double most = mostOf(reason);
+            const double most = fittingOf(reason);
             ASSERT_GT(most, 0.0) << reason;
             EXPECT_LT(most, away[0]);
             const std::size_t second = reason.rfind(" and ");
@@ -306,7 +306,7 @@ TEST(ExactChamfer, RunsOnAtACornerUntilTheOthersCutIt) {
 TEST(ExactChamfer, SaysWhatItCanBeAtMost) {
     const SolidPtr part = box();
     const Vec3 edge(20, 10, 10);
-    EXPECT_EQ(mostOf(expectRefused(bevelled(*part, {edge}, 12, 12))), 10.0);
+    EXPECT_EQ(fittingOf(expectRefused(bevelled(*part, {edge}, 12, 12))), 10.0);
     const SolidPtr after = expectOne(bevelled(*part, {edge}, 10, 10));
     ASSERT_NE(after, nullptr);
     EXPECT_NEAR(measure(*after).volume, 4000 - 20 * 50, 1e-9);
@@ -314,8 +314,7 @@ TEST(ExactChamfer, SaysWhatItCanBeAtMost) {
     const bool topOnLeft = facing(*edgeAt(*part, edge).halfEdge->face).z > 0.5;
     const std::string why =
         expectRefused(bevelled(*part, {edge}, topOnLeft ? 8 : 16, topOnLeft ? 16 : 8));
-    const std::string says =
-        topOnLeft ? "it can be at most 5 and 10" : "it can be at most 10 and 5";
+    const std::string says = topOnLeft ? "5 and 10 would fit" : "10 and 5 would fit";
     EXPECT_NE(why.find(says), std::string::npos) << why;
 }
 

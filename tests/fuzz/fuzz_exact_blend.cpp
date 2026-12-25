@@ -123,7 +123,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         const std::optional<Asked> asked = blend(in, *current);
         if (!asked) return 0;
         BlendResult result = made(*current, *asked, rng);
-        const double most = hz::blend_cases::mostOf(result.reason);
+        const double most = hz::blend_cases::fittingOf(result.reason);
         if (most > 0.0) {
             // Of a radius that changes it is the largest that is said, of a chamfer the left one.
             const double largest =

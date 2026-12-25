@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,10 +18,14 @@
 #include "ExactBlendResults.h"
 #include "ExactBlendWalls.h"
 #include "ExactBooleanResults.h"
+#include "SplineSolids.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Quaternion.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
 
 namespace {
@@ -99,7 +104,7 @@ TEST_P(ExactBlendCrossingOf, IsTheSectionAllAlong) {
                 ? hz::model::exact::fillet(*there, {{edge, size * scale}}, "round")
                 : hz::model::exact::chamfer(*there, {edge}, size * scale, size * scale, "bevel");
         if (result.outcome != BooleanOutcome::Made) {
-            EXPECT_GT(mostOf(result.reason), 0.0) << result.reason;
+            EXPECT_GT(fittingOf(result.reason), 0.0) << result.reason;
             continue;
         }
         const SolidPtr after = expectOne(std::move(result));
@@ -140,14 +145,14 @@ TEST(ExactBlendCrossing, OfEqualRodsIsRefused) {
     }
 }
 
-/// What it can be at most is made, and a little more is not.
-TEST(ExactBlendCrossing, SaysWhatItCanBeAtMost) {
+/// What would fit is made, and a little more is not.
+TEST(ExactBlendCrossing, SaysWhatWouldFit) {
     const Crossing across{8, 5, kPi / 2, false};
     const SolidPtr part = across.part();
     const Vec3 on = across.edge().even(10, 0);
     for (const Blend blend : {Blend::Fillet, Blend::Chamfer}) {
         const std::string why = expectRefused(blended(*part, on, blend, 7));
-        const double most = mostOf(why);
+        const double most = fittingOf(why);
         ASSERT_GT(most, 1.0) << why;
         const SolidPtr after = expectOne(blended(*part, on, blend, most));
         ASSERT_NE(after, nullptr);
@@ -217,7 +222,172 @@ TEST(ExactBlendFitted, GoesOnFromOneThatIsNot) {
     }
 }
 
+// ---- Walls that wave
+
+/// A wall as a B-spline, and the rim of the flat top over it.
+struct Waved {
+    SolidPtr part;
+    double length = 0.0;  ///< of the rim
+    double turns = 0.0;   ///< how far it turns to the left, seen from above, in all
+    Vec3 on;              ///< a place of it
+
+    /// What a blend takes off along it: its section, all along where the middle of that runs.
+    double taken(Blend blend, double size) const {
+        const Sliver sliver = sliverOf(blend, size);
+        return sliver.area * length - sliver.moment * turns;
+    }
+};
+
+Waved waved(std::unique_ptr<hz::topo::Solid> part, const hz::geo::NurbsCurve& base, double height,
+            double turns) {
+    hz::model::nameEdgesLogically(*part);
+    const double middle = 0.5 * (base.tMin() + base.tMax());
+    Waved out{std::move(part), 0.0, turns, base.evaluate(middle) + Vec3(0, 0, height)};
+    const int steps = 40000;  // Simpson's rule
+    const double step = (base.tMax() - base.tMin()) / steps;
+    for (int i = 0; i <= steps; ++i) {
+        const double weight = i == 0 || i == steps ? 1.0 : i % 2 == 1 ? 4.0 : 2.0;
+        out.length += weight * step / 3 * base.derivatives(base.tMin() + i * step).d1.length();
+    }
+    return out;
+}
+
+/// A box @p length long but for one side, which is straight at both its ends and has @p control
+/// points, each off by @p off(k).
+template <typename Off>
+Waved wavedBox(double length, int control, const Off& off) {
+    std::vector<Vec2> points;
+    points.reserve(static_cast<std::size_t>(control));
+    const double spans = control - 3;
+    for (int k = 0; k < control; ++k) {
+        // The mean of three knots, so that a line is run along evenly.
+        double mean = 0.0;
+        for (const int i : {k - 2, k - 1, k}) mean += std::clamp(double(i), 0.0, spans) / 3;
+        points.emplace_back(length * mean / spans, off(k));
+    }
+    const auto side = hz::spline_solids::openCubic(points, 0);
+    const auto line = [](const Vec3& from, const Vec3& to) {
+        return hz::spline_solids::Side{
+            std::make_shared<hz::geo::LineCurve>(from, (to - from).normalized()), 0.0,
+            from.distanceTo(to)};
+    };
+    const Vec3 a(0, 0, 0);
+    const Vec3 b(length, 0, 0);
+    const Vec3 c(length, 20, 0);
+    const Vec3 d(0, 20, 0);
+    auto part = hz::spline_solids::prismOver(
+        {{side, side->tMin(), side->tMax()}, line(b, c), line(c, d), line(d, a)}, 10, "wall");
+    return waved(std::move(part), *side, 10, 0);
+}
+
+void expectTaken(const Waved& wall, Blend blend, double size) {
+    const SolidPtr after = expectOne(blended(*wall.part, wall.on, blend, size));
+    ASSERT_NE(after, nullptr);
+    EXPECT_EQ(after->faceCount(), wall.part->faceCount() + 1);
+    const double before = measure(*wall.part).volume;
+    EXPECT_NEAR(before - measure(*after).volume, wall.taken(blend, size), 1e-9 * before);
+}
+
+/// A ball that goes all round within, its centre nearer the middle than where the edge bends about:
+/// the planes square to the edge go back there as they go on along it.
+TEST(ExactBlendFitted, ABallPastWhereItsEdgeBendsAbout) {
+    for (const double lean : {15.0, 45.0, 60.0}) {
+        const Vec3 way(std::sin(lean * kPi / 180), 0, std::cos(lean * kPi / 180));
+        const SolidPtr part = one(upright("rod", circle({0, 0}, 5), -30, 60),
+                                  rodAlong("knife", {}, way, 80, 120), BooleanType::Subtract);
+        const EdgeRoundRod edge{Wall::rod({}, kUp, 5), Wall::plane({}, way), {-1, -1}, 0, 512};
+        const double before = measure(*part).volume;
+        for (const double radius : {2.5, 4.0, 4.9}) {
+            SCOPED_TRACE(testing::Message() << lean << ' ' << radius);
+            const SolidPtr after = expectOne(rounded(*part, {{Vec3(0, 5, 0), radius}}));
+            ASSERT_NE(after, nullptr);
+            EXPECT_NEAR(before - measure(*after).volume, edge.rounded(radius), 2e-9 * before);
+        }
+    }
+}
+
+/// A knob of 20 with lobes round it: where a step along it is too long to say what is between, it
+/// is halved.
+TEST(ExactBlendFitted, RoundAKnobOfManyLobes) {
+    for (const int lobes : {5, 13, 19, 22}) {
+        std::vector<Vec2> control;
+        for (int i = 0; i < 6 * lobes; ++i) {
+            const double at = 2 * kPi * i / (6 * lobes);
+            const double far = 20 + std::cos(2 * kPi * i / 6);
+            control.emplace_back(far * std::cos(at), far * std::sin(at));
+        }
+        const auto ring = hz::spline_solids::closedCubic(control, 0);
+        const Waved knob =
+            waved(hz::spline_solids::smoothPrism(control, 0, 10, "knob"), *ring, 10, 2 * kPi);
+        for (const Blend blend : {Blend::Fillet, Blend::Chamfer}) {
+            SCOPED_TRACE(testing::Message() << lobes << ' ' << static_cast<int>(blend));
+            expectTaken(knob, blend, 0.25);
+        }
+    }
+}
+
+/// A bump on a wall that is flat else, between any few places of it that are looked at.
+TEST(ExactBlendFitted, ABumpOnAFlatWall) {
+    for (const double high : {0.05, -0.05, 1e-3, -1e-3}) {
+        for (const int at : {27, 41, 64}) {
+            const Waved wall = wavedBox(40, 100, [&](int k) { return k == at ? -high : 0.0; });
+            for (const Blend blend : {Blend::Fillet, Blend::Chamfer}) {
+                SCOPED_TRACE(testing::Message()
+                             << high << ' ' << at << ' ' << static_cast<int>(blend));
+                expectTaken(wall, blend, 0.5);
+            }
+        }
+    }
+}
+
+/// Sixty-four waves: where the blend and the wall meet is found without looking all over both.
+TEST(ExactBlendFitted, AWallOfManyWaves) {
+    const Waved wall = wavedBox(40, 8 * 64 + 1, [](int k) {
+        return k < 8 || k > 8 * 63 ? 0.0 : 0.02 * std::sin(kPi * k / 4);
+    });
+    for (const Blend blend : {Blend::Fillet, Blend::Chamfer}) {
+        SCOPED_TRACE(static_cast<int>(blend));
+        expectTaken(wall, blend, 0.1);
+    }
+    // One that is too large where it waves names one that is not.
+    EXPECT_GT(fittingOf(expectRefused(blended(*wall.part, wall.on, Blend::Fillet, 3))), 0.1);
+}
+
+/// As small as a part can be, with its walls as B-splines.
+TEST(ExactBlendFitted, OfSmallParts) {
+    for (const char* name : {"OvalRimFillet", "OvalFootChamfer", "RodsAt90Chamfer"}) {
+        const BlendCase large = named(name);
+        const SolidPtr part = large.part();
+        const auto edge = large.edges(*part).front();
+        for (const double scale : {1e-3, 3e-5}) {
+            SCOPED_TRACE(testing::Message() << name << ' ' << scale);
+            std::string why;
+            const SolidPtr small = hz::model::Pattern::transformed(*part, Mat4::scale(scale), &why);
+            ASSERT_NE(small, nullptr) << why;
+            const double size = large.size * scale;
+            const SolidPtr after =
+                expectOne(large.blend == Blend::Fillet
+                              ? hz::model::exact::fillet(*small, {{edge, size}}, "round")
+                              : hz::model::exact::chamfer(*small, {edge}, size, size, "bevel"));
+            ASSERT_NE(after, nullptr);
+            EXPECT_NEAR(measure(*after).volume / (scale * scale * scale), large.after,
+                        2e-9 * large.after);
+        }
+    }
+}
+
 // ---- With nothing but B-splines for faces
+
+/// A face that is narrower than half of what lies on it: it goes on past its ends as far as that.
+TEST(ExactBlendFitted, WiderThanAFaceThatIsASpline) {
+    const SolidPtr bar = alongY("bar", {{0, 0}, {10, 0}, {8.268, 1}, {0, 1}}, 5);
+    const Vec3 tip(9.134, 0, 0.5);
+    const double before = measure(*bar).volume;
+    const double taken = before - measure(*expectOne(rounded(*bar, {{tip, 0.9}}))).volume;
+    const SolidPtr after = expectOne(rounded(*asSplines(bar), {{tip, 0.9}}));
+    ASSERT_NE(after, nullptr);
+    EXPECT_NEAR(before - measure(*after).volume, taken, 1e-9 * before);
+}
 
 class ExactBlendOfSplines : public ::testing::TestWithParam<std::string> {};
 

@@ -4,7 +4,6 @@
 // across it.
 
 #include <array>
-#include <functional>
 #include <memory>
 #include <string>
 
@@ -42,10 +41,7 @@ struct Band {
     Line path;            ///< of that ball's centre
     /// Why there is none; empty where there is.
     std::string problem;
-    /// The largest size on the left, of those in the same proportion, that there is one of, where
-    /// there is none of this one and one can be told: a ball's radius, or how far a line is from
-    /// the edge.
-    double largest = 0.0;
+    bool tooLarge = false;  ///< there is none of this size, and may be of a smaller one
 };
 
 /// What is as near an axis as this is on it.
@@ -56,9 +52,5 @@ Line lineAt(const EdgeSection& section, const math::Vec2& place);
 
 /// Whether @p line is on @p face all along, its border included.
 bool staysOn(const FaceDomain& face, const Line& line, const math::ModelTolerance& tolerance);
-
-/// The largest size up to @p size that @p fits, to a billionth of @p size; 0 where none does. What
-/// fits at one size is taken to fit at every smaller one.
-double largestThat(const std::function<bool(double)>& fits, double size);
 
 }  // namespace hz::model::exact

@@ -86,7 +86,7 @@ void tell(Operand& operand, const Touching& touching) {
     if (touching.empty()) return;
     for (FaceDomain& face : operand.faces) {
         for (const auto& [one, other] : touching) {
-            if (face.face->exactSurface.get() == one) face.touches.push_back(other);
+            if (face.face->exactSurface == one) face.touches.push_back(other.get());
         }
     }
 }

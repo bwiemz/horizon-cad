@@ -51,6 +51,10 @@ constexpr double kNearRounding = 1e-10;
 constexpr double kOfTolerance = 1e7;
 /// A surface that folds by less than this part of itself, moved by the ball's radius, is folded.
 constexpr double kFold = 1e-6;
+/// A B-spline is followed past its ends by half of what it has, or by so many times the ball or
+/// flat.
+constexpr double kPastWall = 0.5;
+constexpr double kReach = 8.0;
 /// How far past its two lines a band's surface goes, of what is between them, at most.
 constexpr double kPast = 0.15;
 /// It comes back to itself where it is off itself by less than this part of its length between.
@@ -74,12 +78,31 @@ struct Foot {
 /// One of the edge's two faces, as far as its surface goes.
 class Side {
 public:
-    Side(const topo::Face& face, double size)
+    /// @p size is the part's, or less; @p blend that of what rolls or lies on it.
+    Side(const topo::Face& face, double size, double blend)
         : m_surface(*face.exactSurface),
           m_size(size),
+          m_reach(kReach * blend),
           m_sense(face.reversed ? -1.0 : 1.0),
           m_spline(dynamic_cast<const geo::NurbsSurface*>(&m_surface)),
-          m_ball(dynamic_cast<const geo::Sphere*>(&m_surface)) {}
+          m_ball(dynamic_cast<const geo::Sphere*>(&m_surface)) {
+        if (m_spline == nullptr) return;
+        const auto put = [](Breaks& breaks, const std::vector<double>& knots,
+                            const geo::Interval& range, bool closed) {
+            breaks.range = range;
+            breaks.closed = closed;
+            std::copy_if(knots.begin(), knots.end(), std::back_inserter(breaks.at),
+                         [&](double k) { return k >= range.min && k < range.max; });
+            breaks.at.erase(std::unique(breaks.at.begin(), breaks.at.end()), breaks.at.end());
+        };
+        put(m_breaks[0], m_spline->knotsU(), m_spline->uRange(), m_spline->closedU());
+        put(m_breaks[1], m_spline->knotsV(), m_spline->vRange(), m_spline->closedV());
+    }
+
+    /// How many of its knots there are from one place to the other, at the most either way.
+    std::ptrdiff_t knotsBetween(const Vec2& a, const Vec2& b) const {
+        return std::max(m_breaks[0].between(a.x, b.x), m_breaks[1].between(a.y, b.y));
+    }
 
     /// The foot of @p p, on a B-spline the one that is searched for from @p near.
     std::optional<Foot> foot(const Vec3& p, const Vec2& near) const {
@@ -138,6 +161,25 @@ public:
     }
 
 private:
+    /// The places where a B-spline goes on as another polynomial, one way.
+    struct Breaks {
+        std::vector<double> at;
+        geo::Interval range;
+        bool closed = false;
+
+        std::ptrdiff_t between(double a, double b) const {
+            if (at.empty()) return 0;
+            const double period = range.max - range.min;
+            if (closed) b += period * std::round((a - b) / period);
+            const auto before = [&](double x) {
+                const double turns = closed ? std::floor((x - range.min) / period) : 0.0;
+                return static_cast<std::ptrdiff_t>(turns) * static_cast<std::ptrdiff_t>(at.size()) +
+                       (std::lower_bound(at.begin(), at.end(), x - turns * period) - at.begin());
+            };
+            return std::abs(before(b) - before(a));
+        }
+    };
+
     std::optional<geo::SurfaceDerivatives> derivatives(const Vec2& uv) const {
         if (m_spline != nullptr) return m_spline->continued(uv.x, uv.y);
         return m_surface.derivatives(uv.x, uv.y);
@@ -174,17 +216,18 @@ private:
             if (step <= kRounding * size ||
                 (i > 2 && step >= 0.5 * last && step <= kNearRounding * size)) {
                 foot.at = d.point;
-                foot.out = d.du.cross(d.dv).normalized() * m_sense;
+                foot.out = unitOf(d.du.cross(d.dv)) * m_sense;
                 return true;
             }
             last = step;
             foot.uv = foot.uv + by;
-            const auto isFar = [](const geo::Interval& range, bool closed, double x) {
-                const double past = 0.5 * (range.max - range.min);
+            const auto isFar = [](const geo::Interval& range, bool closed, double x, double rate,
+                                  double reach) {
+                const double past = std::max(kPastWall * (range.max - range.min), reach / rate);
                 return !closed && (x < range.min - past || x > range.max + past);
             };
-            if (isFar(u, m_spline->closedU(), foot.uv.x) ||
-                isFar(v, m_spline->closedV(), foot.uv.y)) {
+            if (isFar(u, m_spline->closedU(), foot.uv.x, d.du.length(), m_reach) ||
+                isFar(v, m_spline->closedV(), foot.uv.y, d.dv.length(), m_reach)) {
                 return false;
             }
         }
@@ -193,9 +236,11 @@ private:
 
     const geo::Surface& m_surface;
     double m_size;  // of the part, at the least
+    double m_reach;
     double m_sense;
     const geo::NurbsSurface* m_spline;
     const geo::Sphere* m_ball;
+    std::array<Breaks, 2> m_breaks;
 };
 
 /// The x with a.x = r[0], b.x = r[1] and c.x = r[2], where det is a.(b x c).
@@ -240,7 +285,8 @@ struct Slice {
     double t = 0.0;
     std::array<double, kParts> value = {}, slope = {};
     std::array<Vec3, 2> out;  ///< of the material, where the lines are
-    std::array<Vec2, 2> uv;
+    std::array<Vec2, 2> uv;   ///< of the feet, where the search from it begins
+    std::array<Vec2, 2> on;   ///< of the lines
 
     void put(std::size_t from, const Vec3& at, const Vec3& by) {
         value[from] = at.x, value[from + 1] = at.y, value[from + 2] = at.z;
@@ -312,9 +358,9 @@ public:
         : m_along(along),
           m_part(part),
           m_large(kOfTolerance * tolerance.linear),
-          m_side{Side(*along.face, m_large), Side(*along.twin->face, m_large)},
-          m_wall{walls[0] ? Side(*walls[0], m_large) : m_side[0],
-                 walls[1] ? Side(*walls[1], m_large) : m_side[1]},
+          m_side{Side(*along.face, m_large, size[0]), Side(*along.twin->face, m_large, size[1])},
+          m_wall{walls[0] ? Side(*walls[0], m_large, size[0]) : m_side[0],
+                 walls[1] ? Side(*walls[1], m_large, size[1]) : m_side[1]},
           m_others{walls[0] != nullptr, walls[1] != nullptr},
           m_size(size),
           m_round(round),
@@ -337,31 +383,26 @@ public:
                      isPlane(*along.face) && isPlane(*along.twin->face);
     }
 
-    /// Whether there is one, as far as the nodes along the edge tell.
-    bool walks() {
-        return walk() && std::all_of(m_nodes.begin(), m_nodes.end(),
-                                     [&](const Node& node) { return sliceOf(node).has_value(); });
-    }
-
     Band band() {
         Band band;
-        if (!walk() || !extend() || !fit()) {
+        if (!walk()) {
             band.problem = m_problem;
+            band.tooLarge = m_tooLarge;
             return band;
         }
+        extend();
         lay(band);
         return band;
     }
 
-    /// Whether smaller ones may do.
-    bool tooLarge() const { return m_tooLarge; }
-
 private:
-    /// A place of the path, or of the edge where nothing rolls.
+    /// A place of the path, or of the edge where nothing rolls, and the band there.
     struct Node {
         double t = 0.0;
         Even even;
+        Slice slice;
     };
+    using Spans = std::vector<Quintic>;
 
     bool fail(std::string why, bool tooLarge) {
         m_problem = std::move(why);
@@ -565,50 +606,119 @@ private:
 
     /// Whether the path goes on from @p before to @p after in one short bend.
     static bool goesOn(const Even& before, const Even& after) {
-        const Vec3 way = (after.at - before.at).normalized();
+        const Vec3 way = unitOf(after.at - before.at);
         const double least = std::cos(kTurn);
         return way.dot(before.along) > least && way.dot(after.along) > least &&
                before.along.dot(after.along) > least;
     }
 
-    /// The nodes along the edge.
+    std::optional<Node> nodeOf(double t, const Even& even) const {
+        const std::optional<Slice> slice = m_round ? roundAt(t, even, 1.0) : flatAt(t, even, 1.0);
+        return slice ? std::optional<Node>(Node{t, even, *slice}) : std::nullopt;
+    }
+
+    /// The nodes along the edge, and the spans from each to the next.
     bool walk() {
         const geo::Curve3& curve = *m_along.edge->exactCurve;
         const double sense = m_run < 0.0 ? -1.0 : 1.0;
-        const auto nodeAt = [&](double f) {
+        const auto evenAt = [&](double f) {
             const double t = m_from + f * m_run;
             const geo::CurveDerivatives d = curve.derivatives(t);
-            return grownAt(t, d.point, d.d1.normalized() * sense);
+            return grownAt(t, d.point, unitOf(d.d1) * sense);
         };
-        const std::optional<Even> first = nodeAt(0.0);
+        const std::optional<Even> first = evenAt(0.0);
         if (!first) return false;
-        m_nodes.push_back({0.0, *first});
+        const std::optional<Node> start = nodeOf(0.0, *first);
+        if (!start) return noneThere();
+        m_nodes.push_back(*start);
+        m_start = 0;
         double f = 0.0;
         double step = 1.0 / kSteps;
         for (int halved = 0; f < 1.0;) {
             stopIfCancelled();
             const double next = 1.0 - f <= 1.5 * step ? 1.0 : f + step;
-            const Node& node = m_nodes.back();
-            const std::optional<Even> even = nodeAt(next);
-            if (!even) return false;
-            if (goesOn(node.even, *even)) {
-                m_nodes.push_back({node.t + even->at.distanceTo(node.even.at), *even});
+            std::optional<Even> even = evenAt(next);
+            if (!even) return m_tooLarge && onItsOwn(evenAt);
+            if (m_closed && next == 1.0) {
+                if (even->at.distanceTo(first->at) > kShare * m_tolerance.linear ||
+                    even->along.cross(first->along).length() > kAngle) {
+                    return fail("it has a corner where it closes", false);
+                }
+                even = first;
+            }
+            if (goOnTo(*even)) {
                 f = next;
                 if (halved > 0) --halved, step *= 2.0;
+            } else if (!m_problem.empty()) {
+                return false;
             } else if (++halved <= kHalvings && m_nodes.size() < kMost) {
                 step *= 0.5;
             } else {
-                return noneThere();
+                return onItsOwn(evenAt);
             }
         }
-        if (!m_closed) return true;
-        Even& last = m_nodes.back().even;
-        if (last.at.distanceTo(first->at) > kShare * m_tolerance.linear ||
-            last.along.cross(first->along).length() > kAngle) {
-            return fail("it has a corner where it closes", false);
-        }
-        last = *first;
+        m_end = m_nodes.size() - 1;
         return true;
+    }
+
+    /// Adds a node, and what is from the last one to it.
+    bool goOnTo(const Even& even) {
+        const Node& last = m_nodes.back();
+        const std::optional<Node> next = nodeOf(last.t + even.at.distanceTo(last.even.at), even);
+        std::optional<Spans> spans = next ? spansOf(last, *next) : std::nullopt;
+        if (!spans) return false;
+        m_nodes.push_back(*next);
+        m_spans.push_back(std::move(*spans));
+        return true;
+    }
+
+    /// The nodes along the ball's own path from the edge's one end to its other. Where the edge
+    /// bends closer than the ball's centre is to it, that goes back as the plane square to the edge
+    /// goes on: nothing is wrong with the path.
+    template <typename EvenAt>
+    bool onItsOwn(const EvenAt& evenAt) {
+        noneThere();
+        if (!m_round || m_part.changes()) return false;
+        m_nodes.erase(m_nodes.begin() + 1, m_nodes.end());
+        m_spans.clear();
+        const Even first = m_nodes.front().even;
+        const std::optional<Even> end = m_closed ? first : evenAt(1.0);
+        if (!end) return false;
+        m_problem.clear();
+        const double size = std::abs(first.off);
+        const double most = 2.0 * Measured(m_along).length() + kReach * size;
+        double step = size;
+        for (int halved = 0; m_nodes.size() < kMost;) {
+            stopIfCancelled();
+            const Node& last = m_nodes.back();
+            if (last.t > most) break;
+            const Vec3 home = end->at - last.even.at;
+            const bool ends =
+                home.length() <= 1.5 * step && home.dot(last.even.along) > 0.5 * home.length();
+            const std::optional<Even> even = ends ? end : onwards(last.even, step);
+            if (even && goOnTo(*even)) {
+                if (ends) {
+                    m_end = m_nodes.size() - 1;
+                    return true;
+                }
+                if (halved > 0) --halved, step *= 2.0;
+            } else if (!m_problem.empty()) {
+                return false;
+            } else if (++halved <= kHalvings) {
+                step *= 0.5;
+            } else {
+                break;
+            }
+        }
+        return noneThere();
+    }
+
+    /// The place on the path @p by on from @p last, or back where that is under nothing.
+    std::optional<Even> onwards(const Even& last, double by) const {
+        const Vec3 guess = last.at + last.along * by;
+        std::optional<Even> even = evenIn(guess, last.along, guess, last);
+        if (even && !isRound(*even, even->off)) even.reset();
+        return even;
     }
 
     // ---- Past the ends
@@ -628,7 +738,7 @@ private:
             const auto leaves = [](const topo::HalfEdge& h) {
                 const topo::Edge& edge = *h.edge;
                 const double t = edge.halfEdge == &h ? edge.curveStart : edge.curveEnd;
-                return edge.exactCurve->derivatives(t).d1.normalized();
+                return unitOf(edge.exactCurve->derivatives(t).d1);
             };
             const Vec3 way = leaves(*on);
             for (const topo::HalfEdge* h = in.next; h != in.twin; h = h->twin->next) {
@@ -660,16 +770,15 @@ private:
         double step = 0.0;
         int halved = 0;
         std::vector<Node> nodes;
+        std::vector<Spans> spans;  ///< to each from the one before, or from each to that
 
         bool isDone() const { return !(done < all); }
     };
 
     /// The nodes past the edge's ends, as far as there are any: at both together, so that where it
     /// comes round to itself neither has it all.
-    bool extend() {
-        m_start = 0;
-        m_end = m_nodes.size() - 1;
-        if (m_closed) return true;
+    void extend() {
+        if (m_closed) return;
         std::array<Past, 2> past;
         for (Past& each : past) {
             each.atStart = &each == past.data();
@@ -681,11 +790,14 @@ private:
                 past[1].isDone() || (!past[0].isDone() && share(past[0]) <= share(past[1]));
             stepOn(past[first ? 0 : 1], past[first ? 1 : 0].nodes);
         }
-        m_start = past[0].nodes.size();
-        m_end += past[0].nodes.size();
-        m_nodes.insert(m_nodes.begin(), past[0].nodes.rbegin(), past[0].nodes.rend());
-        m_nodes.insert(m_nodes.end(), past[1].nodes.begin(), past[1].nodes.end());
-        return true;
+        const Past& before = past[0];
+        const Past& after = past[1];
+        m_start = before.nodes.size();
+        m_end += before.nodes.size();
+        m_nodes.insert(m_nodes.begin(), before.nodes.rbegin(), before.nodes.rend());
+        m_nodes.insert(m_nodes.end(), after.nodes.begin(), after.nodes.end());
+        m_spans.insert(m_spans.begin(), before.spans.rbegin(), before.spans.rend());
+        m_spans.insert(m_spans.end(), after.spans.begin(), after.spans.end());
     }
 
     /// Whether the band at @p node, which goes on from where @p already is, comes back to that.
@@ -708,24 +820,26 @@ private:
 
     /// Takes the band one step on past an end, or halves the step; it is done there where the faces
     /// do not go on, or not so: what it ends at may be nearer. @p other is what is past the other.
-    void stepOn(Past& past, const std::vector<Node>& other) const {
+    void stepOn(Past& past, const std::vector<Node>& other) {
         const Node& last = !past.nodes.empty() ? past.nodes.back()
                            : past.atStart      ? m_nodes.front()
                                                : m_nodes.back();
         const double sense = past.atStart ? -1.0 : 1.0;
         const double by = std::min(past.step, past.all - past.done);
-        const Vec3 guess = last.even.at + last.even.along * (sense * by);
-        const std::optional<Even> even = evenIn(guess, last.even.along, guess, last.even);
-        const Node next =
-            even ? Node{last.t + sense * even->at.distanceTo(last.even.at), *even} : last;
-        const bool good = even && isRound(*even, even->off) &&
-                          (past.atStart ? goesOn(*even, last.even) : goesOn(last.even, *even)) &&
-                          !comesBack(next, m_nodes) && !comesBack(next, past.nodes) &&
-                          !comesBack(next, other);
-        if (good && past.nodes.size() < kMost) {
+        const std::optional<Even> even = onwards(last.even, sense * by);
+        const std::optional<Node> next =
+            even ? nodeOf(last.t + sense * even->at.distanceTo(last.even.at), *even) : std::nullopt;
+        std::optional<Spans> spans;
+        if (next && !comesBack(*next, m_nodes) && !comesBack(*next, past.nodes) &&
+            !comesBack(*next, other)) {
+            spans = past.atStart ? spansOf(*next, last) : spansOf(last, *next);
+            m_problem.clear();
+        }
+        if (spans && past.nodes.size() < kMost) {
             past.done += by;
-            past.nodes.push_back(next);
-        } else if (!good && ++past.halved <= kHalvings / 2) {
+            past.nodes.push_back(*next);
+            past.spans.push_back(std::move(*spans));
+        } else if (!spans && ++past.halved <= kHalvings / 2) {
             past.step *= 0.5;
         } else {
             past.all = past.done;
@@ -734,12 +848,10 @@ private:
 
     // ---- Slices
 
-    /// The plane across at @p t, between the nodes @p k and @p k + 1: square to the cubic through
+    /// The plane across at @p t, between the nodes @p a and @p b: square to the cubic through
     /// those. At a node the path is on it, so what goes on along the path does so smoothly there,
     /// though the cubic's own second derivative jumps.
-    Cut cutAt(std::size_t k, double t) const {
-        const Node& a = m_nodes[k];
-        const Node& b = m_nodes[k + 1];
+    static Cut cutAt(const Node& a, const Node& b, double t) {
         const double h = b.t - a.t;
         const double f = (t - a.t) / h;
         const double g = 1.0 - f;
@@ -754,15 +866,12 @@ private:
                 two * ((6.0 * f - 2.0) / h)};
     }
 
-    std::optional<Slice> sliceOf(const Node& node) const {
-        return m_round ? roundAt(node.t, node.even, 1.0) : flatAt(node.t, node.even, 1.0);
-    }
-
-    std::optional<Slice> sliceAt(std::size_t k, double t, const std::array<Vec2, 2>& near) const {
-        const Cut cut = cutAt(k, t);
-        Even from = m_nodes[k].even;
+    std::optional<Slice> sliceAt(const Node& a, const Node& b, double t,
+                                 const std::array<Vec2, 2>& near) const {
+        const Cut cut = cutAt(a, b, t);
+        Even from = a.even;
         for (const std::size_t i : {0u, 1u}) from.foot[i].uv = near[i];
-        const std::optional<Even> even = evenIn(cut.at, cut.way.normalized(), cut.at, from);
+        const std::optional<Even> even = evenIn(cut.at, unitOf(cut.way), cut.at, from);
         if (!even) return std::nullopt;
         const double speed =
             (cut.way.lengthSquared() - cut.turns.dot(even->at - cut.at)) / cut.way.dot(even->along);
@@ -782,7 +891,7 @@ private:
                 m_side[i].moved(even.foot[i], even.off, centreBy - out * out.dot(centreBy));
             if (!moved) return std::nullopt;
             slice.out[i] = out;
-            slice.uv[i] = even.foot[i].uv;
+            slice.uv[i] = slice.on[i] = even.foot[i].uv;
             // Straight from the centre, so that it is as far from it as it should be.
             arm[i] = out * -even.off;
             armBy[i] = moved->out * -even.off - out * offBy;
@@ -790,7 +899,7 @@ private:
         }
         slice.put(Slice::kCentre, even.at, centreBy);
         // In the plane of the round.
-        const Vec3 between = slice.out[0].cross(slice.out[1]).normalized();
+        const Vec3 between = unitOf(slice.out[0].cross(slice.out[1]));
         const Vec3 across = between * (between.dot(even.along) < 0.0 ? -1.0 : 1.0);
         if (!runsOn(arm, armBy, across, across.dot(centreBy))) return std::nullopt;
         // The weight is the cosine of half of what the round turns.
@@ -852,6 +961,7 @@ private:
             at[i] = found->at;
             slice.out[i] = found->out;
             slice.uv[i] = foot[i]->uv;
+            slice.on[i] = found->uv;
             const Vec3 arm = at[i] - on;
             const Vec3 by = solved(found->out, even.along, arm,
                                    {0.0, even.along.dot(onBy) - alongBy.dot(arm), arm.dot(onBy)},
@@ -861,7 +971,7 @@ private:
         }
         // Each line is on the flat's side of the other's face, and the flat leaves each face to
         // that side.
-        const Vec3 across = (at[1] - at[0]).normalized();
+        const Vec3 across = unitOf(at[1] - at[0]);
         for (const std::size_t i : {0u, 1u}) {
             const std::optional<Foot> other = m_wall[i].foot(at[1 - i], near[i]);
             if (!other || !(other->off * side > 0.0) ||
@@ -904,85 +1014,67 @@ private:
                 last = by;
                 at += step;
             }
-            way = (at - on).normalized();
+            way = unitOf(at - on);
         }
         return foot;
     }
 
     // ---- The fit
 
-    bool fit() {
-        // The nodes of the edge itself, and past its ends those up to the first that has none.
-        std::vector<Slice> at;
-        for (std::size_t k = m_start; k < m_nodes.size(); ++k) {
-            const std::optional<Slice> slice = sliceOf(m_nodes[k]);
-            if (!slice) {
-                if (k <= m_end) return noneThere();
-                break;
-            }
-            at.push_back(*slice);
-        }
-        std::vector<Slice> before;
-        while (before.size() < m_start) {
-            const std::optional<Slice> slice = sliceOf(m_nodes[m_start - before.size() - 1]);
-            if (!slice) break;
-            before.push_back(*slice);
-        }
-        const std::size_t least = m_start - before.size();  // the node of the first of them
-        at.insert(at.begin(), before.rbegin(), before.rend());
-        if (m_closed) {
-            const double t = at.back().t;
-            at.back() = at.front();
-            at.back().t = t;
-        }
-        m_middle = at[m_start - least];
-        if (m_straight) {
-            m_ends = {at.front(), at.back()};
-            return true;
-        }
-        std::vector<std::vector<Quintic>> spans(at.size() - 1);  // from each to the next
-        const auto over = [&](std::size_t i) {
-            return fitted(least + i, at[i], at[i + 1], spans[i]);
-        };
-        for (std::size_t i = m_start - least; i < m_end - least; ++i) {
-            if (!over(i)) {
-                if (m_problem.empty()) return noneThere();
-                return false;
-            }
-        }
-        // Past the ends as far as it can be.
-        std::size_t first = m_start - least;
-        while (first > 0 && over(first - 1)) --first;
-        std::size_t last = m_end - least;
-        while (last + 1 < at.size() && over(last)) ++last;
-        m_problem.clear();
-        for (std::size_t i = first; i < last; ++i) {
-            m_spans.insert(m_spans.end(), spans[i].begin(), spans[i].end());
-        }
-        return true;
+    /// What is between two nodes, in halves where one span is not enough. Nothing where the path
+    /// does not go on so from one to the other, or not to a place that is looked at between them.
+    std::optional<Spans> spansOf(const Node& a, const Node& b) {
+        if (!goesOn(a.even, b.even)) return std::nullopt;
+        Spans spans;
+        if (m_straight) return spans;
+        const std::optional<Slice> middle = sliceAt(a, b, 0.5 * (a.t + b.t), a.slice.uv);
+        if (!middle || !fitted(a, b, {&a.slice, &*middle, &b.slice}, spans, 0)) return std::nullopt;
+        return spans;
     }
 
-    /// Fits what is between two slices, in halves where one span is not enough.
-    bool fitted(std::size_t k, const Slice& a, const Slice& b, std::vector<Quintic>& spans) {
-        const std::optional<Slice> middle = sliceAt(k, 0.5 * (a.t + b.t), a.uv);
-        return middle && fitted(k, a, *middle, b, spans, 0);
-    }
-
-    bool fitted(std::size_t k, const Slice& a, const Slice& m, const Slice& b,
-                std::vector<Quintic>& spans, int depth) {
+    /// Fits what is from the first of three slices to the last.
+    bool fitted(const Node& a, const Node& b, const std::array<const Slice*, 3>& at, Spans& spans,
+                int depth) {
         stopIfCancelled();
-        const std::optional<Slice> one = sliceAt(k, 0.5 * (a.t + m.t), a.uv);
-        const std::optional<Slice> two = sliceAt(k, 0.5 * (m.t + b.t), m.uv);
+        const auto [from, m, to] = at;
+        const std::optional<Slice> one = sliceAt(a, b, 0.5 * (from->t + m->t), from->uv);
+        const std::optional<Slice> two = sliceAt(a, b, 0.5 * (m->t + to->t), m->uv);
         if (!one || !two) return false;
-        const Quintic span(a, m, b);
-        if (isOn(span, *one) && isOn(span, *two)) {
+        const Quintic span(*from, *m, *to);
+        bool good = isOn(span, *one) && isOn(span, *two);
+        const std::array<const Slice*, 5> all = {from, &*one, m, &*two, to};
+        for (std::size_t i = 0; good && i + 1 < all.size(); ++i) {
+            const std::optional<bool> is = isOnBetween(a, b, span, *all[i], *all[i + 1], 0);
+            if (!is) return false;
+            good = *is;
+        }
+        if (good) {
             spans.push_back(span);
             return true;
         }
         if (depth == kHalvings || spans.size() >= kMost) {
-            return fail("its blend is too rough to be fitted", false);
+            return fail("its blend is too rough to be fitted", true);
         }
-        return fitted(k, a, *one, m, spans, depth + 1) && fitted(k, m, *two, b, spans, depth + 1);
+        return fitted(a, b, {from, &*one, m}, spans, depth + 1) &&
+               fitted(a, b, {m, &*two, to}, spans, depth + 1);
+    }
+
+    /// Whether @p span is right between two slices wherever a wall has more than one knot from one
+    /// place looked at to the next: what is between those may be anything. Nothing where a place
+    /// is not found.
+    std::optional<bool> isOnBetween(const Node& a, const Node& b, const Quintic& span,
+                                    const Slice& from, const Slice& to, int depth) const {
+        std::ptrdiff_t knots = 0;
+        for (const std::size_t i : {0u, 1u}) {
+            knots = std::max({knots, m_side[i].knotsBetween(from.uv[i], to.uv[i]),
+                              m_wall[i].knotsBetween(from.on[i], to.on[i])});
+        }
+        if (knots <= 1 || depth == kHalvings) return true;
+        const std::optional<Slice> middle = sliceAt(a, b, 0.5 * (from.t + to.t), from.uv);
+        if (!middle) return std::nullopt;
+        if (!isOn(span, *middle)) return false;
+        const std::optional<bool> one = isOnBetween(a, b, span, from, *middle, depth + 1);
+        return one && *one ? isOnBetween(a, b, span, *middle, to, depth + 1) : one;
     }
 
     /// Whether @p span is what @p slice, of a place between its ends, says.
@@ -1014,22 +1106,30 @@ private:
 
     /// The B-spline points of all spans, each of which goes on smoothly in the next.
     std::vector<Parts> points() const {
-        if (m_straight) return {m_ends[0].value, m_ends[1].value};
-        std::vector<Parts> all = {m_spans.front().point.front()};
-        for (const Quintic& span : m_spans) {
-            all.insert(all.end(), span.point.begin() + 1, span.point.end() - 1);
+        if (m_straight) return {m_nodes.front().slice.value, m_nodes.back().slice.value};
+        std::vector<Parts> all = {m_spans.front().front().point.front()};
+        for (const Spans& spans : m_spans) {
+            for (const Quintic& span : spans) {
+                all.insert(all.end(), span.point.begin() + 1, span.point.end() - 1);
+            }
         }
-        all.push_back(m_spans.back().point.back());
+        all.push_back(m_spans.back().back().point.back());
         return all;
     }
 
     std::vector<double> knots() const {
-        if (m_straight) return {m_ends[0].t, m_ends[0].t, m_ends[1].t, m_ends[1].t};
-        std::vector<double> knots(6, m_spans.front().from);
-        for (std::size_t i = 1; i < m_spans.size(); ++i) {
-            knots.insert(knots.end(), 4, m_spans[i].from);
+        const double from = m_nodes.front().t;
+        const double to = m_nodes.back().t;
+        if (m_straight) return {from, from, to, to};
+        std::vector<double> knots(6, from);
+        for (const Spans& spans : m_spans) {
+            for (const Quintic& span : spans) {
+                if (&spans != &m_spans.front() || &span != &spans.front()) {
+                    knots.insert(knots.end(), 4, span.from);
+                }
+            }
         }
-        knots.insert(knots.end(), 6, m_spans.back().to);
+        knots.insert(knots.end(), 6, to);
         return knots;
     }
 
@@ -1042,9 +1142,10 @@ private:
             for (const Parts& each : all) places.push_back(placeIn(each, part));
             Line made;
             if (m_straight) {
-                const Vec3 by = (places[1] - places[0]) / (m_ends[1].t - m_ends[0].t);
-                made.curve = std::make_shared<geo::LineCurve>(places[0] - by * m_ends[0].t,
-                                                              by.normalized(), by.length());
+                const double from = m_nodes.front().t;
+                const Vec3 by = (places[1] - places[0]) / (m_nodes.back().t - from);
+                made.curve = std::make_shared<geo::LineCurve>(places[0] - by * from, unitOf(by),
+                                                              by.length());
             } else {
                 made.curve = std::make_shared<geo::NurbsCurve>(
                     std::move(places), std::vector<double>(all.size(), 1.0), along, degree());
@@ -1060,9 +1161,10 @@ private:
         band.rolled = m_round;
         if (m_round) band.path = line(Slice::kCentre);
         band.surface = m_round ? roundOver(all, along) : flatOver(all, along);
-        const Vec3 normal = m_nodes[m_start].even.along.cross(placeIn(m_middle.value, 3) -
-                                                              placeIn(m_middle.value, 0));
-        const Vec3 out = m_middle.out[0] + m_middle.out[1];
+        const Node& start = m_nodes[m_start];
+        const Vec3 normal =
+            start.even.along.cross(placeIn(start.slice.value, 3) - placeIn(start.slice.value, 0));
+        const Vec3 out = start.slice.out[0] + start.slice.out[1];
         band.facesEdge = (normal.dot(out) > 0.0) == m_convex;
     }
 
@@ -1136,39 +1238,22 @@ private:
 
     std::vector<Node> m_nodes;
     std::size_t m_start = 0, m_end = 0;  // the nodes at the edge's own ends
-    std::vector<Quintic> m_spans;
-    std::array<Slice, 2> m_ends;  // instead of them where it is straight
-    Slice m_middle;
+    std::vector<Spans> m_spans;          // from each node to the next; of none where it is straight
     std::string m_problem;
     bool m_tooLarge = false;
 };
-
-Band bandOf(const topo::HalfEdge& along, const Part& part, const std::array<double, 2>& size,
-            bool round, const math::ModelTolerance& tolerance,
-            const std::array<const topo::Face*, 2>& walls = {}) {
-    Canal canal(along, part, size, round, tolerance, walls);
-    Band band = canal.band();
-    if (band.problem.empty() || !canal.tooLarge()) return band;
-    band.largest = largestThat(
-        [&](double left) {
-            return Canal(along, part, {left, size[1] * (left / size[0])}, round, tolerance, walls)
-                .walks();
-        },
-        size[0]);
-    return band;
-}
 
 }  // namespace
 
 Band rollAnywhere(const topo::HalfEdge& along, double radius, const math::ModelTolerance& tolerance,
                   const Part& part) {
-    return bandOf(along, part, {radius, radius}, true, tolerance);
+    return Canal(along, part, {radius, radius}, true, tolerance).band();
 }
 
 Band strikeAnywhere(const topo::HalfEdge& along, const std::array<double, 2>& away,
                     const math::ModelTolerance& tolerance, const Part& part,
                     const std::array<const topo::Face*, 2>& walls) {
-    return bandOf(along, part, away, false, tolerance, walls);
+    return Canal(along, part, away, false, tolerance, walls).band();
 }
 
 }  // namespace hz::model::exact

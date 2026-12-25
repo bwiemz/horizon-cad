@@ -74,7 +74,7 @@ TEST_P(ExactBlendAlongOf, IsTheSectionAllAlong) {
         if (result.outcome != BooleanOutcome::Made) {
             const std::string why = expectRefused(result);
             // Two are said left first. In the same proportion, so that the less of them does.
-            double left = mostOf(why);
+            double left = fittingOf(why);
             ASSERT_GT(left, 0.0) << why;
             if (level != wall) {
                 const std::size_t second = why.rfind(" and ");
@@ -186,7 +186,7 @@ TEST(ExactBlendAlong, OfARimOverRoundedCorners) {
     }
     for (const Vec3& chosen : {on, Vec3(20, 0, 5)}) {
         const std::string why = expectRefused(rounded(*part, {{chosen, 5}}));
-        EXPECT_EQ(mostOf(why), 4.0) << why;
+        EXPECT_EQ(fittingOf(why), 4.0) << why;
         EXPECT_NE(why.find("which carries on from one that is chosen"), std::string::npos) << why;
     }
 }
@@ -241,7 +241,7 @@ TEST_P(ExactBlendLeaning, GoesOverEachCorner) {
                 BlendResult result = blended();
                 if (result.outcome != BooleanOutcome::Made) {
                     const std::string why = expectRefused(result);
-                    const double most = mostOf(why);
+                    const double most = fittingOf(why);
                     ASSERT_GT(most, 0.3) << why;
                     EXPECT_LT(most, size) << why;
                     size = most;
@@ -296,7 +296,7 @@ TEST(ExactBlendAlong, DoesNotRunIntoItself) {
     const SolidPtr part = upright("bone", outline, 0, 6);
     const std::string why = expectRefused(rounded(*part, {{{0, 2, 6}, 3}}));
     EXPECT_NE(why.find("it would run into itself on bone/cap_top"), std::string::npos) << why;
-    EXPECT_EQ(mostOf(why), 1.999) << why;
+    EXPECT_EQ(fittingOf(why), 1.999) << why;
     const SolidPtr after = expectOne(rounded(*part, {{{0, 2, 6}, 1.999}}));
     ASSERT_NE(after, nullptr);
     EXPECT_EQ(after->faceCount(), part->faceCount() + 8);
@@ -308,7 +308,7 @@ TEST(ExactBlendAlong, DoesNotFoldOntoItself) {
     for (const Vec3& on : {Vec3(6, -4, 6), Vec3(16, 0, 6)}) {
         const std::string why = expectRefused(rounded(*part, {{on, 4}}));
         EXPECT_NE(why.find("it would run into itself on slot/cap_top"), std::string::npos) << why;
-        EXPECT_EQ(mostOf(why), 3.999) << why;
+        EXPECT_EQ(fittingOf(why), 3.999) << why;
         const SolidPtr after = expectOne(rounded(*part, {{on, 3.999}}));
         ASSERT_NE(after, nullptr);
         EXPECT_EQ(after->faceCount(), part->faceCount() + 4);

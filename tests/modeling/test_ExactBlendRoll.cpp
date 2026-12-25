@@ -96,8 +96,19 @@ void expectRolls(const exact::Band& rolled, const hz::topo::Edge& edge, double r
     EXPECT_GT((on - centre).length(), radius);
 }
 
-/// Four balls on each of 250 parts of @p kind: each rolls as it must, or names a smaller one that
-/// does and is the largest.
+/// The largest size up to @p size that @p fits, to a billionth of @p size; 0 where none does. What
+/// fits at one size is taken to fit at every smaller one.
+double largestThat(const std::function<bool(double)>& fits, double size) {
+    double least = 0.0;
+    double most = size;
+    for (int i = 0; i < 30; ++i) {
+        const double middle = 0.5 * (least + most);
+        (fits(middle) ? least : most) = middle;
+    }
+    return least;
+}
+
+/// Four balls on each of 250 parts of @p kind: each rolls as it must, or a smaller one does.
 void rollThousand(unsigned seed, const std::function<Sample(Random&)>& kind, int mostTooLarge) {
     Random random(seed);
     int tooLarge = 0;
@@ -114,11 +125,13 @@ void rollThousand(unsigned seed, const std::function<Sample(Random&)>& kind, int
             if (!rolled.problem.empty()) {
                 ++tooLarge;
                 EXPECT_EQ(rolled.problem, "no ball that large rolls along it on both its faces");
-                ASSERT_GT(rolled.largest, 0.0);
-                ASSERT_LT(rolled.largest, radius);
-                const double more = rolled.largest + 2e-9 * radius;
-                EXPECT_FALSE(exact::roll(*edge.halfEdge, more, tolerance).problem.empty());
-                radius = rolled.largest;
+                EXPECT_TRUE(rolled.tooLarge);
+                radius = largestThat(
+                    [&](double r) {
+                        return exact::roll(*edge.halfEdge, r, tolerance).problem.empty();
+                    },
+                    radius);
+                ASSERT_GT(radius, 0.0);
                 rolled = exact::roll(*edge.halfEdge, radius, tolerance);
                 ASSERT_TRUE(rolled.problem.empty()) << rolled.problem;
             }
@@ -193,7 +206,7 @@ TEST(ExactBlendRoll, ABallWiderThanAFaceTouchesBesideIt) {
     EXPECT_FALSE(staysOnBoth(edge, 10.001, tolerance));
     EXPECT_TRUE(exact::roll(*edge.halfEdge, 12, tolerance).problem.empty());
     const double largest =
-        exact::largestThat([&](double r) { return staysOnBoth(edge, r, tolerance); }, 12);
+        largestThat([&](double r) { return staysOnBoth(edge, r, tolerance); }, 12);
     EXPECT_NEAR(largest, 10, 2e-5);
 }
 
@@ -211,10 +224,13 @@ TEST(ExactBlendRoll, ABallOverAHoleBesideTheEdge) {
 TEST(ExactBlendRoll, ABallRounderThanWhatItRollsIn) {
     const auto largestAt = [](const std::string& name, const Vec3& on, double radius) {
         const SolidPtr part = named(name).part();
-        const exact::Band rolled =
-            exact::roll(*edgeAt(*part, on).halfEdge, radius, hz::topo::exactTolerance(*part));
+        const ModelTolerance tolerance = hz::topo::exactTolerance(*part);
+        const hz::topo::HalfEdge& along = *edgeAt(*part, on).halfEdge;
+        const exact::Band rolled = exact::roll(along, radius, tolerance);
         EXPECT_EQ(rolled.problem, "no ball that large rolls along it on both its faces");
-        return rolled.largest;
+        EXPECT_TRUE(rolled.tooLarge);
+        return largestThat(
+            [&](double r) { return exact::roll(along, r, tolerance).problem.empty(); }, radius);
     };
     // A rod's rim and a blind hole's floor, 5 round: a ball of 5 has its centre on the axis.
     EXPECT_NEAR(largestAt("RodDomeFillet", {-5, 0, 10}, 5.5), 5, 1e-5);

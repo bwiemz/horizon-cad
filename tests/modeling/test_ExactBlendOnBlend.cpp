@@ -123,7 +123,7 @@ TEST(ExactBlendOnBlend, ThirteenSteps) {
 TEST(ExactBlendOnBlend, ARimLargerThanTheCornerItGoesOver) {
     const SolidPtr part = with(box(), Blend::Fillet, {20, 20, 5}, 1);
     const std::string why = expectRefused(rounded(*part, {{{10, 20, 10}, 3}}));
-    EXPECT_NEAR(mostOf(why), 1, 1e-6) << why;
+    EXPECT_NEAR(fittingOf(why), 1, 1e-6) << why;
     EXPECT_NE(why.find("carries on"), std::string::npos) << why;
     for (const double radius : {1.0, 0.999, 0.5}) {
         const SolidPtr after = expectOne(rounded(*part, {{{10, 20, 10}, radius}}));

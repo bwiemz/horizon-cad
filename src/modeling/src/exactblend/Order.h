@@ -4,10 +4,10 @@
 
 #include <cstddef>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
-#include "../exactboolean/Operand.h"
 #include "Chain.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/ModelTolerance.h"
@@ -26,23 +26,31 @@ struct Passes {
 /// to the other. Everything else is as early as that lets it.
 Passes passesOf(const std::vector<Group>& groups, bool round);
 
-/// @p edges of @p before, as they are to be chosen on @p after, which is what is left of that:
-/// each is the edge there that lies where it did. Named after what they were.
+/// @p edges as they are to be chosen on the part they are of.
+std::vector<Chosen> chosenOf(const std::vector<Taken>& edges);
+
+/// @p edges as they are to be chosen on @p after, which is what the passes before leave of the part
+/// they are of: each is what is left of it there, by its name. Named after what they were.
 struct Again {
     std::vector<Chosen> edges;
     std::string problem;
 };
-Again chosenAgain(const std::vector<Taken>& edges, const topo::Solid& after,
-                  const math::ModelTolerance& tolerance);
+Again chosenAgain(const std::vector<Taken>& edges, const topo::Solid& after);
 
-/// The corners of @p part at which three or more ends of @p groups meet, in their order: by where
-/// they lie in @p bounds, along x, then y, then z.
-std::vector<math::Vec3> cornersInOrder(const std::vector<Group>& groups,
-                                       const math::BoundingBox& bounds);
+/// A corner at which three or more blends end, by where it is and by what they are named after: a
+/// part may have two in one place.
+struct Cornered {
+    math::Vec3 at;
+    std::set<std::string> edges;
+};
 
-/// The numbers of those of @p part's corners that are where one of @p corners is.
-std::map<const topo::Vertex*, std::size_t> numbered(const topo::Solid& part,
-                                                    const std::vector<math::Vec3>& corners,
+/// Those of @p groups in their order: by where they lie in @p bounds, along x, then y, then z.
+std::vector<Cornered> cornersInOrder(const std::vector<Group>& groups,
+                                     const math::BoundingBox& bounds);
+
+/// Which of @p corners each of those is that @p groups end at.
+std::map<const topo::Vertex*, std::size_t> numbered(const std::vector<Group>& groups,
+                                                    const std::vector<Cornered>& corners,
                                                     const math::ModelTolerance& tolerance);
 
 }  // namespace hz::model::exact

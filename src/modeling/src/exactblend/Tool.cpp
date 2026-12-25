@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <utility>
@@ -42,16 +43,8 @@ constexpr int kPlaces = 48;
 constexpr double kOffAPlane = 0.05;
 /// A face this many times as wide as the resolution can be told well from none.
 constexpr double kNarrow = 100.0;
-/// The digits of a length in what is said to a person: a radius a hair too large is told from the
-/// largest there can be.
-constexpr int kDigits = 10;
-
-std::string lengthSaid(double length) {
-    std::ostringstream out;
-    out.precision(kDigits);
-    out << length;
-    return out.str();
-}
+/// What is wrong with a blend that takes away all there is between it and another.
+constexpr const char* kIntoAnother = " would run into the blend of another edge";
 
 /// How the blends that end at a corner end there.
 enum class Meets {
@@ -78,7 +71,7 @@ public:
             std::vector<Chain> own;
             own.reserve(together.size());
             for (const std::size_t c : together) own.push_back(chains[c]);
-            alone.push_back(made(own, corners, tools.problem));
+            alone.push_back(made(own, corners, tools));
             if (!tools.problem.empty()) return tools;
         }
         // Each with one it touches, for two that do not are no one body; and those two by two, so
@@ -93,17 +86,26 @@ public:
                                  [&](const Alone& each) { return touch(alone[i], each); });
                 if (other != alone.end()) {
                     join(alone[i], std::move(*other), tools.problem);
-                    if (!tools.problem.empty()) return tools;
+                    if (!tools.problem.empty()) {
+                        tools.tooLarge = TooLarge{largestOf(chains), std::nullopt};
+                        return tools;
+                    }
                     joined = true;
                 }
                 left.push_back(std::move(alone[i]));
             }
             alone = std::move(left);
         }
+        const std::map<std::string, std::size_t> chainOf = named(chains);
         tools.all.reserve(alone.size());
         for (Alone& each : alone) {
-            tools.all.push_back({std::move(each.body), each.convex, std::move(each.names),
-                                 std::move(each.touching)});
+            tools.problem = overlapIn(*each.body, chains, chainOf);
+            if (!tools.problem.empty()) {
+                tools.tooLarge = TooLarge{largestOf(chains), std::nullopt};
+                return tools;
+            }
+            tools.all.push_back({std::move(each.body), largestOf(chains), each.convex,
+                                 std::move(each.names), std::move(each.touching)});
         }
         return tools;
     }
@@ -118,6 +120,55 @@ private:
         std::vector<const topo::Vertex*> corners = {};  ///< where it runs on into others
         Touching touching = {};
     };
+
+    /// The largest of the sizes of @p chains.
+    static Sizes largestOf(const std::vector<Chain>& chains) {
+        Sizes largest = chains.front().edges.front().size;
+        for (const Chain& chain : chains) {
+            const Sizes& size = chain.edges.front().size;
+            if (std::max(size[0], size[1]) > std::max(largest[0], largest[1])) largest = size;
+        }
+        return largest;
+    }
+
+    /// Which of @p chains the blend of each name is of.
+    std::map<std::string, std::size_t> named(const std::vector<Chain>& chains) const {
+        std::map<std::string, std::size_t> names;
+        for (std::size_t c = 0; c < chains.size(); ++c) {
+            for (const Taken& one : chains[c].edges) names.emplace(m_naming.blend(one), c);
+        }
+        return names;
+    }
+
+    /// What is wrong with @p body, of the blends of @p chains, where two of them touch that have no
+    /// corner in common: what was between them is gone. Empty where there are none.
+    static std::string overlapIn(const topo::Solid& body, const std::vector<Chain>& chains,
+                                 const std::map<std::string, std::size_t>& chainOf) {
+        const auto of = [&](const topo::Face& face) {
+            const std::string& name = face.topoId.tag();
+            auto found = chainOf.find(name);
+            // Or a piece of one along which the size changes one way and then another.
+            const std::size_t last = name.find_last_not_of("0123456789");
+            if (found == chainOf.end() && last != std::string::npos && name[last] == '/') {
+                found = chainOf.find(name.substr(0, last));
+            }
+            return found == chainOf.end() ? chains.size() : found->second;
+        };
+        for (const topo::Edge& edge : body.edges()) {
+            if (!edge.alive) continue;
+            const topo::Face& face = *edge.halfEdge->face;
+            const std::size_t a = of(face);
+            const std::size_t b = of(*edge.halfEdge->twin->face);
+            if (a == b || a == chains.size() || b == chains.size()) continue;
+            const auto endsAt = [&](const topo::Vertex* corner) {
+                return corner == chains[b].start() || corner == chains[b].end();
+            };
+            if (!endsAt(chains[a].start()) && !endsAt(chains[a].end())) {
+                return face.topoId.tag() + kIntoAnother;
+            }
+        }
+        return {};
+    }
 
     /// How the blends of @p chains meet at each of the corners they end at. Why they cannot, where
     /// they cannot.
@@ -230,7 +281,8 @@ private:
     }
 
     Alone made(const std::vector<Chain>& chains,
-               const std::map<const topo::Vertex*, Meets>& corners, std::string& problem) const {
+               const std::map<const topo::Vertex*, Meets>& corners, Tools& tools) const {
+        std::string& problem = tools.problem;
         Alone alone;
         alone.edge = nameOf(chains.front().edges.front().edge());
         const auto runsOn = [&corners](const topo::Vertex& corner) {
@@ -255,7 +307,8 @@ private:
         Web web = webOf(chains, sizes, runsOn, m_making);
         if (web.problem.empty()) finish(web, m_making);
         if (!web.problem.empty()) {
-            problem = why({chains, sizes, runsOn}, web);
+            tools.tooLarge = tooLarge({chains, sizes, runsOn}, web);
+            problem = cannot(web.pieces[web.at].one, web.problem);
             return alone;
         }
         for (std::size_t c = 0; c < web.corners.size(); ++c) {
@@ -269,12 +322,14 @@ private:
                 return alone;
             }
         }
-        for (const Web::Piece& piece : web.pieces) {
+        const auto surfaces = surfacesOf(web);
+        for (std::size_t p = 0; p < web.pieces.size(); ++p) {
+            const Web::Piece& piece = web.pieces[p];
             for (const std::size_t i : {0u, 1u}) {
                 const topo::HalfEdge& along = *piece.one.along;
-                const geo::Surface* on = (i == 0 ? along : *along.twin).face->exactSurface.get();
+                const auto& on = (i == 0 ? along : *along.twin).face->exactSurface;
                 if (piece.band.touches[i].curve && staysOff(piece.band, *on)) {
-                    alone.touching.emplace_back(piece.band.surface.get(), on);
+                    alone.touching.emplace_back(surfaces[p], on);
                 }
             }
         }
@@ -292,14 +347,22 @@ private:
                     };
                     const topo::Face* face = beside(arrivals[1 - e]);
                     if (face != beside(arrivals[e]) && passes(band, *face->exactSurface)) {
-                        alone.touching.emplace_back(band.surface.get(), face->exactSurface.get());
+                        alone.touching.emplace_back(band.surface, face->exactSurface);
                     }
                 }
             }
         }
         alone.convex = web.pieces.front().band.convex;
         alone.body = bodyOf(web, m_naming, m_making.tolerance, alone.names, problem);
-        if (alone.body == nullptr) problem = whyUnsound({chains, sizes, runsOn}, problem);
+        if (alone.body == nullptr) {
+            const Taken& largest = largestIn(chains);
+            tools.tooLarge = TooLarge{largest.size,
+                                      atMost({chains, sizes, runsOn}, largest.size, UpTo::AllOfIt)};
+            problem = tools.tooLarge->smaller
+                          ? cannot(largest, "its blend would run into itself")
+                          : std::string("the ") + (m_making.round ? "fillet" : "chamfer") +
+                                " of the edge " + alone.edge + " is not a sound body: " + problem;
+        }
         return alone;
     }
 
@@ -433,23 +496,21 @@ private:
         return "the edge " + nameOf(one.edge()) +
                (one.followed ? ", which carries on from one that is chosen," : "") + " cannot be " +
                (m_making.round ? "rounded" : "bevelled") + " by " +
-               (one.stops.empty() ? "" : "up to ") + said(one.size) + ": " + reason;
-    }
-
-    static std::string said(const Sizes& size) {
-        return lengthSaid(size[0]) + (size[0] == size[1] ? "" : " and " + lengthSaid(size[1]));
+               (one.stops.empty() ? "" : "up to ") + sizeSaid(one.size) + ": " + reason;
     }
 
     /// Of the sizes in the proportion of @p own, and with it those of the same size, the others as
-    /// they are, the largest that @p wanted can be made of up to @p upTo, in words; empty for none.
-    std::string atMost(const Wanted& wanted, const Sizes& own, UpTo upTo) const {
+    /// they are, the largest that @p wanted can be made of up to @p upTo; none where there is none.
+    /// What fits need not be all that is smaller than the largest that does.
+    std::optional<Sizes> atMost(const Wanted& wanted, const Sizes& own, UpTo upTo) const {
         const bool even = own[0] == own[1];
         const auto withLeft = [&](double left) { return Sizes{left, own[1] * (left / own[0])}; };
         const auto fit = [&](double left) { return fits(wanted, own, withLeft(left), upTo); };
         // One that leaves a face about as wide as can be told is no help: none is looked for there.
         const double least = 2.0 * kNarrow * m_making.tolerance.linear;
         double most = 0.0;
-        double over = own[0];
+        // None is larger than the part.
+        double over = own[0] * std::min(1.0, m_making.reach / std::max(own[0], own[1]));
         const bool all = upTo == UpTo::AllOfIt;
         for (int i = 0; i < (all ? kBodies : kHalvings) && over > least; ++i) {
             if (over - most <= kFine * least) break;
@@ -457,7 +518,7 @@ private:
             (fit(middle) ? most : over) = middle;
         }
         if (all) most *= kClear;
-        if (!(most > least)) return {};
+        if (!(most > least)) return std::nullopt;
         double left = shortOf(most, fit);
         for (int i = 0; i < kTries; ++i) {
             // Said in few digits the proportion is another, which may not fit where that did.
@@ -465,40 +526,32 @@ private:
             if (fits(wanted, own, size, upTo)) {
                 // What its bands and corners allow may still run into itself.
                 if (upTo != UpTo::AllOfIt && !fits(wanted, own, size, UpTo::AllOfIt)) {
-                    std::string less = atMost(wanted, own, UpTo::AllOfIt);
-                    if (!less.empty()) return less;
+                    if (const auto less = atMost(wanted, own, UpTo::AllOfIt)) return less;
                 }
-                return "; it can be at most " + said(size);
+                return size;
             }
             left = shorter(left * kLess);
         }
-        return {};
+        return std::nullopt;
     }
 
-    /// What is said of @p wanted, which cannot be made as @p web has it.
-    std::string why(const Wanted& wanted, const Web& web) const {
-        const Taken& one = web.pieces[web.at].one;
-        std::string text = cannot(one, web.problem);
-        if (!web.tooLarge) return text;
+    /// Whether @p wanted cannot be made as @p web has it for being too large, and what may do.
+    std::optional<TooLarge> tooLarge(const Wanted& wanted, const Web& web) const {
+        if (!web.tooLarge) return std::nullopt;
+        const Sizes& size = web.pieces[web.at].one.size;
         // What it crosses at its corners is looked at where it came as far as that.
         const bool isCrossed =
             webOf(wanted.chains, wanted.sizes, wanted.runsOn, m_making).problem.empty();
-        return text + atMost(wanted, one.size, isCrossed ? UpTo::ItsCorners : UpTo::ItsBands);
+        return TooLarge{size, atMost(wanted, size, isCrossed ? UpTo::ItsCorners : UpTo::ItsBands)};
     }
 
-    /// What is said of @p wanted, whose body is not sound for @p fault: that it is too large, where
-    /// a smaller one is.
-    std::string whyUnsound(const Wanted& wanted, const std::string& fault) const {
-        const Taken* largest = &wanted.chains.front().edges.front();
-        for (const Chain& chain : wanted.chains) {
+    static const Taken& largestIn(const std::vector<Chain>& chains) {
+        const Taken* largest = &chains.front().edges.front();
+        for (const Chain& chain : chains) {
             const Taken& one = chain.edges.front();
             if (one.size[0] > largest->size[0]) largest = &one;
         }
-        const std::string most = atMost(wanted, largest->size, UpTo::AllOfIt);
-        if (!most.empty()) return cannot(*largest, "its blend would run into itself") + most;
-        return std::string("the ") + (m_making.round ? "fillet" : "chamfer") + " of the edge " +
-               nameOf(wanted.chains.front().edges.front().edge()) +
-               " is not a sound body: " + fault;
+        return *largest;
     }
 
     /// @p length to @p digits, no more than it is.
@@ -522,6 +575,16 @@ private:
 };
 
 }  // namespace
+
+std::string sizeSaid(const Sizes& size) {
+    // A radius a hair too large is told from the largest there can be.
+    constexpr int kDigits = 10;
+    std::ostringstream out;
+    out.precision(kDigits);
+    out << size[0];
+    if (size[0] != size[1]) out << " and " << size[1];
+    return out.str();
+}
 
 Tools toolsOf(const Operand& part, const Group& group, const Naming& naming,
               const math::ModelTolerance& tolerance) {

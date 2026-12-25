@@ -150,9 +150,7 @@ Band roll(const topo::HalfEdge& along, double size, const math::ModelTolerance& 
     const std::optional<Placed> placed = place(section, radius, near);
     if (!placed) {
         rolled.problem = "no ball that large rolls along it on both its faces";
-        rolled.largest =
-            largestThat([&](double r) { return place(section, r, near).has_value(); }, radius) /
-            part.share[0];
+        rolled.tooLarge = true;
         return rolled;
     }
     rolled.rolled = true;

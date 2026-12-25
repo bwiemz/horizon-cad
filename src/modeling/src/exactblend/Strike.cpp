@@ -130,11 +130,7 @@ Band strike(const topo::HalfEdge& along, const std::array<double, 2>& away,
     const auto at = place(section, away, near);
     if (!at) {
         band.problem = "no flat that wide goes across it from one of its faces to the other";
-        band.largest = largestThat(
-            [&](double left) {
-                return place(section, {left, away[1] * (left / away[0])}, near).has_value();
-            },
-            away[0]);
+        band.tooLarge = true;
         return band;
     }
     lay(band, section, *at, kFlat * tolerance.linear);

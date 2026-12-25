@@ -106,7 +106,7 @@ void check(int id, bool onGrid, double size, Tally& tally) {
     EXPECT_NE(result.reason, "");
     EXPECT_TRUE(result.bodies.empty());
     ++tally.kinds[kindOf(result.reason)];
-    const double most = mostOf(result.reason);
+    const double most = fittingOf(result.reason);
     if (most == 0.0) return;
     const Asked less = scaled(*asked, 0.999 * most / asked->onLeft);
     EXPECT_LT(less.onLeft, asked->onLeft) << result.reason;
