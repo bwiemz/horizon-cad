@@ -14,10 +14,10 @@ solids with OpenCASCADE, does the same there, and compares:
 - "faces": how many, those side by side on one surface counted once: each
   kernel cuts a face where its surface closes in its own places;
 - "result": Horizon CAD's result file read by OpenCASCADE, with the volume,
-  area and solids Horizon CAD found. A STEP file gives an edge as a curve in
-  space, and OpenCASCADE lays it out on its faces itself: a circle on a ball
-  up to 0.06 mm off. What that can come to is measured, edge by edge, and
-  allowed for;
+  area and solids Horizon CAD found. How far the edges are off the faces as
+  OpenCASCADE reads them, and what that can come to, is measured, edge by
+  edge, and allowed for (it was up to 0.07 mm for a circle on a ball while the
+  files gave an edge as a curve in space alone, and it had to lay them out);
 - "valid": that OpenCASCADE finds that file's solids valid.
 
 Where the two differ, the volumes say which is right: |A or B| + |A and B| is
