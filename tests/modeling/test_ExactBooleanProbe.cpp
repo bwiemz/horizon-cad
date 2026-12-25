@@ -470,9 +470,8 @@ TEST(ExactBooleanProbe, WhatCannotBeCutIsSaid) {
     torus->faces().front().exactSurface =
         std::make_shared<geo::Torus>(geo::Frame{}, 1.0 + 1e-9, 1.0);
     EXPECT_NE(problem(*torus).find("too narrow"), std::string::npos) << problem(*torus);
-    // One that touches it is pinched to a point there, which no solid is yet.
-    EXPECT_NE(problem(*exact::makeTorus(geo::Frame{}, 1.0, 1.0)).find("do not close up"),
-              std::string::npos);
+    // One that touches it is pinched to a point there, with a corner on each side of it.
+    EXPECT_EQ(problem(*exact::makeTorus(geo::Frame{}, 1.0, 1.0)), "");
 
     box = exact::makeBox(geo::Frame{}, 1, 2, 3);
     box->vertices().front().point.x = std::nan("");

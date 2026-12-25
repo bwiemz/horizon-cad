@@ -31,7 +31,10 @@
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/BoundaryMesh.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Revolve.h"
@@ -465,6 +468,60 @@ TEST(ExactRevolve, AnArcThatComesToTheAxisAlongIt) {
         ASSERT_TRUE(mass.valid) << mass.problem;
         // The disc's upper half's moment about the axis, and the cylinder's under it.
         EXPECT_NEAR(mass.volume, kPi * kPi + 4.0 * kPi, 1e-5);
+    }
+}
+
+// A profile with one corner on the axis, which its sides leave aslant: two cones tip to tip, and
+// the solid touches itself where they meet. Each has a corner of its own there, or it is no solid
+// that anything could be cut from.
+TEST(ExactRevolve, AProfileThatTouchesTheAxisAtACorner) {
+    const Profile wedge = {line({0, 0}, {2, 1}), line({2, 1}, {2, -1}), line({2, -1}, {0, 0})};
+    for (const double angle : {kTwoPi, 3.0}) {
+        SCOPED_TRACE(angle);
+        const auto solid = revolved(wedge, angle);
+        ASSERT_NE(solid, nullptr);
+        EXPECT_EQ(solid->vertexCount(), angle == kTwoPi ? 4u : 5u);
+        const double volume = angle * 8.0 / 3.0;  // the triangle's area, 2, its middle 4/3 out
+        expectValidMeshedAndExact(*solid, volume);
+        const auto box = hz::model::exact::makeBox(
+            hz::geo::Frame::fromAxis({-3, 0.0, -3}, {0, 1, 0}, {0, 0, 1}), 6, 6, 2);
+        const auto cut = hz::model::exact::combine(*solid, *box, hz::model::BooleanType::Subtract);
+        ASSERT_EQ(cut.outcome, hz::model::exact::BooleanOutcome::Made) << cut.reason;
+        ASSERT_EQ(cut.bodies.size(), 1u);
+        expectValidMeshedAndExact(*cut.bodies.front(), volume / 2);
+    }
+}
+
+// A circle that starts where it is nearest the axis, and clears it by about as much as the model
+// resolves: it touches it, and is a ring whose hole is one point, or it does not.
+TEST(ExactRevolve, ACircleThatAllButTouchesTheAxisWhereItStarts) {
+    for (const double angle : {kTwoPi, 3.0}) {
+        for (const double clear :
+             {0.0, 1e-9, 1e-8, 1e-7, 2.4e-7, 3e-7, 3.6e-7, 4e-7, 4.4e-7, 5e-7, 1e-6}) {
+            SCOPED_TRACE(testing::Message() << angle << ' ' << clear);
+            const double off = 1.0 + clear;
+            const auto solid = revolved({circle({-off, 0}, 1.0)}, angle);
+            ASSERT_NE(solid, nullptr);
+            const auto issues = hz::topo::validateExact(*solid, hz::topo::exactTolerance(*solid));
+            EXPECT_TRUE(issues.empty()) << issues.size() << ": " << issues.front().detail;
+            const auto mass = hz::model::MassPropertiesCalculator::compute(*solid);
+            ASSERT_TRUE(mass.valid) << mass.problem;
+            // Where it ends is moved onto the axis: by no more than it is off it.
+            EXPECT_NEAR(mass.volume, angle * off * kPi, angle * clear + 1e-9);
+            // Not yet cut: a ring whose hole is too narrow, and one that ends where it touches
+            // itself.
+            if (clear > 4.5e-7 || angle < kTwoPi) continue;
+            const auto box = hz::model::exact::makeBox(
+                hz::geo::Frame::fromAxis({-3, 0.25, -3}, {0, 1, 0}, {0, 0, 1}), 6, 6, 2);
+            const auto cut =
+                hz::model::exact::combine(*solid, *box, hz::model::BooleanType::Subtract);
+            ASSERT_EQ(cut.outcome, hz::model::exact::BooleanOutcome::Made) << cut.reason;
+            ASSERT_EQ(cut.bodies.size(), 1u);
+            // The disc under a line a quarter up: its area, and its middle on the axis's side.
+            const double under = kPi / 2 + std::asin(0.25) + 0.25 * std::sqrt(1 - 0.0625);
+            EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*cut.bodies.front()).volume,
+                        angle * off * under, angle * clear + 1e-9);
+        }
     }
 }
 

@@ -177,7 +177,10 @@ private:
                 const int lo = sharedOf(domain.atLo);
                 const int hi = sharedOf(domain.atHi);
                 const int number = static_cast<int>(e);
-                if (domain.atLo != domain.atHi && lo == hi) {
+                // One whose two corners are at the same point is closed, as one with one corner is.
+                const Vec3& from = domain.atLo->point;
+                const Vec3& to = domain.atHi->point;
+                if (domain.atLo != domain.atHi && lo == hi && (to - from).lengthSquared() > 0.0) {
                     throw Refusal{"the two corners of " + edgeName(s, number) +
                                   " are in one place, near " +
                                   placeOf(out_.vertices[at(lo)].point)};

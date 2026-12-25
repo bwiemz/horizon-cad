@@ -297,7 +297,7 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 **As built.** `Body` builds a sound solid from corners, stretches of curves and faces with loops, and lays the courses; the tool is one of those, mirrored for a concave edge. `End` says where an edge's blend ends: on the one other face at its corner, whose own edges it is trimmed to or runs on past. Every blend of the catalogue due here agrees with its formula to 1e-9, and with OpenCASCADE; so do 12,000 random parts of 0.1 to 10,000 with the section worked out apart, and 2,000 whose edge runs into a slanted plane, a ball, a rod, a cone or a ring.
 
 - What is made is held to three things: each blend's face is whole, nothing of the tool's sides is left on the part, and the volume changed by what the tools hold. A hole, a pocket, a boss or a hollow beside the edge is so refused.
-- A radius that is too large is refused with what it can be at most. That is what the edge and its faces allow; something else in the way can still ask for less.
+- A radius that is too large is refused with one that would fit. (At first with what it can be at most, as the edge and its faces allow; see Task 10.)
 - An edge that is nearly smooth, or a radius so small that the blend would stand within twice the resolution of the edge, is refused in so many words.
 - Tools whose boxes are clear of one another are applied in one Boolean.
 - Two things in the geometry library came of it. Two circles that stand clear of one another are told apart before the closed form is worked out: a quarter to two thirds of the time of a round part's Boolean. A stretch that ends where a curve leaves the tolerance is no longer refused for a rounding more than it.
@@ -406,7 +406,7 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
   | one edge in a part of 500 faces | 45 ms |
 
   Each overshoot is a ruling with its numbers. If the last fails, check and measure only the faces that changed.
-- [ ] Second readers over Tasks 1 to 10. Commit: `test(kernel): random blends, and what they cost`.
+- [x] Second readers over Tasks 1 to 10. Commit: `test(kernel): random blends, and what they cost`.
 
 **As built, changing radii.** `BlendEdge::radii` gives the radius at places along the edge, as parts of its length. What is left at each place is the round of the ball there, in the plane of the two faces' ways out, from where it touches the one to where it touches the other. It meets both faces smoothly, two stretches share one round where they meet, and between two planes the surface is a cone, exact with two rows of points. An edge has a face for each stretch along which the radius goes one way: `<feature>/fillet/<edge>/<k>` where there are several.
 
@@ -442,13 +442,37 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 
 **As built, corners that lean.** The sweep's first finding: where the round of a corner leans, as an upright edge's does on a drafted box, two blends that go over into one another do not meet in one plane across them, and were refused or left a gap. Two fillets are now stopped where the ball touches the smooth edge between the walls. Two chamfers get a piece of their own between them (`<feature>/chamfer/<edge>/over:0` or `:1`). The catalogue has a drafted box's rim and foot, by an integral of their own (`ExactBlendDraft.h`). *A limit:* in a tight corner that leans strongly the largest fillet that is made is less than the ball that would fit: at a radius of 2 and a lean of 0.3 it is 1.68. It is refused with that size.
 
-**As built, what a refusal says.** "It can be at most" is now a size that has been made and checked, not only one that its bands and corners allow. A blend that would run into itself says so, with the largest that does not, and no longer that its body is not sound. One refusal took half a minute: a missed step halved the ball's steps for good. It takes 0.15 s.
+**As built, what a refusal says.** "7.5 would fit" is a size that has been made and checked, not only one that its bands and corners allow. It is not always the largest: "it can be at most" was said before, and was not always true. A blend that would run into itself says so, with the largest that does not, and no longer that its body is not sound. One refusal took half a minute: a missed step halved the ball's steps for good. It takes 0.15 s.
 
 **As built, the fuzz target.** `hz_fuzz_exact_blend` reads a solid, or two joined, cut or crossed as `hz_fuzz_boolean` reads them (`FuzzSolids.h`), and one to three blends one after another, each of up to four edges of what the last one left: fillets of one radius or of one that changes, and chamfers. One that is refused is asked for again at the size it says would fit. What is made has to be named throughout, enclose something, and be what `ExactBlendOracle.h` says, which now holds a round whose radius changes to its definition too: each place of it on the round of the ball that the edge's length says is there. An input is up to a second in Release and near a minute in CI's sanitized build, so it has a time limit of its own there. It found:
 
 - **A radius that changes along an arc** was refused far too soon, after ten seconds. Past the edge's end its length is measured straight on, but how fast the ball grows there went by the arc, which bends on. The band's ends said one thing and their slopes another, so no span was ever good enough: 5,000 of them for a wedge of a ball of 0.5, and nothing above a radius of 0.08. Now it is 40, takes a twentieth of the time, and goes up to 0.2.
 - **Three quarters of a small chamfer's time** went into one question: whether its tool faces out. A sliver's volume is too small for the coarse integral to say, and the fine one integrates every fitted face to ten digits. A line through the tool tells (`facesOut`), and what it does not find right is measured as before.
 - **A piece of a long B-spline** was cut out of a copy of all of it, for each knot put in, and that is done for each halving of a course round a place. Only the spans it is of are copied now.
+
+**As built, the second readers.** Four read it, each with probes of their own: chains and closed forms, fitted blends, corners and order, and the library under them. What they found is mended and has its test, unless it is under the limits below. `test_ExactBlendMany.cpp` and `test_ExactBlendFitted.cpp` have most of them.
+
+- **Made wrong, and not said:**
+  - Where another body's edge lies in the same place as a chosen one, the second step of a corner could round that instead. Edges are now looked for again by name and by their two faces.
+  - What two surfaces had been found to do where they touch was remembered by their addresses, past the surfaces' lives. A new one at an old address took over the answer. That could leave faces of the blend standing in a bore's air.
+  - A circle lying on a torus could be missed for a rounding of its last sample.
+  - The error said of a very thin tapered disc's volume, and of a sum of volumes far from the origin, was less than what they were off by.
+- **Refused, and should not have been:**
+  - An L's corner at one end of a step and not at the other; two corners in one place; two blends that touch without a corner in common.
+  - Rods cut aslant, and knobs of many lobes, whose edge bends closer than the ball's centre runs. The ball's path is now laid step by step, each halved where it cannot be fitted, and checked between the walls' knots.
+  - A B-spline face that the ball leaves by more than half its width. It is followed as far as the ball needs.
+  - Fitted blends of parts a thousandth in size, or far from the origin.
+  - Two boxes that touch at one corner, and walls of many waves, both in the intersection library.
+- **A solid that touches itself.** A revolved profile with one corner on the axis, and a ring whose hole is a point, had one vertex there for both sides. It was not a sound solid, and every Boolean refused it. There are now two vertices in one place, and both can be cut, even by a plane through that point.
+- **A pole on a blend's or a cut's border** stays a corner. Joined into one smooth edge, the face could not be measured.
+
+**Known limits, all refused with a reason and nothing made:**
+- Edges that miss being smooth by 1e-6 to 1e-3 radians. A slot drawn so has to be drawn tangent.
+- An edge through the pole of a ball that is a B-spline.
+- A very wide flat beside a narrow B-spline strip, a wall whose waves are far finer than the ball, and one that waves right up to its corner.
+- A cone with a cap of a radius of 1e-5, and a cut within a thousandth of a horn's cusp.
+- A circle that touches the axis between its ends. Drawn to start there, it is made.
+- Reasons for a part far from the origin give places from the part's middle.
 
 **Mended on the way:**
 - In the intersection library, a curve that closes only within the tolerance was not taken as closed. One that lay along it past that place was said to lie along all of it, 6 off in the test that has it now.

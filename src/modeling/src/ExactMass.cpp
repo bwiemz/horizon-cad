@@ -1762,13 +1762,25 @@ private:
     std::size_t budget_ = kMaxEvaluations;  ///< the evaluations of its surface it may make
 };
 
-/// The centre of the box round the solid's live vertices: the point moments are taken from.
+/// The steps along each edge whose ends the box a solid is in is told by.
+constexpr int kBoxSteps = 16;
+
+/// The centre of the box round the solid's live vertices and exact edges: the point moments are
+/// taken from. A disc has its one vertex on its rim, and what its faces' borders miss each other by
+/// counts as many times as they are far from here.
 Vec3 middleOf(const topo::Solid& solid) {
     math::BoundingBox box;
+    const auto include = [&](const Vec3& p) {
+        if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) box.expand(p);
+    };
     for (const auto& v : solid.vertices()) {
-        if (v.alive && std::isfinite(v.point.x) && std::isfinite(v.point.y) &&
-            std::isfinite(v.point.z)) {
-            box.expand(v.point);
+        if (v.alive) include(v.point);
+    }
+    for (const topo::Edge& e : solid.edges()) {
+        if (!e.alive || e.exactCurve == nullptr) continue;
+        for (int k = 0; k <= kBoxSteps; ++k) {
+            include(
+                e.exactCurve->evaluate(e.curveStart + (e.curveEnd - e.curveStart) * k / kBoxSteps));
         }
     }
     return box.isValid() ? box.center() : Vec3{};
@@ -1781,6 +1793,10 @@ struct Moved {
     double off = 0.0;                    ///< for being rounded where it stood
 };
 
+/// How many units in the last place a solid's faces may be off where it was made: what was cut
+/// there has been rounded more than once.
+constexpr double kRoundings = 4.0;
+
 /// @p solid, of @p size about @p origin, moved so that its origin is there.
 Moved broughtNear(const topo::Solid& solid, const Vec3& origin, double size) {
     if (!(std::max({std::fabs(origin.x), std::fabs(origin.y), std::fabs(origin.z)}) >
@@ -1789,7 +1805,7 @@ Moved broughtNear(const topo::Solid& solid, const Vec3& origin, double size) {
     }
     Moved out;
     out.solid = Pattern::transformed(solid, math::Mat4::translation(-origin));
-    out.off = lastPlace(origin, size);
+    out.off = kRoundings * lastPlace(origin, size);
     return out;
 }
 
@@ -2176,6 +2192,11 @@ std::optional<Whole> wholeOf(const Face& face) {
 /// What rounding leaves uncertain of a volume, for each unit of it.
 constexpr double kVolumeRounding = 1e-12;
 
+/// How many times what one solid far from the origin is off by two may differ by that are to have
+/// an edge in common: where their faces all but touch, it is off along them by more than the faces
+/// are, and by something else in each.
+constexpr double kApartFar = 6.0;
+
 VolumeSum sumOrThrow(const std::vector<Counted>& solids) {
     VolumeSum sum;
     if (solids.empty()) return sum;
@@ -2191,9 +2212,10 @@ VolumeSum sumOrThrow(const std::vector<Counted>& solids) {
                 return sum;
             }
             sum.volume += each.times * all.properties.volume;
-            sum.error += std::fabs(each.times) *
-                         ((all.estimatedError + kVolumeRounding) * all.properties.volume +
-                          each.off * all.properties.surfaceArea);
+            sum.error +=
+                std::fabs(each.times) *
+                ((kApartFar * all.estimatedError + kVolumeRounding) * all.properties.volume +
+                 each.off * all.properties.surfaceArea);
         }
         return sum;
     }

@@ -24,6 +24,9 @@ work, not "post-1.0".
   files carry it as that, and OpenCASCADE reads its volume to a millionth. A
   file with such a face comes in again: the head of EUCLID's screw is one, and
   the whole screw was left out.
+- **A revolve that touches its axis at one point can be worked on.** A
+  triangle given a whole turn about one of its corners looked right, but every
+  cut, join or hole after it was refused.
 - **Joins, cuts, holes, patterns and mirrors are exact.** A part built from
   sketches, primitives and STEP bodies stays exact through Join, Cut, Keep
   the intersection, Combine Bodies, Pattern, Mirror and every kind of hole. A

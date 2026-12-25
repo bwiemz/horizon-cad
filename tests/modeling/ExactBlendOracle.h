@@ -308,6 +308,12 @@ struct Blended {
         std::optional<Ball> last = ballAt(0, edge->curveStart);
         const std::optional<Ball> end = ballAt(kPanels - 1, edge->curveEnd);
         if (!isClosed() && (!last || last->before < 0.0 || !end || end->before > 0.0)) return 0.0;
+        // Where the edge closes, a place in the first ball's plane is before neither or both.
+        for (const std::optional<Ball>& at : {last, end}) {
+            if (at && std::abs(at->before) < 1e-12 * (1.0 + q.length())) {
+                least = std::min(least, at->off);
+            }
+        }
         for (int k = 0; k < kPanels; ++k) {
             double lo = edge->curveStart + k * step;
             double hi = lo + step;
@@ -408,6 +414,20 @@ struct Blended {
         for (const Section& section : through(p)) {
             for (const Skin* wall : {&other.left, &other.right}) {
                 if (side * wall->off(section.at) > near - onLeft) return true;
+            }
+        }
+        return false;
+    }
+
+    /// Whether a section @p p is in touches a wall where @p other, of an edge that turns the other
+    /// way, has covered that or taken it: the ball rolls on over what is there instead.
+    bool isCovered(const Vec3& p, const Blended& other, double near) const {
+        if (other.side == side) return false;
+        for (const Section& section : through(p)) {
+            for (const auto& [wall, at] :
+                 {std::pair{&left, section.first}, std::pair{&right, section.other}}) {
+                const Vec3 beside = at - wall->out(at) * (other.side * 4.0 * near);
+                if (other.holds(beside, near) != Holds::No) return true;
             }
         }
         return false;
@@ -732,6 +752,9 @@ inline std::string wrongWith(const topo::Solid& part, const Asked& asked,
                     if (may || !changed || !asked.round || &one == &other) continue;
                     may = one.front().isThrough(p, other.front(), near);
                 }
+            }
+            for (const std::vector<Blended>& other : edges) {
+                must = must && !ways.front().isCovered(p, other.front(), near);
             }
             const bool in = was.where == model::exact::Where::Inside;
             // An edge that sticks out takes only what was there, and one that turns in adds only

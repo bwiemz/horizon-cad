@@ -821,7 +821,9 @@ public:
             for (Vertex* v : {g.start, g.end}) {
                 if (v != nullptr) covered = covered && growth.grow(v->tolerance, g.gap);
             }
-            if (g.rim != nullptr) covered = covered && growth.grow(g.rim->tolerance, g.gap);
+            for (Edge* e : g.edges) {
+                if (e != nullptr) covered = covered && growth.grow(e->tolerance, g.gap);
+            }
             if (!covered) {
                 std::ostringstream out;
                 out.imbue(std::locale::classic());
@@ -836,11 +838,11 @@ public:
     }
 
 private:
-    /// A corner where a curve's own end misses its vertices.
+    /// A corner where a curve's own end misses its vertices, or the axis that it is on.
     struct Gap {
-        Vertex* start = nullptr;  ///< at theta 0
-        Vertex* end = nullptr;    ///< at the angle (the same through a whole turn)
-        Edge* rim = nullptr;
+        Vertex* start = nullptr;   ///< at theta 0
+        Vertex* end = nullptr;     ///< at the angle, or its other one (null where there is none)
+        std::vector<Edge*> edges;  ///< its rim, or on the axis what comes to it
         double gap = 0.0;
         Vec2 where;
     };
@@ -1059,9 +1061,10 @@ private:
             // where its circle does.
             out.kind = Sweeps::Revolution;
             const geo::CircleCurve own(c.ownFrame(plane_, Vec3{}), rho);
-            const auto profile = own.toNurbs(0.0, c.sweep);
+            const auto profile =
+                ontoAxis(*own.toNurbs(0.0, c.sweep), c.forward ? aOn : bOn, c.forward ? bOn : aOn);
             auto surface = std::make_shared<geo::NurbsSurface>(
-                geo::NurbsSurface::makeRevolution(*profile, axisPoint_, axis_, angle_));
+                geo::NurbsSurface::makeRevolution(profile, axisPoint_, axis_, angle_));
             out.v0 = c.forward ? surface->vMin() : surface->vMax();
             out.v1 = c.forward ? surface->vMax() : surface->vMin();
             out.reversed = out.v1 < out.v0;
@@ -1094,6 +1097,19 @@ private:
         return torus;
     }
 
+    /// The place on the axis nearest @p p.
+    Vec3 onTheAxis(const Vec3& p) const { return axisPoint_ + axis_ * (p - axisPoint_).dot(axis_); }
+
+    /// @p profile with its first end on the axis itself where @p first says that it is on it, and
+    /// its last where @p last does: what it sweeps then comes to a point there, and not to a rim
+    /// that is as wide as the end is off.
+    geo::NurbsCurve ontoAxis(const geo::NurbsCurve& profile, bool first, bool last) const {
+        std::vector<Vec3> points = profile.controlPoints();
+        if (first) points.front() = onTheAxis(points.front());
+        if (last) points.back() = onTheAxis(points.back());
+        return {std::move(points), profile.weights(), profile.knots(), profile.degree()};
+    }
+
     /// Point (u, v) of a plane's own coordinates at radius @p r and angle @p theta round the axis.
     static double circleAt(double theta, bool up) { return up ? theta : math::kTwoPi - theta; }
 
@@ -1107,6 +1123,7 @@ private:
             corner[j] = rh(loop.curves[j].start);
             onAxis[j] = corner[j].r <= axisTol_;
             at0[j] = plane_.localToWorld(loop.curves[j].start);
+            if (onAxis[j]) at0[j] = onTheAxis(at0[j]);
         }
         std::vector<Band> bands(m);
         for (size_t i = 0; i < m; ++i) {
@@ -1116,14 +1133,18 @@ private:
             }
         }
         // A corner's vertex at theta 0 and at the angle: through a whole turn one, and none on
-        // the axis where no seam ends.
+        // the axis where no seam ends. Where the seams on both sides of a corner end on the axis
+        // the solid touches itself there, and each side has a vertex of its own.
         std::vector<Vertex*> v0(m, nullptr);
         std::vector<Vertex*> vA(m, nullptr);
+        std::vector<Vertex*> before(m, nullptr);  // the curve's that comes to it, at theta 0
         for (size_t j = 0; j < m; ++j) {
-            const bool seamEnds = bands[j].seamed() || bands[(j + m - 1) % m].seamed();
-            if (whole_ && onAxis[j] && !seamEnds) continue;
+            const bool endsBefore = bands[(j + m - 1) % m].seamed();
+            const bool endsAfter = bands[j].seamed();
+            if (whole_ && onAxis[j] && !endsBefore && !endsAfter) continue;
             v0[j] = vertex(at0[j]);
             vA[j] = whole_ || onAxis[j] ? v0[j] : vertex(turned(at0[j]));
+            before[j] = whole_ && onAxis[j] && endsBefore && endsAfter ? vertex(at0[j]) : v0[j];
         }
         for (size_t i = 0; i < m; ++i) {
             if (bands[i].kind == Sweeps::Nothing) continue;
@@ -1178,7 +1199,7 @@ private:
                 }
             }
             along[i] = halfEdge(vA[j0]);
-            back[i] = halfEdge(v0[j1]);
+            back[i] = halfEdge(before[j1]);
             std::vector<HalfEdge*> hes;
             if (rimOut[j0] != nullptr) hes.push_back(rimOut[j0]);
             hes.push_back(along[i]);
@@ -1213,25 +1234,36 @@ private:
                            {std::make_shared<geo::CircleCurve>(rimFrame(corner[j].h), corner[j].r),
                             0.0, angle_});
         }
+        std::vector<std::vector<Edge*>> sides(m);  // each curve's, at theta 0 and at the angle
         for (size_t i = 0; i < m; ++i) {
             const exact::LoopCurve& c = loop.curves[i];
             const Band& b = bands[i];
             if (whole_) {
-                if (b.seamed()) edge(along[i], back[i], c.curve(plane_, Vec3{}, true));
+                if (b.seamed()) sides[i] = {edge(along[i], back[i], c.curve(plane_, Vec3{}, true))};
                 continue;
             }
             if (b.kind == Sweeps::Nothing) {
                 edge(capStartHes[i], capEndHes[i], c.curve(plane_, Vec3{}, true));
                 continue;
             }
-            edge(capStartHes[i], back[i], c.curve(plane_, Vec3{}, true));
-            edge(along[i], capEndHes[i], c.curve(rotated_, Vec3{}, true));
+            sides[i] = {edge(capStartHes[i], back[i], c.curve(plane_, Vec3{}, true)),
+                        edge(along[i], capEndHes[i], c.curve(rotated_, Vec3{}, true))};
         }
         for (size_t j = 0; j < m; ++j) {
-            const double gap = exact::cornerGap(loop, j);
-            if (gap > 0.0)
-                gaps_.push_back(
-                    {v0[j], vA[j] == v0[j] ? nullptr : vA[j], rims[j], gap, loop.curves[j].start});
+            Gap gap{v0[j],
+                    vA[j] == v0[j] ? nullptr : vA[j],
+                    {rims[j]},
+                    exact::cornerGap(loop, j),
+                    loop.curves[j].start};
+            if (onAxis[j]) {
+                if (before[j] != v0[j]) gap.end = before[j];
+                // What comes to it ends on the axis, and its curve beside that.
+                gap.gap = std::max(gap.gap, corner[j].r);
+                gap.edges = sides[j];
+                const std::vector<Edge*>& others = sides[(j + m - 1) % m];
+                gap.edges.insert(gap.edges.end(), others.begin(), others.end());
+            }
+            if (gap.gap > 0.0) gaps_.push_back(std::move(gap));
         }
         return true;
     }

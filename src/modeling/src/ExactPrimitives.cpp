@@ -422,10 +422,11 @@ std::unique_ptr<Solid> makeTorus(const geo::Frame& frame, double majorRadius, do
     // The apple: the part of the tube outside the axis, from the south pole round to the north.
     const auto surface = std::make_shared<geo::Torus>(base, majorRadius, minorRadius);
     const double pole = surface->poleAngle();
-    // The poles, on the axis; a horn's circle meets it once, so its two poles are one point.
+    // The poles, on the axis. A horn's circle meets it once, and its two poles are in one place: it
+    // touches itself there, each side with a vertex of its own.
     const double reach = std::sqrt(minorRadius * minorRadius - majorRadius * majorRadius);
     Vertex* south = bd.vertex(base.origin - base.z * reach);
-    Vertex* north = reach == 0.0 ? south : bd.vertex(base.origin + base.z * reach);
+    Vertex* north = bd.vertex(base.origin + base.z * reach);
     Face* patch = bd.face("torus", "patch", surface);
     HalfEdge* up = bd.halfEdge(south);
     HalfEdge* down = bd.halfEdge(north);

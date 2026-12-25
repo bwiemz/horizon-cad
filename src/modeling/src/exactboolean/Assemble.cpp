@@ -1069,9 +1069,24 @@ private:
         return Run{both, both->range().min, both->range().max, 0.0};
     }
 
+    /// Whether @p h starts where one of its surface's parameters runs all the way round at one
+    /// point, a pole or an apex: its course on the surface breaks off there, however smoothly it
+    /// goes on in space.
+    bool atPoint(const topo::HalfEdge& h) const {
+        const geo::Surface& surface = *h.face->exactSurface;
+        const Vec2 uv = h.pcurve->evaluate(h.pcurveStart);
+        const double reach = 2.0 * reachOf(tolerance_, h.edge->tolerance);
+        const auto runsRound = [&](const Vec2& turn) {
+            return (turn.x > 0.0 || turn.y > 0.0) &&
+                   topo::runsAlongPoint(surface, uv, uv + turn, reach);
+        };
+        return runsRound({topo::uPeriod(surface), 0.0}) || runsRound({0.0, topo::vPeriod(surface)});
+    }
+
     /// Makes the edges of @p in and of @p on, which leaves the vertex it comes to, one edge, where
     /// they are stretches of one.
     void join(Part& part, topo::HalfEdge& in, topo::HalfEdge& on) const {
+        topo::HalfEdge& back = *in.twin;
         topo::Edge& edge = *in.edge;
         topo::Edge& rest = *on.edge;
         const auto one = part.of.find(&edge);
@@ -1081,11 +1096,11 @@ private:
         } else if (one != two || in.face != in.twin->face) {
             return;  // two that are made of nothing are pieces of a seam laid since
         }
+        if (atPoint(on) || atPoint(back)) return;
         const auto run = runOver(in, on);
         if (!run) return;
         const double first = run->from;
         const double last = run->to;
-        topo::HalfEdge& back = *in.twin;
         topo::HalfEdge& backOn = *on.twin;
         auto course = courseOf(in, on, *run->curve, first, last);
         auto courseBack = courseOf(backOn, back, *run->curve, last, first);
@@ -1132,6 +1147,16 @@ private:
     }
 
     // --- Checking -------------------------------------------------------------------------
+
+    /// Takes each edge's and vertex's tolerance away that is within @p resolution.
+    static void dropWithin(topo::Solid& solid, double resolution) {
+        for (topo::Edge& edge : solid.edges()) {
+            if (edge.tolerance <= resolution) edge.tolerance = 0.0;
+        }
+        for (topo::Vertex& vertex : solid.vertices()) {
+            if (vertex.tolerance <= resolution) vertex.tolerance = 0.0;
+        }
+    }
 
     /// Grows the tolerances of @p part's edges and vertices to what they are found to stand off by,
     /// and checks it all over.
@@ -1181,12 +1206,7 @@ private:
                 throw Refusal{"face " + nameOf(*face) + " did not come out right: " + issue.detail};
             }
         }
-        for (topo::Edge& edge : solid.edges()) {
-            if (edge.tolerance <= own.linear) edge.tolerance = 0.0;
-        }
-        for (topo::Vertex& vertex : solid.vertices()) {
-            if (vertex.tolerance <= own.linear) vertex.tolerance = 0.0;
-        }
+        dropWithin(solid, own.linear);
         for (const bool coarse : {true, false}) {
             const detail::ShellVolumes found =
                 detail::measureShellVolumes(solid, coarse, BooleanCancellation::flag());
@@ -1398,6 +1418,8 @@ private:
                               " lies in no body"};
             }
             append(*bodies[*around], *cavity.solid);
+            // It was settled as a solid by itself, and is smaller than what it is in.
+            dropWithin(*bodies[*around], topo::exactTolerance(*bodies[*around]).linear);
             partsOf[*around].push_back(&cavity);
         }
         const std::array<ShellPlaces, 2> places{placesOfShells(*operand_[0]->solid),

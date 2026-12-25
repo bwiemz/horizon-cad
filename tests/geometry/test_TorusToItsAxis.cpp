@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -261,6 +262,79 @@ TEST(TorusToItsAxis, ACurveMeetsThePartItHasAndNoOther) {
         const double slack = 2.0 * tol.linear / std::sin(v) + 1e-6;
         EXPECT_NEAR(lying, major == 0.0 ? kTwoPi : 2.0 * v, 2.0 * slack);
     }
+}
+
+// Any stretch of the tube's circle lies on the part the torus has as far as the poles, wherever the
+// two of them round to: that stretch was one point where the last sample of it fell past its end.
+TEST(TorusToItsAxis, EveryStretchOfItsCircleLiesOnIt) {
+    const hz::math::ModelTolerance tol;
+    for (const double major : {1.0, -1.0, 0.2}) {
+        const Face t = whole(Frame{}, major);
+        const double pole = static_cast<const Torus&>(*t.s).poleAngle();
+        Frame g;
+        g.origin = {major, 0, 0};
+        g.y = {0, 0, 1};
+        g.z = {0, -1, 0};
+        const CircleCurve tube(g, kMinor);
+        for (double from = -3.0; from < 3.2; from += 0.25) {
+            for (const double length : {0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, kTwoPi}) {
+                SCOPED_TRACE(testing::Message() << major << ": " << length << " from " << from);
+                double want = 0.0;
+                for (const double turn : {-kTwoPi, 0.0, kTwoPi}) {
+                    const double last = std::min(from + length, turn + pole);
+                    want += std::max(0.0, last - std::max(from, turn - pole));
+                }
+                const auto met =
+                    hz::geo::intersect::intersect(tube, {from, from + length}, t.s, t.box, tol);
+                EXPECT_EQ(met.problem, "");
+                double lying = 0.0;
+                for (const auto& o : met.overlaps) lying += o.t1 - o.t0;
+                EXPECT_NEAR(lying, want, 1e-5);
+            }
+        }
+    }
+}
+
+// A line that passes by a pole: whether it comes within the tolerance is for the distance to say,
+// all along beside it, and not for the equation, which is of the whole tube.
+TEST(TorusToItsAxis, ALineBesideAPole) {
+    const hz::math::ModelTolerance tol;
+    Placing place(3);
+    int touching = 0;
+    int clear = 0;
+    for (int turn = 0; turn < 4000; ++turn) {
+        const double wide = 0.95 * place.unit();
+        const Face t = whole(place.frame(1.0), wide, 1.0);
+        const Vec3 pole = t.s->evaluate(0.0, t.box.v.max);
+        const Frame way = place.frame(0.0);
+        const double off = tol.linear * std::pow(10.0, place.unit());
+        const LineCurve line(pole + way.x * off, way.z);
+        // How near it comes, and whether it goes through: what is farther off than a few hundred
+        // times that is no matter of the pole's.
+        double least = std::numeric_limits<double>::infinity();
+        bool in = false;
+        bool out = false;
+        const double reach = 200.0 * tol.linear;
+        for (int i = -4000; i <= 4000; ++i) {
+            const auto d = signedDistance(*t.s, line.evaluate(reach * i / 4000.0));
+            ASSERT_TRUE(d.has_value());
+            least = std::min(least, std::abs(*d));
+            (*d < 0.0 ? in : out) = true;
+        }
+        if (in && out) continue;
+        SCOPED_TRACE(testing::Message() << turn << ": " << least / tol.linear);
+        const auto met = hz::geo::intersect::intersect(line, {-reach, reach}, t.s, t.box, tol);
+        EXPECT_EQ(met.problem, "");
+        if (least < 0.99 * tol.linear) {
+            ++touching;
+            EXPECT_EQ(met.points.size() + met.overlaps.size(), 1u);
+        } else if (least > 1.01 * tol.linear) {
+            ++clear;
+            EXPECT_TRUE(met.points.empty());
+        }
+    }
+    EXPECT_GT(touching, 100);
+    EXPECT_GT(clear, 100);
 }
 
 // ---- Surfaces against it ------------------------------------------------------------------------

@@ -239,7 +239,8 @@ bool TouchingRule::flatStretch(double before, double first, double last, double 
     Vec3 from;
     worst = 0.0;
     for (int i = 0; i < kRunSamples; ++i) {
-        const double t = a + (b - a) * i / (kRunSamples - 1);
+        // The last is the band's edge itself: a hair past it may be outside.
+        const double t = i + 1 == kRunSamples ? b : a + (b - a) * i / (kRunSamples - 1);
         const double v = sd(t);
         if (!std::isfinite(v)) return false;
         along[static_cast<std::size_t>(i)] = side * v;

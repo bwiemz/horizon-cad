@@ -791,6 +791,8 @@ using detail::Poly;
 /// the rounds of cutting a third off the bracket about it.
 constexpr double kBesideApex = 4.0;
 constexpr int kNearestRounds = 90;
+/// The least a torus's tube leans at a pole, as a sine, that counts in how near one a curve comes.
+constexpr double kLeastSharp = 1e-3;
 
 class Solver : public detail::Classifier {
 public:
@@ -884,18 +886,23 @@ private:
     // --- the points ------------------------------------------------------------------------
 
     /// Adds to @p nodes where the curve is nearest each pole of a torus whose tube reaches its
-    /// axis. The distance to it may be least there, and the equation, which knows no pole, does not
-    /// say.
+    /// axis, and beside it where it is nearest the torus. The distance to it may be least there,
+    /// and the equation, which knows no pole, does not say.
     void addPoles(std::vector<double>& nodes) const {
         const Torus* torus = turnedPart();
         if (torus == nullptr) return;
         for (const double v : {-torus->poleAngle(), torus->poleAngle()}) {
-            const double t = inRange(c_.closestParameter(torus->evaluate(0.0, v)));
-            const auto next = std::lower_bound(nodes.begin(), nodes.end(), t);
-            const double close = detail::kNodeMerge * (1.0 + std::abs(t));
-            if (!(t > t0_) || !(t < t1_) || *next - t <= close || t - *(next - 1) <= close)
-                continue;
-            nodes.insert(next, t);
+            const math::Vec3 pole = torus->evaluate(0.0, v);
+            const double t = inRange(c_.closestParameter(pole));
+            if (!(t > t0_) || !(t < t1_)) continue;
+            // It comes to its pole as a cone does to its apex, as sharply as its tube leans there.
+            const double sharp = std::min(std::abs(std::sin(v)), std::abs(std::cos(v)));
+            const double reach = kBesideApex * tol_.linear / std::max(sharp, kLeastSharp);
+            if ((c_.evaluate(t) - pole).length() <= reach) {
+                addNearest(t, reach, nodes);
+            } else {
+                addNode(t, nodes);
+            }
         }
     }
 
@@ -921,17 +928,23 @@ private:
     void addApex(const detail::Nappe& nappe, std::vector<double>& nodes) const {
         const double t = inRange(c_.closestParameter(nappe.apex()));
         if (!(t > t0_) || !(t < t1_)) return;
-        if ((c_.evaluate(t) - nappe.apex()).length() > kBesideApex * nappe.reach(tol_.linear)) {
-            return;
-        }
-        const auto next = std::lower_bound(nodes.begin(), nodes.end(), t);
-        double lo = *(next - 1);
-        double hi = *next;
-        const auto add = [&](double at) {
-            const auto after = std::lower_bound(nodes.begin(), nodes.end(), at);
-            const double close = detail::kNodeMerge * (1.0 + std::abs(at));
-            if (*after - at > close && at - *(after - 1) > close) nodes.insert(after, at);
-        };
+        const double reach = kBesideApex * nappe.reach(tol_.linear);
+        if ((c_.evaluate(t) - nappe.apex()).length() <= reach) addNearest(t, reach, nodes);
+    }
+
+    /// Adds @p t to @p nodes, where it is no other one.
+    static void addNode(double t, std::vector<double>& nodes) {
+        const auto after = std::lower_bound(nodes.begin(), nodes.end(), t);
+        const double close = detail::kNodeMerge * (1.0 + std::abs(t));
+        if (*after - t > close && t - *(after - 1) > close) nodes.insert(after, t);
+    }
+
+    /// Adds @p t to @p nodes, where the curve is nearest an apex or a pole within its range, and
+    /// where it is nearest the surface about there, some times as far off as @p reach at the most.
+    void addNearest(double t, double reach, std::vector<double>& nodes) const {
+        const double wide = kBesideApex * reach / c_.derivatives(t).d1.length();
+        double lo = std::max(t0_, t - wide);
+        double hi = std::min(t1_, t + wide);
         const auto off = [&](double at) { return std::abs(sd(at)); };
         // The nappe and what is within it are convex: a line's distance from outside has one least
         // place, and a circle's so near the apex too.
@@ -944,8 +957,8 @@ private:
                 lo = a;
             }
         }
-        add(t);
-        add(0.5 * (lo + hi));
+        addNode(t, nodes);
+        addNode(0.5 * (lo + hi), nodes);
     }
 
     void findPoints() {

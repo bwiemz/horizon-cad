@@ -1063,8 +1063,8 @@ TEST(ExactMass, ADenseSplineFaceSettles) {
 
 // A thin part whose estimate cannot reach the tolerance asked for, even with every face taken to
 // Gauss–Kronrod's floor, says where its estimate stops, rather than reading as within the request:
-// a coin a thousandth as thick as it is wide, at the default tolerance, and one ten times thicker
-// at a hundredth of it. Where the request is reached, nothing is said.
+// a coin a hundred-thousandth as thick as it is wide, at the default tolerance, and one a hundred
+// times thicker at a hundredth of it. Where the request is reached, nothing is said.
 TEST(ExactMass, AThinPartSaysWhereItsEstimateStops) {
     const auto says = [](const IdealMassProperties& ideal) {
         const std::string head = "its error estimate stops at ";
@@ -1073,11 +1073,11 @@ TEST(ExactMass, AThinPartSaysWhereItsEstimateStops) {
         EXPECT_NEAR(stops, ideal.estimatedError, 1e-3 * ideal.estimatedError) << ideal.note;
     };
     const auto coin =
-        hz::model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {1, 1, 0}), 10.0, 1e-3);
+        hz::model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {1, 1, 0}), 10.0, 1e-4);
     ASSERT_NE(coin, nullptr);
     const IdealMassProperties thin = MassPropertiesCalculator::computeIdeal(*coin);
     ASSERT_TRUE(thin.properties.valid) << thin.properties.problem;
-    expectRelative(thin.properties.volume, kPi * 100.0 * 1e-3, 1e-9, "its volume");
+    expectRelative(thin.properties.volume, kPi * 100.0 * 1e-4, 1e-9, "its volume");
     EXPECT_FALSE(thin.withinTolerance);
     EXPECT_GT(thin.estimatedError, 1e-10);
     says(thin);
@@ -1092,6 +1092,30 @@ TEST(ExactMass, AThinPartSaysWhereItsEstimateStops) {
         MassPropertiesCalculator::computeIdeal(*thicker, nullptr, 1e-12);
     EXPECT_FALSE(finer.withinTolerance) << finer.estimatedError;
     says(finer);
+}
+
+// A disc that tapers and is all but flat, turned: what its rims are rounded by is no part of its
+// volume that its estimate leaves out.
+TEST(ExactMass, AThinTaperedDiscsEstimateIsHonest) {
+    std::mt19937 rng(7);
+    for (const double top : {0.5, 0.9}) {
+        for (const double high : {1e-1, 1e-3, 1e-4, 1e-5, 1e-6}) {
+            for (int turn = 0; turn < 5; ++turn) {
+                SCOPED_TRACE(testing::Message() << top << ' ' << high << ' ' << turn);
+                const auto axis = hz::boolean_cases::randomDirection(rng);
+                const auto aside = hz::boolean_cases::randomDirection(rng);
+                const auto disc = hz::model::exact::makeCone(
+                    geo::Frame::fromAxis({0, 0, 0}, axis, aside), 1.0, top, high);
+                ASSERT_NE(disc, nullptr);
+                const auto found = hz::model::detail::measureExact(*disc, nullptr, nullptr);
+                ASSERT_TRUE(found.properties.valid) << found.properties.problem;
+                const double volume = kPi / 3.0 * high * (1.0 + top + top * top);
+                expectRelative(found.properties.volume, volume, 1e-14 + found.estimatedError,
+                               "volume");
+                EXPECT_LT(found.estimatedError, 1e-7);
+            }
+        }
+    }
 }
 
 // A face's budget of evaluations is in proportion to its knot spans, under a ceiling: four million
@@ -1460,6 +1484,38 @@ TEST(ExactMass, WhatACutTakesIsWhatThePartHasLess) {
                                         {both.bodies[0].get(), -1.0}});
         EXPECT_NEAR(over.volume, 27 * std::numbers::pi, 1e-5);
         EXPECT_GT(std::abs(over.volume), over.error);
+    }
+}
+
+// Far from the origin too: what is said to be off is no less than what is.
+TEST(ExactMass, WhatPiecesMissTheirWholeByIsWithinTheirError) {
+    using namespace hz::boolean_cases;
+    using hz::model::BooleanType;
+    using hz::model::detail::sumOfVolumes;
+    std::mt19937 rng(2512);
+    for (int turn = 0; turn < 60; ++turn) {
+        const double away = turn % 3 == 0 ? 0.0 : turn % 3 == 1 ? 1e3 : 1e5;
+        SCOPED_TRACE(testing::Message() << turn << ", " << away << " away");
+        const auto to = hz::math::Mat4::translation(randomDirection(rng) * away);
+        const auto kind = static_cast<unsigned>(rng());
+        const SolidPtr one = renamed(randomPrimitive(rng, kind, 10, 4), "a");
+        const auto other = static_cast<unsigned>(rng());
+        const SolidPtr two = renamed(randomPrimitive(rng, other, 10, 4), "b");
+        const auto a = hz::model::Pattern::transformed(*one, to);
+        const auto b = hz::model::Pattern::transformed(*two, to);
+        ASSERT_NE(a, nullptr);
+        ASSERT_NE(b, nullptr);
+        std::vector<hz::model::detail::Counted> solids = {{a.get(), 1.0}, {b.get(), 1.0}};
+        const auto joined = hz::model::exact::combine(*a, *b, BooleanType::Union);
+        const auto common = hz::model::exact::combine(*a, *b, BooleanType::Intersect);
+        for (const auto* made : {&joined, &common}) {
+            ASSERT_NE(made->outcome, hz::model::exact::BooleanOutcome::Refused) << made->reason;
+            for (const auto& body : made->bodies) solids.push_back({body.get(), -1.0});
+        }
+        const auto sum = sumOfVolumes(solids);
+        ASSERT_EQ(sum.problem, "");
+        EXPECT_LE(std::abs(sum.volume), sum.error);
+        EXPECT_LT(sum.error, 1e-4);
     }
 }
 
