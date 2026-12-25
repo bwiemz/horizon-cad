@@ -57,6 +57,8 @@ constexpr std::size_t kMostShared = 64;
 constexpr double kStraight = 0.35;
 /// A tangent this short, against the length of its cell, has no direction.
 constexpr double kNoTangent = 1e-9;
+/// A net of more than so many spans one way is looked at itself for how it turns.
+constexpr int kManySpans = 8;
 /// Two normals at an angle under this are parallel: two cells that end just short of where the
 /// surfaces touch are known from that, though it is in neither.
 constexpr double kParallel = 1e-6;
@@ -93,6 +95,36 @@ Span sinusoid(double a, double b, const Interval& r) {
     if (passes(top)) out.add(most);
     if (passes(top + kPi)) out.add(-most);
     return out;
+}
+
+/// How far the unit tangents of a net of many spans turn along u, or along v, the most of its
+/// lines: a few places of it would miss how it waves between them.
+double turnOf(const NurbsSurface& net, bool alongU) {
+    const auto& pts = net.controlPoints();
+    const std::size_t steps = alongU ? pts.size() : pts.front().size();
+    const std::size_t lines = alongU ? pts.front().size() : pts.size();
+    const auto at = [&](std::size_t line, std::size_t step) -> const Vec3& {
+        return alongU ? pts[step][line] : pts[line][step];
+    };
+    double most = 0.0;
+    for (std::size_t line = 0; line < lines; ++line) {
+        Vec3 last[2];
+        double sum = 0.0;
+        for (std::size_t step = 0; step < steps; ++step) {
+            const Vec3& p = at(line, step);
+            const Vec3 ways[2] = {step + 1 < steps ? at(line, step + 1) - p : Vec3{},
+                                  line + 1 < lines ? at(line + 1, step) - p : Vec3{}};
+            for (int k = 0; k < 2; ++k) {
+                const double length = ways[k].length();
+                if (!(length > 0.0)) continue;
+                const Vec3 way = ways[k] / length;
+                if (last[k].lengthSquared() > 0.0) sum += (way - last[k]).length();
+                last[k] = way;
+            }
+        }
+        most = std::max(most, sum);
+    }
+    return most;
 }
 
 struct Cell {
@@ -163,6 +195,10 @@ private:
                       : splitPoint(r, net.knotsV(), net.degreeV());
     }
     Cell make(const UvBox& box, Patch patch) const;
+    /// How far a NURBS surface's cell's tangents turn, by a few places of it. The cone comes from
+    /// those of the two (Bounds.h), so what narrows it is a split across the direction they turn
+    /// the more in, though its normals may not turn there at all.
+    void turnAsLookedAt(Cell& c) const;
     /// The normals' cone of a typed surface's cell.
     DirectionCone coneOf(const UvBox& box, const Vec3& n) const;
 
@@ -287,6 +323,46 @@ DirectionCone Cells::coneOf(const UvBox& box, const Vec3& n) const {
     return c;
 }
 
+void Cells::turnAsLookedAt(Cell& c) const {
+    const UvBox& box = c.box;
+    const double du = width(box.u);
+    const double dv = width(box.v);
+    Vec3 ways[2][3][3];  // the unit tangents at 3 x 3 places of the cell, nothing for none
+    const double lengths[2] = {c.longU, c.longV};
+    for (int i = 0; i <= 2; ++i) {
+        for (int j = 0; j <= 2; ++j) {
+            const Vec2 uv{box.u.min + du * (0.5 * i), box.v.min + dv * (0.5 * j)};
+            const geo::SurfacePoint d = static_cast<const NurbsSurface&>(side_.surface())
+                                            .evaluateWithDerivatives(uv.x, uv.y);
+            const Vec3 tangents[2] = {d.du * du, d.dv * dv};
+            for (int k = 0; k < 2; ++k) {
+                // At a pole there is no direction, only rounding's.
+                const double len = tangents[k].length();
+                if (len > kNoTangent * lengths[k]) ways[k][i][j] = tangents[k] / len;
+            }
+        }
+    }
+    const auto turn = [&](bool alongU) {
+        double most = 0.0;
+        for (int g = 0; g <= 2; ++g) {
+            Vec3 last[2];
+            double sum = 0.0;
+            for (int i = 0; i <= 2; ++i) {
+                for (int k = 0; k < 2; ++k) {
+                    const Vec3& way = alongU ? ways[k][i][g] : ways[k][g][i];
+                    if (!(way.lengthSquared() > 0.0)) continue;
+                    if (last[k].lengthSquared() > 0.0) sum += (way - last[k]).length();
+                    last[k] = way;
+                }
+            }
+            most = std::max(most, sum);
+        }
+        return most;
+    };
+    c.turnU = turn(true);
+    c.turnV = turn(false);
+}
+
 Cell Cells::make(const UvBox& box, Patch patch) const {
     const Surface& s = side_.surface();
     Cell c;
@@ -303,42 +379,14 @@ Cell Cells::make(const UvBox& box, Patch patch) const {
             c.longU = polygonLength(*c.patch.net, false);
             c.longV = polygonLength(*c.patch.net, true);
         }
-        // The cone comes from those of its two tangents (Bounds.h), so what narrows it is a split
-        // across the direction they turn the more in, though its normals may not turn there at all.
-        Vec3 ways[2][3][3];  // the unit tangents at 3 x 3 places of the cell, nothing for none
-        const double lengths[2] = {c.longU, c.longV};
-        for (int i = 0; i <= 2; ++i) {
-            for (int j = 0; j <= 2; ++j) {
-                const Vec2 uv{box.u.min + du * (0.5 * i), box.v.min + dv * (0.5 * j)};
-                const geo::SurfacePoint d =
-                    static_cast<const NurbsSurface&>(s).evaluateWithDerivatives(uv.x, uv.y);
-                const Vec3 tangents[2] = {d.du * du, d.dv * dv};
-                for (int k = 0; k < 2; ++k) {
-                    // At a pole there is no direction, only rounding's.
-                    const double len = tangents[k].length();
-                    if (len > kNoTangent * lengths[k]) ways[k][i][j] = tangents[k] / len;
-                }
-            }
+        const NurbsSurface* net = c.patch.net.get();
+        if (net != nullptr && std::max(net->controlPointCountU() - net->degreeU(),
+                                       net->controlPointCountV() - net->degreeV()) > kManySpans) {
+            c.turnU = turnOf(*net, true);
+            c.turnV = turnOf(*net, false);
+        } else {
+            turnAsLookedAt(c);
         }
-        const auto turn = [&](bool alongU) {
-            double most = 0.0;
-            for (int g = 0; g <= 2; ++g) {
-                Vec3 last[2];
-                double sum = 0.0;
-                for (int i = 0; i <= 2; ++i) {
-                    for (int k = 0; k < 2; ++k) {
-                        const Vec3& way = alongU ? ways[k][i][g] : ways[k][g][i];
-                        if (!(way.lengthSquared() > 0.0)) continue;
-                        if (last[k].lengthSquared() > 0.0) sum += (way - last[k]).length();
-                        last[k] = way;
-                    }
-                }
-                most = std::max(most, sum);
-            }
-            return most;
-        };
-        c.turnU = turn(true);
-        c.turnV = turn(false);
     } else {
         const Span x = along(c, {1.0, 0.0, 0.0});
         const Span y = along(c, {0.0, 1.0, 0.0});
@@ -606,6 +654,10 @@ private:
             }
             case Critical::Kind::Beside:
                 break;
+        }
+        if (!c.at.empty()) {
+            const double nearest = *std::min_element(c.at.begin(), c.at.end());
+            found_.between.push_back({c.p, c.p, 0.5 * nearest});
         }
         for (std::size_t i = 0; i < c.out.size(); ++i) {
             const Vec3 p = c.p + c.out[i] * c.at[i];

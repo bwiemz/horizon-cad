@@ -378,6 +378,24 @@ double Tracer::stray(const Station& from, const Station& to, int d, double lengt
     return std::max(off(a_, from.a, from.ra, to.a, to.ra), off(b_, from.b, from.rb, to.b, to.rb));
 }
 
+std::vector<double> Tracer::betweenKnots(const Station& from, const Station& to) const {
+    std::vector<double> at;
+    for (const bool onB : {false, true}) {
+        const Vec2& x = (onB ? from.b : from.a).uv;
+        const Vec2& y = (onB ? to.b : to.a).uv;
+        for (const Edge& k : (onB ? b_ : a_).edges()) {
+            if (k.kind != Edge::Kind::Knot) continue;
+            const double x0 = componentOf(x, k.alongV);
+            const double f = (k.value - x0) / (componentOf(y, k.alongV) - x0);
+            if (f > 0.0 && f < 1.0) at.push_back(f);
+        }
+    }
+    std::sort(at.begin(), at.end());
+    for (std::size_t i = 0; i + 1 < at.size(); ++i) at[i] = 0.5 * (at[i] + at[i + 1]);
+    if (!at.empty()) at.pop_back();
+    return at;
+}
+
 double Tracer::firstStep(const Station& s) const {
     if (spine_) return kSpineStep * reach_;
     // The branch's curvature: n_A . C'' and n_B . C'' are the surfaces' own.
@@ -1015,9 +1033,14 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
             }
             double off = stray(at, to, d, length, 0.5);
             // A spine stands midway between the surfaces, half their separation from each.
-            // Its leg may pass a knot, where its pcurves bend on either side of the middle.
+            // Its leg may pass a knot, where its pcurves bend on either side of the middle, and
+            // more than one, between which there may be anything.
             if (spine_) {
                 for (const double f : {0.2, 0.8}) off = std::max(off, stray(at, to, d, length, f));
+                for (const double f : betweenKnots(at, to)) {
+                    if (off > allowed) break;
+                    off = std::max(off, stray(at, to, d, length, f));
+                }
                 off -= 0.5 * std::max(std::abs(at.h), std::abs(to.h));
                 off = std::max(off, offSpine(at, to, d, length));
             }

@@ -31,6 +31,14 @@
 
 namespace hz::geo::intersect::detail {
 
+/// A place, or a stretch from one to another, whose branches are known or which has none: what lies
+/// within @c radius of it is its own.
+struct Known {
+    math::Vec3 p, q;
+    double radius = 0.0;
+    double distance(const math::Vec3& x) const;
+};
+
 /// What the subdivision found.
 struct Found {
     /// A place on each arc through a pair of cells, by its spots on the two surfaces.
@@ -47,15 +55,10 @@ struct Found {
     std::vector<Critical> shared;
     /// The pairs of cells that are one surface as far as both go: no branch crosses there.
     std::vector<std::pair<UvBox, UvBox>> one;
+    /// The places that branches pass by on either side, or go round, and nearer than that none.
+    std::vector<Known> between;
 };
 
-/// A place, or a stretch from one to another, whose branches are known or which has none: what lies
-/// within @c radius of it is its own.
-struct Known {
-    math::Vec3 p, q;
-    double radius = 0.0;
-    double distance(const math::Vec3& x) const;
-};
 /// The radius of a pole, an apex or a crossing, in tolerances.
 inline constexpr double kBeside = 8.0;
 /// A touching's region, where the surfaces are within the tolerance of one another on either side,

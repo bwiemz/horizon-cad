@@ -100,8 +100,8 @@ public:
             tracer_.add(std::move(t));
         }
         tracer_.fromHubs();
-        edges(a_, b_, false, found.one);
-        edges(b_, a_, true, found.one);
+        edges(a_, b_, false, found);
+        edges(b_, a_, true, found);
         for (const Found::Seed& s : found.seeds) {
             // One found before the point beside it was.
             if (!beside(known_, s.a.d.point)) tracer_.from(s.a, s.b);
@@ -273,9 +273,8 @@ private:
     }
 
     /// Traces the branches that meet the edges of the box of @p s, not those within a pair of cells
-    /// that are @p one surface.
-    void edges(const Side& s, const Side& other, bool swapped,
-               const std::vector<std::pair<UvBox, UvBox>>& one) {
+    /// that are one surface, nor those between two branches where there is none.
+    void edges(const Side& s, const Side& other, bool swapped, const Found& found) {
         for (const Edge& e : s.edges()) {
             // A seam's branches go on past it, and are found inside.
             if (e.kind != Edge::Kind::Box) continue;
@@ -288,7 +287,7 @@ private:
             const Interval& run = e.alongV ? s.box().v : s.box().u;
             const auto seed = [&](double t, const Vec2& there) {
                 const Spot here = s.at(e.alongV ? Vec2{e.value, t} : Vec2{t, e.value});
-                if (beside(known_, here.d.point)) return;
+                if (beside(known_, here.d.point) || beside(found.between, here.d.point)) return;
                 // Nearly tangent, where the edge meets the other may be well past the box of that.
                 Vec2 placed;
                 if (!other.placer().placeUv(there, placed)) return;
@@ -297,7 +296,7 @@ private:
                 const Spot& b = swapped ? here : on;
                 if (overlaps(a.uv, b.uv)) return;
                 // Side by side on one surface, their boxes share an edge and no region.
-                if (std::any_of(one.begin(), one.end(), [&](const auto& cells) {
+                if (std::any_of(found.one.begin(), found.one.end(), [&](const auto& cells) {
                         return in(a_, cells.first, a.uv) && in(b_, cells.second, b.uv);
                     })) {
                     return;

@@ -224,6 +224,8 @@ private:
     Station midwayOf(const Station& start, int d, const std::vector<Leg>& legs) const;
 
     double stray(const Station& from, const Station& to, int d, double length, double f) const;
+    /// The parts of a leg halfway from each knot of the surfaces it passes to the next.
+    std::vector<double> betweenKnots(const Station& from, const Station& to) const;
     bool step(const Station& from, int d, double h, Station& to, double& length) const;
     double firstStep(const Station& s) const;
     bool landing(const Station& from, int d, std::size_t hub, Station& to, double& length,

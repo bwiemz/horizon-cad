@@ -865,6 +865,35 @@ TEST(IntersectSingular, BranchesInANarrowStripOfBothBoxes) {
     }
 }
 
+TEST(IntersectSingular, BoxesThatMeetAtOneCornerWhereTheSurfacesAreNearlyTangent) {
+    // A leaning cylinder and one along y, that part by a hair's angle at the one corner their boxes
+    // share, moved by what rounding leaves.
+    const Vec3 lean(-0.099014754297667443, -0.099014754297667443, 0.9901475429766744);
+    const Vec3 from(8.0294361527212459, 8.0294361527212459, -5.3941127694561146);
+    const Vec3 seam(-0.70014004201400493, -0.70014004201400504, -0.140028008402801);
+    const Vec3 corner(9.0900496, 7.0999752, 4.0995043);
+    Face b = cylinder(Frame::fromAxis({8.0950124378879114, -7.0099256195800228, 4}, {0, 1, 0},
+                                      {-0.67100532076094643, 0, -0.74145253355187846}),
+                      1.0);
+    b.box = {{2.4060288164379258, 3.8771564907729852}, {-0.090049628100911328, 14.10990086725784}};
+    Placing place(5);
+    for (int i = 0; i < 120; ++i) {
+        SCOPED_TRACE(i);
+        const double by = i % 6 == 0 ? 0.0 : std::pow(10.0, -15.0 + i % 6);
+        const double x = by * place.unit();
+        const double y = by * place.unit();
+        const double z = by * place.unit();
+        Face a = cylinder(Frame::fromAxis(from + Vec3(x, y, z), lean, seam), 2.0);
+        a.box = {{2.3611450660313889, 3.9220402411481956},
+                 {0.11519167366297932, 10.296551664191693}};
+        const ModelTolerance tol{3e-6};
+        const SurfaceIntersection r = i % 2 == 0 ? run(a, b, tol) : run(b, a, tol);
+        EXPECT_EQ(r.problem, "");
+        for (const Branch& branch : r.branches) EXPECT_LE(lengthOf(branch), 1e-4);
+        for (const auto& p : r.points) EXPECT_LE((p.point - corner).length(), 1e-4);
+    }
+}
+
 TEST(IntersectSingular, ACurveOfTouchingFoundJustPastItsBox) {
     // As in a pocket's floor rounded by a ball a fifth as round as its corner: the place that is
     // found first is past the wall's box, by less than the tolerance.
