@@ -394,7 +394,7 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 
 - [x] R3: a radius given at places along the edge, straight between them. Between two planes the surface is a cone and exact. Otherwise it is fitted. `FilletOp::executeVariable`'s tests pass on it.
 - [x] Random blends on stage 5's random solids: 20,000 edges, each right by its own checks and by OpenCASCADE's volume for 500 of them, or refused by name. The grid seeds too, and three sizes of part.
-- [ ] A fuzz target, `fuzz_exact_blend`, beside the Boolean's.
+- [x] A fuzz target, `fuzz_exact_blend`, beside the Boolean's.
 - [x] Budgets, Release, on the machine stage 5's were set for:
 
   | Case | Budget |
@@ -443,6 +443,12 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 **As built, corners that lean.** The sweep's first finding: where the round of a corner leans, as an upright edge's does on a drafted box, two blends that go over into one another do not meet in one plane across them, and were refused or left a gap. Two fillets are now stopped where the ball touches the smooth edge between the walls. Two chamfers get a piece of their own between them (`<feature>/chamfer/<edge>/over:0` or `:1`). The catalogue has a drafted box's rim and foot, by an integral of their own (`ExactBlendDraft.h`). *A limit:* in a tight corner that leans strongly the largest fillet that is made is less than the ball that would fit: at a radius of 2 and a lean of 0.3 it is 1.68. It is refused with that size.
 
 **As built, what a refusal says.** "It can be at most" is now a size that has been made and checked, not only one that its bands and corners allow. A blend that would run into itself says so, with the largest that does not, and no longer that its body is not sound. One refusal took half a minute: a missed step halved the ball's steps for good. It takes 0.15 s.
+
+**As built, the fuzz target.** `hz_fuzz_exact_blend` reads a solid, or two joined, cut or crossed as `hz_fuzz_boolean` reads them (`FuzzSolids.h`), and one to three blends one after another, each of up to four edges of what the last one left: fillets of one radius or of one that changes, and chamfers. One that is refused is asked for again at the size it says would fit. What is made has to be named throughout, enclose something, and be what `ExactBlendOracle.h` says, which now holds a round whose radius changes to its definition too: each place of it on the round of the ball that the edge's length says is there. An input is up to a second in Release and near a minute in CI's sanitized build, so it has a time limit of its own there. It found:
+
+- **A radius that changes along an arc** was refused far too soon, after ten seconds. Past the edge's end its length is measured straight on, but how fast the ball grows there went by the arc, which bends on. The band's ends said one thing and their slopes another, so no span was ever good enough: 5,000 of them for a wedge of a ball of 0.5, and nothing above a radius of 0.08. Now it is 40, takes a twentieth of the time, and goes up to 0.2.
+- **Three quarters of a small chamfer's time** went into one question: whether its tool faces out. A sliver's volume is too small for the coarse integral to say, and the fine one integrates every fitted face to ten digits. A line through the tool tells (`facesOut`), and what it does not find right is measured as before.
+- **A piece of a long B-spline** was cut out of a copy of all of it, for each knot put in, and that is done for each halving of a course round a place. Only the spans it is of are copied now.
 
 **Mended on the way:**
 - In the intersection library, a curve that closes only within the tolerance was not taken as closed. One that lay along it past that place was said to lie along all of it, 6 off in the test that has it now.

@@ -1053,7 +1053,7 @@ jobs:
           cmake --build build/fuzz --config Debug --target
           hz_fuzz_native_json hz_fuzz_step hz_fuzz_dxf hz_fuzz_expression
           hz_fuzz_binary hz_fuzz_plugin_manifest hz_fuzz_pdm hz_fuzz_triangulate
-          hz_fuzz_intersect hz_fuzz_boolean
+          hz_fuzz_intersect hz_fuzz_boolean hz_fuzz_exact_blend
 
       # A minute each, from the committed seeds. A crash leaves its input in
       # fuzz-artifacts/, kept below: add it to the target's corpus directory
@@ -1064,15 +1064,19 @@ jobs:
           status=0
           for pair in native_json:native step:step dxf:dxf expression:expression \
                       binary:binary plugin_manifest:plugin pdm:pdm triangulate:triangulate \
-                      intersect:intersect boolean:boolean; do
+                      intersect:intersect boolean:boolean exact_blend:exact_blend; do
             target=${pair%%:*}
             corpus=${pair#*:}
+            # Three blends, each with the search for the largest that fits, are up to two seconds
+            # in a release build, and near a minute in this one.
+            seconds=10
+            if [ "${target}" = exact_blend ]; then seconds=300; fi
             work="fuzz-work/${target}"
             mkdir -p "${work}"
             cp -r "tests/fuzz/corpus/${corpus}/." "${work}/"
             echo "::group::hz_fuzz_${target}"
             if ! "build/fuzz/tests/fuzz/hz_fuzz_${target}" "${work}" \
-                -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -print_final_stats=1 \
+                -max_total_time=60 "-timeout=${seconds}" -rss_limit_mb=2048 -print_final_stats=1 \
                 -artifact_prefix="fuzz-artifacts/${target}-"; then
               echo "::error::hz_fuzz_${target} found a failing input"
               status=1

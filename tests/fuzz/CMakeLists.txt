@@ -77,8 +77,14 @@ hz_add_fuzz_target(hz_fuzz_boolean
     CORPUS ${HZ_FUZZ_CORPUS}/boolean
     LIBS Horizon::Modeling Horizon::Topology Horizon::Geometry Horizon::Math
 )
-# The shapes and what a Boolean of them holds, the tests' own; and the kernel's probe and mass.
-foreach(target hz_fuzz_boolean hz_fuzz_boolean_replay)
+hz_add_fuzz_target(hz_fuzz_exact_blend
+    SOURCE fuzz_exact_blend.cpp
+    CORPUS ${HZ_FUZZ_CORPUS}/exact_blend
+    LIBS Horizon::Modeling Horizon::Topology Horizon::Geometry Horizon::Math
+)
+# The shapes and what a Boolean or a blend of them holds, the tests' own; and the kernel's probe
+# and mass.
+foreach(target hz_fuzz_boolean hz_fuzz_boolean_replay hz_fuzz_exact_blend hz_fuzz_exact_blend_replay)
     if(TARGET ${target})
         target_include_directories(${target}
             PRIVATE

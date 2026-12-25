@@ -230,7 +230,7 @@ bool surfaces(const fs::path& dir) {
     return ok;
 }
 
-/// The bytes fuzz_boolean.cpp reads its solids from.
+/// The bytes fuzz_boolean.cpp and fuzz_exact_blend.cpp read their solids from.
 class Solids {
 public:
     enum Kind { kBox, kCylinder, kCone, kSphere, kTorus, kSector, kPrism, kTurned };
@@ -332,6 +332,44 @@ bool solids(const fs::path& dir) {
     return ok;
 }
 
+/// Solids of fuzz_exact_blend.cpp, each with its blends: how many, and for each what it is, how
+/// many edges it is of, its size (or two), and the edges.
+bool blends(const fs::path& dir) {
+    using S = Solids;
+    enum How { kChamfer = 0, kFillet = 1, kUneven = 3 };  // chamfers 0 + 3, fillets that change 4
+    bool ok = true;
+    const auto seed = [&](const char* name, const S& s) { ok &= write(dir / name, s.bytes()); };
+    // One solid is counted as none more.
+    const auto box = [] { return S(2).onGrid(S::kBox, 0, 0, 0).sized({8, 6, 4}); };
+    seed("box-corner", box().bytesOf({0, kFillet, 3, 2, 0, 1, 2, 3}));
+    seed("box-uneven-chamfer", box().bytesOf({0, kChamfer + kUneven, 0, 1, 3, 5}));
+    seed("box-changing", box().bytesOf({0, kFillet + kUneven, 0, 1, 3, 5}));
+    seed("fillet-on-a-fillet",
+         box().bytesOf({2, kFillet, 0, 3, 4, kFillet, 0, 1, 2, kChamfer, 0, 0, 1}));
+    seed("rod-rims", S(2).onGrid(S::kCylinder, 0, 0, 0)
+                         .sized({4, 1, 8})
+                         .bytesOf({1, kFillet, 0, 1, 0, kChamfer, 0, 1, 1}));
+    seed("crossing-rods", S(3).onGrid(S::kCylinder, 4, 4, 0)
+                              .sized({4, 1, 8})
+                              .onGrid(S::kCylinder, 4, 0, 4, 2)
+                              .sized({2, 1, 8})
+                              .bytesOf({S::kUnion, 0, kFillet, 0, 0, 1}));
+    seed("groove-in-a-block",
+         S(3).onGrid(S::kBox, 0, 0, 0)
+             .sized({8, 6, 2})
+             .onGrid(S::kBox, 2, 2, 1)
+             .sized({4, 2, 4})
+             .bytesOf({S::kSubtract, 1, kFillet, 1, 0, 3, 7, kFillet, 0, 0, 2}));
+    seed("cone-cut-aslant", S(3).onGrid(S::kCone, 2, 2, 0)
+                                .sized({6})
+                                .bytesOf({1})
+                                .sized({3, 6})
+                                .anywhere(S::kBox, 20, -30, 10, 40)
+                                .sized({8, 8, 8})
+                                .bytesOf({S::kIntersect, 0, kFillet, 0, 200, 0, 1}));
+    return ok;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -340,8 +378,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     const fs::path root(argv[1]);
-    for (const char* dir :
-         {"native", "dxf", "step", "expression", "binary", "plugin", "pdm", "intersect", "boolean"})
+    for (const char* dir : {"native", "dxf", "step", "expression", "binary", "plugin", "pdm",
+                            "intersect", "boolean", "exact_blend"})
         fs::create_directories(root / dir);
 
     bool ok = true;
@@ -444,6 +482,8 @@ int main(int argc, char** argv) {
     ok &= surfaces(root / "intersect");
     // Solids that cross, touch, stand flush and nearly so.
     ok &= solids(root / "boolean");
+    // Blends of solids and of what is left of them.
+    ok &= blends(root / "exact_blend");
 
     return ok ? 0 : 1;
 }
