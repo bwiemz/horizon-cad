@@ -33,5 +33,8 @@ target_link_libraries(hz_geometry_tests
         GTest::gtest_main
 )
 
+# How the intersection library puts together what it could not do.
+target_include_directories(hz_geometry_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/geometry/src)
+
 include(GoogleTest)
 gtest_discover_tests(hz_geometry_tests DISCOVERY_TIMEOUT 120)

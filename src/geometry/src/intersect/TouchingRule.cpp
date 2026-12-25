@@ -130,8 +130,24 @@ double leastByGoldenSection(F&& f, double a, double b) {
 }  // namespace
 
 void addProblem(std::string& problem, const std::string& what) {
-    if (!problem.empty()) problem += "; ";
-    problem += what;
+    constexpr std::size_t kMost = 3;
+    const std::string between = "; ";
+    const std::string more = "and more";
+    if (problem.empty()) {
+        problem = what;
+        return;
+    }
+    if ((between + problem + between).find(between + what + between) != std::string::npos) return;
+    std::size_t said = 1;
+    for (std::size_t at = problem.find(between); at != std::string::npos;
+         at = problem.find(between, at + between.size())) {
+        ++said;
+    }
+    if (said < kMost) {
+        problem += between + what;
+    } else if (problem.find(more) == std::string::npos) {
+        problem += between + more;
+    }
 }
 
 TouchingRule::TouchingRule(const Curve3& c, Interval range, const math::ModelTolerance& tol,

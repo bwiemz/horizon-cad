@@ -30,7 +30,8 @@ inline constexpr double kPeriodSlack = 1e-9;
 /// Bisections end when the bracket cannot be halved; this only bounds a hostile input.
 inline constexpr int kBisectionRounds = 200;
 
-/// Appends @p what to a problem, "; " between two.
+/// Appends @p what to a problem, "; " between two, unless that is said already; after three it only
+/// says that there are more. A search can fail at a hundred places for one reason.
 void addProblem(std::string& problem, const std::string& what);
 
 /// A place along the curve where the separation is measured, for the touching rule.

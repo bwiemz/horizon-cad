@@ -17,6 +17,7 @@
 
 #include "../TimeLimits.h"
 #include "IntersectCases.h"
+#include "intersect/TouchingRule.h"
 
 namespace {
 
@@ -470,6 +471,20 @@ TEST(IntersectTouching, SurfacesTooNearToTraceAreRefusedInTime) {
     EXPECT_NE(met.problem, "");
     EXPECT_LT(took.count(), 20.0);
 #endif
+}
+
+// A search that fails at a hundred places says why once, and of many reasons the first three.
+TEST(IntersectTouching, AReasonIsSaidOnce) {
+    using hz::geo::intersect::detail::addProblem;
+    std::string problem;
+    for (int i = 0; i < 100; ++i) addProblem(problem, "a distance is not finite");
+    EXPECT_EQ(problem, "a distance is not finite");
+    addProblem(problem, "a distance");  // a part of the other, but not said
+    EXPECT_EQ(problem, "a distance is not finite; a distance");
+    for (const char* more : {"a third", "a distance", "a fourth", "a fifth", "a third"}) {
+        addProblem(problem, more);
+    }
+    EXPECT_EQ(problem, "a distance is not finite; a distance; a third; and more");
 }
 
 // And it stops when told to.
