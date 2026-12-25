@@ -56,6 +56,11 @@ std::vector<Operand> shellsOf(Operand whole);
 std::optional<bool> isInside(const Operand& shell, const Operand& other,
                              const math::ModelTolerance& tolerance);
 
+/// Whether the faces of @p shell, one of shellsOf, face out of what it encloses, by a line right
+/// through it that goes in and out by turns; nothing where no such line is found. It takes no
+/// notice of how thin the shell is, down to the tolerance.
+std::optional<bool> facesOut(const Operand& shell, const math::ModelTolerance& tolerance);
+
 /// The turns @p piece, one of a closed run of them, adds round @p p, by the ray from @p p along u:
 /// +1 where it crosses the ray upward, -1 downward. @p on is set where @p p is on it.
 int turnsAround(const UvPiece& piece, const math::Vec2& p, bool& on);

@@ -153,6 +153,7 @@ struct Blended {
     Skin left, right;
     bool round = true;  ///< a fillet, by a ball of the radius @c onLeft
     double onLeft = 0.0, onRight = 0.0;
+    std::vector<model::exact::RadiusAt> radii;  ///< of a fillet whose radius changes
     double side = 1.0;  ///< 1 where the edge sticks out, -1 where it turns in
     /// Where a chamfer goes over an edge between its wall there and the next one's before its own
     /// edge ends, or after, it is measured on that one.
@@ -263,6 +264,68 @@ struct Blended {
         return least;
     }
 
+    /// The same of a fillet's face whose radius changes: from the balls that stand square to a
+    /// place of the edge and are as large as it has them by its length, each leaving its round in
+    /// the plane through its centre and where it touches the walls. 0 past the balls at its ends.
+    double offChanging(const Vec3& q) const {
+        constexpr int kPanels = 48;
+        const double step = (edge->curveEnd - edge->curveStart) / kPanels;
+        const auto length = [&](double from, double to) {  // of the edge, by Simpson's rule
+            constexpr int kSteps = 8;
+            double all = 0.0;
+            for (int k = 0; k <= kSteps; ++k) {
+                const double t = from + (to - from) * k / kSteps;
+                const double weight = k == 0 || k == kSteps ? 1.0 : k % 2 == 1 ? 4.0 : 2.0;
+                all += weight * edge->exactCurve->derivatives(t).d1.length();
+            }
+            return all * std::abs(to - from) / (3.0 * kSteps);
+        };
+        std::array<double, kPanels + 1> done{};
+        for (int k = 0; k < kPanels; ++k) {
+            const double from = edge->curveStart + k * step;
+            done.at(k + 1) = done.at(k) + length(from, from + step);
+        }
+        // The ball at @p t of the panel @p k: how far @p q is before its plane, and off it.
+        struct Ball {
+            double before = 0.0, off = 0.0;
+        };
+        const auto ballAt = [&](int k, double t) -> std::optional<Ball> {
+            const double at = (done.at(k) + length(edge->curveStart + k * step, t)) / done.back();
+            std::size_t i = 1;
+            while (i + 1 < radii.size() && radii[i].at < at) ++i;
+            const auto& [from, one] = radii[i - 1];
+            const auto& [to, two] = radii[i];
+            Blended ball = *this;
+            ball.places.clear();
+            ball.onLeft = one + (two - one) * (at - from) / (to - from);
+            const auto centre = ball.grownAt(edge->exactCurve->evaluate(t), along(t));
+            if (!centre) return std::nullopt;
+            const Vec3 across = centre->way;
+            return Ball{(q - centre->at).dot(across),
+                        std::abs(q.distanceTo(centre->at) - ball.onLeft)};
+        };
+        double least = std::numeric_limits<double>::infinity();
+        std::optional<Ball> last = ballAt(0, edge->curveStart);
+        const std::optional<Ball> end = ballAt(kPanels - 1, edge->curveEnd);
+        if (!isClosed() && (!last || last->before < 0.0 || !end || end->before > 0.0)) return 0.0;
+        for (int k = 0; k < kPanels; ++k) {
+            double lo = edge->curveStart + k * step;
+            double hi = lo + step;
+            const std::optional<Ball> next = ballAt(k, hi);
+            if (last && next && (last->before < 0.0) != (next->before < 0.0)) {
+                std::optional<Ball> middle = next;
+                for (int i = 0; i < 50 && middle; ++i) {
+                    const double t = 0.5 * (lo + hi);
+                    middle = ballAt(k, t);
+                    if (middle) ((middle->before < 0.0) == (last->before < 0.0) ? lo : hi) = t;
+                }
+                if (middle) least = std::min(least, middle->off);
+            }
+            last = next;
+        }
+        return least;
+    }
+
     /// The same of a fillet's face where its ball rolls on over the round of @p first, which was
     /// made before it, and one of its own walls: it touches the ball that left that.
     double offOver(const Blended& first, const Vec3& q, const Vec3& out) const {
@@ -287,6 +350,7 @@ struct Blended {
         const double two = -side * right.off(p);
         if (std::min(std::abs(one), std::abs(two)) < near) return Holds::Unsure;
         if (one < 0.0 || two < 0.0) return Holds::No;
+        if (standsStill()) return Holds::Unsure;
         const std::vector<Section> sections = through(p);
         Holds found = Holds::No;
         Holds most = Holds::Yes;
@@ -352,6 +416,17 @@ struct Blended {
 private:
     bool isClosed() const { return edge->halfEdge->origin == edge->halfEdge->twin->origin; }
 
+    /// Whether the ball only turns, as in the end of a rod as large as itself: it has no sections.
+    bool standsStill() const {
+        if (!round) return false;
+        if (places.empty()) lay();
+        const auto stays = [&](const std::optional<Place>& place) {
+            return !place || !places.front() ||
+                   place->at.distanceTo(places.front()->at) <= 1e-6 * onLeft;
+        };
+        return std::all_of(places.begin(), places.end(), stays);
+    }
+
     /// The ball's centre, or a place where the walls cross, and which way that runs on.
     struct Place {
         Vec3 at, way;
@@ -359,26 +434,41 @@ private:
 
     /// The one in the plane at @p on square to @p way, from @p from on.
     std::optional<Place> centreAt(const Vec3& on, const Vec3& way, const Vec3& from) const {
-        const double deep = round ? -side * onLeft : 0.0;
+        return centreAt(on, way, from, round ? -side * onLeft : 0.0);
+    }
+    /// The same, as far as @p deep from both walls.
+    std::optional<Place> centreAt(const Vec3& on, const Vec3& way, const Vec3& from,
+                                  double deep) const {
         const auto at = meet(left, deep, right, deep, on, way, from);
         if (!at) return std::nullopt;
         const Vec3 runs = left.out(*at).cross(right.out(*at)).normalized();
         return Place{*at, runs.dot(way) < 0.0 ? runs * -1.0 : runs};
     }
 
-    /// Lays the places: evenly along the edge, and on past the ends of one that has any, thirty
-    /// times as far as the blend is wide there: where it ends at a face that is nearly along it, it
-    /// comes far.
+    /// The one of a ball grown from nothing at @p on, a place of the edge that runs along @p way:
+    /// of two that touch both walls in that plane, the one that is come to so.
+    std::optional<Place> grownAt(const Vec3& on, const Vec3& way) const {
+        if (!round) return centreAt(on, way, on);
+        constexpr int kSteps = 12;
+        const double step = -side * onLeft / kSteps;
+        std::optional<Place> at = Place{on, way};
+        for (int k = 1; at && k <= kSteps; ++k) {
+            const Vec3 one = left.out(at->at);
+            const Vec3 two = right.out(at->at);
+            at = centreAt(on, way, at->at + (one + two) * (step / (1.0 + one.dot(two))), k * step);
+        }
+        return at;
+    }
+
+    /// Lays the places: evenly along the edge, and on past the ends of one that has any, a
+    /// hundred times as far as the blend is wide there: where it ends at a face that is nearly
+    /// along it, it comes far.
     void lay() const {
         constexpr int kPlaces = 96;
+        constexpr int kPast = 124;
         for (int i = 0; i <= kPlaces; ++i) {
             const double t = edge->curveStart + (edge->curveEnd - edge->curveStart) * i / kPlaces;
-            const Vec3 on = edge->exactCurve->evaluate(t);
-            const Vec3 one = left.out(on);
-            const Vec3 two = right.out(on);
-            const double deep = round ? -side * onLeft : 0.0;
-            places.push_back(
-                centreAt(on, along(t), on + (one + two) * (deep / (1.0 + one.dot(two)))));
+            places.push_back(grownAt(edge->exactCurve->evaluate(t), along(t)));
         }
         if (isClosed()) return;
         for (const double sense : {1.0, -1.0}) {
@@ -387,7 +477,7 @@ private:
             if (!section) continue;
             std::vector<std::optional<Place>> on;
             double step = sense * section->wide() / 32;
-            for (int i = 0; last && i < kPlaces; ++i) {
+            for (int i = 0; last && i < kPast; ++i) {
                 step *= 1.04;
                 const Vec3 next = last->at + last->way * step;
                 last = centreAt(next, last->way, next);
@@ -526,8 +616,19 @@ inline std::string wrongWith(const topo::Solid& part, const Asked& asked,
             if (follows && asked.onLeft != asked.onRight) add(asked.onRight, asked.onLeft);
         } else {
             for (const auto& each : asked.edges) {
-                changes = changes || !each.radii.empty();
-                if (chosen == nullptr || &each == chosen) add(each.radius, each.radius);
+                if (chosen != nullptr && &each != chosen) continue;
+                if (each.radii.empty()) {
+                    add(each.radius, each.radius);
+                    continue;
+                }
+                changes = true;
+                if (chosen != nullptr) {
+                    add(each.radii.front().radius, each.radii.front().radius);
+                    if (!ways.empty()) ways.back().radii = each.radii;
+                } else {  // it carries on from an end of that one
+                    add(each.radii.front().radius, each.radii.front().radius);
+                    add(each.radii.back().radius, each.radii.back().radius);
+                }
             }
         }
         if (ways.empty()) return "";  // a B-spline's: not known here
@@ -558,20 +659,25 @@ inline std::string wrongWith(const topo::Solid& part, const Asked& asked,
             if (!blend) {
                 double off = std::numeric_limits<double>::infinity();
                 for (const topo::Face& old : part.faces()) {
-                    const auto skin = Skin::of(old);
-                    if (skin) off = std::min(off, std::abs(skin->off(q)));
+                    if (const auto skin = Skin::of(old)) {
+                        off = std::min(off, std::abs(skin->off(q)));
+                    } else {
+                        const Vec2 at = old.exactSurface->invert(q);
+                        off = std::min(off, old.exactSurface->evaluate(at.x, at.y).distanceTo(q));
+                    }
                 }
                 if (off > near)
                     return said(("a face, " + name + ", is off the part's at").c_str(), q, off);
                 continue;
             }
-            if (changes) continue;
             const Vec2 uv = face.face->exactSurface->invert(q);
             const Vec3 out =
                 face.face->exactSurface->normal(uv.x, uv.y) * (face.face->reversed ? -1.0 : 1.0);
             double off = std::numeric_limits<double>::infinity();
             for (const std::vector<Blended>& ways : edges) {
-                for (const Blended& way : ways) off = std::min(off, way.off(q, out));
+                for (const Blended& way : ways) {
+                    off = std::min(off, way.radii.empty() ? way.off(q, out) : way.offChanging(q));
+                }
             }
             for (const Blended& way : between) off = std::min(off, way.off(q, out));
             for (const std::vector<Blended>& ways : edges) {
@@ -701,7 +807,10 @@ inline std::optional<Asked> randomBlend(const topo::Solid& part, unsigned seed) 
 inline Asked scaled(Asked asked, double by) {
     asked.onLeft *= by;
     asked.onRight *= by;
-    for (model::exact::BlendEdge& edge : asked.edges) edge.radius *= by;
+    for (model::exact::BlendEdge& edge : asked.edges) {
+        edge.radius *= by;
+        for (model::exact::RadiusAt& stop : edge.radii) stop.radius *= by;
+    }
     return asked;
 }
 

@@ -7,12 +7,15 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "StepTestText.h"
+#include "exactboolean/Operand.h"
+#include "exactboolean/Probe.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
@@ -366,6 +369,36 @@ TEST(ExactValidator, AShellInsideOut) {
     turnOver(broken->faces()[0]);
     for (const topo::ExactIssue& issue : model::checkExact(*broken, kTol)) {
         EXPECT_EQ(issue.kind, ExactIssueKind::FacesDisagree);
+    }
+}
+
+/// How a line through a shell finds it to face, however thin it is; what is too thin for a coarse
+/// volume to tell is still found inside out.
+TEST(ExactValidator, ALineTellsWhichWayAShellFaces) {
+    const geo::Frame tilted = geo::Frame::fromAxis({1, 2, 3}, {2, -1, 3});
+    const auto faces = [](const std::unique_ptr<topo::Solid>& s) {
+        const std::vector<model::exact::Operand> shells =
+            model::exact::shellsOf(model::exact::prepare(*s, kTol));
+        return model::exact::facesOut(shells.at(0), kTol);
+    };
+    const std::vector<std::function<std::unique_ptr<topo::Solid>()>> all = {
+        [] {
+            return model::exact::makeBlock({0, 0, 0}, {2, 3, 4});
+        },
+        [&] { return model::exact::makeSphere(tilted, 5); },
+        [&] { return model::exact::makeTorus(tilted, 5, 2); },
+        [&] { return model::exact::makeCylinder(tilted, 5, 1e-4); },
+        [&] { return model::exact::makeTorus(tilted, 5, 2e-4); },
+        [&] { return model::exact::makeSphereSector(tilted, 5, 1e-4); },
+    };
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(faces(all[i]()), std::optional(true));
+        EXPECT_EQ(faces(turnedOver(all[i]())), std::optional(false));
+        EXPECT_TRUE(model::checkExact(*all[i](), kTol).empty());
+        const auto issues = model::checkExact(*turnedOver(all[i]()), kTol);
+        ASSERT_EQ(issues.size(), 1u);
+        EXPECT_EQ(issues.front().kind, ExactIssueKind::InsideOut) << issues.front().detail;
     }
 }
 

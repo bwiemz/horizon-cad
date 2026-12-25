@@ -46,9 +46,14 @@ public:
     double length() const { return m_panels.back().until; }
     /// The parameter of the edge's curve where @p part of its length is done.
     double parameterAt(double part) const;
-    /// How far along it the place of it nearest @p point is, looked for from the parameter @p t,
-    /// which becomes that place's. Straight on past its ends.
-    double reachedAt(const math::Vec3& point, double& t) const;
+    /// How far along it a place is, and the way that grows, by as much as the place moves so.
+    struct Reached {
+        double far = 0.0;
+        math::Vec3 grows;
+    };
+    /// Of the place of it nearest @p point, looked for from the parameter @p t, which becomes that
+    /// place's. Past its ends it is measured straight on, even where the edge would bend.
+    Reached reachedAt(const math::Vec3& point, double& t) const;
 
 private:
     /// A piece of it short enough to be measured in one go.

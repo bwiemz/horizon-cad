@@ -33,11 +33,11 @@ std::vector<topo::ExactIssue> checkExact(const topo::Solid& solid,
 /// out of the void. @p voids says which of them are voids.
 ///
 /// The signed volume each encloses, integrated on its exact faces, tells. A coarse integral
-/// settles each shell whose volume leaves no doubt that it is right; only where one does not (a
-/// shell facing the wrong way, or too thin for it to tell) is that shell integrated as mass
-/// properties integrate it, and only that integral finds it wrong, beyond its error: one that
-/// encloses next to nothing is not. None where the volumes cannot be measured; the mass properties
-/// of such a solid say why when asked. Nothing throws.
+/// settles each shell whose volume leaves no doubt that it is right, and a line through it most of
+/// those that are too thin for that; only where neither does (a shell facing the wrong way) is
+/// that shell integrated as mass properties integrate it, and only that integral finds it wrong,
+/// beyond its error: one that encloses next to nothing is not. None where the volumes cannot be
+/// measured; the mass properties of such a solid say why when asked. Nothing throws.
 std::vector<std::size_t> shellsInsideOut(const topo::Solid& solid, const std::vector<bool>& voids,
                                          const std::atomic<bool>* cancelled = nullptr);
 

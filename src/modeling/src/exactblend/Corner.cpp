@@ -674,7 +674,7 @@ Corner overLeaning(const Arrival& from, const Arrival& to, const Sizes& size,
     const Vec3 meets = placeAt(over, side, stop[e]);
     const Measured measured(*over.along);
     double t = over.along->edge->exactCurve->closestParameter(meets);
-    const double done = measured.reachedAt(meets, t) / measured.length();
+    const double done = measured.reachedAt(meets, t).far / measured.length();
     if (!(done > 0.0 && done < 1.0)) {
         return failed(corner, e, "the edge is too short for it", true);
     }

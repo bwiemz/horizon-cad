@@ -120,7 +120,7 @@ double Measured::parameterAt(double part) const {
     return t;
 }
 
-double Measured::reachedAt(const Vec3& point, double& t) const {
+Measured::Reached Measured::reachedAt(const Vec3& point, double& t) const {
     const double sense = m_to < m_from ? -1.0 : 1.0;
     const double least = std::min(m_from, m_to);
     const double most = std::max(m_from, m_to);
@@ -132,17 +132,17 @@ double Measured::reachedAt(const Vec3& point, double& t) const {
         t = next;
         if (by <= kNoStep * (most - least)) break;
     }
-    // At an end what is past it is straight on.
+    const geo::CurveDerivatives d = m_curve->derivatives(t);
+    const Vec3 way = d.d1.normalized() * sense;
     if (t == least || t == most) {
-        const geo::CurveDerivatives d = m_curve->derivatives(t);
-        const double past = (point - d.point).dot(d.d1.normalized()) * sense;
+        const double past = (point - d.point).dot(way);
         const bool atEnd = t == m_to;
-        if (atEnd ? past > 0.0 : past < 0.0) return (atEnd ? length() : 0.0) + past;
+        if (atEnd ? past > 0.0 : past < 0.0) return {(atEnd ? length() : 0.0) + past, way};
     }
     const auto panel = std::find_if(m_panels.begin(), m_panels.end() - 1, [&](const Panel& each) {
         return (each.to - t) * sense >= 0.0;
     });
-    return panel->before + between(panel->from, t);
+    return {panel->before + between(panel->from, t), way};
 }
 
 }  // namespace hz::model::exact

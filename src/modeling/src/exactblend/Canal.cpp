@@ -427,13 +427,16 @@ private:
             even.own = *own;
         }
         const double all = m_measured->length();
-        const double f = (m_measured->reachedAt(even.own.at, even.own.t) / all - m_part.at[0]) /
-                         (m_part.at[1] - m_part.at[0]);
+        const Measured::Reached reached = m_measured->reachedAt(even.own.at, even.own.t);
+        const double f = (reached.far / all - m_part.at[0]) / (m_part.at[1] - m_part.at[0]);
         const double more = m_part.share[1] - m_part.share[0];
         const double share = m_part.share[0] + f * more;
         if (!(share > kLeastShare * std::min(m_part.share[0], m_part.share[1]))) return false;
         even.off = offset(share);
-        even.grows = even.own.along * (offset(more) / ((m_part.at[1] - m_part.at[0]) * all * wide));
+        // The place of the edge moves on by its own length, which is not what is measured where
+        // that goes straight on and the edge bends.
+        even.grows = even.own.along * (offset(more) * reached.grows.dot(even.own.along) /
+                                       ((m_part.at[1] - m_part.at[0]) * all * wide));
         return true;
     }
 

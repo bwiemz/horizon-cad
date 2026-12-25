@@ -455,20 +455,25 @@ NurbsCurve NurbsCurve::segment(double t0, double t1) const {
     t1 = std::clamp(t1, tMin(), tMax());
     if (t1 < t0) std::swap(t0, t1);
     const int p = m_degree;
-    // Each end a knot of multiplicity p (a knot already there taken as it),
-    // so the curve passes through a control point there.
+    // A knot already there is taken as it.
     const double eps = 1e-12 * std::max(1.0, tMax() - tMin());
-    NurbsCurve c = *this;
     for (double* t : {&t0, &t1}) {
-        for (const double k : c.m_knots) {
+        for (const double k : m_knots) {
             if (std::abs(k - *t) <= eps) *t = k;
         }
-        const auto multiplicity = [&c, t] {
-            return static_cast<int>(std::count(c.m_knots.begin(), c.m_knots.end(), *t));
-        };
-        for (int m = multiplicity(); m < p; ++m) c = c.insertKnot(*t);
     }
-    if (!(t1 > t0)) return *this;  // no span: nothing to cut out
+    if (!(t1 - t0 > eps)) return *this;  // no span: nothing to cut out
+    // Only the spans between them are gone on with: the rest has no part in it.
+    const int first = findKnotSpan(t0) - p;
+    const int last = t1 < tMax() ? findKnotSpan(t1) : static_cast<int>(m_controlPoints.size()) - 1;
+    NurbsCurve c({m_controlPoints.begin() + first, m_controlPoints.begin() + last + 1},
+                 {m_weights.begin() + first, m_weights.begin() + last + 1},
+                 {m_knots.begin() + first, m_knots.begin() + last + p + 2}, p);
+    // Each end a knot of multiplicity p, so the curve passes through a control point there.
+    for (const double t : {t0, t1}) {
+        const auto many = std::count(c.m_knots.begin(), c.m_knots.end(), t);
+        for (auto m = many; m < p; ++m) c = c.insertKnot(t);
+    }
     // C(t) is the control point before a run of p knots equal to t: t0's
     // run ends at `last0`, t1's starts at `first1`.
     const auto& knots = c.m_knots;

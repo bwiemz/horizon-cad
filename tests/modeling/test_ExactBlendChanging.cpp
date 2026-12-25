@@ -7,18 +7,24 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <random>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "ExactBlendCases.h"
+#include "ExactBlendOracle.h"
 #include "ExactBlendResults.h"
 #include "ExactBooleanResults.h"
+#include "horizon/geometry/Frame.h"
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBlend.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 
@@ -180,6 +186,37 @@ TEST(ExactBlendChanging, GoesByTheLengthOfAnOval) {
         last = (k + 1) * step;
     }
     EXPECT_NEAR(volumeOf(made), 350 * kPi - 2 * taken, 1e-6);
+}
+
+/// A half circle from one pole of a ball to the other: past its ends, where its length is measured
+/// straight on, it bends on still, and the ball there is to change as that measure does. Where it
+/// did not, no span of the fit was good enough: 5,000 of them, and less than half the size.
+TEST(ExactBlendChanging, GrowsOnSmoothlyPastTheEndsOfAnArc) {
+    constexpr double kBall = 5.0;
+    for (const double angle : {4.0, 1.5}) {
+        const SolidPtr part = hz::boolean_cases::renamed(
+            exact::makeSphereSector(hz::geo::Frame{}, kBall, angle), "wedge");
+        for (const std::array<double, 2>& radii :
+             {std::array{0.8, 0.4}, std::array{0.4, 0.8}, std::array{1.6, 0.8}}) {
+            SCOPED_TRACE(::testing::Message() << angle << ", " << radii[0] << " to " << radii[1]);
+            const Asked asked{
+                true,
+                {{edgeAt(*part, {kBall, 0, 0}).topoId, radii[0], {{0, radii[0]}, {1, radii[1]}}}},
+                radii[0],
+                radii[1]};
+            const BlendResult result = asked.of(*part);
+            ASSERT_EQ(result.outcome, exact::BooleanOutcome::Made) << result.reason;
+            std::mt19937 rng(1);
+            EXPECT_EQ(wrongWith(*part, asked, result, rng, 40), "");
+            for (const auto& face : result.bodies.front()->faces()) {
+                const auto* spline =
+                    dynamic_cast<const hz::geo::NurbsSurface*>(face.exactSurface.get());
+                if (spline != nullptr) {
+                    EXPECT_LT(spline->knotsU().size() * spline->knotsV().size(), 6u * 400u);
+                }
+            }
+        }
+    }
 }
 
 // ---- With other edges

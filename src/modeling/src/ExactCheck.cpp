@@ -9,6 +9,7 @@
 #include "exactboolean/Operand.h"
 #include "exactboolean/Probe.h"
 #include "horizon/modeling/MassProperties.h"
+#include "horizon/topology/ExactTolerance.h"
 
 namespace hz::model {
 
@@ -17,6 +18,23 @@ namespace {
 /// How many times its estimated error a shell's coarse volume must be, the way its role wants it
 /// (an outer shell's positive, a void's negative), for the coarse pass to settle it.
 constexpr double kSignMargin = 4.0;
+
+/// Takes out of @p doubtful the shells whose faces a line finds facing as their role in @p voids
+/// wants them to: as sure as a measure, and much sooner where a shell is thin.
+void settle(const topo::Solid& solid, const std::vector<bool>& voids, std::vector<bool>& doubtful,
+            const std::atomic<bool>* cancelled) {
+    if (voids.size() != solid.shells().size()) return;
+    const math::ModelTolerance tolerance = topo::exactTolerance(solid);
+    exact::Operand whole = exact::prepare(solid, tolerance);
+    if (!whole.problem.empty()) return;
+    const std::vector<exact::Operand> shells = exact::shellsOf(std::move(whole));
+    for (std::size_t i = 0; i < shells.size(); ++i) {
+        if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) return;
+        if (!doubtful[i]) continue;
+        const std::optional<bool> out = exact::facesOut(shells[i], tolerance);
+        if (out && *out != voids[i]) doubtful[i] = false;
+    }
+}
 
 /// Whether each shell of @p solid bounds a void, by how many of the others it is inside; nothing
 /// for one of which that cannot be told.
@@ -55,7 +73,12 @@ std::vector<std::size_t> shellsInsideOut(const topo::Solid& solid, const std::ve
         const double way = voids[i] ? -coarse[i].volume : coarse[i].volume;
         doubtful[i] = !(way > kSignMargin * coarse[i].error);
     }
-    if (std::none_of(doubtful.begin(), doubtful.end(), [](bool d) { return d; })) return {};
+    const auto settled = [&doubtful] {
+        return std::none_of(doubtful.begin(), doubtful.end(), [](bool d) { return d; });
+    };
+    if (settled()) return {};
+    settle(solid, voids, doubtful, cancelled);
+    if (settled()) return {};
     const auto fine =
         MassPropertiesCalculator::shellVolumes(solid, false, nullptr, cancelled, doubtful);
     if (fine.size() != voids.size()) return {};
