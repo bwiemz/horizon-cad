@@ -521,7 +521,23 @@ private:
         return widest > 0.0;
     }
 
+    /// Puts first the darts of @p leaving, which all leave one vertex, that leave a pole there by
+    /// the one side of it; how many. A face may come to one vertex by two poles: a horn's, turned
+    /// through part of a turn, does from above and from below. What leaves by the one has no place
+    /// among what leaves by the other.
+    std::size_t bySideOfPole(std::vector<int>& leaving) const {
+        for (const bool alongU : {true, false}) {
+            const auto there = [&](int d) { return alongU ? poleAlongU(d) : poleAlongV(d); };
+            if (std::none_of(leaving.begin(), leaving.end(), there)) continue;
+            const auto rest = std::stable_partition(leaving.begin(), leaving.end(),
+                                                    [&](int d) { return turnsForward(d, alongU); });
+            return static_cast<std::size_t>(rest - leaving.begin());
+        }
+        return leaving.size();
+    }
+
     /// The darts that leave each vertex, counter-clockwise about du x dv; each dart's place there.
+    /// Those that leave it by two poles are two rounds.
     void orderRound() {
         const std::size_t darts = 2 * arcs_.size();
         rounds_.clear();
@@ -534,22 +550,28 @@ private:
         }
         std::sort(byVertex.begin(), byVertex.end());
         for (std::size_t i = 0; i < byVertex.size();) {
-            std::vector<int> round;
+            std::vector<int> leaving;
             const int vertex = byVertex[i].first;
             for (; i < byVertex.size() && byVertex[i].first == vertex; ++i) {
-                round.push_back(byVertex[i].second);
+                leaving.push_back(byVertex[i].second);
             }
-            // Two are in order either way, but for which of the ways between them round a pole is
-            // the wider.
-            if (round.size() > 2 || (round.size() == 2 && atPole(round.front()))) {
-                order(vertex, round);
-            }
-            for (std::size_t k = 0; k < round.size(); ++k) {
-                roundOf_[at(round[k])] = static_cast<int>(rounds_.size());
-                placeInRound_[at(round[k])] = k;
-            }
-            rounds_.push_back(std::move(round));
+            const std::size_t first = bySideOfPole(leaving);
+            const auto side = leaving.begin() + static_cast<std::ptrdiff_t>(first);
+            addRound(vertex, {leaving.begin(), side});
+            addRound(vertex, {side, leaving.end()});
         }
+    }
+
+    void addRound(int vertex, std::vector<int> round) {
+        if (round.empty()) return;
+        // Two are in order either way, but for which of the ways between them round a pole is the
+        // wider.
+        if (round.size() > 2 || (round.size() == 2 && atPole(round.front()))) order(vertex, round);
+        for (std::size_t k = 0; k < round.size(); ++k) {
+            roundOf_[at(round[k])] = static_cast<int>(rounds_.size());
+            placeInRound_[at(round[k])] = k;
+        }
+        rounds_.push_back(std::move(round));
     }
 
     /// Where @p dart starts in (u, v).

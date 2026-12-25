@@ -262,6 +262,111 @@ TEST(ExactBooleanCoincident, AHoleThatTouchesASideHasAVertexThere) {
     }
 }
 
+TEST(ExactBooleanCoincident, WhatIsFlushWithASideThatAHoleTouches) {
+    // The line along which the hole touches the side is an edge of the hole's wall alone, and
+    // divides what the other solid has there.
+    struct Case {
+        const char* what;
+        SolidPtr tool;     ///< the hole's
+        double section;    ///< its area across, in the plate
+        double round;      ///< and the length of its wall round
+        double deep = 12;  ///< from the plate's top
+    };
+    std::array<Case, 4> cases{{
+        {"round", pin({37.5, 2.5, -1}, 2.5, 14), pi * 6.25, 5 * pi},
+        {"round, its seam elsewhere", pin({37.5, 2.5, -1}, 2.5, 14, {0.6, 0.8, 0}), pi * 6.25,
+         5 * pi},
+        {"round, half as deep", pin({37.5, 2.5, 6}, 2.5, 14), pi * 6.25, 5 * pi, 6},
+        {"a corner", prism({{37.5, 0}, {40, 5}, {35, 5}}, -1, 14), 12.5, 5 + 2 * std::sqrt(31.25)},
+    }};
+    const double whole = 60 * 20 * 12;
+    const double skin = 2 * (60 * 20 + 60 * 12 + 20 * 12);
+    for (Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        BooleanResult cut = exact::combine(*renamed(block({0, 0, 0}, {60, 20, 12}), "a"),
+                                           *renamed(std::move(c.tool), "hole"), kCut);
+        ASSERT_EQ(cut.bodies.size(), 1U) << cut.reason;
+        const topo::Solid& plate = *cut.bodies[0];
+        const double hole = c.section * c.deep;
+        const double ends = (c.deep < 12 ? 0 : 2) * c.section;
+        const double wall = c.round * c.deep - ends;  // what the hole adds to the skin
+        expectBodies(cut, 1, whole - hole, skin + wall);
+
+        // The plate without the hole, and larger than it.
+        for (const Vec3& more : {Vec3(0, 0, 0), Vec3(5, 0, 3)}) {
+            SCOPED_TRACE(more.x);
+            const SolidPtr full = renamed(block({-more.x, 0, -more.z}, {60, 20, 12}), "b");
+            const double x = 60 + more.x;
+            const double z = 12 + more.z;
+            for (const bool swap : {false, true}) {
+                const topo::Solid& one = swap ? *full : plate;
+                const topo::Solid& two = swap ? plate : *full;
+                expectBodies(exact::combine(one, two, kUnion), 1, x * 20 * z,
+                             2 * (x * 20 + x * z + 20 * z));
+                expectBodies(exact::combine(one, two, kCommon), 1, whole - hole, skin + wall);
+            }
+        }
+        // One on the other side of the face: the two are joined on either side of the line.
+        for (const double far : {60.0, 37.5, 20.0}) {
+            SCOPED_TRACE(far);
+            const SolidPtr below = renamed(block({0, -9, 0}, {far, 0, 12}), "b");
+            expectBodies(exact::combine(plate, *below, kUnion), 1, whole - hole + far * 9 * 12,
+                         skin + wall + 2 * (9 * far + 9 * 12));
+            EXPECT_EQ(exact::combine(plate, *below, kCommon).outcome, BooleanOutcome::Empty);
+            expectBodies(exact::combine(plate, *below, kCut), 1, whole - hole, skin + wall);
+        }
+        const SolidPtr low = renamed(block({30, -9, 4}, {50, 0, 9}), "b");
+        expectBodies(exact::combine(plate, *low, kUnion), 1, whole - hole + 20 * 9 * 5,
+                     skin + wall + 2 * (9 * 20 + 9 * 5));
+        // Its own mirror image, as a part mirrored about its middle is joined to itself.
+        const SolidPtr other =
+            renamed(hz::model::Pattern::transformed(
+                        plate, hz::math::Mat4::reflection(Vec3(30, 0, 0), Vec3(1, 0, 0))),
+                    "c");
+        expectBodies(exact::combine(plate, *other, kUnion), 1, whole, skin);
+        expectBodies(exact::combine(plate, *other, kCommon), 1, whole - 2 * hole, skin + 2 * wall);
+    }
+}
+
+// However little of the line it reaches: beside an edge of 0.05 the hole's wall and the side are
+// no farther apart than can be told, and only as far out as the wall bends are they.
+TEST(ExactBooleanCoincident, WhatIsFlushWithAShortPartOfTheLineAHoleTouches) {
+    const BooleanResult cut = exact::combine(*renamed(block({0, 0, 0}, {60, 20, 12}), "a"),
+                                             *renamed(pin({20, 5, -1}, 5, 14), "hole"), kCut);
+    ASSERT_EQ(cut.bodies.size(), 1U) << cut.reason;
+    const topo::Solid& plate = *cut.bodies[0];
+    const double volume = 60 * 20 * 12 - pi * 25 * 12;
+    const double skin = 2 * (60 * 20 + 60 * 12 + 20 * 12) - 2 * pi * 25 + 2 * pi * 5 * 12;
+    for (const double reach : {1.0, 0.05, 0.01, 0.001}) {
+        SCOPED_TRACE(reach);
+        const SolidPtr below = renamed(block({10, -9, -5}, {30, 0, reach}), "b");
+        const double low = 20 * 9 * (5 + reach);
+        const double round = 2 * (20 * 9 + (20 + 9) * (5 + reach));
+        expectBodies(exact::combine(plate, *below, kUnion), 1, volume + low,
+                     skin + round - 2 * 20 * reach);
+        expectBodies(exact::combine(plate, *below, kCut), 1, volume, skin);
+        expectBodies(exact::combine(*below, plate, kCut), 1, low, round);
+        EXPECT_EQ(exact::combine(plate, *below, kCommon).outcome, BooleanOutcome::Empty);
+    }
+}
+
+TEST(ExactBooleanCoincident, WhatIsFlushWithARodThatItsBoreTouches) {
+    BooleanResult bored = exact::combine(*renamed(pin({0, 0, 0}, 10, 20), "rod"),
+                                         *renamed(pin({6, 0, -1}, 4, 22), "bore"), kCut);
+    ASSERT_EQ(bored.bodies.size(), 1U) << bored.reason;
+    const double all = 20 * pi * 84;
+    const double skin = 2 * pi * 84 + 20 * 2 * pi * 14;
+    expectBodies(bored, 1, all, skin);
+    for (const Vec3& seam : {Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(-0.6, 0.8, 0)}) {
+        const SolidPtr longer = renamed(pin({0, 0, -5}, 10, 30, seam), "b");
+        expectBodies(exact::combine(*bored.bodies[0], *longer, kUnion), 1, 3000 * pi, 800 * pi);
+        expectBodies(exact::combine(*bored.bodies[0], *longer, kCommon), 1, all, skin);
+        const SolidPtr shorter = renamed(pin({0, 0, 5}, 10, 10, seam), "b");
+        expectBodies(exact::combine(*shorter, *bored.bodies[0], kUnion), 1, all + 160 * pi,
+                     600 * pi + 2 * (2 * pi * 4 * 5));
+    }
+}
+
 TEST(ExactBooleanCoincident, ASeamKeepsClearOfHolesThatNearlyTouch) {
     // A rod pierced all round, so that its seam must run through two of its holes, whichever line
     // it takes: not between the two that a hair parts, though that is the line it had.

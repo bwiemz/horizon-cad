@@ -6,6 +6,7 @@
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "../PortableRandom.h"
@@ -468,6 +469,42 @@ TEST(NurbsCurveTest, ASegmentIsTheCurveOnItsSpan) {
     const auto fromKnot = cubic.segment(0.3, 1.0);
     EXPECT_LT((fromKnot.evaluate(0.3) - cubic.evaluate(0.3)).length(), 1e-12);
     EXPECT_LT((fromKnot.evaluate(0.8) - cubic.evaluate(0.8)).length(), 1e-9);
+}
+
+// How long a curve is has nothing to do with how its parameter runs: a short range of one that runs
+// over a millionth may be most of a metre, and its knots no nearer to one another than they are.
+TEST(NurbsCurveTest, ASegmentOfAShortRangeIsTheCurveThere) {
+    const NurbsCurve line({{0, 0, 0}, {1e6, 0, 0}}, {1.0, 1.0}, {0, 0, 1e-6, 1e-6}, 1);
+    const auto half = line.segment(2e-7, 2.000005e-7);
+    EXPECT_NEAR(half.evaluate(half.tMin()).x, 2e5, 1e-6);
+    EXPECT_NEAR(half.evaluate(half.tMax()).x, 2e5 + 0.5, 1e-6);
+    // One beside a knot starts there, not at the knot.
+    const NurbsCurve bent({{0, 0, 0}, {1e6, 0, 0}, {1e6, 1e6, 0}}, {1.0, 1.0, 1.0},
+                          {0, 0, 5e-7, 1e-6, 1e-6}, 1);
+    const auto after = bent.segment(5.000005e-7, 1e-6);
+    EXPECT_LT((after.evaluate(after.tMin()) - Vec3(1e6, 1, 0)).length(), 1e-6);
+
+    // The same curve, whatever its parameter runs over.
+    const std::vector<Vec3> points{{0, 0, 0}, {1, 2, 0}, {3, 3, 1}, {4, 0, 2}, {6, 1, 0}};
+    for (const double span : {1e-18, 1e-9, 1.0, 1e9}) {
+        for (const double from : {0.0, -0.25 * span, 1e3 * span}) {
+            SCOPED_TRACE(span);
+            const auto at = [&](double share) { return from + span * share; };
+            const NurbsCurve cubic(
+                points, {1, 1, 2, 1, 1},
+                {at(0), at(0), at(0), at(0), at(0.4), at(1), at(1), at(1), at(1)}, 3);
+            for (const auto& [a, b] : {std::pair(0.1, 0.7), std::pair(0.2, 0.2 + 1e-9),
+                                       std::pair(0.4, 0.4 + 1e-9), std::pair(0.4 - 1e-9, 1.0)}) {
+                const auto part = cubic.segment(at(a), at(b));
+                EXPECT_EQ(part.tMin(), at(a));
+                EXPECT_EQ(part.tMax(), at(b));
+                for (const double share : {0.0, 0.3, 1.0}) {
+                    const double t = part.tMin() + share * (part.tMax() - part.tMin());
+                    EXPECT_LT((part.evaluate(t) - cubic.evaluate(t)).length(), 1e-9) << a;
+                }
+            }
+        }
+    }
 }
 
 // ===========================================================================

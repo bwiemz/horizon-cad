@@ -41,7 +41,7 @@ using hz::model::exact::BooleanOutcome;
 constexpr int kPlaces = 16;
 /// How much work (workSoFar()) may have been done for an input when another blend is begun: some
 /// three seconds in a release build. One of a part of fitted surfaces can take as long by itself.
-constexpr std::size_t kWork = 10'000'000;
+constexpr std::size_t kWork = 18'000'000;
 
 /// A solid, or what comes of two.
 SolidPtr part(Reader& in) {

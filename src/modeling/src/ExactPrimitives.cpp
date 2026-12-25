@@ -18,6 +18,7 @@
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
+#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/TopologyID.h"
 
 namespace hz::model::exact {
@@ -338,28 +339,9 @@ std::unique_ptr<Solid> makeCylinder(const geo::Frame& frame, double radius, doub
 
 std::unique_ptr<Solid> makeCone(const geo::Frame& frame, double bottomRadius, double topRadius,
                                 double height) {
-    if (!std::isfinite(bottomRadius) || !std::isfinite(topRadius) || bottomRadius < 0.0 ||
-        topRadius < 0.0 || !positiveFinite(height) || !(frame.z.length() > 0.0)) {
-        return nullptr;
-    }
-    // A radius, or a difference of radii, the model cannot tell from nothing at this size is
-    // nothing: an apex, or a cylinder (as PrimitiveFactory tags one).
-    //
-    // A known gap (the final review's K M13, carried to stage 6 in the spec's list): master's
-    // faceted cone, which Ruling 44 keeps as the faceted copy, caps a ring wider than
-    // PrimitiveFactory's kRingEps, 1e-12, whatever the cone's size, where this snaps one within
-    // the model's resolution, about 1e-7 of the size. For a radius between the two, the exact cone
-    // has an apex beside a capped faceted copy, so the copy's `cone/bottom` (or `top`) has no
-    // exact face, for A1's highlight or the counterpart's cross-check. The input is improbable (a
-    // ring a ten-millionth of the cone across).
-    const math::ModelTolerance tol = math::ModelTolerance::forExtent(
-        std::hypot(2.0 * std::max(bottomRadius, topRadius), height));
-    if (tol.within(bottomRadius)) bottomRadius = 0.0;
-    if (tol.within(topRadius)) topRadius = 0.0;
-    if (bottomRadius == 0.0 && topRadius == 0.0) return nullptr;
-    const bool alike = tol.within(std::fabs(bottomRadius - topRadius));
-    if (alike) topRadius = bottomRadius;
-    return buildTurnedSide(frame, "cone", bottomRadius, topRadius, height);
+    const auto radii = PrimitiveFactory::coneRadii(bottomRadius, topRadius, height);
+    if (!radii || !positiveFinite(height) || !(frame.z.length() > 0.0)) return nullptr;
+    return buildTurnedSide(frame, "cone", radii->first, radii->second, height);
 }
 
 std::unique_ptr<Solid> makeSphere(const geo::Frame& frame, double radius) {
@@ -424,7 +406,9 @@ std::unique_ptr<Solid> makeTorus(const geo::Frame& frame, double majorRadius, do
     const double pole = surface->poleAngle();
     // The poles, on the axis. A horn's circle meets it once, and its two poles are in one place: it
     // touches itself there, each side with a vertex of its own.
-    const double reach = std::sqrt(minorRadius * minorRadius - majorRadius * majorRadius);
+    // As a product: a fused multiply-add leaves the rounding of one square less another, and that
+    // of a horn's, whose radii are the same, can be below zero.
+    const double reach = std::sqrt((minorRadius - majorRadius) * (minorRadius + majorRadius));
     Vertex* south = bd.vertex(base.origin - base.z * reach);
     Vertex* north = bd.vertex(base.origin + base.z * reach);
     Face* patch = bd.face("torus", "patch", surface);

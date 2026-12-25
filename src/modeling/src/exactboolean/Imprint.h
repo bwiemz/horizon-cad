@@ -23,7 +23,8 @@ inline constexpr int kFirst = 0;
 inline constexpr int kSecond = 1;
 
 /// A face that an edge piece runs along, inside it: of the other solid, or of its own where that
-/// touches itself along the edge and the other crosses both there (sections() finds those).
+/// touches itself along the edge, and the other crosses both there or lies on that face (sections()
+/// finds those).
 struct LyingOn {
     int solid = kFirst;    ///< whose face it is
     std::size_t face = 0;  ///< its place in that operand's faces

@@ -311,6 +311,12 @@ bool solids(const fs::path& dir) {
                                   .anywhere(S::kBox, 20, -30, 10, 40)
                                   .sized({8, 8, 8})
                                   .bytesOf({S::kIntersect}));
+    // Through where its hole is a point.
+    seed("horn-cut-at-its-cusp", S(2).onGrid(S::kTorus, 4, 4, 4)
+                                     .sized({4, 4})
+                                     .onGrid(S::kBox, 4, 0, 0)
+                                     .sized({6, 8, 8})
+                                     .bytesOf({S::kSubtract}));
     seed("shaft-with-a-groove", S(2).onGrid(S::kTurned, 2, 2, 0)
                                     .bytesOf({0})
                                     .sized({6, 8, 3, 4, 1})

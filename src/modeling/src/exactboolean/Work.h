@@ -15,7 +15,6 @@ inline constexpr std::size_t kWorkPerFace = 10'000;   ///< laid out, divided, bu
 inline constexpr std::size_t kWorkPerPair = 2'000;    ///< of faces or edges that may meet
 inline constexpr std::size_t kWorkPerBranch = 5'000;  ///< a curve that two faces cross in
 inline constexpr std::size_t kWorkPerFit = 100'000;   ///< one of no closed form
-inline constexpr std::size_t kWorkPerStep = 20;  ///< of where two surfaces meet (surfacesMeet())
 
 /// Holds the work done on this thread while it lives to what one Boolean of solids of @p faces
 /// faces in all may do, and to what is left of the series it is part of (BooleanSeries), which it
@@ -37,6 +36,9 @@ private:
 /// (BooleanCancellation), which combine() knows is none.
 void charge(std::size_t work);
 
+/// Counts @p work in workSoFar() alone, and in its unit: of what has a limit of its own.
+void tally(std::size_t work);
+
 /// Throws a Refusal once the operation is cancelled, for loops that count nothing.
 void stopIfCancelled();
 
@@ -49,8 +51,10 @@ geo::intersect::SurfaceIntersection surfacesMeet(const std::shared_ptr<const geo
                                                  const geo::intersect::UvBox& boxB,
                                                  const math::ModelTolerance& tolerance);
 
-/// All that has been counted on this thread, by every operation on it: what one took is how much
-/// more it is after it. About as much each time as the time it took, and the same everywhere.
+/// All that has been done on this thread, by every operation on it: what one took is how much more
+/// it is after it, in places on B-splines evaluated (geo::splineEvaluations()), which most of the
+/// time goes on, or what takes as long. Within a factor of two of the time it took (a million is
+/// about a sixth of a second), and about the same everywhere.
 std::size_t workSoFar();
 
 }  // namespace hz::model::exact

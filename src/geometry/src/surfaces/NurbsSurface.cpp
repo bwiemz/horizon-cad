@@ -132,13 +132,19 @@ NurbsSurface::NurbsSurface(std::vector<std::vector<math::Vec3>> controlPoints,
         }
     }
 
-    // Closed where the two edges coincide: sampled along them, to the
-    // control net's size.
+    // Closed where the two edges coincide: sampled along them, to the control net's size, and to
+    // what its places are rounded to where it lies far from the origin for that.
     double scale = 0.0;
+    double farthest = 0.0;
     for (const auto& row : m_controlPoints) {
-        for (const auto& p : row) scale = std::max(scale, (p - m_controlPoints[0][0]).length());
+        for (const auto& p : row) {
+            scale = std::max(scale, (p - m_controlPoints[0][0]).length());
+            farthest = std::max(farthest, p.length());
+        }
     }
-    const double tol = 1e-12 * std::max(scale, 1.0);
+    constexpr double kRoundings = 16.0;  // of a place, in what is worked out at an edge
+    const double tol = std::max(1e-12 * std::max(scale, 1.0),
+                                kRoundings * std::numeric_limits<double>::epsilon() * farthest);
     constexpr int kSamples = 7;
     m_closedU = true;
     m_closedV = true;
@@ -152,6 +158,20 @@ NurbsSurface::NurbsSurface(std::vector<std::vector<math::Vec3>> controlPoints,
         m_closedV = m_closedV && (evaluateWithDerivatives(u, vMin()).point -
                                   evaluateWithDerivatives(u, vMax()).point)
                                          .length() <= tol;
+    }
+    // Ends that meet are one row of points from here on. Two that are a rounding apart are rounded
+    // each its own way where the surface is moved, and are too far apart when it is moved back.
+    const auto meet = [&](const math::Vec3& a, const math::Vec3& b) {
+        return (a - b).length() <= tol;
+    };
+    if (m_closedU) {
+        const auto& first = m_controlPoints.front();
+        auto& last = m_controlPoints.back();
+        if (std::equal(first.begin(), first.end(), last.begin(), last.end(), meet)) last = first;
+    }
+    if (m_closedV && std::all_of(m_controlPoints.begin(), m_controlPoints.end(),
+                                 [&](const auto& row) { return meet(row.front(), row.back()); })) {
+        for (auto& row : m_controlPoints) row.back() = row.front();
     }
 }
 
