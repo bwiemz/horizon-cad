@@ -18,7 +18,6 @@
 #include "ExactBlendCases.h"
 #include "ExactBlendRandom.h"
 #include "ExactBlendResults.h"
-#include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
 #include "exactblend/Chain.h"
 #include "exactblend/Strike.h"
@@ -31,7 +30,6 @@ namespace {
 namespace exact = hz::model::exact;
 using namespace hz::blend_cases;
 using hz::boolean_cases::measure;
-using hz::boolean_cases::Shape;
 using hz::topo::TopologyID;
 
 SolidPtr box() {
@@ -201,9 +199,44 @@ TEST(ExactChamfer, OfAllACubesEdges) {
                 1000 - 12 * 10 * 2.0 + 8 * sharedAtCorner(Blend::Chamfer, 2), 1e-9);
 }
 
+/// What is behind it: what is no farther along @c out than @c on.
+struct HalfSpace {
+    Vec3 on, out;
+};
+
+/// The volume behind them all, which they bound: of each a large square, clipped by the others.
+double volumeBehind(const std::vector<HalfSpace>& all) {
+    double volume = 0.0;
+    for (std::size_t f = 0; f < all.size(); ++f) {
+        const hz::geo::Frame flat = hz::geo::Frame::fromAxis(all[f].on, all[f].out);
+        std::vector<Vec3> side;
+        for (const auto& [x, y] : {Vec2(-1, -1), Vec2(1, -1), Vec2(1, 1), Vec2(-1, 1)}) {
+            side.push_back(flat.origin + (flat.x * x + flat.y * y) * 100);
+        }
+        for (std::size_t g = 0; g < all.size(); ++g) {
+            if (g == f) continue;
+            const auto over = [&](const Vec3& p) { return (p - all[g].on).dot(all[g].out); };
+            std::vector<Vec3> kept;
+            for (std::size_t k = 0; k < side.size(); ++k) {
+                const Vec3& a = side[k];
+                const Vec3& b = side[(k + 1) % side.size()];
+                if (over(a) <= 0) kept.push_back(a);
+                if ((over(a) <= 0) != (over(b) <= 0)) {
+                    kept.push_back(a + (b - a) * (over(a) / (over(a) - over(b))));
+                }
+            }
+            side = std::move(kept);
+        }
+        for (std::size_t k = 2; k < side.size(); ++k) {
+            volume += side[0].dot(side[k - 1].cross(side[k])) / 6;
+        }
+    }
+    return volume;
+}
+
 /// Random prisms with some of their edges bevelled at once, by one distance or two: what is left is
-/// what the half-spaces of all the bevels leave, cut away one after another; and it is the same,
-/// names and all, in whatever order they are chosen.
+/// what is behind the planes of the faces and of all the bevels; and it is the same, names and all,
+/// in whatever order they are chosen.
 TEST(ExactChamfer, RunsOnAtACornerUntilTheOthersCutIt) {
     Random random(4);
     int made = 0;
@@ -217,7 +250,7 @@ TEST(ExactChamfer, RunsOnAtACornerUntilTheOthersCutIt) {
         }
         const Vec3 up =
             i % 2 == 0 ? Vec3::UnitZ
-                       : Vec3(random.between(-0.4, 0.4), random.between(-0.4, 0.4), 1).normalized();
+                       : Vec3{random.between(-0.4, 0.4), random.between(-0.4, 0.4), 1}.normalized();
         std::string why;
         const SolidPtr part =
             madeOr(hz::model::Extrude::exact(polygon(corners), {Vec3(), Vec3::UnitZ, Vec3::UnitX},
@@ -226,7 +259,10 @@ TEST(ExactChamfer, RunsOnAtACornerUntilTheOthersCutIt) {
         const double left = random.between(0.2, 1.0);
         const double right = i % 3 == 0 ? random.between(0.2, 1.0) : left;
         std::vector<TopologyID> chosen;
-        SolidPtr expected;
+        std::vector<HalfSpace> planes;
+        for (const auto& face : part->faces()) {
+            planes.push_back({face.exactSurface->evaluate(0, 0), facing(face)});
+        }
         for (const auto& edge : part->edges()) {
             if (!random.oneIn(1 + i % 3)) continue;
             chosen.push_back(edge.topoId);
@@ -235,15 +271,8 @@ TEST(ExactChamfer, RunsOnAtACornerUntilTheOthersCutIt) {
             const Vec3 way = (half.twin->origin->point - from).normalized();
             const Vec3 a = from + facing(*half.face).cross(way) * left;
             const Vec3 b = from - facing(*half.twin->face).cross(way) * right;
-            const Vec3 across = (b - a).normalized();
-            Vec3 out = across.cross(way);
-            if (out.dot(from - a) < 0) out = out * -1.0;
-            Shape beyond;
-            beyond.kind = Shape::Kind::Box;
-            beyond.a = beyond.b = beyond.c = 100;
-            beyond.frame = hz::geo::Frame::fromAxis(a, out, across);
-            beyond.frame.origin = a - (beyond.frame.x + beyond.frame.y) * 50;
-            expected = one(expected ? expected : part, beyond.made(), BooleanType::Subtract);
+            const Vec3 out = (b - a).cross(way).normalized();
+            planes.push_back({a, out.dot(from - a) < 0 ? out * -1.0 : out});
         }
         if (chosen.empty()) continue;
         BlendResult result = exact::chamfer(*part, chosen, left, right, "bevel");
@@ -253,7 +282,7 @@ TEST(ExactChamfer, RunsOnAtACornerUntilTheOthersCutIt) {
         }
         const SolidPtr after = expectOne(std::move(result));
         ASSERT_NE(after, nullptr);
-        EXPECT_NEAR(measure(*after).volume, measure(*expected).volume, 1e-9);
+        EXPECT_NEAR(measure(*after).volume, volumeBehind(planes), 1e-10);
         EXPECT_EQ(after->faceCount(), part->faceCount() + chosen.size());
         ++made;
 

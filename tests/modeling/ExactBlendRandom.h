@@ -51,6 +51,8 @@ struct Sample {
     }
 };
 
+/// Several draws in one expression are taken in whatever order the compiler likes, which makes
+/// other parts of them on another: each is given a name, or braces round them all.
 class Random {
 public:
     explicit Random(unsigned seed) : m_engine(seed) {}
@@ -58,12 +60,15 @@ public:
     bool oneIn(int n) { return test::UniformInt(1, n)(m_engine) == 1; }
     Vec3 way() {
         for (;;) {
-            const Vec3 v(between(-1, 1), between(-1, 1), between(-1, 1));
+            const Vec3 v{between(-1, 1), between(-1, 1), between(-1, 1)};
             if (v.length() > 0.1 && v.length() < 1.0) return v.normalized();
         }
     }
     geo::Frame frame(double size) {
-        return geo::Frame::fromAxis(way() * between(0, 10 * size), way(), way());
+        const double away = between(0, 10 * size);
+        const Vec3 to = way();
+        const Vec3 axis = way();
+        return geo::Frame::fromAxis(to * away, axis, way());
     }
 
 private:
@@ -107,7 +112,9 @@ inline Profile cornered(Random& random, const Vec2& at, double size, Sides sides
     const Vec2 first = out(from, size * random.between(0.7, 1.0));
     const Vec2 last = out(from + turn, size * random.between(0.7, 1.0));
     const auto lean = [&](bool arc) {
-        return arc ? random.between(0.05, 0.3) * (random.oneIn(2) ? 1 : -1) : 0.0;
+        if (!arc) return 0.0;
+        const double by = random.between(0.05, 0.3);
+        return random.oneIn(2) ? by : -by;
     };
     Profile profile;
     side(profile, at, first, lean(sides == Sides::TwoArcs));
@@ -132,7 +139,7 @@ inline double sizeOf(Random& random) {
 inline Sample swept(Random& random, Sides sides) {
     const double size = sizeOf(random);
     const geo::Frame f = random.frame(size);
-    const Vec2 at(random.between(-size, size), random.between(-size, size));
+    const Vec2 at{random.between(-size, size), random.between(-size, size)};
     const double length = size * random.between(0.5, 3);
     std::string why;
     Sample made;
@@ -165,8 +172,9 @@ inline Sample turnedRound(Random& random, const geo::Frame& f, const Profile& pr
 /// E2 and E3: a section turned.
 inline Sample turned(Random& random, Sides sides) {
     const double size = sizeOf(random);
-    const Vec2 at(size * random.between(2.3, 5), random.between(-size, size));
-    return turnedRound(random, random.frame(size), cornered(random, at, size, sides), at, size);
+    const Vec2 at{size * random.between(2.3, 5), random.between(-size, size)};
+    const geo::Frame frame = random.frame(size);
+    return turnedRound(random, frame, cornered(random, at, size, sides), at, size);
 }
 
 /// E4: a ball cut flat, or two that cross, joined or what they share. The balls' centres are on the
@@ -268,10 +276,11 @@ inline IntoAWall intoAWall(Random& random, int kind) {
     using boolean_cases::Shape;
     IntoAWall made;
     const bool cut = random.oneIn(2);
-    const Vec3 at(20 + random.between(-2, 2), 14 + random.between(-1, 1),
-                  10 + random.between(-2, 2));
+    const Vec3 at{20 + random.between(-2, 2), 14 + random.between(-1, 1),
+                  10 + random.between(-2, 2)};
     const double size = random.between(2.2, 5);
-    const geo::Frame frame = geo::Frame::fromAxis(at, random.way(), random.way());
+    const Vec3 axis = random.way();
+    const geo::Frame frame = geo::Frame::fromAxis(at, axis, random.way());
     Shape wall;
     wall.frame = frame;
     wall.a = size;
@@ -380,7 +389,8 @@ inline RandomOutline randomOutline(Random& random, int sharp = 5) {
     const int sides = 3 + static_cast<int>(random.between(0, 4.999));
     for (int i = 0; i < sides; ++i) {
         const double angle = 2 * kPi * (i + random.between(-0.2, 0.2)) / sides;
-        const double out = random.between(8, 12) * (sides > 4 && random.oneIn(4) ? 0.5 : 1);
+        const double far = random.between(8, 12);
+        const double out = sides > 4 && random.oneIn(4) ? far / 2 : far;
         made.corners.emplace_back(out * std::cos(angle), out * std::sin(angle));
     }
     const auto at = [&](int i) {

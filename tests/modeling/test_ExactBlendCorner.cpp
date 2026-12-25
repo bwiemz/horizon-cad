@@ -286,7 +286,7 @@ TEST(ExactBlendCorner, EveryEdgeOfABodyWithFlatFaces) {
     for (int i = 0; i < 10; ++i) {
         SCOPED_TRACE(i);
         std::vector<std::pair<Vec3, double>> cuts;
-        for (int k = 0; k < 2 + i % 4; ++k) cuts.emplace_back(random.way(), random.between(5, 9));
+        for (int k = 0; k < 2 + i % 4; ++k) cuts.push_back({random.way(), random.between(5, 9)});
         const SolidPtr part = body(cuts, 0);
         std::vector<BlendEdge> all;
         double radius = 2.0;

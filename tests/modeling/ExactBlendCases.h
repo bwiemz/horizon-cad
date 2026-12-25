@@ -37,6 +37,7 @@
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/Revolve.h"
+#include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
@@ -335,13 +336,15 @@ inline SolidPtr asSplines(const SolidPtr& part) {
     return scaled(scaled(part, Vec3(1, 1, 2)), Vec3(1, 1, 0.5));
 }
 
-/// The edge of @p part that passes through @p at: within what a fitted one may be off.
+/// The edge of @p part that passes through @p at: within what a fitted one may be off, which is
+/// more on a larger part.
 inline const topo::Edge& edgeAt(const topo::Solid& part, const Vec3& at) {
+    const double within = std::max(1e-6, topo::exactTolerance(part).linear);
     const topo::Edge* found = nullptr;
     for (const topo::Edge& edge : part.edges()) {
         if (!edge.alive || !edge.exactCurve) continue;
         double t = edge.exactCurve->closestParameter(at);
-        if (edge.exactCurve->evaluate(t).distanceTo(at) > 1e-6) continue;
+        if (edge.exactCurve->evaluate(t).distanceTo(at) > within) continue;
         const double from = std::min(edge.curveStart, edge.curveEnd);
         const double to = std::max(edge.curveStart, edge.curveEnd);
         if (edge.exactCurve->periodic()) {

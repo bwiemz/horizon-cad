@@ -81,9 +81,12 @@ TEST_P(ExactBlendCrossingOf, IsTheSectionAllAlong) {
         const SolidPtr part = across.part();
 
         const double scale = std::pow(10.0, random.between(-2, 2));
-        const Mat4 placed = Mat4::translation(random.way() * (random.between(0, 50) * scale)) *
-                            Mat4::rotation(hz::math::Quaternion::fromAxisAngle(
-                                random.way(), random.between(0, 6))) *
+        const Vec3 to = random.way();
+        const double away = random.between(0, 50) * scale;
+        const Vec3 axis = random.way();
+        const double by = random.between(0, 6);
+        const Mat4 placed = Mat4::translation(to * away) *
+                            Mat4::rotation(hz::math::Quaternion::fromAxisAngle(axis, by)) *
                             Mat4::scale(scale);
         std::string why;
         const SolidPtr there = hz::model::Pattern::transformed(*part, placed, &why);
