@@ -336,6 +336,15 @@ Pair::Pair(const Curve3& a, Interval ra, const Curve3& b, Interval rb,
     bDomain_ = b.range();
     bBounded_ = !bPeriodic_ && std::isfinite(bDomain_.min) && std::isfinite(bDomain_.max);
     bPeriod_ = bPeriodic_ ? bDomain_.max - bDomain_.min : 0.0;
+    bLap_ = bPeriod_;
+    if (bBounded_ && bDomain_.max > bDomain_.min) {
+        const Vec3 start = b.evaluate(bDomain_.min);
+        const Vec3 middle = b.evaluate(0.5 * (bDomain_.min + bDomain_.max));
+        if ((b.evaluate(bDomain_.max) - start).length() <= tol.linear &&
+            (middle - start).length() > tol.linear) {
+            bLap_ = bDomain_.max - bDomain_.min;
+        }
+    }
 }
 
 bool Pair::validateOperands() {
@@ -552,6 +561,12 @@ Pair::Place Pair::place(double s, double& into) const {
         // Outside: past the end it is nearer, round the period.
         return first - rb_.max <= rb_.min + bPeriod_ - first ? Place::PastMax : Place::PastMin;
     }
+    // Where a B that does not run on closes, its other end is as near.
+    if (bLap_ > 0.0 && atDomainEnd(s)) {
+        const bool low = s <= 0.5 * (bDomain_.min + bDomain_.max);
+        if (low && s < rb_.min - rMin && atDomainEnd(rb_.max)) s = rb_.max;
+        if (!low && s > rb_.max + rMax && atDomainEnd(rb_.min)) s = rb_.min;
+    }
     if (s < rb_.min - rMin) return Place::PastMin;
     if (s > rb_.max + rMax) return Place::PastMax;
     if (std::abs(s - rb_.min) <= rMin) {
@@ -577,8 +592,8 @@ double Pair::along(double t) const {
 
 double Pair::alongNear(double t, double near) const {
     double s = along(t);
-    if (bPeriodic_ && bPeriod_ > 0.0 && std::isfinite(s)) {
-        s += bPeriod_ * std::round((near - s) / bPeriod_);
+    if (bLap_ > 0.0 && std::isfinite(s)) {
+        s += bLap_ * std::round((near - s) / bLap_);
     }
     return s;
 }
@@ -836,7 +851,7 @@ void Pair::addPoint(const Raw& r) {
 
 bool Pair::piecesOf(double a, double b, std::vector<Piece>& pieces) {
     if (!(b >= a)) return true;
-    // B's parameter along the stretch, continuous round a periodic B: monotone, the two curves
+    // B's parameter along the stretch, continuous round a B that closes: monotone, the two curves
     // running together.
     std::vector<double> ts(kOverlapSamples + 1);
     std::vector<double> ss(kOverlapSamples + 1);
@@ -878,17 +893,17 @@ bool Pair::piecesOf(double a, double b, std::vector<Piece>& pieces) {
         }
         return std::abs(alongNear(tl, sl) - v) <= std::abs(alongNear(th, sl) - v) ? tl : th;
     };
-    // The windows of B's range the stretch passes through: one, or round a periodic B several.
+    // The windows of B's range the stretch passes through: one, or round a B that closes several.
     long kFrom = 0;
     long kTo = 0;
-    if (bPeriodic_ && bPeriod_ > 0.0) {
-        kFrom = static_cast<long>(std::floor((lo - rb_.max) / bPeriod_));
-        kTo = static_cast<long>(std::ceil((hi - rb_.min) / bPeriod_));
+    if (bLap_ > 0.0) {
+        kFrom = static_cast<long>(std::floor((lo - rb_.max) / bLap_));
+        kTo = static_cast<long>(std::ceil((hi - rb_.min) / bLap_));
     }
     const double rounding = kNodeMerge * (1.0 + std::max(std::abs(lo), std::abs(hi)));
     std::vector<Piece> found;
     for (long k = kFrom; k <= kTo; ++k) {
-        const double shift = bPeriod_ * static_cast<double>(k);
+        const double shift = bLap_ * static_cast<double>(k);
         const double w0 = std::max(lo, rb_.min + shift);
         const double w1 = std::min(hi, rb_.max + shift);
         if (!(w1 - w0 > rounding)) continue;
@@ -918,7 +933,7 @@ bool Pair::piecesOf(double a, double b, std::vector<Piece>& pieces) {
     }
     if (found.empty()) {
         // The stretch lies along B beyond its range: it meets B at the end it comes nearest.
-        if (!(bPeriodic_ && bPeriod_ > 0.0)) {
+        if (!(bLap_ > 0.0)) {
             if (hi <= rb_.min + rounding) meetAtEnd(forward ? b : a, false);
             if (lo >= rb_.max - rounding) meetAtEnd(forward ? a : b, true);
             return true;
@@ -926,14 +941,14 @@ bool Pair::piecesOf(double a, double b, std::vector<Piece>& pieces) {
         // Round a B that closes it may lie from the one end to the other, and meet both: twice,
         // unless B's ends are one place.
         const double centre = 0.5 * (lo + hi);
-        const double c = centre - bPeriod_ * std::floor((centre - rb_.min) / bPeriod_);
-        const bool nearMax = c - rb_.max <= rb_.min + bPeriod_ - c;
+        const double c = centre - bLap_ * std::floor((centre - rb_.min) / bLap_);
+        const bool nearMax = c - rb_.max <= rb_.min + bLap_ - c;
         meetAtEnd(nearMax == forward ? a : b, nearMax);
         const Vec3 ends = b_.evaluate(rb_.max) - b_.evaluate(rb_.min);
         if (ends.length() > tol_.linear) meetAtEnd(nearMax == forward ? b : a, !nearMax);
         return true;
     }
-    if (bPeriodic_ && bPeriod_ > 0.0 && !bClosedTurn() && !closedTurn()) {
+    if (bLap_ > 0.0 && !bClosedTurn() && !closedTurn()) {
         // An end of B's range that an end of the stretch comes round to and does not pass: two arcs
         // of one circle that run together along a part and meet again where the others' ends are.
         for (const bool atMax : {false, true}) {
