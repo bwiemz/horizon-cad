@@ -4,7 +4,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <random>
@@ -19,6 +21,7 @@
 #include "ExactBlendResults.h"
 #include "ExactBooleanResults.h"
 #include "ExactShapes.h"
+#include "exactboolean/Work.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
@@ -374,6 +377,32 @@ TEST(ExactBlendMany, AnEdgeThatIsAllButSmoothlyFollowed) {
         EXPECT_NE(why.find("smooth"), std::string::npos) << why;
         EXPECT_EQ(fittingOf(why), 0.0) << why;
     }
+}
+
+// Each size that is tried for what would fit is a blend of its own, and one of a ring and a rod
+// that all but touch along their edge can take a second. The search ends once they have cost so
+// much, by what is counted and not by the clock: what is said is the same everywhere.
+TEST(ExactBlendMany, ASizeThatFitsIsSoughtInSoMuchWork) {
+    using hz::geo::Frame;
+    using hz::model::exact::workSoFar;
+    const Frame ring =
+        Frame::fromAxis({-2.4855, -0.0048755, 0.80763}, Vec3(-0.8564, 0.01069, -0.5163));
+    const Frame rod = Frame::fromAxis({1.425, 1.0819, -2.6941}, Vec3(0.3041, -0.34, -0.8899));
+    const SolidPtr part = one(renamed(hz::model::exact::makeTorus(ring, 2.8928, 1.1582), "a"),
+                              renamed(hz::model::exact::makeCylinder(rod, 2.8898, 3.4903), "b"),
+                              BooleanType::Intersect);
+    std::size_t most = 0;
+    int refused = 0;
+    for (const hz::topo::Edge& edge : part->edges()) {
+        if (!edge.alive || isSmooth(edge)) continue;
+        const std::size_t before = workSoFar();
+        expectRefused(hz::model::exact::fillet(*part, {{edge.topoId, 0.0836142, {}}}, "round"));
+        most = std::max(most, workSoFar() - before);
+        ++refused;
+    }
+    EXPECT_EQ(refused, 3);
+    EXPECT_GT(most, 5'000'000u) << "none of them is a costly one";
+    EXPECT_LT(most, 20'000'000u);
 }
 
 // ---- Balls that would run into a bore

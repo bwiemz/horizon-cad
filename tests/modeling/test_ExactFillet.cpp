@@ -6,10 +6,14 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
+#include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -289,6 +293,41 @@ TEST(ExactFillet, StopsForACancel) {
         EXPECT_TRUE(result.bodies.empty());
     }
     EXPECT_EQ(rounded(*part, {{{20, 10, 10}, 2}}).outcome, BooleanOutcome::Made);
+}
+
+/// Along an edge that has to be followed, and cut by a blend that has to be fitted: from before it
+/// is begun to when it is done.
+TEST(ExactFillet, StopsForACancelWhereverItHasGotTo) {
+    const BlendCase rods = named("RodsAt60Fillet");
+    const SolidPtr part = rods.part();
+    int stopped = 0;
+    for (std::chrono::duration<double> delay(1e-4); delay.count() < 100.0; delay *= 1.4) {
+        std::atomic<bool> cancelled{false};
+        std::condition_variable over;
+        std::mutex mutex;
+        bool isOver = false;
+        std::thread canceller([&] {
+            std::unique_lock lock(mutex);
+            if (!over.wait_for(lock, delay, [&] { return isOver; })) cancelled = true;
+        });
+        BlendResult result;
+        {
+            const hz::model::BooleanCancellation stop(&cancelled);
+            EXPECT_NO_THROW(result = rods.made(*part));
+        }
+        {
+            const std::lock_guard lock(mutex);
+            isOver = true;
+        }
+        over.notify_one();
+        canceller.join();
+        if (result.outcome == BooleanOutcome::Made) break;
+        ASSERT_EQ(result.outcome, BooleanOutcome::Cancelled) << result.reason;
+        EXPECT_EQ(result.reason, "cancelled");
+        EXPECT_TRUE(result.bodies.empty());
+        ++stopped;
+    }
+    EXPECT_GT(stopped, 3);
 }
 
 }  // namespace

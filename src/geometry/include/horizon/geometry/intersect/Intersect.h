@@ -77,6 +77,9 @@ struct SurfaceIntersection {
     /// Empty when the result is complete; otherwise what could not be finished and where. What
     /// was found stays in the other fields.
     std::string problem;
+    /// How many steps it took, along branches and over pairs of patches: what it cost, the same
+    /// every time. None where a closed form gave it.
+    std::size_t steps = 0;
 };
 
 /// A point where a curve meets a surface.

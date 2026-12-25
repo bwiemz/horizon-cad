@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "Clip.h"
 #include "Fit.h"
 #include "Side.h"
 #include "Singular.h"
@@ -100,19 +101,14 @@ bool meetNearest(const Side& sideA, const Side& sideB, Spot& a, Spot& b, math::V
 Station stationAt(const Side& sideA, const Side& sideB, const math::Vec3& p, const Spot& a,
                   const Spot& b);
 
-/// Thrown out of an intersection that Options::cancelled stops.
-struct Cancelled {};
-
 /// The branches two surfaces' boxes hold, traced from the places found on them.
 class Tracer {
 public:
     Tracer(const Side& a, const Side& b, SurfaceIntersection& out,
            const std::atomic<bool>* cancelled = nullptr);
 
-    /// Throws Cancelled once it is to stop.
-    void stopIfCancelled() const {
-        if (cancelled_ != nullptr && cancelled_->load(std::memory_order_relaxed)) throw Cancelled{};
-    }
+    /// Counts a step, or what takes as long as @p many (countSteps()).
+    void step(std::size_t many = 1) const { countSteps(out_, cancelled_, many); }
 
     /// The spine through the place of the surfaces next to @p r.
     Spine spine(const Ridge& r);

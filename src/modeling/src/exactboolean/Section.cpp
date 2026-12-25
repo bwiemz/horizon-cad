@@ -122,10 +122,8 @@ private:
             out_.overlaps.push_back({f, g, true});
             return;
         }
-        geo::intersect::Options options;
-        options.cancelled = BooleanCancellation::flag();
-        const auto met = geo::intersect::intersect(
-            a.face->exactSurface, a.box, b.face->exactSurface, b.box, tolerance_, options);
+        const auto met =
+            surfacesMeet(a.face->exactSurface, a.box, b.face->exactSurface, b.box, tolerance_);
         if (!met.problem.empty()) {
             throw Refusal{"where " + bothNames(f, g) + " meet could not be found: " + met.problem};
         }

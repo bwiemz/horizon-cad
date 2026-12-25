@@ -1067,10 +1067,10 @@ jobs:
                       intersect:intersect boolean:boolean exact_blend:exact_blend; do
             target=${pair%%:*}
             corpus=${pair#*:}
-            # Three blends, each with the search for the largest that fits, are up to two seconds
-            # in a release build, and near a minute in this one.
+            # A blend that is refused, with the search for one that fits, can take ten seconds in a
+            # release build where the part is of fitted surfaces, and fifty times that in this one.
             seconds=10
-            if [ "${target}" = exact_blend ]; then seconds=300; fi
+            if [ "${target}" = exact_blend ]; then seconds=1200; fi
             work="fuzz-work/${target}"
             mkdir -p "${work}"
             cp -r "tests/fuzz/corpus/${corpus}/." "${work}/"

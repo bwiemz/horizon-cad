@@ -18,6 +18,7 @@
 #include "exactblend/Tool.h"
 #include "exactblend/Web.h"
 #include "exactboolean/Operand.h"
+#include "exactboolean/Places.h"
 #include "exactboolean/Probe.h"
 #include "exactboolean/Work.h"
 #include "horizon/geometry/curves/Curve3.h"
@@ -35,10 +36,12 @@ namespace {
 
 /// How far two places a radius is given at are apart at least, as a part of the edge.
 constexpr double kLeastApart = 1e-6;
-/// How many sizes are tried at most to tell one that would fit from what does not; and how many
-/// faces and edges these may go over in all, for one of a large part can take seconds.
+/// How many sizes are tried at most to tell one that would fit from what does not; and how much
+/// work (workSoFar()) may have been done for them when another is begun, for one can take seconds.
 constexpr std::size_t kTries = 12;
-constexpr std::size_t kWork = 400;
+constexpr std::size_t kWork = 12'000'000;
+/// One that fits is sought to within this part of itself.
+constexpr double kNearEnough = 0.01;
 /// Of those tries so many may fail for something else than their size.
 constexpr std::size_t kMostLost = 3;
 /// A part is far from the origin at more than this many times its size.
@@ -414,15 +417,17 @@ std::optional<Sizes> fitting(const topo::Solid& part, const std::vector<Chosen>&
         why = attempt.tooLarge;
         return attempt.result.outcome == BooleanOutcome::Made;
     };
-    const std::size_t faces = part.faceCount();
-    const std::size_t most = std::clamp<std::size_t>(kWork / (faces + edges.size()), 1, kTries);
+    const std::size_t before = workSoFar();
+    const auto mayTry = [&](std::size_t tries) {
+        return tries < kTries && workSoFar() - before < kWork;
+    };
     // Down to one that does, by what is said of each where that says anything, and else by half.
     std::optional<Sizes> found;
     Sizes over = own;
     Sizes next = tooLarge.smaller.value_or(inFewDigits({0.5 * own[0], 0.5 * own[1]}));
     std::size_t tries = 0;
     std::size_t lost = 0;  // of those that failed for something else than their size
-    for (; tries < most && lost < kMostLost && !found; ++tries) {
+    for (; mayTry(tries) && lost < kMostLost && !found; ++tries) {
         if (fits(next)) {
             found = next;
             break;
@@ -436,10 +441,10 @@ std::optional<Sizes> fitting(const topo::Solid& part, const std::vector<Chosen>&
     }
     // And up again towards the last that does not, but from the largest there can be.
     const bool isTold = tries == 0 && tooLarge.smaller && !refusal.isLater;
-    for (++tries; found && !isTold && tries < most; ++tries) {
+    for (++tries; found && !isTold && mayTry(tries); ++tries) {
         const Sizes middle =
             inFewDigits({0.5 * ((*found)[0] + over[0]), 0.5 * ((*found)[1] + over[1])});
-        if (!(middle[0] > (*found)[0])) break;
+        if (!(middle[0] > (1.0 + 0.5 * kNearEnough) * (*found)[0])) break;
         if (fits(middle)) {
             found = middle;
         } else {
@@ -478,6 +483,8 @@ BlendResult run(const topo::Solid& part, const std::vector<Chosen>& edges, bool 
             if (!corner.empty()) attempt.result.reason += "; " + corner;
         }
         result = std::move(attempt.result);
+    } catch (const Refusal& refusal) {
+        result = refused(refusal.why);
     } catch (const std::exception& e) {
         result = refused(std::string("the edges could not be blended: ") + e.what());
     }

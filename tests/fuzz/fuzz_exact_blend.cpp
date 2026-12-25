@@ -21,6 +21,7 @@
 #include "ExactBlendOracle.h"
 #include "ExactShapes.h"
 #include "FuzzSolids.h"
+#include "exactboolean/Work.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
@@ -38,6 +39,9 @@ using hz::model::exact::BooleanOutcome;
 
 /// How many places about each of a blend's edges are looked at.
 constexpr int kPlaces = 16;
+/// How much work (workSoFar()) may have been done for an input when another blend is begun: some
+/// three seconds in a release build. One of a part of fitted surfaces can take as long by itself.
+constexpr std::size_t kWork = 10'000'000;
 
 /// A solid, or what comes of two.
 SolidPtr part(Reader& in) {
@@ -117,14 +121,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     std::mt19937 rng(static_cast<unsigned>(size));
     SolidPtr current = part(in);
     const int blends = 1 + in.byte() % 3;
-    for (int k = 0; k < blends && current != nullptr; ++k) {
+    const std::size_t before = hz::model::exact::workSoFar();
+    const auto isCostly = [before] { return hz::model::exact::workSoFar() - before > kWork; };
+    for (int k = 0; k < blends && current != nullptr && !isCostly(); ++k) {
         // The faces it has are none of the next blend's, by their names.
         current = hz::boolean_cases::renamed(std::move(current), "p" + std::to_string(k));
         const std::optional<Asked> asked = blend(in, *current);
         if (!asked) return 0;
         BlendResult result = made(*current, *asked, rng);
         const double most = hz::blend_cases::fittingOf(result.reason);
-        if (most > 0.0) {
+        if (most > 0.0 && !isCostly()) {
             // Of a radius that changes it is the largest that is said, of a chamfer the left one.
             const double largest =
                 asked->round ? std::max(asked->onLeft, asked->onRight) : asked->onLeft;

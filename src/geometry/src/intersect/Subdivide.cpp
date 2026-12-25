@@ -64,6 +64,9 @@ constexpr int kManySpans = 8;
 constexpr double kParallel = 1e-6;
 /// The rounding of a cell's extent, relative to its coordinates.
 constexpr double kExtentRounding = 1e-14;
+/// The steps that a look for the critical point of a pair counts as: it measures the separation at
+/// nine places of it and more.
+constexpr std::size_t kStepsOfFlat = 10;
 
 struct Span {
     double min = std::numeric_limits<double>::infinity();
@@ -450,7 +453,7 @@ public:
         while (!queue.empty()) {
             const std::pair<int, int> at = queue.front();
             queue.pop_front();
-            tracer_.stopIfCancelled();
+            tracer_.step();
             if (++pairs > kMostPairs || cellsA_.count() > kMostCells ||
                 cellsB_.count() > kMostCells) {
                 addProblem(problem_, "the surfaces take more subdivision than is allowed");
@@ -613,6 +616,7 @@ private:
     /// Whether the nearly parallel pair is known from its critical point, and what that holds is
     /// added.
     bool flat(const Cell& a, const Cell& b) {
+        tracer_.step(kStepsOfFlat);
         const Critical c = contacts_.find({a.box, a.middle, a.size}, {b.box, b.middle, b.size});
         switch (c.kind) {
             case Critical::Kind::Unknown:

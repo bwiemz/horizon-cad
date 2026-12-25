@@ -17,6 +17,7 @@
 //   n_A x n_B, with its pcurves in the boxes' windows and its measured tolerance.
 
 #include <atomic>
+#include <cstddef>
 #include <limits>
 #include <memory>
 #include <string>
@@ -54,6 +55,17 @@ struct Operands {
     math::ModelTolerance tol;
     const std::atomic<bool>* cancelled = nullptr;  ///< Options::cancelled
 };
+
+/// Thrown out of an intersection that Options::cancelled stops.
+struct Cancelled {};
+
+/// Counts a step in @p out, or what takes as long as @p many (SurfaceIntersection::steps), and
+/// throws Cancelled once @p cancelled says that it is to stop.
+inline void countSteps(SurfaceIntersection& out, const std::atomic<bool>* cancelled,
+                       std::size_t many = 1) {
+    out.steps += many;
+    if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) throw Cancelled{};
+}
 
 /// A piece of a carrier as a curve.
 struct Built {

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "../exactboolean/Work.h"
 #include "Across.h"
 #include "Canal.h"
 #include "Chain.h"
@@ -205,9 +206,9 @@ Meeting meet(const Leaving& f, const topo::Face& face, const topo::Face& wall, c
     }
     if (!std::isfinite(best) && met.backward && period == 0.0 && !crossed.empty()) {
         // A curve that was fitted ends where its edge does; the two surfaces go on.
-        const auto carried = geo::intersect::intersect(
-            wall.exactSurface, boxRound(*wall.exactSurface, corner, reach), face.exactSurface,
-            boxRound(*face.exactSurface, corner, reach), tolerance);
+        const auto carried =
+            surfacesMeet(wall.exactSurface, boxRound(*wall.exactSurface, corner, reach),
+                         face.exactSurface, boxRound(*face.exactSurface, corner, reach), tolerance);
         for (const geo::intersect::Branch& branch : carried.branches) {
             for (const geo::intersect::CurvePoint& p : crossed) {
                 const auto run = between(branch, corner, p.point, tolerance);
@@ -1149,7 +1150,7 @@ void findCrossings(Corner& corner, const std::vector<Arrival>& ends, double reac
                             : "the blend of the edge " + nameOf(*ends[of2.other].along->edge);
         // The face from the middle of the crossing on, and not from the corner: that may be at a
         // pole of it, which is on no side of itself.
-        const auto crossed = geo::intersect::intersect(
+        const auto crossed = surfacesMeet(
             ends[of2.one].band->surface, of(of2.one),
             face != nullptr ? face->exactSurface : ends[of2.other].band->surface,
             face != nullptr ? boxRound(*face->exactSurface, (start + stop) * 0.5, reach)

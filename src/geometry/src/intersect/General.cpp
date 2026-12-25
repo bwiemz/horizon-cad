@@ -80,13 +80,16 @@ public:
                 SurfaceIntersection shared;
                 partly = !addOverlaps(ops_, shared);
                 out_.overlaps = shared.overlaps;
+                out_.steps += shared.steps;
                 return partly;
             },
             out_.problem);
         if (partly || !std::all_of(found.shared.begin(), found.shared.end(),
                                    [&](const Critical& c) { return overlaps(c.a.uv, c.b.uv); })) {
             // Its region is found, and its boundary is not: what else there is ends at that.
+            const std::size_t steps = out_.steps;
             out_ = SurfaceIntersection{};
+            out_.steps = steps;
             out_.problem = kSharedByCurve;
             return;
         }

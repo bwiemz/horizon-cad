@@ -963,7 +963,7 @@ Tracer::End Tracer::march(const Station& start, int d, const Station* home, doub
         return end;
     };
     while (true) {
-        stopIfCancelled();
+        step();
         if (++steps_ > kMostSteps || legs.size() > kMostLegs) {
             addProblem(out_.problem, "a branch takes more steps than are allowed");
             return end;
@@ -1719,7 +1719,7 @@ void Tracer::finish() {
     dropCovered();
     countAtHubs();
     for (const Trace& t : traces_) {
-        stopIfCancelled();
+        step();
         const Knots knots = knotsOf(t);
         const std::vector<Knot<Vec3>>& ps = knots.p;
         const std::vector<Knot<Vec2>>& as = knots.a;

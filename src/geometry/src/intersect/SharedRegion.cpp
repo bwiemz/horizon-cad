@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -49,17 +50,38 @@ struct OneSide {
     UvBox otherBox;
     const Placer& onOther;
     math::ModelTolerance tol;
+    const std::atomic<bool>* cancelled;
+    SurfaceIntersection& out;
+
+    /// The foot of @p p on the other surface, found from all over it (Placer::foot) or from the
+    /// place @p near (Placer::footBeside).
+    Vec2 foot(const Vec3& p, const Vec2& near) const {
+        return counted([&] { return onOther.foot(p, &near); });
+    }
+    Vec2 footBeside(const Vec3& p, const Vec2& near) const {
+        return counted([&] { return onOther.footBeside(p, near); });
+    }
+    template <typename Find>
+    Vec2 counted(const Find& find) const {
+        const long before = onOther.halvings();
+        const Vec2 found = find();
+        const auto halvings = static_cast<std::size_t>(onOther.halvings() - before);
+        const std::size_t steps = other.kind() == SurfaceKind::Nurbs ? 1 + halvings : 0;
+        countSteps(out, cancelled, steps);
+        return found;
+    }
+
     /// Whether the point at a place is beside the other surface's box, or how it stands to it.
     enum class Stands { Beside, On, Off };
     /// @p there: on entry a foot beside it, where one is known (Placer::foot).
     Stands stands(const Vec2& uv, Vec2& there) const {
         const Vec3 p = s.evaluate(uv.x, uv.y);
-        return standsBy(p, onOther.foot(p, &there), there);
+        return standsBy(p, foot(p, there), there);
     }
     /// The same where @p there is the foot of a place close by: nothing farther off is looked for.
     Stands standsBeside(const Vec2& uv, Vec2& there) const {
         const Vec3 p = s.evaluate(uv.x, uv.y);
-        return standsBy(p, onOther.footBeside(p, there), there);
+        return standsBy(p, footBeside(p, there), there);
     }
     /// The point @p p by its foot on the other surface; @p there stays where that is no place of
     /// it.
@@ -160,8 +182,8 @@ public:
           out_(out),
           onA_(*ops.a, ops.boxA, ops.tol.linear),
           onB_(*ops.b, ops.boxB, ops.tol.linear),
-          a_{*ops.a, ops.boxA, onA_, *ops.b, ops.boxB, onB_, ops.tol},
-          b_{*ops.b, ops.boxB, onB_, *ops.a, ops.boxA, onA_, ops.tol},
+          a_{*ops.a, ops.boxA, onA_, *ops.b, ops.boxB, onB_, ops.tol, ops.cancelled, out},
+          b_{*ops.b, ops.boxB, onB_, *ops.a, ops.boxA, onA_, ops.tol, ops.cancelled, out},
           edgesA_(edgesOf(ops.boxA)),
           edgesB_(edgesOf(ops.boxB)) {}
 
@@ -271,7 +293,7 @@ private:
                 for (std::size_t i = 0; i < at.size(); ++i) at[i] = past(feet[i]);
                 const auto value = [&](double f) {
                     const Vec2 uv = e.at(f);
-                    return past(s.onOther.footBeside(s.s.evaluate(uv.x, uv.y), near(feet, f)));
+                    return past(s.footBeside(s.s.evaluate(uv.x, uv.y), near(feet, f)));
                 };
                 const auto found = [&](double f) {
                     looks.push_back(f);
@@ -317,7 +339,7 @@ private:
         for (std::size_t i = 0; i < feet.size(); ++i) {
             const Vec2 uv = e.at(static_cast<double>(i) / kEdgeSamples);
             const Vec2 before = i > 0 ? feet[i - 1] : noFoot();
-            feet[i] = s.onOther.foot(s.s.evaluate(uv.x, uv.y), &before);
+            feet[i] = s.foot(s.s.evaluate(uv.x, uv.y), before);
         }
         const auto across = [&](double f, Vec2& there) {
             return s.standsBeside(e.at(f), there) == OneSide::Stands::On;

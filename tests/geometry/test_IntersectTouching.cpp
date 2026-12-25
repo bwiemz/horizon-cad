@@ -443,6 +443,22 @@ TEST(IntersectTouching, PartlyCoincidentIsRefused) {
     }
 }
 
+// What a pair cost is counted, the same each time: also where all that is found is that they share
+// a region, which the search for its bounds took most of. In closed form it costs nothing.
+TEST(IntersectTouching, TheStepsAreCounted) {
+    const Face lifts = trough(0.0, 1.0, 0.0);
+    const Face flat = plane(Frame::fromAxis({0, 0, 0}, {0, 0, 1}, {1, 0, 0}));
+    const auto stepsOf = [](const Face& a, const Face& b, const Options& options) {
+        return intersect(a.s, a.box, b.s, b.box, ModelTolerance{}, options).steps;
+    };
+    const std::size_t steps = stepsOf(lifts, flat, general());
+    EXPECT_GT(steps, 500u);  // it looks at more places than that
+    EXPECT_EQ(stepsOf(lifts, flat, general()), steps);
+    const Face upright = plane(Frame::fromAxis({0, 0, 0}, {1, 0, 0}, {0, 1, 0}));
+    EXPECT_EQ(stepsOf(flat, upright, Options{}), 0u);
+    EXPECT_GT(stepsOf(flat, upright, general()), 0u);
+}
+
 /// Two rings a part of the tolerance from sharing a circle of their tubes: they lie within it of
 /// one another along more than can be traced. Boxed to @p reach to either side of the circle.
 std::pair<Face, Face> ringsThatAllButShareACircle(double reach) {
