@@ -62,6 +62,11 @@ OVAL = (
     "OpenCASCADE's own blend along a B-spline face is off: what it takes is a closed form in the "
     "oval's length and area"
 )
+ONE_FACE = "OpenCASCADE lays one face over both stretches of the edge"
+UNEVEN = (
+    "OpenCASCADE's radius does not run evenly with the length of a round edge: the one its own law "
+    "has an eighth of the way to the middle, at 22.5 degrees, is at 22.33"
+)
 KNOWN: dict[str, dict[str, str]] = {
     "BoxThreeAtACornerChamfer": {"theirs": PATCHED, "faces": PATCHED},
     "BoxAllTwelveChamfer": {"theirs": PATCHED, "faces": PATCHED},
@@ -80,6 +85,10 @@ KNOWN: dict[str, dict[str, str]] = {
     "RodOutOfConeFillet": {"area": ROLLED},
     "RodOutOfBallFillet": {"theirs": ROLLED},
     "HoleThroughAFilletFillet": {"theirs": ROLLED},
+    "BoxEdgeUpAndDownFillet": {"faces": ONE_FACE},
+    "RodRimChangingFillet": {"theirs": UNEVEN, "faces": ONE_FACE},
+    "HoleRimChangingFillet": {"area": UNEVEN, "faces": ONE_FACE},
+    "RodsAt60ChangingFillet": {"area": UNEVEN, "faces": ONE_FACE},
     "OvalRimFillet": {"theirs": OVAL},
     "OvalFootFillet": {"theirs": OVAL},
     "OvalRimChamfer": {"theirs": OVAL},
@@ -88,6 +97,27 @@ KNOWN: dict[str, dict[str, str]] = {
     "SlotRimChamferOfSplines": {"theirs": BENT},
     "BoxThreeAtACornerChamferOfSplines": {"theirs": PATCHED, "faces": PATCHED},
 }
+
+
+# How many places along an edge OpenCASCADE is given a radius that changes at. It lays a smooth law
+# through them, which runs off a straight one by less the more there are.
+PLACES = 256
+
+
+def radii_of(blend: dict[str, Any]) -> Any:
+    """The radii along an edge, straight between those of @blend."""
+    from OCP.collections import Array1_gp_Pnt2d
+    from OCP.gp import gp_Pnt2d
+
+    radii = Array1_gp_Pnt2d(1, PLACES + 1)
+    for k in range(PLACES + 1):
+        at = k / PLACES
+        for (start, first), (end, last) in zip(blend["radii"], blend["radii"][1:]):
+            if start <= at <= end:
+                radius = first + (last - first) * (at - start) / (end - start)
+                radii.SetValue(k + 1, gp_Pnt2d(at, radius))
+                break
+    return radii
 
 
 def edge_at(shape: Any, at: list[float]) -> Any:
@@ -122,7 +152,7 @@ def blended(shape: Any, blend: dict[str, Any]) -> Reading:
             return Reading(valid=False, error=f"not one edge at {at}")
         # It takes in the edges that carry on smoothly; one that it has already is not added.
         if maker.Contour(edge) == 0:
-            maker.Add(blend["size"], edge)
+            maker.Add(radii_of(blend) if "radii" in blend else blend["size"], edge)
     try:
         maker.Build()
         if not maker.IsDone():

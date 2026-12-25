@@ -459,9 +459,13 @@ Corner stopOf(const Arrival& end, double reach, const math::ModelTolerance& tole
     return corner;
 }
 
-Corner jointOf(const Arrival& from, const Arrival& to, const math::ModelTolerance& tolerance) {
-    Corner corner;
-    corner.places.push_back(ownPlace(to));
+namespace {
+
+/// The places where @p from goes over into @p to at @p own, and by how much they are off one
+/// another there.
+double goOver(Corner& corner, const Arrival& from, const Arrival& to, const Corner::Place& own,
+              const math::ModelTolerance& tolerance) {
+    corner.places.push_back(own);
     corner.ends.resize(2);
     const std::string both = nameOf(*from.along->edge) + " and " + nameOf(*to.along->edge);
     const std::array<const Arrival*, 2> of = {&from, &to};
@@ -476,7 +480,8 @@ Corner jointOf(const Arrival& from, const Arrival& to, const math::ModelToleranc
     const Vec3 centre = placeOf(from.band->path, from.band->path.to);
     off = std::max(off, centre.distanceTo(placeOf(to.band->path, to.band->path.from)));
     if (off > tolerance.linear || from.band->convex != to.band->convex) {
-        return failed(corner, 1, "it does not go over from one to the other of " + both);
+        failed(corner, 1, "it does not go over from one to the other of " + both);
+        return off;
     }
     for (const std::size_t i : {0u, 1u}) {
         const std::size_t place = add(corner, at[i], off);
@@ -485,6 +490,40 @@ Corner jointOf(const Arrival& from, const Arrival& to, const math::ModelToleranc
             corner.ends[e].stop[i] = nearOf(*of[e], of[e]->band->touches[i]);
         }
     }
+
+    return off;
+}
+
+/// The run across, where @p from and @p to go over into one another, but where they are on one
+/// surface.
+void layAcross(Corner& corner, const Arrival& from, const Arrival& to, double off,
+               const math::ModelTolerance& tolerance) {
+    if (isOn(*from.band->surface, *to.band, tolerance)) return;
+    const std::array<Vec3, 2> at = {corner.places[corner.ends[0].at[0]].at,
+                                    corner.places[corner.ends[0].at[1]].at};
+    Stretch across;
+    if (!from.band->rolled) {
+        const Vec3 way = at[1] - at[0];
+        across = {std::make_shared<geo::LineCurve>(at[0], way.normalized()), 0.0, way.length(),
+                  off};
+    } else {
+        const Line& path = from.band->path;
+        across = arcRound(placeOf(path, path.to), at[0], at[1], off);
+    }
+    const std::size_t over =
+        add(corner, Corner::Run{across, corner.ends[0].at[0], corner.ends[0].at[1], nullptr, {}});
+    for (Corner::Ending& ending : corner.ends) ending.across = {{over, true}};
+}
+
+}  // namespace
+
+Corner jointOf(const Arrival& from, const Arrival& to, const math::ModelTolerance& tolerance) {
+    Corner corner;
+    const double off = goOver(corner, from, to, ownPlace(to), tolerance);
+    if (!corner.problem.empty()) return corner;
+    const std::string both = nameOf(*from.along->edge) + " and " + nameOf(*to.along->edge);
+    const std::array<Vec3, 2> at = {corner.places[corner.ends[0].at[0]].at,
+                                    corner.places[corner.ends[0].at[1]].at};
 
     // On each side the faces are one, or there is one edge between them.
     const topo::HalfEdge& a = *from.along;
@@ -532,18 +571,15 @@ Corner jointOf(const Arrival& from, const Arrival& to, const math::ModelToleranc
         for (Corner::Ending& ending : corner.ends) ending.out[i] = {{side, true}};
     }
 
-    if (isOn(*from.band->surface, *to.band, tolerance)) return corner;
-    Stretch across;
-    if (!from.band->rolled) {
-        const Vec3 way = at[1] - at[0];
-        across = {std::make_shared<geo::LineCurve>(at[0], way.normalized()), 0.0, way.length(),
-                  off};
-    } else {
-        across = arcRound(centre, at[0], at[1], off);
-    }
-    const std::size_t over =
-        add(corner, Corner::Run{across, corner.ends[0].at[0], corner.ends[0].at[1], nullptr, {}});
-    for (Corner::Ending& ending : corner.ends) ending.across = {{over, true}};
+    layAcross(corner, from, to, off, tolerance);
+    return corner;
+}
+
+Corner jointWithin(const Arrival& from, const Arrival& to, const Corner::Place& at,
+                   const math::ModelTolerance& tolerance) {
+    Corner corner;
+    const double off = goOver(corner, from, to, at, tolerance);
+    if (corner.problem.empty()) layAcross(corner, from, to, off, tolerance);
     return corner;
 }
 

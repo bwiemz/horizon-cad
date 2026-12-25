@@ -85,7 +85,14 @@ TEST_P(ExactBlendCase, IsAsRecordedOnFacets) {
     const std::vector<TopologyID> edges = one.edges(*part);
     SolidPtr made;
     std::string why;
-    if (one.blend == Blend::Fillet) {
+    if (!one.radii.empty()) {
+        std::vector<hz::model::RadiusStop> stops;
+        for (const exact::RadiusAt& each : one.radii) stops.push_back({each.at, each.radius});
+        auto result =
+            hz::model::FilletOp::executeVariable(*cut.solid, edges.front(), stops, "blend");
+        made = std::move(result.solid);
+        why = result.errorMessage;
+    } else if (one.blend == Blend::Fillet) {
         auto result = hz::model::FilletOp::execute(*cut.solid, edges, one.size, "blend",
                                                    hz::model::FilletOp::kDefaultArcSegments,
                                                    hz::model::NamingScheme::Stable);
@@ -139,7 +146,7 @@ TEST(ExactBlendCatalogue, TheFormulasGiveThePlansNumbers) {
 TEST(ExactBlendCatalogue, EachRowHasACase) {
     const std::set<std::string> rows = {"E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "R1", "R2",
                                         "R3", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8"};
-    const std::map<std::string, int> kToCome = {{"R3", 10}};
+    const std::map<std::string, int> kToCome = {};
     std::set<std::string> found;
     std::set<std::string> seen;
     for (const BlendCase& each : catalogue()) {

@@ -9,6 +9,7 @@
 #include "../exactboolean/Extents.h"
 #include "../exactboolean/Probe.h"
 #include "Body.h"
+#include "Changing.h"
 #include "Roll.h"
 #include "Strike.h"
 #include "horizon/geometry/intersect/Intersect.h"
@@ -238,7 +239,8 @@ void checkFit(Web& web, const Making& making) {
 /// as a ball does the planes it lies on.
 bool touches(const Web::Piece& piece, const math::ModelTolerance& tolerance) {
     const Band& band = piece.band;
-    const double angle = std::max(kSmooth, 0.1 * tolerance.linear / piece.one.size[0]);
+    const double least = piece.one.size[0] * std::min(piece.part.share[0], piece.part.share[1]);
+    const double angle = std::max(kSmooth, 0.1 * tolerance.linear / least);
     const auto out = [](const geo::Surface& surface, bool reversed, const Vec3& at) {
         const math::Vec2 uv = surface.invert(at);
         return surface.normal(uv.x, uv.y) * (reversed ? -1.0 : 1.0);
@@ -255,6 +257,32 @@ bool touches(const Web::Piece& piece, const math::ModelTolerance& tolerance) {
         }
     }
     return true;
+}
+
+/// @p part of @p one, of a chain of @p size, with its band.
+Web::Piece pieceOf(const Taken& one, const Part& part, const Sizes& size, const Making& making) {
+    Web::Piece piece;
+    piece.one = one;
+    piece.one.size = size;
+    piece.part = part;
+    const topo::Edge& edge = one.edge();
+    const bool own = one.along == edge.halfEdge;
+    piece.course = {edge.exactCurve, own ? edge.curveStart : edge.curveEnd,
+                    own ? edge.curveEnd : edge.curveStart, edge.tolerance};
+    if (!one.stops.empty()) {
+        // By the way the edge itself runs, whichever way it is gone along.
+        const std::vector<Part> all = partsOf(one.stops);
+        const auto place = std::find_if(all.begin(), all.end(),
+                                        [&](const Part& each) { return each.at == part.at; });
+        const auto k = static_cast<std::size_t>(place - all.begin());
+        if (all.size() > 1) piece.one.name += "/" + std::to_string(own ? k : all.size() - 1 - k);
+        const Measured measured(*one.along);
+        piece.course.from = measured.parameterAt(part.at[0]);
+        piece.course.to = measured.parameterAt(part.at[1]);
+    }
+    piece.band = making.round ? roll(*one.along, size[0], making.tolerance, part)
+                              : strike(*one.along, size, making.tolerance);
+    return piece;
 }
 
 }  // namespace
@@ -278,24 +306,21 @@ Web webOf(const std::vector<Chain>& chains, const std::vector<Sizes>& sizes,
     for (std::size_t c = 0; c < chains.size(); ++c) {
         of.emplace_back();
         for (const Taken& one : chains[c].edges) {
-            of.back().push_back(web.pieces.size());
-            Web::Piece piece;
-            piece.one = one;
-            piece.one.size = sizes[c];
-            piece.band = making.round ? roll(*one.along, sizes[c][0], tolerance)
-                                      : strike(*one.along, sizes[c], tolerance);
-            web.pieces.push_back(std::move(piece));
-            const Band& band = web.pieces.back().band;
-            const std::size_t at = web.pieces.size() - 1;
-            if (!band.problem.empty()) {
-                return std::move(failed(web, at, band.problem, band.largest > 0.0));
-            }
-            const topo::Edge& edge = one.edge();
-            const Vec3 on = edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
-            const auto off = geo::signedDistance(*band.surface, on);
-            if (off && std::abs(*off) <= kLeast * tolerance.linear) {
-                return std::move(
-                    failed(web, at, "it would change less of the part than can be told", false));
+            for (const Part& part : partsOf(one.stops)) {
+                of.back().push_back(web.pieces.size());
+                web.pieces.push_back(pieceOf(one, part, sizes[c], making));
+                const Web::Piece& piece = web.pieces.back();
+                const std::size_t at = web.pieces.size() - 1;
+                if (!piece.band.problem.empty()) {
+                    return std::move(failed(web, at, piece.band.problem, piece.band.largest > 0.0));
+                }
+                const Vec3 on =
+                    piece.course.curve->evaluate(0.5 * (piece.course.from + piece.course.to));
+                const auto off = geo::signedDistance(*piece.band.surface, on);
+                if (off && std::abs(*off) <= kLeast * tolerance.linear) {
+                    return std::move(failed(
+                        web, at, "it would change less of the part than can be told", false));
+                }
             }
         }
     }
@@ -321,15 +346,23 @@ Web webOf(const std::vector<Chain>& chains, const std::vector<Sizes>& sizes,
     for (std::size_t c = 0; c < chains.size(); ++c) {
         const Chain& chain = chains[c];
         const std::vector<std::size_t>& pieces = of[c];
-        const auto own = [&](std::size_t k) { return chain.edges[k].along->origin; };
         for (std::size_t k = 0; k < pieces.size(); ++k) {
             if (k == 0 && !chain.closes) continue;
             const std::size_t before = pieces[k == 0 ? pieces.size() - 1 : k - 1];
             const End from{before, 1};
             const End to{pieces[k], 0};
+            const Web::Piece& piece = web.pieces[pieces[k]];
+            if (piece.part.at[0] > 0.0) {
+                const Corner::Place at{piece.course.start(), piece.course.tolerance};
+                if (!put(jointWithin(arrival(from), arrival(to), at, tolerance), nullptr,
+                         {from, to})) {
+                    return web;
+                }
+                continue;
+            }
             if (!put(pieces.size() == 1 ? ringOf(arrival(to))
                                         : jointOf(arrival(from), arrival(to), tolerance),
-                     own(k), {from, to})) {
+                     piece.one.along->origin, {from, to})) {
                 return web;
             }
         }
@@ -486,11 +519,7 @@ private:
                 const Corner& corner = m_web.corners[tie.corner];
                 return place(tie.corner, side ? corner.ends[tie.ending].at[*side] : 0);
             };
-            const topo::Edge& own = piece.one.edge();
-            const bool forward = piece.one.along == own.halfEdge;
-            const Stretch course{own.exactCurve, forward ? own.curveStart : own.curveEnd,
-                                 forward ? own.curveEnd : own.curveStart, own.tolerance};
-            m_middle.push_back(edge(course, at(0, std::nullopt), at(1, std::nullopt)));
+            m_middle.push_back(edge(piece.course, at(0, std::nullopt), at(1, std::nullopt)));
             std::array<std::optional<Way>, 2>& lines = m_lines.emplace_back();
             for (const std::size_t i : {0u, 1u}) {
                 const Line& touch = piece.band.touches[i];
@@ -598,9 +627,9 @@ private:
                     m_names.push_back(name);
                 } else {
                     const Arrival& of = arrivals[cap.of];
-                    const auto piece = std::find_if(
-                        m_web.pieces.begin(), m_web.pieces.end(),
-                        [&](const Web::Piece& each) { return each.one.along == of.along; });
+                    const auto piece =
+                        std::find_if(m_web.pieces.begin(), m_web.pieces.end(),
+                                     [&](const Web::Piece& each) { return &each.band == of.band; });
                     name = m_naming.blend(piece->one) + kAtEnd + (of.atStart ? "0" : "1") +
                            (corner.caps.size() > 1 ? "." + std::to_string(k) : "");
                 }

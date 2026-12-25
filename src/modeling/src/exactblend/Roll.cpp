@@ -130,21 +130,29 @@ std::shared_ptr<const geo::Surface> surfaceOf(const EdgeSection& section, const 
 
 }  // namespace
 
-Band roll(const topo::HalfEdge& along, double radius, const math::ModelTolerance& tolerance) {
+Band roll(const topo::HalfEdge& along, double size, const math::ModelTolerance& tolerance,
+          const Part& part) {
     Band rolled;
-    const EdgeSection section = sectionOf(along, tolerance);
-    if (section.otherKind) return rollAnywhere(along, radius, tolerance);
+    EdgeSection section = sectionOf(along, tolerance);
+    if (section.otherKind || (section.problem.empty() && part.changes())) {
+        return rollAnywhere(along, size, tolerance, part);
+    }
     if (!section.problem.empty()) {
         rolled.problem = section.problem;
         return rolled;
     }
+    const double radius = size * part.share[0];
+    const double all = section.to - section.from;
+    section.to = section.from + all * part.at[1];
+    section.from += all * part.at[0];
     rolled.convex = section.convex;
     const double near = onAxis(tolerance);
     const std::optional<Placed> placed = place(section, radius, near);
     if (!placed) {
         rolled.problem = "no ball that large rolls along it on both its faces";
         rolled.largest =
-            largestThat([&](double r) { return place(section, r, near).has_value(); }, radius);
+            largestThat([&](double r) { return place(section, r, near).has_value(); }, radius) /
+            part.share[0];
         return rolled;
     }
     rolled.rolled = true;

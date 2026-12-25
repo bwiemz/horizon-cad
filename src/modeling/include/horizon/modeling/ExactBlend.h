@@ -13,10 +13,20 @@
 
 namespace hz::model::exact {
 
+/// A place along an edge, as the part of its length from where it starts (its own half-edge does),
+/// and the ball's radius there.
+struct RadiusAt {
+    double at = 0.0;
+    double radius = 0.0;
+};
+
 /// An edge to round, and with what.
 struct BlendEdge {
     topo::TopologyID edge;  ///< by its own name
     double radius = 0.0;    ///< of the ball
+    /// Where there are any, the radius at places along the edge, the first at 0 and the last at 1,
+    /// and straight between them; @c radius is not looked at then.
+    std::vector<RadiusAt> radii = {};
 };
 
 /// What fillet() and chamfer() give.
@@ -35,7 +45,13 @@ struct BlendResult {
 /// @p part may hold several bodies that do not meet one another. Never throws, and does nothing
 /// another way where it cannot be done so: the catalogue of stage 6's plan says what can be.
 ///
-/// Its new faces are `<feature>/fillet/<edge>`.
+/// Where the radius changes along an edge, the ball at each place of it leaves its round from where
+/// it touches the one face to where it touches the other, and the edges that carry on from that one
+/// have the radius it ends with. At a corner where three or more edges are rounded it does not
+/// change.
+///
+/// Its new faces are `<feature>/fillet/<edge>`, and where an edge's radius changes one way and then
+/// another, `<feature>/fillet/<edge>/<k>` for each piece of it.
 BlendResult fillet(const topo::Solid& part, const std::vector<BlendEdge>& edges,
                    const std::string& feature);
 

@@ -13,7 +13,9 @@
 
 #include "../exactboolean/Operand.h"
 #include "Band.h"
+#include "Body.h"
 #include "Chain.h"
+#include "Changing.h"
 #include "Corner.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/topology/HalfEdge.h"
@@ -31,6 +33,8 @@ struct Web {
     /// An edge of it.
     struct Piece {
         Taken one;
+        Part part;       ///< of the edge
+        Stretch course;  ///< the edge there
         Band band;
         /// The corner it starts at and the one it ends at, and which of the endings there is its.
         struct Tie {
@@ -40,7 +44,8 @@ struct Web {
     };
     std::vector<Piece> pieces;
     std::vector<Corner> corners;
-    std::vector<const topo::Vertex*> of;  ///< the part's, of each corner
+    /// The part's, of each corner; null where that is within an edge, and the size changes there.
+    std::vector<const topo::Vertex*> of;
 
     /// Why there is none; empty where there is. The piece that has it, and whether there may be
     /// one for smaller blends.
@@ -60,9 +65,10 @@ struct Making {
     double reach = 0.0;  ///< how far the part reaches
 };
 
-/// The web of @p chains, all edges of which stick out or all of which are inner ones, as far as
-/// what makes it fit or not. Of those that end at one corner two meet there in a mitre, and more at
-/// a ball's piece, unless @p alone has that corner: there each stops as if the others were not.
+/// The web of @p chains, each of the size of the same place in @p sizes, all edges of which stick
+/// out or all of which are inner ones, as far as what makes it fit or not. Of those that end at one
+/// corner two meet there in a mitre, and more at a ball's piece, unless @p alone has that corner:
+/// there each stops as if the others were not.
 ///
 /// It fits where every line of a band is on its face of the part from corner to corner, and none
 /// comes to another there but at its ends.
@@ -72,8 +78,9 @@ Web webOf(const std::vector<Chain>& chains, const std::vector<Sizes>& sizes,
 /// Finds what costs more to find, once @p web is known to fit; why not in its problem.
 void finish(Web& web, const Making& making);
 
-/// The names of a body's blends: `<feature>/fillet/<edge>` or `<feature>/chamfer/<edge>`, and of a
-/// ball's piece `<feature>/blend/corner:<k>`.
+/// The names of a body's blends: `<feature>/fillet/<edge>` or `<feature>/chamfer/<edge>`, with
+/// `/<k>` after it for each piece of an edge along which the size changes one way and then another,
+/// and of a ball's piece `<feature>/blend/corner:<k>`.
 struct Naming {
     std::string feature;
     bool round = false;

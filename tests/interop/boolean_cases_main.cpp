@@ -189,6 +189,9 @@ std::size_t writeBlends(const fs::path& work) {
                               {"before", each.before},
                               {"after", each.after},
                               {"faces", each.faces}};
+        for (const exact::RadiusAt& stop : each.radii) {
+            one["radii"].push_back({stop.at, stop.radius});
+        }
         // One that Horizon CAD does not make yet has no result to compare.
         if (each.due()) one["result"] = resultOf(each.made(*part), work / (each.name + ".step"));
         all.push_back(std::move(one));

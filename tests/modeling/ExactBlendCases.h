@@ -52,7 +52,7 @@ using model::BooleanType;
 enum class Blend { Fillet, Chamfer };
 
 /// The last of the plan's tasks that is built. A case due by then is made; a later one is refused.
-inline constexpr int kBuiltTo = 9;
+inline constexpr int kBuiltTo = 10;
 
 // ---- Volumes by formula
 
@@ -103,7 +103,11 @@ struct FlatEdge {
     std::vector<Vec3> last;
 
     /// What a blend takes off it.
-    double removed(Blend blend, double size) const {
+    double removed(Blend blend, double size) const { return removed(blend, size, size); }
+
+    /// The same of one that changes evenly from @p size, where the edge starts, to @p other at its
+    /// end, and on past both.
+    double removed(Blend blend, double size, double other) const {
         // From the edge to where the blend is, across it: along a ball's round between the two
         // places it touches the planes at, or a flat's line. How much longer or shorter the sliver
         // is than the edge grows with how far from that, for all the planes go through its ends.
@@ -114,25 +118,33 @@ struct FlatEdge {
         const double cosine = std::sqrt(1.0 - sine * sine);
         const auto at = [&](double s) {  // -1 to 1
             if (blend == Blend::Chamfer) {
-                return bisector * (size * cosine) + side * (s * size * sine);
+                return bisector * cosine + side * (s * sine);
             }
-            return bisector * (size / sine - size * std::cos(half * s)) +
-                   side * (size * std::sin(half * s));
+            return bisector * (1.0 / sine - std::cos(half * s)) + side * std::sin(half * s);
         };
         const auto along = [&](double s) {
-            if (blend == Blend::Chamfer) return side * (size * sine);
-            return bisector * (size * half * std::sin(half * s)) +
-                   side * (size * half * std::cos(half * s));
+            if (blend == Blend::Chamfer) return side * sine;
+            return bisector * (half * std::sin(half * s)) + side * (half * std::cos(half * s));
         };
         const auto until = [&](const Vec3& q, const Vec3& plane) {
             return -q.dot(plane) / way.dot(plane);
         };
+        // A ray from the edge out to the blend, moved along: between where the first plane cuts it
+        // off and where the first of the last ones does. Each place on it counts by how far out.
+        const double grows = (other - size) / length;
         const auto element = [&](double s) {
             const Vec3 q = at(s);
             double more = 1e300;
             for (const Vec3& plane : last) more = std::min(more, until(q, plane));
-            more -= until(q, first);
-            return std::abs(q.cross(along(s)).dot(way)) * (length / 2.0 + more / 3.0);
+            const double less = until(q, first);
+            const std::array<double, 2> far = {size / (1.0 - grows * less),
+                                               other / (1.0 - grows * more)};
+            const std::array<double, 2> reach = {far[0] * less, length + far[1] * more};
+            const double moment =
+                far[0] * far[0] * reach[0] +
+                (far[0] * far[0] + far[0] * far[1] + far[1] * far[1]) * (reach[1] - reach[0]) +
+                far[1] * far[1] * (length - reach[1]);
+            return std::abs(q.cross(along(s)).dot(way)) * moment / 6.0;
         };
         return integral(element, -1.0, 0.0) + integral(element, 0.0, 1.0);
     }
@@ -362,6 +374,7 @@ struct BlendCase {
     std::vector<Vec3> on;  ///< a point on each edge chosen, and on no other
     Blend blend = Blend::Fillet;
     double size = 0.0;  ///< the ball's radius, or the distance on both faces
+    std::vector<model::exact::RadiusAt> radii;  ///< in place of it, where it changes
     double before = 0.0;
     double after = 0.0;     ///< the volume, by formula
     std::size_t faces = 0;  ///< how many the part has then
@@ -381,7 +394,7 @@ struct BlendCase {
             return model::exact::chamfer(of, edges(of), size, size, "blend");
         }
         std::vector<model::exact::BlendEdge> chosen;
-        for (const topo::TopologyID& id : edges(of)) chosen.push_back({id, size});
+        for (const topo::TopologyID& id : edges(of)) chosen.push_back({id, size, radii});
         return model::exact::fillet(of, chosen, "blend");
     }
 };
@@ -467,8 +480,17 @@ inline std::vector<BlendCase> allCases() {
                               std::function<SolidPtr()> part, std::vector<Vec3> on, Blend blend,
                               double size, double before, double after, std::size_t faces,
                               Faceted faceted) {
-        cases.push_back({name + (blend == Blend::Fillet ? "Fillet" : "Chamfer"), rows, task,
-                         std::move(part), std::move(on), blend, size, before, after, faces,
+        cases.push_back({name + (blend == Blend::Fillet ? "Fillet" : "Chamfer"),
+                         rows,
+                         task,
+                         std::move(part),
+                         std::move(on),
+                         blend,
+                         size,
+                         {},
+                         before,
+                         after,
+                         faces,
                          faceted});
     };
     const auto fails = Faceted{};
@@ -913,6 +935,53 @@ inline std::vector<BlendCase> allCases() {
             {{10, 17, 4}, {10, 17, 10}}, blend, 1, stepped, stepped + taken(1) - taken(-1), 11,
             fails);
     }
+
+    // Radii that change along an edge, evenly from 1 to 2, or up to 2 in the middle and back: what
+    // is left of a square edge is as much at each place as with one ball of the size it has there,
+    // so that r * r is a mean of 7 / 3, and r * r * r of 15 / 4.
+    const auto changing = [&](const std::string& name, const std::string& rows,
+                              const std::function<SolidPtr()>& part, const Vec3& on,
+                              std::vector<model::exact::RadiusAt> radii, double before,
+                              double after, std::size_t faces, Faceted faceted) {
+        add(name, rows, 10, part, {on}, kFillet, 0, before, after, faces, faceted);
+        cases.back().radii = std::move(radii);
+    };
+    const std::vector<model::exact::RadiusAt> up = {{0, 1}, {1, 2}};
+    const std::vector<model::exact::RadiusAt> back = {{0, 1}, {0.5, 2}, {1, 1}};
+    const Sliver each = sliverOf(kFillet, 1);
+    const double square = each.area * 7 / 3;
+    const double turned = each.moment * 15 / 4;
+    changing("BoxEdgeChanging", "E1 V1 R3", box, {20, 10, 10}, up, 4000, 4000 - 20 * square, 7,
+             off(0));
+    changing("BoxEdgeUpAndDown", "E1 V1 R3", box, {20, 10, 10}, back, 4000, 4000 - 20 * square, 8,
+             off(0));
+    changing(
+        "EllInsideChanging", "E1 V1 R3", [] { return upright("ell", polygon(ell()), 0, 10); },
+        {8, 5, 5}, up, 2200, 2200 + 10 * square, 9, off(0));
+    changing("RodRimChanging", "E2 R1 R3", cylinder, {-5, 0, 10}, back, 250 * kPi,
+             250 * kPi - 2 * kPi * (5 * square - turned), 5, fails);
+    changing(
+        "HoleRimChanging", "E2 R1 R3",
+        [] {
+            return one(plate(), upright("drill", circle({0, 0}, 5), -6, 8), BooleanType::Subtract);
+        },
+        {-5, 0, 0}, back, 8000 - 125 * kPi, 8000 - 125 * kPi - 2 * kPi * (5 * square + turned), 9,
+        fails);
+    const auto slanted60 = std::find_if(cases.begin(), cases.end(), [](const BlendCase& each) {
+        return each.name == "RodsAt60Fillet";
+    });
+    const Vec3 aslant(std::sin(kPi / 3), 0, std::cos(kPi / 3));
+    const EdgeRoundRod between{
+        Wall::rod({}, aslant, 5), Wall::rod({}, Vec3::UnitZ, 8), {1, 1}, 8 / aslant.x};
+    BlendCase rods = *slanted60;
+    rods.name = "RodsAt60ChangingFillet";
+    rods.rows = "E6 R1 R3";
+    rods.task = 10;
+    rods.radii = {{0, 0.5}, {0.5, 1.5}, {1, 0.5}};  // the edge starts where the seam is, at 0
+    rods.after = rods.before + between.rounded(0.5, 1.5, 0);
+    rods.faces += 1;
+    rods.faceted = fails;
+    cases.push_back(std::move(rods));
     return cases;
 }
 

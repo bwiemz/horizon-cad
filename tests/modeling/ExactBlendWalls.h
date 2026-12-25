@@ -21,30 +21,32 @@ namespace hz::blend_cases {
 
 using math::Vec3;
 
+/// Gauss's rule of @p n places from -1 to 1: each with its weight.
+inline std::vector<std::array<double, 2>> gaussRule(int n) {
+    std::vector<std::array<double, 2>> rule;
+    for (int i = 1; i <= n; ++i) {
+        double x = std::cos(std::numbers::pi * (i - 0.25) / (n + 0.5));
+        double slope = 0.0;
+        for (int k = 0; k < 50; ++k) {
+            double p = 1.0;
+            double before = 0.0;
+            for (int j = 1; j <= n; ++j) {
+                const double next = ((2 * j - 1) * x * p - (j - 1) * before) / j;
+                before = p;
+                p = next;
+            }
+            slope = n * (x * p - before) / (x * x - 1.0);
+            x -= p / slope;
+        }
+        rule.push_back({x, 2.0 / ((1.0 - x * x) * slope * slope)});
+    }
+    return rule;
+}
+
 /// The integral of @p f from @p a to @p b by Gauss's rule of 24 places.
 template <typename F>
 double gauss(const F& f, double a, double b) {
-    static const std::vector<std::array<double, 2>> kRule = [] {
-        constexpr int n = 24;
-        std::vector<std::array<double, 2>> rule;
-        for (int i = 1; i <= n; ++i) {
-            double x = std::cos(std::numbers::pi * (i - 0.25) / (n + 0.5));
-            double slope = 0.0;
-            for (int k = 0; k < 50; ++k) {
-                double p = 1.0;
-                double before = 0.0;
-                for (int j = 1; j <= n; ++j) {
-                    const double next = ((2 * j - 1) * x * p - (j - 1) * before) / j;
-                    before = p;
-                    p = next;
-                }
-                slope = n * (x * p - before) / (x * x - 1.0);
-                x -= p / slope;
-            }
-            rule.push_back({x, 2.0 / ((1.0 - x * x) * slope * slope)});
-        }
-        return rule;
-    }();
+    static const std::vector<std::array<double, 2>> kRule = gaussRule(24);
     double sum = 0.0;
     for (const auto& [x, weight] : kRule) {
         sum += weight * f(0.5 * (a + b) + 0.5 * (b - a) * x);
@@ -65,6 +67,68 @@ double overDisc(double radius, const F& f) {
     }
     return sum * 2.0 * std::numbers::pi / kTurns;
 }
+
+/// Angles once round: how what is known at them adds up, and how it changes with the angle.
+struct Turn {
+    std::vector<double> angle, weight;
+    std::vector<std::vector<double>> part;  ///< of each in the change at each
+
+    /// @p n angles evenly round, for what is smooth all round: the change is the derivative of the
+    /// one sum of sines through all of them.
+    static Turn even(int n) {
+        Turn turn;
+        const double step = 2.0 * std::numbers::pi / n;
+        for (int i = 0; i < n; ++i) {
+            turn.angle.push_back(i * step);
+            turn.weight.push_back(step);
+            std::vector<double>& part = turn.part.emplace_back(n, 0.0);
+            for (int k = 1; k < n; ++k) {
+                part[(i + n - k) % n] = (k % 2 == 0 ? 0.5 : -0.5) / std::tan(0.5 * k * step);
+            }
+        }
+        return turn;
+    }
+
+    /// 24 angles from each of @p ends to the next, for what is smooth between those: the change is
+    /// the derivative of the one polynomial through the 24.
+    static Turn between(const std::vector<double>& ends) {
+        static const std::vector<std::array<double, 2>> kRule = gaussRule(24);
+        const std::size_t n = kRule.size();
+        // How each is apart from all others, as a part of what the first is.
+        std::vector<double> apart(n, 1.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            for (std::size_t j = 0; j < n; ++j) {
+                if (j != i) apart[i] *= 2.0 * (kRule[i][0] - kRule[j][0]);
+            }
+        }
+        Turn turn;
+        for (std::size_t e = 1; e < ends.size(); ++e) {
+            const double half = 0.5 * (ends[e] - ends[e - 1]);
+            const std::size_t first = turn.angle.size();
+            for (std::size_t i = 0; i < n; ++i) {
+                turn.angle.push_back(ends[e - 1] + half * (1.0 + kRule[i][0]));
+                turn.weight.push_back(half * kRule[i][1]);
+                std::vector<double>& part = turn.part.emplace_back((ends.size() - 1) * n, 0.0);
+                for (std::size_t j = 0; j < n; ++j) {
+                    if (j == i) continue;
+                    part[first + j] = apart[i] / (apart[j] * (kRule[i][0] - kRule[j][0]) * half);
+                    part[first + i] -= part[first + j];
+                }
+            }
+        }
+        return turn;
+    }
+
+    std::vector<Vec3> change(const std::vector<Vec3>& through) const {
+        std::vector<Vec3> by(angle.size());
+        for (std::size_t i = 0; i < angle.size(); ++i) {
+            for (std::size_t k = 0; k < angle.size(); ++k) {
+                if (part[i][k] != 0.0) by[i] += through[k] * part[i][k];
+            }
+        }
+        return by;
+    }
+};
 
 /// A wall without end.
 struct Wall {
@@ -110,20 +174,21 @@ struct Wall {
     }
 
     /// What of the flux of p - at goes out through as much of it as lies between two curves that
-    /// go round on it once, or do not: of the one with @p places and its change with a turn, @p by,
-    /// less that of the other.
-    double flux(const std::vector<Vec3>& places, const std::vector<Vec3>& by) const {
+    /// go round on it once, or do not: of the one with @p places at the angles of @p round, less
+    /// that of the other.
+    double flux(const Turn& round, const std::vector<Vec3>& places) const {
         if (kind == Kind::Flat || kind == Kind::Cone) return 0.0;
+        const std::vector<Vec3> by = round.change(places);
         double sum = 0.0;
         for (std::size_t i = 0; i < places.size(); ++i) {
-            const Vec3 round = arm(places[i]);
-            const Vec3 flat = round - way * way.dot(round);
+            const Vec3 out = arm(places[i]);
+            const Vec3 flat = out - way * way.dot(out);
             const double turn = way.cross(flat).dot(by[i]) / flat.lengthSquared();
             const double high = way.dot(places[i] - at);
-            sum +=
-                high * radius * radius * turn;  // a ball's zone is as large as the rod's round it
+            // A ball's zone is as large as the rod's round it.
+            sum += high * radius * radius * turn * round.weight[i];
         }
-        return sum * 2.0 * std::numbers::pi / static_cast<double>(places.size());
+        return sum;
     }
 };
 
@@ -137,42 +202,73 @@ struct EdgeRoundRod {
 
     /// What a ball of @p radius that rolls along it leaves between itself and the two walls.
     double rounded(double radius) const {
-        std::vector<Vec3> on, centre, one, two;
-        for (int i = 0; i < places; ++i) {
-            on.push_back(even(i, 0.0));
-            centre.push_back(even(i, radius));
-            one.push_back(centre.back() - rod.out(centre.back()) * (radius * sides[0]));
-            two.push_back(centre.back() - other.out(centre.back()) * (radius * sides[1]));
+        const Turn round = Turn::even(places);
+        std::vector<Vec3> centre;
+        for (int i = 0; i < places; ++i) centre.push_back(even(i, radius));
+        return rounded(round, centre, std::vector<double>(centre.size(), radius));
+    }
+
+    /// The same of one that changes, evenly with the edge's length: from @p first at the angle
+    /// @p from to @p middle half of the edge on, and back. At each place of the edge it is the ball
+    /// square to the edge there.
+    double rounded(double first, double middle, double from) const {
+        const double all = 2.0 * std::numbers::pi;
+        // In parts, each short enough to be smooth.
+        const auto length = [&](double a, double b) {
+            const int parts = 1 + static_cast<int>(16.0 * std::abs(b - a) / all);
+            const double step = (b - a) / parts;
+            double sum = 0.0;
+            for (int k = 0; k < parts; ++k) {
+                sum += gauss([&](double angle) { return onto(angle).speed; }, a + k * step,
+                             a + (k + 1) * step);
+            }
+            return sum;
+        };
+        const double whole = length(from, from + all);
+        double half = from + 0.5 * all;
+        for (int i = 0; i < 20; ++i) {
+            const double off = length(from, half) - 0.5 * whole;
+            half -= off / onto(half).speed;
+            if (std::abs(off) < 1e-14 * whole) break;
         }
-        const std::vector<Vec3> by = change(centre);
-        const std::vector<Vec3> bends = change(by);
-        double through = walls(on, one, two);
-        for (std::size_t i = 0; i < centre.size(); ++i) {
-            const double speed = by[i].length();
-            const Vec3 along = by[i] / speed;
-            const Vec3 bend = (bends[i] - along * along.dot(bends[i])) / (speed * speed);
-            const Vec3 a = (one[i] - centre[i]) / radius;
-            const Vec3 b = (two[i] - centre[i]) / radius;
-            const double all = std::acos(std::clamp(a.dot(b), -1.0, 1.0));
-            const Vec3 side = (b - a * a.dot(b)).normalized();
-            through -= gauss(
-                           [&](double s) {
-                               const Vec3 d = a * std::cos(s) + side * std::sin(s);
-                               return (centre[i] + d * radius - other.at).dot(d) * radius * speed *
-                                      (1.0 - radius * bend.dot(d));
-                           },
-                           0.0, all) *
-                       turn();
+        // Smooth in each half, and in parts of those near enough one polynomial.
+        std::vector<double> ends;
+        for (int k = 0; k < 8; ++k) ends.push_back(from + (half - from) * k / 8);
+        for (int k = 0; k <= 8; ++k) ends.push_back(half + (from + all - half) * k / 8);
+        const Turn round = Turn::between(ends);
+        std::vector<Vec3> centre;
+        std::vector<double> radius;
+        double run = 0.0;
+        for (std::size_t k = 0; k < round.angle.size(); ++k) {
+            const double angle = round.angle[k];
+            run += length(k == 0 ? from : round.angle[k - 1], angle);
+            const double gone = 2.0 * run / whole;
+            radius.push_back(first + (middle - first) * (gone < 1.0 ? gone : 2.0 - gone));
+            const On on = onto(angle);
+            Vec3 at = on.at;
+            for (int i = 0; i < 100; ++i) {
+                const Vec3 one = rod.out(at);
+                const Vec3 two = other.out(at);
+                const double a = sides[0] * radius.back() - rod.off(at);
+                const double b = sides[1] * radius.back() - other.off(at);
+                const Vec3 step = (two.cross(on.along) * a + on.along.cross(one) * b +
+                                   one.cross(two) * on.along.dot(on.at - at)) *
+                                  (1.0 / one.dot(two.cross(on.along)));
+                at += step;
+                if (step.length() < 1e-14 * at.length()) break;
+            }
+            centre.push_back(at);
         }
-        return through / 3.0;
+        return rounded(round, centre, radius);
     }
 
     /// The same for a flat from a line @p size from the edge on the one wall to one on the other,
     /// straight, in the plane square to the edge.
     double bevelled(double size) const {
+        const Turn round = Turn::even(places);
         std::vector<Vec3> on;
         for (int i = 0; i < places; ++i) on.push_back(even(i, 0.0));
-        const std::vector<Vec3> along = change(on);
+        const std::vector<Vec3> along = round.change(on);
         std::array<std::vector<Vec3>, 2> line;
         for (std::size_t i = 0; i < on.size(); ++i) {
             for (const std::size_t w : {0u, 1u}) {
@@ -189,8 +285,8 @@ struct EdgeRoundRod {
                                                 std::numbers::pi / 512, 256)));
             }
         }
-        const std::array<std::vector<Vec3>, 2> by = {change(line[0]), change(line[1])};
-        double through = walls(on, line[0], line[1]);
+        const std::array<std::vector<Vec3>, 2> by = {round.change(line[0]), round.change(line[1])};
+        double through = walls(round, on, line[0], line[1]);
         for (std::size_t i = 0; i < on.size(); ++i) {
             const Vec3 across = line[1][i] - line[0][i];
             const auto element = [&](double s) {
@@ -202,17 +298,19 @@ struct EdgeRoundRod {
                                return (line[0][i] + across * s - other.at).dot(element(s)) * sense;
                            },
                            0.0, 1.0) *
-                       turn();
+                       round.weight[i];
         }
         return through / 3.0;
     }
 
     /// The place @p by from both at the @p i th of the angles round the rod.
-    Vec3 even(int i, double by) const {
+    Vec3 even(int i, double by) const { return evenAt(i * 2.0 * std::numbers::pi / places, by); }
+
+    /// The place @p by from both at @p angle round the rod.
+    Vec3 evenAt(double angle, double by) const {
         const Vec3 x = std::abs(rod.way.x) < 0.7 ? rod.way.cross(Vec3::UnitX).normalized()
                                                  : rod.way.cross(Vec3::UnitY).normalized();
         const Vec3 y = rod.way.cross(x);
-        const double angle = i * turn();
         const Vec3 foot =
             rod.at + rod.way * start +
             (x * std::cos(angle) + y * std::sin(angle)) * (rod.radius + sides[0] * by);
@@ -222,7 +320,54 @@ struct EdgeRoundRod {
     }
 
 private:
-    double turn() const { return 2.0 * std::numbers::pi / places; }
+    /// The edge at an angle: how it runs, and how much of it for each unit of the angle.
+    struct On {
+        Vec3 at, along;
+        double speed;
+    };
+
+    On onto(double angle) const {
+        const Vec3 at = evenAt(angle, 0.0);
+        const Vec3 along = rod.out(at).cross(other.out(at)).normalized();
+        return {at, along, rod.radius / std::abs(rod.way.cross(rod.out(at)).dot(along))};
+    }
+
+    /// What balls round @p centre, of @p radius each, leave, at the angles of @p round: at each the
+    /// round from where the ball touches the one wall to where it touches the other.
+    double rounded(const Turn& round, const std::vector<Vec3>& centre,
+                   const std::vector<double>& radius) const {
+        const std::size_t n = centre.size();
+        std::vector<Vec3> on, one, two;
+        for (std::size_t i = 0; i < n; ++i) {
+            on.push_back(evenAt(round.angle[i], 0.0));
+            one.push_back(centre[i] - rod.out(centre[i]) * (radius[i] * sides[0]));
+            two.push_back(centre[i] - other.out(centre[i]) * (radius[i] * sides[1]));
+        }
+        double through = walls(round, on, one, two);
+        static const std::vector<std::array<double, 2>> kRule = gaussRule(24);
+        for (const auto& [x, weight] : kRule) {
+            const double f = 0.5 * (1.0 + x);  // of each round
+            std::vector<Vec3> place, arm, across;
+            for (std::size_t i = 0; i < n; ++i) {
+                const Vec3 a = (one[i] - centre[i]) / radius[i];
+                const Vec3 b = (two[i] - centre[i]) / radius[i];
+                const double all = std::acos(std::clamp(a.dot(b), -1.0, 1.0));
+                const Vec3 side = (b - a * a.dot(b)).normalized();
+                arm.push_back(a * std::cos(f * all) + side * std::sin(f * all));
+                across.push_back((side * std::cos(f * all) - a * std::sin(f * all)) *
+                                 (all * radius[i]));
+                place.push_back(centre[i] + arm[i] * radius[i]);
+            }
+            const std::vector<Vec3> by = round.change(place);
+            for (std::size_t i = 0; i < n; ++i) {
+                const Vec3 element = by[i].cross(across[i]);
+                const double sense = element.dot(arm[i]) > 0.0 ? 1.0 : -1.0;
+                through -=
+                    (place[i] - other.at).dot(element) * sense * 0.5 * weight * round.weight[i];
+            }
+        }
+        return through / 3.0;
+    }
 
     /// Where @p f is nothing nearest nothing, looked for in @p most steps of @p step either way.
     static double nearest(const std::function<double(double)>& f, double step, int most) {
@@ -246,40 +391,24 @@ private:
         return 0.5 * (a + b);
     }
 
-    /// How a closed curve through @p places changes with the angle there: the derivative of the one
-    /// sum of sines through all of them.
-    std::vector<Vec3> change(const std::vector<Vec3>& through) const {
-        const auto n = static_cast<std::size_t>(places);
-        std::vector<double> part(n, 0.0);
-        for (std::size_t k = 1; k < n; ++k) {
-            part[k] = (k % 2 == 0 ? 0.5 : -0.5) / std::tan(0.5 * static_cast<double>(k) * turn());
-        }
-        std::vector<Vec3> by(n);
-        for (std::size_t i = 0; i < n; ++i) {
-            for (std::size_t k = 1; k < n; ++k) by[i] += through[(i + n - k) % n] * part[k];
-        }
-        return by;
-    }
-
     /// The flux of p - other.at out through the two walls, each from the edge to its line.
-    double walls(const std::vector<Vec3>& on, const std::vector<Vec3>& one,
+    double walls(const Turn& round, const std::vector<Vec3>& on, const std::vector<Vec3>& one,
                  const std::vector<Vec3>& two) const {
-        const std::vector<Vec3> onBy = change(on);
-        const std::vector<Vec3> oneBy = change(one);
-        const auto alongRod = [&](const std::vector<Vec3>& line, const std::vector<Vec3>& by) {
+        const auto alongRod = [&](const std::vector<Vec3>& line) {
+            const std::vector<Vec3> by = round.change(line);
             double sum = 0.0;
             for (std::size_t i = 0; i < line.size(); ++i) {
-                const Vec3 round = rod.arm(line[i]);
-                const double turned = rod.way.cross(round).dot(by[i]) / round.lengthSquared();
-                const double high = (rod.at + round - other.at).dot(round.normalized());
-                sum += rod.way.dot(line[i] - rod.at) * high * rod.radius * turned;
+                const Vec3 arm = rod.arm(line[i]);
+                const double turned = rod.way.cross(arm).dot(by[i]) / arm.lengthSquared();
+                const double high = (rod.at + arm - other.at).dot(arm.normalized());
+                sum += rod.way.dot(line[i] - rod.at) * high * rod.radius * turned * round.weight[i];
             }
-            return sum * turn();
+            return sum;
         };
         // Which way along the rod its line is from the edge.
         const double up = rod.way.dot(one.front() - on.front()) > 0.0 ? 1.0 : -1.0;
-        return -sides[0] * up * (alongRod(one, oneBy) - alongRod(on, onBy)) -
-               sides[1] * std::abs(other.flux(two, change(two)) - other.flux(on, onBy));
+        return -sides[0] * up * (alongRod(one) - alongRod(on)) -
+               sides[1] * std::abs(other.flux(round, two) - other.flux(round, on));
     }
 };
 

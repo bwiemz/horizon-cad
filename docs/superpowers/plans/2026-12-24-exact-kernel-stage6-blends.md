@@ -392,7 +392,7 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 
 ### Task 10: Changing radii, random parts and budgets
 
-- [ ] R3: a radius given at places along the edge, straight between them. Between two planes the surface is a cone and exact. Otherwise it is fitted. `FilletOp::executeVariable`'s tests pass on it.
+- [x] R3: a radius given at places along the edge, straight between them. Between two planes the surface is a cone and exact. Otherwise it is fitted. `FilletOp::executeVariable`'s tests pass on it.
 - [ ] Random blends on stage 5's random solids: 20,000 edges, each right by its own checks and by OpenCASCADE's volume for 500 of them, or refused by name. The grid seeds too, and three sizes of part.
 - [ ] A fuzz target, `fuzz_exact_blend`, beside the Boolean's.
 - [ ] Budgets, Release, on the machine stage 5's were set for:
@@ -407,6 +407,13 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 
   Each overshoot is a ruling with its numbers. If the last fails, check and measure only the faces that changed.
 - [ ] Second readers over Tasks 1 to 10. Commit: `test(kernel): random blends, and what they cost`.
+
+**As built, changing radii.** `BlendEdge::radii` gives the radius at places along the edge, as parts of its length. What is left at each place is the round of the ball there, in the plane of the two faces' ways out, from where it touches the one to where it touches the other. It meets both faces smoothly, two stretches share one round where they meet, and between two planes the surface is a cone, exact with two rows of points. An edge has a face for each stretch along which the radius goes one way: `<feature>/fillet/<edge>/<k>` where there are several.
+
+- The edges that carry on from one whose radius changes have the radius it ends with there. Where two such laws meet in different radii the edge is refused, and so is a closed edge that does not end with the radius it starts with.
+- The catalogue has six cases more, a box's edge, an inner edge, two rims and crossing rods among them. The rods' volume is an integral over the walls and the round, worked out in the test from the edge's length and nothing of the kernel's: 3.048836646, and the kernel has 3.048836639. `test_ExactBlendChanging.cpp` adds slanted ends, an oval's rim, a slot with two lines that change, a mitre, and what `FilletOp::executeVariable`'s tests ask.
+- **OpenCASCADE** lays a smooth law through the radii it is given, so it is given the straight one at 257 places. Along straight edges it comes to the same volume: 2e-7 of 10. Round a circle its radius does not run evenly with the length: the one its own law has at 22.5 degrees stands at 22.33. Those are listed as known, with why.
+- **Not supported yet, by name:** a radius that changes at a corner where three or more edges are rounded, and along an edge that is done in passes with others (an L's corner).
 
 ---
 

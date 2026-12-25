@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "Changing.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
@@ -20,7 +21,8 @@ using Sizes = std::array<double, 2>;
 /// An edge chosen, its sizes by its own half-edge.
 struct Chosen {
     topo::TopologyID edge;
-    Sizes size = {};
+    Sizes size = {};        ///< the largest, where they change along it
+    Stops stops = {};       ///< as they change
     std::string name = {};  ///< what its blend is named after; its own name where there is none
     bool followed = false;  ///< not chosen itself (Taken::followed)
 };
@@ -30,12 +32,15 @@ struct Taken {
     /// One of its half-edges: the way it runs, and which of its faces is on the left. The edge's
     /// own first one where it was chosen, and otherwise the one that goes on from the one chosen.
     const topo::HalfEdge* along = nullptr;
-    Sizes size = {};        ///< by that half-edge
+    Sizes size = {};        ///< by that half-edge, the largest where they change along it
+    Stops stops = {};       ///< as they change, along that half-edge
     bool followed = false;  ///< not chosen, but it carries on smoothly from one that was
     std::size_t place = 0;  ///< the edge's among the part's
     std::string name = {};  ///< what its blend is named after
 
     const topo::Edge& edge() const { return *along->edge; }
+    /// Its sizes where @p along, one of its half-edges, starts or ends, by that one.
+    Sizes sizeAt(const topo::HalfEdge& way, bool atEnd) const;
 };
 
 /// Edges that touch, each a corner of another's: what is blended in one go.
@@ -48,7 +53,9 @@ struct Gathered {
     std::string problem;        ///< why they cannot be blended; empty where they can
 };
 
-/// Edges that carry on smoothly from one another: each `along` starts where the one before it ends.
+/// Edges that carry on smoothly from one another: each `along` starts where the one before it ends,
+/// and has the size there that that one ends with. All have the largest of the chain as their size,
+/// and stops where they are not of that all along.
 struct Chain {
     std::vector<Taken> edges;
     bool closes = false;  ///< the first carries on from the last, or it is one ring
@@ -63,8 +70,9 @@ struct Chain {
 const topo::HalfEdge* carriesOn(const topo::HalfEdge& along);
 
 /// @p edges of @p part, which all are edges of it, with every edge that carries on smoothly from
-/// one of them, at either end and from those again, each with the sizes of the one it follows, on
-/// the same sides. What comes of it is the same in whatever order they are chosen.
+/// one of them, at either end and from those again, each with the sizes the one it follows has
+/// where they meet, on the same sides. What comes of it is the same in whatever order they are
+/// chosen.
 Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges);
 
 /// The chains @p group falls into, each running the way its first edge in the part's order does.

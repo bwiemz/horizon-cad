@@ -103,6 +103,10 @@ Corner stopOf(const Arrival& end, double reach, const math::ModelTolerance& tole
 /// between two faces that they go over.
 Corner jointOf(const Arrival& from, const Arrival& to, const math::ModelTolerance& tolerance);
 
+/// The same of two parts of one edge, at a place of that, @p at, which is no corner of the part.
+Corner jointWithin(const Arrival& from, const Arrival& to, const Corner::Place& at,
+                   const math::ModelTolerance& tolerance);
+
 /// Where the blend of a ring, @p end, comes round to where it starts.
 Corner ringOf(const Arrival& end);
 

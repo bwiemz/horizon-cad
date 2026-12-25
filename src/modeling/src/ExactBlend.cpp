@@ -29,6 +29,9 @@ namespace hz::model::exact {
 
 namespace {
 
+/// How far two places a radius is given at are apart at least, as a part of the edge.
+constexpr double kLeastApart = 1e-6;
+
 BlendResult refused(std::string why) {
     BlendResult result;
     result.reason = std::move(why);
@@ -53,6 +56,22 @@ std::string problemOf(const topo::Solid& part, const std::vector<topo::TopologyI
 
 bool isLength(double size) {
     return std::isfinite(size) && size > 0.0;
+}
+
+/// Why @p radii are none an edge can have; empty where they are, and where there are none.
+std::string problemOf(const std::vector<RadiusAt>& radii) {
+    if (radii.empty()) return {};
+    if (radii.size() < 2 || radii.front().at != 0.0 || radii.back().at != 1.0) {
+        return "a radius that changes is to be given from where the edge starts, at 0, to where it"
+               " ends, at 1";
+    }
+    for (std::size_t k = 0; k < radii.size(); ++k) {
+        if (!isLength(radii[k].radius)) return "the fillet's radius must be more than 0";
+        if (k > 0 && !(radii[k].at - radii[k - 1].at >= kLeastApart)) {
+            return "the places a radius is given at are to be one after another along the edge";
+        }
+    }
+    return {};
 }
 
 /// The half-edges round @p face, and in how many loops.
@@ -303,14 +322,23 @@ BlendResult run(const topo::Solid& part, const std::vector<Chosen>& edges, bool 
 BlendResult fillet(const topo::Solid& part, const std::vector<BlendEdge>& edges,
                    const std::string& feature) {
     std::vector<topo::TopologyID> ids;
-    std::vector<Chosen> chosen;
-    for (const BlendEdge& each : edges) {
-        ids.push_back(each.edge);
-        chosen.push_back({each.edge, {each.radius, each.radius}, {}, false});
-    }
+    ids.reserve(edges.size());
+    for (const BlendEdge& each : edges) ids.push_back(each.edge);
     if (std::string why = problemOf(part, ids); !why.empty()) return refused(std::move(why));
+    std::vector<Chosen> chosen;
+    chosen.reserve(edges.size());
     for (const BlendEdge& each : edges) {
-        if (!isLength(each.radius)) return refused("the fillet's radius must be more than 0");
+        double largest = each.radii.empty() ? each.radius : 0.0;
+        if (std::string why = problemOf(each.radii); !why.empty()) return refused(std::move(why));
+        for (const RadiusAt& stop : each.radii) largest = std::max(largest, stop.radius);
+        if (!isLength(largest)) return refused("the fillet's radius must be more than 0");
+        Chosen& one = chosen.emplace_back(Chosen{each.edge, {largest, largest}});
+        const bool even = std::all_of(each.radii.begin(), each.radii.end(),
+                                      [&](const RadiusAt& stop) { return stop.radius == largest; });
+        if (even) continue;
+        for (const RadiusAt& stop : each.radii) {
+            one.stops.push_back({stop.at, stop.radius / largest});
+        }
     }
     return run(part, chosen, true, feature);
 }
@@ -323,8 +351,7 @@ BlendResult chamfer(const topo::Solid& part, const std::vector<topo::TopologyID>
     }
     std::vector<Chosen> chosen;
     chosen.reserve(edges.size());
-    for (const topo::TopologyID& edge : edges)
-        chosen.push_back({edge, {onLeft, onRight}, {}, false});
+    for (const topo::TopologyID& edge : edges) chosen.push_back({edge, {onLeft, onRight}});
     return run(part, chosen, false, feature);
 }
 

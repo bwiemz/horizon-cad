@@ -1,6 +1,7 @@
 #include "Chain.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <map>
 #include <numeric>
@@ -52,6 +53,14 @@ bool isExact(const topo::HalfEdge& h) {
     return h.edge != nullptr && h.edge->exactCurve != nullptr && ready(h) && ready(*h.twin);
 }
 
+/// Two sizes nearer than this part of themselves are one.
+constexpr double kSame = 1e-12;
+
+bool same(const Sizes& a, const Sizes& b) {
+    return std::abs(a[0] - b[0]) <= kSame * std::max(a[0], b[0]) &&
+           std::abs(a[1] - b[1]) <= kSame * std::max(a[1], b[1]);
+}
+
 /// Sets that grow together.
 class Joined {
 public:
@@ -74,6 +83,12 @@ private:
 };
 
 }  // namespace
+
+Sizes Taken::sizeAt(const topo::HalfEdge& way, bool atEnd) const {
+    const bool own = &way == along;
+    const double share = stops.empty() ? 1.0 : (own == atEnd ? stops.back() : stops.front()).share;
+    return {share * size[own ? 0 : 1], share * size[own ? 1 : 0]};
+}
 
 const topo::HalfEdge* carriesOn(const topo::HalfEdge& along) {
     if (!isExact(along) || along.origin == along.twin->origin) return nullptr;
@@ -105,41 +120,56 @@ Gathered gather(const topo::Solid& part, const std::vector<Chosen>& edges) {
     }
 
     std::vector<Taken> open;
-    const auto take = [&](Taken one) {
+    const auto refuseTwo = [&](const topo::Edge& edge) {
+        if (!gathered.problem.empty()) return;
+        gathered.problem = "the edge " + nameOf(edge) +
+                           " is given two sizes, or carries on from one with others: choose"
+                           " only one of the edges that carry on from one another";
+    };
+    // Puts it with those taken; or gives the one that is there already.
+    const auto take = [&](Taken one) -> const Taken* {
         one.place = placeOfEdge.at(&one.edge());
         if (one.name.empty()) one.name = one.edge().topoId.tag();
         const auto [at, fresh] = taken.emplace(one.place, one);
-        if (fresh) {
-            open.push_back(one);
-            return;
-        }
-        const Taken& there = at->second;
-        const Sizes turned = {one.size[1], one.size[0]};
-        if (there.size != (there.along == one.along ? one.size : turned) &&
-            gathered.problem.empty()) {
-            gathered.problem = "the edge " + nameOf(one.edge()) +
-                               " is given two sizes, or carries on from one with others: choose"
-                               " only one of the edges that carry on from one another";
-        }
+        if (!fresh) return &at->second;
+        open.push_back(one);
+        return nullptr;
+    };
+    // The one that carries on from @p from at its end, or back from its start: as it runs.
+    const auto follow = [&](const Taken& from, bool atEnd) {
+        const topo::HalfEdge* on = carriesOn(atEnd ? *from.along : *from.along->twin);
+        if (on == nullptr) return;
+        if (!atEnd) on = on->twin;
+        const Sizes size = from.sizeAt(*from.along, atEnd);
+        const Taken* there = take({on, size, {}, true, 0, {}});
+        if (there != nullptr && !same(there->sizeAt(*on, !atEnd), size)) refuseTwo(*on->edge);
     };
     std::vector<Taken> chosen;
     chosen.reserve(edges.size());
     for (const Chosen& each : edges) {
-        chosen.push_back(
-            {byName.at(each.edge.tag())->halfEdge, each.size, each.followed, 0, each.name});
+        chosen.push_back({byName.at(each.edge.tag())->halfEdge, each.size, each.stops,
+                          each.followed, 0, each.name});
     }
     std::sort(chosen.begin(), chosen.end(), [&](const Taken& a, const Taken& b) {
         return placeOfEdge.at(&a.edge()) < placeOfEdge.at(&b.edge());
     });
-    for (const Taken& one : chosen) take(one);
+    for (const Taken& one : chosen) {
+        const Taken* there = take(one);
+        if (there != nullptr && !(same(there->size, one.size) && there->stops == one.stops)) {
+            refuseTwo(one.edge());
+        }
+        const bool ring = one.along->origin == one.along->twin->origin;
+        if (ring && !same(one.sizeAt(*one.along, false), one.sizeAt(*one.along, true)) &&
+            gathered.problem.empty()) {
+            gathered.problem = "the edge " + nameOf(one.edge()) +
+                               " closes, and its radius at its end is not the one at its start";
+        }
+    }
     while (!open.empty() && gathered.problem.empty()) {
         const Taken from = open.back();
         open.pop_back();
-        if (const topo::HalfEdge* on = carriesOn(*from.along)) take({on, from.size, true});
-        // Back from its start: its twin runs that way, and what that goes on along is turned too.
-        if (const topo::HalfEdge* back = carriesOn(*from.along->twin)) {
-            take({back->twin, from.size, true});
-        }
+        follow(from, true);
+        follow(from, false);
     }
     if (!gathered.problem.empty()) return gathered;
 
@@ -182,10 +212,27 @@ std::vector<Chain> chainsOf(const Group& group) {
             chain.closes = start == first.along;
         }
         for (const topo::HalfEdge* h = start; h != nullptr;) {
-            const Taken& one = *left.at(h->edge);
-            chain.edges.push_back({h, first.size, one.followed, one.place, one.name});
+            Taken one = *left.at(h->edge);
+            if (h != one.along) {
+                one.size = {one.size[1], one.size[0]};
+                one.stops = turned(one.stops);
+                one.along = h;
+            }
+            chain.edges.push_back(std::move(one));
             left.erase(h->edge);
             h = next(*h);
+        }
+        Sizes largest = chain.edges.front().size;
+        for (const Taken& one : chain.edges) {
+            if (one.size[0] > largest[0] && !same(one.size, largest)) largest = one.size;
+        }
+        for (Taken& one : chain.edges) {
+            const double share = one.size[0] / largest[0];
+            if (!same(one.size, largest)) {
+                if (one.stops.empty()) one.stops = {{0.0, 1.0}, {1.0, 1.0}};
+                for (Stop& stop : one.stops) stop.share *= share;
+            }
+            one.size = largest;
         }
         chains.push_back(std::move(chain));
     }

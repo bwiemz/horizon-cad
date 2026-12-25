@@ -157,8 +157,9 @@ private:
             several = several || (at.ends.size() > 2 && meets == Meets::RunsOn);
             if (at.ends.size() > 2 && m_making.round) {
                 const Sizes& size = at.of.front()->size;
-                if (std::any_of(at.of.begin(), at.of.end(),
-                                [&](const Taken* one) { return one->size != size; })) {
+                if (std::any_of(at.of.begin(), at.of.end(), [&](const Taken* one) {
+                        return !one->stops.empty() || one->size != size;
+                    })) {
                     return edge +
                            " meets others at a corner where the radii are not all the same: no"
                            " one ball rolls into it, which is not supported yet";
@@ -298,7 +299,7 @@ private:
         std::string text = "the edge " + nameOf(one.edge()) +
                            (one.followed ? ", which carries on from one that is chosen," : "") +
                            " cannot be " + (m_making.round ? "rounded" : "bevelled") + " by " +
-                           said(own) + ": " + web.problem;
+                           (one.stops.empty() ? "" : "up to ") + said(own) + ": " + web.problem;
         if (!web.tooLarge) return text;
         // In the same proportion, and with it those of the same size: the others as they are.
         const auto withLeft = [&](double left) { return Sizes{left, own[1] * (left / own[0])}; };

@@ -94,6 +94,17 @@ Passes passesOf(const std::vector<Group>& groups, bool round) {
                   [](const Taken& a, const Taken& b) { return a.place < b.place; });
         passes.all.push_back(std::move(edges));
     }
+    if (passes.all.size() < 2) return passes;
+    for (const std::vector<Taken>& pass : passes.all) {
+        for (const Taken& one : pass) {
+            if (one.stops.empty()) continue;
+            passes.problem = "the edge " + nameOf(one.edge()) +
+                             ", whose radius changes, is rounded along with some that go round one"
+                             " another at a corner, which is not supported yet: round it first, or"
+                             " last";
+            return passes;
+        }
+    }
     return passes;
 }
 
@@ -134,8 +145,11 @@ Again chosenAgain(const std::vector<Taken>& edges, const topo::Solid& after,
                               (was.curveEnd < was.curveStart ? -1.0 : 1.0);
             const bool ownWay = one.along == was.halfEdge;
             const bool turned = (now.dot(then) < 0.0) == ownWay;
-            again.edges.push_back({is->topoId, turned ? Sizes{one.size[1], one.size[0]} : one.size,
-                                   one.name, one.followed});
+            again.edges.push_back({is->topoId,
+                                   turned ? Sizes{one.size[1], one.size[0]} : one.size,
+                                   {},
+                                   one.name,
+                                   one.followed});
             break;
         }
         if (is == nullptr) {
