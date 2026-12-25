@@ -19,7 +19,10 @@ target_link_libraries(hz_step_acceptance PRIVATE hz_step_acceptance_lib)
 # their exact fillets and chamfers, for tools/interop/occt_booleans.py and
 # occt_blends.py to do the same with OpenCASCADE.
 add_executable(hz_boolean_cases boolean_cases_main.cpp)
-target_include_directories(hz_boolean_cases PRIVATE ${CMAKE_SOURCE_DIR}/tests/modeling)
+target_include_directories(hz_boolean_cases
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/modeling/src
+        ${CMAKE_SOURCE_DIR}/tests/modeling)
 target_link_libraries(hz_boolean_cases
     PRIVATE
         Horizon::FileIO

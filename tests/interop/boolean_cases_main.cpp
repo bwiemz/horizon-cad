@@ -2,7 +2,7 @@
 // tools/interop/occt_booleans.py to do the same with OpenCASCADE and compare, and parts with what
 // their exact fillets and chamfers are, for tools/interop/occt_blends.py:
 //
-//   hz_boolean_cases <work dir> [pairs]
+//   hz_boolean_cases <work dir> [pairs] [blends]
 //
 // Half of the pairs are turned and placed at random, half stand on round numbers, flush, touching
 // and about one axis as models are. After them come brackets as a part's features make them, each
@@ -12,10 +12,12 @@
 //
 // The parts to blend are the catalogue of the tests (ExactBlendCases.h): blends.json says where the
 // edges chosen are, and the volume afterwards by formula, against which OpenCASCADE's is held for
-// the blends Horizon CAD does not make yet too.
+// the blends Horizon CAD does not make yet too. After them come random blends of random parts
+// (ExactBlendOracle.h), half of those on round numbers, whose volume is the one Horizon CAD finds.
 //
 // It judges nothing: the comparisons do.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -26,6 +28,7 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <numbers>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -33,12 +36,14 @@
 #include <vector>
 
 #include "ExactBlendCases.h"
+#include "ExactBlendOracle.h"
 #include "ExactShapes.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/MassProperties.h"
@@ -172,8 +177,58 @@ nlohmann::json resultOf(const Result& result, const fs::path& file) {
             {"faces", faces},    {"solids", solids.size()}};
 }
 
-/// The catalogue of blends, written to blends.json and its files; how many there are.
-std::size_t writeBlends(const fs::path& work) {
+/// @p count random blends that Horizon CAD makes, added to @p all and their files written: the same
+/// on both sides of each edge, by a point on it.
+void addRandomBlends(const fs::path& work, std::size_t count, nlohmann::json& all) {
+    using hz::blend_cases::Asked;
+    std::size_t written = 0;
+    for (unsigned seed = 0; written < count; ++seed) {
+        for (const bool onGrid : {false, true}) {
+            if (written == count) break;
+            const SolidPtr part = hz::blend_cases::randomPart(seed, onGrid);
+            if (part == nullptr) continue;
+            const unsigned id = seed * 10 + seed % 4;
+            std::optional<Asked> asked = hz::blend_cases::randomBlend(*part, id * 7919u);
+            if (!asked) continue;
+            asked->onRight = asked->onLeft;
+            exact::BlendResult result = asked->of(*part);
+            const double most = hz::blend_cases::mostOf(result.reason);
+            if (most > 0.0) {
+                *asked = hz::blend_cases::scaled(*asked, 0.99 * most / asked->onLeft);
+                result = asked->of(*part);
+            }
+            if (result.outcome != exact::BooleanOutcome::Made) continue;
+            const std::string name = (onGrid ? "grid-" : "random-") + std::to_string(id);
+            nlohmann::json on = nlohmann::json::array();
+            for (const hz::topo::Edge& edge : part->edges()) {
+                for (const exact::BlendEdge& each : asked->edges) {
+                    if (each.edge != edge.topoId) continue;
+                    const Vec3 at =
+                        edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
+                    on.push_back({at.x, at.y, at.z});
+                }
+            }
+            const auto before = hz::model::MassPropertiesCalculator::computeIdeal(*part);
+            write(work / (name + "-part.step"), {part.get()});
+            nlohmann::json made = resultOf(result, work / (name + "-blend.step"));
+            all.push_back({{"name", name},
+                           {"random", true},
+                           {"file", name + "-part.step"},
+                           {"kind", asked->round ? "fillet" : "chamfer"},
+                           {"size", asked->onLeft},
+                           {"on", on},
+                           {"before", before.properties.volume},
+                           {"after", made["volume"]},
+                           {"faces", made["faces"]},
+                           {"result", made}});
+            ++written;
+        }
+    }
+}
+
+/// The catalogue of blends and @p random ones, written to blends.json and its files; how many
+/// there are.
+std::size_t writeBlends(const fs::path& work, std::size_t random) {
     using hz::blend_cases::Blend;
     nlohmann::json all = nlohmann::json::array();
     for (const hz::blend_cases::BlendCase& each : hz::blend_cases::catalogue()) {
@@ -196,6 +251,7 @@ std::size_t writeBlends(const fs::path& work) {
         if (each.due()) one["result"] = resultOf(each.made(*part), work / (each.name + ".step"));
         all.push_back(std::move(one));
     }
+    addRandomBlends(work, random, all);
     const std::size_t count = all.size();
     std::ofstream(work / "blends.json") << nlohmann::json{{"blends", all}}.dump(2) << "\n";
     return count;
@@ -204,13 +260,14 @@ std::size_t writeBlends(const fs::path& work) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    if (argc < 2 || argc > 3) {
-        std::fprintf(stderr, "usage: hz_boolean_cases <work dir> [pairs]\n");
+    if (argc < 2 || argc > 4) {
+        std::fprintf(stderr, "usage: hz_boolean_cases <work dir> [pairs] [blends]\n");
         return 2;
     }
     try {
         const fs::path work = fs::absolute(argv[1]);
         const int pairs = argc > 2 ? std::atoi(argv[2]) : 100;
+        const int random = argc > 3 ? std::atoi(argv[3]) : 500;
         fs::create_directories(work);
         const std::array<std::pair<const char*, BooleanType>, 3> operations = {
             {{"union", BooleanType::Union},
@@ -241,7 +298,7 @@ int main(int argc, char* argv[]) {
                            {"results", results}});
         }
         std::ofstream(work / "cases.json") << nlohmann::json{{"pairs", all}}.dump(2) << "\n";
-        const std::size_t blends = writeBlends(work);
+        const std::size_t blends = writeBlends(work, static_cast<std::size_t>(std::max(random, 0)));
         std::printf("wrote %zu pairs and %zu blends to %s\n", cases.size(), blends,
                     work.string().c_str());
         return 0;

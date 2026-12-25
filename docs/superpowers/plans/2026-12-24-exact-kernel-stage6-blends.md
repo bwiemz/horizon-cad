@@ -393,7 +393,7 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 ### Task 10: Changing radii, random parts and budgets
 
 - [x] R3: a radius given at places along the edge, straight between them. Between two planes the surface is a cone and exact. Otherwise it is fitted. `FilletOp::executeVariable`'s tests pass on it.
-- [ ] Random blends on stage 5's random solids: 20,000 edges, each right by its own checks and by OpenCASCADE's volume for 500 of them, or refused by name. The grid seeds too, and three sizes of part.
+- [x] Random blends on stage 5's random solids: 20,000 edges, each right by its own checks and by OpenCASCADE's volume for 500 of them, or refused by name. The grid seeds too, and three sizes of part.
 - [ ] A fuzz target, `fuzz_exact_blend`, beside the Boolean's.
 - [x] Budgets, Release, on the machine stage 5's were set for:
 
@@ -433,6 +433,20 @@ std::vector<BlendGroup> gather(const Operand& part, const std::vector<BlendEdge>
 - **Blends that run on into one another** are joined two by two and not one after another.
 
 **From macOS.** Two of the random tests failed there on Task 9's head, and nowhere else: several draws in one call are taken in the order the compiler likes, so Clang had other parts than GCC. The parts were right. The one test compared with cuts by blocks ten times as large, whose resolution is coarser, and off by 8e-9 of 994; it now compares with what is behind the planes, to 1e-10. The other looked for an edge closer than the part's resolution. Every draw now has its place in the order, and the kernel's tests are run in a Clang build with fused arithmetic as well.
+
+**As built, random blends.** 5,000 parts of two random solids each, joined, cut or crossed, half of them on round numbers: flush, touching and round one axis. Four blends are asked of each, fillets and chamfers of up to four edges, from a third of the part down to a three-hundredth: 15,864 blends of 20,700 edges. 11,002 are made as asked, and 3,225 more at the size that their refusal says would fit. None is wrong, and nothing crashes. `test_ExactBlendRobust.cpp` runs some 800 of them, and at three sizes of part, from 1e-3 to 1e5; the whole sweep takes six minutes and is run by hand (`ExactBlendSweep`).
+
+- **What a blend is held to** (`ExactBlendOracle.h`) uses none of the kernel's own finding: a place is taken where the ball that touches both walls does not come, or the flat cuts it off, by Newton's method on the walls' distances alone. Each face of the result is to lie where that says, and each random place about the edge is to be in or out as it says.
+- **OpenCASCADE** makes 331 of 500 to the same volume. 128 it does not make, or not a solid that it finds valid. In 41 its volume is another; those were held to the definition at 5,000 places each, and ours are right. It reads all 500 of our files as we measure them but for one, where it is off in a torus's area: what its own edges enclose there is what we have. The interop job does this on every run, and fails if fewer than half are the same.
+- **Some 130 of the 15,864** end in a refusal that says nothing of the part: a branch that cannot be followed, two surfaces that take more subdivision than is allowed. They are refused safely and left at that.
+
+**As built, corners that lean.** The sweep's first finding: where the round of a corner leans, as an upright edge's does on a drafted box, two blends that go over into one another do not meet in one plane across them, and were refused or left a gap. Two fillets are now stopped where the ball touches the smooth edge between the walls. Two chamfers get a piece of their own between them (`<feature>/chamfer/<edge>/over:0` or `:1`). The catalogue has a drafted box's rim and foot, by an integral of their own (`ExactBlendDraft.h`). *A limit:* in a tight corner that leans strongly the largest fillet that is made is less than the ball that would fit: at a radius of 2 and a lean of 0.3 it is 1.68. It is refused with that size.
+
+**As built, what a refusal says.** "It can be at most" is now a size that has been made and checked, not only one that its bands and corners allow. A blend that would run into itself says so, with the largest that does not, and no longer that its body is not sound. One refusal took half a minute: a missed step halved the ball's steps for good. It takes 0.15 s.
+
+**Mended on the way:**
+- In the intersection library, a curve that closes only within the tolerance was not taken as closed. One that lay along it past that place was said to lie along all of it, 6 off in the test that has it now.
+- The mass of a fitted face far narrower than it is long was said to be surer than it is: its control points' rounding was not in the estimate.
 
 ---
 

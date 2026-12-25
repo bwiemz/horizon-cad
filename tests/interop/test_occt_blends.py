@@ -113,6 +113,42 @@ class Comparison(unittest.TestCase):
         self.blend["result"]["volume"] = self.found["ours"]["volume"] = 981.0
         self.assertEqual(self.kinds(), ["ours"])
 
+    def test_a_random_one_is_counted_and_its_file_compared(self) -> None:
+        self.blend["random"] = True
+        self.found["part"] = reading()
+        self.assertEqual(self.check()[0], 0)
+        self.assertIn("1 the same in OpenCASCADE, 0 of another volume, 0 not made", self.check()[1])
+        # One OpenCASCADE makes otherwise is no failure of its own; but half are to be the same.
+        for key, value, said in (
+            ("volume", 980.01, "1 of another volume"),
+            ("valid", False, "1 not made by it"),
+            ("error", "its blend failed", "1 not made by it"),
+        ):
+            with self.subTest(key=key):
+                self.found["theirs"] = reading(**{key: value})
+                self.assertEqual(self.kinds(), [])
+                failed, text = self.check()
+                self.assertEqual(failed, 1)
+                self.assertIn(said, text)
+                self.assertIn("fewer than half", text)
+        self.found["theirs"] = reading()
+        for key, value, kind in (
+            ("volume", 980.01, "result"),
+            ("area", AREA + 0.01, "result"),
+            ("solids", 2, "result"),
+            ("valid", False, "valid"),
+        ):
+            with self.subTest(key=key):
+                self.found["ours"] = reading(**{key: value})
+                self.assertEqual(self.kinds(), [kind])
+        # A part that is not valid to it is not made so by a blend.
+        self.found["part"]["valid"] = False
+        self.assertEqual(self.kinds(), [])
+
+    def test_a_known_random_one_is_looked_for_where_it_is_run(self) -> None:
+        self.assertEqual(self.check({"random-7": {"result": "why"}})[0], 0)
+        self.assertEqual(self.check({"tetrahedron": {"result": "why"}})[0], 1)
+
     def test_a_refusal_is_a_difference(self) -> None:
         self.blend["result"] = {"outcome": "refused", "reason": "too large"}
         del self.found["ours"]
@@ -157,7 +193,8 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertNotIn("FAILED cube", run.stdout)
         for name in ob.KNOWN:
-            self.assertIn(f"FAILED {name}, ", run.stdout)
+            look = self.assertNotIn if name.startswith(ob.RANDOM) else self.assertIn
+            look(f"FAILED {name}, ", run.stdout)
 
 
 if __name__ == "__main__":

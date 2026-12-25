@@ -20,6 +20,12 @@ parts with OpenCASCADE, blends the same edges there, and compares:
   on the faces can come to allowed for, as occt_booleans.py does);
 - "valid": that OpenCASCADE finds that file's solids valid.
 
+After the catalogue come random blends of random parts, which have no formula.
+OpenCASCADE does not make a quarter of them, or not a solid that it finds
+valid, and is a little off in a tenth. So what it makes of those is counted,
+and fails only where fewer than half of them are the same in both; what it
+reads in Horizon CAD's files is held to what Horizon CAD measures as before.
+
 The differences in KNOWN, by case and which of the above, are reported with
 why and not failed, and fail once they are gone. Exits 1 on any other, or a
 refusal by Horizon CAD of a blend it is to make.
@@ -67,6 +73,14 @@ UNEVEN = (
     "OpenCASCADE's radius does not run evenly with the length of a round edge: the one its own law "
     "has an eighth of the way to the middle, at 22.5 degrees, is at 22.33"
 )
+LEANS = (
+    "OpenCASCADE's own blend round a corner that leans is off, by up to a three-hundredth of "
+    "itself: what a ball cannot reach, by the areas of its sections, is what the formula says"
+)
+BETWEEN = (
+    "where the round of a corner leans, a side's bevel ends a little short of where the corner's "
+    "starts, and a piece of its own lies between them here; OpenCASCADE runs one on to the other"
+)
 KNOWN: dict[str, dict[str, str]] = {
     "BoxThreeAtACornerChamfer": {"theirs": PATCHED, "faces": PATCHED},
     "BoxAllTwelveChamfer": {"theirs": PATCHED, "faces": PATCHED},
@@ -96,7 +110,17 @@ KNOWN: dict[str, dict[str, str]] = {
     "SlotRimFilletOfSplines": {"theirs": BENT},
     "SlotRimChamferOfSplines": {"theirs": BENT},
     "BoxThreeAtACornerChamferOfSplines": {"theirs": PATCHED, "faces": PATCHED},
+    "DraftedRimFillet": {"theirs": LEANS},
+    "DraftedFootFillet": {"area": LEANS},
+    "DraftedRimChamfer": {"theirs": BETWEEN, "faces": BETWEEN},
+    "DraftedFootChamfer": {"faces": BETWEEN},
+    "random-3131": {
+        "result": "OpenCASCADE is off in the area of the torus: what its own edges on it enclose, "
+        "by Green's theorem, is what Horizon CAD measures"
+    },
 }
+# The random ones' names. One of those in KNOWN is looked for only where the run has it.
+RANDOM = ("random-", "grid-")
 
 
 # How many places along an edge OpenCASCADE is given a radius that changes at. It lays a smooth law
@@ -167,6 +191,8 @@ def of_blend(work: Path, blend: dict[str, Any]) -> dict[str, Any]:
     part = read(work / blend["file"])
     theirs = Reading(valid=False, error="the part not read") if part is None else blended(part, blend)
     out = {"theirs": asdict(theirs)}
+    if blend.get("random"):
+        out["part"] = asdict(Reading(valid=False) if part is None else measure(part))
     if blend.get("result", {}).get("outcome") == "made":
         shape = read(work / blend["result"]["file"])
         out["ours"] = asdict(
@@ -175,9 +201,39 @@ def of_blend(work: Path, blend: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def reads_otherwise(blend: dict[str, Any], found: dict[str, Any]) -> list[tuple[str, str]]:
+    """Where what OpenCASCADE reads in Horizon CAD's file of @blend is not what that measured."""
+    ours, result = blend["result"], Reading(**found["ours"])
+    least = TOLERANCE * blend["before"]
+    small = TOLERANCE * ours["area"]
+    off: list[tuple[str, str]] = []
+    if result.error:
+        return [("result", result.error)]
+    if abs(result.volume - ours["volume"]) > least + result.volume_off:
+        off.append(("result", f"volume {result.volume:.12g}, not {ours['volume']:.12g}"))
+    if abs(result.area - ours["area"]) > small + result.area_off:
+        off.append(("result", f"area {result.area:.12g}, not {ours['area']:.12g}"))
+    if result.solids != ours["solids"]:
+        off.append(("result", f"{result.solids} solids, not {ours['solids']}"))
+    # A random part may touch itself at a point, which OpenCASCADE does not take for valid.
+    if not result.valid and found.get("part", {"valid": True})["valid"]:
+        off.append(("valid", "not valid"))
+    return off
+
+
+def counted(blend: dict[str, Any], theirs: Reading) -> str:
+    """What came of the random @blend in OpenCASCADE, beside what Horizon CAD made."""
+    if theirs.error or not theirs.valid:
+        return "not made"
+    same = abs(theirs.volume - blend["after"]) <= TOLERANCE * blend["before"]
+    return "the same" if same else "of another volume"
+
+
 def differences(blend: dict[str, Any], found: dict[str, Any]) -> list[tuple[str, str]]:
     """Where @found, OpenCASCADE's of @blend, is not the formula's or Horizon CAD's: which of the
     comparisons, and what it says."""
+    if blend.get("random"):
+        return reads_otherwise(blend, found)
     volume = blend["after"]
     least = TOLERANCE * blend["before"]
     off: list[tuple[str, str]] = []
@@ -204,18 +260,7 @@ def differences(blend: dict[str, Any], found: dict[str, Any]) -> list[tuple[str,
     same = not theirs.error and abs(theirs.volume - volume) <= least  # they make the same shape
     if same and abs(theirs.area - ours["area"]) > small + theirs.area_off:
         off.append(("area", f"{ours['area']:.12g}, not {theirs.area:.12g}"))
-    result = Reading(**found["ours"])
-    if result.error:
-        return [*off, ("result", result.error)]
-    if abs(result.volume - ours["volume"]) > least + result.volume_off:
-        off.append(("result", f"volume {result.volume:.12g}, not {ours['volume']:.12g}"))
-    if abs(result.area - ours["area"]) > small + result.area_off:
-        off.append(("result", f"area {result.area:.12g}, not {ours['area']:.12g}"))
-    if result.solids != ours["solids"]:
-        off.append(("result", f"{result.solids} solids, not {ours['solids']}"))
-    if not result.valid:
-        off.append(("valid", "not valid"))
-    return off
+    return [*off, *reads_otherwise(blend, found)]
 
 
 def check(
@@ -223,7 +268,13 @@ def check(
 ) -> int:
     """Prints every difference; how many are not @known."""
     failed = 0
-    gone = {(name, kind) for name, kinds in known.items() for kind in kinds}
+    names = {blend["name"] for blend in blends}
+    gone = {
+        (name, kind)
+        for name, kinds in known.items()
+        for kind in kinds
+        if name in names or not name.startswith(RANDOM)
+    }
     for blend in blends:
         name = blend["name"]
         for kind, text in differences(blend, found[name]):
@@ -237,6 +288,20 @@ def check(
     for name, kind in sorted(gone):
         failed += 1
         print(f"FAILED {name}, {kind}: no such difference now; take it off KNOWN")
+    random = [
+        counted(blend, Reading(**found[blend["name"]]["theirs"]))
+        for blend in blends
+        if blend.get("random")
+    ]
+    if random:
+        same, other = random.count("the same"), random.count("of another volume")
+        print(
+            f"{len(random)} of them random: {same} the same in OpenCASCADE, {other} of another "
+            f"volume, {random.count('not made')} not made by it"
+        )
+        if 2 * same < len(random):
+            failed += 1
+            print("FAILED fewer than half of the random ones are the same in both")
     made = sum("result" in blend for blend in blends)
     print(
         f"{len(blends)} blends compared, {made} of them Horizon CAD's too, "
