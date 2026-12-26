@@ -53,11 +53,11 @@ std::string roomLostBy(const Operand& part, const std::vector<const FaceDomain*>
                        const math::ModelTolerance& tolerance) {
     std::set<std::string> left;
     for (const FaceDomain& face : inside.faces) left.insert(nameOf(*face.face));
+    const auto isOpen = [&](const topo::Face* face) { return open.count(face) != 0; };
     std::vector<const FaceDomain*> walls;
     std::vector<const FaceDomain*> gone;
     for (const FaceDomain* face : faces) {
-        if (open.count(face->face) != 0) continue;
-        walls.push_back(face);
+        if (!isOpen(face->face)) walls.push_back(face);
         if (left.count(feature + "/inner:" + nameOf(*face->face)) == 0) gone.push_back(face);
     }
     if (gone.empty()) return {};
@@ -76,6 +76,7 @@ std::string roomLostBy(const Operand& part, const std::vector<const FaceDomain*>
         }
         for (const EdgeDomain& edge : part.edges) {
             const topo::Edge& own = *edge.edge;
+            if (isOpen(own.halfEdge->face) && isOpen(own.halfEdge->twin->face)) continue;
             if (nearestOn(*own.exactCurve, edge.lo, edge.hi, p).distance < least) return false;
         }
         return pointInSolid(part, p, tolerance).where == Where::Inside &&
@@ -86,9 +87,12 @@ std::string roomLostBy(const Operand& part, const std::vector<const FaceDomain*>
         const geo::Surface& surface = *face->face->exactSurface;
         for (const Vec2& uv : placesOn(*face, tolerance)) {
             const Vec3 in = surface.normal(uv.x, uv.y) * (face->face->reversed ? 1.0 : -1.0);
-            const Vec3 p = surface.evaluate(uv.x, uv.y) + in * (thickness * (1.0 + kClear));
+            // Where it is open there is no wall to go through first.
+            const double deep = isOpen(face->face) ? kClear : 1.0 + kClear;
+            const Vec3 p = surface.evaluate(uv.x, uv.y) + in * (thickness * deep);
             if (isRoom(p)) return "some of the room by " + nameOf(*face->face) + " would be lost";
         }
+        if (isOpen(face->face)) continue;
         const math::BoundingBox near = grown(face->bounds, thickness);
         for (const Vec3& p : sides) {
             if (!near.contains(p)) continue;

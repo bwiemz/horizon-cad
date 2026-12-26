@@ -66,7 +66,7 @@ public:
 
     std::shared_ptr<const geo::Surface> made() {
         if (auto typed = this->typed()) return typed;
-        Course along{std::min(m_from, m_to), std::max(m_from, m_to), {}};
+        Course along{std::min(m_from, m_to), std::max(m_from, m_to), {}, {}};
         const geo::NurbsCurve* spline = nullptr;
         if (m_curve.kind() == geo::CurveKind::Nurbs) {
             spline = static_cast<const geo::NurbsCurve*>(&m_curve);
@@ -87,7 +87,7 @@ public:
             const geo::CurveDerivatives d = m_curve.derivatives(t);
             return geo::SurfacePoint{d.point + normal * s, d.d1 + turn * s, normal};
         };
-        return surfaceThrough(place, along, {-m_deep, m_deep, {}}, m_close, kAngle);
+        return surfaceThrough(place, along, {-m_deep, m_deep, {}, {}}, m_close, kAngle);
     }
 
     /// The normal out of the part by @p p, on the edge.

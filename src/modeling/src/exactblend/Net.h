@@ -27,6 +27,7 @@ struct Net {
         math::Vec3 was;
         std::map<int, math::Vec2> on;  ///< where it was on its faces, in any period
         bool alive = true;
+        int instead = -1;  ///< the face that came to this point: one of its links is its edge
     };
     /// A place on what an edge was, and where that was on the faces it is between.
     struct Place {
@@ -42,6 +43,7 @@ struct Net {
         bool smooth = false;        ///< its faces went over into one another there
         bool alive = true;
         bool isLink = false;  ///< it was a point: across a face that was put in, or in a corner
+        int instead = -1;     ///< the face that it is in the place of
 
         bool closes() const { return from == to; }
     };
@@ -69,6 +71,10 @@ struct Net {
     /// Takes @p face out, all of whose edges across have gone: what is on its two sides meets in
     /// one edge then, or in a corner where it has no side left. Why it cannot be, else empty.
     std::string close(int face);
+    /// Takes @p face out where it lies along one face alone, and comes to a point on its other
+    /// side: a ball in a corner. That one comes to the point too, and the corner may come apart
+    /// there. False where it is no such face.
+    bool closeToPoint(int face);
     /// Puts a face between those that @p edge is between, as wide as a wall is thick: @p edge stays
     /// that of its face @p side, and the other one gets an edge of its own. Where it does not
     /// close, two links go across the new one, from the one's corners to the other's. Its number.

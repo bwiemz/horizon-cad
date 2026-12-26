@@ -21,14 +21,14 @@ std::unique_ptr<topo::Solid> atOrigin(const topo::Solid& part, math::Vec3& back)
 /// @p solid moved by @p by; null where it cannot be with its exact geometry.
 std::unique_ptr<topo::Solid> moved(const topo::Solid& solid, const math::Vec3& by);
 
-/// What @p run gives of @p part, where that is far from the origin: from there, and moved back.
-/// Nothing where it is not far.
+/// What @p run gives of @p part, where that is far from the origin: from there, and moved back. It
+/// is given the part there and the way back. Nothing where it is not far.
 template <class Result, class Run>
 std::optional<Result> runAtOrigin(const topo::Solid& part, const Run& run) {
     math::Vec3 back;
     const std::unique_ptr<topo::Solid> near = atOrigin(part, back);
     if (!near) return std::nullopt;
-    Result result = run(*near);
+    Result result = run(*near, back);
     for (auto& body : result.bodies) {
         body = moved(*body, back);
         if (!body) return std::nullopt;

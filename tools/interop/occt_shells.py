@@ -19,6 +19,9 @@ OpenCASCADE, hollows them there, and compares, as occt_blends.py does:
   area and solids Horizon CAD found;
 - "valid": that OpenCASCADE finds that file's solids valid.
 
+Each shell is made in a process of its own, as OpenCASCADE ends that on some
+parts, and on others does not come to an end in minutes: those have failed.
+
 After the catalogue come random shells of random parts, which have no formula.
 What OpenCASCADE makes of those is counted, and fails only where fewer than
 a third of them are the same in both; what it reads in Horizon CAD's files is
@@ -40,8 +43,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import sys
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
@@ -78,6 +83,33 @@ KNOWN: dict[str, dict[str, str]] = {
     },
     "VoidWithWallsOfItsOwn": {"theirs": "OpenCASCADE makes no shell of a part with a void in it"},
 }
+
+
+# How many seconds OpenCASCADE is given for one: most take a few hundredths, and some never end.
+SECONDS = 60.0
+
+
+def run_and_tell(make: Callable[..., Reading], args: tuple[Any, ...], tell: Any) -> None:
+    """Sends what @make finds for @args to the pipe @tell."""
+    tell.send(make(*args))
+
+
+def apart(make: Callable[..., Reading], *args: Any, seconds: float = SECONDS) -> Reading:
+    """What @make finds for @args in a process of its own: OpenCASCADE ends that on some parts, and
+    comes to no end on others."""
+    hear, tell = multiprocessing.Pipe(duplex=False)
+    process = multiprocessing.Process(target=run_and_tell, args=(make, args, tell))
+    process.start()
+    tell.close()  # so that the pipe ends with the process
+    try:
+        if not hear.poll(seconds):
+            return Reading(valid=False, error=f"it was not made in {seconds:g} seconds")
+        return hear.recv()
+    except EOFError:
+        return Reading(valid=False, error="making it ended the process")
+    finally:
+        process.kill()
+        process.join()
 
 
 def face_at(shape: Any, at: list[float]) -> Any:
@@ -139,8 +171,12 @@ def is_off(shell: dict[str, Any], theirs: Reading) -> bool:
     )
 
 
-def their(part: Any, shell: dict[str, Any]) -> Reading:
-    """What OpenCASCADE makes of @shell on @part, in the first of the ways that is right."""
+def their(file: Path, shell: dict[str, Any]) -> Reading:
+    """What OpenCASCADE makes of @shell on the part in @file, in the first of the ways that is
+    right."""
+    part = read(file)
+    if part is None:
+        return Reading(valid=False, error="the part not read")
     first = hollowed(part, shell, WAYS[0])
     if shell.get("random") or not is_off(shell, first):
         return first
@@ -153,10 +189,9 @@ def their(part: Any, shell: dict[str, Any]) -> Reading:
 
 def of_shell(work: Path, shell: dict[str, Any]) -> dict[str, Any]:
     """OpenCASCADE's own @shell, and its reading of Horizon CAD's."""
-    part = read(work / shell["file"])
-    unread = Reading(valid=False, error="the part not read")
-    out = {"theirs": asdict(unread if part is None else their(part, shell))}
+    out = {"theirs": asdict(apart(their, work / shell["file"], shell))}
     if shell.get("random"):
+        part = read(work / shell["file"])
         out["part"] = asdict(Reading(valid=False) if part is None else measure(part))
     if shell["result"]["outcome"] == "made":
         shape = read(work / shell["result"]["file"])
@@ -198,9 +233,12 @@ def differences(shell: dict[str, Any], found: dict[str, Any]) -> list[tuple[str,
 
 
 def check(
-    shells: list[dict[str, Any]], found: dict[str, Any], known: dict[str, dict[str, str]]
+    shells: list[dict[str, Any]],
+    found: dict[str, Any],
+    known: dict[str, dict[str, str]],
+    what: str = "shells",
 ) -> int:
-    """Prints every difference; how many are not @known."""
+    """Prints every difference; how many are not @known. @what they are, in the plural."""
     failed = 0
     names = {shell["name"] for shell in shells}
     gone = {
@@ -236,7 +274,7 @@ def check(
         if 3 * same < len(random):
             failed += 1
             print("FAILED fewer than a third of the random ones are the same in both")
-    print(f"{len(shells)} shells compared, {failed} differences not known")
+    print(f"{len(shells)} {what} compared, {failed} differences not known")
     return failed
 
 

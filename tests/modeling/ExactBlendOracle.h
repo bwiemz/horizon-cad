@@ -968,4 +968,19 @@ inline double fittingOf(const std::string& reason) {
     return from == std::string::npos ? 0.0 : std::strtod(reason.c_str() + from + 2, nullptr);
 }
 
+/// @p part with a random edge of it blended, as large as fits; @p part itself where none does.
+inline SolidPtr blended(SolidPtr part, unsigned seed) {
+    std::optional<Asked> asked = randomBlend(*part, seed);
+    if (!asked) return part;
+    asked->onRight = asked->onLeft;
+    auto result = asked->of(*part);
+    if (const double most = fittingOf(result.reason); most > 0.0) {
+        *asked = scaled(*asked, 0.99 * most / asked->onLeft);
+        result = asked->of(*part);
+    }
+    if (result.outcome != model::exact::BooleanOutcome::Made || result.bodies.size() != 1)
+        return part;
+    return std::move(result.bodies[0]);
+}
+
 }  // namespace hz::blend_cases

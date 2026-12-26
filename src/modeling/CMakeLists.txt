@@ -69,11 +69,14 @@ add_library(hz_modeling STATIC
     src/exactblend/Net.cpp
     src/exactblend/Offset.cpp
     src/exactblend/Reface.cpp
+    src/exactblend/Rolled.cpp
+    src/exactblend/Slant.cpp
     src/exactblend/Strike.cpp
     src/exactblend/Through.cpp
     src/exactblend/Tool.cpp
     src/exactblend/Web.cpp
     src/ExactBlend.cpp
+    src/ExactDraft.cpp
     src/ExactReface.cpp
     src/IdealMassProperties.cpp
     src/Measure.cpp

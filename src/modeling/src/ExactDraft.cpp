@@ -1,0 +1,551 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <exception>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "exactblend/AtOrigin.h"
+#include "exactblend/Crossing.h"
+#include "exactblend/Net.h"
+#include "exactblend/Reface.h"
+#include "exactblend/Rolled.h"
+#include "exactblend/Slant.h"
+#include "exactboolean/Operand.h"
+#include "exactboolean/Places.h"
+#include "exactboolean/Work.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
+#include "horizon/math/Constants.h"
+#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBlend.h"
+#include "horizon/modeling/ExactReface.h"
+#include "horizon/modeling/Naming.h"
+#include "horizon/modeling/Pattern.h"
+#include "horizon/topology/ExactTolerance.h"
+
+namespace hz::model::exact {
+
+using math::Vec3;
+
+namespace {
+
+/// What the faces of the fillets that are made again are named by until they have their old names.
+const char* const kAgain = "draft-again";
+/// How far past the end of what leans a round may go along it, by its radius.
+constexpr double kRoll = 3.0;
+
+std::size_t at(int i) {
+    return static_cast<std::size_t>(i);
+}
+
+RefaceResult refused(std::string why) {
+    RefaceResult result;
+    result.reason = std::move(why);
+    return result;
+}
+
+std::string nameOf(const topo::Face& face) {
+    return face.topoId.tag();
+}
+
+/// The faces of a part, by number, and what they are to one another.
+class Faces {
+public:
+    explicit Faces(const Operand& part) : m_part(part) {
+        for (std::size_t f = 0; f < part.faces.size(); ++f) {
+            m_number.emplace(part.faces[f].face, static_cast<int>(f));
+            m_radius.push_back(
+                rolledRadius(part.faces[f], topo::exactTolerance(*part.solid)).value_or(0.0));
+        }
+    }
+
+    int count() const { return static_cast<int>(m_part.faces.size()); }
+    const FaceDomain& domain(int number) const { return m_part.faces[at(number)]; }
+    const topo::Face& face(int number) const { return *domain(number).face; }
+    /// Of the ball that it is a round of; 0 for one that is none.
+    double radius(int number) const { return std::abs(m_radius[at(number)]); }
+
+    /// Runs @p run on each half-edge of a face's border, with the number of the face beyond it.
+    template <class Do>
+    void eachSide(int number, const Do& run) const {
+        for (const auto& ring : domain(number).rings) {
+            for (const topo::HalfEdge* h : ring) {
+                const topo::Face* other = h->twin->face;
+                if (other != h->face) run(*h, m_number.at(other));
+            }
+        }
+    }
+
+    /// Whether it is what a ball left that rolled between two faces, or, in a corner, rolls over
+    /// from one round into the others.
+    bool isRound(int number) const {
+        if (radius(number) == 0.0) return false;
+        std::set<int> along;
+        std::set<int> into;
+        bool isAllSmooth = true;
+        eachSide(number, [&](const topo::HalfEdge& h, int other) {
+            if (wentAlong(h, radius(number))) along.insert(other);
+            if (isSmooth(*h.edge)) {
+                into.insert(other);
+            } else {
+                isAllSmooth = false;
+            }
+        });
+        return along.size() > 1 || (isAllSmooth && into.size() > 1);
+    }
+
+private:
+    const Operand& m_part;
+    std::map<const topo::Face*, int> m_number;
+    std::vector<double> m_radius;
+};
+
+/// A round along what leans: it goes, and is made again.
+struct Round {
+    std::string name;
+    double radius = 0.0;
+    std::optional<Vec3> centre;  ///< of a ball
+};
+
+/// An edge that a round is along when it is not there.
+struct Sharp {
+    std::string between;  ///< its name, less the number that tells it from others of its two faces
+    Vec3 middle;          ///< a place on it, moved as the sides beside it are
+    double radius = 0.0;  ///< of its round
+    std::string name;     ///< of its round's face
+};
+
+/// Those that were made together.
+struct Rounds {
+    std::vector<Round> all;
+    std::vector<Sharp> edges;
+};
+
+/// @p tag less the number at its end that tells one of several from the others.
+std::string unnumbered(const std::string& tag) {
+    const std::size_t at = tag.rfind('#');
+    if (at == std::string::npos || at + 1 == tag.size() ||
+        tag.find_first_not_of("0123456789", at + 1) != std::string::npos) {
+        return tag;
+    }
+    return tag.substr(0, at);
+}
+
+/// What a face's name says of the feature that made it, where it is of a blend.
+std::string makerOf(const std::string& name) {
+    const std::size_t at = std::min(name.find("/fillet/"), name.find("/blend/"));
+    return at == std::string::npos ? "" : name.substr(0, at);
+}
+
+class Drafting {
+public:
+    Drafting(const topo::Solid& part, const Slant& slant)
+        : m_part(part), m_slant(slant), m_tolerance(topo::exactTolerance(part)) {}
+
+    RefaceResult made() {
+        const Operand laid = prepare(m_part, m_tolerance);
+        if (!laid.problem.empty()) return refused(laid.problem);
+        const Faces faces(laid);
+        for (int f = 0; f < faces.count(); ++f) {
+            if (isSide(faces.domain(f), m_slant, m_tolerance)) {
+                m_sides.insert(nameOf(faces.face(f)));
+            }
+        }
+        leaveRounds(faces);
+        if (m_sides.empty()) return refused("no face of it stands along the pull");
+        std::vector<Rounds> rounds;
+        if (m_slant.rate != 0.0) rounds = roundsOf(faces);
+        RefaceResult result = with(rounds);
+        if (result.outcome == BooleanOutcome::Made || rounds.size() < 2) return result;
+        // Those of several features are in the order of the part's faces, which is mostly theirs.
+        std::reverse(rounds.begin(), rounds.end());
+        RefaceResult other = with(rounds);
+        return other.outcome == BooleanOutcome::Made ? std::move(other) : std::move(result);
+    }
+
+private:
+    const topo::Solid& m_part;
+    Slant m_slant;
+    math::ModelTolerance m_tolerance;
+    std::set<std::string> m_sides;
+
+    bool isSideFace(const topo::Face& face) const { return m_sides.count(nameOf(face)) != 0; }
+
+    /// Takes from the sides the rounds that go along what is none: one that is there because of two
+    /// faces goes where they go.
+    void leaveRounds(const Faces& faces) {
+        for (bool isAny = true; isAny;) {
+            isAny = false;
+            for (int f = 0; f < faces.count(); ++f) {
+                if (!isSideFace(faces.face(f)) || !faces.isRound(f)) continue;
+                bool goesAlongOther = false;
+                faces.eachSide(f, [&](const topo::HalfEdge& h, int other) {
+                    if (!isSideFace(faces.face(other)) && !isStill(*h.edge) &&
+                        wentAlong(h, faces.radius(f))) {
+                        goesAlongOther = true;
+                    }
+                });
+                if (!goesAlongOther) continue;
+                m_sides.erase(nameOf(faces.face(f)));
+                isAny = true;
+            }
+        }
+    }
+
+    /// The rounds that go over into the sides, and those that lie on one of them or meet one at
+    /// the end of an edge, by the features that made them, in the order of the part's faces.
+    std::vector<Rounds> roundsOf(const Faces& faces) const {
+        std::set<int> taken;
+        std::vector<int> found;
+        const auto take = [&](int f) {
+            if (taken.insert(f).second) found.push_back(f);
+        };
+        for (int f = 0; f < faces.count(); ++f) {
+            if (!isSideFace(faces.face(f))) continue;
+            faces.eachSide(f, [&](const topo::HalfEdge& h, int other) {
+                if (!isSmooth(*h.edge) || isSideFace(faces.face(other)) || isStill(*h.edge)) {
+                    return;
+                }
+                if (!faces.isRound(other)) throw Refusal{cannotFollow(faces.face(other), *h.face)};
+                take(other);
+            });
+        }
+        while (!found.empty()) {
+            const int f = found.back();
+            found.pop_back();
+            faces.eachSide(f, [&](const topo::HalfEdge& h, int other) {
+                // What it goes along was there before it.
+                if (isSideFace(faces.face(other)) || wentAlong(h, faces.radius(f))) return;
+                if (faces.isRound(other)) take(other);
+            });
+        }
+        std::vector<Rounds> all;
+        std::map<std::string, std::size_t> byMaker;
+        for (const int f : taken) {
+            const topo::Face& face = faces.face(f);
+            const auto [maker, isNew] = byMaker.emplace(makerOf(nameOf(face)), all.size());
+            if (isNew) all.emplace_back();
+            Round round{nameOf(face), faces.radius(f), std::nullopt};
+            if (face.exactSurface->kind() == geo::SurfaceKind::Sphere) {
+                round.centre = static_cast<const geo::Sphere&>(*face.exactSurface).frame().origin;
+            }
+            all[maker->second].all.push_back(std::move(round));
+        }
+        return all;
+    }
+
+    static std::string cannotFollow(const topo::Face& face, const topo::Face& side) {
+        return nameOf(face) + " goes over smoothly into " + nameOf(side) +
+               ", and is no round that can follow it";
+    }
+
+    /// Whether @p edge is in the neutral plane, so that it stays where it is.
+    bool isStill(const topo::Edge& edge) const {
+        for (int i = 0; i <= 4; ++i) {
+            const double t = edge.curveStart + (edge.curveEnd - edge.curveStart) * i / 4.0;
+            if (!(std::abs(m_slant.heightOf(edge.exactCurve->evaluate(t))) <= m_tolerance.linear)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// The part drafted, its @p rounds taken off from the last to the first and made again in
+    /// their order.
+    RefaceResult with(std::vector<Rounds> rounds) const {
+        std::unique_ptr<topo::Solid> now;
+        for (auto each = rounds.rbegin(); each != rounds.rend(); ++each) {
+            Refaced bare = without(*each, now ? *now : m_part);
+            if (!bare.body) return refused(bare.problem);
+            now = std::move(bare.body);
+        }
+        double largest = 0.0;
+        for (const Rounds& each : rounds) {
+            for (const Round& round : each.all) largest = std::max(largest, round.radius);
+        }
+        Refaced leaned = leaning(now ? *now : m_part, kRoll * largest);
+        if (!leaned.body) return refused(leaned.problem);
+        const Operand laid = prepare(*leaned.body, m_tolerance);
+        if (!laid.problem.empty()) return refused(laid.problem);
+        if (const std::string both = crossingIn(laid, m_tolerance); !both.empty()) {
+            return refused(both + " run into one another");
+        }
+        RefaceResult result;
+        result.bodies = Pattern::separate(*leaned.body);
+        for (const Rounds& each : rounds) {
+            stopIfCancelled();
+            if (std::string why = roundAgain(result.bodies, each); !why.empty()) {
+                return refused(std::move(why));
+            }
+        }
+        if (std::string why = lostFrom(result.bodies); !why.empty()) return refused(std::move(why));
+        result.outcome = BooleanOutcome::Made;
+        return result;
+    }
+
+    /// The body of @p net with its faces as they are, but for what @p run makes of them.
+    template <class Do>
+    Refaced moved(Net net, const Do& run) const {
+        std::vector<NewFace> made;
+        made.reserve(net.faces.size());
+        for (const Net::Face& face : net.faces) {
+            NewFace& one = made.emplace_back();
+            one.surface = face.was->exactSurface;
+            one.reversed = face.was->reversed;
+            one.name = nameOf(*face.was);
+            one.isMoved = false;
+            run(*face.was, one);
+        }
+        RefaceRules how;
+        how.along = [this](const Vec3& p, const Vec3& out) { return m_slant.moved(p, out); };
+        how.keepsAll = true;
+        Refaced result = refaced(std::move(net), std::move(made), m_tolerance, how);
+        if (!result.body) return result;
+        nameEdgesByFaces(*result.body);
+        // What stands off by no more than the model's resolution is where it should be.
+        for (topo::Edge& edge : result.body->edges()) {
+            if (edge.tolerance <= m_tolerance.linear) edge.tolerance = 0.0;
+        }
+        for (topo::Vertex& vertex : result.body->vertices()) {
+            if (vertex.tolerance <= m_tolerance.linear) vertex.tolerance = 0.0;
+        }
+        return result;
+    }
+
+    static Net netOfAll(const topo::Solid& part) {
+        std::vector<const topo::Face*> of;
+        for (const topo::Face& face : part.faces()) {
+            if (face.alive) of.push_back(&face);
+        }
+        return netOf(of);
+    }
+
+    /// @p part without @p rounds, whose edges it finds.
+    Refaced without(Rounds& rounds, const topo::Solid& part) const {
+        std::map<std::string, double> radii;
+        for (const Round& round : rounds.all) radii.emplace(round.name, round.radius);
+        Net net = netOfAll(part);
+        std::vector<std::string> names;
+        names.reserve(net.faces.size());
+        for (const Net::Face& face : net.faces) names.push_back(nameOf(*face.was));
+        Refaced bare = moved(std::move(net), [&](const topo::Face& was, NewFace& one) {
+            if (radii.count(nameOf(was)) != 0) one.surface = nullptr;
+        });
+        rounds.edges.clear();
+        for (const Instead& each : bare.instead) {
+            const std::string& name = names[at(each.face)];
+            rounds.edges.push_back(
+                {unnumbered(each.edge->topoId.tag()), middleOf(*each.edge), radii.at(name), name});
+        }
+        return bare;
+    }
+
+    /// The middle of @p edge, where it goes when the sides beside it lean.
+    Vec3 middleOf(const topo::Edge& edge) const {
+        const Vec3 is = edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
+        Vec3 to = is;
+        for (const topo::HalfEdge* h : {edge.halfEdge, edge.halfEdge->twin}) {
+            if (!isSideFace(*h->face)) continue;
+            const geo::Surface& surface = *h->face->exactSurface;
+            const math::Vec2 uv = surface.invert(is);
+            const Vec3 out = surface.normal(uv.x, uv.y) * (h->face->reversed ? -1.0 : 1.0);
+            to = to + (m_slant.moved(is, out) - is);
+        }
+        return to;
+    }
+
+    /// The name of the edge of @p part that @p sharp is now; empty where there is none.
+    static std::string edgeOf(const topo::Solid& part, const Sharp& sharp) {
+        std::string found;
+        double least = 1e300;
+        for (const topo::Edge& edge : part.edges()) {
+            if (!edge.alive || unnumbered(edge.topoId.tag()) != sharp.between) continue;
+            const double off = nearestOn(*edge.exactCurve, std::min(edge.curveStart, edge.curveEnd),
+                                         std::max(edge.curveStart, edge.curveEnd), sharp.middle)
+                                   .distance;
+            if (off < least) {
+                least = off;
+                found = edge.topoId.tag();
+            }
+        }
+        return found;
+    }
+
+    /// @p part, of which no round is left that a side goes over into, with its sides leaning; what
+    /// they are of goes on for @p room past them, if there is so much.
+    Refaced leaning(const topo::Solid& part, double room) const {
+        const Operand laid = prepare(part, m_tolerance);
+        if (!laid.problem.empty()) return {nullptr, laid.problem};
+        std::map<const topo::Face*, geo::intersect::UvBox> boxes;
+        // A B-spline is fitted once, over all of it that is a side's.
+        std::map<std::pair<const geo::Surface*, bool>, geo::intersect::UvBox> parts;
+        for (const FaceDomain& each : laid.faces) {
+            boxes.emplace(each.face, each.box);
+            const auto [found, isNew] = parts.emplace(
+                std::pair(each.face->exactSurface.get(), each.face->reversed), each.box);
+            if (isNew) continue;
+            geo::intersect::UvBox& all = found->second;
+            all.u = {std::min(all.u.min, each.box.u.min), std::max(all.u.max, each.box.u.max)};
+            all.v = {std::min(all.v.min, each.box.v.min), std::max(all.v.max, each.box.v.max)};
+        }
+        Net net = netOfAll(part);
+        for (Net::Edge& edge : net.edges) {
+            if (!edge.alive || !edge.smooth || m_slant.rate == 0.0) continue;
+            const topo::Face& one = *net.faces[at(edge.faces[0])].was;
+            const topo::Face& two = *net.faces[at(edge.faces[1])].was;
+            if (isSideFace(one) == isSideFace(two)) continue;
+            if (!isStill(*edge.was.front()->edge)) {
+                throw Refusal{isSideFace(one) ? cannotFollow(two, one) : cannotFollow(one, two)};
+            }
+            edge.smooth = false;  // it is an edge now
+        }
+        std::map<std::pair<const geo::Surface*, bool>, Offset> splines;
+        return moved(std::move(net), [&](const topo::Face& was, NewFace& one) {
+            if (!isSideFace(was) || m_slant.rate == 0.0) return;
+            stopIfCancelled();
+            one.isMoved = true;
+            const std::pair key(was.exactSurface.get(), was.reversed);
+            Offset to;
+            if (was.exactSurface->kind() == geo::SurfaceKind::Nurbs) {
+                const auto [found, isNew] = splines.emplace(key, Offset());
+                if (isNew) {
+                    found->second = exact::leaning(was.exactSurface, was.reversed, parts.at(key),
+                                                   m_slant, room, m_tolerance);
+                }
+                to = found->second;
+            } else {
+                to = exact::leaning(was.exactSurface, was.reversed, boxes.at(&was), m_slant, room,
+                                    m_tolerance);
+            }
+            if (!to.surface) throw Refusal{one.name + " cannot lean so: " + to.problem};
+            one.surface = std::move(to.surface);
+        });
+    }
+
+    /// Makes @p rounds again on @p bodies, along their edges, with the names they had. Why they
+    /// cannot be, else empty.
+    std::string roundAgain(std::vector<std::unique_ptr<topo::Solid>>& bodies,
+                           const Rounds& rounds) const {
+        if (rounds.edges.empty()) return "its rounds have no edge left to go along";
+        const std::unique_ptr<topo::Solid> part = gather(bodies);
+        std::vector<BlendEdge> edges;
+        std::map<std::string, std::string> names;  // of the faces to be, by their edges'
+        for (const Sharp& sharp : rounds.edges) {
+            const std::string edge = edgeOf(*part, sharp);
+            if (edge.empty()) return sharp.name + " would have no edge left to go along";
+            // What was in two pieces may be in one now.
+            if (!names.emplace(std::string(kAgain) + "/fillet/" + edge, sharp.name).second)
+                continue;
+            edges.push_back({topo::TopologyID::fromTag(edge), sharp.radius});
+        }
+        BlendResult rounded = fillet(*part, edges, kAgain);
+        if (rounded.outcome != BooleanOutcome::Made) {
+            return "its rounds have no place along the leaning sides: " + rounded.reason;
+        }
+        bodies = std::move(rounded.bodies);
+        std::set<std::string> taken;
+        for (const auto& body : bodies) {
+            for (const topo::Face& each : body->faces()) {
+                if (each.alive) taken.insert(each.topoId.tag());
+            }
+        }
+        for (const auto& body : bodies) {
+            for (topo::Face& each : body->faces()) {
+                if (!each.alive) continue;
+                const std::string tag = each.topoId.tag();
+                if (tag.rfind(kAgain, 0) != 0) continue;
+                // One that is in several pieces has them numbered.
+                auto found = names.find(tag);
+                if (found == names.end()) found = names.find(unnumbered(tag));
+                const std::string old = found != names.end() ? found->second : ballAt(each, rounds);
+                if (old.empty()) return "its rounds would go where there were none";
+                std::string name = old;
+                for (int i = 1; !taken.insert(name).second; ++i) {
+                    name = unnumbered(old) + "#" + std::to_string(i);
+                }
+                each.topoId = topo::TopologyID::fromTag(name);
+            }
+            nameEdgesByFaces(*body);
+        }
+        return {};
+    }
+
+    /// The name of the ball in a corner that @p made is in the place of; empty where there is none.
+    static std::string ballAt(const topo::Face& made, const Rounds& rounds) {
+        if (made.exactSurface->kind() != geo::SurfaceKind::Sphere) return {};
+        const Vec3 centre = static_cast<const geo::Sphere&>(*made.exactSurface).frame().origin;
+        std::string nearest;
+        double least = 1e300;
+        for (const Round& round : rounds.all) {
+            if (round.centre && round.centre->distanceTo(centre) < least) {
+                least = round.centre->distanceTo(centre);
+                nearest = round.name;
+            }
+        }
+        return nearest;
+    }
+
+    /// Why the faces of @p bodies are not those of the part; empty where they are. A round may be
+    /// in more pieces than it was, or in fewer.
+    std::string lostFrom(const std::vector<std::unique_ptr<topo::Solid>>& bodies) const {
+        const auto nameIn = [](const topo::Face& face) {
+            const std::string name = nameOf(face);
+            return makerOf(name).empty() ? name : unnumbered(name);
+        };
+        std::set<std::string> left;
+        for (const topo::Face& each : m_part.faces()) {
+            if (each.alive) left.insert(nameIn(each));
+        }
+        const std::set<std::string> all = left;
+        std::set<std::string> seen;
+        for (const auto& body : bodies) {
+            for (const topo::Face& each : body->faces()) {
+                if (!each.alive) continue;
+                if (all.count(nameIn(each)) == 0) return nameOf(each) + " would be new";
+                if (!seen.insert(nameOf(each)).second)
+                    return nameOf(each) + " would be there twice";
+                left.erase(nameIn(each));
+            }
+        }
+        return left.empty() ? "" : *left.begin() + " would have no place left";
+    }
+};
+
+}  // namespace
+
+RefaceResult draft(const topo::Solid& part, const Vec3& pull, const Vec3& neutral, double angle) {
+    const double length = pull.length();
+    if (!std::isfinite(length) || !(length > 0.0)) return refused("the pull needs a direction");
+    if (!std::isfinite(neutral.length())) return refused("the neutral plane needs a place");
+    if (!(std::abs(angle) < 0.5 * math::kPi)) {
+        return refused("a draft's angle must be less than 90 degrees");
+    }
+    Slant slant{pull / length, neutral, std::tan(angle)};
+    RefaceResult result;
+    try {
+        // At the origin the neutral plane is as far from the part as it was.
+        auto there =
+            runAtOrigin<RefaceResult>(part, [&](const topo::Solid& near, const Vec3& back) {
+                Slant here = slant;
+                here.neutral = here.neutral - back;
+                return Drafting(near, here).made();
+            });
+        result = there ? std::move(*there) : Drafting(part, slant).made();
+    } catch (const Refusal& refusal) {
+        result = refused(refusal.why);
+    } catch (const std::exception& e) {
+        result = refused(std::string("the draft could not be made: ") + e.what());
+    }
+    if (!BooleanCancellation::requested()) return result;
+    RefaceResult cancelled = refused("cancelled");
+    cancelled.outcome = BooleanOutcome::Cancelled;
+    return cancelled;
+}
+
+}  // namespace hz::model::exact

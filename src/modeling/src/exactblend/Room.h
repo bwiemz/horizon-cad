@@ -17,8 +17,8 @@ namespace hz::model::exact {
 /// `<feature>/inner:` is no face's of it. Empty where nothing is found.
 ///
 /// A face goes where there is no room left inside it. So from places all over such a one, a wall's
-/// thickness in, there must be another wall nearer than that, or @p inside must be there too; and
-/// none of its faces may be nearer to it than the thickness.
+/// thickness in, or next to it where it is open, there must be another wall nearer than that, or
+/// @p inside must be there too; and none of its faces may be nearer to a wall than the thickness.
 std::string roomLostBy(const Operand& part, const std::vector<const FaceDomain*>& faces,
                        const std::set<const topo::Face*>& open, double thickness,
                        const Operand& inside, const std::string& feature,

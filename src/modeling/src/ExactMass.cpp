@@ -570,8 +570,8 @@ private:
     static double widthOf(const geo::Interval& range) { return range.max - range.min; }
 
     /// Picks the inner direction and its rule: along u, except on a cylinder or a cone, whose
-    /// integrands are polynomials along the axis, and on a B-spline whose v has the lower
-    /// degree.
+    /// integrands are polynomials along the axis, and on a B-spline that takes fewer places from
+    /// end to end along v and has no pole.
     bool chooseRule(std::string& problem) {
         const geo::Surface& s = *face_.exactSurface;
         switch (s.kind()) {
@@ -609,7 +609,14 @@ private:
                 for (const auto& row : n->weights()) {
                     for (double w : row) rational = rational || w != first;
                 }
-                alongV_ = n->degreeV() < n->degreeU();
+                // Each place on the border takes the whole way in from it, over all its knots.
+                const auto placesAlong = [&](bool u) {
+                    const int degree = u ? n->degreeU() : n->degreeV();
+                    return breaksOf(u).knots.size() * (!rational && degree <= 2 ? 7 : 15);
+                };
+                // At a pole the border may go any way round in no length: only along u is that
+                // nothing to the integral.
+                alongV_ = placesAlong(false) < placesAlong(true) && !hasPole(*n, size_);
                 const int degree = alongV_ ? n->degreeV() : n->degreeU();
                 // Non-rational, the integrands but the area's are of degree 5q - 1 along a
                 // direction of degree q: to 11 the 7-point rule integrates exactly.
@@ -622,6 +629,17 @@ private:
             }
         }
         return true;
+    }
+
+    /// Whether @p n is one point all along u at either end of v, by the size @p size of the part.
+    static bool hasPole(const geo::NurbsSurface& n, double size) {
+        const auto& net = n.controlPoints();  // along u, and then v
+        const auto isPoint = [&](std::size_t v) {
+            return std::all_of(net.begin(), net.end(), [&](const auto& row) {
+                return row[v].distanceTo(net.front()[v]) <= 1e-9 * size;
+            });
+        };
+        return isPoint(0) || isPoint(net.front().size() - 1);
     }
 
     /// A B-spline surface's knots along u (@p u) or v.

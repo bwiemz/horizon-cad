@@ -4,7 +4,9 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <random>
@@ -98,6 +100,60 @@ TEST(ExactShellTest, AnEndIsSquareWhereTheWallLeansOutOverARound) {
     const double hollow = kPi * from * from * (inner - from) + kPi * from * from * from / 3.0;
     const AskedShell asked{wall, facesAt(*part, {{1, 1, 0}})};
     expectShell(asked.of(*part), *part, asked, 1, measure(*part).volume - hollow, 1e-7);
+}
+
+TEST(ExactShellTest, ANarrowBevelGoesWithoutTheFaceBesideItsEnds) {
+    // Not quite half a ball, between a level face and one that leans up from it by a tenth of a
+    // radian, whose rim is bevelled by less than the wall. The bevel and the level face have the
+    // same two edges between them, at the bevel's ends: inside, the bevel alone has no place
+    // left.
+    const double lean = 0.1;
+    const auto leaning = [&](double x) { return -x * std::tan(lean); };  // to the left of x = 0
+    const SolidPtr whole =
+        one(ball({0, 0, 0}, 5),
+            shells::underBoth({{0, 0}, {9, 0}, {9, 9}, {-9, 9}, {-9, leaning(-9)}},
+                              {{-9, -1}, {9, -1}, {9, 9}, {-9, 9}}),
+            BooleanType::Intersect);
+    const Vec3 rim(-4 * std::cos(lean), 3, 4 * std::sin(lean));
+    const SolidPtr part = shells::bevelled(whole, {rim}, 0.1);
+    std::vector<topo::TopologyID> bevel;
+    for (const topo::Face& face : part->faces()) {
+        if (face.topoId.tag().rfind("bevel/chamfer/", 0) == 0) bevel.push_back(face.topoId);
+    }
+    ASSERT_EQ(bevel.size(), 1U);
+
+    const double wall = 0.2;
+    const double radius = 5 - wall;
+    const auto isOpen = [&](int which, int face) { return which == face; };
+    for (const int open : {0, 1, 2}) {  // the bevel alone, or the level face or the other too
+        AskedShell asked{wall, bevel};
+        if (isOpen(open, 1)) asked.open.push_back(faceAt(*part, {3, 0, 0}).topoId);
+        if (isOpen(open, 2)) asked.open.push_back(faceAt(*part, {-3, 0, leaning(-3)}).topoId);
+        const double level = isOpen(open, 1) ? 0 : wall;
+        const double off = isOpen(open, 2) ? 0 : wall;
+        // The inside, cut across x: what is over the higher of the two faces in a round.
+        const auto slice = [&](double x) {
+            const double round = std::sqrt(std::max(0.0, radius * radius - x * x));
+            const double low = std::max(level, leaning(x) + off / std::cos(lean));
+            if (low >= round) return 0.0;
+            return round * round * std::acos(low / round) -
+                   low * std::sqrt(round * round - low * low);
+        };
+        const auto between = [&](double from, double to) {  // as even at the ends as between
+            return shells::integral(
+                       [&](double u) {
+                           return slice(from + (to - from) * 0.5 * (1 - std::cos(u))) * std::sin(u);
+                       },
+                       0, kPi) *
+                   0.5 * (to - from);
+        };
+        const double ridge = (off / std::cos(lean) - level) / std::tan(lean);
+        const double left =
+            off * std::sin(lean) - std::sqrt(radius * radius - off * off) * std::cos(lean);
+        const double right = std::sqrt(radius * radius - level * level);
+        const double hollow = between(left, ridge) + between(ridge, right);
+        expectShell(asked.of(*part), *part, asked, 1, measure(*part).volume - hollow, 1e-7);
+    }
 }
 
 TEST(ExactShellTest, FarFromTheOrigin) {

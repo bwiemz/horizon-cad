@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "horizon/geometry/curves/NurbsCurve.h"
@@ -23,12 +24,21 @@ struct Bend {
 struct Course {
     double from = 0.0, to = 0.0;
     std::vector<Bend> bends;  ///< in order
+    /// Where it goes all round: how many derivatives are the same at its end as at its start.
+    std::optional<int> closes;
 };
+
+/// The most that a fit has of those.
+inline constexpr int kSmoothest = 4;
 
 /// The course of the knots @p knots of a B-spline of @p degree, over its domain, of what goes on
 /// with @p less fewer derivatives than that does. Where it has none left at a knot, it is taken to
 /// have one.
 Course courseOfKnots(const std::vector<double>& knots, int degree, int less);
+
+/// The parameters along u, or v, of what is moved off @p surface along its normals: those that are
+/// in @p part, which may go past its ends, or all where the surface closes that way.
+Course courseOff(const geo::NurbsSurface& surface, bool alongU, const geo::Interval& part);
 
 /// The curve through @p at over @p course, to within @p close all along; null where so many spans
 /// are not enough.

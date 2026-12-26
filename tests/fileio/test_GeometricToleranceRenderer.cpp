@@ -273,9 +273,6 @@ TEST(GeometricToleranceRendererTest, HoleFramesLeaveTheCircleOrHangUnderItsCallo
     ASSERT_NE(textSaying(leader, "0.05"), nullptr);
     const Vec2 centre = top.toSheet({0.0, 0.0});
     const Vec2 leaves{centre.x - r * std::sqrt(0.5), centre.y + r * std::sqrt(0.5)};
-    for (const auto& e : top.edges)
-        std::printf("DBG edge %s %f %f %f %f\n", e.sourceEdge.tag().c_str(), e.a.x, e.a.y, e.b.x,
-                    e.b.y);
 
     // Under a callout: the frame's top-left where the callout leaves room.
     top.datums.push_back({"A", rim});

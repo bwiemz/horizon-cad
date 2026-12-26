@@ -1,9 +1,10 @@
 // Writes pairs of exact solids and what the exact Boolean makes of them, for
 // tools/interop/occt_booleans.py to do the same with OpenCASCADE and compare, and parts with what
 // their exact fillets and chamfers are, for tools/interop/occt_blends.py, or what is left of them
-// hollowed, for tools/interop/occt_shells.py:
+// hollowed, for tools/interop/occt_shells.py, or what they are with their sides leaning, for
+// tools/interop/occt_drafts.py:
 //
-//   hz_boolean_cases <work dir> [pairs] [blends] [shells]
+//   hz_boolean_cases <work dir> [pairs] [blends] [shells] [drafts]
 //
 // Half of the pairs are turned and placed at random, half stand on round numbers, flush, touching
 // and about one axis as models are. After them come brackets as a part's features make them, each
@@ -17,7 +18,8 @@
 // (ExactBlendOracle.h), half of those on round numbers, whose volume is the one Horizon CAD finds.
 //
 // So for the parts to hollow (ExactShellCases.h, ExactShellOracle.h) and shells.json, which says
-// where the open faces are.
+// where the open faces are; and for those to draft (ExactDraftCases.h, ExactDraftOracle.h) and
+// drafts.json.
 //
 // It judges nothing: the comparisons do.
 
@@ -41,6 +43,8 @@
 
 #include "ExactBlendCases.h"
 #include "ExactBlendOracle.h"
+#include "ExactDraftCases.h"
+#include "ExactDraftOracle.h"
 #include "ExactShapes.h"
 #include "ExactShellCases.h"
 #include "ExactShellOracle.h"
@@ -152,12 +156,16 @@ std::vector<Case> brackets() {
 }
 
 void write(const fs::path& file, const std::vector<const hz::topo::Solid*>& solids) {
-    if (!hz::io::StepFormat::save(file.string(), solids)) {
+    hz::io::StepWriteReport report;
+    if (!hz::io::StepFormat::save(file.string(), solids, {}, &report)) {
         throw std::runtime_error(file.string() + ": " + hz::io::StepFormat::lastError());
+    }
+    if (!report.faceted.empty()) {
+        throw std::runtime_error(file.string() + ": " + report.faceted.front());
     }
 }
 
-/// What came of one Boolean, blend or shell, its bodies written to @p file.
+/// What came of one Boolean, blend, shell or draft, its bodies written to @p file.
 template <typename Result>
 nlohmann::json resultOf(const Result& result, const fs::path& file) {
     using exact::BooleanOutcome;
@@ -352,6 +360,57 @@ std::size_t writeShells(const fs::path& work, std::size_t random) {
     return count;
 }
 
+/// What a draft of a part of the volume @p before is, for drafts.json.
+nlohmann::json draftOf(const std::string& name, const Vec3& pull, const Vec3& neutral, double rate,
+                       double before) {
+    return {{"name", name},
+            {"file", name + "-upright.step"},
+            {"pull", {pull.x, pull.y, pull.z}},
+            {"neutral", {neutral.x, neutral.y, neutral.z}},
+            {"angle", std::atan(rate)},
+            {"before", before}};
+}
+
+/// The catalogue of drafts and @p random ones of random parts that Horizon CAD makes, written to
+/// drafts.json and its files; how many there are.
+std::size_t writeDrafts(const fs::path& work, std::size_t random) {
+    nlohmann::json all = nlohmann::json::array();
+    for (const hz::blend_cases::DraftCase& each : hz::blend_cases::draftCatalogue()) {
+        const SolidPtr part = each.part();
+        nlohmann::json draft = draftOf(each.name, each.pull, each.neutral, each.rate, each.before);
+        write(work / (each.name + "-upright.step"), {part.get()});
+        draft["after"] = each.after;
+        draft["solids"] = each.bodies;
+        draft["result"] = resultOf(each.made(*part), work / (each.name + "-draft.step"));
+        all.push_back(draft);
+    }
+    std::size_t written = 0;
+    for (unsigned seed = 0; written < random; ++seed) {
+        for (const bool onGrid : {false, true}) {
+            if (written == random) break;
+            const SolidPtr part = hz::blend_cases::randomPart(seed, onGrid);
+            if (part == nullptr) continue;
+            const hz::blend_cases::AskedDraft asked = hz::blend_cases::randomDraft(*part, seed);
+            const exact::RefaceResult result = asked.of(*part);
+            if (result.outcome != exact::BooleanOutcome::Made) continue;
+            const std::string name = (onGrid ? "grid-" : "random-") + std::to_string(seed);
+            const auto before = hz::model::MassPropertiesCalculator::computeIdeal(*part);
+            nlohmann::json draft =
+                draftOf(name, asked.pull, asked.neutral, asked.rate, before.properties.volume);
+            write(work / (name + "-upright.step"), {part.get()});
+            draft["random"] = true;
+            draft["result"] = resultOf(result, work / (name + "-draft.step"));
+            draft["after"] = draft["result"]["volume"];
+            draft["solids"] = draft["result"]["solids"];
+            all.push_back(draft);
+            ++written;
+        }
+    }
+    const std::size_t count = all.size();
+    std::ofstream(work / "drafts.json") << nlohmann::json{{"drafts", all}}.dump(2) << "\n";
+    return count;
+}
+
 /// The @p at th argument as a count, or @p otherwise without one.
 std::size_t countOf(int argc, char* argv[], int at, int otherwise) {
     return static_cast<std::size_t>(std::max(argc > at ? std::atoi(argv[at]) : otherwise, 0));
@@ -360,8 +419,9 @@ std::size_t countOf(int argc, char* argv[], int at, int otherwise) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    if (argc < 2 || argc > 5) {
-        std::fprintf(stderr, "usage: hz_boolean_cases <work dir> [pairs] [blends] [shells]\n");
+    if (argc < 2 || argc > 6) {
+        std::fprintf(stderr,
+                     "usage: hz_boolean_cases <work dir> [pairs] [blends] [shells] [drafts]\n");
         return 2;
     }
     try {
@@ -399,8 +459,9 @@ int main(int argc, char* argv[]) {
         std::ofstream(work / "cases.json") << nlohmann::json{{"pairs", all}}.dump(2) << "\n";
         const std::size_t blends = writeBlends(work, countOf(argc, argv, 3, 500));
         const std::size_t shells = writeShells(work, countOf(argc, argv, 4, 300));
-        std::printf("wrote %zu pairs, %zu blends and %zu shells to %s\n", cases.size(), blends,
-                    shells, work.string().c_str());
+        const std::size_t drafts = writeDrafts(work, countOf(argc, argv, 5, 200));
+        std::printf("wrote %zu pairs, %zu blends, %zu shells and %zu drafts to %s\n", cases.size(),
+                    blends, shells, drafts, work.string().c_str());
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "hz_boolean_cases: %s\n", e.what());

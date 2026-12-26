@@ -7,9 +7,11 @@ import contextlib
 import copy
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -144,8 +146,11 @@ class Ways(unittest.TestCase):
         """The volume OpenCASCADE's shell is given, where its ways make @volumes, and how many of
         them were asked for."""
         made = [Reading(**reading(volume=volume)) for volume in volumes]
-        with mock.patch.object(oc, "hollowed", side_effect=made) as asked:
-            return oc.their(None, {**SHELL, **shell}).volume, asked.call_count
+        with (
+            mock.patch.object(oc, "read", return_value="the part"),
+            mock.patch.object(oc, "hollowed", side_effect=made) as asked,
+        ):
+            return oc.their(Path("cube.step"), {**SHELL, **shell}).volume, asked.call_count
 
     def test_the_first_that_is_right_is_taken(self) -> None:
         self.assertEqual(self.their([424.0]), (424.0, 1))
@@ -157,6 +162,38 @@ class Ways(unittest.TestCase):
 
     def test_a_random_one_is_asked_for_once(self) -> None:
         self.assertEqual(self.their([1000.0], random=True), (1000.0, 1))
+
+    def test_a_part_that_is_not_read_has_failed(self) -> None:
+        with mock.patch.object(oc, "read", return_value=None):
+            self.assertEqual(oc.their(Path("cube.step"), SHELL).error, "the part not read")
+
+
+def finds(volume: float) -> Reading:
+    return Reading(**reading(volume=volume))
+
+
+def dies(_volume: float) -> Reading:
+    os._exit(11)
+
+
+def never_ends(_volume: float) -> Reading:
+    while True:
+        time.sleep(1.0)
+
+
+class ProcessOfItsOwn(unittest.TestCase):
+    def test_what_it_finds_is_given(self) -> None:
+        self.assertEqual(oc.apart(finds, 7.0), finds(7.0))
+
+    def test_one_that_dies_has_failed(self) -> None:
+        found = oc.apart(dies, 7.0)
+        self.assertFalse(found.valid)
+        self.assertEqual(found.error, "making it ended the process")
+
+    def test_one_that_never_ends_has_failed(self) -> None:
+        found = oc.apart(never_ends, 7.0, seconds=0.2)
+        self.assertFalse(found.valid)
+        self.assertEqual(found.error, "it was not made in 0.2 seconds")
 
 
 class CommandLine(unittest.TestCase):

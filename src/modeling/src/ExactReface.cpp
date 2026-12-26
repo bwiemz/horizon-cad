@@ -155,8 +155,10 @@ RefaceResult shell(const topo::Solid& part, double thickness,
     if (open.empty()) return refused("a shell needs a face to open");
     RefaceResult result;
     try {
-        auto there = runAtOrigin<RefaceResult>(
-            part, [&](const topo::Solid& near) { return shelled(near, thickness, open, feature); });
+        auto there =
+            runAtOrigin<RefaceResult>(part, [&](const topo::Solid& near, const math::Vec3&) {
+                return shelled(near, thickness, open, feature);
+            });
         result = there ? std::move(*there) : shelled(part, thickness, open, feature);
     } catch (const Refusal& refusal) {
         result = refused(refusal.why);

@@ -148,6 +148,7 @@ void Net::unite(int kept, int gone) {
     Corner& from = corners[at(gone)];
     to.on.insert(from.on.begin(), from.on.end());
     to.was = (to.was + from.was) * 0.5;
+    if (to.instead < 0) to.instead = from.instead;
     from.alive = false;
 }
 
@@ -204,6 +205,7 @@ std::string Net::close(int number) {
     // The one edge in their place, the way the first side's face goes along it.
     Edge made;
     made.faces = beside;
+    made.instead = number;
     made.from = end(sides[0].back());
     made.to = start(sides[0].front());
     if (loops.size() == 2) made.to = made.from;
@@ -235,6 +237,26 @@ std::string Net::close(int number) {
     const std::vector<int> left = ends();
     for (std::size_t i = 0; i < corners.size(); ++i) corners[i].alive = left[i] > 0;
     return {};
+}
+
+bool Net::closeToPoint(int number) {
+    Face& gone = face(number);
+    std::vector<Way> loop;
+    for (const std::vector<Way>& each : gone.loops) {
+        if (each.empty()) continue;
+        if (!loop.empty()) return false;
+        loop = each;
+    }
+    if (loop.empty() || std::any_of(loop.begin(), loop.end(), [&](const Way& way) {
+            return beyond(way) != beyond(loop.front());
+        })) {
+        return false;
+    }
+    for (const Way& way : loop) collapse(way.edge);
+    corners[at(end(loop.front()))].instead = number;
+    gone.alive = false;
+    gone.loops.clear();
+    return true;
 }
 
 int Net::open(int number, int side) {
@@ -376,9 +398,11 @@ void Net::split(int corner, const std::vector<Way>& ways,
             link.faces = {around[at(a)], around[at(b)]};
             link.places.assign(2, {here, {Vec2(), Vec2()}});
             link.isLink = true;
+            link.instead = corners[at(corner)].instead;
             edges.push_back(std::move(link));
         }
     }
+    for (const int c : made) corners[at(c)].instead = -1;
     // In a face's border its links come between the way in and the way out, in the order of the
     // triangles round it, from the one on the side of the face before it.
     for (int i = 0; i < count; ++i) {

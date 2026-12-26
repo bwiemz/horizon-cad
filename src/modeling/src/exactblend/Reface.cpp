@@ -18,6 +18,7 @@
 #include "horizon/geometry/curves/IntersectionCurve.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
+#include "horizon/math/Constants.h"
 
 namespace hz::model::exact {
 
@@ -40,6 +41,8 @@ constexpr int kRounds = 24;
 constexpr std::size_t kMostRound = 7;
 /// How far a curve that is fitted stands off at most, as a part of the tolerance.
 constexpr double kShare = 0.02;
+/// A border that turns by more than this, in radians, goes back beside itself.
+constexpr double kBack = 3.0;
 /// How far past an edge its surfaces are looked at, as a part of it.
 constexpr double kPast = 0.1;
 
@@ -106,8 +109,12 @@ double periodOf(const geo::Curve3& curve) {
 
 class Refacing {
 public:
-    Refacing(Net net, std::vector<NewFace> faces, const math::ModelTolerance& tolerance)
-        : m_net(std::move(net)), m_faces(std::move(faces)), m_tolerance(tolerance) {}
+    Refacing(Net net, std::vector<NewFace> faces, const math::ModelTolerance& tolerance,
+             const RefaceRules& rules)
+        : m_net(std::move(net)),
+          m_faces(std::move(faces)),
+          m_tolerance(tolerance),
+          m_rules(rules) {}
 
     Refaced made() {
         Refaced result;
@@ -134,6 +141,7 @@ public:
             result.problem = dropTurned();
         }
         if (result.problem.empty()) result.body = body(result.problem);
+        if (result.body) result.instead = insteadIn(*result.body);
         return result;
     }
 
@@ -141,6 +149,7 @@ private:
     Net m_net;
     std::vector<NewFace> m_faces;
     math::ModelTolerance m_tolerance;
+    const RefaceRules& m_rules;
     std::vector<Vec3> m_corners;
     std::vector<Stretch> m_along;
     /// The edges that run the other way, or nowhere, now.
@@ -196,11 +205,15 @@ private:
                 gone.insert(static_cast<int>(f));
             }
         }
+        keepCrossed(gone, across);
+        if (m_rules.keepsAll && !gone.empty()) {
+            return nameOf(*gone.begin()) + " would have no place left";
+        }
         // One between two that stay goes to a corner, where what is at its ends meets instead.
         for (const int e : across) {
             const Net::Edge& edge = m_net.edges[at(e)];
             if (gone.count(edge.faces[0]) + gone.count(edge.faces[1]) == 0 &&
-                (edge.smooth || edge.closes())) {
+                (edge.smooth || edge.closes() || m_rules.keepsAll)) {
                 return "there is no place left between " + between(edge);
             }
         }
@@ -226,6 +239,7 @@ private:
         }
         for (const int e : across) m_net.collapse(e);
         for (const int f : all) {
+            if (m_rules.keepsAll && m_net.closeToPoint(f)) continue;
             if (std::string why = m_net.close(f); !why.empty()) {
                 return nameOf(f) + " has no place left: " + why;
             }
@@ -317,15 +331,23 @@ private:
             own.loops[1].empty()) {
             return Passed::None;
         }
+        const auto [passed, count] = passedBy(own.loops[0], own.loops[1]);
+        return passed == 0 ? Passed::None : passed == count ? Passed::All : Passed::Some;
+    }
+
+    /// From how many places of @p one side of a face the @p other is on the other side than it was,
+    /// and of how many.
+    std::pair<std::size_t, std::size_t> passedBy(const std::vector<Net::Way>& one,
+                                                 const std::vector<Net::Way>& other) const {
         std::size_t passed = 0;
         std::size_t count = 0;
-        for (const Net::Way& from : own.loops[0]) {
+        for (const Net::Way& from : one) {
             for (const Net::Place& start : m_net.edges[at(from.edge)].places) {
                 const Vec3 is = nearestOn(from.edge, start.at);
                 Vec3 wasTo;
                 int beyond = 0;
                 double near = 1e300;
-                for (const Net::Way& way : own.loops[1]) {
+                for (const Net::Way& way : other) {
                     for (const Net::Place& place : m_net.edges[at(way.edge)].places) {
                         if (place.at.distanceTo(start.at) >= near) continue;
                         near = place.at.distanceTo(start.at);
@@ -338,7 +360,38 @@ private:
                 if ((wasTo - start.at).dot(nearestOn(beyond, is) - is) <= 0.0) ++passed;
             }
         }
-        return passed == 0 ? Passed::None : passed == count ? Passed::All : Passed::Some;
+        return {passed, count};
+    }
+
+    /// Takes from @p gone the faces that others of them only end at. A strip that is turned over
+    /// and what it runs between may have the same two edges between them, @p across both: it is
+    /// the strip whose sides have passed one another all along, the other's near its ends at most.
+    void keepCrossed(std::set<int>& gone, const std::set<int>& across) const {
+        std::map<std::pair<int, int>, int> shared;
+        for (const int e : across) {
+            const auto [one, other] =
+                std::minmax(m_net.edges[at(e)].faces[0], m_net.edges[at(e)].faces[1]);
+            if (gone.count(one) + gone.count(other) == 2) ++shared[{one, other}];
+        }
+        for (const auto& [faces, count] : shared) {
+            if (count < 2) continue;
+            const double first = partPassed(faces.first, across);
+            const double second = partPassed(faces.second, across);
+            if (first < second) gone.erase(faces.first);
+            if (second < first) gone.erase(faces.second);
+        }
+    }
+
+    /// How much of the two sides of @p f between the edges @p across it has passed the other: a
+    /// part of their places, all of them where it has no two sides.
+    double partPassed(int f, const std::set<int>& across) const {
+        std::map<int, std::vector<Net::Way>> sides;
+        for (const Net::Way& way : m_net.faces[at(f)].loops.front()) {
+            if (across.count(way.edge) == 0) sides[m_net.beyond(way)].push_back(way);
+        }
+        if (sides.size() != 2) return 1.0;
+        const auto [passed, count] = passedBy(sides.begin()->second, sides.rbegin()->second);
+        return count == 0 ? 1.0 : static_cast<double>(passed) / static_cast<double>(count);
     }
 
     /// The place on the new course of @p e nearest @p p; its corner's where it has shrunk to that.
@@ -386,11 +439,29 @@ private:
 
     Bound boundOf(int f, const Vec2& near, const Vec3& from) const {
         const geo::Surface& surface = *face(f).surface;
-        const bool isKnown = m_net.faces[at(f)].was != nullptr;
-        return {&surface, isKnown ? near : surface.invert(from)};
+        const topo::Face* was = m_net.faces[at(f)].was;
+        if (was == nullptr) return {&surface, surface.invert(from)};
+        const geo::Surface& old = *was->exactSurface;
+        if (surface.kind() != geo::SurfaceKind::Nurbs || old.kind() == surface.kind()) {
+            return {&surface, near};
+        }
+        // One that is fitted is there over its face alone, in one of the old one's periods.
+        const auto inside = [](double at, const geo::Interval& part, bool wraps,
+                               const geo::Interval& all) {
+            const double middle = 0.5 * (part.min + part.max);
+            return wraps ? nearestTurn(at, middle, all.max - all.min) : at;
+        };
+        return {&surface, Vec2(inside(near.x, surface.uRange(), old.periodicU(), old.uRange()),
+                               inside(near.y, surface.vRange(), old.periodicV(), old.vRange()))};
     }
 
-    /// The course of a smooth @p edge: each place of the old one moved along the normal.
+    /// The way out of the body at @p p, on @p edge, which was at @p on on its first face.
+    Vec3 outAt(const Net::Edge& edge, const Vec3& p, Vec2 on) const {
+        const topo::Face& was = *m_net.faces[at(edge.faces[0])].was;
+        return standingOf(*was.exactSurface, p, on).way * (was.reversed ? -1.0 : 1.0);
+    }
+
+    /// The course of a smooth @p edge: each place of the old one moved as the rules say.
     std::string moveAlong(const Net::Edge& edge, Stretch& along) const {
         if (edge.was.empty()) return between(edge) + " are not smooth";
         const topo::HalfEdge& h = *edge.was.front();
@@ -417,11 +488,12 @@ private:
             boundOf(edge.faces[1], edge.places.front().on[1], edge.places.front().at)};
         double apart = 0.0;
         const auto movedAt = [&](double t) {
-            const Vec3 p = curve.evaluate(t);
+            Vec3 p = curve.evaluate(t);
             const auto nearest = std::min_element(
                 edge.places.begin(), edge.places.end(), [&](const auto& a, const auto& b) {
                     return a.at.distanceTo(p) < b.at.distanceTo(p);
                 });
+            if (m_rules.along) p = m_rules.along(p, outAt(edge, p, nearest->on[0]));
             std::array<Vec3, 2> to2;
             for (const std::size_t side : {0U, 1U}) {
                 bound[side].near = nearest->on[side];
@@ -463,7 +535,7 @@ private:
         }
         if (made && !isIt(*made)) made.reset();
         if (!made) {
-            Course course{std::min(from, to), std::max(from, to), {}};
+            Course course{std::min(from, to), std::max(from, to), {}, {}};
             const geo::NurbsCurve* spline = nullptr;
             if (curve.kind() == geo::CurveKind::Nurbs) {
                 spline = static_cast<const geo::NurbsCurve*>(&curve);
@@ -602,6 +674,14 @@ private:
             return found->second;
         };
         for (const std::vector<std::array<int, 3>>& triangles : trianglesOf(0, count - 1)) {
+            // Two parts of one surface have no edge between them.
+            const bool isBetweenParts =
+                std::any_of(triangles.begin(), triangles.end(), [&](const auto& t) {
+                    return isOneSurface(faces[at(t[0])], faces[at(t[1])]) ||
+                           isOneSurface(faces[at(t[1])], faces[at(t[2])]) ||
+                           isOneSurface(faces[at(t[0])], faces[at(t[2])]);
+                });
+            if (isBetweenParts) continue;
             std::vector<Vec3> at3;
             for (const auto& t : triangles) {
                 const std::optional<Vec3>& place = placeBy(t);
@@ -614,6 +694,13 @@ private:
             return true;
         }
         return false;
+    }
+
+    bool isOneSurface(int f, int g) const {
+        const topo::Face* one = m_net.faces[at(f)].was;
+        const topo::Face* other = m_net.faces[at(g)].was;
+        return one != nullptr && other != nullptr && one->exactSurface == other->exactSurface &&
+               one->reversed == other->reversed;
     }
 
     /// All the ways to divide the polygon of the corners from @p a to @p b into triangles.
@@ -687,7 +774,10 @@ private:
                 along = link;
             }
             all += turn(along, out);
-            if (std::abs(all - turn(in, out)) > 1.0) return false;
+            // One that goes back beside itself comes to the end of a strip there, on its left.
+            double was = turn(in, out);
+            if (was < -kBack) was += math::kTwoPi;
+            if (std::abs(all - was) > 1.0) return false;
         }
         return true;
     }
@@ -752,7 +842,11 @@ private:
             const bool runsUp = along.to > along.from;
             const double from = moved(along.from, start);
             const double to = moved(along.to, end);
-            return set(e, along, from, to, runsUp);
+            const auto isOn = [&](double t, const Vec3& p) {
+                return along.curve->evaluate(t).distanceTo(p) <= m_tolerance.linear;
+            };
+            if (isOn(from, start) && isOn(to, end)) return set(e, along, from, to, runsUp);
+            // It goes on past where its curve does: what that is of is crossed again.
         }
         return cross(e, isFree);
     }
@@ -1053,6 +1147,31 @@ private:
 
     // ---- The body
 
+    /// The edges of @p body in the place of faces that went.
+    std::vector<Instead> insteadIn(const topo::Solid& body) const {
+        std::vector<Instead> all;
+        for (std::size_t e = 0; e < m_net.edges.size(); ++e) {
+            const Net::Edge& edge = m_net.edges[e];
+            if (!edge.alive || edge.instead < 0) continue;
+            const Stretch& along = m_along[e];
+            std::set<std::string> beside = {nameOf(edge.faces[0]), nameOf(edge.faces[1])};
+            for (const topo::Edge& made : body.edges()) {
+                if (!made.alive) continue;
+                const std::set<std::string> is = {made.halfEdge->face->topoId.tag(),
+                                                  made.halfEdge->twin->face->topoId.tag()};
+                if (is != beside) continue;
+                const Vec3 middle =
+                    made.exactCurve->evaluate(0.5 * (made.curveStart + made.curveEnd));
+                if (exact::nearestOn(*along.curve, std::min(along.from, along.to),
+                                     std::max(along.from, along.to), middle)
+                        .distance <= m_tolerance.linear) {
+                    all.push_back({edge.instead, &made});
+                }
+            }
+        }
+        return all;
+    }
+
     std::unique_ptr<topo::Solid> body(std::string& problem) const {
         Body body(false);
         std::vector<int> corner(m_net.corners.size(), -1);
@@ -1087,8 +1206,9 @@ private:
 
 }  // namespace
 
-Refaced refaced(Net net, std::vector<NewFace> faces, const math::ModelTolerance& tolerance) {
-    return Refacing(std::move(net), std::move(faces), tolerance).made();
+Refaced refaced(Net net, std::vector<NewFace> faces, const math::ModelTolerance& tolerance,
+                const RefaceRules& rules) {
+    return Refacing(std::move(net), std::move(faces), tolerance, rules).made();
 }
 
 }  // namespace hz::model::exact

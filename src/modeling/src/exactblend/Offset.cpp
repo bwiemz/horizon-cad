@@ -106,22 +106,6 @@ private:
     double m_by;
 };
 
-/// The part of @p all, a surface's parameters along one way, that is in @p part; past its ends too,
-/// where it does not close.
-Course within(Course all, const geo::Interval& part, bool closes) {
-    if (closes) return all;
-    const int smooth = 1;  // on what goes on past the end the third derivative is another
-    if (part.min < all.from) all.bends.insert(all.bends.begin(), {all.from, smooth});
-    if (part.max > all.to) all.bends.push_back({all.to, smooth});
-    all.from = part.min;
-    all.to = part.max;
-    all.bends.erase(
-        std::remove_if(all.bends.begin(), all.bends.end(),
-                       [&](const Bend& each) { return !(each.at > all.from && each.at < all.to); }),
-        all.bends.end());
-    return all;
-}
-
 /// How a B-spline moved by @p by is folded within its own part of @p box: at how many of the
 /// places looked at, and how many those are; none at all where it comes to a point.
 struct Folds {
@@ -161,10 +145,8 @@ Offset offsetOf(const geo::NurbsSurface& surface, double by, const geo::intersec
     if (folds.looked == 0) return refused("it has no size");
     if (folds.folded == folds.looked) return gone();
     if (folds.folded > 0) return refused("it is too round in places");
-    const Course alongU =
-        within(courseOfKnots(surface.knotsU(), surface.degreeU(), 1), box.u, surface.closedU());
-    const Course alongV =
-        within(courseOfKnots(surface.knotsV(), surface.degreeV(), 1), box.v, surface.closedV());
+    const Course alongU = courseOff(surface, true, box.u);
+    const Course alongV = courseOff(surface, false, box.v);
     const Moved moved(surface, by);
     Offset offset;
     offset.surface = surfaceThrough([&](double s, double t) { return moved.at(s, t).at; }, alongU,

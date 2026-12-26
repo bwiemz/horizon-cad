@@ -605,15 +605,15 @@ TEST(ExactMass, AFaceBeyondItsBudgetGivesWhy) {
     const MassProperties tooMany = MassPropertiesCalculator::compute(*knotted);
     EXPECT_FALSE(tooMany.valid);
     EXPECT_NE(tooMany.problem.find("box/top"), std::string::npos) << tooMany.problem;
-    EXPECT_NE(tooMany.problem.find("16384 of its knots"), std::string::npos) << tooMany.problem;
+    EXPECT_NE(tooMany.problem.find("16384 knots"), std::string::npos) << tooMany.problem;
 
     struct Case {
-        int spans;
+        int spans;  ///< either way
         const char* budget;
     };
-    for (const Case c : {Case{64, "4000000 evaluations"}, Case{100, "6250000 evaluations"}}) {
+    for (const Case c : {Case{8, "4000000 evaluations"}, Case{10, "6250000 evaluations"}}) {
         SCOPED_TRACE(c.spans);
-        auto costly = blockWithAKnottedTop(c.spans, 1);
+        auto costly = blockWithAKnottedTop(c.spans, c.spans);
         ASSERT_NE(costly, nullptr);
         topo::HalfEdge* h = faceTagged(*costly, "box/top")->outerLoop->halfEdge;
         const Vec2 a = h->pcurve->evaluate(h->pcurveStart);

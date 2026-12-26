@@ -4,7 +4,6 @@
 #include <gtest/gtest.h>
 
 #include <memory>
-#include <optional>
 #include <random>
 #include <string>
 #include <utility>
@@ -30,20 +29,6 @@ constexpr bool kOptimised = HZ_TIME_LIMITS != 0;  // which are off under a sanit
 #else
 constexpr bool kOptimised = false;
 #endif
-
-/// @p part with a random edge of it blended, as large as fits; @p part itself where none does.
-SolidPtr blended(SolidPtr part, unsigned seed) {
-    std::optional<Asked> asked = randomBlend(*part, seed);
-    if (!asked) return part;
-    asked->onRight = asked->onLeft;
-    auto result = asked->of(*part);
-    if (const double most = fittingOf(result.reason); most > 0.0) {
-        *asked = scaled(*asked, 0.99 * most / asked->onLeft);
-        result = asked->of(*part);
-    }
-    if (result.outcome != BooleanOutcome::Made || result.bodies.size() != 1) return part;
-    return std::move(result.bodies[0]);
-}
 
 /// The part a seed stands for, half of them blended; null where it stands for none.
 SolidPtr partOf(unsigned seed, bool onGrid) {
@@ -113,7 +98,8 @@ TEST(ExactShellRoom, IsNotLostWithTheFaceItIsBy) {
         bool onGrid;
     };
     for (const Found& found : {Found{449, 1, false}, Found{1314, 0, false}, Found{1190, 2, true},
-                               Found{728, 0, true}, Found{1961, 2, true}}) {
+                               Found{728, 0, true}, Found{1961, 2, true}, Found{9566, 1, false},
+                               Found{9566, 2, false}, Found{9723, 1, false}}) {
         const SolidPtr part = partOf(found.seed, found.onGrid);
         ASSERT_NE(part, nullptr);
         isMadeRight(*part, found.seed, found.shell);

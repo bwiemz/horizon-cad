@@ -458,8 +458,10 @@ BlendResult run(const topo::Solid& part, const std::vector<Chosen>& edges, bool 
                 const std::string& feature) {
     BlendResult result;
     try {
-        auto there = runAtOrigin<BlendResult>(
-            part, [&](const topo::Solid& near) { return run(near, edges, round, feature); });
+        auto there =
+            runAtOrigin<BlendResult>(part, [&](const topo::Solid& near, const math::Vec3&) {
+                return run(near, edges, round, feature);
+            });
         if (there) return std::move(*there);
         Search search;
         Attempt attempt = blended(part, edges, round, feature, search);

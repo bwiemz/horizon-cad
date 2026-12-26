@@ -650,17 +650,34 @@ BlendResult reface(const topo::Solid& solid, const std::map<const topo::Face*, s
 **As built, random shells.** Random parts of the blends' sweep, half of them blended, hollowed from a three-hundredth of their size to a quarter. Each is compared with how far places all over it are from the part's own faces (`ExactShellOracle.h`). Of 11,316 shells, 5,998 are made, and none of them is wrong. Of the 5,318 refused, 3,613 leave no hollow at all, by the same measure. One that is made takes 9 ms at the median, 0.6 s at the ninety-ninth of a hundred, and 3.7 s at most. It found, all mended and pinned:
 
 - four shells that were solid where they should be hollow, or had a hole in the wall, because a face had been taken out with some of its room still there;
-- a crash where a corner comes apart in an edge of no length.
+- a crash where a corner comes apart in an edge of no length;
+- later, in 2,743 more, two that were not open where asked: a bevel narrower than the wall, opened with the face beside its ends, took that face with it. The two have the same two edges between them; now only the one whose sides have passed one another more goes, and `Room` looks beside open faces as well.
 
 *A limit:* of the shells that would leave a hollow, two in nine are refused: where faces that were no neighbours would come to meet, or the hollow would fall into two at a point or an edge. The reason names the faces.
 
-**As built, OpenCASCADE.** `tools/interop/occt_shells.py` compares the catalogue and 150 random shells in CI. Of the catalogue's, it makes 32 to our volume, some only when asked in one of three ways, and none to another that is right; the nine it does not make are listed with why. What it reads in our files is what we measure, in all 191. Of the random ones it makes 73 the same. In most of the others it gives back the part as it was.
+**As built, OpenCASCADE.** `tools/interop/occt_shells.py` compares the catalogue and 300 random shells in CI, each made in a process of its own, as one of them did not come to an end in OpenCASCADE. Of the catalogue's, it makes 32 to our volume, some only when asked in one of three ways, and none to another that is right; the nine it does not make are listed with why. What it reads in our files is what we measure, in all 341. Of the random ones it makes 149 the same. In most of the others it gives back the part as it was.
 
 ### Task 16: Drafts
 
-- [ ] Failing tests: D1 and D2. A cylinder becomes a cone; a hole in a drafted side stays round where its own face is not drafted; a drafted side with a blend at its foot. The flat ones against OpenCASCADE's `BRepOffsetAPI_DraftAngle` too.
-- [ ] A side tilts about the line where it crosses the neutral plane, or, round, about its circle there. Which way is out counts the holes, as stage 5's `topo::signedVolume` does.
-- [ ] Commit: `feat(kernel): exact drafts`.
+- [x] Failing tests: D1 and D2. A cylinder becomes a cone; a hole in a drafted side stays round where its own face is not drafted; a drafted side with a blend at its foot. The flat ones against OpenCASCADE's `BRepOffsetAPI_DraftAngle` too.
+- [x] A side tilts about the line where it crosses the neutral plane, or, round, about its circle there. Which way is out counts the holes, as stage 5's `topo::signedVolume` does.
+- [x] Commit: `feat(kernel): exact drafts`.
+
+**As built.** `exact::draft` leans every side (`Slant`) and lets `Reface` find where the faces meet then, as a shell does. In each plane across the pull the outline of the sides grows by one distance all round, height × tan(angle), which is what the faceted `Draft` does. So a flat side stays flat, a cylinder or a cone along the pull is a cone, sides that go over into one another smoothly still do, and a hole gets narrower where the part gets wider. A side is a face that nowhere faces more than 30° up or down the pull. Any other side becomes a B-spline, fitted within the tolerance. `test_ExactDraft.cpp` has 31 drafts, each with its volume by formula to 1e-9 of the part.
+
+**As built, what this plan had otherwise.**
+
+- **The angle is added to the lean a side has,** as it was in the faceted draft, so that a part that is drafted twice leans by both. OpenCASCADE's angle is measured from upright instead, and with the other sign.
+- **A fillet along a side is made again.** "A drafted side with a blend at its foot" cannot keep its face: the round is told by its shape (`Rolled`), whoever made it, taken out, and laid along the leaning sides with the radius it has. So it may be in more or fewer pieces than before, numbered as they are; saved references to such a piece are for Task 17's switch to report.
+- **A round between two sides,** upright or not, is a side itself, and leans with them: its radius grows or shrinks.
+
+**As built, the volume check.** A drafted spline side has many short knot spans one way and few the other; `ExactMass` now integrates along the way with fewer places, but for a face with a pole. A tilted rod's drafted fillet went from 2.4 s to 0.35 s.
+
+**As built, random drafts.** The blends' random parts, half of them blended, each about three neutral planes and angles, compared place by place with what a draft is (`ExactDraftOracle.h`). Of 7,477 that are made one was wrong, and is mended: a ball cut exactly halfway faces 30° up at its rim, so rounding said whether it was a side. One that is made takes 12 ms at the median, 0.8 s at the ninety-ninth of a hundred, and 3.1 s at most. *A limit:* of what has a side to lean, three in ten are refused: a face or an edge would have no place left, a side goes over smoothly into a face that is neither side nor round, or a round cannot be laid again along the leaning sides. The reason names the faces.
+
+**As built, OpenCASCADE.** `tools/interop/occt_drafts.py` compares the catalogue and 200 random drafts in CI, each made in a process of its own: OpenCASCADE ends the process on a cone with its tip, and on some parts. Of the catalogue's 31, it makes 19 to our volume and none to another that is right; the others are listed with why, and most are sides that a round goes over into at its end, which it does not lean. Of the random ones it makes 142 the same. It found that a cone which narrows upwards was left out of the STEP file, with a report: `StepFormat` now writes any cone.
+
+*A limit:* what it reads in our files is what we measure, but for one random draft in which a border passes 0.0005 mm from a ball's pole. Our own reader takes that file with a tolerance of 0.00046 mm.
 
 ### Task 17: The switch for shell and draft
 
