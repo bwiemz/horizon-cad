@@ -47,11 +47,8 @@ struct Once {
     unsigned seed;
     std::size_t step;
     const char* words;  ///< the step's own, so that a changed generator is noticed
-    double volume;      ///< the exact part's, or its facets' after a fillet
+    double volume;      ///< the exact part's
     const char* wrong;  ///< what was wrong with it
-    /// Whether it is shown exactly; else it has a face no mesh can fill (two of its edges leave a
-    /// corner along one another), and is shown, and measured here, from its facets.
-    bool exactly = true;
 };
 void PrintTo(const Once& once, std::ostream* out) {
     *out << "seed " << once.seed << " step " << once.step << ": " << once.words;
@@ -74,11 +71,8 @@ TEST_P(RandomPartOnceWrong, IsBuilt) {
     ASSERT_NE(part.solid(), nullptr);
     EXPECT_TRUE(hz::topo::GeometryValidator::isGeometricallyValid(*part.solid()))
         << hz::topo::GeometryValidator::report(*part.solid());
-    if (steps[once.step].finishes || !once.exactly) {
-        EXPECT_NEAR(volumeOf(*part.solid()), once.volume, 1e-6 * once.volume);
-        return;
-    }
     ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    EXPECT_NE(part.exactMesh(), nullptr) << part.exactNote();
     EXPECT_NEAR(volumeOf(*part.exactSolid()), once.volume, 1e-6 * once.volume);
     // At 32 facets a turn a thin wall between two round faces is a few hundredths out.
     EXPECT_NEAR(volumeOf(*part.solid()), once.volume, 0.02 * once.volume);
@@ -87,10 +81,21 @@ TEST_P(RandomPartOnceWrong, IsBuilt) {
 INSTANTIATE_TEST_SUITE_P(
     Seeds, RandomPartOnceWrong,
     testing::Values(
-        Once{839, 3, "keep shared with cone r 54 to 19, 68 high, at (40, 32.5, 5)", 140852.8598,
+        Once{839, 3, "keep shared with cone r 54 to 19, 68 high, at (40, 32.5, 5)", 140955.8121,
              "refused: a hole that touches its face's outline where that starts was read as "
-             "outside it",
-             false},
+             "outside it; then shown from its facets, that face having a cusp"},
+        Once{395, 3, "join rod r 3, 34 long along y, from (12.5, -5, 3)", 30666.28865,
+             "shown from its facets: a face that comes to a cusp"},
+        Once{1782, 6, "hole d 3.43027, type 0, deep 32.9444, at (54.414, -1.70032)", 88425.02143,
+             "shown from its facets: a face that comes to a cusp"},
+        Once{1712, 2, "hole d 5.37712, type 2, deep 8.51211, at (34.8555, -2.64801)", 140367.9412,
+             "shown from its facets: a sliver a drill's tip leaves, one line in (u, v)"},
+        Once{531, 3, "hole d 10, type 2, through 19, at (25, 5)", 77272.83697,
+             "refused: its facets crossed where two faces leave a curve along one another"},
+        Once{1869, 3, "cut ridge r 6 to 11, 16 high, turned 6.28319 rad at (10, 40, 10)",
+             45823.24612, "refused: the tip's two arcs of one circle were cut at different points"},
+        Once{1051, 6, "join slot 7.5 long, r 4, 18 high, at (2.5, -0, 12)", 17023.62679,
+             "refused: the tip's two arcs of one circle were cut at different points"},
         Once{1255, 2, "join rod r 4, 50 long along y, from (15, -5, 11)", 15145.66024,
              "two of its facets crossed"},
         Once{1157, 3, "cut ridge r 4 to 13, 42 high, turned 3.14159 rad at (15, 12.5, -1)",
@@ -134,15 +139,15 @@ INSTANTIATE_TEST_SUITE_P(
              "slant"},
         Once{1215, 7, "cut rod r 4, 31 long along y, from (10, -5, 16)", 10644.98819,
              "never came to an end"},
-        Once{401, 4, "fillet 0.5 of the rim r 5.85 at (15, -0)", 68657.32532,
+        Once{401, 4, "fillet 0.5 of the rim r 5.85 at (15, -0)", 68654.1692,
              "refused: a rim that a side wall cuts, its fillet twisted at the ends"},
-        Once{437, 5, "fillet 1 of the rim r 3 at (0, 32.5)", 113189.8244,
+        Once{437, 5, "fillet 1 of the rim r 3 at (0, 32.5)", 113151.843,
              "refused: a rim that a side wall cuts, its fillet twisted at the ends"},
-        Once{1002, 5, "fillet 0.372879 of the rim r 10.1614 at (0.335794, 48.1743)", 30175.94814,
+        Once{1002, 5, "fillet 0.372879 of the rim r 10.1614 at (0.335794, 48.1743)", 30148.2902,
              "refused: a rim that a side wall cuts, its fillet twisted at the ends"},
         Once{103, 11, "fillet 3 of the upright edge at (60, 0)", 22667.01475,
              "refused: a part that touches itself at a point, welded there by its fillet"},
-        Once{661, 7, "fillet 6.5 of the upright edge at (55, 0)", 141427.2887,
+        Once{661, 7, "fillet 6.5 of the upright edge at (55, 0)", 141323.668,
              "refused: a part that touches itself at a point, welded there by its fillet"},
         Once{1473, 1, "cut rod r 2.5, 100 long along x, from (-5, 37.5, 20)", 91832.85413,
              "measured, drawn and exported without its bore, which touches a side wall"},
@@ -153,7 +158,9 @@ INSTANTIATE_TEST_SUITE_P(
         Once{226, 5, "it mirrored about x = 23.6207", 40381.87077,
              "not shown exactly: half a ball by a wall, its seam along the wall's curve"},
         Once{841, 2, "combine bodies, less the second", 80583.2891,
-             "not shown exactly: half a ball by a wall, its seam along the wall's curve"}),
+             "not shown exactly: half a ball by a wall, its seam along the wall's curve"},
+        Once{103, 14, "the part mirrored about x = 30", 30155.92108,
+             "refused: a hole that just touches the side the two halves share"}),
     [](const testing::TestParamInfo<Once>& once) {
         return "Seed" + std::to_string(once.param.seed) + "Step" + std::to_string(once.param.step);
     });
@@ -172,8 +179,9 @@ bool isByDesign(const std::string& why) {
 
 class RandomPartSample : public testing::TestWithParam<std::pair<unsigned, unsigned>> {};
 
-// Every feature up to a fillet, a chamfer or a shell builds, or says why it cannot by design; the
-// facets it leaves are a sound solid that measures as its exact form does.
+// Every feature builds, or says why it cannot by design, except a fillet, a chamfer or a shell,
+// whose size may not fit; the facets it leaves are a sound solid that measures as its exact form
+// does.
 TEST_P(RandomPartSample, BuildsAFeatureAtATime) {
     const auto [first, last] = GetParam();
     for (unsigned seed = first; seed <= last; ++seed) {

@@ -895,10 +895,6 @@ TEST(ExactRevolve, NamesAreMastersLogicalNames) {
     }
 }
 
-// What master refuses, the exact revolve refuses in master's words: a profile across the axis, an
-// axis out of the profile's plane, an angle of nothing or of more than a turn. A circle that only
-// touches the axis turns to a horn, whose cusp has no exact form here: master faceted it; the
-// exact revolve says why it cannot.
 // One naming, however finely the revolve is cut: a seam's number is what it was at the default
 // fineness (master counted the facets before it), and its chords' names begin with it.
 TEST(ExactRevolve, ItsNamesAreTheSameAtAnyFineness) {
@@ -942,6 +938,8 @@ TEST(ExactRevolve, ItsNamesAreTheSameAtAnyFineness) {
     }
 }
 
+// What master refuses, the exact revolve refuses in master's words: a profile across the axis, an
+// axis out of the profile's plane, an angle of nothing or of more than a turn.
 TEST(ExactRevolve, WhatMasterRefusesItRefusesAlike) {
     const auto refusals = [](const Profile& profile, const Vec3& axisPoint, const Vec3& axisDir,
                              double angle) {
@@ -963,17 +961,91 @@ TEST(ExactRevolve, WhatMasterRefusesItRefusesAlike) {
     refusals(rectangle(), Vec3(), Vec3(0, 1, 0), 7.0);
     refusals(rectangle(), Vec3(), Vec3(), kTwoPi);
     refusals({line({0, 0}, {1, 0})}, Vec3(), Vec3(0, 1, 0), kTwoPi);
+}
 
-    const Profile touching = {circle({1, 0}, 1)};
-    std::string masters;
-    EXPECT_NE(Revolve::execute(touching, SketchPlane(), Vec3(), Vec3(0, 1, 0), kTwoPi, "x", 32, 0.0,
-                               &masters, NamingScheme::FromGeometry),
-              nullptr)
-        << masters;
-    std::string why;
-    EXPECT_EQ(Revolve::exact(touching, SketchPlane(), Vec3(), Vec3(0, 1, 0), kTwoPi, "x", &why),
-              nullptr);
-    EXPECT_EQ(why.rfind("could not be built exactly: ", 0), 0u) << why;
+// A curve of the profile that touches the axis between its ends comes to a cusp there on both
+// sides of the place. A circle sweeps one face from cusp to cusp, its seam the circle from there
+// round, as makeTorus makes a horn; an arc sweeps two, named for it in the order it runs,
+// whichever side of the axis it is drawn. Through part of a turn the two cusps are one vertex, on
+// the caps' outlines. A circle that misses the axis by less than the model resolves, or crosses it
+// by what rounding does, touches it.
+TEST(ExactRevolve, ACurveThatTouchesTheAxisComesToACuspThere) {
+    const auto entity = [](const Profile& profile, std::size_t i) {
+        return "x/revolved:e" + std::to_string(profile[i]->id());
+    };
+    const auto expectBuilt = [](const hz::topo::Solid& solid, double volume, bool meshed) {
+        if (meshed) {
+            expectValidMeshedAndExact(solid, volume);
+        } else {
+            expectValidAndExact(solid, volume);
+        }
+    };
+    for (const double off : {0.0, 1e-12, 1e-10, 1e-9, -1e-12, -1e-9}) {
+        for (const double side : {1.0, -1.0}) {
+            const bool meshed = side > 0 && (off == 0.0 || off == 1e-9);  // some 100 ms each
+            SCOPED_TRACE(std::to_string(side) + " off by " + std::to_string(off * 1e9) + "e-9");
+            const double R = 1.0 + off;
+            const Profile disc = {circle({side * R, 0}, 1)};
+            const auto horn = revolved(disc, kTwoPi);
+            ASSERT_NE(horn, nullptr);
+            EXPECT_EQ(faceNames(*horn), (std::set<std::string>{entity(disc, 0)}));
+            EXPECT_EQ(horn->edgeCount(), 1u);
+            EXPECT_EQ(horn->vertexCount(), 2u);
+            for (const auto& v : horn->vertices()) EXPECT_NEAR(v.point.length(), 0.0, 1e-7);
+            expectBuilt(*horn, kTwoPi * R * kPi, meshed);
+
+            const auto wedge = revolved(disc, kPi / 2);
+            ASSERT_NE(wedge, nullptr);
+            EXPECT_EQ(wedge->faceCount(), 3u);
+            EXPECT_EQ(wedge->edgeCount(), 2u);
+            EXPECT_EQ(wedge->vertexCount(), 1u);
+            expectBuilt(*wedge, kPi / 2 * R * kPi, meshed);
+
+            // The half disc on the axis's side, its round side touching it.
+            const double from = side > 0 ? kPi / 2 : -kPi / 2;
+            const Profile round = {arc({side * R, 0}, 1, from, from + kPi),
+                                   line({side * R, -1}, {side * R, 1})};
+            for (const double angle : {kTwoPi, 1.5 * kPi}) {
+                const auto solid = revolved(round, angle);
+                ASSERT_NE(solid, nullptr);
+                const auto names = faceNames(*solid);
+                EXPECT_EQ(names.size(), angle < kTwoPi ? 5u : 3u);
+                for (const char* piece : {"/piece:0", "/piece:1"}) {
+                    EXPECT_EQ(names.count(entity(round, 0) + piece), 1u) << piece;
+                }
+                // The first is the half the arc starts on: above, drawn to the right of the axis,
+                // and below, drawn to its left.
+                for (const auto& f : solid->faces()) {
+                    if (f.topoId.tag() != entity(round, 0) + "/piece:0") continue;
+                    const auto* he = f.outerLoop->halfEdge;
+                    do {
+                        EXPECT_GT(side * he->origin->point.y, -1e-7);
+                        he = he->next;
+                    } while (he != f.outerLoop->halfEdge);
+                }
+                expectBuilt(*solid, angle * (R - 4 / (3 * kPi)) * 0.5 * kPi, meshed);
+            }
+        }
+    }
+}
+
+// However small it is: the facets beside its cusp, a few millionths across on a horn of a
+// thousandth, are kept, where the sewer dropped them as nothing and left the copy open.
+TEST(ExactRevolve, ATinyHornsFacetedCopyIsClosed) {
+    for (const double r : {1.0, 0.002, 0.001, 0.0002}) {
+        SCOPED_TRACE(r);
+        std::string why;
+        const auto made = hz::model::Revolve::exactAndBridge(
+            {circle({r, 0}, r)}, SketchPlane(), Vec3(0, 0, 0), Vec3(0, 1, 0), kTwoPi, "x",
+            hz::model::Revolve::kDefaultSegments, 0.0, &why);
+        ASSERT_NE(made.exact, nullptr) << why;
+        ASSERT_NE(made.faceted, nullptr) << why;
+        EXPECT_TRUE(made.faceted->isValid()) << made.faceted->validationReport();
+        EXPECT_EQ(made.faceted->faceCount(), 1024u);
+        const double volume = kTwoPi * kPi * r * r * r;
+        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*made.faceted).volume, volume,
+                    0.02 * volume);
+    }
 }
 
 // Under Stable naming Revolve::execute gives the exact revolve's bridge copy (model::facetExact at
@@ -1117,11 +1189,21 @@ TEST(ExactRevolve, OnlyStableNamingBuildsExactly) {
         faceted(rectangle(), kPi / 2.0, SketchPlane(), NamingScheme::Positional);
     ASSERT_NE(positional, nullptr);
     EXPECT_EQ(positional->faceCount(), 26u) << "master's facets of the flat ends";
+    // An arc that touches the axis, and ends a hair past that, still on it to the resolution.
+    const double end = kPi + 1e-4;
+    const Profile beside = {arc({1, 0}, 1, kPi / 2, end),
+                            line({1 + std::cos(end), std::sin(end)}, {1, 1})};
     std::string why;
-    EXPECT_EQ(Revolve::execute({circle({1, 0}, 1)}, SketchPlane(), Vec3(), Vec3(0, 1, 0), kTwoPi,
-                               "x", 32, 0.0, &why, NamingScheme::Stable),
+    EXPECT_NE(Revolve::execute(beside, SketchPlane(), Vec3(), Vec3(0, 1, 0), kTwoPi, "x", 32, 0.0,
+                               &why, NamingScheme::FromGeometry),
+              nullptr)
+        << why;
+    EXPECT_EQ(Revolve::execute(beside, SketchPlane(), Vec3(), Vec3(0, 1, 0), kTwoPi, "x", 32, 0.0,
+                               &why, NamingScheme::Stable),
               nullptr);
-    EXPECT_EQ(why.rfind("could not be built exactly: ", 0), 0u) << why;
+    EXPECT_EQ(why,
+              "could not be built exactly: an arc of the profile about (1, 0) reaches the axis "
+              "beside its end on it");
     EXPECT_EQ(Revolve::execute(rectangle(), SketchPlane(), Vec3(), Vec3(0, 1, 0), kTwoPi, "x", 2,
                                0.0, &why, NamingScheme::Stable),
               nullptr);

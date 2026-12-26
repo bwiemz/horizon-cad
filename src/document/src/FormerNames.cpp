@@ -25,6 +25,7 @@ namespace {
 constexpr const char* kPiecesAnew = "the pieces are numbered anew";
 constexpr const char* kLinesAnew = "its chords and seams are numbered anew";
 constexpr const char* kFacetsAnew = "its facets are cut anew";
+constexpr const char* kCornersAnew = "the corners are numbered anew";
 constexpr const char* kGone = "it is there no more";
 
 bool holds(const std::string& name, const char* part) {
@@ -132,25 +133,116 @@ bool hasRound(const std::string& whole, const std::vector<const topo::Solid*>& p
     });
 }
 
+/// A blend's patch over a corner is `<feature>/blend/corner:<k>`.
+constexpr const char* kCorner = "blend/corner:";
+
+/// Whether the patch over a corner that @p name holds is the only one its blend has in @p part.
+bool isOnlyCorner(const std::string& name, const std::vector<const topo::Solid*>& part) {
+    const std::size_t corner = name.find(kCorner);
+    // The feature is named before it, or, of an edge between two of its faces, before both.
+    std::string blend = name.substr(0, name.find("/edge:"));
+    if (corner > 0 && name[corner - 1] == '/') {
+        const std::size_t before = name.find_last_of("|:", corner);
+        const std::size_t from = before == std::string::npos ? 0 : before + 1;
+        blend = name.substr(from, corner - 1 - from);
+    }
+    const std::string first = blend + "/" + kCorner;
+    std::set<std::string> patches;
+    for (const topo::Solid* solid : part) {
+        for (const topo::Face& face : solid->faces()) {
+            const std::string whole = model::wholeFaceName(model::logicalFace(face.topoId.tag()));
+            if (face.alive && whole.rfind(first, 0) == 0) patches.insert(whole);
+        }
+    }
+    return patches.size() == 1 &&
+           name.find(patches.begin()->substr(blend.size() + 1)) != std::string::npos;
+}
+
 }  // namespace
 
 FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildContext& part) const {
-    const std::string& name = kept.name;
-    if (name.empty()) return {};
-    if (!m_renumbered) return {withSeamsNow(name), nullptr};
+    if (kept.name.empty()) return {};
+    if (kept.given == NameAge::Now) return {kept.name, nullptr};
+    const bool anew = piecesAnew(kept.given);
+    std::string name = m_met.blend ? withoutBody(kept.name) : kept.name;
+    // No blend stops where a chord does.
+    const bool allRound = kept.allRound && holds(name, "/chord:") && !holds(name, "/seam:");
+    if (allRound) name = model::logicalEdge(name);
+    if (!anew && !m_met.blend) {
+        if (kept.given == NameAge::BeforeBooleans) name = withSeamsNow(name);
+        return {std::move(name), nullptr, allRound};
+    }
     if (holds(name, "/chord:") || holds(name, "/seam:")) return {{}, kLinesAnew};
+    if (m_met.blend && holds(name, kCorner) && !isOnlyCorner(name, part.solids())) {
+        return {{}, kCornersAnew};
+    }
     const std::string whole = model::wholeFaceName(name);  // no `/piece:` in it, wherever it was
     if (holds(name, "/facet:")) {
-        // A piece of a facet is no facet now: they are cut at the edges, not across them.
-        if (whole == name && has(kept.kind, name, part.solidsWith(name))) return {name, nullptr};
+        // A piece of a facet is no facet now: they are cut at the edges, not across them. One an
+        // exact Boolean numbered on from its feature's own (model::nameAsTheirFeatures) has another
+        // place once a blend has met its face.
+        const bool same = whole == name && !isOfBlend(name) &&
+                          (kept.given == NameAge::BeforeBooleans || !m_met.boolean);
+        if (same && has(kept.kind, name, part.solidsWith(name))) return {name, nullptr};
         std::string round = model::wholeFaceName(model::logicalFace(whole));
         if (kept.anyPiece && hasRound(round, part.solids())) return {std::move(round), nullptr};
         return {{}, kFacetsAnew};
     }
-    const std::string now =
+    std::string now =
         kept.kind == StoredReference::Kind::Edge ? edgeNow(whole, part.solids()) : whole;
-    if (whole == name || kept.anyPiece) return {now, nullptr};
-    return inOnePiece(kept.kind, now, part.solids());
+    if (whole != name && !kept.anyPiece) {
+        // Pieces only blends have met since are numbered as they were; a corner's patch was cut in
+        // facets called its pieces.
+        if (!anew && !holds(name, kCorner)) return {std::move(name), nullptr, allRound};
+        Read read = inOnePiece(kept.kind, now, part.solids());
+        read.allRound = allRound && read.lost == nullptr;
+        return read;
+    }
+    return {std::move(now), nullptr, allRound};
+}
+
+bool FormerNames::isOfGone(const std::string& name) const {
+    return std::any_of(m_gone.begin(), m_gone.end(), [&name](const std::string& id) {
+        // `<id>/…`, not the end of a longer one.
+        const std::string source = id + "/";
+        for (std::size_t at = name.find(source); at != std::string::npos;
+             at = name.find(source, at + 1)) {
+            if (at == 0 || std::string_view("/:|").find(name[at - 1]) != std::string_view::npos) {
+                return true;
+            }
+        }
+        return false;
+    });
+}
+
+bool FormerNames::isOfBlend(const std::string& name) const {
+    return std::any_of(m_features.begin(), m_features.end(), [&name](const Feature* feature) {
+        return feature->blends() && name.rfind(feature->featureID() + "/", 0) == 0;
+    });
+}
+
+std::string FormerNames::withoutBody(const std::string& name) const {
+    static constexpr std::string_view kBody = "body:";
+    std::string now = name;
+    // `<blend>/body:<k>/…`, or in the name of an edge between two of one blend's faces
+    // `<blend>/edge:body:<k>/…|body:<k>/…`.
+    if (std::none_of(m_features.begin(), m_features.end(), [&name](const Feature* feature) {
+            return feature->blends() && name.find(feature->featureID() + "/") != std::string::npos;
+        })) {
+        return now;
+    }
+    for (std::size_t at = now.find(kBody); at != std::string::npos; at = now.find(kBody, at)) {
+        std::size_t end = at + kBody.size();
+        while (end < now.size() && std::isdigit(static_cast<unsigned char>(now[end])) != 0) ++end;
+        const bool begins =
+            at > 0 && std::string_view("/:|").find(now[at - 1]) != std::string_view::npos;
+        if (begins && end > at + kBody.size() && end < now.size() && now[end] == '/') {
+            now.erase(at, end + 1 - at);
+        } else {
+            at = end;
+        }
+    }
+    return now;
 }
 
 std::string FormerNames::withSeamsNow(const std::string& name) const {
@@ -178,9 +270,15 @@ std::string FormerNames::withSeamsNow(const std::string& name) const {
 
 std::optional<FormerNames::Read> readFormerName(const Document& part, const StoredReference& kept) {
     if (part.solid() == nullptr) return std::nullopt;
+    const FormerNames names = part.formerNames();
+    if (kept.given != NameAge::Now) {
+        const bool ofPiece = !kept.anyPiece && holds(kept.name, "/piece:");
+        if (names.isOfGone(kept.name)) return std::nullopt;
+        if (ofPiece && names.hasGone() && !names.piecesAnew(kept.given)) return std::nullopt;
+    }
     BuildContext context;
     context.part = part.solid();
-    return part.formerNames().read(kept, context);
+    return names.read(kept, context);
 }
 
 std::optional<FormerNames::Read> readFormerName(const ComponentInstance& component,
@@ -203,8 +301,8 @@ std::optional<FormerNames::Read> readFormerName(const AssemblyDocument& assembly
         if (read && read->lost == nullptr) read->name = prefix + read->name;
         return read;
     }
-    return FormerNames::Read{kept.name,
-                             nullptr};  // of no component it has: found, or not, as it is
+    // Of no component it has: found, or not, as it is.
+    return FormerNames::Read{kept.name, nullptr};
 }
 
 NamesRead readNames(const Feature& feature, const std::string& owner, const NameReader& read,
@@ -214,14 +312,18 @@ NamesRead readNames(const Feature& feature, const std::string& owner, const Name
     const std::vector<StoredReference> references = feature.storedReferences();
     std::set<std::pair<std::string, std::string>> kept;  // what each is to it, and its name
     for (std::size_t r = 0; r < references.size(); ++r) {
-        const StoredReference& reference = references[r];
+        StoredReference reference = references[r];
         if (reference.name.empty()) continue;
+        reference.given = feature.namesGiven();
         FormerNames::Read now = read(reference);
         if (now.lost != nullptr) {
             notCarried.push_back(
                 referenceNotCarried(owner, reference.name, reference.what, now.lost));
         } else if (!kept.emplace(reference.what, now.name).second && now.name != reference.name) {
             now.name.clear();  // one now with another of the list
+        } else if (now.allRound) {
+            notCarried.push_back(owner + ": " + reference.what + " is all of " + now.name +
+                                 " now, one chord of it before");
         }
         if (now.name != reference.name) names.references.emplace(r, std::move(now.name));
     }
@@ -232,8 +334,9 @@ NamesRead readNames(const Sketch& sketch, const std::string& owner, bool used,
                     const NameReader& read, std::vector<std::string>& notCarried) {
     NamesRead names;
     names.sketch = sketch.id();
-    const auto nowOf = [&](const StoredReference& kept) -> std::optional<std::string> {
+    const auto nowOf = [&](StoredReference kept) -> std::optional<std::string> {
         if (kept.name.empty()) return std::nullopt;
+        kept.given = sketch.namesGiven();
         FormerNames::Read now = read(kept);
         if (now.lost != nullptr) {
             notCarried.push_back(referenceNotCarried(owner, kept.name, kept.what, now.lost));
@@ -260,7 +363,7 @@ void NamesRead::applyTo(Feature& to) const {
     for (auto it = references.rbegin(); it != references.rend(); ++it) {
         to.setStoredReference(it->first, it->second);
     }
-    to.setFormerNames(false);
+    to.setNamesGiven(NameAge::Now);
 }
 
 void NamesRead::applyTo(Sketch& to) const {
@@ -271,7 +374,7 @@ void NamesRead::applyTo(Sketch& to) const {
         const auto found = edges.find(entity->id());
         if (found != edges.end()) entity->setSourceEdge(found->second);
     }
-    to.setFormerNames(false);
+    to.setNamesGiven(NameAge::Now);
 }
 
 std::string ownerName(const FeatureTree& tree, std::size_t index) {

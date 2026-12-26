@@ -844,6 +844,57 @@ TEST(NurbsSurfaceTest, AClosedSurfaceKnowsItsSeam) {
     EXPECT_FALSE(plane.closedV());
 }
 
+// Ends that meet but for some last digits: moved to where a place is rounded to more than that,
+// each its own way, and back, they are one line of points still, and a turn past the end is the
+// same place.
+TEST(NurbsSurfaceTest, AClosedSurfaceStaysClosedWhereItIsMoved) {
+    const auto movedBy = [](const NurbsSurface& s, const Vec3& by) {
+        auto points = s.controlPoints();
+        for (auto& row : points) {
+            for (Vec3& p : row) p = p + by;
+        }
+        return NurbsSurface(std::move(points), s.weights(), s.knotsU(), s.knotsV(), s.degreeU(),
+                            s.degreeV());
+    };
+    for (const bool alongV : {false, true}) {
+        const auto torus = NurbsSurface::makeTorus(Vec3(0.123, 0.456, 0.789),
+                                                   Vec3(1, 2, 3).normalized(), 1.3, 0.7);
+        auto points = torus.controlPoints();
+        int k = 0;
+        if (alongV) {
+            for (auto& row : points) row.back().x += (++k % 2 == 0 ? 1.5e-12 : -1.5e-12);
+        } else {
+            for (Vec3& p : points.back()) p.y += (++k % 2 == 0 ? 1.5e-12 : -1.5e-12);
+        }
+        const NurbsSurface rounded(std::move(points), torus.weights(), torus.knotsU(),
+                                   torus.knotsV(), torus.degreeU(), torus.degreeV());
+        const auto expectClosed = [](const NurbsSurface& s) {
+            EXPECT_TRUE(s.closedU());
+            EXPECT_TRUE(s.closedV());
+            const double u = 0.3 * (s.uMax() - s.uMin());
+            const double v = 0.2 * (s.vMax() - s.vMin());
+            EXPECT_LT((s.evaluate(s.uMin() - u, v) - s.evaluate(s.uMax() - u, v)).length(), 1e-9);
+            EXPECT_LT((s.evaluate(u, s.vMin() - v) - s.evaluate(u, s.vMax() - v)).length(), 1e-9);
+        };
+        expectClosed(rounded);
+        for (int place = 0; place < 40; ++place) {
+            SCOPED_TRACE(place);
+            const Vec3 away(61234.567 + 0.0137 * place, -43210.987 + 0.0291 * place, 27001.123);
+            const NurbsSurface there = movedBy(rounded, away);
+            expectClosed(there);
+            expectClosed(movedBy(there, away * -1.0));
+        }
+    }
+    // Two ends that do not meet are not taken to, there either.
+    auto open = NurbsSurface::makeTorus(Vec3(), Vec3(0, 0, 1), 1.3, 0.7);
+    auto points = open.controlPoints();
+    for (Vec3& p : points.back()) p.z += 1e-6;
+    const NurbsSurface apart(std::move(points), open.weights(), open.knotsU(), open.knotsV(),
+                             open.degreeU(), open.degreeV());
+    EXPECT_FALSE(apart.closedU());
+    EXPECT_FALSE(movedBy(apart, Vec3(61234.567, -43210.987, 27001.123)).closedU());
+}
+
 // A closed surface cut to close elsewhere: the same surface, its
 // parameters starting where it now closes, a period round; where it closed,
 // now inside it. Not closed that way: nothing to cut.

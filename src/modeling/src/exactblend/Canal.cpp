@@ -29,6 +29,8 @@ using math::Vec3;
 
 namespace {
 
+/// The work of one place along a fit, in the unit of workSoFar().
+constexpr std::size_t kWorkPerSlice = 8;
 /// How far a fit stands off at most what it is of, as a part of the tolerance: a blend is to keep a
 /// twentieth of it from both its faces, whoever measures.
 constexpr double kShare = 0.02;
@@ -620,6 +622,7 @@ private:
     }
 
     std::optional<Node> nodeOf(double t, const Even& even) const {
+        tally(kWorkPerSlice);
         const std::optional<Slice> slice = m_round ? roundAt(t, even, 1.0) : flatAt(t, even, 1.0);
         return slice ? std::optional<Node>(Node{t, even, *slice}) : std::nullopt;
     }
@@ -936,6 +939,7 @@ private:
 
     std::optional<Slice> sliceAt(const Node& a, const Node& b, double t,
                                  const std::array<Vec2, 2>& near) const {
+        tally(kWorkPerSlice);
         const Cut cut = cutAt(a, b, t);
         Even from = a.even;
         for (const std::size_t i : {0u, 1u}) from.foot[i].uv = near[i];

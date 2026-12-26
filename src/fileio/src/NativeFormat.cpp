@@ -115,7 +115,33 @@ static std::string dumpJson(const json& root, int indent) {
 /// has the names of that. A name still from before, which no build has got to yet, says so:
 /// "formerNames" on a feature or a sketch, "formerName" on a mate's side. A part of 32 or older is
 /// migrated when it is read. An older build would take one piece for another, or find none.
-static constexpr int kFormatVersion = 33;
+/// 34: a part's fillets and chamfers are exact (stage 6), and what follows them: a fillet goes
+/// round all the edges that run smoothly on from those chosen, and the names a file keeps are of
+/// that. One still from before says of which format it is: "formerNames" and "formerName" are 32
+/// (`true` in format 33) or 33. A part of 33 or older is migrated when it is read, and keeps from
+/// then on what it was made of at that time ("formerFeatures"), by which such names are read. An
+/// older build would cut the blends from facets, and round only the edges chosen.
+static constexpr int kFormatVersion = kLastFormatBlendedInFacets + 1;
+
+/// How a file says @p age of the names it keeps, one from before.
+static int nameAgeToJson(doc::NameAge age) {
+    return age == doc::NameAge::BeforeBooleans ? kLastFormatCutInFacets
+                                               : kLastFormatBlendedInFacets;
+}
+
+/// What @p obj says at @p key of the names it keeps; Now where it says nothing.
+static doc::NameAge nameAgeFromJson(const json& obj, const char* key) {
+    const auto said = obj.find(key);
+    if (said == obj.end()) return doc::NameAge::Now;
+    if (said->is_boolean()) {
+        return said->get<bool>() ? doc::NameAge::BeforeBooleans : doc::NameAge::Now;
+    }
+    if (!said->is_number_unsigned()) return doc::NameAge::Now;
+    const auto format = said->get<std::uint64_t>();
+    return format > static_cast<std::uint64_t>(kLastFormatBlendedInFacets)
+               ? doc::NameAge::Now
+               : nameAgeOf(static_cast<int>(format));
+}
 
 /// A sketch's plane: its origin, normal and x axis.
 static json planeToJson(const draft::SketchPlane& plane) {
@@ -209,12 +235,6 @@ static long long intField(const json& obj, const char* key, long long fallback, 
 static uint64_t idFrom(const json& j) {
     if (j.is_number_unsigned()) return j.get<uint64_t>();
     throw std::out_of_range("an id is not a whole number");
-}
-
-/// Whether @p obj says `key` is true; anything but a true is no.
-static bool boolField(const json& obj, const char* key) {
-    const auto it = obj.find(key);
-    return it != obj.end() && it->is_boolean() && it->get<bool>();
 }
 
 /// An id field, read as idFrom reads one; @p fallback when it is absent.
@@ -805,7 +825,7 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
         skObj["plane"] = planeToJson(sketch->drawnPlane());
         if (!sketch->face().empty()) skObj["face"] = sketch->face();
         if (const auto& placed = sketch->placed()) skObj["placed"] = planeToJson(*placed);
-        if (sketch->formerNames()) skObj["formerNames"] = true;
+        if (sketch->formerNames()) skObj["formerNames"] = nameAgeToJson(sketch->namesGiven());
 
         json skEntities = json::array();
         for (const auto& entity : sketch->entities()) {
@@ -1018,7 +1038,7 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
         }
         // Phase 104. ("suppressed" is taken: a pattern's skipped instances.)
         if (feat->isSuppressed()) fObj["featureSuppressed"] = true;
-        if (feat->formerNames()) fObj["formerNames"] = true;
+        if (feat->formerNames()) fObj["formerNames"] = nameAgeToJson(feat->namesGiven());
         // Phase 106. Absent: positional names, as every file before it.
         if (feat->naming() != model::NamingScheme::Positional) {
             fObj["naming"] = static_cast<int>(feat->naming());
@@ -1037,6 +1057,16 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
         featureTreeArray.push_back(fObj);
     }
     root["featureTree"] = featureTreeArray;
+    // What it was made of when it was read from an older file (FeatureTree::formerFeatures).
+    if (!doc.featureTree().formerFeatures().empty()) {
+        json former = json::array();
+        for (const doc::FormerFeature& feature : doc.featureTree().formerFeatures()) {
+            json was = {{"id", feature.id}};
+            if (!feature.stood) was["suppressed"] = true;
+            former.push_back(std::move(was));
+        }
+        root["formerFeatures"] = std::move(former);
+    }
     // Where the part is rolled back to, if it is (Phase 133; before, a save
     // rolled it forward).
     if (doc.featureTree().rollbackIndex() >= 0) {
@@ -1515,7 +1545,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                     sketch->setFace(skObj.at("face").get<std::string>());
                 }
                 if (skObj.contains("placed")) sketch->setPlaced(planeFromJson(skObj.at("placed")));
-                sketch->setFormerNames(boolField(skObj, "formerNames"));
+                sketch->setNamesGiven(nameAgeFromJson(skObj, "formerNames"));
                 if (skObj.contains("id")) {
                     sketch->setId(idFrom(skObj.at("id")));
                 }
@@ -1596,7 +1626,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                     if (feature->createsNewBody()) feature->setOperation(operation);
                     feature->setSuppressed(suppressed);
                     feature->setNaming(naming);
-                    feature->setFormerNames(boolField(fObj, "formerNames"));
+                    feature->setNamesGiven(nameAgeFromJson(fObj, "formerNames"));
                     // Phase 155. What is not text is left out: the value
                     // beside it stands.
                     if (const auto expressions = fObj.find("expressions");
@@ -2095,6 +2125,21 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
         }
     }
 
+    // What it was made of when it was read from an older file.
+    if (const auto was = root.find("formerFeatures"); was != root.end() && was->is_array()) {
+        std::vector<doc::FormerFeature> former;
+        for (const json& feature : *was) {
+            if (!feature.is_object()) continue;
+            const auto id = feature.find("id");
+            if (id == feature.end() || !id->is_string()) continue;
+            const auto suppressed = feature.find("suppressed");
+            const bool stood = suppressed == feature.end() || !suppressed->is_boolean() ||
+                               !suppressed->get<bool>();
+            former.push_back({id->get<std::string>(), stood});
+        }
+        doc.featureTree().setFormerFeatures(std::move(former));
+    }
+
     // The rollback point, if it is one of the features read.
     if (const auto rollback = root.find("rollbackIndex");
         rollback != root.end() && rollback->is_number_integer()) {
@@ -2116,9 +2161,10 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                                   }),
                    sketches.end());
 
-    // A part built from facets (format 31 or older), or whose Booleans were (32), is built exactly
-    // now: what that changes is said with what the read left out (spec: Migration).
-    if (fileVersion <= kLastFormatCutInFacets) {
+    // A part built from facets (format 31 or older), or whose Booleans (32) or blends (33) were, is
+    // built exactly now: what that changes is said with what the read left out (spec: Migration).
+    doc.setMigrated(false);  // read in place of one that was
+    if (fileVersion <= kLastFormatBlendedInFacets) {
         const ImportReport migrated = migrateToExact(doc, fileVersion);
         if (report != nullptr) {
             report->skipped.insert(report->skipped.end(), migrated.skipped.begin(),
@@ -2128,8 +2174,6 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
             report->converted.insert(report->converted.end(), migrated.converted.begin(),
                                      migrated.converted.end());
         }
-    } else {
-        doc.setMigrated(false);  // read in place of one that was
     }
 
     return true;
@@ -2289,7 +2333,7 @@ static json buildAssemblyRoot(const doc::AssemblyDocument& asmDoc, const std::st
             json obj = {{"componentId", ref.componentId}, {"faceTag", ref.faceId.tag()}};
             if (ref.kind == doc::ReferenceKind::Edge) obj["kind"] = "edge";
             if (ref.kind == doc::ReferenceKind::Datum) obj["kind"] = "datum";
-            if (ref.formerName) obj["formerName"] = true;
+            if (ref.named != doc::NameAge::Now) obj["formerName"] = nameAgeToJson(ref.named);
             return obj;
         };
         mObj["a"] = side(mate.a);
@@ -2445,7 +2489,7 @@ static bool loadAssemblyRoot(const json& root, doc::AssemblyDocument& asmDoc,
             if (*kind == "edge") ref.kind = doc::ReferenceKind::Edge;
             if (*kind == "datum") ref.kind = doc::ReferenceKind::Datum;
         }
-        ref.formerName = boolField(obj, "formerName");
+        ref.named = nameAgeFromJson(obj, "formerName");
         return ref;
     };
 
@@ -2587,13 +2631,17 @@ static bool loadAssemblyChecked(const json& root, doc::AssemblyDocument& asmDoc,
     try {
         if (loadAssemblyRoot(root, asmDoc, filePath, &noted)) {
             asmDoc.setLeftOut({noted.skipped.begin() + before, noted.skipped.end()});
-            // Its mates name faces and edges of parts whose Booleans were done on facets: read as
-            // the parts have them now when it is opened.
-            const bool before = fileVersion <= kLastFormatCutInFacets;
-            asmDoc.setMigrated(before);
+            // Its mates name faces and edges of parts whose Booleans or blends were done on facets:
+            // read as the parts have them now when it is opened.
+            const doc::NameAge age = nameAgeOf(fileVersion);
+            asmDoc.setMigrated(age != doc::NameAge::Now);
             for (doc::Mate& mate : asmDoc.mates()) {
                 for (doc::MateReference* side : {&mate.a, &mate.b}) {
-                    if (before) side->formerName = side->kind != doc::ReferenceKind::Datum;
+                    // One of format 33 may have some from before that itself.
+                    if (side->named == doc::NameAge::Now &&
+                        side->kind != doc::ReferenceKind::Datum) {
+                        side->named = age;
+                    }
                 }
             }
             return true;
@@ -2692,11 +2740,23 @@ std::shared_ptr<geo::MeshData> NativeFormat::loadPartMesh(const std::string& fil
 
     if (!root.contains("tessellationCache")) return nullptr;
     // The cache of a part of format 32 or older is of facets, or of what Booleans on facets made,
-    // not of the part this build makes of it: the part is built instead.
-    if (const auto version = root.find("version");
-        version == root.end() || !version->is_number_integer() ||
+    // and one of format 33 with a fillet or a chamfer has facets from there on: not of the part
+    // this build makes of it, which is built instead.
+    const auto version = root.find("version");
+    if (version == root.end() || !version->is_number_integer() ||
         version->get<long long>() <= kLastFormatCutInFacets) {
         return nullptr;
+    }
+    if (version->get<long long>() <= kLastFormatBlendedInFacets) {
+        const auto features = root.find("featureTree");
+        if (features != root.end() && features->is_array() &&
+            std::any_of(features->begin(), features->end(), [](const json& feature) {
+                const auto type = feature.is_object() ? feature.find("type") : feature.end();
+                return feature.is_object() && type != feature.end() &&
+                       (*type == "fillet" || *type == "chamfer");
+            })) {
+            return nullptr;
+        }
     }
 
     try {

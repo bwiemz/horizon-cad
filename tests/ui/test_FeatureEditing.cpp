@@ -18,6 +18,7 @@
 #include <QTreeWidget>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -28,6 +29,7 @@
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/UndoStack.h"
+#include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/fileio/NativeFormat.h"
@@ -383,4 +385,40 @@ TEST(FeatureEditingTest, MilestoneTwoAPlateWithAHoleFilletedUndoneSavedAndReopen
     ASSERT_TRUE(hz::io::NativeFormat::load(path, reopened, &error)) << error;
     ASSERT_TRUE(reopened.rebuildModel()) << reopened.lastBuildMessage();
     EXPECT_NEAR(partVolume(reopened), filleted, 1e-9) << "the same part, fillet and all";
+}
+
+TEST(FeatureEditingTest, AFilletSaysThatItGoesOnRoundSmoothCorners) {
+    // One edge of a slot's top is chosen, and the other three run smoothly on from it.
+    PartWindow w;
+    hz::doc::Document& doc = *w.activeDocument();
+    auto& d = doc.draftDocument();
+    d.clear();
+    const double quarter = std::numbers::pi / 2;
+    d.addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(0, 0), Vec2(12, 0)));
+    d.addEntity(std::make_shared<hz::draft::DraftArc>(Vec2(12, 4), 4.0, -quarter, quarter));
+    d.addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(12, 8), Vec2(0, 8)));
+    d.addEntity(std::make_shared<hz::draft::DraftArc>(Vec2(0, 4), 4.0, quarter, 3 * quarter));
+    extrude(w, 6.0, std::nullopt);
+    ASSERT_EQ(doc.featureTree().featureCount(), 1u);
+    EXPECT_EQ(Panel(w).status(0), QStringLiteral("OK"));
+
+    FormFiller filler(
+        QStringLiteral("Fillet"),
+        FormAnswers()
+            .number(QStringLiteral("size"), 1.0)
+            .check(QStringLiteral("edges"), {QStringLiteral("(0, 0, 6) – (12, 0, 6)"),
+                                             QStringLiteral("(12, 0, 6) – (0, 0, 6)")}));
+    action(w, "action_fillet-3d")->trigger();
+    ASSERT_TRUE(filler.seen());
+    ASSERT_EQ(doc.featureTree().featureCount(), 2u) << "the fillet was refused";
+    EXPECT_NE(doc.exactSolid(), nullptr);
+    EXPECT_EQ(Panel(w).status(0), QStringLiteral("OK"));
+    EXPECT_EQ(Panel(w).status(1), QStringLiteral("OK, edges added: 3"));
+    EXPECT_TRUE(Panel(w).tree->topLevelItem(1)->toolTip(1).contains(QStringLiteral("smoothly")));
+
+    // Of the part as it is: undone, there is nothing to say, and redone, the same again.
+    action(w, "action_undo")->trigger();
+    EXPECT_EQ(Panel(w).status(0), QStringLiteral("OK"));
+    action(w, "action_redo")->trigger();
+    EXPECT_EQ(Panel(w).status(1), QStringLiteral("OK, edges added: 3"));
 }

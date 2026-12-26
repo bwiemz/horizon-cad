@@ -21,17 +21,20 @@
 #include "ExactBlendResults.h"
 #include "ExactBooleanResults.h"
 #include "ExactShapes.h"
+#include "SplineSolids.h"
 #include "exactboolean/Work.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/geometry/Frame.h"
+#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
@@ -40,7 +43,9 @@ namespace {
 
 using namespace hz::blend_cases;
 using namespace hz::blend_cases::detail;
+using hz::boolean_cases::block;
 using hz::boolean_cases::measure;
+using hz::boolean_cases::pin;
 using hz::boolean_cases::renamed;
 using hz::math::Mat4;
 using hz::model::BooleanType;
@@ -402,7 +407,93 @@ TEST(ExactBlendMany, ASizeThatFitsIsSoughtInSoMuchWork) {
     }
     EXPECT_EQ(refused, 3);
     EXPECT_GT(most, 5'000'000u) << "none of them is a costly one";
-    EXPECT_LT(most, 20'000'000u);
+    EXPECT_LT(most, 30'000'000u);
+}
+
+// Pairs of faces that are looked at and found apart are soon done, and are not to use up what the
+// search may take: of a plate with 49 holes no rim was told what would fit, after a tenth of a
+// second. Places on B-splines are what takes the time: the rims of a bore through a waved wall took
+// 5 to 10 s to be refused.
+TEST(ExactBlendMany, TheSearchTakesAsLongWhateverThePartIsMadeOf) {
+    using hz::model::exact::workSoFar;
+    constexpr int kRow = 7;
+    SolidPtr plate = renamed(block({0, 0, 0}, {20.0 * kRow, 20.0 * kRow, 10}), "plate");
+    for (int i = 0; i < kRow * kRow; ++i) {
+        const Vec3 at(10 + 20 * (i % kRow), 10 + 20 * (i / kRow), -1);
+        const SolidPtr hole = renamed(pin(at, 5, 12), "hole" + std::to_string(i));
+        plate = one(plate, hole, BooleanType::Subtract);
+    }
+    std::vector<hz::model::exact::BlendEdge> rims;
+    for (const hz::topo::Edge& edge : plate->edges()) {
+        const bool isRound = edge.exactCurve->kind() == hz::geo::CurveKind::Circle;
+        if (isRound && edge.halfEdge->origin->point.z > 5) rims.push_back({edge.topoId, 5.5, {}});
+    }
+    ASSERT_EQ(rims.size(), static_cast<std::size_t>(kRow * kRow));
+    EXPECT_NEAR(fittingOf(expectRefused(hz::model::exact::fillet(*plate, rims, "round"))), 5.0,
+                0.05);
+
+    std::vector<Vec2> ring;
+    for (int i = 0; i < 16; ++i) {
+        const double out = i % 2 == 0 ? 24 : 30;
+        ring.push_back({out * std::cos(kPi * i / 8), out * std::sin(kPi * i / 8)});
+    }
+    SolidPtr waved = hz::spline_solids::smoothPrism(ring, 0, 20, "waved");
+    hz::model::nameEdgesLogically(*waved);
+    const auto along = hz::geo::Frame::fromAxis(Vec3(0, -50, 10), Vec3(0.1, 1, 0.05));
+    const SolidPtr bore = renamed(hz::model::exact::makeCylinder(along, 6, 100), "bore");
+    waved = one(waved, bore, BooleanType::Subtract);
+    rims.clear();
+    for (const hz::topo::Edge& edge : waved->edges()) {
+        if (edge.exactCurve->kind() == hz::geo::CurveKind::Intersection) {
+            rims.push_back({edge.topoId, 3.0, {}});
+        }
+    }
+    ASSERT_EQ(rims.size(), 2u);
+    const std::size_t before = workSoFar();
+    expectRefused(hz::model::exact::fillet(*waved, rims, "round"));
+    EXPECT_LT(workSoFar() - before, 30'000'000u);
+}
+
+/// The outline of a polygon of @p n sides, its corners @p out from its middle and rounded by
+/// @p round.
+Profile roundedPolygon(int n, double out, double round) {
+    const double half = kPi / n;
+    const auto corner = [&](int k) {
+        return Vec2(out * std::cos(2 * half * k), out * std::sin(2 * half * k));
+    };
+    Profile outline;
+    for (int k = 0; k < n; ++k) {
+        const Vec2 from = corner(k);
+        const Vec2 to = corner(k + 1);
+        const Vec2 cut = (to - from) * (round * std::tan(half) / (to - from).length());
+        outline.push_back(std::make_shared<hz::draft::DraftLine>(from + cut, to - cut));
+        const double middle = 2 * half * (k + 1);
+        outline.push_back(std::make_shared<hz::draft::DraftArc>(
+            to * (1 - round / std::cos(half) / out), round, middle - half, middle + half));
+    }
+    return outline;
+}
+
+// A rim over many spline faces, each going over smoothly into the next: the round of one only just
+// touches the wall of the next where they meet, and to find that as if they might cross failed for
+// some shapes ("a branch cannot be followed past").
+TEST(ExactBlendMany, ARimOverManySplineFaces) {
+    const int sides = 20;
+    const double out = 40;
+    const double round = 2;
+    const double radius = 0.25;
+    const double half = kPi / sides;
+    const SolidPtr many = asSplines(upright("plate", roundedPolygon(sides, out, round), 0, 6));
+    const Vec3 middle(out / 2 * (1 + std::cos(2 * half)), out / 2 * std::sin(2 * half), 6);
+    const SolidPtr after = expectOne(rounded(*many, {{middle, radius}}));
+    const double straight = 2 * sides * (out * std::sin(half) - round * std::tan(half));
+    const Sliver s = sliverOf(Blend::Fillet, radius);
+    const double off = straight * s.area + 2 * kPi * (round * s.area - s.moment);
+    EXPECT_NEAR(measure(*many).volume - measure(*after).volume, off, 1e-6 * off);
+    // As large as the round corners it goes over, and no more.
+    const SolidPtr part = asSplines(upright("plate", roundedPolygon(4, 10, 2), 0, 6));
+    const Vec3 on(5, 5, 6);
+    EXPECT_NEAR(fittingOf(expectRefused(rounded(*part, {{on, 2.5}}))), 2.0, 0.01);
 }
 
 // ---- Balls that would run into a bore

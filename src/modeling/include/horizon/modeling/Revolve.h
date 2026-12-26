@@ -100,13 +100,16 @@ public:
     /// tube on the arc's side of the axis where that reaches it (a NURBS surface of revolution
     /// where the arc comes to the axis so nearly along it that it is not known where). Where the
     /// profile meets the axis there is no edge: a face comes to a pole or an apex there, its loop
-    /// jumping along it in (u, v). Through a whole turn each curved face has a seam where the
-    /// profile lies, at u = 0 along the profile's side of the axis (where master's ring starts);
-    /// through part of one the profile caps it at each end, and the caps meet along the axis
-    /// where the profile ran along it. A hole in the profile is a cavity (a shell of its own)
-    /// through a whole turn, and an inner loop of each cap through part of one; each region is a
-    /// shell of its own. Nothing is a Boolean but where regions lie on both sides of the axis:
-    /// what those of one side make is joined to what the others make (exact::combine).
+    /// jumping along it in (u, v). An arc that touches the axis between its ends comes to a cusp
+    /// there on both sides, and is two faces, `/piece:0` and `/piece:1` of its name in the order
+    /// it runs; a circle that does is one, from cusp to cusp. Through a whole turn each curved
+    /// face has a seam where the profile lies, at u = 0 along the profile's side of the axis
+    /// (where master's ring starts); through part of one the profile caps it at each end, and the
+    /// caps meet along the axis where the profile ran along it. A hole in the profile is a cavity
+    /// (a shell of its own) through a whole turn, and an inner loop of each cap through part of
+    /// one; each region is a shell of its own. Nothing is a Boolean but where regions lie on both
+    /// sides of the axis: what those of one side make is joined to what the others make
+    /// (exact::combine).
     ///
     /// Its faces have master's Stable logical names: `<featureID>/revolved:<entity>`
     /// (ProfileValidationResult's edgeSources), `<featureID>/cap_start` and `/cap_end`, a hole's
@@ -121,7 +124,7 @@ public:
     /// @return nullptr, with @p reason, where master refuses the profile, the angle or the axis
     ///         (in master's words, as Revolve::execute gives them), or with "could not be built
     ///         exactly: <why>" where only the exact construction cannot build it (an arc that
-    ///         reaches the axis between its ends, a horn's cusp).
+    ///         touches the axis a hair from its end on it).
     static std::unique_ptr<topo::Solid> exact(
         const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
         const draft::SketchPlane& plane, const math::Vec3& axisPoint,

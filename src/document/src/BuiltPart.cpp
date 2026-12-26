@@ -336,7 +336,9 @@ std::vector<std::unique_ptr<topo::Solid>> BuiltPart::takeBodies() {
     return all;
 }
 
-void BuiltPart::become(std::unique_ptr<topo::Solid> faceted) {
+void BuiltPart::become(std::unique_ptr<topo::Solid> faceted, bool combined) {
+    // A Boolean on facets names what it makes as it did, but on those an exact blend has.
+    if (combined && m_met.blend) m_met.take({true, false, true});
     m_bodies.clear();
     m_clear = true;
     m_sources.clear();
@@ -401,7 +403,7 @@ Applied BuiltPart::add(BodyOperation operation, const Feature& feature, FeatureO
     auto combined =
         combineFacets(operation, std::move(part), std::move(tool), reason, feature.naming());
     if (!combined) return Applied::Failed;
-    become(std::move(combined));
+    become(std::move(combined), operation != BodyOperation::NewBody);
     m_note = std::move(note);
     return Applied::Done;
 }
@@ -605,7 +607,7 @@ bool BuiltPart::combineExact(BodyOperation operation, Tool tool, std::string* re
         keepBeside(std::move(tool));
         return true;
     }
-    if (!m_renumbered) {
+    if (!m_met.boolean || (m_met.blend && !m_met.booleanAfterBlend)) {
         math::BoundingBox part;
         math::BoundingBox tools;
         for (const Body& body : m_bodies) part.expand(body.box);
@@ -614,8 +616,9 @@ bool BuiltPart::combineExact(BodyOperation operation, Tool tool, std::string* re
         both.expand(tools);
         const double near = Nearby::distanceIn(both);
         const math::Vec3 by(near, near, near);
-        m_renumbered = part.isValid() && tools.isValid() &&
-                       part.intersects({tools.min() - by, tools.max() + by});
+        const bool meets = part.isValid() && tools.isValid() &&
+                           part.intersects({tools.min() - by, tools.max() + by});
+        m_met.take({meets, false, meets && m_met.blend});
     }
     if (operation == BodyOperation::Join) return joinExact(std::move(tool), reason);
 
@@ -946,6 +949,61 @@ bool BuiltPart::combineBodies(model::BooleanType type, std::string* reason) {
     return true;
 }
 
+bool BuiltPart::blend(const Feature& feature, const std::vector<topo::TopologyID>& edges,
+                      const Blend& make, std::string* reason) {
+    // Those of each body, once each however many of the names are for it: a name is for the pieces
+    // that are left of its edge, whichever bodies they are of.
+    std::map<std::size_t, std::vector<topo::TopologyID>> chosen;
+    std::set<const topo::Edge*> seen;
+    for (const topo::TopologyID& name : edges) {
+        bool found = false;
+        for (std::size_t b = 0; b < m_bodies.size(); ++b) {
+            for (const topo::Edge* edge : model::findEdges(*m_bodies[b].exact, name.tag())) {
+                found = true;
+                if (seen.insert(edge).second) chosen[b].push_back(edge->topoId);
+            }
+        }
+        if (!found) {
+            if (reason) *reason = "the part has no edge " + name.tag();
+            return false;
+        }
+    }
+    if (chosen.empty()) {
+        if (reason) *reason = "no edge is chosen";
+        return false;
+    }
+    m_facets.reset();
+    m_plan.byFeature[feature.featureID()] = feature.facetResolution();
+    std::vector<std::string>& followed = m_followed[feature.featureID()];
+    std::map<std::size_t, std::vector<Body>> made;
+    for (const auto& [b, of] : chosen) {
+        model::exact::BlendResult result = make(*m_bodies[b].exact, of);
+        if (result.outcome != model::exact::BooleanOutcome::Made) {
+            if (reason) *reason = std::move(result.reason);
+            return false;
+        }
+        for (const topo::TopologyID& edge : result.followed) followed.push_back(edge.tag());
+        for (auto& body : result.bodies) {
+            const math::BoundingBox box = model::exact::boundsOf(*body);
+            made[b].push_back({std::move(body), box, std::nullopt, m_bodies[b].whole});
+        }
+    }
+    std::vector<Body> bodies;
+    for (std::size_t b = 0; b < m_bodies.size(); ++b) {
+        if (const auto found = made.find(b); found != made.end()) {
+            std::move(found->second.begin(), found->second.end(), std::back_inserter(bodies));
+        } else {
+            bodies.push_back(std::move(m_bodies[b]));
+        }
+    }
+    m_bodies.clear();
+    // An inner edge filled up may reach what stood in it.
+    keepBeside(std::move(bodies));
+    nameBodiesApart();
+    m_met.blend = true;
+    return true;
+}
+
 std::size_t BuiltPart::bodyCount() const {
     std::set<std::size_t> wholes;
     for (const Body& body : m_bodies) wholes.insert(body.whole);
@@ -968,7 +1026,8 @@ void BuiltPart::absorb(BuiltPart other) {
     keepBeside(std::move(other.m_bodies));
     std::move(other.m_sources.begin(), other.m_sources.end(), std::back_inserter(m_sources));
     m_plan.byFeature.merge(other.m_plan.byFeature);
-    m_renumbered = m_renumbered || other.m_renumbered;
+    m_followed.merge(other.m_followed);
+    m_met.take(other.m_met);
     nameBodiesApart();
 }
 

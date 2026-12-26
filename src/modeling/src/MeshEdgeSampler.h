@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
@@ -57,15 +58,62 @@ struct Spacing {
     double du = kInfinity;
     double dv = kInfinity;
     int flat = -1;  // for a surface bent one way, the parameter (0 u, 1 v) it is flat along
-    /// A torus's grid: each interior row's own u step (EdgeSampler::rowStep), bottom row first.
-    /// Empty for a grid of one u step.
+    /// The grid of a torus, or of a B-spline surface that narrows to a pole: each interior row's
+    /// own u step (EdgeSampler::rowStep), bottom row first. Empty for a grid of one u step. With
+    /// byColumns, each interior column's own v step.
     std::vector<double> rowSteps;
+    bool byColumns = false;
+    /// Where the rows are (or the columns, with byColumns), the box's ends first and last, if they
+    /// are not equally apart: nearer where the surface narrows to a point, or where its parameter
+    /// runs faster. Each is @c lineStep in w from the last.
+    std::vector<double> lines;
+    double lineStep = 0.0;
+    /// How far a chord on the face may sag where the surface bends least: the chord tolerance, or
+    /// less where even there one that sagged so far would turn by more than maxAngle.
+    double sag = 0.0;
+    /// Where, across the lines, the surface is next to nothing wide, beside where it is widest,
+    /// about a point it comes to: no normal is judged there, as in a pole's disc.
+    std::vector<std::pair<double, double>> thin;
     /// A cone's full-period band whose rows would stray (Ruling 7): rows dv apart from half a row
     /// in at each end, every other one half a step along u. Its straight edges along v are
     /// sampled at multiples of dv, between the rows.
     bool staggered = false;
     /// Which staggered rows are shifted: the odd ones, or with shiftFirst the even ones.
     bool shiftFirst = false;
+
+    /// (u, v) in w, and back.
+    Vec2 toW(const Vec2& p) const {
+        if (lines.empty()) return {p.x * su, p.y * sv};
+        return byColumns ? Vec2{lined(p.x) * lineStep, p.y * sv}
+                         : Vec2{p.x * su, lined(p.y) * lineStep};
+    }
+    Vec2 fromW(const Vec2& w) const {
+        if (lines.empty()) return {w.x / su, w.y / sv};
+        return byColumns ? Vec2{unlined(w.x / lineStep), w.y / sv}
+                         : Vec2{w.x / su, unlined(w.y / lineStep)};
+    }
+    /// How many lines up from the first @p at is, and back; past the ends as in the last space.
+    double lined(double at) const {
+        const auto after = std::upper_bound(lines.begin(), lines.end(), at) - lines.begin();
+        const std::size_t k =
+            std::clamp<std::size_t>(static_cast<std::size_t>(after), 1, lines.size() - 1) - 1;
+        return static_cast<double>(k) + (at - lines[k]) / (lines[k + 1] - lines[k]);
+    }
+    double unlined(double count) const {
+        const double last = static_cast<double>(lines.size() - 2);
+        const auto k = static_cast<std::size_t>(std::clamp(std::floor(count), 0.0, last));
+        return lines[k] + (count - static_cast<double>(k)) * (lines[k + 1] - lines[k]);
+    }
+    /// Whether the @p count places from @p p on are all in one stretch where the surface is next to
+    /// nothing wide (thin).
+    bool areThin(const Vec2* p, std::size_t count) const {
+        return std::any_of(thin.begin(), thin.end(), [&](const std::pair<double, double>& range) {
+            return std::all_of(p, p + count, [&](const Vec2& q) {
+                const double at = byColumns ? q.x : q.y;
+                return at >= range.first && at <= range.second;
+            });
+        });
+    }
 };
 
 /// Where a face's loop runs along a pole or an apex: the point the surface comes to there, and how
@@ -114,40 +162,16 @@ struct Plan {
     /// A cone's apex, with the chord tolerance for its disc, whether or not a loop comes there. One
     /// that passes beside it turns half round the cone in no length.
     std::optional<Pole> tip;
-    /// Why the face is not meshed, decided from its geometry before any triangle is made: a cusp
-    /// at one of its poles (comesToACusp). Empty for a face that is meshed.
-    std::string refusal;
 };
-
-/// The opening angle below which a pole whose surface opens out from it, wider further out (the
-/// way a horn torus's apple meets its axis), is a cusp the mesher does not mesh (Ruling 9). The
-/// probe found the read point (a ten-thousandth of the part) meshing such poles down to 25.8
-/// degrees and failing from 24.5 (each decade finer failing some 3 degrees wider): 30 degrees
-/// keeps about a decade and a half in hand, and refuses spindles from R/r 0.87 that still mesh. A
-/// pole whose surface opens at one angle (a cone's apex, typed or a B-spline's, at any angle tried
-/// down to 2 degrees) or closes in further out (a lemon's tip, down to 11) meshes, and is not
-/// refused.
-inline constexpr double kCuspAngle = 30.0 * math::kPi / 180.0;
-
-/// What a face with a cusp at a pole is refused with.
-inline constexpr const char* kCuspRefusal =
-    "the face comes to a cusp at a pole (its surface opens from the pole at under 30 degrees, "
-    "wider further out), which the read point does not mesh yet";
-
-/// Whether @p s comes to a cusp at the pole @p pole, which a loop of a face runs along from
-/// @p end to @p start in (u, v), the face lying on the side of the pole's line where @p before
-/// (the loop's point before @p end) and @p after (its point after @p start) lie: the surface
-/// opens from the pole at under kCuspAngle at a small distance in, and wider a little further in.
-/// Each opening angle is that of the circle through the surface's points at three longitudes
-/// across the run, at that distance in (a ring of a surface of revolution), seen from the pole.
-/// @p extent is the face's extent in (u, v), the distances in a thousandth and a hundredth of it.
-/// False where it cannot tell (the face on both sides of the line, a run too short to give a
-/// circle).
-bool comesToACusp(const geo::Surface& s, const Vec3& pole, const Vec2& end, const Vec2& start,
-                  const Vec2& before, const Vec2& after, const Vec2& extent);
 
 /// One segment of an edge's samples, by its index in the edge's own order.
 using Segment = std::pair<const Edge*, std::size_t>;
+
+/// A segment to be halved, and how many times over (each part again): 1 or more.
+struct Halving {
+    Segment segment;
+    int times = 1;
+};
 
 /// Samples every edge of a solid once, for both its faces, and plans every face's grid.
 class EdgeSampler {
@@ -159,9 +183,10 @@ public:
     /// MeshOptions::cancelled is set: the mesher then meshes nothing.
     void sampleEdges();
 
-    /// Halves the given segments of each edge, for both its faces, and suits the edge to them
-    /// again. The faces whose boundaries changed, in no particular order.
-    std::vector<const Face*> halveSegments(const std::vector<Segment>& segments);
+    /// Halves the given segments of each edge, for both its faces, as often as the most any asks
+    /// for, and suits the edge to them again. The faces whose boundaries changed, in no particular
+    /// order.
+    std::vector<const Face*> halveSegments(const std::vector<Halving>& halvings);
 
     /// @p e's samples; null for an edge that was not sampled.
     const EdgeSamples* samples(const Edge* e) const {
@@ -199,9 +224,18 @@ private:
 
     void planFace(const Face& f);
     double rowsAlong(const HalfEdge& h) const;
-    double rowStep(const geo::Surface& s, double u0, double u1, double v, double dv) const;
+    double rowStep(const geo::Surface& s, double u0, double u1, double v, double dv,
+                   bool byColumns) const;
+    void ownSteps(const geo::Surface& s, const Vec2& lo, const Vec2& hi, bool byColumns,
+                  Spacing& sp) const;
+    std::vector<double> gradedLines(const geo::Surface& s, const Vec2& lo, const Vec2& hi,
+                                    Spacing& sp) const;
+    void unevenLines(const geo::NurbsSurface& s, const Vec2& lo, const Vec2& hi, Spacing& sp) const;
+    static double rowRadius(const geo::Surface& s, const Vec2& lo, const Vec2& hi, bool byColumns,
+                            double at);
     bool turns(const geo::Surface& s, const Plan* plan, const Vec2& a, const Vec2& c,
                const Vec2& b) const;
+    static bool spansRows(const Plan* plan, const Vec2& a, const Vec2& b);
     void sampleEdge(const Edge& e, EdgeSamples& es);
     void suitEdge(const Edge& e, EdgeSamples& es);
     Spacing spacingOf(const geo::Surface& s, const Vec2& lo, const Vec2& hi, bool band) const;

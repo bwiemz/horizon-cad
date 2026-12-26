@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -15,6 +16,9 @@
 #include "Band.h"
 #include "Corner.h"
 #include "Web.h"
+#include "horizon/geometry/surfaces/NurbsSurface.h"
+#include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/geometry/surfaces/SurfaceRecognition.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBoolean.h"
@@ -53,10 +57,43 @@ enum class Meets {
     RunsOn  ///< each as if alone, until the others cut it
 };
 
+/// The plane, sphere, cylinder, cone or torus that @p spline runs along all over, to within @p far;
+/// or null.
+std::unique_ptr<geo::Surface> typed(const geo::NurbsSurface& spline, double far) {
+    std::unique_ptr<geo::Surface> kind = geo::recognize(spline, far);
+    if (kind == nullptr) return nullptr;
+    // Between two knots it is one polynomial over another: what is on such a surface at more places
+    // than its equation has roots there is on it throughout.
+    const auto places = [](const std::vector<double>& knots, const geo::Interval& range,
+                           int degree) {
+        std::vector<double> at = {range.min};
+        const int steps = 4 * degree;
+        for (std::size_t k = 1; k < knots.size(); ++k) {
+            const double from = std::max(knots[k - 1], range.min);
+            const double to = std::min(knots[k], range.max);
+            if (!(to > from)) continue;
+            for (int i = 1; i <= steps; ++i) at.push_back(from + (to - from) * i / steps);
+        }
+        return at;
+    };
+    const std::vector<double> across = places(spline.knotsV(), spline.vRange(), spline.degreeV());
+    for (const double u : places(spline.knotsU(), spline.uRange(), spline.degreeU())) {
+        for (const double v : across) {
+            const Vec3 at = spline.evaluate(u, v);
+            const Vec2 uv = kind->invert(at);
+            if (!(at.distanceTo(kind->evaluate(uv.x, uv.y)) <= far)) return nullptr;
+        }
+    }
+    return kind;
+}
+
 class Maker {
 public:
-    Maker(const Operand& part, const Naming& naming, const math::ModelTolerance& tolerance)
-        : m_making{part, naming.round, tolerance, 2.0 * part.bounds.diagonal()}, m_naming(naming) {}
+    Maker(const Operand& part, const Naming& naming, const math::ModelTolerance& tolerance,
+          Search& search)
+        : m_making{part, naming.round, tolerance, 2.0 * part.bounds.diagonal()},
+          m_naming(naming),
+          m_search(search) {}
 
     Tools of(const Group& group) const {
         Tools tools;
@@ -366,23 +403,36 @@ private:
         return alone;
     }
 
+    /// The kind of surface that @p surface is, as far as it goes: itself, or what a B-spline runs
+    /// along; one of no kind is itself.
+    const geo::Surface& kindOf(const geo::Surface& surface) const {
+        const auto* spline = dynamic_cast<const geo::NurbsSurface*>(&surface);
+        if (spline == nullptr) return surface;
+        const auto [at, isNew] = m_kinds.try_emplace(spline);
+        if (isNew) at->second = typed(*spline, kOffAPlane * m_making.tolerance.linear);
+        return at->second ? *at->second : surface;
+    }
+
     /// Whether a blend's band keeps to one side of @p surface, which it goes over into, wherever
     /// there is a face on that: both a ball and what is straight across do of a plane; and a ball
     /// that is rounder than those, as every one is that rolls on them, of a cylinder, a sphere and
     /// the one nappe of a cone.
     bool staysOff(const Band& band, const geo::Surface& surface) const {
-        switch (surface.kind()) {
+        const geo::Surface& kind = kindOf(surface);
+        switch (kind.kind()) {
             case geo::SurfaceKind::Plane:
                 return true;
             case geo::SurfaceKind::Cylinder:
             case geo::SurfaceKind::Sphere:
                 return band.rolled;
             case geo::SurfaceKind::Cone:
+                // A B-spline does not go past the apex.
                 return band.rolled &&
-                       1 == std::count_if(m_making.part.faces.begin(), m_making.part.faces.end(),
-                                          [&](const FaceDomain& each) {
-                                              return each.face->exactSurface.get() == &surface;
-                                          });
+                       (&kind != &surface ||
+                        1 == std::count_if(m_making.part.faces.begin(), m_making.part.faces.end(),
+                                           [&](const FaceDomain& each) {
+                                               return each.face->exactSurface.get() == &surface;
+                                           }));
             case geo::SurfaceKind::Torus:
             case geo::SurfaceKind::Nurbs:
                 return false;
@@ -393,7 +443,8 @@ private:
     /// Whether a blend's band is on one side of @p surface from end to end, though it may touch it:
     /// no ball of it reaches through that, and no straight line across it, whose two ends are on
     /// one side of a plane.
-    bool passes(const Band& band, const geo::Surface& surface) const {
+    bool passes(const Band& band, const geo::Surface& of) const {
+        const geo::Surface& surface = kindOf(of);
         const bool isPlane = surface.kind() == geo::SurfaceKind::Plane;
         if (surface.kind() == geo::SurfaceKind::Nurbs || (!band.rolled && !isPlane)) return false;
         if (!band.touches[0].curve || !band.touches[1].curve) return false;
@@ -505,7 +556,10 @@ private:
     std::optional<Sizes> atMost(const Wanted& wanted, const Sizes& own, UpTo upTo) const {
         const bool even = own[0] == own[1];
         const auto withLeft = [&](double left) { return Sizes{left, own[1] * (left / own[0])}; };
-        const auto fit = [&](double left) { return fits(wanted, own, withLeft(left), upTo); };
+        const auto fitsAt = [&](const Sizes& size, UpTo far) {
+            return m_search.of([&] { return fits(wanted, own, size, far); });
+        };
+        const auto fit = [&](double left) { return fitsAt(withLeft(left), upTo); };
         // One that leaves a face about as wide as can be told is no help: none is looked for there.
         const double least = 2.0 * kNarrow * m_making.tolerance.linear;
         double most = 0.0;
@@ -513,7 +567,7 @@ private:
         double over = own[0] * std::min(1.0, m_making.reach / std::max(own[0], own[1]));
         const bool all = upTo == UpTo::AllOfIt;
         for (int i = 0; i < (all ? kBodies : kHalvings) && over > least; ++i) {
-            if (over - most <= kFine * least) break;
+            if (over - most <= kFine * least || !m_search.mayGoOn()) break;
             const double middle = 0.5 * (most + over);
             (fit(middle) ? most : over) = middle;
         }
@@ -523,9 +577,11 @@ private:
         for (int i = 0; i < kTries; ++i) {
             // Said in few digits the proportion is another, which may not fit where that did.
             const Sizes size = {left, even ? left : shorter(withLeft(left)[1])};
-            if (fits(wanted, own, size, upTo)) {
+            // What was found so far, the whole blend of which is still to be tried.
+            if (!m_search.mayGoOn()) return size;
+            if (fitsAt(size, upTo)) {
                 // What its bands and corners allow may still run into itself.
-                if (upTo != UpTo::AllOfIt && !fits(wanted, own, size, UpTo::AllOfIt)) {
+                if (upTo != UpTo::AllOfIt && !fitsAt(size, UpTo::AllOfIt)) {
                     if (const auto less = atMost(wanted, own, UpTo::AllOfIt)) return less;
                 }
                 return size;
@@ -572,6 +628,9 @@ private:
 
     Making m_making;
     const Naming& m_naming;
+    Search& m_search;
+    /// What each B-spline that was asked about runs along; null where it is of no kind.
+    mutable std::map<const geo::NurbsSurface*, std::unique_ptr<geo::Surface>> m_kinds;
 };
 
 }  // namespace
@@ -587,8 +646,8 @@ std::string sizeSaid(const Sizes& size) {
 }
 
 Tools toolsOf(const Operand& part, const Group& group, const Naming& naming,
-              const math::ModelTolerance& tolerance) {
-    return Maker(part, naming, tolerance).of(group);
+              const math::ModelTolerance& tolerance, Search& search) {
+    return Maker(part, naming, tolerance, search).of(group);
 }
 
 }  // namespace hz::model::exact

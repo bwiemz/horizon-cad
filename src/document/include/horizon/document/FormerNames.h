@@ -20,10 +20,12 @@ class Document;
 class Sketch;
 struct ComponentInstance;
 
-/// Reads the names of faces and edges kept in files of before format 33 (stage 5), when Booleans
-/// were done on facets, as the parts built now have them: a feature's references, a sketch's, a
-/// mate's, a sheet's. No name is ever taken for another face or edge than it was given to: one that
-/// cannot be told is lost, and why is said.
+/// Reads the names of faces and edges kept in older files, when Booleans (format 32 and before) or
+/// fillets and chamfers (format 33 and before) were made on facets, as the parts built now have
+/// them: a feature's references, a sketch's, a mate's, a sheet's. No name is ever taken for another
+/// face or edge than it was given to: one that cannot be told is lost, and why is said.
+///
+/// Of a file of before format 33:
 ///
 /// - Where no Boolean has met the part, its names are as they were, but for the seams of a
 ///   primitive or a revolve not at the default fineness, which had a number of that fineness
@@ -38,34 +40,69 @@ struct ComponentInstance;
 ///   that very facet is there, which has its number (model::nameAsTheirFeatures). The lines a
 ///   Boolean on facets numbered (`/chord:<k>`, `/seam:<k>`), on every face of the part, near the
 ///   cut or not, are lost.
+///
+/// In one of format 33 only a Boolean after a fillet or a chamfer was done on facets, and only
+/// after one is its part read so. In either, where a fillet or a chamfer has met the part:
+///
+/// - The pieces of a face or an edge it did not cut are what they were; a facet of the blend, or
+///   one numbered on by an exact Boolean, and every chord and seam, is lost.
+/// - A corner's patch (`/blend/corner:<k>`) was numbered in no order, and its facets were its
+///   pieces. It is that patch where the blend has one, else lost.
+/// - What a blend made of a second body, and named for that (`<feature>/body:<k>/…`), it names as
+///   the first's.
+///
+/// A feature that stood when the names were given may be gone since, or suppressed, or moved after
+/// what keeps them (FeatureTree::goneSince). What it made is not to be told while it is, nor which
+/// piece a name says that no Boolean has cut now. And after a Boolean the pieces are numbered anew:
+/// it may have been done on facets then for a blend that is gone.
+///
+/// An edge that something is made all along (a blend's) was one chord of a curve where its name
+/// said so (`/chord:<k>`). It is all of the curve now, on which no chord ends; and that is said.
 class FormerNames {
 public:
-    /// Of a part no Boolean has met, with nothing round in it.
+    /// Of a part nothing has met that an older build did otherwise, with nothing round in it.
     FormerNames() = default;
-    /// Of a part made of @p features, which a Boolean has met where @p renumbered
-    /// (BuildResult::renumbered). Read while they are as they were built.
-    FormerNames(bool renumbered, std::vector<const Feature*> features)
-        : m_renumbered(renumbered), m_features(std::move(features)) {}
+    /// Of a part made of @p features, which @p met has met (BuildResult::met), but no longer of
+    /// @p gone. Read while they are as they were built.
+    FormerNames(const PartMet& met, std::vector<const Feature*> features,
+                std::vector<std::string> gone)
+        : m_met(met), m_features(std::move(features)), m_gone(std::move(gone)) {}
 
     struct Read {
         std::string name;            ///< what it is called now; empty where it is lost
         const char* lost = nullptr;  ///< why; null where it is not
+        bool allRound = false;       ///< all of an edge, one chord of which it was before
     };
     /// The name @p kept has, as @p part has it now. A whole face's or edge's is given as it is,
     /// whether the part has it or not: what keeps it says so when it looks for it. So is that of
-    /// the whole one of a piece, where any piece serves (StoredReference::anyPiece), and that of
-    /// the round face of a facet no longer there: any facet of it is on the one surface.
+    /// the whole one of a piece, where any piece serves (StoredReference::anyPiece), that of the
+    /// round face of a facet no longer there: any facet of it is on the one surface; and that of
+    /// the edge of a chord, for what goes all round one (StoredReference::allRound).
     Read read(const StoredReference& kept, const BuildContext& part) const;
+    /// Whether the pieces that a name given at @p age may say are numbered anew.
+    bool piecesAnew(NameAge age) const {
+        return m_met.piecesAnew(age) || (!m_gone.empty() && m_met.boolean);
+    }
+    /// Whether a feature is gone that stood when the names were given; and whether @p name is of
+    /// what one made.
+    bool hasGone() const { return !m_gone.empty(); }
+    bool isOfGone(const std::string& name) const;
 
 private:
     /// @p name with the seams in it by the names they have now.
     std::string withSeamsNow(const std::string& name) const;
+    /// @p name as a blend names what it makes now: whichever body of several it is on.
+    std::string withoutBody(const std::string& name) const;
+    /// Whether @p name is of what a blend made.
+    bool isOfBlend(const std::string& name) const;
 
-    bool m_renumbered = false;
+    PartMet m_met;
     std::vector<const Feature*> m_features;
+    std::vector<std::string> m_gone;
 };
 
-/// What @p kept names, of @p part as it was last built, or nothing while it has no solid.
+/// What @p kept names, of @p part as it was last built; or nothing while it has no solid, or that
+/// is not to be told for a feature that is not there now.
 std::optional<FormerNames::Read> readFormerName(const Document& part, const StoredReference& kept);
 /// What @p kept names, of the component's part, or, for a subassembly, of a part in it (`c<id>/…`,
 /// by AssemblyDocument::namePrefix); nothing while that is not resolved.

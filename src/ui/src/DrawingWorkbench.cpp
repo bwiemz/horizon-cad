@@ -368,7 +368,6 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::cutFor(const S
 std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
     io::DrawingDocumentSpec& spec, std::string* error) {
     const std::string& path = spec.partPath;
-    constexpr auto kEdge = doc::StoredReference::Kind::Edge;
     auto source = std::make_shared<Source>();
     source->files = {path};
     if (!isAssemblyPath(path)) {
@@ -377,8 +376,8 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         if (part == nullptr) return nullptr;
         // Its holes as the document drawn from has them: its tab's, or its file's.
         source->holes = io::DrawingDocumentIO::holesOf(*part);
-        io::DrawingDocumentIO::readFormerNames(spec, [part](const std::string& edge) {
-            return doc::readFormerName(*part, {kEdge, edge, {}});
+        io::DrawingDocumentIO::readFormerNames(spec, [part](const doc::StoredReference& edge) {
+            return doc::readFormerName(*part, edge);
         });
         // Its own copies: its tab may rebuild meanwhile.
         auto faceted = model::Pattern::transformed(*part->solid(), math::Mat4::identity());
@@ -423,8 +422,7 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
     };
     std::map<std::string, Placed> parts;
     // Of what each file's names are, for those the sheet has from before.
-    std::map<std::string, std::function<std::optional<doc::FormerNames::Read>(const std::string&)>>
-        names;
+    std::map<std::string, io::DrawingDocumentIO::FormerNameReader> names;
     const auto partOf = [&](const doc::ComponentInstance& c) -> const Placed& {
         const std::string file = resolved(c.partPath);
         const auto [known, first] = parts.try_emplace(file);
@@ -440,8 +438,8 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
                                                     {doc::DocumentManager::canonicalPath(path)}) &&
                 sub.assemblySolid) {
                 filesOf(*sub.resolvedAssembly, source->files);
-                names[file] = [within = sub.resolvedAssembly](const std::string& edge) {
-                    return doc::readFormerName(*within, {kEdge, edge, {}});
+                names[file] = [within = sub.resolvedAssembly](const doc::StoredReference& edge) {
+                    return doc::readFormerName(*within, edge);
                 };
                 placed.subassembly = std::move(sub);
             }
@@ -450,8 +448,8 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         read.push_back(std::make_unique<doc::Document>());
         const doc::Document* part = partDocument(file, *read.back(), nullptr);
         if (part != nullptr && part->solid() != nullptr) {
-            names[file] = [part](const std::string& edge) {
-                return doc::readFormerName(*part, {kEdge, edge, {}});
+            names[file] = [part](const doc::StoredReference& edge) {
+                return doc::readFormerName(*part, edge);
             };
             placed.part = part;
         }
@@ -477,17 +475,19 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         return nullptr;
     }
     io::DrawingDocumentIO::readFormerNames(
-        spec, [&](const std::string& edge) -> std::optional<doc::FormerNames::Read> {
+        spec, [&](const doc::StoredReference& edge) -> std::optional<doc::FormerNames::Read> {
             for (const doc::ComponentInstance& c : assembly->components()) {
                 const std::string prefix = doc::AssemblyDocument::namePrefix(c.id);
-                if (edge.compare(0, prefix.size(), prefix) != 0) continue;
+                if (edge.name.compare(0, prefix.size(), prefix) != 0) continue;
                 const auto of = names.find(resolved(c.partPath));
                 if (of == names.end()) return std::nullopt;
-                auto read = of->second(edge.substr(prefix.size()));
+                doc::StoredReference own = edge;
+                own.name = edge.name.substr(prefix.size());
+                auto read = of->second(own);
                 if (read && read->lost == nullptr) read->name = prefix + read->name;
                 return read;
             }
-            return doc::FormerNames::Read{edge, nullptr};  // of a component no longer placed
+            return doc::FormerNames::Read{edge.name, nullptr};  // of a component no longer placed
         });
 
     // Its bill of materials: the parts list, and a balloon on the first of

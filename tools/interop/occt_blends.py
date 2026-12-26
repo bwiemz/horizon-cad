@@ -81,6 +81,10 @@ BETWEEN = (
     "where the round of a corner leans, a side's bevel ends a little short of where the corner's "
     "starts, and a piece of its own lies between them here; OpenCASCADE runs one on to the other"
 )
+RING = (
+    "OpenCASCADE is off in the area of the torus: what its own edges on it enclose, by Green's "
+    "theorem, is what Horizon CAD measures"
+)
 KNOWN: dict[str, dict[str, str]] = {
     "BoxThreeAtACornerChamfer": {"theirs": PATCHED, "faces": PATCHED},
     "BoxAllTwelveChamfer": {"theirs": PATCHED, "faces": PATCHED},
@@ -103,8 +107,6 @@ KNOWN: dict[str, dict[str, str]] = {
     "RodRimChangingFillet": {"theirs": UNEVEN, "faces": ONE_FACE},
     "HoleRimChangingFillet": {"area": UNEVEN, "faces": ONE_FACE},
     "RodsAt60ChangingFillet": {"area": UNEVEN, "faces": ONE_FACE},
-    "OvalRimFillet": {"theirs": OVAL},
-    "OvalFootFillet": {"theirs": OVAL},
     "OvalRimChamfer": {"theirs": OVAL},
     "OvalFootChamfer": {"theirs": OVAL},
     "SlotRimFilletOfSplines": {"theirs": BENT},
@@ -114,10 +116,10 @@ KNOWN: dict[str, dict[str, str]] = {
     "DraftedFootFillet": {"area": LEANS},
     "DraftedRimChamfer": {"theirs": BETWEEN, "faces": BETWEEN},
     "DraftedFootChamfer": {"faces": BETWEEN},
-    "random-3131": {
-        "result": "OpenCASCADE is off in the area of the torus: what its own edges on it enclose, "
-        "by Green's theorem, is what Horizon CAD measures"
-    },
+    "random-1182": {"result": RING},
+    "grid-2131": {"result": RING},
+    "random-2953": {"result": RING},
+    "random-3131": {"result": RING},
 }
 # The random ones' names. One of those in KNOWN is looked for only where the run has it.
 RANDOM = ("random-", "grid-")

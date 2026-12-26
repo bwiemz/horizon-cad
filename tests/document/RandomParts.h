@@ -1,10 +1,10 @@
 #pragma once
 
 // Random parts, as a user models them: a base, features that join it, cut it or keep what they
-// share with it, holes, patterns, mirrors and combined bodies, and to finish a fillet, a chamfer
-// or a shell. Half of them stand on round numbers, so that faces are flush, edges meet edges and
-// walls are tangent, as a user's are; half stand anywhere. A part is known by its seed, and is the
-// same on every platform.
+// share with it, holes, patterns, mirrors and combined bodies, to finish a fillet, a chamfer or a
+// shell, and more features after that. Half of them stand on round numbers, so that faces are
+// flush, edges meet edges and walls are tangent, as a user's are; half stand anywhere. A part is
+// known by its seed, and is the same on every platform.
 //
 // What a fillet, a chamfer or a shell is of is chosen by where it is, not by a name, so that the
 // same part can be built by kernels that name its faces differently.
@@ -36,6 +36,7 @@
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/FacePlane.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
@@ -54,7 +55,7 @@ struct Step {
     /// The feature, for the part as it stands; null where it has nothing to work on (the edge to
     /// be filleted has been cut away).
     std::function<std::unique_ptr<Feature>(Document&)> make;
-    bool finishes = false;  ///< a fillet, a chamfer or a shell: what follows it is faceted
+    bool finishes = false;  ///< a fillet, a chamfer or a shell, of a size that may not fit
 };
 
 /// The faces, or the edges, of @p part's body that lie where @p where says all their corners do.
@@ -98,6 +99,8 @@ inline std::string faceLookingUpAt(const Document& part, double z) {
     }
     return names.empty() ? std::string() : *names.begin();
 }
+/// The edges of @p part where @p where holds at both ends, by the names a pick of them has: a
+/// curve's own, and none of its chords'. A line between two facets of one round face is none.
 inline std::vector<topo::TopologyID> edgesAt(const Document& part,
                                              const std::function<bool(const Vec3&)>& where) {
     std::vector<topo::TopologyID> out;
@@ -107,7 +110,11 @@ inline std::vector<topo::TopologyID> edgesAt(const Document& part,
         const topo::HalfEdge* he = edge.halfEdge;
         if (he == nullptr || he->twin == nullptr) continue;
         if (!where(he->origin->point) || !where(he->twin->origin->point)) continue;
-        if (seen.insert(edge.topoId.tag()).second) out.push_back(edge.topoId);
+        const std::string name = model::logicalEdge(edge.topoId.tag());
+        if (part.exactSolid() != nullptr && model::findEdges(*part.exactSolid(), name).empty()) {
+            continue;
+        }
+        if (seen.insert(name).second) out.push_back(topo::TopologyID::fromTag(name));
     }
     return out;
 }
@@ -124,6 +131,13 @@ public:
         if (chance(0.6)) {
             finish();
             if (chance(0.4)) finish();
+            // What a user adds to a part once it is rounded. Drawn last, so that the part of a seed
+            // is the same up to here. Not after a shell, which leaves a part in facets.
+            if (!m_shelled && chance(0.7)) {
+                const int more = whole(1, 4);
+                for (int k = 0; k < more; ++k) feature();
+                if (chance(0.4)) finish();
+            }
         }
         return std::move(m_steps);
     }
@@ -565,6 +579,7 @@ private:
                 true);
         } else {
             const bool open = chance(0.7);
+            m_shelled = true;
             add(
                 say("shell %g, %s", 0.5 * by, open ? "open on top" : "closed"),
                 [=](Document& part) -> std::unique_ptr<Feature> {
@@ -590,6 +605,7 @@ private:
     double m_width = 0.0, m_depth = 0.0, m_height = 0.0;  ///< the box round the base
     std::optional<Rim> m_rim;  ///< the last round thing that may have one on the top
     std::size_t m_copied = 0;  ///< the steps there were when the last copies were made
+    bool m_shelled = false;
     std::vector<Step> m_steps;
 };
 

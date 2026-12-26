@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDockWidget>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -48,6 +49,10 @@ public:
 
     /// Mark a feature row as failed with a red background and error tooltip.
     void markFailed(int featureIndex, const std::string& errorMessage);
+
+    /// Says of a fillet's or a chamfer's row that it goes on along @p edges more than were chosen:
+    /// they run smoothly on from them.
+    void markFollowed(int featureIndex, std::size_t edges);
 
     /// Clear all failure markings.
     void clearFailures();

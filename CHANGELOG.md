@@ -19,6 +19,36 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Fillets and chamfers are exact.** A rounded edge is a true cylinder, a
+  rounded rim a true ring, a rounded corner part of a ball, and where two
+  curved faces meet the rounding is fitted to a ten-millionth of a millimetre.
+  The part stays exact after it: a hole drilled through a fillet is round, and
+  the volume and the STEP file are of the true shape. What changes:
+  - A fillet or a chamfer goes on round smooth corners. Choose one side of a
+    slot's rim and all of it is rounded, or bevelled.
+  - It may end on a round wall, at any angle. That was refused for a while.
+  - One that does not fit says which edge is in the way, and the size that
+    would fit.
+  - Edges beside one another can have fillets of different sizes, but three
+    that meet in a corner cannot yet. That is refused, with the reason.
+- **Old parts with fillets are rebuilt exactly.** Their volumes can change a
+  little, as the facets go, and by more where a fillet on a rod with a flat or
+  a cut ball was wrong. What a fillet, a mate or a sketch was on is kept where
+  it is still there. A single flat of a rounding, or a line between two of
+  them, is not, and is listed when the file opens, and so is a fillet that now
+  goes on round a smooth corner. Files are saved as format 34, which earlier
+  versions refuse to open.
+- **STEP files say where each edge runs on its faces.** Other programs worked
+  that out for themselves, and could be up to 0.07 mm off on a ball or a ring.
+  Read by OpenCASCADE, such an edge is now within a hundred-thousandth of a
+  millimetre.
+- **Faces of splines stay whole far from the origin.** One that closes on
+  itself, as round a post whose outline is a closed spline, could come apart
+  when its part was moved or repeated tens of metres out, and the part was
+  wrong with nothing said.
+- **A part can be joined to a side that a hole just touches.** Where a bore or
+  a rounding ran up to a flat side and no farther, whatever was joined flush
+  to that side, or cut flush from it, was refused. So was a mirror about it.
 - **Apples and lemons are true torus faces.** Turn an arc whose circle
   crosses the axis, and the face is a torus, not a spline fitted to one. STEP
   files carry it as that, and OpenCASCADE reads its volume to a millionth. A
@@ -35,17 +65,16 @@ work, not "post-1.0".
   STEP gets a cylinder. A face cut by a hole stays one face, and the flush
   faces of two joined bodies become one. How many segments a feature has no
   longer changes the part, or how long a cut takes. When one of them cannot be
-  made, its feature says why. A fillet, chamfer, shell or draft still works on
-  flat facets, and so does what follows it.
+  made, its feature says why. A shell or a draft still works on flat facets,
+  and so does what follows it.
 - **Interference is found on the true shapes.** A pin as large as its hole
   now fits: before, the flats of one cut into the flats of the other, and
   every such fit was reported as a clash. Where two components do clash, the
   volume they share is exact, however small the overlap is. A motion study
   checks each step the same way, and a pair that cannot be checked is listed
-  with the reason. Components with a filleted, shelled or otherwise faceted
-  part are still checked on their facets, and so is what is checked against
-  one: a ball beside a filleted housing took most of a minute, and takes a
-  moment.
+  with the reason. Components with a shelled or otherwise faceted part are
+  still checked on their facets, and so is what is checked against one: a ball
+  beside a shelled housing took most of a minute, and takes a moment.
 - **Assemblies are drawn and exported from their exact parts.** A drawing of
   an assembly is as smooth as its scale needs, as a drawing of one part
   already was, and so are STL, 3MF and GLB files the AI assistant exports of
@@ -79,8 +108,8 @@ work, not "post-1.0".
   pieces for the second body, and the part lost it with nothing said. Now all
   of the first body's pieces stay, and a part of one body in pieces has
   nothing to combine. An older part that this changes says so when it opens.
-  This holds while the part is exact: after a fillet or a shell each piece
-  still counts as a body.
+  This holds while the part is exact: after a shell each piece still counts as
+  a body.
 - **Bosses, bores and pockets at the very edge.** One that just touches a side
   of its face or the rim of a round part, or leaves a wall thinner than its
   facets are deep, or of no thickness along a line, is now built, shown and
@@ -90,11 +119,6 @@ work, not "post-1.0".
 - **A shape pointed almost straight down goes down.** An extrusion, a hole or
   a primitive less than a ten-millionth off straight down, as an axis worked
   out from other numbers can be, was built upwards from its base.
-- **A fillet or chamfer that ends on a round wall at a slant is refused for
-  now.** Where an edge runs into the side of a round post other than square on,
-  it used to be built, ending on one of the post's flats. The post is one round
-  face now, and a fillet that ends on one comes with the next stage. Its
-  feature says so. Many fillets that failed before are built.
 - **A hole on a plate's diagonal is not filled in.** In a plate extruded with
   holes in its sketch, a hole whose corners line up with the plate's could be
   closed when the next feature read the plate, and the cut after it gave a
