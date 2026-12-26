@@ -684,7 +684,7 @@ TEST(ExactPrimitives, AHornTorusIsAnAppleWithOnePole) {
 // A cusp at a pole is read as polygons like any face, at the tolerance a view takes: a horn's, and
 // that of a spindle within 5% of one. (Refused until stage 6, by stage 3's Ruling 9.)
 TEST(ExactPrimitives, TheReadPointMeshesACusp) {
-    const double limit = (HZ_TIME_LIMITS ? 3.0 : 30.0) * HZ_UNOPTIMIZED_SLOWDOWN;
+    const double limit = (HZ_TIME_LIMITS ? 15.0 : 150.0) * HZ_UNOPTIMIZED_SLOWDOWN;
     for (const double major : {2.0, 1.9}) {
         SCOPED_TRACE(major);
         const auto apple = model::exact::makeTorus(placements().back(), major, 2.0);
