@@ -1,0 +1,1094 @@
+#include "Reface.h"
+
+#include <Eigen/Dense>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <optional>
+#include <set>
+#include <utility>
+
+#include "../exactboolean/Operand.h"
+#include "../exactboolean/Work.h"
+#include "Across.h"
+#include "Offset.h"
+#include "Through.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/IntersectionCurve.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
+#include "horizon/geometry/surfaces/NurbsSurface.h"
+
+namespace hz::model::exact {
+
+using math::Vec2;
+using math::Vec3;
+
+namespace {
+
+/// The steps in which a place is followed from where it was to where it is to be, and those of
+/// Newton's method in each.
+constexpr int kSteps = 8;
+constexpr int kNewton = 25;
+/// It is there when it is off by no more than this part of the tolerance, and on the way when it is
+/// by no more than this part of the way.
+constexpr double kThere = 1e-4;
+constexpr double kOnTheWay = 1e-3;
+/// The most times that what has no place is taken out and the rest looked at again.
+constexpr int kRounds = 24;
+/// The most faces round a corner that may come apart into several.
+constexpr std::size_t kMostRound = 7;
+/// How far a curve that is fitted stands off at most, as a part of the tolerance.
+constexpr double kShare = 0.02;
+/// How far past an edge its surfaces are looked at, as a part of it.
+constexpr double kPast = 0.1;
+
+std::size_t at(int i) {
+    return static_cast<std::size_t>(i);
+}
+
+/// A surface a place is to come to, and where on it that is.
+struct Bound {
+    const geo::Surface* surface = nullptr;
+    Vec2 near;
+};
+
+/// The place on all of @p bounds that @p from goes to when it is as far from each of them, less and
+/// less, as it is now; nothing where there is none.
+std::optional<Vec3> settled(Vec3 from, std::vector<Bound>& bounds, double close) {
+    const auto rows = static_cast<Eigen::Index>(bounds.size());
+    Eigen::VectorXd first(rows);
+    const auto standing = [&](const Vec3& p, Eigen::VectorXd& off, Eigen::MatrixXd& way) {
+        for (Eigen::Index i = 0; i < rows; ++i) {
+            Bound& bound = bounds[static_cast<std::size_t>(i)];
+            const Standing s = standingOf(*bound.surface, p, bound.near);
+            off(i) = s.off;
+            way.row(i) << s.way.x, s.way.y, s.way.z;
+        }
+    };
+    Eigen::MatrixXd way(rows, 3);
+    standing(from, first, way);
+    const double far = first.cwiseAbs().maxCoeff();
+    if (!std::isfinite(far)) return std::nullopt;
+    Vec3 p = from;
+    for (int step = 1; step <= kSteps; ++step) {
+        const bool isLast = step == kSteps;
+        const Eigen::VectorXd target = first * (1.0 - static_cast<double>(step) / kSteps);
+        const double enough = isLast ? kThere * close : std::max(kOnTheWay * far, kThere * close);
+        double least = 1e300;
+        bool isThere = false;
+        for (int i = 0; i < kNewton; ++i) {
+            Eigen::VectorXd off(rows);
+            standing(p, off, way);
+            const Eigen::VectorXd left = target - off;
+            const double most = left.cwiseAbs().maxCoeff();
+            if (!std::isfinite(most)) return std::nullopt;
+            isThere = most <= enough;
+            // On, as long as that brings it nearer: to rounding, at the end.
+            if (isThere && (!isLast || most >= 0.5 * least)) break;
+            least = std::min(least, most);
+            const Eigen::Vector3d move = way.completeOrthogonalDecomposition().solve(left);
+            p = p + Vec3(move.x(), move.y(), move.z());
+        }
+        if (!isThere) return std::nullopt;
+    }
+    return p;
+}
+
+/// Where the parameter @p t of a closed curve is nearest @p near, whole @p period s away.
+double nearestTurn(double t, double near, double period) {
+    return period > 0.0 ? t + period * std::round((near - t) / period) : t;
+}
+
+double periodOf(const geo::Curve3& curve) {
+    return curve.periodic() ? curve.range().max - curve.range().min : 0.0;
+}
+
+class Refacing {
+public:
+    Refacing(Net net, std::vector<NewFace> faces, const math::ModelTolerance& tolerance)
+        : m_net(std::move(net)), m_faces(std::move(faces)), m_tolerance(tolerance) {}
+
+    Refaced made() {
+        Refaced result;
+        result.problem = dropRoundings();
+        for (int round = 0; result.problem.empty(); ++round) {
+            if (round == kRounds)
+                result.problem = "it could not be told what is left of its inside";
+            if (!result.problem.empty()) break;
+            stopIfCancelled();
+            m_net.join();
+            result.problem = place();
+            if (!result.problem.empty()) break;
+            if (m_isApart) continue;
+            bool isAnyTurned = !m_turned.empty();
+            for (std::size_t f = 0; f < m_net.faces.size() && result.problem.empty(); ++f) {
+                const Passed passed = sidesOf(static_cast<int>(f));
+                isAnyTurned = isAnyTurned || passed == Passed::All;
+                if (passed == Passed::Some) {
+                    result.problem =
+                        "the sides of " + nameOf(static_cast<int>(f)) + " run into one another";
+                }
+            }
+            if (!result.problem.empty() || !isAnyTurned) break;
+            result.problem = dropTurned();
+        }
+        if (result.problem.empty()) result.body = body(result.problem);
+        return result;
+    }
+
+private:
+    Net m_net;
+    std::vector<NewFace> m_faces;
+    math::ModelTolerance m_tolerance;
+    std::vector<Vec3> m_corners;
+    std::vector<Stretch> m_along;
+    /// The edges that run the other way, or nowhere, now.
+    std::set<int> m_turned;
+    /// A corner was made several, and nothing is placed.
+    bool m_isApart = false;
+    /// Curves that others were joined from.
+    mutable std::vector<std::shared_ptr<const geo::IntersectionCurve>> m_kept;
+
+    const NewFace& face(int number) const { return m_faces[at(number)]; }
+    const std::string& nameOf(int number) const { return m_faces[at(number)].name; }
+    std::string between(const Net::Edge& edge) const {
+        return nameOf(edge.faces[0]) + " and " + nameOf(edge.faces[1]);
+    }
+
+    // ---- Faces that go
+
+    /// Takes out the faces with no surface: across them their edges are as good as points.
+    std::string dropRoundings() {
+        std::set<int> gone;
+        for (std::size_t f = 0; f < m_faces.size(); ++f) {
+            if (!m_faces[f].surface) gone.insert(static_cast<int>(f));
+        }
+        std::set<int> across;
+        for (std::size_t e = 0; e < m_net.edges.size(); ++e) {
+            const Net::Edge& edge = m_net.edges[e];
+            if (!edge.alive) continue;
+            const std::size_t count = gone.count(edge.faces[0]) + gone.count(edge.faces[1]);
+            // One that was put in lies along it.
+            const bool isAlong = edge.smooth || m_net.faces[at(edge.faces[0])].was == nullptr ||
+                                 m_net.faces[at(edge.faces[1])].was == nullptr;
+            if (count == 2 || (count == 1 && !isAlong)) across.insert(static_cast<int>(e));
+        }
+        return drop(gone, across);
+    }
+
+    /// Takes out the faces that are turned over.
+    std::string dropTurned() {
+        std::set<int> across = std::move(m_turned);
+        m_turned.clear();
+        // One that was put in is a point where both faces beside it go over into the open one.
+        for (auto it = across.begin(); it != across.end();) {
+            if (m_net.edges[at(*it)].isLink) {
+                m_net.collapse(*it);
+                it = across.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        std::set<int> gone;
+        for (std::size_t f = 0; f < m_net.faces.size(); ++f) {
+            if (m_net.faces[f].alive && isTurned(static_cast<int>(f), across)) {
+                gone.insert(static_cast<int>(f));
+            }
+        }
+        // One between two that stay goes to a corner, where what is at its ends meets instead.
+        for (const int e : across) {
+            const Net::Edge& edge = m_net.edges[at(e)];
+            if (gone.count(edge.faces[0]) + gone.count(edge.faces[1]) == 0 &&
+                (edge.smooth || edge.closes())) {
+                return "there is no place left between " + between(edge);
+            }
+        }
+        return drop(gone, across);
+    }
+
+    std::string drop(const std::set<int>& gone, const std::set<int>& across) {
+        for (const int f : gone) {
+            if (std::string why = passes(f, across); !why.empty()) return why;
+        }
+        // A loop that goes to a point is a hole that fills up, or all there was of its face.
+        std::set<int> all = gone;
+        for (std::size_t f = 0; f < m_net.faces.size(); ++f) {
+            const int face = static_cast<int>(f);
+            if (!m_net.faces[f].alive || gone.count(face) != 0) continue;
+            for (const std::vector<Net::Way>& loop : m_net.faces[f].loops) {
+                if (std::all_of(loop.begin(), loop.end(),
+                                [&](const auto& way) { return across.count(way.edge) != 0; }) &&
+                    isRound(face, loop)) {
+                    all.insert(face);
+                }
+            }
+        }
+        for (const int e : across) m_net.collapse(e);
+        for (const int f : all) {
+            if (std::string why = m_net.close(f); !why.empty()) {
+                return nameOf(f) + " has no place left: " + why;
+            }
+        }
+        bool isAny = false;
+        for (Net::Face& face : m_net.faces) {
+            isAny = isAny || face.alive;
+            face.loops.erase(std::remove_if(face.loops.begin(), face.loops.end(),
+                                            [](const auto& loop) { return loop.empty(); }),
+                             face.loops.end());
+        }
+        return isAny ? "" : "nothing is left of its inside";
+    }
+
+    /// Whether @p f is within @p loop, a small one, rather than round it.
+    bool isRound(int f, const std::vector<Net::Way>& loop) const {
+        std::vector<Vec3> places;
+        for (const Net::Way& way : loop) {
+            const std::vector<Net::Place>& along = m_net.edges[at(way.edge)].places;
+            for (std::size_t i = 0; i + 1 < along.size(); ++i) {
+                places.push_back(along[way.forward ? i : along.size() - 1 - i].at);
+            }
+        }
+        Vec3 middle;
+        for (const Vec3& p : places) middle = middle + p / static_cast<double>(places.size());
+        Vec3 area;
+        for (std::size_t i = 0; i < places.size(); ++i) {
+            area = area + (places[i] - middle).cross(places[(i + 1) % places.size()] - middle);
+        }
+        const topo::Face* was = m_net.faces[at(f)].was;
+        const geo::Surface& surface = was != nullptr ? *was->exactSurface : *face(f).surface;
+        const Vec2 uv = surface.invert(middle);
+        return surface.normal(uv.x, uv.y).dot(area) * (face(f).reversed ? -1.0 : 1.0) > 0.0;
+    }
+
+    /// Why @p f does not run from one of its sides to the other all along: an edge across it that
+    /// comes back to the side it leaves is something else's that runs into it. Empty where it does.
+    std::string passes(int f, const std::set<int>& across) const {
+        for (const std::vector<Net::Way>& loop : m_net.faces[at(f)].loops) {
+            const std::size_t count = loop.size();
+            const auto goes = [&](std::size_t i) {
+                return across.count(loop[i % count].edge) != 0;
+            };
+            for (std::size_t i = 0; i < count; ++i) {
+                if (goes(i) || !goes(i + 1)) continue;
+                std::size_t next = i + 1;
+                while (goes(next)) ++next;
+                if (next % count != i &&
+                    m_net.beyond(loop[i]) == m_net.beyond(loop[next % count])) {
+                    return nameOf(m_net.beyond(loop[i + 1 < count ? i + 1 : 0])) + " runs into " +
+                           nameOf(f) + ", which has no place left";
+                }
+            }
+        }
+        return {};
+    }
+
+    /// Whether @p f is turned over, @p across being the edges that are: all those between its two
+    /// sides, or, where it is a ring, each side past the other.
+    bool isTurned(int f, const std::set<int>& across) const {
+        const std::vector<std::vector<Net::Way>>& loops = m_net.faces[at(f)].loops;
+        if (loops.size() == 2) return sidesOf(f) == Passed::All;
+        if (loops.size() != 1) return false;
+        const std::vector<Net::Way>& loop = loops.front();
+        std::vector<int> beside;
+        std::size_t turned = 0;
+        for (const Net::Way& way : loop) {
+            if (across.count(way.edge) != 0) {
+                ++turned;
+                continue;
+            }
+            const int beyond = m_net.beyond(way);
+            if (beside.empty() || beside.back() != beyond) beside.push_back(beyond);
+        }
+        if (beside.size() > 1 && beside.front() == beside.back()) beside.pop_back();
+        return turned > 0 && (beside.empty() || (beside.size() == 2 && turned > 1));
+    }
+
+    /// Whether the two loops of a ring have gone past one another: nowhere, here and there, or all
+    /// along.
+    enum class Passed { None, Some, All };
+
+    /// That of @p f, None where it is no ring: whether from each place of the first the second is
+    /// on the other side than it was.
+    Passed sidesOf(int f) const {
+        const Net::Face& own = m_net.faces[at(f)];
+        // One that was put in had no width: it cannot have been the other way.
+        if (!own.alive || own.was == nullptr || own.loops.size() != 2 || own.loops[0].empty() ||
+            own.loops[1].empty()) {
+            return Passed::None;
+        }
+        std::size_t passed = 0;
+        std::size_t count = 0;
+        for (const Net::Way& from : own.loops[0]) {
+            for (const Net::Place& start : m_net.edges[at(from.edge)].places) {
+                const Vec3 is = nearestOn(from.edge, start.at);
+                Vec3 wasTo;
+                int beyond = 0;
+                double near = 1e300;
+                for (const Net::Way& way : own.loops[1]) {
+                    for (const Net::Place& place : m_net.edges[at(way.edge)].places) {
+                        if (place.at.distanceTo(start.at) >= near) continue;
+                        near = place.at.distanceTo(start.at);
+                        wasTo = place.at;
+                        beyond = way.edge;
+                    }
+                }
+                if (near <= m_tolerance.linear) continue;  // they touched there
+                ++count;
+                if ((wasTo - start.at).dot(nearestOn(beyond, is) - is) <= 0.0) ++passed;
+            }
+        }
+        return passed == 0 ? Passed::None : passed == count ? Passed::All : Passed::Some;
+    }
+
+    /// The place on the new course of @p e nearest @p p; its corner's where it has shrunk to that.
+    Vec3 nearestOn(int e, const Vec3& p) const {
+        const Stretch& along = m_along[at(e)];
+        if (along.curve == nullptr) return m_corners[at(m_net.edges[at(e)].from)];
+        return along.curve->evaluate(exact::nearestOn(*along.curve, std::min(along.from, along.to),
+                                                      std::max(along.from, along.to), p)
+                                         .t);
+    }
+
+    // ---- Places
+
+    /// The places of the corners and the courses of the edges, those that are turned in m_turned.
+    /// Why there are none, else empty.
+    std::string place() {
+        m_isApart = false;
+        m_corners.assign(m_net.corners.size(), {});
+        m_along.assign(m_net.edges.size(), {});
+        for (std::size_t e = 0; e < m_net.edges.size(); ++e) {
+            const Net::Edge& edge = m_net.edges[e];
+            if (!edge.alive || !edge.smooth) continue;
+            if (std::string why = moveAlong(edge, m_along[e]); !why.empty()) return why;
+        }
+        std::vector<std::vector<int>> there(m_net.corners.size());
+        for (std::size_t e = 0; e < m_net.edges.size(); ++e) {
+            const Net::Edge& edge = m_net.edges[e];
+            if (!edge.alive) continue;
+            there[at(edge.from)].push_back(static_cast<int>(e));
+            if (!edge.closes()) there[at(edge.to)].push_back(static_cast<int>(e));
+        }
+        for (std::size_t c = 0; c < there.size(); ++c) {
+            if (!m_net.corners[c].alive || there[c].empty()) continue;
+            if (std::string why = placeCorner(c, there[c]); !why.empty()) return why;
+        }
+        if (m_isApart) return {};
+        for (std::size_t e = 0; e < m_net.edges.size(); ++e) {
+            const Net::Edge& edge = m_net.edges[e];
+            if (!edge.alive) continue;
+            const bool isFree = edge.closes() && there[at(edge.from)].size() == 1;
+            if (std::string why = placeEdge(static_cast<int>(e), isFree); !why.empty()) return why;
+        }
+        return {};
+    }
+
+    Bound boundOf(int f, const Vec2& near, const Vec3& from) const {
+        const geo::Surface& surface = *face(f).surface;
+        const bool isKnown = m_net.faces[at(f)].was != nullptr;
+        return {&surface, isKnown ? near : surface.invert(from)};
+    }
+
+    /// The course of a smooth @p edge: each place of the old one moved along the normal.
+    std::string moveAlong(const Net::Edge& edge, Stretch& along) const {
+        if (edge.was.empty()) return between(edge) + " are not smooth";
+        const topo::HalfEdge& h = *edge.was.front();
+        const topo::Edge& old = *h.edge;
+        const bool own = old.halfEdge == &h;
+        const double from = own ? old.curveStart : old.curveEnd;
+        double to = own ? old.curveEnd : old.curveStart;
+        const geo::Curve3& curve = *old.exactCurve;
+        for (std::size_t i = 1; i < edge.was.size(); ++i) {  // all on one curve
+            const topo::Edge& next = *edge.was[i]->edge;
+            const double run = std::abs(next.curveEnd - next.curveStart);
+            to += to > from ? run : -run;
+        }
+        if (edge.was.size() > 1 && curve.kind() == geo::CurveKind::Line) {
+            to = curve.closestParameter(edge.places.back().at);
+        }
+        if (!face(edge.faces[0]).isMoved && !face(edge.faces[1]).isMoved) {
+            along = {old.exactCurve, from, to, old.tolerance,
+                     edge.was.size() == 1 ? &old : nullptr};
+            return {};
+        }
+        std::array<Bound, 2> bound = {
+            boundOf(edge.faces[0], edge.places.front().on[0], edge.places.front().at),
+            boundOf(edge.faces[1], edge.places.front().on[1], edge.places.front().at)};
+        double apart = 0.0;
+        const auto movedAt = [&](double t) {
+            const Vec3 p = curve.evaluate(t);
+            const auto nearest = std::min_element(
+                edge.places.begin(), edge.places.end(), [&](const auto& a, const auto& b) {
+                    return a.at.distanceTo(p) < b.at.distanceTo(p);
+                });
+            std::array<Vec3, 2> to2;
+            for (const std::size_t side : {0U, 1U}) {
+                bound[side].near = nearest->on[side];
+                const Standing s = standingOf(*bound[side].surface, p, bound[side].near);
+                to2[side] = p - s.way * s.off;
+            }
+            apart = std::max(apart, to2[0].distanceTo(to2[1]));
+            return (to2[0] + to2[1]) * 0.5;
+        };
+        const Vec3 start = movedAt(from);
+        const Vec3 end = movedAt(to);
+        const double close = kShare * m_tolerance.linear;
+        const auto isIt = [&](const geo::Curve3& made) {
+            for (int i = 0; i <= 4; ++i) {
+                const Vec3 p = movedAt(from + (to - from) * i / 4.0);
+                if (!(made.evaluate(made.closestParameter(p)).distanceTo(p) <= close)) return false;
+            }
+            return true;
+        };
+        std::shared_ptr<const geo::Curve3> made;
+        if (curve.kind() == geo::CurveKind::Line && end.distanceTo(start) > 0.0) {
+            // As long as the old one's parameters, so that they are the new one's too.
+            const auto& line = static_cast<const geo::LineCurve&>(curve);
+            const Vec3 way = (end - start) * (to > from ? 1.0 : -1.0);
+            made = std::make_shared<geo::LineCurve>(
+                start - way * (from / std::abs(to - from)), way / way.length(),
+                line.scale() * way.length() / (line.scale() * std::abs(to - from)));
+        } else if (curve.kind() == geo::CurveKind::Circle) {
+            const auto& circle = static_cast<const geo::CircleCurve&>(curve);
+            geo::Frame frame = circle.frame();
+            const Vec3 by = start - curve.evaluate(from);
+            const Vec3 out = (curve.evaluate(from) - frame.origin) / circle.radius();
+            const double radius = circle.radius() + by.dot(out);
+            frame.origin = frame.origin + frame.z * by.dot(frame.z);
+            if (!(radius > m_tolerance.linear)) {
+                return "there is no place left between " + between(edge);
+            }
+            made = std::make_shared<geo::CircleCurve>(frame, radius);
+        }
+        if (made && !isIt(*made)) made.reset();
+        if (!made) {
+            Course course{std::min(from, to), std::max(from, to), {}};
+            const geo::NurbsCurve* spline = nullptr;
+            if (curve.kind() == geo::CurveKind::Nurbs) {
+                spline = static_cast<const geo::NurbsCurve*>(&curve);
+            } else if (curve.kind() == geo::CurveKind::Intersection) {
+                spline = static_cast<const geo::IntersectionCurve&>(curve).fit().get();
+            }
+            if (spline != nullptr) {
+                for (const Bend& bend : courseOfKnots(spline->knots(), spline->degree(), 0).bends) {
+                    if (bend.at > course.from && bend.at < course.to) course.bends.push_back(bend);
+                }
+            }
+            made = curveThrough(movedAt, course, close);
+            if (!made) {
+                return "the edge between " + between(edge) +
+                       " could not be followed closely enough";
+            }
+        }
+        if (!(apart <= m_tolerance.linear)) return between(edge) + " are smooth no more";
+        along = {std::move(made), from, to, std::max(apart, close)};
+        return {};
+    }
+
+    /// Finds the place of the corner numbered @p c, which @p edges come to. Where there is no one
+    /// place it is made several corners, whose own are looked for next time.
+    std::string placeCorner(std::size_t c, const std::vector<int>& edges) {
+        const Net::Corner& corner = m_net.corners[c];
+        std::vector<int> faces;
+        for (const int e : edges) {
+            for (const int f : m_net.edges[at(e)].faces) {
+                if (std::find(faces.begin(), faces.end(), f) == faces.end()) faces.push_back(f);
+            }
+        }
+        if (std::none_of(faces.begin(), faces.end(), [&](int f) { return face(f).isMoved; }) &&
+            corner.on.size() >= faces.size() && !isMade(edges)) {
+            m_corners[c] = corner.was;
+            return {};
+        }
+        std::string problem;
+        const std::optional<Vec3> found = placeOf(corner, faces, edges, problem);
+        if (found) {
+            m_corners[c] = *found;
+            return {};
+        }
+        return comeApart(static_cast<int>(c)) ? "" : problem;
+    }
+
+    /// Where @p faces meet, by @p corner of the net; those of them that go over into one another
+    /// there do so along @p edges, among others. Nothing, and why, where they do not.
+    std::optional<Vec3> placeOf(const Net::Corner& corner, const std::vector<int>& faces,
+                                const std::vector<int>& edges, std::string& problem) const {
+        // Those that go over into one another are in one group.
+        std::map<int, int> group;
+        for (const int f : faces) group.emplace(f, f);
+        std::vector<int> smooth;
+        for (const int e : edges) {
+            const Net::Edge& edge = m_net.edges[at(e)];
+            if (!edge.smooth || group.count(edge.faces[0]) + group.count(edge.faces[1]) < 2) {
+                continue;
+            }
+            smooth.push_back(e);
+            const int from = group.at(edge.faces[0]);
+            const int to = group.at(edge.faces[1]);
+            for (auto& [f, g] : group) {
+                if (g == from) g = to;
+            }
+        }
+        std::set<int> groups;
+        for (const auto& [f, g] : group) groups.insert(g);
+        std::string where;
+        for (const int f : faces) {
+            where += (where.empty() ? "" : f == faces.back() ? " and " : ", ") + nameOf(f);
+        }
+        const auto boundTo = [&](int f) {
+            const auto known = corner.on.find(f);
+            return boundOf(f, known == corner.on.end() ? Vec2() : known->second, corner.was);
+        };
+        std::vector<Bound> bounds;
+        if (groups.size() < faces.size()) {
+            for (const int g : groups) bounds.push_back(boundTo(g));
+        } else {
+            for (const int f : faces) bounds.push_back(boundTo(f));
+        }
+        std::optional<Vec3> found = settled(corner.was, bounds, m_tolerance.linear);
+        if (found && !smooth.empty()) {  // on the courses of its smooth edges
+            const geo::Curve3& curve = *m_along[at(smooth.front())].curve;
+            if (groups.size() == 2) {
+                const int own = group.at(m_net.edges[at(smooth.front())].faces[0]);
+                const int other = *groups.begin() == own ? *groups.rbegin() : *groups.begin();
+                found = crossing(curve, *found, boundTo(other));
+            } else {
+                const Vec3 on = curve.evaluate(curve.closestParameter(*found));
+                if (on.distanceTo(*found) <= m_tolerance.linear) {
+                    found = on;
+                } else {
+                    found.reset();
+                }
+            }
+        }
+        if (!found) {
+            problem = "there is no place left where " + where + " meet";
+            return std::nullopt;
+        }
+        for (const int f : faces) {
+            Bound bound = boundTo(f);
+            if (!(std::abs(standingOf(*bound.surface, *found, bound.near).off) <=
+                  m_tolerance.linear)) {
+                problem = where + " do not meet at one point any more";
+                return std::nullopt;
+            }
+        }
+        return found;
+    }
+
+    /// Makes several corners of @p corner, each of three of its faces, such that the links between
+    /// them run as the borders of the faces do. False where there is no way to.
+    bool comeApart(int corner) {
+        const std::vector<Net::Way> ways = m_net.star(corner);
+        if (ways.size() < 4 || ways.size() > kMostRound) return false;
+        const int count = static_cast<int>(ways.size());
+        std::vector<int> edges;
+        std::vector<int> faces;
+        for (const Net::Way& way : ways) {
+            edges.push_back(way.edge);
+            faces.push_back(m_net.faceOf(way));
+        }
+        if (std::set<int>(faces.begin(), faces.end()).size() != faces.size()) return false;
+        std::map<std::array<int, 3>, std::optional<Vec3>> places;
+        const auto placeBy = [&](const std::array<int, 3>& t) -> const std::optional<Vec3>& {
+            const auto [found, isNew] = places.emplace(t, std::nullopt);
+            if (isNew) {
+                std::string problem;
+                found->second =
+                    placeOf(m_net.corners[at(corner)],
+                            {faces[at(t[0])], faces[at(t[1])], faces[at(t[2])]}, edges, problem);
+            }
+            return found->second;
+        };
+        for (const std::vector<std::array<int, 3>>& triangles : trianglesOf(0, count - 1)) {
+            std::vector<Vec3> at3;
+            for (const auto& t : triangles) {
+                const std::optional<Vec3>& place = placeBy(t);
+                if (!place) break;
+                at3.push_back(*place);
+            }
+            if (at3.size() != triangles.size() || !runsRound(ways, triangles, at3)) continue;
+            m_net.split(corner, ways, triangles);
+            m_isApart = true;
+            return true;
+        }
+        return false;
+    }
+
+    /// All the ways to divide the polygon of the corners from @p a to @p b into triangles.
+    static std::vector<std::vector<std::array<int, 3>>> trianglesOf(int a, int b) {
+        if (b - a < 2) return {{}};
+        std::vector<std::vector<std::array<int, 3>>> all;
+        for (int c = a + 1; c < b; ++c) {
+            for (const auto& before : trianglesOf(a, c)) {
+                for (const auto& after : trianglesOf(c, b)) {
+                    std::vector<std::array<int, 3>> one = before;
+                    one.push_back({a, c, b});
+                    one.insert(one.end(), after.begin(), after.end());
+                    all.push_back(std::move(one));
+                }
+            }
+        }
+        return all;
+    }
+
+    /// Which way @p way sets out, or, @p isLast, comes in.
+    Vec3 courseOf(const Net::Way& way, bool isLast) const {
+        const Net::Edge& edge = m_net.edges[at(way.edge)];
+        const bool atEnd = way.forward == isLast;
+        const std::size_t last = edge.places.size() - 1;
+        const Vec3 along = atEnd ? edge.places[last].at - edge.places[last - 1].at
+                                 : edge.places[1].at - edge.places[0].at;
+        return along * (way.forward ? 1.0 : -1.0);
+    }
+
+    /// Whether the border of each face of the corner with the star @p ways turns as far as it did
+    /// when the corner is made those of @p triangles, at @p places, and not once more round.
+    bool runsRound(const std::vector<Net::Way>& ways,
+                   const std::vector<std::array<int, 3>>& triangles,
+                   const std::vector<Vec3>& places) const {
+        const int count = static_cast<int>(ways.size());
+        for (int i = 0; i < count; ++i) {
+            // The triangles round it, from the side of the face before it to that of the next.
+            std::vector<Vec3> round;
+            int before = (i - 1 + count) % count;
+            const int next = (i + 1) % count;
+            std::vector<bool> isUsed(triangles.size(), false);
+            while (before != next) {
+                std::size_t t = 0;
+                for (; t < triangles.size(); ++t) {
+                    const auto& each = triangles[t];
+                    if (!isUsed[t] && std::count(each.begin(), each.end(), i) != 0 &&
+                        std::count(each.begin(), each.end(), before) != 0) {
+                        break;
+                    }
+                }
+                if (t == triangles.size()) return false;
+                isUsed[t] = true;
+                before = triangles[t][0] + triangles[t][1] + triangles[t][2] - i - before;
+                round.push_back(places[t]);
+            }
+            if (round.size() < 2) continue;
+            const NewFace& own = face(m_net.faceOf(ways[at(i)]));
+            const Vec2 uv = own.surface->invert(round.front());
+            const Vec3 normal = own.surface->normal(uv.x, uv.y) * (own.reversed ? -1.0 : 1.0);
+            const auto turn = [&](const Vec3& a, const Vec3& b) {
+                return std::atan2(a.cross(b).dot(normal), a.dot(b) - a.dot(normal) * b.dot(normal));
+            };
+            const Vec3 in = courseOf(ways[at((i - 1 + count) % count)].back(), true);
+            const Vec3 out = courseOf(ways[at(i)], false);
+            double all = 0.0;
+            Vec3 along = in;
+            for (std::size_t k = 1; k < round.size(); ++k) {
+                const Vec3 link = round[k] - round[k - 1];
+                if (!(link.length() > m_tolerance.linear)) continue;
+                all += turn(along, link);
+                along = link;
+            }
+            all += turn(along, out);
+            if (std::abs(all - turn(in, out)) > 1.0) return false;
+        }
+        return true;
+    }
+
+    /// Whether any of @p edges is in the place of a face that went.
+    bool isMade(const std::vector<int>& edges) const {
+        return std::any_of(edges.begin(), edges.end(),
+                           [&](int e) { return m_net.edges[at(e)].was.empty(); });
+    }
+
+    /// Where @p curve comes to @p bound, from its place nearest @p near.
+    std::optional<Vec3> crossing(const geo::Curve3& curve, const Vec3& near, Bound bound) const {
+        double t = curve.closestParameter(near);
+        const geo::Interval range = curve.range();
+        const bool isFree = curve.periodic();
+        for (int i = 0; i < kNewton; ++i) {
+            const geo::CurveDerivatives d = curve.derivatives(t);
+            const Standing s = standingOf(*bound.surface, d.point, bound.near);
+            const double slope = d.d1.dot(s.way);
+            if (std::abs(s.off) <= kThere * m_tolerance.linear) return d.point;
+            if (!(std::abs(slope) > 0.0)) return std::nullopt;
+            const double next = t - s.off / slope;
+            t = isFree ? next : std::clamp(next, range.min, range.max);
+        }
+        return std::nullopt;
+    }
+
+    // ---- Edges
+
+    std::string placeEdge(int e, bool isFree) {
+        const Net::Edge& edge = m_net.edges[at(e)];
+        Stretch& along = m_along[at(e)];
+        const Vec3& start = m_corners[at(edge.from)];
+        const Vec3& end = m_corners[at(edge.to)];
+        if (edge.smooth) {
+            if (isFree) {
+                m_corners[at(edge.from)] = along.start();
+                return {};
+            }
+            const double period = periodOf(*along.curve);
+            const double from =
+                nearestTurn(along.curve->closestParameter(start), along.from, period);
+            const double to = nearestTurn(along.curve->closestParameter(end), along.to, period);
+            return set(e, along, from, to, along.to > along.from);
+        }
+        const bool isKept = !face(edge.faces[0]).isMoved && !face(edge.faces[1]).isMoved;
+        if (isKept && edge.was.size() == 1) {
+            const topo::HalfEdge& h = *edge.was.front();
+            const topo::Edge& old = *h.edge;
+            const bool own = old.halfEdge == &h;
+            along = {old.exactCurve, own ? old.curveStart : old.curveEnd,
+                     own ? old.curveEnd : old.curveStart, old.tolerance, &old};
+            if (isFree) {
+                m_corners[at(edge.from)] = along.start();
+                return {};
+            }
+            const auto moved = [&](double t, const Vec3& to) {
+                if (along.curve->evaluate(t).distanceTo(to) <= m_tolerance.linear) return t;
+                along.of = nullptr;
+                return nearestTurn(along.curve->closestParameter(to), t, periodOf(*along.curve));
+            };
+            const bool runsUp = along.to > along.from;
+            const double from = moved(along.from, start);
+            const double to = moved(along.to, end);
+            return set(e, along, from, to, runsUp);
+        }
+        return cross(e, isFree);
+    }
+
+    /// Makes @p along the course of edge @p e, from @p from to @p to on its curve, where it is to
+    /// run up that if @p up. Why it cannot be: one that went nearly all round may do so more than
+    /// once.
+    std::string set(int e, Stretch along, double from, double to, bool up) {
+        const Net::Edge& edge = m_net.edges[at(e)];
+        const double period = periodOf(*along.curve);
+        if (period > 0.0 && !edge.closes() && !(std::abs(to - from) < period)) {
+            return "the ends of the edge between " + between(edge) + " run into one another";
+        }
+        const double speed = along.curve->derivatives(0.5 * (from + to)).d1.length();
+        along.from = from;
+        along.to = to;
+        if (!((up ? to - from : from - to) * speed > m_tolerance.linear)) m_turned.insert(e);
+        m_along[at(e)] = std::move(along);
+        return {};
+    }
+
+    /// The course of @p e where its two surfaces cross.
+    std::string cross(int e, bool isFree) {
+        const Net::Edge& edge = m_net.edges[at(e)];
+        std::string lost = "there is no place left between " + between(edge);
+        // Where the old one's places go.
+        std::vector<Vec3> places;
+        std::array<std::vector<Vec2>, 2> on;
+        for (const Net::Place& place : edge.places) {
+            std::vector<Bound> bounds = {boundOf(edge.faces[0], place.on[0], place.at),
+                                         boundOf(edge.faces[1], place.on[1], place.at)};
+            const std::optional<Vec3> p = settled(place.at, bounds, m_tolerance.linear);
+            if (!p) return lost;
+            places.push_back(*p);
+        }
+        const Vec3 start = isFree ? places.front() : m_corners[at(edge.from)];
+        const Vec3 end = isFree ? places.back() : m_corners[at(edge.to)];
+        if (edge.isLink) {
+            if (start.distanceTo(end) <= m_tolerance.linear) {
+                m_turned.insert(e);
+                return {};
+            }
+            places = {start, end};
+        }
+        std::array<geo::intersect::UvBox, 2> box;
+        for (const std::size_t side : {0U, 1U}) {
+            box[side] = windowOf(*face(edge.faces[side]).surface, places, start, end);
+        }
+        const auto met = surfacesMeet(face(edge.faces[0]).surface, box[0],
+                                      face(edge.faces[1]).surface, box[1], m_tolerance);
+        if (met.problem == "cancelled") stopIfCancelled();
+        // One that has a closed form goes on past the boxes.
+        for (const geo::intersect::Branch& branch : met.branches) {
+            if (!isTyped(*branch.curve) || !passes(*branch.curve, places)) continue;
+            return follow(e, {branch.curve, branch.t0, branch.t1, branch.tolerance}, places,
+                          isFree);
+        }
+        bool up = true;
+        std::optional<Stretch> found = inParts(met.branches, places, start, end, isFree, up);
+        if (!found) return lost + (met.problem.empty() ? "" : ": " + met.problem);
+        if (isFree) m_corners[at(edge.from)] = found->start();
+        const double from = found->from;
+        const double to = found->to;
+        return set(e, *std::move(found), from, to, up);
+    }
+
+    static bool isTyped(const geo::Curve3& curve) {
+        return curve.kind() == geo::CurveKind::Line || curve.kind() == geo::CurveKind::Circle ||
+               curve.kind() == geo::CurveKind::Ellipse;
+    }
+
+    bool passes(const geo::Curve3& curve, const std::vector<Vec3>& places) const {
+        return std::all_of(places.begin(), places.end(), [&](const Vec3& p) {
+            return curve.evaluate(curve.closestParameter(p)).distanceTo(p) <=
+                   2.0 * m_tolerance.linear;
+        });
+    }
+
+    /// Sets edge @p e to the part of @p along that goes past @p places, from its corner to its
+    /// corner, or all round where it is @p isFree.
+    std::string follow(int e, const Stretch& along, const std::vector<Vec3>& places, bool isFree) {
+        const Net::Edge& edge = m_net.edges[at(e)];
+        const geo::Curve3& curve = *along.curve;
+        const double period = periodOf(curve);
+        const double first = curve.closestParameter(places.front());
+        double last = first;
+        for (const Vec3& p : places) last = nearestTurn(curve.closestParameter(p), last, period);
+        const bool up = last > first;
+        double from = first;
+        double to = last;
+        if (isFree) {
+            to = from + (up ? period : -period);
+            m_corners[at(edge.from)] = curve.evaluate(from);
+        } else {
+            from = nearestTurn(curve.closestParameter(m_corners[at(edge.from)]), first, period);
+            to = edge.closes()
+                     ? from + (up ? period : -period)
+                     : nearestTurn(curve.closestParameter(m_corners[at(edge.to)]), last, period);
+        }
+        return set(e, along, from, to, up);
+    }
+
+    /// The box of @p surface round @p places and the two ends, in one window.
+    geo::intersect::UvBox windowOf(const geo::Surface& surface, const std::vector<Vec3>& places,
+                                   const Vec3& start, const Vec3& end) const {
+        const double periodU =
+            surface.periodicU() ? surface.uRange().max - surface.uRange().min : 0;
+        const double periodV =
+            surface.periodicV() ? surface.vRange().max - surface.vRange().min : 0;
+        std::vector<Vec3> all = {start};
+        all.insert(all.end(), places.begin(), places.end());
+        all.push_back(end);
+        geo::Interval u{1e300, -1e300};
+        geo::Interval v{1e300, -1e300};
+        Vec2 last = surface.invert(all.front());
+        for (const Vec3& p : all) {
+            const Vec2 uv = surface.invert(p);
+            last = {nearestTurn(uv.x, last.x, periodU), nearestTurn(uv.y, last.y, periodV)};
+            u = {std::min(u.min, last.x), std::max(u.max, last.x)};
+            v = {std::min(v.min, last.y), std::max(v.max, last.y)};
+        }
+        const Vec2 middle(0.5 * (u.min + u.max), 0.5 * (v.min + v.max));
+        const geo::SurfaceDerivatives d = surface.derivatives(middle.x, middle.y);
+        double length = 0.0;
+        for (std::size_t i = 1; i < all.size(); ++i) length += all[i].distanceTo(all[i - 1]);
+        const auto grow = [&](geo::Interval x, double speed, double period,
+                              const geo::Interval& range) {
+            const double by =
+                kPast * (x.max - x.min) + (speed > 0.0 ? kPast * length / speed : 0.0);
+            x = {x.min - by, x.max + by};
+            if (period > 0.0) {
+                if (x.max - x.min >= period) {
+                    const double from = 0.5 * (x.min + x.max) - 0.5 * period;
+                    x = {from, from + period};
+                }
+                return x;
+            }
+            return geo::Interval{std::max(x.min, range.min), std::min(x.max, range.max)};
+        };
+        if (surface.kind() == geo::SurfaceKind::Sphere) {  // u says nothing at its poles
+            return {{middle.x - 0.5 * periodU, middle.x + 0.5 * periodU}, surface.vRange()};
+        }
+        return {grow(u, d.du.length(), periodU, surface.uRange()),
+                grow(v, d.dv.length(), periodV, surface.vRange())};
+    }
+
+    /// The course past @p places from @p start to @p end along @p branches, and whether it is to
+    /// run up its curve.
+    std::optional<Stretch> inParts(const std::vector<geo::intersect::Branch>& branches,
+                                   const std::vector<Vec3>& places, const Vec3& start,
+                                   const Vec3& end, bool isFree, bool& up) const {
+        const double close = 4.0 * m_tolerance.linear;
+        const auto on = [&](const geo::intersect::Branch& branch, const Vec3& p) {
+            const double t = std::clamp(branch.curve->closestParameter(p), branch.t0, branch.t1);
+            return std::pair<double, double>(t, branch.curve->evaluate(t).distanceTo(p));
+        };
+        const auto nearest = [&](const Vec3& p) -> std::optional<std::size_t> {
+            std::optional<std::size_t> best;
+            double least = close;
+            for (std::size_t b = 0; b < branches.size(); ++b) {
+                const double off = on(branches[b], p).second;
+                if (off <= least) {
+                    least = off;
+                    best = b;
+                }
+            }
+            return best;
+        };
+        const auto isRound = [&](const geo::intersect::Branch& b) {
+            return b.closed || b.curve->evaluate(b.t0).distanceTo(b.curve->evaluate(b.t1)) <= close;
+        };
+        const std::optional<std::size_t> first = nearest(start);
+        if (!first) return std::nullopt;
+        const geo::intersect::Branch& branch = branches[*first];
+        const bool isWhole = std::all_of(places.begin(), places.end(), [&](const Vec3& p) {
+            return on(branch, p).second <= close;
+        });
+        if (!isWhole || on(branch, end).second > close) {
+            return joinedFrom(branches, places, start, end, isFree);
+        }
+        // Which way it is gone along: by the places, each after the one before.
+        const double span = isRound(branch) ? branch.t1 - branch.t0 : 0.0;
+        double last = on(branch, places.front()).first;
+        const double begin = last;
+        for (const Vec3& p : places) last = nearestTurn(on(branch, p).first, last, span);
+        up = last > begin;
+        if (isFree) {
+            return up ? Stretch{branch.curve, branch.t0, branch.t1, branch.tolerance}
+                      : Stretch{branch.curve, branch.t1, branch.t0, branch.tolerance};
+        }
+        const double from = nearestTurn(on(branch, start).first, begin, span);
+        double to = nearestTurn(on(branch, end).first, last, span);
+        if (start.distanceTo(end) <= m_tolerance.linear && span > 0.0) {
+            to = from + (up ? span : -span);
+        } else if (span > 0.0 && !(std::abs(to - from) < span)) {
+            return std::nullopt;  // its ends have gone past one another
+        }
+        const auto isIn = [&](double t) { return t >= branch.t0 && t <= branch.t1; };
+        if (isIn(from) && isIn(to)) return Stretch{branch.curve, from, to, branch.tolerance};
+        if (branch.curve->kind() != geo::CurveKind::Intersection) return std::nullopt;
+        // Over where it starts and ends: as one curve from another place.
+        const auto& curve = static_cast<const geo::IntersectionCurve&>(*branch.curve);
+        const double here = std::clamp(nearestTurn(from, 0.5 * (branch.t0 + branch.t1), span),
+                                       branch.t0, branch.t1);
+        const double there =
+            std::clamp(nearestTurn(to, 0.5 * (branch.t0 + branch.t1), span), branch.t0, branch.t1);
+        auto one = up ? geo::joined({&curve, here, branch.t1}, {&curve, branch.t0, there}, close)
+                      : geo::joined({&curve, here, branch.t0}, {&curve, branch.t1, there}, close);
+        up = true;
+        return allOf(std::move(one));
+    }
+
+    static std::optional<Stretch> allOf(std::shared_ptr<const geo::IntersectionCurve> curve) {
+        if (!curve) return std::nullopt;
+        const geo::Interval range = curve->range();
+        const double tolerance = curve->tolerance();
+        return Stretch{std::move(curve), range.min, range.max, tolerance};
+    }
+
+    /// The same, where the course is on several, each going on from the one before.
+    std::optional<Stretch> joinedFrom(const std::vector<geo::intersect::Branch>& branches,
+                                      const std::vector<Vec3>& places, const Vec3& start,
+                                      const Vec3& end, bool isFree) const {
+        const double close = 4.0 * m_tolerance.linear;
+        const auto off = [&](std::size_t b, const Vec3& p, double& t) {
+            t = std::clamp(branches[b].curve->closestParameter(p), branches[b].t0, branches[b].t1);
+            return branches[b].curve->evaluate(t).distanceTo(p);
+        };
+        // The branches it is on, in order: one it is on stays it as long as that can be.
+        std::vector<std::size_t> on;
+        std::vector<Vec3> all;
+        if (!isFree) all.push_back(start);
+        all.insert(all.end(), places.begin(), places.end());
+        if (!isFree) all.push_back(end);
+        for (const Vec3& p : all) {
+            double t = 0.0;
+            if (!on.empty() && off(on.back(), p, t) <= close) continue;
+            double least = close;
+            std::optional<std::size_t> best;
+            for (std::size_t b = 0; b < branches.size(); ++b) {
+                const double apart = off(b, p, t);
+                if (apart <= least) {
+                    least = apart;
+                    best = b;
+                }
+            }
+            if (!best || branches[*best].curve->kind() != geo::CurveKind::Intersection) {
+                return std::nullopt;
+            }
+            on.push_back(*best);
+        }
+        if (isFree && on.size() > 2 && on.front() == on.back()) on.pop_back();
+        if (on.size() < 2) return std::nullopt;
+        // Each from where it goes on from the one before to where the next one does.
+        const auto endOf = [&](std::size_t b, bool last) {
+            const geo::intersect::Branch& branch = branches[b];
+            return branch.curve->evaluate(last ? branch.t1 : branch.t0);
+        };
+        const auto apart = [&](std::size_t a, bool lastOfA, std::size_t b, bool lastOfB) {
+            return endOf(a, lastOfA).distanceTo(endOf(b, lastOfB));
+        };
+        bool leaves = true;  // whether the first is left where it ends
+        bool comes = false;  // whether the next one is come to where it ends
+        double least = 1e300;
+        for (const bool a : {false, true}) {
+            for (const bool b : {false, true}) {
+                if (apart(on[0], a, on[1], b) < least) {
+                    least = apart(on[0], a, on[1], b);
+                    leaves = a;
+                    comes = b;
+                }
+            }
+        }
+        const geo::intersect::Branch& first = branches[on[0]];
+        double from = leaves ? first.t0 : first.t1;
+        if (!isFree) off(on[0], start, from);
+        std::shared_ptr<const geo::IntersectionCurve> made;
+        geo::IntersectionStretch along{&static_cast<const geo::IntersectionCurve&>(*first.curve),
+                                       from, leaves ? first.t1 : first.t0};
+        for (std::size_t i = 1; i < on.size(); ++i) {
+            const geo::intersect::Branch& next = branches[on[i]];
+            const bool isLast = i + 1 == on.size();
+            if (i > 1)
+                comes =
+                    apart(on[i - 1], !comes, on[i], true) < apart(on[i - 1], !comes, on[i], false);
+            double to = comes ? next.t0 : next.t1;
+            if (isLast && !isFree) off(on[i], end, to);
+            made = geo::joined(along,
+                               {&static_cast<const geo::IntersectionCurve&>(*next.curve),
+                                comes ? next.t1 : next.t0, to},
+                               close);
+            if (!made) return std::nullopt;
+            along = {made.get(), made->range().min, made->range().max};
+            m_kept.push_back(made);
+        }
+        return allOf(std::move(made));
+    }
+
+    // ---- The body
+
+    std::unique_ptr<topo::Solid> body(std::string& problem) const {
+        Body body(false);
+        std::vector<int> corner(m_net.corners.size(), -1);
+        std::vector<int> number(m_net.edges.size(), -1);
+        for (std::size_t e = 0; e < m_net.edges.size(); ++e) {
+            const Net::Edge& edge = m_net.edges[e];
+            if (!edge.alive) continue;
+            for (const int c : {edge.from, edge.to}) {
+                if (corner[at(c)] < 0) corner[at(c)] = body.corner(m_corners[at(c)]);
+            }
+            number[e] = body.edge(m_along[e], corner[at(edge.from)], corner[at(edge.to)]);
+        }
+        for (std::size_t f = 0; f < m_net.faces.size(); ++f) {
+            const Net::Face& face = m_net.faces[f];
+            if (!face.alive) continue;
+            const int made = body.face(m_faces[f].surface, m_faces[f].reversed, m_faces[f].name);
+            for (const std::vector<Net::Way>& loop : face.loops) {
+                if (loop.empty()) continue;
+                std::vector<Net::Way> ways;
+                ways.reserve(loop.size());
+                for (const Net::Way& way : loop) {
+                    ways.push_back({number[at(way.edge)], way.forward});
+                }
+                body.loop(made, std::move(ways));
+            }
+        }
+        auto made = body.made(m_tolerance, problem);
+        if (!made) problem = "its sides run into one another";
+        return made;
+    }
+};
+
+}  // namespace
+
+Refaced refaced(Net net, std::vector<NewFace> faces, const math::ModelTolerance& tolerance) {
+    return Refacing(std::move(net), std::move(faces), tolerance).made();
+}
+
+}  // namespace hz::model::exact

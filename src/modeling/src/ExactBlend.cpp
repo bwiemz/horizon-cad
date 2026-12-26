@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "ExactMass.h"
+#include "exactblend/AtOrigin.h"
 #include "exactblend/Chain.h"
 #include "exactblend/Order.h"
 #include "exactblend/Tool.h"
@@ -23,10 +24,8 @@
 #include "exactboolean/Work.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/math/BoundingBox.h"
-#include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/HalfEdge.h"
@@ -43,8 +42,6 @@ constexpr std::size_t kTries = 12;
 constexpr double kNearEnough = 0.01;
 /// Of those tries so many may fail for something else than their size.
 constexpr std::size_t kMostLost = 3;
-/// A part is far from the origin at more than this many times its size.
-constexpr double kFar = 10.0;
 
 BlendResult refused(std::string why) {
     BlendResult result;
@@ -457,24 +454,13 @@ std::optional<Sizes> fitting(const topo::Solid& part, const std::vector<Chosen>&
     return found && isTurned ? across(*found) : found;
 }
 
-/// @p solid moved by @p by; null where it cannot be with its exact geometry.
-std::unique_ptr<topo::Solid> moved(const topo::Solid& solid, const math::Vec3& by) {
-    std::string problem;
-    auto copy = Pattern::transformed(solid, math::Mat4::translation(by), &problem);
-    return problem.empty() ? std::move(copy) : nullptr;
-}
-
-/// As run(), of a part that is far from the origin for its size: a place there has fewer digits
-/// than what is fitted and followed needs, so that is done at the origin. Nothing where it is not
-/// far, or cannot be moved.
-std::optional<BlendResult> runAtOrigin(const topo::Solid& part, const std::vector<Chosen>& edges,
-                                       bool round, const std::string& feature);
-
 BlendResult run(const topo::Solid& part, const std::vector<Chosen>& edges, bool round,
                 const std::string& feature) {
     BlendResult result;
     try {
-        if (auto there = runAtOrigin(part, edges, round, feature)) return std::move(*there);
+        auto there = runAtOrigin<BlendResult>(
+            part, [&](const topo::Solid& near) { return run(near, edges, round, feature); });
+        if (there) return std::move(*there);
         Search search;
         Attempt attempt = blended(part, edges, round, feature, search);
         if (attempt.result.outcome == BooleanOutcome::Refused) {
@@ -493,26 +479,6 @@ BlendResult run(const topo::Solid& part, const std::vector<Chosen>& edges, bool 
     BlendResult cancelled = refused("cancelled");
     cancelled.outcome = BooleanOutcome::Cancelled;
     return cancelled;
-}
-
-std::optional<BlendResult> runAtOrigin(const topo::Solid& part, const std::vector<Chosen>& edges,
-                                       bool round, const std::string& feature) {
-    const math::BoundingBox bounds = boundsOf(part);
-    const math::Vec3 middle = bounds.center();
-    if (!(middle.length() > kFar * bounds.diagonal())) return std::nullopt;
-    const auto near = moved(part, middle * -1.0);
-    if (!near) return std::nullopt;
-    BlendResult result = run(*near, edges, round, feature);
-    for (auto& body : result.bodies) {
-        body = moved(*body, middle);
-        if (!body) return std::nullopt;
-        const auto issues = topo::validateExact(*body, topo::exactTolerance(*body));
-        if (!issues.empty()) {
-            return refused("the part is too far from the origin for its size: " +
-                           issues.front().detail);
-        }
-    }
-    return result;
 }
 
 }  // namespace

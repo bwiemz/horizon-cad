@@ -54,18 +54,27 @@ add_library(hz_modeling STATIC
     src/exactboolean/Work.cpp
     src/ExactBoolean.cpp
     src/exactblend/Across.cpp
+    src/exactblend/AtOrigin.cpp
     src/exactblend/Canal.cpp
     src/exactblend/Changing.cpp
     src/exactblend/Order.cpp
     src/exactblend/Roll.cpp
+    src/exactblend/Room.cpp
     src/exactblend/Chain.cpp
     src/exactblend/Band.cpp
     src/exactblend/Body.cpp
     src/exactblend/Corner.cpp
+    src/exactblend/Crossing.cpp
+    src/exactblend/Hollow.cpp
+    src/exactblend/Net.cpp
+    src/exactblend/Offset.cpp
+    src/exactblend/Reface.cpp
     src/exactblend/Strike.cpp
+    src/exactblend/Through.cpp
     src/exactblend/Tool.cpp
     src/exactblend/Web.cpp
     src/ExactBlend.cpp
+    src/ExactReface.cpp
     src/IdealMassProperties.cpp
     src/Measure.cpp
     src/DrawingProjection.cpp

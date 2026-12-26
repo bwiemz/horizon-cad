@@ -630,12 +630,31 @@ Two more came to light in part 3's work, and are mended here:
 BlendResult reface(const topo::Solid& solid, const std::map<const topo::Face*, std::shared_ptr<const geo::Surface>>& surfaces);
 ```
 
-- [ ] Failing tests: S1 to S4. A box 20 × 20 × 10, wall 1, top open: 1,084. The same with an upright edge rounded by 4: 1,067.046450. A cylinder r = 5, h = 10, the same way: 106π = 333.008821. A rod on a rod, against OpenCASCADE's `BRepOffsetAPI_MakeThickSolid`.
-- [ ] Two faces that meet smoothly keep doing so: their new edge is the old one moved along the common normal, not looked for as a crossing.
-- [ ] An outer rounding the wall is as thick as, or thicker than, has no inside: its face goes, and its neighbours meet in an edge.
-- [ ] The shell is the part less its inside, by one exact Boolean. An open face's side of the inside is moved out, so that the inside comes through.
-- [ ] Too thick a wall is found by the new solid's own check and refused, naming the faces.
-- [ ] Commit: `feat(kernel): exact shells`.
+- [x] Failing tests: S1 to S4. A box 20 × 20 × 10, wall 1, top open: 1,084. The same with an upright edge rounded by 4: 1,067.046450. A cylinder r = 5, h = 10, the same way: 106π = 333.008821. A rod on a rod, against OpenCASCADE's `BRepOffsetAPI_MakeThickSolid`.
+- [x] Two faces that meet smoothly keep doing so: their new edge is the old one moved along the common normal, not looked for as a crossing.
+- [x] An outer rounding the wall is as thick as, or thicker than, has no inside: its face goes, and its neighbours meet in an edge.
+- [x] The shell is the part less its inside, by one exact Boolean. An open face's side of the inside stays where it is, so that the inside comes through flush. *(Not moved out, as this said: see below.)*
+- [x] Too thick a wall is found by the new solid's own check and refused, naming the faces.
+- [x] Commit: `feat(kernel): exact shells`.
+
+**As built.** `exact::shell` moves every face that is not open in by the wall (`Offset`), finds where those meet now (`Reface`, on a `Net` of the body's faces, edges and corners), and cuts that out. A plane, cylinder, cone, ball or ring stays one, and a B-spline is fitted to a fiftieth of the tolerance. `test_ExactShell.cpp` has 41 shells, each with its volume by formula to 1e-9 of the part. The far side of a part is worked out at the origin, as a blend is.
+
+**As built, what this plan had otherwise.**
+
+- **An open face stays where it is.** Moved out, it had to be told how far, and the inside could come out of something else on the way. In place, the two are flush, which stage 5's Boolean is exact on.
+- **A wall beside an open face that it goes over into smoothly** ends square to it, on a face of its own: `<feature>/end:<face>`. A rounding thinner than the wall has no inside, so there the wall beyond it comes up to the open face; where that would come out of the part, it ends square as well.
+- **Where an open face meets a wall in an inner corner,** the wall ends on what the open face's surface goes on as.
+
+**As built, what goes.** A face is taken out when it is turned over, both its sides having passed one another, and its neighbours meet in its place. Where that is a corner of four faces or more, it comes apart into several with a short edge between, whichever way round fits; and a ridge between two that shrinks past nothing turns the other way. OpenCASCADE confirms the two cases of it in the catalogue. That a face has gone rightly is checked: from places all over it, a wall's thickness in, there has to be a nearer wall or the hollow itself (`Room`).
+
+**As built, random shells.** Random parts of the blends' sweep, half of them blended, hollowed from a three-hundredth of their size to a quarter. Each is compared with how far places all over it are from the part's own faces (`ExactShellOracle.h`). Of 11,316 shells, 5,998 are made, and none of them is wrong. Of the 5,318 refused, 3,613 leave no hollow at all, by the same measure. One that is made takes 9 ms at the median, 0.6 s at the ninety-ninth of a hundred, and 3.7 s at most. It found, all mended and pinned:
+
+- four shells that were solid where they should be hollow, or had a hole in the wall, because a face had been taken out with some of its room still there;
+- a crash where a corner comes apart in an edge of no length.
+
+*A limit:* of the shells that would leave a hollow, two in nine are refused: where faces that were no neighbours would come to meet, or the hollow would fall into two at a point or an edge. The reason names the faces.
+
+**As built, OpenCASCADE.** `tools/interop/occt_shells.py` compares the catalogue and 150 random shells in CI. Of the catalogue's, it makes 32 to our volume, some only when asked in one of three ways, and none to another that is right; the nine it does not make are listed with why. What it reads in our files is what we measure, in all 191. Of the random ones it makes 73 the same. In most of the others it gives back the part as it was.
 
 ### Task 16: Drafts
 

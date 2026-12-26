@@ -1,8 +1,9 @@
 // Writes pairs of exact solids and what the exact Boolean makes of them, for
 // tools/interop/occt_booleans.py to do the same with OpenCASCADE and compare, and parts with what
-// their exact fillets and chamfers are, for tools/interop/occt_blends.py:
+// their exact fillets and chamfers are, for tools/interop/occt_blends.py, or what is left of them
+// hollowed, for tools/interop/occt_shells.py:
 //
-//   hz_boolean_cases <work dir> [pairs] [blends]
+//   hz_boolean_cases <work dir> [pairs] [blends] [shells]
 //
 // Half of the pairs are turned and placed at random, half stand on round numbers, flush, touching
 // and about one axis as models are. After them come brackets as a part's features make them, each
@@ -14,6 +15,9 @@
 // edges chosen are, and the volume afterwards by formula, against which OpenCASCADE's is held for
 // the blends Horizon CAD does not make yet too. After them come random blends of random parts
 // (ExactBlendOracle.h), half of those on round numbers, whose volume is the one Horizon CAD finds.
+//
+// So for the parts to hollow (ExactShellCases.h, ExactShellOracle.h) and shells.json, which says
+// where the open faces are.
 //
 // It judges nothing: the comparisons do.
 
@@ -38,6 +42,8 @@
 #include "ExactBlendCases.h"
 #include "ExactBlendOracle.h"
 #include "ExactShapes.h"
+#include "ExactShellCases.h"
+#include "ExactShellOracle.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
@@ -151,7 +157,7 @@ void write(const fs::path& file, const std::vector<const hz::topo::Solid*>& soli
     }
 }
 
-/// What came of one Boolean or one blend, its bodies written to @p file.
+/// What came of one Boolean, blend or shell, its bodies written to @p file.
 template <typename Result>
 nlohmann::json resultOf(const Result& result, const fs::path& file) {
     using exact::BooleanOutcome;
@@ -257,25 +263,118 @@ std::size_t writeBlends(const fs::path& work, std::size_t random) {
     return count;
 }
 
+/// A place on the face of @p part called @p id, well inside it, for OpenCASCADE to find it by.
+Vec3 placeOn(const hz::topo::Solid& part, hz::topo::TopologyID id) {
+    constexpr int kEach = 15;
+    const hz::math::ModelTolerance tolerance = hz::topo::exactTolerance(part);
+    const exact::Operand laid = exact::prepare(part, tolerance);
+    double most = 0.0;
+    Vec3 best;
+    for (const exact::FaceDomain& face : laid.faces) {
+        if (face.face->topoId != id) continue;
+        for (int k = 0; k < kEach * kEach; ++k) {
+            const auto along = [](const auto& range, int i) {
+                return range.min + (range.max - range.min) * (i + 0.5) / kEach;
+            };
+            const hz::math::Vec2 uv(along(face.box.u, k % kEach), along(face.box.v, k / kEach));
+            if (exact::pointInFace(face, uv, tolerance.linear) != exact::Where::Inside) continue;
+            const Vec3 at = face.face->exactSurface->evaluate(uv.x, uv.y);
+            double least = 1e300;
+            for (const exact::EdgeDomain& edge : laid.edges) {
+                const auto near = exact::nearestOn(*edge.edge->exactCurve, edge.lo, edge.hi, at);
+                least = std::min(least, near.distance);
+            }
+            if (least > most) {
+                most = least;
+                best = at;
+            }
+        }
+    }
+    if (most <= 0.0) throw std::runtime_error("an open face too narrow to find a place on");
+    return best;
+}
+
+/// @p count random shells that Horizon CAD makes, added to @p all and their files written.
+void addRandomShells(const fs::path& work, std::size_t count, nlohmann::json& all) {
+    std::size_t written = 0;
+    for (unsigned seed = 0; written < count; ++seed) {
+        for (const bool onGrid : {false, true}) {
+            if (written == count) break;
+            const SolidPtr part = hz::blend_cases::randomPart(seed, onGrid);
+            if (part == nullptr) continue;
+            const hz::blend_cases::AskedShell asked = hz::blend_cases::randomShell(*part, seed);
+            const exact::RefaceResult result = asked.of(*part);
+            if (result.outcome != exact::BooleanOutcome::Made) continue;
+            const std::string name = (onGrid ? "grid-" : "random-") + std::to_string(seed);
+            nlohmann::json open = nlohmann::json::array();
+            for (const hz::topo::TopologyID& id : asked.open) {
+                const Vec3 at = placeOn(*part, id);
+                open.push_back({at.x, at.y, at.z});
+            }
+            const auto before = hz::model::MassPropertiesCalculator::computeIdeal(*part);
+            write(work / (name + "-solid.step"), {part.get()});
+            nlohmann::json made = resultOf(result, work / (name + "-shell.step"));
+            all.push_back({{"name", name},
+                           {"random", true},
+                           {"file", name + "-solid.step"},
+                           {"thickness", asked.thickness},
+                           {"open", open},
+                           {"before", before.properties.volume},
+                           {"after", made["volume"]},
+                           {"solids", made["solids"]},
+                           {"result", made}});
+            ++written;
+        }
+    }
+}
+
+/// The catalogue of shells and @p random ones, written to shells.json and its files; how many
+/// there are.
+std::size_t writeShells(const fs::path& work, std::size_t random) {
+    nlohmann::json all = nlohmann::json::array();
+    for (const hz::blend_cases::ShellCase& each : hz::blend_cases::shellCatalogue()) {
+        const SolidPtr part = each.part();
+        write(work / (each.name + "-solid.step"), {part.get()});
+        nlohmann::json open = nlohmann::json::array();
+        for (const Vec3& at : each.open) open.push_back({at.x, at.y, at.z});
+        all.push_back({{"name", each.name},
+                       {"file", each.name + "-solid.step"},
+                       {"thickness", each.thickness},
+                       {"open", open},
+                       {"before", each.before},
+                       {"after", each.after},
+                       {"solids", each.bodies},
+                       {"result", resultOf(each.made(*part), work / (each.name + "-shell.step"))}});
+    }
+    addRandomShells(work, random, all);
+    const std::size_t count = all.size();
+    std::ofstream(work / "shells.json") << nlohmann::json{{"shells", all}}.dump(2) << "\n";
+    return count;
+}
+
+/// The @p at th argument as a count, or @p otherwise without one.
+std::size_t countOf(int argc, char* argv[], int at, int otherwise) {
+    return static_cast<std::size_t>(std::max(argc > at ? std::atoi(argv[at]) : otherwise, 0));
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    if (argc < 2 || argc > 4) {
-        std::fprintf(stderr, "usage: hz_boolean_cases <work dir> [pairs] [blends]\n");
+    if (argc < 2 || argc > 5) {
+        std::fprintf(stderr, "usage: hz_boolean_cases <work dir> [pairs] [blends] [shells]\n");
         return 2;
     }
     try {
         const fs::path work = fs::absolute(argv[1]);
-        const int pairs = argc > 2 ? std::atoi(argv[2]) : 100;
-        const int random = argc > 3 ? std::atoi(argv[3]) : 500;
+        const std::size_t pairs = countOf(argc, argv, 2, 100);
         fs::create_directories(work);
         const std::array<std::pair<const char*, BooleanType>, 3> operations = {
             {{"union", BooleanType::Union},
              {"subtract", BooleanType::Subtract},
              {"intersect", BooleanType::Intersect}}};
         std::vector<Case> cases;
-        for (int seed = 0; seed < pairs; ++seed) {
-            std::mt19937 rng(static_cast<unsigned>(seed));
+        for (unsigned seed = 0; seed < pairs; ++seed) {
+            std::mt19937 rng(seed);
             const ShapePair pair = seed % 2 == 0 ? randomPair(rng) : pairOnGrid(rng);
             cases.push_back({(seed % 2 == 0 ? "random-" : "grid-") + std::to_string(seed),
                              pair.a.made(), pair.b.made(), wordsOf(pair.a), wordsOf(pair.b),
@@ -298,9 +397,10 @@ int main(int argc, char* argv[]) {
                            {"results", results}});
         }
         std::ofstream(work / "cases.json") << nlohmann::json{{"pairs", all}}.dump(2) << "\n";
-        const std::size_t blends = writeBlends(work, static_cast<std::size_t>(std::max(random, 0)));
-        std::printf("wrote %zu pairs and %zu blends to %s\n", cases.size(), blends,
-                    work.string().c_str());
+        const std::size_t blends = writeBlends(work, countOf(argc, argv, 3, 500));
+        const std::size_t shells = writeShells(work, countOf(argc, argv, 4, 300));
+        std::printf("wrote %zu pairs, %zu blends and %zu shells to %s\n", cases.size(), blends,
+                    shells, work.string().c_str());
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "hz_boolean_cases: %s\n", e.what());

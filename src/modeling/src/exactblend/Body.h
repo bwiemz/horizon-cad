@@ -51,8 +51,9 @@ public:
     int face(std::shared_ptr<const geo::Surface> surface, bool reversed, std::string name);
     void loop(int face, std::vector<Way> ways);
 
-    /// The solid; null, with why in @p problem, where an edge is not used once each way or cannot
-    /// be laid on a face, or the solid is not sound (model::checkExact).
+    /// The solid, with a shell for each set of faces that edges join; null, with why in @p problem,
+    /// where an edge is not used once each way or cannot be laid on a face, or the solid is not
+    /// sound (model::checkExact).
     std::unique_ptr<topo::Solid> made(const math::ModelTolerance& tolerance,
                                       std::string& problem) const;
 

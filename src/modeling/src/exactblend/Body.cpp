@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <set>
 #include <utility>
 
 #include "../exactboolean/Assemble.h"
@@ -19,6 +20,35 @@ namespace {
 
 std::size_t at(int i) {
     return static_cast<std::size_t>(i);
+}
+
+/// Gives each set of faces of @p solid that is joined by edges a shell of its own: they are all in
+/// @p first.
+void apart(topo::Solid& solid, topo::Shell* first) {
+    std::set<const topo::Face*> found;
+    bool isFirst = true;
+    const std::vector<topo::Face*> all = first->faces;
+    for (topo::Face* start : all) {
+        if (!found.insert(start).second) continue;
+        topo::Shell* shell = isFirst ? first : solid.allocShell();
+        shell->solid = &solid;
+        shell->faces = {start};
+        isFirst = false;
+        for (std::size_t i = 0; i < shell->faces.size(); ++i) {
+            topo::Face* face = shell->faces[i];
+            face->shell = shell;
+            const auto walk = [&](const topo::Wire* wire) {
+                const topo::HalfEdge* h = wire->halfEdge;
+                do {
+                    topo::Face* beside = h->twin->face;
+                    if (found.insert(beside).second) shell->faces.push_back(beside);
+                    h = h->next;
+                } while (h != wire->halfEdge);
+            };
+            if (face->outerLoop != nullptr) walk(face->outerLoop);
+            for (const topo::Wire* wire : face->innerLoops) walk(wire);
+        }
+    }
 }
 
 }  // namespace
@@ -138,6 +168,7 @@ std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance,
             return nullptr;
         }
     }
+    apart(*solid, shell);
     for (topo::Face& face : solid->faces()) orderLoops(face, tolerance);
     if (std::string why = insertSeams(*solid, tolerance); !why.empty()) {
         problem = std::move(why);
