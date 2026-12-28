@@ -47,6 +47,7 @@ from occt_shells import apart, check
 
 ROUNDS = "OpenCASCADE leans no side that a round goes over into at its end"
 TIP = "OpenCASCADE's draft of a cone with its tip ends the process"
+CORNER = "OpenCASCADE keeps a corner in one that comes apart, and its solid is not valid"
 BY_A_POLE = "OpenCASCADE takes the wrong side of a border that passes 0.0005 mm from a ball's pole"
 KNOWN: dict[str, dict[str, str]] = {
     "BoxByAHair": {"theirs": "OpenCASCADE takes an angle of 1e-5 for none"},
@@ -61,6 +62,17 @@ KNOWN: dict[str, dict[str, str]] = {
     "RoundedRimOfABoxIn": {"theirs": ROUNDS},
     "RoundedAllOver": {"theirs": ROUNDS},
     "HalfRoundTop": {"theirs": "OpenCASCADE leans no side that a flat round goes over into"},
+    "HoleWithRoundedRimsOut": {"theirs": ROUNDS},
+    "HoleWithRoundedRimsIn": {"theirs": ROUNDS},
+    "RoundedBlindHoleOut": {"theirs": ROUNDS},
+    "RoundedBlindHoleIn": {"theirs": ROUNDS},
+    "RoundedFromTheNeutralPlane": {"theirs": ROUNDS},
+    **{
+        f"{name}{mirrored}{which}": {"theirs": CORNER}
+        for name, each in (("BossWithChamferedFoot", ("Out", "In")), ("TwoAtACorner", range(1, 7)))
+        for mirrored in ("", "Mirrored")
+        for which in each
+    },
     "random-66": {"result": BY_A_POLE},
 }
 
