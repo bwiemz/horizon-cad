@@ -639,7 +639,7 @@ private:
             }
         }
         const auto nameBefore = [&names](const topo::Face& face) -> std::string {
-            const std::string tag = nameOf(face);
+            std::string tag = nameOf(face);
             if (tag.rfind(kAgain, 0) != 0) return tag;
             // One that is in several pieces has them numbered.
             auto found = names.find(tag);
