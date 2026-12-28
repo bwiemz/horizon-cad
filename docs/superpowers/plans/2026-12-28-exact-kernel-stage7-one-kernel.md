@@ -1,0 +1,392 @@
+# Exact Kernel, Stage 7 (One Kernel) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+> **Status:** waiting for the owner's approval of the four choices at the end ("Decisions this plan makes"). Nothing is built before that. A ticked box is done.
+
+**Goal:** Lofts and sweeps work on true faces, everything that reads a part reads its true faces, and the faceted kernel is deleted. A bent pipe is a cylinder, a ring and a cylinder. A drawing's circle is a circle, on the sheet and in its DXF file. This is the last stage of the exact kernel.
+
+**Architecture:**
+- **A loft or a sweep is put together directly, each edge made once for the two faces beside it,** as the tools of stage 6 are (`exactblend/Body`). A face is a plane, a cylinder, a cone or a ring where that is what it is, and a B-spline otherwise. No Boolean is needed to build one, except where a path starts at a slant or has a sharp corner on a curve.
+- **Every part has exact faces, always.** Lofts and sweeps were the last features to make facets. What is left is an import with a face that cannot be read exactly: its flat facets become exact planes. So there is one kind of part, and one way to work on it.
+- **Then the readers move over one at a time,** while the faceted copy still exists: drawings first, being the largest, then picks, mates, sketches on faces, interference and the rest.
+- **Then the faceted copy has no reader, and it goes,** with the BSP Boolean, the faceted fillet, chamfer, shell and draft, the bridge that cut exact parts into facets, and the ideal labels: about 14,000 lines.
+
+**Tech Stack:** C++20, CMake (preset `linux-system-qt` locally), GoogleTest, libFuzzer (CI), OpenCASCADE through `cadquery-ocp` (CI's interop job only).
+
+**Spec:** `docs/superpowers/specs/2026-11-24-exact-kernel-design.md`. This plan covers stage 7 ("Freeform and clean-up") and what earlier stages carried to it ("What is carried here", below). Earlier rulings are in `docs/superpowers/notes/`.
+
+## Where things stand
+
+Measured for this plan at `a1425dd` (the end of stage 6), Release, on this machine.
+
+**The exact kernel already works on lofts and sweeps.** These were put together by hand from exact pieces, and then cut, rounded and hollowed with what stage 6 left:
+
+| Body | Its volume, off the formula | Made in | A hole across | All sharp edges rounded | Shelled (a loft's top open, a sweep's ends) |
+|---|---|---|---|---|---|
+| loft, square to a smaller square | 3e-16 | 0.1 ms | 1.0 ms | 12 ms | 1.6 ms |
+| the same, turned 17° | 2e-16 | 0.5 ms | 3.9 ms | 0.62 s | **refused** |
+| the same, turned 69° | 0 | 0.6 ms | 7.0 ms | 0.85 s | **refused** |
+| loft through three squares, straight between them | 2e-16 | 1.1 ms | 9.2 ms | **refused** | **refused** |
+| loft through three squares, smooth | no formula | 1.5 ms | 5.5 ms | 0.90 s | **refused** |
+| loft, circle to ellipse | 2e-16 | 0.5 ms | 6.5 ms | 0.22 s | 0.20 s |
+| loft, circle to a circle set off its axis | 7e-16 | 0.5 ms | 7.2 ms | **refused** | 0.15 s |
+| sweep of a circle: line, 90° arc, line | 2e-16 | 27 ms | 3.7 ms | 2.5 ms | 2.7 ms |
+| sweep of a square, the same path | 4e-16 | 5.7 ms | 1.0 ms | 22 ms | 3.4 ms |
+| sweep of a slot, the same path | 2e-16 | 29 ms | 1.4 ms | 14 ms | 6.4 ms |
+
+The sweeps' times are those of three pieces and the two Booleans that joined them. Task 5 makes them in one go.
+
+What is refused is refused through faults that Task 7 mends. An imported part with such faces can hit them today:
+- **A shell of a twisted loft fails at any wall, even 0.01,** and says "the wall is too thick for this part". That is not so. The new edge between two inner sides is found, with both its corners on it to 1e-9, and then thrown away, because a point that was to guide the search lies past the new corner, where the face has ended (`Reface.cpp`, `cross`). With such points left out, in a trial, eight twisted shells and the one of three straight squares are all made, in 0.1 to 0.32 s. The smooth loft's then fails on something else.
+- **A rounded rim on a face held as a B-spline that closes on itself** can fail at the face's own seam.
+- **One rounded edge at the end of a twisted face** fails, though rounding its whole rim works: the curve where the blend meets that face cannot be followed to its end.
+- **A straight loft whose sides fold in at the middle section** has corners where an edge that sticks out meets one that does not, or where an edge runs on past the chosen one's end. Blends refuse both there as "not supported yet".
+
+**A sweep along a spline needs a fitted surface, and a good one is cheap.** A circle of 2 along a cubic with two bends, 40 high; the tolerance there is 4e-6 and a twentieth of it 2e-7. Only the paths of the profile's control points are fitted, so the section is exact everywhere:
+
+| Spans | Off the true surface | Volume off | A hole across | Both rims rounded | Shelled |
+|---|---|---|---|---|---|
+| 8 | 3e-4 | 3e-5 | 9 ms | 0.24 s | 0.83 s |
+| 32 | 1.2e-6 | 1e-7 | 11 ms | 0.37 s | 0.38 s |
+| **64** | **8e-8** | **6e-9** | 19 ms | 0.30 s | 0.61 s |
+| 128 | 5e-9 | 2e-10 | 20 ms | 0.37 s | 1.15 s |
+
+**An import in flat facets can go through the exact Boolean.** A ball as a mesh of flat triangles, each made an exact plane, and a block cut from it. Both kernels give the same volume:
+
+| Facets | Exact | The BSP | A round hole, exact |
+|---|---|---|---|
+| 224 | 12 ms | 6 ms | 26 ms |
+| 960 | 42 ms | 25 ms | 61 ms |
+| 3,968 | 132 ms | 94 ms | 208 ms |
+
+So the old kernel is not needed for them, at one and a half to two times its time. Of the 64 bodies of old parts in the test corpus, one has no exact form.
+
+**A sheet is drawn from thousands of short lines.** A plate with 40 holes has 46 faces. Cut fine enough for a sheet it is 1,566 facets, and one view of it is 3,128 straight pieces, in its DXF file too. Its exact edges are 12 lines and 80 circles:
+
+| Plate with 40 holes | At 1:1 | At 10:1 |
+|---|---|---|
+| Cutting it into facets | 26 ms | 99 ms |
+| A front, a top and an isometric view | 41, 53 and 65 ms | 194, 294 and 378 ms |
+| Pieces in the isometric view | 3,212 | 10,492 |
+
+**The faceted copy is a third of a rebuild.** That plate rebuilds in 47 ms, of which 16 ms makes the copy. Drilled into a block instead, the 40 holes take 10 ms, and the copy afterwards 20 ms.
+
+**Today's lofts and sweeps,** as the application builds them:
+
+| Case | Today |
+|---|---|
+| anything round | short by what the facets leave out: 0.6 % for a circle |
+| a path with a spline in it | **wrong, and nothing said:** the spline is skipped, and the sweep goes straight across |
+| a path with a gap | **wrong, and nothing said:** the gap is bridged, and the next line's start left out |
+| a path whose lines were not drawn in order, or a first line drawn toward the start | refused, for a reason that is not the real one ("the path doubles back on itself") |
+| a path that is only a spline | refused: "the path has no length" |
+| a closed path, as a frame's | refused: "the path crosses itself" |
+| a profile with a hole (a tube), or of two outlines | refused, by both features |
+| a loft from a circle to a square | refused: the sections must have as many corners |
+| a loft through three or more sections | straight from each to the next, with a crease at each |
+
+**Old files need nothing of the old kernel.** Every feature is switched to today's names when an old file opens, and its saved references are read by rules (`FormerNames`), not by building the part the old way. The two oldest naming schemes are left for tests alone.
+
+## The catalogue
+
+This stage is bounded by a list of cases, each with a test. What is not in it is refused with its reason.
+
+**Lofts**
+
+| # | Case | A side's surface | Task |
+|---|---|---|---|
+| L1 | sections with as many corners, straight | plane, or a B-spline ruled between the two edges | 2 |
+| L2 | two circles on one axis; two equal profiles | cone or cylinder; as an extrusion's | 2 |
+| L3 | circles and arcs that are not: off the axis, tilted, onto lines | ruled B-spline, exact | 2 |
+| L4 | sections with different numbers of corners: a circle to a square | as L3, the sparser one divided | 2 |
+| L5 | three or more sections, straight between them | as above, one face for each stretch | 2 |
+| L6 | three or more sections, smooth through all of them | one B-spline from end to end | 3 |
+
+**Sweeps**
+
+| # | Case | A side's surface | Task |
+|---|---|---|---|
+| S1 | along a line | as an extrusion's | 5 |
+| S2 | lines that meet at a corner | the same, mitred | 5 |
+| S3 | arcs that run on smoothly | as a revolve's: ring, cylinder, cone or plane | 5 |
+| S4 | an arc or a spline that meets its neighbour at an angle | each goes on straight past the corner, and both end at the mitre's plane | 5 |
+| S5 | a profile that is not square to the path | the same, cut at the profile's own plane | 5 |
+| S6 | a profile with holes, or of several outlines | the same | 5 |
+| S7 | a closed path: a frame, a gasket | the same, with no ends | 5 |
+| S8 | along a spline | fitted; a plane where it is flat | 6 |
+
+**What must work on them**
+
+| # | Case | Task |
+|---|---|---|
+| W1 | holes, cuts and joins; patterns and mirrors | 2, 3, 5, 6 |
+| W2 | fillets and chamfers of their rims and side edges | 7 |
+| W3 | shells with one or both ends open | 7 |
+| W4 | drafts of their flat sides | 7 |
+
+**Refused in this stage,** each with its reason:
+- a turn tighter than the profile reaches to its inside, on an arc or a spline;
+- a body that runs into itself, as a path that crosses itself or a loft twisted too far;
+- a path that branches, or has a gap wider than a sketch's own tolerance;
+- a profile whose plane the path starts along;
+- loft sections with holes or of several outlines, two sections in one plane, and a loft that ends where it began;
+- guide curves, a twist or a change of size along a path, a loft to a point, and a loft that leaves its ends at a chosen angle. None exists today.
+
+## Global Constraints
+
+Stage 5's all hold (its plan, "Global Constraints"): C++20 in-house with no new geometry library, every CI gate green, no fallback, one rule for "the same place", deterministic, bounded and cancellable work, no global mutable state, and no failure left untracked. For this stage:
+
+- **Never silently wrong.** A path or a section that cannot be read in full is refused by name. Nothing is skipped or bridged.
+- **A fitted surface stays within a twentieth of the tolerance** of what it stands for.
+- **A reader moves over whole.** Once it reads exact faces it never asks for the facets again, and it has a test on a part whose two forms differ.
+- **Nothing is deleted before its last reader has moved,** and a deleted test is named in the PR with the test that covers what it checked. A test of behaviour moves to the exact operation. A test of the old code's insides goes with it. None is skipped, disabled or loosened.
+- **A fault found in an earlier stage's code is mended there,** with a test of its own.
+
+## Conventions
+
+- **Files.** `ExactLoft.{h,cpp}`, `ExactSweep.{h,cpp}` and `SweepPath.{h,cpp}` in the modeling module. The features' old headers `Loft.h` and `Sweep.h` go in part 3.
+- **Names.** Ends stay `cap_bottom` and `cap_top`. An edge is `edge:<a>|<b>`.
+  - A loft's side is `lofted:<element of the first section>`, and `/level:<k>` after it where the loft is straight through three sections or more.
+  - A sweep's side is `swept:<profile element>/along:<path element>`. Sides of several stretches that lie on one surface are one face, with the first one's name, found by the others' too.
+  - An outline in a drawing is `<face>/outline:<k>`. It is counted by the way it faces in the view, starting from a slanted direction, so that level and upright outlines never sit on the border between two numbers.
+- **Smooth lofts.** One set of heights for the whole loft, spaced by how far apart the sections are, and a cubic through all of them (a parabola through three). So every side meets its neighbour along one curve.
+- **"Exact" in a test** means within 1e-9 of the closed form where the faces are typed or ruled, and within what `measureExact` estimates where they are fitted.
+
+## What is carried here, and where it goes
+
+| Carried item | Task |
+|---|---|
+| Edges projected into a sketch come as polylines (stage 5) | 12 |
+| Drawings: chords for arcs, the 400-chord cap, a detail drawn from its view's copy, B-spline faces cut by their largest curvature (stage 3) | 9, 10 |
+| Dimensions on a face's outline lost after a change of scale or of the part; old sheets' dimensions between facets (stage 3) | 11 |
+| A sheet's copy cut again at any change of scale, on the window's thread (stage 3) | 11 |
+| Picks, mates, sketches on a face, the AI's face lists and highlights read the faceted copy (stage 3) | 12 |
+| `segments` and `chordTolerance` as a feature's display fineness (the spec's Migration) | 14 |
+| The older naming schemes' builders; master's naming pass (stage 3) | 15 |
+| The facet grid that differs between platforms; the bridge's leftovers (stages 2 and 3) | 15 |
+| One naming routine instead of five; one welder instead of four; the long files (stage 3) | 15 |
+| Balls take two to seven times the triangles they need; equal-sided triangles on cylinders (stages 5 and 6) | 16 |
+| Checking and measuring only the faces an operation changed; a blend on 2,000 faces takes 2.8 s (stages 5 and 6) | 16 |
+| About 1 % of refusals say nothing of the part (stage 6) | 7, 16 |
+| A pin narrower than the ring's hole it ends in, refused at 16 facets (stage 6) | gone with the facets: 15 |
+| A changing-radius fillet has no dialog; a body pinched by one operation and cut by another; translating an import's report | not here: small changes of their own after the stage |
+
+## Review Focus
+
+1. **Sections matched wrongly.** A loft whose corners are joined to the wrong ones is a valid solid of the wrong shape. Sections drawn the other way round, started elsewhere, mirrored, with different corners. *(Task 2)*
+2. **Bodies that run into themselves.** Neither the topology nor the volume tells. Sweeps that turn tightly or cross their own way, lofts twisted half round. *(Tasks 2, 5 and 6)*
+3. **Hidden lines.** A line shown that is hidden, or missing where it is not, on a sheet that someone makes a part from. *(Tasks 9 and 10)*
+4. **Saved references.** Sheets and mates on lofts, sweeps and outlines find the same place or are reported, never moved. *(Tasks 8, 11 and 12)*
+5. **What goes with the old kernel.** Something that quietly depended on it: a check it made, a reason it gave, a file it could read. *(Tasks 13 to 15)*
+
+## Pull requests
+
+- **Part 1, Tasks 1–8: lofts and sweeps,** as a library and then the switch.
+- **Part 2, Tasks 9–13: the readers.** From Task 11 on each task can ship by itself.
+- **Part 3, Tasks 14–17: the deletion,** the speed that it frees, and the record.
+- The owner merges. Each part has second readers over every task before it is called ready. In stages 5 and 6 they found wrong parts that the stage's own tests had passed.
+
+---
+
+## Part 1: lofts and sweeps
+
+### Task 1: The catalogue as tests
+
+**Files:** create `tests/modeling/ExactSweptCases.h` (each case: the sections or the path, the closed form or how it is got) and `tests/modeling/test_ExactLoft.cpp`, `test_ExactSweep.cpp`; create `tools/interop/occt_swept.py`; modify `tests/interop/boolean_cases_main.cpp`.
+
+**Produces:** the two headers, with every case refused as "not supported yet" until its task:
+
+```cpp
+// ExactLoft.h
+enum class Between { Straight, Smooth };
+/// Null with why in @p reason. Neither throws.
+std::unique_ptr<topo::Solid> loft(const std::vector<LoftSection>& sections, Between between,
+                                  const std::string& feature, std::string* reason);
+// ExactSweep.h
+std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
+                                   const draft::SketchPlane& plane, const SweepPath& path,
+                                   const std::string& feature, std::string* reason);
+```
+
+- [ ] Write the cases. The closed forms:
+  - *Straight lofts* between parallel sections: `h/6 (A₀ + 4 Aₘ + A₁)`, exact for any ruled side, twisted or not.
+  - *Sweeps:* the profile's area times the way its centre goes. That is the path's length, less, for a centre that lies x to the inside of a turn by θ, xθ at an arc and 2x tan(θ/2) at a mitre.
+  - *Smooth lofts:* a quadrature of the sections, worked out in the test with nothing of the kernel's; and each section must come out on the surface.
+- [ ] Record what today's features make of each beside it, for Task 8's list.
+- [ ] OpenCASCADE makes the same in CI: `BRepOffsetAPI_ThruSections` (ruled) for the straight lofts and `BRepOffsetAPI_MakePipeShell` for the sweeps. Its smooth loft is another surface through the same sections, so for those only the sections are compared.
+- [ ] Commit: `test(modeling): the catalogue of lofts and sweeps`.
+
+### Task 2: Straight lofts
+
+**Files:** `ExactLoft.{h,cpp}`; `ExactProfile` (sections as loops of exact curves, as the exact extrusion has them); `SurfaceRecognition` for L2.
+
+- [ ] Failing tests: L1 to L5, at sizes of 0.001, 1 and 100,000.
+- [ ] *Match.* Bring the sections to one way round. Where they have as many corners, start each where its corners lie nearest the last one's. Where they do not, divide the sparser at the places that lie nearest the other's corners, seen from both centres. A circle starts opposite the corner it meets.
+- [ ] *Build.* One ruled face for each pair of elements: both as B-splines of one degree and one set of knots, lines straight between them. Typed where it is a plane, a cylinder or a cone.
+- [ ] *Refuse* a loft that runs into itself, by the check the shells use, and name the two sides.
+- [ ] Holes, cuts, patterns and mirrors of them (W1).
+- [ ] Commit: `feat(modeling): exact lofts`.
+
+### Task 3: Smooth lofts
+
+- [ ] Failing tests: L6 through three, four and ten sections; the sections lie on the result within the resolution; no crease at any of them; sections equal and evenly spaced give the straight loft.
+- [ ] One set of heights and knots for all sides, and the cubic through all sections on the control points.
+- [ ] A side that bulges past its sections so far that the body runs into itself is refused, and the text says to make it straight between them.
+- [ ] Commit: `feat(modeling): lofts that are smooth through their sections`.
+
+### Task 4: Paths
+
+**Files:** `SweepPath.{h,cpp}`; `FeatureTree.cpp` (`extractPathPoints` goes).
+
+- [ ] Failing tests: every row of "Today's lofts and sweeps" that is about a path.
+- [ ] Chain the sketch's lines, arcs, polylines and splines by their ends, in whatever order and direction they were drawn. The path starts at the end nearer the profile.
+- [ ] Refuse a gap with its width and place, a branch, a second path beside the first, and any entity that is not one of these, by name. A construction line is no path.
+- [ ] Commit: `feat(modeling): a sweep's path is read whole or refused`.
+
+### Task 5: Sweeps along lines and arcs
+
+- [ ] Failing tests: S1 to S7.
+- [ ] Each stretch's section is the profile as seen along the path. A line's side is an extrusion's face, an arc's a revolve's; a mitre cuts them at the plane that halves the corner. All in one body, each edge made once.
+- [ ] S4 and S5 through `exact::combine`: the piece is made longer, cut at the plane, and joined. Where an arc curves away from its straight neighbour inside the corner a narrow step is left there, and a test pins its size.
+- [ ] Refuse a turn too tight for the profile, with the radius that would do.
+- [ ] Commit: `feat(modeling): exact sweeps along lines and arcs`.
+
+### Task 6: Sweeps along splines
+
+- [ ] Failing tests: S8, open and closed, alone and between lines; a path that is a circle drawn as a spline agrees with S3.
+- [ ] Fit the ways of the profile's control points, in as many spans as a twentieth of the tolerance needs, so that the section stays exact. A side that stays in one plane is that plane.
+- [ ] Refuse a bend tighter than the profile reaches, with its place.
+- [ ] Commit: `feat(modeling): exact sweeps along splines`.
+
+### Task 7: What comes after a loft or a sweep
+
+- [ ] Failing tests: W2 to W4, the four faults under "Where things stand" first.
+- [ ] *Shells:* a guide point past an edge's new corner is no reason to drop the edge; then what stops the smooth loft's. A search that gives up says that, and not that the wall is too thick.
+- [ ] *Rims:* a blend that runs over the seam of a closed B-spline face; one that ends on a twisted face; the corners of a loft that folds in.
+- [ ] *Drafts* lean the flat and round sides, and leave a twisted one with its reason.
+- [ ] 4,000 random lofts and sweeps, each with a cut, a fillet and a shell after it; `fuzz_exact_blend` takes them as parts too.
+- [ ] Budgets, each a test: a loft or a sweep of up to 20 faces 5 ms; one along a spline 30 ms; a shelled pipe 10 ms; the twisted loft's rim rounded 0.5 s, and its shell 0.4 s.
+- [ ] Commit: `fix(modeling): blends, shells and drafts on lofted and swept faces`.
+
+### Task 8: The switch, saved files, and part 1's gate
+
+**Files:** `FeatureTree.cpp`, `PartCommands.cpp`, `CadAdvancedTools.cpp`, `NativeFormat.cpp`, `Migration.cpp`, `FormerNames.cpp`, `NameAge.h`.
+
+- [ ] Failing tests: a part with a loft and a sweep is exact through every feature; an old file with each opens as it was, or says what changed.
+- [ ] The loft's dialog and the AI's tool offer "Smooth" and "Straight between sections", smooth by default. The help says what each does.
+- [ ] Format 36. A loft from an older file is straight. A saved reference to a facet (`lofted:…/facet:…`, `swept:…/facet:…`) goes to the face it was cut from; one between two facets of one face is reported. A path that used to be bridged or skipped is reported, with its feature.
+- [ ] The regression set: every part of the corpus and 1,600 random old ones built before and after, each difference explained.
+- [ ] Second readers over Tasks 1 to 7. The full ctest, the fuzzers, OpenCASCADE.
+- [ ] Commit: `feat(document): exact lofts and sweeps`.
+
+---
+
+## Part 2: everything that reads a part
+
+### Task 9: A part's edges in a view
+
+**Files:** `DrawingProjection.{h,cpp}`, a new `Outline.{h,cpp}`.
+
+- [ ] Failing tests: each kind of edge and of outline against its formula; a view of the plate has 12 lines, 80 circles and their outlines, and not 3,128 pieces.
+- [ ] A projected edge is one curve: a line, an arc, an ellipse's arc or a B-spline. All of them project exactly.
+- [ ] *Outlines,* where a round face turns away: closed forms for cylinders, cones, balls and rings, and a traced curve for B-splines, fitted like any other.
+- [ ] Commit: `feat(modeling): exact edges and outlines in a view`.
+
+### Task 10: Hidden lines and sections
+
+- [ ] Failing tests: parts whose hidden stretches are known by formula; 500 random parts against a fine picture of the same view.
+- [ ] An edge changes from seen to hidden only where it passes behind an outline or another edge, or goes through a face. Divide it there, and test each stretch once with a line of sight to the exact faces.
+- [ ] A section is the part cut by an exact Boolean at the plane, its outline the new face's loops, its hatching clipped to them.
+- [ ] Budgets: the plate's three views in 75 ms at any scale. Today, with the cut, they take 185 ms at 1:1 and 965 ms at 10:1.
+- [ ] Commit: `feat(modeling): exact hidden lines and sections`.
+
+### Task 11: Sheets
+
+**Files:** `DrawingView`, `DrawingWorkbench.cpp`, `DrawingExport.cpp`, `DrawingDocumentIO.cpp`, `AssemblySheet.cpp`, the PDF and SVG writers.
+
+- [ ] Failing tests: a DXF of the plate has 40 circles in its top view; a radius dimension reads the circle; a dimension on a cylinder's outline follows a change of scale and of radius.
+- [ ] Views keep curves. DXF writes `LINE`, `ARC`, `CIRCLE`, `ELLIPSE` and `SPLINE`; PDF and SVG draw them as curves. Nothing is cut for a sheet's scale any more, so a change of scale does no work.
+- [ ] Old sheets: a dimension on a numbered line of a face (`<face>/line:<n>/of:<m>…`, `<face>/seam:<n>`) goes to the outline that lies where the number says. Where none does, it is reported, as today.
+- [ ] A sheet of an assembly draws its components' exact parts.
+- [ ] Commit: `feat(fileio): sheets drawn from the exact part`.
+
+### Task 12: Picks, mates, sketches on faces
+
+**Files:** `ModelPicks.cpp`, `ViewportWidget.cpp`, `MateGeometry.cpp`, `FacePlane.cpp`, `EdgeProjection.cpp`, `Measure.cpp`, `PartCommands.cpp`, `ScriptContext.cpp`, the AI's query and model tools.
+
+- [ ] Failing tests, for each: a round face, a fitted one and one with a hole.
+- [ ] A pick, a highlight, a mate and a list of faces read the exact part. A cylinder is one face to all of them, with its true axis and radius.
+- [ ] An edge projected into a sketch is an arc, an ellipse or a spline, and not a polyline. Sketches that hold polylines from before keep them until they are projected again.
+- [ ] Commit: `feat(ui): picks, mates and sketches read the exact part`.
+
+### Task 13: Flat bodies, the other readers, and part 2's gate
+
+- [ ] Failing tests: a STEP file with one face that cannot be read exactly; interference, mass, a pattern and an export of it.
+- [ ] Such an import becomes a body of exact flat faces, one for each facet, with today's names so that references hold. A facet whose corners are not in one plane is divided into triangles. The report says which face it was, and why.
+- [ ] Interference, mass properties, the simulation's mesher and assembly exports read the exact part only.
+- [ ] Budgets: a cut in 4,000 flat faces 250 ms.
+- [ ] A search for anything that still asks for facets finds the build alone.
+- [ ] Second readers over Tasks 9 to 13.
+- [ ] Commit: `feat(fileio): every import has exact faces`.
+
+---
+
+## Part 3: one kernel
+
+### Task 14: The build without facets
+
+- [ ] Failing tests: a rebuild makes no facets; the plate's rebuild is a third shorter.
+- [ ] `BuiltPart` holds exact bodies and nothing else. `Document` has one solid and one mesh. A feature makes its exact body, and `executeWithExact`, `ExactBuild` and the notes on why a part is not exact go.
+- [ ] `segments` and `chordTolerance` set how finely a feature's faces are drawn, and nothing else. They stay in files and in the dialogs, under a name that says so.
+- [ ] Commit: `refactor(document): a part is its exact bodies`.
+
+### Task 15: The deletion
+
+- [ ] List every test that names the old code (19 files for the Boolean, 9 for the fillet, 16 for the bridge, and so on), and give each its place: moved to the exact operation, covered by a named test, or a test of the old code's insides.
+- [ ] Delete `BooleanOp`'s BSP, `MeshCsg`, `FragmentMerge`, `SolidSewer`, `FilletOp`, `ChamferOp`, `Shell`, `OffsetShell`, `Draft`, `Loft`, `Sweep`, `RingStack`, `Faceting`, `FacetExact`, `RegionFacets`, `IdealMassProperties`, and `BoundaryMesh` and `GeometryValidator` if nothing reads them then.
+- [ ] Delete the faceted builders in `Extrude`, `Revolve`, `PrimitiveFactory` and sheet metal, the two older naming schemes, and a face's and an edge's old carriers and ideal labels.
+- [ ] One naming routine, one welder. The exact extrusion and revolve in files of their own.
+- [ ] Commit in steps, each building and passing: `refactor(modeling): the faceted kernel goes`.
+
+### Task 16: Speed
+
+- [ ] Check and measure only the faces an operation changed, and those they touch. The full check still runs in tests after every operation, and when a file is read.
+- [ ] A blend on 2,000 faces in 0.6 s (2.8 s today).
+- [ ] The mesher asks how far a triangle's sides are from the surface, and not from the middle in (u, v): balls and rings in at most one and a half times the triangles they need.
+- [ ] The refusals that say nothing of the part name its face or edge.
+- [ ] Commit: `perf(modeling): check and mesh only what an operation changed`.
+
+### Task 17: The stage gate
+
+- [ ] Measure the spec's budgets and this plan's again. Each overshoot is a ruling.
+- [ ] Second readers over part 3, one of them on nothing but old files.
+- [ ] The record: the spec's *Landed* note for the stage and for the exact kernel as a whole against its eight goals, the rulings, README's rows, the CHANGELOG.
+- [ ] The full ctest, the fuzzers, OpenCASCADE and clang-format-15.
+- [ ] Commit: `docs(kernel): stage 7's landed note, and the exact kernel's`.
+
+---
+
+## Decisions this plan makes (for the owner to check)
+
+The first four change what a user sees, or what an old file means. They need the owner's approval. The rest are the builder's, listed so they can be overruled.
+
+1. **A new loft through three or more sections is smooth, and an old one stays as it was.** The dialog offers "Straight between sections" too.
+   - *Why:* a loft through several sections is drawn to get a flowing shape, and today's has a crease at each. A loft of two sections is the same either way.
+   - *The other way:* keep straight as the default, with smooth as the choice.
+2. **A sweep follows its whole path, or is refused.** Splines are followed, lines may be drawn in any order, and a gap is refused with its place.
+   - *Why:* today a spline is skipped and a gap is bridged with nothing said, and the part is wrong.
+   - *Cost:* an old part with such a path changes shape or fails when it opens. The file says which feature it is.
+3. **An import with a face that cannot be read exactly becomes flat faces throughout,** and the old kernel is deleted.
+   - *Why:* it leaves one kernel, and every operation works on such a part. Its round faces are flat facets today as well.
+   - *Cost:* cutting such a part takes one and a half to two times as long. One body in 64 of the old parts here is one.
+   - *The other way:* keep the old kernel, 14,000 lines, for these alone.
+4. **Drawings are made from the true edges, and format 36 marks new parts.** A circle in a view is one circle, on screen and in DXF, PDF and SVG.
+   - *Cost:* a dimension on an old sheet that hung on a line between two facets goes to the outline at that place, or is reported as lost. A part saved in format 36 cannot be opened by an older Horizon.
+5. **A loft may join sections with different numbers of corners,** as a circle and a square. Old parts that lofted a circle to a polygon of 32 sides need it, and it is what most ducts are.
+6. **Lofts and sweeps are built directly,** not joined from pieces by Booleans, which takes 6 to 29 ms where a body put together by hand takes about one.
+7. **A sweep takes profiles with holes, and closed paths.** Both come nearly free, and both are refused today.
+8. **Only the ways of the profile's points are fitted** along a spline, so its section is exact everywhere.
+9. **The readers move before anything is deleted,** one at a time, so that each step can be tested against the old one.
+10. **Three pull requests,** each read by second readers before it is called ready.
+11. **Left out:** guide curves, twist and change of size along a path, lofts to a point or with chosen end angles, loft sections with holes, and a dialog for fillets whose radius changes.
