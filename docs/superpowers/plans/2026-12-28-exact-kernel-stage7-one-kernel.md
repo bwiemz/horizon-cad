@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Status:** waiting for the owner's approval of the four choices at the end ("Decisions this plan makes"). Nothing is built before that. A ticked box is done.
+> **Status:** approved by the owner on 2026-12-28, with the four choices at the end ("Decisions this plan makes"). A ticked box is done.
 
 **Goal:** Lofts and sweeps work on true faces, everything that reads a part reads its true faces, and the faceted kernel is deleted. A bent pipe is a cylinder, a ring and a cylinder. A drawing's circle is a circle, on the sheet and in its DXF file. This is the last stage of the exact kernel.
 
@@ -369,7 +369,7 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 ## Decisions this plan makes (for the owner to check)
 
-The first four change what a user sees, or what an old file means. They need the owner's approval. The rest are the builder's, listed so they can be overruled.
+The first four change what a user sees, or what an old file means. The owner agreed to all four on 2026-12-28. The rest are the builder's, listed so they can be overruled.
 
 1. **A new loft through three or more sections is smooth, and an old one stays as it was.** The dialog offers "Straight between sections" too.
    - *Why:* a loft through several sections is drawn to get a flowing shape, and today's has a crease at each. A loft of two sections is the same either way.
