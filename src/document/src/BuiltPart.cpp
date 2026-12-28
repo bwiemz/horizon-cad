@@ -602,6 +602,28 @@ void BuiltPart::keepBeside(std::vector<Body> more) {
     m_clear = true;
 }
 
+bool BuiltPart::piecesApart(const std::vector<Body>& bodies, const std::vector<bool>& isNew,
+                            std::string* reason) {
+    const Nearby nearby(bodies, {});
+    for (std::size_t b = 0; b < bodies.size(); ++b) {
+        if (!isNew[b]) continue;
+        for (const std::size_t other : nearby.to(bodies[b].box)) {
+            const bool looked = other == b || (other < b && isNew[other]);
+            if (looked || bodies[other].whole != bodies[b].whole) continue;
+            const auto shared = model::exact::combine(*bodies[b].exact, *bodies[other].exact,
+                                                      model::BooleanType::Intersect);
+            if (shared.outcome == model::exact::BooleanOutcome::Empty) continue;
+            if (reason) {
+                *reason = shared.outcome == model::exact::BooleanOutcome::Made
+                              ? "two pieces of the part would run into one another"
+                              : shared.reason;
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
 bool BuiltPart::combineExact(BodyOperation operation, Tool tool, std::string* reason) {
     if (operation == BodyOperation::NewBody) {
         keepBeside(std::move(tool));
@@ -989,15 +1011,18 @@ bool BuiltPart::blend(const Feature& feature, const std::vector<topo::TopologyID
         }
     }
     std::vector<Body> bodies;
+    std::vector<bool> isNew;
     for (std::size_t b = 0; b < m_bodies.size(); ++b) {
         if (const auto found = made.find(b); found != made.end()) {
             std::move(found->second.begin(), found->second.end(), std::back_inserter(bodies));
         } else {
             bodies.push_back(std::move(m_bodies[b]));
         }
+        isNew.resize(bodies.size(), made.count(b) != 0);
     }
     m_bodies.clear();
     // An inner edge filled up may reach what stood in it.
+    if (!piecesApart(bodies, isNew, reason)) return false;
     keepBeside(std::move(bodies));
     nameBodiesApart();
     m_met.blend = true;

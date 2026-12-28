@@ -181,6 +181,12 @@ private:
     void tellWholes(BodyOperation operation, std::vector<Body>& made,
                     const std::vector<model::exact::BooleanResult::Origin>& origins,
                     const std::vector<std::size_t>& of, const Tool& tool) const;
+    /// Whether no piece of a body among @p bodies overlaps another of the same body's, those that
+    /// @p isNew says having just been made anew: one that has grown (an inner edge filled up, a
+    /// side that leans out) may have closed what a cut had left between the two. Why not in @p
+    /// reason.
+    static bool piecesApart(const std::vector<Body>& bodies, const std::vector<bool>& isNew,
+                            std::string* reason);
     /// Adds @p more beside the bodies there are, whatever they overlap.
     void keepBeside(std::vector<Body> more);
     /// Each changes the bodies only once it has worked.

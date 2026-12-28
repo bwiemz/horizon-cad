@@ -38,6 +38,11 @@ work, not "post-1.0".
   them, is not, and is listed when the file opens, and so is a fillet that now
   goes on round a smooth corner. Files are saved as format 34, which earlier
   versions refuse to open.
+- **Slanted holes are cut whatever way they lean.** About one in two hundred
+  through a plain block was refused, as it could not be shown.
+- **A fillet cannot fill the gap a cut left between two pieces of a body** any
+  more, so that they overlap and what they share is counted twice. It is
+  refused, and says so.
 - **STEP files say where each edge runs on its faces.** Other programs worked
   that out for themselves, and could be up to 0.07 mm off on a ball or a ring.
   Read by OpenCASCADE, such an edge is now within a hundred-thousandth of a

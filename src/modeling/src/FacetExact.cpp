@@ -2625,14 +2625,27 @@ private:
         double off = (s.evaluate(near.x, near.y) - point).length();
         const double within = std::max(tolerance_.linear, 2.0 * h.edge->tolerance);
         if (off > within) {
+            // The nearest of these; of ones as near, the one nearest its share: an edge that comes
+            // round on itself ends where it starts, a turn further on.
             constexpr int kTries = 64;
+            const auto shareAt = [](int i) { return static_cast<double>(i) / kTries; };
+            std::array<double, kTries + 1> offAt{};
             for (int i = 0; i <= kTries; ++i) {
-                const math::Vec2 q = onCurve(static_cast<double>(i) / kTries);
-                const double d = (s.evaluate(q.x, q.y) - point).length();
-                if (d < off) {
-                    off = d;
-                    near = q;
+                const math::Vec2 q = onCurve(shareAt(i));
+                offAt[static_cast<std::size_t>(i)] = (s.evaluate(q.x, q.y) - point).length();
+                off = std::min(off, offAt[static_cast<std::size_t>(i)]);
+            }
+            int nearest = -1;
+            for (int i = 0; i <= kTries; ++i) {
+                if (offAt[static_cast<std::size_t>(i)] > off + within) continue;
+                if (nearest < 0 ||
+                    std::abs(shareAt(i) - share) < std::abs(shareAt(nearest) - share)) {
+                    nearest = i;
                 }
+            }
+            if (nearest >= 0) {
+                near = onCurve(shareAt(nearest));
+                off = offAt[static_cast<std::size_t>(nearest)];
             }
         }
         // A cylinder's and a cone's strips are flat where their corners are on one line exactly.

@@ -603,6 +603,11 @@ Random parts, tried to confirm the fixes, showed five more:
 - **The mesh of a needle's tip** halved the long sides, which do not bend, until it was refused.
 - **One ring in a thousand cut by a ball could not be drawn**: the edge's course on the ball turns sharply beside the pole, and the search for the edge's places on it stopped at the turn. A course that is not its edge's at all is said to be so at once, where that took minutes.
 
+Two more came to light in part 3's work, and are mended here:
+
+- **One slanted hole in two hundred could not be shown,** so its feature was refused. Its rim closes on itself, and the place of the rim's end on the hole's wall was looked for by the nearest of 64: its start is as near, a whole turn off. Stage 5 has this too.
+- **A fillet could join up what a cut had parted.** The pieces of a body are rounded one by one, so one filled up its corner through another that stood there, and what they shared counted twice. It is refused.
+
 *Left as they are, and safe:* two rods of almost one size (8 and 7.99) refuse a small fillet with a message that helps nobody; a mesh beside a horn's cusp can be refused as facets where it is drawn; a handful of courses in a thousand cannot be laid out to a tenth of a nanometre on a part of a kilometre, and are left out of the STEP file, whose reader lays them out itself; a patch over one of several corners is numbered by its place, so it can be lost when a corner before it goes.
 
 ---

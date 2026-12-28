@@ -423,6 +423,35 @@ TEST(ExactBuild, BlendsOfSeveralBodies) {
     EXPECT_NEAR(massOf(exactPart(part)), before - shared, 1e-9 * before);
 }
 
+// A post a cut has left standing in a corner, which a fillet fills up: a small one stays clear of
+// it, and a large one would run into it. The two are one body, and count nothing twice.
+TEST(ExactBuild, AFilletDoesNotReachAnotherPieceOfItsBody) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    add(part, extrude(rectangle(0, 0, 20, 20), 10.0, BodyOperation::NewBody));
+    auto round = rectangle(5, 5, 25, 25);
+    round->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(7.5, 7.5), 1.5));
+    const auto side = [&](std::size_t k) {
+        return "/side:e" + std::to_string(round->entities()[k]->id());
+    };
+    const std::string cut = add(part, extrude(round, 10.0, BodyOperation::Cut))->featureID();
+    const double before = (400.0 - 225.0 + kPi * 1.5 * 1.5) * 10.0;
+    EXPECT_NEAR(massOf(exactPart(part)), before, 1e-9 * before);
+    ASSERT_EQ(part.exactSolid()->shellCount(), 2u);
+    auto* fillet =
+        add(part, std::make_unique<hz::doc::FilletFeature>(
+                      named({hz::model::edgeNameBetween(cut + side(0), cut + side(3))}), 4.0));
+    const double filled = (1.0 - kPi / 4) * 4.0 * 4.0 * 10.0;
+    EXPECT_NEAR(massOf(exactPart(part)), before + filled, 1e-9 * before);
+    ASSERT_TRUE(fillet->setParameter("radius", 6.0));  // as far as 2.485 from the corner
+    part.featureTree().markChanged();
+    EXPECT_FALSE(part.rebuildModel());
+    EXPECT_EQ(part.lastBuildMessage(),
+              "Feature 'Fillet' failed: two pieces of the part would run into one another");
+    ASSERT_NE(part.exactSolid(), nullptr);
+    EXPECT_NEAR(massOf(*part.exactSolid()), before, 1e-9 * before);
+}
+
 // How finely a fillet is cut into facets is how it is shown, and changes nothing of the part.
 TEST(ExactBuild, AFilletsFacetsAreAsFineAsItAsks) {
     Document part;

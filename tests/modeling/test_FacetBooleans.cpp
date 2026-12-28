@@ -503,6 +503,35 @@ TEST(FacetExact, EdgesThatTouchAreCutAbreast) {
     }
 }
 
+// A hole at a slant that comes out through one side of a block, its rim one edge that ends where it
+// starts. Its place in the side's (u, v) does not keep step with its place in space, and a point by
+// its end was taken for one by its start, a turn away: such an outline crossed itself however
+// finely it was cut.
+TEST(FacetExact, ASlantedHolesRimEndsWhereItStarts) {
+    struct Hole {
+        Vec3 at, along, seam;
+        double radius;
+    };
+    const SolidPtr block = renamed(hz::boolean_cases::block({0, 0, 0}, {10, 10, 10}), "block");
+    for (const Hole& hole : {Hole{{6, 1, 4}, {-3, -2, 3}, {-1, -2, 2}, 2.0},
+                             Hole{{9, 9, 3}, {-1, 1, 3}, {0, -2, 0}, 1.0},
+                             Hole{{1, 8, 2}, {-1, -1, 1}, {-2, -1, 2}, 2.0},
+                             Hole{{5, 1, 5}, {3, -2, 3}, {-1, 2, 0}, 1.5}}) {
+        const SolidPtr drill = renamed(
+            rod(hole.at - hole.along * 20.0, hole.at + hole.along * 20.0, hole.radius, hole.seam),
+            "drill");
+        const SolidPtr bored = made(block, drill, BooleanType::Subtract);
+        ASSERT_NE(bored, nullptr);
+        for (const int perTurn : {8, 16, 32}) {
+            SCOPED_TRACE(perTurn);
+            const auto cut = model::facetExact(*bored, segments(perTurn));
+            ASSERT_NE(cut.solid, nullptr) << cut.error;
+            expectCut(*cut.solid, *bored);
+            EXPECT_LT(cut.solid->faceCount(), 400U);
+        }
+    }
+}
+
 // A pocket at a round rim: at 32 chords to the turn the side's facets cut across it below the top
 // where the two touch (a hair apart, the top's own facets already ask for a finer rim). Asked to
 // keep them apart, only the faces whose facets run through the material are cut finer.
