@@ -3,6 +3,7 @@
 // The body that makes a blend: the sliver between the ball and the edge, cut from the part where
 // the edge sticks out and joined to it where it is an inner one.
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -10,6 +11,7 @@
 
 #include "../exactboolean/Known.h"
 #include "../exactboolean/Operand.h"
+#include "../exactboolean/Work.h"
 #include "Chain.h"
 #include "Web.h"
 #include "horizon/math/ModelTolerance.h"
@@ -38,6 +40,27 @@ struct Tools {
     std::optional<TooLarge> tooLarge;  ///< where it is that
 };
 
+/// What an operation may spend on finding the size that would fit in place of one that does not:
+/// as much as such a refusal is worth, for one try can take as long as the blend itself.
+class Search {
+public:
+    /// Whether another try may be begun.
+    bool mayGoOn() const { return m_spent < kMost; }
+    /// Runs @p tried, whose work counts, but once where it searches for itself.
+    template <class Tried>
+    auto of(const Tried& tried) {
+        const std::size_t before = workSoFar();
+        const std::size_t spent = m_spent;
+        auto found = tried();
+        m_spent = spent + (workSoFar() - before);
+        return found;
+    }
+
+private:
+    static constexpr std::size_t kMost = 15'000'000;  ///< in the unit of workSoFar()
+    std::size_t m_spent = 0;
+};
+
 /// The tools of @p group on @p part, all edges of which stick out where any two of them meet, or
 /// all are inner ones: one for those that touch.
 ///
@@ -51,8 +74,10 @@ struct Tools {
 /// fillets have a piece of the one ball that touches all the faces, and are refused where there is
 /// none; and chamfers each run on as if they were alone, until the others cut them: the tool is all
 /// of theirs joined.
+///
+/// Where one is too large, the largest that is not is looked for as long as @p search may go on.
 Tools toolsOf(const Operand& part, const Group& group, const Naming& naming,
-              const math::ModelTolerance& tolerance);
+              const math::ModelTolerance& tolerance, Search& search);
 
 /// @p size as a person would say it: one length, or two.
 std::string sizeSaid(const Sizes& size);

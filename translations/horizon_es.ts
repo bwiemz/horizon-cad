@@ -3425,6 +3425,16 @@ empezar a construir su pieza.</translation>
         <translation type="unfinished">Retrocedida</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>OK, edges added: %1</source>
+        <translation type="unfinished">Correcta, aristas añadidas: %1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>It also takes the edges that run smoothly on from those chosen: %1</source>
+        <translation type="unfinished">También toma las aristas que continúan suavemente las elegidas: %1</translation>
+    </message>
+    <message>
         <location line="+4"/>
         <source>OK</source>
         <translation type="unfinished">Correcta</translation>

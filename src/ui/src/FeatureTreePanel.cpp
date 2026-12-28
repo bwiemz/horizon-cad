@@ -313,6 +313,17 @@ void FeatureTreePanel::markFailed(int featureIndex, const std::string& errorMess
     item->setToolTip(1, QString::fromStdString(errorMessage));
 }
 
+void FeatureTreePanel::markFollowed(int featureIndex, std::size_t edges) {
+    if (featureIndex < 0 || featureIndex >= m_treeWidget->topLevelItemCount()) return;
+    auto* item = m_treeWidget->topLevelItem(featureIndex);
+    const auto more = static_cast<qulonglong>(edges);
+    item->setText(1, tr("OK, edges added: %1").arg(more));
+    const QString why =
+        tr("It also takes the edges that run smoothly on from those chosen: %1").arg(more);
+    item->setToolTip(0, why);
+    item->setToolTip(1, why);
+}
+
 void FeatureTreePanel::clearFailures() {
     for (int i = 0; i < m_treeWidget->topLevelItemCount(); ++i) {
         auto* item = m_treeWidget->topLevelItem(i);

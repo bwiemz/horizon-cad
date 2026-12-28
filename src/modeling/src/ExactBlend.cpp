@@ -28,6 +28,7 @@
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
+#include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/HalfEdge.h"
 
 namespace hz::model::exact {
@@ -36,10 +37,8 @@ namespace {
 
 /// How far two places a radius is given at are apart at least, as a part of the edge.
 constexpr double kLeastApart = 1e-6;
-/// How many sizes are tried at most to tell one that would fit from what does not; and how much
-/// work (workSoFar()) may have been done for them when another is begun, for one can take seconds.
+/// How many sizes are tried at most to tell one that would fit from what does not.
 constexpr std::size_t kTries = 12;
-constexpr std::size_t kWork = 12'000'000;
 /// One that fits is sought to within this part of itself.
 constexpr double kNearEnough = 0.01;
 /// Of those tries so many may fail for something else than their size.
@@ -313,9 +312,10 @@ std::vector<std::unique_ptr<topo::Solid>> applied(const Operand& laid,
     return bodies;
 }
 
-/// @p part with @p edges, all of which it has, blended.
+/// @p part with @p edges, all of which it has, blended. What fits in place of a size that is too
+/// large is looked for in @p search.
 Attempt blended(const topo::Solid& part, const std::vector<Chosen>& edges, bool round,
-                const std::string& feature) {
+                const std::string& feature, Search& search) {
     const math::ModelTolerance tolerance = topo::exactTolerance(part);
     Operand laid = prepare(part, tolerance);
     if (!laid.problem.empty()) return failed(laid.problem);
@@ -351,7 +351,7 @@ Attempt blended(const topo::Solid& part, const std::vector<Chosen>& edges, bool 
         std::vector<Tool> tools;
         for (const Group& group : gathered.groups) {
             stopIfCancelled();
-            Tools of = toolsOf(laid, group, naming, tolerance);
+            Tools of = toolsOf(laid, group, naming, tolerance, search);
             if (!of.problem.empty()) return failed(of.problem, of.tooLarge, pass > 0);
             std::move(of.all.begin(), of.all.end(), std::back_inserter(tools));
         }
@@ -396,9 +396,10 @@ Sizes inFewDigits(const Sizes& size) {
 
 /// The size @p part can have its @p edges blended by, where they cannot as in @p refusal: those of
 /// that size by this, and the others as they are. It has been tried, and is about the largest of
-/// those near it that do; none where none is found in as much work as a refusal is worth.
+/// those near it that do; none where none is found as long as @p search may go on. One the refusal
+/// says would do is tried in any case.
 std::optional<Sizes> fitting(const topo::Solid& part, const std::vector<Chosen>& edges, bool round,
-                             const std::string& feature, const Attempt& refusal) {
+                             const std::string& feature, const Attempt& refusal, Search& search) {
     if (!refusal.tooLarge) return std::nullopt;
     const TooLarge& tooLarge = *refusal.tooLarge;
     const Sizes own = tooLarge.size;
@@ -413,13 +414,12 @@ std::optional<Sizes> fitting(const topo::Solid& part, const std::vector<Chosen>&
         for (Chosen& each : smaller) {
             if (isOwn(each.size)) each.size = each.size == own ? size : across(size);
         }
-        Attempt attempt = blended(part, smaller, round, feature);
+        Attempt attempt = search.of([&] { return blended(part, smaller, round, feature, search); });
         why = attempt.tooLarge;
         return attempt.result.outcome == BooleanOutcome::Made;
     };
-    const std::size_t before = workSoFar();
     const auto mayTry = [&](std::size_t tries) {
-        return tries < kTries && workSoFar() - before < kWork;
+        return tries < kTries && (search.mayGoOn() || (tries == 0 && tooLarge.smaller));
     };
     // Down to one that does, by what is said of each where that says anything, and else by half.
     std::optional<Sizes> found;
@@ -475,9 +475,10 @@ BlendResult run(const topo::Solid& part, const std::vector<Chosen>& edges, bool 
     BlendResult result;
     try {
         if (auto there = runAtOrigin(part, edges, round, feature)) return std::move(*there);
-        Attempt attempt = blended(part, edges, round, feature);
+        Search search;
+        Attempt attempt = blended(part, edges, round, feature, search);
         if (attempt.result.outcome == BooleanOutcome::Refused) {
-            const auto size = fitting(part, edges, round, feature, attempt);
+            const auto size = fitting(part, edges, round, feature, attempt, search);
             const std::string corner = size ? std::string() : nearlySmooth(part, edges);
             if (size) attempt.result.reason += "; " + sizeSaid(*size) + " would fit";
             if (!corner.empty()) attempt.result.reason += "; " + corner;
@@ -505,6 +506,11 @@ std::optional<BlendResult> runAtOrigin(const topo::Solid& part, const std::vecto
     for (auto& body : result.bodies) {
         body = moved(*body, middle);
         if (!body) return std::nullopt;
+        const auto issues = topo::validateExact(*body, topo::exactTolerance(*body));
+        if (!issues.empty()) {
+            return refused("the part is too far from the origin for its size: " +
+                           issues.front().detail);
+        }
     }
     return result;
 }

@@ -213,6 +213,10 @@ public:
         return add("CARTESIAN_POINT('',(" + fmtReal(p.x) + "," + fmtReal(p.y) + "," + fmtReal(p.z) +
                    "))");
     }
+    /// A place in a surface's (u, v).
+    int addPoint(const math::Vec2& p) {
+        return add("CARTESIAN_POINT('',(" + fmtReal(p.x) + "," + fmtReal(p.y) + "))");
+    }
 
     static std::string refList(const std::vector<int>& ids) {
         std::string s = "(";
@@ -341,11 +345,19 @@ geo::Frame halfTurned(geo::Frame f) {
     return f;
 }
 
-/// A surface as written: its id, and whether the normal of the surface written (du x dv) runs
-/// against the normal of the surface it was written for.
+/// A surface as written: its id, whether the normal of the surface written (du x dv) runs against
+/// the normal of the surface it was written for, and where a place (u, v) of that one is on it.
 struct WrittenSurface {
     int id = 0;
     bool flipped = false;
+    bool flat = false;  ///< a plane
+    math::Vec2 scale{1.0, 1.0};
+    math::Vec2 offset{0.0, 0.0};
+
+    /// Where a step of (@p du, @p dv) on the surface it was written for goes on it, and where a
+    /// place is.
+    math::Vec2 step(const math::Vec2& by) const { return {by.x * scale.x, by.y * scale.y}; }
+    math::Vec2 place(const math::Vec2& uv) const { return step(uv) + offset; }
 };
 
 /// @p s written as its kind: a PLANE, CYLINDRICAL_SURFACE, CONICAL_SURFACE, SPHERICAL_SURFACE or
@@ -373,8 +385,11 @@ std::optional<WrittenSurface> writeExactSurface(StepWriter& w, const geo::Surfac
         }
         const bool leftHanded = f.x.cross(f.y).dot(f.z) < 0.0;
         const int placement = writePlacement(w, f.origin, f.z, f.x);
-        return WrittenSurface{w.add(kind + "('',#" + std::to_string(placement) + "," + radii + ")"),
-                              leftHanded != (axialScale < 0.0)};
+        WrittenSurface written;
+        written.id = w.add(kind + "('',#" + std::to_string(placement) + "," + radii + ")");
+        written.flipped = leftHanded != (axialScale < 0.0);
+        written.scale = {leftHanded ? -1.0 : 1.0, axialScale};
+        return written;
     };
     if (const auto* plane = dynamic_cast<const geo::Plane*>(&s)) {
         const geo::Frame& f = plane->frame();
@@ -384,7 +399,11 @@ std::optional<WrittenSurface> writeExactSurface(StepWriter& w, const geo::Surfac
             return none("its plane's scale is 0 or not finite");
         }
         const int placement = writePlacement(w, f.origin, axis * (1.0 / axis.length()), f.x);
-        return WrittenSurface{w.add("PLANE('',#" + std::to_string(placement) + ")"), false};
+        WrittenSurface written;
+        written.id = w.add("PLANE('',#" + std::to_string(placement) + ")");
+        written.flat = true;
+        written.scale = {plane->scale(), plane->scale()};
+        return written;
     }
     if (const auto* cylinder = dynamic_cast<const geo::Cylinder*>(&s)) {
         if (!positiveFinite(cylinder->radius())) {
@@ -424,11 +443,18 @@ std::optional<WrittenSurface> writeExactSurface(StepWriter& w, const geo::Surfac
         }
         auto inner = revolved(halfTurned(torus->frame()), 1.0, "DEGENERATE_TOROIDAL_SURFACE",
                               radii + ",.F.");
-        if (inner) inner->flipped = !inner->flipped;
+        // Its v is half a turn from ours, and runs the other way.
+        if (inner) {
+            inner->flipped = !inner->flipped;
+            inner->scale.y = -1.0;
+            inner->offset.y = math::kPi;
+        }
         return inner;
     }
     if (const auto* nurbs = dynamic_cast<const geo::NurbsSurface*>(&s)) {
-        return WrittenSurface{writeSurface(w, *nurbs), false};
+        WrittenSurface written;
+        written.id = writeSurface(w, *nurbs);
+        return written;
     }
     return none("its surface is of no kind STEP has");
 }
@@ -504,6 +530,169 @@ std::optional<int> writeExactCurve(StepWriter& w, const geo::Curve3& c, std::str
         return backward ? writeCurve(w, reversedSpline(*nurbs)) : writeCurve(w, *nurbs);
     }
     return none("its curve is of no kind STEP has");
+}
+
+/// How the parameter of an edge's own curve goes with that of the curve written for it: the one is
+/// @c from + @c rate times the other.
+struct WrittenParameter {
+    double from = 0.0;
+    double rate = 1.0;
+};
+
+/// That of @p edge's curve and what writeExactCurve() wrote for it, @p turned or not. Turned, a
+/// line or a conic runs from the other side of 0, and a B-spline from the other end. On a conic an
+/// edge starts within the first turn, where a reader has it (it takes its ends from its corners).
+WrittenParameter writtenParameter(const topo::Edge& edge, bool turned) {
+    WrittenParameter by;
+    if (turned) {
+        by.rate = -1.0;
+        if (const geo::NurbsCurve* spline = splineOf(edge.exactCurve.get())) {
+            // As reversedSpline() turns it: about the middle of its knots, not of its domain.
+            by.from = spline->knots().front() + spline->knots().back();
+        }
+    }
+    const geo::CurveKind kind = edge.exactCurve->kind();
+    if (kind == geo::CurveKind::Circle || kind == geo::CurveKind::Ellipse) {
+        const double low =
+            std::min((edge.curveStart - by.from) / by.rate, (edge.curveEnd - by.from) / by.rate);
+        by.from += by.rate * math::kTwoPi * std::floor(low / math::kTwoPi + 1e-12);
+    }
+    return by;
+}
+
+/// A B-spline in a surface's (u, v).
+int writeSpline2D(StepWriter& w, const std::vector<math::Vec2>& points,
+                  const std::vector<double>& weights, const std::vector<double>& knots,
+                  int degree) {
+    std::vector<int> ids;
+    ids.reserve(points.size());
+    for (const math::Vec2& p : points) ids.push_back(w.addPoint(p));
+    std::vector<double> values;
+    std::vector<int> mults;
+    groupKnots(knots, values, mults);
+    const std::string common =
+        std::to_string(degree) + "," + StepWriter::refList(ids) + ",.UNSPECIFIED.,.F.,.F.";
+    const std::string knotPart =
+        StepWriter::intList(mults) + "," + StepWriter::realList(values) + ",.UNSPECIFIED.";
+    if (allUnitWeights(weights)) {
+        return w.add("B_SPLINE_CURVE_WITH_KNOTS(''," + common + "," + knotPart + ")");
+    }
+    return w.add("(BOUNDED_CURVE() B_SPLINE_CURVE(" + common + ") B_SPLINE_CURVE_WITH_KNOTS(" +
+                 knotPart + ") CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE(" +
+                 StepWriter::realList(weights) + ") REPRESENTATION_ITEM(''))");
+}
+
+/// How far in (u, v) one of a seam's two half-edges is to go out from where its course is kept, for
+/// the two to be a period apart across the seam and side by side along it. Courses may be kept in
+/// any window, and both sides of a seam in one; a reader takes the face to lie between the two.
+struct SeamStep {
+    math::Vec2 by{0.0, 0.0};
+    bool first = false;  ///< the first of the two goes, not the second
+};
+SeamStep seamStep(const topo::HalfEdge& a, const topo::HalfEdge& b) {
+    SeamStep out;
+    if (a.face != b.face || a.pcurve == nullptr || b.pcurve == nullptr) return out;
+    const geo::Surface& surface = *a.face->exactSurface;
+    const geo::Interval us = surface.uRange();
+    const geo::Interval vs = surface.vRange();
+    const double turnU = surface.periodicU() ? us.max - us.min : 0.0;
+    const double turnV = surface.periodicV() ? vs.max - vs.min : 0.0;
+    const math::Vec2 from = a.pcurve->evaluate(a.pcurveStart);
+    const math::Vec2 to = a.pcurve->evaluate(a.pcurveEnd);
+    const math::Vec2 along = to - from;
+    // How far on the second is, where they both leave the first's start.
+    math::Vec2 apart = b.pcurve->evaluate(b.pcurveEnd) - from;
+    apart.x = turnU > 0.0 ? turnU * std::round(apart.x / turnU) : 0.0;
+    apart.y = turnV > 0.0 ? turnV * std::round(apart.y / turnV) : 0.0;
+    // Across it is the way the surface closes; of two ways, the one the seam does not go.
+    const bool acrossU =
+        turnU > 0.0 && (!(turnV > 0.0) || std::abs(along.y) * turnU > std::abs(along.x) * turnV);
+    if (!acrossU && !(turnV > 0.0)) return out;
+    double& across = acrossU ? out.by.x : out.by.y;
+    double& beside = acrossU ? out.by.y : out.by.x;
+    if ((acrossU ? apart.x : apart.y) == 0.0) {
+        // The face is to the left of each, as its normal has it: it lies on the far side of the
+        // lower one and the near side of the upper. The upper goes up a turn, or the lower down
+        // one where they are at the surface's end.
+        const double left = (acrossU ? -along.y : along.x) * (a.face->reversed ? -1.0 : 1.0);
+        if (left == 0.0) return out;
+        const double at = acrossU ? from.x + to.x : from.y + to.y;
+        const bool up = at < (acrossU ? us.min + us.max : vs.min + vs.max);
+        out.first = (left < 0.0) == up;
+        across = (up ? 1.0 : -1.0) * (acrossU ? turnU : turnV);
+    }
+    beside = (out.first ? 1.0 : -1.0) * (acrossU ? apart.y : apart.x);
+    return out;
+}
+
+/// The curve of @p h's edge on the surface of its face, written as @p on, as a PCURVE in
+/// @p context, @p moved in (u, v) from where it is kept (seamStep()): by the parameter of the
+/// edge's curve as that is written (@p by), in step with it within @p tolerance. STEP does not ask
+/// for that, but a reader that finds the two out of step lays the edge out again (OpenCASCADE, by
+/// its places at 23 points). A straight one is a LINE where it goes its own length in it, as
+/// readers take every LINE to do (OpenCASCADE leaves a VECTOR's magnitude out), else a B-spline of
+/// two points. Nullopt on a plane, where the edge's curve says all of it, for a circle in (u, v),
+/// which only a plane's edge has, and where it cannot be laid out so.
+std::optional<int> writePcurve(StepWriter& w, const topo::HalfEdge& h, const WrittenSurface& on,
+                               const WrittenParameter& by, double tolerance, int context,
+                               const math::Vec2& moved) {
+    if (on.flat || h.pcurve == nullptr || h.edge == nullptr) return std::nullopt;
+    const topo::Edge& e = *h.edge;
+    const bool own = e.halfEdge == &h;
+    geo::Pcurve course;
+    course.curve = h.pcurve;
+    course.start = own ? h.pcurveStart : h.pcurveEnd;
+    course.end = own ? h.pcurveEnd : h.pcurveStart;
+    course = geo::pcurveInStep(*h.face->exactSurface, course, *e.exactCurve, e.curveStart,
+                               e.curveEnd, tolerance);
+    if (course.curve == nullptr) return std::nullopt;
+
+    // Its parameter is `from` + `rate` times the written curve's.
+    const double perEdge = (course.end - course.start) / (e.curveEnd - e.curveStart);
+    const double rate = perEdge * by.rate;
+    const double from = course.start + (by.from - e.curveStart) * perEdge;
+    const auto written = [&](double t) { return (t - from) / rate; };
+    const auto place = [&](const math::Vec2& uv) { return on.place(uv + moved); };
+
+    int curve = 0;
+    if (const auto* line = dynamic_cast<const geo::Line2D*>(course.curve.get())) {
+        const math::Vec2 along = on.step(line->end() - line->start()) * rate;
+        const double speed = along.length();
+        if (!positiveFinite(speed)) return std::nullopt;
+        if (std::abs(speed - 1.0) <= 1e-12) {
+            const int at = w.addPoint(place(line->evaluate(from)));
+            const int direction =
+                w.add("DIRECTION('',(" + fmtReal(along.x) + "," + fmtReal(along.y) + "))");
+            const int vector = w.add("VECTOR('',#" + std::to_string(direction) + ",1.)");
+            curve = w.add("LINE('',#" + std::to_string(at) + ",#" + std::to_string(vector) + ")");
+        } else {
+            std::pair<double, math::Vec2> a = {written(course.start),
+                                               place(line->evaluate(course.start))};
+            std::pair<double, math::Vec2> b = {written(course.end),
+                                               place(line->evaluate(course.end))};
+            if (b.first < a.first) std::swap(a, b);
+            curve = writeSpline2D(w, {a.second, b.second}, {1.0, 1.0},
+                                  {a.first, a.first, b.first, b.first}, 1);
+        }
+    } else if (const auto* nurbs = dynamic_cast<const geo::Nurbs2D*>(course.curve.get())) {
+        std::vector<math::Vec2> points;
+        for (const Vec3& p : nurbs->curve().controlPoints()) points.push_back(place({p.x, p.y}));
+        std::vector<double> weights = nurbs->curve().weights();
+        std::vector<double> knots;
+        for (const double k : nurbs->curve().knots()) knots.push_back(written(k));
+        if (rate < 0.0) {
+            std::reverse(points.begin(), points.end());
+            std::reverse(weights.begin(), weights.end());
+            std::reverse(knots.begin(), knots.end());
+        }
+        curve = writeSpline2D(w, points, weights, knots, nurbs->curve().degree());
+    } else {
+        return std::nullopt;
+    }
+    const int representation = w.add("DEFINITIONAL_REPRESENTATION('',(#" + std::to_string(curve) +
+                                     "),#" + std::to_string(context) + ")");
+    return w.add("PCURVE('',#" + std::to_string(on.id) + ",#" + std::to_string(representation) +
+                 ")");
 }
 
 // ---------------------------------------------------------------------------
@@ -1243,6 +1432,50 @@ std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index, 
                            (onCarrier ? "written on its carrier" : "left out"));
     };
 
+    // The exact faces' surfaces, which their edges' curves on them name.
+    std::unordered_map<const topo::Face*, WrittenSurface> surfaces;
+    std::unordered_map<const topo::Face*, std::string> noSurface;  // why it has none, as its kind
+    for (const auto& f : solid.faces()) {
+        if (f.exactSurface == nullptr) continue;
+        std::string why;
+        if (const auto written = writeExactSurface(w, *f.exactSurface, why)) {
+            surfaces.emplace(&f, *written);
+        } else {
+            noSurface.emplace(&f, std::move(why));
+        }
+    }
+    // Edge @p e's curve in space, written as @p curveId, with its course on each curved face beside
+    // it: readers that are not given it lay it out themselves, on a ball up to 0.07 mm off
+    // (OpenCASCADE). The curve in space says where the edge is. The two are in step within
+    // 0.1 nm, the least readers tell apart, or finer in a part smaller than a millimetre, and
+    // within a ten-billionth of a part larger than a metre.
+    const double resolution = topo::exactTolerance(solid).linear;
+    const double inStep = std::min(resolution, std::max(1e-7, 1e-3 * resolution));
+    int parameters = 0;  // the context of all such courses
+    const auto onItsFaces = [&](const topo::Edge& e, int curveId, const WrittenParameter& by) {
+        std::vector<int> courses;
+        const topo::HalfEdge* const sides[] = {e.halfEdge, e.halfEdge->twin};
+        const SeamStep step = seamStep(*sides[0], *sides[1]);
+        for (const topo::HalfEdge* h : sides) {
+            const auto on = surfaces.find(h->face);
+            if (on == surfaces.end() || on->second.flat) continue;
+            if (parameters == 0) {
+                parameters = w.add(
+                    "(GEOMETRIC_REPRESENTATION_CONTEXT(2) PARAMETRIC_REPRESENTATION_CONTEXT() "
+                    "REPRESENTATION_CONTEXT('2D SPACE',''))");
+            }
+            if (const auto course =
+                    writePcurve(w, *h, on->second, by, inStep, parameters,
+                                (h == sides[0]) == step.first ? step.by : math::Vec2{0.0, 0.0})) {
+                courses.push_back(*course);
+            }
+        }
+        const bool seam = sides[0]->face == sides[1]->face;
+        if (courses.empty() || (seam && courses.size() != 2)) return curveId;
+        return w.add(std::string(seam ? "SEAM_CURVE" : "SURFACE_CURVE") + "('',#" +
+                     std::to_string(curveId) + "," + StepWriter::refList(courses) + ",.CURVE_3D.)");
+    };
+
     // Edges. Orient the written curve along the recorded half-edge direction.
     std::unordered_map<const topo::Edge*, int> edgeIds;
     for (const auto& e : solid.edges()) {
@@ -1279,8 +1512,10 @@ std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index, 
                     ? std::optional<int>(writeCurve(w, spline->segment(e.curveStart, e.curveEnd)))
                     : writeExactCurve(w, *e.exactCurve, why, closed && backward);
             if (curveId) {
-                edgeIds[&e] = w.add("EDGE_CURVE(''," + ends + ",#" + std::to_string(*curveId) +
-                                    "," + (closed || !backward ? ".T." : ".F.") + ")");
+                const int onFaces =
+                    onItsFaces(e, *curveId, writtenParameter(e, closed && backward));
+                edgeIds[&e] = w.add("EDGE_CURVE(''," + ends + ",#" + std::to_string(onFaces) + "," +
+                                    (closed || !backward ? ".T." : ".F.") + ")");
                 continue;
             }
             say("edge", e.topoId, why, e.curve != nullptr);
@@ -1367,15 +1602,12 @@ std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index, 
         // is an exact face whose surface's numbers make none STEP holds.
         std::optional<int> surfId;
         bool withLoops = true;
-        if (f.exactSurface != nullptr) {
-            std::string why;
-            if (const auto written = writeExactSurface(w, *f.exactSurface, why)) {
-                // Its loops run about its outward normal: its surface's, turned where reversed.
-                surfId = written->id;
-                withLoops = written->flipped == f.reversed;
-            } else {
-                say("face", f.topoId, why, f.surface != nullptr);
-            }
+        if (const auto written = surfaces.find(&f); written != surfaces.end()) {
+            // Its loops run about its outward normal: its surface's, turned where reversed.
+            surfId = written->second.id;
+            withLoops = written->second.flipped == f.reversed;
+        } else if (f.exactSurface != nullptr) {
+            say("face", f.topoId, noSurface.at(&f), f.surface != nullptr);
         }
         if (!surfId) {
             const auto plane =

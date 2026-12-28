@@ -37,6 +37,9 @@
 #include "horizon/document/Document.h"
 #include "horizon/document/DocumentManager.h"
 #include "horizon/document/FeatureTree.h"
+#include "horizon/document/Sketch.h"
+#include "horizon/drafting/DraftRectangle.h"
+#include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/fileio/StlExport.h"
@@ -55,6 +58,7 @@
 #include "horizon/ui/ViewportWidget.h"
 
 using hz::doc::Document;
+using hz::math::Vec2;
 using hz::math::Vec3;
 using hz::test::DialogResponder;
 using hz::test::FilePicker;
@@ -464,8 +468,8 @@ TEST(ExactDisplay, MassPropertiesSaysWhatATolerantPartIsExactTo) {
 }
 
 // A body added after the import is exact as the import is, and the window draws the build's own
-// mesh of both. A chamfer is still made of facets: from it on the window draws the faceted part,
-// meshed for the view. Its undo brings the exact part's mesh back.
+// mesh of both, and of the body's bevelled edge. A loft is still made of facets: from it on the
+// window draws the faceted part, meshed for the view. Its undo brings the exact part's mesh back.
 TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -510,11 +514,36 @@ TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
     settle(w);
     ASSERT_EQ(part.featureTree().featureCount(), 3u)
         << w.statusBar()->currentMessage().toStdString();
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    ASSERT_NE(shownMesh(w), nullptr);
+    EXPECT_EQ(shownMesh(w), part.exactMesh());
+    EXPECT_EQ(shownMesh(w)->faceTags.size(), 3u + 7u);
+    EXPECT_EQ(w.tessellations(), 0u) << "the build's own mesh";
+
+    for (const double at : {0.0, 10.0}) {
+        auto square = std::make_shared<hz::doc::Sketch>(
+            hz::draft::SketchPlane(Vec3(50, 0, at), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+        square->addEntity(
+            std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(6 - at / 5, 6 - at / 5)));
+        square->setName("Section");
+        part.addSketch(std::move(square));
+    }
+    {
+        FormFiller filler(QStringLiteral("Loft"),
+                          FormAnswers()
+                              .check(QStringLiteral("sections"), {QStringLiteral("Section")})
+                              .combine(hz::doc::BodyOperation::NewBody));
+        trigger(w, "action_loft");
+        ASSERT_TRUE(filler.seen());
+    }
+    settle(w);
+    ASSERT_EQ(part.featureTree().featureCount(), 4u)
+        << w.statusBar()->currentMessage().toStdString();
     EXPECT_EQ(part.exactSolid(), nullptr);
     EXPECT_TRUE(part.exactNote().empty()) << "none, by design: " << part.exactNote();
     const auto facetsShown = shownMesh(w);
     ASSERT_NE(facetsShown, nullptr);
-    EXPECT_GT(facetsShown->faceTags.size(), 3u + 6u) << "the side in facets, and the box";
+    EXPECT_GT(facetsShown->faceTags.size(), 3u + 7u) << "the side in facets, and the others";
     const auto tessellated = w.tessellations();
     EXPECT_GT(tessellated, 0u) << "the faceted part, meshed for the view";
 

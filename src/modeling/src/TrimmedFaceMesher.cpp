@@ -26,6 +26,7 @@ namespace {
 using detail::angleBetween;
 using detail::distanceToSegment;
 using detail::EdgeSamples;
+using detail::Halving;
 using detail::inPoleDisc;
 using detail::Join;
 using detail::Plan;
@@ -37,16 +38,32 @@ using math::Vec3;
 using topo::Face;
 using topo::HalfEdge;
 
-// Rounds of refinement. A front of splits can move one cell a round (each split leaves a stray
-// diagonal in the next cell along a band), and on cone patches the slowest took 131 rounds;
-// rounds that change little are cheap, as triangles found to fit are not measured again.
-constexpr int kRefineRounds = 256;
+// Rounds of refinement. A front of splits can move one cell a round, all the way round a face (each
+// split leaves a side too long in the next cell); a round costs what it changes.
+constexpr int kRefineRounds = 1024;
 constexpr double kKeepAway = 0.5;    // grid points nearer the boundary (in spacings) go
+constexpr int kWaitRounds = 8;       // and rounds more once one is to be halved, for the others
+constexpr int kMostAtOnce = 3;       // times a boundary segment is halved in one of these:
 constexpr int kBoundaryRounds = 32;  // rounds of halving edges that faces ask to have halved
 constexpr std::uint32_t kUnused = std::numeric_limits<std::uint32_t>::max();
 constexpr int kFits = -1;     // a triangle that needs no point
 constexpr int kCentroid = 3;  // one that needs its centroid; 0 to 2 name an edge to split
 constexpr int kNoPole = -1;   // a boundary point that is not on a pole
+/// A triangle no higher than this many times the model's resolution faces no way that says
+/// anything: corners on an edge are that edge's points, off the surface by up to its tolerance.
+constexpr double kThin = 10.0;
+/// Nor does how far one turns from the next, where it is no higher than this much of what a chord
+/// may sag on its face (Spacing::sag).
+constexpr double kNeedle = 1.0 / 4.0;
+/// The surface hardly turns along a triangle's side where it turns less than this much of what it
+/// does along another of the three: splitting that side leaves the triangle's turn as it was.
+constexpr double kHardlyTurns = 1.0 / 4.0;
+/// Rounds of moving boundary points where the boundary's segments cross (untangle); how far they
+/// may move at any tolerance, and by how much they then clear one another, both in the model's
+/// resolution.
+constexpr int kUntangleRounds = 64;
+constexpr double kStray = 8.0;
+constexpr double kHair = 1e-3;
 
 std::uint64_t edgeKey(std::uint32_t a, std::uint32_t b) {
     return (static_cast<std::uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
@@ -54,20 +71,12 @@ std::uint64_t edgeKey(std::uint32_t a, std::uint32_t b) {
 
 using TriangleKey = std::array<std::uint32_t, 3>;
 
-/// A triangle's vertices from its lowest index on, in the same turn: one key however written.
-TriangleKey canonical(const TriangleKey& t) {
-    const std::size_t k = t[0] < t[1] ? (t[0] < t[2] ? 0 : 2) : (t[1] < t[2] ? 1 : 2);
-    return {t[k], t[(k + 1) % 3], t[(k + 2) % 3]};
+/// Whether the triangle whose sides' cross product is @p n is no higher than @p height.
+bool isThin(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& n, double height) {
+    const double longest =
+        std::max({(b - a).lengthSquared(), (c - b).lengthSquared(), (a - c).lengthSquared()});
+    return n.lengthSquared() <= height * height * longest;
 }
-
-struct TriangleHash {
-    std::size_t operator()(const TriangleKey& t) const {
-        std::uint64_t h = t[0];
-        h = h * 0x9E3779B97F4A7C15ULL ^ t[1];
-        h = h * 0x9E3779B97F4A7C15ULL ^ t[2];
-        return static_cast<std::size_t>(h ^ (h >> 29));
-    }
-};
 
 /// The distance from @p p to the triangle abc. Written with cross products: the usual
 /// barycentric form multiplies dot products together, and on a long thin triangle (a sliver
@@ -106,16 +115,11 @@ public:
 
     /// @p f meshed, or why not. With @p halve not empty, the face needs those boundary
     /// segments halved first and its mesh is to be made again.
-    FaceMesh meshFace(const Face& f, std::vector<Segment>& halve) const {
+    FaceMesh meshFace(const Face& f, std::vector<Halving>& halve) const {
         FaceMesh out;
         out.face = &f;
         if (!f.exactSurface) {
             out.problem = "the face has no exact surface";
-            return out;
-        }
-        // A face its plan refuses (a cusp at a pole, Ruling 9) is refused at once.
-        if (const Plan* plan = edges_.plan(&f); plan != nullptr && !plan->refusal.empty()) {
-            out.problem = plan->refusal;
             return out;
         }
         Boundary b;
@@ -318,8 +322,23 @@ private:
     std::string gridPoints(const Spacing& sp, const Vec2& lo, const Vec2& hi,
                            const std::vector<std::vector<Vec2>>& loopsW,
                            std::vector<Vec2>& out) const {
+        if (sp.byColumns) {  // rows, with u and v changed about
+            Spacing turned = sp;
+            turned.byColumns = false;
+            std::swap(turned.su, turned.sv);
+            std::swap(turned.du, turned.dv);
+            std::vector<std::vector<Vec2>> loops = loopsW;
+            for (std::vector<Vec2>& loop : loops) {
+                for (Vec2& p : loop) std::swap(p.x, p.y);
+            }
+            std::string problem = gridPoints(turned, {lo.y, lo.x}, {hi.y, hi.x}, loops, out);
+            for (Vec2& p : out) std::swap(p.x, p.y);
+            return problem;
+        }
         const double nu = std::ceil((hi.x - lo.x) / sp.du);
-        const double nv = std::ceil((hi.y - lo.y) / sp.dv);
+        const bool graded = !sp.lines.empty();
+        const double nv =
+            graded ? static_cast<double>(sp.lines.size() - 1) : std::ceil((hi.y - lo.y) / sp.dv);
         // Checked before any count is cast or stored: a box that is not a number, and a step of 0
         // (a tolerance too fine for doubles) or a huge count, fail here and say why.
         if (std::isnan(nu) || std::isnan(nv)) return "the face's grid spacing is not a number";
@@ -328,9 +347,13 @@ private:
         if (!(nu - 1.0 <= cap) || !((sp.staggered ? nv : nv - 1.0) <= cap)) {
             return "the face's grid alone needs more triangles than the cap";
         }
+        // Row j is at rowAt(j + rowFirst) in w, stepW from the next; its point i at u = lo.x +
+        // step (i + first), for i below count.
         const double stepV = (hi.y - lo.y) / nv;
-        // Row j is at v = lo.y + stepV (j + rowFirst); its point i at u = lo.x + step (i + first),
-        // for i below count.
+        const double stepW = graded ? sp.lineStep : stepV * sp.sv;
+        const auto rowAt = [&](double j) {
+            return graded ? sp.lineStep * j : (lo.y + stepV * j) * sp.sv;
+        };
         const double rowFirst = sp.staggered ? 0.5 : 1.0;
         const auto cv = static_cast<std::size_t>(sp.staggered ? nv : nv - 1.0);
         struct Row {
@@ -354,7 +377,7 @@ private:
         const auto pointAt = [&](std::size_t i, std::size_t j) {
             const Row& r = rows[j];
             return Vec2{(lo.x + r.step * (static_cast<double>(i) + r.first)) * sp.su,
-                        (lo.y + stepV * (static_cast<double>(j) + rowFirst)) * sp.sv};
+                        rowAt(static_cast<double>(j) + rowFirst)};
         };
         // A staggered row's ends are half a step from the face's side by design.
         const double keepAway = sp.staggered ? 0.5 * kKeepAway : kKeepAway;
@@ -362,7 +385,7 @@ private:
         double widest = 0.0;  // the largest keep-away distance of any row
         for (std::size_t j = 0; j < cv; ++j) {
             keep[j].assign(rows[j].count, true);
-            widest = std::max(widest, keepAway * std::min(rows[j].step * sp.su, stepV * sp.sv));
+            widest = std::max(widest, keepAway * std::min(rows[j].step * sp.su, stepW));
         }
         // The grid indices whose lines lie within [x0, x1] (in w) or a line beyond, clamped,
         // before any cast: ends that are NaN or infinite (a loop that is not finite) included.
@@ -382,10 +405,10 @@ private:
                 const Vec2& b = loop[(k + 1) % loop.size()];
                 const auto [j0, j1] =
                     lines(std::min(a.y, b.y) - widest, std::max(a.y, b.y) + widest,
-                          (lo.y + stepV * (rowFirst - 1.0)) * sp.sv, stepV * sp.sv, cv);
+                          rowAt(rowFirst - 1.0), stepW, cv);
                 for (std::size_t j = j0; j < j1; ++j) {
                     const Row& r = rows[j];
-                    const double away = keepAway * std::min(r.step * sp.su, stepV * sp.sv);
+                    const double away = keepAway * std::min(r.step * sp.su, stepW);
                     const auto [i0, i1] =
                         lines(std::min(a.x, b.x) - away, std::max(a.x, b.x) + away,
                               (lo.x + r.step * (r.first - 1.0)) * sp.su, r.step * sp.su, r.count);
@@ -407,13 +430,27 @@ private:
         return {};
     }
 
+    /// Whether a triangle on @p s, or the part of @p s under it however the triangle leans, is no
+    /// higher than @p height: the second one between two edges that run along one another, each on
+    /// its own chords.
+    static bool isNeedle(const geo::Surface& s, const std::array<Vec2, 3>& uv,
+                         const std::array<Vec3, 3>& p, const Vec3& normal, double height) {
+        if (isThin(p[0], p[1], p[2], normal, height)) return true;
+        const Vec2 c = (uv[0] + uv[1] + uv[2]) / 3.0;
+        const auto d = s.derivatives(c.x, c.y);
+        const Vec3 n = d.du.cross(d.dv) * (uv[1] - uv[0]).cross(uv[2] - uv[0]);
+        return isThin(p[0], p[1], p[2], n, height);
+    }
+
     /// kFits when the triangle's (u, v) centroid, and the midpoints of its edges that are not
     /// boundary segments, map within the chord tolerance of it, and it faces the way the
-    /// surface's du x dv does at its centroid (or lies in the disc of one of @p poles, where the
-    /// surface's normal is noise). Otherwise where it needs a point: an edge k (from vertex k to
+    /// surface's du x dv does at its centroid (or lies in the disc of one of @p poles, or where @p
+    /// sp says the surface is next to nothing wide, or is too thin itself to face any way).
+    /// Otherwise where it needs a point: an edge k (from vertex k to
     /// k + 1) whose midpoint strays, as the centroid would leave that edge in place, or kCentroid.
-    int misfit(const geo::Surface& s, const std::array<Vec2, 3>& uv, const std::array<Vec3, 3>& p,
-               const std::array<bool, 3>& onBoundary, const std::vector<Pole>& poles) const {
+    int misfit(const geo::Surface& s, const Spacing& sp, const std::array<Vec2, 3>& uv,
+               const std::array<Vec3, 3>& p, const std::array<bool, 3>& onBoundary,
+               const std::vector<Pole>& poles) const {
         const Vec3 n = (p[1] - p[0]).cross(p[2] - p[0]);
         const double ln = n.length();
         if (!(ln > 0.0)) return kCentroid;
@@ -421,65 +458,102 @@ private:
             return distanceToTriangle(s.evaluate(q.x, q.y), p[0], p[1], p[2]) <=
                    opt_.chordTolerance;
         };
+        // Middles as w has them, where the triangle would be split: rows that are graded are not
+        // equally apart in (u, v).
+        const bool graded = !sp.lines.empty();
+        const std::array<Vec2, 3> w =
+            graded ? std::array<Vec2, 3>{sp.toW(uv[0]), sp.toW(uv[1]), sp.toW(uv[2])} : uv;
+        const auto at = [&](const Vec2& q) { return graded ? sp.fromW(q) : q; };
         for (int k = 0; k < 3; ++k) {
             // A boundary segment's midpoint was held to its chord when the edge was sampled.
             const auto a = static_cast<std::size_t>(k);
-            if (!onBoundary[a] && !near((uv[a] + uv[(a + 1) % 3]) * 0.5)) return k;
+            if (!onBoundary[a] && !near(at((w[a] + w[(a + 1) % 3]) * 0.5))) return k;
         }
-        const Vec2 c = (uv[0] + uv[1] + uv[2]) / 3.0;
+        const Vec2 c = at((w[0] + w[1] + w[2]) / 3.0);
         if (!near(c)) return kCentroid;
         const Vec3 sn = s.normal(c.x, c.y);  // zero at a pole or apex: nothing to keep to
         if (sn.lengthSquared() == 0.0 || n.dot(sn) > 0.0) return kFits;
-        return inPoleDisc(poles, p.data(), p.size()) ? kFits : kCentroid;
+        if (isNeedle(s, uv, p, n, kThin * edges_.tolerance().linear)) return kFits;
+        return sp.areThin(uv.data(), uv.size()) || inPoleDisc(poles, p.data(), p.size())
+                   ? kFits
+                   : kCentroid;
+    }
+
+    /// Whether @p loop is a line there and back in (u, v), to a thousandth of the model's
+    /// resolution: two chords, or a cone's rim and the chord of a cut that just takes some of it.
+    /// Not where it has many points, which more would not part.
+    bool isLine(const geo::Surface& s, const std::vector<Vec2>& loop) const {
+        constexpr std::size_t kMany = 64;
+        if (loop.size() <= 2 || loop.size() > kMany) return loop.size() <= 2;
+        Vec2 scale;  // to lengths on the surface, where it is widest: at a pole u has none
+        for (const Vec2& p : loop) {
+            const auto d = s.derivatives(p.x, p.y);
+            scale = {std::max(scale.x, d.du.length()), std::max(scale.y, d.dv.length())};
+        }
+        Vec2 along;
+        for (const Vec2& p : loop) {
+            const Vec2 way{(p.x - loop[0].x) * scale.x, (p.y - loop[0].y) * scale.y};
+            if (way.length() > along.length()) along = way;
+        }
+        const double length = along.length();
+        return std::all_of(loop.begin(), loop.end(), [&](const Vec2& p) {
+            const Vec2 way{(p.x - loop[0].x) * scale.x, (p.y - loop[0].y) * scale.y};
+            return std::fabs(along.cross(way)) <= kHair * edges_.tolerance().linear * length;
+        });
     }
 
     /// Triangulates the face's region, refining until every triangle fits, into @p out; or
     /// stops at the first round that needs boundary segments halved, listed in @p halve. Each
     /// round's points go into the triangulation in place; a halving changes the boundary, and
     /// meshSolid then meshes the face again from its grid.
-    std::string triangulate(const Face& f, const Boundary& b, FaceMesh& out,
-                            std::vector<Segment>& halve) const {
+    std::string triangulate(const Face& f, Boundary& b, FaceMesh& out,
+                            std::vector<Halving>& halve) const {
+        const geo::Surface& s = *f.exactSurface;
         // A sliver between two edges, each within the tolerance of its chord, has nothing between
         // them: its curves are cut until it does.
         for (std::size_t l = 0; l < b.uv.size(); ++l) {
-            if (b.uv[l].size() > 2) continue;
+            if (!isLine(s, b.uv[l])) continue;
             for (const Segment& segment : b.segment[l]) {
                 if (segment.first != nullptr && segment.first->exactCurve &&
                     segment.first->exactCurve->kind() != geo::CurveKind::Line) {
-                    halve.push_back(segment);
+                    halve.push_back({segment, 1});
                 }
             }
         }
-        if (!halve.empty()) return "a loop of the face has fewer than three points";
-        const geo::Surface& s = *f.exactSurface;
+        if (!halve.empty()) return "a loop of the face has nothing between its edges";
         const Plan* planned = edges_.plan(&f);
         if (planned == nullptr) return "the face's grid was not planned";
         const Vec2& lo = planned->lo;
         const Vec2& hi = planned->hi;
         const Spacing& sp = planned->spacing;
-        std::vector<std::vector<Vec2>> loopsW;
-        std::vector<Vec2> uvs;
-        std::vector<Vec3> xyzs;
-        std::vector<int> poles;
-        for (std::size_t l = 0; l < b.uv.size(); ++l) {
-            loopsW.emplace_back();
-            for (const Vec2& p : b.uv[l]) loopsW.back().push_back({p.x * sp.su, p.y * sp.sv});
-            uvs.insert(uvs.end(), b.uv[l].begin(), b.uv[l].end());
-            xyzs.insert(xyzs.end(), b.xyz[l].begin(), b.xyz[l].end());
-            poles.insert(poles.end(), b.pole[l].begin(), b.pole[l].end());
-        }
-        const std::vector<std::vector<Vec2>> holesW(loopsW.begin() + 1, loopsW.end());
+        std::vector<std::vector<Vec2>> loopsW = inW(b, sp);
         std::vector<Vec2> interior;
         std::string problem = gridPoints(sp, lo, hi, loopsW, interior);
         if (!problem.empty()) return problem;
 
-        const std::size_t boundaryCount = uvs.size();
-        geo::RegionTriangulation region(loopsW[0], holesW, interior);
-        const geo::Triangulation2D& t = region.result();
-        if (!t.problem.empty()) {
-            partChords(s, b, t, halve);
-            return "the face's (u, v) region: " + t.problem;
+        const auto regionOf = [&loopsW, &interior] {
+            return geo::RegionTriangulation(loopsW[0], {loopsW.begin() + 1, loopsW.end()},
+                                            interior);
+        };
+        geo::RegionTriangulation region = regionOf();
+        for (int round = 0; !region.result().problem.empty(); ++round) {
+            partChords(s, b, region.result(), halve);
+            if (!halve.empty() || round == kUntangleRounds || !untangle(s, region.result(), b)) {
+                return "the face's (u, v) region: " + region.result().problem;
+            }
+            loopsW = inW(b, sp);
+            region = regionOf();
         }
+        const geo::Triangulation2D& t = region.result();
+        std::vector<Vec2> uvs;
+        std::vector<Vec3> xyzs;
+        std::vector<int> poles;
+        for (std::size_t l = 0; l < b.uv.size(); ++l) {
+            uvs.insert(uvs.end(), b.uv[l].begin(), b.uv[l].end());
+            xyzs.insert(xyzs.end(), b.xyz[l].begin(), b.xyz[l].end());
+            poles.insert(poles.end(), b.pole[l].begin(), b.pole[l].end());
+        }
+        const std::size_t boundaryCount = uvs.size();
         for (std::size_t i = 0; i < boundaryCount; ++i) {
             const Vec3& a = xyzs[i];
             const Vec3& c = xyzs[t.boundaryVertex[i]];
@@ -534,16 +608,28 @@ private:
                      std::fabs(p.z - q.z) >= floor);
         };
         const char* const kBelowFloor = "refining the face would go below the model's resolution";
-        // Whether a triangle lies in the disc of a pole or a cone's tip, where no normal is judged.
-        const auto inDisc = [&](const std::array<std::uint32_t, 3>& tri) {
+        // Whether how far a triangle turns is judged: not in the disc of a pole or a cone's tip,
+        // nor where the surface is next to nothing wide, or the triangle too thin to say.
+        const auto isJudged = [&](const std::array<std::uint32_t, 3>& tri, const Vec3& normal) {
             const std::array<Vec3, 3> q = {xyz[tri[0]], xyz[tri[1]], xyz[tri[2]]};
-            return inPoleDisc(discs, q.data(), q.size());
+            const std::array<Vec2, 3> at = {uv[tri[0]], uv[tri[1]], uv[tri[2]]};
+            if (inPoleDisc(discs, q.data(), q.size()) || sp.areThin(at.data(), at.size())) {
+                return false;
+            }
+            return !isNeedle(s, at, q, normal, std::max(kNeedle * sp.sag, kThin * floor));
         };
-        // Triangles found to fit. A triangle's verdict depends on its vertices alone (they fix
-        // which of its edges are boundary segments), so one that refinement leaves in place is
-        // not measured again; the points each round adds are the same.
-        std::unordered_set<TriangleKey, TriangleHash> fits;
+        // What each triangle needs depends on its vertices alone, and on its neighbours'. One that
+        // a round's points leave in place, and that needed nothing, is not looked at again, but
+        // beside one that they changed: a round costs what it changes.
+        enum class Look : std::uint8_t { New, Again, Done };
+        std::vector<TriangleKey> seen;  // each triangle as the last round had it
+        std::vector<Look> look;
+        std::vector<Vec3> normals;  // each side's cross product
+        std::vector<int> marked;    // each vertex: the last round one of its triangles was new in
         std::size_t kept = 0;
+        // Where each segment to be halved is in halve, and the rounds since the first of them.
+        std::unordered_map<std::uint64_t, std::size_t> asked;
+        int waited = 0;
         for (int round = 0;; ++round) {
             if (t.triangles.size() > opt_.maxTrianglesPerFace) {
                 return "the face needs more triangles than the cap of " +
@@ -551,32 +637,44 @@ private:
             }
             if (round > 0 && t.points.size() <= kept) return "refining the face stalled";
             kept = t.points.size();
-            uv.reserve(t.points.size());
-            xyz.reserve(t.points.size());
             for (std::size_t i = uv.size(); i < t.points.size(); ++i) {
-                uv.push_back({t.points[i].x / sp.su, t.points[i].y / sp.sv});
+                uv.push_back(sp.fromW(t.points[i]));
                 xyz.push_back(s.evaluate(uv.back().x, uv.back().y));
             }
             for (std::size_t i = same.size(); i < t.points.size(); ++i) {
                 same.push_back(static_cast<std::uint32_t>(i));
             }
+            const std::size_t before = seen.size();
+            seen.resize(t.triangles.size());
+            look.resize(t.triangles.size(), Look::New);
+            normals.resize(t.triangles.size());
+            marked.resize(t.points.size(), -1);
+            for (std::size_t i = 0; i < t.triangles.size(); ++i) {
+                const auto& tri = t.triangles[i];
+                if (i >= before || tri != seen[i]) {
+                    seen[i] = tri;
+                    look[i] = Look::New;
+                    normals[i] = (xyz[tri[1]] - xyz[tri[0]]).cross(xyz[tri[2]] - xyz[tri[0]]);
+                }
+                if (look[i] == Look::Done) continue;
+                for (const std::uint32_t corner : tri) marked[same[corner]] = round;
+            }
             std::vector<Vec2> added;
             std::unordered_set<std::uint64_t> split;
-            for (const auto& tri : t.triangles) {
+            for (std::size_t i = 0; i < t.triangles.size(); ++i) {
+                if (look[i] == Look::Done) continue;
+                const auto& tri = t.triangles[i];
+                look[i] = Look::Done;
                 if (poled && vanishes(tri)) continue;
-                const TriangleKey key = canonical(tri);
-                if (fits.count(key) != 0) continue;
                 const std::array<Vec2, 3> tuv = {uv[tri[0]], uv[tri[1]], uv[tri[2]]};
                 const std::array<Vec3, 3> txyz = {xyz[tri[0]], xyz[tri[1]], xyz[tri[2]]};
                 std::array<bool, 3> onBoundary{};
                 for (std::size_t k = 0; k < 3; ++k) {
                     onBoundary[k] = walls.count(edgeKey(tri[k], tri[(k + 1) % 3])) != 0;
                 }
-                const int m = misfit(s, tuv, txyz, onBoundary, discs);
-                if (m == kFits) {
-                    fits.insert(key);
-                    continue;
-                }
+                const int m = misfit(s, sp, tuv, txyz, onBoundary, discs);
+                if (m == kFits) continue;
+                look[i] = Look::Again;
                 if (m == kCentroid) {
                     if (shortSide(tri[0], tri[1]) && shortSide(tri[1], tri[2]) &&
                         shortSide(tri[2], tri[0])) {
@@ -598,39 +696,23 @@ private:
             // where a loop turns half round the cone in none). A boundary segment is split by
             // halving its edge for both its faces: a face cannot split its boundary alone, and
             // refining beside a curved chord instead only makes slivers that lean towards the
-            // curve's osculating plane.
-            std::vector<Vec3> normals;
-            normals.reserve(t.triangles.size());
-            for (const auto& tri : t.triangles) {
-                normals.push_back((xyz[tri[1]] - xyz[tri[0]]).cross(xyz[tri[2]] - xyz[tri[0]]));
-            }
-            // Edges are keyed by their vertices in space: at a pole, the triangles either side of
-            // one that vanishes share an edge.
-            std::unordered_map<std::uint64_t, std::size_t> sides;
-            std::vector<bool> turned(t.triangles.size(), false);
-            for (std::size_t i = 0; i < t.triangles.size(); ++i) {
+            // curve's osculating plane. The triangle beside it waits, and what turns from it with
+            // it, while the rest is refined: the halvings that asks for too are found at once.
+            // A triangle's longest edge, as (u, v) has it, of those along which the surface turns:
+            // where the face is a needle, the ones along it are the longest by far, and halving
+            // them helps nothing. None where it has none with a length.
+            const auto longestOf = [&](std::size_t i) {
                 const auto& tri = t.triangles[i];
-                if (poled && vanishes(tri)) continue;
+                std::array<double, 3> turning{};
                 for (std::size_t k = 0; k < 3; ++k) {
-                    const std::uint32_t a = tri[k];
-                    const std::uint32_t c = tri[(k + 1) % 3];
-                    const std::uint64_t key = edgeKey(a, c);
-                    if (walls.count(key) != 0) continue;
-                    const auto [other, first] =
-                        sides.emplace(poled ? edgeKey(same[a], same[c]) : key, i);
-                    if (!first &&
-                        angleBetween(normals[other->second], normals[i]) > opt_.maxAngle &&
-                        !inDisc(tri) && !inDisc(t.triangles[other->second])) {
-                        turned[other->second] = turned[i] = true;
-                    }
+                    const Vec2 d = uv[tri[(k + 1) % 3]] - uv[tri[k]];
+                    turning[k] = std::hypot(d.x / sp.du, d.y / sp.dv);  // in steps of the grid
                 }
-            }
-            for (std::size_t i = 0; i < t.triangles.size(); ++i) {
-                if (!turned[i]) continue;
-                const auto& tri = t.triangles[i];
+                const double most = *std::max_element(turning.begin(), turning.end());
                 double longest = -1.0;
-                std::uint64_t pick = 0;
+                std::optional<std::uint64_t> pick;
                 for (std::size_t k = 0; k < 3; ++k) {
+                    if (turning[k] < kHardlyTurns * most) continue;
                     if (shortSide(tri[k], tri[(k + 1) % 3])) continue;
                     const double length = (t.points[tri[k]] - t.points[tri[(k + 1) % 3]]).length();
                     if (length > longest) {
@@ -638,19 +720,69 @@ private:
                         pick = edgeKey(tri[k], tri[(k + 1) % 3]);
                     }
                 }
-                if (longest < 0.0) return kBelowFloor;
-                const auto wall = walls.find(pick);
-                if (wall != walls.end()) {
-                    // A pole's stretch is no edge's to halve; only a triangle that vanishes
-                    // has one for a side.
-                    if (wall->second.first != nullptr) halve.push_back(wall->second);
-                } else if (split.insert(pick).second) {
-                    const auto a = static_cast<std::size_t>(pick >> 32);
-                    const auto c = static_cast<std::size_t>(pick & 0xFFFFFFFFULL);
-                    added.push_back((t.points[a] + t.points[c]) * 0.5);
+                return pick;
+            };
+            // Edges are keyed by their vertices in space: at a pole, the triangles either side of
+            // one that vanishes share an edge.
+            std::unordered_map<std::uint64_t, std::size_t> sides;
+            for (std::size_t i = 0; i < t.triangles.size(); ++i) {
+                const auto& tri = t.triangles[i];
+                // With a side of one that was looked at.
+                const auto atMarked = std::count_if(
+                    tri.begin(), tri.end(),
+                    [&](std::uint32_t corner) { return marked[same[corner]] == round; });
+                if (atMarked < 2 || (poled && vanishes(tri))) continue;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const std::uint32_t a = tri[k];
+                    const std::uint32_t c = tri[(k + 1) % 3];
+                    const std::uint64_t key = edgeKey(a, c);
+                    if (walls.count(key) != 0) continue;
+                    const auto [other, first] =
+                        sides.emplace(poled ? edgeKey(same[a], same[c]) : key, i);
+                    const double turn =
+                        first ? 0.0 : angleBetween(normals[other->second], normals[i]);
+                    if (turn <= opt_.maxAngle || !isJudged(tri, normals[i]) ||
+                        !isJudged(t.triangles[other->second], normals[other->second])) {
+                        continue;
+                    }
+                    look[i] = Look::Again;
+                    look[other->second] = Look::Again;
+                    bool waits = false;
+                    std::array<std::uint64_t, 2> picks{};
+                    for (std::size_t n = 0; n < 2; ++n) {
+                        const auto pick = longestOf(n == 0 ? other->second : i);
+                        if (!pick) return kBelowFloor;
+                        picks[n] = *pick;
+                        // A pole's stretch is no edge's to halve; only a triangle that vanishes
+                        // has one for a side.
+                        const auto wall = walls.find(*pick);
+                        if (wall == walls.end()) continue;
+                        waits = true;
+                        if (wall->second.first == nullptr) continue;
+                        // About half the length turns by half as much.
+                        const int times =
+                            std::clamp(static_cast<int>(std::ceil(std::log2(turn / opt_.maxAngle))),
+                                       1, kMostAtOnce);
+                        const auto [place, isNew] = asked.emplace(*pick, halve.size());
+                        if (isNew) {
+                            halve.push_back({wall->second, times});
+                        } else {
+                            halve[place->second].times =
+                                std::max(halve[place->second].times, times);
+                        }
+                    }
+                    if (waits) continue;
+                    for (const std::uint64_t pick : picks) {
+                        if (!split.insert(pick).second) continue;
+                        added.push_back((t.points[static_cast<std::size_t>(pick >> 32)] +
+                                         t.points[static_cast<std::size_t>(pick & 0xFFFFFFFFULL)]) *
+                                        0.5);
+                    }
                 }
             }
-            if (!halve.empty()) return "halving the face's boundary did not meet the angle";
+            if (!halve.empty() && (added.empty() || ++waited == kWaitRounds)) {
+                return "halving the face's boundary did not meet the angle";
+            }
             if (added.empty()) {
                 emit(f, t, same, first, uv, xyz, out);
                 return {};
@@ -662,13 +794,137 @@ private:
         }
     }
 
+    /// @p b's loops in w.
+    static std::vector<std::vector<Vec2>> inW(const Boundary& b, const Spacing& sp) {
+        std::vector<std::vector<Vec2>> out;
+        for (const std::vector<Vec2>& loop : b.uv) {
+            out.emplace_back();
+            for (const Vec2& p : loop) out.back().push_back(sp.toW(p));
+        }
+        return out;
+    }
+
+    /// The side of each of @p b's loops its region is on, as (u, v) has it: 1 the left.
+    static std::vector<double> innerSides(const Boundary& b) {
+        std::vector<double> out;
+        for (std::size_t l = 0; l < b.uv.size(); ++l) {
+            const std::vector<Vec2>& loop = b.uv[l];
+            double area = 0.0;
+            for (std::size_t k = 0; k < loop.size(); ++k) {
+                area += (loop[k] - loop[0]).cross(loop[(k + 1) % loop.size()] - loop[0]);
+            }
+            out.push_back((area > 0.0) == (l == 0) ? 1.0 : -1.0);
+        }
+        return out;
+    }
+
+    /// Moves points of @p b in (u, v), and there alone, where its segments cross, as @p t found
+    /// them, though the boundary does not: by less than the mesh may stray. Edges that touch, and
+    /// one that ends at another, are within their tolerances of one another there, and along the
+    /// surfaces, where those touch too, further: which is where is noise. False where nothing is
+    /// as near as that.
+    bool untangle(const geo::Surface& s, const geo::Triangulation2D& t, Boundary& b) const {
+        const auto placeOf = [&b](std::size_t index) {
+            std::size_t l = 0;
+            while (index >= b.uv[l].size()) index -= b.uv[l++].size();
+            return std::pair(l, index);
+        };
+        const std::vector<double> inner = innerSides(b);
+        bool any = false;
+        for (const auto& [one, other] : t.crossings) {
+            const auto [l, i] = placeOf(one);
+            const auto [m, j] = placeOf(other);
+            const auto d = s.derivatives(b.uv[l][i].x, b.uv[l][i].y);
+            const Vec2 scale{d.du.length(), d.dv.length()};  // to lengths on the surface
+            if (!(scale.x > 0.0) || !(scale.y > 0.0)) continue;
+            if (l == m && (cutLoop(scale, i, j, b.uv[l]) || cutLoop(scale, j, i, b.uv[l]))) {
+                any = true;
+                continue;
+            }
+            any = layInside(scale, {l, i}, {m, j}, inner, b) || any;
+        }
+        return any;
+    }
+
+    /// How far untangle may move a point.
+    double stray() const {
+        return std::max(kStray * edges_.tolerance().linear, 0.125 * opt_.chordTolerance);
+    }
+
+    /// Cuts off the small loop that @p loop makes from its segment @p i to where @p j crosses it,
+    /// if it is as small as that: its points go along a hair's length across the crossing.
+    bool cutLoop(const Vec2& scale, std::size_t i, std::size_t j, std::vector<Vec2>& loop) const {
+        const std::size_t n = loop.size();
+        const auto at = [&](std::size_t k) {
+            return Vec2{loop[k % n].x * scale.x, loop[k % n].y * scale.y};
+        };
+        const std::size_t count = (j + n - i) % n;  // points from i + 1 to j
+        if (count == 0 || count > n / 2) return false;
+        const Vec2 first = at(i + 1) - at(i);
+        const Vec2 second = at(j + 1) - at(j);
+        const double turn = first.cross(second);
+        if (!(std::fabs(turn) > 1e-9 * first.length() * second.length())) return false;
+        const Vec2 crossing = at(i) + first * ((at(j) - at(i)).cross(second) / turn);
+        for (std::size_t k = 1; k <= count; ++k) {
+            if (!((at(i + k) - crossing).length() <= stray())) return false;
+        }
+        const double hair = kHair * edges_.tolerance().linear;
+        const Vec2 from = crossing - first * (std::min(hair / first.length(), 0.5));
+        const Vec2 to = crossing + second * (std::min(hair / second.length(), 0.5));
+        for (std::size_t k = 1; k <= count; ++k) {
+            const double f =
+                count == 1 ? 0.5 : static_cast<double>(k - 1) / static_cast<double>(count - 1);
+            const Vec2 p = from + (to - from) * f;
+            loop[(i + k) % n] = {p.x / scale.x, p.y / scale.y};
+        }
+        return true;
+    }
+
+    /// Lays one end of the segments @p one and @p other of @p b, each a loop and its point, that
+    /// is beside the other segment but not on its loop's inner side (@p inner) a hair to it: the
+    /// nearest, if one is near enough.
+    bool layInside(const Vec2& scale, const std::pair<std::size_t, std::size_t>& one,
+                   const std::pair<std::size_t, std::size_t>& other,
+                   const std::vector<double>& inner, Boundary& b) const {
+        const double hair = kHair * edges_.tolerance().linear;
+        double least = detail::kInfinity;
+        Vec2* moved = nullptr;
+        Vec2 to;
+        for (const bool swapped : {false, true}) {
+            const auto [l, i] = swapped ? other : one;
+            const auto [m, j] = swapped ? one : other;
+            const std::vector<Vec2>& loop = b.uv[m];
+            const std::size_t next = (j + 1) % loop.size();
+            const Vec2 from{loop[j].x * scale.x, loop[j].y * scale.y};
+            const Vec2 along = Vec2{loop[next].x * scale.x, loop[next].y * scale.y} - from;
+            const double length = along.length();
+            if (!(length > 0.0)) continue;
+            const Vec2 in = Vec2{-along.y, along.x} * (inner[m] / length);
+            for (const std::size_t k : {i, (i + 1) % b.uv[l].size()}) {
+                // Its own ends are where they are.
+                if (l == m && (k == j || k == next)) continue;
+                const Vec2 p{b.uv[l][k].x * scale.x, b.uv[l][k].y * scale.y};
+                const double off = distanceToSegment(p, from, from + along);
+                const double side = (p - from).dot(in);
+                if (off > stray() || off >= least || side >= hair) continue;
+                least = off;
+                moved = &b.uv[l][k];
+                to = p + in * (2.0 * hair - side);
+            }
+        }
+        if (moved == nullptr) return false;
+        *moved = {to.x / scale.x, to.y / scale.y};
+        return true;
+    }
+
     /// The boundary segments to halve where the chords of @p b cross though their curves do not,
     /// as @p t found them, into @p halve: those that cut into the region, as a round rim's do
     /// beside a bore near it. The bore's own are clear of it, and nearer the rim the finer they
     /// are. None where no chord does, or the curve is within the model's resolution of it.
     void partChords(const geo::Surface& s, const Boundary& b, const geo::Triangulation2D& t,
-                    std::vector<Segment>& halve) const {
+                    std::vector<Halving>& halve) const {
         const double floor = edges_.tolerance().linear;
+        const std::vector<double> inner = innerSides(b);
         const auto cutsIn = [&](std::size_t index) {
             std::size_t l = 0;
             while (index >= b.uv[l].size()) index -= b.uv[l++].size();
@@ -677,11 +933,7 @@ private:
             const Segment& segment = b.segment[l][index];
             if (segment.first == nullptr || !segment.first->exactCurve) return;
             // Whether the curve between has the chord on the region's side of it, as (u, v) has
-            // both: judged by the loop's own area, whichever way the face runs.
-            double area = 0.0;
-            for (std::size_t k = 0; k < loop.size(); ++k) {
-                area += (loop[k] - loop[0]).cross(loop[(k + 1) % loop.size()] - loop[0]);
-            }
+            // both.
             const std::vector<double>& cut = edges_.samples(segment.first)->t;
             const Vec3 middle = segment.first->exactCurve->evaluate(
                 0.5 * (cut[segment.second] + cut[segment.second + 1]));
@@ -693,8 +945,7 @@ private:
             if (!(length > 0.0)) return;
             const double stray = (middle - at.point).dot(left) / length;
             if (!(std::fabs(stray) > floor)) return;
-            const bool regionLeft = (area > 0.0) == (l == 0);
-            if ((stray > 0.0) != regionLeft) halve.push_back(segment);
+            if ((stray > 0.0) != (inner[l] > 0.0)) halve.push_back({segment, 1});
         };
         for (const auto& [one, other] : t.crossings) {
             cutsIn(one);
@@ -783,11 +1034,11 @@ std::vector<FaceMesh> meshFaces(const topo::Solid& solid, const MeshOptions& opt
     // of each, which are meshed again, until none asks.
     std::unordered_set<const Face*> todo(faces.begin(), faces.end());
     for (int round = 0;; ++round) {
-        std::vector<detail::Segment> halve;
+        std::vector<detail::Halving> halve;
         for (std::size_t i = 0; i < faces.size(); ++i) {
             if (todo.count(faces[i]) == 0) continue;
             if (cancelled()) return stopped();
-            std::vector<detail::Segment> segments;
+            std::vector<detail::Halving> segments;
             out[i] = mesher.meshFace(*faces[i], segments);
             if (!segments.empty()) {
                 halve.insert(halve.end(), segments.begin(), segments.end());

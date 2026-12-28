@@ -657,14 +657,13 @@ TEST(ExactPrimitives, TurnedPrimitivesSeamAlongTheFramesX) {
 
 // A horn torus (R = r) is the apple of a tube that touches the axis: its two poles are in one
 // place, each with its own vertex, and its volume is the ring torus's, 2 pi^2 R r^2. Its pole is a
-// cusp (its arc meets the axis along it), which the read point does not mesh yet: it refuses it at
-// once, saying so, where it refined toward the cusp for some 12 s before failing. So too a spindle
-// near a horn. Tracked in the spec (docs/superpowers/specs/2026-11-24-exact-kernel-design.md):
-// stage 3's regression list, "A revolve whose profile has an arc reaching the axis between its
-// ends" (a horn torus), and its carried list, "Stage 6, the spindle torus and cusps" (Ruling 9).
+// cusp (its arc meets the axis along it). The radii whose squares round are there for a build with
+// fused multiply-adds, where one square less the other was below zero and the poles were nowhere.
 TEST(ExactPrimitives, AHornTorusIsAnAppleWithOnePole) {
-    for (const geo::Frame& frame : placements()) {
-        const auto horn = model::exact::makeTorus(frame, 2, 2);
+    for (const auto& [at, r] : {std::pair{0, 2.0}, {1, 2.0}, {0, 0.03}, {1, 0.05}, {0, 0.3}}) {
+        SCOPED_TRACE(r);
+        const geo::Frame frame = placements()[static_cast<std::size_t>(at)];
+        const auto horn = model::exact::makeTorus(frame, r, r);
         ASSERT_NE(horn, nullptr);
         EXPECT_EQ(horn->faceCount(), 1u);
         EXPECT_EQ(horn->edgeCount(), 1u);
@@ -677,18 +676,16 @@ TEST(ExactPrimitives, AHornTorusIsAnAppleWithOnePole) {
         EXPECT_TRUE(issues.empty()) << issues.front().detail;
         const model::MassProperties props = model::MassPropertiesCalculator::compute(*horn);
         ASSERT_TRUE(props.valid) << props.problem;
-        const double volume = 2.0 * kPi * kPi * 2.0 * 4.0;
+        const double volume = 2.0 * kPi * kPi * r * r * r;
         EXPECT_NEAR(props.volume, volume, 1e-9 * volume);
     }
 }
 
-// Ruling 9: the read point refuses a cusp at a pole at once, with why, deciding it from the
-// pole's geometry before any triangle is made: within half a second (in Debug, 30 ms; times
-// HZ_UNOPTIMIZED_SLOWDOWN on MSVC's; under a sanitizer, which runs code 3-15 times slower, within
-// five, still well short of the 12 s it once refined for).
-TEST(ExactPrimitives, TheReadPointRefusesACuspAtOnce) {
-    const double limit = (HZ_TIME_LIMITS ? 0.5 : 5.0) * HZ_UNOPTIMIZED_SLOWDOWN;
-    for (const double major : {2.0, 1.9}) {  // a horn, and a spindle within 5% of one
+// A cusp at a pole is read as polygons like any face, at the tolerance a view takes: a horn's, and
+// that of a spindle within 5% of one. (Refused until stage 6, by stage 3's Ruling 9.)
+TEST(ExactPrimitives, TheReadPointMeshesACusp) {
+    const double limit = (HZ_TIME_LIMITS ? 15.0 : 150.0) * HZ_UNOPTIMIZED_SLOWDOWN;
+    for (const double major : {2.0, 1.9}) {
         SCOPED_TRACE(major);
         const auto apple = model::exact::makeTorus(placements().back(), major, 2.0);
         ASSERT_NE(apple, nullptr);
@@ -697,12 +694,8 @@ TEST(ExactPrimitives, TheReadPointRefusesACuspAtOnce) {
         const auto polygons = model::BoundaryMesh::extractFacePolygons(
             *apple, model::BoundaryMesh::defaultChordTolerance(*apple), &problem);
         const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
-        EXPECT_NE(problem.find("torus/patch: the face comes to a cusp at a pole"),
-                  std::string::npos)
-            << problem;
-        EXPECT_NE(problem.find("which the read point does not mesh yet"), std::string::npos)
-            << problem;
-        EXPECT_TRUE(polygons.empty());
+        EXPECT_EQ(problem, "");
+        EXPECT_FALSE(polygons.empty());
         EXPECT_LT(took.count(), limit);
     }
 }

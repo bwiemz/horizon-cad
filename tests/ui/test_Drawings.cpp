@@ -1732,8 +1732,10 @@ TEST(DrawingsTest, AnOldSheetIsReadAsItsPartsHaveTheirEdgesNow) {
         ASSERT_EQ(spec.views[0].dimensions.size(), 2u);
         EXPECT_EQ(spec.views[0].dimensions[0].edge, at + "plate/edge:bottom|left");
         EXPECT_EQ(spec.views[0].dimensions[1].edge, at + "edge:hole_1/wall|plate/bottom");
-        ASSERT_EQ(spec.views[0].former.dimensions.size(), 1u);
-        EXPECT_EQ(spec.views[0].former.dimensions[0].edge, split);
+        ASSERT_EQ(spec.views[0].former.count(hz::doc::NameAge::BeforeBooleans), 1u);
+        const auto& former = spec.views[0].former.at(hz::doc::NameAge::BeforeBooleans);
+        ASSERT_EQ(former.dimensions.size(), 1u);
+        EXPECT_EQ(former.dimensions[0].edge, split);
         QStringList figures;
         for (const auto& entity : w.activeDocument()->draftDocument().entities()) {
             if (const auto* d = dynamic_cast<const hz::draft::DraftDimension*>(entity.get())) {

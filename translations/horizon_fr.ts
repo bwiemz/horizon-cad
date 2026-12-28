@@ -3425,6 +3425,16 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">Retour arrière</translation>
     </message>
     <message>
+        <location line="+0"/>
+        <source>OK, edges added: %1</source>
+        <translation type="unfinished">OK, arêtes ajoutées : %1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>It also takes the edges that run smoothly on from those chosen: %1</source>
+        <translation type="unfinished">Prend aussi les arêtes qui prolongent sans angle celles choisies : %1</translation>
+    </message>
+    <message>
         <location line="+4"/>
         <source>OK</source>
         <translation type="unfinished">OK</translation>

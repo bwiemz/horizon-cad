@@ -22,7 +22,7 @@ namespace {
 std::optional<model::MateFrame> frameOf(const AssemblyDocument& assembly,
                                         const MateReference& ref) {
     const ComponentInstance* comp = assembly.component(ref.componentId);
-    if (comp == nullptr || ref.formerName) return std::nullopt;
+    if (comp == nullptr || ref.named != NameAge::Now) return std::nullopt;
     // A datum of its part (Phase 160): a plane, an axis or a point, as the
     // part keeps it.
     if (ref.kind == ReferenceKind::Datum) {
@@ -153,17 +153,18 @@ std::vector<std::string> AssemblyMates::unresolved(const AssemblyDocument& assem
 void AssemblyMates::readFormerNames(AssemblyDocument& assembly) {
     for (Mate& mate : assembly.mates()) {
         for (MateReference* side : {&mate.a, &mate.b}) {
-            if (!side->formerName) continue;
+            if (side->named == NameAge::Now) continue;
             const ComponentInstance* comp = assembly.component(side->componentId);
             if (comp == nullptr) continue;
             const auto kind = side->kind == ReferenceKind::Edge ? StoredReference::Kind::Edge
                                                                 : StoredReference::Kind::Face;
-            // A mate takes the frame of what it names: a plane, an axis, a line.
-            const auto now = readFormerName(
-                *comp, StoredReference{kind, side->faceId.tag(), {}, /*anyPiece=*/true});
+            StoredReference kept{kind, side->faceId.tag(), {}};
+            kept.anyPiece = true;  // a mate takes the frame of it: a plane, an axis, a line
+            kept.given = side->named;
+            const auto now = readFormerName(*comp, kept);
             if (!now || now->lost != nullptr) continue;
             side->faceId = topo::TopologyID::fromTag(now->name);
-            side->formerName = false;
+            side->named = NameAge::Now;
         }
     }
 }

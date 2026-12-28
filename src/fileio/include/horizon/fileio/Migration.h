@@ -1,5 +1,6 @@
 #pragma once
 
+#include "horizon/document/NameAge.h"
 #include "horizon/fileio/ImportReport.h"
 
 namespace hz::doc {
@@ -18,19 +19,41 @@ inline constexpr int kLastFacetedFormat = 31;
 /// have them now (doc::FormerNames). Format 33 records that its names are the exact Booleans'.
 inline constexpr int kLastFormatCutInFacets = 32;
 
-/// Migrate @p doc, a part just read from a file of format @p fileVersion, to format 33's exact
-/// build (stages 3 and 5 of the exact kernel; spec: Migration), and say what changed. A file of
-/// format 33 or newer is as this build wrote it: nothing is done, and nothing said. Read the
-/// part's features first.
+/// The newest native format whose fillets and chamfers were cut from facets, and every feature
+/// after one done on them: a Boolean after one named the pieces it left as one of before format 33
+/// did. Format 34 records that its names are those of exact blends.
+inline constexpr int kLastFormatBlendedInFacets = 33;
+
+/// When a name that a file of part format @p version keeps was given.
+constexpr doc::NameAge nameAgeOf(int version) {
+    if (version <= kLastFormatCutInFacets) return doc::NameAge::BeforeBooleans;
+    if (version <= kLastFormatBlendedInFacets) return doc::NameAge::BeforeBlends;
+    return doc::NameAge::Now;
+}
+
+/// Migrate @p doc, a part just read from a file of format @p fileVersion, to format 34's exact
+/// build (stages 3, 5 and 6 of the exact kernel; spec: Migration), and say what changed. A file of
+/// format 34 or newer is as this build wrote it, and a part of format 33 with no fillet and no
+/// chamfer is built as it was: nothing is done, and nothing said. Read the part's features first.
 ///
-/// Of a part of format 32 or older:
-/// - @p doc is marked migrated (Document::migrated): its first build, the first that does its
-///   Booleans exactly, says what it fails on in what it left out, "after the exact rebuild: <why>".
+/// Of a part of format 33 with a fillet or a chamfer, and of any of format 32 or older:
+/// - @p doc is marked migrated (Document::migrated): its first build, the first that does all of it
+///   exactly, says what it fails on in what it left out, "after the exact rebuild: <why>".
 /// - Each face or edge kept by name (Feature::storedReferences(), the face a sketch is on, an edge
-///   projected into one) is marked as a name of before (Feature::formerNames). The build reads each
-///   when it gets to it, since only it can say what a Boolean made of the face: one whose meaning
-///   it can tell is kept, by the name it has now; any other is dropped and reported
-///   (doc::FormerNames says which).
+///   projected into one) is marked as a name of before (Feature::namesGiven), of whichever format
+///   it is the older. The build reads each when it gets to it, since only it can say what a
+///   Boolean made of the face: one whose meaning it can tell is kept, by the name it has now; any
+///   other is dropped and reported (doc::FormerNames says which).
+/// - Where the part was in facets when the file was written, and is not now (nothing in it leaves
+/// it
+///   in facets still, as a loft or a shell does), what they made look otherwise is reported in
+///   `approximated`, which reads the part whole. A curved primitive, an extrusion with arcs, a
+///   revolve, a hole or a sheet drawn with fewer than 12 chords a turn: "<owner>: drawn as a
+///   6-sided prism before; round now", in words for what it is (a revolve "turned in <n> steps a
+///   turn", a sheet's bends "drawn with <n> chords each"). A fillet cut with fewer than 4 flats
+///   across a quarter turn: "<owner>: its arcs were cut in <n> flats before; round now".
+/// - What the part was made of is kept with it (FeatureTree::formerFeatures), for the names given
+///   then that are read later.
 ///
 /// Of a part of format 31 or older, as well:
 /// - Each feature named the old ways (Positional, FromGeometry) is named Stable, as every
@@ -53,10 +76,6 @@ inline constexpr int kLastFormatCutInFacets = 32;
 ///   21 and 44: a partial turn's flat face is master's facets again), so a facet's or a chord's
 ///   name means the facet or the chord it meant, and is not widened to its face or edge (Ruling
 ///   40).
-/// - Each converted feature (a curved primitive, an extrusion with arcs, a revolve, a hole, a
-///   sheet) drawn with fewer than 12 chords a turn is reported in `approximated`, which reads
-///   the part whole: "<owner>: drawn as a 6-sided prism before; round now", in words for what it
-///   is (a revolve "turned in <n> steps a turn", a sheet's bends "drawn with <n> chords each").
 ImportReport migrateToExact(doc::Document& doc, int fileVersion);
 
 }  // namespace hz::io

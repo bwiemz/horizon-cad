@@ -1155,7 +1155,7 @@ TEST(AssemblyDocument, AnOldMateOnAFacetResolves) {
 // (AssemblyDocument::unresolvedMates); never solved on another face. The assembly keeps the mate,
 // and saving over its file loses nothing, so it is not read in part (Ruling 52, Ruling 41's
 // treatment for sheets; re-baselined: the mate was left out and the assembly read in part). The
-// same assembly saved at format 33 is not checked: a mate that cannot be placed says so when it is
+// same assembly saved at format 34 is not checked: a mate that cannot be placed says so when it is
 // placed, as before.
 TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     const TempFolder folder("gone");
@@ -1189,7 +1189,7 @@ TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     }
 
     const std::string current = folder.file("current.hzasm");
-    writeMated(current, part, side, "primitive_1/side/facet:3", 33);
+    writeMated(current, part, side, "primitive_1/side/facet:3", 34);
     DocumentManager documents;
     readNatively(documents);
     const auto assembly = documents.openAssembly(current);
@@ -1233,7 +1233,7 @@ TEST(AssemblyDocument, AnOldMateOnAHolesWallIsOnTheWall) {
         EXPECT_TRUE(assembly->unresolvedMates().empty()) << joined(assembly->unresolvedMates());
         const auto& mate = assembly->mates().front();
         EXPECT_EQ(mate.a.faceId.tag(), "drill/side");
-        EXPECT_FALSE(mate.a.formerName);
+        EXPECT_EQ(mate.a.named, hz::doc::NameAge::Now);
         const auto wall = hz::model::MateGeometry::findFace(*assembly->components().front().solid(),
                                                             mate.a.faceId);
         ASSERT_NE(wall, nullptr);
@@ -1292,10 +1292,85 @@ TEST(AssemblyDocument, AnOldMateOnAHolesWallIsOnTheWall) {
     const auto reopened = again.openAssembly(path);
     ASSERT_NE(reopened, nullptr);
     EXPECT_FALSE(reopened->migrated());
-    EXPECT_TRUE(reopened->mates().front().a.formerName);
-    EXPECT_FALSE(reopened->mates().front().b.formerName) << "a whole face's was its name";
+    EXPECT_EQ(reopened->mates().front().a.named, hz::doc::NameAge::BeforeBooleans);
+    EXPECT_EQ(reopened->mates().front().b.named, hz::doc::NameAge::Now)
+        << "a whole face's was its name";
     std::string why;
     EXPECT_FALSE(AssemblyMates::gather(*reopened, &why).has_value());
+}
+
+// Format 34: an assembly of 33 keeps the faces and edges of its parts' fillets by names of when
+// those were made on facets. A mate on one flat of a fillet is on the fillet, with its axis and
+// radius; one on a chord of its end finds nothing, and is kept as a name of 33, not of 32; and an
+// assembly of 33 that kept a name of 32 still keeps it as that.
+TEST(AssemblyDocument, AnOldMateOnAFlatOfAFilletIsOnTheFillet) {
+    using hz::doc::NameAge;
+    const TempFolder folder("rounded");
+    Document plate;
+    plate.setType(DocumentType::Part);
+    auto block = PrimitiveFeature::makeBox(40.0, 20.0, 5.0);
+    block->restoreFeatureID("plate");
+    plate.featureTree().addFeature(std::move(block));
+    auto round = std::make_unique<hz::doc::FilletFeature>(
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag("plate/edge:front|right")},
+        3.0);
+    round->restoreFeatureID("round");
+    plate.featureTree().addFeature(std::move(round));
+    const std::string part = folder.file("plate.hzpart");
+    writeAsFormat(hz::io::NativeFormat::documentToJson(plate, false), part, 33);
+
+    const std::string fillet = "round/fillet/plate/edge:front|right";
+    const std::string path = folder.file("old.hzasm");
+    writeMated(path, part, fillet + "/facet:2", fillet + "/facet:0", 33);
+    DocumentManager documents;
+    readNatively(documents);
+    const auto assembly = documents.openAssembly(path);
+    ASSERT_NE(assembly, nullptr);
+    EXPECT_TRUE(assembly->migrated());
+    EXPECT_TRUE(assembly->unresolvedMates().empty()) << joined(assembly->unresolvedMates());
+    const auto& mate = assembly->mates().front();
+    EXPECT_EQ(mate.a.faceId.tag(), fillet);
+    EXPECT_EQ(mate.b.faceId.tag(), fillet);
+    EXPECT_EQ(mate.a.named, NameAge::Now);
+    const auto face =
+        hz::model::MateGeometry::findFace(*assembly->components().front().solid(), mate.a.faceId);
+    ASSERT_NE(face, nullptr);
+    const auto frame = hz::model::MateGeometry::frameForFace(*face);
+    ASSERT_TRUE(frame.has_value());
+    EXPECT_EQ(frame->kind, hz::model::MateFrameKind::Cylindrical);
+    EXPECT_NEAR(frame->radius, 3.0, 1e-9);
+    EXPECT_NEAR(frame->origin.x, 37.0, 1e-9);
+    EXPECT_NEAR(frame->origin.y, 3.0, 1e-9);
+
+    AssemblyDocument lost;
+    ComponentInstance comp;
+    comp.name = "plate";
+    comp.partPath = part;
+    const uint64_t one = lost.addComponent(comp);
+    comp.transform = Mat4::translation(Vec3(0, 0, 9));
+    const uint64_t two = lost.addComponent(comp);
+    Mate chords;
+    chords.type = MateType::Coincident;
+    chords.a = {one, hz::topo::TopologyID::fromTag("edge:plate/bottom|" + fillet + "/chord:1")};
+    chords.a.kind = hz::doc::ReferenceKind::Edge;
+    chords.b = chords.a;
+    chords.b.componentId = two;
+    chords.b.named = NameAge::BeforeBooleans;
+    lost.addMate(chords);
+    writeAsFormat(hz::io::NativeFormat::assemblyToJson(lost, path), path, 33);
+    for (const bool saved : {false, true}) {
+        SCOPED_TRACE(saved ? "saved again" : "as it was");
+        DocumentManager again;
+        readNatively(again);
+        const auto opened = again.openAssembly(path);
+        ASSERT_NE(opened, nullptr);
+        EXPECT_EQ(opened->migrated(), !saved);
+        EXPECT_EQ(opened->mates().front().a.named, NameAge::BeforeBlends);
+        EXPECT_EQ(opened->mates().front().b.named, NameAge::BeforeBooleans);
+        std::string why;
+        EXPECT_FALSE(AssemblyMates::gather(*opened, &why).has_value());
+        ASSERT_TRUE(hz::io::NativeFormat::saveAssembly(path, *opened));
+    }
 }
 
 // The solid an assembly is drawn from has its parts' names after each component's `c<id>/`: a face

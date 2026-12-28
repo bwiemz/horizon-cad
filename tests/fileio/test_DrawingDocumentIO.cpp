@@ -26,6 +26,7 @@
 
 using hz::doc::Document;
 using hz::doc::DocumentType;
+using hz::doc::NameAge;
 using hz::doc::PrimitiveFeature;
 using hz::io::DrawingDocumentIO;
 using hz::io::DrawingDocumentSpec;
@@ -545,7 +546,7 @@ TEST(DrawingDocumentIOTest, WhatASheetLeavesOutIsSaid) {
     const auto dir = std::filesystem::temp_directory_path() / "hz_dwg_left_out";
     std::filesystem::create_directories(dir);
     const std::string dwg = (dir / "d.hzdwg").string();
-    write(dwg, R"({"part": "box.hzpart", "partFormat": 33, "version": 3, "views": [
+    write(dwg, R"({"part": "box.hzpart", "partFormat": 34, "version": 3, "views": [
         {"kind": "Front", "dimensions": [
             {"kind": "length", "edge": "extrude_1/edge:a"},
             {"kind": "torque", "edge": "extrude_1/edge:b"},
@@ -964,7 +965,7 @@ TEST(DrawingDocumentIOTest, AnOldSheetsEdgesAreReadAsThePartHasThemNow) {
         {"datums", {{{"edge", whole}, {"label", "A"}}, {{"edge", split}, {"label", "B"}}}}};
     const nlohmann::json sheet = {{"part", "plate.hzpart"}, {"version", 5}, {"views", {view}}};
 
-    for (const int version : {31, 32, 33}) {
+    for (const int version : {31, 32, 34}) {
         SCOPED_TRACE(version);
         nlohmann::json root = nlohmann::json::parse(NativeFormat::documentToJson(plate, false));
         root["version"] = version;
@@ -978,7 +979,8 @@ TEST(DrawingDocumentIOTest, AnOldSheetsEdgesAreReadAsThePartHasThemNow) {
         ASSERT_EQ(spec.views.size(), 1u);
         EXPECT_TRUE(spec.leftOut.empty()) << spec.leftOut.front();
         EXPECT_EQ(spec.views[0].dimensions.size(), 0u) << "not told before the part is read";
-        EXPECT_EQ(spec.views[0].former.dimensions.size(), 3u);
+        ASSERT_EQ(spec.views[0].former.count(NameAge::BeforeBooleans), 1u);
+        EXPECT_EQ(spec.views[0].former.at(NameAge::BeforeBooleans).dimensions.size(), 3u);
 
         for (const bool saved : {false, true}) {  // by this version, and read again
             SCOPED_TRACE(saved ? "saved again" : "as it was");
@@ -995,11 +997,13 @@ TEST(DrawingDocumentIOTest, AnOldSheetsEdgesAreReadAsThePartHasThemNow) {
             EXPECT_EQ(now.tolerances[0].edge, "edge:hole_1/wall|plate/bottom");
             ASSERT_EQ(now.datums.size(), 1u);
             EXPECT_EQ(now.datums[0].label, "A");
-            ASSERT_EQ(now.former.dimensions.size(), 1u);
-            EXPECT_EQ(now.former.dimensions[0].edge, split) << "kept as it was";
-            EXPECT_EQ(now.former.tolerances.size(), 1u);
-            EXPECT_EQ(now.former.datums.size(), 1u);
-            EXPECT_TRUE(now.former.holeCallouts.empty());
+            ASSERT_EQ(now.former.size(), 1u);
+            const auto& former = now.former.at(NameAge::BeforeBooleans);
+            ASSERT_EQ(former.dimensions.size(), 1u);
+            EXPECT_EQ(former.dimensions[0].edge, split) << "kept as it was";
+            EXPECT_EQ(former.tolerances.size(), 1u);
+            EXPECT_EQ(former.datums.size(), 1u);
+            EXPECT_TRUE(former.holeCallouts.empty());
             const std::string why = " on " + split +
                                     ", which is not carried over (the pieces are numbered anew): "
                                     "place it again";
@@ -1020,9 +1024,101 @@ TEST(DrawingDocumentIOTest, AnOldSheetsEdgesAreReadAsThePartHasThemNow) {
 
             ASSERT_TRUE(DrawingDocumentIO::save(dwg, spec));
             const auto file = readJson(dwg);
-            EXPECT_EQ(file["partFormat"], 33);
+            EXPECT_EQ(file["partFormat"], 34);
             EXPECT_EQ(file["views"][0]["former"]["dimensions"].size(), 1u);
         }
+    }
+    std::filesystem::remove_all(dir);
+}
+
+// A sheet of part format 33 names edges as they were when fillets were made on facets, and may keep
+// some of 32 it could not tell then: each is read as of when it was given, and what is not told is
+// kept so, apart, by this version too.
+TEST(DrawingDocumentIOTest, ASheetOfFormat33sNamesAreReadAsThePartHasThemNow) {
+    const auto dir = std::filesystem::temp_directory_path() / "hz_dwg_former33";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    Document plate;
+    plate.setType(DocumentType::Part);
+    const auto box = [&plate](const std::string& id, double x, double y, double z,
+                              const hz::math::Vec3& at, hz::doc::BodyOperation operation) {
+        auto made = PrimitiveFeature::makeBox(x, y, z);
+        made->restoreFeatureID(id);
+        EXPECT_TRUE(made->setVector("basePoint", at));
+        made->setOperation(operation);
+        plate.featureTree().addFeature(std::move(made));
+    };
+    box("plate", 40.0, 20.0, 5.0, {0, 0, 0}, hz::doc::BodyOperation::NewBody);
+    box("block", 10.0, 10.0, 5.0, {60, 0, 0}, hz::doc::BodyOperation::NewBody);
+    auto round = std::make_unique<hz::doc::FilletFeature>(
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag("plate/edge:front|right"),
+                                          hz::topo::TopologyID::fromTag("block/edge:front|right")},
+        1.0);
+    round->restoreFeatureID("round");
+    plate.featureTree().addFeature(std::move(round));
+    box("groove", 4.0, 30.0, 3.0, {18, -5, 3}, hz::doc::BodyOperation::Cut);
+
+    // The top seen from above: the second body's edge by its number, a piece a cut after the
+    // fillet numbered, and what the sheet kept of 32.
+    const std::string second = "edge:block/top|round/body:1/fillet/block/edge:front|right";
+    const std::string now = "edge:block/top|round/fillet/block/edge:front|right";
+    const std::string piece = "plate/edge:front|top/piece:1";
+    const std::string older = "plate/edge:back|top/piece:0/piece:1";
+    const std::string partPath = (dir / "plate.hzpart").string();
+    nlohmann::json part = nlohmann::json::parse(NativeFormat::documentToJson(plate, false));
+    part["version"] = 33;
+    write(partPath, part.dump());
+    const auto lengths = [](const std::vector<std::string>& edges) {
+        nlohmann::json all = nlohmann::json::array();
+        for (const auto& edge : edges) all.push_back({{"kind", "length"}, {"edge", edge}});
+        return all;
+    };
+    const nlohmann::json view = {{"kind", "Top"},
+                                 {"direction", {0, 0, -1}},
+                                 {"up", {0, 1, 0}},
+                                 {"scale", 1.0},
+                                 {"dimensions", lengths({"plate/edge:bottom|left", piece})},
+                                 {"holeCallouts", {second}},
+                                 {"former", {{"dimensions", lengths({older})}}}};
+    const std::string dwg = (dir / "d.hzdwg").string();
+    write(dwg,
+          nlohmann::json{
+              {"part", "plate.hzpart"}, {"version", 5}, {"partFormat", 33}, {"views", {view}}}
+              .dump());
+
+    const std::string why =
+        ", which is not carried over (the pieces are numbered anew): "
+        "place it again";
+    for (const bool saved : {false, true}) {  // by this version, and read again
+        SCOPED_TRACE(saved ? "saved again" : "as it was");
+        DrawingDocumentSpec spec;
+        std::string error;
+        ASSERT_TRUE(DrawingDocumentIO::readSpec(dwg, spec, &error)) << error;
+        ASSERT_EQ(spec.views.size(), 1u);
+        EXPECT_EQ(spec.views[0].dimensions.size(), saved ? 1u : 0u);
+        ASSERT_EQ(spec.views[0].former.size(), 2u);
+        EXPECT_EQ(spec.views[0].former.at(NameAge::BeforeBlends).dimensions.size(),
+                  saved ? 1u : 2u);
+        EXPECT_EQ(spec.views[0].former.at(NameAge::BeforeBooleans).dimensions.size(), 1u);
+        Drawing drawing;
+        ASSERT_TRUE(DrawingDocumentIO::load(dwg, spec, drawing, &error)) << error;
+        const auto& read = spec.views[0];
+        ASSERT_EQ(read.dimensions.size(), 1u);
+        EXPECT_EQ(read.dimensions[0].edge, "plate/edge:bottom|left");
+        EXPECT_EQ(read.holeCallouts, std::vector<std::string>{now});
+        ASSERT_EQ(read.former.size(), 2u);
+        EXPECT_EQ(read.former.at(NameAge::BeforeBlends).dimensions.at(0).edge, piece);
+        EXPECT_EQ(read.former.at(NameAge::BeforeBooleans).dimensions.at(0).edge, older);
+        EXPECT_EQ(std::count_if(spec.notDrawn.begin(), spec.notDrawn.end(),
+                                [&why](const std::string& line) {
+                                    return line.find(why) != std::string::npos;
+                                }),
+                  2);
+        ASSERT_TRUE(DrawingDocumentIO::save(dwg, spec));
+        const auto file = readJson(dwg);
+        EXPECT_EQ(file["partFormat"], 34);
+        EXPECT_EQ(file["views"][0]["former"]["dimensions"].size(), 1u);
+        EXPECT_EQ(file["views"][0]["former33"]["dimensions"].size(), 1u);
     }
     std::filesystem::remove_all(dir);
 }

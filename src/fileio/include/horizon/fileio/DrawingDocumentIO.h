@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include "horizon/document/FormerNames.h"
+#include "horizon/document/NameAge.h"
 #include "horizon/math/Units.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/GeometricTolerance.h"
@@ -96,10 +98,10 @@ struct DrawingViewSpec : DrawingViewNotes {
     math::Vec2 detailCenter;  ///< a detail's circle, in its source's view space
     double detailRadius = 0.0;
     bool showCentreLines = true;
-    /// Those by names a sheet saved before part format 33 has for the edges, from when a part's
-    /// Booleans were done on facets: read as the part has them now (readFormerNames), and drawn
-    /// then. One that cannot be told stays here, and is not drawn, never on another edge.
-    DrawingViewNotes former;
+    /// Those by names a sheet of an older part format has for the edges, by when it gave them: read
+    /// as the part has them now (readFormerNames), and drawn then. One that cannot be told stays
+    /// here, and is not drawn, never on another edge.
+    std::map<doc::NameAge, DrawingViewNotes> former;
 };
 
 /// What a hole feature of the part says of its holes, for their callouts.
@@ -166,9 +168,10 @@ struct DrawingDocumentSpec {
 /// 1:1.
 ///
 /// "partFormat" says the part format whose names its edges go by. A sheet
-/// without it, or of 32 or older, has those of before exact Booleans
-/// (DrawingViewSpec::former). It is no new version: an older build opens no
-/// part of format 33, whatever its sheet says.
+/// without it, or of 32 or older, has those of before exact Booleans, and one
+/// of 33 those of before exact blends (DrawingViewSpec::former; written again
+/// as "former" and "former33"). It is no new version: an older build opens no
+/// part of a newer format, whatever its sheet says.
 class DrawingDocumentIO {
 public:
     /// Write a `.hzdwg` describing @p spec. The part's path is written relative
@@ -216,11 +219,11 @@ public:
     static std::vector<std::string> notDrawnOf(const std::vector<std::string>& lost,
                                                const std::vector<std::string>& reasons = {});
 
-    /// Reads one name of an edge of a part, from before format 33 (doc::readFormerName); nothing
-    /// where the part cannot say.
+    /// Reads one name of an edge of a part, from an older file (doc::readFormerName); nothing where
+    /// the part cannot say.
     using FormerNameReader =
-        std::function<std::optional<doc::FormerNames::Read>(const std::string& edge)>;
-    /// Reads each name @p spec's views have kept from before part format 33
+        std::function<std::optional<doc::FormerNames::Read>(const doc::StoredReference& edge)>;
+    /// Reads each name @p spec's views have kept from an older part format
     /// (DrawingViewSpec::former) as @p read has it now, and moves what it can tell to what the view
     /// draws; the rest is kept as it was, and said in the spec's formerLost. Done by load(), and by
     /// whoever builds a spec readSpec() read.

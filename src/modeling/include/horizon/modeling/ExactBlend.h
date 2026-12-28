@@ -40,6 +40,10 @@ struct BlendResult {
     std::vector<topo::TopologyID> followed;
 };
 
+/// Whether the faces beside @p edge, one of a solid with exact geometry, carry on into one another
+/// there, so that there is nothing to round or bevel: neither fillet() nor chamfer() takes it.
+bool isSmooth(const topo::Edge& edge);
+
 /// @p part with each of @p edges rounded by a ball that rolls along it, touching both its faces: an
 /// edge that sticks out loses what the ball does not reach, and an inner one is filled up to it.
 /// @p part may hold several bodies that do not meet one another. Never throws, and does nothing

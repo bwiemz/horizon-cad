@@ -483,6 +483,73 @@ private:
     std::vector<Vec3> wanted_;
 };
 
+/// Puts what divides a face of the one solid on the face of the other that lies on it, where that
+/// is there: the edge along which a hole just touches a plate's side is no edge of that side, and
+/// divides only what is flush with it. The two would then not be the same regions.
+class Flusher {
+public:
+    Flusher(const Operand& a, const Operand& b, Imprint& imprint,
+            const math::ModelTolerance& tolerance, Sections& out)
+        : operand_{&a, &b}, tolerance_(tolerance), imprint_(imprint), out_(out) {}
+
+    void run() {
+        if (out_.overlaps.empty()) return;
+        std::array<std::map<std::size_t, std::vector<std::size_t>>, 2> flush;
+        for (const SharedOverlap& overlap : out_.overlaps) {
+            flush[kFirst][overlap.faceA].push_back(overlap.faceB);
+            flush[kSecond][overlap.faceB].push_back(overlap.faceA);
+        }
+        for (EdgePiece& piece : imprint_.pieces) {
+            const std::size_t before = piece.lyingOn.size();
+            for (std::size_t l = 0; l < before; ++l) {
+                const int s = piece.lyingOn[l].solid;
+                const auto found = flush[at(s)].find(piece.lyingOn[l].face);
+                if (found == flush[at(s)].end()) continue;
+                for (const std::size_t f : found->second) put(piece, 1 - s, f);
+            }
+        }
+    }
+
+private:
+    void put(EdgePiece& piece, int s, std::size_t f) {
+        const FaceDomain& face = operand_[at(s)]->faces[f];
+        const std::vector<int>& border = operand_[at(s)]->edgesOf[f];
+        const std::vector<int>& edges = piece.of[at(s)];
+        const auto isThere = [&](const LyingOn& l) { return l.solid == s && l.face == f; };
+        const auto isItsEdge = [&](int e) {
+            return std::find(border.begin(), border.end(), e) != border.end();
+        };
+        if (std::any_of(piece.lyingOn.begin(), piece.lyingOn.end(), isThere) ||
+            std::any_of(edges.begin(), edges.end(), isItsEdge)) {
+            return;
+        }
+        stopIfCancelled();
+        const geo::Surface& surface = *face.face->exactSurface;
+        const double reach = reachOf(tolerance_, piece.tolerance);
+        for (int i = 1; i <= kStretchSamples; ++i) {
+            const Vec3 p =
+                piece.curve->evaluate(piece.t0 + (piece.t1 - piece.t0) * i / (kStretchSamples + 1));
+            const Vec2 uv = surface.invert(p);
+            if ((surface.evaluate(uv.x, uv.y) - p).length() > reach ||
+                pointInFace(face, uv, reach) != Where::Inside) {
+                return;
+            }
+        }
+        geo::Pcurve course = courseOn(surface, *piece.curve, piece.t0, piece.t1, tolerance_, reach);
+        if (!course.problem.empty()) {
+            throw Refusal{"an edge that runs along face " + nameOf(*face.face) +
+                          " has no course on it: " + course.problem};
+        }
+        piece.tolerance = std::max(piece.tolerance, course.deviation);
+        piece.lyingOn.push_back({s, f, std::move(course)});
+    }
+
+    std::array<const Operand*, 2> operand_;
+    math::ModelTolerance tolerance_;
+    Imprint& imprint_;
+    Sections& out_;
+};
+
 /// Makes one of what runs together on a face: where a solid touches itself along a line, both its
 /// faces cross the other's there, each in a section of its own, or one of them in an edge. Not
 /// where it does so along more than that, as a part read from a file may that is of two bodies, one
@@ -775,6 +842,7 @@ Sections sections(const Operand& a, const Operand& b, Imprint& imprint,
             Sectioner sectioner(a, b, imprint, tolerance, touches, out);
             sectioner.run();
             if (sectioner.wanted().empty()) {
+                Flusher(a, b, imprint, tolerance, out).run();
                 Sharer sharer(a, b, imprint, tolerance, out);
                 sharer.run();
                 if (sharer.wanted().empty() || round == kRounds) break;

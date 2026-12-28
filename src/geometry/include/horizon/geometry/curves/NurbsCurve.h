@@ -74,7 +74,8 @@ public:
 
     /// The part of the curve between @p t0 and @p t1 (either order; each
     /// clamped to the domain), exactly: the same points, on [t0, t1], each
-    /// end a knot of full multiplicity.
+    /// end a knot of full multiplicity. However short that is; but where there
+    /// is nothing between them, the whole curve.
     NurbsCurve segment(double t0, double t1) const;
 
     /// Return a new curve with polynomial degree raised by one.

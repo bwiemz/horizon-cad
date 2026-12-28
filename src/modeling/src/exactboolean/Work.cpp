@@ -5,6 +5,7 @@
 
 #include "../MeshCsg.h"
 #include "Places.h"
+#include "horizon/geometry/Evaluations.h"
 #include "horizon/modeling/BooleanOp.h"
 
 namespace hz::model::exact {
@@ -13,6 +14,12 @@ namespace {
 
 /// What solids of so many faces take where each meets a few of the other's, several times over.
 constexpr std::size_t kLimitPerFace = 40 * kWorkPerFace;
+
+/// What is charged against the limits is that many times what it comes to in workSoFar(), where the
+/// B-splines it takes are counted by themselves.
+constexpr std::size_t kChargedPerDone = 10;
+/// A step of where two surfaces meet (surfacesMeet()), in the unit of workSoFar().
+constexpr std::size_t kWorkPerStep = 13;
 
 struct Work {
     std::size_t done = 0;
@@ -38,7 +45,7 @@ WorkScope::WorkScope(std::size_t faces)
         left = cap - std::min(cap, *series_);
     }
     t_work = {kWorkPerFace * faces, std::min(own, left), left < own};
-    t_soFar += t_work.done;
+    t_soFar += t_work.done / kChargedPerDone;
 }
 
 WorkScope::~WorkScope() {
@@ -49,10 +56,14 @@ WorkScope::~WorkScope() {
 void charge(std::size_t work) {
     stopIfCancelled();
     t_work.done += work;
-    t_soFar += work;
+    t_soFar += work / kChargedPerDone;
     if (t_work.done <= t_work.limit) return;
     throw Refusal{t_work.ofSeries ? "combining them all would take far longer than any part needs"
                                   : "combining them would take far longer than any part needs"};
+}
+
+void tally(std::size_t work) {
+    t_soFar += work;
 }
 
 void stopIfCancelled() {
@@ -67,12 +78,12 @@ geo::intersect::SurfaceIntersection surfacesMeet(const std::shared_ptr<const geo
     geo::intersect::Options options;
     options.cancelled = BooleanCancellation::flag();
     auto met = geo::intersect::intersect(a, boxA, b, boxB, tolerance, options);
-    t_soFar += kWorkPerStep * met.steps;
+    tally(kWorkPerStep * met.steps);
     return met;
 }
 
 std::size_t workSoFar() {
-    return t_soFar;
+    return t_soFar + geo::splineEvaluations();
 }
 
 }  // namespace hz::model::exact

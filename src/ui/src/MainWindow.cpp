@@ -1669,6 +1669,24 @@ void MainWindow::updateExactNote() {
     m_exactNote->show();
 }
 
+void MainWindow::showFeatures() {
+    m_featureTreePanel->clearFailures();
+    m_featureTreePanel->refresh(m_document->featureTree());
+    m_featureTreePanel->setConfigurations(m_document->configurations().configurationNames(),
+                                          m_document->configurations().active());
+    refreshSketchList();
+    // What the last build said of them.
+    const doc::FeatureTree& tree = m_document->featureTree();
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        const std::size_t followed = m_document->edgesFollowed(tree.feature(i)->featureID());
+        if (followed > 0) m_featureTreePanel->markFollowed(static_cast<int>(i), followed);
+    }
+    if (m_document->failedFeatureIndex() >= 0) {
+        m_featureTreePanel->markFailed(m_document->failedFeatureIndex(),
+                                       m_document->lastBuildMessage());
+    }
+}
+
 void MainWindow::refreshAllPanels() {
     m_viewport->selectionManager().clearSelection();
     m_layerPanel->refresh();
@@ -1682,15 +1700,7 @@ void MainWindow::refreshAllPanels() {
     } else {
         m_featureTreePanel->raise();
     }
-    m_featureTreePanel->clearFailures();
-    m_featureTreePanel->refresh(m_document->featureTree());
-    m_featureTreePanel->setConfigurations(m_document->configurations().configurationNames(),
-                                          m_document->configurations().active());
-    refreshSketchList();
-    if (m_document->failedFeatureIndex() >= 0) {
-        m_featureTreePanel->markFailed(m_document->failedFeatureIndex(),
-                                       m_document->lastBuildMessage());
-    }
+    showFeatures();
 }
 
 void MainWindow::updateWindowTitle() {
@@ -4555,15 +4565,9 @@ void MainWindow::showBuildResult() {
     // A feature just added that fails itself is withdrawn, and the part as
     // it was is built and shown instead.
     if (settlePendingAdd(*m_document)) return;
-    m_featureTreePanel->clearFailures();
-    m_featureTreePanel->refresh(m_document->featureTree());
-    m_featureTreePanel->setConfigurations(m_document->configurations().configurationNames(),
-                                          m_document->configurations().active());
-    refreshSketchList();
+    showFeatures();
 
     if (m_document->failedFeatureIndex() >= 0) {
-        m_featureTreePanel->markFailed(m_document->failedFeatureIndex(),
-                                       m_document->lastBuildMessage());
         statusBar()->showMessage(tr("Feature rebuild failed at feature %1: %2")
                                      .arg(m_document->failedFeatureIndex())
                                      .arg(QString::fromStdString(m_document->lastBuildMessage())));

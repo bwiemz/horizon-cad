@@ -25,10 +25,13 @@
 #include "exactboolean/Probe.h"
 #include "exactboolean/Section.h"
 #include "exactboolean/Split.h"
+#include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/SketchPlane.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
+#include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
@@ -45,6 +48,7 @@ namespace {
 
 namespace exact = hz::model::exact;
 using namespace hz::boolean_cases;
+using hz::math::Vec2;
 using hz::math::Vec3;
 using hz::model::BooleanType;
 
@@ -940,6 +944,40 @@ TEST(ExactBoolean, AKnifeEdgeStandingOnAFace) {
                 EXPECT_EQ(h->next, h) << "the hole's rim";
                 EXPECT_EQ(h->edge->topoId.tag(), "edge:bore/side|plate/top");
             }
+        }
+    }
+}
+
+TEST(ExactBoolean, AHornTurnedPartOfTheWayRound) {
+    // A disc turned about its own tangent: where it touches the axis, the round face comes to the
+    // one corner from above and from below. What leaves the corner by the one has no place among
+    // what leaves it by the other.
+    const Profile disc = {std::make_shared<hz::draft::DraftCircle>(Vec2(5, 0), 5.0)};
+    const hz::geo::Frame leaning =
+        hz::geo::Frame::fromAxis({1, -2, -9}, Vec3(1, 2, 6).normalized(), {1, 0, 0});
+    const std::vector<std::pair<std::string, SolidPtr>> tools = [&] {
+        std::vector<std::pair<std::string, SolidPtr>> made;
+        made.emplace_back("a pin through it",
+                          renamed(exact::makeCylinder(leaning, 2.5, 18), "tool"));
+        made.emplace_back("a block round the corner",
+                          renamed(block({-2, -1.5, -1}, {3, 2.5, 2}), "tool"));
+        made.emplace_back("a block above it", renamed(block({-1, -2, 1}, {12, 9, 4}), "tool"));
+        made.emplace_back("a ball round the corner",
+                          renamed(exact::makeSphere(leaning, 9.7), "tool"));
+        made.emplace_back("a cone", renamed(exact::makeCone(leaning, 6, 1, 14), "tool"));
+        return made;
+    }();
+    for (const double angle : {0.7, 2.0, kPi, 5.5}) {
+        std::string why;
+        const SolidPtr horn = hz::model::Revolve::exact(
+            disc, hz::draft::SketchPlane({0, 0, 0}, {0, -1, 0}, {1, 0, 0}), {0, 0, 0}, {0, 0, 1},
+            angle, "horn", &why);
+        ASSERT_NE(horn, nullptr) << why;
+        for (const auto& [what, tool] : tools) {
+            SCOPED_TRACE(what + ", turned " + std::to_string(angle));
+            std::map<std::string, int> refused;
+            EXPECT_EQ(expectAddsUp(*horn, *tool, refused), 3);
+            for (const auto& [reason, count] : refused) ADD_FAILURE() << count << " " << reason;
         }
     }
 }

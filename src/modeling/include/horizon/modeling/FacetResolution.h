@@ -44,6 +44,9 @@ struct FacetResolution {
     /// which master made). A drawing's copy sets one (DrawingDocumentIO::cutForSheet), since a
     /// document's scale drives its tolerance. An import's faces keep their own cap (Ruling 32).
     std::size_t mostFacetsPerFace = 0;
+    /// Whether a face over that budget is cut coarser, down to about it, and not refused: a
+    /// blend's, whose fineness is asked for across it, and cuts the edges along it too.
+    bool coarsens = false;
 
     /// Chords across an arc of @p radius sweeping @p sweep radians (>= 1): the per-turn count
     /// (segmentsPerTurn, or the radius's own under chordTolerance; at least 3) in proportion to

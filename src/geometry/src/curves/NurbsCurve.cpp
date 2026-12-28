@@ -420,9 +420,8 @@ NurbsCurve NurbsCurve::insertKnot(double t) const {
     for (int i = k - p + 1; i <= k; ++i) {
         const double denom = m_knots[i + p] - m_knots[i];
         double alpha = 0.0;
-        if (std::abs(denom) > 1e-15) {
-            alpha = (t - m_knots[i]) / denom;
-        }
+        // However short a span is, what is in it is a share of it.
+        if (denom > 0.0) alpha = (t - m_knots[i]) / denom;
         for (int c = 0; c < 4; ++c) {
             Qw[i][c] = (1.0 - alpha) * Pw[i - 1][c] + alpha * Pw[i][c];
         }
@@ -455,14 +454,16 @@ NurbsCurve NurbsCurve::segment(double t0, double t1) const {
     t1 = std::clamp(t1, tMin(), tMax());
     if (t1 < t0) std::swap(t0, t1);
     const int p = m_degree;
-    // A knot already there is taken as it.
-    const double eps = 1e-12 * std::max(1.0, tMax() - tMin());
+    // A knot already there is taken as it: one within a rounding, of the range or where it lies.
+    const double eps =
+        std::max(1e-12 * (tMax() - tMin()), 8.0 * std::numeric_limits<double>::epsilon() *
+                                                std::max(std::abs(tMin()), std::abs(tMax())));
     for (double* t : {&t0, &t1}) {
         for (const double k : m_knots) {
             if (std::abs(k - *t) <= eps) *t = k;
         }
     }
-    if (!(t1 - t0 > eps)) return *this;  // no span: nothing to cut out
+    if (!(t1 > t0)) return *this;  // no span: nothing to cut out
     // Only the spans between them are gone on with: the rest has no part in it.
     const int first = findKnotSpan(t0) - p;
     const int last = t1 < tMax() ? findKnotSpan(t1) : static_cast<int>(m_controlPoints.size()) - 1;

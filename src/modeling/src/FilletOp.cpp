@@ -1441,7 +1441,8 @@ int FilletOp::arcSegmentsForTolerance(double radius, double tolerance, double sw
 /// A part of several bodies (as Pattern::collect makes them): each body with
 /// edges to round is rounded alone, and the bodies put back together, names
 /// kept. The rebuild puts every face in one shell, which another body's faces
-/// cannot join. Nothing for a part of one body.
+/// cannot join. A name is for the edges it is for in all of the part: not for
+/// a copy of its edge in another body. Nothing for a part of one body.
 ///
 /// @p op is given the body, its edges and the feature's ID to name what it
 /// makes by: the first body rounded, @p featureID; the k-th after it,
@@ -1453,16 +1454,29 @@ static std::optional<FilletResult> perBody(const Solid& input, const std::vector
                                            const std::string& featureID, Op op) {
     auto bodies = Pattern::separate(input);
     if (bodies.size() < 2) return std::nullopt;
-    std::vector<bool> found(ids.size(), false);
+    FilletResult result;
+    // The shells that have what each is for.
+    std::vector<const Solid*> all;
+    all.reserve(bodies.size());
+    for (const auto& body : bodies) all.push_back(body.get());
+    std::vector<std::set<const Shell*>> in(ids.size());
+    for (size_t i = 0; i < ids.size(); ++i) {
+        const auto edges = findEdges(all, ids[i].tag());
+        if (edges.empty()) {
+            result.errorMessage = "Edge not found: " + ids[i].tag();
+            return result;
+        }
+        for (const Edge* edge : edges) in[i].insert(edge->halfEdge->face->shell);
+    }
     std::unique_ptr<Solid> out;
     int rounded = 0;
     for (auto& body : bodies) {
         std::vector<TopologyID> mine;
         for (size_t i = 0; i < ids.size(); ++i) {
-            if (!findEdges(*body, ids[i].tag()).empty()) {
-                mine.push_back(ids[i]);
-                found[i] = true;
-            }
+            const bool here =
+                std::any_of(body->shells().begin(), body->shells().end(),
+                            [&](const Shell& shell) { return in[i].count(&shell) != 0; });
+            if (here) mine.push_back(ids[i]);
         }
         std::unique_ptr<Solid> done;
         if (mine.empty()) {
@@ -1476,13 +1490,6 @@ static std::optional<FilletResult> perBody(const Solid& input, const std::vector
             done = std::move(part.solid);
         }
         out = out ? Pattern::collect(*out, *done) : std::move(done);
-    }
-    FilletResult result;
-    for (size_t i = 0; i < ids.size(); ++i) {
-        if (!found[i]) {
-            result.errorMessage = "Edge not found: " + ids[i].tag();
-            return result;
-        }
     }
     result.solid = std::move(out);
     return result;

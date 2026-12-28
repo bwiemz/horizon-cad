@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -24,6 +25,7 @@
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
@@ -97,27 +99,61 @@ void expectRefusedWhereMasterBuilt(const Profile& profile, double angle, const s
 
 }  // namespace
 
-// A revolve whose profile's arc reaches the axis between its ends turns into a surface pinched to
-// a cusp on the axis inside the face: a circle that touches the axis (a horn torus), an arc
-// through the axis closed by a line (a D whose round side touches it), and a ring's inner side
-// bulging to the axis. The exact faces have no topology for a pole inside a face's region, so
-// the revolve is refused; master faceted each, a whole turn and a quarter.
-TEST(RegressionSet, AnArcThatReachesTheAxisBetweenItsEndsIsRefused) {
+/// A revolve of @p profile by @p angle, which master faceted, builds an exact part of @p faces
+/// faces and @p volume, its faceted body valid and of its volume to a few hundredths.
+void expectExact(const Profile& profile, double angle, std::size_t faces, double volume) {
+    const auto masters = revolved(profile, angle, hz::model::NamingScheme::FromGeometry);
+    EXPECT_TRUE(masters->built) << masters->part.lastBuildMessage();
+    const auto exact = revolved(profile, angle, hz::model::NamingScheme::Stable);
+    ASSERT_TRUE(exact->built) << exact->part.lastBuildMessage();
+    ASSERT_NE(exact->part.exactSolid(), nullptr) << exact->part.exactNote();
+    EXPECT_EQ(exact->part.exactSolid()->faceCount(), faces);
+    const auto volumeOf = [](const hz::topo::Solid& solid) {
+        const auto properties = hz::model::MassPropertiesCalculator::compute(solid);
+        EXPECT_TRUE(properties.valid) << properties.problem;
+        return properties.volume;
+    };
+    EXPECT_NEAR(volumeOf(*exact->part.exactSolid()), volume, 1e-6 * volume);
+    ASSERT_NE(exact->part.solid(), nullptr);
+    EXPECT_TRUE(hz::topo::GeometryValidator::isGeometricallyValid(*exact->part.solid()))
+        << hz::topo::GeometryValidator::report(*exact->part.solid());
+    EXPECT_NEAR(volumeOf(*exact->part.solid()), volume, 0.03 * volume);
+}
+
+// A revolve whose profile's arc touches the axis between its ends turns into a surface that comes
+// to a cusp there on both sides: a circle that touches the axis (a horn torus), an arc closed by a
+// line (a D whose round side touches it), and a ring's inner side bulging to the axis. Refused in
+// stages 3 to 5, which master had faceted, a whole turn and a quarter; built since stage 6, each
+// side of the touch a face, and shown exactly. The volumes are Pappus's: of a disc of radius r
+// about a point r from the axis, 2 pi r . pi r^2, and of a half disc on the axis's side of it,
+// whose centroid is 4 r / (3 pi) nearer.
+TEST(RegressionSet, AnArcThatTouchesTheAxisBetweenItsEndsIsBuilt) {
     for (const double angle : {2 * kPi, kPi / 2}) {
         SCOPED_TRACE(angle);
-        expectRefusedWhereMasterBuilt({std::make_shared<hz::draft::DraftCircle>(Vec2(1, 0), 1.0)},
-                                      angle,
-                                      "an arc of the profile about (1, 0) reaches the axis "
-                                      "between its ends");
-        expectRefusedWhereMasterBuilt({arc({1, 0}, 1, kPi / 2, 3 * kPi / 2), line({1, -1}, {1, 1})},
-                                      angle,
-                                      "an arc of the profile about (1, 0) reaches the axis "
-                                      "between its ends");
-        expectRefusedWhereMasterBuilt({line({2, -2}, {4, -2}), line({4, -2}, {4, 2}),
-                                       line({4, 2}, {2, 2}), arc({2, 0}, 2, kPi / 2, 3 * kPi / 2)},
-                                      angle,
-                                      "an arc of the profile about (2, 0) reaches the axis "
-                                      "between its ends");
+        const std::size_t caps = angle < 2 * kPi ? 2 : 0;
+        const auto halfDisc = [&](double r) {
+            return angle * (r - 4 * r / (3 * kPi)) * 0.5 * kPi * r * r;
+        };
+        expectExact({std::make_shared<hz::draft::DraftCircle>(Vec2(1, 0), 1.0)}, angle, 1 + caps,
+                    angle * kPi);
+        expectExact({arc({1, 0}, 1, kPi / 2, 3 * kPi / 2), line({1, -1}, {1, 1})}, angle, 3 + caps,
+                    halfDisc(1.0));
+        // The ring from 2 to 4 off the axis, 4 high, and the bulge.
+        expectExact({line({2, -2}, {4, -2}), line({4, -2}, {4, 2}), line({4, 2}, {2, 2}),
+                     arc({2, 0}, 2, kPi / 2, 3 * kPi / 2)},
+                    angle, 5 + caps, angle * 3 * 8 + halfDisc(2.0));
+    }
+}
+
+// But not one that goes on past the touch and ends, a ten-thousandth of a turn on, where it is
+// still nearer the axis than the model resolves: between the two it is the axis.
+TEST(RegressionSet, AnArcThatTouchesTheAxisBesideItsEndOnItIsRefused) {
+    const double end = kPi + 1e-4;
+    for (const double angle : {2 * kPi, kPi / 2}) {
+        SCOPED_TRACE(angle);
+        expectRefusedWhereMasterBuilt(
+            {arc({1, 0}, 1, kPi / 2, end), line({1 + std::cos(end), std::sin(end)}, {1, 1})}, angle,
+            "an arc of the profile about (1, 0) reaches the axis beside its end on it");
     }
 }
 
@@ -197,50 +233,34 @@ TEST(RegressionSet, AThinStepBetweenTheTwoSidesOfACoarseRevolveIsBuilt) {
     }
 }
 
-// Built, but shown and measured from its facets, as master showed it: a revolve whose face comes
-// to a cusp at a pole, its surface opening from the pole at under 30 degrees and wider further
-// out (Ruling 9). The read point refuses such a pole at once, saying why, and the part's exact
-// counterpart is dropped with that note. An apple (the part of a circle outside the axis it
-// crosses) with R/r 0.87 has one; 0.86 does not, and is exact. So has an arc that meets the axis
-// tangentially at its end. Their faceted parts are master's: the counts master's Stable revolve
-// gave at 6e822892.
-TEST(RegressionSet, ACuspAtAPoleIsShownFromItsFacets) {
+// Shown and measured from its facets in stages 3 to 5, and from its exact faces since stage 6: a
+// revolve whose face comes to a cusp at a pole, its surface opening from the pole at under 30
+// degrees and wider further out. An apple (the part of a circle outside the axis it crosses) with
+// R/r 0.87 has one; 0.86 does not. So has an arc that meets the axis tangentially at its end. Their
+// volumes: the apple's is that of the circle's part beyond the axis, turned; the arc's a cylinder
+// of radius and height 1 less a quarter disc turned (Pappus).
+TEST(RegressionSet, ACuspAtAPoleIsShownExactly) {
     const auto apple = [](double R) {
         const double h = std::sqrt(1 - R * R);
         const double a = std::acos(-R);
         return Profile{arc({R, 0}, 1, -a, a), line({0, h}, {0, -h})};
     };
-    struct Case {
-        const char* what;
-        Profile profile;
-        std::size_t faces, edges, vertices;
+    // 2 pi times the integral of r over the part, r from 0 to R + sqrt(1 - z^2) for |z| < h, less
+    // what the circle leaves inside for |z| > h: pi (R + s)^2, and pi ((R + s)^2 - (R - s)^2).
+    const auto appleVolume = [](double R) {
+        const double h = std::sqrt(1 - R * R);
+        // The integral of s = sqrt(1 - z^2), and of s^2, from 0 to z.
+        const auto s1 = [](double z) { return 0.5 * (z * std::sqrt(1 - z * z) + std::asin(z)); };
+        const auto s2 = [](double z) { return z - z * z * z / 3; };
+        const double within = R * R * h + 2 * R * s1(h) + s2(h);
+        const double beyond = 4 * R * (s1(1.0) - s1(h));
+        return 2 * kPi * (within + beyond);
     };
-    const std::vector<Case> cases = {
-        {"an apple of R/r 0.87", apple(0.87), 864, 1696, 834},
-        {"an arc tangent to the axis at its end",
-         {arc({1, 0}, 1, kPi, 3 * kPi / 2), line({1, -1}, {1, 0}), line({1, 0}, {0, 0})},
-         289,
-         576,
-         289}};
-    for (const Case& c : cases) {
-        SCOPED_TRACE(c.what);
-        const auto masters = revolved(c.profile, 2 * kPi, hz::model::NamingScheme::FromGeometry);
-        EXPECT_TRUE(masters->built) << masters->part.lastBuildMessage();
-        const auto exact = revolved(c.profile, 2 * kPi, hz::model::NamingScheme::Stable);
-        ASSERT_TRUE(exact->built) << exact->part.lastBuildMessage();
-        ASSERT_NE(exact->part.solid(), nullptr);
-        EXPECT_EQ(exact->part.solid()->faceCount(), c.faces);
-        EXPECT_EQ(exact->part.solid()->edgeCount(), c.edges);
-        EXPECT_EQ(exact->part.solid()->vertexCount(), c.vertices);
-        EXPECT_EQ(exact->part.exactSolid(), nullptr) << "shown and measured from its facets";
-        EXPECT_EQ(exact->part.exactNoteKind(), ExactNoteKind::ShownFromFacets);
-        EXPECT_NE(exact->part.exactNote().find("the face comes to a cusp at a pole"),
-                  std::string::npos)
-            << exact->part.exactNote();
-    }
-    const auto clear = revolved(apple(0.86), 2 * kPi, hz::model::NamingScheme::Stable);
-    ASSERT_TRUE(clear->built) << clear->part.lastBuildMessage();
-    EXPECT_NE(clear->part.exactSolid(), nullptr) << clear->part.exactNote();
+    expectExact(apple(0.87), 2 * kPi, 1, appleVolume(0.87));
+    expectExact(apple(0.86), 2 * kPi, 1, appleVolume(0.86));
+    // Between the arc from the axis at (0, 0) to (1, -1) about (1, 0), and the lines back.
+    expectExact({arc({1, 0}, 1, kPi, 3 * kPi / 2), line({1, -1}, {1, 0}), line({1, 0}, {0, 0})},
+                2 * kPi, 3, 2 * kPi * (1 - 4 / (3 * kPi)) * 0.25 * kPi);
 }
 
 // Not refused, and lost for a while: a plate extruded with a hole in its profile, an outer edge of
@@ -284,13 +304,12 @@ TEST(RegressionSet, AHoledExtrusionChamfersAsOnMaster) {
 }
 
 // An edge that runs into a round wall at a slant: a post that stands through a block's front edge,
-// its axis behind the front, and the edge up to it rounded or bevelled. The post's exact side has a
-// corner there, where it meets the top and the front, so its facets do too, and four faces meet
-// where the edge ends. Of the facets that the old Boolean left it was one facet, and three. A
-// fillet or a chamfer on facets ends only where one flat face closes it off, and is refused, saying
-// so; the exact ones of stage 6 end on the round wall itself. Ten of 1,148 random parts' fillets,
-// chamfers and shells were lost so, where 52 that failed before are built.
-TEST(RegressionSet, AnEdgeThatRunsIntoARoundWallAtASlantIsNotRoundedYet) {
+// its axis behind the front, and the edge up to it rounded or bevelled. Four faces meet where it
+// ends, the post's side among them, and a fillet or a chamfer in facets ends only where one flat
+// face closes it off: from stage 5, whose posts have a corner there, to stage 6 it was refused. Ten
+// of 1,148 random parts' fillets, chamfers and shells were lost so. The exact ones end on the round
+// wall itself.
+TEST(RegressionSet, AnEdgeThatRunsIntoARoundWallAtASlant) {
     using hz::doc::PrimitiveFeature;
     const auto edgeBesideThePost = [](const hz::topo::Solid& solid) {
         std::vector<hz::topo::TopologyID> found;
@@ -307,18 +326,10 @@ TEST(RegressionSet, AnEdgeThatRunsIntoARoundWallAtASlantIsNotRoundedYet) {
     struct Case {
         const char* what;
         bool chamfer, slanting;
-        const char* why;
     };
-    const char* const filletsWhy =
-        "a fillet cannot end yet where more than three faces meet, as where an edge runs into a "
-        "round wall at a slant: edge block/edge:front|top/piece:0";
-    const char* const chamfersWhy =
-        "a chamfer cannot end yet where more than three faces meet, as where an edge runs into a "
-        "round wall at a slant: edge block/edge:front|top/piece:0";
-    for (const Case& c :
-         {Case{"a fillet", false, true, filletsWhy}, Case{"a chamfer", true, true, chamfersWhy},
-          Case{"a fillet, the wall square to it", false, false, nullptr},
-          Case{"a chamfer, the wall square to it", true, false, nullptr}}) {
+    for (const Case& c : {Case{"a fillet", false, true}, Case{"a chamfer", true, true},
+                          Case{"a fillet, the wall square to it", false, false},
+                          Case{"a chamfer, the wall square to it", true, false}}) {
         SCOPED_TRACE(c.what);
         for (const bool exact : {false, true}) {
             SCOPED_TRACE(exact ? "exact" : "as before");
@@ -340,8 +351,12 @@ TEST(RegressionSet, AnEdgeThatRunsIntoARoundWallAtASlantIsNotRoundedYet) {
             part.featureTree().addFeature(std::move(block));
             part.featureTree().addFeature(std::move(post));
             ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-            const double before =
-                hz::model::MassPropertiesCalculator::compute(*part.solid()).volume;
+            const auto volume = [&part, exact] {
+                return hz::model::MassPropertiesCalculator::compute(exact ? *part.exactSolid()
+                                                                          : *part.solid())
+                    .volume;
+            };
+            const double before = volume();
             auto edges = edgeBesideThePost(*part.solid());
             ASSERT_EQ(edges.size(), 1u);
             if (c.chamfer) {
@@ -351,21 +366,87 @@ TEST(RegressionSet, AnEdgeThatRunsIntoARoundWallAtASlantIsNotRoundedYet) {
                 part.featureTree().addFeature(
                     std::make_unique<hz::doc::FilletFeature>(std::move(edges), 1.0));
             }
-            const bool built = part.rebuildModel();
-            if (exact && c.slanting) {
-                EXPECT_FALSE(built);
-                EXPECT_EQ(part.lastBuildMessage(), std::string("Feature '") +
-                                                       (c.chamfer ? "Chamfer" : "Fillet") +
-                                                       "' failed: " + c.why);
-                continue;
+            ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+            EXPECT_EQ(part.exactSolid() != nullptr, exact) << part.exactNote();
+            // What is taken off along it: across it, y from the front, as far as the wall is there.
+            double off = 0.0;
+            constexpr int kSteps = 20000;
+            for (int i = 0; i < kSteps; ++i) {
+                const double y = (i + 0.5) / kSteps;
+                const double deep = c.chamfer ? 1.0 - y : 1.0 - std::sqrt(y * (2.0 - y));
+                const double along =
+                    c.slanting ? 20.0 - std::sqrt(100.0 - (5.0 - y) * (5.0 - y)) : 10.0;
+                off += deep * along / kSteps;
             }
-            ASSERT_TRUE(built) << part.lastBuildMessage();
-            // What is taken off along it, some 11 long to the post, 10 to the flat wall.
-            const double off =
-                before - hz::model::MassPropertiesCalculator::compute(*part.solid()).volume;
-            const double section = c.chamfer ? 0.5 : 1.0 - kPi / 4;
-            EXPECT_NEAR(off, section * (c.slanting ? 11.34 : 10.0), 0.1);
+            // Of facets, a chord's height out at the post and at the round.
+            EXPECT_NEAR(before - volume(), off, exact ? 1e-6 : 0.15);
         }
+    }
+}
+
+// What a fillet or a chamfer of facets got wrong with nothing said, or could not make: it rounded
+// the edge between two facets, not between the faces they stand for, and took half as much again
+// off a rod with a flat, and a quarter off a cut ball (test_ExactBlend.cpp has what each came to).
+// As a user makes them, they take off what they should.
+TEST(RegressionSet, BlendsThatWereWrongOnFacets) {
+    using hz::doc::PrimitiveFeature;
+    using Make = std::unique_ptr<PrimitiveFeature> (*)();
+    struct Case {
+        const char* what;
+        Make body, tool;  ///< what is cut from it, if anything
+        Vec3 toolAt, edge;
+        bool chamfer;
+        double size, before, after;
+    };
+    const std::array<Case, 4> cases{{
+        {"the long edge of a rod with a flat", [] { return PrimitiveFeature::makeCylinder(5, 20); },
+         [] { return PrimitiveFeature::makeBox(6, 18, 22); }, Vec3(3, -9, -1), Vec3(3, 4, 10),
+         false, 0.5, 20 * (25 * std::acos(-0.6) + 12), 1346.943605078},
+        {"the rim of a ball cut flat", [] { return PrimitiveFeature::makeSphere(6); },
+         [] { return PrimitiveFeature::makeBox(18, 18, 6); }, Vec3(-9, -9, 3),
+         Vec3(0, -std::sqrt(27.0), 3), false, 1, 243 * kPi, 761.247125802848},
+        {"a rod's rim bevelled", [] { return PrimitiveFeature::makeCylinder(5, 10); }, nullptr,
+         Vec3(), Vec3(-5, 0, 10), true, 2, 250 * kPi, 730.943890735225},
+        {"a hole's rim bevelled", [] { return PrimitiveFeature::makeBox(40, 20, 10); },
+         [] { return PrimitiveFeature::makeCylinder(5, 12); }, Vec3(20, 10, -1), Vec3(15, 10, 10),
+         true, 2, 8000 - 250 * kPi, 7536.091484819907 - 125 * kPi},
+    }};
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        Document part;
+        part.setType(DocumentType::Part);
+        part.featureTree().addFeature(c.body());
+        if (c.tool != nullptr) {
+            auto tool = c.tool();
+            ASSERT_TRUE(tool->setVector("basePoint", c.toolAt));
+            tool->setOperation(hz::doc::BodyOperation::Cut);
+            part.featureTree().addFeature(std::move(tool));
+        }
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        const auto volume = [&part] {
+            return hz::model::MassPropertiesCalculator::compute(*part.exactSolid()).volume;
+        };
+        ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+        EXPECT_NEAR(volume(), c.before, 1e-9 * c.before);
+        std::vector<hz::topo::TopologyID> edges;
+        for (const auto& edge : part.exactSolid()->edges()) {
+            const double t = edge.exactCurve->closestParameter(c.edge);
+            const double off = (edge.exactCurve->evaluate(t) - c.edge).length();
+            if (off < 1e-6) edges.push_back(edge.topoId);
+        }
+        ASSERT_EQ(edges.size(), 1u);
+        if (c.chamfer) {
+            part.featureTree().addFeature(
+                std::make_unique<hz::doc::ChamferFeature>(std::move(edges), c.size));
+        } else {
+            part.featureTree().addFeature(
+                std::make_unique<hz::doc::FilletFeature>(std::move(edges), c.size));
+        }
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+        EXPECT_NEAR(volume(), c.after, 1e-9 * c.after);
+        EXPECT_TRUE(hz::topo::GeometryValidator::isGeometricallyValid(*part.solid()))
+            << hz::topo::GeometryValidator::report(*part.solid());
     }
 }
 

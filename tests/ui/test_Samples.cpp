@@ -18,6 +18,7 @@
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/modeling/MassProperties.h"
+#include "horizon/topology/Solid.h"
 #include "horizon/ui/MainWindow.h"
 #include "horizon/ui/RecentFiles.h"
 
@@ -105,7 +106,11 @@ TEST(SamplesTest, TheBracketIsWhatItSaysItIs) {
     const double pi = 3.14159265358979323846;
     const double holes = 2 * pi * 4.0 * 4.0 * 8.0;
     const double corner = (36.0 - pi * 9.0) * 30.0;  // 6 x 6 less a quarter disc
-    EXPECT_NEAR(volumeOf(*doc), 736.0 * 30.0 - holes - corner, 0.01 * 736.0 * 30.0);
+    const double volume = 736.0 * 30.0 - holes - corner;
+    EXPECT_NEAR(volumeOf(*doc), volume, 0.01 * 736.0 * 30.0);
+    ASSERT_NE(doc->exactSolid(), nullptr) << doc->exactNote();
+    const auto exact = hz::model::MassPropertiesCalculator::compute(*doc->exactSolid());
+    EXPECT_NEAR(exact.volume, volume, 1e-9 * volume) << "rounded corner and all";
 }
 
 // The assembly opens with its pin in the plate's first hole, where its mates

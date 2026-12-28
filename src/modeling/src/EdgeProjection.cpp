@@ -273,23 +273,28 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const topo::Solid& solid, const 
 std::shared_ptr<draft::DraftEntity> projectEdge(const std::vector<const topo::Solid*>& solids,
                                                 const std::string& edge,
                                                 const draft::SketchPlane& plane, std::string* why) {
-    // The edges that go by the name, or, where none does, those of a face flush with one that did.
+    // The edge that goes by the name; or its pieces, and those of a face flush with one that was
+    // beside it.
     std::vector<const topo::Edge*> found;
-    for (const bool flush : {false, true}) {
-        if (!found.empty()) break;
-        for (const topo::Solid* solid : solids) {
-            for (const topo::Edge& e : solid->edges()) {
-                const topo::HalfEdge* he = e.halfEdge;
-                if (!e.alive || !e.topoId.isValid() || he == nullptr || he->origin == nullptr ||
-                    he->next == nullptr || he->next->origin == nullptr) {
-                    continue;
-                }
-                if (flush ? isFlushEdge(e, edge) : wholeEdgeName(e.topoId.tag()) == edge) {
-                    found.push_back(&e);
-                }
+    std::vector<const topo::Edge*> flush;
+    bool isWhole = false;
+    for (const topo::Solid* solid : solids) {
+        for (const topo::Edge& e : solid->edges()) {
+            const topo::HalfEdge* he = e.halfEdge;
+            if (!e.alive || !e.topoId.isValid() || he == nullptr || he->origin == nullptr ||
+                he->next == nullptr || he->next->origin == nullptr) {
+                continue;
+            }
+            const std::string logical = logicalEdge(e.topoId.tag());
+            isWhole = isWhole || logical == edge;
+            if (wholeEdgeName(logical) == edge) {
+                found.push_back(&e);
+            } else if (isFlushEdge(e, edge)) {
+                flush.push_back(&e);
             }
         }
     }
+    if (!isWhole) found.insert(found.end(), flush.begin(), flush.end());
     if (found.empty()) return nothing(why, "is not there");
     if (std::all_of(found.begin(), found.end(),
                     [](const topo::Edge* e) { return e->exactCurve != nullptr; })) {

@@ -16,9 +16,11 @@
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/FacetResolution.h"
 #include "horizon/topology/Solid.h"
+#include "horizon/topology/TopologyID.h"
 
 namespace hz::doc {
 
@@ -70,10 +72,9 @@ public:
     /// What a feature applied to it next is built against, and which form of its body is wanted:
     /// read while the part stands as it does, where it does.
     BuildContext context();
-    /// Whether a Boolean has met it: one whose tool reached into the box round all of the part, so
-    /// that done on facets, as before format 33, it numbered the part's lines and pieces anew,
-    /// whatever it touched (FormerNames). It stays so once the part is in facets.
-    bool renumbered() const { return m_renumbered; }
+    /// What has met it that an older build did on facets, and named otherwise (FormerNames). It
+    /// stays so once the part is in facets.
+    const PartMet& met() const { return m_met; }
 
     /// The body @p made of @p feature is the part, which is empty, whatever the feature's
     /// operation.
@@ -100,6 +101,15 @@ public:
     /// in common with each. The pieces a cut left of a body are that body still: a cut is from all
     /// of them, and with the pieces of another at once.
     bool combineBodies(model::BooleanType type, std::string* reason);
+    /// Each of the bodies that has any of the edges @p edges are for (model::findEdges) blended
+    /// along those of them it has by @p make, for @p feature, whose faces they are named for. A
+    /// name is for its own edge, and not for a copy of that in another body; one with no edge fails
+    /// it. What carried on smoothly from them, and so was blended with
+    /// them, is kept (followed()).
+    using Blend = std::function<model::exact::BlendResult(
+        const topo::Solid& body, const std::vector<topo::TopologyID>& edges)>;
+    bool blend(const Feature& feature, const std::vector<topo::TopologyID>& edges,
+               const Blend& make, std::string* reason);
     /// The bodies of @p other, an exact part, after this one's own.
     void absorb(BuiltPart other);
 
@@ -108,8 +118,9 @@ public:
     const topo::Solid* facets(std::string* reason);
     /// facets(), given away: an exact part is still what it was, any other is gone.
     std::unique_ptr<topo::Solid> takeFacets(std::string* reason);
-    /// The part is @p faceted now, what a feature that works on facets made of it.
-    void become(std::unique_ptr<topo::Solid> faceted);
+    /// The part is @p faceted now, what a feature that works on facets made of it, by Booleans on
+    /// them where @p combined.
+    void become(std::unique_ptr<topo::Solid> faceted, bool combined = false);
 
     /// The exact bodies, in order; none where the part is not exact.
     std::vector<const topo::Solid*> bodies() const;
@@ -121,6 +132,9 @@ public:
     bool firstBodyInPieces() const;
     /// Which of bodies() each shell of the facets last made of them is of.
     const std::vector<std::size_t>& bodyOfShell() const { return m_bodyOfShell; }
+
+    /// By a blend's name, the edges it took in that it was not asked for (blend()).
+    const std::map<std::string, std::vector<std::string>>& followed() const { return m_followed; }
 
     /// Why a part that would be exact is not: an import in it has no exact form. Said while every
     /// feature since made a new body; empty for a part in facets by design.
@@ -162,12 +176,20 @@ private:
                                              const std::vector<std::size_t>& of, const Tool& tool,
                                              const topo::Solid* gathered,
                                              std::string* reason) const;
+    /// Which of the bodies @p face is of, which is of one of them.
+    std::size_t bodyWith(const topo::Face& face) const;
     /// Tells which of the part's bodies each of @p made is a piece of, that a Boolean made of the
     /// bodies @p of and @p tool, of their shells that @p origins says: of those that went into it
     /// the one begun first; of @p tool's where none of the part's did.
     void tellWholes(BodyOperation operation, std::vector<Body>& made,
                     const std::vector<model::exact::BooleanResult::Origin>& origins,
                     const std::vector<std::size_t>& of, const Tool& tool) const;
+    /// Whether no piece of a body among @p bodies overlaps another of the same body's, those that
+    /// @p isNew says having just been made anew: one that has grown (an inner edge filled up, a
+    /// side that leans out) may have closed what a cut had left between the two. Why not in @p
+    /// reason.
+    static bool piecesApart(const std::vector<Body>& bodies, const std::vector<bool>& isNew,
+                            std::string* reason);
     /// Adds @p more beside the bodies there are, whatever they overlap.
     void keepBeside(std::vector<Body> more);
     /// Each changes the bodies only once it has worked.
@@ -193,7 +215,7 @@ private:
 
     std::vector<Body> m_bodies;  ///< while the part is exact
     std::size_t m_begun = 0;     ///< how many bodies have been begun, for Body::whole
-    bool m_renumbered = false;
+    PartMet m_met;
     /// Whether they are known to be clear of one another, though their boxes may meet: what one
     /// Boolean makes is. Those a feature kept beside others are where its box meets none of theirs.
     bool m_clear = true;
@@ -201,6 +223,7 @@ private:
     model::FacetPlan m_plan;        ///< how finely each feature's faces are cut
     std::unique_ptr<topo::Solid> m_facets;
     std::vector<std::size_t> m_bodyOfShell;
+    std::map<std::string, std::vector<std::string>> m_followed;
     std::string m_note;
 };
 

@@ -285,6 +285,39 @@ format versions or mappers are kept for them.
   dimension stay in the file as they were, marked as former names, and find
   nothing (Rulings 41 and 52).
 
+- Native format 34 (stage 6) records the same of fillets and chamfers. In
+  format 33 those were still cut from facets, and so was every Boolean after
+  one. A part of format 33 with neither is what this build makes, and is not
+  migrated. One with either is read as above, once, and so are the names an
+  assembly or a sheet of format 33 keeps. Each kept name says which format it
+  is of (`formerNames`, `formerName`: 32 or 33; a sheet's `former` and
+  `former33`), since the two are read differently:
+
+  | A reference in a part of format 33 kept as | After the exact build |
+  |---|---|
+  | a whole face or edge | kept |
+  | a piece, no Boolean since the first fillet or chamfer | kept: numbered as it was |
+  | a piece, after such a Boolean | as in the table above |
+  | a facet of a face no blend made, no Boolean at all | kept if it is still there |
+  | any other facet, and any chord or seam | lost |
+  | a chord a fillet or a chamfer is on | the whole edge, and said |
+  | a line of a round face, or an edge that is smooth now, one is on | lost, and the blend goes on without it |
+  | the patch over a blend's only corner, or a facet of it | the patch |
+  | the patch over one of several corners | lost: they were numbered in no order |
+  | what a blend made of a second body (`/body:<k>/`) | the same, without the number |
+
+  What numbered the pieces may be gone when a part is built: deleted, suppressed
+  or rolled back since. A file that was read from format 33 or older keeps the
+  features it had then (`formerFeatures`), and while one of them that stood before
+  a reference is not built, a piece there cannot be told: it waits, and is not
+  moved to another.
+
+  A fillet or a chamfer goes round all the edges that run smoothly on from the
+  ones chosen for it, where one on facets stopped. An old part's says how many
+  it took on. What was cut in fewer than 4 flats to the quarter turn (a rod, a
+  hole, a revolve or a fillet) is said to be round now. A blend of a part that is in facets still (a loft, until stage
+  7) is made on them as before, and keeps its chord.
+
 ### Stages
 
 Each stage ends with master green, nothing worse than before, and something
@@ -807,7 +840,10 @@ a user can see. Each is several PRs.
        have no topology for a pole there, and the read point would not mesh
        it. A torus primitive whose tube reaches its axis is refused as master
        refused it (Ruling 2). Carried to stage 6 with cusp meshing (Ruling
-       9; below).
+       9; below), whose Task 12 builds them, each side of the touch a face.
+       What is left is an arc that touches the axis and ends a hair past that,
+       still on it to the model's resolution: "an arc of the profile about
+       (x, y) reaches the axis beside its end on it".
      - *A revolve whose profile has regions on both sides of the axis.* The
        reason is "its regions lie on both sides of the axis". Master turned
        each region and joined them with its Boolean. Two regions turned from
@@ -830,7 +866,8 @@ a user can see. Each is several PRs.
        R/r above about 0.866), and an arc meeting the axis tangentially at
        its end. The read point refuses the pole at once (Ruling 9), and the
        exact counterpart is dropped with why. A cone's apex and a lemon's
-       tip still mesh. Carried to stage 6 with cusp meshing.
+       tip still mesh. Carried to stage 6 with cusp meshing, and shown exactly
+       since its Task 12.
 
      A sheet refused (the final review's I2):
      - *A sheet whose scale would cut a curved face of an exact part into
@@ -863,7 +900,8 @@ a user can see. Each is several PRs.
        lemon slice: the read point meshes it into about 200,000 triangles,
        about 23 s in Debug, with no budget to stop it. It builds; it is slow
        to show. Carried to stage 6 with cusp meshing: the mesher's grading,
-       or a fail-fast budget with a reason.
+       or a fail-fast budget with a reason. Since its Task 12 it takes 308
+       triangles and 3 ms.
 
      *The faceted copy is master's own construction* wherever master's
      construction of the body was one construction (Ruling 44). That holds for
@@ -1311,25 +1349,28 @@ a user can see. Each is several PRs.
      through it among them.
    - *Stage 6, faces with a cusp* have no mesh of their own and are shown from
      facets (8 of 2,000 random parts), as is a torus bored exactly through its
-     pole.
+     pole. Since its Task 12 they have, and all 2,000 are shown exactly.
    - *Stage 6, two tori tangent to the fourth order* leave an edge that
      touches itself where no vertex is. Since its Task 2 they have the vertex.
    - *Stage 6, STEP:* the curves of edges on their faces are not written, so
      each reader lays them out for itself, and OpenCASCADE misses a corner by
-     2e-7 now and then.
+     2e-7 now and then. Since its Task 13 they are.
    - *A body pinched by one operation and cut by another* so that the pinch
      is all that joins it stays one body: (A - B) - C where A - (B + C) gives
      two. Its volume and faces are right.
    - *A groove whose sharp tip just reaches a flat face* along a circle is
      exact, but its facets cross there, and the feature fails (2 of 13,148
-     steps; before stage 5 too).
+     steps; before stage 5 too). It builds since stage 6's Task 12.
    - *A pin whose end circle is a circle of the ring it cuts* is the same: the
-     two faces leave that circle along one another.
+     two faces leave that circle along one another. So does it, but for a pin
+     a thirtieth narrower than the ring's hole at 16 facets to the turn.
    - *A hole whose edge runs along a rim* within the fit of that edge is exact
      and has sound facets, but no mesh of its own yet, and is shown from its
-     facets.
+     facets. It has one since then.
    - *The grid a trimmed face is cut on* takes its extent from 17 places along
-     each edge, not from the edge's own extremes. No fault is known from it.
+     each edge, not from the edge's own extremes. No fault is known from it,
+     and stage 6 left it so: what is past the grid is cut as what is beside an
+     outline is.
    - *Sketch curves:* a projected edge that is no line or circle is a polyline
      of 32 lines to the turn (Ruling 17), until profiles can hold splines.
    - *Time:* checking and measuring only the faces an operation changed
@@ -1370,7 +1411,8 @@ a user can see. Each is several PRs.
    Built, but shown and measured from its facets, with a note:
    - *A face with a cusp:* two of its edges leave a corner along one another,
      as where a cut only just touches a rim (8 of the 2,000 parts). The read
-     point's mesher cannot fill it. Carried to stage 6 with cusp meshing.
+     point's mesher cannot fill it. Carried to stage 6 with cusp meshing, whose
+     Task 12 fills it: none of the 2,000 has the note now.
 
    Lost on the way, and mended before it landed:
    - *A wall of no thickness.* A bore that touches the inside of the rod it is

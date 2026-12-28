@@ -19,6 +19,7 @@
 #include "ExactBlendWalls.h"
 #include "ExactBooleanResults.h"
 #include "SplineSolids.h"
+#include "exactboolean/Work.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/Surface.h"
@@ -121,6 +122,39 @@ TEST_P(ExactBlendCrossingOf, IsTheSectionAllAlong) {
 
 INSTANTIATE_TEST_SUITE_P(Random, ExactBlendCrossingOf, ::testing::Range(0, 4),
                          [](const auto& given) { return std::to_string(given.param); });
+
+/// Blended first and moved after, by so much that a place there has fewer digits than the round is
+/// closed to: it is as closed there, and back again.
+TEST(ExactBlendCrossing, IsAsSoundWhereItIsMoved) {
+    for (const double rod : {0.6, 1.4, 2.2, 3.0, 5.0, 7.0}) {
+        for (const double tilt : {90.0, 71.0, 50.0}) {
+            SCOPED_TRACE(rod);
+            SCOPED_TRACE(tilt);
+            Crossing across;
+            across.rod = rod;
+            across.tilt = tilt * kPi / 180;
+            const SolidPtr made = expectOne(
+                blended(*across.part(), across.edge().even(10, 0), Blend::Fillet, 0.1 * rod));
+            ASSERT_NE(made, nullptr);
+            const double volume = measure(*made).volume;
+            const Vec3 away = Vec3(0.61, -0.43, 0.27) * 1e5;
+            std::string why;
+            const SolidPtr there =
+                hz::model::Pattern::transformed(*made, Mat4::translation(away), &why);
+            ASSERT_NE(there, nullptr) << why;
+            const SolidPtr back =
+                hz::model::Pattern::transformed(*there, Mat4::translation(away * -1.0), &why);
+            ASSERT_NE(back, nullptr) << why;
+            for (const auto* moved : {there.get(), back.get()}) {
+                for (const auto& issue :
+                     hz::topo::validateExact(*moved, hz::topo::exactTolerance(*moved))) {
+                    ADD_FAILURE() << issue.detail;
+                }
+                EXPECT_NEAR(measure(*moved).volume, volume, 1e-7 * volume);
+            }
+        }
+    }
+}
 
 /// Rods as wide as one another: their edges run to the two places where the faces touch, and no
 /// ball rolls through those.
@@ -351,6 +385,19 @@ TEST(ExactBlendFitted, AWallOfManyWaves) {
     }
     // One that is too large where it waves names one that is not.
     EXPECT_GT(fittingOf(expectRefused(blended(*wall.part, wall.on, Blend::Fillet, 3))), 0.1);
+}
+
+/// The first size that is looked for, before the whole blend is tried again, counts too: along
+/// twice as many waves that alone took twice the work that a refusal is worth, and more with each
+/// wave.
+TEST(ExactBlendFitted, ARefusalOnAWallOfManyMoreWaves) {
+    using hz::model::exact::workSoFar;
+    const Waved wall = wavedBox(40, 8 * 128 + 1, [](int k) {
+        return k < 8 || k > 8 * 127 ? 0.0 : 0.02 * std::sin(kPi * k / 4);
+    });
+    const std::size_t before = workSoFar();
+    EXPECT_FALSE(expectRefused(blended(*wall.part, wall.on, Blend::Fillet, 3)).empty());
+    EXPECT_LT(workSoFar() - before, 45'000'000u);
 }
 
 /// As small as a part can be, with its walls as B-splines.

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "horizon/modeling/SolidSewer.h"
@@ -101,6 +103,12 @@ public:
                                                           int stacks = 0);
     static std::vector<SolidSewer::InputFace> coneFaces(double bottomRadius, double topRadius,
                                                         double height, int segments);
+    /// The bottom and the top radius a cone @p height high is built with, exactly and in facets
+    /// alike: one that cannot be told from nothing at the cone's size is nothing, an apex, and two
+    /// that cannot be told apart are one, a cylinder's. Nothing where the two make no cone: one
+    /// negative or not finite, or both nothing.
+    static std::optional<std::pair<double, double>> coneRadii(double bottomRadius, double topRadius,
+                                                              double height);
     static std::vector<SolidSewer::InputFace> torusFaces(double majorRadius, double minorRadius,
                                                          int segments, int tubeSegments = 0);
 };

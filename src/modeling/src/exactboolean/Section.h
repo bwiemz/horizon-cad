@@ -77,6 +77,9 @@ struct Sections {
 /// section, in all three (Section::also). Where the line is an edge of that solid too, as a seam
 /// is, there is no section but that edge's piece, which lies on them all (EdgePiece::lyingOn).
 ///
+/// An edge of the one solid that divides a face of the other and just touches the face of its own
+/// that lies on that one, as a hole's does that comes to the side of its plate, is on both.
+///
 /// Where a section comes to an edge at a place that edge has no vertex at (one that touches the
 /// other face, and met it a little way off), @p imprint is made again with that place given, and
 /// with it the sections.

@@ -10,10 +10,14 @@
 
 namespace hz::geo::detail {
 
+/// How many spans have been looked for on this thread: splineEvaluations() (Evaluations.h).
+inline constinit thread_local std::size_t t_spansFound = 0;
+
 /// The knot span [knots[k], knots[k + 1]) holding @p t, for @p count control points of degree
 /// @p p: the first from the degree's with t < knots[k + 1] (found by bisection, the knots not
 /// decreasing); at or past knots[count], the last span that is not empty; for a NaN, count - 1.
 inline int knotSpan(const double* knots, int count, int p, double t) {
+    ++t_spansFound;
     if (t >= knots[count]) {
         int k = count - 1;
         while (k > p && !(knots[k] < knots[k + 1])) --k;

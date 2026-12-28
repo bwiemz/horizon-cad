@@ -5,12 +5,16 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <limits>
+#include <map>
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -20,17 +24,29 @@ namespace hz::model::detail {
 
 namespace {
 
-constexpr int kCurveSamples = 33;     // along an edge, to find its tightest bend
-constexpr int kSurfaceSamples = 9;    // a side of the (u, v) lattice the grid is spaced from
-constexpr int kGradings = 40;         // halvings of an edge to follow a sharp bend in it
-constexpr double kInStep = 0.25;      // chords: how near a sample its share of a pcurve is taken
-constexpr double kShortest = 16.0;    // resolutions: no step of an edge need be shorter
-constexpr double kUneven = 4.0;       // equal steps this many times too many are graded instead
-constexpr int kEdgeRounds = 30;       // halvings of an edge segment to suit its faces
-constexpr int kGoldenSteps = 80;      // narrows a bracket by 0.618^80, below 1e-16
-constexpr double kMarchSteps = 8.0;   // steps of the pcurve search per edge segment
+constexpr int kCurveSamples = 33;        // along an edge, to find its tightest bend
+constexpr int kSurfaceSamples = 9;       // a side of the (u, v) lattice the grid is spaced from
+constexpr int kGradings = 40;            // halvings of an edge to follow a sharp bend in it
+constexpr double kInStep = 0.25;         // chords: how near a sample its share of a pcurve is taken
+constexpr double kShortest = 16.0;       // resolutions: no step of an edge need be shorter
+constexpr double kUneven = 4.0;          // equal steps this many times too many are graded instead
+constexpr int kEdgeRounds = 30;          // halvings of an edge segment to suit its faces
+constexpr int kGoldenSteps = 80;         // narrows a bracket by 0.618^80, below 1e-16
+constexpr double kMarchSteps = 8.0;      // steps of the pcurve search per edge segment
+constexpr std::size_t kScanSteps = 512;  // and of what is left of it, where that finds nothing
+constexpr int kMostOff = 3;           // points of an edge off its pcurve that say it is not its own
 constexpr double kRowSpacing = 32.0;  // rows across a surface bent one way, in its bent steps
 constexpr double kMaxRows = 16.0;     // and at most this many bands between them
+constexpr double kLean = 0.25;        // a side's sag across a row, in columns' width there
+constexpr double kNothing = 0.05;     // a width that is none, of where a face is widest
+constexpr int kThinHalvings = 40;     // to where a surface is as thin as that
+constexpr double kSquashed = 0.25;    // the least a strip's length is measured at, to its width
+constexpr std::size_t kMostGraded = 256;  // rows graded from one place
+constexpr double kUnevenColumns = 1.25;   // equal columns this many times too many are graded
+constexpr int kBetweenKnots = 2;          // places a span of a B-spline is looked at in
+constexpr int kNarrowSamples = 32;        // rows looked at for where a surface narrows
+constexpr double kNarrow = 0.25;          // and how narrow it is there, of its widest
+constexpr double kEven = 0.5;             // columns whose least width is this much of their widest
 // Where a surface's rows differ in radius (a cone, a torus), a (u, v) diagonal between two of them
 // strays sideways along the surface from its chord, by |S_uv| du dv / 4 for steps du and dv, and
 // the mesher's check counts a stray beside a triangle as much as one off it. A cone's staggered
@@ -61,6 +77,23 @@ std::string num(double x) {
 double allowedTurn(double kappa, double tolerance, double maxAngle) {
     const double x = 0.5 * tolerance * kappa;
     return x < 1.0 ? std::min(maxAngle, 4.0 * std::asin(std::sqrt(x))) : maxAngle;
+}
+
+/// The curvature of a surface with the derivatives @p d the way it bends most there (the larger of
+/// its principal curvatures, from the mean and the Gaussian); infinite where du and dv run along
+/// one another.
+double mostCurvature(const geo::SurfaceDerivatives& d) {
+    const Vec3 n = d.du.cross(d.dv);
+    const double area2 = n.lengthSquared();
+    if (!(area2 > 0.0)) return kInfinity;
+    const double area = std::sqrt(area2);
+    const double l = n.dot(d.duu) / area;
+    const double m = n.dot(d.duv) / area;
+    const double k = n.dot(d.dvv) / area;
+    const double mean =
+        std::fabs(d.du.lengthSquared() * k - 2.0 * d.du.dot(d.dv) * m + d.dv.lengthSquared() * l) /
+        (2.0 * area2);
+    return mean + std::sqrt(std::max(0.0, mean * mean - (l * k - m * m) / area2));
 }
 
 /// How many steps a stretch of a curve needs, as reals: they may be beyond any count that can be
@@ -124,14 +157,70 @@ bool addSteps(const geo::Curve3& c, double t0, double t1, const Chords& chords, 
     return true;
 }
 
+/// Where between @p before and @p after @p dist is least, by golden section.
+template <typename Distance>
+double nearestBetween(const Distance& dist, double before, double after) {
+    constexpr double kRatio = 0.6180339887498949;
+    const auto at = [&](double f) { return before + (after - before) * f; };
+    double lo = 0.0;
+    double hi = 1.0;
+    double x1 = hi - kRatio * (hi - lo);
+    double x2 = lo + kRatio * (hi - lo);
+    double f1 = dist(at(x1));
+    double f2 = dist(at(x2));
+    for (int i = 0; i < kGoldenSteps; ++i) {
+        if (f1 <= f2) {
+            hi = x2;
+            x2 = x1;
+            f2 = f1;
+            x1 = hi - kRatio * (hi - lo);
+            f1 = dist(at(x1));
+        } else {
+            lo = x1;
+            x1 = x2;
+            f1 = f2;
+            x2 = lo + kRatio * (hi - lo);
+            f2 = dist(at(x2));
+        }
+    }
+    return at(0.5 * (lo + hi));
+}
+
+/// The first place between @p from and @p to at which @p dist is no more than @p enough, looked for
+/// about each of kScanSteps places that is nearer than its neighbours; or the nearest found, or
+/// @p best where none is nearer than that.
+template <typename Distance>
+double scanned(const Distance& dist, double from, double to, double best, double enough) {
+    const auto placeOf = [&](std::size_t i) {
+        return from + (to - from) * (static_cast<double>(i) / kScanSteps);
+    };
+    std::array<double, kScanSteps + 1> off{};
+    for (std::size_t i = 0; i < off.size(); ++i) off[i] = dist(placeOf(i));
+    double least = dist(best);
+    for (std::size_t i = 1; i < kScanSteps && least > enough; ++i) {
+        // Between two places it is no farther off than from the one to the other: where that would
+        // not be nearer than what there is, nothing about here is.
+        const double fall = std::max(off[i - 1], off[i + 1]) - off[i];
+        if (off[i] > off[i - 1] || off[i] > off[i + 1] || off[i] - fall > least) continue;
+        const double found = nearestBetween(dist, placeOf(i - 1), placeOf(i + 1));
+        if (const double d = dist(found); d < least) {
+            least = d;
+            best = found;
+        }
+    }
+    return best;
+}
+
 /// The parameters on @p h's pcurve at which @p s comes nearest each of @p pts (in h's
 /// direction): pcurveStart and pcurveEnd at the ends, each other one as far along the pcurve as it
 /// is along the edge (@p along, from 0 to 1) where that is the point, to @p resolution, and
 /// searched for onward from the one before where it is not: a pcurve and its edge's curve agree
-/// in shape, not always in parameter.
-std::vector<double> pcurveParameters(const HalfEdge& h, const geo::Surface& s,
-                                     const std::vector<Vec3>& pts, const std::vector<double>& along,
-                                     double resolution) {
+/// in shape, not always in parameter. None where kMostOff of the points are farther than @p most
+/// from all of it: it is another curve's, and no finer samples are on it.
+std::optional<std::vector<double>> pcurveParameters(const HalfEdge& h, const geo::Surface& s,
+                                                    const std::vector<Vec3>& pts,
+                                                    const std::vector<double>& along,
+                                                    double resolution, double most) {
     const geo::Curve2D& c = *h.pcurve;
     const double s1 = h.pcurveEnd;
     std::vector<double> out(pts.size(), h.pcurveStart);
@@ -149,6 +238,7 @@ std::vector<double> pcurveParameters(const HalfEdge& h, const geo::Surface& s,
     const auto gridAt = [&](double k) {
         return k >= total ? s1 : h.pcurveStart + span * (k / total);
     };
+    int off = 0;
     for (std::size_t j = 1; j + 1 < pts.size(); ++j) {
         const auto dist = [&](double x) {
             const Vec2 q = c.evaluate(x);
@@ -189,80 +279,21 @@ std::vector<double> pcurveParameters(const HalfEdge& h, const geo::Surface& s,
             best = next;
             nearest = d;
         }
-        // Golden section between them.
-        constexpr double kRatio = 0.6180339887498949;
-        const auto at = [&](double f) { return before + (after - before) * f; };
-        double lo = 0.0;
-        double hi = 1.0;
-        double x1 = hi - kRatio * (hi - lo);
-        double x2 = lo + kRatio * (hi - lo);
-        double f1 = dist(at(x1));
-        double f2 = dist(at(x2));
-        for (int i = 0; i < kGoldenSteps; ++i) {
-            if (f1 <= f2) {
-                hi = x2;
-                x2 = x1;
-                f2 = f1;
-                x1 = hi - kRatio * (hi - lo);
-                f1 = dist(at(x1));
-            } else {
-                lo = x1;
-                x1 = x2;
-                f1 = f2;
-                x2 = lo + kRatio * (hi - lo);
-                f2 = dist(at(x2));
-            }
+        out[j] = nearestBetween(dist, before, after);
+        // Round a hairpin the way to a point on its far side leads away from it at first, and past
+        // a sharp turn the march can go on to where the curve comes by again. All that is left of
+        // it is looked at then, and the first place that is the point is it, or else the nearest.
+        const double enough = kInStep * chord;
+        if (dist(out[j]) > enough) out[j] = scanned(dist, out[j - 1], s1, out[j], enough);
+        if (dist(out[j]) > most && dist(scanned(dist, h.pcurveStart, s1, out[j], most)) > most &&
+            ++off == kMostOff) {
+            return std::nullopt;
         }
-        out[j] = at(0.5 * (lo + hi));
     }
     return out;
 }
 
 }  // namespace
-
-bool comesToACusp(const geo::Surface& s, const Vec3& pole, const Vec2& end, const Vec2& start,
-                  const Vec2& before, const Vec2& after, const Vec2& extent) {
-    // The run along the pole is along the parameter that moves more, by the face's extent; the
-    // face lies off the pole's line along the other, on the side the loop's neighbours lie.
-    const Vec2 run = start - end;
-    const bool alongU = std::fabs(run.x) * extent.y >= std::fabs(run.y) * extent.x;
-    const double line = alongU ? 0.5 * (end.y + start.y) : 0.5 * (end.x + start.x);
-    const double inBefore = (alongU ? before.y : before.x) - line;
-    const double inAfter = (alongU ? after.y : after.x) - line;
-    if (!(inBefore * inAfter > 0.0)) return false;
-    const double inward = (inBefore > 0.0 ? 1.0 : -1.0) * (alongU ? extent.y : extent.x);
-    // The opening angle at a distance @p in along the face: the circle through the surface's
-    // points at three longitudes across the run, its radius against its centre's distance from
-    // the pole; negative where the three give no circle.
-    const auto opening = [&](double in) {
-        std::array<Vec3, 3> q{};
-        for (std::size_t i = 0; i < 3; ++i) {
-            const double f = 0.1 + 0.4 * static_cast<double>(i);  // 0.1, 0.5, 0.9 of the run
-            const Vec2 at =
-                alongU ? Vec2(end.x + run.x * f, line + in) : Vec2(line + in, end.y + run.y * f);
-            q[i] = s.evaluate(at.x, at.y);
-        }
-        const Vec3 a = q[0] - q[2];
-        const Vec3 b = q[1] - q[2];
-        const Vec3 n = a.cross(b);
-        const double n2 = n.lengthSquared();
-        if (!(n2 > 0.0) || !std::isfinite(n2)) return -1.0;
-        const Vec3 centre =
-            q[2] + (b * a.lengthSquared() - a * b.lengthSquared()).cross(n) / (2.0 * n2);
-        const double radius = (q[0] - centre).length();
-        const double height = (centre - pole).length();
-        const double angle = std::atan2(radius, height);
-        return std::isfinite(angle) ? angle : -1.0;
-    };
-    const double near = opening(1e-3 * inward);
-    const double further = opening(1e-2 * inward);
-    if (near < 0.0 || further < 0.0) return false;
-    // Opening wider further in: the surface turns away from its axis at the pole (a cone's
-    // apex opens at one angle, a lemon's tip closes in). The guard is far above the angles'
-    // rounding and far below any turn a surface makes.
-    constexpr double kTurns = 1e-6;
-    return near < kCuspAngle && further > near + kTurns;
-}
 
 Join joinOf(const geo::Surface& s, const Spacing& sp, const Vec2& end, const Vec2& start,
             const Vec3& vertex, double allowance, double near) {
@@ -299,19 +330,26 @@ void EdgeSampler::sampleEdges() {
 
 /// Halves the given segments of each edge, for both its faces, and suits the edge to them
 /// again. The faces whose boundaries changed, in no particular order.
-std::vector<const Face*> EdgeSampler::halveSegments(const std::vector<Segment>& segments) {
-    std::unordered_map<const Edge*, std::vector<std::size_t>> byEdge;
-    for (const auto& [e, k] : segments) byEdge[e].push_back(k);
+std::vector<const Face*> EdgeSampler::halveSegments(const std::vector<Halving>& halvings) {
+    std::unordered_map<const Edge*, std::map<std::size_t, int, std::greater<>>> byEdge;
+    for (const auto& [segment, times] : halvings) {
+        int& most = byEdge[segment.first][segment.second];
+        most = std::max(most, times);
+    }
     std::vector<const Face*> changed;
     for (auto& [e, ks] : byEdge) {
         EdgeSamples& es = edges_.at(e);
         if (!es.problem.empty()) continue;
-        std::sort(ks.begin(), ks.end());
-        ks.erase(std::unique(ks.begin(), ks.end()), ks.end());
-        for (auto k = ks.rbegin(); k != ks.rend(); ++k) {
-            if (*k + 1 >= es.t.size()) continue;
-            const auto at = es.t.begin() + static_cast<std::ptrdiff_t>(*k + 1);
-            es.t.insert(at, 0.5 * (es.t[*k] + es.t[*k + 1]));
+        // From the last to the first: each moves those after it.
+        for (const auto& [k, times] : ks) {
+            if (k + 1 >= es.t.size()) continue;
+            const double from = es.t[k];
+            const double to = es.t[k + 1];
+            const int parts = 1 << times;
+            std::vector<double> between;
+            for (int i = 1; i < parts; ++i) between.push_back(from + (to - from) * i / parts);
+            es.t.insert(es.t.begin() + static_cast<std::ptrdiff_t>(k + 1), between.begin(),
+                        between.end());
         }
         suitEdge(*e, es);
         for (const HalfEdge* h : {static_cast<const HalfEdge*>(e->halfEdge),
@@ -389,12 +427,6 @@ void EdgeSampler::planFace(const Face& f) {
         if (joinOf(s, p.spacing, arriving.b, leaving.a, at->point, allowances[k], near) ==
             Join::Pole) {
             p.poles.push_back({at->point, near});
-            // Ruling 9: a cusp is refused before any triangle is made, not refined toward until
-            // the model's resolution (some 12 s, a horn torus's apple at the read point).
-            if (p.refusal.empty() && comesToACusp(s, at->point, arriving.b, leaving.a, arriving.a,
-                                                  leaving.b, p.hi - p.lo)) {
-                p.refusal = kCuspRefusal;
-            }
         }
     }
     for (const bool up : {false, true}) {
@@ -427,8 +459,8 @@ double EdgeSampler::rowsAlong(const HalfEdge& h) const {
 }
 
 /// True when @p s's normal turns by more than maxAngle from (u, v) @p a through @p c to
-/// @p b. Where the surface has no normal (a pole, an apex), or in the disc of a pole of @p plan's,
-/// nothing is measured.
+/// @p b. Where the surface has no normal (a pole, an apex), in the disc of a pole of @p plan's, or
+/// where its spacing says the surface is next to nothing wide, nothing is measured.
 bool EdgeSampler::turns(const geo::Surface& s, const Plan* plan, const Vec2& a, const Vec2& c,
                         const Vec2& b) const {
     const Vec3 na = s.normal(a.x, a.y);
@@ -439,12 +471,30 @@ bool EdgeSampler::turns(const geo::Surface& s, const Plan* plan, const Vec2& a, 
     }
     if (!(angleBetween(na, nc) + angleBetween(nc, nb) > opt_.maxAngle)) return false;
     if (plan == nullptr) return true;
+    const std::array<Vec2, 2> ends = {a, b};
+    if (plan->spacing.areThin(ends.data(), ends.size())) return false;
     for (const Vec2& q : {a, c, b}) {
         const Vec3 at = s.evaluate(q.x, q.y);
         if (inPoleDisc(plan->poles, &at, 1)) return false;
         if (plan->tip && (at - plan->tip->point).length() <= plan->tip->radius) return false;
     }
     return true;
+}
+
+/// Whether an edge's chord from @p a to @p b crosses more than one space between rows that are
+/// nearer one another than elsewhere on the face: it then needs a point between.
+bool EdgeSampler::spansRows(const Plan* plan, const Vec2& a, const Vec2& b) {
+    if (plan == nullptr || plan->spacing.lines.empty()) return false;
+    const Spacing& sp = plan->spacing;
+    const auto across = [&sp](const Vec2& p) { return sp.byColumns ? p.x : p.y; };
+    const std::array<Vec2, 2> ends = {a, b};
+    if (sp.areThin(ends.data(), ends.size())) return false;
+    const double from = sp.lined(across(a));
+    const double to = sp.lined(across(b));
+    if (!(std::fabs(to - from) > 1.0 + 1e-6)) return false;
+    // As many rows as that apart equally would be further than this.
+    const double equal = sp.lineStep / (sp.byColumns ? sp.su : sp.sv);
+    return std::fabs(across(b) - across(a)) < 0.9 * equal * std::fabs(to - from);
 }
 
 void EdgeSampler::sampleEdge(const Edge& e, EdgeSamples& es) {
@@ -503,14 +553,20 @@ void EdgeSampler::suitEdge(const Edge& e, EdgeSamples& es) {
                 std::reverse(along.begin(), along.end());
                 for (double& a : along) a = 1.0 - a;
             }
-            std::vector<double> ps = pcurveParameters(*h, s, pts, along, tol_.linear);
+            auto found = pcurveParameters(*h, s, pts, along, tol_.linear,
+                                          std::max(sideTolerance(), 2.0 * e.tolerance));
+            if (!found) {
+                es.problem = "an edge is not where its face says it is";
+                return;
+            }
+            std::vector<double> ps = *std::move(found);
             for (std::size_t k = 0; k + 1 < pts.size(); ++k) {
                 const Vec2 a = h->pcurve->evaluate(ps[k]);
                 const Vec2 b = h->pcurve->evaluate(ps[k + 1]);
                 const Vec2 c = h->pcurve->evaluate(0.5 * (ps[k] + ps[k + 1]));
                 const Vec2 m = (a + b) * 0.5;
                 if (distanceToSegment(s.evaluate(m.x, m.y), pts[k], pts[k + 1]) > sideTolerance() ||
-                    turns(s, facePlan, a, c, b)) {
+                    turns(s, facePlan, a, c, b) || spansRows(facePlan, a, b)) {
                     halve[forward ? k : pts.size() - 2 - k] = true;
                     any = true;
                     belowResolution =
@@ -550,12 +606,18 @@ void EdgeSampler::suitEdge(const Edge& e, EdgeSamples& es) {
 /// surface beside it, which counts as much as off it. It turns no more than half stepAngle: rows of
 /// different steps do not line up, and a triangle between them spans up to two. And a diagonal
 /// to the next row strays no more than kTorusStray allows. Where the angle sets the steps, that
-/// is no coarser than the grid's one step, and the rows stay as they were.
-double EdgeSampler::rowStep(const geo::Surface& s, double u0, double u1, double v,
-                            double dv) const {
+/// is no coarser than the grid's one step, and the rows stay as they were. With @p byColumns, a
+/// column's v step instead, u and v changing places throughout.
+double EdgeSampler::rowStep(const geo::Surface& s, double u0, double u1, double v, double dv,
+                            bool byColumns) const {
     double step = kInfinity;
     for (int i = 0; i < kSurfaceSamples; ++i) {
-        const auto d = s.derivatives(u0 + (u1 - u0) * i / (kSurfaceSamples - 1), v);
+        const double u = u0 + (u1 - u0) * i / (kSurfaceSamples - 1);
+        auto d = byColumns ? s.derivatives(v, u) : s.derivatives(u, v);
+        if (byColumns) {
+            std::swap(d.du, d.dv);
+            std::swap(d.duu, d.dvv);
+        }
         const double lu = d.du.length();
         const Vec3 n = d.du.cross(d.dv);
         const double ln = n.length();
@@ -570,6 +632,267 @@ double EdgeSampler::rowStep(const geo::Surface& s, double u0, double u1, double 
         if (twist > 0.0) step = std::min(step, kTorusStray * opt_.chordTolerance / (twist * dv));
     }
     return step;
+}
+
+/// Gives each row of @p sp's grid over [@p lo, @p hi] its own u step (Spacing::rowSteps), and the
+/// cells a width in w that suits the widest; with @p byColumns, each column its own v step.
+void EdgeSampler::ownSteps(const geo::Surface& s, const Vec2& lo, const Vec2& hi, bool byColumns,
+                           Spacing& sp) const {
+    const auto along = [byColumns](const Vec2& p) { return byColumns ? p.y : p.x; };
+    const auto across = [byColumns](const Vec2& p) { return byColumns ? p.x : p.y; };
+    const double step = byColumns ? sp.dv : sp.du;   // along a row
+    const double apart = byColumns ? sp.du : sp.dv;  // between rows
+    if (!std::isfinite(step) || !std::isfinite(apart)) return;
+    const double n = std::ceil((across(hi) - across(lo)) / apart);
+    // As many rows as the grid makes, checked before the cast: none for a box with no height,
+    // and none past the cap (gridPoints fails there, saying so), a count that is not finite
+    // included.
+    if (!(n > 1.0) || !(n - 1.0 <= 0.5 * static_cast<double>(opt_.maxTrianglesPerFace))) return;
+    sp.byColumns = byColumns;
+    sp.lines = gradedLines(s, lo, hi, sp);
+    const bool graded = !sp.lines.empty();
+    const std::size_t rows = graded ? sp.lines.size() - 2 : static_cast<std::size_t>(n) - 1;
+    const double equal = (across(hi) - across(lo)) / n;
+    sp.lineStep = equal * (byColumns ? sp.su : sp.sv);
+    double widest = step;
+    sp.rowSteps.reserve(rows);
+    for (std::size_t j = 1; j <= rows; ++j) {
+        const double at = graded ? sp.lines[j] : across(lo) + equal * static_cast<double>(j);
+        sp.rowSteps.push_back(
+            std::max(step, rowStep(s, along(lo), along(hi), at, equal, byColumns)));
+        widest = std::max(widest, std::min(sp.rowSteps.back(), along(hi) - along(lo)));
+    }
+    // Square cells, or as far from it as Delaunay still joins each row to the next: taller, and a
+    // boundary point between two rows joins points many columns along.
+    double& scale = byColumns ? sp.sv : sp.su;
+    scale = std::clamp(scale, sp.lineStep / widest, kTall * sp.lineStep / widest);
+}
+
+/// Half the width of @p s along its row at @p at over [@p lo, @p hi]; with @p byColumns, along the
+/// column there.
+double EdgeSampler::rowRadius(const geo::Surface& s, const Vec2& lo, const Vec2& hi, bool byColumns,
+                              double at) {
+    const auto point = [&](int i) {
+        const double f = static_cast<double>(i) / (kSurfaceSamples - 1);
+        return byColumns ? s.evaluate(at, lo.y + (hi.y - lo.y) * f)
+                         : s.evaluate(lo.x + (hi.x - lo.x) * f, at);
+    };
+    const Vec3 first = point(0);
+    double most = 0.0;
+    for (int i = 1; i < kSurfaceSamples; ++i) {
+        most = std::max(most, (point(i) - first).length());
+    }
+    return 0.5 * most;
+}
+
+/// Lays the lines of @p sp's grid of a B-spline surface over [@p lo, @p hi] as near one another at
+/// each place as the surface bends there, whichever way it is the most uneven: one fitted
+/// along an edge has that edge's parameter, which may run a hundred times faster at one place than
+/// at another. As they were, where equal steps are not kUnevenColumns times too many.
+void EdgeSampler::unevenLines(const geo::NurbsSurface& s, const Vec2& lo, const Vec2& hi,
+                              Spacing& sp) const {
+    double most = kUnevenColumns;
+    for (const bool byColumns : {true, false}) {
+        if (!std::isfinite(byColumns ? sp.du : sp.dv)) continue;
+        const double from = byColumns ? lo.x : lo.y;
+        const double to = byColumns ? hi.x : hi.y;
+        const Vec2 side = byColumns ? Vec2{lo.y, hi.y} : Vec2{lo.x, hi.x};
+        // The steps a unit of the parameter needs at @p at, and how long it is there.
+        const auto look = [&](double at) {
+            std::pair<double, double> out{0.0, 0.0};
+            for (int i = 0; i < kSurfaceSamples; ++i) {
+                const double other = side.x + (side.y - side.x) * i / (kSurfaceSamples - 1);
+                const auto d = byColumns ? s.derivatives(at, other) : s.derivatives(other, at);
+                const Vec3& along = byColumns ? d.du : d.dv;
+                const double speed = along.length();
+                const Vec3 n = d.du.cross(d.dv);
+                const double ln = n.length();
+                out.second = std::max(out.second, speed);
+                if (!(ln > 0.0)) continue;
+                const double bend = std::fabs(n.dot(byColumns ? d.duu : d.dvv)) / ln;
+                if (!(bend > 0.0)) continue;
+                out.first =
+                    std::max(out.first, bend / (speed * allowedTurn(bend / (speed * speed),
+                                                                    sideTolerance(), stepAngle())));
+            }
+            return out;
+        };
+        // At each knot, and between them: a fit has them where it had to follow most.
+        std::vector<double> places{from};
+        for (const double knot : byColumns ? s.knotsU() : s.knotsV()) {
+            if (!(knot > places.back()) || !(knot < to)) continue;
+            const double last = places.back();
+            for (int i = 1; i <= kBetweenKnots; ++i) {
+                places.push_back(last + (knot - last) * i / kBetweenKnots);
+            }
+        }
+        const double last = places.back();
+        for (int i = 1; i <= kBetweenKnots; ++i) {
+            places.push_back(last + (to - last) * i / kBetweenKnots);
+        }
+        std::vector<double> steps{0.0};  // from the first place to each
+        double length = 0.0;
+        double densest = 0.0;
+        std::pair<double, double> was = look(from);
+        for (std::size_t k = 1; k < places.size(); ++k) {
+            const std::pair<double, double> is = look(places[k]);
+            const double apart = places[k] - places[k - 1];
+            steps.push_back(steps.back() + 0.5 * (was.first + is.first) * apart);
+            length += 0.5 * (was.second + is.second) * apart;
+            densest = std::max({densest, was.first, is.first});
+            was = is;
+        }
+        const double count = std::ceil(steps.back());
+        const double uneven = densest * (to - from) / steps.back();
+        if (!(count >= 2.0) || !(uneven > most) ||
+            !(count <= 0.5 * static_cast<double>(opt_.maxTrianglesPerFace))) {
+            continue;
+        }
+        most = uneven;
+        sp.byColumns = byColumns;
+        sp.lines.assign(1, from);
+        std::size_t k = 1;
+        for (double j = 1.0; j < count; j += 1.0) {
+            const double at = steps.back() * j / count;
+            while (k + 1 < steps.size() && steps[k] < at) ++k;
+            const double share = (at - steps[k - 1]) / (steps[k] - steps[k - 1]);
+            sp.lines.push_back(places[k - 1] + share * (places[k] - places[k - 1]));
+        }
+        sp.lines.push_back(to);
+        // Square cells in w, or nearer it: a strip's would else be many times longer than high. Not
+        // all the way, or a strip much longer than wide is as good as folded up, and its triangles
+        // are judged by lengths that they have not.
+        const double high = byColumns ? sp.dv * sp.sv : sp.du * sp.su;
+        const double spaced = length / count;
+        sp.lineStep =
+            std::isfinite(high) && high > 0.0 ? std::max(high, kSquashed * spaced) : spaced;
+        (byColumns ? sp.su : sp.sv) = sp.lineStep * count / (to - from);
+    }
+}
+
+/// Where the rows of @p sp's grid over [@p lo, @p hi] go (the columns, with its byColumns), where
+/// the surface narrows, at an end of them or between: empty where they are well enough equally
+/// apart.
+///
+/// A triangle whose corners are on three rows leans by the sag of its side across the middle one
+/// against its width there, and is turned right round where the surface is narrower than that sag,
+/// as it is near a point it comes to, the more so at a cusp. Rows are as near one another as keeps
+/// the sag to kLean of a column's width. Where it is thinner than the chord tolerance no triangle
+/// can stray from it, and there are no more than anywhere: beside a point it comes to, or a neck,
+/// next to nothing wide by where it is widest (kNothing). A strip as thin as that from end to end
+/// is judged all the way: its sides, cut as the tolerance alone asks, sag by more than its width.
+std::vector<double> EdgeSampler::gradedLines(const geo::Surface& s, const Vec2& lo, const Vec2& hi,
+                                             Spacing& sp) const {
+    const bool byColumns = sp.byColumns;
+    const double from = byColumns ? lo.y : lo.x;
+    const double to = byColumns ? hi.y : hi.x;
+    const double bottom = byColumns ? lo.x : lo.y;
+    const double top = byColumns ? hi.x : hi.y;
+    const double apart = (top - bottom) / std::ceil((top - bottom) / (byColumns ? sp.du : sp.dv));
+    const double step = byColumns ? sp.dv : sp.du;
+    const auto radius = [&](double at) { return rowRadius(s, lo, hi, byColumns, at); };
+    // How far from the row at @p at the next may be.
+    const auto reach = [&](double at) {
+        double wide = 0.0;
+        double bend = 0.0;
+        for (int i = 0; i < kSurfaceSamples; ++i) {
+            const double u = from + (to - from) * i / (kSurfaceSamples - 1);
+            auto d = byColumns ? s.derivatives(at, u) : s.derivatives(u, at);
+            if (byColumns) {
+                std::swap(d.du, d.dv);
+                std::swap(d.duu, d.dvv);
+            }
+            const double speed = d.dv.length();
+            wide = std::max(wide, d.du.length());
+            if (speed > 0.0) bend = std::max(bend, d.dv.cross(d.dvv).length() / speed);
+        }
+        if (!(bend > 0.0)) return apart;
+        const double column = std::max(step, rowStep(s, from, to, at, apart, byColumns));
+        return std::min(apart, std::sqrt(2.0 * kLean * wide * column / bend));
+    };
+    // The narrow places: the ends, and wherever between it is narrower than on both sides.
+    std::vector<double> narrow{bottom};
+    std::array<double, kNarrowSamples + 1> sampled{};
+    const auto placeOf = [&](std::size_t k) {
+        return bottom + (top - bottom) * static_cast<double>(k) / kNarrowSamples;
+    };
+    for (std::size_t k = 0; k < sampled.size(); ++k) sampled[k] = radius(placeOf(k));
+    const double nothing =
+        std::min(opt_.chordTolerance, kNothing * *std::max_element(sampled.begin(), sampled.end()));
+    for (std::size_t k = 1; k + 1 < sampled.size(); ++k) {
+        if (!(sampled[k] < sampled[k - 1]) || !(sampled[k] <= sampled[k + 1])) continue;
+        double a = placeOf(k - 1);
+        double b = placeOf(k + 1);
+        for (int i = 0; i < kThinHalvings; ++i) {
+            const double third = (b - a) / 3.0;
+            (radius(a + third) <= radius(b - third) ? b : a) =
+                radius(a + third) <= radius(b - third) ? b - third : a + third;
+        }
+        narrow.push_back(0.5 * (a + b));
+    }
+    narrow.push_back(top);
+
+    // The rows from the narrow place @p at towards @p end, up to where they are as far apart as
+    // anywhere: the first at the place itself, or where the surface is no longer thin.
+    const auto fromPlace = [&](double at, double end) {
+        const double way = end > at ? 1.0 : -1.0;
+        if (radius(at) <= nothing) {
+            double in = 0.0;
+            double past = 1.0;
+            for (int i = 0; i < kThinHalvings; ++i) {
+                const double f = 0.5 * (in + past);
+                (radius(at + (end - at) * f) <= nothing ? in : past) = f;
+            }
+            at += (end - at) * past;
+        }
+        std::vector<double> out{at};
+        while (out.size() < kMostGraded) {
+            const double h = reach(at);
+            if (!(h < apart) || !(h > 0.0)) break;
+            at += way * h;
+            if (!((end - at) * way > 0.0)) break;
+            out.push_back(at);
+        }
+        return out;
+    };
+    std::vector<double> out{bottom};
+    std::size_t graded = 0;
+    for (std::size_t k = 0; k + 1 < narrow.size(); ++k) {
+        const double middle = 0.5 * (narrow[k] + narrow[k + 1]);
+        const std::vector<double> up = fromPlace(narrow[k], middle);
+        const std::vector<double> down = fromPlace(narrow[k + 1], middle);
+        // A stretch where it is thin, on both sides of a place between the ends.
+        if (up.front() != narrow[k]) {
+            if (k > 0 && !sp.thin.empty() && sp.thin.back().second == narrow[k]) {
+                sp.thin.back().second = up.front();
+            } else {
+                sp.thin.emplace_back(narrow[k], up.front());
+            }
+        }
+        if (down.front() != narrow[k + 1]) sp.thin.emplace_back(down.front(), narrow[k + 1]);
+        graded += up.size() + down.size() - 2;
+        out.insert(out.end(), up.begin(), up.end());
+        const double span = down.back() - up.back();
+        const double between = std::max(1.0, std::ceil(span / apart));
+        for (double j = 1.0; j < between; j += 1.0) out.push_back(up.back() + span * j / between);
+        out.insert(out.end(), down.rbegin(), down.rend());
+    }
+    out.push_back(top);
+    if (graded == 0 && sp.thin.empty()) return {};
+    // Each beyond the last: ends that meet in the middle give one line twice, as does a place the
+    // rows go from both ways.
+    out.erase(std::unique(out.begin(), out.end(), [](double a, double b) { return !(b > a); }),
+              out.end());
+    // No two further apart than anywhere: a stretch where it is thin may be all of a long strip.
+    std::vector<double> lines{out.front()};
+    for (std::size_t k = 1; k < out.size(); ++k) {
+        const double span = out[k] - out[k - 1];
+        const double between = std::ceil(span / apart - 1e-9);
+        for (double j = 1.0; j < between; j += 1.0)
+            lines.push_back(out[k - 1] + span * j / between);
+        lines.push_back(out[k]);
+    }
+    return lines.size() > 2 ? lines : std::vector<double>{};
 }
 
 /// The u step at which @p s's u-line at @p v, over [lo.x, hi.x], sags no more than sideTolerance
@@ -592,7 +915,15 @@ Spacing EdgeSampler::spacingOf(const geo::Surface& s, const Vec2& lo, const Vec2
     Spacing sp;
     double su = 0.0;
     double sv = 0.0;
-    double twist = 0.0;  // the largest |S_uv|
+    double leastU = kInfinity;
+    double leastV = kInfinity;
+    double twist = 0.0;       // the largest |S_uv|
+    double bend = kInfinity;  // the largest curvature at the place where that is least
+    // The steps that each line of the lattice needs by itself.
+    std::array<double, kSurfaceSamples> columnSteps{};
+    std::array<double, kSurfaceSamples> rowSteps{};
+    columnSteps.fill(kInfinity);
+    rowSteps.fill(kInfinity);
     for (int i = 0; i < kSurfaceSamples; ++i) {
         for (int j = 0; j < kSurfaceSamples; ++j) {
             const auto d = s.derivatives(lo.x + (hi.x - lo.x) * i / (kSurfaceSamples - 1),
@@ -601,23 +932,46 @@ Spacing EdgeSampler::spacingOf(const geo::Surface& s, const Vec2& lo, const Vec2
             const double lv = d.dv.length();
             su = std::max(su, lu);
             sv = std::max(sv, lv);
+            leastU = std::min(leastU, lu);
+            leastV = std::min(leastV, lv);
             twist = std::max(twist, d.duv.length());
             const Vec3 n = d.du.cross(d.dv);
             const double ln = n.length();
             if (!(ln > 0.0)) continue;
+            bend = std::min(bend, mostCurvature(d));
             // Turning per unit parameter is |n . S''| / |S'|, curvature that over |S'|.
             const double bu = std::fabs(n.dot(d.duu)) / ln;
             const double bv = std::fabs(n.dot(d.dvv)) / ln;
             if (bu > 0.0) {
-                sp.du = std::min(sp.du, allowedTurn(bu / (lu * lu), half, stepAngle()) * lu / bu);
+                const double step = allowedTurn(bu / (lu * lu), half, stepAngle()) * lu / bu;
+                columnSteps[static_cast<std::size_t>(i)] =
+                    std::min(columnSteps[static_cast<std::size_t>(i)], step);
+                sp.du = std::min(sp.du, step);
             }
             if (bv > 0.0) {
-                sp.dv = std::min(sp.dv, allowedTurn(bv / (lv * lv), half, stepAngle()) * lv / bv);
+                const double step = allowedTurn(bv / (lv * lv), half, stepAngle()) * lv / bv;
+                rowSteps[static_cast<std::size_t>(j)] =
+                    std::min(rowSteps[static_cast<std::size_t>(j)], step);
+                sp.dv = std::min(sp.dv, step);
             }
         }
     }
+    sp.sag = bend > 0.0
+                 ? std::min(opt_.chordTolerance, opt_.maxAngle * opt_.maxAngle / (8.0 * bend))
+                 : opt_.chordTolerance;
     if (su > 0.0 && std::isfinite(su)) sp.su = su;
     if (sv > 0.0 && std::isfinite(sv)) sp.sv = sv;
+    // A sharp place on a B-spline surface asks for lines the rest has no use for: refinement sees
+    // to it, and the grid is as fine as kUneven times what half its lines need.
+    if (s.kind() == geo::SurfaceKind::Nurbs) {
+        const auto suited = [](std::array<double, kSurfaceSamples> steps, double least) {
+            const auto middle = steps.begin() + kSurfaceSamples / 2;
+            std::nth_element(steps.begin(), middle, steps.end());
+            return std::isfinite(*middle) ? std::max(least, *middle / kUneven) : least;
+        };
+        sp.du = suited(columnSteps, sp.du);
+        sp.dv = suited(rowSteps, sp.dv);
+    }
     // A surface bent one way only (a cylinder, a cone) gets rows the other way too,
     // kRowSpacing of its bent steps apart in space, so that its triangles are not needles
     // between two far boundaries. The rows make bands of two triangles a column, as many as its
@@ -673,27 +1027,39 @@ Spacing EdgeSampler::spacingOf(const geo::Surface& s, const Vec2& lo, const Vec2
                 }
             }
         }
+        // Square cells in w: a boundary point between two rows then joins the points beside it,
+        // not one far across the bend, which turns too far. Not where the columns narrow, as they
+        // do towards a cone's tip.
+        if (sp.flat == 1 && !sp.staggered && leastU > kEven * su) {
+            sp.su = sp.sv * sp.dv / sp.du;
+        }
     } else if (std::isfinite(sp.dv) && !std::isfinite(sp.du)) {
         sp.du = rows(sp.dv, sp.sv, sp.su, hi.y - lo.y, hi.x - lo.x, kInfinity);
         if (std::isfinite(sp.du)) sp.flat = 0;
+        if (sp.flat == 0 && leastV > kEven * sv) sp.sv = sp.su * sp.du / sp.dv;
     } else if (s.kind() == geo::SurfaceKind::Torus && std::isfinite(sp.du) &&
                std::isfinite(sp.dv)) {
-        const double nv = std::ceil((hi.y - lo.y) / sp.dv);
-        const double stepV = (hi.y - lo.y) / nv;
-        // As many rows as the grid makes, checked before the cast: none for a box with no height,
-        // and none past the cap (gridPoints fails there, saying so), a count that is not finite
-        // included.
-        if (nv > 1.0 && nv - 1.0 <= 0.5 * static_cast<double>(opt_.maxTrianglesPerFace)) {
-            const auto rows = static_cast<std::size_t>(nv) - 1;
-            double widest = sp.du;
-            sp.rowSteps.reserve(rows);
-            for (std::size_t j = 1; j <= rows; ++j) {
-                const double v = lo.y + stepV * static_cast<double>(j);
-                sp.rowSteps.push_back(std::max(sp.du, rowStep(s, lo.x, hi.x, v, stepV)));
-                widest = std::max(widest, std::min(sp.rowSteps.back(), hi.x - lo.x));
+        ownSteps(s, lo, hi, false, sp);
+    } else if (s.kind() == geo::SurfaceKind::Nurbs) {
+        // One that narrows across its rows, or its columns, is meshed as a torus is.
+        std::array<bool, 2> narrows{};
+        for (const bool byColumns : {false, true}) {
+            double least = kInfinity;
+            double most = 0.0;
+            const double from = byColumns ? lo.x : lo.y;
+            const double span = (byColumns ? hi.x : hi.y) - from;
+            for (int k = 0; k <= kNarrowSamples; ++k) {
+                const double r = rowRadius(s, lo, hi, byColumns, from + span * k / kNarrowSamples);
+                least = std::min(least, r);
+                most = std::max(most, r);
             }
-            sp.su = std::min(sp.su, kTall * sp.sv * stepV / widest);
+            narrows[byColumns ? 1 : 0] = least < kNarrow * most;
         }
+        if (narrows[0] != narrows[1]) ownSteps(s, lo, hi, narrows[1], sp);
+    }
+    const auto* spline = dynamic_cast<const geo::NurbsSurface*>(&s);
+    if (spline != nullptr && sp.lines.empty() && sp.rowSteps.empty()) {
+        unevenLines(*spline, lo, hi, sp);
     }
     return sp;
 }

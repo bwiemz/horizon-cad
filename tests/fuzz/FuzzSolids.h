@@ -151,8 +151,7 @@ inline std::optional<Shape> shape(Reader& in, const Shape* before) {
             break;
         case Shape::Kind::Torus:
             made.a = in.length();
-            // Open in the middle: a horn's cusp, like a spindle's, no document takes (Ruling 9).
-            made.b = std::min(in.length(), 0.875 * made.a);
+            made.b = std::min(in.length(), made.a);  // up to a horn, whose hole is a point
             made.c = made.b;
             break;
         default:

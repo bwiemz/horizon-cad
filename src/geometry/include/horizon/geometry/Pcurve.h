@@ -97,6 +97,18 @@ std::optional<Pcurve> exactPcurveOn(const Surface& surface, const Curve3& curve,
 /// other side. Null for a type it does not know.
 std::shared_ptr<const Curve2D> shiftedPcurve(const Curve2D& pcurve, const math::Vec2& shift);
 
+/// @p along, the course on @p surface of @p curve from @p t0 to @p t1, in step with it: at equal
+/// parts of their ranges the course is where the surface is nearest the curve, within
+/// @p tolerance. A course is as it was found otherwise (a fitted one goes by its length in (u, v),
+/// and strays by the tolerance it was fitted to), which is all the kernel asks of one, but programs
+/// that read its files want the two in step. One that is so already comes back as it is; any other
+/// as cubics by the curve's own parameter, @p along showing the way: over a seam, up to a pole.
+/// Where the curve passes a pole by its own tolerance the cubics keep to @p along instead. With
+/// @c problem set where it cannot be laid so: its @c curve is null then. Its @c deviation is how
+/// far out of step it is.
+Pcurve pcurveInStep(const Surface& surface, const Pcurve& along, const Curve3& curve, double t0,
+                    double t1, double tolerance);
+
 /// The largest of a gap sampled along a curve and of its peaks between the samples: how pcurveOn
 /// and the exact validator find a gap's peak, so that a tolerance grown to what the one measures
 /// is what the other checks (stage 2's lesson: two measures of one gap at different points part).

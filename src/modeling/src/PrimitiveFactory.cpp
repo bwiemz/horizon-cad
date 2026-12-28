@@ -6,11 +6,13 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Constants.h"
+#include "horizon/math/ModelTolerance.h"
 #include "horizon/modeling/SolidSewer.h"
 #include "horizon/topology/EulerOps.h"
 #include "horizon/topology/Queries.h"
@@ -671,36 +673,35 @@ std::unique_ptr<topo::Solid> PrimitiveFactory::makeSphere(double radius, int seg
 // makeCone
 // ---------------------------------------------------------------------------
 
-namespace {
-
-/// A ring of a cone no wider than this is its apex.
-constexpr double kRingEps = 1e-12;
-
-}  // namespace
+std::optional<std::pair<double, double>> PrimitiveFactory::coneRadii(double bottomRadius,
+                                                                     double topRadius,
+                                                                     double height) {
+    // A negative radius is no cone. It was built as a point, while the cone recorded for the side
+    // took the signed radius, its apex and angle wrong; one that is no number made no shape at all.
+    if (!std::isfinite(bottomRadius) || !std::isfinite(topRadius) || !std::isfinite(height) ||
+        bottomRadius < 0.0 || topRadius < 0.0) {
+        return std::nullopt;
+    }
+    const math::ModelTolerance tolerance = math::ModelTolerance::forExtent(
+        std::hypot(2.0 * std::max(bottomRadius, topRadius), height));
+    if (tolerance.within(bottomRadius)) bottomRadius = 0.0;
+    if (tolerance.within(topRadius)) topRadius = 0.0;
+    if (bottomRadius == 0.0 && topRadius == 0.0) return std::nullopt;
+    if (tolerance.within(std::abs(bottomRadius - topRadius))) topRadius = bottomRadius;
+    return std::pair{bottomRadius, topRadius};
+}
 
 std::vector<SolidSewer::InputFace> PrimitiveFactory::coneFaces(double bottomRadius,
                                                                double topRadius, double height,
                                                                int segments) {
-    // A negative radius is no cone. It was built as a point, while the cone
-    // recorded for the side took the signed radius, its apex and angle
-    // wrong; one that is no number made no shape at all.
-    if (!std::isfinite(bottomRadius) || !std::isfinite(topRadius) || bottomRadius < -kRingEps ||
-        topRadius < -kRingEps) {
-        return {};
-    }
-    bottomRadius = std::max(bottomRadius, 0.0);
-    topRadius = std::max(topRadius, 0.0);
-    if (bottomRadius <= kRingEps && topRadius <= kRingEps) {
-        return {};  // Both ends degenerate: no solid to build.
-    }
-    if (!std::isfinite(height) || height <= kRingEps || segments < 3) {
-        return {};
-    }
+    const auto radii = coneRadii(bottomRadius, topRadius, height);
+    if (!radii || !(height > 0.0) || segments < 3) return {};
+    std::tie(bottomRadius, topRadius) = *radii;
 
     // A zero radius collapses its ring to a point, so that end is an apex
     // rather than a cap: n triangles instead of a cap plus n quads.
-    const bool sharpTop = topRadius <= kRingEps;
-    const bool sharpBottom = bottomRadius <= kRingEps;
+    const bool sharpTop = topRadius == 0.0;
+    const bool sharpBottom = bottomRadius == 0.0;
 
     const auto bottom = sharpBottom
                             ? std::vector<Vec3>(static_cast<size_t>(segments), Vec3(0, 0, 0))
@@ -740,12 +741,11 @@ std::vector<SolidSewer::InputFace> PrimitiveFactory::coneFaces(double bottomRadi
 std::unique_ptr<topo::Solid> PrimitiveFactory::makeCone(double bottomRadius, double topRadius,
                                                         double height, int segments) {
     const auto faces = coneFaces(bottomRadius, topRadius, height, segments);
-    if (faces.empty()) return nullptr;
-    // As coneFaces took them: a radius within kRingEps of zero is an apex.
-    bottomRadius = std::max(bottomRadius, 0.0);
-    topRadius = std::max(topRadius, 0.0);
-    const bool sharpTop = topRadius <= kRingEps;
-    const bool sharpBottom = bottomRadius <= kRingEps;
+    const auto radii = coneRadii(bottomRadius, topRadius, height);
+    if (faces.empty() || !radii) return nullptr;
+    std::tie(bottomRadius, topRadius) = *radii;
+    const bool sharpTop = topRadius == 0.0;
+    const bool sharpBottom = bottomRadius == 0.0;
     auto solid = SolidSewer::sew(faces);
     if (solid != nullptr) {
         // The carrier cone runs from its apex: where the side meets the axis,
@@ -753,7 +753,7 @@ std::unique_ptr<topo::Solid> PrimitiveFactory::makeCone(double bottomRadius, dou
         // frustum. It used to start at the bottom whatever the radii, so a
         // frustum's ideal was another cone (Phase 160 found it, fitting one).
         // Radii alike: a cylinder.
-        if (std::abs(bottomRadius - topRadius) <= kRingEps) {
+        if (bottomRadius == topRadius) {
             tagAnalyticSurface(*solid, "cone/side",
                                std::make_shared<geo::NurbsSurface>(geo::NurbsSurface::makeCylinder(
                                    Vec3(0, 0, 0), Vec3(0, 0, 1), bottomRadius, height)));

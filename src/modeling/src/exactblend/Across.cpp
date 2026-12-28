@@ -1,6 +1,7 @@
 #include "Across.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <optional>
 #include <utility>
@@ -9,6 +10,7 @@
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/SignedDistance.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ExactBlend.h"
 
 namespace hz::model::exact {
 
@@ -195,6 +197,36 @@ Vec2 Outline::normalAt(const Vec2& p) const {
 
 // ---- An edge
 
+namespace {
+
+/// How far along itself the middle of @p edge is, by its curve's parameter.
+double middleOf(const topo::Edge& edge) {
+    return edge.curveStart + 0.5 * (edge.curveEnd - edge.curveStart);
+}
+
+/// The normals out of the material, at @p point, of the faces of @p along and of its twin.
+std::array<Vec3, 2> normalsAt(const topo::HalfEdge& along, const Vec3& point) {
+    std::array<Vec3, 2> normals;
+    const std::array<const topo::Face*, 2> faces = {along.face, along.twin->face};
+    for (const std::size_t i : {0u, 1u}) {
+        const geo::Surface& s = *faces[i]->exactSurface;
+        const Vec2 uv = s.invert(point);
+        normals[i] = s.normal(uv.x, uv.y) * (faces[i]->reversed ? -1.0 : 1.0);
+    }
+    return normals;
+}
+
+}  // namespace
+
+bool isSmooth(const topo::Edge& edge) {
+    if (!edge.exactCurve || edge.halfEdge == nullptr || edge.halfEdge->twin == nullptr)
+        return false;
+    const topo::HalfEdge& along = *edge.halfEdge;
+    if (!along.face->exactSurface || !along.twin->face->exactSurface) return false;
+    const auto [left, right] = normalsAt(along, edge.exactCurve->evaluate(middleOf(edge)));
+    return left.cross(right).length() <= kSmooth && left.dot(right) > 0.0;
+}
+
 EdgeSection sectionOf(const topo::HalfEdge& along, const math::ModelTolerance& tolerance) {
     const topo::Edge& edge = *along.edge;
     const topo::HalfEdge& left = along;
@@ -211,12 +243,7 @@ EdgeSection sectionOf(const topo::HalfEdge& along, const math::ModelTolerance& t
     const Vec3 way =
         curve.derivatives(first + 0.5 * run).d1.normalized() * (run < 0.0 ? -1.0 : 1.0);
 
-    std::array<Vec3, 2> normals;
-    for (const std::size_t i : {0u, 1u}) {
-        const geo::Surface& s = *faces[i]->exactSurface;
-        const Vec2 uv = s.invert(middle);
-        normals[i] = s.normal(uv.x, uv.y) * (faces[i]->reversed ? -1.0 : 1.0);
-    }
+    const std::array<Vec3, 2> normals = normalsAt(along, middle);
     if (faces[0] == faces[1] || normals[0].cross(normals[1]).length() <= kSmooth) {
         return problem(normals[0].dot(normals[1]) > 0.0
                            ? "its faces already meet smoothly there"

@@ -266,7 +266,7 @@ inline std::unique_ptr<topo::Solid> bSplineCone(double r, double h) {
 /// pole to pole, seamed at u = 0: a torus, or where @p spline a B-spline surface.
 inline std::unique_ptr<topo::Solid> fromPoleToPole(const std::string& name, double R, double r,
                                                    bool spline) {
-    const double reach = std::sqrt(r * r - R * R);
+    const double reach = std::sqrt((r - R) * (r + R));
     geo::Frame f;
     f.origin = {R, 0, 0};
     f.x = math::Vec3{-R, 0, -reach} / r;  // the south tip

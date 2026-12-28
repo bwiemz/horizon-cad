@@ -27,7 +27,9 @@
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
+#include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
+#include "horizon/math/MathUtils.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
@@ -441,7 +443,14 @@ std::unique_ptr<topo::Solid> revolveLoop(const ProfileValidationResult& validati
                                   chordTolerance, reason, naming);
     if (!soup) return nullptr;
     const RevolveSoup& made = *soup;
-    auto solid = SolidSewer::sew(made.faces);
+    // Points that differ by rounding are one; and a part of a few thousandths keeps its smallest
+    // facets, which the sewer drops by its tolerance.
+    math::BoundingBox box;
+    for (const auto& face : made.faces) {
+        for (const Vec3& p : face.points) box.expand(p);
+    }
+    const double size = (box.max() - box.min()).length();
+    auto solid = SolidSewer::sew(made.faces, std::min(SolidSewer::kDefaultWeldTol, 1e-7 * size));
     if (solid == nullptr) {
         return fail("the revolved faces could not be joined into a closed solid");
     }
@@ -974,14 +983,53 @@ private:
         setPcurve(he, std::make_shared<geo::Line2D>(from, to), 0.0, 1.0);
     }
 
-    /// What @p c, from corner @p a to corner @p b (on the axis where @p aOn, @p bOn say), sweeps.
-    /// False, with @p why, for an arc that reaches the axis between its ends.
-    bool band(const exact::LoopCurve& c, const RH& a, const RH& b, bool aOn, bool bOn, Band& out,
-              std::string& why) const {
+    /// The angles in (r, h) @p c runs between, round its centre, as the loop runs it.
+    std::pair<double, double> runOf(const exact::LoopCurve& c) const {
+        const double turn = (c.forward ? 1.0 : -1.0) * (mirrored_ ? -1.0 : 1.0);
+        const double from = phiOf(c.forward ? c.ownStart : c.ownStart + c.sweep);
+        return {from, from + turn * c.sweep};
+    }
+
+    /// @p loop with a circle that touches the axis started there: it sweeps one face, from cusp to
+    /// cusp. Nullopt, with @p why, for an arc that comes to the axis between its ends: one that
+    /// touches it was parted there (partedAtTheAxis), unless an end of it is on the axis too, with
+    /// no more than the model's resolution between the two and it.
+    std::optional<exact::Loop> startedAtTheAxis(const exact::Loop& loop, std::string& why) const {
+        exact::Loop out = loop;
+        for (exact::LoopCurve& c : out.curves) {
+            if (!c.curved()) continue;
+            const RH centre = rh(c.center);
+            if (centre.r - c.radius > axisTol_ || std::abs(centre.r) <= axisTol_) continue;
+            // Where it comes nearest the axis (phi = pi), if between its ends.
+            const auto [phi0, phi1] = runOf(c);
+            const double lo = std::min(phi0, phi1);
+            const double hi = std::max(phi0, phi1);
+            const double nearest =
+                math::kPi + math::kTwoPi * std::ceil((lo - math::kPi) / math::kTwoPi);
+            if (std::min(nearest - lo, hi - nearest) * c.radius <= axisTol_) continue;
+            if (c.kind == exact::LoopCurve::Kind::Circle) {
+                c.ownStart += std::abs(nearest - (c.forward ? phi0 : phi1));
+                c.start = c.end = c.ownStartPoint();
+                continue;
+            }
+            std::ostringstream reason;
+            reason.imbue(std::locale::classic());
+            reason << "an arc of the profile about (" << std::setprecision(6) << c.center.x << ", "
+                   << c.center.y << ") reaches the axis beside its end on it";
+            why = reason.str();
+            return std::nullopt;
+        }
+        return out;
+    }
+
+    /// What @p c, from corner @p a to corner @p b (on the axis where @p aOn, @p bOn say), sweeps:
+    /// a curve that comes to the axis at its ends only, if at all.
+    void band(const exact::LoopCurve& c, const RH& a, const RH& b, bool aOn, bool bOn,
+              Band& out) const {
         if (!c.curved()) {
             if (aOn && bOn) {
                 out.kind = Sweeps::Nothing;
-                return true;
+                return;
             }
             if (std::abs(b.h - a.h) <= flatTol_) {
                 // Square to the axis: a plane facing down where the line runs out from the axis.
@@ -990,7 +1038,7 @@ private:
                 out.h = a.h;
                 out.surface = std::make_shared<geo::Plane>(geo::Frame::fromAxis(
                     axisPoint_ + axis_ * a.h, out.up ? axis_ : axis_ * -1.0, refDir_));
-                return true;
+                return;
             }
             if (std::abs(b.r - a.r) <= flatTol_) {
                 out.kind = Sweeps::Cylinder;
@@ -999,7 +1047,7 @@ private:
                 out.v0 = a.h;
                 out.v1 = b.h;
                 out.reversed = out.v1 < out.v0;
-                return true;
+                return;
             }
             // A cone from its narrower end (an apex where that is on the axis), its frame's z
             // toward its wider end, so that its half-angle is positive.
@@ -1016,28 +1064,11 @@ private:
             out.v0 = (a.h - n.h) * s;
             out.v1 = (b.h - n.h) * s;
             out.reversed = (out.v1 - out.v0) * s < 0.0;
-            return true;
+            return;
         }
         const RH centre = rh(c.center);
         const double rho = c.radius;
-        // The angles in (r, h) the curve runs between, as the loop runs it.
-        const double alpha = c.forward ? c.ownStart : c.ownStart + c.sweep;
-        const double turn = (c.forward ? 1.0 : -1.0) * (mirrored_ ? -1.0 : 1.0);
-        const double phi0 = phiOf(alpha);
-        const double phi1 = phi0 + turn * c.sweep;
-        // Where it comes nearest the axis (phi = pi), if between its ends.
-        const double lo = std::min(phi0, phi1);
-        const double hi = std::max(phi0, phi1);
-        const double nearest =
-            math::kPi + math::kTwoPi * std::ceil((lo - math::kPi) / math::kTwoPi);
-        if (nearest > lo && nearest < hi && centre.r - rho <= axisTol_) {
-            std::ostringstream out;
-            out.imbue(std::locale::classic());
-            out << "an arc of the profile about (" << std::setprecision(6) << c.center.x << ", "
-                << c.center.y << ") reaches the axis between its ends";
-            why = out.str();
-            return false;
-        }
+        const auto [phi0, phi1] = runOf(c);
         const geo::Frame frame =
             geo::Frame::fromAxis(axisPoint_ + axis_ * centre.h, axis_, refDir_);
         if (std::abs(centre.r) <= axisTol_) {
@@ -1054,7 +1085,7 @@ private:
                 if (aOn) out.v0 = std::copysign(torus->poleAngle(), out.v0);
                 if (bOn) out.v1 = std::copysign(torus->poleAngle(), out.v1);
                 out.reversed = out.v1 < out.v0;
-                return true;
+                return;
             }
         } else {
             // An arc that comes to the axis along it, near enough: where it ends on it is not
@@ -1069,12 +1100,12 @@ private:
             out.v1 = c.forward ? surface->vMax() : surface->vMin();
             out.reversed = out.v1 < out.v0;
             out.surface = std::move(surface);
-            return true;
+            return;
         }
         out.v0 = phi0;
         out.v1 = phi1;
         out.reversed = out.v1 < out.v0;
-        return true;
+        return;
     }
 
     /// The torus an arc about @p centre of radius @p rho sweeps, from @p a to @p b (on the axis
@@ -1113,8 +1144,11 @@ private:
     /// Point (u, v) of a plane's own coordinates at radius @p r and angle @p theta round the axis.
     static double circleAt(double theta, bool up) { return up ? theta : math::kTwoPi - theta; }
 
-    bool addLoop(const exact::Loop& loop, const std::string& source, topo::Shell* shell,
+    bool addLoop(const exact::Loop& given, const std::string& source, topo::Shell* shell,
                  Face* capStart, Face* capEnd, bool outer, std::string& why) {
+        const auto started = startedAtTheAxis(given, why);
+        if (!started) return false;
+        const exact::Loop& loop = *started;
         const size_t m = loop.curves.size();
         std::vector<RH> corner(m);
         std::vector<bool> onAxis(m);
@@ -1128,9 +1162,7 @@ private:
         std::vector<Band> bands(m);
         for (size_t i = 0; i < m; ++i) {
             const size_t j = (i + 1) % m;
-            if (!band(loop.curves[i], corner[i], corner[j], onAxis[i], onAxis[j], bands[i], why)) {
-                return false;
-            }
+            band(loop.curves[i], corner[i], corner[j], onAxis[i], onAxis[j], bands[i]);
         }
         // A corner's vertex at theta 0 and at the angle: through a whole turn one, and none on
         // the axis where no seam ends. Where the seams on both sides of a corner end on the axis
@@ -1314,6 +1346,102 @@ Sides sidesOf(const ProfileRegions& found, const draft::SketchPlane& plane, cons
     return out;
 }
 
+/// The resolution of a model of a profile that lies as @p sides says turned about the axis.
+/// @p axisDir is a unit vector.
+math::ModelTolerance resolutionOf(const Sides& sides, const Vec3& axisPoint, const Vec3& axisDir) {
+    double lowest = std::numeric_limits<double>::infinity();
+    double highest = -lowest;
+    for (const Vec3& p : sides.points) {
+        const double h = (p - axisPoint).dot(axisDir);
+        lowest = std::min(lowest, h);
+        highest = std::max(highest, h);
+    }
+    return math::ModelTolerance::forExtent(std::hypot(2.0 * sides.reach, highest - lowest));
+}
+
+/// Where along @p arc, as an angle from its start, it touches the axis between its ends; nullopt
+/// where it does not, or an end of it is on the axis too (to @p tol, the model's resolution).
+std::optional<double> touchOf(const draft::DraftArc& arc, const draft::SketchPlane& plane,
+                              const Vec3& axisPoint, const Vec3& axisDir, double tol) {
+    const auto offAxis = [&](const Vec2& p) {
+        return radialOf(plane.localToWorld(p), axisPoint, axisDir);
+    };
+    const Vec3 out = offAxis(arc.center());
+    const double off = out.length();
+    if (off - arc.radius() > tol || off <= tol) return std::nullopt;
+    if (offAxis(arc.startPoint()).length() <= tol || offAxis(arc.endPoint()).length() <= tol) {
+        return std::nullopt;
+    }
+    const double towards = std::atan2(-out.dot(plane.yAxis()), -out.dot(plane.xAxis()));
+    const double at = math::normalizeAngle(towards - arc.startAngle());
+    return at < arc.sweepAngle() ? std::optional(at) : std::nullopt;
+}
+
+/// @p loop with each arc that touches the axis between its ends as two that meet there, in the
+/// loop's order, their sources `<source>/piece:<k>` in the arc's own: what it sweeps comes to a
+/// cusp on both sides of that place, and is two faces.
+ProfileValidationResult partedAtTheAxis(const ProfileValidationResult& loop,
+                                        const draft::SketchPlane& plane, const Vec3& axisPoint,
+                                        const Vec3& axisDir, double tol) {
+    ProfileValidationResult out = loop;
+    out.orderedEdges.clear();
+    out.edgeSources.clear();
+    Vec2 reached;  // where the loop has come to
+    for (size_t k = 0; k < loop.orderedEdges.size(); ++k) {
+        const auto& entity = loop.orderedEdges[k];
+        Vec2 start = reached;
+        Vec2 end = reached;
+        const auto* arc = dynamic_cast<const draft::DraftArc*>(entity.get());
+        if (arc != nullptr) {
+            start = arc->startPoint();
+            end = arc->endPoint();
+        } else if (const auto* line = dynamic_cast<const draft::DraftLine*>(entity.get())) {
+            start = line->start();
+            end = line->end();
+        }
+        const bool backwards = k > 0 && (reached - end).length() < (reached - start).length();
+        reached = backwards ? start : end;
+        const auto touch =
+            arc != nullptr ? touchOf(*arc, plane, axisPoint, axisDir, tol) : std::nullopt;
+        if (!touch) {
+            out.orderedEdges.push_back(entity);
+            out.edgeSources.push_back(loop.edgeSources[k]);
+            continue;
+        }
+        const double middle = arc->startAngle() + *touch;
+        const std::array<std::shared_ptr<draft::DraftEntity>, 2> pieces = {
+            std::make_shared<draft::DraftArc>(arc->center(), arc->radius(), arc->startAngle(),
+                                              middle),
+            std::make_shared<draft::DraftArc>(arc->center(), arc->radius(), middle,
+                                              arc->endAngle())};
+        for (const size_t piece :
+             {backwards ? size_t{1} : size_t{0}, backwards ? size_t{0} : size_t{1}}) {
+            out.orderedEdges.push_back(pieces[piece]);
+            out.edgeSources.push_back(loop.edgeSources[k] + "/piece:" + std::to_string(piece));
+        }
+    }
+    return out;
+}
+
+/// @p found with each arc that touches the axis between its ends as two that meet there, so that
+/// what is built exactly and what is cut into facets are built of the same curves.
+/// @p axisDir is a unit vector.
+ProfileRegions partedAtTheAxis(const ProfileRegions& found, const draft::SketchPlane& plane,
+                               const Vec3& axisPoint, const Vec3& axisDir) {
+    ProfileRegions out = found;
+    const Sides sides = sidesOf(found, plane, axisPoint, axisDir);
+    // An axis that is no finite line: what builds it says so.
+    if (!(sides.reach > 0.0) || !std::isfinite(sides.reach)) return out;
+    const double tol = resolutionOf(sides, axisPoint, axisDir).linear;
+    for (ProfileRegion& region : out.regions) {
+        region.outer = partedAtTheAxis(region.outer, plane, axisPoint, axisDir, tol);
+        for (auto& hole : region.holes) {
+            hole = partedAtTheAxis(hole, plane, axisPoint, axisDir, tol);
+        }
+    }
+    return out;
+}
+
 /// The exact revolve of the regions @p found (which master turns) by @p angle about the axis
 /// through @p axisPoint along @p axisDirection, or null with why it cannot be built exactly. Those
 /// on one side of the axis turn clear of one another; what each side makes is joined to the
@@ -1334,15 +1462,7 @@ std::unique_ptr<topo::Solid> revolveExactly(const ProfileRegions& found,
         why = "the profile has no extent off the axis";
         return nullptr;
     }
-    double lowest = std::numeric_limits<double>::infinity();
-    double highest = -lowest;
-    for (const Vec3& p : sides.points) {
-        const double h = (p - axisPoint).dot(axis);
-        lowest = std::min(lowest, h);
-        highest = std::max(highest, h);
-    }
-    const math::ModelTolerance resolution =
-        math::ModelTolerance::forExtent(std::hypot(2.0 * reach, highest - lowest));
+    const math::ModelTolerance resolution = resolutionOf(sides, axisPoint, axis);
 
     // Named as master named its faceted revolve's: the first region for the feature, the others
     // `<feature>~region<r>`, and each hole's faces `<feature>~hole<k>`, counted through the
@@ -1597,13 +1717,14 @@ std::unique_ptr<topo::Solid> Revolve::exact(
     const std::string& featureID, std::string* reason) {
     const ProfileRegions found = ProfileValidator::regions(profile);
     auto refused = refusal(found, axisDirection, angle);
-    if (!refused) refused = placementRefusal(found, plane, axisPoint, axisDirection.normalized());
+    const Vec3 axis = axisDirection.normalized();
+    if (!refused) refused = placementRefusal(found, plane, axisPoint, axis);
     if (refused) {
         if (reason) *reason = std::move(*refused);
         return nullptr;
     }
-    return buildNamed(found, plane, axisPoint, axisDirection.normalized(), angle, featureID,
-                      reason);
+    return buildNamed(partedAtTheAxis(found, plane, axisPoint, axis), plane, axisPoint, axis, angle,
+                      featureID, reason);
 }
 
 Revolve::ExactAndBridge Revolve::exactAndBridge(
@@ -1615,11 +1736,12 @@ Revolve::ExactAndBridge Revolve::exactAndBridge(
         return ExactAndBridge{};
     };
     if (segments < 3) return fail("a revolve needs at least 3 steps per turn");
-    const ProfileRegions found = ProfileValidator::regions(profile);
-    auto refused = refusal(found, axisDirection, angle);
-    if (!refused) refused = placementRefusal(found, plane, axisPoint, axisDirection.normalized());
-    if (refused) return fail(std::move(*refused));
+    const ProfileRegions drawn = ProfileValidator::regions(profile);
+    auto refused = refusal(drawn, axisDirection, angle);
     const Vec3 axis = axisDirection.normalized();
+    if (!refused) refused = placementRefusal(drawn, plane, axisPoint, axis);
+    if (refused) return fail(std::move(*refused));
+    const ProfileRegions found = partedAtTheAxis(drawn, plane, axisPoint, axis);
     auto built = buildExactAndBridge(found, plane, axisPoint, axis, angle, featureID, segments,
                                      chordTolerance, reason);
     if (built.exact && built.faceted && (segments != kDefaultSegments || chordTolerance > 0.0)) {

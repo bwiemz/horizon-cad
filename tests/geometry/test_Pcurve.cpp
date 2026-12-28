@@ -1430,6 +1430,157 @@ TEST(Pcurve, AGapBesideASharpTurnIsMeasuredThere) {
     EXPECT_NEAR(pcurveGap(plane, farther, at, curve, 1e-6).strays, 0.1, 1e-3);
 }
 
+// A fitted course goes by its own length. In step with its curve, at the same part of the way the
+// two are at one place: on round and freeform surfaces, up to a pole, either way round.
+TEST(Pcurve, ACourseIsLaidOutInStepWithItsCurve) {
+    const Sphere ball{tilted(), 3.0};
+    const Cone cone{tilted(), 2.0, 0.4};
+    // A circle of the ball that its axis does not turn about, and one through its pole.
+    const math::Vec3 centre = tilted().origin;
+    const Frame slanted =
+        Frame::fromAxis(centre + math::Vec3(0.4, 0.8, 0.8), {0.4, 0.8, 0.8}, {1.0, 0.0, -0.5});
+    const double off = (slanted.origin - centre).length();
+    const CircleCurve across{slanted, std::sqrt(9.0 - off * off)};
+    const math::Vec3 pole = ball.evaluate(0.0, kPi / 2);
+    const math::Vec3 low = ball.evaluate(0.7, -0.4);
+    const math::Vec3 side = ball.evaluate(1.9, 0.3);
+    const math::Vec3 square = (low - pole).cross(side - pole).normalized();
+    const math::Vec3 middle = centre + square * (pole - centre).dot(square);
+    const CircleCurve through{Frame::fromAxis(middle, square, pole - middle),
+                              (pole - middle).length()};
+    // A straight line of the cone, by a parameter that runs quicker and quicker.
+    const math::Vec3 from = cone.evaluate(1.0, 0.5);
+    const math::Vec3 to = cone.evaluate(1.0, 4.0);
+    const NurbsCurve quicker({from, from + (to - from) * 0.1, to}, {1, 1, 1}, {0, 0, 0, 1, 1, 1},
+                             2);
+    struct Case {
+        const char* what;
+        const Surface& surface;
+        const Curve3& curve;
+        double t0, t1;
+    };
+    const std::vector<Case> cases = {{"a circle of a ball", ball, across, 0.3, 0.3 + kTwoPi},
+                                     {"the other way", ball, across, 5.0, 1.0},
+                                     {"from a pole", ball, through, 0.0, 2.0},
+                                     {"to a pole", ball, through, 2.0, 0.0},
+                                     {"quicker and quicker", cone, quicker, 0.0, 1.0},
+                                     {"and back", cone, quicker, 0.9, 0.2}};
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        const Pcurve fitted = pcurveOn(c.surface, c.curve, c.t0, c.t1, 1e-9);
+        ASSERT_TRUE(fitted.problem.empty()) << fitted.problem;
+        const auto apart = [&](const Pcurve& pc, double f) {
+            const math::Vec2 uv = pc.curve->evaluate(pc.start + f * (pc.end - pc.start));
+            return (c.surface.evaluate(uv.x, uv.y) - c.curve.evaluate(c.t0 + f * (c.t1 - c.t0)))
+                .length();
+        };
+        double before = 0.0;
+        for (int i = 0; i <= 500; ++i) before = std::max(before, apart(fitted, i / 500.0));
+        EXPECT_GT(before, 1e-3);
+        const Pcurve laid = pcurveInStep(c.surface, fitted, c.curve, c.t0, c.t1, 1e-8);
+        ASSERT_TRUE(laid.problem.empty()) << laid.problem;
+        EXPECT_EQ(laid.start, c.t0);
+        EXPECT_EQ(laid.end, c.t1);
+        for (int i = 0; i <= 500; ++i) EXPECT_LE(apart(laid, i / 500.0), 1.2e-8) << i;
+        const math::Vec2 start = fitted.curve->evaluate(fitted.start);
+        const math::Vec2 end = fitted.curve->evaluate(fitted.end);
+        EXPECT_NEAR((laid.curve->evaluate(c.t0) - start).length(), 0.0, 1e-12);
+        EXPECT_NEAR((laid.curve->evaluate(c.t1) - end).length(), 0.0, 1e-12);
+        // And that one is in step.
+        EXPECT_EQ(pcurveInStep(c.surface, laid, c.curve, c.t0, c.t1, 1e-8).curve, laid.curve);
+    }
+}
+
+// A curve that stands off its surface, as another program's may by a hundredth of a millimetre,
+// has its course where the surface is nearest it. As the surface bends away under it that place
+// moves at a rate of its own, and by the right one a few cubics follow it.
+TEST(Pcurve, ACourseInStepWithACurveOffItsSurfaceTakesFewCubics) {
+    const Cylinder rod{tilted(), 5.0};
+    const Sphere ball{tilted(), 5.0};
+    const Torus ring{tilted(), 9.0, 5.0};
+    for (const Surface* s : std::initializer_list<const Surface*>{&rod, &ball, &ring}) {
+        SCOPED_TRACE(static_cast<int>(s->kind()));
+        // A wave about it, up to 0.1 out of it and in it.
+        std::vector<math::Vec3> points;
+        std::vector<double> knots(4, 0.0);
+        constexpr int kPoints = 14;
+        for (int i = 0; i < kPoints; ++i) {
+            const double u = 0.2 + 0.15 * i;
+            const double v = 0.3 + 0.2 * std::sin(0.8 * i);
+            const SurfaceDerivatives d = s->derivatives(u, v);
+            points.push_back(d.point + d.du.cross(d.dv).normalized() * (i % 2 == 0 ? 0.1 : -0.1));
+            if (i > 3) knots.push_back((i - 3.0) / (kPoints - 3));
+        }
+        knots.insert(knots.end(), 4, 1.0);
+        const NurbsCurve wave(points, std::vector<double>(points.size(), 1.0), knots, 3);
+        const Pcurve fitted = pcurveOn(*s, wave, 0.0, 1.0, 0.2);
+        ASSERT_TRUE(fitted.problem.empty()) << fitted.problem;
+        std::size_t before = 0;
+        for (const double tolerance : {1e-5, 1e-7, 1e-9}) {
+            SCOPED_TRACE(tolerance);
+            const Pcurve laid = pcurveInStep(*s, fitted, wave, 0.0, 1.0, tolerance);
+            ASSERT_TRUE(laid.problem.empty()) << laid.problem;
+            const auto* spline = as<Nurbs2D>(laid);
+            ASSERT_NE(spline, nullptr);
+            const std::size_t count = spline->curve().controlPoints().size();
+            // A hundredth of the error is a cubic's at a third of its length.
+            if (before > 0) {
+                EXPECT_LE(count, 5 * before);
+            }
+            before = count;
+            for (int i = 1; i < 500; ++i) {
+                const double t = i / 500.0;
+                const math::Vec2 uv = laid.curve->evaluate(t);
+                const SurfaceDerivatives d = s->derivatives(uv.x, uv.y);
+                const math::Vec3 off = wave.evaluate(t) - d.point;
+                EXPECT_LE(std::hypot(off.dot(d.du.normalized()), off.dot(d.dv.normalized())),
+                          3.0 * tolerance)
+                    << t;
+            }
+        }
+    }
+}
+
+// An exact course is in step as it is; one of another curve is no course of this one.
+TEST(Pcurve, OnlyACourseOfItsCurveIsLaidOutInStep) {
+    const Cylinder rod{tilted(), 2.0};
+    const Frame up{rod.evaluate(0.0, 1.5) - tilted().x * 2.0, tilted().x, tilted().y, tilted().z};
+    const CircleCurve rim{up, 2.0};
+    const Pcurve exact = pcurveOn(rod, rim, 0.5, 4.0, 1e-9);
+    ASSERT_NE(as<Line2D>(exact), nullptr);
+    EXPECT_EQ(pcurveInStep(rod, exact, rim, 0.5, 4.0, 1e-9).curve, exact.curve);
+    // One that is right at even places and strays between them is not in step.
+    const EllipseCurve cut{{tilted().origin, (tilted().x + tilted().z) * std::sqrt(0.5), tilted().y,
+                            (tilted().z - tilted().x) * std::sqrt(0.5)},
+                           2.0 * std::sqrt(2.0),
+                           2.0};
+    std::vector<math::Vec2> points;
+    std::vector<double> knots = {0.0};
+    constexpr int kSpans = 128;
+    for (int i = 0; i <= kSpans; ++i) {
+        const double t = kTwoPi * i / kSpans;
+        points.push_back({t, 2.0 * std::cos(t)});
+        knots.push_back(t);
+    }
+    knots.push_back(kTwoPi);
+    const std::vector<double> weights(points.size(), 1.0);
+    const Pcurve chords{
+        std::make_shared<Nurbs2D>(points, weights, knots, 1), 0.0, kTwoPi, 0.0, 0.0, ""};
+    const Pcurve laid = pcurveInStep(rod, chords, cut, 0.0, kTwoPi, 1e-5);
+    ASSERT_NE(laid.curve, nullptr);
+    for (int i = 0; i <= 1000; ++i) {
+        const double t = kTwoPi * i / 1000;
+        const math::Vec2 uv = laid.curve->evaluate(t);
+        EXPECT_LE((rod.evaluate(uv.x, uv.y) - cut.evaluate(t)).length(), 1.2e-5) << i;
+    }
+    // Half the way does not come to its end.
+    const Pcurve half = pcurveInStep(rod, exact, rim, 0.5, 2.0, 1e-9);
+    EXPECT_EQ(half.curve, nullptr);
+    EXPECT_FALSE(half.problem.empty());
+    EXPECT_EQ(pcurveInStep(rod, exact, rim, 0.5, 0.5, 1e-9).curve, nullptr);
+    EXPECT_EQ(pcurveInStep(rod, Pcurve{}, rim, 0.5, 4.0, 1e-9).curve, nullptr);
+}
+
 // A course moved in its surface's (u, v) is the same course there, whatever its kind.
 TEST(Pcurve, AShiftedCourseIsTheSameCourseElsewhere) {
     const math::Vec2 by{kTwoPi, -0.5};

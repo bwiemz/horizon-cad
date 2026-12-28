@@ -48,9 +48,10 @@ namespace {
 constexpr double kStandApart = 1e-3;
 
 /// How far out faces round an edge are first looked at, in tolerances, and the farthest, as a
-/// part of the edge's length.
+/// part of the edge's length or, beside a shorter edge, of the least radius they bend by there.
 constexpr double kFirstOut = 8.0;
 constexpr double kFarthestOut = 0.25;
+constexpr double kFarthestRound = 0.1;
 
 /// How many times its own tolerance, or the model's, an edge or a vertex may be found to stand
 /// off, and have that tolerance grow to it.
@@ -361,6 +362,31 @@ private:
         });
     }
 
+    /// The least radius that the surfaces of the faces along @p here bend by at @p p, each the way
+    /// it leaves the edge there (@p ways, unit vectors); none's (0) where one is a B-spline, which
+    /// may bend otherwise a little farther on, or none can be told.
+    double leastRadius(const std::vector<int>& here, const std::vector<Vec3>& ways,
+                       const Vec3& p) const {
+        double most = 0.0;
+        for (std::size_t i = 0; i < here.size(); ++i) {
+            const geo::Surface& surface = *faceOf(halves_[at(here[i])].region).exactSurface;
+            if (surface.kind() == geo::SurfaceKind::Nurbs) return 0.0;
+            if (surface.kind() == geo::SurfaceKind::Plane) continue;
+            const Vec2 uv = surface.invert(p);
+            const geo::SurfaceDerivatives d = surface.derivatives(uv.x, uv.y);
+            const double uu = d.du.dot(d.du);
+            const double uvs = d.du.dot(d.dv);
+            const double vv = d.dv.dot(d.dv);
+            const double det = uu * vv - uvs * uvs;
+            if (!(det > 1e-12 * uu * vv)) return 0.0;
+            const double a = (d.du.dot(ways[i]) * vv - d.dv.dot(ways[i]) * uvs) / det;
+            const double b = (d.dv.dot(ways[i]) * uu - d.du.dot(ways[i]) * uvs) / det;
+            const Vec3 bend = d.duu * (a * a) + d.duv * (2.0 * a * b) + d.dvv * (b * b);
+            most = std::max(most, std::abs(bend.dot(surface.normal(uv.x, uv.y))));
+        }
+        return most > 0.0 ? 1.0 / most : 0.0;
+    }
+
     /// Puts @p here, all the halves along edge @p e, in the order their faces stand round it,
     /// counter-clockwise about the way its curve runs.
     void orderRound(int e, std::vector<int>& here) const {
@@ -378,7 +404,8 @@ private:
                                .way);
         }
         const double reach = reachOf(tolerance_, toleranceOf(e));
-        const double farthest = kFarthestOut * speed * (t1 - t0);
+        const double farthest = std::max(kFarthestOut * speed * (t1 - t0),
+                                         kFarthestRound * leastRadius(here, ways, d.point));
         for (double out = 0.0; out <= farthest; out = out > 0.0 ? 2.0 * out : kFirstOut * reach) {
             // By the ways they leave the edge, and where some leave it together, by where they
             // are farther out.

@@ -2027,7 +2027,8 @@ TEST(StepExact, ConesCutAtAndBesideTheirApexesComeBackAsTheyWere) {
 }
 
 // An exact cylinder goes out on its own surfaces: its side a CYLINDRICAL_SURFACE, its caps PLANEs,
-// its rims CIRCLEs and its seam a LINE; no B-spline surface or curve.
+// its rims CIRCLEs and its seam a LINE; no B-spline surface or curve. Its edges' courses on its
+// side are LINEs too: a rim's one, and the seam's two.
 TEST(StepExact, TypedSurfacesAreWrittenAsTheirKind) {
     const auto cylinder =
         hz::model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 2.0, 5.0);
@@ -2041,10 +2042,12 @@ TEST(StepExact, TypedSurfacesAreWrittenAsTheirKind) {
     EXPECT_EQ(count("CYLINDRICAL_SURFACE("), 1u);
     EXPECT_EQ(count(" PLANE("), 2u);
     EXPECT_EQ(count("CIRCLE("), 2u);
-    EXPECT_EQ(count("LINE("), 1u);
+    EXPECT_EQ(count("LINE("), 1u + 4u);
     EXPECT_EQ(count("B_SPLINE_SURFACE"), 0u);
     EXPECT_EQ(count("B_SPLINE_CURVE"), 0u);
-    EXPECT_EQ(count("PCURVE"), 0u);
+    EXPECT_EQ(count(" PCURVE("), 4u);
+    EXPECT_EQ(count(" SURFACE_CURVE("), 2u);
+    EXPECT_EQ(count(" SEAM_CURVE("), 1u);
 
     // A cone, a sphere and a torus as read, each as its own kind.
     for (const auto& [text2, kind] : {std::pair{cone(), std::string("CONICAL_SURFACE(")},
