@@ -68,6 +68,7 @@ add_executable(hz_modeling_tests
     test_ExactChamfer.cpp
     test_ExactFillet.cpp
     test_ExactLoft.cpp
+    test_SweepPath.cpp
     test_FacetBooleans.cpp
     test_FacetExact.cpp
     test_Measure.cpp

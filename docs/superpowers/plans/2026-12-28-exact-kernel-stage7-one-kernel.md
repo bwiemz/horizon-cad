@@ -237,12 +237,12 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 ### Task 4: Paths
 
-**Files:** `SweepPath.{h,cpp}`; `FeatureTree.cpp` (`extractPathPoints` goes).
+**Files:** `exactswept/Path.{h,cpp}`; `FeatureTree.cpp` (`extractPathPoints` goes, with the switch in Task 8).
 
-- [ ] Failing tests: every row of "Today's lofts and sweeps" that is about a path.
-- [ ] Chain the sketch's lines, arcs, polylines and splines by their ends, in whatever order and direction they were drawn. The path starts at the end nearer the profile.
-- [ ] Refuse a gap with its width and place, a branch, a second path beside the first, and any entity that is not one of these, by name. A construction line is no path.
-- [ ] Commit: `feat(modeling): a sweep's path is read whole or refused`.
+- [x] Failing tests: every row of "Today's lofts and sweeps" that is about a path.
+- [x] Chain the sketch's lines, arcs, polylines and splines by their ends, in whatever order and direction they were drawn. The path starts at the end nearer the profile.
+- [x] Refuse a gap with its width and place, a branch, a second path beside the first, and any entity that is not one of these, by name. A construction line is no path.
+- [x] Commit: `feat(modeling): a sweep's path is read whole or refused`.
 
 ### Task 5: Sweeps along lines and arcs
 

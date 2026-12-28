@@ -1,0 +1,406 @@
+#include "Path.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <sstream>
+#include <utility>
+
+#include "../ProfileCurves.h"
+#include "../exactboolean/Places.h"
+#include "horizon/drafting/DraftArc.h"
+#include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/DraftEllipse.h"
+#include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftSpline.h"
+#include "horizon/math/Constants.h"
+
+namespace hz::model::exact {
+
+namespace {
+
+using math::Vec2;
+using math::Vec3;
+
+Vec2 flat(const Vec3& p) {
+    return {p.x, p.y};
+}
+
+bool isFinite(const Vec2& p) {
+    return std::isfinite(p.x) && std::isfinite(p.y);
+}
+
+std::string number(double value) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out.precision(6);
+    out << value;
+    return out.str();
+}
+
+/// @p v turned as the complex number @p by turns and stretches.
+Vec2 times(const Vec2& v, const Vec2& by) {
+    return {v.x * by.x - v.y * by.y, v.x * by.y + v.y * by.x};
+}
+
+PathCurve line(const Vec2& from, const Vec2& to, std::string source) {
+    PathCurve curve;
+    curve.source = std::move(source);
+    curve.from = from;
+    curve.to = to;
+    return curve;
+}
+
+PathCurve arc(const Vec2& middle, double radius, double first, double turn, std::string source) {
+    PathCurve curve;
+    curve.kind = PathCurve::Kind::Arc;
+    curve.source = std::move(source);
+    curve.middle = middle;
+    curve.radius = radius;
+    curve.first = first;
+    curve.turn = turn;
+    curve.from = curve.at(0.0);
+    curve.to = std::abs(turn) == math::kTwoPi ? curve.from : curve.at(1.0);
+    return curve;
+}
+
+PathCurve spline(std::vector<Vec3> points, std::vector<double> weights, std::vector<double> knots,
+                 int degree, std::string source) {
+    PathCurve curve;
+    curve.kind = PathCurve::Kind::Spline;
+    curve.source = std::move(source);
+    curve.spline = std::make_shared<geo::NurbsCurve>(std::move(points), std::move(weights),
+                                                     std::move(knots), degree);
+    curve.enters = curve.spline->tMin();
+    curve.leaves = curve.spline->tMax();
+    curve.from = curve.at(0.0);
+    curve.to = curve.at(1.0);
+    return curve;
+}
+
+/// The curves of @p drawn: the B-spline that DraftSpline::evaluate() runs along, uniform and cubic,
+/// or where it has too few points for one the lines between them.
+std::vector<PathCurve> curvesOf(const draft::DraftSpline& drawn, const std::string& source) {
+    const std::vector<Vec2>& given = drawn.controlPoints();
+    const std::size_t n = given.size();
+    std::vector<PathCurve> curves;
+    if (n < (drawn.closed() ? 3U : 4U)) {
+        for (std::size_t i = 0; i + 1 < n; ++i) {
+            curves.push_back(line(given[i], given[i + 1], source + "." + std::to_string(i)));
+        }
+        return curves;
+    }
+    std::vector<Vec3> points;
+    std::vector<double> weights;
+    for (std::size_t i = 0; i < n + (drawn.closed() ? 3 : 0); ++i) {
+        points.emplace_back(given[i % n].x, given[i % n].y, 0.0);
+        weights.push_back(i % n < drawn.weights().size() ? drawn.weights()[i % n] : 1.0);
+        if (!(weights.back() > 0.0 && std::isfinite(weights.back()))) {
+            throw Refusal{"a spline of the path has a point with a weight that is not above zero"};
+        }
+    }
+    std::vector<double> knots(points.size() + 4);
+    std::iota(knots.begin(), knots.end(), 0.0);
+    curves.push_back(spline(std::move(points), std::move(weights), std::move(knots), 3, source));
+    if (drawn.closed()) curves.back().to = curves.back().from;
+    return curves;
+}
+
+/// The whole of @p drawn, from an end of its long axis on, as four parabolas.
+PathCurve curveOf(const draft::DraftEllipse& drawn, const std::string& source) {
+    const double c = std::cos(drawn.rotation()), s = std::sin(drawn.rotation());
+    const Vec2 a = Vec2(c, s) * drawn.semiMajor(), b = Vec2(-s, c) * drawn.semiMinor();
+    std::vector<Vec3> points;
+    std::vector<double> weights;
+    const std::vector<Vec2> corners = {{1, 0},   {1, 1},  {0, 1},  {-1, 1}, {-1, 0},
+                                       {-1, -1}, {0, -1}, {1, -1}, {1, 0}};
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const Vec2 at = drawn.center() + a * corners[i].x + b * corners[i].y;
+        points.emplace_back(at.x, at.y, 0.0);
+        weights.push_back(i % 2 == 1 ? std::sqrt(0.5) : 1.0);
+    }
+    PathCurve curve = spline(std::move(points), std::move(weights),
+                             {0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4}, 2, source);
+    curve.to = curve.from;
+    return curve;
+}
+
+/// The curves of @p entities that are longer than a place, as they are drawn.
+std::vector<PathCurve> drawnBy(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities) {
+    const Curves shape = asCurves(shapeOf(entities));
+    std::vector<PathCurve> curves;
+    for (std::size_t i = 0; i < shape.curves.size(); ++i) {
+        const draft::DraftEntity& one = *shape.curves[i];
+        const std::string& source = shape.sources[i];
+        if (const auto* straight = dynamic_cast<const draft::DraftLine*>(&one)) {
+            curves.push_back(line(straight->start(), straight->end(), source));
+        } else if (const auto* round = dynamic_cast<const draft::DraftArc*>(&one)) {
+            curves.push_back(arc(round->center(), round->radius(), round->startAngle(),
+                                 round->sweepAngle(), source));
+            curves.back().from = round->startPoint();
+            curves.back().to = round->endPoint();
+        } else if (const auto* circle = dynamic_cast<const draft::DraftCircle*>(&one)) {
+            curves.push_back(arc(circle->center(), circle->radius(), 0.0, math::kTwoPi, source));
+        } else if (const auto* ellipse = dynamic_cast<const draft::DraftEllipse*>(&one)) {
+            curves.push_back(curveOf(*ellipse, source));
+        } else if (const auto* freeform = dynamic_cast<const draft::DraftSpline*>(&one)) {
+            for (PathCurve& curve : curvesOf(*freeform, source)) curves.push_back(std::move(curve));
+        } else {
+            throw Refusal{std::string("the path has ") + kindOf(one) +
+                          " in it; a sweep follows lines, arcs, polylines and splines"};
+        }
+    }
+    for (const PathCurve& curve : curves) {
+        if (!isFinite(curve.from) || !isFinite(curve.to) || !isFinite(curve.at(0.5))) {
+            throw Refusal{"a curve of the path has a place that is not a finite number"};
+        }
+    }
+    curves.erase(
+        std::remove_if(curves.begin(), curves.end(),
+                       [](const PathCurve& curve) { return !(curve.length() > kSketchJoin); }),
+        curves.end());
+    if (curves.empty()) throw Refusal{"the path has no length"};
+    return curves;
+}
+
+/// The places where the ends of some curves are, each place once.
+class Ends {
+public:
+    explicit Ends(const std::vector<PathCurve>& curves) : m_of(2 * curves.size()) {
+        std::vector<std::size_t> order(m_of.size());
+        std::iota(order.begin(), order.end(), 0U);
+        std::iota(m_of.begin(), m_of.end(), 0U);
+        const auto at = [&](std::size_t end) {
+            return end % 2 == 0 ? curves[end / 2].from : curves[end / 2].to;
+        };
+        std::stable_sort(order.begin(), order.end(),
+                         [&](std::size_t a, std::size_t b) { return at(a).x < at(b).x; });
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            for (std::size_t j = i + 1; j < order.size(); ++j) {
+                if (at(order[j]).x - at(order[i]).x > kSketchJoin) break;
+                if (at(order[i]).distanceTo(at(order[j])) <= kSketchJoin) {
+                    m_of[rootOf(order[i])] = rootOf(order[j]);
+                }
+            }
+        }
+        m_ends.resize(m_of.size());
+        for (std::size_t end = 0; end < m_of.size(); ++end) m_ends[rootOf(end)].push_back(end);
+    }
+
+    /// The ends at the place of @p end: of the curve i, 2 i is where it is drawn from and 2 i + 1
+    /// where to.
+    const std::vector<std::size_t>& with(std::size_t end) { return m_ends[rootOf(end)]; }
+
+private:
+    std::size_t rootOf(std::size_t end) {
+        while (m_of[end] != end) end = m_of[end] = m_of[m_of[end]];
+        return end;
+    }
+
+    std::vector<std::size_t> m_of;
+    std::vector<std::vector<std::size_t>> m_ends;
+};
+
+/// @p curve turned and stretched by what little it takes to run from @p from to @p to.
+PathCurve drawnTo(PathCurve curve, const Vec2& from, const Vec2& to) {
+    const Vec2 was = curve.to - curve.from, is = to - from;
+    const bool isSame = curve.from.distanceTo(from) == 0.0 && curve.to.distanceTo(to) == 0.0;
+    if (isSame || curve.kind == PathCurve::Kind::Line) {
+        curve.from = from;
+        curve.to = to;
+        return curve;
+    }
+    // One that ends where it starts is moved there.
+    const bool isRound = was.length() <= kSketchJoin;
+    const Vec2 by = isRound ? Vec2(1.0, 0.0) : times(is, {was.x, -was.y}) / was.lengthSquared();
+    if ((by - Vec2(1.0, 0.0)).length() * curve.length() > 10.0 * kSketchJoin) {
+        throw Refusal{"the path misses itself by " + number((curve.from - from).length()) + " at " +
+                      describePoint(from) +
+                      ", next to a curve whose ends are too near one another to be drawn there"};
+    }
+    const auto moved = [&](const Vec2& at) { return from + times(at - curve.from, by); };
+    if (curve.kind == PathCurve::Kind::Arc) {
+        curve.middle = moved(curve.middle);
+        curve.radius *= by.length();
+        curve.first += std::atan2(by.y, by.x);
+        if (isRound) curve.turn = std::copysign(math::kTwoPi, curve.turn);
+    } else {
+        std::vector<Vec3> points;
+        for (const Vec3& at : curve.spline->controlPoints()) {
+            const Vec2 there = moved(flat(at));
+            points.emplace_back(there.x, there.y, 0.0);
+        }
+        curve.spline =
+            std::make_shared<geo::NurbsCurve>(std::move(points), curve.spline->weights(),
+                                              curve.spline->knots(), curve.spline->degree());
+    }
+    curve.from = from;
+    curve.to = to;
+    return curve;
+}
+
+}  // namespace
+
+Vec2 PathCurve::at(double along) const {
+    switch (kind) {
+        case Kind::Line:
+            return from + (to - from) * along;
+        case Kind::Arc: {
+            const double angle = first + turn * along;
+            return middle + Vec2(std::cos(angle), std::sin(angle)) * radius;
+        }
+        case Kind::Spline:
+            break;
+    }
+    return flat(spline->evaluate(enters + (leaves - enters) * along));
+}
+
+Vec2 PathCurve::way(double along) const {
+    Vec2 way;
+    switch (kind) {
+        case Kind::Line:
+            way = to - from;
+            break;
+        case Kind::Arc: {
+            const double angle = first + turn * along;
+            way = Vec2(-std::sin(angle), std::cos(angle)) * (turn < 0.0 ? -1.0 : 1.0);
+            break;
+        }
+        case Kind::Spline:
+            way = flat(spline->derivative(enters + (leaves - enters) * along)) * (leaves - enters);
+            break;
+    }
+    const double length = way.length();
+    return length > 0.0 ? way / length : Vec2();
+}
+
+double PathCurve::length() const {
+    if (kind == Kind::Line) return from.distanceTo(to);
+    if (kind == Kind::Arc) return radius * std::abs(turn);
+    // Gauss's rule of five points over each span of the spline.
+    constexpr double kAt[] = {0.0, 0.5384693101056831, 0.9061798459386640};
+    constexpr double kWeight[] = {0.5688888888888889, 0.4786286704993665, 0.2369268850561891};
+    const double lo = std::min(enters, leaves), hi = std::max(enters, leaves);
+    double sum = 0.0, before = lo;
+    const auto speed = [&](double t) { return spline->derivative(t).length(); };
+    const auto add = [&](double from, double to) {
+        const double mid = 0.5 * (from + to), half = 0.5 * (to - from);
+        sum += half * kWeight[0] * speed(mid);
+        for (int i = 1; i < 3; ++i) {
+            sum += half * kWeight[i] * (speed(mid - half * kAt[i]) + speed(mid + half * kAt[i]));
+        }
+    };
+    for (const double knot : spline->knots()) {
+        const double next = std::min(knot, hi);
+        if (next > before) add(before, next);
+        before = std::max(before, next);
+    }
+    if (hi > before) add(before, hi);
+    return sum;
+}
+
+PathCurve PathCurve::back() const {
+    PathCurve other = *this;
+    std::swap(other.from, other.to);
+    std::swap(other.enters, other.leaves);
+    other.first = first + turn;
+    other.turn = -turn;
+    return other;
+}
+
+PathCurve PathCurve::part(double start, double end) const {
+    PathCurve other = *this;
+    if (start != 0.0) other.from = at(start);
+    if (end != 1.0) other.to = at(end);
+    other.first = first + turn * start;
+    other.turn = turn * (end - start);
+    other.enters = enters + (leaves - enters) * start;
+    other.leaves = end == 1.0 ? leaves : enters + (leaves - enters) * end;
+    return other;
+}
+
+Path readPath(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities) {
+    const std::vector<PathCurve> drawn = drawnBy(entities);
+    const std::size_t n = drawn.size();
+    Ends ends(drawn);
+    const auto at = [&](std::size_t end) {
+        return end % 2 == 0 ? drawn[end / 2].from : drawn[end / 2].to;
+    };
+    for (std::size_t end = 0; end < 2 * n; ++end) {
+        if (ends.with(end).size() > 2) {
+            throw Refusal{"the path branches at " + describePoint(at(end)) + ", where " +
+                          std::to_string(ends.with(end).size()) + " ends of its curves meet"};
+        }
+    }
+
+    // From an end that is alone, if there is one, and on to the last.
+    std::vector<bool> isIn(n, false);
+    const auto from = [&](std::size_t start) {
+        std::vector<std::size_t> chain;  // the end that each curve is entered by
+        for (std::size_t end = start; !isIn[end / 2];) {
+            isIn[end / 2] = true;
+            chain.push_back(end);
+            const std::vector<std::size_t>& next = ends.with(end ^ 1U);
+            if (next.size() == 2) end = next[0] == (end ^ 1U) ? next[1] : next[0];
+        }
+        return chain;
+    };
+    std::vector<std::vector<std::size_t>> chains;
+    for (std::size_t end = 0; end < 2 * n; ++end) {
+        if (ends.with(end).size() == 1 && !isIn[end / 2]) chains.push_back(from(end));
+    }
+    const std::size_t open = chains.size();
+    for (std::size_t curve = 0; curve < n; ++curve) {
+        if (!isIn[curve]) chains.push_back(from(2 * curve));
+    }
+    if (chains.size() > 1 && open < 2) {
+        throw Refusal{"the path has a second outline beside it, at " +
+                      describePoint(at(chains[1].front()))};
+    }
+    if (chains.size() > 1) {
+        double least = std::numeric_limits<double>::infinity();
+        Vec2 a, b;
+        for (std::size_t i = 0; i < open; ++i) {
+            for (std::size_t j = i + 1; j < open; ++j) {
+                for (const std::size_t one : {chains[i].front(), chains[i].back() ^ 1U}) {
+                    for (const std::size_t other : {chains[j].front(), chains[j].back() ^ 1U}) {
+                        const double gap = at(one).distanceTo(at(other));
+                        if (gap >= least) continue;
+                        least = gap;
+                        a = at(one);
+                        b = at(other);
+                    }
+                }
+            }
+        }
+        throw Refusal{"the path is not in one piece: there is a gap of " + number(least) +
+                      " from " + describePoint(a) + " to " + describePoint(b)};
+    }
+
+    Path path;
+    path.isClosed = open == 0;
+    for (const std::size_t end : chains.front()) {
+        path.curves.push_back(end % 2 == 0 ? drawn[end / 2] : drawn[end / 2].back());
+    }
+    // Two ends that are one place are drawn to the middle between them.
+    std::vector<Vec2> places;
+    for (std::size_t i = 0; i < n; ++i) {
+        const Vec2& starts = path.curves[i].from;
+        if (i == 0 && !path.isClosed) {
+            places.push_back(starts);
+            continue;
+        }
+        const Vec2& ended = path.curves[(i + n - 1) % n].to;
+        places.push_back(starts.distanceTo(ended) == 0.0 ? starts : (starts + ended) * 0.5);
+    }
+    places.push_back(path.isClosed ? places.front() : path.curves.back().to);
+    for (std::size_t i = 0; i < n; ++i) {
+        path.curves[i] = drawnTo(std::move(path.curves[i]), places[i], places[i + 1]);
+    }
+    return path;
+}
+
+}  // namespace hz::model::exact
