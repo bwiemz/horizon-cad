@@ -22,6 +22,13 @@ Stage 6 was built in three parts: #260 (Tasks 1–10, blends as a library), #261
 - Ruling 11 (Task 17): shells and drafts are format 35 and not 34. Files of format 34 with either were saved with names from facets — cost if wrong: one more format number.
 - Ruling 12 (Task 17): two pieces of a body that a draft or a fillet makes run into one another are refused, not joined up — cost if wrong: such a part has to have the gap wider. Joined up, a slit would close with nothing said.
 
-## Ruling 13, the stage gate (Task 18)
+## Rulings 13–20, the stage gate (Task 18)
 
-- Ruling 13 (Task 18): the bracket sample at 32 facets to the turn is rebuilt in 8.6 ms, where 8.4 was asked and the kernel on facets took 8.37 — cost if wrong: a fifth of a millisecond a rebuild. It is exact throughout now, and at 256 facets takes less than half of what it did.
+- Ruling 13: the bracket sample at 32 facets to the turn is rebuilt in 8.7 ms, where 8.4 was asked and the kernel on facets took 8.37 — cost if wrong: a third of a millisecond a rebuild. It is exact throughout now, and at 256 facets takes less than half of what it did.
+- Ruling 14: a name is for one edge or face, and not for the copies a pattern or a mirror made of it, in the same body or in others. Facets took the copies too — cost if wrong: to round every copy, each has to be chosen, or the fillet put before the pattern. Older parts keep what they had: their features name the copies when the file is opened.
+- Ruling 15: no wall may be thinner than was asked, but where it ends on what an open face goes on as. A lip lower than the wall is thick, beside an open face, is refused for that — cost if wrong: a shell that others make with a thin place is refused here, and says by how much.
+- Ruling 16: an open face that would stay shut, its opening too narrow for the walls round it, is refused. OpenCASCADE gives a hollow nobody can see — cost if wrong: such a part has to be cut in two steps.
+- Ruling 17: a flat face held as a B-spline is taken for the plane it is, in shells and drafts — cost if wrong: its parameters change, which nothing keeps.
+- Ruling 18: an upright round between two leaning sides leans with them, as a cone. Where it has no room as one, beside other rounds, it is made again with the radius it has — cost if wrong: which of the two a part gets depends on its size, and a small change can turn the one into the other.
+- Ruling 19: a corner that comes apart is divided as a stack of outlines is, each moved by its height times the angle — cost if wrong: none found. It is what the faceted draft did, and does not depend on which hand the part is of.
+- Ruling 20: two bodies of one part may overlap after a draft or a fillet, as they may when they are made, and each counts whole in the part's volume — cost if wrong: a volume that is counted twice until they are combined.

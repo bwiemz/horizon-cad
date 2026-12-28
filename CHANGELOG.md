@@ -27,11 +27,15 @@ work, not "post-1.0".
     that has an open face at once.
   - A shell opens a part at the face chosen and no farther. It used to cut on
     by the wall's thickness, into walls beside the opening.
+  - It opens only that face, and not the copies a pattern has made of it. A
+    shell in an older file names the copies it opened, so the part stays as it
+    was.
   - A draft leaves a fillet along a leaning side its radius, and a chamfer its
     slope. A closed cavity gets narrower where the part gets wider, as a hole
     does: it leaned the other way.
   - A wall too thick for the part is refused, with the face, the edge or the
-    corner that would have no place inside.
+    corner that would have no place inside. So is one that would come out
+    thinner than you asked, and an opening too narrow for the walls round it.
 - **Old parts with shells and drafts are rebuilt exactly.** Their volumes change
   a little, as the facets go, and by more where the opening was cut too far.
   What a fillet, a mate or a sketch was on is kept where it is still there, and

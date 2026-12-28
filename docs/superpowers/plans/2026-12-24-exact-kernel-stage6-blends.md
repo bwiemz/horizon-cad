@@ -718,19 +718,31 @@ Over half the drafts asked for are refused, as the parts are full and the angles
 
 | | Asked | Is |
 |---|---|---|
-| A shelled box | 8 ms | 1.7 ms |
+| A shelled box | 8 ms | 1.8 ms |
 | The shelled bracket | 40 ms | 17 ms |
-| The bracket | 8.4 ms | 8.6 ms |
+| The bracket | 8.4 ms | 8.7 ms |
 
-The bracket is back where it was before part 2 (8.58 ms then, 10.87 with part 2). The 0.2 ms over is a ruling (Task 18). What got it there: no facets where nothing reads them; a flat face's bounds taken from its edges; a second stage in the in-circle test, so that few points need its exact sums; and fewer names read again to number the pieces.
+The bracket is back where it was before part 2 (8.58 ms then, 10.87 with part 2). The 0.3 ms over is a ruling (Task 18). What got it there: no facets where nothing reads them; a flat face's bounds taken from its edges; a second stage in the in-circle test, so that few points need its exact sums; and fewer names read again to number the pieces.
 
 ### Task 18: The stage gate
 
-- [ ] Measure Task 10's and Task 17's tables again. Each overshoot is a ruling.
-- [ ] Second readers over part 3.
-- [ ] The record: the spec's *Landed* note with what is refused and what stage 7 inherits, the rulings, README's rows, the CHANGELOG.
-- [ ] The full ctest and clang-format-15.
-- [ ] Commit: `docs(kernel): stage 6's landed note, budgets and rulings`.
+- [x] Measure Task 10's and Task 17's tables again. Each overshoot is a ruling.
+- [x] Second readers over part 3.
+- [x] The record: the spec's *Landed* note with what is refused and what stage 7 inherits, the rulings, README's rows, the CHANGELOG.
+- [x] The full ctest and clang-format-15.
+- [x] Commit: `docs(kernel): stage 6's landed note, budgets and rulings`.
+
+**As built, second readers.** Three read part 3 with nothing told them of what was thought right: one the shells, one the drafts, one the document and its old files. What they found that was wrong with nothing said is mended, each with a test that failed before:
+
+- **Shells,** in about one random prism of 600. A wall thinner than asked, where a corner that turns in comes near another side, at a lip lower than the wall beside an open top, or beside a rounding that has gone. Part of the hollow filled up, by what stands behind an inner side. An opening too narrow for its walls, which left a hollow that did not come out. `Room` is written anew for it: it looks at the shell as it was made, from the wall's side and from the hollow's.
+- **Shells, one name for several faces.** A pattern's copies of the open face were opened with it (Ruling 14). Blends had the same, and part 2 has the fix.
+- **Drafts.** A hole with both its rims rounded did not lean. A corner of many faces came apart one way in a part and another in its mirror image. Names and radii slid to the next edge where the pull is slanted along them. A round that starts in the neutral plane was left where it was.
+- **Old files.** A kept name could move where a feature was suppressed, or had been moved or deleted between two saves (part 2 has these as well). A plain box with fillets of two features was refused a draft.
+- **Flat faces held as B-splines** were refused, or slow. They are planes now (Ruling 17).
+
+After the last of it, on seeds not used before: 14,400 random prisms asked for a shell, and 1,675 shells and 1,541 drafts of random parts made. None was wrong.
+
+*Left as it is, and safe:* a draft can take seconds to be refused, five at most; a part with 80 pieces lying at a slant beside one another takes 2.8 s to be told that none runs into another; a draft of less than a thousandth of a degree is refused where a side and a bevel end up nearly in one plane; and some three in ten random parts made of cubes are refused a thick wall, as faces that were no neighbours would meet.
 
 ---
 

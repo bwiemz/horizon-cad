@@ -1486,9 +1486,10 @@ a user can see. Each is several PRs.
    (`docs/superpowers/notes/images/exact-kernel-stage6.jpg`).
 
    *Checked:* 81 blends, 41 shells and 31 drafts against formulas and
-   OpenCASCADE; 15,864 random blends, 6,000 random shells and 7,500 random
+   OpenCASCADE; 15,864 random blends, 7,600 random shells and 9,000 random
    drafts, each held to what one is by definition, by a checker that shares
-   nothing with the kernel's own search; fuzzers for blends in CI; and 4,000
+   nothing with the kernel's own search; shells of 28,000 random prisms, each
+   against its outline moved in, in the plane; fuzzers for blends in CI; and 4,000
    random parts of 39,000 features with all of them. Files of 5,200 random
    parts from the versions before were opened again: no reference is on another
    face or edge than it was.
@@ -1502,7 +1503,13 @@ a user can see. Each is several PRs.
    - edges that miss being smooth by 1e-6 to 1e-3 radians;
    - a wall that leaves a face, an edge or a corner no place inside, or whose
      hollow would fall into two at a point or an edge: two in nine of the
-     random shells that would leave a hollow. A hollow with no face opened;
+     random shells that would leave a hollow. A hollow with no face opened. A
+     wall that would be thinner than asked, as at a lip lower than the wall
+     beside an open face; an opening too narrow for the walls round it;
+   - of shells, a few more by their shape: a cone, half a ball or a bowl held as
+     a B-spline, opened where it is cut off; a slot opened at a rod's end; two
+     sides that meet opened together under a rounded rim; a fillet opened by
+     itself;
    - a draft that leaves a face, an edge or a corner no place, that has a side
      go over smoothly into a face that is neither a side nor a round, or whose
      fillets cannot be laid again along the leaning sides: three in ten of the
@@ -1512,8 +1519,8 @@ a user can see. Each is several PRs.
    *Time,* in Release on the machine the budgets were set for: a box's edge
    1.5 ms (4), a slot's rim 5.1 ms (12), a box all round 11 ms rounded and
    21 ms bevelled (25), two rods that cross 41 to 71 ms (80), one edge in a part
-   of 500 faces 43 ms (45); a shelled box rebuilt 1.7 ms (8), the shelled
-   bracket 17 ms (40), and the bracket 8.6 ms (8.4: Ruling 13).
+   of 500 faces 43 ms (45); a shelled box rebuilt 1.8 ms (8), the shelled
+   bracket 17 ms (40), and the bracket 8.7 ms (8.4: Ruling 13).
 
    Carried to stage 7, beside what it had:
    - *Balls take two to seven times the triangles they need,* as the mesher
