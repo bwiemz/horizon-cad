@@ -19,10 +19,17 @@ struct RunsIntoItself : Refusal {
     std::string face;
 };
 
+/// What is known of a body, and need not be looked at.
+struct KnownClear {
+    /// The names of faces whose surfaces do not fold over or cross themselves.
+    std::set<std::string> alone;
+    bool all = false;  ///< the whole body is clear of itself
+};
+
 /// The solid of @p body, its edges named after its faces. Refuses one that is not sound, and
-/// (RunsIntoItself) one of whose faces folds over, crosses itself, or crosses another. The surfaces
-/// of the faces called one of @p clear are known not to do the first two.
+/// (RunsIntoItself) one of whose faces folds over, crosses itself, or crosses another, as far as
+/// @p known does not tell that they do not.
 std::unique_ptr<topo::Solid> clearOfItself(const Body& body, const math::ModelTolerance& tolerance,
-                                           const std::set<std::string>& clear = {});
+                                           const KnownClear& known = {});
 
 }  // namespace hz::model::exact

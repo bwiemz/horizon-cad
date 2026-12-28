@@ -99,81 +99,40 @@ bool isGapBetween(const std::vector<Vec3>& a, const std::vector<Vec3>& b, double
         b.front() - a.front(), margin);
 }
 
-/// How many times a thing is cut in halves both ways before it is given up.
-constexpr int kCuts = 3;
+/// How many times two things are cut in halves, the longer of them each time, before they are given
+/// up; and how many pairs of their parts are looked at.
+constexpr int kCuts = 16;
+constexpr int kMostPairs = 2048;
 
-/// A B-spline, or a part of one, and the points whose hull it is in.
-class Part {
-public:
-    std::shared_ptr<const geo::NurbsCurve> curve;
-    std::shared_ptr<const geo::NurbsSurface> surface;
-    std::vector<Vec3> hull;
-
-    explicit Part(std::shared_ptr<const geo::NurbsCurve> of) : curve(std::move(of)) {
-        if (curve) hull = curve->controlPoints();
-    }
-    explicit Part(std::shared_ptr<const geo::NurbsSurface> of) : surface(std::move(of)) {
-        if (!surface) return;
-        for (const auto& row : surface->controlPoints()) {
-            hull.insert(hull.end(), row.begin(), row.end());
-        }
-    }
-
-    /// Its halves, or its quarters: cut once, however often they are asked for.
-    const std::vector<Part>& parts() const {
-        if (m_parts.empty()) m_parts = cutUp();
-        return m_parts;
-    }
-
-    /// Whether @p place is one of its corners, which its control points there are.
-    bool comesTo(const Vec3& place, double margin) const {
-        return std::any_of(hull.begin(), hull.end(),
-                           [&](const Vec3& p) { return p.distanceTo(place) <= margin; });
-    }
-
-private:
-    mutable std::vector<Part> m_parts;
-
-    std::vector<Part> cutUp() const {
-        std::vector<Part> cut;
-        if (curve) {
-            const double from = curve->tMin(), to = curve->tMax(), mid = 0.5 * (from + to);
-            cut.emplace_back(curve->toNurbs(from, mid));
-            cut.emplace_back(curve->toNurbs(mid, to));
-            return cut;
-        }
-        const geo::Interval u = surface->uRange(), v = surface->vRange();
-        const std::array<double, 3> us{u.min, 0.5 * (u.min + u.max), u.max};
-        const std::array<double, 3> vs{v.min, 0.5 * (v.min + v.max), v.max};
-        for (std::size_t i = 0; i < 2; ++i) {
-            for (std::size_t j = 0; j < 2; ++j) {
-                cut.emplace_back(surface->toNurbs(us[i], us[i + 1], vs[j], vs[j + 1]));
-            }
-        }
-        return cut;
-    }
-};
-
-bool arePartsApart(const Part& a, const Part& b, const std::vector<Vec3>& shared, double margin,
-                   int cuts) {
-    if (a.hull.empty() || b.hull.empty()) return false;
+bool arePartsApart(const InParts& a, const InParts& b, const std::vector<Vec3>& shared,
+                   double margin, int cuts, int& pairs) {
+    if (a.hull().empty() || b.hull().empty() || --pairs < 0) return false;
     std::vector<Vec3> here;
     for (const Vec3& place : shared) {
         if (a.comesTo(place, margin) && b.comesTo(place, margin)) here.push_back(place);
     }
-    if (isPlaneBetween(a.hull, b.hull, here, margin)) return true;
+    if (isPlaneBetween(a.hull(), b.hull(), here, margin)) return true;
     if (cuts == 0) return false;
-    for (const Part& one : a.parts()) {
-        for (const Part& other : b.parts()) {
-            if (!arePartsApart(one, other, here, margin, cuts - 1)) return false;
-        }
-    }
-    return true;
+    const bool isFirst = a.length() >= b.length();
+    const std::vector<InParts>& halves = (isFirst ? a : b).halves();
+    return std::all_of(halves.begin(), halves.end(), [&](const InParts& half) {
+        return arePartsApart(isFirst ? half : a, isFirst ? b : half, here, margin, cuts - 1, pairs);
+    });
 }
 
-Part partOf(const FaceDomain& face) {
-    return Part(face.face->exactSurface->toNurbs(face.box.u.min, face.box.u.max, face.box.v.min,
-                                                 face.box.v.max));
+/// How far it is along the rows of @p points, or across them, at the most.
+double farthest(const std::vector<std::vector<Vec3>>& points, bool isAlong) {
+    const std::size_t rows = points.size(), columns = points.front().size();
+    double most = 0.0;
+    for (std::size_t i = 0; i < (isAlong ? rows : columns); ++i) {
+        double sum = 0.0;
+        for (std::size_t k = 1; k < (isAlong ? columns : rows); ++k) {
+            sum += isAlong ? points[i][k].distanceTo(points[i][k - 1])
+                           : points[k][i].distanceTo(points[k - 1][i]);
+        }
+        most = std::max(most, sum);
+    }
+    return most;
 }
 
 bool isFlat(const FaceDomain& face) {
@@ -206,12 +165,12 @@ std::vector<Vec3> hullOf(const EdgeDomain& edge) {
 
 std::vector<Vec3> hullOf(const FaceDomain& face, const Operand& body) {
     const bool isWithinEdges = isFlat(face) || isOfLines(face);
-    if (!isWithinEdges) return partOf(face).hull;
+    if (!isWithinEdges) return InParts(face).hull();
     std::vector<Vec3> points;
     for (const int edge : body.edgesOf[static_cast<std::size_t>(&face - body.faces.data())]) {
         const EdgeDomain& side = body.edges[static_cast<std::size_t>(edge)];
         // One that is off the surface tells of a bent face only to within that.
-        if (!isFlat(face) && side.edge->tolerance > 0.0) return partOf(face).hull;
+        if (!isFlat(face) && side.edge->tolerance > 0.0) return InParts(face).hull();
         const std::vector<Vec3> of = hullOf(side);
         if (of.empty()) return {};
         points.insert(points.end(), of.begin(), of.end());
@@ -251,17 +210,61 @@ bool isPlaneBetween(const std::vector<Vec3>& a, const std::vector<Vec3>& b,
     return isClear(a, -1.0) && isClear(b, 1.0) && goTogether(ways);
 }
 
-bool areInPartsApart(const EdgeDomain& edge, const FaceDomain& face,
-                     const std::vector<Vec3>& shared, double margin) {
-    if (isFlat(face)) return false;
-    return arePartsApart(Part(edge.edge->exactCurve->toNurbs(edge.lo, edge.hi)), partOf(face),
-                         shared, margin, kCuts);
+InParts::InParts(const EdgeDomain& edge)
+    : InParts(edge.edge->exactCurve->toNurbs(edge.lo, edge.hi)) {}
+
+InParts::InParts(const FaceDomain& face)
+    : InParts(face.face->exactSurface->toNurbs(face.box.u.min, face.box.u.max, face.box.v.min,
+                                               face.box.v.max)) {}
+
+InParts::InParts(const Stretch& along)
+    : InParts(
+          along.curve->toNurbs(std::min(along.from, along.to), std::max(along.from, along.to))) {}
+
+InParts::InParts(std::shared_ptr<const geo::NurbsCurve> curve) : m_curve(std::move(curve)) {
+    if (!m_curve) return;
+    m_hull = m_curve->controlPoints();
+    for (std::size_t i = 1; i < m_hull.size(); ++i) m_length += m_hull[i].distanceTo(m_hull[i - 1]);
 }
 
-bool areInPartsApart(const FaceDomain& a, const FaceDomain& b, const std::vector<Vec3>& shared,
+InParts::InParts(std::shared_ptr<const geo::NurbsSurface> surface) : m_surface(std::move(surface)) {
+    if (!m_surface) return;
+    const auto& points = m_surface->controlPoints();
+    for (const auto& row : points) m_hull.insert(m_hull.end(), row.begin(), row.end());
+    const double alongU = farthest(points, false), alongV = farthest(points, true);
+    m_isLongerInU = alongU > alongV;
+    m_length = std::max(alongU, alongV);
+}
+
+const std::vector<InParts>& InParts::halves() const {
+    if (!m_halves.empty()) return m_halves;
+    if (m_curve) {
+        const double from = m_curve->tMin(), to = m_curve->tMax(), mid = 0.5 * (from + to);
+        m_halves.push_back(InParts(m_curve->toNurbs(from, mid)));
+        m_halves.push_back(InParts(m_curve->toNurbs(mid, to)));
+        return m_halves;
+    }
+    const geo::Interval u = m_surface->uRange(), v = m_surface->vRange();
+    const double midU = 0.5 * (u.min + u.max), midV = 0.5 * (v.min + v.max);
+    if (m_isLongerInU) {
+        m_halves.push_back(InParts(m_surface->toNurbs(u.min, midU, v.min, v.max)));
+        m_halves.push_back(InParts(m_surface->toNurbs(midU, u.max, v.min, v.max)));
+    } else {
+        m_halves.push_back(InParts(m_surface->toNurbs(u.min, u.max, v.min, midV)));
+        m_halves.push_back(InParts(m_surface->toNurbs(u.min, u.max, midV, v.max)));
+    }
+    return m_halves;
+}
+
+bool InParts::comesTo(const Vec3& place, double margin) const {
+    return std::any_of(m_hull.begin(), m_hull.end(),
+                       [&](const Vec3& p) { return p.distanceTo(place) <= margin; });
+}
+
+bool areInPartsApart(const InParts& a, const InParts& b, const std::vector<Vec3>& shared,
                      double margin) {
-    if (isFlat(a) || isFlat(b)) return false;
-    return arePartsApart(partOf(a), partOf(b), shared, margin, kCuts);
+    int pairs = kMostPairs;
+    return arePartsApart(a, b, shared, margin, kCuts, pairs);
 }
 
 }  // namespace hz::model::exact

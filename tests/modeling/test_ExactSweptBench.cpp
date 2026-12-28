@@ -39,19 +39,31 @@ TEST(ExactSweptBench, DISABLED_ALoftOfUpToTwentyFaces) {
     }
 }
 
+namespace {
+
+void time(const SweepCase& each, double budget) {
+    std::size_t faces = 0;
+    const double took = milliseconds(
+        [&] {
+            const auto made =
+                hz::model::exact::sweep(each.profile(), each.plane, each.path(), "sweep");
+            ASSERT_TRUE(made);
+            faces = made->faceCount();
+        },
+        31);
+    if (faces <= 20) expectWithin(each.name, took, budget);
+}
+
+}  // namespace
+
+TEST(ExactSweptBench, DISABLED_ASweepAlongASpline) {
+    // Of one with a hollow all round, which shell is inside the other is worked out too.
+    for (const SweepCase& each : splineSweeps()) {
+        time(each, each.isHoled && each.walk.isClosed ? 40 : 30);
+    }
+}
+
 TEST(ExactSweptBench, DISABLED_ASweepAlongLinesAndArcs) {
-    const auto time = [](const SweepCase& each, double budget) {
-        std::size_t faces = 0;
-        const double took = milliseconds(
-            [&] {
-                const auto made =
-                    hz::model::exact::sweep(each.profile(), each.plane, each.path(), "sweep");
-                ASSERT_TRUE(made);
-                faces = made->faceCount();
-            },
-            31);
-        if (faces <= 20) expectWithin(each.name, took, budget);
-    };
     // Two holes in one another, or round things that meet at an angle, take a closer look.
     for (const SweepCase& each : directSweeps()) time(each, 10);
     // The edges on the inside of a corner at a curve are fitted.

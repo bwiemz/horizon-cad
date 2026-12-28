@@ -80,6 +80,7 @@ add_library(hz_modeling STATIC
     src/ExactBlend.cpp
     src/ExactLoft.cpp
     src/ExactSweep.cpp
+    src/exactswept/Border.cpp
     src/exactswept/Clear.cpp
     src/exactswept/Path.cpp
     src/exactswept/Meets.cpp
@@ -89,6 +90,7 @@ add_library(hz_modeling STATIC
     src/exactswept/Strands.cpp
     src/exactswept/Swept.cpp
     src/exactswept/Through.cpp
+    src/exactswept/Winding.cpp
     src/ExactDraft.cpp
     src/ExactReface.cpp
     src/IdealMassProperties.cpp

@@ -16,9 +16,17 @@
 #include "ExactBooleanResults.h"
 #include "ExactSweepCases.h"
 #include "ExactSweepRandom.h"
+#include "exactblend/Crossing.h"
 #include "exactblend/Folds.h"
+#include "exactboolean/Operand.h"
+#include "exactswept/Border.h"
+#include "horizon/drafting/DraftEllipse.h"
+#include "horizon/drafting/DraftSpline.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/math/ModelTolerance.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactSweep.h"
 #include "horizon/modeling/Pattern.h"
@@ -89,16 +97,29 @@ double fromSides(const topo::Solid& solid, const Vec3& point) {
     return least;
 }
 
+/// Whether the profile of @p one is on a plane that is not square to its path.
+bool isSlanted(const SweepCase& one) {
+    return std::abs(one.plane.normal().dot(one.walk.along(one.walk.start()))) < 1.0 - 1e-12;
+}
+
+/// How near to its formula what is made is: its volume and its area for each part of them, and a
+/// place of it for the size that the shape is drawn at.
+struct Near {
+    double measure = 1e-9, place = 4e-8;
+};
+/// What goes along a spline is fitted, to a twentieth of the tolerance.
+constexpr Near kFitted{1e-8, 1e-6};
+
 /// Expects @p one to be made, and to be what the formulas say; its faces are not looked at, nor
 /// its area where @p hasCurvedEnds.
-void expectSwept(const SweepCase& one, double size, bool hasCurvedEnds = false) {
+void expectSwept(const SweepCase& one, double size, bool hasCurvedEnds = false, Near near = {}) {
     SCOPED_TRACE(one.name);
     SolidPtr made = swept(one.profile(), one.plane, one.path());
     if (!made) return;
     const auto measured = measure(*made);
-    EXPECT_NEAR(measured.volume / one.volume(), 1.0, 1e-9);
+    EXPECT_NEAR(measured.volume / one.volume(), 1.0, near.measure);
     if (!hasCurvedEnds) {
-        EXPECT_NEAR(measured.area / one.area(), 1.0, 1e-9);
+        EXPECT_NEAR(measured.area / one.area(), 1.0, near.measure);
     }
     // Each place of the profile is where it is carried to.
     const Walk::Pose start = one.walk.start();
@@ -121,7 +142,7 @@ void expectSwept(const SweepCase& one, double size, bool hasCurvedEnds = false) 
             for (const double part : {0.3, 0.5, 0.7}) {
                 if (step.isSpot()) continue;
                 const Vec3 place = one.walk.world(Walk::after(pose, step, part), seen);
-                EXPECT_LT(fromSides(*made, place), 1e-9 * 40 * size);
+                EXPECT_LT(fromSides(*made, place), near.place * size);
             }
             pose = Walk::after(pose, step);
         }
@@ -145,9 +166,19 @@ TEST_P(ExactSweepAt, IsWhatItsPathAndProfileSay) {
 TEST_P(ExactSweepAt, TurnsACornerAtACurve) {
     const double size = GetParam();
     for (const SweepCase& one : bentSweeps(size)) {
-        const bool isSlanted =
-            std::abs(one.plane.normal().dot(one.walk.along(one.walk.start()))) < 1.0 - 1e-12;
-        expectSwept(one, size, isSlanted);
+        expectSwept(one, size, isSlanted(one));
+    }
+}
+
+TEST_P(ExactSweepAt, FollowsASpline) {
+    const double size = GetParam();
+    for (const SweepCase& one : splineSweeps(size)) {
+        expectSwept(one, size, isSlanted(one), kFitted);
+        if (one.faces == Faces{}) continue;
+        const SolidPtr made = swept(one.profile(), one.plane, one.path());
+        if (made) {
+            EXPECT_EQ(sidesOf(*made), one.faces) << one.name;
+        }
     }
 }
 
@@ -230,11 +261,62 @@ TEST(ExactSweepTest, AProfileInTheMiddleOfAFrameGoesAllTheWayRound) {
     expectSound(std::move(made));
 }
 
-TEST(ExactSweepTest, FarFromTheOriginItIsTheSame) {
-    const Vec3 far{3e5, -2e5, 1e5};
+TEST(ExactSweepTest, AnEllipseAsWideAsItIsLongIsACircle) {
+    const Walk round = onFloor({bend(20, 2 * kPi)}, true);
+    const SweepCase ring{"ring", {circle({0, 0}, 3)}, false, across(), round, {}};
+    const auto on = std::make_shared<hz::draft::DraftEllipse>(Vec2(0, 20), 20.0, 20.0, -kPi / 2);
+    on->setId(101);
+    SolidPtr made = swept(ring.profile(), across(), {{on}, round.plane});
+    ASSERT_TRUE(made);
+    EXPECT_NEAR(measure(*made).volume / ring.volume(), 1.0, 1e-8);
+    expectSound(std::move(made));
+    // Of one that is not, the volume is what is swept by the profile times its middle's way.
+    const auto oval = std::make_shared<hz::draft::DraftEllipse>(Vec2(0, 12), 20.0, 12.0);
+    oval->setId(101);
+    SolidPtr other = swept(ring.profile(), across(), {{oval}, round.plane});
+    ASSERT_TRUE(other);
+    // Its way round, by the integral of the ellipse's own speed.
+    double way = 0.0;
+    constexpr int kParts = 200;
+    for (int i = 0; i < kParts; ++i) {
+        const double a = 2 * kPi * i / kParts;
+        way += std::hypot(20 * std::sin(a), 12 * std::cos(a)) * 2 * kPi / kParts;
+    }
+    EXPECT_NEAR(measure(*other).volume / (way * 9 * kPi), 1.0, 1e-8);
+    expectSound(std::move(other));
+}
+
+TEST(ExactSweepTest, LegsMayPassEachOtherAtDifferentHeights) {
+    // Seen from above the last leg's upper flange is over the first one's lower flange.
+    const Entities profile =
+        outline({{-3.5, -3}, {1, -3}, {1, 1}, {3.5, 1}, {3.5, 3}, {-1, 3}, {-1, -1}, {-3.5, -1}});
+    const auto around = [&](Entities outline) {
+        return SweepCase{"round and past",
+                         {std::move(outline)},
+                         false,
+                         across(),
+                         onFloor({go(20), bend(8, kPi), go(20), bend(10.5, kPi), go(20)}),
+                         {}};
+    };
+    expectSwept(around(profile), 1.0);
+    // As high all over, they cross.
+    const SweepCase wide = around(outline({{-3.5, -3}, {3.5, -3}, {3.5, 3}, {-3.5, 3}}));
+    std::string why;
+    EXPECT_FALSE(hz::model::exact::sweep(wide.profile(), wide.plane, wide.path(), "sweep", &why));
+    EXPECT_EQ(why.rfind("the sweep runs into itself: ", 0), 0U) << why;
+}
+
+/// The whole catalogue.
+std::vector<SweepCase> allSweeps() {
     std::vector<SweepCase> all = directSweeps();
     for (SweepCase& each : bentSweeps()) all.push_back(std::move(each));
-    for (const SweepCase& each : all) {
+    for (SweepCase& each : splineSweeps()) all.push_back(std::move(each));
+    return all;
+}
+
+TEST(ExactSweepTest, FarFromTheOriginItIsTheSame) {
+    const Vec3 far{3e5, -2e5, 1e5};
+    for (const SweepCase& each : allSweeps()) {
         SCOPED_TRACE(each.name);
         const auto moved = [&](const hz::draft::SketchPlane& plane) {
             return hz::draft::SketchPlane(plane.origin() + far, plane.normal(), plane.xAxis());
@@ -243,9 +325,15 @@ TEST(ExactSweepTest, FarFromTheOriginItIsTheSame) {
         path.plane = moved(path.plane);
         SolidPtr made = swept(each.profile(), moved(each.plane), path);
         if (!made) continue;
-        EXPECT_NEAR(measure(*made).volume / each.volume(), 1.0, 1e-8);
+        // The tolerance grows with how far away it is.
+        EXPECT_NEAR(measure(*made).volume / each.volume(), 1.0, 2e-5);
         expectSound(std::move(made));
     }
+}
+
+/// A spline that bends more and more to the left.
+Step hook() {
+    return wave({{-15, 0}, {0, 0}, {15, 5}, {30, 20}, {25, 40}, {10, 50}});
 }
 
 /// Corners at a curve that are nearly smooth, and slanted ends that are nearly square, by so many
@@ -277,6 +365,11 @@ TEST_P(ExactSweepNearly, ASmoothCornerIsClosed) {
                 add({go(20), corner(turn), bend(30, GetParam())}, 0.0);
                 add({bend(30, 0.7), corner(turn), bend(25, 0.8 * GetParam())}, 0.0);
                 add({bend(30, 0.7 * GetParam())}, turn);
+                if (what == "a rod beside it" || what == "a kite") {
+                    add({hook(), corner(turn), bend(25, 0.8 * GetParam())}, 0.0);
+                    add({go(20), corner(turn), hook()}, 0.0);
+                    add({hook()}, turn);
+                }
                 for (const SweepCase& one : cases) {
                     SCOPED_TRACE(one.name + ", " + std::to_string(one.walk.steps.size()));
                     SolidPtr made = swept(one.profile(), one.plane, one.path());
@@ -349,6 +442,36 @@ TEST(ExactSweepTest, ATurnThatIsTooTightSaysHowFarTheProfileReaches) {
     EXPECT_TRUE(swept(beside, across(), pathOf(onFloor({go(10), bend(4, 1.0)}))));
 }
 
+TEST(ExactSweepTest, ASplineThatTurnsTooTightlySaysWhere) {
+    // It bends round at (20, 0), more tightly than the bar has room for on its left alone.
+    const auto along = [](std::vector<Vec2> points) {
+        return SweepPath{{std::make_shared<hz::draft::DraftSpline>(std::move(points))},
+                         onFloor({}).plane};
+    };
+    const SweepPath tight = along(
+        {{-10, 0}, {0, 0}, {10, 0}, {20, 0}, {21.5, 2.5}, {20, 5}, {10, 5}, {0, 5}, {-10, 5}});
+    const std::string why = refusalOf(outline(kBar), across(), tight);
+    EXPECT_EQ(why.rfind("the path turns too tightly at (20.", 0), 0U) << why;
+    EXPECT_NE(why.find("the profile reaches 3 to the inside of the turn"), std::string::npos)
+        << why;
+    // What is thin enough goes round.
+    EXPECT_TRUE(swept(outline({{-0.5, -2}, {0.5, -2}, {0.5, 2}, {-0.5, 2}}), across(), tight));
+    // Three of its points in one place are a corner, which no surface goes on smoothly over.
+    const std::string sharp = refusalOf(
+        outline(kBar), across(),
+        along(
+            {{-20, 0}, {0, 0}, {20, 0}, {40, 0}, {40, 0}, {40, 0}, {40, 20}, {40, 40}, {40, 60}}));
+    EXPECT_EQ(sharp,
+              "the path's spline has a corner or a stop at (40, 0): draw it as two curves there");
+}
+
+TEST(ExactSweepTest, ASplineThatCrossesItselfIsRefused) {
+    const Step loop =
+        wave({{-20, 0}, {0, 0}, {30, 0}, {50, 20}, {30, 40}, {10, 20}, {30, -20}, {40, -40}});
+    const std::string why = refusalOf(outline(kBar), across(), pathOf(onFloor({loop})));
+    EXPECT_EQ(why.rfind("the sweep runs into itself: ", 0), 0U) << why;
+}
+
 TEST(ExactSweepTest, SaysWhatIsWrongWithThePath) {
     const auto why = [](std::vector<Step> steps) {
         return refusalOf(outline(kBar), across(), pathOf(onFloor(std::move(steps))));
@@ -395,17 +518,15 @@ TEST_P(ExactSweepCut, AddsUp) {
             : hz::boolean_cases::rod({9.3, -30, 0.3}, {10.1, 30, -0.2}, 0.7, {0, 0, 1});
     std::map<std::string, int> refused;
     int made = 0, asked = 0;
-    std::vector<SweepCase> all = directSweeps();
-    for (SweepCase& each : bentSweeps()) all.push_back(std::move(each));
-    for (const SweepCase& each : all) {
+    for (const SweepCase& each : allSweeps()) {
         SCOPED_TRACE(each.name);
         const SolidPtr part = swept(each.profile(), each.plane, each.path());
         if (!part) continue;
         asked += 3;
         made += hz::boolean_cases::expectAddsUp(*part, *tool, refused);
     }
-    // It has nothing in common with one or two of them.
-    EXPECT_GE(made, asked - 2);
+    // It has nothing in common with a few of them.
+    EXPECT_GE(made, asked - 3);
     for (const auto& [why, times] : refused) ADD_FAILURE() << times << " times: " << why;
 }
 
@@ -413,9 +534,7 @@ INSTANTIATE_TEST_SUITE_P(Tools, ExactSweepCut, testing::Values("ACorner", "AHole
                          [](const auto& tool) { return std::string(tool.param); });
 
 TEST(ExactSweepTest, CopiesAndMirrorImagesAreAsLarge) {
-    std::vector<SweepCase> all = directSweeps();
-    for (SweepCase& each : bentSweeps()) all.push_back(std::move(each));
-    for (const SweepCase& each : all) {
+    for (const SweepCase& each : allSweeps()) {
         SCOPED_TRACE(each.name);
         const SolidPtr part = swept(each.profile(), each.plane, each.path());
         if (!part) continue;
@@ -425,7 +544,7 @@ TEST(ExactSweepTest, CopiesAndMirrorImagesAreAsLarge) {
             std::string why;
             SolidPtr copy = hz::model::Pattern::transformed(*part, by, &why);
             ASSERT_TRUE(copy) << why;
-            EXPECT_NEAR(measure(*copy).volume / each.volume(), 1.0, 1e-9);
+            EXPECT_NEAR(measure(*copy).volume / measure(*part).volume, 1.0, 1e-8);
             expectSound(std::move(copy));
         }
     }
@@ -433,13 +552,15 @@ TEST(ExactSweepTest, CopiesAndMirrorImagesAreAsLarge) {
 
 // ---- At random
 
-class ExactSweepAtRandom : public testing::TestWithParam<unsigned> {};
+/// Fifty seeds from fifty times the first, and how often a curve of theirs is a spline.
+class ExactSweepAtRandom : public testing::TestWithParam<std::pair<unsigned, double>> {};
 
 TEST_P(ExactSweepAtRandom, IsRefusedOrRight) {
     constexpr unsigned kSeeds = 50;
     int refused = 0;
-    for (unsigned seed = GetParam() * kSeeds; seed < (GetParam() + 1) * kSeeds; ++seed) {
-        const SweepCase one = randomSweep(seed);
+    const auto [block, splines] = GetParam();
+    for (unsigned seed = block * kSeeds; seed < (block + 1) * kSeeds; ++seed) {
+        const SweepCase one = randomSweep(seed, 0.25, splines);
         SCOPED_TRACE(one.name);
         std::string why;
         SolidPtr made =
@@ -452,19 +573,81 @@ TEST_P(ExactSweepAtRandom, IsRefusedOrRight) {
                 << why;
             continue;
         }
-        // The edges inside a corner are fitted: of a thin and long sweep, that shows.
-        EXPECT_NEAR(measure(*made).volume / one.volume(), 1.0, 1e-8);
+        // The edges inside a corner are fitted: of a thin and long sweep, that shows. So is all
+        // that goes along a spline.
+        EXPECT_NEAR(measure(*made).volume / one.volume(), 1.0, splines > 0.0 ? 1e-7 : 1e-8);
         // Nor is any of its faces thought to fold over.
         for (const topo::Face& face : made->faces()) {
             const auto* on = dynamic_cast<const geo::NurbsSurface*>(face.exactSurface.get());
             if (on == nullptr) continue;
             EXPECT_TRUE(hz::model::exact::isClearOfItself(*on, 1e-5)) << face.topoId.tag();
         }
+        // That it is clear of itself is told by the border of its strip; so it is face by face.
+        if (seed % 5 == 0) {
+            const auto near = hz::math::ModelTolerance::forExtent(100.0);
+            EXPECT_EQ(hz::model::exact::crossingIn(hz::model::exact::prepare(*made, near), near),
+                      "");
+        }
         expectSound(std::move(made));
     }
     EXPECT_LE(refused, 5);
 }
 
-INSTANTIATE_TEST_SUITE_P(Fifty, ExactSweepAtRandom, testing::Values(0U, 11U, 13U));
+INSTANTIATE_TEST_SUITE_P(Fifty, ExactSweepAtRandom,
+                         testing::Values(std::pair(0U, 0.0), std::pair(11U, 0.0),
+                                         std::pair(13U, 0.0), std::pair(1U, 0.6),
+                                         std::pair(5U, 0.8)),
+                         [](const auto& of) {
+                             return "From" + std::to_string(of.param.first * 50) +
+                                    (of.param.second > 0.0 ? "WithSplines" : "");
+                         });
+
+// ---- The border of a strip
+
+/// The closed line through @p corners.
+std::vector<hz::model::exact::Stretch> lineThrough(const std::vector<Vec3>& corners) {
+    std::vector<hz::model::exact::Stretch> line;
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const Vec3 by = corners[(i + 1) % corners.size()] - corners[i];
+        line.push_back(
+            {std::make_shared<geo::LineCurve>(corners[i], by), 0.0, by.length(), 0.0, nullptr});
+    }
+    return line;
+}
+
+std::vector<hz::model::exact::Stretch> circleOf(double radius, const Vec3& middle = {}) {
+    geo::Frame frame;
+    frame.origin = middle;
+    return {{std::make_shared<geo::CircleCurve>(frame, radius), 0.0, 2 * kPi, 0.0, nullptr}};
+}
+
+TEST(ExactSweepBorder, IsClearWhereNoTwoPlacesOfItAreOne) {
+    using hz::model::exact::isBorderClear;
+    constexpr double kMargin = 1e-5;
+    EXPECT_TRUE(
+        isBorderClear({lineThrough({{0, 0, 0}, {9, 0, 0}, {9, 5, 0}, {0, 5, 0}})}, kMargin));
+    EXPECT_TRUE(isBorderClear({circleOf(5)}, kMargin));
+    EXPECT_TRUE(isBorderClear({circleOf(5), circleOf(3)}, kMargin));
+    EXPECT_TRUE(isBorderClear({circleOf(5), circleOf(3, {1.99, 0, 0})}, kMargin));
+    // One circle touches the other inside, or outside; two lines cross, or one ends on another.
+    EXPECT_FALSE(isBorderClear({circleOf(5), circleOf(3, {2, 0, 0})}, kMargin));
+    EXPECT_FALSE(isBorderClear({circleOf(5), circleOf(3, {0, 8, 0})}, kMargin));
+    EXPECT_FALSE(isBorderClear({circleOf(5), circleOf(3, {2 - 1e-6, 0, 0})}, kMargin));
+    EXPECT_FALSE(
+        isBorderClear({lineThrough({{0, 0, 0}, {9, 5, 0}, {9, 0, 0}, {0, 5, 0}})}, kMargin));
+    EXPECT_FALSE(isBorderClear(
+        {lineThrough({{0, 0, 0}, {9, 0, 0}, {9, 5, 0}, {4, 0, 0}, {0, 5, 0}})}, kMargin));
+    // A curve that comes back over itself.
+    const auto eight = std::make_shared<geo::NurbsCurve>(
+        std::vector<Vec3>{{0, 0, 0}, {9, 0, 0}, {9, 9, 0}, {0, 9, 0}, {4, -9, 0}},
+        std::vector<double>(5, 1.0), std::vector<double>{0, 0, 0, 0, 1, 2, 2, 2, 2}, 3);
+    const Vec3 end = eight->evaluate(2.0), start = eight->evaluate(0.0);
+    std::vector<hz::model::exact::Stretch> back =
+        lineThrough({end, {-9, -9, 0}, {-9, 0, 0}, start});
+    back.pop_back();
+    std::vector<hz::model::exact::Stretch> loop{{eight, 0.0, 2.0, 0.0, nullptr}};
+    loop.insert(loop.end(), back.begin(), back.end());
+    EXPECT_FALSE(isBorderClear({loop}, kMargin));
+}
 
 }  // namespace

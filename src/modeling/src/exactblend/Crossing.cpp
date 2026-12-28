@@ -41,6 +41,8 @@ public:
           m_tolerance(tolerance),
           m_edgeHulls(body.edges.size()),
           m_faceHulls(body.faces.size()),
+          m_edgeParts(body.edges.size()),
+          m_faceParts(body.faces.size()),
           m_edgePlanes(body.edges.size()) {}
 
     std::string found() {
@@ -70,6 +72,7 @@ private:
     const Operand& m_body;
     const math::ModelTolerance& m_tolerance;
     std::vector<std::optional<std::vector<math::Vec3>>> m_edgeHulls, m_faceHulls;
+    std::vector<std::optional<InParts>> m_edgeParts, m_faceParts;
     /// The plane that an edge bends in, by a place on it and its unit normal.
     struct Level {
         math::Vec3 at, normal;
@@ -88,6 +91,22 @@ private:
         auto& hull = m_faceHulls[f];
         if (!hull) hull = hullOf(m_body.faces[f], m_body);
         return *hull;
+    }
+
+    const InParts& partsOfEdge(std::size_t e) {
+        auto& parts = m_edgeParts[e];
+        if (!parts) parts.emplace(m_body.edges[e]);
+        return *parts;
+    }
+
+    const InParts& partsOfFace(std::size_t f) {
+        auto& parts = m_faceParts[f];
+        if (!parts) parts.emplace(m_body.faces[f]);
+        return *parts;
+    }
+
+    bool isFlat(std::size_t f) const {
+        return m_body.faces[f].face->exactSurface->kind() == geo::SurfaceKind::Plane;
     }
 
     const std::optional<Level>& planeOfEdge(std::size_t e) {
@@ -224,7 +243,7 @@ private:
                 return true;
             }
         }
-        return areInPartsApart(edge, m_body.faces[f], shared, margin);
+        return !isFlat(f) && areInPartsApart(partsOfEdge(e), partsOfFace(f), shared, margin);
     }
 
     /// Whether the faces @p f, whose corners are @p corners, and @p g plainly do not cross within
@@ -245,7 +264,8 @@ private:
                 if (h->twin->face == b.face) return meetAtTheirEdge(a, b, hullA, hullB);
             }
         }
-        return areInPartsApart(a, b, shared, margin);
+        return !isFlat(f) && !isFlat(g) &&
+               areInPartsApart(partsOfFace(f), partsOfFace(g), shared, margin);
     }
 
     /// Whether @p edge comes to @p face elsewhere than at one of its @p corners.

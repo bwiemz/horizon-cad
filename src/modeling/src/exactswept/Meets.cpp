@@ -6,6 +6,7 @@
 #include "../ProfileCurves.h"
 #include "../exactblend/Through.h"
 #include "../exactboolean/Places.h"
+#include "Winding.h"
 
 namespace hz::model::exact {
 
@@ -26,8 +27,10 @@ Vec2 Going::beside(double left) const {
 
 Going goingAt(const PathCurve& curve, double along) {
     Going going;
-    going.at = curve.at(along);
-    going.way = curve.way(along);
+    if (curve.kind != PathCurve::Kind::Spline) {
+        going.at = curve.at(along);
+        going.way = curve.way(along);
+    }
     switch (curve.kind) {
         case PathCurve::Kind::Line:
             going.speed = curve.from.distanceTo(curve.to);
@@ -37,12 +40,12 @@ Going goingAt(const PathCurve& curve, double along) {
             going.bend = (curve.turn > 0.0 ? 1.0 : -1.0) / curve.radius;
             break;
         case PathCurve::Kind::Spline: {
-            const double by = curve.leaves - curve.enters;
-            const auto here = curve.spline->derivatives(curve.enters + by * along);
-            const Vec2 one = Vec2(here.d1.x, here.d1.y) * by;
-            const Vec2 two = Vec2(here.d2.x, here.d2.y) * (by * by);
-            going.speed = one.length();
-            going.bend = one.cross(two) / (going.speed * going.speed * going.speed);
+            const Jet jet = jetAt(curve, along);
+            going.at = jet.at;
+            going.speed = jet.d1.length();
+            if (!(going.speed > 0.0)) break;
+            going.way = jet.d1 / going.speed;
+            going.bend = jet.d1.cross(jet.d2) / (going.speed * going.speed * going.speed);
             break;
         }
     }

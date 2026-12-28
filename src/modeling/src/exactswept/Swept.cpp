@@ -5,18 +5,21 @@
 #include <cmath>
 #include <cstddef>
 #include <iterator>
+#include <limits>
 #include <optional>
-#include <set>
 #include <sstream>
 #include <utility>
 #include <vector>
 
 #include "../ProfileCurves.h"
 #include "../exactblend/Body.h"
+#include "../exactblend/Folds.h"
 #include "../exactboolean/Places.h"
 #include "../exactboolean/Work.h"
+#include "Border.h"
 #include "Clear.h"
 #include "Meets.h"
+#include "Winding.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
@@ -187,9 +190,11 @@ public:
           m_near(1e-2 * tolerance.linear) {}
 
     std::unique_ptr<topo::Solid> made() {
-        checkArcs();
+        checkTurns();
         layOut();
         checkLines();
+        windUp();
+        m_known.all = isAllApart();
         for (const auto& region : m_strands.regions) {
             std::vector<std::vector<Joint>> loops;
             loops.reserve(region.size());
@@ -199,7 +204,7 @@ public:
             if (!m_route.isClosed) addEnds(loops, m_feature + region.front().suffix);
         }
         try {
-            return clearOfItself(m_body, m_tolerance, m_clear);
+            return clearOfItself(m_body, m_tolerance, m_known);
         } catch (const RunsIntoItself& it) {
             throw RunsIntoItself{{"the sweep runs into itself: " + it.why}, it.face};
         }
@@ -258,19 +263,109 @@ private:
             const Vec2& lean = isLast ? m_out[joint - 1] : m_in[joint];
             passage.across = {station.at, station.left + station.along * lean.x,
                               station.up + station.along * lean.y};
-            for (const auto& leg : {passage.before, passage.after}) {
-                if (leg && !isLine(*leg)) passage.isBent |= isPastBending(*leg, passage.inside);
+            for (const bool isAtEnd : {true, false}) {
+                const auto& leg = isAtEnd ? passage.before : passage.after;
+                if (!leg || isLine(*leg)) continue;
+                passage.isBent |= isPastBending(*leg, isAtEnd, passage.inside);
             }
             m_passages.push_back(passage);
         }
     }
 
-    /// Whether going on along an arc, as far as the plane across the end of it is off at the
+    /// Whether going on along a curve, as far as the plane across an end of it is off at the
     /// profile, comes farther from going on straight than is nothing. Where it does not, each
     /// surface goes on as it is up to that plane, or stops as much before.
-    bool isPastBending(std::size_t leg, const Vec2& inside) const {
-        const double far = reachAlong(inside), least = innermost(m_strands, m_route.legs[leg]);
-        return 0.5 * far * far > kStraight * m_tolerance.linear * least;
+    bool isPastBending(std::size_t leg, bool isAtEnd, const Vec2& inside) const {
+        const PathCurve& curve = m_route.legs[leg];
+        const double far = reachAlong(inside);
+        double bend = 0.0;
+        if (curve.kind == PathCurve::Kind::Arc) {
+            bend = 1.0 / innermost(m_strands, curve);
+        } else {
+            // At the end, and as far from there, either way: it may only begin to bend.
+            const double end = isAtEnd ? 1.0 : 0.0;
+            const double by = far / jetAt(curve, end).d1.length();
+            for (const double part : {-1.0, -0.5, 0.0, 0.5, 1.0}) {
+                const Jet jet = jetAt(curve, end + part * by);
+                for (const double left :
+                     {m_strands.leastAlong({1.0, 0.0}), m_strands.mostAlong({1.0, 0.0})}) {
+                    bend = std::max(bend, bendBeside(jet, left));
+                }
+            }
+        }
+        return 0.5 * far * far * bend > kStraight * m_tolerance.linear;
+    }
+
+    /// How fast the place @p p of the profile goes along a curve of the path at an end of it, for
+    /// each part of the whole.
+    double speedBeside(std::size_t leg, bool isAtEnd, const Vec2& p) const {
+        const PathCurve& curve = m_route.legs[leg];
+        if (curve.kind == PathCurve::Kind::Arc) return radiusAt(curve, p) * std::abs(curve.turn);
+        const Going going = goingAt(curve, isAtEnd ? 1.0 : 0.0);
+        return going.speed * (1.0 - going.bend * p.x);
+    }
+
+    /// Lays out the splines of the path, each as far past its ends as the planes there are.
+    void windUp() {
+        m_windings.resize(legs());
+        m_isApart.assign(legs(), true);
+        for (std::size_t k = 0; k < legs(); ++k) {
+            if (m_route.legs[k].kind != PathCurve::Kind::Spline) continue;
+            const auto past = [&](std::size_t joint, bool isAtEnd, const Vec2& lean) {
+                const double by = -m_strands.leastAlong(lean);
+                if (m_passages[joint].isBent || by <= m_near) return 0.0;
+                double slowest = std::numeric_limits<double>::infinity();
+                for (const double left :
+                     {m_strands.leastAlong({1.0, 0.0}), m_strands.mostAlong({1.0, 0.0})}) {
+                    slowest = std::min(slowest, speedBeside(k, isAtEnd, {left, 0.0}));
+                }
+                return by / slowest;
+            };
+            m_windings[k] = std::make_shared<const Winding>(
+                m_route.legs[k], m_route.plane, past(k, false, m_in[k]),
+                past(jointAfter(k), true, m_out[k] * -1.0), reachAlong({1.0, 0.0}),
+                kFitted * m_tolerance.linear);
+            const geo::NurbsSurface strip = m_windings[k]->strip(m_strands.leastAlong({1.0, 0.0}),
+                                                                 m_strands.mostAlong({1.0, 0.0}));
+            m_isApart[k] = isClearOfItself(strip, 4.0 * m_tolerance.linear);
+        }
+    }
+
+    /// Whether no two places of the whole sweep are one. Each height of the profile has places of
+    /// the same strip of the path's plane only, or of less than that where an end leans up. The
+    /// strip nowhere folds over, since no turn is tighter than it reaches and each leg is long
+    /// enough for its corners: so no place of it is there twice where its border does not cross
+    /// itself.
+    bool isAllApart() const {
+        if (std::find(m_isApart.begin(), m_isApart.end(), false) != m_isApart.end()) return false;
+        const double low = m_strands.leastAlong({0.0, 1.0}), high = m_strands.mostAlong({0.0, 1.0});
+        // The height at which it starts first, and that at which it ends last.
+        const double first = m_ends.first.y > 0.0 ? low : high;
+        const double last = m_ends.last.y > 0.0 ? high : low;
+        if (m_ends.first.y != 0.0 && m_ends.last.y != 0.0 && first != last) return false;
+        const double up = m_ends.first.y != 0.0 ? first : m_ends.last.y != 0.0 ? last : 0.0;
+        const Vec2 left{m_strands.leastAlong({1.0, 0.0}), up};
+        const Vec2 right{m_strands.mostAlong({1.0, 0.0}), up};
+        Strand there, back;
+        there.from = back.to = left;
+        there.to = back.from = right;
+        const StrandLoop flat{"", {there, back}, {0.0, 0.0}};
+        try {
+            Sweeping strip(*this);
+            const std::vector<Joint> joints = strip.jointsOf(flat, "");
+            const std::vector<std::vector<int>> rails = strip.railsOf(flat, joints);
+            std::vector<std::vector<Stretch>> border;
+            for (const Ways& ways : strip.borderOf(0, 1, joints, rails)) {
+                std::vector<Stretch>& loop = border.emplace_back();
+                for (const Body::Way& way : ways) {
+                    const Stretch& along = strip.m_body.along(way.edge);
+                    loop.push_back(way.forward ? along : along.back());
+                }
+            }
+            return isBorderClear(border, 4.0 * m_tolerance.linear);
+        } catch (const Refusal&) {
+            return false;  // why is said of what of the profile it is
+        }
     }
 
     /// The least radius that anything of @p of, the profile or a strand of it, goes round an arc
@@ -280,19 +375,27 @@ private:
         return arc.radius + of.leastAlong({arc.turn > 0.0 ? -1.0 : 1.0, 0.0});
     }
 
-    /// Whether each arc has room for the profile inside it.
-    void checkArcs() const {
+    /// Whether each curve has room for the profile inside it.
+    void checkTurns() const {
+        const double least = m_strands.leastAlong({1.0, 0.0});
+        const double most = m_strands.mostAlong({1.0, 0.0});
         for (const PathCurve& leg : m_route.legs) {
-            if (leg.kind != PathCurve::Kind::Arc) continue;
-            const double inside =
-                leg.turn > 0.0 ? m_strands.mostAlong({1.0, 0.0}) : m_strands.mostAlong({-1.0, 0.0});
-            if (leg.radius - inside > m_tolerance.linear) continue;
+            if (leg.kind == PathCurve::Kind::Line) continue;
+            Tightest turn{{}, leg.radius, leg.turn > 0.0 ? most : -least};
+            if (leg.kind == PathCurve::Kind::Arc) {
+                if (turn.radius - turn.reach > m_tolerance.linear) continue;
+                turn.at = leg.at(0.5);
+            } else {
+                const auto found = tooTight(leg, least, most, m_tolerance.linear);
+                if (!found) continue;
+                turn = *found;
+            }
             std::ostringstream why;
             why.imbue(std::locale::classic());
             why.precision(6);
-            why << "the path turns too tightly at " << describePoint(leg.at(0.5))
-                << ": its radius there is " << leg.radius << ", and the profile reaches " << inside
-                << " to the inside of the turn";
+            why << "the path turns too tightly at " << describePoint(turn.at)
+                << ": its radius there is " << turn.radius << ", and the profile reaches "
+                << turn.reach << " to the inside of the turn";
             throw Refusal{why.str()};
         }
     }
@@ -342,17 +445,16 @@ private:
         Joint joint;
         joint.across.resize(n);
         joint.before = joint.after = joint.end = std::move(rim);
-        // An arc goes on past its end, or stops before it, by as much as the plane is off there.
-        const auto lessOf = [&](std::size_t leg, const Vec2& p) {
-            const PathCurve& arc = m_route.legs[leg];
+        // A curve goes on past its end, or stops before it, by as much as the plane is off there.
+        const auto lessOf = [&](std::size_t leg, bool isAtEnd, const Vec2& p) {
             const double off = passage.inside.dot(p);
-            if (arc.kind != PathCurve::Kind::Arc || std::abs(off) <= m_near) return 0.0;
-            return off / (radiusAt(arc, p) * std::abs(arc.turn));
+            if (isLine(leg) || std::abs(off) <= m_near) return 0.0;
+            return off / speedBeside(leg, isAtEnd, p);
         };
         for (std::size_t i = 0; i < n; ++i) {
             const Vec2& p = loop.strands[i].from;
-            if (passage.before) joint.before.less[i] = lessOf(*passage.before, p);
-            if (passage.after) joint.after.less[i] = lessOf(*passage.after, p);
+            if (passage.before) joint.before.less[i] = lessOf(*passage.before, true, p);
+            if (passage.after) joint.after.less[i] = lessOf(*passage.after, false, p);
         }
         return joint;
     }
@@ -519,7 +621,7 @@ private:
                 const std::string name = named + "/swept:" + strand.source +
                                          "/along:" + m_route.legs[leg].source +
                                          (isBefore ? "/after" : "/before") + piece;
-                m_clear.insert(name);
+                m_known.alone.insert(name);
                 const int face =
                     addFace(alongLine(part, station, std::min(far, 0.0), std::max(far, 0.0)), part,
                             station, name);
@@ -584,23 +686,56 @@ private:
 
     // ---- What it sweeps
 
-    std::vector<Joint> addLoop(const StrandLoop& loop, const std::string& named) {
-        const std::size_t n = loop.strands.size();
+    /// What @p loop has at each joint.
+    std::vector<Joint> jointsOf(const StrandLoop& loop, const std::string& named) {
         std::vector<Joint> joints;
         joints.reserve(m_passages.size());
         for (const Passage& passage : m_passages) {
             joints.push_back(passage.isBent ? bentJoint(loop, passage, named)
                                             : plainJoint(loop, passage));
         }
+        return joints;
+    }
+
+    /// The edges that the corners of @p loop go along, of each leg.
+    std::vector<std::vector<int>> railsOf(const StrandLoop& loop,
+                                          const std::vector<Joint>& joints) {
         std::vector<std::vector<int>> rails(legs());
         for (std::size_t k = 0; k < legs(); ++k) {
             const Rim &from = joints[k].after, &to = joints[jointAfter(k)].before;
-            for (std::size_t i = 0; i < n; ++i) {
+            for (std::size_t i = 0; i < loop.strands.size(); ++i) {
                 const Stretch along = railOf(loop.strands[i].from, k, from, to, i);
                 rails[k].push_back(
                     m_body.edge(within(along, loop.gaps[i]), from.corners[i], to.corners[i]));
             }
         }
+        return rails;
+    }
+
+    /// The loops round all that the strand from corner @p i to corner @p next sweeps.
+    std::vector<Ways> borderOf(std::size_t i, std::size_t next, const std::vector<Joint>& joints,
+                               const std::vector<std::vector<int>>& rails) const {
+        const auto along = [&](std::size_t corner) {
+            Ways ways;
+            if (!m_route.isClosed) append(ways, joints.front().across[corner]);
+            for (std::size_t k = 0; k < legs(); ++k) {
+                ways.push_back({rails[k][corner], true});
+                append(ways, joints[jointAfter(k)].across[corner]);
+            }
+            return ways;
+        };
+        if (m_route.isClosed) return {along(next), back(along(i))};
+        Ways round = joints.front().end.edges[i];
+        append(round, along(next));
+        append(round, back(joints.back().end.edges[i]));
+        append(round, back(along(i)));
+        return {std::move(round)};
+    }
+
+    std::vector<Joint> addLoop(const StrandLoop& loop, const std::string& named) {
+        const std::size_t n = loop.strands.size();
+        std::vector<Joint> joints = jointsOf(loop, named);
+        const std::vector<std::vector<int>> rails = railsOf(loop, joints);
         for (std::size_t i = 0; i < n; ++i) {
             const Strand& strand = loop.strands[i];
             const std::size_t next = (i + 1) % n;
@@ -614,7 +749,7 @@ private:
             for (std::size_t k = 0; k < legs(); ++k) {
                 stopIfCancelled();
                 const std::string name = side + m_route.legs[k].source;
-                if (m_route.legs[k].kind != PathCurve::Kind::Spline) m_clear.insert(name);
+                if (m_isApart[k]) m_known.alone.insert(name);
                 const int face =
                     addFace(sideOf(strand, k), strand, m_route.stationOn(k, 0.5), name);
                 Ways round = joints[k].after.edges[i];
@@ -636,25 +771,7 @@ private:
         const auto plane =
             std::make_shared<geo::Plane>(frameAbout(at, station.along, station.left, station.up));
         const int face = addFace(plane, strand, station, name);
-        const auto along = [&](std::size_t corner) {
-            Ways ways;
-            if (!m_route.isClosed) append(ways, joints.front().across[corner]);
-            for (std::size_t k = 0; k < legs(); ++k) {
-                ways.push_back({rails[k][corner], true});
-                append(ways, joints[jointAfter(k)].across[corner]);
-            }
-            return ways;
-        };
-        if (m_route.isClosed) {
-            m_body.loop(face, along(next));
-            m_body.loop(face, back(along(i)));
-            return;
-        }
-        Ways round = joints.front().end.edges[i];
-        append(round, along(next));
-        append(round, back(joints.back().end.edges[i]));
-        append(round, back(along(i)));
-        m_body.loop(face, std::move(round));
+        for (Ways& round : borderOf(i, next, joints, rails)) m_body.loop(face, std::move(round));
     }
 
     void addEnds(const std::vector<std::vector<Joint>>& loops, const std::string& named) {
@@ -665,8 +782,8 @@ private:
             other = other / other.length();
             const auto plane =
                 std::make_shared<geo::Plane>(frameAbout(on.at, one, other, one.cross(other)));
-            const int face =
-                m_body.face(plane, !isLast, named + (isLast ? "/cap_top" : "/cap_bottom"));
+            const std::string name = named + (isLast ? "/cap_top" : "/cap_bottom");
+            const int face = m_body.face(plane, !isLast, name);
             for (const std::vector<Joint>& joints : loops) {
                 Ways ways;
                 for (const Ways& each : (isLast ? joints.back() : joints.front()).end.edges) {
@@ -728,13 +845,24 @@ private:
             case PathCurve::Kind::Spline:
                 break;
         }
-        throw Refusal{"a sweep along a spline is not made yet"};
+        return {m_windings[k]->beside(p), from.less[i], 1.0 - to.less[i]};
     }
 
     /// The surface of what @p strand, which is not flat, sweeps along the leg @p k.
     std::shared_ptr<const geo::Surface> sideOf(const Strand& strand, std::size_t k) const {
         const PathCurve& leg = m_route.legs[k];
         const auto isBent = [&](std::size_t joint) { return m_passages[joint].isBent; };
+        if (m_windings[k]) {
+            // Seen along the path: x to the left, and y up.
+            const Section seen{{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}};
+            if (strand.isRound) {
+                return std::make_shared<geo::NurbsSurface>(
+                    m_windings[k]->sweptBy(*ovalOf(strand, seen).spline(m_near)));
+            }
+            const geo::NurbsCurve row({seen.place(strand.from), seen.place(strand.to)}, {1.0, 1.0},
+                                      {0.0, 0.0, 1.0, 1.0}, 1);
+            return std::make_shared<geo::NurbsSurface>(m_windings[k]->sweptBy(row));
+        }
         if (leg.kind != PathCurve::Kind::Line) {
             const auto past = [&](std::size_t joint, const Vec2& lean) {
                 const double by = -strand.leastAlong(lean);
@@ -824,6 +952,8 @@ private:
 
     /// How far off, of the tolerance, is no way off.
     static constexpr double kStraight = 0.1;
+    /// How near to its spline what goes along one is, of the tolerance.
+    static constexpr double kFitted = 0.05;
 
     const Route& m_route;
     const Strands& m_strands;
@@ -834,10 +964,13 @@ private:
     /// How much farther along each leg the plane is where it starts, and where it ends, for each
     /// step to the left and up.
     std::vector<Vec2> m_in, m_out;
-    std::vector<Passage> m_passages;  ///< at each joint
+    std::vector<Passage> m_passages;                         ///< at each joint
+    std::vector<std::shared_ptr<const Winding>> m_windings;  ///< of the legs that are splines
     Body m_body{false};
-    /// The faces along a line or round an arc: they do not fold, with the arc's middle outside.
-    std::set<std::string> m_clear;
+    /// Of each leg, whether no two places of what goes along it are one: so it is of a line, of an
+    /// arc that has its middle outside, and of a spline that does not come back to itself.
+    std::vector<bool> m_isApart;
+    KnownClear m_known;
 };
 
 }  // namespace

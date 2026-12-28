@@ -47,6 +47,8 @@ public:
     int corner(const math::Vec3& at, double tolerance = 0.0);
     /// An edge from one corner to another, or round to the same one.
     int edge(const Stretch& along, int from, int to);
+    /// Where @p edge runs.
+    const Stretch& along(int edge) const { return m_edges[static_cast<std::size_t>(edge)].along; }
     /// A face on @p surface whose way out is its normal's, or the other way where @p reversed.
     int face(std::shared_ptr<const geo::Surface> surface, bool reversed, std::string name);
     void loop(int face, std::vector<Way> ways);

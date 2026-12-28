@@ -1,10 +1,12 @@
 #pragma once
 
-// The sweeps of stage 7's catalogue (S1 to S7 of
+// The sweeps of stage 7's catalogue (S1 to S8 of
 // docs/superpowers/plans/2026-12-28-exact-kernel-stage7-one-kernel.md): a path is told as one walks
 // it, and from that come both what is drawn and what the solid is, worked out here with nothing of
 // the kernel's. For the tests and the comparison with OpenCASCADE: no GoogleTest.
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +21,7 @@
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
@@ -28,21 +31,145 @@ namespace hz::swept_cases {
 
 // ---- A path as one walks it
 
+/// The integral of @p f from 0 to 1 by Gauss's rule with 8 points.
+template <typename F>
+double byGauss(const F& f) {
+    constexpr std::array<double, 4> kAt = {0.1834346424956498, 0.5255324099163290,
+                                           0.7966664774136267, 0.9602898564975363};
+    constexpr std::array<double, 4> kCounts = {0.3626837833783620, 0.3137066458778873,
+                                               0.2223810344533745, 0.1012285362903763};
+    double sum = 0.0;
+    for (std::size_t k = 0; k < kAt.size(); ++k) {
+        sum += 0.5 * kCounts[k] * (f(0.5 - 0.5 * kAt[k]) + f(0.5 + 0.5 * kAt[k]));
+    }
+    return sum;
+}
+
+/// What a spline of these control points draws, uniform and cubic, moved to start at the origin and
+/// to head along x there. A closed one goes on from its last points to its first.
+class Wave {
+public:
+    explicit Wave(std::vector<Vec2> points, bool isClosed = false)
+        : m_points(std::move(points)), m_isClosed(isClosed) {
+        const Vec2 start = at(0.0), ahead = way(0.0) / way(0.0).length();
+        for (Vec2& point : m_points) {
+            const Vec2 by = point - start;
+            point = {ahead.dot(by), ahead.cross(by)};
+        }
+        constexpr int kParts = 16;
+        const int parts = kParts * static_cast<int>(spans());
+        for (int i = 0; i < parts; ++i) {
+            const double from = static_cast<double>(i) / parts, to = (i + 1.0) / parts;
+            const Vec2 a = way(from), b = way(to);
+            m_turn += std::atan2(a.cross(b), a.dot(b));
+            m_length += lengthOf(from, to, 0.0);
+        }
+    }
+
+    const std::vector<Vec2>& points() const { return m_points; }
+    bool isClosed() const { return m_isClosed; }
+    Wave times(double by) const {
+        std::vector<Vec2> points = m_points;
+        for (Vec2& point : points) point = point * by;
+        return Wave(std::move(points), m_isClosed);
+    }
+
+    /// From 0 to 1: where it is, and that by derivatives.
+    Vec2 at(double t) const {
+        return sum(t, [](double u) -> std::array<double, 4> {
+            const double v = 1.0 - u;
+            return {v * v * v / 6, (3 * u * u * u - 6 * u * u + 4) / 6,
+                    (3 * v * v * v - 6 * v * v + 4) / 6, u * u * u / 6};
+        });
+    }
+    Vec2 way(double t) const {
+        return sum(t,
+                   [](double u) -> std::array<double, 4> {
+                       const double v = 1.0 - u;
+                       return {-v * v / 2, (3 * u * u - 4 * u) / 2, (4 * v - 3 * v * v) / 2,
+                               u * u / 2};
+                   }) *
+               count();
+    }
+    Vec2 bends(double t) const {
+        return sum(t,
+                   [](double u) -> std::array<double, 4> {
+                       return {1 - u, 3 * u - 2, 1 - 3 * u, u};
+                   }) *
+               (count() * count());
+    }
+
+    /// What is @p left of it there, and how that goes.
+    std::array<Vec2, 2> beside(double t, double left) const {
+        const Vec2 d = way(t), ahead = d / d.length();
+        return {at(t) + Vec2(-ahead.y, ahead.x) * left, d - ahead * (left * turning(t))};
+    }
+
+    double turn() const { return m_turn; }
+    double length() const { return m_length; }
+    /// How long what is @p left of it is between two places.
+    double lengthOf(double from, double to, double left) const {
+        double sum = 0.0;
+        for (double at = from; at < to;) {
+            const double knot = (std::floor(at * count() + 1e-9) + 1.0) / count();
+            const double next = std::min(to, knot);
+            sum += (next - at) * byGauss([&](double u) {
+                       const double t = at + (next - at) * u;
+                       return way(t).length() - left * turning(t);
+                   });
+            at = next;
+        }
+        return sum;
+    }
+
+private:
+    std::vector<Vec2> m_points;
+    bool m_isClosed = false;
+    double m_turn = 0.0, m_length = 0.0;
+
+    std::size_t spans() const { return m_isClosed ? m_points.size() : m_points.size() - 3; }
+    double count() const { return static_cast<double>(spans()); }
+    double turning(double t) const {
+        const Vec2 d = way(t);
+        return d.cross(bends(t)) / d.dot(d);
+    }
+    template <typename F>
+    Vec2 sum(double t, const F& counts) const {
+        const auto span =
+            static_cast<std::size_t>(std::clamp(std::floor(t * count()), 0.0, count() - 1.0));
+        const std::array<double, 4> each = counts(t * count() - static_cast<double>(span));
+        Vec2 all;
+        for (std::size_t i = 0; i < 4; ++i) {
+            all = all + m_points[(span + i) % m_points.size()] * each[i];
+        }
+        return all;
+    }
+};
+
 /// Straight on for @c length, round a bend of @c radius by @c turn, or on the spot by @c turn;
-/// a turn is to the left above 0.
+/// a turn is to the left above 0. Or along a spline, which turns by @c turn in all.
 struct Step {
     double length = 0.0, radius = 0.0, turn = 0.0;
+    std::shared_ptr<const Wave> wave;
 
-    bool isSpot() const { return length == 0.0 && radius == 0.0; }
+    bool isSpot() const { return length == 0.0 && radius == 0.0 && !wave; }
+    Step times(double by) const {
+        return {length * by, radius * by, turn,
+                wave ? std::make_shared<const Wave>(wave->times(by)) : nullptr};
+    }
 };
 inline Step go(double length) {
-    return {length, 0.0, 0.0};
+    return {length, 0.0, 0.0, nullptr};
 }
 inline Step bend(double radius, double turn) {
-    return {0.0, radius, turn};
+    return {0.0, radius, turn, nullptr};
 }
 inline Step corner(double turn) {
-    return {0.0, 0.0, turn};
+    return {0.0, 0.0, turn, nullptr};
+}
+inline Step wave(std::vector<Vec2> points, bool isClosed = false) {
+    const auto drawn = std::make_shared<const Wave>(std::move(points), isClosed);
+    return {0.0, 0.0, drawn->turn(), drawn};
 }
 
 struct Walk {
@@ -61,6 +188,12 @@ struct Walk {
         Vec2 left() const { return {-std::sin(heading), std::cos(heading)}; }
     };
     static Pose after(Pose pose, const Step& step, double part = 1.0) {
+        if (step.wave) {
+            const Vec2 by = step.wave->at(part), way = step.wave->way(part);
+            pose.at = pose.at + pose.way() * by.x + pose.left() * by.y;
+            pose.heading += std::atan2(way.y, way.x);
+            return pose;
+        }
         pose.at = pose.at + pose.way() * (step.length * part);
         if (step.radius > 0.0) {
             const double side = step.turn > 0.0 ? 1.0 : -1.0;
@@ -87,7 +220,14 @@ struct Walk {
         Pose pose = start();
         for (const Step& step : steps) {
             const Pose next = after(pose, step);
-            if (step.length > 0.0) {
+            if (step.wave) {
+                std::vector<Vec2> points;
+                for (const Vec2& p : step.wave->points()) {
+                    points.push_back(pose.at + pose.way() * p.x + pose.left() * p.y);
+                }
+                all.push_back(
+                    std::make_shared<draft::DraftSpline>(std::move(points), step.wave->isClosed()));
+            } else if (step.length > 0.0) {
                 all.push_back(std::make_shared<draft::DraftLine>(pose.at, next.at));
             } else if (step.radius > 0.0) {
                 const double side = step.turn > 0.0 ? 1.0 : -1.0;
@@ -114,6 +254,10 @@ struct Walk {
         for (std::size_t i = 0; i < steps.size(); ++i) {
             const Step& step = steps[i];
             const double side = step.turn > 0.0 ? 1.0 : -1.0;
+            if (step.wave) {
+                sum += step.wave->length() - p.x * step.turn;
+                continue;
+            }
             if (!step.isSpot()) {
                 sum += step.length + (step.radius - side * p.x) * std::abs(step.turn);
                 continue;
@@ -124,28 +268,42 @@ struct Walk {
             sum -= mitre > 0.0 ? lostTo(before, step.turn, after, p.x) : 2.0 * mitre;
         }
         if (isClosed) return sum;
-        return sum - lost(steps.front(), lean, p) - lost(steps.back(), lean * -1.0, p);
+        return sum - lost(steps.front(), false, lean, p) - lost(steps.back(), true, lean * -1.0, p);
     }
 
 private:
+    /// Where what is @p b left of @p step is, @p by from one end of it, and how that goes: ahead
+    /// of that end, or back from it where @p isBack, and to the left there. That is as long as it
+    /// is itself, or of a spline a part of it.
+    static std::array<Vec2, 2> along(const Step& step, bool isBack, double b, double by) {
+        if (step.wave) {
+            const auto [at, goes] = step.wave->beside(isBack ? 1.0 - by : by, b);
+            if (!isBack) return {at, goes};
+            const Vec2 end = step.wave->way(1.0), ahead = end / end.length();
+            const Vec2 off = at - step.wave->at(1.0);
+            return {Vec2(-ahead.dot(off), ahead.cross(off)),
+                    Vec2(ahead.dot(goes), -ahead.cross(goes))};
+        }
+        if (step.radius == 0.0) return {Vec2(by, b), Vec2(1, 0)};
+        const double side = step.turn > 0.0 ? 1.0 : -1.0, r = step.radius - side * b;
+        return {Vec2(r * std::sin(by / r), b + side * r * (1 - std::cos(by / r))),
+                Vec2(std::cos(by / r), side * std::sin(by / r))};
+    }
+    static double lengthOf(const Step& step, bool isBack, double b, double by) {
+        if (!step.wave) return by;
+        return isBack ? step.wave->lengthOf(1.0 - by, 1.0, b) : step.wave->lengthOf(0.0, by, b);
+    }
+
     /// How far a place @p left of a corner of @p turn, on the inside of it, is from there along
     /// both steps beside it, in all, where its ways along them cross.
     static double lostTo(const Step& before, double turn, const Step& after, double left) {
-        // Along each step from the corner, by an angle or a length: where that is, and how it goes.
-        const auto along = [](const Step& step, double b, double by) {
-            if (step.radius == 0.0) return std::array<Vec2, 2>{Vec2(by, b), Vec2(1, 0)};
-            const double side = step.turn > 0.0 ? 1.0 : -1.0, r = step.radius - side * b;
-            return std::array<Vec2, 2>{
-                Vec2(r * std::sin(by / r), b + side * r * (1 - std::cos(by / r))),
-                Vec2(std::cos(by / r), side * std::sin(by / r))};
-        };
         const Vec2 ahead(std::cos(turn), std::sin(turn)), aside(-std::sin(turn), std::cos(turn));
         double one = 0.0, other = 0.0;
         constexpr int kSteps = 8;
         for (int i = 1; i <= kSteps; ++i) {
             const double b = left * i / kSteps;
             for (int k = 0; k < 20; ++k) {
-                const auto a = along(before, b, one), c = along(after, b, other);
+                const auto a = along(before, true, b, one), c = along(after, false, b, other);
                 const Vec2 off = Vec2(-a[0].x, a[0].y) - ahead * c[0].x - aside * c[0].y;
                 const Vec2 goA(-a[1].x, a[1].y), goC = (ahead * c[1].x + aside * c[1].y) * -1.0;
                 const double area = goA.cross(goC);
@@ -155,23 +313,22 @@ private:
                 if (std::abs(byOne) + std::abs(byOther) < 1e-15 * (std::abs(b) + 1e-300)) break;
             }
         }
-        return one + other;
+        return lengthOf(before, true, left, one) + lengthOf(after, false, left, other);
     }
     /// How much of its way along @p step a place @p p of the profile loses to a plane that is
-    /// @p lean . p into it at one end: on an arc, where its own way comes through that.
-    static double lost(const Step& step, const Vec2& lean, const Vec2& p) {
+    /// @p lean . p into it at one end: on a curve, where its own way comes through that.
+    static double lost(const Step& step, bool isBack, const Vec2& lean, const Vec2& p) {
         const double straight = lean.dot(p);
-        if (step.radius == 0.0 || straight <= 0.0) return straight;
-        const double side = step.turn > 0.0 ? 1.0 : -1.0, r = step.radius - side * p.x;
-        double angle = 0.0;
+        if ((step.radius == 0.0 && !step.wave) || straight <= 0.0) return straight;
+        double at = 0.0;
         for (int i = 0; i < 50; ++i) {
-            const double off =
-                r * std::sin(angle) - straight - lean.x * side * r * (1 - std::cos(angle));
-            const double by = off / (r * std::cos(angle) - lean.x * side * r * std::sin(angle));
-            angle -= by;
+            const auto [place, goes] = along(step, isBack, p.x, at);
+            const double by =
+                (place.x - lean.x * place.y - lean.y * p.y) / (goes.x - lean.x * goes.y);
+            at -= by;
             if (std::abs(by) < 1e-16) break;
         }
-        return r * angle;
+        return lengthOf(step, isBack, p.x, at);
     }
 };
 
@@ -181,20 +338,6 @@ private:
 struct SweptSizes {
     double volume = 0.0, sides = 0.0, end = 0.0;
 };
-
-/// The integral of @p f from 0 to 1 by Gauss's rule with 8 points.
-template <typename F>
-double byGauss(const F& f) {
-    constexpr std::array<double, 4> kAt = {0.1834346424956498, 0.5255324099163290,
-                                           0.7966664774136267, 0.9602898564975363};
-    constexpr std::array<double, 4> kCounts = {0.3626837833783620, 0.3137066458778873,
-                                               0.2223810344533745, 0.1012285362903763};
-    double sum = 0.0;
-    for (std::size_t k = 0; k < kAt.size(); ++k) {
-        sum += 0.5 * kCounts[k] * (f(0.5 - 0.5 * kAt[k]) + f(0.5 + 0.5 * kAt[k]));
-    }
-    return sum;
-}
 
 /// The integral of @p f between each two of @p places, which it is smooth between.
 template <typename F>
@@ -376,10 +519,7 @@ inline std::vector<SweepCase> directSweeps(double size = 1.0) {
     const auto pill = rounded(6 * s, 4 * s, 1 * s);
     const auto add = [&](std::string name, std::vector<Entities> outlines, Walk walk, Faces faces,
                          bool isHoled = false, draft::SketchPlane plane = across()) {
-        for (Step& step : walk.steps) {
-            step.length *= s;
-            step.radius *= s;
-        }
+        for (Step& step : walk.steps) step = step.times(s);
         walk.from = walk.from * s;
         cases.push_back(
             {std::move(name), std::move(outlines), isHoled, plane, std::move(walk), faces});
@@ -489,10 +629,7 @@ inline std::vector<SweepCase> bentSweeps(double size = 1.0) {
     };
     const auto add = [&](std::string name, std::vector<Entities> outlines, Walk walk,
                          bool isHoled = false, draft::SketchPlane plane = across()) {
-        for (Step& step : walk.steps) {
-            step.length *= s;
-            step.radius *= s;
-        }
+        for (Step& step : walk.steps) step = step.times(s);
         cases.push_back(
             {std::move(name), std::move(outlines), isHoled, plane, std::move(walk), {}});
     };
@@ -522,6 +659,63 @@ inline std::vector<SweepCase> bentSweeps(double size = 1.0) {
         onFloor({go(15), corner(quarter), bend(15, kPi), corner(quarter), go(15)}, true));
     add("a rod round a D", {disc(2)},
         onFloor({go(15), corner(quarter), bend(15, kPi), corner(quarter), go(15)}, true));
+    return cases;
+}
+
+/// Sweeps along splines (S8), open and closed, alone and beside lines and arcs, which they run on
+/// from smoothly or meet at an angle. The flat faces are told apart where all runs on smoothly.
+inline std::vector<SweepCase> splineSweeps(double size = 1.0) {
+    std::vector<SweepCase> cases;
+    const double s = size;
+    const auto box = [s](double w, double h, Vec2 middle = {0, 0}, std::uint64_t id = 1) {
+        std::vector<Vec2> corners{
+            {-w / 2, -h / 2}, {w / 2, -h / 2}, {w / 2, h / 2}, {-w / 2, h / 2}};
+        for (Vec2& corner : corners) corner = (corner + middle) * s;
+        return outline(corners, id);
+    };
+    const auto disc = [s](double radius, Vec2 middle = {0, 0}, std::uint64_t id = 1) {
+        return circle(middle * s, radius * s, id);
+    };
+    const auto pill = rounded(6 * s, 4 * s, 1 * s);
+    const auto add = [&](std::string name, std::vector<Entities> outlines, Walk walk,
+                         Faces faces = {}, bool isHoled = false,
+                         draft::SketchPlane plane = across()) {
+        for (Step& step : walk.steps) step = step.times(s);
+        cases.push_back(
+            {std::move(name), std::move(outlines), isHoled, plane, std::move(walk), faces});
+    };
+    // One that bends both ways, and one that starts and ends straight.
+    const Step snake = wave({{-20, 0}, {0, 0}, {20, 5}, {40, -5}, {60, 20}, {85, 10}, {100, 30}});
+    const Step ess =
+        wave({{-10, 0}, {0, 0}, {10, 0}, {25, 0}, {40, 20}, {55, 20}, {65, 20}, {75, 20}});
+    const Step hook = wave({{-15, 0}, {0, 0}, {15, 5}, {30, 20}, {25, 40}, {10, 50}});
+    const Step loop = wave({{0, 0}, {30, 0}, {45, 25}, {30, 50}, {0, 45}, {-20, 25}}, true);
+    add("a bar along a spline", {box(6, 4)}, onFloor({snake}), {.flat = 2, .splines = 2});
+    add("a rod along a spline", {disc(3)}, onFloor({snake}), {.splines = 1});
+    add("a rounded bar along a spline", {pill}, onFloor({hook}), {.flat = 2, .splines = 6});
+    add("a pipe along a spline, beside it", {disc(3, {5, 1}), disc(2, {5, 1}, 11)},
+        onFloor({snake}), {.splines = 2}, true);
+    add("a bar from a line along a spline to a line", {box(6, 4)}, onFloor({go(20), ess, go(15)}),
+        {.flat = 6, .splines = 2});
+    add("a rod from a line along a spline to a line", {disc(3)}, onFloor({go(20), ess, go(15)}),
+        {.cylinders = 2, .splines = 1});
+    add("a rod from an arc into a spline", {disc(3)}, onFloor({bend(20, 1.0), hook}),
+        {.rings = 1, .splines = 1});
+    add("a ring along a spline", {disc(3)}, onFloor({loop}, true), {.splines = 1});
+    add("a ring along a spline, of a bar", {box(6, 4)}, onFloor({loop}, true),
+        {.flat = 2, .splines = 2});
+    add("a hollow ring along a spline", {pill, disc(1, {0, 0}, 21)}, onFloor({loop}, true),
+        {.flat = 2, .splines = 7}, true);
+    // Corners at a spline.
+    add("a bar into a spline at an angle", {box(6, 4)}, onFloor({go(20), corner(0.6), hook}));
+    add("a rod into a spline at an angle", {disc(3)}, onFloor({go(20), corner(-0.6), hook}));
+    add("a rod out of a spline at an angle", {disc(3)}, onFloor({hook, corner(0.7), go(20)}));
+    add("a rounded bar from a spline to an arc", {pill},
+        onFloor({hook, corner(-0.7), bend(25, 0.9)}));
+    add("a rod from a spline to a spline", {disc(3)}, onFloor({hook, corner(-1.0), snake}));
+    // Ends that are slanted on one.
+    add("a bar cut at a slant on a spline", {box(6, 4)}, onFloor({hook}), {}, false, across(0.4));
+    add("a rod cut at a slant on a spline", {disc(3)}, onFloor({snake}), {}, false, across(-0.3));
     return cases;
 }
 
