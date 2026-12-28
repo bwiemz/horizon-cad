@@ -1,0 +1,60 @@
+#pragma once
+
+// Sweeps drawn at random, with what they are by formula (ExactSweepCases.h), and whether they run
+// into themselves by a mesh of that: nothing here is the kernel's. For the tests, and for longer
+// runs by hand.
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "ExactSweepCases.h"
+#include "ExactSweptRandom.h"
+
+namespace hz::swept_cases {
+
+/// A path of one to five lines and arcs, some of which meet at an angle, and a profile that may
+/// be beside it, or slanted to it. @p corners is how often an arc meets its neighbour so.
+inline SweepCase randomSweep(unsigned seed, double corners = 0.25) {
+    std::mt19937 random(seed);
+    const auto from = [&](double least, double most) {
+        return std::uniform_real_distribution<double>(least, most)(random);
+    };
+    const auto chance = [&](double often) { return from(0.0, 1.0) < often; };
+    const auto sign = [&] { return chance(0.5) ? 1.0 : -1.0; };
+    SweepCase one;
+    one.name = "seed " + std::to_string(seed);
+    std::vector<Step> steps;
+    const int count = 1 + static_cast<int>(from(0.0, 5.0));
+    bool wasLine = false;
+    for (int i = 0; i < count; ++i) {
+        const bool isLine = chance(0.5);
+        if (i > 0 && ((isLine && wasLine) || chance(corners))) {
+            steps.push_back(corner(sign() * from(0.05, 1.8)));
+        }
+        steps.push_back(isLine ? go(from(5, 40)) : bend(from(4, 30), sign() * from(0.2, 2.5)));
+        wasLine = isLine;
+    }
+    one.walk = onFloor(std::move(steps));
+    const Vec2 middle = chance(0.3) ? Vec2(from(-5, 5), from(-3, 3)) : Vec2(0, 0);
+    const double kind = from(0.0, 4.0);
+    if (kind < 1.0) {
+        one.outlines.push_back(circle(middle, from(0.5, 3)));
+    } else if (kind < 2.0) {
+        const double w = from(1.5, 6), h = from(1.5, 6);
+        one.outlines.push_back(rounded(w, h, from(0.1, 0.45) * std::min(w, h), 1, middle));
+    } else {
+        const int n = 3 + static_cast<int>(from(0.0, 5.0));
+        one.outlines.push_back(
+            outline(regular(n, from(1, 3.5), kind < 3.0 ? kPi / n : from(0, 6), middle)));
+    }
+    one.plane =
+        chance(0.4) ? across(from(-0.8, 0.8), chance(0.5) ? from(-0.5, 0.5) : 0.0) : across();
+    return one;
+}
+
+}  // namespace hz::swept_cases

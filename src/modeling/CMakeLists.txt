@@ -79,9 +79,15 @@ add_library(hz_modeling STATIC
     src/exactblend/Web.cpp
     src/ExactBlend.cpp
     src/ExactLoft.cpp
+    src/ExactSweep.cpp
+    src/exactswept/Clear.cpp
     src/exactswept/Path.cpp
+    src/exactswept/Meets.cpp
+    src/exactswept/Route.cpp
     src/exactswept/Sections.cpp
     src/exactswept/Sides.cpp
+    src/exactswept/Strands.cpp
+    src/exactswept/Swept.cpp
     src/exactswept/Through.cpp
     src/ExactDraft.cpp
     src/ExactReface.cpp

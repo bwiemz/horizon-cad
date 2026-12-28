@@ -40,7 +40,8 @@ public:
         : m_body(body),
           m_tolerance(tolerance),
           m_edgeHulls(body.edges.size()),
-          m_faceHulls(body.faces.size()) {}
+          m_faceHulls(body.faces.size()),
+          m_edgePlanes(body.edges.size()) {}
 
     std::string found() {
         for (std::size_t f = 0; f < m_body.faces.size(); ++f) {
@@ -69,6 +70,13 @@ private:
     const Operand& m_body;
     const math::ModelTolerance& m_tolerance;
     std::vector<std::optional<std::vector<math::Vec3>>> m_edgeHulls, m_faceHulls;
+    /// The plane that an edge bends in, by a place on it and its unit normal.
+    struct Level {
+        math::Vec3 at, normal;
+    };
+    /// Nothing where it was not asked for yet; nothing in that where the edge is straight or in no
+    /// plane.
+    std::vector<std::optional<std::optional<Level>>> m_edgePlanes;
 
     const std::vector<math::Vec3>& hullOfEdge(std::size_t e) {
         auto& hull = m_edgeHulls[e];
@@ -80,6 +88,48 @@ private:
         auto& hull = m_faceHulls[f];
         if (!hull) hull = hullOf(m_body.faces[f], m_body);
         return *hull;
+    }
+
+    const std::optional<Level>& planeOfEdge(std::size_t e) {
+        auto& plane = m_edgePlanes[e];
+        if (plane) return *plane;
+        plane.emplace();
+        const std::vector<math::Vec3>& hull = hullOfEdge(e);
+        if (hull.size() < 3) return *plane;
+        const auto farthest = [&](const auto& off) {
+            return *std::max_element(hull.begin(), hull.end(),
+                                     [&](const auto& p, const auto& q) { return off(p) < off(q); });
+        };
+        const math::Vec3 at = hull.front();
+        const math::Vec3 to = farthest([&](const math::Vec3& p) { return p.distanceTo(at); }) - at;
+        const auto across = [&](const math::Vec3& p) { return to.cross(p - at); };
+        const math::Vec3 normal =
+            across(farthest([&](const math::Vec3& p) { return across(p).length(); }));
+        // As good as straight, it would tell nothing of which way it bends.
+        if (!(normal.length() > 1e-3 * to.dot(to))) return *plane;
+        const Level level{at, normal / normal.length()};
+        if (std::all_of(hull.begin(), hull.end(), [&](const math::Vec3& p) {
+                return std::abs((p - at).dot(level.normal)) <= kLevel * m_tolerance.linear;
+            })) {
+            *plane = level;
+        }
+        return *plane;
+    }
+
+    /// Whether the plane that the edge @p e bends in has all of one hull on one side of it, some of
+    /// it more than @p margin off, and all of the other on the other, all of it so far off but for
+    /// what is at a place of @p shared.
+    bool isBetween(std::size_t e, const std::vector<math::Vec3>& one,
+                   const std::vector<math::Vec3>& other, const std::vector<math::Vec3>& shared,
+                   double margin) {
+        const std::optional<Level>& plane = planeOfEdge(e);
+        if (!plane) return false;
+        const auto offOne = oneSideOf(plane->at, plane->normal, one, {});
+        const auto offOther = oneSideOf(plane->at, plane->normal, other, shared);
+        if (!offOne || !offOther) return false;
+        const double near = kLevel * m_tolerance.linear;
+        return (offOne->min >= -near && offOther->max < -margin) ||
+               (offOne->max <= near && offOther->min > margin);
     }
 
     /// Which side of the plane through @p at across the unit @p normal the points of @p hull are
@@ -120,7 +170,7 @@ private:
     /// between them, or only in the plane that it bends in, which they are on either side of.
     bool meetAtTheirEdge(const FaceDomain& a, const FaceDomain& b,
                          const std::vector<math::Vec3>& hullA,
-                         const std::vector<math::Vec3>& hullB) const {
+                         const std::vector<math::Vec3>& hullB) {
         const topo::Edge* between = nullptr;
         for (const auto& ring : a.rings) {
             for (const topo::HalfEdge* h : ring) {
@@ -130,10 +180,12 @@ private:
             }
         }
         if (between == nullptr) return false;
-        if (const auto* bend = dynamic_cast<const geo::CircleCurve*>(between->exactCurve.get())) {
-            const geo::Frame& frame = bend->frame();
-            const auto one = oneSideOf(frame.origin, frame.z, hullA, {});
-            const auto other = oneSideOf(frame.origin, frame.z, hullB, {});
+        for (const int e : m_body.edgesOf[static_cast<std::size_t>(&a - m_body.faces.data())]) {
+            if (m_body.edges[static_cast<std::size_t>(e)].edge != between) continue;
+            const std::optional<Level>& plane = planeOfEdge(static_cast<std::size_t>(e));
+            if (!plane) break;
+            const auto one = oneSideOf(plane->at, plane->normal, hullA, {});
+            const auto other = oneSideOf(plane->at, plane->normal, hullB, {});
             if (one && other && (one->max > -one->min) != (other->max > -other->min)) return true;
         }
         return meetOnlyAt(*between, a, b, 4.0 * m_tolerance.linear);
@@ -160,8 +212,19 @@ private:
         const double margin = reachAt(*edge.edge);
         const auto off = oneSideOf(m_body.faces[f], hullOfEdge(e), shared);
         if (off && (off->min > margin || off->max < -margin)) return true;
-        return isPlaneBetween(hullOfEdge(e), hullOfFace(f), shared, margin) ||
-               areInPartsApart(edge, m_body.faces[f], shared, margin);
+        if (isPlaneBetween(hullOfEdge(e), hullOfFace(f), shared, margin)) return true;
+        // Where it comes to the middle of an edge that goes on both ways from there, only the plane
+        // that one bends in can be between them.
+        for (const int g : m_body.edgesOf[f]) {
+            const auto side = static_cast<std::size_t>(g);
+            const EdgeDomain& beside = m_body.edges[side];
+            const bool isAtCorner = beside.atLo == edge.atLo || beside.atLo == edge.atHi ||
+                                    beside.atHi == edge.atLo || beside.atHi == edge.atHi;
+            if (isAtCorner && isBetween(side, hullOfFace(f), hullOfEdge(e), shared, margin)) {
+                return true;
+            }
+        }
+        return areInPartsApart(edge, m_body.faces[f], shared, margin);
     }
 
     /// Whether the faces @p f, whose corners are @p corners, and @p g plainly do not cross within

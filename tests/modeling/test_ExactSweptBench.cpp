@@ -13,8 +13,10 @@
 #include <vector>
 
 #include "BenchTimes.h"
+#include "ExactSweepCases.h"
 #include "ExactSweptCases.h"
 #include "horizon/modeling/ExactLoft.h"
+#include "horizon/modeling/ExactSweep.h"
 
 using namespace hz::swept_cases;
 using hz::bench::expectWithin;
@@ -35,4 +37,23 @@ TEST(ExactSweptBench, DISABLED_ALoftOfUpToTwentyFaces) {
         // Each more section is another span of every side.
         if (faces <= 20) expectWithin(each.name, took, each.sections.size() > 3 ? 15 : 5);
     }
+}
+
+TEST(ExactSweptBench, DISABLED_ASweepAlongLinesAndArcs) {
+    const auto time = [](const SweepCase& each, double budget) {
+        std::size_t faces = 0;
+        const double took = milliseconds(
+            [&] {
+                const auto made =
+                    hz::model::exact::sweep(each.profile(), each.plane, each.path(), "sweep");
+                ASSERT_TRUE(made);
+                faces = made->faceCount();
+            },
+            31);
+        if (faces <= 20) expectWithin(each.name, took, budget);
+    };
+    // Two holes in one another, or round things that meet at an angle, take a closer look.
+    for (const SweepCase& each : directSweeps()) time(each, 10);
+    // The edges on the inside of a corner at a curve are fitted.
+    for (const SweepCase& each : bentSweeps()) time(each, 40);
 }

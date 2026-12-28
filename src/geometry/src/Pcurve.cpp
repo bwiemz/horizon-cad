@@ -500,7 +500,10 @@ std::optional<Form> circleOnRevolved(const Surface& s, const Frame& fr, const Ci
     const double hy = h.dot(fr.y);
     double side = 1.0;
     if (std::hypot(ra, rb) > 1e-9 * scaleRef && ra * hx + rb * hy < 0.0) side = -1.0;
-    const double u0 = wrapTwoPi(std::atan2(side * hy, side * hx));
+    // Of a plane that is a little askew to the axis, the circle's own centre tells the way better:
+    // it is where the plane goes, and not only how it leans.
+    const bool byCentre = torus != nullptr && !turned && std::hypot(ra, rb) > torus->minorRadius();
+    const double u0 = wrapTwoPi(byCentre ? std::atan2(rb, ra) : std::atan2(side * hy, side * hx));
     const Vec3 e1 = fr.x * std::cos(u0) + fr.y * std::sin(u0);
     const Vec3 p = start - fr.origin;
     const double sigma = sgn(n.dot(e1.cross(fr.z)));

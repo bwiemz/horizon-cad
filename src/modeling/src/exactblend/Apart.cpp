@@ -103,7 +103,8 @@ bool isGapBetween(const std::vector<Vec3>& a, const std::vector<Vec3>& b, double
 constexpr int kCuts = 3;
 
 /// A B-spline, or a part of one, and the points whose hull it is in.
-struct Part {
+class Part {
+public:
     std::shared_ptr<const geo::NurbsCurve> curve;
     std::shared_ptr<const geo::NurbsSurface> surface;
     std::vector<Vec3> hull;
@@ -118,7 +119,22 @@ struct Part {
         }
     }
 
-    std::vector<Part> parts() const {
+    /// Its halves, or its quarters: cut once, however often they are asked for.
+    const std::vector<Part>& parts() const {
+        if (m_parts.empty()) m_parts = cutUp();
+        return m_parts;
+    }
+
+    /// Whether @p place is one of its corners, which its control points there are.
+    bool comesTo(const Vec3& place, double margin) const {
+        return std::any_of(hull.begin(), hull.end(),
+                           [&](const Vec3& p) { return p.distanceTo(place) <= margin; });
+    }
+
+private:
+    mutable std::vector<Part> m_parts;
+
+    std::vector<Part> cutUp() const {
         std::vector<Part> cut;
         if (curve) {
             const double from = curve->tMin(), to = curve->tMax(), mid = 0.5 * (from + to);
@@ -136,12 +152,6 @@ struct Part {
         }
         return cut;
     }
-
-    /// Whether @p place is one of its corners, which its control points there are.
-    bool comesTo(const Vec3& place, double margin) const {
-        return std::any_of(hull.begin(), hull.end(),
-                           [&](const Vec3& p) { return p.distanceTo(place) <= margin; });
-    }
 };
 
 bool arePartsApart(const Part& a, const Part& b, const std::vector<Vec3>& shared, double margin,
@@ -153,9 +163,8 @@ bool arePartsApart(const Part& a, const Part& b, const std::vector<Vec3>& shared
     }
     if (isPlaneBetween(a.hull, b.hull, here, margin)) return true;
     if (cuts == 0) return false;
-    const std::vector<Part> ofB = b.parts();
     for (const Part& one : a.parts()) {
-        for (const Part& other : ofB) {
+        for (const Part& other : b.parts()) {
             if (!arePartsApart(one, other, here, margin, cuts - 1)) return false;
         }
     }
@@ -169,6 +178,17 @@ Part partOf(const FaceDomain& face) {
 
 bool isFlat(const FaceDomain& face) {
     return face.face->exactSurface->kind() == geo::SurfaceKind::Plane;
+}
+
+/// Whether the surface of @p face is made of straight lines side by side, none of which ends within
+/// it: the face is then in the hull of its edges, since each of the lines goes from one to another.
+bool isOfLines(const FaceDomain& face) {
+    const geo::Surface& on = *face.face->exactSurface;
+    if (on.kind() == geo::SurfaceKind::Cylinder) return true;
+    const auto* spline = dynamic_cast<const geo::NurbsSurface*>(&on);
+    if (spline == nullptr) return false;
+    const auto& points = spline->controlPoints();
+    return points.size() == 2 || points.front().size() == 2;
 }
 
 }  // namespace
@@ -185,10 +205,14 @@ std::vector<Vec3> hullOf(const EdgeDomain& edge) {
 }
 
 std::vector<Vec3> hullOf(const FaceDomain& face, const Operand& body) {
-    if (!isFlat(face)) return partOf(face).hull;
+    const bool isWithinEdges = isFlat(face) || isOfLines(face);
+    if (!isWithinEdges) return partOf(face).hull;
     std::vector<Vec3> points;
     for (const int edge : body.edgesOf[static_cast<std::size_t>(&face - body.faces.data())]) {
-        const std::vector<Vec3> of = hullOf(body.edges[static_cast<std::size_t>(edge)]);
+        const EdgeDomain& side = body.edges[static_cast<std::size_t>(edge)];
+        // One that is off the surface tells of a bent face only to within that.
+        if (!isFlat(face) && side.edge->tolerance > 0.0) return partOf(face).hull;
+        const std::vector<Vec3> of = hullOf(side);
         if (of.empty()) return {};
         points.insert(points.end(), of.begin(), of.end());
     }

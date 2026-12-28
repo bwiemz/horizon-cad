@@ -33,14 +33,18 @@ public:
             for (std::size_t j = 0; j < net.m_columns; ++j) {
                 net.m_points[i * net.m_columns + j] = points[i][j];
                 net.m_weights[i * net.m_columns + j] = part->weights()[i][j];
+                const Vec3& p = points[i][j];
+                net.m_least = std::max({net.m_least, std::abs(p.x), std::abs(p.y), std::abs(p.z)});
             }
         }
+        net.m_least *= 1e-14;
         return net;
     }
 
     /// The same with its columns as rows.
     Net turned() const {
         Net net(m_columns, m_rows);
+        net.m_least = m_least;
         for (std::size_t i = 0; i < m_rows; ++i) {
             for (std::size_t j = 0; j < m_columns; ++j) {
                 net.m_points[j * m_rows + i] = at(i, j);
@@ -53,6 +57,7 @@ public:
     /// The same with its last row first.
     Net reversed() const {
         Net net(m_rows, m_columns);
+        net.m_least = m_least;
         for (std::size_t i = 0; i < m_rows; ++i) {
             for (std::size_t j = 0; j < m_columns; ++j) {
                 net.m_points[i * m_columns + j] = at(m_rows - 1 - i, j);
@@ -108,13 +113,16 @@ private:
     std::size_t m_rows, m_columns;
     std::vector<Vec3> m_points;
     std::vector<double> m_weights;
+    /// A step that is no longer than this is none, but what rounding made of points that are one:
+    /// they are where a cell's side is beside a knot, and what is between the two has no length.
+    double m_least = 0.0;
 
     const Vec3& at(std::size_t i, std::size_t j) const { return m_points[i * m_columns + j]; }
     double weightAt(std::size_t i, std::size_t j) const { return m_weights[i * m_columns + j]; }
 
-    static void add(const Vec3& by, std::vector<Vec3>& ways) {
+    void add(const Vec3& by, std::vector<Vec3>& ways) const {
         const double length = by.length();
-        if (length > 0.0) ways.push_back(by / length);
+        if (length > m_least) ways.push_back(by / length);
     }
 };
 

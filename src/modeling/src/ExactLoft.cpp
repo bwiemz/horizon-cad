@@ -12,22 +12,18 @@
 
 #include "ExactProfile.h"
 #include "exactblend/Body.h"
-#include "exactblend/Crossing.h"
-#include "exactblend/Folds.h"
-#include "exactboolean/Operand.h"
 #include "exactboolean/Places.h"
 #include "exactboolean/Work.h"
+#include "exactswept/Clear.h"
 #include "exactswept/Sections.h"
 #include "exactswept/Sides.h"
 #include "exactswept/Through.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
-#include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
-#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/ProfileValidator.h"
 
 namespace hz::model::exact {
@@ -264,9 +260,6 @@ struct Column {
     std::vector<double> from, to;
 };
 
-/// Why there is no loft where that is because it runs into itself.
-struct RunsIntoItself : Refusal {};
-
 /// The loft being put together.
 class Build {
 public:
@@ -312,35 +305,16 @@ public:
 private:
     /// The solid, sound and clear of itself.
     std::unique_ptr<topo::Solid> made() const {
-        std::string problem, crossed;
-        auto solid = m_body.made(m_tolerance, problem, &crossed);
-        if (!crossed.empty()) runsIntoItself(crossed, crossed + " crosses itself");
-        if (!solid) {
-            throw Refusal{"the sections could not be joined into a closed shape: " + problem};
-        }
-        for (const topo::Face& face : solid->faces()) {
-            const auto* spline = dynamic_cast<const geo::NurbsSurface*>(face.exactSurface.get());
-            if (spline != nullptr && !isClearOfItself(*spline, 4.0 * m_tolerance.linear)) {
-                runsIntoItself(face.topoId.tag(),
-                               face.topoId.tag() + " folds over or crosses itself");
+        try {
+            return clearOfItself(m_body, m_tolerance);
+        } catch (const RunsIntoItself& it) {
+            std::string where;
+            if (const auto level = m_levels.find(it.face); level != m_levels.end()) {
+                where =
+                    " between " + numbered(level->second) + " and " + numbered(level->second + 1);
             }
+            throw RunsIntoItself{{"the loft runs into itself" + where + ": " + it.why}, it.face};
         }
-        const Operand laid = prepare(*solid, m_tolerance);
-        if (!laid.problem.empty()) throw Refusal{laid.problem};
-        if (const std::string both = crossingIn(laid, m_tolerance); !both.empty()) {
-            runsIntoItself({}, both + " cross");
-        }
-        nameEdgesLogically(*solid);
-        return solid;
-    }
-
-    /// Refuses the loft for @p how, on the face @p face where that is of one alone.
-    [[noreturn]] void runsIntoItself(const std::string& face, const std::string& how) const {
-        std::string where;
-        if (const auto level = m_levels.find(face); level != m_levels.end()) {
-            where = " between " + numbered(level->second) + " and " + numbered(level->second + 1);
-        }
-        throw RunsIntoItself{{"the loft runs into itself" + where + ": " + how}};
     }
 
     /// A corner or an edge of the body by where it is on its section.

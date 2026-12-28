@@ -138,10 +138,18 @@ std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance, s
                 const Stretch run = way.forward ? along : along.back();
                 std::optional<geo::Pcurve> own;
                 if (run.of != nullptr) own = ownCourse(*given.surface, *run.of, run.from, run.to);
-                geo::Pcurve course =
-                    own ? *std::move(own)
-                        : courseOn(*given.surface, *run.curve, run.from, run.to, tolerance,
-                                   2.0 * reachOf(tolerance, along.tolerance));
+                // One that is on the surface is laid out as it runs. Only where it is not does the
+                // form nearest to it do, which may be off to the side.
+                geo::Pcurve course;
+                if (own) {
+                    course = *std::move(own);
+                } else {
+                    for (const double most : {0.0, 2.0}) {
+                        course = courseOn(*given.surface, *run.curve, run.from, run.to, tolerance,
+                                          most * reachOf(tolerance, along.tolerance));
+                        if (course.problem.empty()) break;
+                    }
+                }
                 if (!course.problem.empty()) {
                     problem =
                         "an edge of it could not be laid on " + given.name + ": " + course.problem;

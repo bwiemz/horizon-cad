@@ -110,7 +110,7 @@ This stage is bounded by a list of cases, each with a test. What is not in it is
 | S1 | along a line | as an extrusion's | 5 |
 | S2 | lines that meet at a corner | the same, mitred | 5 |
 | S3 | arcs that run on smoothly | as a revolve's: ring, cylinder, cone or plane | 5 |
-| S4 | an arc or a spline that meets its neighbour at an angle | each goes on straight past the corner, and both end at the mitre's plane | 5 |
+| S4 | an arc or a spline that meets its neighbour at an angle | outside the corner each goes on straight to the mitre's plane; inside it each place stops where its two ways cross | 5 |
 | S5 | a profile that is not square to the path | the same, cut at the profile's own plane | 5 |
 | S6 | a profile with holes, or of several outlines | the same | 5 |
 | S7 | a closed path: a frame, a gasket | the same, with no ends | 5 |
@@ -246,11 +246,11 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 ### Task 5: Sweeps along lines and arcs
 
-- [ ] Failing tests: S1 to S7.
-- [ ] Each stretch's section is the profile as seen along the path. A line's side is an extrusion's face, an arc's a revolve's; a mitre cuts them at the plane that halves the corner. All in one body, each edge made once.
-- [ ] S4 and S5 through `exact::combine`: the piece is made longer, cut at the plane, and joined. Where an arc curves away from its straight neighbour inside the corner a narrow step is left there, and a test pins its size.
-- [ ] Refuse a turn too tight for the profile, with the radius that would do.
-- [ ] Commit: `feat(modeling): exact sweeps along lines and arcs`.
+- [x] Failing tests: S1 to S7.
+- [x] Each stretch's section is the profile as seen along the path. A line's side is an extrusion's face, an arc's a revolve's; a mitre cuts them at the plane that halves the corner. All in one body, each edge made once.
+- [x] S4 and S5 in the same body: tails that go on straight outside the corner, and inside it the curve that the two ways of each place cross in (ruling 5).
+- [x] Refuse a turn too tight for the profile, with its radius and how far the profile reaches.
+- [x] Commit: `feat(modeling): exact sweeps along lines and arcs`.
 
 ### Task 6: Sweeps along splines
 
@@ -396,4 +396,6 @@ The first four change what a user sees, or what an old file means. The owner agr
 1. **What a corner goes with** (Task 2). Dividing the sparser section at the places nearest the other's corners joined a rectangle's corner to one end of the arc that rounds the other's, or twisted the loft by a corner where arcs counted eightfold. Now only corners count, seen along the loft; and a corner that several of the other's are all nearest to goes with their middle, so a rectangle's corner goes with the middle of the arc.
 2. **An arc in a smooth loft** (Task 3). An arc of more than a quarter turn is several parabolas end to end. Through sections whose arcs do not turn alike these have a crease up the middle of the side, though each section is right. Such a side takes each arc in one piece, of degree 5.
 3. **Whether a body runs into itself** (Tasks 2 and 3). The shells' check looked for a crossing of every two faces that are near one another, which took most of a second for a loft's. It now first looks for a plane between them, or between their parts, and only what has none is intersected. A B-spline side is checked against itself too: it may fold over without meeting any other face. Of 2,000 random lofts, each that was made has the volume of an independent formula, and each that was refused crosses itself: 156 out of 163 where a mesh of it shows that, and the rest within a hundredth of an edge that two sides share, where they change places.
-4. **Budgets.** A loft of up to 20 faces takes 0.2 to 4 ms through three sections. Through more, each a span of every side, it takes up to 10 ms: 15 ms is allowed.
+4. **Budgets.** A loft of up to 20 faces takes 0.2 to 4 ms through three sections. Through more, each a span of every side, it takes up to 10 ms: 15 ms is allowed. A sweep along lines and arcs takes 0.1 to 8 ms, and one with a fitted edge at a corner 1 to 27 ms: 10 and 40 ms are allowed.
+5. **Corners at a curve** (Task 5). They were to be made longer, cut at the mitre's plane and joined by a Boolean. That leaves a step inside the corner, which runs out to nothing where the profile meets the path: one in ten random sweeps was refused for it, and three of 1,200 came out wrong. A stiff wire carried round the corner leaves no such step: each place stops where its way before the corner crosses its way after it. The two sides meet there in one edge, fitted where it is no line, and nothing is cut.
+6. **Corners that are nearly smooth** (Task 5). At an angle too small for a curve to bend away from its tangent before it reaches the mitre, each surface goes on as it is up to that plane. No edge has to bridge a gap. Checked over 2,184 corners and slanted ends of a ten-millionth to a fifth of a radian, at each of three sizes.

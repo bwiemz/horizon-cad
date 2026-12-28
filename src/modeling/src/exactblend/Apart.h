@@ -15,8 +15,8 @@ namespace hz::model::exact {
 /// Points whose hull holds @p edge; none where it has no such form.
 std::vector<math::Vec3> hullOf(const EdgeDomain& edge);
 
-/// Points whose hull holds @p face: of a flat one those of its edges, of another those of its
-/// surface over its box; none where it has no such form.
+/// Points whose hull holds @p face: of a flat one, or one made of straight lines, those of its
+/// edges, of another those of its surface over its box; none where it has no such form.
 std::vector<math::Vec3> hullOf(const FaceDomain& face, const Operand& body);
 
 /// Whether some way has every one of @p ways, unit vectors, going along it.
