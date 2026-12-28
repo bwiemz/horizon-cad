@@ -55,14 +55,16 @@ struct Step {
     /// The feature, for the part as it stands; null where it has nothing to work on (the edge to
     /// be filleted has been cut away).
     std::function<std::unique_ptr<Feature>(Document&)> make;
-    bool finishes = false;  ///< a fillet, a chamfer or a shell, of a size that may not fit
+    bool finishes = false;  ///< a fillet, a chamfer, a shell or a draft, of a size that may not fit
 };
 
-/// The faces, or the edges, of @p part's body that lie where @p where says all their corners do.
+/// The faces, or the edges, of @p part's body that lie where @p where says all their corners do,
+/// by the names a pick of them has: a face's own, not its facets'.
 inline std::vector<topo::TopologyID> facesAt(const Document& part,
                                              const std::function<bool(const Vec3&)>& where) {
     std::vector<topo::TopologyID> out;
     if (part.solid() == nullptr) return out;
+    std::set<std::string> seen;
     for (const auto& face : part.solid()->faces()) {
         const topo::HalfEdge* he = face.outerLoop->halfEdge;
         bool all = true;
@@ -70,7 +72,8 @@ inline std::vector<topo::TopologyID> facesAt(const Document& part,
             all = all && where(he->origin->point);
             he = he->next;
         } while (he != face.outerLoop->halfEdge);
-        if (all) out.push_back(face.topoId);
+        const std::string name = model::logicalFace(face.topoId.tag());
+        if (all && seen.insert(name).second) out.push_back(topo::TopologyID::fromTag(name));
     }
     return out;
 }
@@ -137,6 +140,25 @@ public:
                 const int more = whole(1, 4);
                 for (int k = 0; k < more; ++k) feature();
                 if (chance(0.4)) finish();
+            }
+        }
+        return std::move(m_steps);
+    }
+
+    /// The same part, hollowed and drafted on the way as a cast one is: shells and drafts between
+    /// its features, before its fillets and after them.
+    std::vector<Step> cast() {
+        std::vector<Step> drawn = part();
+        bool isHollow = false;
+        for (std::size_t k = 0; k < drawn.size(); ++k) {
+            const bool isLast = k + 1 == drawn.size();
+            m_steps.push_back(std::move(drawn[k]));
+            if (!chance(isLast ? 0.7 : 0.25)) continue;
+            if (!isHollow && chance(0.5)) {
+                hollow();
+                isHollow = true;
+            } else {
+                draft();
             }
         }
         return std::move(m_steps);
@@ -595,6 +617,34 @@ private:
         }
     }
 
+    void hollow() {
+        const double wall = size(0.5, 0.15 * std::min({m_width, m_depth, m_height}), 0.5);
+        const double open = chance(0.6) ? m_height : 0.0;
+        add(
+            say("shell %g, open at z = %g", wall, open),
+            [=](Document& part) -> std::unique_ptr<Feature> {
+                auto faces =
+                    facesAt(part, [=](const Vec3& p) { return std::abs(p.z - open) < 1e-9; });
+                if (faces.empty()) return nullptr;
+                return std::make_unique<doc::ShellFeature>(wall, std::move(faces));
+            },
+            true);
+    }
+
+    void draft() {
+        const double degrees = size(0.5, 8.0, 1.0);
+        const double neutral = 0.5 * whole(0, 2) * m_height;
+        const double pull = chance(0.7) ? 1.0 : -1.0;
+        add(
+            say("draft %g degrees, pulled %s, from z = %g", degrees, pull > 0.0 ? "up" : "down",
+                neutral),
+            [=](Document&) {
+                return std::make_unique<doc::DraftFeature>(Vec3(0, 0, pull), Vec3(0, 0, neutral),
+                                                           degrees * math::kPi / 180.0);
+            },
+            true);
+    }
+
     struct Rim {
         Vec3 at;
         double radius = 0.0;
@@ -612,6 +662,10 @@ private:
 /// The features of the part of @p seed.
 inline std::vector<Step> partOf(unsigned seed) {
     return Maker(seed).part();
+}
+/// The same with shells and drafts between them.
+inline std::vector<Step> castPartOf(unsigned seed) {
+    return Maker(seed).cast();
 }
 
 }  // namespace hz::random_parts

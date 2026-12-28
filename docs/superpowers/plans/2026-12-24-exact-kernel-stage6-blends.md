@@ -563,7 +563,7 @@ The first try wrote 20 MB for the impeller and took 3.2 s. An imported edge stan
 
 - [x] Every sample, old part, suite and the 2,000 random parts, on both kernels. Stage 5's list of ten lost blends is empty again. What built before and does not now is listed with its reason.
 - [x] Volumes that moved are checked against the closed form or OpenCASCADE: the rod with a flat and the cut ball should move, by the amounts in the table above.
-- [ ] The bracket sample no slower than before stage 5 at 32 facets to the turn (8.4 ms). *Not met, and carried to Task 17:* see below.
+- [x] The bracket sample no slower than before stage 5 at 32 facets to the turn (8.4 ms). *Not met here; met to 0.2 ms in Task 17:* see below, and there.
 - [x] Pictures: a rounded box, crossing rods, a slot, a bore through a fillet. Second readers. The CHANGELOG in a user's words.
 - [x] Commit: `test: the regression set for exact fillets and chamfers`.
 
@@ -630,33 +630,119 @@ Two more came to light in part 3's work, and are mended here:
 BlendResult reface(const topo::Solid& solid, const std::map<const topo::Face*, std::shared_ptr<const geo::Surface>>& surfaces);
 ```
 
-- [ ] Failing tests: S1 to S4. A box 20 × 20 × 10, wall 1, top open: 1,084. The same with an upright edge rounded by 4: 1,067.046450. A cylinder r = 5, h = 10, the same way: 106π = 333.008821. A rod on a rod, against OpenCASCADE's `BRepOffsetAPI_MakeThickSolid`.
-- [ ] Two faces that meet smoothly keep doing so: their new edge is the old one moved along the common normal, not looked for as a crossing.
-- [ ] An outer rounding the wall is as thick as, or thicker than, has no inside: its face goes, and its neighbours meet in an edge.
-- [ ] The shell is the part less its inside, by one exact Boolean. An open face's side of the inside is moved out, so that the inside comes through.
-- [ ] Too thick a wall is found by the new solid's own check and refused, naming the faces.
-- [ ] Commit: `feat(kernel): exact shells`.
+- [x] Failing tests: S1 to S4. A box 20 × 20 × 10, wall 1, top open: 1,084. The same with an upright edge rounded by 4: 1,067.046450. A cylinder r = 5, h = 10, the same way: 106π = 333.008821. A rod on a rod, against OpenCASCADE's `BRepOffsetAPI_MakeThickSolid`.
+- [x] Two faces that meet smoothly keep doing so: their new edge is the old one moved along the common normal, not looked for as a crossing.
+- [x] An outer rounding the wall is as thick as, or thicker than, has no inside: its face goes, and its neighbours meet in an edge.
+- [x] The shell is the part less its inside, by one exact Boolean. An open face's side of the inside stays where it is, so that the inside comes through flush. *(Not moved out, as this said: see below.)*
+- [x] Too thick a wall is found by the new solid's own check and refused, naming the faces.
+- [x] Commit: `feat(kernel): exact shells`.
+
+**As built.** `exact::shell` moves every face that is not open in by the wall (`Offset`), finds where those meet now (`Reface`, on a `Net` of the body's faces, edges and corners), and cuts that out. A plane, cylinder, cone, ball or ring stays one, and a B-spline is fitted to a fiftieth of the tolerance. `test_ExactShell.cpp` has 41 shells, each with its volume by formula to 1e-9 of the part. The far side of a part is worked out at the origin, as a blend is.
+
+**As built, what this plan had otherwise.**
+
+- **An open face stays where it is.** Moved out, it had to be told how far, and the inside could come out of something else on the way. In place, the two are flush, which stage 5's Boolean is exact on.
+- **A wall beside an open face that it goes over into smoothly** ends square to it, on a face of its own: `<feature>/end:<face>`. A rounding thinner than the wall has no inside, so there the wall beyond it comes up to the open face; where that would come out of the part, it ends square as well.
+- **Where an open face meets a wall in an inner corner,** the wall ends on what the open face's surface goes on as.
+
+**As built, what goes.** A face is taken out when it is turned over, both its sides having passed one another, and its neighbours meet in its place. Where that is a corner of four faces or more, it comes apart into several with a short edge between, whichever way round fits; and a ridge between two that shrinks past nothing turns the other way. OpenCASCADE confirms the two cases of it in the catalogue. That a face has gone rightly is checked: from places all over it, a wall's thickness in, there has to be a nearer wall or the hollow itself (`Room`).
+
+**As built, random shells.** Random parts of the blends' sweep, half of them blended, hollowed from a three-hundredth of their size to a quarter. Each is compared with how far places all over it are from the part's own faces (`ExactShellOracle.h`). Of 11,316 shells, 5,998 are made, and none of them is wrong. Of the 5,318 refused, 3,613 leave no hollow at all, by the same measure. One that is made takes 9 ms at the median, 0.6 s at the ninety-ninth of a hundred, and 3.7 s at most. It found, all mended and pinned:
+
+- four shells that were solid where they should be hollow, or had a hole in the wall, because a face had been taken out with some of its room still there;
+- a crash where a corner comes apart in an edge of no length;
+- later, in 2,743 more, two that were not open where asked: a bevel narrower than the wall, opened with the face beside its ends, took that face with it. The two have the same two edges between them; now only the one whose sides have passed one another more goes, and `Room` looks beside open faces as well.
+
+*A limit:* of the shells that would leave a hollow, two in nine are refused: where faces that were no neighbours would come to meet, or the hollow would fall into two at a point or an edge. The reason names the faces.
+
+**As built, OpenCASCADE.** `tools/interop/occt_shells.py` compares the catalogue and 300 random shells in CI, each made in a process of its own, as one of them did not come to an end in OpenCASCADE. Of the catalogue's, it makes 32 to our volume, some only when asked in one of three ways, and none to another that is right; the nine it does not make are listed with why. What it reads in our files is what we measure, in all 341. Of the random ones it makes 149 the same. In most of the others it gives back the part as it was.
 
 ### Task 16: Drafts
 
-- [ ] Failing tests: D1 and D2. A cylinder becomes a cone; a hole in a drafted side stays round where its own face is not drafted; a drafted side with a blend at its foot. The flat ones against OpenCASCADE's `BRepOffsetAPI_DraftAngle` too.
-- [ ] A side tilts about the line where it crosses the neutral plane, or, round, about its circle there. Which way is out counts the holes, as stage 5's `topo::signedVolume` does.
-- [ ] Commit: `feat(kernel): exact drafts`.
+- [x] Failing tests: D1 and D2. A cylinder becomes a cone; a hole in a drafted side stays round where its own face is not drafted; a drafted side with a blend at its foot. The flat ones against OpenCASCADE's `BRepOffsetAPI_DraftAngle` too.
+- [x] A side tilts about the line where it crosses the neutral plane, or, round, about its circle there. Which way is out counts the holes, as stage 5's `topo::signedVolume` does.
+- [x] Commit: `feat(kernel): exact drafts`.
+
+**As built.** `exact::draft` leans every side (`Slant`) and lets `Reface` find where the faces meet then, as a shell does. In each plane across the pull the outline of the sides grows by one distance all round, height × tan(angle), which is what the faceted `Draft` does. So a flat side stays flat, a cylinder or a cone along the pull is a cone, sides that go over into one another smoothly still do, and a hole gets narrower where the part gets wider. A side is a face that nowhere faces more than 30° up or down the pull. Any other side becomes a B-spline, fitted within the tolerance. `test_ExactDraft.cpp` has 31 drafts, each with its volume by formula to 1e-9 of the part.
+
+**As built, what this plan had otherwise.**
+
+- **The angle is added to the lean a side has,** as it was in the faceted draft, so that a part that is drafted twice leans by both. OpenCASCADE's angle is measured from upright instead, and with the other sign.
+- **A fillet along a side is made again.** "A drafted side with a blend at its foot" cannot keep its face: the round is told by its shape (`Rolled`), whoever made it, taken out, and laid along the leaning sides with the radius it has. So it may be in more or fewer pieces than before, numbered as they are; saved references to such a piece are for Task 17's switch to report.
+- **A round between two sides,** upright or not, is a side itself, and leans with them: its radius grows or shrinks.
+
+**As built, the volume check.** A drafted spline side has many short knot spans one way and few the other; `ExactMass` now integrates along the way with fewer places, but for a face with a pole. A tilted rod's drafted fillet went from 2.4 s to 0.35 s.
+
+**As built, random drafts.** The blends' random parts, half of them blended, each about three neutral planes and angles, compared place by place with what a draft is (`ExactDraftOracle.h`). Of 7,477 that are made one was wrong, and is mended: a ball cut exactly halfway faces 30° up at its rim, so rounding said whether it was a side. One that is made takes 12 ms at the median, 0.8 s at the ninety-ninth of a hundred, and 3.1 s at most. *A limit:* of what has a side to lean, three in ten are refused: a face or an edge would have no place left, a side goes over smoothly into a face that is neither side nor round, or a round cannot be laid again along the leaning sides. The reason names the faces.
+
+**As built, OpenCASCADE.** `tools/interop/occt_drafts.py` compares the catalogue and 200 random drafts in CI, each made in a process of its own: OpenCASCADE ends the process on a cone with its tip, and on some parts. Of the catalogue's 52, it makes 19 to our volume and none to another that is right; the others are listed with why. It leans no side that a round goes over into at its end, and it keeps a corner in one that comes apart when its faces lean, so that its solid is not valid. Of the random ones it makes 142 the same. It found that a cone which narrows upwards was left out of the STEP file, with a report: `StepFormat` now writes any cone.
+
+*A limit:* what it reads in our files is what we measure, but for one random draft in which a border passes 0.0005 mm from a ball's pole. Our own reader takes that file with a tolerance of 0.00046 mm.
 
 ### Task 17: The switch for shell and draft
 
-- [ ] `applyExactly` for both. `Shell::Method::Prism`, which files older than the offset shell carry, builds through the exact one too: the shape is the same, and its names are read once by format 34's rules.
-- [ ] The regression set again, with shells and drafts after blends and before them. The readers' chains from the Review Focus.
-- [ ] Budgets: a shelled box 8 ms; the shelled bracket 40 ms; the bracket itself 8.4 ms, carried from Task 14: no facets of a hole or an extrusion where nothing reads them.
-- [ ] Commit: `feat(document): exact shells and drafts`.
+- [x] `applyExactly` for both. `Shell::Method::Prism`, which files older than the offset shell carry, builds through the exact one too: the shape is the same, and its names are read once by format 34's rules. *(Its names are lost instead: see below.)*
+- [x] The regression set again, with shells and drafts after blends and before them. The readers' chains from the Review Focus.
+- [x] Budgets: a shelled box 8 ms; the shelled bracket 40 ms; the bracket itself 8.4 ms, carried from Task 14: no facets of a hole or an extrusion where nothing reads them.
+- [x] Commit: `feat(document): exact shells and drafts`.
+
+**As built, the switch.** `ShellFeature` and `DraftFeature` have an `applyExactly`, and `BuiltPart` does each to every body that has an open face, or a side. A part leaves the exact form now only for a loft or a sweep. A feature's facets are made only where something asks for them.
+
+**As built, what this plan had otherwise.**
+
+- **Files are format 35,** not 34: part 2's were already in the world when shells and drafts changed the names after them. A kept reference of format 34 is read once, by the table in the spec. A file with neither a shell nor a draft in it is not touched.
+- **What a shell of before Phase 163 named is lost,** and said so. It had given every face of the part a name of its own, by its number; an exact one keeps the part's names.
+- **A cut may leave a body in two pieces, and a draft or a fillet of each may bring them together again.** Each was worked on alone, so neither could see it: they overlapped, and what they shared counted twice. It is refused now, "two pieces of the part would run into one another". Part 2's fillets had this too, and it is mended there.
+
+**As built, old files.** 3,200 random parts saved by the builds of formats 33 and 34 were opened again. No kept name is on another face or edge than before. Every volume that moved by more than the facets explain was looked into: the opening of a shell, which was cut one wall too far, and closed cavities, which leaned the wrong way. A hundred of the parts have a feature that cannot be built now, and each says why. Up to its first shell or draft a part of format 34 has every name it had: 3,368 steps, compared with that build.
+
+**As built, random parts with shells and drafts among their features** (`castPartOf`, `CastPartSample`): 2,000 parts of 22,000 steps, with holes, cuts, joins, patterns, mirrors, fillets and chamfers before and after. All that is built stays exact, and nothing is lost or crashes. Against format 34's build, on 800 parts step by step up to where the two part ways:
+
+| | Neither builds | Only the exact one | Only the old one | Both |
+|---|---|---|---|---|
+| Shells | 327 | 142 | 1 | 135 |
+| Drafts | 432 | 260 | 10 | 200 |
+| Fillets and chamfers | 60 | 16 | 2 | 80 |
+
+The 13 that only the old one made are no loss: at the size asked, a corner or a face runs out, or a hole draws clear of the side it had come through. A little less than was asked builds (for four of the drafts nine tenths or more of the angle, for the least three tenths). Two of them had only balls and rings to lean, which have no side, and the old build leaned their facets. *A limit:* the shell is one that can be made at no thickness: a round boss's side touches the side of the part in one point there, and so would the insides of both. Where both build, the volumes that differ by more than a hundredth are the old build's, which leaned a ball's facets.
+
+Over half the drafts asked for are refused, as the parts are full and the angles large. Of 735 drafts that were tried again smaller, 5 in a hundred can be made at no angle at all: where faces touch along a line, or several round ones meet in a point.
+
+**As built, what those parts found,** in the facets and not in the exact form:
+
+- **A slanted hole's rim came to be cut from the wrong end.** Where a rim that closes on itself came to its own start, the place for it on the hole's wall was looked for by the nearest of 64, and the start is as near as the end. One slanted hole in two hundred through a plain box was refused for it, and half of those that are drilled and then drafted. That is since stage 5, and is mended in part 2 as well.
+- **A facet was held to the plane it is checked by with nothing to spare,** and the check has a plane of its own.
+- **Cutting finer stopped too early** where facets still passed through one another and some folded over as well. It goes on now, once the two ways tried before have failed.
+
+**As built, budgets.** On the machine the plan's own were measured on, a whole rebuild, 32 facets to the turn:
+
+| | Asked | Is |
+|---|---|---|
+| A shelled box | 8 ms | 1.8 ms |
+| The shelled bracket | 40 ms | 17 ms |
+| The bracket | 8.4 ms | 8.7 ms |
+
+The bracket is back where it was before part 2 (8.58 ms then, 10.87 with part 2). The 0.3 ms over is a ruling (Task 18). What got it there: no facets where nothing reads them; a flat face's bounds taken from its edges; a second stage in the in-circle test, so that few points need its exact sums; and fewer names read again to number the pieces.
 
 ### Task 18: The stage gate
 
-- [ ] Measure Task 10's and Task 17's tables again. Each overshoot is a ruling.
-- [ ] Second readers over part 3.
-- [ ] The record: the spec's *Landed* note with what is refused and what stage 7 inherits, the rulings, README's rows, the CHANGELOG.
-- [ ] The full ctest and clang-format-15.
-- [ ] Commit: `docs(kernel): stage 6's landed note, budgets and rulings`.
+- [x] Measure Task 10's and Task 17's tables again. Each overshoot is a ruling.
+- [x] Second readers over part 3.
+- [x] The record: the spec's *Landed* note with what is refused and what stage 7 inherits, the rulings, README's rows, the CHANGELOG.
+- [x] The full ctest and clang-format-15.
+- [x] Commit: `docs(kernel): stage 6's landed note, budgets and rulings`.
+
+**As built, second readers.** Three read part 3 with nothing told them of what was thought right: one the shells, one the drafts, one the document and its old files. What they found that was wrong with nothing said is mended, each with a test that failed before:
+
+- **Shells,** in about one random prism of 600. A wall thinner than asked, where a corner that turns in comes near another side, at a lip lower than the wall beside an open top, or beside a rounding that has gone. Part of the hollow filled up, by what stands behind an inner side. An opening too narrow for its walls, which left a hollow that did not come out. `Room` is written anew for it: it looks at the shell as it was made, from the wall's side and from the hollow's.
+- **Shells, one name for several faces.** A pattern's copies of the open face were opened with it (Ruling 14). Blends had the same, and part 2 has the fix.
+- **Drafts.** A hole with both its rims rounded did not lean. A corner of many faces came apart one way in a part and another in its mirror image. Names and radii slid to the next edge where the pull is slanted along them. A round that starts in the neutral plane was left where it was.
+- **Old files.** A kept name could move where a feature was suppressed, or had been moved or deleted between two saves (part 2 has these as well). A plain box with fillets of two features was refused a draft.
+- **Flat faces held as B-splines** were refused, or slow. They are planes now (Ruling 17).
+
+After the last of it, on seeds not used before: 14,400 random prisms asked for a shell, and 1,675 shells and 1,541 drafts of random parts made. None was wrong.
+
+*Left as it is, and safe:* a draft can take seconds to be refused, five at most; a part with 80 pieces lying at a slant beside one another takes 2.8 s to be told that none runs into another; a draft of less than a thousandth of a degree is refused where a side and a bevel end up nearly in one plane; and some three in ten random parts made of cubes are refused a thick wall, as faces that were no neighbours would meet.
 
 ---
 

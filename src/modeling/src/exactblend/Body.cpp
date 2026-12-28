@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <optional>
 #include <utility>
 
@@ -19,6 +20,40 @@ namespace {
 
 std::size_t at(int i) {
     return static_cast<std::size_t>(i);
+}
+
+/// Gives each set of faces of @p solid that is joined by edges a shell of its own: they are all in
+/// @p first. In each they are in the order they were in, which pieces that a later cut makes of
+/// them are numbered by.
+void apart(topo::Solid& solid, topo::Shell* first) {
+    const std::vector<topo::Face*> all = first->faces;
+    std::map<const topo::Face*, topo::Shell*> shellOf;
+    for (topo::Face* start : all) {
+        if (shellOf.count(start) != 0) continue;
+        topo::Shell* shell = shellOf.empty() ? first : solid.allocShell();
+        shell->solid = &solid;
+        shellOf.emplace(start, shell);
+        std::vector<const topo::Face*> found{start};
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            const auto walk = [&](const topo::Wire* wire) {
+                const topo::HalfEdge* h = wire->halfEdge;
+                do {
+                    if (shellOf.emplace(h->twin->face, shell).second) {
+                        found.push_back(h->twin->face);
+                    }
+                    h = h->next;
+                } while (h != wire->halfEdge);
+            };
+            const topo::Face* face = found[i];
+            if (face->outerLoop != nullptr) walk(face->outerLoop);
+            for (const topo::Wire* wire : face->innerLoops) walk(wire);
+        }
+    }
+    first->faces.clear();
+    for (topo::Face* face : all) {
+        face->shell = shellOf.at(face);
+        face->shell->faces.push_back(face);
+    }
 }
 
 }  // namespace
@@ -138,6 +173,7 @@ std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance,
             return nullptr;
         }
     }
+    apart(*solid, shell);
     for (topo::Face& face : solid->faces()) orderLoops(face, tolerance);
     if (std::string why = insertSeams(*solid, tolerance); !why.empty()) {
         problem = std::move(why);

@@ -15,14 +15,18 @@
 #include "UiTestSupport.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
+#include "horizon/document/Sketch.h"
 #include "horizon/document/UndoStack.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftRectangle.h"
+#include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/DxfFormat.h"
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/ui/MainWindow.h"
 #include "horizon/ui/PendingAdds.h"
 
+using hz::math::Vec3;
 using hz::test::FormAnswers;
 using hz::test::FormFiller;
 using hz::test::PartWindow;
@@ -144,22 +148,29 @@ TEST(GuiThreadFreeTest, APartOpenedIsBuiltOnAWorker) {
 
 // The model is tessellated once for each build: the scene is rebuilt for
 // more than a new model (a sketch opened and closed), and tessellated it
-// every time. (Shells, which are still made of facets: an exact part is
+// every time. (A loft, which is still made of facets: an exact part is
 // drawn with its build's own mesh, and never tessellated here.)
 TEST(GuiThreadFreeTest, TheModelIsTessellatedOnceForEachBuild) {
     PartWindow w;
-    const auto shell = [&](double thickness, const char* face) {
-        FormFiller filler(QStringLiteral("Shell"),
-                          FormAnswers()
-                              .number(QStringLiteral("thickness"), thickness)
-                              .check(QStringLiteral("faces"), {QString::fromLatin1(face)}));
-        trigger(w, "action_shell");
-        EXPECT_TRUE(filler.seen());
-    };
     box(w);
     box(w, 5.0);
     EXPECT_EQ(w.tessellations(), 0u) << "an exact part";
-    shell(1.0, "facing (0, 0, 1)");
+    for (const double up : {0.0, 10.0}) {
+        auto square = std::make_shared<hz::doc::Sketch>(
+            hz::draft::SketchPlane(Vec3(50, 0, up), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+        square->addEntity(std::make_shared<hz::draft::DraftRectangle>(
+            hz::math::Vec2(0, 0), hz::math::Vec2(6 - up / 5, 6 - up / 5)));
+        square->setName("Section");
+        w.activeDocument()->addSketch(std::move(square));
+    }
+    {
+        FormFiller filler(QStringLiteral("Loft"),
+                          FormAnswers()
+                              .check(QStringLiteral("sections"), {QStringLiteral("Section")})
+                              .combine(hz::doc::BodyOperation::NewBody));
+        trigger(w, "action_loft");
+        EXPECT_TRUE(filler.seen());
+    }
     EXPECT_EQ(w.activeDocument()->exactSolid(), nullptr);
     EXPECT_EQ(w.tessellations(), 1u);
     trigger(w, "action_sketch_xy");

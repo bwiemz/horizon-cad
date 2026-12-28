@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <random>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include "../PortableRandom.h"
+#include "horizon/math/Constants.h"
 #include "horizon/math/RobustPredicates.h"
 
 using namespace hz::math;
@@ -216,6 +218,36 @@ TEST(RobustPredicates, UlpPerturbationsOfDegenerateFloatConfigurations) {
     // in the filter and in the exact path is representable, so the sign is exact.
     EXPECT_EQ(orient3d({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0.3, 0.7, -std::ldexp(1.0, -100)}), 1);
     EXPECT_EQ(orient3d({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0.3, 0.7, std::ldexp(1.0, -100)}), -1);
+}
+
+TEST(RobustPredicates, RoundedPointsOfOneCircleKeepTheirSignInAnyOrder) {
+    // Points of a circle, each rounded: hardly ever quite on one, and nearly always too near it for
+    // the filter. Which point is asked about, and which is first, is only a matter of sign.
+    std::mt19937 rng(20);
+    const hz::test::Uniform turn(0.0, 2.0 * kPi);
+    const hz::test::Uniform place(-50.0, 50.0);
+    const hz::test::Uniform size(-3.0, 3.0);
+    int on = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const double x = place(rng);
+        const double y = place(rng);
+        const double r = std::pow(10.0, size(rng));
+        std::array<Vec2, 4> p;
+        for (Vec2& each : p) {
+            const double t = turn(rng);
+            each = {x + r * std::cos(t), y + r * std::sin(t)};
+        }
+        const auto& [a, b, c, d] = p;
+        const int sign = incircle(a, b, c, d);
+        if (sign == 0) ++on;
+        EXPECT_EQ(incircle(b, c, a, d), sign) << i;
+        EXPECT_EQ(incircle(c, a, b, d), sign) << i;
+        EXPECT_EQ(incircle(b, a, c, d), -sign) << i;
+        EXPECT_EQ(incircle(a, b, d, c), -sign) << i;
+        EXPECT_EQ(incircle(d, b, c, a), -sign) << i;
+        EXPECT_EQ(incircle(a, d, c, b), -sign) << i;
+    }
+    EXPECT_LT(on, 400);
 }
 
 TEST(RobustPredicates, Orient3dUlpWalkAroundASlantedPlane) {

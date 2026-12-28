@@ -259,16 +259,17 @@ private:
             tri(ti).alive = false;
             m_free.push_back(ti);
         }
-        std::unordered_map<int, int> by_start;
-        std::unordered_map<int, int> by_end;
+        m_startsAt.resize(m_vtri.size(), kNone);
+        m_endsAt.resize(m_vtri.size(), kNone);
         std::vector<int> made;
+        made.reserve(rim.size());
         for (const Rim& r : rim) {
             const int id = allocate();
             Tri& t = tri(id);
             t.v = {r.a, r.b, p};
             t.n = {kNone, kNone, r.outside};
-            by_start[r.a] = id;
-            by_end[r.b] = id;
+            m_startsAt[static_cast<std::size_t>(r.a)] = id;
+            m_endsAt[static_cast<std::size_t>(r.b)] = id;
             made.push_back(id);
             if (r.outside != kNone) {
                 Tri& o = tri(r.outside);
@@ -282,8 +283,8 @@ private:
         }
         for (const int id : made) {
             Tri& t = tri(id);
-            t.n[0] = by_start.at(t.v[1]);  // across (b, p)
-            t.n[1] = by_end.at(t.v[0]);    // across (p, a)
+            t.n[0] = m_startsAt[static_cast<std::size_t>(t.v[1])];  // across (b, p)
+            t.n[1] = m_endsAt[static_cast<std::size_t>(t.v[0])];    // across (p, a)
             for (const int v : t.v) {
                 m_vtri[static_cast<std::size_t>(v)] = id;
             }
@@ -703,6 +704,7 @@ private:
     std::vector<Vec2> m_pos;
     std::vector<Tri> m_tris;
     std::vector<int> m_vtri;
+    std::vector<int> m_startsAt, m_endsAt;  // fill's: the triangle on the rim's edge from, and to
     std::vector<int> m_free;
     std::vector<int> m_stamp;
     std::vector<int>* m_flipped = nullptr;  ///< while set, the triangles flips alter

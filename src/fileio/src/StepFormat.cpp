@@ -368,10 +368,12 @@ struct WrittenSurface {
 /// written as the geometry it makes (Ruling 42): a plane through its frame's origin about x × y,
 /// with its x; a surface of revolution about its frame's z with its x. A left-handed frame (a
 /// mirror image's), or a negative axial scale, then runs the surface's u (or v) the other way, and
-/// the surface written faces against it: said in `flipped`. Nullopt, with why in @p why ("its
-/// cone's half-angle is not between 0 and 90 degrees"), where its numbers make none STEP holds (a
-/// radius that is not positive, a cone's half-angle outside (0, pi/2), a scale of 0): the face goes
-/// out on its carrier, as before the exact kernel, and the write report says so.
+/// the surface written faces against it: said in `flipped`. A cone that narrows along its axis is
+/// written along that turned round, and one whose axis starts beyond its tip from the tip. Nullopt,
+/// with why in @p why ("its cone's half-angle is not between 0 and 90 degrees"), where its numbers
+/// make none STEP holds (a radius that is not positive, a cone's half-angle of 0 or of pi/2, a
+/// scale of 0): the face goes out on its carrier, as before the exact kernel, and the write report
+/// says so.
 std::optional<WrittenSurface> writeExactSurface(StepWriter& w, const geo::Surface& s,
                                                 std::string& why) {
     const auto none = [&why](const std::string& because) -> std::optional<WrittenSurface> {
@@ -413,14 +415,26 @@ std::optional<WrittenSurface> writeExactSurface(StepWriter& w, const geo::Surfac
                         fmtReal(cylinder->radius()));
     }
     if (const auto* cone = dynamic_cast<const geo::Cone*>(&s)) {
-        const double r = cone->radius();
-        const double a = cone->halfAngle();
-        if (!std::isfinite(r) || r < 0.0) return none("its cone's radius is negative");
+        geo::Frame f = cone->frame();
+        double scale = cone->axialScale();
+        double r = cone->radius();
+        const double a = std::abs(cone->halfAngle());
+        if (!std::isfinite(r)) return none("its cone's radius is not finite");
         if (!(a > 0.0 && a < math::kHalfPi)) {
             return none("its cone's half-angle is not between 0 and 90 degrees");
         }
-        return revolved(cone->frame(), cone->axialScale(), "CONICAL_SURFACE",
-                        fmtReal(r) + "," + fmtReal(a));
+        // STEP's gets wider along its axis: one that gets narrower does so the other way.
+        if (cone->halfAngle() < 0.0) {
+            f.z = f.z * -1.0;
+            scale = -scale;
+        }
+        // And its radius is nowhere less than 0: one placed past its tip is placed at it.
+        const double tip = r < 0.0 ? -r / std::tan(a) : 0.0;
+        f.origin = f.origin + f.z * tip;
+        r = std::max(r, 0.0);
+        auto written = revolved(f, scale, "CONICAL_SURFACE", fmtReal(r) + "," + fmtReal(a));
+        if (written) written->offset.y = -tip;
+        return written;
     }
     if (const auto* sphere = dynamic_cast<const geo::Sphere*>(&s)) {
         if (!positiveFinite(sphere->radius())) return none("its sphere's radius is not positive");

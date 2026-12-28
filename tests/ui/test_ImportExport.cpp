@@ -648,7 +648,7 @@ void expectSavedWhereChosen(const QString& path, const QString& said) {
         }
         EXPECT_EQ(contents(path), before) << "the file it was read from is as it was";
         ASSERT_TRUE(QFileInfo::exists(copy)) << "written as a new file";
-        EXPECT_EQ(formatOf(copy), 34);
+        EXPECT_EQ(formatOf(copy), 35);
         EXPECT_EQ(w.activeDocument()->filePath(), copy.toStdString());
         EXPECT_FALSE(w.activeDocument()->readInPart());
     }
@@ -675,7 +675,7 @@ void expectSavedWhereChosen(const QString& path, const QString& said) {
         EXPECT_TRUE(replace.seen());
     }
     EXPECT_NE(contents(path), before) << "replaced, as confirmed";
-    EXPECT_EQ(formatOf(path), 34);
+    EXPECT_EQ(formatOf(path), 35);
     EXPECT_FALSE(w.activeDocument()->readInPart());
 }
 
@@ -786,7 +786,7 @@ TEST(ImportExport, AMigratedPartThatNoLongerBuildsIsReported) {
     writeSquarePart(later, 32, /*filleted=*/false);
     // A part of today's format, failing as the old ones do: not migrated, its failure no loss.
     const QString current = dir.filePath(QStringLiteral("current.hzpart"));
-    writeSquarePart(current, 34, /*filleted=*/true);
+    writeSquarePart(current, 35, /*filleted=*/true);
     for (const QString& file : {builds, later, current}) {
         SCOPED_TRACE(file.toStdString());
         MainWindow w;

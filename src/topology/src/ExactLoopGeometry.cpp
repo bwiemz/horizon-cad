@@ -507,7 +507,7 @@ LoopIndex::LoopIndex(const LoopPolygon& loop) : loop_(loop) {
 
 int LoopIndex::bucketOf(double y) const {
     const double f = std::floor((y - extent_.y0) * perHeight_);
-    const auto last = static_cast<double>(buckets_.size() - 1);
+    const auto last = static_cast<double>(starts_.size() - 2);
     // Monotone in y, whatever the rounding; past the ends, the end one.
     return f > 0.0 ? static_cast<int>(std::min(f, last)) : 0;
 }
@@ -516,7 +516,7 @@ void LoopIndex::fillBuckets() {
     const double height = extent_.y1 - extent_.y0;
     std::size_t count = std::clamp<std::size_t>(stretches_.size() / 2, 1, kMaxBuckets);
     for (;; count = (count + 1) / 2) {
-        buckets_.assign(count, {});
+        starts_.assign(count + 1, 0);
         perHeight_ = static_cast<double>(count) / height;
         std::size_t entries = 0;
         for (const UvExtent& box : boxes_) {
@@ -524,11 +524,17 @@ void LoopIndex::fillBuckets() {
         }
         if (entries <= kEntriesPerStretch * boxes_.size() || count == 1) break;
     }
-    for (std::size_t i = 0; i < boxes_.size(); ++i) {
+    // How many each has, then where each ends, then each filled from its end down.
+    const auto eachOf = [&](std::size_t i, const auto& f) {
         const int last = bucketOf(boxes_[i].y1);
-        for (int b = bucketOf(boxes_[i].y0); b <= last; ++b) {
-            buckets_[static_cast<std::size_t>(b)].push_back(static_cast<int>(i));
-        }
+        for (int b = bucketOf(boxes_[i].y0); b <= last; ++b)
+            f(starts_[static_cast<std::size_t>(b)]);
+    };
+    for (std::size_t i = 0; i < boxes_.size(); ++i) eachOf(i, [](std::size_t& at) { ++at; });
+    std::partial_sum(starts_.begin(), starts_.end(), starts_.begin());
+    inBuckets_.resize(starts_.back());
+    for (std::size_t i = boxes_.size(); i-- > 0;) {
+        eachOf(i, [&](std::size_t& at) { inBuckets_[--at] = static_cast<int>(i); });
     }
 }
 
@@ -538,8 +544,9 @@ bool LoopIndex::anyBeside(const UvExtent& box, const Look& look) {
     const int search = ++searches_;
     const int last = bucketOf(box.y1);
     for (int b = bucketOf(box.y0); b <= last; ++b) {
-        for (const int item : buckets_[static_cast<std::size_t>(b)]) {
-            const auto k = static_cast<std::size_t>(item);
+        const auto bucket = static_cast<std::size_t>(b);
+        for (std::size_t at = starts_[bucket]; at < starts_[bucket + 1]; ++at) {
+            const auto k = static_cast<std::size_t>(inBuckets_[at]);
             if (seen_[k] == search) continue;
             seen_[k] = search;
             if (box.meets(boxes_[k]) && look(k)) return true;

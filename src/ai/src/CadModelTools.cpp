@@ -345,13 +345,11 @@ ToolResult shell(const CadContext& context, const json& in) {
     const topo::Solid& solid = solidOf(context);
     const double thickness = positive(in, "thickness");
     std::vector<topo::TopologyID> ids;
-    if (has(in, "remove_faces")) {
-        for (const auto& name : strings(in, "remove_faces")) {
-            if (model::findFace(solid, name) == nullptr) {
-                throw ArgError("there is no face \"" + name + "\"; use ids from list_faces");
-            }
-            ids.push_back(topo::TopologyID::fromTag(name));
+    for (const auto& name : strings(in, "remove_faces")) {
+        if (model::findFaces(solid, name).empty()) {
+            throw ArgError("there is no face \"" + name + "\"; use ids from list_faces");
         }
+        ids.push_back(topo::TopologyID::fromTag(name));
     }
     return addFeature(context, std::make_unique<doc::ShellFeature>(thickness, ids), "Shell",
                       {{"open_faces", ids.size()}});
@@ -840,11 +838,11 @@ void registerModelTools(ToolRegistry& registry, const Context& context) {
         &chamfer);
 
     add({"shell",
-         "Hollow the part to a wall thickness, leaving the chosen faces open (ids from "
-         "list_faces; none: a closed hollow).",
+         "Hollow the part to a wall thickness, leaving the chosen faces open (at least one, ids "
+         "from list_faces).",
          object({{"thickness", numberSchema("wall thickness, mm")},
                  {"remove_faces", arraySchema(json{{"type", "string"}}, "face ids to leave open")}},
-                {"thickness"})},
+                {"thickness", "remove_faces"})},
         &shell);
 
     add({"add_hole",

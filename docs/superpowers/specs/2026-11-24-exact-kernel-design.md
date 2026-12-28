@@ -315,8 +315,29 @@ format versions or mappers are kept for them.
   A fillet or a chamfer goes round all the edges that run smoothly on from the
   ones chosen for it, where one on facets stopped. An old part's says how many
   it took on. What was cut in fewer than 4 flats to the quarter turn (a rod, a
-  hole, a revolve or a fillet) is said to be round now. A blend of a part that is in facets still (a loft, until stage
-  7) is made on them as before, and keeps its chord.
+  hole, a revolve or a fillet) is said to be round now. A blend of a part that is
+  in facets still (a loft, until stage 7) is made on them as before, and keeps
+  its chord.
+
+- Native format 35 (stage 6) records the same of shells and drafts. In format 34
+  those were still made of facets, and so was everything after one. A part of
+  format 34 with neither is not migrated. One with either is read once, and its
+  kept names say 34 (a sheet's, `former34`):
+
+  | A reference in a part of format 34 kept as | After the exact build |
+  |---|---|
+  | anything, before the first shell or draft | kept |
+  | a whole face or edge | kept |
+  | a piece of one that is whole now, as a round part's open face is | the whole one |
+  | the only edge between two faces, one of them in pieces now | that edge, by its name now |
+  | a piece, no Boolean and no shell since the first of them | kept: numbered as it was |
+  | a piece, after one | as in the first table |
+  | a facet that leans now, or is of what a shell made; any chord or seam | lost |
+  | a chord a fillet or a chamfer is on | the whole edge, and said |
+  | what a shell of before Phase 163 named | lost: it named the part's faces anew, and an exact one keeps their names |
+
+  A shell counts as a Boolean: on facets its hollow was cut out by one, which
+  numbered the pieces anew.
 
 ### Stages
 
@@ -1437,6 +1458,82 @@ a user can see. Each is several PRs.
    concave, tangent chains, three- and four-edge vertex blends, a fillet
    meeting a fillet), each with a test; what is outside it is a later stage.
    *(Builder check; my call.)*
+
+   *Landed:* `model::exact::fillet` and `model::exact::chamfer`
+   (`modeling/ExactBlend.h`) round and bevel any edges of an exact solid, and
+   `model::exact::shell` and `model::exact::draft` (`modeling/ExactReface.h`)
+   hollow one and lean its sides. All four give exact bodies, or refuse with
+   the reason and the names of the faces and edges. The build carries a part
+   through them, so that only a loft or a sweep still puts one in facets. The
+   rulings named in this entry are stage 6's
+   (`docs/superpowers/notes/2026-12-28-exact-kernel-stage6-rulings.md`).
+
+   How a blend goes: a ball is rolled along the edges chosen and those that go
+   on smoothly from them; what it leaves is a cylinder, a cone, a torus or a
+   ball where that is what it is, and a B-spline fitted to a twentieth of the
+   tolerance where it is not; and one tool body for each group of edges that
+   meet is joined or cut by stage 5's Boolean. How a shell or a draft goes:
+   every face is put on its new surface, moved in by the wall or leaned about
+   the neutral plane, and its edges and corners are looked for anew where the
+   new neighbours meet. A shell then cuts the part so made out of the old one.
+
+   What reads a part had nothing to change but STEP, which writes the course of
+   each edge on its faces now, and the mesher, which meshes faces that come to
+   a cusp. Formats 34 and 35 say that a file's names are the exact blends', and
+   the exact shells' and drafts'.
+
+   *Seen:* a rounded box, crossing rods, a slot and a bore through a fillet
+   (`docs/superpowers/notes/images/exact-kernel-stage6.jpg`).
+
+   *Checked:* 81 blends, 41 shells and 52 drafts against formulas and
+   OpenCASCADE; 15,864 random blends, 7,600 random shells and 9,000 random
+   drafts, each held to what one is by definition, by a checker that shares
+   nothing with the kernel's own search; shells of 28,000 random prisms, each
+   against its outline moved in, in the plane; fuzzers for blends in CI; and 4,000
+   random parts of 39,000 features with all of them. Files of 5,200 random
+   parts from the versions before were opened again: no reference is on another
+   face or edge than it was.
+
+   Refused, each with its reason:
+   - three or more fillets of unequal radii at a corner, or whose faces no one
+     ball touches; both kinds of edge at a corner but for an L's; a radius that
+     changes at such a corner;
+   - a ball too large for its place. It says one that fits, not always the
+     largest;
+   - edges that miss being smooth by 1e-6 to 1e-3 radians;
+   - a wall that leaves a face, an edge or a corner no place inside, or whose
+     hollow would fall into two at a point or an edge: two in nine of the
+     random shells that would leave a hollow. A hollow with no face opened. A
+     wall that would be thinner than asked, as at a lip lower than the wall
+     beside an open face; an opening too narrow for the walls round it;
+   - of shells, a few more by their shape: a cone, half a ball or a bowl held as
+     a B-spline, opened where it is cut off; a slot opened at a rod's end; two
+     sides that meet opened together under a rounded rim; a fillet opened by
+     itself;
+   - a draft that leaves a face, an edge or a corner no place, that has a side
+     go over smoothly into a face that is neither a side nor a round, or whose
+     fillets cannot be laid again along the leaning sides: three in ten of the
+     random drafts;
+   - a draft or a fillet that has two pieces of one body run into one another.
+
+   *Time,* in Release on the machine the budgets were set for: a box's edge
+   1.5 ms (4), a slot's rim 5.1 ms (12), a box all round 11 ms rounded and
+   21 ms bevelled (25), two rods that cross 41 to 71 ms (80), one edge in a part
+   of 500 faces 43 ms (45); a shelled box rebuilt 1.8 ms (8), the shelled
+   bracket 17 ms (40), and the bracket 8.7 ms (8.4: Ruling 13).
+
+   Carried to stage 7, beside what it had:
+   - *Balls take two to seven times the triangles they need,* as the mesher
+     holds the middle of each side in (u, v) to the triangle.
+   - *Checking and measuring only the faces an operation changed:* doing it for
+     all of them is an eighth of a small part's rebuild. And a blend on a part
+     of 2,000 faces takes 2.8 s, where one of 600 takes 0.3 s.
+   - *A fillet whose radius changes* has no dialog.
+   - *Some 1 % of refusals say nothing of the part,* only what the
+     intersection library could not finish.
+   - *A pin a thirtieth narrower than the ring's hole it ends in* is refused at
+     16 facets to the turn. It builds at 32, and needs no facets at all once
+     the bridge is gone.
 7. **Freeform and clean-up.** Loft and sweep make NURBS surfaces exactly
    (skinning, sweeping along curves); the faceted bridge, the BSP CSG and the
    ideal labels are deleted.

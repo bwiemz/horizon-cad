@@ -18,6 +18,7 @@
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactReface.h"
 #include "horizon/modeling/FacetResolution.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
@@ -110,6 +111,17 @@ public:
         const topo::Solid& body, const std::vector<topo::TopologyID>& edges)>;
     bool blend(const Feature& feature, const std::vector<topo::TopologyID>& edges,
                const Blend& make, std::string* reason);
+    /// What makes a body of the part another with the same faces, from it and those of them it is
+    /// asked about.
+    using Reface = std::function<model::exact::RefaceResult(
+        const topo::Solid& body, const std::vector<topo::TopologyID>& faces)>;
+    /// Each of the bodies that has any of the faces @p open are for (model::findFaces) hollowed by
+    /// @p make, open where those of them it has are; the others stay solid. A name is for its own
+    /// face, as for blend(); one with no face fails it.
+    bool shell(const std::vector<topo::TopologyID>& open, const Reface& make, std::string* reason);
+    /// Each of the bodies with its sides leaning, as @p make makes it; one that has none stays as
+    /// it is, but for a part that has none at all, which fails it.
+    bool draft(const Reface& make, std::string* reason);
     /// The bodies of @p other, an exact part, after this one's own.
     void absorb(BuiltPart other);
 
@@ -118,9 +130,10 @@ public:
     const topo::Solid* facets(std::string* reason);
     /// facets(), given away: an exact part is still what it was, any other is gone.
     std::unique_ptr<topo::Solid> takeFacets(std::string* reason);
-    /// The part is @p faceted now, what a feature that works on facets made of it, by Booleans on
-    /// them where @p combined.
-    void become(std::unique_ptr<topo::Solid> faceted, bool combined = false);
+    /// What a feature that works on facets does to them, as far as it names them anew.
+    enum class ByFacets { Boolean, Blend, Else };
+    /// The part is @p faceted now, what such a feature made of it.
+    void become(std::unique_ptr<topo::Solid> faceted, ByFacets by);
 
     /// The exact bodies, in order; none where the part is not exact.
     std::vector<const topo::Solid*> bodies() const;
@@ -176,14 +189,18 @@ private:
                                              const std::vector<std::size_t>& of, const Tool& tool,
                                              const topo::Solid* gathered,
                                              std::string* reason) const;
-    /// Which of the bodies @p face is of, which is of one of them.
-    std::size_t bodyWith(const topo::Face& face) const;
     /// Tells which of the part's bodies each of @p made is a piece of, that a Boolean made of the
     /// bodies @p of and @p tool, of their shells that @p origins says: of those that went into it
     /// the one begun first; of @p tool's where none of the part's did.
     void tellWholes(BodyOperation operation, std::vector<Body>& made,
                     const std::vector<model::exact::BooleanResult::Origin>& origins,
                     const std::vector<std::size_t>& of, const Tool& tool) const;
+    /// Which of the bodies @p face is of, which is of one of them.
+    std::size_t bodyWith(const topo::Face& face) const;
+    /// Puts what was @p made of each of the bodies, by its number, in its place. False, with why in
+    /// @p reason, where two pieces of one body would then overlap: it runs into itself.
+    bool replace(std::map<std::size_t, std::vector<std::unique_ptr<topo::Solid>>> made,
+                 std::string* reason);
     /// Whether no piece of a body among @p bodies overlaps another of the same body's, those that
     /// @p isNew says having just been made anew: one that has grown (an inner edge filled up, a
     /// side that leans out) may have closed what a cut had left between the two. Why not in @p

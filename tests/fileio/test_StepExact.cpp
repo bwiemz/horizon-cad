@@ -36,6 +36,7 @@
 #include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/ExactReface.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
@@ -2363,6 +2364,60 @@ std::unique_ptr<topo::Solid> rod(const Vec3& base, const Vec3& axis, double radi
 }
 
 }  // namespace
+
+// Stage 6 Task 16: a drafted rod is a cone however it leans: narrower upwards, or with the place
+// its axis is given from beyond its tip. STEP's cone widens along its axis, from a radius of 0 or
+// more.
+TEST(StepExact, AConeIsWrittenWhicheverWayItNarrows) {
+    const auto whole = rod({0, 0, 0}, {0, 0, 1}, 1.0, 110.0);
+    const auto cutter = rod({0, 0, -1}, {0, 0, 1}, 3.0, 101.0);
+    const auto top = madeOf(*whole, *cutter, hz::model::BooleanType::Subtract);  // 100 to 110
+    ASSERT_NE(top, nullptr);
+    struct Leaning {
+        const topo::Solid* part;
+        Vec3 pull, neutral;
+        double rate;
+    };
+    const auto drafted = [](const Leaning& each) {
+        auto made =
+            hz::model::exact::draft(*each.part, each.pull, each.neutral, std::atan(each.rate));
+        EXPECT_EQ(made.bodies.size(), 1u) << made.reason;
+        return made.bodies.size() == 1 ? std::move(made.bodies.front()) : nullptr;
+    };
+    const Vec3 up{0, 0, 1};
+    const Vec3 down{0, 0, -1};
+    for (const Leaning& each :
+         {Leaning{whole.get(), up, {0, 0, 0}, 0.005}, Leaning{whole.get(), up, {0, 0, 0}, -0.005},
+          Leaning{top.get(), up, {0, 0, 100}, 0.05}, Leaning{top.get(), up, {0, 0, 100}, -0.05},
+          Leaning{top.get(), down, {0, 0, 100}, 0.05}}) {
+        const auto solid = drafted(each);
+        ASSERT_NE(solid, nullptr);
+        const std::string which = std::to_string(each.rate) + " along " +
+                                  std::to_string(each.pull.z) + " from " +
+                                  std::to_string(each.neutral.z);
+        StepFormat::WriteReport report;
+        const std::string text = StepFormat::toString({solid.get()}, {}, &report);
+        EXPECT_TRUE(report.faceted.empty()) << which << ": " << report.faceted.front();
+        EXPECT_NE(text.find("CONICAL_SURFACE"), std::string::npos) << which;
+        const auto back = StepFormat::fromString(text);
+        ASSERT_EQ(back.size(), 1u) << which << ": " << StepFormat::lastError();
+        const auto volumeOf = [](const topo::Solid& of) {
+            return hz::model::MassPropertiesCalculator::computeIdeal(of).properties.volume;
+        };
+        // Its radius goes from 1 to 1 + rate x height, whichever end is the wider.
+        const double high = each.part == whole.get() ? 110.0 : 10.0;
+        const double far = 1.0 + each.rate * high * each.pull.z;
+        const double volume = hz::math::kPi * high / 3.0 * (1.0 + far + far * far);
+        EXPECT_NEAR(volumeOf(*solid), volume, 1e-9 * volume) << which;
+        EXPECT_NEAR(volumeOf(*back.front()), volume, 1e-9 * volume) << which;
+        for (const auto& face : back.front()->faces()) {
+            const auto* cone = dynamic_cast<const geo::Cone*>(face.exactSurface.get());
+            if (cone == nullptr) continue;
+            EXPECT_GE(cone->radius(), 0.0) << which;
+            EXPECT_GT(cone->halfAngle(), 0.0) << which;
+        }
+    }
+}
 
 // Stage 5 Task 16: a part made by Booleans is written from its exact faces and read back as it was:
 // a bracket, its foot and back joined flush, drilled through each, the back's bore drilled into

@@ -74,6 +74,22 @@ inline Names namesOf(const BooleanResult& result) {
     return names;
 }
 
+/// Expects each to have a name, its own; and one that is in pieces to be called so in each: what
+/// has the bare name would be taken for all of it.
+inline void expectNamesApart(const Names& names) {
+    for (const auto* all : {&names.faces, &names.edges}) {
+        EXPECT_EQ(all->count(""), 0U);
+        for (const std::string& name : *all) {
+            EXPECT_EQ(all->count(name), 1U) << name;
+            const std::size_t piece = name.rfind("/piece:");
+            if (piece == std::string::npos || name.find_first_of("/|", piece + 1) != name.npos) {
+                continue;
+            }
+            EXPECT_EQ(all->count(name.substr(0, piece)), 0U) << name;
+        }
+    }
+}
+
 /// Expects @p result to be @p count sound bodies: exact all over, nothing dead in them, each name
 /// once.
 inline void expectSound(const BooleanResult& result, std::size_t count) {
@@ -98,11 +114,7 @@ inline void expectSound(const BooleanResult& result, std::size_t count) {
             EXPECT_TRUE(vertex.tolerance == 0.0 || vertex.tolerance > linear) << vertex.tolerance;
         }
     }
-    const Names names = namesOf(result);
-    for (const auto* all : {&names.faces, &names.edges}) {
-        EXPECT_EQ(all->count(""), 0U);
-        for (const std::string& name : *all) EXPECT_EQ(all->count(name), 1U) << name;
-    }
+    expectNamesApart(namesOf(result));
 }
 
 /// Expects @p result to be @p count sound bodies of @p volume and @p area in all.

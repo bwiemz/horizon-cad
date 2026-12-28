@@ -10,6 +10,15 @@ enum class NameAge {
     /// By one whose Booleans were exact, but whose fillets and chamfers were cut from facets, with
     /// every feature after them: format 33.
     BeforeBlends,
+    /// By one whose fillets and chamfers were exact too, but which hollowed and drafted a part in
+    /// facets, with every feature after that done on them: format 34.
+    BeforeShells,
 };
+
+/// Whether a name of @p age was given by an older build than one of @p other.
+constexpr bool isOlder(NameAge age, NameAge other) {
+    // In the order of the builds, but for this one's.
+    return age != NameAge::Now && (other == NameAge::Now || age < other);
+}
 
 }  // namespace hz::doc

@@ -1,6 +1,10 @@
 add_executable(hz_modeling_tests
     test_PrimitiveFactory.cpp
     test_ExactPrimitives.cpp
+    test_ExactDraft.cpp
+    test_ExactDraftRandom.cpp
+    test_ExactShell.cpp
+    test_ExactShellRandom.cpp
     test_ExactBuild.cpp
     test_ExactExtrude.cpp
     test_ExactRevolve.cpp

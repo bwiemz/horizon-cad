@@ -1177,7 +1177,7 @@ jobs:
         run: build/linux-release/tests/interop/hz_step_acceptance tests/interop/step interop-work
 
       # Pairs of solids joined, cut and intersected by the exact kernel, and
-      # parts to fillet and chamfer, for OpenCASCADE to do the same.
+      # parts to fillet, chamfer and hollow, for OpenCASCADE to do the same.
       - name: Combine pairs of solids
         run: build/linux-release/tests/interop/hz_boolean_cases boolean-work
 
@@ -1201,6 +1201,14 @@ jobs:
         if: success() || failure()
         run: python tools/interop/occt_blends.py boolean-work --out boolean-work/occt-blends.json
 
+      - name: Compare the shells with OpenCASCADE's
+        if: success() || failure()
+        run: python tools/interop/occt_shells.py boolean-work --out boolean-work/occt-shells.json
+
+      - name: Compare the drafts with OpenCASCADE's
+        if: success() || failure()
+        run: python tools/interop/occt_drafts.py boolean-work --out boolean-work/occt-drafts.json
+
       # What OpenCASCADE found, to merge into the manifest (occt_check.py
       # merge) when a file is added.
       - name: Keep what was found
@@ -1215,4 +1223,8 @@ jobs:
             boolean-work/occt.json
             boolean-work/blends.json
             boolean-work/occt-blends.json
+            boolean-work/shells.json
+            boolean-work/occt-shells.json
+            boolean-work/drafts.json
+            boolean-work/occt-drafts.json
           if-no-files-found: ignore

@@ -233,6 +233,45 @@ std::set<std::string> featuresOf(const topo::Solid& solid) {
     return features;
 }
 
+/// The features whose faces the face, edge or line named @p tag is of: one, or those of the faces
+/// either side of an edge. Those that can be told, of an edge between the edges' own faces.
+std::set<std::string> featuresNamedIn(const std::string& tag) {
+    static const std::string kEdge = "edge:";
+    if (tag.rfind(kEdge, 0) != 0) return {featureOf(tag)};
+    const std::string faces = tag.substr(kEdge.size());
+    std::set<std::string> features{featureOf(faces)};
+    const std::size_t between = faces.find('|');
+    if (between != std::string::npos && faces.find('|', between + 1) == std::string::npos) {
+        features.insert(featureOf(faces.substr(between + 1)));
+    }
+    return features;
+}
+
+/// What the names of the facets, chords and lines of @p facets that have a number are of: each the
+/// features of one.
+std::set<std::set<std::string>> numberedOf(const topo::Solid& facets) {
+    std::set<std::set<std::string>> all;
+    std::string last;  // the facets of a face come one after another
+    const auto add = [&](const topo::TopologyID& id) {
+        const std::string& tag = id.tag();
+        for (const char* number : {"/facet:", "/chord:", "/seam:"}) {
+            const std::size_t at = tag.find(number);
+            if (at == std::string::npos) continue;
+            if (tag.compare(0, at, last) == 0 && last.size() == at) return;
+            last = tag.substr(0, at);
+            all.insert(featuresNamedIn(last));
+            return;
+        }
+    };
+    for (const topo::Face& face : facets.faces()) {
+        if (face.alive) add(face.topoId);
+    }
+    for (const topo::Edge& edge : facets.edges()) {
+        if (edge.alive) add(edge.topoId);
+    }
+    return all;
+}
+
 /// One connected body of what a feature made, and what makes its facets.
 struct Lump {
     std::unique_ptr<topo::Solid> exact;
@@ -346,9 +385,13 @@ std::vector<std::unique_ptr<topo::Solid>> BuiltPart::takeBodies() {
     return all;
 }
 
-void BuiltPart::become(std::unique_ptr<topo::Solid> faceted, bool combined) {
-    // A Boolean on facets names what it makes as it did, but on those an exact blend has.
-    if (combined && m_met.blend) m_met.take({true, false, true});
+void BuiltPart::become(std::unique_ptr<topo::Solid> faceted, ByFacets by) {
+    // What is done on facets names what it makes as it did, but on those of a part that was not
+    // exact by then in an older build.
+    if (m_met.wasInFacets(NameAge::BeforeBlends)) {
+        if (by == ByFacets::Boolean) m_met.addBoolean();
+        if (by == ByFacets::Blend) m_met.addBlend();
+    }
     m_bodies.clear();
     m_clear = true;
     m_sources.clear();
@@ -413,7 +456,8 @@ Applied BuiltPart::add(BodyOperation operation, const Feature& feature, FeatureO
     auto combined =
         combineFacets(operation, std::move(part), std::move(tool), reason, feature.naming());
     if (!combined) return Applied::Failed;
-    become(std::move(combined), operation != BodyOperation::NewBody);
+    become(std::move(combined),
+           operation == BodyOperation::NewBody ? ByFacets::Else : ByFacets::Boolean);
     m_note = std::move(note);
     return Applied::Done;
 }
@@ -639,7 +683,9 @@ bool BuiltPart::combineExact(BodyOperation operation, Tool tool, std::string* re
         keepBeside(std::move(tool));
         return true;
     }
-    if (!m_met.boolean || (m_met.blend && !m_met.booleanAfterBlend)) {
+    if (!m_met.piecesAnew(NameAge::BeforeBooleans) ||
+        (m_met.wasInFacets(NameAge::BeforeBlends) && !m_met.piecesAnew(NameAge::BeforeBlends)) ||
+        (m_met.wasInFacets(NameAge::BeforeShells) && !m_met.piecesAnew(NameAge::BeforeShells))) {
         math::BoundingBox part;
         math::BoundingBox tools;
         for (const Body& body : m_bodies) part.expand(body.box);
@@ -650,7 +696,7 @@ bool BuiltPart::combineExact(BodyOperation operation, Tool tool, std::string* re
         const math::Vec3 by(near, near, near);
         const bool meets = part.isValid() && tools.isValid() &&
                            part.intersects({tools.min() - by, tools.max() + by});
-        m_met.take({meets, false, meets && m_met.blend});
+        if (meets) m_met.addBoolean();
     }
     if (operation == BodyOperation::Join) return joinExact(std::move(tool), reason);
 
@@ -1004,10 +1050,9 @@ bool BuiltPart::blend(const Feature& feature, const std::vector<topo::TopologyID
         if (reason) *reason = "no edge is chosen";
         return false;
     }
-    m_facets.reset();
     m_plan.byFeature[feature.featureID()] = feature.facetResolution();
     std::vector<std::string>& followed = m_followed[feature.featureID()];
-    std::map<std::size_t, std::vector<Body>> made;
+    std::map<std::size_t, std::vector<std::unique_ptr<topo::Solid>>> made;
     for (const auto& [b, of] : chosen) {
         model::exact::BlendResult result = make(*m_bodies[b].exact, of);
         if (result.outcome != model::exact::BooleanOutcome::Made) {
@@ -1015,27 +1060,94 @@ bool BuiltPart::blend(const Feature& feature, const std::vector<topo::TopologyID
             return false;
         }
         for (const topo::TopologyID& edge : result.followed) followed.push_back(edge.tag());
-        for (auto& body : result.bodies) {
-            const math::BoundingBox box = model::exact::boundsOf(*body);
-            made[b].push_back({std::move(body), box, std::nullopt, m_bodies[b].whole});
-        }
+        made[b] = std::move(result.bodies);
     }
+    if (!replace(std::move(made), reason)) return false;
+    m_met.addBlend();
+    return true;
+}
+
+bool BuiltPart::shell(const std::vector<topo::TopologyID>& open, const Reface& make,
+                      std::string* reason) {
+    // Those of each body: a name is for the pieces that are left of its face, whichever bodies they
+    // are of.
+    std::map<std::size_t, std::vector<topo::TopologyID>> chosen;
+    const std::vector<const topo::Solid*> all = bodies();
+    for (const topo::TopologyID& name : open) {
+        std::set<std::size_t> in;
+        for (const topo::Face* face : model::findFaces(all, name.tag())) in.insert(bodyWith(*face));
+        if (in.empty()) {
+            if (reason) *reason = "the part has no face " + name.tag();
+            return false;
+        }
+        for (const std::size_t b : in) chosen[b].push_back(name);
+    }
+    if (chosen.empty()) {
+        if (reason) *reason = "no face is chosen to open";
+        return false;
+    }
+    std::map<std::size_t, std::vector<std::unique_ptr<topo::Solid>>> made;
+    for (const auto& [b, of] : chosen) {
+        model::exact::RefaceResult result = make(*m_bodies[b].exact, of);
+        if (result.outcome != model::exact::BooleanOutcome::Made) {
+            if (reason) *reason = std::move(result.reason);
+            return false;
+        }
+        made[b] = std::move(result.bodies);
+    }
+    if (!replace(std::move(made), reason)) return false;
+    m_met.addShell();
+    return true;
+}
+
+bool BuiltPart::draft(const Reface& make, std::string* reason) {
+    std::map<std::size_t, std::vector<std::unique_ptr<topo::Solid>>> made;
+    std::string none;
+    for (std::size_t b = 0; b < m_bodies.size(); ++b) {
+        model::exact::RefaceResult result = make(*m_bodies[b].exact, {});
+        if (result.outcome == model::exact::BooleanOutcome::Made) {
+            made[b] = std::move(result.bodies);
+            continue;
+        }
+        // One that has no side stays as it is, beside others that have.
+        if (!result.isWithoutSides) {
+            if (reason) *reason = std::move(result.reason);
+            return false;
+        }
+        none = std::move(result.reason);
+    }
+    if (made.empty()) {
+        if (reason) *reason = std::move(none);
+        return false;
+    }
+    if (!replace(std::move(made), reason)) return false;
+    m_met.addDraft();
+    return true;
+}
+
+bool BuiltPart::replace(std::map<std::size_t, std::vector<std::unique_ptr<topo::Solid>>> made,
+                        std::string* reason) {
+    m_facets.reset();
     std::vector<Body> bodies;
     std::vector<bool> isNew;
     for (std::size_t b = 0; b < m_bodies.size(); ++b) {
-        if (const auto found = made.find(b); found != made.end()) {
-            std::move(found->second.begin(), found->second.end(), std::back_inserter(bodies));
-        } else {
+        const auto found = made.find(b);
+        if (found == made.end()) {
             bodies.push_back(std::move(m_bodies[b]));
+            isNew.push_back(false);
+            continue;
         }
-        isNew.resize(bodies.size(), made.count(b) != 0);
+        for (auto& body : found->second) {
+            const math::BoundingBox box = model::exact::boundsOf(*body);
+            bodies.push_back({std::move(body), box, std::nullopt, m_bodies[b].whole});
+            isNew.push_back(true);
+        }
     }
     m_bodies.clear();
-    // An inner edge filled up may reach what stood in it.
+    // One that has grown (an inner edge filled up, a side that leans out) may reach another.
     if (!piecesApart(bodies, isNew, reason)) return false;
     keepBeside(std::move(bodies));
     nameBodiesApart();
-    m_met.blend = true;
     return true;
 }
 
@@ -1088,22 +1200,29 @@ void BuiltPart::nameBodiesApart() {
 std::unique_ptr<topo::Solid> BuiltPart::cutIntoFacets(
     const topo::Solid& exact, const math::BoundingBox& box, const std::vector<Source>& sources,
     SourceFacets& made, const model::FacetPlan& plan, std::string* reason) {
-    // Named as the features it is made of name the same places in their own copies.
-    const std::set<std::string> features = featuresOf(exact);
-    std::vector<const topo::Solid*> own;
-    for (std::size_t s = 0; s < sources.size(); ++s) {
-        const Source& source = sources[s];
-        if (!source.box.intersects(box) ||
-            std::none_of(
-                source.features.begin(), source.features.end(),
-                [&](const std::string& feature) { return features.count(feature) != 0; })) {
-            continue;
+    // Named as the features it is made of name the same places in their own copies: those of a
+    // feature that has one with a number there, which is all that a copy is asked for. A block with
+    // round holes in it has none.
+    const auto copiesFor = [&](const topo::Solid& facets) {
+        const std::set<std::set<std::string>> numbered = numberedOf(facets);
+        std::vector<const topo::Solid*> own;
+        for (std::size_t s = 0; s < sources.size(); ++s) {
+            const Source& source = sources[s];
+            const auto isOfIt = [&source](const std::set<std::string>& features) {
+                return std::includes(source.features.begin(), source.features.end(),
+                                     features.begin(), features.end());
+            };
+            if (!source.box.intersects(box) ||
+                std::none_of(numbered.begin(), numbered.end(), isOfIt)) {
+                continue;
+            }
+            // One that cannot be made has no names to give; the part does without them.
+            const auto [copy, anew] = made.try_emplace(s);
+            if (anew) copy->second = source.facets(nullptr);
+            if (copy->second) own.push_back(copy->second.get());
         }
-        // One that cannot be made has no names to give; the part does without them.
-        const auto [copy, anew] = made.try_emplace(s);
-        if (anew) copy->second = source.facets(nullptr);
-        if (copy->second) own.push_back(copy->second.get());
-    }
+        return own;
+    };
     const auto cut = [&](const model::FacetPlan& to) -> std::unique_ptr<topo::Solid> {
         model::FacetedSolid facets = model::facetExact(exact, to);
         if (!facets.solid) {
@@ -1111,7 +1230,7 @@ std::unique_ptr<topo::Solid> BuiltPart::cutIntoFacets(
             return nullptr;
         }
         if (!facets.copied) model::nameBridgeEdges(*facets.solid, exact);
-        model::nameAsTheirFeatures(*facets.solid, exact, own);
+        model::nameAsTheirFeatures(*facets.solid, exact, copiesFor(*facets.solid));
         return std::move(facets.solid);
     };
     auto solid = cut(plan);

@@ -492,8 +492,7 @@ ToolResult massProperties(const CadContext& context, const json& in) {
                                {"material", material},
                                {"mass_g", round6(grams)},
                                {"mass_kg", round6(grams / 1000.0)},
-                               {"note", exact ? "integrated on the part's exact faces, as they "
-                                                "were imported"
+                               {"note", exact ? "integrated on the part's exact faces"
                                               : "measured on the faceted solid; curved faces "
                                                 "are slightly under their true volume"}});
 }

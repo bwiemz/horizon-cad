@@ -275,7 +275,8 @@ void registerAdvancedTools(ToolRegistry& registry, const Context& context) {
 
     add({"draft",
          "Taper the part's side faces by an angle, as for a moulded part: faces along the pull "
-         "direction lean in or out about the plane through neutral_point.",
+         "direction lean out above the plane through neutral_point, or in; a hole's lean the other "
+         "way. Fillets along them keep their radius.",
          object({{"angle", numberSchema("degrees, -45 to 45 (negative leans in)")},
                  {"pull_direction", pointSchema("[x,y,z], default [0,0,1]")},
                  {"neutral_point", pointSchema("[x,y,z], default origin")}},

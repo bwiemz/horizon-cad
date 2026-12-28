@@ -1155,7 +1155,7 @@ TEST(AssemblyDocument, AnOldMateOnAFacetResolves) {
 // (AssemblyDocument::unresolvedMates); never solved on another face. The assembly keeps the mate,
 // and saving over its file loses nothing, so it is not read in part (Ruling 52, Ruling 41's
 // treatment for sheets; re-baselined: the mate was left out and the assembly read in part). The
-// same assembly saved at format 34 is not checked: a mate that cannot be placed says so when it is
+// same assembly saved at format 35 is not checked: a mate that cannot be placed says so when it is
 // placed, as before.
 TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     const TempFolder folder("gone");
@@ -1189,7 +1189,7 @@ TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     }
 
     const std::string current = folder.file("current.hzasm");
-    writeMated(current, part, side, "primitive_1/side/facet:3", 34);
+    writeMated(current, part, side, "primitive_1/side/facet:3", 35);
     DocumentManager documents;
     readNatively(documents);
     const auto assembly = documents.openAssembly(current);
@@ -1371,6 +1371,46 @@ TEST(AssemblyDocument, AnOldMateOnAFlatOfAFilletIsOnTheFillet) {
         EXPECT_FALSE(AssemblyMates::gather(*opened, &why).has_value());
         ASSERT_TRUE(hz::io::NativeFormat::saveAssembly(path, *opened));
     }
+}
+
+// Format 35: an assembly of 34 keeps the faces of its parts' shells by names of when those were
+// made on facets. A mate on one flat of a hollow's wall is on the wall, with its axis and radius.
+TEST(AssemblyDocument, AnOldMateOnAFlatOfAHollowIsOnItsWall) {
+    using hz::doc::NameAge;
+    const TempFolder folder("hollow");
+    Document cup;
+    cup.setType(DocumentType::Part);
+    auto rod = PrimitiveFeature::makeCylinder(5.0, 10.0);
+    rod->restoreFeatureID("rod");
+    ASSERT_TRUE(rod->setParameter("segments", 8));
+    cup.featureTree().addFeature(std::move(rod));
+    auto shell = std::make_unique<hz::doc::ShellFeature>(
+        1.0, std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag("rod/top")});
+    shell->restoreFeatureID("shell");
+    cup.featureTree().addFeature(std::move(shell));
+    const std::string part = folder.file("cup.hzpart");
+    writeAsFormat(hz::io::NativeFormat::documentToJson(cup, false), part, 34);
+
+    const std::string wall = "shell/inner:rod/side";
+    const std::string path = folder.file("old.hzasm");
+    writeMated(path, part, wall + "/facet:2", wall + "/facet:0", 34);
+    DocumentManager documents;
+    readNatively(documents);
+    const auto assembly = documents.openAssembly(path);
+    ASSERT_NE(assembly, nullptr);
+    EXPECT_TRUE(assembly->migrated());
+    EXPECT_TRUE(assembly->unresolvedMates().empty()) << joined(assembly->unresolvedMates());
+    const auto& mate = assembly->mates().front();
+    EXPECT_EQ(mate.a.faceId.tag(), wall);
+    EXPECT_EQ(mate.b.faceId.tag(), wall);
+    EXPECT_EQ(mate.a.named, NameAge::Now);
+    const auto face =
+        hz::model::MateGeometry::findFace(*assembly->components().front().solid(), mate.a.faceId);
+    ASSERT_NE(face, nullptr);
+    const auto frame = hz::model::MateGeometry::frameForFace(*face);
+    ASSERT_TRUE(frame.has_value());
+    EXPECT_EQ(frame->kind, hz::model::MateFrameKind::Cylindrical);
+    EXPECT_NEAR(frame->radius, 4.0, 1e-9);
 }
 
 // The solid an assembly is drawn from has its parts' names after each component's `c<id>/`: a face

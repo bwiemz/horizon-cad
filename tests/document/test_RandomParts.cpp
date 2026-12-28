@@ -1,7 +1,8 @@
 // Parts of many features, as a user models them (RandomParts.h), built a feature at a time. Two
 // thousand were built with the exact Boolean and with the Boolean on facets it replaced, and
 // compared; the ones that came out wrong, and what was wrong, are pinned here, with the first of
-// the two thousand as a sample of the rest.
+// the two thousand as a sample of the rest. Two thousand more had shells and drafts between their
+// features.
 
 #include <gtest/gtest.h>
 
@@ -11,6 +12,7 @@
 #include <ostream>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "RandomParts.h"
 #include "horizon/document/Document.h"
@@ -22,6 +24,7 @@ namespace {
 
 using hz::doc::Document;
 using hz::doc::DocumentType;
+using hz::random_parts::castPartOf;
 using hz::random_parts::partOf;
 using hz::random_parts::Step;
 
@@ -165,6 +168,61 @@ INSTANTIATE_TEST_SUITE_P(
         return "Seed" + std::to_string(once.param.seed) + "Step" + std::to_string(once.param.step);
     });
 
+/// The same of a part with shells and drafts: of its steps, those that it takes.
+struct CastOnce {
+    unsigned seed;
+    std::vector<std::size_t> steps;
+    const char* words;  ///< the last one's
+    double volume;
+    const char* wrong;
+};
+void PrintTo(const CastOnce& once, std::ostream* out) {
+    *out << "seed " << once.seed << ": " << once.words;
+}
+
+class CastPartOnceWrong : public testing::TestWithParam<CastOnce> {};
+
+TEST_P(CastPartOnceWrong, IsBuilt) {
+    const CastOnce& once = GetParam();
+    SCOPED_TRACE(once.wrong);
+    const auto steps = castPartOf(once.seed);
+    ASSERT_GT(steps.size(), once.steps.back());
+    ASSERT_EQ(steps[once.steps.back()].words, once.words);
+    Document part;
+    part.setType(DocumentType::Part);
+    for (const std::size_t step : once.steps) ASSERT_EQ(take(part, steps[step]), "") << step;
+    ASSERT_EQ(part.featureTree().featureCount(), once.steps.size());
+    ASSERT_NE(part.exactSolid(), nullptr);
+    EXPECT_NEAR(volumeOf(*part.exactSolid()), once.volume, 1e-7 * once.volume);
+    EXPECT_NEAR(volumeOf(*part.solid()), once.volume, 0.01 * once.volume);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Seeds, CastPartOnceWrong,
+    testing::Values(CastOnce{549,
+                             {0, 1, 3, 8, 9},
+                             "draft 2 degrees, pulled down, from z = 38",
+                             54317.263914,
+                             "no facets: a hole's rim at a slant, its end taken for its start"},
+                    CastOnce{285,
+                             {0, 3, 7, 12},
+                             "draft 1 degrees, pulled up, from z = 13",
+                             17777.773901,
+                             "no facets: a hole's rim at a slant, its end taken for its start"},
+                    CastOnce{206,
+                             {0, 1, 2, 3, 5},
+                             "draft 3.98215 degrees, pulled up, from z = 7.55469",
+                             37367.145982,
+                             "a facet of five corners a hair less flat than one may be"},
+                    CastOnce{1674,
+                             {0, 3, 4, 6, 13, 15, 17},
+                             "draft 1.68239 degrees, pulled down, from z = 21.5482",
+                             96368.678220,
+                             "its facets crossed: cutting them finer was given up too soon"}),
+    [](const testing::TestParamInfo<CastOnce>& once) {
+        return "Seed" + std::to_string(once.param.seed);
+    });
+
 /// Whether @p why is one of the reasons a join, a cut, a hole or a copy is refused by design.
 bool isByDesign(const std::string& why) {
     constexpr std::array<const char*, 4> kReasons{
@@ -209,6 +267,42 @@ TEST_P(RandomPartSample, BuildsAFeatureAtATime) {
 INSTANTIATE_TEST_SUITE_P(Seeds, RandomPartSample,
                          testing::Values(std::pair{1U, 13U}, std::pair{15U, 27U},
                                          std::pair{28U, 40U}, std::pair{41U, 50U}),
+                         [](const testing::TestParamInfo<std::pair<unsigned, unsigned>>& seeds) {
+                             return std::to_string(seeds.param.first) + "To" +
+                                    std::to_string(seeds.param.second);
+                         });
+
+// With shells and drafts as well, each of which may find no place on the part it is given: it says
+// so, and what is built stays exact all the way.
+class CastPartSample : public testing::TestWithParam<std::pair<unsigned, unsigned>> {};
+
+TEST_P(CastPartSample, StaysExact) {
+    const auto [first, last] = GetParam();
+    for (unsigned seed = first; seed <= last; ++seed) {
+        Document part;
+        part.setType(DocumentType::Part);
+        std::size_t at = 0;
+        for (const Step& step : castPartOf(seed)) {
+            SCOPED_TRACE("seed " + std::to_string(seed) + " step " + std::to_string(at++) + ": " +
+                         step.words);
+            const std::string why = take(part, step);
+            if (!step.finishes) {
+                EXPECT_TRUE(why.empty() || isByDesign(why)) << why;
+            }
+            EXPECT_EQ(why.find("cut into facets"), std::string::npos) << why;
+            EXPECT_EQ(why.find("not a valid solid"), std::string::npos) << why;
+            ASSERT_NE(part.solid(), nullptr);
+            EXPECT_TRUE(part.solid()->isValid());
+            ASSERT_NE(part.exactSolid(), nullptr);
+            const double exact = volumeOf(*part.exactSolid());
+            EXPECT_NEAR(volumeOf(*part.solid()), exact, 0.05 * exact);
+        }
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(Seeds, CastPartSample,
+                         testing::Values(std::pair{1U, 5U}, std::pair{6U, 10U}, std::pair{21U, 25U},
+                                         std::pair{26U, 30U}),
                          [](const testing::TestParamInfo<std::pair<unsigned, unsigned>>& seeds) {
                              return std::to_string(seeds.param.first) + "To" +
                                     std::to_string(seeds.param.second);

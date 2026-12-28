@@ -28,6 +28,7 @@ constexpr const char* kLinesAnew = "its chords and seams are numbered anew";
 constexpr const char* kFacetsAnew = "its facets are cut anew";
 constexpr const char* kCornersAnew = "the corners are numbered anew";
 constexpr const char* kGone = "it is there no more";
+constexpr const char* kShellAnew = "the shell names what it makes after the part's faces now";
 
 bool holds(const std::string& name, const char* part) {
     return name.find(part) != std::string::npos;
@@ -125,6 +126,15 @@ bool has(StoredReference::Kind kind, const std::string& name,
     });
 }
 
+/// Whether @p part has what @p name is for (model::findFaces, model::findEdges).
+bool isThere(StoredReference::Kind kind, const std::string& name,
+             const std::vector<const topo::Solid*>& part) {
+    return std::any_of(part.begin(), part.end(), [&](const topo::Solid* solid) {
+        return kind == StoredReference::Kind::Face ? !model::findFaces(*solid, name).empty()
+                                                   : !model::findEdges(*solid, name).empty();
+    });
+}
+
 /// Whether @p part has a facet of the round face named @p whole: each is on that face's own
 /// surface, whichever of its pieces it is of.
 bool hasRound(const std::string& whole, const std::vector<const topo::Solid*>& part) {
@@ -167,25 +177,32 @@ FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildCont
     if (kept.name.empty()) return {};
     if (kept.given == NameAge::Now) return {kept.name, nullptr};
     const bool anew = piecesAnew(kept.given);
-    std::string name = m_met.blend ? withoutBody(kept.name) : kept.name;
+    const bool blendsAnew = this->blendsAnew(kept.given);
+    std::string name = blendsAnew ? withoutBody(kept.name) : kept.name;
     // No blend stops where a chord does.
     const bool allRound = kept.allRound && holds(name, "/chord:") && !holds(name, "/seam:");
     if (allRound) name = model::logicalEdge(name);
-    if (!anew && !m_met.blend) {
+    if (m_met.reface() && isOfPrism(name) && !isThere(kept.kind, name, part.solidsWith(name))) {
+        return {{}, kShellAnew};
+    }
+    if (!anew && !blendsAnew && !m_met.reface()) {
         if (kept.given == NameAge::BeforeBooleans) name = withSeamsNow(name);
         return {std::move(name), nullptr, allRound};
     }
     if (holds(name, "/chord:") || holds(name, "/seam:")) return {{}, kLinesAnew};
-    if (m_met.blend && holds(name, kCorner) && !isOnlyCorner(name, part.solids())) {
+    if (blendsAnew && holds(name, kCorner) && !isOnlyCorner(name, part.solids())) {
         return {{}, kCornersAnew};
     }
     const std::string whole = model::wholeFaceName(name);  // no `/piece:` in it, wherever it was
     if (holds(name, "/facet:")) {
         // A piece of a facet is no facet now: they are cut at the edges, not across them. One an
         // exact Boolean numbered on from its feature's own (model::nameAsTheirFeatures) has another
-        // place once a blend has met its face.
-        const bool same = whole == name && !isOfBlend(name) &&
-                          (kept.given == NameAge::BeforeBooleans || !m_met.boolean);
+        // place once a blend has met its face, and one an exact blend did so once a shell or a
+        // draft has. What a blend or a shell makes is cut into facets of its own.
+        const bool numberedOn =
+            (kept.given != NameAge::BeforeBooleans && m_met.boolean()) ||
+            (kept.given == NameAge::BeforeShells && m_met.wasInFacets(NameAge::BeforeBlends));
+        const bool same = whole == name && !numberedOn && !isOfBlend(name) && !isOfShell(name);
         if (same && has(kept.kind, name, part.solidsWith(name))) return {name, nullptr};
         std::string round = model::wholeFaceName(model::logicalFace(whole));
         if (kept.anyPiece && hasRound(round, part.solids())) return {std::move(round), nullptr};
@@ -194,12 +211,20 @@ FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildCont
     std::string now =
         kept.kind == StoredReference::Kind::Edge ? edgeNow(whole, part.solids()) : whole;
     if (whole != name && !kept.anyPiece) {
-        // Pieces only blends have met since are numbered as they were; a corner's patch was cut in
-        // facets called its pieces.
-        if (!anew && !holds(name, kCorner)) return {std::move(name), nullptr, allRound};
+        // Pieces only blends have met since are numbered as they were, and those a draft has, where
+        // the edge is still in as many; a corner's patch was cut in facets called its pieces.
+        if (!anew && !(blendsAnew && holds(name, kCorner)) &&
+            (!m_met.reface() || isThere(kept.kind, name, part.solidsWith(name)))) {
+            return {std::move(name), nullptr, allRound};
+        }
         Read read = inOnePiece(kept.kind, now, part.solids());
         read.allRound = allRound && read.lost == nullptr;
         return read;
+    }
+    if (kept.kind == StoredReference::Kind::Edge && !isThere(kept.kind, now, part.solids())) {
+        // One of its faces is in pieces that facets had in one: it is still the edge between them.
+        Read read = inOnePiece(kept.kind, now, part.solids());
+        if (read.lost == nullptr) now = std::move(read.name);
     }
     return {std::move(now), nullptr, allRound};
 }
@@ -221,6 +246,21 @@ bool FormerNames::isOfGone(const std::string& name) const {
 bool FormerNames::isOfBlend(const std::string& name) const {
     return std::any_of(m_features.begin(), m_features.end(), [&name](const Feature* feature) {
         return feature->blends() && name.rfind(feature->featureID() + "/", 0) == 0;
+    });
+}
+
+bool FormerNames::isOfShell(const std::string& name) const {
+    return std::any_of(m_features.begin(), m_features.end(), [&name](const Feature* feature) {
+        return dynamic_cast<const ShellFeature*>(feature) != nullptr &&
+               name.rfind(feature->featureID() + "/", 0) == 0;
+    });
+}
+
+bool FormerNames::isOfPrism(const std::string& name) const {
+    return std::any_of(m_features.begin(), m_features.end(), [&name](const Feature* feature) {
+        const auto* shell = dynamic_cast<const ShellFeature*>(feature);
+        return shell != nullptr && shell->method() == ShellFeature::Method::Prism &&
+               name.rfind(shell->featureID() + "/", 0) == 0;
     });
 }
 
@@ -366,7 +406,12 @@ NamesRead readNames(const Sketch& sketch, const std::string& owner, bool used,
 }
 
 bool tookCopies(const Feature& feature, NameAge given) {
-    return given != NameAge::Now && dynamic_cast<const FilletFeature*>(&feature) != nullptr;
+    if (dynamic_cast<const FilletFeature*>(&feature) != nullptr) {
+        return isOlder(given, NameAge::BeforeShells);
+    }
+    const auto* shell = dynamic_cast<const ShellFeature*>(&feature);
+    return shell != nullptr && shell->method() == ShellFeature::Method::Offset &&
+           given != NameAge::Now;
 }
 
 std::vector<std::string> copiesTaken(const Feature& feature, const BuildContext& part) {
@@ -378,21 +423,44 @@ std::vector<std::string> copiesTaken(const Feature& feature, const BuildContext&
         for (const auto& body : separate) bodies.push_back(body.get());
     }
     std::vector<std::string> names;
-    if (bodies.size() < 2) return names;
+    const bool ofShell = dynamic_cast<const ShellFeature*>(&feature) != nullptr;
+    // One of several bodies was not hollowed.
+    if (bodies.empty() || (ofShell && bodies.size() > 1)) return names;
     std::set<std::string> kept;
     const std::vector<StoredReference> references = feature.storedReferences();
     for (const StoredReference& reference : references) {
-        for (const topo::Edge* edge : model::findEdges(bodies, reference.name)) {
-            kept.insert(edge->topoId.tag());
+        if (ofShell) {
+            for (const topo::Face* face : model::findFaces(bodies, reference.name)) {
+                kept.insert(face->topoId.tag());
+            }
+        } else {
+            for (const topo::Edge* edge : model::findEdges(bodies, reference.name)) {
+                kept.insert(edge->topoId.tag());
+            }
         }
     }
-    // As each body was rounded by itself.
+    const auto take = [&](const topo::TopologyID& id) {
+        if (kept.insert(id.tag()).second) names.push_back(id.tag());
+    };
     for (const StoredReference& reference : references) {
-        for (const topo::Solid* body : bodies) {
-            for (const topo::Edge* edge : model::findEdges(*body, reference.name)) {
-                const std::string& tag = edge->topoId.tag();
-                if (kept.insert(tag).second) names.push_back(tag);
+        if (!ofShell) {
+            // As each body was rounded by itself.
+            for (const topo::Solid* body : bodies) {
+                for (const topo::Edge* edge : model::findEdges(*body, reference.name)) {
+                    take(edge->topoId);
+                }
             }
+            continue;
+        }
+        const topo::TopologyID id = topo::TopologyID::fromTag(reference.name);
+        for (const topo::Face& face : bodies.front()->faces()) {
+            const bool isCopy =
+                face.alive && (face.topoId.isDescendantOf(id) ||
+                               std::any_of(face.alsoNamed.begin(), face.alsoNamed.end(),
+                                           [&id](const topo::TopologyID& other) {
+                                               return other.isDescendantOf(id);
+                                           }));
+            if (isCopy) take(face.topoId);
         }
     }
     return names;

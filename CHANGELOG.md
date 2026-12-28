@@ -19,6 +19,30 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Shells and drafts are exact.** The inside of a shelled part has true round
+  walls, and so have the sides of a drafted one: cones where they were
+  cylinders. The part stays exact after them, so a hole, a fillet, a mate or a
+  STEP file works on its true shape. What changes:
+  - Any faces can be hollowed, rings, balls and splines too, and every body
+    that has an open face at once.
+  - A shell opens a part at the face chosen and no farther. It used to cut on
+    by the wall's thickness, into walls beside the opening.
+  - It opens only that face, and not the copies a pattern has made of it. A
+    shell in an older file names the copies it opened, so the part stays as it
+    was.
+  - A draft leaves a fillet along a leaning side its radius, and a chamfer its
+    slope. A closed cavity gets narrower where the part gets wider, as a hole
+    does: it leaned the other way.
+  - A wall too thick for the part is refused, with the face, the edge or the
+    corner that would have no place inside. So is one that would come out
+    thinner than you asked, and an opening too narrow for the walls round it.
+- **Old parts with shells and drafts are rebuilt exactly.** Their volumes change
+  a little, as the facets go, and by more where the opening was cut too far.
+  What a fillet, a mate or a sketch was on is kept where it is still there, and
+  the rest is listed when the file opens. In 3,200 random parts of the two
+  formats before, no name was found on another face or edge than before. About
+  one part in thirty has a feature that cannot be built exactly, and says why.
+  Files are saved as format 35, which earlier versions refuse to open.
 - **Fillets and chamfers are exact.** A rounded edge is a true cylinder, a
   rounded rim a true ring, a rounded corner part of a ball, and where two
   curved faces meet the rounding is fitted to a ten-millionth of a millimetre.
@@ -36,8 +60,7 @@ work, not "post-1.0".
   a cut ball was wrong. What a fillet, a mate or a sketch was on is kept where
   it is still there. A single flat of a rounding, or a line between two of
   them, is not, and is listed when the file opens, and so is a fillet that now
-  goes on round a smooth corner. Files are saved as format 34, which earlier
-  versions refuse to open.
+  goes on round a smooth corner.
 - **Slanted holes are cut whatever way they lean.** About one in two hundred
   through a plain block was refused, as it could not be shown.
 - **A fillet cannot fill the gap a cut left between two pieces of a body** any

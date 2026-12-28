@@ -15,6 +15,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -736,10 +737,18 @@ std::optional<FaceOutline> outlineOf(const Face& face, const math::ModelToleranc
 /// Cuts one exact solid into facets (facetExact).
 class ExactBridge {
 public:
-    ExactBridge(const topo::Solid& exact, const FacetPlan& plan, bool alikeFirst)
+    /// What is done first about facets that cross where some fold over too, and for how long.
+    enum class Crossing {
+        FinerFirst,  ///< cut finer, for as long as fewer and fewer fold over
+        AlikeFirst,  ///< cut alike (cutAlike) before that
+        FinerOn      ///< cut finer, for as long as it is worth trying
+    };
+
+    ExactBridge(const topo::Solid& exact, const FacetPlan& plan,
+                Crossing crossing = Crossing::FinerFirst)
         : exact_(exact),
           plan_(plan),
-          alikeFirst_(alikeFirst),
+          crossing_(crossing),
           tolerance_(topo::exactTolerance(exact)),
           size_(topo::exactExtent(exact)),
           limit_(2 * exact.edges().size() + 1) {}
@@ -775,6 +784,7 @@ public:
         sampleImports();
         FacetedSolid best;  // sewn, but folded over somewhere
         std::size_t least = 0;
+        bool passes = false;  // whether the best's pass through one another too
         int refolded = 0;
         int alike = 0;               // times faces were cut alike, no finer
         std::optional<double> most;  // facets, once some have been found to cross
@@ -800,8 +810,8 @@ public:
                 bool touches = false;
                 if (body && plan_.apart && round < kMostHalvings) through = crossing(touches);
                 if (folds > 0 && touches) continue;  // no finer, but with a point where each is
-                if (folds > 0 && alikeFirst_ && !through.empty() && alike < kMostAlike &&
-                    cutAlike(*result_.solid)) {
+                if (folds > 0 && crossing_ == Crossing::AlikeFirst && !through.empty() &&
+                    alike < kMostAlike && cutAlike(*result_.solid)) {
                     ++alike;
                     --round;  // no finer either
                     continue;
@@ -809,11 +819,15 @@ public:
                 if (body && folds == 0) {
                     if (through.empty()) return std::move(result_);
                     if (!most) most = std::max(kMostGrowth * aboutHowMany(), kWorthTrying);
-                    // Facets that fold over on the way finer are better than ones that cross.
-                    best = std::move(result_);
-                    least = std::numeric_limits<std::size_t>::max();
+                    // Facets that fold over are better than ones that cross.
+                    const topo::Solid& now = *result_.solid;
+                    if (!best.solid || passes) {
+                        best = std::move(result_);
+                        least = std::numeric_limits<std::size_t>::max();
+                        passes = true;
+                    }
                     if (touches) continue;  // no finer, but with a point where each is
-                    if (alike < kMostAlike && cutAlike(*best.solid)) {
+                    if (alike < kMostAlike && cutAlike(now)) {
                         ++alike;
                         --round;  // no finer either
                         continue;
@@ -827,12 +841,17 @@ public:
                     for (const Edge* edge : edges) ++halvings_[edge];
                     continue;
                 }
-                if (body && best.solid && 2 * folds > least) return best;
-                if (body && (!best.solid || folds < least)) {
+                const bool still = !through.empty();
+                if (still && !most) most = std::max(kMostGrowth * aboutHowMany(), kWorthTrying);
+                const bool goesOn = passes && crossing_ == Crossing::FinerOn;
+                if (body && best.solid && !goesOn && 2 * folds > least) return best;
+                if (body &&
+                    (!best.solid || (passes && !still) || (passes == still && folds < least))) {
                     best = std::move(result_);
                     least = folds;
+                    passes = still;
                 }
-                if (best.solid && ++refolded > kMostForFolds) return best;
+                if (best.solid && !goesOn && ++refolded > kMostForFolds) return best;
                 if (round >= kMostHalvings) {
                     if (best.solid) return best;
                     result_ = {};
@@ -931,10 +950,22 @@ private:
     const FacetResolution& resolutionOf(const Face& face) const {
         if (plan_.byFeature.empty()) return plan_.standard;
         const auto named = [this](const topo::TopologyID& id) -> const FacetResolution& {
-            // `extrude_1/top`, and `extrude_1~hole0/side:e5`, a part of the same feature's.
+            // `extrude_1/top`, and `extrude_1~hole0/side:e5`, a part of the same feature's; and
+            // `shell_1/inner:extrude_1/top`, a wall's inside, as fine as its outside.
             const std::string& tag = id.tag();
-            const auto found = plan_.byFeature.find(tag.substr(0, tag.find_first_of("/~")));
-            return found != plan_.byFeature.end() ? found->second : plan_.standard;
+            for (std::size_t from = 0;;) {
+                const std::size_t end = tag.find_first_of("/~", from);
+                const auto found = plan_.byFeature.find(tag.substr(from, end - from));
+                if (found != plan_.byFeature.end()) return found->second;
+                std::size_t next = std::string::npos;
+                for (const std::string_view within : {"/inner:", "/end:"}) {
+                    if (end != std::string::npos && tag.compare(end, within.size(), within) == 0) {
+                        next = end + within.size();
+                    }
+                }
+                if (next == std::string::npos) return plan_.standard;
+                from = next;
+            }
         };
         const FacetResolution* finest = &named(face.topoId);
         for (const topo::TopologyID& id : face.alsoNamed) {
@@ -3190,7 +3221,8 @@ private:
             }
         }
         const RegionPins pins = pinsOf(plan, points, number);
-        RegionFacets cut = cutRegion(s, grid, loops, points, pins, 1e-9 * size_, tolerance_.linear);
+        RegionFacets cut =
+            cutRegion(s, grid, loops, points, pins, facetWithin(), tolerance_.linear);
         if (!cut.problem.empty()) {
             plan.problem = cut.problem;
             return true;
@@ -3369,12 +3401,12 @@ private:
                 }
                 if (quad.size() < 3) continue;
                 if (quad.size() == 4) {
-                    // Split off its plane by more than 1e-9 of the size, as gridFacets splits a
-                    // quad, and for the same reason.
+                    // Split where it is off its plane, as gridFacets splits a quad, and for the
+                    // same reason.
                     const Vec3 n = (quad[1] - quad[0]).cross(quad[2] - quad[0]);
                     const double off =
                         n.length() > 0.0 ? std::abs((quad[3] - quad[0]).dot(n)) / n.length() : 0.0;
-                    if (off > 1e-9 * size_) {
+                    if (off > facetWithin()) {
                         facets.push_back({quad[0], quad[1], quad[2]});
                         facets.push_back({quad[0], quad[2], quad[3]});
                         continue;
@@ -3475,6 +3507,11 @@ private:
     double flatWithin() const {
         return std::max(topo::GeometryValidator::kDefaultTol, 1e-9 * size_);
     }
+
+    /// How far off a plane through three of its corners the others of one facet may be: well within
+    /// flatWithin(), since the check has a plane of its own, and the size of the facets, a little
+    /// smaller.
+    double facetWithin() const { return 0.25e-9 * size_; }
 
     /// Lays the facets of @p solid that cross on the face they cross, where the two are nearer than
     /// the facets are deep: its own are cut with those corners and those sides from now on. Two
@@ -3669,7 +3706,7 @@ private:
 
     const topo::Solid& exact_;
     const FacetPlan& plan_;
-    const bool alikeFirst_;  ///< cut alike before finer where facets fold over too
+    const Crossing crossing_;
     const math::ModelTolerance tolerance_;
     const double size_;
     const std::size_t limit_;
@@ -3707,7 +3744,7 @@ FacetPlan withinBudgets(const topo::Solid& exact, const FacetPlan& asked) {
     constexpr int kMostTimes = 12;  // a neighbour's own chords may leave it over for good
     FacetPlan plan = asked;
     for (int time = 0; time < kMostTimes; ++time) {
-        const auto over = ExactBridge(exact, plan, false).overBudget();
+        const auto over = ExactBridge(exact, plan).overBudget();
         if (over.empty()) break;
         for (const auto& [feature, times] : over) {
             FacetResolution& resolution = plan.byFeature[feature];
@@ -3746,7 +3783,8 @@ FacetedSolid facetExact(const topo::Solid& exact, const FacetPlan& asked) {
         }
     }
     const FacetPlan plan = withinBudgets(exact, asked);
-    FacetedSolid cut = ExactBridge(exact, plan, false).run();
+    using Crossing = ExactBridge::Crossing;
+    FacetedSolid cut = ExactBridge(exact, plan).run();
     const auto crosses = [&exact](const FacetedSolid& facets) {
         const double within =
             std::max(topo::GeometryValidator::kDefaultTol, 1e-9 * topo::exactExtent(exact));
@@ -3754,9 +3792,13 @@ FacetedSolid facetExact(const topo::Solid& exact, const FacetPlan& asked) {
     };
     if (!plan.apart || !cut.solid || !crosses(cut)) return cut;
     // Finer first is best beside a thin wall, and leaves the facets of two faces that leave a
-    // curve along one another crossing: once more, alike first.
-    FacetedSolid again = ExactBridge(exact, plan, true).run();
-    return again.solid && !crosses(again) ? std::move(again) : std::move(cut);
+    // curve along one another crossing: once more, alike first. Where neither is enough, finer
+    // however slowly those that fold over get fewer: ones that cross are none of a part's.
+    for (const Crossing next : {Crossing::AlikeFirst, Crossing::FinerOn}) {
+        FacetedSolid again = ExactBridge(exact, plan, next).run();
+        if (again.solid && !crosses(again)) return again;
+    }
+    return cut;
 }
 
 FacetedSolid facetExact(const topo::Solid& exact, const FacetResolution& resolution) {
