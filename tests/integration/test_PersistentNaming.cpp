@@ -464,25 +464,75 @@ TEST(PersistentNamingTest, AChamferKeepsTheNamesOfTheEdgesItDidNotTouch) {
         << "two chamfers, each taking half of a unit square along ten";
 }
 
-// A prism's shell (as one read from a file before Phase 163 is built): its
-// faces are named after the shell feature, not every shell's `shell/…`
-// (Phase 139).
+// A shell names what it makes after itself, not every shell's `shell/…` (Phase 139): the inside of
+// each wall, and the edges between two of those. The part's own faces keep their names (stage 6: a
+// shell read from a file before Phase 163, which hollowed a right prism only, named them all anew).
 TEST(PersistentNamingTest, AShellIsNamedAfterItsFeature) {
-    hz::doc::FeatureTree tree;
-    auto box = hz::doc::PrimitiveFeature::makeBox(10, 10, 10);
-    const std::string id = box->featureID();
-    tree.addFeature(std::move(box));
+    using Method = hz::doc::ShellFeature::Method;
+    for (const Method method : {Method::Offset, Method::Prism}) {
+        SCOPED_TRACE(method == Method::Prism ? "prism" : "offset");
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        auto box = hz::doc::PrimitiveFeature::makeBox(10, 10, 10);
+        const std::string id = box->featureID();
+        part.featureTree().addFeature(std::move(box));
+        auto shell = std::make_unique<hz::doc::ShellFeature>(
+            1.0, std::vector<TopologyID>{TopologyID::fromTag(id + "/top")}, method);
+        const std::string shellId = shell->featureID();
+        part.featureTree().addFeature(std::move(shell));
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+        std::set<std::string> faces;
+        for (const auto& face : part.solid()->faces()) faces.insert(face.topoId.tag());
+        std::set<std::string> expected;
+        for (const char* side : {"bottom", "top", "front", "back", "left", "right"}) {
+            expected.insert(id + "/" + side);
+            if (std::string(side) != "top") expected.insert(shellId + "/inner:" + id + "/" + side);
+        }
+        EXPECT_EQ(faces, expected);
+        EXPECT_EQ(hz::model::findEdges(*part.solid(), id + "/edge:front|top").size(), 1u);
+        EXPECT_EQ(hz::model::findEdges(*part.solid(), shellId + "/edge:inner:" + id +
+                                                          "/bottom|inner:" + id + "/front")
+                      .size(),
+                  1u);
+        EXPECT_EQ(hz::model::findEdges(*part.solid(),
+                                       "edge:" + id + "/top|" + shellId + "/inner:" + id + "/front")
+                      .size(),
+                  1u);
+    }
+}
+
+// Of a part in facets still, as a lofted one is, a shell of before Phase 163 makes what it did.
+TEST(PersistentNamingTest, APrismsShellInFacetsNamesAllOfIt) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    std::vector<std::shared_ptr<Sketch>> sections;
+    for (const double height : {0.0, 10.0}) {
+        auto sketch = std::make_shared<Sketch>(
+            hz::draft::SketchPlane(Vec3(0, 0, height), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+        sketch->addEntity(std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(10, 10)));
+        sections.push_back(sketch);
+    }
+    part.featureTree().addFeature(std::make_unique<hz::doc::LoftFeature>(sections));
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    ASSERT_EQ(part.exactSolid(), nullptr) << "in facets";
+    std::string top;
+    for (const auto& face : part.solid()->faces()) {
+        const auto plane = hz::model::planeOf(face, hz::model::outwardSign(*part.solid()));
+        if (plane && plane->normal.dot(Vec3(0, 0, 1)) > 0.999) top = face.topoId.tag();
+    }
     auto shell = std::make_unique<hz::doc::ShellFeature>(
-        1.0, std::vector<TopologyID>{TopologyID::fromTag(id + "/top")},
+        1.0, std::vector<TopologyID>{TopologyID::fromTag(top)},
         hz::doc::ShellFeature::Method::Prism);
     const std::string shellId = shell->featureID();
-    tree.addFeature(std::move(shell));
-    const auto built = tree.buildWithDiagnostics();
-    ASSERT_NE(built.solid, nullptr) << built.failureMessage;
-    for (const auto& face : built.solid->faces()) {
+    part.featureTree().addFeature(std::move(shell));
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume,
+                1000.0 - 8.0 * 8.0 * 9.0, 1e-6);
+    for (const auto& face : part.solid()->faces()) {
         EXPECT_EQ(face.topoId.tag().rfind(shellId + "/", 0), 0u) << face.topoId.tag();
     }
-    for (const auto& edge : built.solid->edges()) {
+    for (const auto& edge : part.solid()->edges()) {
         EXPECT_EQ(edge.topoId.tag().rfind(shellId + "/edge:", 0), 0u) << edge.topoId.tag();
     }
 }

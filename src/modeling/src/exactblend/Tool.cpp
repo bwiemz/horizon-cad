@@ -15,10 +15,10 @@
 #include "Across.h"
 #include "Band.h"
 #include "Corner.h"
+#include "Offset.h"
 #include "Web.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
-#include "horizon/geometry/surfaces/SurfaceRecognition.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBoolean.h"
@@ -56,36 +56,6 @@ enum class Meets {
     Goes,   ///< in the others: two in a mitre, more in a ball's piece
     RunsOn  ///< each as if alone, until the others cut it
 };
-
-/// The plane, sphere, cylinder, cone or torus that @p spline runs along all over, to within @p far;
-/// or null.
-std::unique_ptr<geo::Surface> typed(const geo::NurbsSurface& spline, double far) {
-    std::unique_ptr<geo::Surface> kind = geo::recognize(spline, far);
-    if (kind == nullptr) return nullptr;
-    // Between two knots it is one polynomial over another: what is on such a surface at more places
-    // than its equation has roots there is on it throughout.
-    const auto places = [](const std::vector<double>& knots, const geo::Interval& range,
-                           int degree) {
-        std::vector<double> at = {range.min};
-        const int steps = 4 * degree;
-        for (std::size_t k = 1; k < knots.size(); ++k) {
-            const double from = std::max(knots[k - 1], range.min);
-            const double to = std::min(knots[k], range.max);
-            if (!(to > from)) continue;
-            for (int i = 1; i <= steps; ++i) at.push_back(from + (to - from) * i / steps);
-        }
-        return at;
-    };
-    const std::vector<double> across = places(spline.knotsV(), spline.vRange(), spline.degreeV());
-    for (const double u : places(spline.knotsU(), spline.uRange(), spline.degreeU())) {
-        for (const double v : across) {
-            const Vec3 at = spline.evaluate(u, v);
-            const Vec2 uv = kind->invert(at);
-            if (!(at.distanceTo(kind->evaluate(uv.x, uv.y)) <= far)) return nullptr;
-        }
-    }
-    return kind;
-}
 
 class Maker {
 public:
@@ -409,7 +379,7 @@ private:
         const auto* spline = dynamic_cast<const geo::NurbsSurface*>(&surface);
         if (spline == nullptr) return surface;
         const auto [at, isNew] = m_kinds.try_emplace(spline);
-        if (isNew) at->second = typed(*spline, kOffAPlane * m_making.tolerance.linear);
+        if (isNew) at->second = exact::kindOf(*spline, m_making.tolerance);
         return at->second ? *at->second : surface;
     }
 

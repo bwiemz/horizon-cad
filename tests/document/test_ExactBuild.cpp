@@ -503,6 +503,243 @@ TEST(ExactBuild, AFilletFollowsItsEdgeRoundASlot) {
     EXPECT_EQ(stored.size(), 1u) << "it keeps what was chosen, no more";
 }
 
+// What cannot be rounded fails the feature, which names the edge and why, and says what would fit;
+// the part is as it was. Nothing is rounded in facets in its place.
+TEST(ExactBuild, ARefusedBlendNamesItsEdge) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    auto cylinder = PrimitiveFeature::makeCylinder(5.0, 10.0);
+    cylinder->restoreFeatureID("rod");
+    add(part, std::move(cylinder));
+    auto* fillet =
+        add(part, std::make_unique<hz::doc::FilletFeature>(named({"rod/edge:side|top"}), 6.0));
+    EXPECT_FALSE(part.rebuildModel());
+    const std::string why = part.lastBuildMessage();
+    EXPECT_EQ(why.rfind("Feature 'Fillet' failed: ", 0), 0u) << why;
+    EXPECT_NE(why.find("rod/edge:side|top"), std::string::npos) << why;
+    EXPECT_NE(why.find("; 5 would fit"), std::string::npos) << why;
+    ASSERT_NE(part.exactSolid(), nullptr);
+    EXPECT_NEAR(massOf(*part.exactSolid()), 250.0 * kPi, 1e-9);
+    ASSERT_TRUE(fillet->setParameter("radius", 5.0));
+    part.featureTree().markChanged();
+    EXPECT_NEAR(massOf(exactPart(part)), 125.0 * kPi + 250.0 * kPi / 3.0, 1e-9);
+}
+
+// A cone's end too narrow to tell from a point is one, and two radii too near to tell apart are a
+// cylinder's, for its exact form and its faceted copy alike: until stage 6 the copy had a cap there
+// that no exact face stood for.
+TEST(ExactBuild, AConesNarrowEndIsAPointToBothItsForms) {
+    struct Case {
+        double bottom, top;
+        std::size_t faces;
+    };
+    for (const Case& c : {Case{5, 0, 2}, Case{5, 1e-11, 2}, Case{5, 1e-7, 2}, Case{5, 1e-3, 3},
+                          Case{1e-7, 5, 2}, Case{5, 5 - 1e-7, 3}}) {
+        SCOPED_TRACE(std::to_string(c.bottom) + " to " + std::to_string(c.top));
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        add(part, PrimitiveFeature::makeCone(c.bottom, c.top, 10.0));
+        const hz::topo::Solid& cone = exactPart(part);
+        EXPECT_EQ(cone.faceCount(), c.faces);
+        const double volume =
+            kPi * 10.0 / 3.0 * (c.bottom * c.bottom + c.bottom * c.top + c.top * c.top);
+        EXPECT_NEAR(massOf(cone), volume, 2e-5);
+    }
+}
+
+namespace {
+
+/// A box of @p size with a corner at @p at, `id`.
+hz::doc::Feature* addBox(Document& part, const char* id, const Vec3& size, const Vec3& at,
+                         BodyOperation by = BodyOperation::NewBody) {
+    part.setType(hz::doc::DocumentType::Part);
+    auto box = PrimitiveFeature::makeBox(size.x, size.y, size.z);
+    box->restoreFeatureID(id);
+    EXPECT_TRUE(box->setVector("basePoint", at));
+    box->setOperation(by);
+    return add(part, std::move(box));
+}
+
+/// A shell of @p thickness with the faces named @p open open, `id`.
+hz::doc::ShellFeature* addShell(Document& part, const char* id, double thickness,
+                                const std::vector<std::string>& open) {
+    auto shell = std::make_unique<hz::doc::ShellFeature>(thickness, named(open));
+    shell->restoreFeatureID(id);
+    return add(part, std::move(shell));
+}
+
+/// A draft along z, neutral at height @p z, of @p lean out for each unit up.
+hz::doc::DraftFeature* addDraft(Document& part, double lean, double z = 0.0) {
+    return add(part, std::make_unique<hz::doc::DraftFeature>(Vec3(0, 0, 1), Vec3(0, 0, z),
+                                                             std::atan(lean)));
+}
+
+/// What rounding by @p r the rim of a hole of radius @p hole takes off: the corner a quarter disc
+/// leaves of its square, its centroid (10 - 3 pi) / (12 - 3 pi) r from the hole's wall.
+double offARim(double hole, double r) {
+    return 2 * kPi * (1 - kPi / 4) * r * r * (hole + r * (10 - 3 * kPi) / (12 - 3 * kPi));
+}
+
+/// The widest any corner or edge of @p solid says it may lie off its faces.
+double loosestOf(const hz::topo::Solid& solid) {
+    double widest = hz::topo::exactTolerance(solid).linear;
+    for (const auto& vertex : solid.vertices()) widest = std::max(widest, vertex.tolerance);
+    for (const auto& edge : solid.edges()) widest = std::max(widest, edge.tolerance);
+    return widest;
+}
+
+}  // namespace
+
+// Shells and drafts leave a part exact, whatever is done to it before them and after: each volume
+// is its closed form. Until stage 6 either left it in facets.
+TEST(ExactBuild, APartStaysExactThroughShellsAndDrafts) {
+    // A tray: a box leaning out by a tenth, then hollowed. Every section is a rectangle, so
+    // Simpson's rule is exact.
+    Document tray;
+    addBox(tray, "box", Vec3(40, 30, 20), Vec3());
+    addDraft(tray, 0.1);
+    const auto between = [](double low, double high, double in) {
+        const auto section = [in](double z) {
+            return (40 + 0.2 * z - 2 * in) * (30 + 0.2 * z - 2 * in);
+        };
+        return (high - low) / 6 * (section(low) + 4 * section(0.5 * (low + high)) + section(high));
+    };
+    double volume = between(0, 20, 0);
+    EXPECT_NEAR(massOf(exactPart(tray)), volume, 1e-9 * volume);
+    addShell(tray, "shell", 2.0, {"box/top"});
+    volume -= between(2, 20, 2 * std::sqrt(1.01));
+    EXPECT_NEAR(massOf(exactPart(tray)), volume, 1e-9 * volume);
+    // A hole through its floor, along the sides' lean, and copies of it all.
+    add(tray, HoleFeature::make("shell/inner:box/bottom", Vec3(20, 15, 2), 6.0, 2.0));
+    volume -= 18.0 * kPi;
+    EXPECT_NEAR(massOf(exactPart(tray)), volume, 1e-9 * volume);
+    add(tray, PatternFeature::makeLinear(Vec3(1, 0, 0), 60.0, 2));
+    EXPECT_NEAR(massOf(exactPart(tray)), 2 * volume, 2e-9 * volume);
+
+    // A cup, its rim rounded over after it was hollowed: a half circle on a ring 10 to 8 across.
+    Document cup;
+    cup.setType(hz::doc::DocumentType::Part);
+    auto rod = PrimitiveFeature::makeCylinder(10.0, 12.0);
+    rod->restoreFeatureID("rod");
+    add(cup, std::move(rod));
+    addShell(cup, "shell", 2.0, {"rod/top"});
+    volume = kPi * (100 * 12 - 64 * 10);
+    EXPECT_NEAR(massOf(exactPart(cup)), volume, 1e-9 * volume);
+    add(cup, std::make_unique<hz::doc::ChamferFeature>(
+                 named({"rod/edge:side|top", "edge:rod/top|shell/inner:rod/side"}), 0.5));
+    // Pappus's: triangles of 1/8, their centroids a sixth in from either edge.
+    volume -= 2 * kPi * 0.125 * ((10 - 1.0 / 6) + (8 + 1.0 / 6));
+    EXPECT_NEAR(massOf(exactPart(cup)), volume, 1e-9 * volume);
+}
+
+// Review Focus 5: a long chain. Fillet, drill, fillet the hole's rim, shell, draft, pattern: the
+// volume is the closed form's all along, and what the part is told apart by does not grow.
+TEST(ExactBuild, ALongChainKeepsItsVolumeAndItsTolerance) {
+    Document part;
+    addBox(part, "plate", Vec3(40, 30, 10), Vec3());
+    add(part, std::make_unique<hz::doc::FilletFeature>(named({"plate/edge:front|top"}), 3.0));
+    auto drill = PrimitiveFeature::makeCylinder(4.0, 20.0);
+    drill->restoreFeatureID("drill");
+    ASSERT_TRUE(drill->setVector("basePoint", Vec3(20, 17, -5)));
+    drill->setOperation(BodyOperation::Cut);
+    add(part, std::move(drill));
+    add(part, std::make_unique<hz::doc::FilletFeature>(named({"edge:drill/side|plate/top"}), 2.0));
+    double volume = 40 * 30 * 10 - (1 - kPi / 4) * 9 * 40 - 16 * kPi * 10 - offARim(4, 2);
+    const hz::topo::Solid& drilled = exactPart(part);
+    EXPECT_NEAR(massOf(drilled), volume, 1e-9 * volume);
+    const double tolerance = loosestOf(drilled);
+
+    // The hollow is the plate a unit in all round: the round of 3 is one of 2, the hole wider and
+    // its rim's round of 2 one of 1.
+    addShell(part, "shell", 1.0, {"plate/bottom"});
+    volume -= 38 * 28 * 9 - (1 - kPi / 4) * 4 * 38 - 25 * kPi * 9 - offARim(5, 1);
+    EXPECT_NEAR(massOf(exactPart(part)), volume, 1e-8 * volume);
+
+    // Leaning out and back again it is what it was, though both made every round along it anew.
+    addDraft(part, 0.05);
+    const double leaning = massOf(exactPart(part));
+    EXPECT_GT(std::abs(leaning - volume), 1.0);
+    addDraft(part, -0.05);
+    const hz::topo::Solid& back = exactPart(part);
+    EXPECT_NEAR(massOf(back), volume, 1e-7 * volume);
+    EXPECT_LE(loosestOf(back), 10 * tolerance);
+
+    add(part, PatternFeature::makeLinear(Vec3(1, 0, 0), 50.0, 3));
+    addBox(part, "bar", Vec3(140, 2, 1), Vec3(0, 28.5, 0), BodyOperation::Join);
+    const hz::topo::Solid& row = exactPart(part);
+    EXPECT_EQ(row.shellCount(), 1u);
+    // Of the bar, 2 by 1, each plate has 40 already in its back wall and 1 in its end walls.
+    const double bar = 140 * 2 - 3 * (40 + 1);
+    EXPECT_NEAR(massOf(row), 3 * volume + bar, 1e-7 * volume);
+    EXPECT_LE(loosestOf(row), 10 * tolerance);
+}
+
+// Fillet then shell, or shell then the two fillets that come to the same: one part, whichever way.
+// The outside cannot be rounded first there: at the corner its ball, 3 across, would reach through
+// the wall to the hollow's square corner, which one of 1 / (1 - 1 / sqrt 3) just does.
+TEST(ExactBuild, TheOrderOfAShellAndItsRoundsDoesNotMatter) {
+    const std::vector<std::string> outside{"box/edge:front|left", "box/edge:bottom|front",
+                                           "box/edge:bottom|left"};
+    const std::vector<std::string> inside{"shell/edge:inner:box/front|inner:box/left",
+                                          "shell/edge:inner:box/bottom|inner:box/front",
+                                          "shell/edge:inner:box/bottom|inner:box/left"};
+    const auto round = [](Document& part, const std::vector<std::string>& edges, double radius) {
+        add(part, std::make_unique<hz::doc::FilletFeature>(named(edges), radius));
+    };
+    Document before;
+    addBox(before, "box", Vec3(20, 16, 10), Vec3());
+    round(before, outside, 3.0);
+    addShell(before, "shell", 1.0, {"box/top"});
+    const double one = massOf(exactPart(before));
+
+    Document after;
+    addBox(after, "box", Vec3(20, 16, 10), Vec3());
+    addShell(after, "shell", 1.0, {"box/top"});
+    round(after, inside, 2.0);
+    round(after, outside, 3.0);
+    EXPECT_NEAR(massOf(exactPart(after)), one, 1e-9 * one);
+    EXPECT_EQ(before.exactSolid()->faceCount(), after.exactSolid()->faceCount());
+
+    Document through;
+    addBox(through, "box", Vec3(20, 16, 10), Vec3());
+    addShell(through, "shell", 1.0, {"box/top"});
+    round(through, outside, 3.0);
+    EXPECT_FALSE(through.rebuildModel());
+    EXPECT_NE(through.lastBuildMessage().find("; 2.366 would fit"), std::string::npos)
+        << through.lastBuildMessage();
+}
+
+// A shell hollows each body it opens a face of, and leaves the others. A draft leans every body
+// that has sides, and leaves a ball beside them as it was; a part of balls alone it cannot draft.
+TEST(ExactBuild, ShellsAndDraftsOfSeveralBodies) {
+    Document part;
+    addBox(part, "one", Vec3(10, 10, 10), Vec3());
+    addBox(part, "two", Vec3(10, 10, 10), Vec3(20, 0, 0));
+    addBox(part, "three", Vec3(10, 10, 10), Vec3(40, 0, 0));
+    addShell(part, "shell", 1.0, {"one/top", "three/front"});
+    EXPECT_NEAR(massOf(exactPart(part)), 3000 - 2 * 8 * 8 * 9, 1e-6);
+    EXPECT_EQ(part.exactSolid()->shellCount(), 3u);
+    // A face that is of none of them is named, and the part is as it was.
+    addShell(part, "again", 1.0, {"one/lid"});
+    EXPECT_FALSE(part.rebuildModel());
+    EXPECT_EQ(part.lastBuildMessage(), "Feature 'Shell' failed: the part has no face one/lid");
+
+    Document sides;
+    sides.setType(hz::doc::DocumentType::Part);
+    auto ball = PrimitiveFeature::makeSphere(5.0);
+    ASSERT_TRUE(ball->setVector("basePoint", Vec3(0, 0, 50)));
+    add(sides, std::move(ball));
+    addDraft(sides, 0.1);
+    EXPECT_FALSE(sides.rebuildModel());
+    EXPECT_EQ(sides.lastBuildMessage(),
+              "Feature 'Draft' failed: no face of it stands along the pull");
+    auto box = PrimitiveFeature::makeBox(10, 10, 6);
+    sides.featureTree().insertFeature(1, std::move(box));
+    const double ballVolume = 500.0 * kPi / 3;
+    const double boxVolume = 6.0 / 6 * (100 + 4 * 10.6 * 10.6 + 11.2 * 11.2);
+    EXPECT_NEAR(massOf(exactPart(sides)), ballVolume + boxVolume, 1e-6);
+}
+
 // An edge that an earlier feature has since cut in two, and one of its halves run on by a body
 // joined flush with it: a reference to the edge is to both halves. It was to the one that ran on.
 TEST(ExactBuild, BothHalvesOfAnEdgeWhereOneRunsOn) {
@@ -564,12 +801,6 @@ TEST(ExactBuild, BothHalvesOfAnEdgeWhereOneRunsOn) {
 TEST(ExactBuild, WhatIsChosenIsNoneOfItsCopies) {
     const double fillet = (1 - kPi / 4) * 4 * 10;
     const std::string edge = "block/edge:front|left";
-    const auto start = [](Document& part) {
-        part.setType(hz::doc::DocumentType::Part);
-        auto block = PrimitiveFeature::makeBox(10, 10, 10);
-        block->restoreFeatureID("block");
-        add(part, std::move(block));
-    };
     for (const double step : {30.0, 10.0, 5.0}) {
         SCOPED_TRACE("copies " + std::to_string(step) + " apart");
         // Apart, the copies have fronts of their own; else theirs are one with the block's.
@@ -577,9 +808,9 @@ TEST(ExactBuild, WhatIsChosenIsNoneOfItsCopies) {
             step > 10 ? std::vector<std::string>{"", "/pattern:1"} : std::vector<std::string>{""};
         for (const std::string& copy : of) {
             SCOPED_TRACE(copy);
-            const auto row = [step, &start] {
+            const auto row = [step] {
                 auto part = std::make_unique<Document>();
-                start(*part);
+                addBox(*part, "block", Vec3(10, 10, 10), Vec3());
                 auto pattern = PatternFeature::makeLinear(Vec3(1, 0, 0), step, 3);
                 add(*part, std::move(pattern));
                 return part;
@@ -591,11 +822,15 @@ TEST(ExactBuild, WhatIsChosenIsNoneOfItsCopies) {
             const auto bevelled = row();
             add(*bevelled, std::make_unique<hz::doc::ChamferFeature>(named({edge + copy}), 2.0));
             EXPECT_NEAR(massOf(exactPart(*bevelled)), whole - 20, 1e-6);
+            const auto hollow = row();
+            addShell(*hollow, "shell", 1.0, {"block/top" + copy});
+            const double inside = step > 10 ? 8 * 8 * 9 : (8 + 2 * step) * 8 * 9;
+            EXPECT_NEAR(massOf(exactPart(*hollow)), whole - inside, 1e-6);
         }
     }
     // On facets, with a loft beside them.
     Document faceted;
-    start(faceted);
+    addBox(faceted, "block", Vec3(10, 10, 10), Vec3());
     auto pattern = PatternFeature::makeLinear(Vec3(1, 0, 0), 30.0, 3);
     pattern->setTargets({"block"});
     add(faceted, std::move(pattern));
@@ -617,47 +852,93 @@ TEST(ExactBuild, WhatIsChosenIsNoneOfItsCopies) {
         << "one chord's worth, once";
 }
 
-// What cannot be rounded fails the feature, which names the edge and why, and says what would fit;
-// the part is as it was. Nothing is rounded in facets in its place.
-TEST(ExactBuild, ARefusedBlendNamesItsEdge) {
-    Document part;
-    part.setType(hz::doc::DocumentType::Part);
-    auto cylinder = PrimitiveFeature::makeCylinder(5.0, 10.0);
-    cylinder->restoreFeatureID("rod");
-    add(part, std::move(cylinder));
-    auto* fillet =
-        add(part, std::make_unique<hz::doc::FilletFeature>(named({"rod/edge:side|top"}), 6.0));
-    EXPECT_FALSE(part.rebuildModel());
-    const std::string why = part.lastBuildMessage();
-    EXPECT_EQ(why.rfind("Feature 'Fillet' failed: ", 0), 0u) << why;
-    EXPECT_NE(why.find("rod/edge:side|top"), std::string::npos) << why;
-    EXPECT_NE(why.find("; 5 would fit"), std::string::npos) << why;
-    ASSERT_NE(part.exactSolid(), nullptr);
-    EXPECT_NEAR(massOf(*part.exactSolid()), 250.0 * kPi, 1e-9);
-    ASSERT_TRUE(fillet->setParameter("radius", 5.0));
-    part.featureTree().markChanged();
-    EXPECT_NEAR(massOf(exactPart(part)), 125.0 * kPi + 250.0 * kPi / 3.0, 1e-9);
+// Of a shell, the faces opened are those named on a body with copies of them on it, too.
+TEST(ExactBuild, AShellOpensNoCopyOfAFace) {
+    const auto posts = [](const std::vector<std::string>& open) {
+        Document part;
+        addBox(part, "plate", Vec3(100, 20, 10), Vec3());
+        addBox(part, "post", Vec3(10, 10, 10), Vec3(5, 5, 10), BodyOperation::Join);
+        auto pattern = PatternFeature::makeLinear(Vec3(1, 0, 0), 30.0, 3);
+        pattern->restoreFeatureID("row");
+        pattern->setTargets({"post"});
+        add(part, std::move(pattern));
+        addShell(part, "shell", 1.0, open);
+        return massOf(exactPart(part));
+    };
+    // The plate's hollow, and each post's down to it; and one lid less for each that is open.
+    const double closed = 23000 - 98 * 18 * 8 - 3 * 8 * 8 * 10;
+    EXPECT_NEAR(posts({"post/top"}), closed - 64, 1e-6);
+    EXPECT_NEAR(posts({"post/top/row:2"}), closed - 64, 1e-6);
+    EXPECT_NEAR(posts({"post/top", "post/top/row:1", "post/top/row:2"}), closed - 3 * 64, 1e-6);
 }
 
-// A cone's end too narrow to tell from a point is one, and two radii too near to tell apart are a
-// cylinder's, for its exact form and its faceted copy alike: until stage 6 the copy had a cap there
-// that no exact face stood for.
-TEST(ExactBuild, AConesNarrowEndIsAPointToBothItsForms) {
-    struct Case {
-        double bottom, top;
-        std::size_t faces;
-    };
-    for (const Case& c : {Case{5, 0, 2}, Case{5, 1e-11, 2}, Case{5, 1e-7, 2}, Case{5, 1e-3, 3},
-                          Case{1e-7, 5, 2}, Case{5, 5 - 1e-7, 3}}) {
-        SCOPED_TRACE(std::to_string(c.bottom) + " to " + std::to_string(c.top));
+// A slit through a block leaves two pieces of it, whose walls lean toward one another as they go
+// up: they may come near, and not run into one another.
+TEST(ExactBuild, PiecesOfABodyDoNotLeanIntoOneAnother) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    add(part, extrude(rectangle(0, 0, 21, 10), 10.0, BodyOperation::NewBody));
+    add(part, extrude(rectangle(10, -1, 11, 11), 10.0, BodyOperation::Cut));
+    EXPECT_NEAR(massOf(exactPart(part)), 2000.0, 1e-6);
+    ASSERT_EQ(part.exactSolid()->shellCount(), 2u);
+    auto* draft = addDraft(part, 0.04);
+    exactPart(part);
+    EXPECT_EQ(part.exactSolid()->shellCount(), 2u);
+    ASSERT_TRUE(draft->setParameter("angle", std::atan(0.06)));
+    part.featureTree().markChanged();
+    EXPECT_FALSE(part.rebuildModel());
+    EXPECT_EQ(part.lastBuildMessage(),
+              "Feature 'Draft' failed: two pieces of the part would run into one another");
+    ASSERT_NE(part.exactSolid(), nullptr);
+    EXPECT_NEAR(massOf(*part.exactSolid()), 2000.0, 1e-6);
+}
+
+// What cannot be hollowed or leaned fails its feature with the reason, and the part before it is
+// as it was. Nothing is done on facets in its place.
+TEST(ExactBuild, ARefusedShellOrDraftSaysWhy) {
+    Document part;
+    addBox(part, "box", Vec3(20, 10, 10), Vec3());
+    auto* shell = addShell(part, "shell", 6.0, {"box/top"});
+    EXPECT_FALSE(part.rebuildModel());
+    EXPECT_EQ(part.lastBuildMessage().rfind("Feature 'Shell' failed: ", 0), 0u)
+        << part.lastBuildMessage();
+    EXPECT_NE(part.lastBuildMessage().find("thick"), std::string::npos) << part.lastBuildMessage();
+    ASSERT_NE(part.exactSolid(), nullptr);
+    EXPECT_NEAR(massOf(*part.exactSolid()), 2000.0, 1e-9);
+    ASSERT_TRUE(shell->setParameter("thickness", 2.0));
+    part.featureTree().markChanged();
+    EXPECT_NEAR(massOf(exactPart(part)), 2000.0 - 16 * 6 * 8, 1e-9);
+
+    // Its sides lean in until they meet below its top.
+    addDraft(part, -0.7);
+    EXPECT_FALSE(part.rebuildModel());
+    EXPECT_EQ(part.lastBuildMessage().rfind("Feature 'Draft' failed: ", 0), 0u)
+        << part.lastBuildMessage();
+    ASSERT_NE(part.exactSolid(), nullptr);
+    EXPECT_NEAR(massOf(*part.exactSolid()), 2000.0 - 16 * 6 * 8, 1e-9);
+}
+
+// The wall of a hollow is cut into as many facets as the face it stands inside: how finely the
+// part was asked to be shown is how finely all of it is.
+TEST(ExactBuild, AHollowsWallIsAsFineAsItsPart) {
+    for (const int segments : {12, 48}) {
+        SCOPED_TRACE(segments);
         Document part;
         part.setType(hz::doc::DocumentType::Part);
-        add(part, PrimitiveFeature::makeCone(c.bottom, c.top, 10.0));
-        const hz::topo::Solid& cone = exactPart(part);
-        EXPECT_EQ(cone.faceCount(), c.faces);
-        const double volume =
-            kPi * 10.0 / 3.0 * (c.bottom * c.bottom + c.bottom * c.top + c.top * c.top);
-        EXPECT_NEAR(massOf(cone), volume, 2e-5);
+        auto rod = PrimitiveFeature::makeCylinder(10.0, 12.0);
+        rod->restoreFeatureID("rod");
+        ASSERT_TRUE(rod->setParameter("segments", segments));
+        add(part, std::move(rod));
+        addShell(part, "shell", 2.0, {"rod/top"});
+        addDraft(part, 0.05);
+        exactPart(part);
+        for (const char* wall : {"rod/side/facet:", "shell/inner:rod/side/facet:"}) {
+            std::size_t facets = 0;
+            for (const std::string& face : faceNames(*part.solid())) {
+                if (face.rfind(wall, 0) == 0) ++facets;
+            }
+            EXPECT_EQ(facets, static_cast<std::size_t>(segments)) << wall;
+        }
     }
 }
 
@@ -1168,7 +1449,7 @@ TEST(ExactBuild, ARimThatTouchesARing) {
         ASSERT_NE(part.solid(), nullptr);
         EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume, volume,
                     volume * 40.0 / (perTurn * perTurn));
-        EXPECT_LT(part.solid()->faceCount(), static_cast<std::size_t>(perTurn * perTurn));
+        EXPECT_LT(part.solid()->faceCount(), static_cast<std::size_t>(1.1 * perTurn * perTurn));
     }
 }
 

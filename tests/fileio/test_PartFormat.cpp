@@ -488,8 +488,9 @@ TEST(PartFormatTest, ShellFeatureRoundTrip) {
     EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*loaded.solid()).volume,
                 hz::model::MassPropertiesCalculator::compute(*original.solid()).volume, 1e-9);
 
-    // A shell saved before Phase 163 (no "method") is built as it was then:
-    // the prism's cup, 14 faces.
+    // A shell saved before Phase 163 (no "method") is read as it was made then,
+    // for a part in facets; an exact part it hollows as any shell does (stage
+    // 6: the prism's cup had 14 faces, the rim in four pieces).
     Document older;
     std::string text = NativeFormat::documentToJson(original, false);
     const std::string method = ",\"method\":\"offset\"";
@@ -502,7 +503,10 @@ TEST(PartFormatTest, ShellFeatureRoundTrip) {
     ASSERT_NE(prism, nullptr);
     EXPECT_EQ(prism->method(), ShellFeature::Method::Prism);
     ASSERT_TRUE(older.rebuildModel());
-    EXPECT_EQ(older.solid()->faceCount(), 14u);
+    ASSERT_NE(older.exactSolid(), nullptr) << older.exactNote();
+    EXPECT_EQ(older.solid()->faceCount(), loaded.solid()->faceCount());
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*older.solid()).volume,
+                hz::model::MassPropertiesCalculator::compute(*original.solid()).volume, 1e-9);
 
     std::remove(path.c_str());
 }

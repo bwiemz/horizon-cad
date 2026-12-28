@@ -13,6 +13,7 @@
 #include "../exactboolean/Places.h"
 #include "Net.h"
 #include "Offset.h"
+#include "Room.h"
 #include "Through.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
@@ -222,7 +223,7 @@ Refaced insideOf(const std::vector<const FaceDomain*>& faces, double thickness,
         isOpen.push_back(open.count(&face) != 0);
         NewFace& one = made.emplace_back();
         one.reversed = face.reversed;
-        one.name = feature + "/inner:" + nameOf(face);
+        one.name = innerName(feature, nameOf(face));
         if (isOpen.back()) {
             one.surface = face.exactSurface;
             one.isMoved = false;
@@ -246,7 +247,7 @@ Refaced insideOf(const std::vector<const FaceDomain*>& faces, double thickness,
     }
     Net net = netOf(of);
     const std::size_t count = net.edges.size();
-    std::map<std::string, int> ends;  // how many there are of a name
+    std::map<std::string, int> ends;  // how many there are by a face
     for (std::size_t e = 0; e < count; ++e) {
         const Net::Edge edge = net.edges[e];
         if (!edge.alive || !edge.smooth) continue;
@@ -272,9 +273,8 @@ Refaced insideOf(const std::vector<const FaceDomain*>& faces, double thickness,
         const bool runsUp = (old.halfEdge == &h) == (old.curveEnd > old.curveStart);
         const Vec3 way = d.d1 * (runsUp ? -1.0 : 1.0);
         one.reversed = isReversed(*one.surface, d.point, way.cross(end.normalAt(d.point) * -1.0));
-        const std::string name = feature + "/end:" + nameOf(*of[at(wall)]);
-        const int number = ends[name]++;
-        one.name = number == 0 ? name : name + "/" + std::to_string(number);
+        const std::string name = nameOf(*of[at(wall)]);
+        one.name = endName(feature, name, ends[name]++);
         net.open(static_cast<int>(e), side);
         made.push_back(std::move(one));
         isOpen.push_back(false);

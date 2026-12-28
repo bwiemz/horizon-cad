@@ -337,6 +337,24 @@ TEST_F(CadToolsTest, ShellRemovesTopFace) {
     EXPECT_NEAR(volume(), 4000.0 - 16.0 * 16.0 * 8.0, 1e-6);
 }
 
+// A round face is opened by the name list_faces gives all of it, and the part stays exact: a draft
+// of what is left has its closed form.
+TEST_F(CadToolsTest, ShellAndDraftOfARoundPart) {
+    ok("add_primitive", {{"shape", "cylinder"}, {"radius", 10}, {"height", 12}});
+    json side;
+    const json faces = ok("list_faces")["faces"];
+    for (const json& each : faces) {
+        const std::string id = each["id"].get<std::string>();
+        if (id.find("/side") != std::string::npos) side = id;
+    }
+    ASSERT_TRUE(side.is_string()) << faces.dump();
+    ok("shell", {{"thickness", 2}, {"remove_faces", json::array({side})}});
+    EXPECT_NEAR(volume(), 2 * 200.0 * kPi, 1e-6);  // its two ends
+    document.undoStack().undo();
+    ok("draft", {{"angle", std::atan(0.1) * 180.0 / kPi}});
+    EXPECT_NEAR(volume(), kPi * 12.0 / 3 * (100 + 112 + 11.2 * 11.2), 1e-6);
+}
+
 TEST_F(CadToolsTest, HoleThroughAFace) {
     box(20, 20, 10);
     const json top = face(json::array({0, 0, 1}));
@@ -946,6 +964,8 @@ TEST_F(CadToolsTest, BadArgumentsAreErrorsNotCrashes) {
         {"fillet", {{"edges", json::array()}, {"radius", 1}}},
         {"fillet", {{"edges", 5}, {"radius", 1}}},
         {"shell", {{"thickness", 0}}},
+        {"shell", {{"thickness", 1}}},
+        {"shell", {{"thickness", 1}, {"remove_faces", json::array()}}},
         {"shell", {{"thickness", 1}, {"remove_faces", json::array({"nope"})}}},
         {"add_hole", {{"face", "no face"}, {"position", {0, 0, 0}}, {"diameter", 3}, {"depth", 2}}},
         {"add_hole", {{"face", "x"}, {"position", {0, 0}}, {"diameter", 3}}},

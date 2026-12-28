@@ -18,7 +18,8 @@ namespace hz::model::exact {
 ///
 /// Its faces are `<feature>/inner:<face>`. Where an open face goes over smoothly into one that is
 /// not, the inside of that ends square to the open one, and there is one more face,
-/// `<feature>/end:<face>`, from there out to their edge. One that has no inside, for a rounding it
+/// `<feature>/end:<face>`, from there out to their edge, or `<feature>/end:<k>:<face>` for the
+/// second and on by one face: none is a part of another. One that has no inside, for a rounding it
 /// is as thick as, only does so where it @p isSquare too; else what is beyond it comes up there.
 Refaced insideOf(const std::vector<const FaceDomain*>& faces, double thickness,
                  const std::set<const topo::Face*>& open, bool isSquare, const std::string& feature,

@@ -5,9 +5,13 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
+#include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "../exactboolean/Operand.h"
 #include "../exactboolean/Work.h"
@@ -147,7 +151,7 @@ public:
             std::string problem;
             if (auto again = body(problem)) result.body = std::move(again);
         }
-        if (result.body) result.instead = insteadIn(*result.body);
+        if (result.body) result.fates = fatesIn(*result.body);
         return result;
     }
 
@@ -679,6 +683,11 @@ private:
             }
             return found->second;
         };
+        // More than one way may run round: where the borders go in and out by turns, the piece of
+        // space between its faces is in the body by one, and not by the other.
+        std::vector<std::array<int, 3>> best;
+        double least = 0.0;
+        int fewest = 0;
         for (const std::vector<std::array<int, 3>>& triangles : trianglesOf(0, count - 1)) {
             // Two parts of one surface have no edge between them.
             const bool isBetweenParts =
@@ -695,11 +704,56 @@ private:
                 at3.push_back(*place);
             }
             if (at3.size() != triangles.size() || !runsRound(ways, triangles, at3)) continue;
-            m_net.split(corner, ways, triangles);
-            m_isApart = true;
-            return true;
+            double off = 0.0;
+            if (m_rules.strays) {
+                for (const Vec3& p : at3) {
+                    off = std::max(off, m_rules.strays(m_net.corners[at(corner)].was, p));
+                }
+            }
+            const int out = linksOut(faces, triangles, at3);
+            const bool isAsFar = std::abs(off - least) <= m_tolerance.linear;
+            if (best.empty() || (isAsFar ? out < fewest : off < least)) {
+                best = triangles;
+                least = off;
+                fewest = out;
+            }
         }
-        return false;
+        if (best.empty()) return false;
+        m_net.split(corner, ways, best);
+        m_isApart = true;
+        return true;
+    }
+
+    /// How many of the links between the corners that @p triangles of @p faces are, at @p places,
+    /// stick out of the body.
+    int linksOut(const std::vector<int>& faces, const std::vector<std::array<int, 3>>& triangles,
+                 const std::vector<Vec3>& places) const {
+        const auto outOf = [&](int f, const Vec3& p) {
+            const NewFace& own = face(f);
+            const Vec2 uv = own.surface->invert(p);
+            return own.surface->normal(uv.x, uv.y) * (own.reversed ? -1.0 : 1.0);
+        };
+        int count = 0;
+        for (std::size_t a = 0; a < triangles.size(); ++a) {
+            for (std::size_t b = 0; b < triangles.size(); ++b) {
+                // The two that share a side, from the one outside of it to the one within.
+                std::vector<int> both;
+                std::set_intersection(triangles[a].begin(), triangles[a].end(),
+                                      triangles[b].begin(), triangles[b].end(),
+                                      std::back_inserter(both));
+                if (a == b || both.size() != 2) continue;
+                const int third =
+                    triangles[b][0] + triangles[b][1] + triangles[b][2] - both[0] - both[1];
+                if (third < both[0] || third > both[1]) continue;
+                // The first face has the link on its left as it goes from the one to the other.
+                const Vec3 link = places[b] - places[a];
+                if (!(link.length() > m_tolerance.linear)) continue;
+                const Vec3 one = outOf(faces[at(both[0])], places[a]);
+                const Vec3 other = outOf(faces[at(both[1])], places[a]);
+                if (one.cross(other).dot(link) > 0.0) ++count;
+            }
+        }
+        return count;
     }
 
     bool isOneSurface(int f, int g) const {
@@ -900,6 +954,9 @@ private:
         std::array<geo::intersect::UvBox, 2> box;
         for (const std::size_t side : {0U, 1U}) {
             box[side] = windowOf(*face(edge.faces[side]).surface, places, start, end);
+            // One past the end of its surface has no more of it.
+            const geo::intersect::UvBox& window = box[side];
+            if (!(window.u.max > window.u.min) || !(window.v.max > window.v.min)) return lost;
         }
         const auto met = surfacesMeet(face(edge.faces[0]).surface, box[0],
                                       face(edge.faces[1]).surface, box[1], m_tolerance);
@@ -1153,27 +1210,39 @@ private:
 
     // ---- The body
 
-    /// The edges of @p body in the place of faces that went.
-    std::vector<Instead> insteadIn(const topo::Solid& body) const {
-        std::vector<Instead> all;
+    /// What became of each edge there was, and of each face that went, in @p body.
+    std::vector<Fate> fatesIn(const topo::Solid& body) const {
+        using Beside = std::pair<std::string, std::string>;
+        const auto besideOf = [](std::string one, std::string other) {
+            if (other < one) std::swap(one, other);
+            return Beside(std::move(one), std::move(other));
+        };
+        std::map<Beside, std::vector<const topo::Edge*>> between;
+        for (const topo::Edge& made : body.edges()) {
+            if (!made.alive) continue;
+            between[besideOf(made.halfEdge->face->topoId.tag(),
+                             made.halfEdge->twin->face->topoId.tag())]
+                .push_back(&made);
+        }
+        std::vector<Fate> all;
         for (std::size_t e = 0; e < m_net.edges.size(); ++e) {
             const Net::Edge& edge = m_net.edges[e];
-            if (!edge.alive || edge.instead < 0) continue;
+            if (!edge.alive || (edge.was.empty() && edge.instead < 0)) continue;
+            Fate fate;
+            fate.instead = edge.instead;
+            for (const topo::HalfEdge* h : edge.was) fate.was.push_back(h->edge);
             const Stretch& along = m_along[e];
-            std::set<std::string> beside = {nameOf(edge.faces[0]), nameOf(edge.faces[1])};
-            for (const topo::Edge& made : body.edges()) {
-                if (!made.alive) continue;
-                const std::set<std::string> is = {made.halfEdge->face->topoId.tag(),
-                                                  made.halfEdge->twin->face->topoId.tag()};
-                if (is != beside) continue;
+            for (const topo::Edge* made :
+                 between[besideOf(nameOf(edge.faces[0]), nameOf(edge.faces[1]))]) {
                 const Vec3 middle =
-                    made.exactCurve->evaluate(0.5 * (made.curveStart + made.curveEnd));
+                    made->exactCurve->evaluate(0.5 * (made->curveStart + made->curveEnd));
                 if (exact::nearestOn(*along.curve, std::min(along.from, along.to),
                                      std::max(along.from, along.to), middle)
                         .distance <= m_tolerance.linear) {
-                    all.push_back({edge.instead, &made});
+                    fate.is.push_back(made);
                 }
             }
+            all.push_back(std::move(fate));
         }
         return all;
     }
@@ -1256,6 +1325,19 @@ private:
 
 Refaced refaced(Net net, std::vector<NewFace> faces, const math::ModelTolerance& tolerance,
                 const RefaceRules& rules) {
+    // A flat B-spline ends where its patch does; the plane it is goes on to where it meets others.
+    for (NewFace& face : faces) {
+        const auto* spline = dynamic_cast<const geo::NurbsSurface*>(face.surface.get());
+        if (spline == nullptr) continue;
+        const std::shared_ptr<const geo::Surface> kind = kindOf(*spline, tolerance);
+        if (!kind || kind->kind() != geo::SurfaceKind::Plane) continue;
+        const Vec2 uv(0.5 * (spline->uRange().min + spline->uRange().max),
+                      0.5 * (spline->vRange().min + spline->vRange().max));
+        const Vec3 way = kind->normal(0.0, 0.0);
+        if (spline->normal(uv.x, uv.y).dot(way) < 0.0) face.reversed = !face.reversed;
+        face.surface = kind;
+        face.isMoved = true;
+    }
     return Refacing(std::move(net), std::move(faces), tolerance, rules).made();
 }
 

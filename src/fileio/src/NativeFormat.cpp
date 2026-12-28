@@ -121,12 +121,25 @@ static std::string dumpJson(const json& root, int indent) {
 /// (`true` in format 33) or 33. A part of 33 or older is migrated when it is read, and keeps from
 /// then on what it was made of at that time ("formerFeatures"), by which such names are read. An
 /// older build would cut the blends from facets, and round only the edges chosen.
-static constexpr int kFormatVersion = kLastFormatBlendedInFacets + 1;
+/// 35: a part's shells and drafts are exact (stage 6), and what follows them: the names a file
+/// keeps are of that. One still from before may be of format 34, too: "formerNames" and
+/// "formerName". A part of 34 or older is migrated when it is read. An older build would hollow and
+/// draft the part in facets, and a shell read from a file of before 29 only a right prism.
+static constexpr int kFormatVersion = kLastFormatShelledInFacets + 1;
 
 /// How a file says @p age of the names it keeps, one from before.
 static int nameAgeToJson(doc::NameAge age) {
-    return age == doc::NameAge::BeforeBooleans ? kLastFormatCutInFacets
-                                               : kLastFormatBlendedInFacets;
+    switch (age) {
+        case doc::NameAge::BeforeBooleans:
+            return kLastFormatCutInFacets;
+        case doc::NameAge::BeforeBlends:
+            return kLastFormatBlendedInFacets;
+        case doc::NameAge::BeforeShells:
+            return kLastFormatShelledInFacets;
+        case doc::NameAge::Now:
+            break;
+    }
+    return kFormatVersion;
 }
 
 /// What @p obj says at @p key of the names it keeps; Now where it says nothing.
@@ -138,7 +151,7 @@ static doc::NameAge nameAgeFromJson(const json& obj, const char* key) {
     }
     if (!said->is_number_unsigned()) return doc::NameAge::Now;
     const auto format = said->get<std::uint64_t>();
-    return format > static_cast<std::uint64_t>(kLastFormatBlendedInFacets)
+    return format > static_cast<std::uint64_t>(kLastFormatShelledInFacets)
                ? doc::NameAge::Now
                : nameAgeOf(static_cast<int>(format));
 }
@@ -2161,10 +2174,11 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                                   }),
                    sketches.end());
 
-    // A part built from facets (format 31 or older), or whose Booleans (32) or blends (33) were, is
-    // built exactly now: what that changes is said with what the read left out (spec: Migration).
+    // A part built from facets (format 31 or older), or whose Booleans (32), blends (33), shells or
+    // drafts (34) were, is built exactly now: what that changes is said with what the read left out
+    // (spec: Migration).
     doc.setMigrated(false);  // read in place of one that was
-    if (fileVersion <= kLastFormatBlendedInFacets) {
+    if (fileVersion <= kLastFormatShelledInFacets) {
         const ImportReport migrated = migrateToExact(doc, fileVersion);
         if (report != nullptr) {
             report->skipped.insert(report->skipped.end(), migrated.skipped.begin(),
@@ -2631,13 +2645,13 @@ static bool loadAssemblyChecked(const json& root, doc::AssemblyDocument& asmDoc,
     try {
         if (loadAssemblyRoot(root, asmDoc, filePath, &noted)) {
             asmDoc.setLeftOut({noted.skipped.begin() + before, noted.skipped.end()});
-            // Its mates name faces and edges of parts whose Booleans or blends were done on facets:
-            // read as the parts have them now when it is opened.
+            // Its mates name faces and edges of parts whose Booleans, blends, shells or drafts were
+            // done on facets: read as the parts have them now when it is opened.
             const doc::NameAge age = nameAgeOf(fileVersion);
             asmDoc.setMigrated(age != doc::NameAge::Now);
             for (doc::Mate& mate : asmDoc.mates()) {
                 for (doc::MateReference* side : {&mate.a, &mate.b}) {
-                    // One of format 33 may have some from before that itself.
+                    // One of format 33 or 34 may have some from before that itself.
                     if (side->named == doc::NameAge::Now &&
                         side->kind != doc::ReferenceKind::Datum) {
                         side->named = age;
@@ -2739,21 +2753,23 @@ std::shared_ptr<geo::MeshData> NativeFormat::loadPartMesh(const std::string& fil
     }
 
     if (!root.contains("tessellationCache")) return nullptr;
-    // The cache of a part of format 32 or older is of facets, or of what Booleans on facets made,
-    // and one of format 33 with a fillet or a chamfer has facets from there on: not of the part
-    // this build makes of it, which is built instead.
+    // The cache of a part of format 32 or older is of facets, or of what Booleans on facets made;
+    // one of format 33 with a fillet or a chamfer, and one of 33 or 34 with a shell or a draft, has
+    // facets from there on: not of the part this build makes of it, which is built instead.
     const auto version = root.find("version");
     if (version == root.end() || !version->is_number_integer() ||
         version->get<long long>() <= kLastFormatCutInFacets) {
         return nullptr;
     }
-    if (version->get<long long>() <= kLastFormatBlendedInFacets) {
+    if (version->get<long long>() <= kLastFormatShelledInFacets) {
+        const bool blendsToo = version->get<long long>() <= kLastFormatBlendedInFacets;
         const auto features = root.find("featureTree");
         if (features != root.end() && features->is_array() &&
-            std::any_of(features->begin(), features->end(), [](const json& feature) {
+            std::any_of(features->begin(), features->end(), [blendsToo](const json& feature) {
                 const auto type = feature.is_object() ? feature.find("type") : feature.end();
-                return feature.is_object() && type != feature.end() &&
-                       (*type == "fillet" || *type == "chamfer");
+                if (!feature.is_object() || type == feature.end()) return false;
+                return *type == "shell" || *type == "draft" ||
+                       (blendsToo && (*type == "fillet" || *type == "chamfer"));
             })) {
             return nullptr;
         }

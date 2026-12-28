@@ -3,12 +3,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <random>
 #include <string>
 #include <utility>
@@ -48,12 +50,12 @@ RefaceResult shelled(const SolidPtr& part, double thickness, const std::vector<V
 }
 
 /// Expects @p result, a shell of @p part, to be @p count sound bodies of @p volume, and right
-/// wherever it is looked at.
+/// wherever it is looked at, @p looks times.
 void expectShell(RefaceResult result, const topo::Solid& part, const AskedShell& asked,
-                 std::size_t count, double volume, double within) {
+                 std::size_t count, double volume, double within, int looks = 300) {
     if (result.outcome == BooleanOutcome::Made) {
         std::mt19937 rng(1);
-        EXPECT_EQ(Walls(part, asked).wrongWith(result, rng, 300), "");
+        EXPECT_EQ(Walls(part, asked).wrongWith(result, rng, looks), "");
     }
     BooleanResult as;
     as.outcome = result.outcome;
@@ -106,7 +108,7 @@ TEST(ExactShellTest, ANarrowBevelGoesWithoutTheFaceBesideItsEnds) {
     // Not quite half a ball, between a level face and one that leans up from it by a tenth of a
     // radian, whose rim is bevelled by less than the wall. The bevel and the level face have the
     // same two edges between them, at the bevel's ends: inside, the bevel alone has no place
-    // left.
+    // left, and opened alone it has none for the hollow to come out by.
     const double lean = 0.1;
     const auto leaning = [&](double x) { return -x * std::tan(lean); };  // to the left of x = 0
     const SolidPtr whole =
@@ -125,7 +127,11 @@ TEST(ExactShellTest, ANarrowBevelGoesWithoutTheFaceBesideItsEnds) {
     const double wall = 0.2;
     const double radius = 5 - wall;
     const auto isOpen = [&](int which, int face) { return which == face; };
-    for (const int open : {0, 1, 2}) {  // the bevel alone, or the level face or the other too
+    const RefaceResult shut = AskedShell{wall, bevel}.of(*part);
+    EXPECT_EQ(shut.outcome, BooleanOutcome::Refused);
+    EXPECT_NE(shut.reason.find("there is no room to open bevel/chamfer/"), std::string::npos)
+        << shut.reason;
+    for (const int open : {1, 2}) {  // the level face or the other too
         AskedShell asked{wall, bevel};
         if (isOpen(open, 1)) asked.open.push_back(faceAt(*part, {3, 0, 0}).topoId);
         if (isOpen(open, 2)) asked.open.push_back(faceAt(*part, {-3, 0, leaning(-3)}).topoId);
@@ -215,10 +221,18 @@ TEST(ExactShellTest, WhatCannotBeAskedIsRefused) {
     };
     const auto top = facesAt(*part, {kTop});
     EXPECT_EQ(why(1, {}), "a shell needs a face to open");
-    EXPECT_EQ(why(1, {topo::TopologyID::make("no", "such")}), "the face to open is not there");
-    for (const double each : {0.0, -1.0, std::numeric_limits<double>::infinity(),
-                              std::numeric_limits<double>::quiet_NaN()}) {
+    const auto none = topo::TopologyID::make("no", "such");
+    EXPECT_EQ(why(1, {none}), "the part has no face no/such");
+    EXPECT_EQ(why(1, {top.front(), none}), "the part has no face no/such") << "beside one it has";
+    for (const double each : {0.0, -1.0}) {
         EXPECT_EQ(why(each, top), "the wall's thickness must be more than 0");
+    }
+    for (const double each :
+         {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        EXPECT_EQ(why(each, top), "the wall's thickness must be a number");
+    }
+    for (const double each : {1e-300, 1e-9}) {
+        EXPECT_EQ(why(each, top), "the wall is too thin for a part of this size");
     }
     EXPECT_EQ(refusalOf(shells::rod(), 1, {{1, 1, 0}, {1, 1, 10}, {-5, 0, 5}}),
               "every face is open: there is no wall left");
@@ -228,6 +242,9 @@ TEST(ExactShellTest, TooThickAWallIsRefused) {
     for (const double thickness : {10.0, 11.0, 1000.0}) {
         EXPECT_EQ(refusalOf(shells::box(), thickness, {kTop}).rfind(kTooThick, 0), 0U);
     }
+    for (const double thickness : {30.0, 1e9, 1e300}) {
+        EXPECT_EQ(refusalOf(shells::box(), thickness, {kTop}), kTooThick + "it is all wall");
+    }
     for (const double thickness : {5.0, 7.0}) {
         EXPECT_EQ(refusalOf(shells::rod(), thickness, {{1, 1, 10}}).rfind(kTooThick, 0), 0U);
     }
@@ -236,6 +253,118 @@ TEST(ExactShellTest, TooThickAWallIsRefused) {
         one(shells::box(), block({-1, 8, 1.5}, {21, 12, 11}), BooleanType::Subtract);
     const std::string why = refusalOf(grooved, 1, {{20, 1, 1}});
     EXPECT_EQ(why.rfind(kTooThick, 0), 0U) << why;
+}
+
+// What the inner sides leave has walls all of the thickness asked for, or there is no shell. Each
+// of these was made with one too thin, or with part of its hollow filled up.
+TEST(ExactShellTest, NoWallIsThinnerThanAsked) {
+    using Corners = std::vector<hz::math::Vec2>;
+    struct Case {
+        const char* what;
+        Corners corners;
+        double thickness;
+    };
+    // Outlines whose corners that turn in come near another side.
+    for (const Case& c : std::vector<Case>{
+             {"by a corner that turns in",
+              {{8, 3}, {-5, 3}, {-2, -2}, {4, -7}, {4, -1}, {6, -1}, {3, 0}},
+              1.5},
+             {"by a slanted one", {{2, 5}, {2, 7}, {-8, 4}, {3, -5}, {3, -6}, {7, -4}}, 2.0},
+             {"by one at an end", {{5, 3}, {-2, 1}, {-3, 0}, {-3, -4}, {-4, -6}, {-1, -4}}, 1.0}}) {
+        SCOPED_TRACE(c.what);
+        const SolidPtr part = hz::boolean_cases::prism(c.corners, 0.0, 10.0);
+        ASSERT_NE(part, nullptr);
+        std::vector<topo::TopologyID> top;
+        for (const topo::Face& face : part->faces()) {
+            if (hz::model::exact::boundsOf(face).min().z > 9.0) top.push_back(face.topoId);
+        }
+        const AskedShell asked{c.thickness, top};
+        const RefaceResult result = asked.of(*part);
+        if (result.outcome == BooleanOutcome::Refused) {
+            EXPECT_EQ(result.reason.rfind(kTooThick, 0), 0U) << result.reason;
+            continue;
+        }
+        std::mt19937 rng(1);
+        EXPECT_EQ(Walls(*part, asked).wrongWith(result, rng, 3000), "");
+    }
+    // A lip lower than the wall is thick, beside an open top: its top would stay shut with less
+    // than a wall under it.
+    for (const double lip : {0.05, 0.5, 1.0, 1.25}) {
+        SCOPED_TRACE(lip);
+        const double wall = 1.25;
+        const SolidPtr part = one(block({0, 0, 0}, {20, 40, 40}),
+                                  block({0, 38, 39}, {20, 40, 40 + lip}), BooleanType::Union);
+        if (lip < wall) {
+            const std::string why = refusalOf(part, wall, {{10, 1, 40}});
+            EXPECT_EQ(why.rfind(kTooThick + "the wall would be too thin by ", 0), 0U) << why;
+            continue;
+        }
+        const AskedShell asked{wall, facesAt(*part, {{10, 1, 40}})};
+        const double hollow = 17.5 * 37.5 * 38.75;
+        expectShell(asked.of(*part), *part, asked, 1, 32000 + 40 * lip - hollow, 1e-6);
+    }
+}
+
+// Through an opening too narrow for its walls the hollow would not come out: a void nobody sees.
+TEST(ExactShellTest, AnOpeningTooNarrowForItsWallsIsRefused) {
+    const SolidPtr spout = one(shells::box(), block({9, 9, 9}, {11, 11, 15}), BooleanType::Union);
+    const std::string square = refusalOf(spout, 1, {{10, 10, 15}});
+    EXPECT_EQ(square.rfind(kTooThick, 0), 0U) << square;
+    for (const double top : {0.5, 1.0}) {
+        const SolidPtr frustum = turned("cone", {{0, 0}, {6, 0}, {top, 8}, {0, 8}});
+        const std::string round = refusalOf(frustum, 1, {{0.1, 0.1, 8}});
+        EXPECT_EQ(round.rfind(kTooThick, 0), 0U) << round;
+    }
+}
+
+// A flat face held as a spline is a plane, and its shell what the plane's is.
+TEST(ExactShellTest, FlatSplinesAreHollowedAsPlanes) {
+    std::size_t count = 0;
+    for (const ShellCase& each : shellCatalogue()) {
+        const SolidPtr flat = each.part();
+        const bool isFlat =
+            std::all_of(flat->faces().begin(), flat->faces().end(), [](const topo::Face& face) {
+                return face.exactSurface->kind() == hz::geo::SurfaceKind::Plane;
+            });
+        if (!isFlat) continue;
+        SCOPED_TRACE(each.name);
+        ++count;
+        const SolidPtr part = asSplines(flat);
+        expectShell(each.made(*part), *part, {each.thickness, each.ids(*part)}, each.bodies,
+                    each.after, 1e-6, /*looks=*/20);
+    }
+    EXPECT_GE(count, 6U);
+}
+
+TEST(ExactShellTest, ACopyOfAnOpenFaceStaysShut) {
+    SolidPtr part = block({0, 0, 0}, {40, 10, 10});
+    const SolidPtr post =
+        hz::boolean_cases::prism({{2, 2}, {8, 2}, {8, 8}, {2, 8}}, 9.0, 7.0, "post");
+    for (int k = 0; k < 3; ++k) {
+        auto copy = std::make_unique<topo::Solid>();
+        hz::model::Pattern::append(*copy, *post, hz::math::Mat4::translation(Vec3(12.0 * k, 0, 0)));
+        const auto rename = [k](auto& item) {
+            if (k > 0) item.topoId = item.topoId.child("row", k);
+        };
+        std::for_each(copy->faces().begin(), copy->faces().end(), rename);
+        std::for_each(copy->edges().begin(), copy->edges().end(), rename);
+        part = one(part, copy, BooleanType::Union);
+    }
+    const double lid = 4 * 4 * 1.0;
+    const double shut = measure(*part).volume - 38 * 8 * 8 - 3 * 4 * 4 * 6;
+    const auto of = [&](const std::vector<int>& open) {
+        std::vector<topo::TopologyID> ids;
+        for (const int k : open) {
+            const auto top = faceAt(*part, {5.0 + 12 * k, 5, 16}).topoId;
+            ids.push_back(top);
+        }
+        return AskedShell{1.0, ids};
+    };
+    for (const std::vector<int>& open : std::vector<std::vector<int>>{{0}, {2}, {0, 1, 2}}) {
+        const AskedShell asked = of(open);
+        expectShell(asked.of(*part), *part, asked, 1, shut - lid * static_cast<double>(open.size()),
+                    1e-6);
+    }
 }
 
 TEST(ExactShellTest, ACancelledShellSaysSo) {

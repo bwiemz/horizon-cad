@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <memory>
+#include <vector>
 
 #include "Across.h"
 #include "Through.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
+#include "horizon/geometry/surfaces/SurfaceRecognition.h"
 
 namespace hz::model::exact {
 
@@ -25,6 +28,9 @@ constexpr int kLooks = 9;
 /// Steps of Newton's method to the nearest place of a B-spline.
 constexpr int kNewton = 20;
 constexpr double kRounding = 1e-14;
+/// How far off a plane, or another kind of surface, a B-spline may be to be one: a part of the
+/// tolerance.
+constexpr double kOffAKind = 0.05;
 
 /// Whether du x dv of a surface about @p frame points from its axis or its centre.
 double outOf(const geo::Frame& frame) {
@@ -321,6 +327,36 @@ Standing standingOf(const geo::Surface& surface, const Vec3& at, Vec2& near) {
     near = nearestTo(spline, at, near);
     const Vec3 way = spline.normal(near.x, near.y);
     return {(at - spline.evaluate(near.x, near.y)).dot(way), way};
+}
+
+std::unique_ptr<geo::Surface> kindOf(const geo::NurbsSurface& spline,
+                                     const math::ModelTolerance& tolerance) {
+    const double far = kOffAKind * tolerance.linear;
+    std::unique_ptr<geo::Surface> kind = geo::recognize(spline, far);
+    if (kind == nullptr) return nullptr;
+    // Between two knots it is one polynomial over another: what is on such a surface at more places
+    // than its equation has roots there is on it throughout.
+    const auto places = [](const std::vector<double>& knots, const geo::Interval& range,
+                           int degree) {
+        std::vector<double> at = {range.min};
+        const int steps = 4 * degree;
+        for (std::size_t k = 1; k < knots.size(); ++k) {
+            const double from = std::max(knots[k - 1], range.min);
+            const double to = std::min(knots[k], range.max);
+            if (!(to > from)) continue;
+            for (int i = 1; i <= steps; ++i) at.push_back(from + (to - from) * i / steps);
+        }
+        return at;
+    };
+    const std::vector<double> across = places(spline.knotsV(), spline.vRange(), spline.degreeV());
+    for (const double u : places(spline.knotsU(), spline.uRange(), spline.degreeU())) {
+        for (const double v : across) {
+            const Vec3 at = spline.evaluate(u, v);
+            const Vec2 uv = kind->invert(at);
+            if (!(at.distanceTo(kind->evaluate(uv.x, uv.y)) <= far)) return nullptr;
+        }
+    }
+    return kind;
 }
 
 }  // namespace hz::model::exact

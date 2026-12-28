@@ -100,25 +100,65 @@ class Feature;
 
 /// What has been done to a part that names its faces and edges otherwise than an older build did
 /// (FormerNames).
-struct PartMet {
-    /// A Boolean: one whose tool reached into the box round all of the part, so that done on
-    /// facets it numbered the part's lines and pieces anew, whatever it touched.
-    bool boolean = false;
-    /// A fillet or a chamfer built exactly.
-    bool blend = false;
-    /// A Boolean after such a one.
-    bool booleanAfterBlend = false;
-
+class PartMet {
+public:
+    /// A Boolean, one whose tool reached into the box round all of the part: done on facets it
+    /// numbered the part's lines and pieces anew, whatever it touched.
+    void addBoolean() {
+        m_boolean = true;
+        m_booleanAfterBlend = m_booleanAfterBlend || m_blend;
+        m_booleanAfterReface = m_booleanAfterReface || m_reface;
+    }
+    /// A fillet or a chamfer built exactly, or in facets on what is not as an older build had it.
+    void addBlend() {
+        m_blend = true;
+        m_blendAfterReface = m_blendAfterReface || m_reface;
+    }
+    /// A draft built exactly.
+    void addDraft() { m_reface = true; }
+    /// A shell built exactly: its hollow was cut out by a Boolean on facets before.
+    void addShell() {
+        m_reface = true;
+        addBoolean();
+    }
     void take(const PartMet& other) {
-        boolean = boolean || other.boolean;
-        blend = blend || other.blend;
-        booleanAfterBlend = booleanAfterBlend || other.booleanAfterBlend;
+        m_boolean = m_boolean || other.m_boolean;
+        m_blend = m_blend || other.m_blend;
+        m_reface = m_reface || other.m_reface;
+        m_booleanAfterBlend = m_booleanAfterBlend || other.m_booleanAfterBlend;
+        m_booleanAfterReface = m_booleanAfterReface || other.m_booleanAfterReface;
+        m_blendAfterReface = m_blendAfterReface || other.m_blendAfterReface;
+    }
+
+    bool boolean() const { return m_boolean; }
+    bool blend() const { return m_blend; }
+    /// Whether anything has met it that is exact now and made facets of it in every older build: a
+    /// shell or a draft.
+    bool reface() const { return m_reface; }
+    /// Whether the build of @p age had it in facets by now, by what is done exactly now.
+    bool wasInFacets(NameAge age) const {
+        if (age == NameAge::BeforeBooleans) return true;
+        return m_reface || (age == NameAge::BeforeBlends && m_blend);
     }
     /// Whether the pieces of its faces and edges that a name given at @p age may say are numbered
     /// anew: by a Boolean that was done on facets then.
     bool piecesAnew(NameAge age) const {
-        return age == NameAge::BeforeBooleans ? boolean : booleanAfterBlend;
+        if (age == NameAge::BeforeBooleans) return m_boolean;
+        return m_booleanAfterReface || (age == NameAge::BeforeBlends && m_booleanAfterBlend);
     }
+    /// Whether what a fillet or a chamfer made that a name given at @p age may say was cut from
+    /// facets then.
+    bool blendsAnew(NameAge age) const {
+        return age == NameAge::BeforeShells ? m_blendAfterReface : m_blend;
+    }
+
+private:
+    bool m_boolean = false;
+    bool m_blend = false;
+    bool m_reface = false;
+    bool m_booleanAfterBlend = false;
+    bool m_booleanAfterReface = false;
+    bool m_blendAfterReface = false;
 };
 
 /// A feature a part had when it was read from a file whose names were given by another build
@@ -633,8 +673,9 @@ private:
     static math::IdCounter<int> s_nextID;
 };
 
-/// Draft feature: tapers the input solid's lateral faces about a neutral
-/// plane. Consumes the previous feature's solid.
+/// Draft feature: leans the sides of each of the part's bodies by one angle about a neutral plane.
+/// An exact part's are leant on its true faces (model::exact::draft), and it stays exact; a part in
+/// facets is drafted in facets.
 class DraftFeature : public Feature {
 public:
     DraftFeature(const math::Vec3& pullDir, const math::Vec3& neutralPoint, double angle);
@@ -643,6 +684,8 @@ public:
     std::string featureID() const override;
     std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
                                          std::string* reason = nullptr) const override;
+    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
+                                     std::string* reason) const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     std::map<std::string, math::Vec3> vectors() const override;
@@ -662,14 +705,15 @@ private:
     static math::IdCounter<int> s_nextID;
 };
 
-/// Shell feature: hollows the input solid to a thin wall, removing the given
-/// faces (by TopologyID). Consumes the previous feature's solid.
+/// Shell feature: hollows each of the part's bodies that has one of the given faces (by TopologyID)
+/// to a thin wall, open there. An exact part's is hollowed on its true faces (model::exact::shell),
+/// and it stays exact; a part in facets is hollowed in facets.
 class ShellFeature : public Feature {
 public:
-    /// How it hollows the part. Offset (Phase 163): each face moved inward,
+    /// How it hollows a part in facets. Offset (Phase 163): each face moved inward,
     /// any shape of one body, the part's faces and their names kept. Prism:
     /// as a shell read from a file older than that was built, a right prism
-    /// only, so it builds as it did.
+    /// only, so it builds as it did. An exact part is hollowed alike by both.
     enum class Method { Prism, Offset };
 
     ShellFeature(double thickness, std::vector<topo::TopologyID> removedFaceIds,
@@ -679,6 +723,8 @@ public:
     std::string featureID() const override;
     std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
                                          std::string* reason = nullptr) const override;
+    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
+                                     std::string* reason) const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     void restoreFeatureID(const std::string& id) override;
@@ -687,6 +733,7 @@ public:
     const std::vector<topo::TopologyID>& removedFaceIds() const { return m_removedFaceIds; }
     std::vector<StoredReference> storedReferences() const override;
     void setStoredReference(std::size_t index, std::string name) override;
+    void addStoredReference(std::string name) override;
     Method method() const { return m_method; }
 
 private:
@@ -1407,11 +1454,12 @@ struct BuildResult {
     /// ImportedBodyFeature::exactBody; a primitive, an extrusion, a revolve or
     /// a hole under Stable naming), as a body of its own or joined to, cut
     /// from or shared with the part by the exact Boolean
-    /// (model::exact::combine), or blended (model::exact::fillet). Its bodies are gathered as
+    /// (model::exact::combine), blended (model::exact::fillet), hollowed
+    /// (model::exact::shell) or drafted (model::exact::draft). Its bodies are gathered as
     /// `solid` gathers their facets, named as its facets' logical faces and edges are, and meshed
     /// once for the display. Shared: a later build reuses it while the exact part it was made from
     /// is as it was (BuildOptions::previous). Null when the part has none by design (a feature not
-    /// built exactly, or one that works on facets, such as a shell). One that could not be had (an
+    /// built exactly, such as a loft). One that could not be had (an
     /// import not exact, a face that could not be meshed or measured, a volume other than its
     /// facets') holds no solid and says why. Document::exactSolid(), exactMesh() and exactNote()
     /// read it.

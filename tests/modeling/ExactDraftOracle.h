@@ -208,6 +208,9 @@ private:
         const geo::Surface& old = *was.face->exactSurface;
         const geo::Surface& surface = *is.face->exactSurface;
         const bool leans = m_sides.count(was.face) != 0;
+        // One that is a fillet may have been made again, with its radius, instead.
+        const bool isMadeAgain = was.face->topoId.tag().find("/fillet/") != std::string::npos &&
+                                 model::exact::rolledRadius(was, m_tolerance).has_value();
         const double near = 5.0 * m_tolerance.linear;
         constexpr double kFacing = 2e-6;
         bool isElsewhere = false;
@@ -230,7 +233,7 @@ private:
             const geo::SurfaceDerivatives d = nearestOf(old, from);
             if (const double off = d.point.distanceTo(from); off > near) {
                 isElsewhere = true;
-                if (leans) return at(" is off where it leans to", off, p);
+                if (leans && !isMadeAgain) return at(" is off where it leans to", off, p);
                 break;
             }
             if (!(d.du.length() > 1e-3 * m_part.bounds.diagonal())) continue;  // by a tip
@@ -242,7 +245,9 @@ private:
             }
             if (before.distanceTo(faced) > kFacing) {
                 isElsewhere = true;  // a round may go through where it was
-                if (leans) return at(" faces another way", before.distanceTo(faced), p);
+                if (leans && !isMadeAgain) {
+                    return at(" faces another way", before.distanceTo(faced), p);
+                }
                 break;
             }
             // It cannot be far from where it was, but where its border is that of a flat angle or a
@@ -272,9 +277,11 @@ private:
             for (const topo::HalfEdge* h : ring) {
                 if (h->twin->face == face.face || !isSmooth(*h->edge)) continue;
                 const model::exact::FaceDomain* other = all.at(h->twin->face->topoId.tag());
-                // Beside another round at a corner it touches nothing.
-                const auto round = model::exact::rolledRadius(*other, m_tolerance);
-                if (round && std::abs(*round - radius) <= 1e-5 * std::abs(radius)) continue;
+                // Beside another round, but one that it goes along, it touches nothing.
+                if (model::exact::rolledRadius(*other, m_tolerance) &&
+                    !model::exact::wentAlong(*h, radius)) {
+                    continue;
+                }
                 beside.insert(other);
             }
         }

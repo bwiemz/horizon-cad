@@ -3,16 +3,16 @@
 // part's names at 8 segments a turn, each face's with the centroid of its outer loop, each edge's
 // with its midpoint ("{k}" in a name is the k-th entity of the sketch, "e<id>" in the tag).
 //
-// The shell's table is master's at 6e822892 (Ruling 44): the faceted body of a converted feature is
-// master's own construction, so what no Boolean touches is numbered as it was. The others were
-// master's too, and were recorded again when the exact Boolean came (stage 5). The solids are the
-// same, their volumes to twelve figures. What moved, in all of them:
-//  - A face with a hole is one face. It was two, `<face>/piece:0` and `piece:1`, cut from one
-//  another
-//    along lines through the hole; those lines are gone (`edge:<face>/piece:0|<face>/piece:1`), and
-//    an edge they ended on is whole again (`edge:bottom|front`, not `edge:bottom/piece:0|front`).
+// Each table was master's, and was recorded again when what it is of came to be done exactly: the
+// Booleans' in stage 5, the shell's in stage 6. The solids are the same, their volumes to twelve
+// figures. What moved, in all of them:
+//  - A face with a hole is one face, a shell's rim with them. It was two, `<face>/piece:0` and
+//    `piece:1`, cut from one another along lines through the hole; those lines are gone
+//    (`edge:<face>/piece:0|<face>/piece:1`), and an edge they ended on is whole again
+//    (`edge:bottom|front`, not `edge:bottom/piece:0|front`).
 //  - A rim is one edge, its chords numbered round it, 0 to 7; they were numbered 0 to 3 in each
-//  piece.
+//    piece. The chords round a hollow's floor, and the lines of its wall, are numbered round the
+//    other way, or from another place.
 //  - A round face an operation cut, a hole's wall or a boss's side, has facets of its own, numbered
 //    past those of the feature's own body (8 to 15, their lines with them): none of them is a facet
 //    that a reference saved before the cut names. Its `seam:0` is the line its surface starts at,
@@ -180,16 +180,16 @@ const Place kCut[] = {
     {"F primitive_1/right", 30, 10, 5},
     {"F primitive_1/top", 15, 10, 10},
 };
-// shell: 20 faces, 50 edges, 299.813275223.
+// shell: 19 faces, 48 edges, 299.813275223.
 const Place kShell[] = {
-    {"E edge:primitive_1/top/piece:0|shell_1/inner:primitive_1/side/chord:0", 3.41421356237, 1.41421356237, 10},
-    {"E edge:primitive_1/top/piece:0|shell_1/inner:primitive_1/side/chord:1", 3.41421356237, -1.41421356237, 10},
-    {"E edge:primitive_1/top/piece:0|shell_1/inner:primitive_1/side/chord:2", 1.41421356237, -3.41421356237, 10},
-    {"E edge:primitive_1/top/piece:0|shell_1/inner:primitive_1/side/chord:3", -1.41421356237, -3.41421356237, 10},
-    {"E edge:primitive_1/top/piece:1|shell_1/inner:primitive_1/side/chord:0", -3.41421356237, -1.41421356237, 10},
-    {"E edge:primitive_1/top/piece:1|shell_1/inner:primitive_1/side/chord:1", -3.41421356237, 1.41421356237, 10},
-    {"E edge:primitive_1/top/piece:1|shell_1/inner:primitive_1/side/chord:2", -1.41421356237, 3.41421356237, 10},
-    {"E edge:primitive_1/top/piece:1|shell_1/inner:primitive_1/side/chord:3", 1.41421356237, 3.41421356237, 10},
+    {"E edge:primitive_1/top|shell_1/inner:primitive_1/side/chord:0", 3.41421356237, 1.41421356237, 10},
+    {"E edge:primitive_1/top|shell_1/inner:primitive_1/side/chord:1", 1.41421356237, 3.41421356237, 10},
+    {"E edge:primitive_1/top|shell_1/inner:primitive_1/side/chord:2", -1.41421356237, 3.41421356237, 10},
+    {"E edge:primitive_1/top|shell_1/inner:primitive_1/side/chord:3", -3.41421356237, 1.41421356237, 10},
+    {"E edge:primitive_1/top|shell_1/inner:primitive_1/side/chord:4", -3.41421356237, -1.41421356237, 10},
+    {"E edge:primitive_1/top|shell_1/inner:primitive_1/side/chord:5", -1.41421356237, -3.41421356237, 10},
+    {"E edge:primitive_1/top|shell_1/inner:primitive_1/side/chord:6", 1.41421356237, -3.41421356237, 10},
+    {"E edge:primitive_1/top|shell_1/inner:primitive_1/side/chord:7", 3.41421356237, -1.41421356237, 10},
     {"E primitive_1/edge:bottom|side/chord:0", 1.76776695297, -4.26776695297, 0},
     {"E primitive_1/edge:bottom|side/chord:1", -1.76776695297, -4.26776695297, 0},
     {"E primitive_1/edge:bottom|side/chord:2", -4.26776695297, -1.76776695297, 0},
@@ -198,16 +198,14 @@ const Place kShell[] = {
     {"E primitive_1/edge:bottom|side/chord:5", 1.76776695297, 4.26776695297, 0},
     {"E primitive_1/edge:bottom|side/chord:6", 4.26776695297, 1.76776695297, 0},
     {"E primitive_1/edge:bottom|side/chord:7", 4.26776695297, -1.76776695297, 0},
-    {"E primitive_1/edge:side|top/piece:0/chord:0", 4.26776695297, 1.76776695297, 10},
-    {"E primitive_1/edge:side|top/piece:0/chord:1", -1.76776695297, -4.26776695297, 10},
-    {"E primitive_1/edge:side|top/piece:0/chord:2", 1.76776695297, -4.26776695297, 10},
-    {"E primitive_1/edge:side|top/piece:0/chord:3", 4.26776695297, -1.76776695297, 10},
-    {"E primitive_1/edge:side|top/piece:1/chord:0", 1.76776695297, 4.26776695297, 10},
-    {"E primitive_1/edge:side|top/piece:1/chord:1", -1.76776695297, 4.26776695297, 10},
-    {"E primitive_1/edge:side|top/piece:1/chord:2", -4.26776695297, 1.76776695297, 10},
-    {"E primitive_1/edge:side|top/piece:1/chord:3", -4.26776695297, -1.76776695297, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:0", 3.18198051534, 3.18198051534, 10},
-    {"E primitive_1/edge:top/piece:0|top/piece:1/chord:1", -3.18198051534, -3.18198051534, 10},
+    {"E primitive_1/edge:side|top/chord:0", 4.26776695297, 1.76776695297, 10},
+    {"E primitive_1/edge:side|top/chord:1", 1.76776695297, 4.26776695297, 10},
+    {"E primitive_1/edge:side|top/chord:2", -1.76776695297, 4.26776695297, 10},
+    {"E primitive_1/edge:side|top/chord:3", -4.26776695297, 1.76776695297, 10},
+    {"E primitive_1/edge:side|top/chord:4", -4.26776695297, -1.76776695297, 10},
+    {"E primitive_1/edge:side|top/chord:5", -1.76776695297, -4.26776695297, 10},
+    {"E primitive_1/edge:side|top/chord:6", 1.76776695297, -4.26776695297, 10},
+    {"E primitive_1/edge:side|top/chord:7", 4.26776695297, -1.76776695297, 10},
     {"E primitive_1/side/seam:0", 3.53553390593, 3.53553390593, 5},
     {"E primitive_1/side/seam:1", 5, 0, 5},
     {"E primitive_1/side/seam:2", 3.06161699787e-16, 5, 5},
@@ -216,23 +214,23 @@ const Place kShell[] = {
     {"E primitive_1/side/seam:5", -3.53553390593, -3.53553390593, 5},
     {"E primitive_1/side/seam:6", -9.18485099361e-16, -5, 5},
     {"E primitive_1/side/seam:7", 3.53553390593, -3.53553390593, 5},
-    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:0", 3.41421356237, 1.41421356237, 1},
-    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:1", 1.41421356237, 3.41421356237, 1},
-    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:2", -1.41421356237, 3.41421356237, 1},
-    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:3", -3.41421356237, 1.41421356237, 1},
-    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:4", -3.41421356237, -1.41421356237, 1},
-    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:5", -1.41421356237, -3.41421356237, 1},
-    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:6", 1.41421356237, -3.41421356237, 1},
-    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:7", 3.41421356237, -1.41421356237, 1},
-    {"E shell_1/inner:primitive_1/side/seam:0", 2.82842712475, 2.82842712475, 5.5},
-    {"E shell_1/inner:primitive_1/side/seam:1", 4, -2.27777771972e-16, 5.5},
-    {"E shell_1/inner:primitive_1/side/seam:2", 3.21576616653e-16, 4, 5.5},
+    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:0", 3.41421356237, -1.41421356237, 1},
+    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:1", 1.41421356237, -3.41421356237, 1},
+    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:2", -1.41421356237, -3.41421356237, 1},
+    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:3", -3.41421356237, -1.41421356237, 1},
+    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:4", -3.41421356237, 1.41421356237, 1},
+    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:5", -1.41421356237, 3.41421356237, 1},
+    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:6", 1.41421356237, 3.41421356237, 1},
+    {"E shell_1/edge:inner:primitive_1/bottom|inner:primitive_1/side/chord:7", 3.41421356237, 1.41421356237, 1},
+    {"E shell_1/inner:primitive_1/side/seam:0", 4, -4.89858719659e-16, 5.5},
+    {"E shell_1/inner:primitive_1/side/seam:1", 2.82842712475, 2.82842712475, 5.5},
+    {"E shell_1/inner:primitive_1/side/seam:2", -2.44929359829e-16, 4, 5.5},
     {"E shell_1/inner:primitive_1/side/seam:3", -2.82842712475, 2.82842712475, 5.5},
-    {"E shell_1/inner:primitive_1/side/seam:4", -4, 4.61240797708e-16, 5.5},
+    {"E shell_1/inner:primitive_1/side/seam:4", -4, 8.881784197e-16, 5.5},
     {"E shell_1/inner:primitive_1/side/seam:5", -2.82842712475, -2.82842712475, 5.5},
-    {"E shell_1/inner:primitive_1/side/seam:6", -2.79304405468e-16, -4, 5.5},
+    {"E shell_1/inner:primitive_1/side/seam:6", -6.8901856968e-16, -4, 5.5},
     {"E shell_1/inner:primitive_1/side/seam:7", 2.82842712475, -2.82842712475, 5.5},
-    {"F primitive_1/bottom", -5.02429586779e-17, -2.83732472918e-16, 0},
+    {"F primitive_1/bottom", -1.00485917356e-16, -5.02429586779e-17, 0},
     {"F primitive_1/side/facet:0", 4.26776695297, 1.76776695297, 5},
     {"F primitive_1/side/facet:1", 1.76776695297, 4.26776695297, 5},
     {"F primitive_1/side/facet:2", -1.76776695297, 4.26776695297, 5},
@@ -241,9 +239,8 @@ const Place kShell[] = {
     {"F primitive_1/side/facet:5", -1.76776695297, -4.26776695297, 5},
     {"F primitive_1/side/facet:6", 1.76776695297, -4.26776695297, 5},
     {"F primitive_1/side/facet:7", 4.26776695297, -1.76776695297, 5},
-    {"F primitive_1/top/piece:0", 1.44847065761, -2.1509545443, 10},
-    {"F primitive_1/top/piece:1", -1.15188890512, 1.41123653398, 10},
-    {"F shell_1/inner:primitive_1/bottom", -3.3364464747e-16, 1.96261557335e-17, 1},
+    {"F primitive_1/top", -1.00485917356e-16, -2.00971834712e-16, 10},
+    {"F shell_1/inner:primitive_1/bottom", 1.96261557335e-17, 1.76635401602e-16, 1},
     {"F shell_1/inner:primitive_1/side/facet:0", 3.41421356237, 1.41421356237, 5.5},
     {"F shell_1/inner:primitive_1/side/facet:1", 1.41421356237, 3.41421356237, 5.5},
     {"F shell_1/inner:primitive_1/side/facet:2", -1.41421356237, 3.41421356237, 5.5},
@@ -795,7 +792,7 @@ TEST(DownstreamNumbering, ACutsNames) {
 }
 
 // A cylinder shelled through its top.
-TEST(DownstreamNumbering, AShellNamesAsMastersDid) {
+TEST(DownstreamNumbering, AShellsNames) {
     Document part;
     part.setType(DocumentType::Part);
     auto cylinder = PrimitiveFeature::makeCylinder(5, 10);
@@ -867,6 +864,38 @@ TEST(DownstreamNumbering, AHolesNames) {
     part.featureTree().addFeature(box(20, 20, 10, "primitive_1"));
     drill(part, Vec3(6, 10, 10), 4, 8);
     expectNames(built(part), kHole);
+}
+
+// A chamfer round a boss that a box's side cuts in two ends on that side in two lines. A Boolean
+// numbers them by the order it has the faces of the chamfer in, which files of format 34 were saved
+// with: turned about, `piece:0` was at the other end, and nothing said so.
+TEST(DownstreamNumbering, TheEndsOfAChamferKeepTheirNumbers) {
+    Document part;
+    part.setType(DocumentType::Part);
+    part.featureTree().addFeature(box(27, 29, 10, "primitive_1"));
+    auto boss = PrimitiveFeature::makeCylinder(1.722, 11.278);
+    boss->restoreFeatureID("primitive_2");
+    ASSERT_TRUE(boss->setVector("basePoint", Vec3(-0.272, 8.005, 0.809)));
+    boss->setOperation(hz::doc::BodyOperation::Join);
+    part.featureTree().addFeature(std::move(boss));
+    const std::string rim = "primitive_2/edge:bottom|side";
+    auto chamfer = std::make_unique<hz::doc::ChamferFeature>(
+        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(rim)}, 0.761);
+    chamfer->restoreFeatureID("chamfer_1");
+    part.featureTree().addFeature(std::move(chamfer));
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    ASSERT_NE(part.exactSolid(), nullptr);
+    std::map<std::string, double> along;  // y
+    for (const auto& edge : part.exactSolid()->edges()) {
+        const std::string name = edge.topoId.tag();
+        if (name.rfind("edge:chamfer_1/chamfer/", 0) != 0) continue;
+        if (name.find("|primitive_1/left/piece:") == std::string::npos) continue;
+        along[name.substr(name.size() - 2)] =
+            0.5 * (edge.halfEdge->origin->point.y + edge.halfEdge->twin->origin->point.y);
+    }
+    ASSERT_EQ(along.size(), 2U);
+    EXPECT_NEAR(along.at(":0"), 9.316, 0.01);
+    EXPECT_NEAR(along.at(":1"), 6.694, 0.01);
 }
 
 // A length on a sheet measures the edge it names, one of two pieces and never the other. Recorded

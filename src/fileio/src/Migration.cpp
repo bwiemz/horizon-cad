@@ -252,14 +252,25 @@ bool leavesFacets(const Feature& feature) {
         return !imported->note().empty();
     }
     return dynamic_cast<const doc::LoftFeature*>(&feature) != nullptr ||
-           dynamic_cast<const doc::SweepFeature*>(&feature) != nullptr ||
-           dynamic_cast<const doc::DraftFeature*>(&feature) != nullptr ||
+           dynamic_cast<const doc::SweepFeature*>(&feature) != nullptr;
+}
+
+/// Whether @p feature shells or drafts the part.
+bool reworksFaces(const Feature& feature) {
+    return dynamic_cast<const doc::DraftFeature*>(&feature) != nullptr ||
            dynamic_cast<const doc::ShellFeature*>(&feature) != nullptr;
+}
+
+/// Whether @p feature was done on facets when a file of format @p fileVersion was written, whatever
+/// it was done to, and is exact now.
+bool wasDoneOnFacets(const Feature& feature, int fileVersion) {
+    return (fileVersion <= kLastFormatBlendedInFacets && feature.blends()) ||
+           (fileVersion <= kLastFormatShelledInFacets && reworksFaces(feature));
 }
 
 /// Whether the part of @p tree, in facets when its file of format @p fileVersion was written, is
 /// round now: a part of format 32 was in facets from its first Boolean on, or anything else done to
-/// it, and one of 33 from its first blend.
+/// it, one of 33 from its first blend, shell or draft, and one of 34 from its first shell or draft.
 bool isRoundNow(const doc::FeatureTree& tree, int fileVersion) {
     bool inFacets = fileVersion <= kLastFacetedFormat;
     bool first = true;
@@ -269,7 +280,8 @@ bool isRoundNow(const doc::FeatureTree& tree, int fileVersion) {
         if (leavesFacets(feature)) return false;
         const bool apart = feature.createsNewBody() &&
                            (first || feature.operation() == doc::BodyOperation::NewBody);
-        if (feature.blends() || (fileVersion <= kLastFormatCutInFacets && !apart)) inFacets = true;
+        inFacets = inFacets || wasDoneOnFacets(feature, fileVersion) ||
+                   (fileVersion <= kLastFormatCutInFacets && !apart);
         first = false;
     }
     return inFacets;
@@ -362,21 +374,23 @@ ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
     const doc::NameAge age = nameAgeOf(fileVersion);
     if (age == doc::NameAge::Now) return report;
     doc::FeatureTree& tree = doc.featureTree();
-    bool blended = false;
+    bool onFacets = age == doc::NameAge::BeforeBooleans;
     for (std::size_t i = 0; i < tree.featureCount(); ++i) {
-        blended = blended || tree.feature(i)->blends();
+        onFacets = onFacets || wasDoneOnFacets(*tree.feature(i), fileVersion);
     }
-    if (age == doc::NameAge::BeforeBlends && !blended) return report;
+    if (!onFacets) return report;
     if (fileVersion <= kLastFacetedFormat) nameStable(doc, report);
     sayRoundNow(tree, fileVersion, report);
     tree.setFormerFeatures(madeOf(tree));
     // Its first build is its first exact one: what that fails on is said too (Document::migrated),
     // and the names kept are read by the build as it gets to them (doc::FormerNames). One of
-    // format 33 may have some from before that itself.
+    // format 33 or 34 may have some from before that itself.
     doc.setMigrated(true);
     const auto mark = [age](auto& keeper, bool keeps) {
-        if (keeper.namesGiven() != doc::NameAge::BeforeBooleans) {
-            keeper.setNamesGiven(keeps ? age : doc::NameAge::Now);
+        if (!keeps && keeper.namesGiven() != doc::NameAge::BeforeBooleans) {
+            keeper.setNamesGiven(doc::NameAge::Now);
+        } else if (doc::isOlder(age, keeper.namesGiven())) {
+            keeper.setNamesGiven(age);
         }
     };
     for (std::size_t i = 0; i < tree.featureCount(); ++i) {

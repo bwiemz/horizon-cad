@@ -22,6 +22,7 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactReface.h"
 #include "horizon/modeling/Naming.h"
@@ -261,9 +262,109 @@ TEST(ExactDraftTest, WhatIsLeftNoPlaceIsRefused) {
     }
     // The box's top would be gone.
     EXPECT_NE(why(shells::box(), -1.2), "");
-    // The ball in a corner is larger than the round of the upright edge is by then.
-    const std::string round = why(drafts::boxAllRounded(2), -0.1);
+    // By then the rod is too thin at its top for the round of its rim.
+    const std::string round = why(shells::rodRounded(), -0.45);
     EXPECT_EQ(round.rfind("its rounds have no place along the leaning sides: ", 0), 0U) << round;
+}
+
+TEST(ExactDraftTest, EachOfSeveralEdgesBetweenTwoFacesKeepsItsOwnNameWhereverItGoes) {
+    // Between the nine notches in its edge the box's top and side meet in eight pieces of one edge,
+    // each with a round of its own radius. A pull that is slanted along the edge slides them all.
+    SolidPtr comb = block({0, 0, 0}, {20, 40, 10});
+    std::vector<hz::model::exact::BlendEdge> edges;
+    for (int i = 0; i < 9; ++i) {
+        const double y = 2.0 + 4 * i;
+        comb = one(comb,
+                   hz::boolean_cases::renamed(block({16, y, 6}, {21, y + 2, 11}),
+                                              "notch" + std::to_string(i)),
+                   BooleanType::Subtract);
+    }
+    hz::model::nameEdgesByFaces(*comb);
+    for (int i = 0; i < 8; ++i) {
+        edges.push_back({edgeAt(*comb, {20, 5.0 + 4 * i, 10}).topoId, 0.2 + 0.1 * i});
+    }
+    const auto rounded = hz::model::exact::fillet(*comb, edges, "f");
+    ASSERT_EQ(rounded.bodies.size(), 1U) << rounded.reason;
+    const topo::Solid& part = *rounded.bodies[0];
+    // Of a round by its name: its radius, and the middle of where it is along the edge.
+    const auto roundsOf = [](const topo::Solid& of) {
+        std::map<std::string, std::pair<double, double>> all;
+        const auto tolerance = topo::exactTolerance(of);
+        const auto laid = hz::model::exact::prepare(of, tolerance);
+        for (const auto& face : laid.faces) {
+            if (face.face->topoId.tag().rfind("f/", 0) != 0) continue;
+            double from = 1e300;
+            double to = -1e300;
+            for (const auto& ring : face.rings) {
+                for (const topo::HalfEdge* h : ring) {
+                    from = std::min(from, h->origin->point.y);
+                    to = std::max(to, h->origin->point.y);
+                }
+            }
+            const double radius = hz::model::exact::rolledRadius(face, tolerance).value_or(0.0);
+            all.emplace(face.face->topoId.tag(), std::pair(std::abs(radius), 0.5 * (from + to)));
+        }
+        return all;
+    };
+    const auto was = roundsOf(part);
+    ASSERT_EQ(was.size(), 8U);
+    for (const Vec3& way : {Vec3::UnitZ, Vec3(0.45, 0.6, 0.66), Vec3(0.3, 0.55, 0.8)}) {
+        const Vec3 pull = way / way.length();
+        for (const double height : {0.0, -40.0}) {
+            if (way.x == 0.0 && height < 0) continue;  // no place is left for the notches
+            SCOPED_TRACE(testing::Message() << pull.y << " " << height);
+            const AskedDraft asked{pull, {0, 0, height}, 0.05};
+            expectDraft(asked.of(part), part, asked, 1);
+            const RefaceResult result = asked.of(part);
+            ASSERT_EQ(result.bodies.size(), 1U) << result.reason;
+            EXPECT_EQ(namesOf(*result.bodies[0]).edges, namesOf(part).edges);
+            const auto rounds = roundsOf(*result.bodies[0]);
+            // All slide by as much, but for what the leaning notches do.
+            const double slid = rounds.begin()->second.second - was.begin()->second.second;
+            for (const auto& [name, round] : was) {
+                ASSERT_EQ(rounds.count(name), 1U) << name;
+                EXPECT_NEAR(rounds.at(name).first, round.first, 1e-6) << name;
+                EXPECT_NEAR(rounds.at(name).second - round.second, slid, 1.5) << name;
+            }
+        }
+    }
+}
+
+TEST(ExactDraftTest, RoundsOfSeveralFeaturesFollowInWhicheverOrder) {
+    // The second goes round the corner along the end of the first and down the upright edge, or
+    // the other way about; and an upright round leans as a side does, or is made again with the
+    // others where a ball of its radius has no place under it as a cone.
+    const SolidPtr box = shells::box();
+    const Vec3 front(10, 0, 10);
+    const Vec3 corner(20, 0, 5);
+    const auto twice = [&](const Vec3& first, const Vec3& second, double radius) {
+        const auto round = [](const SolidPtr& part, const Vec3& at, double by, const char* name) {
+            auto made = hz::model::exact::fillet(*part, {{edgeAt(*part, at).topoId, by}}, name);
+            EXPECT_EQ(made.bodies.size(), 1U) << made.reason;
+            return made.bodies.empty() ? nullptr : std::move(made.bodies[0]);
+        };
+        return round(round(box, first, 1, "one"), second, radius, "two");
+    };
+    for (const double radius : {0.5, 1.0}) {
+        for (const bool isCornerFirst : {false, true}) {
+            const SolidPtr part =
+                isCornerFirst ? twice(corner, front, radius) : twice(front, corner, radius);
+            ASSERT_NE(part, nullptr);
+            for (const double rate : {0.05, 1e-4, -0.05}) {
+                SCOPED_TRACE(testing::Message() << radius << " " << isCornerFirst << " " << rate);
+                const AskedDraft asked{Vec3::UnitZ, Vec3(), rate};
+                expectDraft(asked.of(*part), *part, asked, 1);
+            }
+        }
+    }
+    for (const double rate : {0.05, -0.05}) {
+        for (const Vec3& pull : {Vec3::UnitX, Vec3::UnitZ}) {
+            for (const SolidPtr& part : {drafts::boxRimRounded(), drafts::boxAllRounded(2)}) {
+                const AskedDraft asked{pull, Vec3(), rate};
+                expectDraft(asked.of(*part), *part, asked, 1);
+            }
+        }
+    }
 }
 
 TEST(ExactDraftTest, ACancelledDraftSaysSo) {

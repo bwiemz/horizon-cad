@@ -25,18 +25,19 @@ struct NewFace {
     std::string name;
 };
 
-/// An edge that is where a face was.
-struct Instead {
-    int face = 0;  ///< its number
-    const topo::Edge* edge = nullptr;
+/// What became of an edge of the body, or of a face that had no surface.
+struct Fate {
+    std::vector<const topo::Edge*> was;  ///< one after another; none where it is a face's
+    int instead = -1;                    ///< the number of the face that it is in the place of
+    std::vector<const topo::Edge*> is;   ///< in more than one where a seam comes to it
 };
 
 /// What refaced() gives.
 struct Refaced {
     std::unique_ptr<topo::Solid> body;
     std::string problem;  ///< why there is none; empty where there is
-    /// The edges in the place of the faces that had no surface.
-    std::vector<Instead> instead = {};
+    /// Of each edge there was that has a place still, and of each face that has none.
+    std::vector<Fate> fates = {};
 };
 
 /// How faces are moved.
@@ -46,6 +47,10 @@ struct RefaceRules {
     std::function<math::Vec3(const math::Vec3& at, const math::Vec3& out)> along;
     /// None but those with no surface may go.
     bool keepsAll = false;
+    /// How far from where it should be a corner @p at is that is one of several made of the one
+    /// that was at @p was. Of all ways to divide that, one of the least is taken, and of those one
+    /// that leaves the least inside; the latter alone, where this is none.
+    std::function<double(const math::Vec3& was, const math::Vec3& at)> strays;
 };
 
 /// The body of @p net with its faces as @p faces has them, by their numbers.

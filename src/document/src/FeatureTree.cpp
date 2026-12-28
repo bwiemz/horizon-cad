@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <utility>
 
 #include "BuiltPart.h"
 #include "ExactCounterpart.h"
@@ -34,6 +35,7 @@
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactBuild.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/ExactReface.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Faceting.h"
@@ -581,14 +583,20 @@ FeatureOutput RevolveFeature::executeWithExact(const BuildContext& context,
     // Built exactly (stage 3); the faceted revolve every operation not yet converted reads is
     // master's own revolve for one loop (Rulings 44 and 45), for several the exact revolve cut
     // into facets, numbered as master's where it can be (Rulings 21 and 23).
+    // At the default fineness the exact one has made it already.
+    const bool isAtDefault =
+        segments() == model::Revolve::kDefaultSegments && !(m_chordTolerance > 0.0);
+    const auto copy = std::make_shared<std::unique_ptr<topo::Solid>>();
     return FeatureOutput::make(
         context,
         [&](std::string* why) {
             return model::Revolve::exact(m_sketch->entities(), m_sketch->plane(), axisPoint,
-                                         axisDir, m_angle, m_featureID, why);
+                                         axisDir, m_angle, m_featureID, why,
+                                         isAtDefault ? copy.get() : nullptr);
         },
-        [this, entities = m_sketch->entities(), plane = m_sketch->plane(), axisPoint,
-         axisDir](std::string* why) {
+        [this, entities = m_sketch->entities(), plane = m_sketch->plane(), axisPoint, axisDir,
+         copy](std::string* why) {
+            if (*copy) return std::exchange(*copy, nullptr);
             return model::Revolve::exactAndBridge(entities, plane, axisPoint, axisDir, m_angle,
                                                   m_featureID, segments(), m_chordTolerance, why)
                 .faceted;
@@ -838,6 +846,15 @@ std::unique_ptr<topo::Solid> DraftFeature::execute(std::unique_ptr<topo::Solid> 
     return solid;
 }
 
+std::optional<bool> DraftFeature::applyExactly(BuiltPart& part, const BuildContext& /*context*/,
+                                               std::string* reason) const {
+    return part.draft(
+        [this](const topo::Solid& body, const std::vector<topo::TopologyID>& /*faces*/) {
+            return model::exact::draft(body, m_pullDir, m_neutralPoint, m_angle);
+        },
+        reason);
+}
+
 // ---------------------------------------------------------------------------
 // ShellFeature
 // ---------------------------------------------------------------------------
@@ -873,6 +890,10 @@ void ShellFeature::setStoredReference(std::size_t index, std::string name) {
     setStoredListEntry(m_removedFaceIds, index, std::move(name));
 }
 
+void ShellFeature::addStoredReference(std::string name) {
+    addStoredListEntry(m_removedFaceIds, name);
+}
+
 std::map<std::string, double> ShellFeature::parameters() const {
     return {{"thickness", m_thickness}};
 }
@@ -905,6 +926,16 @@ std::unique_ptr<topo::Solid> ShellFeature::execute(std::unique_ptr<topo::Solid> 
         model::nameEdgesLogically(*result.solid);
     }
     return std::move(result.solid);
+}
+
+std::optional<bool> ShellFeature::applyExactly(BuiltPart& part, const BuildContext& /*context*/,
+                                               std::string* reason) const {
+    return part.shell(
+        m_removedFaceIds,
+        [this](const topo::Solid& body, const std::vector<topo::TopologyID>& open) {
+            return model::exact::shell(body, m_thickness, open, m_featureID);
+        },
+        reason);
 }
 
 // ---------------------------------------------------------------------------
@@ -1594,13 +1625,22 @@ FeatureOutput PrimitiveFeature::executeWithExact(const BuildContext& context,
         if (reason) *reason = kNoPrimitive;
         return {};
     }
-    // Its seams have the numbers master gave them at the default fineness, whatever its own is.
+    // Its seams have the numbers master gave them at the default fineness, whatever its own is; at
+    // that one its facets are made with them.
+    const auto copy = std::make_shared<std::unique_ptr<topo::Solid>>();
     return FeatureOutput::make(
         context,
-        [this](std::string* why) {
-            return exactAndFacets(model::PrimitiveFactory::kDefaultSegments, why).exact;
+        [&](std::string* why) {
+            constexpr int kDefault = model::PrimitiveFactory::kDefaultSegments;
+            auto built = exactAndFacets(kDefault, why);
+            if (built.exact && segments() == kDefault) *copy = std::move(built.faceted);
+            return std::move(built.exact);
         },
-        [this](std::string* why) { return exactAndFacets(why).faceted; }, reason);
+        [this, copy](std::string* why) {
+            if (*copy) return std::exchange(*copy, nullptr);
+            return exactAndFacets(why).faceted;
+        },
+        reason);
 }
 
 model::ExactAndBridge PrimitiveFeature::exactAndFacets(std::string* reason) const {
@@ -2090,7 +2130,9 @@ Applied applyFeature(const Feature& feature, BuiltPart& part, std::string* reaso
         // A shell cuts its hollow out by one.
         const bool combines = feature.consumesAllBodies() || makesCopies(feature) ||
                               dynamic_cast<const ShellFeature*>(&feature) != nullptr;
-        part.become(std::move(result), combines);
+        part.become(std::move(result), combines           ? BuiltPart::ByFacets::Boolean
+                                       : feature.blends() ? BuiltPart::ByFacets::Blend
+                                                          : BuiltPart::ByFacets::Else);
         return Applied::Done;
     } catch (const std::exception& e) {
         if (reason) *reason = e.what();
@@ -2719,16 +2761,20 @@ FeatureOutput HoleFeature::executeWithExact(const BuildContext& context,
         return out;
     }
     // Built exactly (stage 3); its faceted copy is master's own revolve of its half-section, named
-    // and numbered as master's (Rulings 44 and 45).
+    // and numbered as master's (Rulings 44 and 45). At the default fineness the exact one has made
+    // it already.
+    const auto copy = std::make_shared<std::unique_ptr<topo::Solid>>();
     return FeatureOutput::make(
         context,
         [&](std::string* said) {
-            auto tool =
-                model::Revolve::exact(profile, plane, at, into, 2.0 * math::kPi, m_featureID, &why);
+            auto tool = model::Revolve::exact(
+                profile, plane, at, into, 2.0 * math::kPi, m_featureID, &why,
+                m_segments == model::Revolve::kDefaultSegments ? copy.get() : nullptr);
             return named(std::move(tool), why, said);
         },
-        [this, profile, plane, at, into, named](std::string* said) {
+        [this, profile, plane, at, into, named, copy](std::string* said) {
             std::string problem;
+            if (*copy) return named(std::exchange(*copy, nullptr), problem, said);
             auto tool = model::Revolve::exactAndBridge(profile, plane, at, into, 2.0 * math::kPi,
                                                        m_featureID, m_segments, 0.0, &problem)
                             .faceted;
@@ -2807,7 +2853,8 @@ std::vector<std::unique_ptr<topo::Solid>> FeatureTree::buildBodies() const {
                 auto combined = executeMultiContained(*feat, solidsOf(bodies));
                 bodies.clear();
                 for (auto& solid : combined) {
-                    if (solid) bodies.emplace_back().become(std::move(solid));
+                    if (!solid) continue;
+                    bodies.emplace_back().become(std::move(solid), BuiltPart::ByFacets::Boolean);
                 }
             }
         } else if (feat->createsNewBody() &&
@@ -3014,13 +3061,15 @@ bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
     // Subtract took the first piece of a body for a body, and the others from it.
     if (const auto* combine = dynamic_cast<const BooleanFeature*>(&feature);
         combine != nullptr && combine->booleanType() == model::BooleanType::Subtract &&
-        part.firstBodyInPieces() &&
-        (feature.namesGiven() == NameAge::BeforeBooleans || part.met().blend)) {
+        part.firstBodyInPieces() && part.met().wasInFacets(feature.namesGiven())) {
         result.notCarried.push_back(
             owner +
             ": the pieces a cut left of the first body are one body to it now, and stay; "
             "all but one of them were lost here before");
     }
+    // A build of format 34 made a blend exactly, but on what a shell or a draft had met.
+    const bool onFacets = feature.namesGiven() != NameAge::BeforeShells || names.hasGone() ||
+                          part.met().wasInFacets(NameAge::BeforeShells);
     waits = false;
     // What an older build took with what it was given, a pattern's copies of it, is named too:
     // those of one that is suppressed, when it is back.
@@ -3037,7 +3086,7 @@ bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
         now.applyTo(feature);
     }
     result.names.push_back(std::move(now));
-    return !waits;
+    return onFacets && !waits;
 }
 
 BuiltPart FeatureTree::replayUpTo(int limit, BuildControl* control,

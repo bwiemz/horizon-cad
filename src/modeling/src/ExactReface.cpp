@@ -26,26 +26,24 @@ namespace hz::model::exact {
 
 namespace {
 
+/// The least thickness of a wall, in the part's tolerances: its two sides are to be told apart.
+constexpr double kLeastWall = 10.0;
+
 RefaceResult refused(std::string why) {
     RefaceResult result;
     result.reason = std::move(why);
     return result;
 }
 
-/// The faces of @p part that @p ids name: each by its own name, with all that is named on from it;
-/// or, where there is none, the face that took it in or its pieces.
+/// The faces of @p part that @p ids name (findFaces): each the one of its own name and no copy of
+/// it, as a pattern makes them. Refuses one it has not.
 std::set<const topo::Face*> facesNamed(const topo::Solid& part,
                                        const std::vector<topo::TopologyID>& ids) {
     std::set<const topo::Face*> found;
     for (const topo::TopologyID& id : ids) {
-        const std::size_t before = found.size();
-        for (const topo::Face& face : part.faces()) {
-            if (face.alive && (face.topoId == id || face.topoId.isDescendantOf(id))) {
-                found.insert(&face);
-            }
-        }
-        if (found.size() > before) continue;
-        for (const topo::Face* face : findFaces(part, id.tag())) found.insert(face);
+        const std::vector<const topo::Face*> of = findFaces(part, id.tag());
+        if (of.empty()) throw Refusal{"the part has no face " + id.tag()};
+        found.insert(of.begin(), of.end());
     }
     return found;
 }
@@ -108,7 +106,9 @@ RefaceResult shelled(const topo::Solid& part, double thickness,
                      const std::vector<topo::TopologyID>& ids, const std::string& feature) {
     const math::ModelTolerance tolerance = topo::exactTolerance(part);
     const std::set<const topo::Face*> open = facesNamed(part, ids);
-    if (open.empty()) return refused("the face to open is not there");
+    if (thickness < kLeastWall * tolerance.linear) {
+        return refused("the wall is too thin for a part of this size");
+    }
     const Operand laid = prepare(part, tolerance);
     if (!laid.problem.empty()) return refused(laid.problem);
     const std::vector<const FaceDomain*> faces = bodyOf(laid, open, tolerance);
@@ -118,6 +118,8 @@ RefaceResult shelled(const topo::Solid& part, double thickness,
         return refused("every face is open: there is no wall left");
     }
     const std::string tooThick = "the wall is too thick for this part: ";
+    const math::BoundingBox box = boundsOf(part);
+    if (thickness >= box.min().distanceTo(box.max())) return refused(tooThick + "it is all wall");
     std::string why;
     BooleanResult cut;
     // Beside a rounding that the wall is as thick as, the inner side comes up in the open face.
@@ -134,6 +136,10 @@ RefaceResult shelled(const topo::Solid& part, double thickness,
         why = roomLostBy(laid, faces, open, thickness, hollow, feature, tolerance);
         if (!why.empty()) continue;
         cut = combine(part, *inside.body, BooleanType::Subtract);
+        if (cut.outcome == BooleanOutcome::Empty) {
+            why = "there is no wall left";
+            continue;
+        }
         if (cut.outcome != BooleanOutcome::Made) return refused(cut.reason);
         why = faultIn(cut.bodies, part, *inside.body, tolerance);
         if (why.empty()) break;
@@ -149,9 +155,8 @@ RefaceResult shelled(const topo::Solid& part, double thickness,
 
 RefaceResult shell(const topo::Solid& part, double thickness,
                    const std::vector<topo::TopologyID>& open, const std::string& feature) {
-    if (!std::isfinite(thickness) || !(thickness > 0.0)) {
-        return refused("the wall's thickness must be more than 0");
-    }
+    if (!std::isfinite(thickness)) return refused("the wall's thickness must be a number");
+    if (!(thickness > 0.0)) return refused("the wall's thickness must be more than 0");
     if (open.empty()) return refused("a shell needs a face to open");
     RefaceResult result;
     try {

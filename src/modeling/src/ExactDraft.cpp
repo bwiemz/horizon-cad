@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <exception>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -69,8 +70,9 @@ public:
     int count() const { return static_cast<int>(m_part.faces.size()); }
     const FaceDomain& domain(int number) const { return m_part.faces[at(number)]; }
     const topo::Face& face(int number) const { return *domain(number).face; }
-    /// Of the ball that it is a round of; 0 for one that is none.
-    double radius(int number) const { return std::abs(m_radius[at(number)]); }
+    /// Of the ball that it is a round of, as rolledRadius() gives it: below 0 where that rolled
+    /// outside; 0 for a face that is none.
+    double radius(int number) const { return m_radius[at(number)]; }
 
     /// Runs @p run on each half-edge of a face's border, with the number of the face beyond it.
     template <class Do>
@@ -111,13 +113,21 @@ private:
 struct Round {
     std::string name;
     double radius = 0.0;
-    std::optional<Vec3> centre;  ///< of a ball
+    std::optional<Vec3> centre;     ///< of a ball
+    std::set<std::string> joins{};  ///< the rounds that go over into it, less their numbers
+};
+
+/// A place on an edge of a body.
+struct Spot {
+    const topo::Edge* on = nullptr;  ///< null once there is none that it is on
+    Vec3 at;
 };
 
 /// An edge that a round is along when it is not there.
 struct Sharp {
     std::string between;  ///< its name, less the number that tells it from others of its two faces
-    Vec3 middle;          ///< a place on it, moved as the sides beside it are
+    Spot place;           ///< on it, in the part as that is by now
+    Vec3 was;             ///< where that was before the sides leaned
     double radius = 0.0;  ///< of its round
     std::string name;     ///< of its round's face
 };
@@ -164,14 +174,18 @@ public:
             result.isWithoutSides = true;
             return result;
         }
-        std::vector<Rounds> rounds;
-        if (m_slant.rate != 0.0) rounds = roundsOf(faces);
-        RefaceResult result = with(rounds);
-        if (result.outcome == BooleanOutcome::Made || rounds.size() < 2) return result;
-        // Those of several features are in the order of the part's faces, which is mostly theirs.
-        std::reverse(rounds.begin(), rounds.end());
-        RefaceResult other = with(rounds);
-        return other.outcome == BooleanOutcome::Made ? std::move(other) : std::move(result);
+        if (m_slant.rate == 0.0) return with({});
+        // A round that a side goes over into in the neutral plane goes along with that where it
+        // can, as it does wherever else the plane is; else it stays, with an edge between them.
+        RefaceResult result;
+        for (const Taken taken : {Taken::All, Taken::ButStill, Taken::WithUpright}) {
+            const std::optional<std::vector<Rounds>> rounds = roundsOf(faces, taken);
+            if (!rounds) continue;
+            RefaceResult made = inAnyOrder(*rounds);
+            if (made.outcome != BooleanOutcome::Refused) return made;
+            if (result.reason.empty()) result = std::move(made);
+        }
+        return result;
     }
 
 private:
@@ -179,6 +193,33 @@ private:
     Slant m_slant;
     math::ModelTolerance m_tolerance;
     std::set<std::string> m_sides;
+
+    /// Which rounds are made again: those that go over into the sides; but for the ones that do so
+    /// in the neutral plane alone; or with the upright ones too, sides themselves, that were made
+    /// in one with any of them or that one comes to.
+    enum class Taken { All, ButStill, WithUpright };
+
+    /// with() @p rounds, those of several features in the order of the part's faces, which is
+    /// mostly theirs, or else in the other; or at once, where they are of one radius: one ball
+    /// leaves them all.
+    RefaceResult inAnyOrder(std::vector<Rounds> rounds) const {
+        RefaceResult result = with(rounds);
+        if (result.outcome != BooleanOutcome::Refused || rounds.size() < 2) return result;
+        std::reverse(rounds.begin(), rounds.end());
+        RefaceResult other = with(rounds);
+        if (other.outcome != BooleanOutcome::Refused) return other;
+        Rounds all;
+        for (Rounds& each : rounds) {
+            std::move(each.all.begin(), each.all.end(), std::back_inserter(all.all));
+        }
+        const double radius = all.all.front().radius;
+        if (std::all_of(all.all.begin(), all.all.end(), [&](const Round& round) {
+                return std::abs(round.radius - radius) <= m_tolerance.linear;
+            })) {
+            other = with({std::move(all)});
+        }
+        return other.outcome != BooleanOutcome::Refused ? std::move(other) : std::move(result);
+    }
 
     bool isSideFace(const topo::Face& face) const { return m_sides.count(nameOf(face)) != 0; }
 
@@ -205,7 +246,9 @@ private:
 
     /// The rounds that go over into the sides, and those that lie on one of them or meet one at
     /// the end of an edge, by the features that made them, in the order of the part's faces.
-    std::vector<Rounds> roundsOf(const Faces& faces) const {
+    /// Nothing where those of @p which are the same as Taken::All.
+    std::optional<std::vector<Rounds>> roundsOf(const Faces& faces, Taken which) const {
+        bool isAnyOther = which == Taken::All;
         std::set<int> taken;
         std::vector<int> found;
         const auto take = [&](int f) {
@@ -214,31 +257,65 @@ private:
         for (int f = 0; f < faces.count(); ++f) {
             if (!isSideFace(faces.face(f))) continue;
             faces.eachSide(f, [&](const topo::HalfEdge& h, int other) {
-                if (!isSmooth(*h.edge) || isSideFace(faces.face(other)) || isStill(*h.edge)) {
-                    return;
+                if (!isSmooth(*h.edge) || isSideFace(faces.face(other))) return;
+                if (isStill(*h.edge)) {
+                    if (!faces.isRound(other)) return;
+                    if (which == Taken::ButStill) {
+                        isAnyOther = true;
+                        return;
+                    }
                 }
                 if (!faces.isRound(other)) throw Refusal{cannotFollow(faces.face(other), *h.face)};
                 take(other);
             });
         }
-        while (!found.empty()) {
-            const int f = found.back();
-            found.pop_back();
-            faces.eachSide(f, [&](const topo::HalfEdge& h, int other) {
-                // What it goes along was there before it.
-                if (isSideFace(faces.face(other)) || wentAlong(h, faces.radius(f))) return;
-                if (faces.isRound(other)) take(other);
-            });
+        const auto takeThoseBeside = [&] {
+            while (!found.empty()) {
+                const int f = found.back();
+                found.pop_back();
+                faces.eachSide(f, [&](const topo::HalfEdge& h, int other) {
+                    // What it goes along was there before it.
+                    if (isSideFace(faces.face(other)) || wentAlong(h, faces.radius(f))) return;
+                    if (faces.isRound(other)) take(other);
+                });
+            }
+        };
+        takeThoseBeside();
+        for (bool isMore = which == Taken::WithUpright; isMore;) {
+            isMore = false;
+            std::set<std::string> makers;
+            for (const int f : taken) makers.insert(makerOf(nameOf(faces.face(f))));
+            for (int f = 0; f < faces.count(); ++f) {
+                const std::string maker = makerOf(nameOf(faces.face(f)));
+                if (maker.empty() || taken.count(f) != 0 || !isSideFace(faces.face(f)) ||
+                    !faces.isRound(f)) {
+                    continue;
+                }
+                bool isBesideOne = makers.count(maker) != 0;
+                faces.eachSide(f, [&](const topo::HalfEdge&, int other) {
+                    isBesideOne = isBesideOne || taken.count(other) != 0;
+                });
+                if (!isBesideOne) continue;
+                take(f);
+                isMore = true;
+                isAnyOther = true;
+            }
+            takeThoseBeside();
         }
+        if (!isAnyOther) return std::nullopt;
         std::vector<Rounds> all;
         std::map<std::string, std::size_t> byMaker;
         for (const int f : taken) {
             const topo::Face& face = faces.face(f);
             const auto [maker, isNew] = byMaker.emplace(makerOf(nameOf(face)), all.size());
             if (isNew) all.emplace_back();
-            Round round{nameOf(face), faces.radius(f), std::nullopt};
+            Round round{nameOf(face), std::abs(faces.radius(f)), std::nullopt};
             if (face.exactSurface->kind() == geo::SurfaceKind::Sphere) {
                 round.centre = static_cast<const geo::Sphere&>(*face.exactSurface).frame().origin;
+                faces.eachSide(f, [&](const topo::HalfEdge& h, int other) {
+                    if (isSmooth(*h.edge))
+                        round.joins.insert(unnumbered(nameOf(faces.face(other))));
+                });
             }
             all[maker->second].all.push_back(std::move(round));
         }
@@ -265,9 +342,31 @@ private:
     /// their order.
     RefaceResult with(std::vector<Rounds> rounds) const {
         std::unique_ptr<topo::Solid> now;
+        Spots spots;
+        for (const topo::Edge& edge : m_part.edges()) {
+            if (edge.alive) spots.emplace(&edge, Spot{&edge, middleOf(edge)});
+        }
+        const auto follow = [&](const Refaced& made, bool leans) {
+            std::map<const topo::Edge*, const Fate*> fates;
+            for (const Fate& fate : made.fates) {
+                for (const topo::Edge* edge : fate.was) fates.emplace(edge, &fate);
+            }
+            const auto go = [&](Spot& spot) {
+                const auto found = fates.find(spot.on);
+                followed(spot, found == fates.end() ? nullptr : found->second, leans);
+            };
+            for (auto& [edge, spot] : spots) go(spot);
+            for (Rounds& each : rounds) {
+                for (Sharp& sharp : each.edges) go(sharp.place);
+            }
+        };
         for (auto each = rounds.rbegin(); each != rounds.rend(); ++each) {
             Refaced bare = without(*each, now ? *now : m_part);
             if (!bare.body) return refused(bare.problem);
+            std::vector<Sharp> edges = std::move(each->edges);
+            each->edges.clear();
+            follow(bare, false);
+            each->edges = std::move(edges);
             now = std::move(bare.body);
         }
         double largest = 0.0;
@@ -276,6 +375,10 @@ private:
         }
         Refaced leaned = leaning(now ? *now : m_part, kRoll * largest);
         if (!leaned.body) return refused(leaned.problem);
+        for (Rounds& each : rounds) {
+            for (Sharp& sharp : each.edges) sharp.was = sharp.place.at;
+        }
+        follow(leaned, true);
         const Operand laid = prepare(*leaned.body, m_tolerance);
         if (!laid.problem.empty()) return refused(laid.problem);
         if (const std::string both = crossingIn(laid, m_tolerance); !both.empty()) {
@@ -290,7 +393,7 @@ private:
             }
         }
         if (std::string why = lostFrom(result.bodies); !why.empty()) return refused(std::move(why));
-        nameAsBefore(result.bodies);
+        nameAsBefore(result.bodies, placesOf(spots, rounds));
         result.outcome = BooleanOutcome::Made;
         return result;
     }
@@ -310,6 +413,10 @@ private:
         }
         RefaceRules how;
         how.along = [this](const Vec3& p, const Vec3& out) { return m_slant.moved(p, out); };
+        // What is no side has no more of the part's cross-sections than it had.
+        how.strays = [this](const Vec3& was, const Vec3& p) {
+            return std::abs(m_slant.heightOf(p) - m_slant.heightOf(was));
+        };
         how.keepsAll = true;
         Refaced result = refaced(std::move(net), std::move(made), m_tolerance, how);
         if (!result.body) return result;
@@ -344,17 +451,25 @@ private:
             if (radii.count(nameOf(was)) != 0) one.surface = nullptr;
         });
         rounds.edges.clear();
-        for (const Instead& each : bare.instead) {
-            const std::string& name = names[at(each.face)];
-            rounds.edges.push_back(
-                {unnumbered(each.edge->topoId.tag()), middleOf(*each.edge), radii.at(name), name});
+        for (const Fate& each : bare.fates) {
+            if (each.instead < 0) continue;
+            const std::string& name = names[at(each.instead)];
+            for (const topo::Edge* edge : each.is) {
+                const Vec3 middle = middleOf(*edge);
+                rounds.edges.push_back({unnumbered(edge->topoId.tag()), Spot{edge, middle}, middle,
+                                        radii.at(name), name});
+            }
         }
         return bare;
     }
 
-    /// The middle of @p edge, where it goes when the sides beside it lean.
-    Vec3 middleOf(const topo::Edge& edge) const {
-        const Vec3 is = edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
+    static Vec3 middleOf(const topo::Edge& edge) {
+        return edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
+    }
+
+    /// Where the place @p is on @p edge goes when the sides beside it lean, but for how far it goes
+    /// along the edge with what is at its ends.
+    Vec3 leant(const topo::Edge& edge, const Vec3& is) const {
         Vec3 to = is;
         for (const topo::HalfEdge* h : {edge.halfEdge, edge.halfEdge->twin}) {
             if (!isSideFace(*h->face)) continue;
@@ -366,15 +481,73 @@ private:
         return to;
     }
 
+    /// The nearest place to @p p on @p edge.
+    static Nearest nearestIn(const topo::Edge& edge, const Vec3& p) {
+        return nearestOn(*edge.exactCurve, std::min(edge.curveStart, edge.curveEnd),
+                         std::max(edge.curveStart, edge.curveEnd), p);
+    }
+
+    /// Takes @p spot to the body made of the one it is on, with the @p fate of its edge there,
+    /// null for one that has none: as far along that where it is one edge still.
+    void followed(Spot& spot, const Fate* fate, bool leans) const {
+        if (fate == nullptr || fate->is.empty()) {
+            spot.on = nullptr;
+            return;
+        }
+        const topo::Edge& was = *spot.on;
+        if (leans && fate->was.size() == 1 && fate->is.size() == 1) {
+            const topo::Edge& is = *fate->is.front();
+            double part =
+                (nearestIn(was, spot.at).t - was.curveStart) / (was.curveEnd - was.curveStart);
+            // Its half-edge on a face runs as it did.
+            if (nameOf(*is.halfEdge->face) != nameOf(*was.halfEdge->face)) part = 1.0 - part;
+            spot = {&is,
+                    is.exactCurve->evaluate(is.curveStart + part * (is.curveEnd - is.curveStart))};
+            return;
+        }
+        const Vec3 near = leans ? leant(was, spot.at) : spot.at;
+        double least = 1e300;
+        for (const topo::Edge* is : fate->is) {
+            const auto nearest = nearestIn(*is, near);
+            if (nearest.distance >= least) continue;
+            least = nearest.distance;
+            spot = {is, is->exactCurve->evaluate(nearest.t)};
+        }
+    }
+
+    using Spots = std::map<const topo::Edge*, Spot>;
+    /// Where a place on each edge of the part, of which @p spots says what it is on, is now. One
+    /// of a round is where that has gone with its edge.
+    std::map<const topo::Edge*, Vec3> placesOf(const Spots& spots,
+                                               const std::vector<Rounds>& rounds) const {
+        std::map<const topo::Edge*, Vec3> places;
+        for (const auto& [edge, spot] : spots) {
+            Vec3& place = places[edge];
+            place = spot.at;
+            if (spot.on != nullptr) continue;
+            const std::string one = nameOf(*edge->halfEdge->face);
+            const std::string other = nameOf(*edge->halfEdge->twin->face);
+            double least = 1e300;
+            place = leant(*edge, spot.at);
+            for (const Rounds& each : rounds) {
+                for (const Sharp& sharp : each.edges) {
+                    const double off = sharp.was.distanceTo(spot.at);
+                    if ((sharp.name != one && sharp.name != other) || off >= least) continue;
+                    least = off;
+                    place = spot.at + (sharp.place.at - sharp.was);
+                }
+            }
+        }
+        return places;
+    }
+
     /// The name of the edge of @p part that @p sharp is now; empty where there is none.
     static std::string edgeOf(const topo::Solid& part, const Sharp& sharp) {
         std::string found;
         double least = 1e300;
         for (const topo::Edge& edge : part.edges()) {
             if (!edge.alive || unnumbered(edge.topoId.tag()) != sharp.between) continue;
-            const double off = nearestOn(*edge.exactCurve, std::min(edge.curveStart, edge.curveEnd),
-                                         std::max(edge.curveStart, edge.curveEnd), sharp.middle)
-                                   .distance;
+            const double off = nearestIn(edge, sharp.place.at).distance;
             if (off < least) {
                 least = off;
                 found = edge.topoId.tag();
@@ -465,15 +638,26 @@ private:
                 if (each.alive) taken.insert(each.topoId.tag());
             }
         }
+        const auto nameBefore = [&names](const topo::Face& face) -> std::string {
+            const std::string tag = nameOf(face);
+            if (tag.rfind(kAgain, 0) != 0) return tag;
+            // One that is in several pieces has them numbered.
+            auto found = names.find(tag);
+            if (found == names.end()) found = names.find(unnumbered(tag));
+            return found == names.end() ? "" : found->second;
+        };
         for (const auto& body : bodies) {
+            std::map<const topo::Face*, std::string> before;
+            for (const topo::Face& each : body->faces()) {
+                if (!each.alive || nameOf(each).rfind(kAgain, 0) != 0) continue;
+                std::string& name = before[&each];
+                name = nameBefore(each);
+                if (name.empty()) name = ballAt(each, rounds, nameBefore);
+            }
             for (topo::Face& each : body->faces()) {
-                if (!each.alive) continue;
-                const std::string tag = each.topoId.tag();
-                if (tag.rfind(kAgain, 0) != 0) continue;
-                // One that is in several pieces has them numbered.
-                auto found = names.find(tag);
-                if (found == names.end()) found = names.find(unnumbered(tag));
-                const std::string old = found != names.end() ? found->second : ballAt(each, rounds);
+                const auto found = before.find(&each);
+                if (found == before.end()) continue;
+                const std::string& old = found->second;
                 if (old.empty()) return "its rounds would go where there were none";
                 std::string name = old;
                 for (int i = 1; taken.count(name) != 0 || (name != old && had.count(name) != 0);
@@ -488,17 +672,36 @@ private:
         return {};
     }
 
-    /// The name of the ball in a corner that @p made is in the place of; empty where there is none.
-    static std::string ballAt(const topo::Face& made, const Rounds& rounds) {
+    /// The name of the ball in a corner that @p made is in the place of, which joins the most of
+    /// the rounds that that did, by what @p nameBefore says they were; empty where there is none.
+    template <class Before>
+    static std::string ballAt(const topo::Face& made, const Rounds& rounds,
+                              const Before& nameBefore) {
         if (made.exactSurface->kind() != geo::SurfaceKind::Sphere) return {};
         const Vec3 centre = static_cast<const geo::Sphere&>(*made.exactSurface).frame().origin;
+        std::set<std::string> joins;
+        std::vector<const topo::Wire*> loops(made.innerLoops.begin(), made.innerLoops.end());
+        loops.push_back(made.outerLoop);
+        for (const topo::Wire* loop : loops) {
+            const topo::HalfEdge* h = loop->halfEdge;
+            do {
+                if (isSmooth(*h->edge)) joins.insert(unnumbered(nameBefore(*h->twin->face)));
+                h = h->next;
+            } while (h != loop->halfEdge);
+        }
         std::string nearest;
+        std::ptrdiff_t most = 0;
         double least = 1e300;
         for (const Round& round : rounds.all) {
-            if (round.centre && round.centre->distanceTo(centre) < least) {
-                least = round.centre->distanceTo(centre);
-                nearest = round.name;
-            }
+            if (!round.centre) continue;
+            const auto alike =
+                std::count_if(round.joins.begin(), round.joins.end(),
+                              [&joins](const std::string& name) { return joins.count(name) != 0; });
+            const double off = round.centre->distanceTo(centre);
+            if (alike < most || (alike == most && off >= least)) continue;
+            most = alike;
+            least = off;
+            nearest = round.name;
         }
         return nearest;
     }
@@ -676,18 +879,17 @@ private:
     /// nearest to where it goes; and of a line whose seams come to it elsewhere now, or no more,
     /// the edges have none that another stretch of it had. A line that was not there is named after
     /// its faces.
-    void nameAsBefore(const std::vector<std::unique_ptr<topo::Solid>>& bodies) const {
+    void nameAsBefore(const std::vector<std::unique_ptr<topo::Solid>>& bodies,
+                      const std::map<const topo::Edge*, Vec3>& places) const {
         std::map<std::string, const topo::Face*> faces;
         for (const topo::Face& face : m_part.faces()) {
             if (face.alive) faces.emplace(nameOf(face), &face);
         }
         Names names;
         Line had;
-        std::map<const topo::Edge*, Vec3> middles;
         for (const topo::Edge& edge : m_part.edges()) {
             if (!edge.alive || !edge.topoId.isValid()) continue;
             had.push_back(&edge);
-            middles.emplace(&edge, middleOf(edge));
             names.all.insert(edge.topoId.tag());
         }
         Line made;
@@ -700,10 +902,8 @@ private:
                 if (edge.alive) made.push_back(&edge);
             }
         }
-        const auto apart = [&middles](const topo::Edge* was, const topo::Edge* is) {
-            return nearestOn(*is->exactCurve, std::min(is->curveStart, is->curveEnd),
-                             std::max(is->curveStart, is->curveEnd), middles.at(was))
-                .distance;
+        const auto apart = [&places](const topo::Edge* was, const topo::Edge* is) {
+            return nearestIn(*is, places.at(was)).distance;
         };
         const auto linesApart = [&apart](const Line& was, const Line& is) {
             double least = 1e300;

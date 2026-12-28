@@ -24,19 +24,26 @@ inline constexpr int kLastFormatCutInFacets = 32;
 /// did. Format 34 records that its names are those of exact blends.
 inline constexpr int kLastFormatBlendedInFacets = 33;
 
+/// The newest native format whose shells and drafts were made on facets, and every feature after
+/// one done on them. Format 35 records that its names are those of exact ones.
+inline constexpr int kLastFormatShelledInFacets = 34;
+
 /// When a name that a file of part format @p version keeps was given.
 constexpr doc::NameAge nameAgeOf(int version) {
     if (version <= kLastFormatCutInFacets) return doc::NameAge::BeforeBooleans;
     if (version <= kLastFormatBlendedInFacets) return doc::NameAge::BeforeBlends;
+    if (version <= kLastFormatShelledInFacets) return doc::NameAge::BeforeShells;
     return doc::NameAge::Now;
 }
 
-/// Migrate @p doc, a part just read from a file of format @p fileVersion, to format 34's exact
+/// Migrate @p doc, a part just read from a file of format @p fileVersion, to format 35's exact
 /// build (stages 3, 5 and 6 of the exact kernel; spec: Migration), and say what changed. A file of
-/// format 34 or newer is as this build wrote it, and a part of format 33 with no fillet and no
-/// chamfer is built as it was: nothing is done, and nothing said. Read the part's features first.
+/// format 35 or newer is as this build wrote it, and a part of format 33 or 34 with nothing in it
+/// that was done on facets is built as it was: nothing is done, and nothing said. Read the part's
+/// features first.
 ///
-/// Of a part of format 33 with a fillet or a chamfer, and of any of format 32 or older:
+/// Of a part of format 34 with a shell or a draft, of one of format 33 with one or with a fillet or
+/// a chamfer, and of any of format 32 or older:
 /// - @p doc is marked migrated (Document::migrated): its first build, the first that does all of it
 ///   exactly, says what it fails on in what it left out, "after the exact rebuild: <why>".
 /// - Each face or edge kept by name (Feature::storedReferences(), the face a sketch is on, an edge
@@ -45,8 +52,7 @@ constexpr doc::NameAge nameAgeOf(int version) {
 ///   Boolean made of the face: one whose meaning it can tell is kept, by the name it has now; any
 ///   other is dropped and reported (doc::FormerNames says which).
 /// - Where the part was in facets when the file was written, and is not now (nothing in it leaves
-/// it
-///   in facets still, as a loft or a shell does), what they made look otherwise is reported in
+///   it in facets still, as a loft does), what they made look otherwise is reported in
 ///   `approximated`, which reads the part whole. A curved primitive, an extrusion with arcs, a
 ///   revolve, a hole or a sheet drawn with fewer than 12 chords a turn: "<owner>: drawn as a
 ///   6-sided prism before; round now", in words for what it is (a revolve "turned in <n> steps a

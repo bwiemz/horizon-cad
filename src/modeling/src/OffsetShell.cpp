@@ -191,13 +191,6 @@ ShellResult Shell::executeOffset(const Solid& solid, double thickness,
     bool anyOpen = false;
     std::set<const Face*> openFaces;
     for (const topo::TopologyID& id : openFaceIds) {
-        // It and all that is named on from it (a pattern's copies too); where there is none, the
-        // face that took it in, being flush with it, or that it is a piece of.
-        const std::size_t before = openFaces.size();
-        for (const Face& face : solid.faces()) {
-            if (face.topoId == id || face.topoId.isDescendantOf(id)) openFaces.insert(&face);
-        }
-        if (openFaces.size() > before) continue;
         for (const Face* face : findFaces(solid, id.tag())) openFaces.insert(face);
     }
     for (const Face& face : solid.faces()) {

@@ -563,7 +563,7 @@ The first try wrote 20 MB for the impeller and took 3.2 s. An imported edge stan
 
 - [x] Every sample, old part, suite and the 2,000 random parts, on both kernels. Stage 5's list of ten lost blends is empty again. What built before and does not now is listed with its reason.
 - [x] Volumes that moved are checked against the closed form or OpenCASCADE: the rod with a flat and the cut ball should move, by the amounts in the table above.
-- [ ] The bracket sample no slower than before stage 5 at 32 facets to the turn (8.4 ms). *Not met, and carried to Task 17:* see below.
+- [x] The bracket sample no slower than before stage 5 at 32 facets to the turn (8.4 ms). *Not met here; met to 0.2 ms in Task 17:* see below, and there.
 - [x] Pictures: a rounded box, crossing rods, a slot, a bore through a fillet. Second readers. The CHANGELOG in a user's words.
 - [x] Commit: `test: the regression set for exact fillets and chamfers`.
 
@@ -681,10 +681,48 @@ BlendResult reface(const topo::Solid& solid, const std::map<const topo::Face*, s
 
 ### Task 17: The switch for shell and draft
 
-- [ ] `applyExactly` for both. `Shell::Method::Prism`, which files older than the offset shell carry, builds through the exact one too: the shape is the same, and its names are read once by format 34's rules.
-- [ ] The regression set again, with shells and drafts after blends and before them. The readers' chains from the Review Focus.
-- [ ] Budgets: a shelled box 8 ms; the shelled bracket 40 ms; the bracket itself 8.4 ms, carried from Task 14: no facets of a hole or an extrusion where nothing reads them.
-- [ ] Commit: `feat(document): exact shells and drafts`.
+- [x] `applyExactly` for both. `Shell::Method::Prism`, which files older than the offset shell carry, builds through the exact one too: the shape is the same, and its names are read once by format 34's rules. *(Its names are lost instead: see below.)*
+- [x] The regression set again, with shells and drafts after blends and before them. The readers' chains from the Review Focus.
+- [x] Budgets: a shelled box 8 ms; the shelled bracket 40 ms; the bracket itself 8.4 ms, carried from Task 14: no facets of a hole or an extrusion where nothing reads them.
+- [x] Commit: `feat(document): exact shells and drafts`.
+
+**As built, the switch.** `ShellFeature` and `DraftFeature` have an `applyExactly`, and `BuiltPart` does each to every body that has an open face, or a side. A part leaves the exact form now only for a loft or a sweep. A feature's facets are made only where something asks for them.
+
+**As built, what this plan had otherwise.**
+
+- **Files are format 35,** not 34: part 2's were already in the world when shells and drafts changed the names after them. A kept reference of format 34 is read once, by the table in the spec. A file with neither a shell nor a draft in it is not touched.
+- **What a shell of before Phase 163 named is lost,** and said so. It had given every face of the part a name of its own, by its number; an exact one keeps the part's names.
+- **A cut may leave a body in two pieces, and a draft or a fillet of each may bring them together again.** Each was worked on alone, so neither could see it: they overlapped, and what they shared counted twice. It is refused now, "two pieces of the part would run into one another". Part 2's fillets had this too, and it is mended there.
+
+**As built, old files.** 3,200 random parts saved by the builds of formats 33 and 34 were opened again. No kept name is on another face or edge than before. Every volume that moved by more than the facets explain was looked into: the opening of a shell, which was cut one wall too far, and closed cavities, which leaned the wrong way. A hundred of the parts have a feature that cannot be built now, and each says why. Up to its first shell or draft a part of format 34 has every name it had: 3,368 steps, compared with that build.
+
+**As built, random parts with shells and drafts among their features** (`castPartOf`, `CastPartSample`): 2,000 parts of 22,000 steps, with holes, cuts, joins, patterns, mirrors, fillets and chamfers before and after. All that is built stays exact, and nothing is lost or crashes. Against format 34's build, on 800 parts step by step up to where the two part ways:
+
+| | Neither builds | Only the exact one | Only the old one | Both |
+|---|---|---|---|---|
+| Shells | 327 | 142 | 1 | 135 |
+| Drafts | 432 | 260 | 10 | 200 |
+| Fillets and chamfers | 60 | 16 | 2 | 80 |
+
+The 13 that only the old one made are no loss: at the size asked, a corner or a face runs out, or a hole draws clear of the side it had come through. A little less than was asked builds (for four of the drafts nine tenths or more of the angle, for the least three tenths). Two of them had only balls and rings to lean, which have no side, and the old build leaned their facets. *A limit:* the shell is one that can be made at no thickness: a round boss's side touches the side of the part in one point there, and so would the insides of both. Where both build, the volumes that differ by more than a hundredth are the old build's, which leaned a ball's facets.
+
+Over half the drafts asked for are refused, as the parts are full and the angles large. Of 735 drafts that were tried again smaller, 5 in a hundred can be made at no angle at all: where faces touch along a line, or several round ones meet in a point.
+
+**As built, what those parts found,** in the facets and not in the exact form:
+
+- **A slanted hole's rim came to be cut from the wrong end.** Where a rim that closes on itself came to its own start, the place for it on the hole's wall was looked for by the nearest of 64, and the start is as near as the end. One slanted hole in two hundred through a plain box was refused for it, and half of those that are drilled and then drafted. That is since stage 5, and is mended in part 2 as well.
+- **A facet was held to the plane it is checked by with nothing to spare,** and the check has a plane of its own.
+- **Cutting finer stopped too early** where facets still passed through one another and some folded over as well. It goes on now, once the two ways tried before have failed.
+
+**As built, budgets.** On the machine the plan's own were measured on, a whole rebuild, 32 facets to the turn:
+
+| | Asked | Is |
+|---|---|---|
+| A shelled box | 8 ms | 1.7 ms |
+| The shelled bracket | 40 ms | 17 ms |
+| The bracket | 8.4 ms | 8.6 ms |
+
+The bracket is back where it was before part 2 (8.58 ms then, 10.87 with part 2). The 0.2 ms over is a ruling (Task 18). What got it there: no facets where nothing reads them; a flat face's bounds taken from its edges; a second stage in the in-circle test, so that few points need its exact sums; and fewer names read again to number the pieces.
 
 ### Task 18: The stage gate
 

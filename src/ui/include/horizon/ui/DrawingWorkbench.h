@@ -294,8 +294,8 @@ private:
                     std::vector<std::string> notDrawn);
     /// What the sheet @p spec describes (of a part, or an assembly, at spec.partPath) is
     /// drawn from, as it is now: an exact part cut for the sheet's largest scale. Null, with the
-    /// reason, when it cannot be read or cut. The names @p spec has from before part format 33
-    /// are read as the part has them now (io::DrawingDocumentIO::readFormerNames).
+    /// reason, when it cannot be read or cut. The names @p spec has from an older
+    /// part format are read as the part has them now (io::DrawingDocumentIO::readFormerNames).
     std::shared_ptr<const Source> sourceOf(io::DrawingDocumentSpec& spec, std::string* error);
     /// @p sheet's source: the one it keeps, cut again from its exact part where the sheet's
     /// largest scale has changed, or read now and kept.

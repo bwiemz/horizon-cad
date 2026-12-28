@@ -6,6 +6,7 @@
 #include <string>
 
 #include "horizon/geometry/intersect/Intersect.h"
+#include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
@@ -44,5 +45,10 @@ struct Standing {
 /// is on the same part of it; it is where that is, in any case, afterwards. On an axis or a centre
 /// there is no @c way.
 Standing standingOf(const geo::Surface& surface, const math::Vec3& at, math::Vec2& near);
+
+/// The plane, sphere, cylinder, cone or torus that @p spline runs along all over, to well within
+/// @p tolerance; or null.
+std::unique_ptr<geo::Surface> kindOf(const geo::NurbsSurface& spline,
+                                     const math::ModelTolerance& tolerance);
 
 }  // namespace hz::model::exact

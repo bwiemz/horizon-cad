@@ -20,10 +20,11 @@ class Document;
 class Sketch;
 struct ComponentInstance;
 
-/// Reads the names of faces and edges kept in older files, when Booleans (format 32 and before) or
-/// fillets and chamfers (format 33 and before) were made on facets, as the parts built now have
-/// them: a feature's references, a sketch's, a mate's, a sheet's. No name is ever taken for another
-/// face or edge than it was given to: one that cannot be told is lost, and why is said.
+/// Reads the names of faces and edges kept in older files, when Booleans (format 32 and before),
+/// fillets and chamfers (format 33 and before) or shells and drafts (format 34 and before) were
+/// made on facets, as the parts built now have them: a feature's references, a sketch's, a mate's,
+/// a sheet's. No name is ever taken for another face or edge than it was given to: one that cannot
+/// be told is lost, and why is said.
 ///
 /// Of a file of before format 33:
 ///
@@ -50,6 +51,14 @@ struct ComponentInstance;
 ///   pieces. It is that patch where the blend has one, else lost.
 /// - What a blend made of a second body, and named for that (`<feature>/body:<k>/…`), it names as
 ///   the first's.
+///
+/// In all of them, and in one of format 34, where a shell or a draft has met the part:
+///
+/// - What was done after it was done on facets, and is read so: a Boolean, a fillet, and the shell
+///   itself, whose hollow a Boolean cut out. What was before it has the names it had.
+/// - Every chord and seam is lost, and each facet that leans now, or is of what the shell made.
+/// - What a shell of before Phase 163 made, which named the part's own faces anew
+///   (ShellFeature::Method::Prism), is lost.
 ///
 /// A feature that stood when the names were given may be gone since, or suppressed, or moved after
 /// what keeps them (FeatureTree::changedSince). What it made is not to be told while it is, nor
@@ -81,7 +90,11 @@ public:
     Read read(const StoredReference& kept, const BuildContext& part) const;
     /// Whether the pieces that a name given at @p age may say are numbered anew.
     bool piecesAnew(NameAge age) const {
-        return m_met.piecesAnew(age) || (isOtherwise() && m_met.boolean);
+        return m_met.piecesAnew(age) || (isOtherwise() && m_met.boolean());
+    }
+    /// Whether what a fillet or a chamfer made that one may say was cut from facets then.
+    bool blendsAnew(NameAge age) const {
+        return m_met.blendsAnew(age) || (isOtherwise() && m_met.blend());
     }
     /// Whether a feature is gone that stood when the names were given; and whether @p name is of
     /// what one made.
@@ -95,8 +108,11 @@ private:
     std::string withSeamsNow(const std::string& name) const;
     /// @p name as a blend names what it makes now: whichever body of several it is on.
     std::string withoutBody(const std::string& name) const;
-    /// Whether @p name is of what a blend made.
+    /// Whether @p name is of what a blend made; and of what a shell did, or one that cut the hollow
+    /// of a right prism only and named all of the part anew (ShellFeature::Method::Prism).
     bool isOfBlend(const std::string& name) const;
+    bool isOfShell(const std::string& name) const;
+    bool isOfPrism(const std::string& name) const;
 
     PartMet m_met;
     std::vector<const Feature*> m_features;
@@ -126,9 +142,9 @@ NamesRead readNames(const Feature& feature, const std::string& owner, const Name
 NamesRead readNames(const Sketch& sketch, const std::string& owner, bool used,
                     const NameReader& read, std::vector<std::string>& notCarried);
 
-/// Whether the older build that @p given is of took with an edge @p feature names the copies a
-/// pattern or a mirror had made of it in the part's other bodies: a fillet did, while it was cut
-/// from facets. It is for what it names alone now.
+/// Whether the older build that @p given is of took with an edge or a face @p feature names the
+/// copies a pattern or a mirror had made of it: a fillet those in the part's other bodies, while it
+/// was cut from facets, and a shell all of them, while it was. Each is for what it names alone now.
 bool tookCopies(const Feature& feature, NameAge given);
 /// Those of them @p part has, by their names, that @p feature does not name: what it is to name
 /// too, for the part to be what it was.

@@ -423,10 +423,10 @@ public:
 
     // --- Migrated (stage 3) ---
 
-    /// Read from a file of format 33 or older, when its parts were built from facets, or their
-    /// Booleans or blends made on them: its mates name its parts' faces and edges as those builds
-    /// named them (MateReference::named), and are read as the parts are built now when it is opened
-    /// (DocumentManager::openAssembly). Not saved.
+    /// Read from a file of format 34 or older, when its parts were built from facets, or their
+    /// Booleans, blends, shells or drafts made on them: its mates name its parts' faces and edges
+    /// as those builds named them (MateReference::named), and are read as the parts are built now
+    /// when it is opened (DocumentManager::openAssembly). Not saved.
     bool migrated() const { return m_migrated; }
     void setMigrated(bool migrated) { m_migrated = migrated; }
     /// A migrated one's mates that find nothing in its parts as they are built now, each as
