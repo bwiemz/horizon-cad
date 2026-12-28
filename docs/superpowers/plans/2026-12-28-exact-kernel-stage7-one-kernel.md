@@ -221,19 +221,19 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 **Files:** `ExactLoft.{h,cpp}`; `ExactProfile` (sections as loops of exact curves, as the exact extrusion has them); `SurfaceRecognition` for L2.
 
-- [ ] Failing tests: L1 to L5, at sizes of 0.001, 1 and 100,000.
-- [ ] *Match.* Bring the sections to one way round. Where they have as many corners, start each where its corners lie nearest the last one's. Where they do not, divide the sparser at the places that lie nearest the other's corners, seen from both centres. A circle starts opposite the corner it meets.
-- [ ] *Build.* One ruled face for each pair of elements: both as B-splines of one degree and one set of knots, lines straight between them. Typed where it is a plane, a cylinder or a cone.
-- [ ] *Refuse* a loft that runs into itself, by the check the shells use, and name the two sides.
-- [ ] Holes, cuts, patterns and mirrors of them (W1).
-- [ ] Commit: `feat(modeling): exact lofts`.
+- [x] Failing tests: L1 to L5, at sizes of 0.001, 1 and 100,000.
+- [x] *Match.* Bring the sections to one way round. Where they have as many corners, start each where its corners lie nearest the last one's. Where they do not, divide the sparser at the places that lie nearest the other's corners, seen from both centres. A circle starts opposite the corner it meets.
+- [x] *Build.* One ruled face for each pair of elements: both as B-splines of one degree and one set of knots, lines straight between them. Typed where it is a plane, a cylinder or a cone.
+- [x] *Refuse* a loft that runs into itself, by the check the shells use, and name the two sides.
+- [x] Holes, cuts, patterns and mirrors of them (W1).
+- [x] Commit: `feat(modeling): exact lofts`.
 
 ### Task 3: Smooth lofts
 
-- [ ] Failing tests: L6 through three, four and ten sections; the sections lie on the result within the resolution; no crease at any of them; sections equal and evenly spaced give the straight loft.
-- [ ] One set of heights and knots for all sides, and the cubic through all sections on the control points.
-- [ ] A side that bulges past its sections so far that the body runs into itself is refused, and the text says to make it straight between them.
-- [ ] Commit: `feat(modeling): lofts that are smooth through their sections`.
+- [x] Failing tests: L6 through three, four and ten sections; the sections lie on the result within the resolution; no crease at any of them; sections equal and evenly spaced give the straight loft.
+- [x] One set of heights and knots for all sides, and the cubic through all sections on the control points.
+- [x] A side that bulges past its sections so far that the body runs into itself is refused, and the text says to make it straight between them.
+- [x] Commit: `feat(modeling): lofts that are smooth through their sections`.
 
 ### Task 4: Paths
 
@@ -390,3 +390,10 @@ The first four change what a user sees, or what an old file means. The owner agr
 9. **The readers move before anything is deleted,** one at a time, so that each step can be tested against the old one.
 10. **Three pull requests,** each read by second readers before it is called ready.
 11. **Left out:** guide curves, twist and change of size along a path, lofts to a point or with chosen end angles, loft sections with holes, and a dialog for fillets whose radius changes.
+
+## Rulings while building
+
+1. **What a corner goes with** (Task 2). Dividing the sparser section at the places nearest the other's corners joined a rectangle's corner to one end of the arc that rounds the other's, or twisted the loft by a corner where arcs counted eightfold. Now only corners count, seen along the loft; and a corner that several of the other's are all nearest to goes with their middle, so a rectangle's corner goes with the middle of the arc.
+2. **An arc in a smooth loft** (Task 3). An arc of more than a quarter turn is several parabolas end to end. Through sections whose arcs do not turn alike these have a crease up the middle of the side, though each section is right. Such a side takes each arc in one piece, of degree 5.
+3. **Whether a body runs into itself** (Tasks 2 and 3). The shells' check looked for a crossing of every two faces that are near one another, which took most of a second for a loft's. It now first looks for a plane between them, or between their parts, and only what has none is intersected. A B-spline side is checked against itself too: it may fold over without meeting any other face. Of 2,000 random lofts, each that was made has the volume of an independent formula, and each that was refused crosses itself: 156 out of 163 where a mesh of it shows that, and the rest within a hundredth of an edge that two sides share, where they change places.
+4. **Budgets.** A loft of up to 20 faces takes 0.2 to 4 ms through three sections. Through more, each a span of every side, it takes up to 10 ms: 15 ms is allowed.

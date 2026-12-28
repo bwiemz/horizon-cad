@@ -6,16 +6,11 @@
 
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/drafting/SketchPlane.h"
+#include "horizon/modeling/ExactLoft.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::model {
-
-/// One cross-section of a loft: a closed 2D profile on a sketch plane.
-struct LoftSection {
-    std::vector<std::shared_ptr<draft::DraftEntity>> profile;
-    draft::SketchPlane plane;
-};
 
 /// Creates a 3D solid by lofting between two or more closed profile sections.
 ///

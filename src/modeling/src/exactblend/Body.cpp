@@ -11,6 +11,7 @@
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/SeamInsertion.h"
+#include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/LoopUnwrap.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -81,8 +82,8 @@ void Body::loop(int face, std::vector<Way> ways) {
     m_faces[at(face)].loops.push_back(std::move(ways));
 }
 
-std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance,
-                                        std::string& problem) const {
+std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance, std::string& problem,
+                                        std::string* crossed) const {
     auto solid = std::make_unique<topo::Solid>();
     topo::Shell* shell = solid->allocShell();
     shell->solid = solid.get();
@@ -179,9 +180,23 @@ std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance,
         problem = std::move(why);
         return nullptr;
     }
+    // What stands off by no more than the solid's own resolution has no tolerance of its own.
+    const double resolution = topo::exactTolerance(*solid).linear;
+    for (topo::Edge& edge : solid->edges()) {
+        if (edge.tolerance <= resolution) edge.tolerance = 0.0;
+    }
+    for (topo::Vertex& vertex : solid->vertices()) {
+        if (vertex.tolerance <= resolution) vertex.tolerance = 0.0;
+    }
     const auto issues = checkExact(*solid, tolerance);
     if (!issues.empty()) {
-        problem = issues.front().detail;
+        const topo::ExactIssue& issue = issues.front();
+        problem = issue.detail;
+        if (crossed != nullptr && issue.face != nullptr &&
+            (issue.kind == topo::ExactIssueKind::LoopSelfIntersects ||
+             issue.kind == topo::ExactIssueKind::LoopsCross)) {
+            *crossed = issue.face->topoId.tag();
+        }
         return nullptr;
     }
     return solid;

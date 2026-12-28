@@ -54,8 +54,10 @@ public:
     /// The solid, with a shell for each set of faces that edges join; null, with why in @p problem,
     /// where an edge is not used once each way or cannot be laid on a face, or the solid is not
     /// sound (model::checkExact).
-    std::unique_ptr<topo::Solid> made(const math::ModelTolerance& tolerance,
-                                      std::string& problem) const;
+    /// Where the outlines of a face cross, as they do on a body that runs into itself, its name is
+    /// in @p crossed.
+    std::unique_ptr<topo::Solid> made(const math::ModelTolerance& tolerance, std::string& problem,
+                                      std::string* crossed = nullptr) const;
 
 private:
     struct Corner {
