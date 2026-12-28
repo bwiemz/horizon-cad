@@ -1330,9 +1330,15 @@ private:
             for (int n = n0; n <= n1; ++n) {
                 const Vec2 start = from + Vec2(m * periodU_, n * periodV_);
                 for (std::size_t o = 0; o < drawn.size(); ++o) {
+                    const LoopSide& other = *drawn[o].side;
+                    // Nearly all chords lie on one side of the way.
+                    bool isLeft = whole.cross(drawn[o].uv[0] - start) > 0.0;
                     for (int i = 0; i < kChords; ++i) {
-                        if (o == s && i == chord && m == 0 && n == 0) continue;
-                        const LoopSide& other = *drawn[o].side;
+                        const bool wasLeft = isLeft;
+                        isLeft = whole.cross(drawn[o].uv[at(i + 1)] - start) > 0.0;
+                        if (isLeft == wasLeft || (o == s && i == chord && m == 0 && n == 0)) {
+                            continue;
+                        }
                         meets(drawn[o].uv[at(i)], drawn[o].uv[at(i + 1)], start, [&](double part) {
                             return other.course->evaluate(paramOf(other, i + part)) + other.shift;
                         });

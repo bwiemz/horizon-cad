@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <typeinfo>
 #include <utility>
 
 #include "horizon/geometry/curves/AnalyticCurves.h"
@@ -184,6 +185,8 @@ BoundingBox curveBounds(const geo::Curve3& curve, double t0, double t1, double s
 
 void addStretch(ParameterBox& box, const geo::Curve2D& curve, double t0, double t1,
                 const Vec2& shift, double slack) {
+    if (typeid(curve) == typeid(geo::Line2D))
+        return;  // its ends are all there is, and most are one
     if (const auto* spline = dynamic_cast<const geo::Nurbs2D*>(&curve)) {
         // Along each axis by itself: one may be an angle and the other a length of thousands.
         const BoundingBox flat = splineBounds(

@@ -217,17 +217,20 @@ std::string problemOf(const topo::HalfEdge& h) {
         h.next->origin == nullptr || h.next->edge == nullptr) {
         return "a loop of it is broken";
     }
-    const std::string edge = h.edge->topoId.isValid() ? " " + nameOf(*h.edge) : std::string();
-    if (!h.edge->exactCurve) return "its edge" + edge + " has no exact curve";
-    if (!h.pcurve) return "its edge" + edge + " has no course on it";
+    const auto its = [&h](const char* what) {
+        return "its edge" + (h.edge->topoId.isValid() ? " " + nameOf(*h.edge) : std::string()) +
+               what;
+    };
+    if (!h.edge->exactCurve) return its(" has no exact curve");
+    if (!h.pcurve) return its(" has no course on it");
     if (h.edge->halfEdge == nullptr || h.edge->halfEdge->origin == nullptr ||
         h.edge->halfEdge->next == nullptr || h.edge->halfEdge->next->origin == nullptr) {
-        return "its edge" + edge + " is broken";
+        return its(" is broken");
     }
     if (h.twin == nullptr || h.twin->face == nullptr || !h.twin->face->alive) {
-        return "its edge" + edge + " has no face on its other side";
+        return its(" has no face on its other side");
     }
-    if (!(h.edge->curveStart != h.edge->curveEnd)) return "its edge" + edge + " has no length";
+    if (!(h.edge->curveStart != h.edge->curveEnd)) return its(" has no length");
     // What is worked out along a course is worked out a turn of it at a time.
     const auto turnsPast = [](double from, double to, double turn) {
         return !(std::abs(to - from) <= 1.5 * turn);
@@ -237,7 +240,7 @@ std::string problemOf(const topo::HalfEdge& h) {
          turnsPast(h.edge->curveStart, h.edge->curveEnd, curve.range().max - curve.range().min)) ||
         (dynamic_cast<const geo::Circle2D*>(h.pcurve.get()) != nullptr &&
          turnsPast(h.pcurveStart, h.pcurveEnd, math::kTwoPi))) {
-        return "its edge" + edge + " runs round more than once";
+        return its(" runs round more than once");
     }
     return {};
 }
@@ -482,6 +485,15 @@ BoundingBox boundsOf(const topo::Face& face) {
             BoundingBox rough;
             if (face.outerLoop != nullptr &&
                 topo::loopHalfEdges(face, *face.outerLoop, kMostHalfEdges, ring)) {
+                // A flat face reaches as far as the edges round it.
+                std::vector<FaceSide> sides;
+                if (face.exactSurface->kind() == geo::SurfaceKind::Plane &&
+                    std::all_of(ring.begin(), ring.end(),
+                                [](const topo::HalfEdge* h) { return problemOf(*h).empty(); }) &&
+                    addSides(ring, sides)) {
+                    for (const FaceSide& side : sides) box.expand(side.bounds);
+                    return box;
+                }
                 for (const topo::HalfEdge* h : ring) {
                     if (h->origin != nullptr) rough.expand(h->origin->point);
                     if (h->edge == nullptr || !h->edge->exactCurve) continue;

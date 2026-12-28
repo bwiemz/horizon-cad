@@ -207,6 +207,55 @@ int incircleExact(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2& d) {
     return signOf(det);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Numbers of two doubles, the second what the first leaves out: some 106 bits. Points on a circle,
+// as the corners of a rim's facets are, put incircle's determinant below what doubles can tell from
+// 0 but far above what these can.
+//
+// With u = 2^-53, a sum here is within 3.1 u^2 of its value and a product within 7 u^2 (Joldes,
+// Muller, Popescu, "Tight and Rigorous Error Bounds for Basic Building Blocks of Double-Word
+// Arithmetic", Algorithms 6 and 10), whatever the signs, while nothing under- or overflows. A
+// difference of doubles is exact. So a cross term is within 10.2 u^2 of the sum of its two
+// products' sizes, a lift within 10.2 u^2 of itself, their product within 27.6 u^2, and the sum of
+// three within 34 u^2 of the determinant's permanent.
+// ---------------------------------------------------------------------------------------------
+
+constexpr double kIccErrBoundB = 256.0 * kEps * kEps;
+
+SumPair sumOf(const SumPair& x, const SumPair& y) {
+    const SumPair s = twoSum(x.sum, y.sum);
+    const SumPair t = twoSum(x.err, y.err);
+    const SumPair v = fastTwoSum(s.sum, s.err + t.sum);
+    return fastTwoSum(v.sum, t.err + v.err);
+}
+
+SumPair productOf(const SumPair& x, const SumPair& y) {
+    const SumPair p = twoProduct(x.sum, y.sum);
+    return fastTwoSum(p.sum, p.err + (x.sum * y.err + x.err * y.sum));
+}
+
+/// The sign of incircle's determinant where these numbers tell it, else 0. @p permanent and
+/// @p lift, the largest of its three lifts, are as doubles have them.
+int incircleInPairs(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2& d, double permanent,
+                    double lift) {
+    // A product's error that underflows, by 2^-1074, is multiplied by a lift at most: far below the
+    // bound here.
+    if (!(permanent > 1e-180 && lift < 1e100)) return 0;
+    const SumPair adx = twoSum(a.x, -d.x), ady = twoSum(a.y, -d.y);
+    const SumPair bdx = twoSum(b.x, -d.x), bdy = twoSum(b.y, -d.y);
+    const SumPair cdx = twoSum(c.x, -d.x), cdy = twoSum(c.y, -d.y);
+    const auto term = [](const SumPair& x, const SumPair& y, const SumPair& px, const SumPair& py,
+                         const SumPair& qx, const SumPair& qy) {
+        const SumPair back = productOf(qx, py);
+        return productOf(sumOf(productOf(x, x), productOf(y, y)),
+                         sumOf(productOf(px, qy), {-back.sum, -back.err}));
+    };
+    const SumPair det =
+        sumOf(sumOf(term(adx, ady, bdx, bdy, cdx, cdy), term(bdx, bdy, cdx, cdy, adx, ady)),
+              term(cdx, cdy, adx, ady, bdx, bdy));
+    return std::fabs(det.sum) > kIccErrBoundB * permanent ? signOf(det.sum) : 0;
+}
+
 }  // namespace
 
 int orient2d(const Vec2& a, const Vec2& b, const Vec2& c) {
@@ -265,6 +314,8 @@ int incircle(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2& d) {
                              (std::fabs(adxbdy) + std::fabs(bdxady)) * clift;
     const double errbound = kIccErrBoundA * permanent;
     if (det > errbound || -det > errbound) return signOf(det);
+    const double lift = std::max({alift, blift, clift});
+    if (const int sign = incircleInPairs(a, b, c, d, permanent, lift)) return sign;
     return incircleExact(a, b, c, d);
 }
 

@@ -116,8 +116,10 @@ private:
         stretches_;                ///< the loop's chords, in its order, and then the ways between
     std::vector<UvExtent> boxes_;  ///< around each of them
     UvExtent extent_;
-    /// The stretches by the heights they span: evenly spaced ones, from extent_.y0 up.
-    std::vector<std::vector<int>> buckets_;
+    /// The stretches by the heights they span, evenly spaced ones from extent_.y0 up: those of
+    /// height b are inBuckets_[starts_[b]] to before inBuckets_[starts_[b + 1]].
+    std::vector<std::size_t> starts_;
+    std::vector<int> inBuckets_;
     double perHeight_ = 0.0;
     std::optional<NearParts> own_;  ///< nearItself's, once asked for
     std::vector<int> seen_;         ///< of each stretch, the last search that met it
