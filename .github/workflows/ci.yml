@@ -641,11 +641,12 @@ jobs:
           # cores), with 5 minutes to finish; the slowest takes seconds. One
           # clang-tidy over every file stopped for good at the same file, one
           # it reads in seconds on its own, and the job sat out its three
-          # hours saying nothing. That file (src/modeling/src/AssemblySolver
-          # .cpp) still stops now and then in a clang-tidy of its own, and
-          # finishes in the next: a file that runs out of time gets three
-          # tries, then fails the gate by name. A file's findings are printed
-          # together, when it is done.
+          # hours saying nothing. What does not end is the check of optionals
+          # (bugprone-unchecked-optional-access), now and then, in a long
+          # function with loops that handles some: move them into a function
+          # of their own, as src/modeling/src/AssemblySolver.cpp does. A file
+          # that runs out of time gets three tries, then fails the gate by
+          # name. A file's findings are printed together, when it is done.
           set -o pipefail
           jq -r '.[].file' build/linux-debug/compile_commands.json \
             | grep -vE '/build/' \

@@ -254,6 +254,48 @@ void mateResiduals(const SolverMate& mate, const MateFrame& a, const MateFrame& 
     if (rank != nullptr) *rank = taken;
 }
 
+// The solve below asks these of its mates, and handles no optional itself: clang-tidy's check of
+// those tries out every way through a function, and in one as long now and then does not end.
+
+/// Whether @p mate's type makes equations of the two kinds it relates.
+bool relates(const SolverMate& mate) {
+    return equationsFor(mate, mate.frameA, mate.frameB).has_value();
+}
+
+/// The value each of @p mates holds from the start: a measuring one's own, or none for one with
+/// limits, until the solve finds it past one (holdAtItsLimit).
+std::vector<std::optional<double>> targetsOf(const std::vector<SolverMate>& mates) {
+    std::vector<std::optional<double>> targets(mates.size());
+    for (size_t i = 0; i < mates.size(); ++i) {
+        const bool measures =
+            mates[i].type == MateType::Distance || mates[i].type == MateType::Angle;
+        if (measures && !mates[i].limited()) targets[i] = mates[i].value;
+    }
+    return targets;
+}
+
+/// Holds @p mate at a limit of its that it is past at its placed frames: @p target is that limit
+/// from then on. False where it is past none, or held at one already.
+bool holdAtItsLimit(const SolverMate& mate, const MateFrame& a, const MateFrame& b,
+                    std::optional<double>& target) {
+    if (!mate.limited() || target) return false;
+    const auto eq = equationsFor(mate, a, b);
+    if (!eq || !eq->measure) return false;
+    const double at = *eq->measure;
+    const auto past = [](double value, double bound) {
+        return 1e-9 * (1.0 + std::abs(bound)) < value - bound;
+    };
+    if (mate.minimum && past(*mate.minimum, at)) {
+        target = *mate.minimum;
+        return true;
+    }
+    if (mate.maximum && past(at, *mate.maximum)) {
+        target = *mate.maximum;
+        return true;
+    }
+    return false;
+}
+
 std::string kindName(MateFrameKind kind) {
     switch (kind) {
         case MateFrameKind::Planar:
@@ -377,7 +419,7 @@ AssemblySolveResult AssemblySolver::solve(const std::vector<SolverComponent>& co
     // equations of is refused, and so are limits on a mate that measures
     // nothing.
     for (const auto& mate : activeMates) {
-        if (!equationsFor(mate, mate.frameA, mate.frameB)) {
+        if (!relates(mate)) {
             result.status = AssemblySolveStatus::InvalidReference;
             result.message = typeName(mate.type) + " between " + kindName(mate.frameA.kind) +
                              " and " + kindName(mate.frameB.kind) + " is not a mate";
@@ -389,15 +431,7 @@ AssemblySolveResult AssemblySolver::solve(const std::vector<SolverComponent>& co
             return result;
         }
     }
-    // The value each measuring mate holds: its own, or, for one with limits,
-    // none until the solve finds it past one (below).
-    std::vector<std::optional<double>> targets(activeMates.size());
-    for (size_t mi = 0; mi < activeMates.size(); ++mi) {
-        const auto& mate = activeMates[mi];
-        if ((mate.type == MateType::Distance || mate.type == MateType::Angle) && !mate.limited()) {
-            targets[mi] = mate.value;
-        }
-    }
+    std::vector<std::optional<double>> targets = targetsOf(activeMates);
 
     if (activeMates.empty()) {
         result.status = AssemblySolveStatus::NoMates;
@@ -606,24 +640,12 @@ AssemblySolveResult AssemblySolver::solve(const std::vector<SolverComponent>& co
         bool pinned = false;
         for (size_t mi = 0; mi < activeMates.size(); ++mi) {
             const auto& mate = activeMates[mi];
-            if (!mate.limited() || targets[mi]) continue;
+            if (!mate.limited()) continue;
             const MateFrame a =
                 mate.frameA.transformed(placedAt(componentIndex.at(mate.componentA), x));
             const MateFrame b =
                 mate.frameB.transformed(placedAt(componentIndex.at(mate.componentB), x));
-            const auto eq = equationsFor(mate, a, b);
-            if (!eq || !eq->measure) continue;
-            const double at = *eq->measure;
-            const auto past = [](double value, double bound) {
-                return 1e-9 * (1.0 + std::abs(bound)) < value - bound;
-            };
-            if (mate.minimum && past(*mate.minimum, at)) {
-                targets[mi] = *mate.minimum;
-                pinned = true;
-            } else if (mate.maximum && past(at, *mate.maximum)) {
-                targets[mi] = *mate.maximum;
-                pinned = true;
-            }
+            if (holdAtItsLimit(mate, a, b, targets[mi])) pinned = true;
         }
         limitsHeld = limitsHeld || pinned;
         if (!pinned) break;

@@ -786,12 +786,15 @@ public:
         std::size_t least = 0;
         bool passes = false;  // whether the best's pass through one another too
         int refolded = 0;
-        int alike = 0;               // times faces were cut alike, no finer
-        std::optional<double> most;  // facets, once some have been found to cross
+        int alike = 0;  // times faces were cut alike, no finer
+        // Facets, once some have been found to cross. No optional: clang-tidy's check of those
+        // tries out every way through this loop, and now and then does not come to an end.
+        constexpr double kAny = std::numeric_limits<double>::infinity();
+        double most = kAny;
         for (int round = 0;; ++round) {
             countChords();
             if (!withinBudget()) return best.solid ? std::move(best) : std::move(result_);
-            if (best.solid && most && aboutHowMany() > *most) return best;
+            if (best.solid && aboutHowMany() > most) return best;
             sampleEdges();
             faces_.clear();
             result_ = {};
@@ -818,7 +821,7 @@ public:
                 }
                 if (body && folds == 0) {
                     if (through.empty()) return std::move(result_);
-                    if (!most) most = std::max(kMostGrowth * aboutHowMany(), kWorthTrying);
+                    if (most == kAny) most = std::max(kMostGrowth * aboutHowMany(), kWorthTrying);
                     // Facets that fold over are better than ones that cross.
                     const topo::Solid& now = *result_.solid;
                     if (!best.solid || passes) {
@@ -842,7 +845,8 @@ public:
                     continue;
                 }
                 const bool still = !through.empty();
-                if (still && !most) most = std::max(kMostGrowth * aboutHowMany(), kWorthTrying);
+                if (still && most == kAny)
+                    most = std::max(kMostGrowth * aboutHowMany(), kWorthTrying);
                 const bool goesOn = passes && crossing_ == Crossing::FinerOn;
                 if (body && best.solid && !goesOn && 2 * folds > least) return best;
                 if (body &&
