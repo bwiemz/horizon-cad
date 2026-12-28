@@ -8,7 +8,10 @@
 #include <utility>
 #include <vector>
 
+#include "Offset.h"
 #include "horizon/geometry/curves/Curve2D.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 
 namespace hz::model::exact {
 
@@ -24,9 +27,11 @@ public:
         m_weights.resize(rows * columns);
     }
 
-    /// That of @p surface over @p box: a row for each step along u.
+    /// That of @p surface over @p box: a row for each step along u, and none where it has no such
+    /// part.
     static Net of(const geo::NurbsSurface& surface, const geo::intersect::UvBox& box) {
-        const auto part = surface.toNurbs(box.u.min, box.u.max, box.v.min, box.v.max);
+        const auto part = partOver(surface, box);
+        if (!part) return Net(0, 0);
         const auto& points = part->controlPoints();
         Net net(points.size(), points.front().size());
         for (std::size_t i = 0; i < net.m_rows; ++i) {
@@ -137,11 +142,20 @@ bool goOn(const std::vector<Vec3>& ways, const std::vector<Vec3>& others) {
     return true;
 }
 
-/// Whether two parts, whose first rows are the same stretch of an edge, meet only there.
-bool goApart(const Net& a, const Net& b) {
+/// Whether two parts, whose rows go away from an edge, meet only there: from where the one goes off
+/// to where the other does is @p along that, or @p isEitherWay, as they are by the same stretch.
+bool goApart(const Net& a, const Net& b, const std::vector<Vec3>& along, bool isEitherWay) {
+    if (a.points().empty() || b.points().empty()) return false;
     std::vector<Vec3> ways = a.across();
     for (const Vec3& way : b.across()) ways.push_back(way * -1.0);
-    return goOn(ways, a.alongFirst());
+    if (isEitherWay) return goOn(ways, along);
+    ways.insert(ways.end(), along.begin(), along.end());
+    return goTogether(ways);
+}
+
+/// The same where their first rows are that stretch.
+bool goApart(const Net& a, const Net& b) {
+    return goApart(a, b, a.alongFirst(), true);
 }
 
 /// A B-spline over a box, cut into cells, and each of these into quarters as often as is asked.
@@ -299,6 +313,276 @@ bool meetOnlyThere(Sheet& a, Cell& one, Sheet& b, Cell& other, double margin) {
     return true;
 }
 
+/// What a face on a B-spline is beside an edge that runs over its parameters as it likes, but on
+/// along one of them: all of it is on one side of the edge, away from it along the other.
+class Flap {
+public:
+    static constexpr int kMost = 3;  ///< times cut
+    static constexpr int kSteps = 32;
+
+    /// A part of it: a stretch of the edge, of so many as large, and how far away from it.
+    struct Part {
+        int along = 0, away = 0, cuts = 0;
+    };
+
+    /// None where it is no B-spline, or not so.
+    static std::optional<Flap> of(const FaceDomain& face, const EdgeDomain& edge) {
+        const auto* on = dynamic_cast<const geo::NurbsSurface*>(face.face->exactSurface.get());
+        const topo::HalfEdge& own = *edge.edge->halfEdge;
+        const topo::HalfEdge* h = own.face == face.face ? &own : own.twin;
+        if (on == nullptr || h->face != face.face || h->twin->face == face.face || !h->pcurve) {
+            return std::nullopt;
+        }
+        Flap flap(*on, face, edge, h->pcurve.get());
+        const bool runsWith = (h == &own) == (edge.edge->curveEnd > edge.edge->curveStart);
+        flap.m_atLo = h->pcurve->evaluate(runsWith ? h->pcurveStart : h->pcurveEnd);
+        flap.m_atHi = h->pcurve->evaluate(runsWith ? h->pcurveEnd : h->pcurveStart);
+        const math::Vec2 by = flap.m_atHi - flap.m_atLo;
+        flap.m_isAlongV = std::abs(by.y) * (face.box.u.max - face.box.u.min) >
+                          std::abs(by.x) * (face.box.v.max - face.box.v.min);
+        flap.m_isRing = own.origin == own.twin->origin;
+        const bool isClosed = on->closedU() || on->closedV();
+        const bool isRound = flap.m_isAlongV ? on->closedV() : on->closedU();
+        if (isClosed && !(isRound && flap.m_isRing)) return std::nullopt;
+        return flap;
+    }
+
+    /// Whether the edge's curve has come past the end of the face by its @p t.
+    bool isPast(double t, bool isAtHi) const {
+        const bool isUp = along(m_atHi) > along(m_atLo);
+        const geo::Interval& range = m_isAlongV ? m_face.box.v : m_face.box.u;
+        const double at = along(placeOf(t));
+        const double near = 1e-9 * (range.max - range.min);
+        return isUp == isAtHi ? at >= range.max - near : at <= range.min + near;
+    }
+
+    /// Takes the edge's curve over all of the face, on past the edge's ends as far as that goes.
+    /// False where it ends before, or turns back in between, or the face is on both its sides.
+    bool take() {
+        if (m_isRing) return take(m_edge.lo, m_edge.hi);
+        const auto from = pastEnd(m_edge.lo, false);
+        const auto to = pastEnd(m_edge.hi, true);
+        return from && to && take(*from, *to);
+    }
+
+    double from() const { return m_from; }
+    double to() const { return m_to; }
+
+    /// Takes the face only as far as half the way to @p other, the flap by another edge of it.
+    /// False where there is no line along both that is between them.
+    bool endHalfwayTo(const Flap& other) {
+        if (m_isAlongV != other.m_isAlongV || m_isDown == other.m_isDown) return false;
+        const auto [least, most] = std::minmax_element(m_away.begin(), m_away.end());
+        const auto [low, high] = std::minmax_element(other.m_away.begin(), other.m_away.end());
+        m_far = 0.5 * (m_isDown ? *least + *high : *most + *low);
+        return m_isDown ? *high < m_far && m_far < *least : *most < m_far && m_far < *low;
+    }
+
+    /// What of the face it covers, and somewhat more.
+    geo::intersect::UvBox box() const {
+        const auto [least, most] = std::minmax_element(m_away.begin(), m_away.end());
+        const geo::Interval across = between(m_isDown ? *most : *least, m_far);
+        const geo::Interval on = between(m_along.front(), m_along.back());
+        return m_isAlongV ? geo::intersect::UvBox{across, on} : geo::intersect::UvBox{on, across};
+    }
+
+    const geo::NurbsSurface& surface() const { return m_on; }
+
+    /// Whether the edge goes round to where it starts, and the face with it.
+    bool isRing() const { return m_isRing; }
+
+private:
+    /// On from the edge's end at @p t to where its curve has come past the end of the face.
+    std::optional<double> pastEnd(double t, bool isAtHi) const {
+        constexpr int kMost = 128;
+        const geo::Curve3& curve = *m_edge.edge->exactCurve;
+        const geo::Interval range = curve.range();
+        const double step = (isAtHi ? 1.0 : -1.0) * (m_edge.hi - m_edge.lo) / 64.0;
+        for (int i = 0; i < kMost && !isPast(t, isAtHi); ++i) {
+            const double next =
+                curve.periodic() ? t + step : std::clamp(t + step, range.min, range.max);
+            if (next == t) return std::nullopt;
+            t = next;
+        }
+        return isPast(t, isAtHi) ? std::optional<double>(t) : std::nullopt;
+    }
+
+    bool take(double from, double to) {
+        m_from = from;
+        m_to = to;
+        m_along.clear();
+        m_away.clear();
+        for (int i = 0; i <= kSteps; ++i) {
+            const math::Vec2 uv = placeOf(from + (to - from) * i / kSteps);
+            m_along.push_back(along(uv));
+            m_away.push_back(away(uv));
+        }
+        const double run = m_along.back() - m_along.front();
+        for (std::size_t i = 1; i < m_along.size(); ++i) {
+            if (!((m_along[i] - m_along[i - 1]) * run > 0.0)) return false;
+        }
+        const geo::Interval& range = m_isAlongV ? m_face.box.u : m_face.box.v;
+        const double near = 1e-6 * (range.max - range.min);
+        bool isBelow = false;
+        bool isAbove = false;
+        for (const topo::LoopPolygon& loop : m_face.loops) {
+            for (const topo::LoopSegment& chord : loop) {
+                if (chord.curve == m_own) continue;
+                const double off = away(chord.b) - awayAt(along(chord.b), from, to);
+                isBelow = isBelow || off < -near;
+                isAbove = isAbove || off > near;
+            }
+        }
+        m_isDown = isBelow;
+        m_far = isBelow ? range.min : range.max;
+        return isBelow != isAbove;
+    }
+
+public:
+    /// Takes the edge's curve over all of the other face as well, which @p other is.
+    bool takeAsFarAs(const Flap& other) {
+        return (m_from <= other.m_from && m_to >= other.m_to) ||
+               take(std::min(m_from, other.m_from), std::max(m_to, other.m_to));
+    }
+
+    /// The net of @p part, going away from the edge. Nothing where that is not in the nearest of
+    /// those of its stretch.
+    std::optional<Net> netOf(const Part& part) const {
+        const auto steps = static_cast<std::size_t>(kSteps >> part.cuts);
+        const std::size_t first = static_cast<std::size_t>(part.along) * steps;
+        double least = m_away[first], most = m_away[first];
+        for (std::size_t i = first; i <= first + steps; ++i) {
+            least = std::min(least, m_away[i]);
+            most = std::max(most, m_away[i]);
+        }
+        // Between its places it is off the line through them by a part of what that bends there.
+        double bend = 0.0;
+        for (std::size_t i = std::max<std::size_t>(first, 1);
+             i <= std::min(first + steps, m_away.size() - 2); ++i) {
+            bend = std::max(bend, std::abs(m_away[i - 1] - 2.0 * m_away[i] + m_away[i + 1]));
+        }
+        const double start = m_isDown ? most + 0.25 * bend : least - 0.25 * bend;
+        const double width = (m_far - start) / static_cast<double>(1 << part.cuts);
+        if (!(std::abs(width) > most - least)) return std::nullopt;
+        const geo::Interval across =
+            between(start + width * part.away,
+                    part.away + 1 == 1 << part.cuts ? m_far : start + width * (part.away + 1));
+        const geo::Interval on = between(m_along[first], m_along[first + steps]);
+        const Net net = Net::of(m_on, m_isAlongV ? geo::intersect::UvBox{across, on}
+                                                 : geo::intersect::UvBox{on, across});
+        if (net.points().empty()) return std::nullopt;
+        const Net rows = m_isAlongV ? net : net.turned();
+        return m_isDown ? rows.reversed() : rows;
+    }
+
+private:
+    Flap(const geo::NurbsSurface& on, const FaceDomain& face, const EdgeDomain& edge,
+         const geo::Curve2D* own)
+        : m_on(on), m_face(face), m_edge(edge), m_own(own) {}
+
+    const geo::NurbsSurface& m_on;
+    const FaceDomain& m_face;
+    const EdgeDomain& m_edge;
+    const geo::Curve2D* m_own;  ///< the edge, over the face's parameters
+    math::Vec2 m_atLo, m_atHi;
+    bool m_isAlongV = true, m_isDown = false, m_isRing = false;
+    /// Where the edge's curve is at each of its steps, and where the face ends away from it.
+    std::vector<double> m_along, m_away;
+    double m_from = 0.0, m_to = 0.0, m_far = 0.0;
+
+    static geo::Interval between(double a, double b) { return {std::min(a, b), std::max(a, b)}; }
+
+    double along(const math::Vec2& uv) const { return m_isAlongV ? uv.y : uv.x; }
+    double away(const math::Vec2& uv) const { return m_isAlongV ? uv.x : uv.y; }
+
+    math::Vec2 placeOf(double t) const {
+        const double part = std::clamp((t - m_edge.lo) / (m_edge.hi - m_edge.lo), 0.0, 1.0);
+        math::Vec2 near = m_atLo + (m_atHi - m_atLo) * part;
+        standingOf(m_on, m_edge.edge->exactCurve->evaluate(t), near);
+        return near;
+    }
+
+    /// How far away the edge's curve, taken from @p from to @p to, is where it is @p at along it.
+    double awayAt(double at, double from, double to) const {
+        const double sign = m_along.back() > m_along.front() ? 1.0 : -1.0;
+        std::size_t i = 1;
+        while (i + 1 < m_along.size() && (at - m_along[i]) * sign > 0.0) ++i;
+        const double step = (to - from) / kSteps;
+        const double slope = (m_along[i] - m_along[i - 1]) / step;
+        double t = from + step * static_cast<double>(i - 1) + (at - m_along[i - 1]) / slope;
+        math::Vec2 uv = placeOf(t);
+        for (int k = 0; k < 3; ++k) {
+            t += (at - along(uv)) / slope;
+            uv = placeOf(t);
+        }
+        return away(uv);
+    }
+};
+
+/// Two flaps by one edge, and the curve of that over all of both.
+class Hinge {
+public:
+    Hinge(const Flap& a, const Flap& b, const geo::Curve3& curve, double margin)
+        : m_a(a), m_b(b), m_curve(curve), m_from(a.from()), m_to(a.to()), m_margin(margin) {}
+
+    /// Whether @p one of the first and @p other of the second, cut as often, meet only at it.
+    bool meetOnlyThere(const Flap::Part& one, const Flap::Part& other) const {
+        const std::optional<Net> a = m_a.netOf(one);
+        const std::optional<Net> b = m_b.netOf(other);
+        if (a && b && isTold(one, *a, other, *b)) return true;
+        if (one.cuts == Flap::kMost) return false;
+        for (int i = 0; i < 16; ++i) {
+            const Flap::Part part{2 * one.along + (i & 1), 2 * one.away + (i >> 1 & 1),
+                                  one.cuts + 1};
+            const Flap::Part against{2 * other.along + (i >> 2 & 1), 2 * other.away + (i >> 3 & 1),
+                                     other.cuts + 1};
+            if (!meetOnlyThere(part, against)) return false;
+        }
+        return true;
+    }
+
+private:
+    const Flap &m_a, &m_b;
+    const geo::Curve3& m_curve;
+    double m_from, m_to, m_margin;
+
+    double at(int step, int cuts) const {
+        return m_from + (m_to - m_from) * step / static_cast<double>(1 << cuts);
+    }
+
+    bool isTold(const Flap::Part& one, const Net& a, const Flap::Part& other, const Net& b) const {
+        const int count = 1 << one.cuts;
+        int by = other.along - one.along;
+        if (m_a.isRing() && std::abs(by) == count - 1) {
+            // Each is then beside the other at both its ends.
+            if (count == 2) return false;
+            by = by > 0 ? -1 : 1;
+        }
+        std::vector<Vec3> shared;
+        if (one.away == 0 && other.away == 0 && std::abs(by) <= 1) {
+            // Where one is further along the edge than the other, there is but one way between
+            // them.
+            std::vector<Vec3> along;
+            for (const int k : {one.along, other.along}) {
+                const auto stretch = m_curve.toNurbs(at(k, one.cuts), at(k + 1, one.cuts));
+                if (!stretch) return false;
+                const std::vector<Vec3>& points = stretch->controlPoints();
+                for (std::size_t i = 1; i < points.size(); ++i) {
+                    const Vec3 step = points[i] - points[i - 1];
+                    if (step.length() > 0.0) {
+                        along.push_back(step * ((by > 0 ? -1.0 : 1.0) / step.length()));
+                    }
+                }
+                if (by == 0) break;
+            }
+            if (goApart(a, b, along, by == 0)) return true;
+            if (by == 0) return false;
+            shared.push_back(m_curve.evaluate(at((by > 0 ? other : one).along, one.cuts)));
+        }
+        return isPlaneBetween(a.points(), b.points(), shared, m_margin);
+    }
+};
+
 /// Whether two cells of one surface meet where they have no side or corner in common.
 class Folding {
 public:
@@ -373,9 +657,9 @@ private:
     }
 };
 
-}  // namespace
-
-bool meetOnlyAt(const topo::Edge& edge, const FaceDomain& a, const FaceDomain& b, double margin) {
+/// The same as meetOnlyAt() of two B-splines with the edge along a side of both.
+bool meetOnlyAtSide(const topo::Edge& edge, const FaceDomain& a, const FaceDomain& b,
+                    double margin) {
     std::optional<Sheet> one = Sheet::of(a, edge);
     std::optional<Sheet> other = Sheet::of(b, edge);
     if (!one || !other) return false;
@@ -394,6 +678,123 @@ bool meetOnlyAt(const topo::Edge& edge, const FaceDomain& a, const FaceDomain& b
     }
     return meetOnlyThere(*one, one->cells().first().front(), *other, other->cells().first().front(),
                          margin);
+}
+
+/// Whether two B-splines over these boxes have nothing in common.
+bool areApart(const geo::NurbsSurface& a, const geo::intersect::UvBox& boxA,
+              const geo::NurbsSurface& b, const geo::intersect::UvBox& boxB, double margin) {
+    constexpr int kMost = 3;
+    const auto apart = [&](const auto& again, Cells& one, Cell& part, Cells& other,
+                           Cell& against) -> bool {
+        if (isPlaneBetween(part.net.points(), against.net.points(), {}, margin)) return true;
+        if (part.cuts == kMost) return false;
+        for (Cell& p : one.quartersOf(part)) {
+            for (Cell& q : other.quartersOf(against)) {
+                if (!again(again, one, p, other, q)) return false;
+            }
+        }
+        return true;
+    };
+    Cells one(a, boxA, 1, 1);
+    Cells other(b, boxB, 1, 1);
+    return apart(apart, one, one.first().front(), other, other.first().front());
+}
+
+/// Whether @p flap is all on one side of @p plane, which its edge is in, but for that.
+bool goesOff(const Flap& flap, const geo::Plane& plane, double margin) {
+    const math::Vec3& at = plane.frame().origin;
+    const math::Vec3& normal = plane.frame().z;
+    int side = 0;
+    // Whether all of these are off to one side, and to that where others are.
+    const auto areOff = [&](const std::vector<math::Vec3>& all, const math::Vec3& from,
+                            double least) {
+        return std::all_of(all.begin(), all.end(), [&](const math::Vec3& p) {
+            const double off = (p - from).dot(normal);
+            if (side == 0) side = off > 0.0 ? 1 : -1;
+            return off * side > least;
+        });
+    };
+    const auto isOff = [&](const auto& again, const Flap::Part& part) -> bool {
+        constexpr double kLeast = 1e-6;  // of a step of one, for what rounding makes
+        const std::optional<Net> net = flap.netOf(part);
+        const int before = side;
+        if (net && (part.away == 0 ? areOff(net->across(), {}, kLeast)
+                                   : areOff(net->points(), at, margin))) {
+            return true;
+        }
+        side = before;
+        if (part.cuts == Flap::kMost) return false;
+        for (int i = 0; i < 4; ++i) {
+            if (!again(again, {2 * part.along + i / 2, 2 * part.away + i % 2, part.cuts + 1})) {
+                return false;
+            }
+        }
+        return true;
+    };
+    return isOff(isOff, Flap::Part{});
+}
+
+}  // namespace
+
+bool meetOnlyAt(const std::vector<const topo::Edge*>& edges, const FaceDomain& a,
+                const FaceDomain& b, double margin) {
+    if (edges.empty() || edges.size() > 2) return false;
+    if (edges.size() == 1 && meetOnlyAtSide(*edges.front(), a, b, margin)) return true;
+    const auto* flatA = dynamic_cast<const geo::Plane*>(a.face->exactSurface.get());
+    const auto* flatB = dynamic_cast<const geo::Plane*>(b.face->exactSurface.get());
+    std::vector<EdgeDomain> domains;
+    for (const topo::Edge* edge : edges) {
+        EdgeDomain domain;
+        domain.edge = edge;
+        domain.lo = std::min(edge->curveStart, edge->curveEnd);
+        domain.hi = std::max(edge->curveStart, edge->curveEnd);
+        domains.push_back(domain);
+    }
+    // The flaps of a face by each of the edges, which make up all of it.
+    const auto flapsOf = [&](const FaceDomain& face) {
+        std::vector<Flap> flaps;
+        for (const EdgeDomain& edge : domains) {
+            std::optional<Flap> flap = Flap::of(face, edge);
+            if (!flap || !flap->take()) return std::vector<Flap>{};
+            flaps.push_back(std::move(*flap));
+        }
+        return flaps;
+    };
+    if (flatA != nullptr || flatB != nullptr) {
+        if (flatA != nullptr && flatB != nullptr) return false;
+        std::vector<Flap> flaps = flapsOf(flatA != nullptr ? b : a);
+        return !flaps.empty() &&
+               (flaps.size() == 1 ||
+                (flaps[0].endHalfwayTo(flaps[1]) && flaps[1].endHalfwayTo(flaps[0]))) &&
+               std::all_of(flaps.begin(), flaps.end(), [&](const Flap& flap) {
+                   return goesOff(flap, flatA != nullptr ? *flatA : *flatB, margin);
+               });
+    }
+    std::vector<Flap> one = flapsOf(a);
+    if (one.empty()) return false;
+    std::vector<Flap> other = flapsOf(b);
+    if (other.empty()) return false;
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+        if (!one[i].takeAsFarAs(other[i]) || !other[i].takeAsFarAs(one[i])) return false;
+    }
+    if (edges.size() == 2) {
+        for (std::vector<Flap>* flaps : {&one, &other}) {
+            if (!(*flaps)[0].endHalfwayTo((*flaps)[1]) || !(*flaps)[1].endHalfwayTo((*flaps)[0])) {
+                return false;
+            }
+        }
+        for (const std::size_t i : {0, 1}) {
+            if (!areApart(one[i].surface(), one[i].box(), other[1 - i].surface(),
+                          other[1 - i].box(), margin)) {
+                return false;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+        const Hinge hinge(one[i], other[i], *edges[i]->exactCurve, margin);
+        if (!hinge.meetOnlyThere({}, {})) return false;
+    }
+    return true;
 }
 
 bool isClearOfItself(const geo::NurbsSurface& surface, double margin) {

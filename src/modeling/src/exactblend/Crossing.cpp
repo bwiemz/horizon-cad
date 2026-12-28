@@ -3,13 +3,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <set>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
+#include "../exactboolean/Apart.h"
 #include "../exactboolean/Probe.h"
 #include "../exactboolean/Work.h"
-#include "Apart.h"
 #include "Folds.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Curve3.h"
@@ -43,7 +46,9 @@ public:
           m_faceHulls(body.faces.size()),
           m_edgeParts(body.edges.size()),
           m_faceParts(body.faces.size()),
-          m_edgePlanes(body.edges.size()) {}
+          m_edgePlanes(body.edges.size()) {
+        for (std::size_t f = 0; f < body.faces.size(); ++f) m_placeOf[body.faces[f].face] = f;
+    }
 
     std::string found() {
         for (std::size_t f = 0; f < m_body.faces.size(); ++f) {
@@ -54,7 +59,7 @@ public:
             for (const std::size_t e : m_body.edgeIndex.query(near)) {
                 const EdgeDomain& edge = m_body.edges[e];
                 if (isBeside(*edge.edge, *face.face) || isClear(e, f, corners) ||
-                    !comesThrough(edge, face, corners)) {
+                    isKeptOff(*edge.edge, f) || !comesThrough(edge, face, corners)) {
                     continue;
                 }
                 return nameOf(*edge.edge->halfEdge->face) + " and " + nameOf(*face.face);
@@ -80,6 +85,9 @@ private:
     /// Nothing where it was not asked for yet; nothing in that where the edge is straight or in no
     /// plane.
     std::vector<std::optional<std::optional<Level>>> m_edgePlanes;
+    /// What meetOnlyAtEdges() has found, by the two faces; and which each face is.
+    std::map<std::pair<std::size_t, std::size_t>, bool> m_atEdges;
+    std::unordered_map<const topo::Face*, std::size_t> m_placeOf;
 
     const std::vector<math::Vec3>& hullOfEdge(std::size_t e) {
         auto& hull = m_edgeHulls[e];
@@ -207,7 +215,32 @@ private:
             const auto other = oneSideOf(plane->at, plane->normal, hullB, {});
             if (one && other && (one->max > -one->min) != (other->max > -other->min)) return true;
         }
-        return meetOnlyAt(*between, a, b, 4.0 * m_tolerance.linear);
+        return false;
+    }
+
+    /// Whether the faces @p f and @p g are found to meet nowhere but at the edges between them.
+    bool meetOnlyAtEdges(std::size_t f, std::size_t g) {
+        const auto [known, isNew] = m_atEdges.try_emplace(std::minmax(f, g), false);
+        if (!isNew) return known->second;
+        const FaceDomain &a = m_body.faces[f], &b = m_body.faces[g];
+        std::vector<const topo::Edge*> between;
+        for (const auto& ring : a.rings) {
+            for (const topo::HalfEdge* h : ring) {
+                if (h->twin->face == b.face) between.push_back(h->edge);
+            }
+        }
+        known->second = meetOnlyAt(between, a, b, 4.0 * m_tolerance.linear);
+        return known->second;
+    }
+
+    /// Whether @p edge can only come to the face @p f where the border of one of its own does, as
+    /// that meets it at its edges alone.
+    bool isKeptOff(const topo::Edge& edge, std::size_t f) {
+        for (const topo::HalfEdge* h : {edge.halfEdge, edge.halfEdge->twin}) {
+            const auto own = m_placeOf.find(h->face);
+            if (own != m_placeOf.end() && meetOnlyAtEdges(own->second, f)) return true;
+        }
+        return false;
     }
 
     /// How near to one of @p edge's corners a place is at it.
@@ -261,7 +294,9 @@ private:
         if (isPlaneBetween(hullA, hullB, shared, margin)) return true;
         for (const auto& ring : a.rings) {
             for (const topo::HalfEdge* h : ring) {
-                if (h->twin->face == b.face) return meetAtTheirEdge(a, b, hullA, hullB);
+                if (h->twin->face == b.face) {
+                    return meetAtTheirEdge(a, b, hullA, hullB) || meetOnlyAtEdges(f, g);
+                }
             }
         }
         return !isFlat(f) && !isFlat(g) &&

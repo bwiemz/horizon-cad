@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "ExactShapes.h"
 #include "ExactSweptCases.h"
 
 namespace hz::swept_cases {
@@ -150,12 +151,10 @@ inline int crossingsOf(const Mesh& mesh) {
 /// leaning, the more so and the less even the more @p wild it is, from 0 to 1. Each corner is seen
 /// from the middle, one side in three is an arc, and it is plain which corners go together.
 inline RandomLoft randomLoft(std::mt19937& rng, double wild) {
-    const auto real = [&](double lo, double hi) {
-        return std::uniform_real_distribution<double>(lo, hi)(rng);
-    };
-    const auto whole = [&](int lo, int hi) {
-        return std::uniform_int_distribution<int>(lo, hi)(rng);
-    };
+    // One number to a line, wherever it matters which is drawn first: a seed is to be the same loft
+    // with every compiler.
+    const auto real = [&](double lo, double hi) { return boolean_cases::real(rng, lo, hi); };
+    const auto whole = [&](int lo, int hi) { return boolean_cases::evenly(rng, lo, hi); };
     const int corners = whole(3, 8), count = whole(2, 5);
     const double part = 2 * kPi / corners;
     std::vector<std::vector<Run>> sections;
@@ -173,7 +172,8 @@ inline RandomLoft randomLoft(std::mt19937& rng, double wild) {
         const double first = part * real(-0.2, 0.2);
         for (int i = 0; i < corners; ++i) {
             const double angle = first + part * (i + wild * real(-0.25, 0.25));
-            at.push_back(Vec2(std::cos(angle), std::sin(angle)) * (5 + wild * real(-3, 3)));
+            const double out = 5 + wild * real(-3, 3);
+            at.push_back(Vec2(std::cos(angle), std::sin(angle)) * out);
         }
         Entities entities;
         std::vector<Run> runs;
@@ -213,7 +213,10 @@ inline RandomLoft randomLoft(std::mt19937& rng, double wild) {
         }
         loft.drawn.sections.push_back({entities, plane});
         sections.push_back(std::move(runs));
-        middle += Vec3(wild * real(-6, 6), wild * real(-6, 6), real(3, 10));
+        const double up = real(3, 10);
+        const double y = wild * real(-6, 6);
+        const double x = wild * real(-6, 6);
+        middle += Vec3(x, y, up);
     }
     loft.drawn.name = std::to_string(corners) + " corners through " + std::to_string(count);
     if (loft.drawn.between == model::exact::Between::Smooth) {

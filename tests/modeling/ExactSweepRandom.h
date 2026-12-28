@@ -22,8 +22,10 @@ namespace hz::swept_cases {
 /// @p splines how often a curve is a spline and no arc.
 inline SweepCase randomSweep(unsigned seed, double corners = 0.25, double splines = 0.0) {
     std::mt19937 random(seed);
+    // One number to a line, wherever it matters which is drawn first: a seed is to be the same
+    // sweep with every compiler.
     const auto from = [&](double least, double most) {
-        return std::uniform_real_distribution<double>(least, most)(random);
+        return boolean_cases::real(random, least, most);
     };
     const auto chance = [&](double often) { return from(0.0, 1.0) < often; };
     const auto sign = [&] { return chance(0.5) ? 1.0 : -1.0; };
@@ -47,17 +49,26 @@ inline SweepCase randomSweep(unsigned seed, double corners = 0.25, double spline
     for (int i = 0; i < count; ++i) {
         const bool isLine = chance(0.5);
         if (i > 0 && ((isLine && wasLine) || chance(corners))) {
-            steps.push_back(corner(sign() * from(0.05, 1.8)));
+            const double way = sign();
+            steps.push_back(corner(way * from(0.05, 1.8)));
         }
         if (!isLine && splines > 0.0 && chance(splines)) {
             steps.push_back(winding());
+        } else if (isLine) {
+            steps.push_back(go(from(5, 40)));
         } else {
-            steps.push_back(isLine ? go(from(5, 40)) : bend(from(4, 30), sign() * from(0.2, 2.5)));
+            const double way = sign();
+            const double turn = way * from(0.2, 2.5);
+            steps.push_back(bend(from(4, 30), turn));
         }
         wasLine = isLine;
     }
     one.walk = onFloor(std::move(steps));
-    const Vec2 middle = chance(0.3) ? Vec2(from(-5, 5), from(-3, 3)) : Vec2(0, 0);
+    Vec2 middle(0, 0);
+    if (chance(0.3)) {
+        middle.y = from(-3, 3);
+        middle.x = from(-5, 5);
+    }
     const double kind = from(0.0, 4.0);
     if (kind < 1.0) {
         one.outlines.push_back(circle(middle, from(0.5, 3)));
@@ -66,11 +77,14 @@ inline SweepCase randomSweep(unsigned seed, double corners = 0.25, double spline
         one.outlines.push_back(rounded(w, h, from(0.1, 0.45) * std::min(w, h), 1, middle));
     } else {
         const int n = 3 + static_cast<int>(from(0.0, 5.0));
-        one.outlines.push_back(
-            outline(regular(n, from(1, 3.5), kind < 3.0 ? kPi / n : from(0, 6), middle)));
+        const double first = kind < 3.0 ? kPi / n : from(0, 6);
+        one.outlines.push_back(outline(regular(n, from(1, 3.5), first, middle)));
     }
-    one.plane =
-        chance(0.4) ? across(from(-0.8, 0.8), chance(0.5) ? from(-0.5, 0.5) : 0.0) : across();
+    one.plane = across();
+    if (chance(0.4)) {
+        const double second = chance(0.5) ? from(-0.5, 0.5) : 0.0;
+        one.plane = across(from(-0.8, 0.8), second);
+    }
     return one;
 }
 

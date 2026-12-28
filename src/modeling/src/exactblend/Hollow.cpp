@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../exactboolean/Places.h"
+#include "Across.h"
 #include "Net.h"
 #include "Offset.h"
 #include "Room.h"
@@ -164,6 +165,9 @@ geo::intersect::UvBox neededOf(const FaceDomain& domain, double thickness,
                     other.exactSurface->normal(there.x, there.y) * (other.reversed ? -1.0 : 1.0);
                 const geo::Curve3& curve = *h->edge->exactCurve;
                 const Vec3 way = curve.derivatives(curve.closestParameter(here.point)).d1;
+                // An edge may be smooth in places alone, as a square's corner that goes over into
+                // a circle is by that.
+                if (own.distanceTo(beyond) <= kSmooth) continue;
                 // Out of the face, across the edge.
                 const Vec3 out = way.cross(own) * ((runsUp ? 1.0 : -1.0) / way.length());
                 const double cosine = own.dot(beyond);
@@ -173,11 +177,20 @@ geo::intersect::UvBox neededOf(const FaceDomain& domain, double thickness,
                 const double moves =
                     std::abs(by) < most * std::abs(sine) ? by / sine : (sine > 0.0 ? 0.0 : most);
                 if (!(moves > -kNearly * thickness)) continue;
-                const double far = kSpare * std::max(moves, 0.0) + kNearly * thickness;
-                const Vec2 grown(far / here.du.length(), far / here.dv.length());
-                if (!std::isfinite(grown.x) || !std::isfinite(grown.y)) continue;
-                box.u = {std::min(box.u.min, uv.x - grown.x), std::max(box.u.max, uv.x + grown.x)};
-                box.v = {std::min(box.v.min, uv.y - grown.y), std::max(box.v.max, uv.y + grown.y)};
+                // As far out as that, and a little all round.
+                const double e = here.du.dot(here.du);
+                const double f = here.du.dot(here.dv);
+                const double g = here.dv.dot(here.dv);
+                const double far = kSpare * std::max(moves, 0.0) / (e * g - f * f);
+                const Vec2 to(uv.x + far * (g * out.dot(here.du) - f * out.dot(here.dv)),
+                              uv.y + far * (e * out.dot(here.dv) - f * out.dot(here.du)));
+                const Vec2 round(kNearly * thickness / std::sqrt(e),
+                                 kNearly * thickness / std::sqrt(g));
+                if (!std::isfinite(to.x + round.x) || !std::isfinite(to.y + round.y)) continue;
+                box.u = {std::min(box.u.min, std::min(uv.x, to.x) - round.x),
+                         std::max(box.u.max, std::max(uv.x, to.x) + round.x)};
+                box.v = {std::min(box.v.min, std::min(uv.y, to.y) - round.y),
+                         std::max(box.v.max, std::max(uv.y, to.y) + round.y)};
             }
         }
     }
@@ -244,6 +257,7 @@ Refaced insideOf(const std::vector<const FaceDomain*>& faces, double thickness,
         }
         if (!to.surface) return {nullptr, nameOf(face) + " is too round in places"};
         one.surface = to.surface;
+        if (surface->kind() == geo::SurfaceKind::Nurbs) one.by = byOf(face);
     }
     Net net = netOf(of);
     const std::size_t count = net.edges.size();

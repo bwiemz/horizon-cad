@@ -46,6 +46,11 @@ struct Standing {
 /// there is no @c way.
 Standing standingOf(const geo::Surface& surface, const math::Vec3& at, math::Vec2& near);
 
+/// Where @p at stands to @p surface moved by @p by along its normal, as offsetOf() moves it: to
+/// that itself, and not what is fitted to it, and past its ends to what it goes on as there.
+Standing standingOffset(const geo::NurbsSurface& surface, double by, const math::Vec3& at,
+                        math::Vec2& near);
+
 /// The plane, sphere, cylinder, cone or torus that @p spline runs along all over, to well within
 /// @p tolerance; or null.
 std::unique_ptr<geo::Surface> kindOf(const geo::NurbsSurface& spline,

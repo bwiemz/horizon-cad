@@ -262,7 +262,11 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 ### Task 7: What comes after a loft or a sweep
 
 - [ ] Failing tests: W2 to W4, the four faults under "Where things stand" first.
-- [ ] *Shells:* a guide point past an edge's new corner is no reason to drop the edge; then what stops the smooth loft's. A search that gives up says that, and not that the wall is too thick.
+- [x] *Shells:* a guide point past an edge's new corner is no reason to drop the edge; then what stops the smooth loft's. A search that gives up says that, and not that the wall is too thick.
+  - *Every part of the catalogue that has an end to open can be hollowed,* with one end open and with two: the wall is as thick as asked wherever it is looked at. Only the two bars side by side are refused, for a shell opens one body at a time.
+  - *At random,* with walls of a two-thousandth to a six-hundredth of the part's size: 98 % of the sweeps and 93 % of the lofts, wild ones among them. No wall came out wrong. The rest are refused, each with its reason.
+  - *What it took:* an edge that is a crease in some places and smooth in others, or turns from one to the other; a fit that is cut finer only the way, and only where, it is off, which also has far fewer points; the nearest place on a surface that ends there; a corner that comes apart into two that are as good as one; a circle that starts a hair off its seam.
+  - *Known limit:* where a sweep starts or ends at a slant to its profile, a small face fills the wedge between the two. A wall so thick that this face would not be there inside is refused.
 - [ ] *Rims:* a blend that runs over the seam of a closed B-spline face; one that ends on a twisted face; the corners of a loft that folds in.
 - [ ] *Drafts* lean the flat and round sides, and leave a twisted one with its reason.
 - [ ] 4,000 random lofts and sweeps, each with a cut, a fillet and a shell after it; `fuzz_exact_blend` takes them as parts too.

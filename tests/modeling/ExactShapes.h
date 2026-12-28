@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <limits>
 #include <memory>
@@ -322,6 +323,23 @@ inline double uniform(std::mt19937& rng, double lo, double hi) {
 /// A whole number from @p lo to @p hi.
 inline int whole(std::mt19937& rng, int lo, int hi) {
     return lo + static_cast<int>(rng() % static_cast<unsigned long>(hi - lo + 1));
+}
+
+/// The same with twice as many of its digits at random, as those of libstdc++ are.
+inline double real(std::mt19937& rng, double lo, double hi) {
+    const auto low = static_cast<double>(rng());
+    const auto high = static_cast<double>(rng());
+    return (low + high * 4294967296.0) / 18446744073709551616.0 * (hi - lo) + lo;
+}
+
+/// A whole number from @p lo to @p hi, each as often as the others.
+inline int evenly(std::mt19937& rng, int lo, int hi) {
+    const auto many = static_cast<std::uint32_t>(hi - lo + 1);
+    std::uint64_t product = static_cast<std::uint64_t>(rng()) * many;
+    while (static_cast<std::uint32_t>(product) < (0U - many) % many) {
+        product = static_cast<std::uint64_t>(rng()) * many;
+    }
+    return lo + static_cast<int>(product >> 32U);
 }
 
 inline math::Vec3 randomDirection(std::mt19937& rng) {

@@ -8,6 +8,7 @@
 #include <numeric>
 #include <utility>
 
+#include "Apart.h"
 #include "Extents.h"
 #include "Places.h"
 #include "Probe.h"
@@ -82,6 +83,7 @@ public:
           touches_(touches),
           imprint_(imprint),
           places_(imprint.vertices, a, b, tolerance),
+          gaps_(a, b),
           out_(out) {}
 
     /// The places on edges that sections end at with no vertex there.
@@ -122,6 +124,7 @@ private:
             out_.overlaps.push_back({f, g, true});
             return;
         }
+        if (gaps_.areFacesApart(f, g, 4.0 * tolerance_.linear)) return;
         const auto met =
             surfacesMeet(a.face->exactSurface, a.box, b.face->exactSurface, b.box, tolerance_);
         if (!met.problem.empty()) {
@@ -479,6 +482,7 @@ private:
     std::optional<Facing> touches_;
     Imprint& imprint_;
     Places places_;
+    Gaps gaps_;
     Sections& out_;
     std::vector<Vec3> wanted_;
 };

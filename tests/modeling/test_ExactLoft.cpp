@@ -19,7 +19,6 @@
 #include "ExactBooleanResults.h"
 #include "ExactSweptCases.h"
 #include "ExactSweptRandom.h"
-#include "exactblend/Apart.h"
 #include "exactblend/Folds.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"

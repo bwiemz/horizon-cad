@@ -565,7 +565,8 @@ void Classifier::splitStretch(double a, double b, const std::vector<double>& mee
     // passes the box's edge, and where it passes through a pole or an apex: a pcurve is
     // continuous and must not leave the box, and the reduced point does not tell where it would.
     Vec2 ref;
-    if (!placer_.placeExactly(c_.evaluate(a), ref)) {
+    // Along the box's edge it may be out of it by the tolerance.
+    if (!placer_.placeExactly(c_.evaluate(a), ref) && !placer_.place(c_.evaluate(a), ref)) {
         addStretch(a, b, tolerance);
         return;
     }

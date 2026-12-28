@@ -24,6 +24,9 @@ namespace {
 constexpr double kShare = 0.05;
 /// Where along an edge what is said of it is measured, as parts of its length.
 constexpr std::array<double, 5> kMeasureAt = {0.0, 0.25, 0.5, 0.75, 1.0};
+/// Where it is looked at whether its faces go over into one another: the middle first, which tells
+/// most that do not.
+constexpr std::array<double, 4> kSmoothAt = {0.5, 0.85, 0.3, 0.1};
 
 EdgeSection problem(std::string why, bool otherKind = false) {
     EdgeSection section;
@@ -199,11 +202,6 @@ Vec2 Outline::normalAt(const Vec2& p) const {
 
 namespace {
 
-/// How far along itself the middle of @p edge is, by its curve's parameter.
-double middleOf(const topo::Edge& edge) {
-    return edge.curveStart + 0.5 * (edge.curveEnd - edge.curveStart);
-}
-
 /// The normals out of the material, at @p point, of the faces of @p along and of its twin.
 std::array<Vec3, 2> normalsAt(const topo::HalfEdge& along, const Vec3& point) {
     std::array<Vec3, 2> normals;
@@ -223,8 +221,13 @@ bool isSmooth(const topo::Edge& edge) {
         return false;
     const topo::HalfEdge& along = *edge.halfEdge;
     if (!along.face->exactSurface || !along.twin->face->exactSurface) return false;
-    const auto [left, right] = normalsAt(along, edge.exactCurve->evaluate(middleOf(edge)));
-    return left.cross(right).length() <= kSmooth && left.dot(right) > 0.0;
+    // Two B-splines may touch in the middle of an edge alone.
+    return std::all_of(kSmoothAt.begin(), kSmoothAt.end(), [&](double part) {
+        const Vec3 at =
+            edge.exactCurve->evaluate(edge.curveStart + part * (edge.curveEnd - edge.curveStart));
+        const auto [left, right] = normalsAt(along, at);
+        return left.cross(right).length() <= kSmooth && left.dot(right) > 0.0;
+    });
 }
 
 EdgeSection sectionOf(const topo::HalfEdge& along, const math::ModelTolerance& tolerance) {

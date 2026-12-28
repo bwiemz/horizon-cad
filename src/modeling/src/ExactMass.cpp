@@ -173,6 +173,9 @@ constexpr std::array<double, 2> kGauss3Weights = {0.5555555555555555555555555555
 /// The pieces, at most, the coarse pass cuts one fitted pcurve into, whatever its knots, and the
 /// accuracy, relative to the face's size, it integrates each face to.
 constexpr int kCoarsePieces = 4;
+/// The spans, at most, that it takes a B-spline surface in each way, whatever its knots: one is
+/// smooth across them, or it is seen by the error, and halved.
+constexpr std::size_t kCoarseSpans = 8;
 constexpr double kCoarseAccuracy = 1e-4;
 
 /// An integral across a B-spline surface, from a loop's reference to one point of its boundary, is
@@ -619,16 +622,29 @@ private:
                 alongV_ = placesAlong(false) < placesAlong(true) && !hasPole(*n, size_);
                 const int degree = alongV_ ? n->degreeV() : n->degreeU();
                 // Non-rational, the integrands but the area's are of degree 5q - 1 along a
-                // direction of degree q: to 11 the 7-point rule integrates exactly.
+                // direction of degree q: to 11 the 7-point rule integrates exactly. A coarse pass
+                // takes it first in any case, and halves what it does not do for.
                 rule_.kind = InnerRule::Kind::Spans;
-                rule_.coarse = !rational && degree <= 2;
+                rule_.coarse = coarse_ || (!rational && degree <= 2);
                 rule_.breaks = breaksOf(!alongV_);
                 otherBreaks_ = breaksOf(alongV_);
+                if (coarse_) {
+                    thin(rule_.breaks.knots);
+                    thin(otherBreaks_.knots);
+                }
                 budget_ = budgetFor(rule_.breaks, otherBreaks_);
                 break;
             }
         }
         return true;
+    }
+
+    /// Leaves no more than kCoarseSpans spans between these, evenly.
+    static void thin(std::vector<double>& knots) {
+        const std::size_t spans = knots.empty() ? 0 : knots.size() - 1;
+        if (spans <= kCoarseSpans) return;
+        for (std::size_t i = 1; i <= kCoarseSpans; ++i) knots[i] = knots[i * spans / kCoarseSpans];
+        knots.resize(kCoarseSpans + 1);
     }
 
     /// Whether @p n is one point all along u at either end of v, by the size @p size of the part.
@@ -851,6 +867,10 @@ private:
         }
         return true;
     }
+
+    /// Whether the integral of term @p k is to be as good as is asked: of the coarse pass, which is
+    /// for how much a shell encloses, that alone is wanted.
+    bool isAsked(std::size_t k) const { return !coarse_ || k == 0; }
 
     /// Whether @p h's edge has an exact curve to integrate along, in the full pass.
     bool mayFollow(const HalfEdge& h) const { return !coarse_ && h.edge->exactCurve != nullptr; }
@@ -1292,7 +1312,7 @@ private:
             }
             piece.value[k] = kronrod[k] * half;
             piece.error[k] = error;
-            piece.worst = std::max(piece.worst, error);
+            if (isAsked(k)) piece.worst = std::max(piece.worst, error);
             magnitude[k] += absolute[k] * half;
         }
         return true;
@@ -1485,7 +1505,7 @@ private:
             s.error[k] = std::fabs((kronrod[k] - gauss[k]) * half) + s.rounding[k] +
                          50.0 * std::numeric_limits<double>::epsilon() * absolute[k] * width;
             s.magnitude[k] = absolute[k] * width;
-            s.worst = std::max(s.worst, s.error[k] - s.rounding[k]);
+            if (isAsked(k)) s.worst = std::max(s.worst, s.error[k] - s.rounding[k]);
         }
         if (!std::isfinite(s.worst)) {
             why_ = "its integral is not finite";
@@ -1677,7 +1697,9 @@ private:
         const auto settled = [&] {
             const double size = *std::max_element(magnitude.begin(), magnitude.end());
             double worst = 0.0;
-            for (std::size_t k = 0; k < kTerms; ++k) worst = std::max(worst, error[k] - lost[k]);
+            for (std::size_t k = 0; k < kTerms; ++k) {
+                if (isAsked(k)) worst = std::max(worst, error[k] - lost[k]);
+            }
             return worst <= (coarse_ ? kCoarseAccuracy : accuracy_) * size;
         };
         std::size_t rounds = 0;

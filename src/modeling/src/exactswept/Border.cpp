@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <utility>
 
-#include "../exactblend/Apart.h"
+#include "../exactboolean/Apart.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Vec3.h"
 
@@ -53,7 +53,8 @@ bool isBorderClear(const std::vector<std::vector<Stretch>>& loops, double margin
     for (std::size_t l = 0; l < loops.size(); ++l) {
         for (std::size_t i = 0; i < loops[l].size(); ++i) {
             const Stretch& along = loops[l][i];
-            BorderPart part{l, i, along.start(), along.end(), InParts(along), {}};
+            BorderPart part{
+                l, i, along.start(), along.end(), InParts(*along.curve, along.from, along.to), {}};
             for (const Vec3& p : part.parts.hull()) {
                 part.box.expand(p + reach);
                 part.box.expand(p - reach);

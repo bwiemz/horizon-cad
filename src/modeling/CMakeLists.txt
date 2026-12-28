@@ -40,6 +40,7 @@ add_library(hz_modeling STATIC
     src/MassProperties.cpp
     src/ExactMass.cpp
     src/ExactCheck.cpp
+    src/exactboolean/Apart.cpp
     src/exactboolean/Extents.cpp
     src/exactboolean/Operand.cpp
     src/exactboolean/Probe.cpp
@@ -54,7 +55,6 @@ add_library(hz_modeling STATIC
     src/exactboolean/Work.cpp
     src/ExactBoolean.cpp
     src/exactblend/Across.cpp
-    src/exactblend/Apart.cpp
     src/exactblend/Folds.cpp
     src/exactblend/AtOrigin.cpp
     src/exactblend/Canal.cpp

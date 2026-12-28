@@ -20,12 +20,23 @@ struct Bend {
     int smooth = 0;
 };
 
+/// What a B-spline is along one of its parameters: rational, with such weights, or with all of them
+/// 1.
+struct Spline {
+    int degree = 0;
+    std::vector<double> knots;
+    std::vector<double> weights;
+};
+
 /// Where a B-spline's parameter runs from and to, and its bends between.
 struct Course {
     double from = 0.0, to = 0.0;
     std::vector<Bend> bends;  ///< in order
     /// Where it goes all round: how many derivatives are the same at its end as at its start.
     std::optional<int> closes;
+    /// What it is taken to be first, before any other: what is moved off a B-spline is often one of
+    /// the same kind, as a pipe's inner side is, and that has far fewer points.
+    std::optional<Spline> like{};
 };
 
 /// The most that a fit has of those.
@@ -45,9 +56,9 @@ Course courseOff(const geo::NurbsSurface& surface, bool alongU, const geo::Inter
 std::shared_ptr<const geo::NurbsCurve> curveThrough(const std::function<math::Vec3(double)>& at,
                                                     const Course& course, double close);
 
-/// The surface through @p at over @p alongU and @p alongV, to within @p close all over, and its
-/// normal to within @p angle, in radians, wherever @p at gives derivatives of some length; null
-/// where so many spans are not enough.
+/// The surface through @p at over @p alongU and @p alongV, like what these say where that does, to
+/// within @p close all over, and its normal to within @p angle, in radians, wherever @p at gives
+/// derivatives of some length; null where so many spans are not enough.
 std::shared_ptr<const geo::NurbsSurface> surfaceThrough(
     const std::function<geo::SurfacePoint(double, double)>& at, const Course& alongU,
     const Course& alongV, double close, double angle);

@@ -5,10 +5,12 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
+#include "horizon/topology/LoopUnwrap.h"
 
 namespace hz::model::exact {
 
@@ -152,6 +154,19 @@ bool isOfLines(const FaceDomain& face) {
 
 }  // namespace
 
+std::shared_ptr<const geo::NurbsSurface> partOver(const geo::Surface& surface,
+                                                  const geo::intersect::UvBox& box) {
+    const auto endOf = [](const geo::Interval& part, double round) {
+        return round > 0.0 ? std::min(part.max, part.min + round) : part.max;
+    };
+    try {
+        return surface.toNurbs(box.u.min, endOf(box.u, topo::uPeriod(surface)), box.v.min,
+                               endOf(box.v, topo::vPeriod(surface)));
+    } catch (const std::invalid_argument&) {
+        return nullptr;  // none that goes over its seam, or there
+    }
+}
+
 bool goTogether(const std::vector<Vec3>& ways) {
     constexpr double kLeast = 1e-6;  // of a radian
     return !ways.empty() && isSomeWayClear([&](const Vec3& way) { return leastAlong(ways, way); },
@@ -210,16 +225,12 @@ bool isPlaneBetween(const std::vector<Vec3>& a, const std::vector<Vec3>& b,
     return isClear(a, -1.0) && isClear(b, 1.0) && goTogether(ways);
 }
 
-InParts::InParts(const EdgeDomain& edge)
-    : InParts(edge.edge->exactCurve->toNurbs(edge.lo, edge.hi)) {}
+InParts::InParts(const EdgeDomain& edge) : InParts(*edge.edge->exactCurve, edge.lo, edge.hi) {}
 
-InParts::InParts(const FaceDomain& face)
-    : InParts(face.face->exactSurface->toNurbs(face.box.u.min, face.box.u.max, face.box.v.min,
-                                               face.box.v.max)) {}
+InParts::InParts(const FaceDomain& face) : InParts(partOver(*face.face->exactSurface, face.box)) {}
 
-InParts::InParts(const Stretch& along)
-    : InParts(
-          along.curve->toNurbs(std::min(along.from, along.to), std::max(along.from, along.to))) {}
+InParts::InParts(const geo::Curve3& curve, double from, double to)
+    : InParts(curve.toNurbs(std::min(from, to), std::max(from, to))) {}
 
 InParts::InParts(std::shared_ptr<const geo::NurbsCurve> curve) : m_curve(std::move(curve)) {
     if (!m_curve) return;
@@ -265,6 +276,32 @@ bool areInPartsApart(const InParts& a, const InParts& b, const std::vector<Vec3>
                      double margin) {
     int pairs = kMostPairs;
     return arePartsApart(a, b, shared, margin, kCuts, pairs);
+}
+
+const InParts& Gaps::partsOfFace(std::size_t s, std::size_t f) {
+    std::optional<InParts>& parts = m_faces[s][f];
+    if (!parts) parts.emplace(m_of[s]->faces[f]);
+    return *parts;
+}
+
+bool Gaps::areFacesApart(std::size_t f, std::size_t g, double margin) {
+    const auto isSpline = [&](std::size_t s, std::size_t k) {
+        return m_of[s]->faces[k].face->exactSurface->kind() == geo::SurfaceKind::Nurbs;
+    };
+    if (!isSpline(0, f) && !isSpline(1, g)) return false;
+    return areInPartsApart(partsOfFace(0, f), partsOfFace(1, g), {}, margin);
+}
+
+bool Gaps::isEdgeApart(std::size_t s, std::size_t e, std::size_t f, double margin) {
+    const EdgeDomain& edge = m_of[s]->edges[e];
+    const geo::CurveKind kind = edge.edge->exactCurve->kind();
+    if (kind != geo::CurveKind::Nurbs && kind != geo::CurveKind::Intersection &&
+        m_of[1 - s]->faces[f].face->exactSurface->kind() != geo::SurfaceKind::Nurbs) {
+        return false;
+    }
+    std::optional<InParts>& parts = m_edges[s][e];
+    if (!parts) parts.emplace(edge);
+    return areInPartsApart(*parts, partsOfFace(1 - s, f), {}, margin);
 }
 
 }  // namespace hz::model::exact

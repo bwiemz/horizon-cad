@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "Across.h"
@@ -28,6 +29,10 @@ constexpr int kLooks = 9;
 /// Steps of Newton's method to the nearest place of a B-spline.
 constexpr int kNewton = 20;
 constexpr double kRounding = 1e-14;
+/// How often a step that takes it farther is halved.
+constexpr int kHalvings = 8;
+/// How far past an end of a B-spline that is looked for on what it goes on as, as a part of it.
+constexpr double kMostPast = 0.5;
 /// How far off a plane, or another kind of surface, a B-spline may be to be one: a part of the
 /// tolerance.
 constexpr double kOffAKind = 0.05;
@@ -176,13 +181,33 @@ struct Polar {
     }
 };
 
-/// The place of @p surface nearest @p at, from @p near.
-Vec2 nearestTo(const geo::NurbsSurface& surface, const Vec3& at, const Vec2& near) {
+/// The parameter @p t in @p range, or past an end of it by no more than @p more of it.
+double heldIn(double t, const geo::Interval& range, double more) {
+    const double by = more * (range.max - range.min);
+    return std::clamp(t, range.min - by, range.max + by);
+}
+
+/// The place of @p surface nearest @p at, from @p near: of what it goes on as past its ends too,
+/// where it @p goesOn.
+Vec2 nearestTo(const geo::NurbsSurface& surface, const Vec3& at, const Vec2& near, bool goesOn) {
     const geo::Interval u = surface.uRange();
     const geo::Interval v = surface.vRange();
+    const double more = goesOn ? kMostPast : 0.0;
+    const auto held = [&](const Vec2& to) {
+        return Vec2(surface.closedU() ? to.x : heldIn(to.x, u, more),
+                    surface.closedV() ? to.y : heldIn(to.y, v, more));
+    };
+    const auto lookAt = [&](const Vec2& to) {
+        const auto past = goesOn ? surface.continued(to.x, to.y) : std::nullopt;
+        return past ? *past : surface.derivatives(to.x, to.y);
+    };
+    const auto isSame = [&](const Vec2& one, const Vec2& other) {
+        return std::abs(one.x - other.x) <= kRounding * (u.max - u.min) &&
+               std::abs(one.y - other.y) <= kRounding * (v.max - v.min);
+    };
     Vec2 place = near;
+    geo::SurfaceDerivatives s = lookAt(place);
     for (int step = 0; step < kNewton; ++step) {
-        const geo::SurfaceDerivatives s = surface.derivatives(place.x, place.y);
         const Vec3 off = s.point - at;
         const double fu = off.dot(s.du);
         const double fv = off.dot(s.dv);
@@ -196,12 +221,31 @@ Vec2 nearestTo(const geo::NurbsSurface& surface, const Vec3& at, const Vec2& nea
         }
         const double both = a * c - b * b;
         if (!(both > 0.0)) break;
-        Vec2 next(place.x - (c * fu - b * fv) / both, place.y - (a * fv - b * fu) / both);
-        if (!surface.closedU()) next.x = std::clamp(next.x, u.min, u.max);
-        if (!surface.closedV()) next.y = std::clamp(next.y, v.min, v.max);
-        const bool isThere = std::abs(next.x - place.x) <= kRounding * (u.max - u.min) &&
-                             std::abs(next.y - place.y) <= kRounding * (v.max - v.min);
+        const Vec2 to(place.x - (c * fu - b * fv) / both, place.y - (a * fv - b * fu) / both);
+        Vec2 next = held(to);
+        // Where that is past an end, it goes to the end, and to the best place along it.
+        const bool isPastU = next.x != to.x;
+        const bool isPastV = next.y != to.y;
+        if (isPastU || isPastV) {
+            const Vec2 alongV = held(Vec2(next.x, place.y - (fv + b * (next.x - place.x)) / c));
+            const Vec2 alongU = held(Vec2(place.x - (fu + b * (next.y - place.y)) / a, next.y));
+            const auto far = [&](const Vec2& p) {
+                const Vec2 by = p - place;
+                return fu * by.x + fv * by.y +
+                       0.5 * (a * by.x * by.x + 2.0 * b * by.x * by.y + c * by.y * by.y);
+            };
+            next = isPastU && (!isPastV || far(alongV) <= far(alongU)) ? alongV : alongU;
+        }
+        // No farther than it comes nearer.
+        geo::SurfaceDerivatives there = lookAt(next);
+        const double most = off.length() + kRounding * (at.length() + s.point.length());
+        for (int i = 0; i < kHalvings && (there.point - at).length() > most; ++i) {
+            next = (place + next) * 0.5;
+            there = lookAt(next);
+        }
+        const bool isThere = isSame(next, place);
         place = next;
+        s = there;
         if (isThere) break;
     }
     return place;
@@ -324,9 +368,18 @@ Standing standingOf(const geo::Surface& surface, const Vec3& at, Vec2& near) {
             break;
     }
     const auto& spline = static_cast<const geo::NurbsSurface&>(surface);
-    near = nearestTo(spline, at, near);
+    near = nearestTo(spline, at, near, false);
     const Vec3 way = spline.normal(near.x, near.y);
     return {(at - spline.evaluate(near.x, near.y)).dot(way), way};
+}
+
+Standing standingOffset(const geo::NurbsSurface& surface, double by, const Vec3& at, Vec2& near) {
+    near = nearestTo(surface, at, near, true);
+    const auto there = surface.continued(near.x, near.y);
+    if (!there) return {1e300, surface.normal(near.x, near.y)};
+    const Vec3 across = there->du.cross(there->dv);
+    const Vec3 way = across / across.length();
+    return {(at - there->point).dot(way) - by, way};
 }
 
 std::unique_ptr<geo::Surface> kindOf(const geo::NurbsSurface& spline,

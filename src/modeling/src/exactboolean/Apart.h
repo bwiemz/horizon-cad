@@ -4,11 +4,13 @@
 // B-spline does in that of its control points: then they do not cross, and nothing need be followed
 // to say so.
 
+#include <array>
+#include <cstddef>
 #include <memory>
+#include <optional>
 #include <vector>
 
-#include "../exactboolean/Operand.h"
-#include "Body.h"
+#include "Operand.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
@@ -22,6 +24,11 @@ std::vector<math::Vec3> hullOf(const EdgeDomain& edge);
 /// Points whose hull holds @p face: of a flat one, or one made of straight lines, those of its
 /// edges, of another those of its surface over its box; none where it has no such form.
 std::vector<math::Vec3> hullOf(const FaceDomain& face, const Operand& body);
+
+/// The part of @p surface over @p box, which is wider than all round by no more than rounding makes
+/// it; null where there is none.
+std::shared_ptr<const geo::NurbsSurface> partOver(const geo::Surface& surface,
+                                                  const geo::intersect::UvBox& box);
 
 /// Whether some way has every one of @p ways, unit vectors, going along it.
 bool goTogether(const std::vector<math::Vec3>& ways);
@@ -38,7 +45,8 @@ class InParts {
 public:
     explicit InParts(const EdgeDomain& edge);
     explicit InParts(const FaceDomain& face);
-    explicit InParts(const Stretch& along);
+    /// The stretch of @p curve between two of its parameters, whichever is first.
+    InParts(const geo::Curve3& curve, double from, double to);
 
     /// The points whose hull holds it; none where it has no such form.
     const std::vector<math::Vec3>& hull() const { return m_hull; }
@@ -66,5 +74,29 @@ private:
 /// hull is that of its edges.
 bool areInPartsApart(const InParts& a, const InParts& b, const std::vector<math::Vec3>& shared,
                      double margin);
+
+/// What of two solids' edges and faces plainly has nothing in common, told where there is no closed
+/// form of how they meet: the search for that takes far longer.
+class Gaps {
+public:
+    Gaps(const Operand& a, const Operand& b) : m_of{&a, &b} {
+        for (std::size_t s = 0; s < 2; ++s) {
+            m_edges[s].resize(m_of[s]->edges.size());
+            m_faces[s].resize(m_of[s]->faces.size());
+        }
+    }
+
+    /// Whether there are more than @p margin between the first solid's face @p f and the second's
+    /// @p g. False may only mean that it was not found so.
+    bool areFacesApart(std::size_t f, std::size_t g, double margin);
+    /// The same of solid @p s's edge @p e and the other's face @p f.
+    bool isEdgeApart(std::size_t s, std::size_t e, std::size_t f, double margin);
+
+private:
+    std::array<const Operand*, 2> m_of;
+    std::array<std::vector<std::optional<InParts>>, 2> m_edges, m_faces;
+
+    const InParts& partsOfFace(std::size_t s, std::size_t f);
+};
 
 }  // namespace hz::model::exact
