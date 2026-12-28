@@ -1485,7 +1485,7 @@ a user can see. Each is several PRs.
    *Seen:* a rounded box, crossing rods, a slot and a bore through a fillet
    (`docs/superpowers/notes/images/exact-kernel-stage6.jpg`).
 
-   *Checked:* 81 blends, 41 shells and 31 drafts against formulas and
+   *Checked:* 81 blends, 41 shells and 52 drafts against formulas and
    OpenCASCADE; 15,864 random blends, 7,600 random shells and 9,000 random
    drafts, each held to what one is by definition, by a checker that shares
    nothing with the kernel's own search; shells of 28,000 random prisms, each
