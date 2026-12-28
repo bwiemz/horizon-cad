@@ -417,11 +417,14 @@ TEST_P(ExactLoftAtRandom, IsRightOrRunsIntoItself) {
             ++made;
             EXPECT_NEAR(measure(*solid).volume, one.drawn.volume, 1e-9 * one.drawn.volume);
             expectSound(std::move(solid));
-            // A mesh is off its sides by its chords, so that two that lie close may cross in it:
-            // seed 75's do, a hundredth apart.
-            if (seed != 75) {
-                EXPECT_EQ(crossingsOf(meshOf(one, 8, 8)), 0);
+            // A mesh is off its sides by its chords, so that two that lie close may cross in it.
+            // They do not in one that is fine enough. (Seed 75's do up to 96 across. What a seed
+            // draws is not the same with every standard library.)
+            int crossings = 1;
+            for (int across = 8; crossings > 0 && across <= 128; across *= 4) {
+                crossings = crossingsOf(meshOf(one, across, across));
             }
+            EXPECT_EQ(crossings, 0);
             continue;
         }
         EXPECT_EQ(why.rfind("the loft runs into itself", 0), 0U) << why;
