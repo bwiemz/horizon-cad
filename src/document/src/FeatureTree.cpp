@@ -221,6 +221,12 @@ void setStoredListEntry(std::vector<topo::TopologyID>& ids, std::size_t index, s
     ids[index] = topo::TopologyID::fromTag(name);
 }
 
+/// addStoredReference() for such a list.
+void addStoredListEntry(std::vector<topo::TopologyID>& ids, const std::string& name) {
+    topo::TopologyID id = topo::TopologyID::fromTag(name);
+    if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(std::move(id));
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -932,6 +938,10 @@ std::vector<StoredReference> FilletFeature::storedReferences() const {
 
 void FilletFeature::setStoredReference(std::size_t index, std::string name) {
     setStoredListEntry(m_edgeIds, index, std::move(name));
+}
+
+void FilletFeature::addStoredReference(std::string name) {
+    addStoredListEntry(m_edgeIds, name);
 }
 
 std::map<std::string, double> FilletFeature::parameters() const {
@@ -1884,22 +1894,28 @@ Feature* FeatureTree::feature(size_t index) {
     return m_features[index].get();
 }
 
-std::vector<std::string> FeatureTree::goneSince(const std::vector<const Feature*>& built,
-                                                const Feature* keeper) const {
-    std::vector<std::string> gone;
+ChangedSince FeatureTree::changedSince(const std::vector<const Feature*>& built,
+                                       const Feature* keeper) const {
+    ChangedSince since;
     const auto end = keeper == nullptr
                          ? m_former.end()
                          : std::find_if(m_former.begin(), m_former.end(),
                                         [id = keeper->featureID()](const FormerFeature& former) {
                                             return former.id == id;
                                         });
+    auto last = built.begin();
     for (auto former = m_former.begin(); former != end; ++former) {
-        const bool isBuilt = std::any_of(
+        const auto now = std::find_if(
             built.begin(), built.end(),
             [&former](const Feature* feature) { return feature->featureID() == former->id; });
-        if ((former->stood || keeper == nullptr) && !isBuilt) gone.push_back(former->id);
+        if (now == built.end()) {
+            if (former->stood || keeper == nullptr) since.gone.push_back(former->id);
+            continue;
+        }
+        since.moved = since.moved || now < last;
+        last = std::max(last, now);
     }
-    return gone;
+    return since;
 }
 
 void FeatureTree::clear() {
@@ -2071,9 +2087,9 @@ Applied applyFeature(const Feature& feature, BuiltPart& part, std::string* reaso
             executeContained(feature, std::move(input), reason, inFacets(std::move(alone))).faceted,
             reason);
         if (!result) return Applied::Failed;
-        const bool combines = feature.consumesAllBodies() ||
-                              dynamic_cast<const PatternFeature*>(&feature) != nullptr ||
-                              dynamic_cast<const MirrorFeature*>(&feature) != nullptr;
+        // A shell cuts its hollow out by one.
+        const bool combines = feature.consumesAllBodies() || makesCopies(feature) ||
+                              dynamic_cast<const ShellFeature*>(&feature) != nullptr;
         part.become(std::move(result), combines);
         return Applied::Done;
     } catch (const std::exception& e) {
@@ -2940,8 +2956,8 @@ bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
         return false;
     }
     const BuildContext context = part.context();
-    const FormerNames names(part.met(), before, goneSince(before, &feature));
-    const auto read = [&](StoredReference kept) {
+    const FormerNames names(part.met(), before, changedSince(before, &feature));
+    const auto readNow = [&](StoredReference kept) {
         kept.allRound = kept.allRound && part.exact();  // on facets it rounds the chords chosen
         FormerNames::Read now = names.read(kept, context);
         if (!kept.allRound || now.lost != nullptr) return now;
@@ -2949,11 +2965,7 @@ bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
         if (now.name.find("/seam:") != std::string::npos) {
             return FormerNames::Read{{}, "it is a line on a face, and no edge"};
         }
-        std::vector<const topo::Edge*> edges;
-        for (const topo::Solid* body : part.bodies()) {
-            const auto found = model::findEdges(*body, now.name);
-            edges.insert(edges.end(), found.begin(), found.end());
-        }
+        const std::vector<const topo::Edge*> edges = model::findEdges(part.bodies(), now.name);
         if (!edges.empty() && std::all_of(edges.begin(), edges.end(), [](const topo::Edge* edge) {
                 return model::exact::isSmooth(*edge);
             })) {
@@ -2962,19 +2974,22 @@ bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
         return now;
     };
     const std::string owner = ownerName(*this, index);
-    // Which piece of a face a name says cannot be told while no Boolean has cut any: one that would
-    // is suppressed, and may be back. The names wait for it as they are, and work as they do.
+    // Which piece of a face or an edge a name says is not to be told for good while a feature is
+    // suppressed: it may be the Boolean that cut it. The name waits for that as it is, and is of
+    // the whole while that is in one piece.
     const bool mayBeBack =
         std::any_of(m_features.begin(), m_features.begin() + static_cast<std::ptrdiff_t>(index),
                     [](const auto& other) { return other->isSuppressed(); });
-    const auto waits = [&](const NamesRead& now, NameAge given,
-                           const std::vector<StoredReference>& kept) {
-        return mayBeBack && !names.piecesAnew(given) && now.references.empty() && !now.face &&
-               now.edges.empty() &&
-               std::any_of(kept.begin(), kept.end(), [](const StoredReference& reference) {
-                   return !reference.anyPiece &&
-                          reference.name.find("/piece:") != std::string::npos;
-               });
+    bool waits = false;
+    const auto read = [&](const StoredReference& kept) {
+        const auto ofPiece = [](const std::string& name) {
+            return name.find("/piece:") != std::string::npos;
+        };
+        FormerNames::Read now = readNow(kept);
+        if (!mayBeBack || kept.anyPiece || now.lost != nullptr || !ofPiece(kept.name)) return now;
+        waits = true;
+        if (!ofPiece(now.name)) now.name = now.allRound ? model::logicalEdge(kept.name) : kept.name;
+        return now;
     };
     // Nor what is of a feature that is not there now: that is found again when it is.
     const auto hasOfGone = [&names](const std::vector<StoredReference>& kept) {
@@ -2989,8 +3004,9 @@ bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
             edges.push_back({StoredReference::Kind::Edge, entity->sourceEdge(), {}, false});
         }
         if (names.isOfGone(sketch->face()) || hasOfGone(edges)) continue;
+        waits = false;
         NamesRead now = hz::doc::readNames(*sketch, owner, /*used=*/true, read, result.notCarried);
-        if (waits(now, sketch->namesGiven(), edges)) continue;
+        now.waits = waits;
         now.applyTo(*sketch);
         result.names.push_back(std::move(now));
     }
@@ -3005,11 +3021,23 @@ bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
             ": the pieces a cut left of the first body are one body to it now, and stay; "
             "all but one of them were lost here before");
     }
+    waits = false;
+    // What an older build took with what it was given, a pattern's copies of it, is named too:
+    // those of one that is suppressed, when it is back.
+    const bool withCopies = tookCopies(feature, feature.namesGiven());
+    const bool copiesMayBeBack =
+        withCopies &&
+        std::any_of(m_features.begin(), m_features.begin() + static_cast<std::ptrdiff_t>(index),
+                    [](const auto& other) { return other->isSuppressed() && makesCopies(*other); });
     NamesRead now = hz::doc::readNames(feature, owner, read, result.notCarried);
-    if (waits(now, feature.namesGiven(), feature.storedReferences())) return false;
+    now.waits = waits || copiesMayBeBack;
     now.applyTo(feature);
+    if (withCopies) {
+        now.also = copiesTaken(feature, context);
+        now.applyTo(feature);
+    }
     result.names.push_back(std::move(now));
-    return true;
+    return !waits;
 }
 
 BuiltPart FeatureTree::replayUpTo(int limit, BuildControl* control,

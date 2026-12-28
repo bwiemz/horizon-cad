@@ -128,6 +128,12 @@ struct FormerFeature {
     bool stood = false;  ///< whether it was built then: it was not suppressed
 };
 
+/// What is otherwise now with the features a part had when a name of an older build was given.
+struct ChangedSince {
+    std::vector<std::string> gone;  ///< the ids of those not built now
+    bool moved = false;             ///< whether any two of the others are in the other order
+};
+
 /// What a feature is built against: the part as it stands before it, and
 /// the features applied before it, in order. Through-all needs the one, a
 /// pattern of features the other.
@@ -350,6 +356,8 @@ public:
         (void)index;
         (void)name;
     }
+    /// Keep @p name at the end of the list too, where the feature keeps one and has it not there.
+    virtual void addStoredReference(std::string name) { (void)name; }
 
     /// When the names storedReferences() go by were given. Those of an older file are read as they
     /// are called now (FormerNames), or dropped and reported, by the first build that gets to the
@@ -716,6 +724,7 @@ public:
     bool blends() const override { return true; }
     std::vector<StoredReference> storedReferences() const override;
     void setStoredReference(std::size_t index, std::string name) override;
+    void addStoredReference(std::string name) override;
 
     /// Chords across a square edge's blend arc, the "arcSegments" parameter. Of an exact part it
     /// is how finely the blend is shown and handed to what works on facets, and changes nothing of
@@ -1364,15 +1373,23 @@ private:
 /// (Feature::namesGiven, Sketch::namesGiven): what a build of a copy gives the document it
 /// copied.
 struct NamesRead {
+    struct Reference {
+        std::string was;
+        std::string now;  ///< empty where it was lost
+    };
     std::string feature;       ///< the feature's id; empty for a sketch
     std::uint64_t sketch = 0;  ///< the sketch's
-    /// Each reference by its index (Feature::storedReferences()) with its name now, empty where it
-    /// was lost.
-    std::map<std::size_t, std::string> references;
+    /// Each reference that has another name now, by its index (Feature::storedReferences()).
+    std::map<std::size_t, Reference> references;
     std::optional<std::string> face;             ///< the sketch's
     std::map<std::uint64_t, std::string> edges;  ///< each edge projected into it, by its entity
+    /// What the feature takes too, for having taken it before with what it names: a pattern's
+    /// copies (copiesTaken).
+    std::vector<std::string> also;
+    /// Whether any other of its names waits for a feature that is suppressed.
+    bool waits = false;
 
-    /// Keeps them in @p to, whose names are former ones no longer.
+    /// Keeps them in @p to, once, whose names are former ones no longer unless one waits.
     void applyTo(Feature& to) const;
     void applyTo(Sketch& to) const;
 };
@@ -1528,17 +1545,17 @@ public:
     /// goes by what the part was made of then (FormerNames).
     const std::vector<FormerFeature>& formerFeatures() const { return m_former; }
     void setFormerFeatures(std::vector<FormerFeature> former) { m_former = std::move(former); }
-    /// Those of them that are not among @p built, by their ids: that stood then before @p keeper,
-    /// for a name of its own; or all, for one that something else keeps, an assembly or a sheet,
+    /// What is otherwise with them in @p built: with those that stood then before @p keeper, for a
+    /// name of its own; or with all, for one that something else keeps, an assembly or a sheet,
     /// which may have been given before one was suppressed in the file.
-    std::vector<std::string> goneSince(const std::vector<const Feature*>& built,
-                                       const Feature* keeper = nullptr) const;
+    ChangedSince changedSince(const std::vector<const Feature*>& built,
+                              const Feature* keeper = nullptr) const;
 
 private:
     /// Reads the names from an older file that feature @p index and its sketches keep, where they
     /// keep any still, as @p part, made of the features @p before it, has them now; into
     /// @p result, and into the feature and the sketches themselves, as a build places a sketch.
-    /// Whether it read the feature's own.
+    /// Whether it read the feature's own, given while it was done on facets.
     bool readFormerNames(std::size_t index, BuiltPart& part,
                          const std::vector<const Feature*>& before, BuildResult& result) const;
     /// Apply the features before @p limit again, for the part as it stood

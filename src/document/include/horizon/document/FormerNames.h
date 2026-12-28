@@ -52,9 +52,10 @@ struct ComponentInstance;
 ///   the first's.
 ///
 /// A feature that stood when the names were given may be gone since, or suppressed, or moved after
-/// what keeps them (FeatureTree::goneSince). What it made is not to be told while it is, nor which
-/// piece a name says that no Boolean has cut now. And after a Boolean the pieces are numbered anew:
-/// it may have been done on facets then for a blend that is gone.
+/// what keeps them (FeatureTree::changedSince). What it made is not to be told while it is, nor
+/// which piece a name says of what is in one piece now, or that no Boolean has cut. And after a
+/// Boolean the pieces are numbered anew: it may have been done on facets then for a blend that is
+/// gone, or that came before it. So are the corners of a blend.
 ///
 /// An edge that something is made all along (a blend's) was one chord of a curve where its name
 /// said so (`/chord:<k>`). It is all of the curve now, on which no chord ends; and that is said.
@@ -62,11 +63,10 @@ class FormerNames {
 public:
     /// Of a part nothing has met that an older build did otherwise, with nothing round in it.
     FormerNames() = default;
-    /// Of a part made of @p features, which @p met has met (BuildResult::met), but no longer of
-    /// @p gone. Read while they are as they were built.
-    FormerNames(const PartMet& met, std::vector<const Feature*> features,
-                std::vector<std::string> gone)
-        : m_met(met), m_features(std::move(features)), m_gone(std::move(gone)) {}
+    /// Of a part made of @p features, which @p met has met (BuildResult::met), and @p since says
+    /// what is otherwise than it was. Read while they are as they were built.
+    FormerNames(const PartMet& met, std::vector<const Feature*> features, ChangedSince since)
+        : m_met(met), m_features(std::move(features)), m_since(std::move(since)) {}
 
     struct Read {
         std::string name;            ///< what it is called now; empty where it is lost
@@ -81,14 +81,16 @@ public:
     Read read(const StoredReference& kept, const BuildContext& part) const;
     /// Whether the pieces that a name given at @p age may say are numbered anew.
     bool piecesAnew(NameAge age) const {
-        return m_met.piecesAnew(age) || (!m_gone.empty() && m_met.boolean);
+        return m_met.piecesAnew(age) || (isOtherwise() && m_met.boolean);
     }
     /// Whether a feature is gone that stood when the names were given; and whether @p name is of
     /// what one made.
-    bool hasGone() const { return !m_gone.empty(); }
+    bool hasGone() const { return !m_since.gone.empty(); }
     bool isOfGone(const std::string& name) const;
 
 private:
+    /// Whether what met the part before what is not to be told from what has met it now.
+    bool isOtherwise() const { return hasGone() || m_since.moved; }
     /// @p name with the seams in it by the names they have now.
     std::string withSeamsNow(const std::string& name) const;
     /// @p name as a blend names what it makes now: whichever body of several it is on.
@@ -98,7 +100,7 @@ private:
 
     PartMet m_met;
     std::vector<const Feature*> m_features;
-    std::vector<std::string> m_gone;
+    ChangedSince m_since;
 };
 
 /// What @p kept names, of @p part as it was last built; or nothing while it has no solid, or that
@@ -123,6 +125,16 @@ NamesRead readNames(const Feature& feature, const std::string& owner, const Name
                     std::vector<std::string>& notCarried);
 NamesRead readNames(const Sketch& sketch, const std::string& owner, bool used,
                     const NameReader& read, std::vector<std::string>& notCarried);
+
+/// Whether the older build that @p given is of took with an edge @p feature names the copies a
+/// pattern or a mirror had made of it in the part's other bodies: a fillet did, while it was cut
+/// from facets. It is for what it names alone now.
+bool tookCopies(const Feature& feature, NameAge given);
+/// Those of them @p part has, by their names, that @p feature does not name: what it is to name
+/// too, for the part to be what it was.
+std::vector<std::string> copiesTaken(const Feature& feature, const BuildContext& part);
+/// Whether @p feature makes such copies.
+bool makesCopies(const Feature& feature);
 
 /// "feature <k> (<its name>)": feature @p index of @p tree, as a report names it; and "sketch
 /// '<name>'", one no feature is made from.

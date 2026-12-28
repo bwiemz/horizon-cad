@@ -103,7 +103,8 @@ public:
     bool combineBodies(model::BooleanType type, std::string* reason);
     /// Each of the bodies that has any of the edges @p edges are for (model::findEdges) blended
     /// along those of them it has by @p make, for @p feature, whose faces they are named for. A
-    /// name with no edge fails it. What carried on smoothly from them, and so was blended with
+    /// name is for its own edge, and not for a copy of that in another body; one with no edge fails
+    /// it. What carried on smoothly from them, and so was blended with
     /// them, is kept (followed()).
     using Blend = std::function<model::exact::BlendResult(
         const topo::Solid& body, const std::vector<topo::TopologyID>& edges)>;
@@ -175,6 +176,8 @@ private:
                                              const std::vector<std::size_t>& of, const Tool& tool,
                                              const topo::Solid* gathered,
                                              std::string* reason) const;
+    /// Which of the bodies @p face is of, which is of one of them.
+    std::size_t bodyWith(const topo::Face& face) const;
     /// Tells which of the part's bodies each of @p made is a piece of, that a Boolean made of the
     /// bodies @p of and @p tool, of their shells that @p origins says: of those that went into it
     /// the one begun first; of @p tool's where none of the part's did.

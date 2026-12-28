@@ -324,6 +324,16 @@ std::vector<const topo::Solid*> BuiltPart::bodies() const {
     return all;
 }
 
+std::size_t BuiltPart::bodyWith(const topo::Face& face) const {
+    std::size_t b = 0;
+    const auto has = [&face](const Body& body) {
+        return std::any_of(body.exact->shells().begin(), body.exact->shells().end(),
+                           [&face](const topo::Shell& shell) { return &shell == face.shell; });
+    };
+    while (b + 1 < m_bodies.size() && !has(m_bodies[b])) ++b;
+    return b;
+}
+
 std::vector<std::unique_ptr<topo::Solid>> BuiltPart::takeBodies() {
     std::vector<std::unique_ptr<topo::Solid>> all;
     all.reserve(m_bodies.size());
@@ -977,17 +987,17 @@ bool BuiltPart::blend(const Feature& feature, const std::vector<topo::TopologyID
     // that are left of its edge, whichever bodies they are of.
     std::map<std::size_t, std::vector<topo::TopologyID>> chosen;
     std::set<const topo::Edge*> seen;
+    const std::vector<const topo::Solid*> all = bodies();
     for (const topo::TopologyID& name : edges) {
-        bool found = false;
-        for (std::size_t b = 0; b < m_bodies.size(); ++b) {
-            for (const topo::Edge* edge : model::findEdges(*m_bodies[b].exact, name.tag())) {
-                found = true;
-                if (seen.insert(edge).second) chosen[b].push_back(edge->topoId);
-            }
-        }
-        if (!found) {
+        const auto found = model::findEdges(all, name.tag());
+        if (found.empty()) {
             if (reason) *reason = "the part has no edge " + name.tag();
             return false;
+        }
+        for (const topo::Edge* edge : found) {
+            if (seen.insert(edge).second) {
+                chosen[bodyWith(*edge->halfEdge->face)].push_back(edge->topoId);
+            }
         }
     }
     if (chosen.empty()) {

@@ -43,6 +43,12 @@ work, not "post-1.0".
 - **A fillet cannot fill the gap a cut left between two pieces of a body** any
   more, so that they overlap and what they share is counted twice. It is
   refused, and says so.
+- **A fillet rounds only the edge you choose.** Where a pattern or a mirror had
+  made bodies of their own, it rounded the copies of the edge too. A fillet in
+  an older file now names the copies it rounded, so the part stays as it was.
+- **A fillet or chamfer keeps to the whole edge you chose** when an earlier
+  feature later cuts that edge in two and another body is joined flush with one
+  end. Only half of it stayed rounded, and nothing said so.
 - **STEP files say where each edge runs on its faces.** Other programs worked
   that out for themselves, and could be up to 0.07 mm off on a ball or a ring.
   Read by OpenCASCADE, such an edge is now within a hundred-thousandth of a

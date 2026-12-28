@@ -325,7 +325,7 @@ FormerNames Document::formerNames() const {
             built.push_back(feature);
         }
     }
-    return {m_met, std::move(features), m_featureTree.goneSince(built)};
+    return {m_met, std::move(features), m_featureTree.changedSince(built)};
 }
 
 void Document::readFormerNames(const BuildResult& result) {

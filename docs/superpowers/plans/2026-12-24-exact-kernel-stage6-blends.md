@@ -608,6 +608,12 @@ Two more came to light in part 3's work, and are mended here:
 - **One slanted hole in two hundred could not be shown,** so its feature was refused. Its rim closes on itself, and the place of the rim's end on the hole's wall was looked for by the nearest of 64: its start is as near, a whole turn off. Stage 5 has this too.
 - **A fillet could join up what a cut had parted.** The pieces of a body are rounded one by one, so one filled up its corner through another that stood there, and what they shared counted twice. It is refused.
 
+**Found while part 3 was written, and fixed here:**
+
+- **A blend took the copies of its edge too.** Where a pattern or a mirror had left copies as bodies of their own, each body was asked for the edge's name by itself, and a copy's goes on from it. So a fillet on one body rounded all of them, on `master` too. A chamfer did not until this part. Now a name is looked for in all the bodies at once. A fillet of an older file names the copies it rounded, so the part is what it was.
+- **An old reference could still move.** One to a stretch of a cut edge was read as all of the edge while the cut was suppressed, if a fillet and another cut had met the part. One read when a feature had since been moved past another, or deleted between two saves, went by the order there is now. And one to half of the rim a shell leaves was the other half where an exact chamfer came first. The first waits for the cut to be back; the others are lost, and said to be.
+- **Half an edge was taken for all of it,** on `master` too. Where a cut had left an edge or a face in two and a body joined flush ran one half on, a name for the whole found that half alone, so a chamfer was on half its edge with nothing said. It finds the half that ran on and the pieces that are left.
+
 *Left as they are, and safe:* two rods of almost one size (8 and 7.99) refuse a small fillet with a message that helps nobody; a mesh beside a horn's cusp can be refused as facets where it is drawn; a handful of courses in a thousand cannot be laid out to a tenth of a nanometre on a part of a kilometre, and are left out of the STEP file, whose reader lays them out itself; a patch over one of several corners is numbered by its place, so it can be lost when a corner before it goes.
 
 ---

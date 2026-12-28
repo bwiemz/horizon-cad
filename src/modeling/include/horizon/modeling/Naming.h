@@ -227,19 +227,27 @@ bool isFlushEdge(const topo::Edge& edge, const std::string& name);
 
 /// The faces of @p solid that a reference to @p name is for, on an exact solid or one in facets:
 /// the one with that name; else the facets of the curved face with it (logicalFace); else those
-/// that took in the one of that name, being flush with it (topo::Face::alsoNamed); else what is
-/// left of it, the faces whose names go on from it (its pieces, a pattern's copies of it); else,
-/// for a piece (`<face>/piece:<k>`) of a face that is in one piece now, that face. A piece that is
-/// gone from a face still in several is none of the others. In the solid's order; none where there
-/// is none.
+/// that took in the one of that name, being flush with it (topo::Face::alsoNamed), or some of its
+/// pieces, with the pieces that are left; else what is left of it, the faces whose names go on from
+/// it (its pieces, a pattern's copies of it); else, for a piece (`<face>/piece:<k>`) of a face that
+/// is in one piece now, that face. A piece that is gone from a face still in several is none of the
+/// others. In the solid's order; none where there is none.
 std::vector<const topo::Face*> findFaces(const topo::Solid& solid, const std::string& name);
+/// The same of a part in several bodies, as of one solid: where one of them has the face itself,
+/// what another has of a copy of it is not what @p name is for.
+std::vector<const topo::Face*> findFaces(const std::vector<const topo::Solid*>& bodies,
+                                         const std::string& name);
 /// The first of findFaces(); null where there is none.
 const topo::Face* findFace(const topo::Solid& solid, const std::string& name);
 
 /// The edges of @p solid that a reference to @p name is for, as findFaces() finds faces: the one
 /// with that name; else the chords of the curve with it (logicalEdge); else those between two faces
-/// that each have, or took in the one of, the names it is made of (edgeNameBetween); else what is
-/// left of it; else, for a piece of an edge that is in one piece now, that edge.
+/// that each have, or took in the one of, the names it is made of (edgeNameBetween), with the
+/// pieces that are left; else what is left of it; else, for a piece of an edge that is in one piece
+/// now, that edge.
 std::vector<const topo::Edge*> findEdges(const topo::Solid& solid, const std::string& name);
+/// The same of a part in several bodies, as findFaces() has it.
+std::vector<const topo::Edge*> findEdges(const std::vector<const topo::Solid*>& bodies,
+                                         const std::string& name);
 
 }  // namespace hz::model

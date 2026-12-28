@@ -14,6 +14,7 @@
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Naming.h"
+#include "horizon/modeling/Pattern.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 
@@ -72,8 +73,8 @@ std::string edgeNow(const std::string& name, const std::vector<const topo::Solid
 /// @p part, or why it cannot be told: its pieces are numbered anew, or the part has none of it.
 FormerNames::Read inOnePiece(StoredReference::Kind kind, const std::string& name,
                              const std::vector<const topo::Solid*>& part) {
-    std::set<std::string> pieces;  // by their names, which a curved one's facets or chords share
-    bool each = true;              // each all there is between two faces
+    std::set<std::string> found;  // by their names, which a curved one's facets or chords share
+    bool each = true;             // each all there is between two faces
     for (const topo::Solid* solid : part) {
         if (kind == StoredReference::Kind::Face) {
             for (const topo::Face& face : solid->faces()) {
@@ -84,9 +85,8 @@ FormerNames::Read inOnePiece(StoredReference::Kind kind, const std::string& name
                                                   return model::wholeFaceName(id.tag()) == name;
                                               });
                 if (!took && model::wholeFaceName(logical) != name) continue;
-                // It, or one that took it in, whole.
-                if (model::wholeFaceName(logical) == logical) return {name, nullptr};
-                pieces.insert(std::move(logical));
+                if (logical == name) return {name, nullptr};
+                found.insert(std::move(logical));
                 each = false;
             }
         } else {
@@ -96,16 +96,19 @@ FormerNames::Read inOnePiece(StoredReference::Kind kind, const std::string& name
                 if (model::wholeFaceName(logical) != name && !model::isFlushEdge(edge, name)) {
                     continue;
                 }
-                if (model::wholeFaceName(logical) == logical) return {name, nullptr};
+                if (logical == name) return {name, nullptr};
                 each = each && wholeBetweenPieces(edge, logical);
-                pieces.insert(std::move(logical));
+                found.insert(std::move(logical));
             }
         }
     }
-    if (pieces.empty()) return {{}, kGone};
+    if (found.empty()) return {{}, kGone};
+    if (found.size() > 1) return {{}, kPiecesAnew};
+    // One that took it in, all of it.
+    if (model::wholeFaceName(*found.begin()) == *found.begin()) return {name, nullptr};
     // A groove's edge along a face it cut in two is the only one between the two: it is that one,
     // whichever number the piece it is on has now.
-    if (pieces.size() == 1 && each) return {*pieces.begin(), nullptr};
+    if (each) return {*found.begin(), nullptr};
     return {{}, kPiecesAnew};
 }
 
@@ -202,7 +205,7 @@ FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildCont
 }
 
 bool FormerNames::isOfGone(const std::string& name) const {
-    return std::any_of(m_gone.begin(), m_gone.end(), [&name](const std::string& id) {
+    return std::any_of(m_since.gone.begin(), m_since.gone.end(), [&name](const std::string& id) {
         // `<id>/…`, not the end of a longer one.
         const std::string source = id + "/";
         for (std::size_t at = name.find(source); at != std::string::npos;
@@ -271,14 +274,16 @@ std::string FormerNames::withSeamsNow(const std::string& name) const {
 std::optional<FormerNames::Read> readFormerName(const Document& part, const StoredReference& kept) {
     if (part.solid() == nullptr) return std::nullopt;
     const FormerNames names = part.formerNames();
-    if (kept.given != NameAge::Now) {
-        const bool ofPiece = !kept.anyPiece && holds(kept.name, "/piece:");
-        if (names.isOfGone(kept.name)) return std::nullopt;
-        if (ofPiece && names.hasGone() && !names.piecesAnew(kept.given)) return std::nullopt;
-    }
+    // Which piece it is may be told again once what is gone is back.
+    const bool waits = kept.given != NameAge::Now && !kept.anyPiece && names.hasGone() &&
+                       holds(kept.name, "/piece:");
+    if (kept.given != NameAge::Now && names.isOfGone(kept.name)) return std::nullopt;
+    if (waits && !names.piecesAnew(kept.given)) return std::nullopt;
     BuildContext context;
     context.part = part.solid();
-    return names.read(kept, context);
+    FormerNames::Read now = names.read(kept, context);
+    if (waits && now.lost == nullptr && !holds(now.name, "/piece:")) return std::nullopt;
+    return now;
 }
 
 std::optional<FormerNames::Read> readFormerName(const ComponentInstance& component,
@@ -325,7 +330,9 @@ NamesRead readNames(const Feature& feature, const std::string& owner, const Name
             notCarried.push_back(owner + ": " + reference.what + " is all of " + now.name +
                                  " now, one chord of it before");
         }
-        if (now.name != reference.name) names.references.emplace(r, std::move(now.name));
+        if (now.name != reference.name) {
+            names.references.emplace(r, NamesRead::Reference{reference.name, std::move(now.name)});
+        }
     }
     return names;
 }
@@ -358,12 +365,55 @@ NamesRead readNames(const Sketch& sketch, const std::string& owner, bool used,
     return names;
 }
 
+bool tookCopies(const Feature& feature, NameAge given) {
+    return given != NameAge::Now && dynamic_cast<const FilletFeature*>(&feature) != nullptr;
+}
+
+std::vector<std::string> copiesTaken(const Feature& feature, const BuildContext& part) {
+    std::vector<const topo::Solid*> bodies = part.solids();
+    std::vector<std::unique_ptr<topo::Solid>> separate;
+    if (part.bodies.empty() && !bodies.empty()) {
+        separate = model::Pattern::separate(*bodies.front());
+        bodies.clear();
+        for (const auto& body : separate) bodies.push_back(body.get());
+    }
+    std::vector<std::string> names;
+    if (bodies.size() < 2) return names;
+    std::set<std::string> kept;
+    const std::vector<StoredReference> references = feature.storedReferences();
+    for (const StoredReference& reference : references) {
+        for (const topo::Edge* edge : model::findEdges(bodies, reference.name)) {
+            kept.insert(edge->topoId.tag());
+        }
+    }
+    // As each body was rounded by itself.
+    for (const StoredReference& reference : references) {
+        for (const topo::Solid* body : bodies) {
+            for (const topo::Edge* edge : model::findEdges(*body, reference.name)) {
+                const std::string& tag = edge->topoId.tag();
+                if (kept.insert(tag).second) names.push_back(tag);
+            }
+        }
+    }
+    return names;
+}
+
+bool makesCopies(const Feature& feature) {
+    return dynamic_cast<const PatternFeature*>(&feature) != nullptr ||
+           dynamic_cast<const MirrorFeature*>(&feature) != nullptr;
+}
+
 void NamesRead::applyTo(Feature& to) const {
+    // What a build of the feature itself has kept already is left as it is.
+    const std::vector<StoredReference> held = to.storedReferences();
     // From the last to the first: a list is one shorter after each it drops.
     for (auto it = references.rbegin(); it != references.rend(); ++it) {
-        to.setStoredReference(it->first, it->second);
+        if (it->first < held.size() && held[it->first].name == it->second.was) {
+            to.setStoredReference(it->first, it->second.now);
+        }
     }
-    to.setNamesGiven(NameAge::Now);
+    for (const std::string& name : also) to.addStoredReference(name);
+    if (!waits) to.setNamesGiven(NameAge::Now);
 }
 
 void NamesRead::applyTo(Sketch& to) const {
@@ -374,7 +424,7 @@ void NamesRead::applyTo(Sketch& to) const {
         const auto found = edges.find(entity->id());
         if (found != edges.end()) entity->setSourceEdge(found->second);
     }
-    to.setNamesGiven(NameAge::Now);
+    if (!waits) to.setNamesGiven(NameAge::Now);
 }
 
 std::string ownerName(const FeatureTree& tree, std::size_t index) {

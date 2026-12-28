@@ -1400,7 +1400,18 @@ bool isFlushEdge(const topo::Edge& edge, const std::string& name) {
 
 namespace {
 
-/// Whether @p face took in one that went by @p name, or a facet or piece of it.
+/// The bodies of a part, or the one there is.
+using Bodies = std::vector<const topo::Solid*>;
+
+/// Whether @p tag, a face's or an edge's, is that of a piece of what goes by @p name: its own, or
+/// of an edge beside a piece of a face.
+bool isPieceOf(const std::string& tag, const std::string& name) {
+    if (tag.size() <= name.size()) return false;
+    if (wholeFaceName(tag) == name) return true;
+    return tag.compare(0, name.size(), name) == 0 && wholeFaceName(tag.substr(name.size())).empty();
+}
+
+/// Whether @p face took in one that went by @p name, or a facet of it.
 bool tookIn(const topo::Face& face, const std::string& name) {
     return std::any_of(face.alsoNamed.begin(), face.alsoNamed.end(),
                        [&](const topo::TopologyID& id) {
@@ -1408,51 +1419,78 @@ bool tookIn(const topo::Face& face, const std::string& name) {
                        });
 }
 
+/// Whether @p face took in a piece of the one that went by @p name.
+bool tookPieceOf(const topo::Face& face, const std::string& name) {
+    return std::any_of(
+        face.alsoNamed.begin(), face.alsoNamed.end(),
+        [&](const topo::TopologyID& id) { return isPieceOf(logicalFace(id.tag()), name); });
+}
+
 /// The faces that are @p name whole: the one with that name, or its facets, or those that took it
-/// in.
-std::vector<const topo::Face*> wholeFaces(const topo::Solid& solid, const std::string& name) {
+/// in, or some of its pieces, with the pieces that are left.
+std::vector<const topo::Face*> wholeFaces(const Bodies& bodies, const std::string& name) {
     std::vector<const topo::Face*> facets;
     std::vector<const topo::Face*> taken;
-    for (const topo::Face& face : solid.faces()) {
-        if (!face.alive) continue;
-        if (face.topoId.tag() == name) return {&face};
-        if (logicalFace(face.topoId.tag()) == name) facets.push_back(&face);
-        if (tookIn(face, name)) taken.push_back(&face);
+    bool isTaken = false;
+    for (const topo::Solid* solid : bodies) {
+        for (const topo::Face& face : solid->faces()) {
+            if (!face.alive) continue;
+            if (face.topoId.tag() == name) return {&face};
+            const std::string logical = logicalFace(face.topoId.tag());
+            if (logical == name) facets.push_back(&face);
+            const bool took = tookIn(face, name) || tookPieceOf(face, name);
+            isTaken = isTaken || took;
+            if (took || isPieceOf(logical, name)) taken.push_back(&face);
+        }
     }
-    return facets.empty() ? taken : facets;
+    if (!facets.empty()) return facets;
+    return isTaken ? taken : std::vector<const topo::Face*>{};
 }
 
 /// The edges that are @p name whole, as wholeFaces() has faces.
-std::vector<const topo::Edge*> wholeEdges(const topo::Solid& solid, const std::string& name) {
+std::vector<const topo::Edge*> wholeEdges(const Bodies& bodies, const std::string& name) {
     std::vector<const topo::Edge*> chords;
     std::vector<const topo::Edge*> between;
-    for (const topo::Edge& edge : solid.edges()) {
-        if (!edge.alive) continue;
-        if (edge.topoId.tag() == name) return {&edge};
-        if (logicalEdge(edge.topoId.tag()) == name) chords.push_back(&edge);
-        if (isFlushEdge(edge, name)) between.push_back(&edge);
+    bool isBetween = false;
+    for (const topo::Solid* solid : bodies) {
+        for (const topo::Edge& edge : solid->edges()) {
+            if (!edge.alive) continue;
+            if (edge.topoId.tag() == name) return {&edge};
+            const std::string logical = logicalEdge(edge.topoId.tag());
+            if (logical == name) chords.push_back(&edge);
+            const bool flush = isFlushEdge(edge, name);
+            isBetween = isBetween || flush;
+            if (flush || isPieceOf(logical, name)) between.push_back(&edge);
+        }
     }
-    return chords.empty() ? between : chords;
+    if (!chords.empty()) return chords;
+    return isBetween ? between : std::vector<const topo::Edge*>{};
 }
 
 }  // namespace
 
 std::vector<const topo::Face*> findFaces(const topo::Solid& solid, const std::string& name) {
+    return findFaces(Bodies{&solid}, name);
+}
+
+std::vector<const topo::Face*> findFaces(const Bodies& bodies, const std::string& name) {
     if (name.empty()) return {};
-    std::vector<const topo::Face*> found = wholeFaces(solid, name);
+    std::vector<const topo::Face*> found = wholeFaces(bodies, name);
     if (!found.empty()) return found;
     const topo::TopologyID id = topo::TopologyID::fromTag(name);
-    for (const topo::Face& face : solid.faces()) {
-        if (face.alive && face.topoId.isDescendantOf(id)) found.push_back(&face);
+    for (const topo::Solid* solid : bodies) {
+        for (const topo::Face& face : solid->faces()) {
+            if (face.alive && face.topoId.isDescendantOf(id)) found.push_back(&face);
+        }
     }
     if (!found.empty()) return found;
     // A piece that is there no more: of a face in one piece now, never another of its pieces.
     const std::string whole = wholeFaceName(name);
     if (whole == name) return {};
-    found = wholeFaces(solid, whole);
-    const bool pieces = std::any_of(found.begin(), found.end(), [](const topo::Face* face) {
+    found = wholeFaces(bodies, whole);
+    const bool pieces = std::any_of(found.begin(), found.end(), [&](const topo::Face* face) {
         const std::string tag = logicalFace(face->topoId.tag());
-        return wholeFaceName(tag) != tag;
+        return wholeFaceName(tag) != tag || (tag != whole && !tookIn(*face, whole));
     });
     return pieces ? std::vector<const topo::Face*>{} : found;
 }
@@ -1463,17 +1501,23 @@ const topo::Face* findFace(const topo::Solid& solid, const std::string& name) {
 }
 
 std::vector<const topo::Edge*> findEdges(const topo::Solid& solid, const std::string& name) {
+    return findEdges(Bodies{&solid}, name);
+}
+
+std::vector<const topo::Edge*> findEdges(const Bodies& bodies, const std::string& name) {
     if (name.empty()) return {};
-    std::vector<const topo::Edge*> found = wholeEdges(solid, name);
+    std::vector<const topo::Edge*> found = wholeEdges(bodies, name);
     if (!found.empty()) return found;
     const topo::TopologyID id = topo::TopologyID::fromTag(name);
-    for (const topo::Edge& edge : solid.edges()) {
-        if (edge.alive && edge.topoId.isDescendantOf(id)) found.push_back(&edge);
+    for (const topo::Solid* solid : bodies) {
+        for (const topo::Edge& edge : solid->edges()) {
+            if (edge.alive && edge.topoId.isDescendantOf(id)) found.push_back(&edge);
+        }
     }
     if (!found.empty()) return found;
     const std::string whole = wholeEdgeName(name);  // as findFaces() has a face's
     if (whole == name) return {};
-    found = wholeEdges(solid, whole);
+    found = wholeEdges(bodies, whole);
     const bool pieces = std::any_of(found.begin(), found.end(), [](const topo::Edge* edge) {
         return wholeEdgeName(edge->topoId.tag()) != logicalEdge(edge->topoId.tag());
     });

@@ -503,6 +503,120 @@ TEST(ExactBuild, AFilletFollowsItsEdgeRoundASlot) {
     EXPECT_EQ(stored.size(), 1u) << "it keeps what was chosen, no more";
 }
 
+// An edge that an earlier feature has since cut in two, and one of its halves run on by a body
+// joined flush with it: a reference to the edge is to both halves. It was to the one that ran on.
+TEST(ExactBuild, BothHalvesOfAnEdgeWhereOneRunsOn) {
+    const auto of = [](Document& part, bool endFirst, double at) {
+        part.setType(hz::doc::DocumentType::Part);
+        const auto box = [&part](const char* id, const Vec3& corner, const Vec3& size,
+                                 BodyOperation by) {
+            auto made = PrimitiveFeature::makeBox(size.x, size.y, size.z);
+            made->restoreFeatureID(id);
+            EXPECT_TRUE(made->setVector("basePoint", corner));
+            made->setOperation(by);
+            add(part, std::move(made));
+        };
+        const Vec3 end(10, 20, 10);
+        if (endFirst) box("end", Vec3(at, 0, 0), end, BodyOperation::NewBody);
+        box("base", Vec3(0, 0, 0), Vec3(40, 20, 10), BodyOperation::NewBody);
+        box("tower", Vec3(15, -1, -1), Vec3(10, 22, 12), BodyOperation::Join);
+        if (endFirst) {
+            add(part, std::make_unique<hz::doc::BooleanFeature>(hz::model::BooleanType::Union));
+        } else {
+            box("end", Vec3(at, 0, 0), end, BodyOperation::Join);
+        }
+    };
+    for (const bool endFirst : {false, true}) {
+        for (const double at : {-10.0, 40.0}) {
+            SCOPED_TRACE((endFirst ? "joined to the end at " : "the end joined at ") +
+                         std::to_string(at));
+            Document part;
+            of(part, endFirst, at);
+            const hz::topo::Solid& before = exactPart(part);
+            const double volume = massOf(before);
+            EXPECT_EQ(hz::model::findFaces(before, "base/top").size(), 2u);
+            for (const char* edge : {"base/edge:back|top", "base/edge:front|top"}) {
+                SCOPED_TRACE(edge);
+                EXPECT_EQ(hz::model::findEdges(before, edge).size(), 2u);
+                Document bevelled;
+                of(bevelled, endFirst, at);
+                add(bevelled, std::make_unique<hz::doc::ChamferFeature>(named({edge}), 1.0));
+                EXPECT_NEAR(massOf(exactPart(bevelled)), volume - 0.5 * 40, 1e-6);
+                Document rounded;
+                of(rounded, endFirst, at);
+                add(rounded, std::make_unique<hz::doc::FilletFeature>(named({edge}), 1.0));
+                EXPECT_NEAR(massOf(exactPart(rounded)), volume - (1 - kPi / 4) * 40, 1e-6);
+                // Nor is half of it drawn in a sketch as if it were all.
+                std::string why;
+                const hz::draft::SketchPlane flat(Vec3(0, 0, 0), Vec3(0, 0, 1), Vec3(1, 0, 0));
+                EXPECT_EQ(hz::model::projectEdge(before, edge, flat, &why), nullptr);
+                EXPECT_EQ(why, "is in pieces");
+            }
+            // A piece that is not there is none of those that are.
+            EXPECT_TRUE(hz::model::findFaces(before, "base/top/piece:2").empty());
+            EXPECT_TRUE(hz::model::findEdges(before, "base/edge:back|top/piece:2").empty());
+        }
+    }
+}
+
+// What is chosen of a body that a pattern copied is chosen of it alone, or of the copy it is of:
+// whether the copies are bodies of their own or one with it, and in facets as exactly.
+TEST(ExactBuild, WhatIsChosenIsNoneOfItsCopies) {
+    const double fillet = (1 - kPi / 4) * 4 * 10;
+    const std::string edge = "block/edge:front|left";
+    const auto start = [](Document& part) {
+        part.setType(hz::doc::DocumentType::Part);
+        auto block = PrimitiveFeature::makeBox(10, 10, 10);
+        block->restoreFeatureID("block");
+        add(part, std::move(block));
+    };
+    for (const double step : {30.0, 10.0, 5.0}) {
+        SCOPED_TRACE("copies " + std::to_string(step) + " apart");
+        // Apart, the copies have fronts of their own; else theirs are one with the block's.
+        const std::vector<std::string> of =
+            step > 10 ? std::vector<std::string>{"", "/pattern:1"} : std::vector<std::string>{""};
+        for (const std::string& copy : of) {
+            SCOPED_TRACE(copy);
+            const auto row = [step, &start] {
+                auto part = std::make_unique<Document>();
+                start(*part);
+                auto pattern = PatternFeature::makeLinear(Vec3(1, 0, 0), step, 3);
+                add(*part, std::move(pattern));
+                return part;
+            };
+            const double whole = step > 10 ? 3000 : 100 * (10 + 2 * step);
+            const auto round = row();
+            add(*round, std::make_unique<hz::doc::FilletFeature>(named({edge + copy}), 2.0));
+            EXPECT_NEAR(massOf(exactPart(*round)), whole - fillet, 1e-6);
+            const auto bevelled = row();
+            add(*bevelled, std::make_unique<hz::doc::ChamferFeature>(named({edge + copy}), 2.0));
+            EXPECT_NEAR(massOf(exactPart(*bevelled)), whole - 20, 1e-6);
+        }
+    }
+    // On facets, with a loft beside them.
+    Document faceted;
+    start(faceted);
+    auto pattern = PatternFeature::makeLinear(Vec3(1, 0, 0), 30.0, 3);
+    pattern->setTargets({"block"});
+    add(faceted, std::move(pattern));
+    auto low = rectangle(0, 40, 4, 44);
+    auto high = rectangle(0, 40, 4, 44);
+    high->setPlane(hz::draft::SketchPlane(Vec3(0, 0, 5), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+    faceted.addSketch(low);
+    faceted.addSketch(high);
+    add(faceted,
+        std::make_unique<hz::doc::LoftFeature>(std::vector<std::shared_ptr<Sketch>>{low, high}));
+    ASSERT_TRUE(faceted.rebuildModel()) << faceted.lastBuildMessage();
+    const double sharp = hz::model::MassPropertiesCalculator::compute(*faceted.solid()).volume;
+    auto* round = add(faceted, std::make_unique<hz::doc::FilletFeature>(named({edge}), 2.0));
+    round->setParameter("arcSegments", 1);
+    ASSERT_TRUE(faceted.rebuildModel()) << faceted.lastBuildMessage();
+    EXPECT_EQ(faceted.exactSolid(), nullptr);
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*faceted.solid()).volume, sharp - 20,
+                1e-6)
+        << "one chord's worth, once";
+}
+
 // What cannot be rounded fails the feature, which names the edge and why, and says what would fit;
 // the part is as it was. Nothing is rounded in facets in its place.
 TEST(ExactBuild, ARefusedBlendNamesItsEdge) {

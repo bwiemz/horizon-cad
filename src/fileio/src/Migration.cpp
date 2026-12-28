@@ -332,6 +332,29 @@ void nameStable(doc::Document& doc, ImportReport& report) {
     if (changed) tree.markChanged();
 }
 
+/// What the part has been made of since the oldest of the names given so far was, here or in an
+/// assembly or a sheet that has it, in the order it had first: of what it is made of now, and of
+/// what it was when an older build read it (doc::FeatureTree::formerFeatures).
+std::vector<doc::FormerFeature> madeOf(const doc::FeatureTree& tree) {
+    std::vector<doc::FormerFeature> former = tree.formerFeatures();
+    std::size_t next = 0;  // where one it did not have then goes, after the one before it
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        const Feature& feature = *tree.feature(i);
+        const auto was = std::find_if(
+            former.begin(), former.end(),
+            [&feature](const doc::FormerFeature& each) { return each.id == feature.featureID(); });
+        if (was == former.end()) {
+            former.insert(former.begin() + static_cast<std::ptrdiff_t>(next),
+                          {feature.featureID(), !feature.isSuppressed()});
+        } else {
+            was->stood = was->stood || !feature.isSuppressed();
+            next = static_cast<std::size_t>(was - former.begin());
+        }
+        ++next;
+    }
+    return former;
+}
+
 }  // namespace
 
 ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
@@ -346,14 +369,7 @@ ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
     if (age == doc::NameAge::BeforeBlends && !blended) return report;
     if (fileVersion <= kLastFacetedFormat) nameStable(doc, report);
     sayRoundNow(tree, fileVersion, report);
-    // What the part is made of now is what every name given so far goes by, here and in the
-    // assemblies and sheets that have the part.
-    std::vector<doc::FormerFeature> former;
-    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
-        const Feature& feature = *tree.feature(i);
-        former.push_back({feature.featureID(), !feature.isSuppressed()});
-    }
-    tree.setFormerFeatures(std::move(former));
+    tree.setFormerFeatures(madeOf(tree));
     // Its first build is its first exact one: what that fails on is said too (Document::migrated),
     // and the names kept are read by the build as it gets to them (doc::FormerNames). One of
     // format 33 may have some from before that itself.
