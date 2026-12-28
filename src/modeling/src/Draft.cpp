@@ -17,7 +17,7 @@ using namespace hz::topo;
 
 namespace {
 
-// A face's outward normal: its loop normal, turned over when its body is
+// A face's outward normal: its loop normal, turned over when its part is
 // wound inside out (@p orientation -1). The winding says which side is
 // outside on any shape; comparing with a centroid does not, and turned the
 // walls of holes and the inner faces of an L-shaped part the wrong way.
@@ -34,22 +34,17 @@ std::unique_ptr<topo::Solid> Draft::execute(std::unique_ptr<topo::Solid> solid,
     const Vec3 pull = pullDirRaw.normalized();
     const double tanA = std::tan(angleRad);
 
-    // Each body's winding, from its signed volume: +1 when its loops' normals
-    // point outward, -1 when it is wound inside out.
-    std::unordered_map<const Shell*, double> orientations;
-    for (const auto& shell : solid->shells()) {
-        orientations[&shell] = signedVolume(shell) < 0.0 ? -1.0 : 1.0;
-    }
-    const auto orientationOf = [&orientations](const Face& face) {
-        const auto it = orientations.find(face.shell);
-        return it != orientations.end() ? it->second : 1.0;
-    };
+    // The part's winding, from its signed volume: +1 when its loops' normals
+    // point out of it, -1 when it is wound inside out. Of all its shells: that
+    // of a cavity closed all round is negative alone, and its loops' normals
+    // point out of the part, into it, all the same.
+    const double orientation = signedVolume(*solid) < 0.0 ? -1.0 : 1.0;
 
     // Collect each vertex's incident lateral-face horizontal normals.
     // A lateral face's normal is roughly perpendicular to the pull direction.
     std::unordered_map<const Vertex*, std::vector<Vec3>> lateralNormals;
     for (const auto& face : solid->faces()) {
-        Vec3 n = outwardFaceNormal(face, orientationOf(face));
+        Vec3 n = outwardFaceNormal(face, orientation);
         if (n.length() < 1e-9) continue;
         if (std::abs(n.dot(pull)) > 0.5) continue;  // cap face — skip
 
@@ -115,7 +110,7 @@ std::unique_ptr<topo::Solid> Draft::execute(std::unique_ptr<topo::Solid> solid,
             std::vector<Vec3> ring;
             ring.reserve(verts.size());
             for (const auto* vv : verts) ring.push_back(vv->point);
-            Vec3 n = outwardFaceNormal(face, orientationOf(face));
+            Vec3 n = outwardFaceNormal(face, orientation);
             face.surface = ringstack::makeCapSurface(ring, n);
         }
     }

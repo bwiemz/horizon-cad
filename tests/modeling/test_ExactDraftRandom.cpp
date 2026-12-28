@@ -10,6 +10,7 @@
 #include "../TimeLimits.h"
 #include "ExactBlendCases.h"
 #include "ExactBlendOracle.h"
+#include "ExactBooleanResults.h"
 #include "ExactDraftOracle.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/ExactReface.h"
@@ -56,6 +57,7 @@ bool isMadeRight(const topo::Solid& part, unsigned seed, unsigned k) {
         for (const auto& issue : hz::model::checkExact(*body, topo::exactTolerance(*body))) {
             ADD_FAILURE() << issue.detail;
         }
+        hz::boolean_cases::expectNamesApart(hz::boolean_cases::namesOf(*body));
     }
     return true;
 }

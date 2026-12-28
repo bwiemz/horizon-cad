@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <optional>
-#include <set>
 #include <utility>
 
 #include "../exactboolean/Assemble.h"
@@ -23,31 +23,36 @@ std::size_t at(int i) {
 }
 
 /// Gives each set of faces of @p solid that is joined by edges a shell of its own: they are all in
-/// @p first.
+/// @p first. In each they are in the order they were in, which pieces that a later cut makes of
+/// them are numbered by.
 void apart(topo::Solid& solid, topo::Shell* first) {
-    std::set<const topo::Face*> found;
-    bool isFirst = true;
     const std::vector<topo::Face*> all = first->faces;
+    std::map<const topo::Face*, topo::Shell*> shellOf;
     for (topo::Face* start : all) {
-        if (!found.insert(start).second) continue;
-        topo::Shell* shell = isFirst ? first : solid.allocShell();
+        if (shellOf.count(start) != 0) continue;
+        topo::Shell* shell = shellOf.empty() ? first : solid.allocShell();
         shell->solid = &solid;
-        shell->faces = {start};
-        isFirst = false;
-        for (std::size_t i = 0; i < shell->faces.size(); ++i) {
-            topo::Face* face = shell->faces[i];
-            face->shell = shell;
+        shellOf.emplace(start, shell);
+        std::vector<const topo::Face*> found{start};
+        for (std::size_t i = 0; i < found.size(); ++i) {
             const auto walk = [&](const topo::Wire* wire) {
                 const topo::HalfEdge* h = wire->halfEdge;
                 do {
-                    topo::Face* beside = h->twin->face;
-                    if (found.insert(beside).second) shell->faces.push_back(beside);
+                    if (shellOf.emplace(h->twin->face, shell).second) {
+                        found.push_back(h->twin->face);
+                    }
                     h = h->next;
                 } while (h != wire->halfEdge);
             };
+            const topo::Face* face = found[i];
             if (face->outerLoop != nullptr) walk(face->outerLoop);
             for (const topo::Wire* wire : face->innerLoops) walk(wire);
         }
+    }
+    first->faces.clear();
+    for (topo::Face* face : all) {
+        face->shell = shellOf.at(face);
+        face->shell->faces.push_back(face);
     }
 }
 

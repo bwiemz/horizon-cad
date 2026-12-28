@@ -20,6 +20,8 @@ struct RefaceResult {
     BooleanOutcome outcome = BooleanOutcome::Refused;
     std::vector<std::unique_ptr<topo::Solid>> bodies;
     std::string reason;
+    /// Of draft(): Refused because no face of the part is a side. It would stay as it is.
+    bool isWithoutSides = false;
 };
 
 /// @p part hollowed to walls @p thickness thick, measured in from each of its faces, and open where
@@ -44,8 +46,9 @@ RefaceResult shell(const topo::Solid& part, double thickness,
 /// that a hole gets narrower where the part gets wider. A flat side stays flat, a round one along
 /// the pull is a cone, and sides that go over into one another smoothly do so still. The other
 /// faces stay where they are, but for the rounds that sides go over into, as a fillet at the foot
-/// of one: those are made again along it, with the radius they have. All faces keep their names; a
-/// round may then be in more or fewer pieces than it was, numbered as they are ("<round>#1").
+/// of one: those are made again along it, with the radius they have. All faces and edges keep their
+/// names; a round may then be in more or fewer pieces than it was, numbered as they are
+/// ("<round>#1").
 ///
 /// Refused where a face, an edge or a corner is left no place, a round cannot be made again along
 /// the leaning sides, or a side goes over smoothly into a face that is neither.

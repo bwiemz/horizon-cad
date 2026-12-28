@@ -5,6 +5,7 @@
 #include <exception>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <string>
@@ -158,7 +159,11 @@ public:
             }
         }
         leaveRounds(faces);
-        if (m_sides.empty()) return refused("no face of it stands along the pull");
+        if (m_sides.empty()) {
+            RefaceResult result = refused("no face of it stands along the pull");
+            result.isWithoutSides = true;
+            return result;
+        }
         std::vector<Rounds> rounds;
         if (m_slant.rate != 0.0) rounds = roundsOf(faces);
         RefaceResult result = with(rounds);
@@ -285,6 +290,7 @@ private:
             }
         }
         if (std::string why = lostFrom(result.bodies); !why.empty()) return refused(std::move(why));
+        nameAsBefore(result.bodies);
         result.outcome = BooleanOutcome::Made;
         return result;
     }
@@ -449,6 +455,10 @@ private:
             return "its rounds have no place along the leaning sides: " + rounded.reason;
         }
         bodies = std::move(rounded.bodies);
+        std::set<std::string> had;  // a piece there was is no other one's name
+        for (const topo::Face& each : m_part.faces()) {
+            if (each.alive) had.insert(nameOf(each));
+        }
         std::set<std::string> taken;
         for (const auto& body : bodies) {
             for (const topo::Face& each : body->faces()) {
@@ -466,9 +476,11 @@ private:
                 const std::string old = found != names.end() ? found->second : ballAt(each, rounds);
                 if (old.empty()) return "its rounds would go where there were none";
                 std::string name = old;
-                for (int i = 1; !taken.insert(name).second; ++i) {
+                for (int i = 1; taken.count(name) != 0 || (name != old && had.count(name) != 0);
+                     ++i) {
                     name = unnumbered(old) + "#" + std::to_string(i);
                 }
+                taken.insert(name);
                 each.topoId = topo::TopologyID::fromTag(name);
             }
             nameEdgesByFaces(*body);
@@ -514,6 +526,214 @@ private:
             }
         }
         return left.empty() ? "" : *left.begin() + " would have no place left";
+    }
+
+    /// The faces beside @p edge, by their names, those of a round's pieces alike.
+    static std::pair<std::string, std::string> beside(const topo::Edge& edge) {
+        const auto nameIn = [](const topo::Face& face) {
+            const std::string name = nameOf(face);
+            return makerOf(name).empty() ? name : unnumbered(name);
+        };
+        std::pair<std::string, std::string> faces(nameIn(*edge.halfEdge->face),
+                                                  nameIn(*edge.halfEdge->twin->face));
+        if (faces.second < faces.first) std::swap(faces.first, faces.second);
+        return faces;
+    }
+
+    using Beside = std::pair<std::string, std::string>;
+    /// Edges that are one line: each goes on from another where nothing but a seam comes to them.
+    using Line = std::vector<const topo::Edge*>;
+
+    /// The lines that @p edges are, by the faces beside them.
+    static std::map<Beside, std::vector<Line>> linesOf(const Line& edges) {
+        std::map<const topo::Vertex*, std::vector<std::size_t>> ends;
+        std::vector<Beside> faces;
+        faces.reserve(edges.size());
+        for (std::size_t e = 0; e < edges.size(); ++e) {
+            faces.push_back(beside(*edges[e]));
+            if (faces[e].first == faces[e].second) continue;
+            ends[edges[e]->halfEdge->origin].push_back(e);
+            ends[edges[e]->halfEdge->twin->origin].push_back(e);
+        }
+        std::vector<std::size_t> of(edges.size());  // the first of its line, or one nearer to that
+        std::iota(of.begin(), of.end(), std::size_t{0});
+        const auto firstOf = [&of](std::size_t e) {
+            while (of[e] != e) e = of[e];
+            return e;
+        };
+        for (const auto& [corner, there] : ends) {
+            if (there.size() != 2 || faces[there[0]] != faces[there[1]]) continue;
+            const std::size_t one = firstOf(there[0]);
+            const std::size_t other = firstOf(there[1]);
+            of[std::max(one, other)] = std::min(one, other);
+        }
+        std::map<std::size_t, Line> lines;
+        for (std::size_t e = 0; e < edges.size(); ++e) lines[firstOf(e)].push_back(edges[e]);
+        std::map<Beside, std::vector<Line>> all;
+        for (auto& [first, line] : lines) all[faces[first]].push_back(std::move(line));
+        return all;
+    }
+
+    /// Which of @p to is the nearest for each of @p from, that of the least @p off first and each
+    /// for one alone; @p to's count where there is none left.
+    template <class From, class To, class Off>
+    static std::vector<std::size_t> paired(const std::vector<From>& from, const std::vector<To>& to,
+                                           const Off& off) {
+        struct Match {
+            double off = 0.0;
+            std::size_t from = 0;
+            std::size_t to = 0;
+        };
+        std::vector<Match> matches;
+        matches.reserve(from.size() * to.size());
+        for (std::size_t i = 0; i < from.size(); ++i) {
+            for (std::size_t k = 0; k < to.size(); ++k) {
+                matches.push_back({off(from[i], to[k]), i, k});
+            }
+        }
+        std::stable_sort(matches.begin(), matches.end(),
+                         [](const Match& a, const Match& b) { return a.off < b.off; });
+        std::vector<std::size_t> found(from.size(), to.size());
+        std::vector<bool> isTaken(to.size(), false);
+        for (const Match& match : matches) {
+            if (found[match.from] != to.size() || isTaken[match.to]) continue;
+            found[match.from] = match.to;
+            isTaken[match.to] = true;
+        }
+        return found;
+    }
+
+    /// The names of edges, those of the part first, and what the edges made of it are called.
+    struct Names {
+        std::set<std::string> all;
+        std::map<const topo::Edge*, std::string> now;
+
+        /// Whether any but those of @p line is @p whole, or a piece of it.
+        bool isOfAnother(const std::string& whole, const Line& line) const {
+            const std::string piece = whole + "/piece:";
+            const auto isOther = [&line](const std::string& name) {
+                return std::none_of(line.begin(), line.end(), [&name](const topo::Edge* edge) {
+                    return edge->topoId.tag() == name;
+                });
+            };
+            if (all.count(whole) != 0 && isOther(whole)) return true;
+            for (auto name = all.lower_bound(piece);
+                 name != all.end() && name->compare(0, piece.size(), piece) == 0; ++name) {
+                if (isOther(*name)) return true;
+            }
+            return false;
+        }
+        /// Calls @p line, all there is now of what was @p whole, that; where it is several edges,
+        /// or another line is of that name, each a piece of it that none was.
+        void call(const Line& line, const std::string& whole, const char* part = "/piece:") {
+            if (line.size() == 1 && part == std::string("/piece:") && !isOfAnother(whole, {})) {
+                all.insert(whole);
+                now[line.front()] = whole;
+                return;
+            }
+            int number = 0;
+            for (const topo::Edge* edge : line) {
+                std::string& name = now[edge];
+                do {
+                    name = whole + part + std::to_string(number++);
+                } while (!all.insert(name).second);
+            }
+        }
+    };
+
+    /// Names @p is, what the line @p was is now, by its edges' names: each that of the stretch it
+    /// is, where it is in as many, the seams coming to it where they did.
+    template <class Off>
+    static void nameLine(const Line& was, const Line& is, const Off& apart, Names& names) {
+        const std::vector<std::size_t> each = paired(was, is, apart);
+        bool isSame = was.size() == is.size();
+        for (std::size_t w = 0; w < was.size() && isSame; ++w) {
+            const double off = apart(was[w], is[each[w]]);
+            isSame = std::none_of(is.begin(), is.end(), [&](const topo::Edge* other) {
+                return apart(was[w], other) < off;
+            });
+        }
+        if (isSame) {
+            for (std::size_t w = 0; w < was.size(); ++w) {
+                names.now[is[each[w]]] = was[w]->topoId.tag();
+            }
+            return;
+        }
+        // What all of it was called, where no other line is a piece of that.
+        std::string whole = was.front()->topoId.tag();
+        if (was.size() > 1) {
+            const std::string all = whole.substr(0, whole.rfind("/piece:"));
+            if (!names.isOfAnother(all, was)) whole = all;
+            if (is.size() == 1) {
+                for (const topo::Edge* edge : was) names.all.erase(edge->topoId.tag());
+            }
+        }
+        names.call(is, whole);
+    }
+
+    /// Gives the edges of @p bodies the names they had in the part, and the faces the other names
+    /// they went by. Of several lines between the same two faces each has the name of the one
+    /// nearest to where it goes; and of a line whose seams come to it elsewhere now, or no more,
+    /// the edges have none that another stretch of it had. A line that was not there is named after
+    /// its faces.
+    void nameAsBefore(const std::vector<std::unique_ptr<topo::Solid>>& bodies) const {
+        std::map<std::string, const topo::Face*> faces;
+        for (const topo::Face& face : m_part.faces()) {
+            if (face.alive) faces.emplace(nameOf(face), &face);
+        }
+        Names names;
+        Line had;
+        std::map<const topo::Edge*, Vec3> middles;
+        for (const topo::Edge& edge : m_part.edges()) {
+            if (!edge.alive || !edge.topoId.isValid()) continue;
+            had.push_back(&edge);
+            middles.emplace(&edge, middleOf(edge));
+            names.all.insert(edge.topoId.tag());
+        }
+        Line made;
+        for (const auto& body : bodies) {
+            for (topo::Face& face : body->faces()) {
+                const auto was = faces.find(nameOf(face));
+                if (face.alive && was != faces.end()) face.alsoNamed = was->second->alsoNamed;
+            }
+            for (const topo::Edge& edge : body->edges()) {
+                if (edge.alive) made.push_back(&edge);
+            }
+        }
+        const auto apart = [&middles](const topo::Edge* was, const topo::Edge* is) {
+            return nearestOn(*is->exactCurve, std::min(is->curveStart, is->curveEnd),
+                             std::max(is->curveStart, is->curveEnd), middles.at(was))
+                .distance;
+        };
+        const auto linesApart = [&apart](const Line& was, const Line& is) {
+            double least = 1e300;
+            for (const topo::Edge* one : was) {
+                for (const topo::Edge* other : is) least = std::min(least, apart(one, other));
+            }
+            return least;
+        };
+        std::map<Beside, std::vector<Line>> before = linesOf(had);
+        std::vector<Line> fresh;
+        for (const auto& [between, lines] : linesOf(made)) {
+            const std::vector<Line>& were = before[between];
+            const std::vector<std::size_t> goes = paired(were, lines, linesApart);
+            for (std::size_t w = 0; w < were.size(); ++w) {
+                if (goes[w] != lines.size()) nameLine(were[w], lines[goes[w]], apart, names);
+            }
+            for (std::size_t k = 0; k < lines.size(); ++k) {
+                if (std::count(goes.begin(), goes.end(), k) == 0) fresh.push_back(lines[k]);
+            }
+        }
+        for (const Line& line : fresh) {
+            const std::string one = nameOf(*line.front()->halfEdge->face);
+            const std::string other = nameOf(*line.front()->halfEdge->twin->face);
+            names.call(line, edgeNameBetween(one, other), one == other ? ":" : "/piece:");
+        }
+        for (const auto& body : bodies) {
+            for (topo::Edge& edge : body->edges()) {
+                if (edge.alive) edge.topoId = topo::TopologyID::fromTag(names.now.at(&edge));
+            }
+        }
     }
 };
 

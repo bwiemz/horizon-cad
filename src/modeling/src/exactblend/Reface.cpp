@@ -141,6 +141,12 @@ public:
             result.problem = dropTurned();
         }
         if (result.problem.empty()) result.body = body(result.problem);
+        // A seam laid since may cut an edge that comes round on itself elsewhere than where it
+        // starts: it is still one, and starts there.
+        if (result.body && startAtSeams(*result.body)) {
+            std::string problem;
+            if (auto again = body(problem)) result.body = std::move(again);
+        }
         if (result.body) result.instead = insteadIn(*result.body);
         return result;
     }
@@ -1172,6 +1178,44 @@ private:
         return all;
     }
 
+    /// Has each edge that comes round on itself start where a seam of @p body, which body() made,
+    /// comes to it, where none comes to its start. False where that is so of each already.
+    bool startAtSeams(const topo::Solid& body) {
+        bool isAny = false;
+        int number = 0;  // of its corner in the body, where they are in the order of their edges
+        std::vector<bool> isFound(m_net.corners.size(), false);
+        for (std::size_t e = 0; e < m_net.edges.size(); ++e) {
+            const Net::Edge& edge = m_net.edges[e];
+            if (!edge.alive) continue;
+            const int start = number;
+            for (const int c : {edge.from, edge.to}) {
+                if (!isFound[at(c)]) ++number;
+                isFound[at(c)] = true;
+            }
+            if (!edge.closes() || number == start) continue;
+            const topo::HalfEdge* out = body.vertices()[at(start)].halfEdge;
+            const topo::HalfEdge* on = out->twin->next;
+            if (on == out || on->edge == out->edge || on->twin->next != out) continue;
+            const double middle =
+                out->edge->halfEdge == out ? out->edge->curveEnd : out->edge->curveStart;
+            Stretch& along = m_along[e];
+            const double once = along.to - along.from;
+            if (periodOf(*along.curve) > 0.0) {
+                along = {along.curve, middle, middle + once, along.tolerance, nullptr};
+            } else {
+                const auto* fitted = dynamic_cast<const geo::IntersectionCurve*>(along.curve.get());
+                if (fitted == nullptr) continue;
+                const auto all = geo::joined({fitted, middle, along.to},
+                                             {fitted, along.from, middle}, m_tolerance.linear);
+                if (!all) continue;
+                along = {all, all->range().min, all->range().max, along.tolerance, nullptr};
+            }
+            m_corners[at(edge.from)] = along.start();
+            isAny = true;
+        }
+        return isAny;
+    }
+
     std::unique_ptr<topo::Solid> body(std::string& problem) const {
         Body body(false);
         std::vector<int> corner(m_net.corners.size(), -1);
@@ -1188,14 +1232,18 @@ private:
             const Net::Face& face = m_net.faces[f];
             if (!face.alive) continue;
             const int made = body.face(m_faces[f].surface, m_faces[f].reversed, m_faces[f].name);
-            for (const std::vector<Net::Way>& loop : face.loops) {
-                if (loop.empty()) continue;
-                std::vector<Net::Way> ways;
-                ways.reserve(loop.size());
-                for (const Net::Way& way : loop) {
-                    ways.push_back({number[at(way.edge)], way.forward});
+            // Its seam starts at the first that goes round it: as before, where it came to an edge
+            // that comes round on itself, whose start that is.
+            for (const bool isOneEdge : {true, false}) {
+                for (const std::vector<Net::Way>& loop : face.loops) {
+                    if (loop.empty() || (loop.size() == 1) != isOneEdge) continue;
+                    std::vector<Net::Way> ways;
+                    ways.reserve(loop.size());
+                    for (const Net::Way& way : loop) {
+                        ways.push_back({number[at(way.edge)], way.forward});
+                    }
+                    body.loop(made, std::move(ways));
                 }
-                body.loop(made, std::move(ways));
             }
         }
         auto made = body.made(m_tolerance, problem);

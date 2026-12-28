@@ -3,11 +3,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <limits>
+#include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -140,6 +143,70 @@ TEST(ExactDraftTest, EdgesKeepTheirNamesToo) {
     EXPECT_EQ(namesOf(*result.bodies[0]).edges, namesOf(*part).edges);
 }
 
+TEST(ExactDraftTest, ARoundRimIsStillOneEdge) {
+    // The rim of the lower rod's foot, and of the end of the one that stands in its side, come
+    // round on themselves; where they start is where the seam of the side comes to them, which it
+    // does elsewhere once the sides lean.
+    const SolidPtr both = one(
+        hz::boolean_cases::rod({0, 0, 0}, {0, 0, 12}, 8.935, Vec3::UnitX),
+        hz::boolean_cases::renamed(
+            hz::boolean_cases::rod({7.281, 2.909, 4.2}, {7.281, 2.909, 16.88}, 2.961, Vec3::UnitX),
+            "upper"),
+        BooleanType::Union);
+    for (const Vec3& pull : {Vec3::UnitZ, Vec3::UnitZ * -1.0}) {
+        const AskedDraft asked{pull, {0, 0, 5}, 0.056};
+        expectDraft(asked.of(*both), *both, asked, 1);
+        const RefaceResult result = asked.of(*both);
+        ASSERT_EQ(result.bodies.size(), 1U) << result.reason;
+        EXPECT_EQ(namesOf(*result.bodies[0]).edges, namesOf(*both).edges);
+    }
+}
+
+TEST(ExactDraftTest, EachOfSeveralEdgesBetweenTwoFacesKeepsItsOwnName) {
+    // A groove across a hole: each of its walls meets the hole's in two lines, and cuts the rim,
+    // the top and the sides beside it in two. The hole's wall has a seam too.
+    const SolidPtr hole =
+        one(shells::boxDrilled(-1), upright("groove", rectangle({-1, 9}, {21, 11}), 5, 6),
+            BooleanType::Subtract);
+    const auto middle = [](const topo::Edge& edge) {
+        return edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
+    };
+    const auto pieces = [](const std::multiset<std::string>& names) {
+        return std::count_if(names.begin(), names.end(), [](const std::string& name) {
+            return name.find("/piece:") != std::string::npos;
+        });
+    };
+    EXPECT_GE(pieces(namesOf(*hole).edges), 8);
+    const RefaceResult result = AskedDraft{Vec3::UnitZ, Vec3(), 0.05}.of(*hole);
+    ASSERT_EQ(result.bodies.size(), 1U) << result.reason;
+    EXPECT_EQ(namesOf(*result.bodies[0]).edges, namesOf(*hole).edges);
+    std::map<std::string, Vec3> was;
+    for (const topo::Edge& edge : hole->edges()) was.emplace(edge.topoId.tag(), middle(edge));
+    for (const topo::Edge& edge : result.bodies[0]->edges()) {
+        // By no more than a twentieth of its height each way.
+        EXPECT_LT(middle(edge).distanceTo(was.at(edge.topoId.tag())), 0.8) << edge.topoId.tag();
+    }
+}
+
+TEST(ExactDraftTest, AFaceIsStillWhatItTookIn) {
+    // Two blocks side by side are one, and its top goes by both their names.
+    const SolidPtr both =
+        one(upright("left", rectangle({0, 0}, {10, 10}), 0, 10),
+            upright("right", rectangle({10, 0}, {20, 10}), 0, 10), BooleanType::Union);
+    const RefaceResult result = AskedDraft{Vec3::UnitZ, Vec3(), 0.1}.of(*both);
+    ASSERT_EQ(result.bodies.size(), 1U) << result.reason;
+    std::map<std::string, std::vector<topo::TopologyID>> was;
+    std::size_t took = 0;
+    for (const topo::Face& face : both->faces()) {
+        was.emplace(face.topoId.tag(), face.alsoNamed);
+        took += face.alsoNamed.size();
+    }
+    EXPECT_EQ(took, 4U);
+    for (const topo::Face& face : result.bodies[0]->faces()) {
+        EXPECT_EQ(face.alsoNamed, was.at(face.topoId.tag())) << face.topoId.tag();
+    }
+}
+
 TEST(ExactDraftTest, EachOfSeveralBodiesLeans) {
     const auto two = hz::model::exact::combine(
         *block({0, 0, 0}, {10, 10, 10}),
@@ -180,6 +247,7 @@ TEST(ExactDraftTest, WhatHasNoSideIsRefused) {
     EXPECT_EQ(refusalOf(*round, {Vec3::UnitZ, Vec3(), 0.1}), none);
     const SolidPtr flat = turned("flat", {{0, 0}, {10, 0}, {0, 3}});
     EXPECT_EQ(refusalOf(*flat, {Vec3::UnitZ, Vec3(), 0.1}), none);
+    EXPECT_TRUE((AskedDraft{Vec3::UnitZ, Vec3(), 0.1}.of(*flat).isWithoutSides));
 }
 
 TEST(ExactDraftTest, WhatIsLeftNoPlaceIsRefused) {

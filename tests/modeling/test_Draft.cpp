@@ -4,6 +4,8 @@
 #include <cmath>
 
 #include "horizon/math/Constants.h"
+#include "horizon/math/Mat4.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/Draft.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
@@ -160,6 +162,38 @@ TEST(DraftTest, EachBodyOfAMultiBodyPartDraftsOutward) {
     }
     EXPECT_NEAR(innerLeft, 10.5, 1e-6) << "the left box's inner side drafts outward";
     EXPECT_NEAR(innerRight, 99.5, 1e-6) << "the right box's inner side drafts outward";
+}
+
+// ---------------------------------------------------------------------------
+// ACavityLeansAsAHoleDoes: where the part gets wider, what is cut out of it
+// gets narrower, whether it comes out at an end or is closed all round.
+// ---------------------------------------------------------------------------
+
+TEST(DraftTest, ACavityLeansAsAHoleDoes) {
+    const double rate = 0.1;
+    for (const double height : {5.0, 20.0}) {  // from 2 up: closed all round, and open at the top
+        const auto tool = Pattern::transformed(*PrimitiveFactory::makeBox(4.0, 4.0, height),
+                                               hz::math::Mat4::translation(Vec3(3.0, 3.0, 2.0)));
+        const auto hollow = BooleanOp::execute(*PrimitiveFactory::makeBox(10.0, 10.0, 10.0), *tool,
+                                               BooleanType::Subtract);
+        ASSERT_NE(hollow, nullptr);
+        ASSERT_EQ(hollow->shellCount(), height > 8.0 ? 1U : 2U);
+        const auto drafted = Draft::execute(Pattern::transformed(*hollow, hz::math::Mat4()),
+                                            Vec3(0, 0, 1), Vec3(0, 0, 0), std::atan(rate));
+        ASSERT_NE(drafted, nullptr);
+        // Its corners at its floor and its end, each as far from the middle along x as along y.
+        const double end = std::min(2.0 + height, 10.0);
+        int corners = 0;
+        for (const auto& v : drafted->vertices()) {
+            const double out = std::abs(v.point.x - 5.0);
+            const bool isAtFloor = std::abs(v.point.z - 2.0) < 1e-9;
+            if (!isAtFloor && std::abs(v.point.z - end) > 1e-9) continue;
+            if (out > 3.0 || std::abs(out - std::abs(v.point.y - 5.0)) > 1e-9) continue;
+            EXPECT_NEAR(out, 2.0 - rate * v.point.z, 1e-9) << height;
+            ++corners;
+        }
+        EXPECT_EQ(corners, 8) << height;
+    }
 }
 
 // ---------------------------------------------------------------------------
