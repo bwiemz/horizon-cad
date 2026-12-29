@@ -876,8 +876,12 @@ jobs:
             ninja-build \
             pkg-config ${{ env.EXTRA_PACKAGES }}
 
+      # Links run two at a time, as in the ASan job: with six at once GitHub
+      # lost the runner twice, both times in the links the build ends with.
       - name: Configure with coverage
-        run: cmake --preset linux-debug -DHZ_ENABLE_COVERAGE=ON -DHZ_WARNINGS_AS_ERRORS=ON
+        run: |
+          cmake --preset linux-debug -DHZ_ENABLE_COVERAGE=ON -DHZ_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_JOB_POOLS=link=2 -DCMAKE_JOB_POOL_LINK=link
 
       - name: Build
         run: cmake --build build/linux-debug --config Debug

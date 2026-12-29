@@ -162,6 +162,64 @@ TEST(ExactShellTest, ANarrowBevelGoesWithoutTheFaceBesideItsEnds) {
     }
 }
 
+TEST(ExactShellTest, ARoundBevelMayEndSoonerInside) {
+    // A box of 3, open at the top, its lower left edge rounded by 0.4 and then the rim round its
+    // front bevelled by 0.3, which goes round that as a part of a cone. Inside, the cone comes to
+    // its tip before the far end of what the bevel's flat parts and it go over into one another in.
+    const double side = 3.0;
+    const double round = 0.4;
+    const double leg = 0.3;
+    const SolidPtr box = hz::boolean_cases::renamed(block({0, 0, 0}, {side, side, side}), "box");
+    const SolidPtr part =
+        shells::bevelled(shells::rounded(box, {{0, 1.5, 0}}, round), {{1.5, 0, 0}}, leg);
+    // What there is at a depth from the front, or in it, is a square with one corner rounded.
+    const auto square = [&](double from, double in, double far) {
+        const double left = std::max(0.0, round - in);
+        return (far - in) * (from - in) - (1 - kPi / 4) * left * left;
+    };
+    const double whole =
+        shells::integral([&](double y) { return square(side, leg - y, side); }, 0, leg) +
+        (side - leg) * square(side, 0, side);
+    for (const double wall : {0.1, 0.142, 0.15, 0.2, 0.24}) {
+        SCOPED_TRACE(wall);
+        // The bevel's plane goes in by the wall, and so do the sides.
+        const double bevel = leg + wall * shells::kSqrt2;
+        const double tip = std::max(wall, bevel - round);
+        const auto inside = [&](double y) {
+            return square(side - wall, std::max(wall, bevel - y), side);
+        };
+        const double hollow = shells::integral(inside, wall, tip) +
+                              shells::integral(inside, tip, bevel - wall) +
+                              (side - bevel) * inside(bevel);
+        const AskedShell asked{wall, facesAt(*part, {{1.5, 1.5, side}})};
+        expectShell(asked.of(*part), *part, asked, 1, whole - hollow, 1e-9);
+    }
+}
+
+TEST(ExactShellTest, AFaceMayShrinkToNothingInside) {
+    // A round between the side and the end of a piece of a rod, cut off by a ring: where the wall
+    // is thicker than the round is large, the rod's side has no inner face left.
+    const SolidPtr whole = randomPart(1157, false);
+    ASSERT_NE(whole, nullptr);
+    const auto edge = std::find_if(whole->edges().begin(), whole->edges().end(), [](const auto& e) {
+        return e.topoId.tag() == "b/edge:bottom|side";
+    });
+    ASSERT_NE(edge, whole->edges().end());
+    const auto rounded = hz::model::exact::fillet(*whole, {{edge->topoId, 0.253752}}, "round");
+    ASSERT_EQ(rounded.bodies.size(), 1U) << rounded.reason;
+    const topo::Solid& part = *rounded.bodies.front();
+    const auto patch = std::find_if(part.faces().begin(), part.faces().end(), [](const auto& face) {
+        return face.topoId.tag() == "a/patch";
+    });
+    ASSERT_NE(patch, part.faces().end());
+    const AskedShell asked{0.8, {patch->topoId}};
+    const RefaceResult result = asked.of(part);
+    ASSERT_EQ(result.outcome, BooleanOutcome::Made) << result.reason;
+    std::mt19937 rng(1);
+    EXPECT_EQ(Walls(part, asked).wrongWith(result, rng, 300), "");
+    EXPECT_EQ(result.bodies.front()->faces().size(), part.faces().size() + 2);
+}
+
 TEST(ExactShellTest, FarFromTheOrigin) {
     const SolidPtr near = shells::boxRounded(4);
     const Vec3 far(30000, -50000, 80000);

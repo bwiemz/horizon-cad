@@ -39,6 +39,8 @@ constexpr double kShort = 1000.0;
 constexpr int kStepsShort = 8;
 /// How wide a face between two blends is at least, in tolerances.
 constexpr double kLeastFace = 10.0;
+/// And the radius of what is round in one with three corners.
+constexpr double kLeastRound = 4.75;
 /// And where it would have to go on past the end of a B-spline, which there is no more of, but the
 /// two blends touch the same faces all over it.
 constexpr double kLeastTouching = 1000.0;
@@ -124,24 +126,25 @@ geo::Interval rangeRound(const geo::Curve3& line, double near, double reach) {
     return {std::max(range.min, near - half), std::min(range.max, near + half)};
 }
 
-/// @p branch from @p from to @p to, within its own range; nothing where it is not through both.
-/// Where the surfaces it is the crossing of touch one another at one of the two, as two blends do
-/// on the face they share, it may stop short of that by more than the resolution, but by nothing
-/// that is not on both of them to within that: @p isOnBoth says what is.
-std::optional<Stretch> between(const geo::intersect::Branch& branch, const Vec3& from,
-                               const Vec3& to, const math::ModelTolerance& tolerance,
+/// @p branch from @p from to @p to, within its own range; nothing where it is not through both,
+/// each as wide as its tolerance says. Where the surfaces it is the crossing of touch one another
+/// at one of the two, as two blends do on the face they share, it may stop short of that by more
+/// than the resolution, but by nothing that is not on both of them to within that: @p isOnBoth says
+/// what is.
+std::optional<Stretch> between(const geo::intersect::Branch& branch, const Corner::Place& from,
+                               const Corner::Place& to, const math::ModelTolerance& tolerance,
                                const std::function<bool(const Vec3&)>& isOnBoth = {}) {
     const geo::Curve3& curve = *branch.curve;
     const double period = curve.periodic() ? curve.range().max - curve.range().min : 0.0;
     const double off = 2.0 * reachOf(tolerance, branch.tolerance);
     std::array<double, 2> t{};
     for (const std::size_t i : {0u, 1u}) {
-        const Vec3& at = i == 0 ? from : to;
+        const auto& [at, wide] = i == 0 ? from : to;
         t[i] = curve.closestParameter(at);
         if (period > 0.0) t[i] = intoWindow(t[i], branch.t0 - 1e-9 * period, period);
         t[i] = std::clamp(t[i], branch.t0, branch.t1);
         const Vec3 way = curve.evaluate(t[i]) - at;
-        if (way.length() <= off) continue;
+        if (way.length() <= std::max(off, wide + tolerance.linear)) continue;
         if (!isOnBoth || way.length() > kShort * tolerance.linear) return std::nullopt;
         for (int k = 1; k < kStepsShort; ++k) {
             if (!isOnBoth(at + way * (static_cast<double>(k) / kStepsShort))) return std::nullopt;
@@ -225,7 +228,7 @@ Meeting meet(const Leaving& f, const topo::Face& face, const topo::Face& wall, c
                          face.exactSurface, boxRound(*face.exactSurface, corner, reach), tolerance);
         for (const geo::intersect::Branch& branch : carried.branches) {
             for (const geo::intersect::CurvePoint& p : crossed) {
-                const auto run = between(branch, corner, p.point, tolerance);
+                const auto run = between(branch, {corner}, {p.point}, tolerance);
                 if (!run) continue;
                 const Vec3 way = run->curve->derivatives(run->from).d1.normalized() *
                                  (run->to < run->from ? -1.0 : 1.0);
@@ -1011,6 +1014,16 @@ Vec3 turnAt(const Arrival& one, const Arrival& two, std::array<std::size_t, 2> s
     return turn.length() > kNoTurn ? turn : Vec3{};
 }
 
+namespace {
+
+/// The radius of the circle in the triangle between @p a, @p b and @p c.
+double roundIn(const Vec3& a, const Vec3& b, const Vec3& c) {
+    const double round = a.distanceTo(b) + b.distanceTo(c) + c.distanceTo(a);
+    return round > 0.0 ? (b - a).cross(c - a).length() / round : 0.0;
+}
+
+}  // namespace
+
 Corner mitreOf(const Arrival& one, const Arrival& two, double reach,
                const math::ModelTolerance& tolerance) {
     Corner corner;
@@ -1090,40 +1103,38 @@ Corner mitreOf(const Arrival& one, const Arrival& two, double reach,
     }
     const std::size_t deep = run[1] > run[0] ? 1 : 0;
     const std::size_t high = 1 - deep;
-    const std::size_t bottom = add(corner, met[deep].at);
-    corner.ends[deep].at[other[deep]] = bottom;
-    // What is between them otherwise would be thinner than can be told.
+    const double off = met[0].at.distanceTo(met[1].at);
+    const topo::Face& face = faceOf(*of[high], other[high]);
+    // Both to one place, half as far from each.
+    const auto atOnePlace = [&](double wide) {
+        Stretch along = met[deep].run;
+        if (off > tolerance.linear) along.to = 0.5 * (met[0].run.to + met[1].run.to);
+        const std::size_t bottom = add(corner, along.end(), wide);
+        const std::size_t edge = add(corner, Corner::Run{along, 0, bottom, nullptr, {}});
+        const std::size_t seam = add(corner, Corner::Run{{}, *top, bottom, nullptr, {0, 1, {}}});
+        for (const std::size_t e : {0u, 1u}) {
+            corner.ends[e].at[other[e]] = bottom;
+            corner.ends[e].out[other[e]] = {{edge, true}};
+            across(e, {{seam, true}});
+        }
+        return corner;
+    };
+    // What is between them otherwise would be thinner than can be told, or past the end of a
+    // B-spline.
     const auto isOn = [&](std::size_t e, const Vec3& p) {
         const geo::Surface& surface = *of[e]->band->surface;
         const Vec2 uv = surface.invert(p);
         return surface.evaluate(uv.x, uv.y).distanceTo(p) <= tolerance.linear;
     };
-    const double off = met[0].at.distanceTo(met[1].at);
-    const bool isSpline =
-        faceOf(*of[high], other[high]).exactSurface->kind() == geo::SurfaceKind::Nurbs;
     if (off <= kLeastFace * tolerance.linear ||
-        (isSpline && off <= kLeastTouching * tolerance.linear && isOn(0, met[1].at) &&
-         isOn(1, met[0].at))) {
-        corner.places[bottom].tolerance = off;
-        corner.ends[high].at[other[high]] = bottom;
-        Stretch along = met[deep].run;
-        if (off > tolerance.linear) {  // halfway between them, half as far from each
-            along.to = 0.5 * (met[0].run.to + met[1].run.to);
-            corner.places[bottom].at = along.end();
-        }
-        const std::size_t edge = add(corner, Corner::Run{along, 0, bottom, nullptr, {}});
-        const std::size_t seam = add(corner, Corner::Run{{}, *top, bottom, nullptr, {0, 1, {}}});
-        for (const std::size_t e : {0u, 1u}) {
-            corner.ends[e].out[other[e]] = {{edge, true}};
-            across(e, {{seam, true}});
-        }
-        return corner;
+        (face.exactSurface->kind() == geo::SurfaceKind::Nurbs &&
+         off <= kLeastTouching * tolerance.linear && isOn(0, met[1].at) && isOn(1, met[0].at))) {
+        return atOnePlace(off);
     }
 
     // The one that comes higher ends at the deeper one, in the line it touches its face in or in
     // that carried on past the edge.
     const Line& line = of[high]->band->touches[other[high]];
-    const topo::Face& face = faceOf(*of[high], other[high]);
     if (line.curve == nullptr) {
         return failed(corner, high, "it comes to a point where it meets another blend");
     }
@@ -1137,15 +1148,59 @@ Corner mitreOf(const Arrival& one, const Arrival& two, double reach,
             nearest = &p;
         }
     }
+    const Stretch below{met[deep].run.curve, met[high].run.to, met[deep].run.to,
+                        met[deep].run.tolerance};
+    // How far the edge between the two is from the deeper one.
+    const auto missOf = [&](const Stretch& along) {
+        const geo::Surface& surface = *of[deep]->band->surface;
+        double most = 0.0;
+        for (int k = 0; k <= kStepsShort; ++k) {
+            const Vec3 p = along.curve->evaluate(along.from + (along.to - along.from) * k /
+                                                                  static_cast<double>(kStepsShort));
+            const Vec2 uv = surface.invert(p);
+            most = std::max(most, surface.evaluate(uv.x, uv.y).distanceTo(p));
+        }
+        return most;
+    };
+    // Where the part goes round the corner, what is between them past the edge is a face there.
+    // That may be too thin for one where they are farther apart, too: then the deeper one goes on
+    // down the edge itself, which is as wide there as that is.
+    const bool before = nearest != nullptr && (nearest->t > met[high].onLine) == of[high]->atStart;
+    const bool isThin =
+        nearest != nullptr && !before &&
+        roundIn(nearest->point, met[high].at, met[deep].at) <= kLeastRound * tolerance.linear;
+    if (isThin) {
+        const double most = 2.0 * kLeastFace * tolerance.linear;
+        const double miss = missOf(below);
+        const double wide = std::max(miss, nearest->point.distanceTo(met[high].at));
+        if (wide <= most) {
+            if (off <= most) return atOnePlace(wide + 0.5 * off);
+            const std::size_t side = add(corner, met[high].at, wide);
+            const std::size_t bottom = add(corner, met[deep].at);
+            const std::size_t edge = add(corner, Corner::Run{met[high].run, 0, side, nullptr, {}});
+            Stretch along = below;
+            along.tolerance = std::max(along.tolerance, miss);
+            const std::size_t on = add(corner, Corner::Run{along, side, bottom, nullptr, {}});
+            const std::size_t seam = add(corner, Corner::Run{{}, *top, side, nullptr, {0, 1, {}}});
+            corner.ends[high].at[other[high]] = side;
+            corner.ends[deep].at[other[deep]] = bottom;
+            corner.ends[high].out[other[high]] = {{edge, true}};
+            corner.ends[deep].out[other[deep]] = {{edge, true}, {on, true}};
+            across(high, {{seam, true}});
+            across(deep, {{seam, true}, {on, true}});
+            return corner;
+        }
+    }
     if (nearest == nullptr) {
         return failed(corner, high,
                       "it does not come to the blend of the edge " +
                           nameOf(*of[deep]->along->edge) + " on " + nameOf(face),
                       true);
     }
+    const std::size_t bottom = add(corner, met[deep].at);
+    corner.ends[deep].at[other[deep]] = bottom;
     const std::size_t end = add(corner, nearest->point, nearest->tolerance);
     const std::size_t seam = add(corner, Corner::Run{{}, *top, end, nullptr, {0, 1, {}}});
-    const bool before = (nearest->t > met[high].onLine) == of[high]->atStart;
     const std::size_t cut =
         add(corner, Corner::Run{{}, end, bottom, before ? &face : nullptr, {deep, deep, &face}});
     across(deep, {{seam, true}, {cut, true}});
@@ -1158,8 +1213,7 @@ Corner mitreOf(const Arrival& one, const Arrival& two, double reach,
         across(high, {{seam, true}});
         return corner;
     }
-    // The part goes round the corner: what the deeper one leaves past the edge is a face there.
-    if (nearest->point.distanceTo(met[high].at) <= kLeastFace * tolerance.linear) {
+    if (isThin) {
         return failed(corner, high,
                       "it is so nearly of one size with the blend of the edge " +
                           nameOf(*of[deep]->along->edge) +
@@ -1168,12 +1222,7 @@ Corner mitreOf(const Arrival& one, const Arrival& two, double reach,
     }
     const std::size_t side = add(corner, met[high].at);
     const std::size_t edge = add(corner, Corner::Run{met[high].run, 0, side, nullptr, {}});
-    const std::size_t on = add(corner, Corner::Run{{met[deep].run.curve, met[high].run.to,
-                                                    met[deep].run.to, met[deep].run.tolerance},
-                                                   side,
-                                                   bottom,
-                                                   nullptr,
-                                                   {}});
+    const std::size_t on = add(corner, Corner::Run{below, side, bottom, nullptr, {}});
     const std::size_t past =
         add(corner,
             Corner::Run{{line.curve, nearest->t, met[high].onLine, 0.0}, end, side, nullptr, {}});
@@ -1356,7 +1405,8 @@ void findCrossings(Corner& corner, const std::vector<Arrival>& ends, double reac
         };
         int found = 0;
         for (const geo::intersect::Branch& branch : crossed.branches) {
-            const auto along = between(branch, start, stop, tolerance, isOnBoth);
+            const auto along = between(branch, corner.places[run.from], corner.places[run.to],
+                                       tolerance, isOnBoth);
             if (!along) continue;
             const geo::Curve3& curve = *branch.curve;
             const double period = curve.periodic() ? curve.range().max - curve.range().min : 0.0;

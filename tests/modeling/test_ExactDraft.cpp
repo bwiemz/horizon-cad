@@ -124,6 +124,53 @@ TEST(ExactDraftTest, FarFromTheOrigin) {
     EXPECT_NEAR(volumeAt(part, far + Vec3(5, 5, 5)), volumeAt(near, {5, 5, 5}), 1e-4);
 }
 
+TEST(ExactDraftTest, WhereTwoFacesOnlyTouch) {
+    // A rod of 2 less a ring, whose top circle is in the plane of the rod's top: two pieces, each
+    // with a corner where its top and its hollow face touch. Where they do so is told by both.
+    const double height = 3.0;
+    const double tube = 2.0;
+    const double ring = 4.0;
+    const double off = 3.0;
+    const SolidPtr rod = hz::boolean_cases::pin({0, 0, 0}, 2, height);
+    const SolidPtr round = hz::boolean_cases::renamed(
+        hz::model::exact::makeTorus(hz::boolean_cases::frameAt({0, off, 1}), ring, tube), "ring");
+    const BooleanResult pieces =
+        hz::model::exact::combine(*rod, *round, hz::model::BooleanType::Subtract);
+    ASSERT_EQ(pieces.bodies.size(), 2U) << pieces.reason;
+    // What two circles, @p d from one another, have in common.
+    const auto common = [](double a, double b, double d) {
+        if (d >= a + b) return 0.0;
+        if (d <= std::abs(a - b)) return kPi * std::min(a, b) * std::min(a, b);
+        const double x = (d * d + a * a - b * b) / (2 * d);
+        const auto part = [](double radius, double to) {
+            return radius * radius * std::acos(to / radius) -
+                   to * std::sqrt(radius * radius - to * to);
+        };
+        return part(a, x) + part(b, d - x);
+    };
+    for (const double rate : {0.01, -0.01, 0.05, 0.1}) {
+        for (const auto& piece : pieces.bodies) {
+            const bool isOuter = measure(*piece).volume < 1;
+            SCOPED_TRACE(std::to_string(rate) + (isOuter ? ", beyond the ring" : ", within it"));
+            const auto level = [&](double z) {
+                const double wide = std::sqrt(std::max(0.0, tube * tube - (z - 1) * (z - 1)));
+                const double radius = 2 + rate * (z - 1);
+                return isOuter ? kPi * radius * radius - common(radius, ring + wide, off)
+                               : common(radius, ring - wide, off);
+            };
+            // Even at the top, where the ring's circle is as steep as a root.
+            double volume = 0.0;
+            constexpr int kSlices = 200000;
+            for (int i = 0; i < kSlices; ++i) {
+                const double u = (i + 0.5) / kSlices;
+                volume += level(height * (1 - u * u)) * 2 * u * height / kSlices;
+            }
+            const AskedDraft asked{{0, 0, 1}, {0, 0, 1}, rate};
+            EXPECT_NEAR(expectDraft(asked.of(*piece), *piece, asked, 1), volume, 1e-6);
+        }
+    }
+}
+
 TEST(ExactDraftTest, OfAnySize) {
     const auto volumeOf = [](double size) {
         const SolidPtr part = roundedRodOf(size);
