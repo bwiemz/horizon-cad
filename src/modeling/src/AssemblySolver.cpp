@@ -66,12 +66,17 @@ Role roleOf(MateFrameKind kind) {
 /// The equations one mate makes of its two placed frames (Phase 160): the
 /// rows it always holds at zero, and, for a Distance or an Angle mate, the
 /// value it measures, which is held at its value, or kept between its
-/// limits. Nullopt for kinds the mate does not relate (a Concentric of two
-/// planes).
+/// limits.
+///
+/// Plain values and no optional, here and in the solve below, which does not even pass one on:
+/// clang-tidy's check of optionals tries out every way through a function that mentions one, and
+/// in one as long now and then does not end.
 struct Equations {
     std::vector<double> rows;
-    int rank = 0;                   ///< the degrees of freedom the rows take
-    std::optional<double> measure;  ///< Distance and Angle
+    int rank = 0;         ///< the degrees of freedom the rows take
+    bool related = true;  ///< false for kinds the mate does not relate (a Concentric of two planes)
+    bool measures = false;  ///< Distance and Angle
+    double measure = 0.0;   ///< the value, where it measures one
 };
 
 void push(std::vector<double>& rows, const Vec3& v) {
@@ -80,8 +85,7 @@ void push(std::vector<double>& rows, const Vec3& v) {
     rows.push_back(v.z);
 }
 
-std::optional<Equations> equationsFor(const SolverMate& mate, const MateFrame& first,
-                                      const MateFrame& second) {
+Equations equationsFor(const SolverMate& mate, const MateFrame& first, const MateFrame& second) {
     Role ra = roleOf(first.kind);
     Role rb = roleOf(second.kind);
     // One order for each pair: plane, circle, axis, point. The frames are
@@ -110,6 +114,12 @@ std::optional<Equations> equationsFor(const SolverMate& mate, const MateFrame& f
     const Vec3 perp = d - a->direction * d.dot(a->direction);  // off a's axis
     const bool directed = rb != Role::Point;                   // both have a direction
     Equations eq;
+    const auto measured = [&eq](double value) {
+        eq.measures = true;
+        eq.measure = value;
+    };
+    Equations unrelated;
+    unrelated.related = false;
     const auto is = [&](Role x, Role y) { return ra == x && rb == y; };
     const bool planeLike = is(Role::Plane, Role::Plane) || is(Role::Plane, Role::Circle);
     const bool axial =
@@ -147,7 +157,7 @@ std::optional<Equations> equationsFor(const SolverMate& mate, const MateFrame& f
                 push(eq.rows, perp);
                 eq.rank = 2;
             } else {
-                return std::nullopt;
+                return unrelated;
             }
             return eq;
         case MateType::Concentric:
@@ -162,45 +172,45 @@ std::optional<Equations> equationsFor(const SolverMate& mate, const MateFrame& f
                 push(eq.rows, d);
                 eq.rank = 3;
             } else {
-                return std::nullopt;
+                return unrelated;
             }
             return eq;
         case MateType::Distance:
             if (planeLike) {
                 push(eq.rows, cross);
                 eq.rank = 2;
-                eq.measure = d.dot(a->direction);      // offset along the first's normal
+                measured(d.dot(a->direction));         // offset along the first's normal
             } else if (is(Role::Plane, Role::Axis)) {  // the axis parallel to the plane
                 eq.rows.push_back(a->direction.dot(b->direction));
                 eq.rank = 1;
-                eq.measure = d.dot(a->direction);
+                measured(d.dot(a->direction));
             } else if (is(Role::Plane, Role::Point)) {
-                eq.measure = d.dot(a->direction);
+                measured(d.dot(a->direction));
             } else if (axial) {  // parallel axes, apart
                 push(eq.rows, cross);
                 eq.rank = 2;
-                eq.measure = perp.length();
+                measured(perp.length());
             } else if (is(Role::Axis, Role::Point) || is(Role::Circle, Role::Point)) {
-                eq.measure = perp.length();
+                measured(perp.length());
             } else if (is(Role::Point, Role::Point)) {
-                eq.measure = d.length();
+                measured(d.length());
             } else {
-                return std::nullopt;
+                return unrelated;
             }
             return eq;
         case MateType::Angle:
-            if (!directed) return std::nullopt;
+            if (!directed) return unrelated;
             // Measured with atan2: steady at 0 and 180 degrees, where the
             // cosine's slope is none.
-            eq.measure = std::atan2(cross.length(), a->direction.dot(b->direction));
+            measured(std::atan2(cross.length(), a->direction.dot(b->direction)));
             return eq;
         case MateType::Parallel:
-            if (!directed) return std::nullopt;
+            if (!directed) return unrelated;
             push(eq.rows, cross);
             eq.rank = 2;
             return eq;
         case MateType::Perpendicular:
-            if (!directed) return std::nullopt;
+            if (!directed) return unrelated;
             eq.rows.push_back(a->direction.dot(b->direction));
             eq.rank = 1;
             return eq;
@@ -216,24 +226,29 @@ std::optional<Equations> equationsFor(const SolverMate& mate, const MateFrame& f
                 eq.rows.push_back(std::abs(d.dot(a->direction)) - b->radius);  // Phase 160
                 eq.rank = 1;
             } else {
-                return std::nullopt;
+                return unrelated;
             }
             return eq;
         case MateType::Fixed:
             return eq;  // Handled by grounding, no equations.
     }
-    return std::nullopt;
+    return unrelated;
 }
 
-/// Mate @p mate's residual rows at its placed frames, with its measure held
-/// at @p target when it has one (a limit mate between its limits holds none).
+/// The value each mate's measure is held at: none for a limit mate between its limits, and for one
+/// that measures nothing.
+using Targets = std::vector<std::optional<double>>;
+
+/// Mate @p mate's residual rows at its placed frames, with its measure held at its target in
+/// @p targets, where it is the one at @p index.
 void mateResiduals(const SolverMate& mate, const MateFrame& a, const MateFrame& b,
-                   const std::optional<double>& target, std::vector<double>& out, int* rank) {
+                   const Targets& targets, size_t index, std::vector<double>& out, int* rank) {
+    const std::optional<double>& target = targets[index];
     const auto eq = equationsFor(mate, a, b);
-    if (!eq) return;  // refused before the solve
-    out.insert(out.end(), eq->rows.begin(), eq->rows.end());
-    int taken = eq->rank;
-    if (eq->measure && target) {
+    if (!eq.related) return;  // refused before the solve
+    out.insert(out.end(), eq.rows.begin(), eq.rows.end());
+    int taken = eq.rank;
+    if (eq.measures && target) {
         // An angle held at 0 or 180 degrees is the directions the same way,
         // or opposite: two freedoms, not one, and the angle's slope there is
         // none. Their difference (0) or sum (180) is held at nothing: a
@@ -247,25 +262,22 @@ void mateResiduals(const SolverMate& mate, const MateFrame& a, const MateFrame& 
             out.insert(out.end(), {apart.x, apart.y, apart.z});
             taken += 2;
         } else {
-            out.push_back(*eq->measure - *target);
+            out.push_back(eq.measure - *target);
             ++taken;
         }
     }
     if (rank != nullptr) *rank = taken;
 }
 
-// The solve below asks these of its mates, and handles no optional itself: clang-tidy's check of
-// those tries out every way through a function, and in one as long now and then does not end.
-
 /// Whether @p mate's type makes equations of the two kinds it relates.
 bool relates(const SolverMate& mate) {
-    return equationsFor(mate, mate.frameA, mate.frameB).has_value();
+    return equationsFor(mate, mate.frameA, mate.frameB).related;
 }
 
 /// The value each of @p mates holds from the start: a measuring one's own, or none for one with
 /// limits, until the solve finds it past one (holdAtItsLimit).
-std::vector<std::optional<double>> targetsOf(const std::vector<SolverMate>& mates) {
-    std::vector<std::optional<double>> targets(mates.size());
+Targets targetsOf(const std::vector<SolverMate>& mates) {
+    Targets targets(mates.size());
     for (size_t i = 0; i < mates.size(); ++i) {
         const bool measures =
             mates[i].type == MateType::Distance || mates[i].type == MateType::Angle;
@@ -274,14 +286,16 @@ std::vector<std::optional<double>> targetsOf(const std::vector<SolverMate>& mate
     return targets;
 }
 
-/// Holds @p mate at a limit of its that it is past at its placed frames: @p target is that limit
-/// from then on. False where it is past none, or held at one already.
+/// Holds @p mate, the one at @p index, at a limit of its that it is past at its placed frames: that
+/// limit is its target in @p targets from then on. False where it is past none, or held at one
+/// already.
 bool holdAtItsLimit(const SolverMate& mate, const MateFrame& a, const MateFrame& b,
-                    std::optional<double>& target) {
+                    Targets& targets, size_t index) {
+    std::optional<double>& target = targets[index];
     if (!mate.limited() || target) return false;
     const auto eq = equationsFor(mate, a, b);
-    if (!eq || !eq->measure) return false;
-    const double at = *eq->measure;
+    if (!eq.related || !eq.measures) return false;
+    const double at = eq.measure;
     const auto past = [](double value, double bound) {
         return 1e-9 * (1.0 + std::abs(bound)) < value - bound;
     };
@@ -431,7 +445,7 @@ AssemblySolveResult AssemblySolver::solve(const std::vector<SolverComponent>& co
             return result;
         }
     }
-    std::vector<std::optional<double>> targets = targetsOf(activeMates);
+    Targets targets = targetsOf(activeMates);
 
     if (activeMates.empty()) {
         result.status = AssemblySolveStatus::NoMates;
@@ -500,7 +514,7 @@ AssemblySolveResult AssemblySolver::solve(const std::vector<SolverComponent>& co
 
             const size_t before = values.size();
             int rank = 0;
-            mateResiduals(mate, a, b, targets[mi], values, &rank);
+            mateResiduals(mate, a, b, targets, mi, values, &rank);
             if (recordBlocks) {
                 blocks.push_back({mi, static_cast<int>(values.size() - before), rank});
             }
@@ -539,7 +553,7 @@ AssemblySolveResult AssemblySolver::solve(const std::vector<SolverComponent>& co
         const auto& mate = activeMates[mi];
         MateFrame a = mate.frameA.transformed(placedAt(componentIndex.at(mate.componentA), xv));
         MateFrame b = mate.frameB.transformed(placedAt(componentIndex.at(mate.componentB), xv));
-        mateResiduals(mate, a, b, targets[mi], out, nullptr);
+        mateResiduals(mate, a, b, targets, mi, out, nullptr);
     };
 
     // --- Newton-Raphson with LM damping (block-sparse) ---------------------
@@ -645,7 +659,7 @@ AssemblySolveResult AssemblySolver::solve(const std::vector<SolverComponent>& co
                 mate.frameA.transformed(placedAt(componentIndex.at(mate.componentA), x));
             const MateFrame b =
                 mate.frameB.transformed(placedAt(componentIndex.at(mate.componentB), x));
-            if (holdAtItsLimit(mate, a, b, targets[mi])) pinned = true;
+            if (holdAtItsLimit(mate, a, b, targets, mi)) pinned = true;
         }
         limitsHeld = limitsHeld || pinned;
         if (!pinned) break;
