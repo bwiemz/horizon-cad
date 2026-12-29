@@ -205,8 +205,9 @@ TEST(PartPicksTest, AnEllipsesLengthIsItsIntegral) {
             EXPECT_FALSE(pick.isStraight);
         }
     }
-    // Half-axes 3 and 3 sqrt 2: 4 a E(1/2).
-    EXPECT_NEAR(length, 4.0 * 3.0 * std::sqrt(2.0) * std::comp_ellint_2(slope), 1e-8);
+    // Half-axes 3 and 3 sqrt 2: 4 a E, the elliptic integral for a half (not in every std).
+    constexpr double kOfHalf = 1.3506438810476755;
+    EXPECT_NEAR(length, 4.0 * 3.0 * std::sqrt(2.0) * kOfHalf, 1e-8);
 }
 
 // A rolled fillet along a straight edge is a cylinder of its radius, by its own name.
