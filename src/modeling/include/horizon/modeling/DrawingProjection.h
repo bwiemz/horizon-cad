@@ -1,11 +1,17 @@
 #pragma once
 
+#include <cstddef>
+#include <memory>
 #include <utility>
 #include <vector>
 
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/topology/TopologyID.h"
+
+namespace hz::geo {
+class Curve3;
+}  // namespace hz::geo
 
 namespace hz::topo {
 class Solid;
@@ -41,6 +47,16 @@ struct ProjectedEdge {
     topo::TopologyID sourceEdge;  ///< TopologyID of the originating model edge.
     Visibility visibility = Visibility::Visible;
     Kind kind = Kind::Edge;
+
+    /// Where it bends (exact::drawn): a circle, an ellipse or a B-spline in the view's coordinates,
+    /// z = 0, that is at @c a at @c t0 and at @c b at @c t1, t0 < t1. A whole circle has them at
+    /// one point. Null for a straight one.
+    std::shared_ptr<const geo::Curve3> curve;
+    double t0 = 0.0, t1 = 0.0;
+    std::size_t body = 0;  ///< whose it is, by its place among those the view was made of
+    /// Whether another line of the view lies over all of it, so that it is not drawn.
+    bool covered = false;
+    bool onCut = false;  ///< whether it is of the outline of what a section cuts
 };
 
 /// Canonical orthographic views.

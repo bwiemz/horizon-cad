@@ -322,11 +322,13 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 ### Task 10: Hidden lines and sections
 
-- [ ] Failing tests: parts whose hidden stretches are known by formula; 500 random parts against a fine picture of the same view.
-- [ ] An edge changes from seen to hidden only where it passes behind an outline or another edge, or goes through a face. Divide it there, and test each stretch once with a line of sight to the exact faces.
-- [ ] A section is the part cut by an exact Boolean at the plane, its outline the new face's loops, its hatching clipped to them.
-- [ ] Budgets: the plate's three views in 75 ms at any scale. Today, with the cut, they take 185 ms at 1:1 and 965 ms at 10:1.
-- [ ] Commit: `feat(modeling): exact hidden lines and sections`.
+**Files:** new: `exactview/Hidden.{h,cpp}`, `exactview/Close.{h,cpp}` and `ExactDrawing.{h,cpp}` in `modeling`. The old projection goes in Task 11, with its last reader.
+
+- [x] Failing tests: parts whose hidden stretches are known by formula; 500 random parts against a fine picture of the same view.
+- [x] An edge changes from seen to hidden only where it passes behind an outline or another edge, or goes through a face. Divide it there, and test each stretch once with a line of sight to the exact faces.
+- [x] A section is the part cut by an exact Boolean at the plane, its outline the new face's loops, its hatching clipped to them.
+- [x] Budgets: the plate's three views in 75 ms at any scale. With the cut, they took 185 ms at 1:1 and 965 ms at 10:1. They take 30 ms now, and a section of it 13 to 20 ms.
+- [x] Commit: `feat(modeling): exact hidden lines and sections`.
 
 ### Task 11: Sheets
 
@@ -447,3 +449,6 @@ The first four change what a user sees, or what an old file means. The owner agr
 
     *The check of the blends,* too, was wrong of one kind of face, and not the kernel: where a bevel goes over to the next wall at a corner at which both of its walls change, it was held against one new wall, and not both.
 15. **What counts as an outline** (Task 9). A face may be seen edge on along a stretch, and beyond that look away: nothing changes there for the viewer, so it has no outline there. Only a line with the face in view on one side is one. An outline that runs along an edge is that edge, and one along the line that cuts a round face open is one, though a B-spline has it at both its ends. A span no wider than a hair, as where the box round a face ends just past a knot, has no say in where a surface turns: it had added false outlines to rods along splines and to those cut at a slant.
+16. **Lines over one another** (Task 10). A drawing puts one line where several lie: the nearest that is seen, and the others are marked, not left out, so that a dimension on one of them still finds it. Along a round part's axis all of its rims and cuts lie on one circle, and many of these are fitted curves that run along it to a fraction of the tolerance. Whether such a pair crosses or runs together cannot be told from the curves alone, and one section in thirty of parts on a grid was refused for it. Where the two are that close, every place is now taken where they come within a few tolerances of each other. A place too many costs a line of sight and changes nothing. In 5,342 views of such parts none is refused.
+17. **What a section cuts** (Task 10). It cuts a body where that goes on both before the plane and behind it. A face that lies in the plane is not cut, though the Boolean may join it to what is: a step in the part level with the cut keeps its own outline and is not hatched. Hidden lines are left out of a section, as drawings do. Where the Boolean refuses a cut, the section says so and has no lines. That happened in one of 607 sections through the faces, axes and corners of parts on a grid.
+18. **What the pictures showed** (Task 10). 4,210 random parts were held against meshes of the same view, up to 400 times finer where the two did not agree. A line of sight taken where an edge starts just as its own face turns away had called it hidden, and another sheet of the same face had been taken for the edge's own. Both are kept as tests. What disagreed after that was the picture: something lies in front by less than a mesh can tell, or touches the line, which an exact line of sight confirms.

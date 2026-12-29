@@ -57,6 +57,7 @@ add_executable(hz_modeling_tests
     test_ExactBlend.cpp
     test_ExactBlendBench.cpp
     test_ExactSweptBench.cpp
+    test_ExactDrawingBench.cpp
     test_ExactBlendChain.cpp
     test_ExactBlendChanging.cpp
     test_ExactBlendCorner.cpp
@@ -66,6 +67,7 @@ add_executable(hz_modeling_tests
     test_ExactBlendRobust.cpp
     test_ExactBlendRoll.cpp
     test_ExactChamfer.cpp
+    test_ExactDrawing.cpp
     test_ExactFillet.cpp
     test_ExactLoft.cpp
     test_SweepPath.cpp
@@ -80,6 +82,7 @@ add_executable(hz_modeling_tests
     test_DrawingProjection.cpp
     test_ExactViewCurves.cpp
     test_ExactViewFlat.cpp
+    test_ExactViewHidden.cpp
     test_SectionView.cpp
     test_DrawingView.cpp
     test_DrawingDimension.cpp
