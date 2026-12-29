@@ -312,12 +312,13 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 ### Task 9: A part's edges in a view
 
-**Files:** `DrawingProjection.{h,cpp}`, a new `Outline.{h,cpp}`.
+**Files:** new: `Outline.{h,cpp}`, `OutlineSpline.cpp` and `OutlineFit.{h,cpp}` in `geometry/surfaces`, `exactview/Flat.{h,cpp}` and `exactview/Curves.{h,cpp}` in `modeling`. `DrawingProjection` takes them up in Task 10.
 
-- [ ] Failing tests: each kind of edge and of outline against its formula; a view of the plate has 12 lines, 80 circles and their outlines, and not 3,128 pieces.
-- [ ] A projected edge is one curve: a line, an arc, an ellipse's arc or a B-spline. All of them project exactly.
-- [ ] *Outlines,* where a round face turns away: closed forms for cylinders, cones, balls and rings, and a traced curve for B-splines, fitted like any other.
-- [ ] Commit: `feat(modeling): exact edges and outlines in a view`.
+- [x] Failing tests: each kind of edge and of outline against its formula; a view of the plate has 12 lines, 80 circles and their outlines, and not 3,128 pieces.
+- [x] A projected edge is one curve: a line, an arc, an ellipse's arc or a B-spline. All of them project exactly.
+- [x] *Outlines,* where a round face turns away: closed forms for cylinders, cones, balls and rings, and a traced curve for B-splines, fitted like any other.
+- [x] What is beside each curve, which Task 10 asks for, is checked by a line of sight just beside it: 120 random parts, and every sweep and loft of the catalogue from three sides.
+- [x] Commit: `feat(modeling): exact edges and outlines in a view`.
 
 ### Task 10: Hidden lines and sections
 
@@ -445,3 +446,4 @@ The first four change what a user sees, or what an old file means. The owner agr
 14. **The volume of a face a millionth of its part across,** which the gate's random parts found. Where a rounded edge is all but flat, its rounding is so thin that the points of its surface, true to a unit in their last place, leave its area uncertain in the tenth digit. Each line across it was cut finer and finer for the twelfth, until the face had spent all it may, and the part had no volume. A line is now taken as far as that rounding allows. What is left is said in the estimate, as it was: 4,700 other volumes are as they were to 4e-15, and take 40% less time.
 
     *The check of the blends,* too, was wrong of one kind of face, and not the kernel: where a bevel goes over to the next wall at a corner at which both of its walls change, it was held against one new wall, and not both.
+15. **What counts as an outline** (Task 9). A face may be seen edge on along a stretch, and beyond that look away: nothing changes there for the viewer, so it has no outline there. Only a line with the face in view on one side is one. An outline that runs along an edge is that edge, and one along the line that cuts a round face open is one, though a B-spline has it at both its ends. A span no wider than a hair, as where the box round a face ends just past a knot, has no say in where a surface turns: it had added false outlines to rods along splines and to those cut at a slant.

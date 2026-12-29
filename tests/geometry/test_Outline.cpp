@@ -390,6 +390,45 @@ TEST(Outline, ABSplineOfATypedSurfaceHasThatSurfaces) {
     }
 }
 
+TEST(Outline, ABoxThatEndsAHairBesideAKnotAddsNone) {
+    // As the box round a face is, taken from the courses of its edges: a span as wide as a hair,
+    // which leans to the viewer as the rest of the surface there does.
+    const Frame frame = Frame::fromAxis({5, -3, 1}, unit({1, 2, 3}));
+    const Cylinder typed(frame, 30.0);
+    for (const bool turned : {false, true}) {
+        const auto spline = typed.toNurbs(0.0, 2.0 * kPi, 0.0, 200.0);
+        UvBox all = whole(*spline);
+        for (const double hair : {4e-10, -4e-10, 1e-8, -1e-8, 1e-7, -1e-7, 1e-6, -1e-6}) {
+            for (const double at : {0.0, 0.5 * kPi, kPi, 2.0 * kPi}) {
+                UvBox box = all;
+                // From a hair before or past a knot, or to there.
+                (turned ? box.u.min : box.u.max) = at + hair;
+                if (!(box.u.max > box.u.min) || box.u.min < all.u.min || box.u.max > all.u.max) {
+                    continue;
+                }
+                if (box.u.max - box.u.min < 0.1) continue;
+                for (int k = 0; k < 8; ++k) {
+                    const double angle = 0.3 + 0.77 * k;
+                    const Vec3 w = frame.x * std::cos(angle) + frame.y * std::sin(angle);
+                    const Outlines found = outlinesOf(*spline, box, w, within(2e-5));
+                    // Where it turns away, square to the way, if that is in the box.
+                    int in = 0;
+                    for (int h = -4; h <= 4; ++h) {
+                        const double u = angle + (h + 0.5) * kPi;
+                        if (u > box.u.min && u < box.u.max) ++in;
+                    }
+                    EXPECT_EQ(static_cast<int>(found.curves.size()), in)
+                        << hair << " beside " << at << ", way " << k;
+                    for (const auto& curve : found.curves) {
+                        const Vec2 uv = curve.at(*spline, 0.3 * curve.t0 + 0.7 * curve.t1);
+                        EXPECT_LE(std::abs(facing(*spline, uv, w)), 1e-6);
+                    }
+                }
+            }
+        }
+    }
+}
+
 TEST(Outline, NextToAlongTheirAxesNothingIsLostOrMadeUp) {
     std::mt19937 rng(11);
     const Frame frame = Frame::fromAxis({5, -3, 1}, unit({1, 2, 3}));

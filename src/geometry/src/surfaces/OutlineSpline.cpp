@@ -38,9 +38,13 @@ using math::Vec3;
 
 /// A coefficient this fraction of the largest that g could have is 0, but for rounding.
 constexpr double kNoise = 1e-13;
+/// A whole span is seen edge on where it covers a strip narrower than the tolerance and leans to
+/// the viewer by less than this besides.
+constexpr double kLevel = 0.02;
+/// A box that is all of a closed surface's range but for this part of it goes round it.
+constexpr double kWhole = 1e-8;
 /// A part of a span that covers a strip narrower than this fraction of the tolerance has no outline
-/// of its own, and one that goes through it is seen on the strip, whichever way it goes there. (A
-/// whole span that covers one narrower than the tolerance is seen edge on.)
+/// of its own, and one that goes through it is seen on the strip, whichever way it goes there.
 constexpr double kSliver = 1e-3;
 /// Where a part is halved: off its middle, where an outline of a surface that is the same on both
 /// sides of it would run along the cut.
@@ -320,6 +324,7 @@ public:
                 patches_.push_back(patchOf(net, us[i], us[i + 1], vs[j], vs[j + 1]));
             }
         }
+        leaveOutHairs();
     }
 
     bool edgeOn() const {
@@ -359,6 +364,34 @@ public:
     bool gaveUp = false;
 
 private:
+    /// Leaves out the spans that are as narrow as a hair all along, as one between a knot and the
+    /// end of a box that rounding put beside it: an outline comes out of it where it went in, as
+    /// near as can be told, and which way so little of a surface faces says nothing.
+    void leaveOutHairs() {
+        const std::size_t rows = patches_.size() / columns_;
+        const double hair = kOutlineShare * tolerance_;
+        std::vector<char> row(rows, 0);
+        std::vector<char> column(columns_, 0);
+        for (std::size_t i = 0; i < rows; ++i) {
+            for (std::size_t j = 0; j < columns_; ++j) {
+                const Patch& p = patches_[i * columns_ + j];
+                if (p.wide > hair) row[i] = 1;
+                if (p.tall > hair) column[j] = 1;
+            }
+        }
+        const auto left = std::count(column.begin(), column.end(), 1);
+        if (left == 0 || std::count(row.begin(), row.end(), 1) == 0) return;
+        std::vector<Patch> some;
+        for (std::size_t i = 0; i < rows; ++i) {
+            for (std::size_t j = 0; j < columns_; ++j) {
+                if (row[i] == 0 || column[j] == 0) continue;
+                some.push_back(std::move(patches_[i * columns_ + j]));
+            }
+        }
+        patches_ = std::move(some);
+        columns_ = static_cast<std::size_t>(left);
+    }
+
     static std::vector<double> spansOf(const std::vector<double>& knots, int degree) {
         std::vector<double> ends;
         for (std::size_t k = static_cast<std::size_t>(degree);
@@ -432,7 +465,9 @@ private:
         // From here on it is as large as the area that the span covers.
         for (double& c : out.g.c) c /= times;
         out.zero = kNoise * static_cast<double>(p * q) * out.wide * out.tall;
-        out.edgeOn = !(out.g.largest() > tolerance_ * std::max(out.wide, out.tall));
+        // A narrow one covers little whichever way it faces.
+        out.edgeOn = !(out.g.largest() > tolerance_ * std::max(out.wide, out.tall)) &&
+                     !(out.g.largest() > kLevel * out.wide * out.tall);
         return out;
     }
 
@@ -865,7 +900,7 @@ Outlines outlinesOfSpline(const NurbsSurface& surface, const UvBox& box, const V
         return out;
     }
     const auto whole = [](const Interval& range, const Interval& all, bool closes) {
-        return closes && range.max - range.min >= (all.max - all.min) * (1.0 - 1e-12);
+        return closes && range.max - range.min >= (all.max - all.min) * (1.0 - kWhole);
     };
     finder.find(whole(box.u, surface.uRange(), surface.periodicU()),
                 whole(box.v, surface.vRange(), surface.periodicV()));
