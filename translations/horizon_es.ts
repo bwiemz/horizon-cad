@@ -3784,6 +3784,11 @@ empezar a construir su pieza.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>Between sections</source>
+        <translation type="unfinished">Entre secciones</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Count</source>
         <translation type="unfinished">Número</translation>
     </message>
@@ -6859,6 +6864,21 @@ Ideal (sobre las superficies curvas que aproximan las facetas):
         <location line="-13"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">Secciones, en orden:</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Between sections:</source>
+        <translation type="unfinished">Entre secciones:</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Smooth</source>
+        <translation type="unfinished">Suave</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Straight between sections</source>
+        <translation type="unfinished">Recto entre secciones</translation>
     </message>
     <message>
         <location line="+8"/>

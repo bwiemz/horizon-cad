@@ -1,3 +1,6 @@
+// Format 36 (stage 7, Task 8): a part of format 35 or older with a loft or a sweep has it built
+// exactly on its first build, with what follows it, reads what it kept from after one so, and says
+// where a sweep's path was not read as it is drawn.
 // Format 35 (stage 6, Task 17): a part of format 34 or older with a shell or a draft has them built
 // exactly on its first build, which reads what it kept from after one.
 // Format 34 (stage 6, Task 13): a part of format 33 or older with a fillet or a chamfer has its
@@ -25,6 +28,7 @@
 #include <string>
 #include <vector>
 
+#include "BodyInFacets.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -33,6 +37,7 @@
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/ImportReport.h"
 #include "horizon/fileio/NativeFormat.h"
@@ -242,13 +247,13 @@ TEST(Migration, ASixSidedCylinderIsNowRound) {
     EXPECT_NEAR(volumeOf(*opened.doc->exactSolid()), volume, volume * 1e-9);
 }
 
-TEST(Migration, SavedPartsAreVersion35) {
+TEST(Migration, SavedPartsAreVersion36) {
     Document doc;
     doc.setType(DocumentType::Part);
     doc.featureTree().addFeature(PrimitiveFeature::makeBox(1, 2, 3));
-    EXPECT_EQ(json::parse(NativeFormat::documentToJson(doc, false)).at("version").get<int>(), 35);
+    EXPECT_EQ(json::parse(NativeFormat::documentToJson(doc, false)).at("version").get<int>(), 36);
 
-    // An old part opened and saved again is a format 35 part, its features Stable.
+    // An old part opened and saved again is a format 36 part, its features Stable.
     auto old = PrimitiveFeature::makeBox(1, 2, 3);
     old->setNaming(NamingScheme::FromGeometry);
     Document older;
@@ -256,7 +261,7 @@ TEST(Migration, SavedPartsAreVersion35) {
     older.featureTree().addFeature(std::move(old));
     Opened opened = openText(asFormat(older, 25));
     const json saved = json::parse(NativeFormat::documentToJson(*opened.doc, false));
-    EXPECT_EQ(saved.at("version").get<int>(), 35);
+    EXPECT_EQ(saved.at("version").get<int>(), 36);
     EXPECT_EQ(saved.at("featureTree").at(0).value("naming", 1), 3);
 
     // And an assembly, whose mates a later step checks (Task 12).
@@ -265,7 +270,7 @@ TEST(Migration, SavedPartsAreVersion35) {
     component.name = "base";
     component.partPath = "base.hzpart";
     assembly.addComponent(component);
-    EXPECT_EQ(json::parse(NativeFormat::assemblyToJson(assembly, "")).at("version").get<int>(), 35);
+    EXPECT_EQ(json::parse(NativeFormat::assemblyToJson(assembly, "")).at("version").get<int>(), 36);
 }
 
 // An assembly saved before format 32 still opens.
@@ -288,8 +293,9 @@ TEST(Migration, AnAssemblyOfFormat31StillOpens) {
 
 // The mesh a part file keeps for an assembly to draw it without building it: one of format 32 or
 // older is of a part whose Booleans were done on facets, one of format 33 with a fillet or a
-// chamfer of one blended on them, and one of 33 or 34 with a shell or a draft of one hollowed or
-// drafted on them, not of the exact part this build makes: none of these is read.
+// chamfer of one blended on them, one of 33 or 34 with a shell or a draft of one hollowed or
+// drafted on them, and one of 33 to 35 with a loft or a sweep of one made of them, not of the exact
+// part this build makes: none of these is read.
 TEST(Migration, AStaleCacheIsDropped) {
     Document doc;
     doc.setType(DocumentType::Part);
@@ -297,7 +303,7 @@ TEST(Migration, AStaleCacheIsDropped) {
     ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
     const auto path = tempPath("hz_test_migration_cache.hzpart");
     ASSERT_TRUE(NativeFormat::save(path.string(), doc));
-    ASSERT_NE(NativeFormat::loadPartMesh(path.string()), nullptr) << "format 35's is read";
+    ASSERT_NE(NativeFormat::loadPartMesh(path.string()), nullptr) << "format 36's is read";
 
     json root = json::parse(readText(path));
     ASSERT_TRUE(root.contains("tessellationCache"));
@@ -314,6 +320,11 @@ TEST(Migration, AStaleCacheIsDropped) {
     }
     const std::string rod = doc.featureTree().feature(0)->featureID();
     const std::vector<TopologyID> rim{TopologyID::fromTag(rod + "/edge:side|top")};
+    const std::vector<std::shared_ptr<Sketch>> sections{square(1.0), square(1.0)};
+    sections.back()->setPlane(hz::draft::SketchPlane(Vec3(0, 0, 7), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+    const auto way = lines({{0, 0}, {0, 7}}, false);
+    way->setPlane(hz::draft::SketchPlane(Vec3(0, 0, 0), Vec3(0, -1, 0), Vec3(1, 0, 0)));
+    for (const auto& sketch : {sections.front(), sections.back(), way}) doc.addSketch(sketch);
     struct Case {
         const char* what;
         std::function<std::unique_ptr<Feature>()> feature;
@@ -329,7 +340,9 @@ TEST(Migration, AStaleCacheIsDropped) {
          },
          34},
         {"drafted",
-         [] { return std::make_unique<DraftFeature>(Vec3(0, 0, 1), Vec3(0, 0, 0), 0.05); }, 34}};
+         [] { return std::make_unique<DraftFeature>(Vec3(0, 0, 1), Vec3(0, 0, 0), 0.05); }, 34},
+        {"lofted", [&] { return std::make_unique<LoftFeature>(sections); }, 35},
+        {"swept", [&] { return std::make_unique<SweepFeature>(sections.front(), way); }, 35}};
     for (const Case& c : cases) {
         SCOPED_TRACE(c.what);
         doc.featureTree().addFeature(c.feature());
@@ -337,7 +350,7 @@ TEST(Migration, AStaleCacheIsDropped) {
         ASSERT_TRUE(NativeFormat::save(path.string(), doc));
         json saved = json::parse(readText(path));
         ASSERT_TRUE(saved.contains("tessellationCache"));
-        for (const int version : {33, 34, 35}) {
+        for (const int version : {33, 34, 35, 36}) {
             saved["version"] = version;
             std::ofstream(path, std::ios::binary | std::ios::trunc) << saved.dump();
             EXPECT_EQ(NativeFormat::loadPartMesh(path.string()) != nullptr, version > c.last)
@@ -354,9 +367,9 @@ TEST(Migration, AStaleCacheIsDropped) {
     std::filesystem::remove(path);
 }
 
-// A part of format 35 is not migrated: what it holds is as this build wrote it (a scheme set by
+// A part of format 36 is not migrated: what it holds is as this build wrote it (a scheme set by
 // code or a test stays as it was set).
-TEST(Migration, AFileOfFormat35IsNotMigrated) {
+TEST(Migration, AFileOfFormat36IsNotMigrated) {
     Document doc;
     doc.setType(DocumentType::Part);
     auto cylinder = PrimitiveFeature::makeCylinder(2.0, 5.0);
@@ -372,10 +385,10 @@ TEST(Migration, AFileOfFormat35IsNotMigrated) {
     EXPECT_EQ(opened.doc->featureTree().feature(0)->naming(), NamingScheme::Positional);
     EXPECT_FALSE(opened.doc->featureTree().feature(1)->formerNames());
 
-    // One of the next format is refused, as a build of format 34 refuses this one's.
+    // One of the next format is refused, as a build of format 35 refuses this one's.
     Document newer;
     std::string error;
-    EXPECT_FALSE(NativeFormat::documentFromJson(asFormat(doc, 36), newer, &error));
+    EXPECT_FALSE(NativeFormat::documentFromJson(asFormat(doc, 37), newer, &error));
     EXPECT_NE(error.find("newer version"), std::string::npos) << error;
 }
 
@@ -1208,7 +1221,7 @@ void addRoundedPlate(Document& doc, const std::vector<std::string>& rounded, boo
     doc.featureTree().addFeature(std::move(round));
 }
 
-/// @p doc's part with a loft standing at @p at beside it, which leaves it in facets.
+/// @p doc's part with a loft standing at @p at beside it.
 void addLoft(Document& doc, const Vec3& at) {
     auto low = square(4.0);
     low->setPlane(hz::draft::SketchPlane(at, Vec3(0, 0, 1), Vec3(1, 0, 0)));
@@ -1651,9 +1664,9 @@ TEST(Migration, AFilletCutInFewFlatsIsSaidToBeRoundNow) {
 }
 
 // So was a rod of few sides, once something had left the part in facets: its first Boolean in
-// format 32, its first blend, shell or draft in 33, its first shell or draft in 34. Nothing said
-// that it is round now. A part that was round already, or that is in facets still, is as it was,
-// and is not said to be otherwise.
+// format 32, its first blend, shell or draft in 33, its first shell or draft in 34, and in any of
+// them, as in 35, its first loft or sweep. Nothing said that it is round now. A part that was round
+// already, or that is in facets still, is as it was, and is not said to be otherwise.
 TEST(Migration, ACoarseRodOfAPartThatWasInFacetsIsSaidToBeRoundNow) {
     const auto rod = [](Document& doc) {
         doc.setType(DocumentType::Part);
@@ -1709,19 +1722,34 @@ TEST(Migration, ACoarseRodOfAPartThatWasInFacetsIsSaidToBeRoundNow) {
     for (const int version : {31, 32, 33, 34}) EXPECT_EQ(said(drafted, version), flats) << version;
     EXPECT_EQ(said(drafted, 35), none);
 
-    // A loft leaves the part in facets still, whatever is done to it before or after.
-    addLoft(drafted, Vec3(80, 0, 0));
+    // An import with no exact form leaves the part in facets still, whatever is done to it before
+    // or after.
+    drafted.featureTree().addFeature(hz::in_facets::imported(Vec3(80, 0, 0)));
     ASSERT_TRUE(drafted.rebuildModel()) << drafted.lastBuildMessage();
     EXPECT_EQ(drafted.exactSolid(), nullptr);
-    for (const int version : {31, 32, 33, 34}) EXPECT_EQ(said(drafted, version), none) << version;
+    for (const int version : {31, 32, 33, 34, 35}) {
+        EXPECT_EQ(said(drafted, version), none) << version;
+    }
+
+    // A loft left it in facets up to format 35, and with it the blend after it, but not what is
+    // drawn by the build alone.
+    Document lofted;
+    rod(lofted);
+    addLoft(lofted, Vec3(80, 0, 0));
+    EXPECT_EQ(said(lofted, 32), round);
+    EXPECT_EQ(said(lofted, 35), round);
+    EXPECT_EQ(said(lofted, 36), none);
+    lofted.featureTree().feature(1)->setSuppressed(true);
+    EXPECT_EQ(said(lofted, 35), none);
 }
 
-// A loft is in facets still, and a blend of one is made on them: it rounds the chord it did.
+// A part with an import that has no exact form is in facets still, and a blend of it is made on
+// them: it rounds the chord it did.
 TEST(Migration, ABlendOnFacetsStaysOnItsChord) {
     Document doc;
     doc.setType(DocumentType::Part);
     doc.featureTree().addFeature(cylinderAt("post", 5, 10, Vec3(0, 0, 0), BodyOperation::NewBody));
-    addLoft(doc, Vec3(20, 0, 0));
+    doc.featureTree().addFeature(hz::in_facets::imported(Vec3(20, 0, 0)));
     const std::string chord = "post/edge:side|top/chord:3";
     doc.featureTree().addFeature(
         std::make_unique<ChamferFeature>(std::vector<TopologyID>{TopologyID::fromTag(chord)}, 0.2));
@@ -2164,4 +2192,315 @@ TEST(Migration, WhatAnOldPrismsShellNamedIsLost) {
     ASSERT_GE(opened.doc->leftOut().size(), 1u);
     EXPECT_NE(opened.doc->leftOut().front().find(why), std::string::npos)
         << joined(opened.doc->leftOut());
+}
+
+// ---------------------------------------------------------------------------
+// Format 36 (stage 7, Task 8): names kept from when lofts and sweeps were made of facets
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// @p sketch on the plane @p z above the ground.
+std::shared_ptr<Sketch> raised(std::shared_ptr<Sketch> sketch, double z) {
+    sketch->setPlane(hz::draft::SketchPlane(Vec3(0, 0, z), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+    return sketch;
+}
+
+/// A square @p half to each side of the z axis, @p z above the ground.
+std::shared_ptr<Sketch> squareAbout(double half, double z) {
+    return raised(lines({{-half, -half}, {half, -half}, {half, half}, {-half, half}}), z);
+}
+
+/// Adds a loft through squares 10, 8 and 4 wide, each 10 above the last, `loft`.
+std::vector<std::shared_ptr<Sketch>> addSteeple(Document& doc) {
+    const std::vector<std::shared_ptr<Sketch>> sections{squareAbout(5, 0), squareAbout(4, 10),
+                                                        squareAbout(2, 20)};
+    doc.setType(DocumentType::Part);
+    for (const auto& section : sections) doc.addSketch(section);
+    auto loft = std::make_unique<LoftFeature>(sections);
+    loft->restoreFeatureID("loft");
+    doc.featureTree().addFeature(std::move(loft));
+    return sections;
+}
+
+/// Its volume, straight from each section to the next.
+constexpr double kSteeple = 10.0 / 3.0 * ((100 + 64 + 80) + (64 + 16 + 32));
+
+/// A path up from the origin on the plane of x and z.
+std::shared_ptr<Sketch> upright(std::shared_ptr<Sketch> path) {
+    path->setPlane(hz::draft::SketchPlane(Vec3(0, 0, 0), Vec3(0, -1, 0), Vec3(1, 0, 0)));
+    return path;
+}
+
+/// Adds a sweep of a square 4 wide 10 up, round a quarter circle of 8 and 12 along x, `sweep`; the
+/// profile and the path.
+std::pair<std::shared_ptr<Sketch>, std::shared_ptr<Sketch>> addElbow(Document& doc) {
+    const auto profile = squareAbout(2, 0);
+    const auto path = upright(lines({{0, 0}, {0, 10}}, false));
+    path->addEntity(std::make_shared<hz::draft::DraftArc>(Vec2(8, 10), 8.0, kPi / 2, kPi));
+    path->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(8, 18), Vec2(20, 18)));
+    doc.setType(DocumentType::Part);
+    for (const auto& sketch : {profile, path}) doc.addSketch(sketch);
+    auto sweep = std::make_unique<SweepFeature>(profile, path);
+    sweep->restoreFeatureID("sweep");
+    doc.featureTree().addFeature(std::move(sweep));
+    return {profile, path};
+}
+
+/// Its volume: Pappus's.
+constexpr double kElbow = 16.0 * (10.0 + 4.0 * kPi + 12.0);
+
+/// nameNow() of what a file of format 35 called @p name.
+std::string nameSince35(const Document& doc, StoredReference::Kind kind, const std::string& name,
+                        bool anyPiece = false) {
+    return nameNow(doc, kind, name, anyPiece, NameAge::BeforeLofts);
+}
+
+double idealVolume(const Document& doc) {
+    if (doc.exactSolid() == nullptr) return 0.0;
+    return hz::model::MassPropertiesCalculator::computeIdeal(*doc.exactSolid()).properties.volume;
+}
+
+}  // namespace
+
+// A part of format 35 with neither a loft nor a sweep is what this build makes, its shells and
+// drafts too: it is not migrated. One with either is, and what it keeps is marked, each name with
+// the oldest format it was kept in.
+TEST(Migration, APartOfFormat35IsMigratedForItsLoftsAndSweepsAlone) {
+    Document hollow;
+    addRoundedPlate(hollow, {"plate/edge:front|right"});
+    hollow.featureTree().addFeature(shellOf(1.0, {"plate/bottom"}));
+    hollow.featureTree().addFeature(filletOf({"plate/edge:back|left"}, 0.25));
+    Opened whole = openText(asFormat(hollow, 35));
+    EXPECT_FALSE(whole.doc->migrated());
+    EXPECT_TRUE(whole.report.empty());
+    EXPECT_EQ(whole.doc->featureTree().feature(3)->namesGiven(), NameAge::Now);
+
+    for (const bool lofted : {true, false}) {
+        SCOPED_TRACE(lofted ? "a loft" : "a sweep");
+        Document doc;
+        std::string side;
+        if (lofted) {
+            side = "loft/lofted:" + entity(*addSteeple(doc).front(), 0);
+        } else {
+            side = "sweep/swept:" + entity(*addElbow(doc).first, 0);
+        }
+        doc.featureTree().addFeature(HoleFeature::make(side + "/facet:0", Vec3(0, -2, 5), 1, 1));
+        Opened opened = openText(asFormat(doc, 35));
+        EXPECT_TRUE(opened.doc->migrated());
+        EXPECT_TRUE(opened.report.empty()) << joined(opened.report.approximated);
+        EXPECT_EQ(opened.doc->featureTree().feature(1)->namesGiven(), NameAge::BeforeLofts);
+        // Saved before it is built, each is of its own age still, and an older one not younger.
+        json saved = json::parse(NativeFormat::documentToJson(*opened.doc, false));
+        EXPECT_EQ(saved["featureTree"][1]["formerNames"], 35);
+        saved["featureTree"][1]["formerNames"] = 33;
+        for (const int version : {35, 36}) {
+            saved["version"] = version;
+            Opened again = openText(saved.dump());
+            EXPECT_EQ(again.doc->featureTree().feature(1)->namesGiven(), NameAge::BeforeBlends)
+                << version;
+        }
+        ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+        EXPECT_NE(opened.doc->exactSolid(), nullptr) << opened.doc->exactNote();
+        EXPECT_TRUE(opened.doc->leftOut().empty()) << joined(opened.doc->leftOut());
+        EXPECT_EQ(NativeFormat::documentToJson(*opened.doc, false).find("formerNames"),
+                  std::string::npos);
+    }
+}
+
+// Every loft of format 35 or older went straight from each section to the next, and does still,
+// whatever its file says. One of format 36 goes as it says, and is written so.
+TEST(Migration, AnOldLoftStaysStraightBetweenItsSections) {
+    Document doc;
+    addSteeple(doc);
+    ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
+    const double smooth = idealVolume(doc);
+    EXPECT_GT(std::abs(smooth - kSteeple), 1.0) << "a new one is smooth";
+    json saved = json::parse(NativeFormat::documentToJson(doc, false));
+    EXPECT_EQ(saved["featureTree"][0]["between"], "smooth");
+    Opened same = openText(saved.dump());
+    ASSERT_TRUE(same.doc->rebuildModel()) << same.doc->lastBuildMessage();
+    EXPECT_EQ(idealVolume(*same.doc), smooth);
+
+    for (const bool said : {true, false}) {
+        SCOPED_TRACE(said ? "a file that says smooth" : "one that says nothing");
+        json old = saved;
+        old["version"] = 35;
+        if (!said) old["featureTree"][0].erase("between");
+        Opened opened = openText(old.dump());
+        EXPECT_TRUE(opened.report.empty()) << joined(opened.report.approximated);
+        ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+        EXPECT_NEAR(idealVolume(*opened.doc), kSteeple, 1e-9 * kSteeple);
+        const json now = json::parse(NativeFormat::documentToJson(*opened.doc, false));
+        EXPECT_EQ(now["version"], 36);
+        EXPECT_EQ(now["featureTree"][0]["between"], "straight");
+        Opened again = openText(now.dump());
+        ASSERT_TRUE(again.doc->rebuildModel()) << again.doc->lastBuildMessage();
+        EXPECT_NEAR(idealVolume(*again.doc), kSteeple, 1e-9 * kSteeple);
+    }
+}
+
+// A facet of a loft's side is the stretch of it that it was cut from; the whole of one, and an edge
+// between two, was all along the loft, and is each of its stretches for a list of what is rounded,
+// or all of them for a face's name; one edge's is lost, for being several.
+TEST(Migration, WhatALoftMadeIsReadAsItIsNow) {
+    Document doc;
+    const auto sections = addSteeple(doc);
+    const std::string first = "loft/lofted:" + entity(*sections.front(), 0);
+    const std::string corner = "loft/edge:lofted:" + entity(*sections.front(), 0) +
+                               "|lofted:" + entity(*sections.front(), 1);
+    doc.featureTree().addFeature(filletOf({corner}, 0.5));
+    Opened opened = openText(asFormat(doc, 35));
+    const Document& part = *opened.doc;
+    ASSERT_TRUE(opened.doc->rebuildModel()) << part.lastBuildMessage();
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    EXPECT_TRUE(part.leftOut().empty()) << joined(part.leftOut());
+    EXPECT_EQ(nameSince35(part, kFace, first + "/facet:0"), first + "/level:0");
+    EXPECT_EQ(nameSince35(part, kFace, first + "/facet:1"), first + "/level:1");
+    EXPECT_EQ(nameSince35(part, kFace, first), first);
+    EXPECT_EQ(hz::model::findFaces(*part.solid(), first).size(), 2u);
+    EXPECT_EQ(nameSince35(part, kFace, "loft/cap_top"), "loft/cap_top");
+    const std::string rim = "loft/edge:cap_bottom|lofted:" + entity(*sections.front(), 2);
+    EXPECT_EQ(nameSince35(part, kEdge, rim), rim + "/level:0");
+    EXPECT_EQ(nameSince35(part, kEdge, first + "/seam:0"),
+              "lost: its chords and seams are numbered anew");
+    const std::string next = "loft/edge:lofted:" + entity(*sections.front(), 1) +
+                             "|lofted:" + entity(*sections.front(), 2);
+    EXPECT_EQ(nameSince35(part, kEdge, next), "lost: it is several edges now");
+
+    const auto stretch = [&](int level) {
+        const std::string on = "/level:" + std::to_string(level);
+        return "loft/edge:lofted:" + entity(*sections.front(), 0) + on +
+               "|lofted:" + entity(*sections.front(), 1) + on;
+    };
+    EXPECT_EQ(kept(part, 1), (std::vector<std::string>{stretch(0), stretch(1)}));
+    EXPECT_LT(idealVolume(part), kSteeple);
+
+    // The same of an arc's side, whose facets were numbered by the chord and then the stretch.
+    Document round;
+    round.setType(DocumentType::Part);
+    std::vector<std::shared_ptr<Sketch>> domes{dShape(), dShape(), dShape()};
+    for (std::size_t i = 0; i < domes.size(); ++i) {
+        round.addSketch(raised(domes[i], 10.0 * static_cast<double>(i)));
+    }
+    auto loft = std::make_unique<LoftFeature>(domes);
+    loft->restoreFeatureID("loft");
+    round.featureTree().addFeature(std::move(loft));
+    Opened dome = openText(asFormat(round, 35));
+    ASSERT_TRUE(dome.doc->rebuildModel()) << dome.doc->lastBuildMessage();
+    const std::string flat = "loft/lofted:" + entity(*domes.front(), 0);
+    const std::string arc = "loft/lofted:" + entity(*domes.front(), 1);
+    EXPECT_EQ(nameSince35(*dome.doc, kFace, flat + "/facet:1"), flat + "/level:1");
+    EXPECT_EQ(nameSince35(*dome.doc, kFace, arc + "/facet:10.0"), arc + "/level:0");
+    EXPECT_EQ(nameSince35(*dome.doc, kFace, arc + "/facet:0.1"), arc + "/level:1");
+}
+
+// A facet of a sweep's side is the face along the same curve of its path, and a flat side that
+// goes along all of it in one is one face still.
+TEST(Migration, WhatASweepMadeIsReadAsItIsNow) {
+    Document doc;
+    const auto [profile, path] = addElbow(doc);
+    const std::string flat = "swept:" + entity(*profile, 0);
+    const std::string bent = "swept:" + entity(*profile, 1);
+    std::vector<std::string> along;
+    for (std::size_t i = 0; i < 3; ++i) along.push_back("/along:" + entity(*path, i));
+    doc.featureTree().addFeature(filletOf({"sweep/edge:" + flat + "|" + bent}, 0.5));
+    Opened opened = openText(asFormat(doc, 35));
+    const Document& part = *opened.doc;
+    ASSERT_TRUE(opened.doc->rebuildModel()) << part.lastBuildMessage();
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    EXPECT_TRUE(part.leftOut().empty()) << joined(part.leftOut());
+    for (const char* facet : {"/facet:0", "/facet:5", "/facet:9"}) {
+        EXPECT_EQ(nameSince35(part, kFace, "sweep/" + flat + facet), "sweep/" + flat + along[0])
+            << facet;
+    }
+    // The line, eight chords of the arc's quarter, and the other line.
+    EXPECT_EQ(nameSince35(part, kFace, "sweep/" + bent + "/facet:0"), "sweep/" + bent + along[0]);
+    EXPECT_EQ(nameSince35(part, kFace, "sweep/" + bent + "/facet:1"), "sweep/" + bent + along[1]);
+    EXPECT_EQ(nameSince35(part, kFace, "sweep/" + bent + "/facet:8"), "sweep/" + bent + along[1]);
+    EXPECT_EQ(nameSince35(part, kFace, "sweep/" + bent + "/facet:9"), "sweep/" + bent + along[2]);
+    EXPECT_EQ(nameSince35(part, kEdge, "sweep/edge:cap_top|" + bent),
+              "sweep/edge:cap_top|" + bent + along[2]);
+    std::vector<std::string> rounded;
+    rounded.reserve(along.size());
+    for (const std::string& stretch : along) {
+        rounded.push_back("sweep/edge:" + flat + along[0] + "|" + bent + stretch);
+    }
+    EXPECT_EQ(kept(part, 1), rounded);
+    EXPECT_LT(idealVolume(part), kElbow - 1.0);
+    EXPECT_GT(idealVolume(part), kElbow - 3.0);
+}
+
+// A sweep's path was read as its lines and arcs in the order they were drawn: a spline was left
+// out, and a gap gone straight across. It is followed as it is drawn now, which is said when the
+// part is opened, or refused where it has a gap still; the part is read whole, and one whose path
+// was read as it is says nothing.
+TEST(Migration, APathReadOtherwiseIsSaid) {
+    const auto opened = [](const std::shared_ptr<Sketch>& path) {
+        Document doc;
+        doc.setType(DocumentType::Part);
+        const auto profile = squareAbout(1, 0);
+        doc.addSketch(profile);
+        doc.addSketch(upright(path));
+        doc.featureTree().addFeature(std::make_unique<SweepFeature>(profile, path));
+        return openText(asFormat(doc, 35));
+    };
+    const Opened plain = opened(lines({{0, 0}, {0, 10}, {5, 15}}, false));
+    EXPECT_TRUE(plain.report.empty()) << joined(plain.report.approximated);
+
+    // Up 12, a bend over to x = 10 and up 10 again: the spline is followed now.
+    auto bend = lines({{0, 0}, {0, 12}}, false);
+    bend->addEntity(std::make_shared<hz::draft::DraftSpline>(
+        std::vector<Vec2>{{0, 6}, {0, 12}, {0, 18}, {10, 24}, {10, 30}, {10, 36}}));
+    bend->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(10, 30), Vec2(10, 40)));
+    const Opened splined = opened(bend);
+    EXPECT_EQ(splined.report.approximated,
+              std::vector<std::string>{"feature 1 (Sweep): its path has a spline, left out of it "
+                                       "before; it is followed as it is drawn now"});
+    EXPECT_FALSE(splined.doc->readInPart());
+    ASSERT_TRUE(splined.doc->rebuildModel()) << splined.doc->lastBuildMessage();
+    EXPECT_NE(splined.doc->exactSolid(), nullptr) << splined.doc->exactNote();
+
+    auto apart = lines({{0, 0}, {0, 10}}, false);
+    apart->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(0, 12), Vec2(0, 20)));
+    const Opened gapped = opened(apart);
+    EXPECT_EQ(
+        gapped.report.approximated,
+        std::vector<std::string>{"feature 1 (Sweep): its path was taken straight across a gap "
+                                 "of 2 before; it is followed as it is drawn now"});
+    EXPECT_FALSE(gapped.doc->rebuildModel());
+    EXPECT_NE(gapped.doc->lastBuildMessage().find("(0, 10)"), std::string::npos)
+        << gapped.doc->lastBuildMessage();
+}
+
+// A sweep drawn in few chords is said to be round now.
+TEST(Migration, ACoarseSweepIsSaidToBeRoundNow) {
+    Document doc;
+    doc.setType(DocumentType::Part);
+    const auto profile = raised(std::make_shared<Sketch>(), 0.0);
+    profile->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(0, 0), 1.0));
+    const auto path = upright(lines({{0, 0}, {0, 10}}, false));
+    for (const auto& sketch : {profile, path}) doc.addSketch(sketch);
+    auto sweep = std::make_unique<SweepFeature>(profile, path);
+    ASSERT_TRUE(sweep->setParameter("segments", 8));
+    doc.featureTree().addFeature(std::move(sweep));
+    Opened opened = openText(asFormat(doc, 35));
+    EXPECT_EQ(opened.report.approximated,
+              std::vector<std::string>{
+                  "feature 1 (Sweep): its arcs were drawn with 8 chords a turn before; round now"});
+    ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+    EXPECT_NEAR(idealVolume(*opened.doc), 10.0 * kPi, 1e-9);
+}
+
+// An edge between a face of a shell of before Phase 163 and another feature's is lost for what the
+// shell's own are: its walls are named after the part's now.
+TEST(Migration, AnEdgeBesideAnOldPrismsShellIsLostForIt) {
+    Document doc;
+    addSteeple(doc);
+    doc.featureTree().addFeature(boxAt("box", Vec3(10, 10, 10), Vec3(20, 0, 0)));
+    doc.featureTree().addFeature(shellOf(1.0, {"box/top"}, ShellFeature::Method::Prism));
+    Opened opened = openText(asFormat(doc, 34));
+    opened.doc->rebuildModel();
+    EXPECT_EQ(nameSince34(*opened.doc, kEdge, "edge:box/left|shell/outer_wall_1"),
+              "lost: the shell names what it makes after the part's faces now");
 }

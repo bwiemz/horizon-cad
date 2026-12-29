@@ -412,15 +412,18 @@ TEST(ModelCommandsTest, RollingBackIsAnUndoableStep) {
 // only that it could not be built.
 TEST(ModelCommandsTest, LoftAndSweepSayWhyTheyFail) {
     auto square = rectangle(0, 0, 2, 2);
-    auto triangle = std::make_shared<Sketch>(
+    auto open = std::make_shared<Sketch>(
         hz::draft::SketchPlane(Vec3(0, 0, 5), Vec3(0, 0, 1), Vec3(1, 0, 0)));
-    triangle->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(0, 0), Vec2(2, 0)));
-    triangle->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(2, 0), Vec2(1, 2)));
-    triangle->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(1, 2), Vec2(0, 0)));
-    hz::doc::LoftFeature loft({square, triangle});
+    open->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(0, 0), Vec2(2, 0)));
+    open->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(2, 0), Vec2(1, 2)));
+    hz::doc::LoftFeature loft({square, open});
     std::string why;
     EXPECT_EQ(loft.execute(nullptr, &why), nullptr);
-    EXPECT_NE(why.find("corners"), std::string::npos) << why;
+    EXPECT_NE(why.find("section 2"), std::string::npos) << why;
+    // Closed, it has a corner fewer than the square, which was refused up to format 35.
+    open->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(1, 2), Vec2(0, 0)));
+    why.clear();
+    EXPECT_NE(loft.execute(nullptr, &why), nullptr) << why;
 
     // A path in the profile's own plane sweeps nothing.
     auto path = std::make_shared<Sketch>();

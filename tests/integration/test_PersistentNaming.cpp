@@ -25,6 +25,7 @@
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Loft.h"
+#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
@@ -502,18 +503,15 @@ TEST(PersistentNamingTest, AShellIsNamedAfterItsFeature) {
     }
 }
 
-// Of a part in facets still, as a lofted one is, a shell of before Phase 163 makes what it did.
+// Of a part in facets still, as one imported without its exact form is, a shell of before Phase 163
+// makes what it did.
 TEST(PersistentNamingTest, APrismsShellInFacetsNamesAllOfIt) {
     Document part;
     part.setType(hz::doc::DocumentType::Part);
-    std::vector<std::shared_ptr<Sketch>> sections;
-    for (const double height : {0.0, 10.0}) {
-        auto sketch = std::make_shared<Sketch>(
-            hz::draft::SketchPlane(Vec3(0, 0, height), Vec3(0, 0, 1), Vec3(1, 0, 0)));
-        sketch->addEntity(std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(10, 10)));
-        sections.push_back(sketch);
-    }
-    part.featureTree().addFeature(std::make_unique<hz::doc::LoftFeature>(sections));
+    part.featureTree().addFeature(std::make_unique<hz::doc::ImportedBodyFeature>(
+        std::shared_ptr<const hz::topo::Solid>(
+            hz::model::PrimitiveFactory::makeBox(10.0, 10.0, 10.0)),
+        "old.step"));
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     ASSERT_EQ(part.exactSolid(), nullptr) << "in facets";
     std::string top;

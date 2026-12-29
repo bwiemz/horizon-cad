@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string_view>
@@ -28,6 +29,7 @@ constexpr const char* kLinesAnew = "its chords and seams are numbered anew";
 constexpr const char* kFacetsAnew = "its facets are cut anew";
 constexpr const char* kCornersAnew = "the corners are numbered anew";
 constexpr const char* kGone = "it is there no more";
+constexpr const char* kSeveral = "it is several edges now";
 constexpr const char* kShellAnew = "the shell names what it makes after the part's faces now";
 
 bool holds(const std::string& name, const char* part) {
@@ -43,17 +45,62 @@ bool wholeBetweenPieces(const topo::Edge& edge, const std::string& logical) {
                                   model::logicalFace(h->twin->face->topoId.tag())) == logical;
 }
 
+/// Whether @p name is of a side of a loft or a sweep, or of an edge of one.
+bool isOfSide(const std::string& name) {
+    return holds(name, "/lofted:") || holds(name, "/swept:") || holds(name, ":lofted:") ||
+           holds(name, ":swept:") || holds(name, "|lofted:") || holds(name, "|swept:");
+}
+
+/// @p name, a face's or an edge's, with each side of a loft or a sweep in it as an older build
+/// called that: one all along, whichever of its stretches or of the path's curves the face is of.
+std::string alongAll(std::string name) {
+    if (!isOfSide(name)) return name;
+    const auto endOf = [&name](std::size_t from) {
+        return std::min(name.find_first_of("/|", from), name.size());
+    };
+    for (const std::string_view key : {"/level:", "/to:", "/part:", "/along:"}) {
+        for (std::size_t at = name.find(key); at != std::string::npos; at = name.find(key, at)) {
+            std::size_t end = endOf(at + key.size());
+            // What goes on straight past an end of the path's curve.
+            for (const std::string_view past : {"/before", "/after"}) {
+                if (name.compare(end, past.size(), past) == 0) end = endOf(end + past.size());
+            }
+            name.erase(at, end - at);
+        }
+    }
+    return name;
+}
+
+/// What the face that was named whole @p name, no piece in it, is called now: that name, but where
+/// the part has none of it and has those of a loft's or a sweep's side that it was all of.
+std::set<std::string> facesNow(const std::string& name,
+                               const std::vector<const topo::Solid*>& part) {
+    std::set<std::string> along;
+    for (const topo::Solid* solid : part) {
+        for (const topo::Face& face : solid->faces()) {
+            if (!face.alive) continue;
+            std::string whole = model::wholeFaceName(model::logicalFace(face.topoId.tag()));
+            if (whole == name) return {name};
+            if (alongAll(whole) == name) along.insert(std::move(whole));
+        }
+    }
+    return along.empty() ? std::set<std::string>{name} : along;
+}
+
 /// What the edge between two faces that was named whole @p name, no piece in it, is called now:
-/// that name, but where the part has no such edge and has one between those two faces. A Boolean on
-/// facets named every edge anew by its faces, which a copy's own names are not (the copy's number
-/// is of the edge, not of each face), nor a hole's (its faces are in the order it has them).
-std::string edgeNow(const std::string& name, const std::vector<const topo::Solid*>& part) {
+/// that name, but where the part has no such edge and has one between those two faces, or, of the
+/// sides of a loft or a sweep, one or more. A Boolean on facets named every edge anew by its faces,
+/// which a copy's own names are not (the copy's number is of the edge, not of each face), nor a
+/// hole's (its faces are in the order it has them).
+std::set<std::string> edgesNow(const std::string& name,
+                               const std::vector<const topo::Solid*>& part) {
     std::set<std::string> between;
+    std::set<std::string> along;
     for (const topo::Solid* solid : part) {
         for (const topo::Edge& edge : solid->edges()) {
             if (!edge.alive) continue;
             std::string whole = model::wholeFaceName(model::logicalEdge(edge.topoId.tag()));
-            if (whole == name || model::isFlushEdge(edge, name)) return name;
+            if (whole == name || model::isFlushEdge(edge, name)) return {name};
             const topo::HalfEdge* h = edge.halfEdge;
             if (h == nullptr || h->twin == nullptr || h->face == nullptr ||
                 h->twin->face == nullptr) {
@@ -62,12 +109,19 @@ std::string edgeNow(const std::string& name, const std::vector<const topo::Solid
             const auto faceName = [](const topo::Face& face) {
                 return model::wholeFaceName(model::logicalFace(face.topoId.tag()));
             };
-            if (model::edgeNameBetween(faceName(*h->face), faceName(*h->twin->face)) == name) {
+            const std::string a = faceName(*h->face);
+            const std::string b = faceName(*h->twin->face);
+            if (model::edgeNameBetween(a, b) == name) {
                 between.insert(std::move(whole));
+            } else if ((isOfSide(whole) || isOfSide(a) || isOfSide(b)) &&
+                       (alongAll(whole) == name ||
+                        model::edgeNameBetween(alongAll(a), alongAll(b)) == name)) {
+                along.insert(std::move(whole));
             }
         }
     }
-    return between.size() == 1 ? *between.begin() : name;
+    if (between.size() == 1) return between;
+    return !between.empty() || along.empty() ? std::set<std::string>{name} : along;
 }
 
 /// What the face or edge named whole @p name, no piece in it, is called now that is in one piece in
@@ -171,6 +225,18 @@ bool isOnlyCorner(const std::string& name, const std::vector<const topo::Solid*>
            name.find(patches.begin()->substr(blend.size() + 1)) != std::string::npos;
 }
 
+/// Whether a name of feature @p id's is in @p name: `<id>/…`, not the end of a longer one.
+bool holdsNameOf(const std::string& id, const std::string& name) {
+    const std::string source = id + "/";
+    for (std::size_t at = name.find(source); at != std::string::npos;
+         at = name.find(source, at + 1)) {
+        if (at == 0 || std::string_view("/:|").find(name[at - 1]) != std::string_view::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildContext& part) const {
@@ -182,13 +248,15 @@ FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildCont
     // No blend stops where a chord does.
     const bool allRound = kept.allRound && holds(name, "/chord:") && !holds(name, "/seam:");
     if (allRound) name = model::logicalEdge(name);
-    if (m_met.reface() && isOfPrism(name) && !isThere(kept.kind, name, part.solidsWith(name))) {
+    if (m_met.refacesAnew(kept.given) && isOfPrism(name) &&
+        !isThere(kept.kind, name, part.solidsWith(name))) {
         return {{}, kShellAnew};
     }
-    if (!anew && !blendsAnew && !m_met.reface()) {
+    if (!anew && !blendsAnew && !m_met.facesAnew(kept.given)) {
         if (kept.given == NameAge::BeforeBooleans) name = withSeamsNow(name);
         return {std::move(name), nullptr, allRound};
     }
+    if (m_met.loft()) name = withSideNow(name, part.solids());
     if (holds(name, "/chord:") || holds(name, "/seam:")) return {{}, kLinesAnew};
     if (blendsAnew && holds(name, kCorner) && !isOnlyCorner(name, part.solids())) {
         return {{}, kCornersAnew};
@@ -208,13 +276,26 @@ FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildCont
         if (kept.anyPiece && hasRound(round, part.solids())) return {std::move(round), nullptr};
         return {{}, kFacetsAnew};
     }
-    std::string now =
-        kept.kind == StoredReference::Kind::Edge ? edgeNow(whole, part.solids()) : whole;
+    const std::set<std::string> all = kept.kind == StoredReference::Kind::Edge
+                                          ? edgesNow(whole, part.solids())
+                                          : facesNow(whole, part.solids());
+    if (all.size() > 1) {
+        // One all along a loft or a sweep, that is several now.
+        if (whole != name && !kept.anyPiece) return {{}, kPiecesAnew};
+        if (allRound) return {{}, kLinesAnew};  // one chord of it, which is of one of them
+        if (kept.isListed) {
+            return {*all.begin(), nullptr, false, {std::next(all.begin()), all.end()}};
+        }
+        // A face's name is for all that is left of it (model::findFaces), as it was.
+        if (kept.kind == StoredReference::Kind::Face) return {whole, nullptr};
+        return {{}, kSeveral};
+    }
+    std::string now = *all.begin();
     if (whole != name && !kept.anyPiece) {
         // Pieces only blends have met since are numbered as they were, and those a draft has, where
         // the edge is still in as many; a corner's patch was cut in facets called its pieces.
         if (!anew && !(blendsAnew && holds(name, kCorner)) &&
-            (!m_met.reface() || isThere(kept.kind, name, part.solidsWith(name)))) {
+            (!m_met.facesAnew(kept.given) || isThere(kept.kind, name, part.solidsWith(name)))) {
             return {std::move(name), nullptr, allRound};
         }
         Read read = inOnePiece(kept.kind, now, part.solids());
@@ -230,17 +311,8 @@ FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildCont
 }
 
 bool FormerNames::isOfGone(const std::string& name) const {
-    return std::any_of(m_since.gone.begin(), m_since.gone.end(), [&name](const std::string& id) {
-        // `<id>/…`, not the end of a longer one.
-        const std::string source = id + "/";
-        for (std::size_t at = name.find(source); at != std::string::npos;
-             at = name.find(source, at + 1)) {
-            if (at == 0 || std::string_view("/:|").find(name[at - 1]) != std::string_view::npos) {
-                return true;
-            }
-        }
-        return false;
-    });
+    return std::any_of(m_since.gone.begin(), m_since.gone.end(),
+                       [&name](const std::string& id) { return holdsNameOf(id, name); });
 }
 
 bool FormerNames::isOfBlend(const std::string& name) const {
@@ -260,7 +332,7 @@ bool FormerNames::isOfPrism(const std::string& name) const {
     return std::any_of(m_features.begin(), m_features.end(), [&name](const Feature* feature) {
         const auto* shell = dynamic_cast<const ShellFeature*>(feature);
         return shell != nullptr && shell->method() == ShellFeature::Method::Prism &&
-               name.rfind(shell->featureID() + "/", 0) == 0;
+               holdsNameOf(shell->featureID(), name);
     });
 }
 
@@ -286,6 +358,29 @@ std::string FormerNames::withoutBody(const std::string& name) const {
         }
     }
     return now;
+}
+
+std::string FormerNames::withSideNow(const std::string& name,
+                                     const std::vector<const topo::Solid*>& part) const {
+    static constexpr std::string_view kFacet = "/facet:";
+    const std::size_t facet = name.find(kFacet);
+    if (facet == std::string::npos) return name;
+    for (const Feature* feature : m_features) {
+        const std::string source = feature->featureID() + "/";
+        if (name.rfind(source, 0) != 0) continue;
+        const std::size_t number = facet + kFacet.size();
+        const std::size_t end = std::min(name.find('/', number), name.size());
+        std::string likeliest;
+        for (const std::string& side :
+             feature->formerSides(name.substr(source.size(), facet - source.size()),
+                                  name.substr(number, end - number))) {
+            std::string now = name.substr(0, facet) + side + name.substr(end);
+            if (isThere(StoredReference::Kind::Face, model::wholeFaceName(now), part)) return now;
+            if (likeliest.empty()) likeliest = std::move(now);
+        }
+        return likeliest.empty() ? name : likeliest;
+    }
+    return name;
 }
 
 std::string FormerNames::withSeamsNow(const std::string& name) const {
@@ -373,6 +468,9 @@ NamesRead readNames(const Feature& feature, const std::string& owner, const Name
         if (now.name != reference.name) {
             names.references.emplace(r, NamesRead::Reference{reference.name, std::move(now.name)});
         }
+        for (std::string& other : now.others) {
+            if (kept.emplace(reference.what, other).second) names.also.push_back(std::move(other));
+        }
     }
     return names;
 }
@@ -405,13 +503,15 @@ NamesRead readNames(const Sketch& sketch, const std::string& owner, bool used,
     return names;
 }
 
-bool tookCopies(const Feature& feature, NameAge given) {
+bool tookCopies(const Feature& feature, NameAge given, const PartMet& met) {
+    // On what a loft or a sweep had met, both were made on facets until then.
+    const bool onFacets = given != NameAge::Now && met.loft();
     if (dynamic_cast<const FilletFeature*>(&feature) != nullptr) {
-        return isOlder(given, NameAge::BeforeShells);
+        return onFacets || isOlder(given, NameAge::BeforeShells);
     }
     const auto* shell = dynamic_cast<const ShellFeature*>(&feature);
     return shell != nullptr && shell->method() == ShellFeature::Method::Offset &&
-           given != NameAge::Now;
+           (onFacets || isOlder(given, NameAge::BeforeLofts));
 }
 
 std::vector<std::string> copiesTaken(const Feature& feature, const BuildContext& part) {

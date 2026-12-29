@@ -19,6 +19,29 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Lofts and sweeps are exact.** A swept rod is a true cylinder, with a true
+  ring round each bend, and a lofted side is one true surface from section to
+  section. The part stays exact after them, so a hole, a fillet, a shell, a
+  mate or a STEP file works on its true shape. What changes:
+  - A loft through three or more sections is smooth. Choose "Straight between
+    sections", in its form or later under Edit, for an edge at each of them.
+  - The sections of a loft need not have as many corners: a circle can go to a
+    square.
+  - A sweep follows its whole path: lines, arcs and splines, drawn in any
+    order. A spline used to be left out, and a gap gone straight across, with
+    nothing said. A path with a gap or a branch is refused now, with the place.
+  - A swept profile may have holes, as a tube has, and a path may close on
+    itself, as a frame's does.
+  - A bend tighter than the profile reaches is refused, with the place, and so
+    is a loft or a sweep that would run into itself.
+- **Old parts with lofts and sweeps are rebuilt exactly.** A loft in an older
+  file stays straight between its sections. Volumes change a little, as the
+  facets go: by about 1 % for a round sweep. A sweep whose path had a spline or
+  a gap in it changes shape, or fails, and is listed when the file opens. What a
+  fillet, a mate or a sketch was on is kept where it is still there. Of 2,669
+  random old parts, 91 have a feature that cannot be built exactly, and says
+  why: most are drafts of twisted or leaning lofts. Files are saved as format
+  36, which earlier versions refuse to open.
 - **Shells and drafts are exact.** The inside of a shelled part has true round
   walls, and so have the sides of a drafted one: cones where they were
   cylinders. The part stays exact after them, so a hole, a fillet, a mate or a

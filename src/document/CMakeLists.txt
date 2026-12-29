@@ -5,6 +5,7 @@ add_library(hz_document STATIC
     src/FeatureTree.cpp
     src/ExactCounterpart.cpp
     src/FormerNames.cpp
+    src/FormerSwept.cpp
     src/SheetMetalFeature.cpp
     src/UndoStack.cpp
     src/Commands.cpp

@@ -20,6 +20,7 @@
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBuild.h"
+#include "horizon/modeling/ExactLoft.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/FacetResolution.h"
 #include "horizon/modeling/FilletOp.h"
@@ -88,6 +89,9 @@ struct StoredReference {
     /// Whether what is made along the edge goes all round it, whichever part of it was chosen: a
     /// blend's.
     bool allRound = false;
+    /// Whether it is one of a list (Feature::addStoredReference()): where what it names is several
+    /// now, each is one of it.
+    bool isListed = false;
     /// When its name was given.
     NameAge given = NameAge::Now;
 };
@@ -108,19 +112,26 @@ public:
         m_boolean = true;
         m_booleanAfterBlend = m_booleanAfterBlend || m_blend;
         m_booleanAfterReface = m_booleanAfterReface || m_reface;
+        m_booleanAfterLoft = m_booleanAfterLoft || m_loft;
     }
     /// A fillet or a chamfer built exactly, or in facets on what is not as an older build had it.
     void addBlend() {
         m_blend = true;
         m_blendAfterReface = m_blendAfterReface || m_reface;
+        m_blendAfterLoft = m_blendAfterLoft || m_loft;
     }
     /// A draft built exactly.
-    void addDraft() { m_reface = true; }
+    void addDraft() {
+        m_reface = true;
+        m_refaceAfterLoft = m_refaceAfterLoft || m_loft;
+    }
     /// A shell built exactly: its hollow was cut out by a Boolean on facets before.
     void addShell() {
-        m_reface = true;
+        addDraft();
         addBoolean();
     }
+    /// The body of a loft or a sweep, built exactly: before the Boolean that combines it.
+    void addLoft() { m_loft = true; }
     void take(const PartMet& other) {
         m_boolean = m_boolean || other.m_boolean;
         m_blend = m_blend || other.m_blend;
@@ -128,37 +139,56 @@ public:
         m_booleanAfterBlend = m_booleanAfterBlend || other.m_booleanAfterBlend;
         m_booleanAfterReface = m_booleanAfterReface || other.m_booleanAfterReface;
         m_blendAfterReface = m_blendAfterReface || other.m_blendAfterReface;
+        m_loft = m_loft || other.m_loft;
+        m_booleanAfterLoft = m_booleanAfterLoft || other.m_booleanAfterLoft;
+        m_blendAfterLoft = m_blendAfterLoft || other.m_blendAfterLoft;
+        m_refaceAfterLoft = m_refaceAfterLoft || other.m_refaceAfterLoft;
     }
 
     bool boolean() const { return m_boolean; }
     bool blend() const { return m_blend; }
-    /// Whether anything has met it that is exact now and made facets of it in every older build: a
-    /// shell or a draft.
-    bool reface() const { return m_reface; }
+    /// Whether a loft or a sweep has: every older build made it of facets.
+    bool loft() const { return m_loft; }
+    /// Whether what made facets of it whatever it was done to has met it, in the build of @p age: a
+    /// loft or a sweep, and a shell or a draft but in the last of them.
+    bool facesAnew(NameAge age) const {
+        return m_loft || (age != NameAge::BeforeLofts && m_reface);
+    }
+    /// Whether a shell or a draft has met it that was made on facets in the build of @p age.
+    bool refacesAnew(NameAge age) const {
+        return age == NameAge::BeforeLofts ? m_refaceAfterLoft : m_reface;
+    }
     /// Whether the build of @p age had it in facets by now, by what is done exactly now.
     bool wasInFacets(NameAge age) const {
         if (age == NameAge::BeforeBooleans) return true;
-        return m_reface || (age == NameAge::BeforeBlends && m_blend);
+        return facesAnew(age) || (age == NameAge::BeforeBlends && m_blend);
     }
     /// Whether the pieces of its faces and edges that a name given at @p age may say are numbered
     /// anew: by a Boolean that was done on facets then.
     bool piecesAnew(NameAge age) const {
         if (age == NameAge::BeforeBooleans) return m_boolean;
-        return m_booleanAfterReface || (age == NameAge::BeforeBlends && m_booleanAfterBlend);
+        return m_booleanAfterLoft || (age != NameAge::BeforeLofts && m_booleanAfterReface) ||
+               (age == NameAge::BeforeBlends && m_booleanAfterBlend);
     }
     /// Whether what a fillet or a chamfer made that a name given at @p age may say was cut from
     /// facets then.
     bool blendsAnew(NameAge age) const {
-        return age == NameAge::BeforeShells ? m_blendAfterReface : m_blend;
+        if (age == NameAge::BeforeLofts) return m_blendAfterLoft;
+        if (age == NameAge::BeforeShells) return m_blendAfterLoft || m_blendAfterReface;
+        return m_blend;
     }
 
 private:
     bool m_boolean = false;
     bool m_blend = false;
     bool m_reface = false;
+    bool m_loft = false;
     bool m_booleanAfterBlend = false;
     bool m_booleanAfterReface = false;
+    bool m_booleanAfterLoft = false;
     bool m_blendAfterReface = false;
+    bool m_blendAfterLoft = false;
+    bool m_refaceAfterLoft = false;
 };
 
 /// A feature a part had when it was read from a file whose names were given by another build
@@ -295,6 +325,15 @@ public:
     /// they are called now, where the two differ: a feature not at the default fineness numbered
     /// them by its own (model::nameSeamsAs). It builds the feature to tell.
     virtual std::map<std::string, std::string> formerSeams() const { return {}; }
+
+    /// Of a loft or a sweep, which files of format 35 and older have the names of facets of: what
+    /// the face that facet @p facet of the side @p side (`<side>/facet:<facet>`, its own name
+    /// without the feature's) was cut from goes on with now after that side's name, each that it
+    /// may be, the likeliest first. Nothing of any other feature.
+    virtual std::vector<std::string> formerSides(const std::string& /*side*/,
+                                                 const std::string& /*facet*/) const {
+        return {};
+    }
 
     /// The sketches it is made from (Phase 157). Before it builds the
     /// feature, the tree places each that follows a face on that face, and
@@ -609,8 +648,8 @@ private:
     static math::IdCounter<int> s_nextID;
 };
 
-/// Loft feature: creates a solid by interpolating through ordered sketch
-/// sections (each a closed profile on its own plane).
+/// Loft feature: the solid that goes through sketches, its sections, in their order, each a closed
+/// profile on its own plane. Built exactly (model::exact::loft).
 class LoftFeature : public Feature {
 public:
     explicit LoftFeature(std::vector<std::shared_ptr<Sketch>> sections);
@@ -619,21 +658,38 @@ public:
     std::string featureID() const override;
     std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
                                          std::string* reason = nullptr) const override;
+    FeatureOutput executeWithExact(const BuildContext& context,
+                                   std::unique_ptr<topo::Solid> inputSolid,
+                                   std::string* reason = nullptr) const override;
+    std::vector<std::string> formerSides(const std::string& side,
+                                         const std::string& facet) const override;
+    /// How it goes between its sections, "between", reported where it has more than two: through
+    /// two either way is the same.
+    std::map<std::string, double> parameters() const override;
+    bool setParameter(const std::string& name, double value) override;
+    ParameterKind parameterKind(const std::string& name) const override;
+    std::vector<std::string> parameterChoices(const std::string& name) const override;
     void restoreFeatureID(const std::string& id) override;
 
     bool createsNewBody() const override { return true; }
     const std::vector<std::shared_ptr<Sketch>>& sections() const { return m_sections; }
     std::vector<std::shared_ptr<Sketch>> sketches() const override { return m_sections; }
 
+    /// Smoothly through them all, or straight from each to the next, as every loft of a file of
+    /// format 35 or older is.
+    model::exact::Between between() const { return m_between; }
+    void setBetween(model::exact::Between between) { m_between = between; }
+
 private:
     std::vector<std::shared_ptr<Sketch>> m_sections;
+    model::exact::Between m_between = model::exact::Between::Smooth;
     std::string m_featureID;
 
     static math::IdCounter<int> s_nextID;
 };
 
-/// Sweep feature: creates a solid by transporting a profile sketch along a
-/// path sketch (open polyline). Translation transport (Era-2 scope).
+/// Sweep feature: the solid that a profile sketch sweeps along a path sketch, one chain of lines,
+/// arcs and splines, open or closed. Built exactly (model::exact::sweep).
 class SweepFeature : public Feature {
 public:
     SweepFeature(std::shared_ptr<Sketch> profile, std::shared_ptr<Sketch> path);
@@ -642,6 +698,16 @@ public:
     std::string featureID() const override;
     std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
                                          std::string* reason = nullptr) const override;
+    FeatureOutput executeWithExact(const BuildContext& context,
+                                   std::unique_ptr<topo::Solid> inputSolid,
+                                   std::string* reason = nullptr) const override;
+    /// {segments(), chordTolerance()}.
+    model::FacetResolution facetResolution() const override;
+    std::vector<std::string> formerSides(const std::string& side,
+                                         const std::string& facet) const override;
+    /// What a build of format 35 or older read otherwise in its path than it is drawn, in words:
+    /// it passed over a spline and bridged a gap. Empty where it read it as it is.
+    std::string formerPathReadOtherwise() const;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     void restoreFeatureID(const std::string& id) override;
@@ -651,16 +717,12 @@ public:
     const std::shared_ptr<Sketch>& path() const { return m_path; }
     std::vector<std::shared_ptr<Sketch>> sketches() const override { return {m_profile, m_path}; }
 
-    /// Steps per full turn used to sample arcs in the path, the "segments"
-    /// parameter.  A straight path is exact and ignores it.
-    /// Also used for arcs in the profile.  With a chord tolerance set, each
-    /// arc is instead sampled at the count its own radius needs.
+    /// Chords per full turn of its arcs, the profile's and the path's, in the copy of the part in
+    /// facets that is shown and handed to what reads one, the "segments" parameter.  Its exact
+    /// faces do not go by it.
     int segments() const { return m_segments; }
-    /// Chord-sag budget, the "chordTolerance" parameter.  When positive, the
-    /// facet count is derived from it and the governing radius on every
-    /// rebuild, so accuracy is a distance that holds at any size rather than a
-    /// count whose error grows with the radius.  0 means the count is used as
-    /// given.  Setting the count explicitly returns to count mode.
+    /// Chord-sag budget, the "chordTolerance" parameter: when positive each arc is cut at the
+    /// count its own radius needs.  0 uses the count.  Setting the count returns to it.
     double chordTolerance() const { return m_chordTolerance; }
 
 private:
@@ -822,6 +884,7 @@ public:
     bool blends() const override { return true; }
     std::vector<StoredReference> storedReferences() const override;
     void setStoredReference(std::size_t index, std::string name) override;
+    void addStoredReference(std::string name) override;
 
 private:
     std::vector<topo::TopologyID> m_edgeIds;
@@ -1430,8 +1493,8 @@ struct NamesRead {
     std::map<std::size_t, Reference> references;
     std::optional<std::string> face;             ///< the sketch's
     std::map<std::uint64_t, std::string> edges;  ///< each edge projected into it, by its entity
-    /// What the feature takes too, for having taken it before with what it names: a pattern's
-    /// copies (copiesTaken).
+    /// What the feature takes too, for having taken it before with what it names: the rest of what
+    /// is several now (FormerNames::Read::others), and a pattern's copies (copiesTaken).
     std::vector<std::string> also;
     /// Whether any other of its names waits for a feature that is suppressed.
     bool waits = false;

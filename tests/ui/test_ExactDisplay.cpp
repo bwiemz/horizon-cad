@@ -31,12 +31,14 @@
 #include <utility>
 #include <vector>
 
+#include "BodyInFacets.h"
 #include "StepTestText.h"
 #include "UiTestSupport.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/DocumentManager.h"
 #include "horizon/document/FeatureTree.h"
+#include "horizon/document/ModelCommands.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftRectangle.h"
 #include "horizon/drafting/SketchPlane.h"
@@ -191,21 +193,12 @@ void expectOnTheCylinder(const hz::geo::MeshData& mesh, double within) {
 /// A part saved before stage 2 whose body's STEP is not exact, written into @p dir: a box with one
 /// corner raised off its planes, kept as it was. Opened, it is shown from its facets.
 QString writeOldPart(const QTemporaryDir& dir) {
-    auto box = hz::model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
-    std::string text = hz::io::StepFormat::toString({box.get()});
-    const std::string corner = "(7.,11.,13.)";
-    EXPECT_NE(text.find(corner), std::string::npos);
-    if (text.find(corner) == std::string::npos) return {};
-    text.replace(text.find(corner), corner.size(), "(7.,11.,13.2)");
-    hz::io::StepReadOptions keep;
-    keep.keepWhenNotExact = true;
-    auto solids = hz::io::StepFormat::fromString(text, nullptr, nullptr, keep);
-    EXPECT_EQ(solids.size(), 1u) << hz::io::StepFormat::lastError();
-    if (solids.size() != 1) return {};
+    auto body = hz::in_facets::body();
+    if (!body) return {};
     Document old;
     old.setType(hz::doc::DocumentType::Part);
     old.featureTree().addFeature(std::make_unique<hz::doc::ImportedBodyFeature>(
-        std::shared_ptr<const hz::topo::Solid>(std::move(solids.front())), "creo.step"));
+        std::shared_ptr<const hz::topo::Solid>(std::move(body)), "creo.step"));
     const QString path = dir.filePath(QStringLiteral("old.hzpart"));
     std::string error;
     EXPECT_TRUE(hz::io::NativeFormat::save(path.toStdString(), old, &error)) << error;
@@ -468,8 +461,9 @@ TEST(ExactDisplay, MassPropertiesSaysWhatATolerantPartIsExactTo) {
 }
 
 // A body added after the import is exact as the import is, and the window draws the build's own
-// mesh of both, and of the body's bevelled edge. A loft is still made of facets: from it on the
-// window draws the faceted part, meshed for the view. Its undo brings the exact part's mesh back.
+// mesh of both, of the body's bevelled edge, and of a loft beside them. From a body on that no
+// exact form holds the window draws the faceted part, meshed for the view. Its undo brings the
+// exact part's mesh back.
 TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -539,11 +533,22 @@ TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
     settle(w);
     ASSERT_EQ(part.featureTree().featureCount(), 4u)
         << w.statusBar()->currentMessage().toStdString();
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    EXPECT_EQ(shownMesh(w), part.exactMesh());
+    EXPECT_EQ(shownMesh(w)->faceTags.size(), 3u + 7u + 6u);
+    EXPECT_EQ(w.tessellations(), 0u) << "the build's own mesh";
+
+    part.undoStack().push(std::make_unique<hz::doc::AddFeatureCommand>(
+        part, hz::in_facets::imported(Vec3(80, 0, 0)), nullptr));
+    trigger(w, "action_undo");  // the window builds after an undo, and a redo, of its own
+    trigger(w, "action_redo");
+    settle(w);
+    ASSERT_NE(part.solid(), nullptr) << part.lastBuildMessage();
     EXPECT_EQ(part.exactSolid(), nullptr);
-    EXPECT_TRUE(part.exactNote().empty()) << "none, by design: " << part.exactNote();
     const auto facetsShown = shownMesh(w);
     ASSERT_NE(facetsShown, nullptr);
-    EXPECT_GT(facetsShown->faceTags.size(), 3u + 7u) << "the side in facets, and the others";
+    EXPECT_GT(facetsShown->faceTags.size(), 3u + 7u + 6u + 6u)
+        << "the side in facets, and the others";
     const auto tessellated = w.tessellations();
     EXPECT_GT(tessellated, 0u) << "the faceted part, meshed for the view";
 

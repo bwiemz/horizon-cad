@@ -3784,6 +3784,11 @@ um Ihr Teil aufzubauen.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>Between sections</source>
+        <translation type="unfinished">Zwischen Querschnitten</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Count</source>
         <translation type="unfinished">Anzahl</translation>
     </message>
@@ -6859,6 +6864,21 @@ Ideal (auf den gekrümmten Flächen, die die Facetten annähern):
         <location line="-13"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">Querschnitte, in Reihenfolge:</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Between sections:</source>
+        <translation type="unfinished">Zwischen Querschnitten:</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Smooth</source>
+        <translation type="unfinished">Glatt</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Straight between sections</source>
+        <translation type="unfinished">Gerade zwischen Querschnitten</translation>
     </message>
     <message>
         <location line="+8"/>

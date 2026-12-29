@@ -130,6 +130,7 @@ QString parameterLabel(const std::string& name) {
         {"operation", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Operation")},
         {"extent", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Goes")},
         {"upToFace", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Up to face")},
+        {"between", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Between sections")},
         {"count", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Count")},
         {"spacing", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Spacing")},
         {"count2", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Count, second direction")},

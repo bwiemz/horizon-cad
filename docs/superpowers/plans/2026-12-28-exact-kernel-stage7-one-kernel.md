@@ -209,13 +209,16 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
                                    const std::string& feature, std::string* reason);
 ```
 
-- [ ] Write the cases. The closed forms:
+- [x] Write the cases. The closed forms:
   - *Straight lofts* between parallel sections: `h/6 (A₀ + 4 Aₘ + A₁)`, exact for any ruled side, twisted or not.
   - *Sweeps:* the profile's area times the way its centre goes. That is the path's length, less, for a centre that lies x to the inside of a turn by θ, xθ at an arc and 2x tan(θ/2) at a mitre.
   - *Smooth lofts:* a quadrature of the sections, worked out in the test with nothing of the kernel's; and each section must come out on the surface.
-- [ ] Record what today's features make of each beside it, for Task 8's list.
-- [ ] OpenCASCADE makes the same in CI: `BRepOffsetAPI_ThruSections` (ruled) for the straight lofts and `BRepOffsetAPI_MakePipeShell` for the sweeps. Its smooth loft is another surface through the same sections, so for those only the sections are compared.
-- [ ] Commit: `test(modeling): the catalogue of lofts and sweeps`.
+- [x] Record what today's features make of each beside it, for Task 8's list.
+  - *Of the 98, as `a1425dd` builds them:* 31 are refused, 17 are exact, 11 are within a thousandth and 25 within 1.3 %, short by what the facets leave out. Fourteen are farther off. Nine of those are lofts that are smooth now, or go round a bend, by 1.2 to 18 %, or a bar cut at a slant just before one. Five have a spline in the path that was left out, by 4 to 73 %, with nothing said.
+- [x] OpenCASCADE makes the same in CI: `BRepOffsetAPI_ThruSections` (ruled) for the straight lofts and `BRepOffsetAPI_MakePipeShell` for the sweeps. Its smooth loft is another surface through the same sections, so for those only the sections are compared.
+  - *`tools/interop/occt_swept.py`* holds the catalogue, 150 random lofts and 150 random sweeps to OpenCASCADE. Of all 398 it reads the volume, the area and the solids that are measured here, finds each valid, and finds each section on it. Two areas it reads a millionth off: by Gauss's rule on the drawing's own formula it is OpenCASCADE's that are.
+  - *What it makes itself* is asked only where it is to be the same: a loft with the same curves round each section, straight between them, and a sweep whose profile is square to its path. It divides a sparser section elsewhere, and runs through an arc otherwise than through the line that it goes to. Of the catalogue's, all agree but six with a mitre between a round side and a bent one: it makes nothing of five, and of the sixth a solid that it does not find valid. Of the 141 random ones, 130 agree, 5 have another volume, and 6 are not made or not valid; each of ours has the formula's volume.
+- [x] Commit: `test(modeling): the catalogue of lofts and sweeps`.
 
 ### Task 2: Straight lofts
 
@@ -285,10 +288,13 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 **Files:** `FeatureTree.cpp`, `PartCommands.cpp`, `CadAdvancedTools.cpp`, `NativeFormat.cpp`, `Migration.cpp`, `FormerNames.cpp`, `NameAge.h`.
 
-- [ ] Failing tests: a part with a loft and a sweep is exact through every feature; an old file with each opens as it was, or says what changed.
-- [ ] The loft's dialog and the AI's tool offer "Smooth" and "Straight between sections", smooth by default. The help says what each does.
-- [ ] Format 36. A loft from an older file is straight. A saved reference to a facet (`lofted:…/facet:…`, `swept:…/facet:…`) goes to the face it was cut from; one between two facets of one face is reported. A path that used to be bridged or skipped is reported, with its feature.
-- [ ] The regression set: every part of the corpus and 1,600 random old ones built before and after, each difference explained.
+- [x] Failing tests: a part with a loft and a sweep is exact through every feature; an old file with each opens as it was, or says what changed.
+- [x] The loft's dialog and the AI's tool offer "Smooth" and "Straight between sections", smooth by default. The help says what each does. Both show it for three sections or more alone: through two there is one way.
+- [x] Format 36. A loft from an older file is straight. A saved reference to a facet (`lofted:…/facet:…`, `swept:…/facet:…`) goes to the face it was cut from; one between two facets of one face is reported. A path that used to be bridged or skipped is reported, with its feature.
+- [x] The regression set: every part of the corpus and 1,600 random old ones built before and after, each difference explained.
+  - *2,669 random parts of format 35,* 887 of them drawn in fine facets, each with a loft or a sweep, or both, and features after it, built by `a1425dd` and by this build. 2,578 are built exactly. 91 have a feature that is refused, each with its reason: 73 drafts of twisted or leaning lofts, or of bends that run smoothly from a flat side; 9 shells "too thick"; and 9 fillets, most with "no edge is chosen", for their one edge was a chord, or is smooth now.
+  - *Volumes,* of the fine ones step by step: 1,802 within a ten-thousandth of what they were, 397 within a thousandth, 152 within three, and 310 within a hundredth, which are round sweeps of 32 chords. The other 34 are sweeps in coarser chords, drafts that lean by a side's true face now, and one where the old build's join of a sweep took material away (2,224.6 to 2,181.7) and the exact one adds the 44.4 that it should.
+  - *Names:* no reference was found on another face or edge than before. Where the place was elsewhere, it was a twisted side, which passes elsewhere than its facets did; a rod of 8 to 12 sides, round now; or a sweep's end after an arc, which was up to a step of the arc off square to its path, and is square now.
 - [ ] Second readers over Tasks 1 to 7. The full ctest, the fuzzers, OpenCASCADE.
 - [ ] Commit: `feat(document): exact lofts and sweeps`.
 
@@ -413,3 +419,5 @@ The first four change what a user sees, or what an old file means. The owner agr
 6. **Corners that are nearly smooth** (Task 5). At an angle too small for a curve to bend away from its tangent before it reaches the mitre, each surface goes on as it is up to that plane. No edge has to bridge a gap. Checked over 2,184 corners and slanted ends of a ten-millionth to a fifth of a radian, at each of three sizes.
 7. **What is swept along a spline** (Task 6). Each place of the profile keeps its distance to the left of the path and its height, so only the path and the way to its left are fitted: in pieces of degree 5 that agree with both, and their first two derivatives, at each end. The section is exact everywhere. A spline with a corner or a stop in it, where three of its points are one, is refused: there is no one way to its left there.
 8. **Whether a sweep runs into itself** (Task 6). At each height the profile only comes to one strip of the path's plane, between what is farthest to its left and to its right. No turn is tighter than that reaches, so the strip nowhere folds over, and it covers no place twice where its border does not cross itself: a few curves are looked at, and not every two faces. Only where the border does cross are the faces met with one another, as for a loft: a profile with flanges at different heights may still pass over itself. Of 2,569 random sweeps that were made, 1,415 of them with splines, the check of every two faces found nothing in any.
+9. **Names of what facets were called** (Task 8). A loft's facet was numbered by its chord and its stretch, and a sweep's by its stretch alone or, on a flat side that ran on in one plane, not at all. Those numbers say which stretch: `/facet:1` of a line's side is `/level:1`, and `/along:` the path's curve for a sweep. A chord or a seam (`/chord:`, `/seam:`) is lost, and said to be: it is not an edge any more, and its number says nothing of where it was. A list, as a fillet's, that named a whole side or edge takes every stretch of it.
+10. **A path that was read otherwise** (Task 8). What the old build left out of a path, or went straight across, is worked out again from the sketch when a file of format 35 or older opens, and listed with the feature's name. It is said even where the sweep is refused now.

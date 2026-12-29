@@ -49,10 +49,11 @@ constexpr int kVersionWithGdt = 5;
 constexpr int kVersionWithCallouts = 4;
 constexpr int kVersionWithoutCallouts = 3;
 /// The key of what a view keeps by names from before, by when they were given.
-constexpr std::array<std::pair<doc::NameAge, const char*>, 3> kFormerNotes{
+constexpr std::array<std::pair<doc::NameAge, const char*>, 4> kFormerNotes{
     {{doc::NameAge::BeforeBooleans, "former"},
      {doc::NameAge::BeforeBlends, "former33"},
-     {doc::NameAge::BeforeShells, "former34"}}};
+     {doc::NameAge::BeforeShells, "former34"},
+     {doc::NameAge::BeforeLofts, "former35"}}};
 constexpr double kHatchSpacing = 3.0;  ///< sheet millimetres between a section's hatch lines
 
 // Each field read by its type, defaulted when missing or of another type: a
@@ -440,7 +441,7 @@ std::string DrawingDocumentIO::serialise(const std::string& path, const DrawingD
         }
     }
     root["part"] = part;
-    root["partFormat"] = kLastFormatShelledInFacets + 1;
+    root["partFormat"] = kPartFormat;
     root["gap"] = spec.gap;
     root["scale"] = spec.scale;
     root["units"] = {{"length", std::string(math::symbolOf(spec.lengthUnit))}};
@@ -588,7 +589,7 @@ bool DrawingDocumentIO::readSpec(const std::string& path, DrawingDocumentSpec& o
             if (std::isfinite(h) && h > 0.0) t.height = h;
         }
         const double partFormat = number(root, "partFormat", 0.0);
-        const doc::NameAge given = partFormat > kLastFormatShelledInFacets
+        const doc::NameAge given = partFormat >= kPartFormat
                                        ? doc::NameAge::Now
                                        : nameAgeOf(static_cast<int>(std::max(partFormat, 0.0)));
         const auto views = root.find("views");

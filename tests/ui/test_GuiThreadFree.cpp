@@ -12,14 +12,13 @@
 #include <memory>
 #include <string>
 
+#include "BodyInFacets.h"
 #include "UiTestSupport.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
-#include "horizon/document/Sketch.h"
+#include "horizon/document/ModelCommands.h"
 #include "horizon/document/UndoStack.h"
 #include "horizon/drafting/DraftLine.h"
-#include "horizon/drafting/DraftRectangle.h"
-#include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/DxfFormat.h"
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/modeling/MassProperties.h"
@@ -148,29 +147,17 @@ TEST(GuiThreadFreeTest, APartOpenedIsBuiltOnAWorker) {
 
 // The model is tessellated once for each build: the scene is rebuilt for
 // more than a new model (a sketch opened and closed), and tessellated it
-// every time. (A loft, which is still made of facets: an exact part is
+// every time. (With an import that no exact form holds: an exact part is
 // drawn with its build's own mesh, and never tessellated here.)
 TEST(GuiThreadFreeTest, TheModelIsTessellatedOnceForEachBuild) {
     PartWindow w;
     box(w);
     box(w, 5.0);
     EXPECT_EQ(w.tessellations(), 0u) << "an exact part";
-    for (const double up : {0.0, 10.0}) {
-        auto square = std::make_shared<hz::doc::Sketch>(
-            hz::draft::SketchPlane(Vec3(50, 0, up), Vec3(0, 0, 1), Vec3(1, 0, 0)));
-        square->addEntity(std::make_shared<hz::draft::DraftRectangle>(
-            hz::math::Vec2(0, 0), hz::math::Vec2(6 - up / 5, 6 - up / 5)));
-        square->setName("Section");
-        w.activeDocument()->addSketch(std::move(square));
-    }
-    {
-        FormFiller filler(QStringLiteral("Loft"),
-                          FormAnswers()
-                              .check(QStringLiteral("sections"), {QStringLiteral("Section")})
-                              .combine(hz::doc::BodyOperation::NewBody));
-        trigger(w, "action_loft");
-        EXPECT_TRUE(filler.seen());
-    }
+    w.activeDocument()->undoStack().push(std::make_unique<hz::doc::AddFeatureCommand>(
+        *w.activeDocument(), hz::in_facets::imported(Vec3(50, 0, 0)), nullptr));
+    trigger(w, "action_undo");  // the window builds after an undo, and a redo, of its own
+    trigger(w, "action_redo");
     EXPECT_EQ(w.activeDocument()->exactSolid(), nullptr);
     EXPECT_EQ(w.tessellations(), 1u);
     trigger(w, "action_sketch_xy");
