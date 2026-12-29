@@ -30,6 +30,8 @@ constexpr const char* kFacetsAnew = "its facets are cut anew";
 constexpr const char* kCornersAnew = "the corners are numbered anew";
 constexpr const char* kGone = "it is there no more";
 constexpr const char* kSeveral = "it is several edges now";
+constexpr const char* kSeveralFaces = "it is several faces now";
+constexpr const char* kRoundNow = "it was on one flat of a side that is curved now";
 constexpr const char* kShellAnew = "the shell names what it makes after the part's faces now";
 
 bool holds(const std::string& name, const char* part) {
@@ -283,12 +285,16 @@ FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildCont
         // One all along a loft or a sweep, that is several now.
         if (whole != name && !kept.anyPiece) return {{}, kPiecesAnew};
         if (allRound) return {{}, kLinesAnew};  // one chord of it, which is of one of them
+        if (holds(kept.name, "/facet:")) return {{}, kSeveralFaces};  // one facet, of one of them
         if (kept.isListed) {
             return {*all.begin(), nullptr, false, {std::next(all.begin()), all.end()}};
         }
-        // A face's name is for all that is left of it (model::findFaces), as it was.
-        if (kept.kind == StoredReference::Kind::Face) return {whole, nullptr};
-        return {{}, kSeveral};
+        if (kept.kind == StoredReference::Kind::Edge) return {{}, kSeveral};
+        // One face alone was the first facet of them all, which a later one was only where that was
+        // gone; and which of those is not to be told.
+        std::string first = model::logicalFace(withSideNow(whole + "/facet:0", part.solids()));
+        if (all.count(first) == 0) return {{}, kSeveralFaces};
+        return onPlane({std::move(first), nullptr}, kept, part);
     }
     std::string now = *all.begin();
     if (whole != name && !kept.anyPiece) {
@@ -307,7 +313,21 @@ FormerNames::Read FormerNames::read(const StoredReference& kept, const BuildCont
         Read read = inOnePiece(kept.kind, now, part.solids());
         if (read.lost == nullptr) now = std::move(read.name);
     }
-    return {std::move(now), nullptr, allRound};
+    return onPlane({std::move(now), nullptr, allRound}, kept, part);
+}
+
+FormerNames::Read FormerNames::onPlane(Read read, const StoredReference& kept,
+                                       const BuildContext& part) {
+    if (kept.kind != StoredReference::Kind::Face || !kept.anyPiece || !isOfSide(kept.name)) {
+        return read;
+    }
+    for (const topo::Solid* solid : part.solids()) {
+        const topo::Face* face = model::findFace(*solid, read.name);
+        if (face == nullptr) continue;
+        if (!model::planeOf(*face, model::outwardSign(*solid))) return {{}, kRoundNow};
+        return read;
+    }
+    return read;
 }
 
 bool FormerNames::isOfGone(const std::string& name) const {

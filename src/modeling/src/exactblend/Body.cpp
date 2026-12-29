@@ -188,14 +188,15 @@ std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance, s
         problem = std::move(why);
         return nullptr;
     }
-    // What stands off by no more than the solid's own resolution has no tolerance of its own.
-    const double resolution = topo::exactTolerance(*solid).linear;
-    for (topo::Edge& edge : solid->edges()) {
-        if (edge.tolerance <= resolution) edge.tolerance = 0.0;
-    }
-    for (topo::Vertex& vertex : solid->vertices()) {
-        if (vertex.tolerance <= resolution) vertex.tolerance = 0.0;
-    }
+    // What stands off by no more than the solid's own resolution has no tolerance of its own, and
+    // what stands off by more a little room for rounding.
+    const topo::ToleranceGrowth growth(topo::exactExtent(*solid));
+    const auto settle = [&growth](double& standsOff) {
+        const double gap = std::exchange(standsOff, 0.0);
+        if (!growth.grow(standsOff, gap)) standsOff = gap;
+    };
+    for (topo::Edge& edge : solid->edges()) settle(edge.tolerance);
+    for (topo::Vertex& vertex : solid->vertices()) settle(vertex.tolerance);
     const auto issues = checkExact(*solid, tolerance);
     if (!issues.empty()) {
         const topo::ExactIssue& issue = issues.front();

@@ -818,22 +818,37 @@ std::vector<std::string> SweepFeature::formerSides(const std::string& side,
     std::size_t stretch = 0;
     const auto [end, error] =
         std::from_chars(number.data(), number.data() + number.size(), stretch);
-    const FormerPath path = formerPath(*m_path, m_segments, m_chordTolerance);
-    if (error != std::errc() || end != number.data() + number.size() ||
-        stretch >= path.sources.size()) {
-        return {};
-    }
-    // Or one before it, where it runs on from that or the side is flat all along the path.
-    std::vector<std::string> sides;
-    for (std::size_t i = stretch + 1; i-- > 0;) {
-        std::string along = "/along:" + path.sources[i];
-        if (sides.empty() || sides.back() != along) sides.push_back(std::move(along));
+    if (error != std::errc() || end != number.data() + number.size()) return {};
+    const std::vector<FormerLeg> legs = m_formerLegs.empty()
+                                            ? formerPath(*m_path, m_segments, m_chordTolerance).legs
+                                            : m_formerLegs;
+    std::size_t leg = 0;
+    while (leg < legs.size() && stretch >= legs[leg].stretches) stretch -= legs[leg++].stretches;
+    if (leg == legs.size()) return {};
+    std::vector<std::string> sides = {"/along:" + legs[leg].source};
+    // A side in one plane all along is called after one of them; and what runs on from the curve
+    // before it is one face with that.
+    const std::string source = side.substr(side.find(':') + 1);
+    if (m_profile && isFlatAlong(*m_profile, source, *m_path)) {
+        for (const FormerLeg& each : legs) {
+            if (each.source != legs[leg].source) sides.push_back("/along:" + each.source);
+        }
+    } else {
+        for (; leg > 0 && legs[leg].goesOn; --leg) {
+            sides.push_back("/along:" + legs[leg - 1].source);
+        }
     }
     return sides;
 }
 
 std::string SweepFeature::formerPathReadOtherwise() const {
-    return m_path ? formerPath(*m_path, m_segments, m_chordTolerance).otherwise : std::string();
+    if (!m_profile || !m_path) return {};
+    return formerRunOtherwise(*m_profile, *m_path, m_segments, m_chordTolerance);
+}
+
+void SweepFeature::keepFormerLegs() {
+    if (!m_formerLegs.empty() || !m_path) return;
+    m_formerLegs = formerPath(*m_path, m_segments, m_chordTolerance).legs;
 }
 
 // ---------------------------------------------------------------------------

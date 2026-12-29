@@ -195,11 +195,12 @@ public:
         checkLines();
         windUp();
         m_known.all = isAllApart();
+        const std::vector<bool> areApart = m_known.all ? std::vector<bool>{} : legsApart();
         for (const auto& region : m_strands.regions) {
             std::vector<std::vector<Joint>> loops;
             loops.reserve(region.size());
             for (const StrandLoop& loop : region) {
-                loops.push_back(addLoop(loop, m_feature + loop.suffix));
+                loops.push_back(addLoop(loop, m_feature + loop.suffix, areApart));
             }
             if (!m_route.isClosed) addEnds(loops, m_feature + region.front().suffix);
         }
@@ -308,7 +309,6 @@ private:
     /// Lays out the splines of the path, each as far past its ends as the planes there are.
     void windUp() {
         m_windings.resize(legs());
-        m_isApart.assign(legs(), true);
         for (std::size_t k = 0; k < legs(); ++k) {
             if (m_route.legs[k].kind != PathCurve::Kind::Spline) continue;
             const auto past = [&](std::size_t joint, bool isAtEnd, const Vec2& lean) {
@@ -325,33 +325,64 @@ private:
                 m_route.legs[k], m_route.plane, past(k, false, m_in[k]),
                 past(jointAfter(k), true, m_out[k] * -1.0), reachAlong({1.0, 0.0}),
                 kFitted * m_tolerance.linear);
-            const geo::NurbsSurface strip = m_windings[k]->strip(m_strands.leastAlong({1.0, 0.0}),
-                                                                 m_strands.mostAlong({1.0, 0.0}));
-            m_isApart[k] = isClearOfItself(strip, 4.0 * m_tolerance.linear);
         }
+    }
+
+    /// What is to the left of the path at the least, and at the most.
+    double rightmost() const { return m_strands.leastAlong({1.0, 0.0}); }
+    double leftmost() const { return m_strands.mostAlong({1.0, 0.0}); }
+
+    /// Of each leg, whether no two places of what goes along it are one: so it is of a line, and of
+    /// an arc that has its middle outside.
+    std::vector<bool> legsApart() const {
+        std::vector<bool> areApart(legs(), true);
+        for (std::size_t k = 0; k < legs(); ++k) {
+            if (!m_windings[k]) continue;
+            const auto one = m_windings[k]->beside({rightmost(), 0.0});
+            const auto other = m_windings[k]->beside({leftmost(), 0.0});
+            const double from = one->tMin(), to = one->tMax();
+            const Stretch out{one, from, to}, in{other, to, from};
+            areApart[k] =
+                goesOnAlong(m_windings[k]->strip(rightmost(), leftmost())) &&
+                isBorderClear(
+                    {{out, straight(out.end(), in.start()), in, straight(in.end(), out.start())}},
+                    4.0 * m_tolerance.linear);
+        }
+        return areApart;
+    }
+
+    /// Makes both ends as they are for a place one up from the path, as far before the start and
+    /// after the end as any place of the profile has its own.
+    void endFarthest() {
+        const double low = m_strands.leastAlong({0.0, 1.0}), high = m_strands.mostAlong({0.0, 1.0});
+        const Vec2 first{m_ends.first.x, std::min(m_ends.first.y * low, m_ends.first.y * high)};
+        const Vec2 last{m_ends.last.x, std::max(m_ends.last.y * low, m_ends.last.y * high)};
+        const auto lean = [](Passage& at, const Station& station, const Vec2& by) {
+            at.across.up = station.up + station.along * by.y;
+        };
+        lean(m_passages.front(), m_passages.front().start, first);
+        lean(m_passages.back(), m_passages.back().end, last);
+        m_in.front() = m_passages.front().inside = first;
+        m_out.back() = last;
+        m_passages.back().inside = last * -1.0;
     }
 
     /// Whether no two places of the whole sweep are one. Each height of the profile has places of
     /// the same strip of the path's plane only, or of less than that where an end leans up. The
-    /// strip nowhere folds over, since no turn is tighter than it reaches and each leg is long
+    /// strip nowhere folds over, where no turn is tighter than it reaches and each leg is long
     /// enough for its corners: so no place of it is there twice where its border does not cross
     /// itself.
     bool isAllApart() const {
-        if (std::find(m_isApart.begin(), m_isApart.end(), false) != m_isApart.end()) return false;
-        const double low = m_strands.leastAlong({0.0, 1.0}), high = m_strands.mostAlong({0.0, 1.0});
-        // The height at which it starts first, and that at which it ends last.
-        const double first = m_ends.first.y > 0.0 ? low : high;
-        const double last = m_ends.last.y > 0.0 ? high : low;
-        if (m_ends.first.y != 0.0 && m_ends.last.y != 0.0 && first != last) return false;
-        const double up = m_ends.first.y != 0.0 ? first : m_ends.last.y != 0.0 ? last : 0.0;
-        const Vec2 left{m_strands.leastAlong({1.0, 0.0}), up};
-        const Vec2 right{m_strands.mostAlong({1.0, 0.0}), up};
+        for (const auto& winding : m_windings) {
+            if (winding && !goesOnAlong(winding->strip(rightmost(), leftmost()))) return false;
+        }
         Strand there, back;
-        there.from = back.to = left;
-        there.to = back.from = right;
+        there.from = back.to = {rightmost(), 1.0};
+        there.to = back.from = {leftmost(), 1.0};
         const StrandLoop flat{"", {there, back}, {0.0, 0.0}};
         try {
             Sweeping strip(*this);
+            if (!m_route.isClosed) strip.endFarthest();
             const std::vector<Joint> joints = strip.jointsOf(flat, "");
             const std::vector<std::vector<int>> rails = strip.railsOf(flat, joints);
             std::vector<std::vector<Stretch>> border;
@@ -732,7 +763,9 @@ private:
         return {std::move(round)};
     }
 
-    std::vector<Joint> addLoop(const StrandLoop& loop, const std::string& named) {
+    /// Adds what @p loop sweeps; @p areApart says so of each leg, or nothing where all of it is.
+    std::vector<Joint> addLoop(const StrandLoop& loop, const std::string& named,
+                               const std::vector<bool>& areApart) {
         const std::size_t n = loop.strands.size();
         std::vector<Joint> joints = jointsOf(loop, named);
         const std::vector<std::vector<int>> rails = railsOf(loop, joints);
@@ -749,7 +782,7 @@ private:
             for (std::size_t k = 0; k < legs(); ++k) {
                 stopIfCancelled();
                 const std::string name = side + m_route.legs[k].source;
-                if (m_isApart[k]) m_known.alone.insert(name);
+                if (!areApart.empty() && areApart[k]) m_known.alone.insert(name);
                 const int face =
                     addFace(sideOf(strand, k), strand, m_route.stationOn(k, 0.5), name);
                 Ways round = joints[k].after.edges[i];
@@ -830,8 +863,13 @@ private:
     Stretch railOf(const Vec2& p, std::size_t k, const Rim& from, const Rim& to,
                    std::size_t i) const {
         const PathCurve& leg = m_route.legs[k];
+        // Of a line, what one end takes from it the other may give back.
+        const bool isStraight = leg.kind == PathCurve::Kind::Line;
         const double part = 1.0 - from.less[i] - to.less[i];
-        if (part * leg.length() <= 2.0 * m_tolerance.linear) tooShort(k);
+        const double length =
+            isStraight ? (to.places[i] - from.places[i]).dot(m_route.stationOn(k, 0.0).along)
+                       : part * leg.length();
+        if (length <= 2.0 * m_tolerance.linear) tooShort(k);
         switch (leg.kind) {
             case PathCurve::Kind::Line:
                 return straight(from.places[i], to.places[i]);
@@ -967,9 +1005,6 @@ private:
     std::vector<Passage> m_passages;                         ///< at each joint
     std::vector<std::shared_ptr<const Winding>> m_windings;  ///< of the legs that are splines
     Body m_body{false};
-    /// Of each leg, whether no two places of what goes along it are one: so it is of a line, of an
-    /// arc that has its middle outside, and of a spline that does not come back to itself.
-    std::vector<bool> m_isApart;
     KnownClear m_known;
 };
 

@@ -87,12 +87,16 @@ double extentOf(const Route& route, const Extents& profile) {
     return box.min().distanceTo(box.max());
 }
 
+Route routeFor(const std::vector<Region>& regions, const draft::SketchPlane& plane,
+               const SweepPath& path) {
+    return routeOf(readPath(path.curves), path.plane, plane, plane.localToWorld(middleOf(regions)));
+}
+
 std::unique_ptr<topo::Solid> swept(const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
                                    const draft::SketchPlane& plane, const SweepPath& path,
                                    const std::string& feature) {
     std::vector<Region> regions = regionsOf(profile);
-    Route route =
-        routeOf(readPath(path.curves), path.plane, plane, plane.localToWorld(middleOf(regions)));
+    Route route = routeFor(regions, plane, path);
     const Strands strands = strandsOf(std::move(regions), plane, route.start);
     const Extents reaches(strands);
     const auto tolerance = math::ModelTolerance::forExtent(extentOf(route, reaches));
@@ -102,21 +106,40 @@ std::unique_ptr<topo::Solid> swept(const std::vector<std::shared_ptr<draft::Draf
     return sweptAlong(route, strands, ends, feature, tolerance);
 }
 
-}  // namespace
-
-std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
-                                   const draft::SketchPlane& plane, const SweepPath& path,
-                                   const std::string& feature, std::string* reason) {
+/// What @p make makes; or nothing, with why in @p reason.
+template <class Made, class Make>
+Made orWhy(const Make& make, std::string* reason) {
     std::string why;
     try {
-        return swept(profile, plane, path, feature);
+        return make();
     } catch (const Refusal& refusal) {
         why = refusal.why;
     } catch (const std::exception& e) {
         why = std::string("the sweep could not be built: ") + e.what();
     }
     if (reason) *reason = std::move(why);
-    return nullptr;
+    return {};
+}
+
+}  // namespace
+
+std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
+                                   const draft::SketchPlane& plane, const SweepPath& path,
+                                   const std::string& feature, std::string* reason) {
+    return orWhy<std::unique_ptr<topo::Solid>>([&] { return swept(profile, plane, path, feature); },
+                                               reason);
+}
+
+std::optional<SweepRun> sweepRun(const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
+                                 const draft::SketchPlane& plane, const SweepPath& path,
+                                 std::string* reason) {
+    return orWhy<std::optional<SweepRun>>(
+        [&]() -> std::optional<SweepRun> {
+            const Route route = routeFor(regionsOf(profile), plane, path);
+            return SweepRun{route.legs.front().from, route.legs.back().to,
+                            path.plane.worldToLocal(route.start.at), route.isClosed};
+        },
+        reason);
 }
 
 }  // namespace hz::model::exact

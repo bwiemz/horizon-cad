@@ -688,6 +688,13 @@ private:
     static math::IdCounter<int> s_nextID;
 };
 
+/// A curve of a sweep's path as a build of format 35 or older followed it, in straight stretches.
+struct FormerLeg {
+    std::string source;         ///< "e<id>", or "e<id>.<k>" of a polyline
+    std::size_t stretches = 1;  ///< how many
+    bool goesOn = false;        ///< whether in the line, or round the circle, of the one before it
+};
+
 /// Sweep feature: the solid that a profile sketch sweeps along a path sketch, one chain of lines,
 /// arcs and splines, open or closed. Built exactly (model::exact::sweep).
 class SweepFeature : public Feature {
@@ -705,9 +712,18 @@ public:
     model::FacetResolution facetResolution() const override;
     std::vector<std::string> formerSides(const std::string& side,
                                          const std::string& facet) const override;
-    /// What a build of format 35 or older read otherwise in its path than it is drawn, in words:
-    /// it passed over a spline and bridged a gap. Empty where it read it as it is.
+    /// What a build of format 35 or older did otherwise with its path than is done now, in words:
+    /// it passed over a spline, bridged a gap, left a closed one open, followed one that goes
+    /// through the profile on one side of it, went along one from its other end, or reached an arc
+    /// some way off the profile aslant. Empty where it did nothing otherwise.
     std::string formerPathReadOtherwise() const;
+    /// The path as such a build followed it, which its facets were numbered by (formerSides), when
+    /// the part was read from its file. Kept with it: the path may be drawn anew since, and its
+    /// arcs shown finer. None of a sweep made since.
+    const std::vector<FormerLeg>& formerLegs() const { return m_formerLegs; }
+    void setFormerLegs(std::vector<FormerLeg> legs) { m_formerLegs = std::move(legs); }
+    /// Keeps it, as it is drawn now, unless it is kept already.
+    void keepFormerLegs();
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     void restoreFeatureID(const std::string& id) override;
@@ -730,6 +746,7 @@ private:
     std::shared_ptr<Sketch> m_path;
     int m_segments = model::Sweep::kDefaultArcSegments;
     double m_chordTolerance = 0.0;
+    std::vector<FormerLeg> m_formerLegs;
     std::string m_featureID;
 
     static math::IdCounter<int> s_nextID;

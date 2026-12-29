@@ -269,6 +269,26 @@ static uint32_t colorField(const json& obj, const char* key, uint32_t fallback) 
     return static_cast<uint32_t>(intField(obj, key, fallback, 0, 0xFFFFFFFFLL));
 }
 
+/// The curves of a sweep's path as an older build followed it (SweepFeature::formerLegs), of the
+/// sweep @p sweep; none where they cannot be read, and then they are as the path is drawn.
+static std::vector<doc::FormerLeg> formerLegsFrom(const json& sweep) {
+    const auto former = sweep.find("formerPath");
+    if (former == sweep.end() || !former->is_array()) return {};
+    std::vector<doc::FormerLeg> legs;
+    for (const json& was : *former) {
+        const auto curve = was.is_object() ? was.find("curve") : was.end();
+        const auto stretches = was.is_object() ? was.find("stretches") : was.end();
+        if (curve == was.end() || !curve->is_string() || stretches == was.end() ||
+            !stretches->is_number_unsigned()) {
+            return {};
+        }
+        const auto goesOn = was.find("goesOn");
+        legs.push_back({curve->get<std::string>(), stretches->get<std::size_t>(),
+                        goesOn != was.end() && *goesOn == true});
+    }
+    return legs;
+}
+
 /// An int field of any value, as intField reads one.
 static int anyIntField(const json& obj, const char* key, int fallback) {
     return static_cast<int>(intField(obj, key, fallback, std::numeric_limits<int>::min(),
@@ -902,6 +922,15 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
             if (sweep->path()) fObj["pathSketchId"] = sweep->path()->id();
             fObj["segments"] = sweep->segments();
             if (sweep->chordTolerance() > 0.0) fObj["chordTolerance"] = sweep->chordTolerance();
+            if (!sweep->formerLegs().empty()) {
+                json legs = json::array();
+                for (const doc::FormerLeg& leg : sweep->formerLegs()) {
+                    json was = {{"curve", leg.source}, {"stretches", leg.stretches}};
+                    if (leg.goesOn) was["goesOn"] = true;
+                    legs.push_back(std::move(was));
+                }
+                fObj["formerPath"] = std::move(legs);
+            }
         } else if (const auto* draft = dynamic_cast<const doc::DraftFeature*>(feat)) {
             fObj["type"] = "draft";
             fObj["pullDir"] = {draft->pullDir().x, draft->pullDir().y, draft->pullDir().z};
@@ -1685,11 +1714,16 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                     }
                     auto feat = std::make_unique<doc::LoftFeature>(std::move(sections));
                     // Every loft was straight before format 36, which says of each which it is.
-                    const auto between = fObj.find("between");
-                    const bool isSmooth = fileVersion > kLastFormatLoftedInFacets &&
-                                          between != fObj.end() && *between == "smooth";
-                    feat->setBetween(isSmooth ? model::exact::Between::Smooth
-                                              : model::exact::Between::Straight);
+                    const json between = fileVersion > kLastFormatLoftedInFacets
+                                             ? fObj.value("between", json())
+                                             : json("straight");
+                    if (between != "smooth" && between != "straight") {
+                        throw std::invalid_argument(
+                            "it does not say whether it is smooth or straight between its "
+                            "sections");
+                    }
+                    feat->setBetween(between == "smooth" ? model::exact::Between::Smooth
+                                                         : model::exact::Between::Straight);
                     feat->restoreFeatureID(persistedId);
                     addLoaded(std::move(feat));
                     continue;
@@ -1713,6 +1747,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                             feat->setParameter("chordTolerance",
                                                fObj.at("chordTolerance").get<double>());
                         }
+                        feat->setFormerLegs(formerLegsFrom(fObj));
                         feat->restoreFeatureID(persistedId);
                         addLoaded(std::move(feat));
                     }

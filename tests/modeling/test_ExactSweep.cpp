@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -219,33 +220,311 @@ TEST(ExactSweepTest, TheOrderAndTheWayThePathIsDrawnDoNotMatter) {
     EXPECT_EQ(namesOf(*same).faces, namesOf(*one).faces);
 }
 
-TEST(ExactSweepTest, WhatIsSweptStartsAtTheProfile) {
+TEST(ExactSweepTest, APathThatStartsShortOfTheProfileGoesBackToIt) {
     const SweepCase whole{"whole", {outline(kBar)}, false, across(), onFloor({go(30)}), {}};
-    // One that starts 4 short of the profile's plane goes back to it.
     Walk late = onFloor({go(26)});
     late.from = {4, 0};
-    // One that starts 9 before it is followed from there on: so also by an arc.
-    Walk early = onFloor({go(39)});
-    early.from = {-9, 0};
-    for (const Walk& walk : {late, early}) {
-        const SolidPtr made = swept(outline(kBar), across(), pathOf(walk));
-        ASSERT_TRUE(made);
-        EXPECT_NEAR(measure(*made).volume, whole.volume(), 1e-9 * whole.volume());
-        EXPECT_EQ(sidesOf(*made).flat, 4U);
-    }
-    Walk round = onFloor({bend(30, 1.5)});
-    round.from = {30 * std::sin(-0.5), 30 - 30 * std::cos(-0.5)};
-    round.heading = -0.5;
-    const SweepCase rest{"rest", {outline(kBar)}, false, across(), onFloor({bend(30, 1.0)}), {}};
-    const SolidPtr made = swept(outline(kBar), across(), pathOf(round));
+    const SolidPtr made = swept(outline(kBar), across(), pathOf(late));
     ASSERT_TRUE(made);
-    EXPECT_NEAR(measure(*made).volume, rest.volume(), 1e-9 * rest.volume());
+    EXPECT_NEAR(measure(*made).volume, whole.volume(), 1e-9 * whole.volume());
+    EXPECT_EQ(sidesOf(*made).flat, 4U);
     // The end that is nearer to the profile is the start, however it is drawn.
     SweepPath turned = pathOf(late);
     turned.curves = {std::make_shared<hz::draft::DraftLine>(Vec2(30, 0), Vec2(4, 0))};
     const SolidPtr same = swept(outline(kBar), across(), turned);
     ASSERT_TRUE(same);
     EXPECT_NEAR(measure(*same).volume, whole.volume(), 1e-9 * whole.volume());
+}
+
+// A path that goes through the profile's plane between its ends is followed from the profile both
+// ways: no part of it is left out, whichever end is nearer and whichever way it is drawn. The
+// profile may be on a line, an arc, at a corner or off the path, and at a slant to it.
+TEST(ExactSweepTest, AProfileInTheMiddleOfItsPathIsSweptBothWays) {
+    struct Case {
+        const char* name;
+        std::vector<Step> steps;
+        double before;  // how far behind the profile the path starts, along its first step
+    };
+    const std::vector<Case> cases{
+        {"a line", {go(39)}, 9.0},
+        {"a line, most of it behind", {go(39)}, 35.0},
+        {"a corner in front", {go(25), corner(0.8), go(20)}, 5.0},
+        {"a long way behind, and a corner close in front", {go(45), corner(0.8), go(20)}, 40.0},
+        {"a bend and a line in front", {go(20), bend(15, 1.2), go(9)}, 12.0},
+    };
+    const auto leaning = hz::draft::SketchPlane(Vec3(), Vec3(std::cos(0.3), std::sin(0.3), 0.0),
+                                                Vec3(-std::sin(0.3), std::cos(0.3), 0.0));
+    for (const Case& one : cases) {
+        for (const auto& plane : {across(), leaning}) {
+            SCOPED_TRACE(one.name);
+            Walk walk = onFloor(one.steps);
+            walk.from = {-one.before, 0};
+            double length = 0.0;
+            const SweepPath path = pathOf(walk);
+            const auto run = hz::model::exact::sweepRun(outline(kBar), plane, path);
+            ASSERT_TRUE(run);
+            EXPECT_NEAR(run->at.x, 0.0, 1e-12);
+            EXPECT_NEAR(std::min(run->from.x, run->to.x), -one.before, 1e-12);
+            // The profile's middle is on the path, so a corner costs nothing, nor does a slant.
+            for (const auto& curve : path.curves) {
+                if (const auto* line = dynamic_cast<const hz::draft::DraftLine*>(curve.get())) {
+                    length += line->start().distanceTo(line->end());
+                } else if (const auto* arc =
+                               dynamic_cast<const hz::draft::DraftArc*>(curve.get())) {
+                    length += arc->radius() * arc->sweepAngle();
+                }
+            }
+            const double area = 24.0 * std::abs(plane.normal().x);
+            SweepPath back = path;
+            std::reverse(back.curves.begin(), back.curves.end());
+            for (const SweepPath& drawn : {path, back}) {
+                SolidPtr made = swept(outline(kBar), plane, drawn);
+                ASSERT_TRUE(made);
+                EXPECT_NEAR(measure(*made).volume, area * length, 1e-9 * area * length);
+                expectSound(std::move(made));
+            }
+        }
+    }
+    // On an arc: both ways round it.
+    Walk round = onFloor({bend(30, 1.5)});
+    round.from = {30 * std::sin(-0.5), 30 - 30 * std::cos(-0.5)};
+    round.heading = -0.5;
+    SolidPtr made = swept(outline(kBar), across(), pathOf(round));
+    ASSERT_TRUE(made);
+    EXPECT_NEAR(measure(*made).volume, 24.0 * 45.0, 1e-9 * 24.0 * 45.0);
+    expectSound(std::move(made));
+}
+
+/// A closed path of straight lines through @p corners.
+SweepPath ringOf(const std::vector<Vec2>& corners) {
+    SweepPath path{outline(corners), onFloor({}).plane};
+    for (auto& entity : path.curves) entity->setId(entity->id() + 100);
+    return path;
+}
+
+// Where the profile is at a corner of its path, or where a line runs smoothly into an arc, which of
+// the two it is on is rounding's to say: it is swept all the way whatever that says, and however
+// the drawing is turned.
+TEST(ExactSweepTest, AProfileAtACornerIsNotLeftToRounding) {
+    const Entities bar = outline({{-1, -1}, {1, -1}, {1, 1}, {-1, 1}});
+    const double side = 20.0, wide = side * std::sqrt(0.75);
+    const std::vector<Vec2> hexagon{
+        {0, 0}, {side, 0}, {1.5 * side, wide}, {side, 2 * wide}, {0, 2 * wide}, {-0.5 * side, wide},
+    };
+    Walk slot = onFloor({go(40), bend(10, kPi), go(40), bend(10, kPi)}, true);
+    for (int turn = 0; turn < 12; ++turn) {
+        const double by = 0.37 * turn, c = std::cos(by), s = std::sin(by);
+        const Vec2 at(12.3 + turn, -45.6);
+        std::vector<Vec2> turned;
+        for (const Vec2& p : hexagon) {
+            turned.push_back(at + Vec2(p.x * c - p.y * s, p.x * s + p.y * c));
+        }
+        slot.from = at;
+        slot.heading = by;
+        for (const double off : {0.0, 1e-15, 1e-12, 1e-9, 1e-7}) {
+            for (const double way : {1.0, -1.0}) {
+                SCOPED_TRACE(testing::Message() << "turned by " << by << ", off by " << way * off);
+                const Vec3 to(c, s, 0.0);
+                const hz::draft::SketchPlane plane(Vec3(at.x, at.y, 0.0) + to * (way * off), to,
+                                                   Vec3(s, -c, 0.0));
+                const SolidPtr round = swept(bar, plane, ringOf(turned));
+                ASSERT_TRUE(round);
+                EXPECT_NEAR(measure(*round).volume, 24.0 * side, 1e-5);
+                const SolidPtr smooth = swept(bar, plane, pathOf(slot));
+                ASSERT_TRUE(smooth);
+                EXPECT_NEAR(measure(*smooth).volume, 4.0 * (80.0 + 20.0 * kPi), 1e-5);
+            }
+        }
+    }
+}
+
+// A path that starts a little short of the profile, and comes back through its plane farther on:
+// the profile is at the near place however little that is.
+TEST(ExactSweepTest, APathThatComesBackThroughThePlaneStartsAtTheNearPlace) {
+    const Entities bar = outline({{-1, -1}, {1, -1}, {1, 1}, {-1, 1}});
+    for (const double off : {0.0, 9e-7, 1.1e-6, 1e-3, 1.0}) {
+        SCOPED_TRACE(off);
+        Walk there = onFloor({go(30 - off), bend(10, kPi), go(80)});
+        there.from = {off, 0};
+        SolidPtr made = swept(bar, across(), pathOf(there));
+        ASSERT_TRUE(made);
+        EXPECT_NEAR(measure(*made).volume, 4.0 * (110.0 + 10.0 * kPi), 1e-5);
+        expectSound(std::move(made));
+    }
+}
+
+/// How long @p spline is as it is drawn.
+double lengthOf(const hz::draft::DraftSpline& spline) {
+    const auto by = [&](int segments) {
+        const std::vector<Vec2> on = spline.evaluate(segments);
+        double sum = 0.0;
+        for (std::size_t i = 1; i < on.size(); ++i) sum += on[i].distanceTo(on[i - 1]);
+        return sum;
+    };
+    return (4.0 * by(400) - by(200)) / 3.0;  // each is off by as much as four times the finer one
+}
+
+/// The plane square to @p spline where it starts.
+hz::draft::SketchPlane startOf(const hz::draft::DraftSpline& spline) {
+    const std::vector<Vec2> on = spline.evaluate(1000);
+    const Vec2 way = (on[1] - on[0]) * 2.0 - (on[2] - on[0]) * 0.5;
+    const auto square = across(std::atan2(way.y, way.x));
+    return {Vec3(on[0].x, on[0].y, 0.0), square.normal(), square.xAxis()};
+}
+
+SweepPath pathAlong(std::shared_ptr<hz::draft::DraftSpline> spline) {
+    spline->setId(101);
+    return {{std::move(spline)}, onFloor({}).plane};
+}
+
+// A spline is drawn to an end by giving that point three times: it starts there evenly.
+TEST(ExactSweepTest, ASplineGoesToAnEndThatIsGivenThreeTimes) {
+    const Vec2 first(0, 0), last(40, 3);
+    const std::vector<Vec2> between{{10, 0}, {20, 6}, {30, 6}};
+    for (const auto& [before, after] : {std::pair(3, 1), std::pair(1, 3), std::pair(3, 3)}) {
+        SCOPED_TRACE(testing::Message() << before << " and " << after);
+        std::vector<Vec2> points(static_cast<std::size_t>(before), first);
+        points.insert(points.end(), between.begin(), between.end());
+        points.insert(points.end(), static_cast<std::size_t>(after), last);
+        std::vector<double> weights(points.size(), 1.0);
+        for (const bool isWeighted : {false, true}) {
+            auto spline = std::make_shared<hz::draft::DraftSpline>(points);
+            if (isWeighted) {
+                weights[static_cast<std::size_t>(before)] = 2.0;
+                spline->setWeights(weights);
+            }
+            const double want = 4.0 * lengthOf(*spline);
+            SolidPtr made = swept(outline({{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}), startOf(*spline),
+                                  pathAlong(spline));
+            ASSERT_TRUE(made);
+            EXPECT_NEAR(measure(*made).volume / want, 1.0, 1e-5);
+            expectSound(std::move(made));
+        }
+    }
+}
+
+// A line between two corners may be shorter than the inside of either takes from it, where the
+// other corner turns back.
+TEST(ExactSweepTest, AShortJogBesideACurveIsSwept) {
+    for (const double jog : {1.0, 1.4, 2.0}) {
+        for (const std::vector<Step>& steps :
+             {std::vector<Step>{go(20), corner(0.9), go(jog), corner(-0.9), go(20)},
+              std::vector<Step>{go(20), corner(0.9), go(jog), corner(-0.9), bend(30, 0.5)},
+              std::vector<Step>{bend(30, -0.5), corner(0.9), go(jog), corner(-0.9),
+                                bend(30, 0.5)}}) {
+            expectSwept({"a jog of " + std::to_string(jog),
+                         {outline(kBar)},
+                         false,
+                         across(),
+                         onFloor(steps),
+                         {}},
+                        1.0);
+        }
+    }
+}
+
+// The curves of a profile may miss each other by as much as a sketch's do, though that is more than
+// a small part is exact to.
+TEST(ExactSweepTest, ASmallProfileMayHaveHairGaps) {
+    for (const double size : {1.0, 0.1, 0.01}) {
+        for (const double off : {1e-7, 4e-7, 9e-7}) {
+            SCOPED_TRACE(testing::Message() << size << ", off by " << off);
+            Entities profile = rounded(6 * size, 4 * size, size);
+            auto& arc = static_cast<hz::draft::DraftArc&>(*profile[1]);
+            arc.setCenter(arc.center() + Vec2(0, -off));
+            for (const Walk& walk : {onFloor({go(20 * size)}), onFloor({bend(20 * size, 1.0)})}) {
+                SolidPtr made = swept(profile, across(), pathOf(walk));
+                ASSERT_TRUE(made);
+                const double want = (20.0 + kPi) * 20.0 * size * size * size;
+                EXPECT_NEAR(measure(*made).volume / want, 1.0, 2.0 * off / size);
+                expectSound(std::move(made));
+            }
+        }
+    }
+}
+
+// A path may wind about for as long as it likes: that it stays clear of itself is told, not given
+// up, and which side of its outline is inside.
+TEST(ExactSweepTest, ALongSplineIsFollowedToItsEnd) {
+    std::vector<Vec2> coil;
+    for (int i = 0; i < 12; ++i) {
+        const double x = 8.0 * i, up = i % 2 == 0 ? 1.0 : -1.0;
+        for (const Vec2& p :
+             {Vec2(0, -15), Vec2(0, 0), Vec2(0, 15), Vec2(0.5, 21), Vec2(7.5, 21)}) {
+            coil.push_back({x + p.x, 15.0 + up * p.y});
+        }
+    }
+    std::vector<Vec2> spiral;
+    for (int i = 0; i <= 80; ++i) {
+        const double a = 0.25 * kPi * i;
+        spiral.push_back(Vec2(std::cos(a), std::sin(a)) * (10.0 + 0.5 * i));
+    }
+    for (const auto& points : {coil, spiral}) {
+        const auto spline = std::make_shared<hz::draft::DraftSpline>(points);
+        const double length = lengthOf(*spline);
+        for (const Entities& profile :
+             {circle({0, 0}, 1.0), outline({{-1, -1}, {1, -1}, {1, 1}, {-1, 1}})}) {
+            SolidPtr made = swept(profile, startOf(*spline), pathAlong(spline));
+            ASSERT_TRUE(made);
+            const double area = profile.size() == 1 ? kPi : 4.0;
+            EXPECT_NEAR(measure(*made).volume / (area * length), 1.0, 1e-5);
+            expectSound(std::move(made));
+        }
+    }
+}
+
+// Where a circle has its angle of 0, and which way up the path's sketch is, are the drawing's: the
+// faces that a slanted start and a corner make of it are the same ones.
+TEST(ExactSweepTest, TurningACirclesSketchDoesNotRenameItsFaces) {
+    const Walk walk = onFloor({bend(20, 1.0), corner(0.7), go(20), corner(-0.5), bend(15, 0.8)});
+    const SweepPath path = pathOf(walk);
+    for (const auto& plane : {across(), across(0.3, 0.4), across(0.4, 0.3), across(0.3)}) {
+        hz::boolean_cases::Names first;
+        for (int i = 0; i < 9; ++i) {
+            const double by = 0.7 * i, c = std::cos(by), s = std::sin(by);
+            const Vec3 x = plane.xAxis() * c + plane.yAxis() * s;
+            const hz::draft::SketchPlane turned(plane.origin(),
+                                                plane.normal() * (i % 2 == 0 ? 1.0 : -1.0), x);
+            const SolidPtr made = swept(circle({0, 0}, 2.0), turned, path);
+            ASSERT_TRUE(made);
+            const auto names = namesOf(*made);
+            if (i == 0) first = names;
+            EXPECT_EQ(names.faces, first.faces) << "turned by " << by;
+            EXPECT_EQ(names.edges, first.edges) << "turned by " << by;
+        }
+    }
+}
+
+// How it goes, without building it: from the end that is on the profile's plane, or which is nearer
+// to it; and why it cannot, where it cannot.
+TEST(ExactSweepTest, SaysHowItGoesAlongItsPath) {
+    const auto runOf = [](const Walk& walk, bool turned, std::string* why = nullptr) {
+        SweepPath path = pathOf(walk);
+        if (turned) {
+            const auto* line = dynamic_cast<const hz::draft::DraftLine*>(path.curves[0].get());
+            path.curves[0] = std::make_shared<hz::draft::DraftLine>(line->end(), line->start());
+        }
+        return hz::model::exact::sweepRun(outline(kBar), across(), path, why);
+    };
+    for (const bool turned : {false, true}) {
+        const auto run = runOf(onFloor({go(30)}), turned);
+        ASSERT_TRUE(run);
+        EXPECT_NEAR(run->from.x, 0.0, 1e-12);
+        EXPECT_NEAR(run->at.x, 0.0, 1e-12);
+        EXPECT_NEAR(run->to.x, 30.0, 1e-12);
+        EXPECT_FALSE(run->isClosed);
+    }
+    Walk frame = onFloor({go(30), corner(kPi / 2), go(20), corner(kPi / 2), go(30), corner(kPi / 2),
+                          go(20), corner(kPi / 2)},
+                         true);
+    frame.from = {-7, 0};
+    const auto round = runOf(frame, false);
+    ASSERT_TRUE(round);
+    EXPECT_TRUE(round->isClosed);
+    EXPECT_NEAR(round->at.x, 0.0, 1e-12);
+    std::string why;
+    EXPECT_FALSE(hz::model::exact::sweepRun(outline(kBar), across(), {{}, {}}, &why));
+    EXPECT_FALSE(why.empty());
 }
 
 TEST(ExactSweepTest, AProfileInTheMiddleOfAFrameGoesAllTheWayRound) {
@@ -488,6 +767,24 @@ TEST(ExactSweepTest, SaysWhatIsWrongWithThePath) {
     EXPECT_EQ(sharp.rfind("the path turns too sharply at ", 0), 0U) << sharp;
     EXPECT_EQ(refusalOf(outline(kBar), across(), {{}, onFloor({}).plane}),
               "the path has no length");
+    // One arc goes over the end of the other, though not all round.
+    const auto arc = [](double from, double to) {
+        return std::make_shared<hz::draft::DraftArc>(Vec2(0, 40), 40.0, from, to);
+    };
+    const std::string over = refusalOf(
+        outline(kBar), across(), {{arc(-kPi / 2, kPi), arc(kPi, 2.5 * kPi)}, onFloor({}).plane});
+    EXPECT_EQ(over.rfind("the sweep runs into itself: ", 0), 0U) << over;
+    for (const double bad :
+         {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        for (const std::size_t at : {0U, 3U, 7U}) {
+            std::vector<Vec2> points;
+            for (int i = 0; i < 8; ++i) points.push_back({10.0 * i, 0});
+            points[at].y = bad;
+            EXPECT_EQ(refusalOf(outline(kBar), across(),
+                                pathAlong(std::make_shared<hz::draft::DraftSpline>(points))),
+                      "a curve of the path has a place that is not a finite number");
+        }
+    }
 }
 
 TEST(ExactSweepTest, OneThatRunsIntoItselfIsRefused) {

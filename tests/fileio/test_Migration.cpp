@@ -37,6 +37,7 @@
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftPolyline.h"
 #include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/ImportReport.h"
@@ -2342,7 +2343,7 @@ TEST(Migration, AnOldLoftStaysStraightBetweenItsSections) {
 
 // A facet of a loft's side is the stretch of it that it was cut from; the whole of one, and an edge
 // between two, was all along the loft, and is each of its stretches for a list of what is rounded,
-// or all of them for a face's name; one edge's is lost, for being several.
+// or the first of them for a face's name; one edge's is lost, for being several.
 TEST(Migration, WhatALoftMadeIsReadAsItIsNow) {
     Document doc;
     const auto sections = addSteeple(doc);
@@ -2357,8 +2358,9 @@ TEST(Migration, WhatALoftMadeIsReadAsItIsNow) {
     EXPECT_TRUE(part.leftOut().empty()) << joined(part.leftOut());
     EXPECT_EQ(nameSince35(part, kFace, first + "/facet:0"), first + "/level:0");
     EXPECT_EQ(nameSince35(part, kFace, first + "/facet:1"), first + "/level:1");
-    EXPECT_EQ(nameSince35(part, kFace, first), first);
-    EXPECT_EQ(hz::model::findFaces(*part.solid(), first).size(), 2u);
+    // The whole of it was its first facet to what is on one face.
+    EXPECT_EQ(nameSince35(part, kFace, first), first + "/level:0");
+    EXPECT_EQ(nameSince35(part, kFace, first, true), first + "/level:0");
     EXPECT_EQ(nameSince35(part, kFace, "loft/cap_top"), "loft/cap_top");
     const std::string rim = "loft/edge:cap_bottom|lofted:" + entity(*sections.front(), 2);
     EXPECT_EQ(nameSince35(part, kEdge, rim), rim + "/level:0");
@@ -2393,6 +2395,52 @@ TEST(Migration, WhatALoftMadeIsReadAsItIsNow) {
     EXPECT_EQ(nameSince35(*dome.doc, kFace, flat + "/facet:1"), flat + "/level:1");
     EXPECT_EQ(nameSince35(*dome.doc, kFace, arc + "/facet:10.0"), arc + "/level:0");
     EXPECT_EQ(nameSince35(*dome.doc, kFace, arc + "/facet:0.1"), arc + "/level:1");
+    // What needs a flat face was on one flat of the round side, which it is no more.
+    const std::string curved = "lost: it was on one flat of a side that is curved now";
+    EXPECT_EQ(nameSince35(*dome.doc, kFace, arc + "/facet:0.1", true), curved);
+    EXPECT_EQ(nameSince35(*dome.doc, kFace, arc, true), curved);
+    EXPECT_EQ(nameSince35(*dome.doc, kFace, flat + "/facet:1", true), flat + "/level:1");
+}
+
+// Where the first stretch of a loft's side is gone, the whole of it was the first facet left, which
+// is not to be told from the others: that is said, and it is not taken for another of them.
+TEST(Migration, AWholeSideWhoseFirstStretchIsGoneIsLost) {
+    Document doc;
+    doc.setType(DocumentType::Part);
+    std::vector<std::shared_ptr<Sketch>> sections{squareAbout(5, 0), squareAbout(4, 10),
+                                                  squareAbout(2, 20), squareAbout(3, 30)};
+    for (const auto& section : sections) doc.addSketch(section);
+    auto loft = std::make_unique<LoftFeature>(sections);
+    loft->restoreFeatureID("loft");
+    doc.featureTree().addFeature(std::move(loft));
+    auto cut = boxAt("cut", Vec3(20, 20, 12), Vec3(-10, -10, -1));
+    cut->setOperation(BodyOperation::Cut);
+    doc.featureTree().addFeature(std::move(cut));
+    Opened opened = openText(asFormat(doc, 35));
+    ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+    const std::string side = "loft/lofted:" + entity(*sections.front(), 0);
+    EXPECT_EQ(nameSince35(*opened.doc, kFace, side), "lost: it is several faces now");
+    EXPECT_EQ(nameSince35(*opened.doc, kFace, side + "/facet:2"), side + "/level:2");
+}
+
+// A loft of a circle to a shape of many corners had one facet, or two, for each of its chords; what
+// was on one of them is not told from the flats that are there now, and is not taken for all.
+TEST(Migration, AChordOfACircleThatGoesToCornersIsLost) {
+    Document doc;
+    doc.setType(DocumentType::Part);
+    const auto round = raised(std::make_shared<Sketch>(), 0.0);
+    round->addEntity(std::make_shared<hz::draft::DraftCircle>(Vec2(0, 0), 5.0));
+    std::vector<std::shared_ptr<Sketch>> sections{round, squareAbout(4, 10)};
+    for (const auto& section : sections) doc.addSketch(section);
+    auto loft = std::make_unique<LoftFeature>(sections);
+    loft->restoreFeatureID("loft");
+    doc.featureTree().addFeature(std::move(loft));
+    Opened opened = openText(asFormat(doc, 35));
+    ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+    const std::string side = "loft/lofted:" + entity(*round, 0);
+    ASSERT_GT(hz::model::findFaces(*opened.doc->solid(), side).size(), 1u);
+    EXPECT_EQ(nameSince35(*opened.doc, kFace, side + "/facet:5.0"),
+              "lost: it is several faces now");
 }
 
 // A facet of a sweep's side is the face along the same curve of its path, and a flat side that
@@ -2429,6 +2477,73 @@ TEST(Migration, WhatASweepMadeIsReadAsItIsNow) {
     EXPECT_EQ(kept(part, 1), rounded);
     EXPECT_LT(idealVolume(part), kElbow - 1.0);
     EXPECT_GT(idealVolume(part), kElbow - 3.0);
+    // What needs a flat face is on none along the arc, and is where it was along the lines.
+    EXPECT_EQ(nameSince35(part, kFace, "sweep/" + bent + "/facet:4", true),
+              "lost: it was on one flat of a side that is curved now");
+    EXPECT_EQ(nameSince35(part, kFace, "sweep/" + bent + "/facet:9", true),
+              "sweep/" + bent + along[2]);
+}
+
+// The facets along a sweep were numbered by the chords its path was cut into then: what was kept is
+// read by those, after the sweep is asked to be shown finer and after its path is drawn anew too,
+// when it is saved and opened between as well.
+TEST(Migration, ASweepsFacetsAreCountedAsItWasThen) {
+    Document doc;
+    const auto [profile, path] = addElbow(doc);
+    const std::string bent = "sweep/swept:" + entity(*profile, 1);
+    const std::vector<std::string> expected{
+        bent + "/along:" + entity(*path, 0), bent + "/along:" + entity(*path, 1),
+        bent + "/along:" + entity(*path, 1), bent + "/along:" + entity(*path, 2)};
+    const std::vector<std::string> facets{"/facet:0", "/facet:1", "/facet:8", "/facet:9"};
+    Opened opened = openText(asFormat(doc, 35));
+    ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+    const auto expectSame = [&](const Document& part, const std::string& when) {
+        for (std::size_t i = 0; i < facets.size(); ++i) {
+            EXPECT_EQ(nameSince35(part, kFace, bent + facets[i]), expected[i]) << when << facets[i];
+        }
+    };
+    expectSame(*opened.doc, "as it was opened");
+    ASSERT_TRUE(opened.doc->featureTree().feature(0)->setParameter("segments", 64));
+    ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+    expectSame(*opened.doc, "shown finer");
+    Opened again = openText(NativeFormat::documentToJson(*opened.doc, false));
+    ASSERT_TRUE(again.doc->rebuildModel()) << again.doc->lastBuildMessage();
+    expectSame(*again.doc, "opened again");
+    // What cannot be read of it is as if it were not there: the path is counted as it is drawn.
+    json spoilt = json::parse(NativeFormat::documentToJson(*again.doc, false));
+    ASSERT_EQ(spoilt["featureTree"][0]["formerPath"].size(), 3u);
+    for (const json& bad :
+         {json("none"), json::array({1}), json::array({{{"curve", 1}, {"stretches", 1}}}),
+          json::array({{{"curve", "e1"}, {"stretches", -1}}})}) {
+        spoilt["featureTree"][0]["formerPath"] = bad;
+        Opened read = openText(spoilt.dump());
+        ASSERT_TRUE(read.doc->rebuildModel()) << read.doc->lastBuildMessage();
+        EXPECT_EQ(nameSince35(*read.doc, kFace, bent + facets[1]), expected[1]) << bad;
+    }
+}
+
+// Where the stretch of a sweep that a face was on is cut away, the face is not there, as it was not
+// then: it is not taken for another stretch of the same side.
+TEST(Migration, AFaceOfAStretchThatIsCutAwayIsNotAnother) {
+    Document doc;
+    doc.setType(DocumentType::Part);
+    const auto profile = squareAbout(2, 0);
+    const auto path = upright(lines({{0, 0}, {0, 20}, {20, 30}}, false));
+    for (const auto& sketch : {profile, path}) doc.addSketch(sketch);
+    auto sweep = std::make_unique<SweepFeature>(profile, path);
+    sweep->restoreFeatureID("sweep");
+    doc.featureTree().addFeature(std::move(sweep));
+    auto cut = boxAt("cut", Vec3(60, 20, 40), Vec3(-20, -10, 15));
+    cut->setOperation(BodyOperation::Cut);
+    doc.featureTree().addFeature(std::move(cut));
+    Opened opened = openText(asFormat(doc, 35));
+    ASSERT_TRUE(opened.doc->rebuildModel()) << opened.doc->lastBuildMessage();
+    const std::string bent = "sweep/swept:" + entity(*profile, 1);
+    EXPECT_EQ(nameSince35(*opened.doc, kFace, bent + "/facet:0"),
+              bent + "/along:" + entity(*path, 0));
+    const std::string gone = nameSince35(*opened.doc, kFace, bent + "/facet:1");
+    EXPECT_EQ(hz::model::findFace(*opened.doc->solid(), gone), nullptr) << gone;
+    EXPECT_EQ(gone, bent + "/along:" + entity(*path, 1));
 }
 
 // A sweep's path was read as its lines and arcs in the order they were drawn: a spline was left
@@ -2471,6 +2586,71 @@ TEST(Migration, APathReadOtherwiseIsSaid) {
     EXPECT_FALSE(gapped.doc->rebuildModel());
     EXPECT_NE(gapped.doc->lastBuildMessage().find("(0, 10)"), std::string::npos)
         << gapped.doc->lastBuildMessage();
+
+    // A path that closes was left open at its last side, or at its first corner; one through the
+    // profile was followed to one end only, and one drawn towards it from there.
+    const auto closing = [](const std::vector<Vec2>& corners) {
+        auto path = std::make_shared<Sketch>();
+        path->addEntity(std::make_shared<hz::draft::DraftPolyline>(corners, true));
+        return path;
+    };
+    const auto arcAway = [] {
+        auto path = std::make_shared<Sketch>();
+        path->addEntity(std::make_shared<hz::draft::DraftArc>(Vec2(-30, 20), 30.0, 0.0, kPi / 2));
+        return path;
+    };
+    struct Case {
+        std::shared_ptr<Sketch> path;
+        std::string before;
+        double length;
+    };
+    const std::vector<Case> cases{
+        {closing({{0, 0}, {0, 10}, {10, 10}, {10, 0}}),
+         "its path closes, and its last side was left out", 40.0},
+        {lines({{0, 0}, {0, 10}, {10, 10}, {10, 0}}), "its path closes, and was left open", 40.0},
+        {lines({{0, -20}, {0, 6}, {10, 6}}, false),
+         "its path goes through its profile, and was followed only on one side of it", 36.0},
+        {lines({{10, 30}, {0, 30}, {0, 0}}, false), "its path was followed from its other end",
+         40.0},
+        {arcAway(), "its path starts away from its profile with an arc, and was reached aslant",
+         20.0 + 15.0 * kPi},
+    };
+    for (const Case& one : cases) {
+        SCOPED_TRACE(one.before);
+        const Opened now = opened(one.path);
+        EXPECT_EQ(now.report.approximated,
+                  std::vector<std::string>{"feature 1 (Sweep): " + one.before +
+                                           " before; it is followed as it is drawn now"});
+        EXPECT_FALSE(now.doc->readInPart());
+        ASSERT_TRUE(now.doc->rebuildModel()) << now.doc->lastBuildMessage();
+        EXPECT_NEAR(idealVolume(*now.doc), 4.0 * one.length, 1e-8 * one.length);
+    }
+    // One only made longer from a little way off, or drawn as open, says nothing.
+    for (const auto& path : {lines({{0, 4}, {0, 20}}, false), lines({{0, 0}, {5, 15}}, false),
+                             lines({{0, 0}, {0, 10}, {10, 10}, {10, 1}}, false)}) {
+        const Opened now = opened(path);
+        EXPECT_TRUE(now.report.empty()) << joined(now.report.approximated);
+    }
+}
+
+// A loft of format 36 says whether it is smooth: one that does not is not taken for either, but
+// left out and reported.
+TEST(Migration, ALoftThatDoesNotSayHowItGoesIsReported) {
+    Document doc;
+    addSteeple(doc);
+    json saved = json::parse(NativeFormat::documentToJson(doc, false));
+    for (const json& bad : {json(), json("Smooth"), json(1), json("missing")}) {
+        SCOPED_TRACE(bad.dump());
+        json spoilt = saved;
+        spoilt["featureTree"][0]["between"] = bad;
+        if (bad == "missing") spoilt["featureTree"][0].erase("between");
+        const Opened opened = openText(spoilt.dump());
+        EXPECT_EQ(opened.doc->featureTree().featureCount(), 0u);
+        ASSERT_EQ(opened.report.skipped.size(), 1u) << joined(opened.report.skipped);
+        EXPECT_NE(opened.report.skipped.front().find("smooth or straight"), std::string::npos)
+            << opened.report.skipped.front();
+        EXPECT_TRUE(opened.doc->readInPart());
+    }
 }
 
 // A sweep drawn in few chords is said to be round now.

@@ -98,7 +98,9 @@ void pairWithMiddles(const std::vector<double>& places, const std::vector<double
                      double turn, std::size_t from, Pairs& pairs) {
     std::vector<std::array<double, 2>> reach(places.size(), {0.0, 0.0});
     for (const double other : others) {
-        const std::size_t i = nearestTo(places, other - turn).which;
+        const Nearest nearest = nearestTo(places, other - turn);
+        if (nearest.next - nearest.by <= 1e-9) continue;  // halfway between two of them
+        const std::size_t i = nearest.which;
         const double by = onFrom(places[i], other - turn);
         reach[i] = {std::min(reach[i][0], by), std::max(reach[i][1], by)};
     }
@@ -211,16 +213,28 @@ std::size_t firstOf(const Side& a, const Side& b) {
         onA.push_back(a.at(cornersA[j]));
         onB.push_back(b.at(cornersB[j]));
     }
+    double sizeA = 0.0, sizeB = 0.0;
+    for (std::size_t j = 0; j < n; ++j) {
+        sizeA += onA[j].dot(onA[j]);
+        sizeB += onB[j].dot(onB[j]);
+    }
+    const double same = 1e-9 * std::sqrt(sizeA * sizeB);
     std::size_t best = 0;
-    double most = 0.0;
+    double most = 0.0, turned = 0.0;
     for (std::size_t first = 0; first < n; ++first) {
         stopIfCancelled();
         // The sum of the squares of how far they are apart is least where this is most.
-        double sum = 0.0;
-        for (std::size_t j = 0; j < n; ++j) sum += onA[j].dot(onB[(j + first) % n]);
-        // Of two as good but for rounding, the first.
-        if (first == 0 || sum > most + 1e-9 * std::abs(most)) {
+        double sum = 0.0, turns = 0.0;
+        for (std::size_t j = 0; j < n; ++j) {
+            const Vec2& to = onB[(j + first) % n];
+            sum += onA[j].dot(to);
+            turns += onA[j].cross(to);
+        }
+        // Of two as good but for rounding, as for a square over one turned by an eighth, the one
+        // that turns counter-clockwise: which is drawn first says nothing.
+        if (first == 0 || sum > most + same || (sum >= most - same && turns > turned + same)) {
             most = sum;
+            turned = turns;
             best = first;
         }
     }

@@ -85,6 +85,8 @@ static void assignEdgeCurve(Edge* edge) {
 //   right (v1-v2-v6-v5),  left (v3-v0-v4-v7)
 // ---------------------------------------------------------------------------
 
+namespace {
+
 struct BoxBuild {
     Vertex* v[8] = {};
     Face* bottom = nullptr;
@@ -95,6 +97,8 @@ struct BoxBuild {
     Face* left = nullptr;
     Face* outer = nullptr;  // the original MVFS "outer" face — becomes top at the end
 };
+
+}  // namespace
 
 static BoxBuild buildBoxTopology(Solid& solid, const Vec3 pts[8]) {
     BoxBuild b;

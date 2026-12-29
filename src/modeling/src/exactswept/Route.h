@@ -31,11 +31,11 @@ struct Route {
 
 /// @p path, on @p plane, as a profile on @p profile whose middle is @p middle follows it.
 ///
-/// An open one runs from its end that is on the profile's plane, where one is, or else from the one
-/// nearer the middle. What is before the profile is left out: it starts where it goes through that
-/// plane, nearest to the middle, or goes back to it straight, by a leg of its own,
-/// `<first>/before`, where it does not start with a line. Refused where it comes to it neither way,
-/// or runs along it.
+/// The profile is where the path goes through its plane nearest to the middle, or ends on it; an
+/// open path whose end nearer to the middle stops short of the plane goes on to it straight, by a
+/// leg of its own, `<first>/before`, where that is no line. From an end it runs to the other, and
+/// from a place between them both ways. Refused where it does not come to the plane, or runs along
+/// it there.
 Route routeOf(Path path, const draft::SketchPlane& plane, const draft::SketchPlane& profile,
               const math::Vec3& middle);
 

@@ -70,9 +70,11 @@ double across(const Pairs& pairs, double place, std::size_t from);
 /// Which places of @p a go with which of @p b, which follows it: at least one pair. @p marks are
 /// places of @p a, in order: its corners, and where it is divided for the section before it.
 ///
-/// Where both have as many corners, those go together, all of them. Else a mark and a corner do
-/// that are each other's nearest, and at least twice as near as any other; and one that lies
-/// between some of the other section's which are all nearest to it goes with the middle of these.
+/// Where both have as many corners, those go together, all of them; of two ways that bring them as
+/// near to one another, the one that turns counter-clockwise as seen from its far end. Else a mark
+/// and a corner do that are each other's nearest, and at least twice as near as any other; and one
+/// that lies between some of the other section's which are all nearest to it goes with the middle
+/// of these.
 Pairs matched(const LoftOutline& a, const std::vector<double>& marks, const LoftOutline& b);
 
 }  // namespace hz::model::exact

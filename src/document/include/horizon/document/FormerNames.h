@@ -68,7 +68,10 @@ struct ComponentInstance;
 ///   sections that of the same stretch, of a sweep that along the same curve of the path.
 /// - One of its sides named whole, or an edge between two, went all along the loft or the sweep: it
 ///   is each of what goes along it now (Read::others), one for each stretch or curve of the path.
-///   What keeps one name only has lost an edge that is several.
+///   What keeps one name only has lost an edge that is several, and was on the first facet of a
+///   side: on the face that was cut from, or lost where that is gone and more than one is left.
+/// - What is only on the plane of a face, as a sketch and a mate are, has lost a round side: it was
+///   on one flat of it.
 /// - The lines between the facets of one side are lost, those at a section between among them,
 ///   though they are edges now.
 ///
@@ -126,6 +129,9 @@ private:
     /// was cut from.
     std::string withSideNow(const std::string& name,
                             const std::vector<const topo::Solid*>& part) const;
+    /// @p read, unless what reads only the plane of the face that it names, @p kept, was on one
+    /// flat of a loft's or a sweep's round side: that plane is gone.
+    static Read onPlane(Read read, const StoredReference& kept, const BuildContext& part);
     /// Whether @p name is of what a blend made; and of what a shell did, or one that cut the hollow
     /// of a right prism only and named all of the part anew (ShellFeature::Method::Prism).
     bool isOfBlend(const std::string& name) const;

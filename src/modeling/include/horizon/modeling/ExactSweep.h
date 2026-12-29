@@ -3,11 +3,13 @@
 // Sweeps with exact faces (exact kernel, stage 7): a profile carried along a path, with no facets.
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/drafting/SketchPlane.h"
+#include "horizon/math/Vec2.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::model {
@@ -24,17 +26,19 @@ namespace exact {
 /// there is none. Never throws.
 ///
 /// **The path** is one chain of lines, arcs, polylines and splines, in whatever order and direction
-/// they are drawn, or a closed one; it is read whole or refused, with the place. It starts at the
-/// end that is on the profile's plane, or else is nearer to the profile, and what is swept starts
-/// at the profile: a path that starts short of its plane goes on straight back to it, and one that
-/// starts before it is followed from there on.
+/// they are drawn, or a closed one; it is read whole or refused, with the place. The profile is
+/// where the path meets its plane, nearest to its middle: where that is an end of the path, it is
+/// swept from there to the other, and where it is between them, both ways. A path whose end nearer
+/// to the profile stops short of the plane is made longer, straight on to it.
 ///
 /// **The profile** may have holes, and more than one outline. It need not be on the path, nor
 /// square to it. It is carried along as a stiff wire is: it turns with the path, by no more than
 /// that, and at the far end it leans as it does at the start. Lines that meet at a corner are
 /// mitred. So is a curve that meets its neighbour at an angle: outside the corner the profile goes
 /// on straight from the curve's end to the plane that halves the corner, and inside it each place
-/// stops where its way before the corner crosses its way after it.
+/// stops where its way before the corner crosses its way after it. A profile that leans where a
+/// curve starts is met by it likewise: the face at that end is flat and on the profile's plane, but
+/// its outline is where the sweep comes through that, a little off the one that was drawn.
 ///
 /// **Its faces** are flat, or of a cylinder, a cone or a ring, wherever that is what they are, and
 /// else a B-spline. They are named `<feature>/cap_bottom` and `<feature>/cap_top`, a second
@@ -50,6 +54,19 @@ namespace exact {
 std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
                                    const draft::SketchPlane& plane, const SweepPath& path,
                                    const std::string& feature, std::string* reason = nullptr);
+
+/// How a sweep goes along its path, in the path's sketch.
+struct SweepRun {
+    math::Vec2 from, to;    ///< where it starts and ends; of a closed one, where it starts
+    math::Vec2 at;          ///< where the profile is on it
+    bool isClosed = false;  ///< whether it ends where it starts
+};
+
+/// How sweep() goes along @p path; nullopt, with why in @p reason, where it cannot tell. Builds
+/// nothing. Never throws.
+std::optional<SweepRun> sweepRun(const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
+                                 const draft::SketchPlane& plane, const SweepPath& path,
+                                 std::string* reason = nullptr);
 
 }  // namespace exact
 }  // namespace hz::model

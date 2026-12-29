@@ -103,7 +103,7 @@ bool isGapBetween(const std::vector<Vec3>& a, const std::vector<Vec3>& b, double
 
 /// How many times two things are cut in halves, the longer of them each time, before they are given
 /// up; and how many pairs of their parts are looked at.
-constexpr int kCuts = 16;
+constexpr int kCuts = 24;
 constexpr int kMostPairs = 2048;
 
 bool arePartsApart(const InParts& a, const InParts& b, const std::vector<Vec3>& shared,

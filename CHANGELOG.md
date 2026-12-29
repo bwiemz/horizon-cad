@@ -30,18 +30,25 @@ work, not "post-1.0".
   - A sweep follows its whole path: lines, arcs and splines, drawn in any
     order. A spline used to be left out, and a gap gone straight across, with
     nothing said. A path with a gap or a branch is refused now, with the place.
+  - A path that goes through its profile is followed both ways from there. It
+    was followed on one side only.
   - A swept profile may have holes, as a tube has, and a path may close on
     itself, as a frame's does.
   - A bend tighter than the profile reaches is refused, with the place, and so
     is a loft or a sweep that would run into itself.
 - **Old parts with lofts and sweeps are rebuilt exactly.** A loft in an older
   file stays straight between its sections. Volumes change a little, as the
-  facets go: by about 1 % for a round sweep. A sweep whose path had a spline or
-  a gap in it changes shape, or fails, and is listed when the file opens. What a
-  fillet, a mate or a sketch was on is kept where it is still there. Of 2,669
-  random old parts, 91 have a feature that cannot be built exactly, and says
+  facets go: by about 1 % for a round sweep. A sweep that did not follow its
+  path as drawn changes shape, or fails, and is listed when the file opens. Its
+  path has a spline or a gap, closes, goes through the profile, was drawn
+  towards it, or starts some way off it with an arc. What a fillet, a mate or a
+  sketch was on is kept where it is still there. A mate, a hole or a sketch on
+  one flat of what is a round side now has to be placed again. Of 2,669 random
+  old parts, 91 have a feature that cannot be built exactly, and says
   why: most are drafts of twisted or leaning lofts. Files are saved as format
   36, which earlier versions refuse to open.
+- **A sketch, a hole or a mate on a mirrored flat face points out of the part.**
+  It pointed into it, so a boss was lost in the part and a hole cut nothing.
 - **Shells and drafts are exact.** The inside of a shelled part has true round
   walls, and so have the sides of a drafted one: cones where they were
   cylinders. The part stays exact after them, so a hole, a fillet, a mate or a

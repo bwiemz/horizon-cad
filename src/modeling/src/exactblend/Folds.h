@@ -20,4 +20,9 @@ bool meetOnlyAt(const std::vector<const topo::Edge*>& edges, const FaceDomain& a
 /// that it was not found so: of one that folds over, or comes back to itself, or nearly.
 bool isClearOfItself(const geo::NurbsSurface& surface, double margin);
 
+/// Whether @p strip, which is straight from side to side (u), nowhere turns back on itself as it
+/// goes along (v): it may still come back over what is farther on. False may only mean that it was
+/// not found so.
+bool goesOnAlong(const geo::NurbsSurface& strip);
+
 }  // namespace hz::model::exact

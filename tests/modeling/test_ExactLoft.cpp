@@ -286,6 +286,113 @@ TEST(ExactLoftTest, ACornerGoesToTheMiddleOfWhatRoundsIt) {
     }
 }
 
+TEST(ExactLoftTest, WhereACircleIsDividedIsNoCorner) {
+    // From a circle on to one as large, and from there to corners: the seam of the first is
+    // wherever its sketch has it, and turns nothing.
+    const auto at = [](double height, double turned) {
+        return hz::draft::SketchPlane({0, 0, height}, {0, 0, 1},
+                                      {std::cos(turned), std::sin(turned), 0});
+    };
+    const double pipe = 250 * kPi;
+    for (const int corners : {3, 4, 6}) {
+        const LoftSection top = {outline(regular(corners, 8, 0.2), 21), level(20)};
+        const Sections last = {{circle({0, 0}, 5, 11), level(10)}, top};
+        const double one = measure(*lofted(last)).volume;
+        double smooth = 0.0;
+        for (const double turned : {0.0, 0.3, kPi / 4, 1.0, 2.5}) {
+            Sections all = last;
+            all.insert(all.begin(), {circle({0, 0}, 5), at(0, turned)});
+            const SolidPtr made = lofted(all);
+            ASSERT_TRUE(made);
+            EXPECT_NEAR(measure(*made).volume, pipe + one, 1e-9 * pipe) << corners << ' ' << turned;
+            EXPECT_EQ(made->faceCount(), static_cast<std::size_t>(corners) + 3);
+            expectSound(lofted(all));
+            const double round = measure(*lofted(all, Between::Smooth)).volume;
+            if (turned == 0.0) smooth = round;
+            EXPECT_NEAR(round, smooth, 1e-9 * smooth) << corners << ' ' << turned;
+        }
+        // Between two such, through circles only: as large as its parts.
+        Sections both = {{outline(regular(corners, 8, 0.2), 1), level(-10)}};
+        for (int k = 0; k < 3; ++k) {
+            both.push_back({circle({0, 0}, 5, 100 + static_cast<std::uint64_t>(k)),
+                            at(10.0 * k, 0.4 * k + 0.1)});
+        }
+        both.push_back({outline(regular(corners, 8, 0.2), 21), level(30)});
+        EXPECT_NEAR(measure(*lofted(both)).volume, 2 * pipe + 2 * one, 1e-9 * pipe) << corners;
+        expectSound(lofted(both));
+    }
+}
+
+TEST(ExactLoftTest, OfTwoWaysAsNearItTurnsCounterClockwise) {
+    // A square over one turned by an eighth, and a triangle upside down over one: whichever corner
+    // it is drawn from.
+    for (const int corners : {3, 4, 5}) {
+        const double half = kPi / corners;
+        std::vector<Vec2> top = regular(corners, 5, half);
+        for (int first = 0; first < corners; ++first) {
+            std::rotate(top.begin(), top.begin() + 1, top.end());
+            for (const bool isTurned : {false, true}) {
+                std::vector<Vec2> drawn = top;
+                if (isTurned) std::reverse(drawn.begin(), drawn.end());
+                const SolidPtr made = lofted(
+                    {{outline(regular(corners, 5, 0)), level(0)}, {outline(drawn, 11), level(10)}});
+                ASSERT_TRUE(made);
+                int found = 0;
+                for (const topo::Edge& edge : made->edges()) {
+                    Vec3 a = edge.halfEdge->origin->point, b = edge.halfEdge->twin->origin->point;
+                    if (a.z > b.z) std::swap(a, b);
+                    if (a.z > 1 || b.z < 9 || a.distanceTo(Vec3(5, 0, 0)) > 1e-9) continue;
+                    ++found;
+                    EXPECT_LT(b.distanceTo(Vec3(5 * std::cos(half), 5 * std::sin(half), 10)), 1e-9)
+                        << corners << ' ' << first << ' ' << isTurned;
+                }
+                EXPECT_EQ(found, 1);
+            }
+        }
+    }
+}
+
+TEST(ExactLoftTest, ANarrowSideThatBendsIsClearOfItself) {
+    // A duct with a corner cut off by next to nothing, through four sections that lean this way and
+    // that. The side there is a ribbon, which bends and winds but does not come back to itself.
+    struct At {
+        Vec3 origin, normal, x;
+        double half;
+    };
+    const std::vector<At> places = {
+        {{-5, 6, 0}, {-0.09952422, -0.2150851, 0.97151085}, {0.89548716, 0.40631409, 0.181691}, 6},
+        {{5, -4, 12},
+         {-0.22964493, 0.16188747, 0.95971644},
+         {0.97315209, 0.05382975, 0.22377972},
+         6.5},
+        {{-3, 4, 24},
+         {0.07435814, 0.03184978, 0.99672286},
+         {0.91857913, 0.38687088, -0.08089068},
+         4.5},
+        {{3, 5, 36},
+         {0.24706554, 0.28375062, 0.92652264},
+         {0.87987343, 0.33486281, -0.33717895},
+         8}};
+    double before = 0.0;
+    for (const double cut : {1.0, 0.2, 0.02, 0.002}) {
+        Sections sections;
+        for (const At& at : places) {
+            const double x = at.half;
+            const Vec3 along = (at.x - at.normal * at.normal.dot(at.x)).normalized();
+            sections.push_back({outline({{-x, -5}, {x, -5}, {x, 5 - cut}, {x - cut, 5}, {-x, 5}},
+                                        10 * sections.size() + 1),
+                                {at.origin, at.normal.normalized(), along}});
+        }
+        const SolidPtr made = lofted(sections, Between::Smooth);
+        ASSERT_TRUE(made) << cut;
+        const double volume = measure(*made).volume;
+        EXPECT_GT(volume, before) << cut;
+        before = volume;
+        expectSound(lofted(sections, Between::Smooth));
+    }
+    EXPECT_NEAR(before, 4281.185, 0.01);
+}
+
 // ---- Names
 
 TEST(ExactLoftTest, ASideIsNamedForWhereItStarts) {
@@ -384,6 +491,69 @@ TEST(ExactLoftTest, OneThatRunsIntoItselfIsRefused) {
     EXPECT_EQ(level2,
               "the loft runs into itself between section 2 and section 3: loft/lofted:e1/level:1 "
               "crosses itself");
+}
+
+TEST(ExactLoftTest, SaysWhyItsSidesDoNotJoin) {
+    // Two that touch: along a side of both, and where two circles have one place.
+    const auto leaning = [](Vec3 at) {
+        return hz::draft::SketchPlane(at, {std::sqrt(0.5), 0, std::sqrt(0.5)},
+                                      {std::sqrt(0.5), 0, -std::sqrt(0.5)});
+    };
+    const std::vector<Vec2> beside = {{0, -2}, {4, -2}, {4, 2}, {0, 2}};
+    EXPECT_EQ(refusalOf({{outline(beside), level(0)}, {outline(beside, 11), leaning({0, 0, 0})}}),
+              "section 1 and section 2 meet; a loft joins sections that are apart");
+    EXPECT_EQ(
+        refusalOf({{circle({2, 0}, 2), level(0)}, {circle({2, 0}, 2, 11), leaning({0, 0, 0})}}),
+        "section 1 and section 2 meet; a loft joins sections that are apart");
+    // A side that has no width at a section, as two corners of the next are one there.
+    const std::vector<Vec2> cut = {{-6, -6}, {6, -6}, {6, 6 - 1e-5}, {6 - 1e-5, 6}, {-6, 6}};
+    const std::vector<Vec2> small = {{-0.3, -0.3}, {0.3, -0.3}, {0.3, 0.3}, {-0.3, 0.3}};
+    for (const Between between : {Between::Straight, Between::Smooth}) {
+        const std::string why = refusalOf({{outline(small), level(0)},
+                                           {outline(cut, 11), level(5)},
+                                           {outline(small, 21), level(10)}},
+                                          between);
+        EXPECT_EQ(why.find("a side of it would be too narrow at section"), 0U) << why;
+    }
+}
+
+TEST(ExactLoftTest, ManySectionsAndNarrowSidesAreSoonDone) {
+    // Sections of all kinds, one over the other, with sides next to nothing wide between them; and
+    // a duct with a tiny rounding through sections turned this way and that. Each was looked at for
+    // seconds, side against side.
+    Sections all;
+    for (int i = 0; i < 12; ++i) {
+        const auto id = static_cast<std::uint64_t>(100 * i + 1);
+        const hz::draft::SketchPlane at =
+            level(8.0 * i, {3 * std::sin(0.7 * i), 3 * std::cos(0.7 * i)});
+        if (i % 4 == 0) {
+            all.push_back({circle({0, 0}, 5, id), at});
+        } else if (i % 4 == 2) {
+            all.push_back({rounded(10, 8, 1.5, id), at});
+        } else {
+            all.push_back(
+                {outline(i % 4 == 1 ? regular(4, 6, kPi / 4) : regular(6, 5.5, 0), id), at});
+        }
+    }
+    const SolidPtr made = lofted(all, Between::Smooth);
+    ASSERT_TRUE(made);
+    EXPECT_NEAR(measure(*made).volume, 6743.673969, 1e-4);
+    EXPECT_NEAR(measure(*lofted(all)).volume, 6771.333346, 1e-4);
+
+    Sections duct;
+    for (int k = 0; k < 5; ++k) {
+        const double a = k * kPi / 8, turned = (k % 2) * 0.3;
+        const hz::draft::SketchPlane plane({30 * (1 - std::cos(a)), 0, 30 * std::sin(a)},
+                                           {std::sin(a), 0, std::cos(a)},
+                                           {std::cos(a), 0, -std::sin(a)});
+        duct.push_back(
+            {rounded(12 - (k % 2) * 3, 10 + k, 1e-3, static_cast<std::uint64_t>(10 * k + 1)),
+             {plane.origin(), plane.normal(),
+              plane.xAxis() * std::cos(turned) + plane.yAxis() * std::sin(turned)}});
+    }
+    const SolidPtr round = lofted(duct, Between::Smooth);
+    ASSERT_TRUE(round);
+    EXPECT_NEAR(measure(*round).volume, 5657.500402, 1e-4);
 }
 
 TEST(ExactLoftTest, ASmoothOneSaysWhereAStraightOneWouldDo) {

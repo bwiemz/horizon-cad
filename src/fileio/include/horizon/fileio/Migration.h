@@ -70,7 +70,10 @@ constexpr doc::NameAge nameAgeOf(int version) {
 ///   flats across a quarter turn: "<owner>: its arcs were cut in <n> flats before; round now".
 /// - A sweep whose path was not read as it is drawn is reported there too, whatever it is of:
 ///   "<owner>: its path has a spline, left out of it before; it is followed as it is drawn now", or
-///   "its path was taken straight across a gap of 2 before".
+///   "its path was taken straight across a gap of 2 before", and so where it closes, goes through
+///   its profile, was followed from its other end, or starts some way off the profile with an arc.
+///   How the path was followed is kept with the sweep (SweepFeature::formerLegs), for the names of
+///   its facets that are read later, whatever becomes of its path and its fineness until then.
 /// - What the part was made of is kept with it (FeatureTree::formerFeatures), for the names given
 ///   then that are read later.
 ///

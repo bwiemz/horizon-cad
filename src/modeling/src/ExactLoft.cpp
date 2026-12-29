@@ -115,8 +115,8 @@ std::vector<LoftOutline> sectionsOf(const std::vector<LoftSection>& given) {
 class Laid {
 public:
     Laid(std::vector<LoftOutline> sections, double tolerance)
-        : m_sections(std::move(sections)), m_tolerance(tolerance), m_marks(m_sections.size()) {
-        for (std::size_t k = 0; k < m_sections.size(); ++k) m_marks[k] = m_sections[k].corners();
+        : m_sections(std::move(sections)), m_tolerance(tolerance) {
+        for (const LoftOutline& section : m_sections) m_marks.push_back(section.corners());
     }
 
     const std::vector<LoftOutline>& sections() const { return m_sections; }
@@ -125,34 +125,26 @@ public:
     /// What goes with what between the sections @p level and the next, all along both.
     const Pairs& between(std::size_t level) const { return m_between[level]; }
 
-    /// The columns between the sections @p level and the next, where each is joined to the next at
-    /// a corner of either: one place on each, in order. Of two circles one, where neither has any.
-    Pairs join(std::size_t level) {
-        const LoftOutline& next = m_sections[level + 1];
-        m_between.push_back(matched(m_sections[level], m_marks[level], next));
-        const Pairs& pairs = m_between.back();
-        Pairs columns;
-        for (const double place : m_sections[level].corners()) {
-            columns.push_back({place, across(pairs, place, 0)});
+    /// The columns between each section and the next, where each is joined to the next at a corner
+    /// of either: one place on each, in order. Of two circles one, where neither has any.
+    std::vector<Pairs> join() {
+        std::vector<Pairs> columns;
+        for (std::size_t level = 0; level + 1 < m_sections.size(); ++level) {
+            columns.push_back(joinAt(level));
         }
-        for (const double place : next.corners()) {
-            columns.push_back({across(pairs, place, 1), place});
+        // Round between two circles there is a seam, which may be anywhere. It comes last, and is
+        // where one of them is divided already, so that it neither divides nor turns what is on.
+        for (std::size_t level = columns.size(); level-- > 0;) {
+            if (columns[level].empty() && !m_marks[level + 1].empty()) {
+                columns[level].push_back(seamAt(level, 1));
+            }
         }
-        if (columns.empty()) {
-            const double from = m_marks[level].empty() ? 0.0 : m_marks[level].front();
-            columns.push_back({from, across(pairs, from, 0)});
+        for (std::size_t level = 0; level < columns.size(); ++level) {
+            if (columns[level].empty()) columns[level].push_back(seamAt(level, 0));
         }
-        for (auto& column : columns) {
-            column[0] = mark(level, column[0]);
-            column[1] = mark(level + 1, column[1]);
-        }
-        std::sort(columns.begin(), columns.end());
-        columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
-        for (auto& marks : {level, level + 1})
-            std::sort(m_marks[marks].begin(), m_marks[marks].end());
+        for (std::vector<double>& marks : m_marks) std::sort(marks.begin(), marks.end());
         return columns;
     }
-
     /// The columns through all the sections: one place on each, in order. Each corner of any goes
     /// on to them all.
     std::vector<std::vector<double>> joinAll() {
@@ -191,14 +183,60 @@ public:
     }
 
 private:
-    /// The place of @p section where it is divided at @p place: one that is there already, where
-    /// that is no farther than the tolerance.
-    double mark(std::size_t section, double place) {
+    Pairs joinAt(std::size_t level) {
+        const LoftOutline& next = m_sections[level + 1];
+        m_between.push_back(matched(m_sections[level], m_marks[level], next));
+        const Pairs& pairs = m_between.back();
+        Pairs columns;
+        for (const double place : m_sections[level].corners()) {
+            columns.push_back({place, across(pairs, place, 0)});
+        }
+        for (const double place : next.corners()) {
+            columns.push_back({across(pairs, place, 1), place});
+        }
+        for (auto& column : columns) {
+            column[0] = mark(level, column[0]);
+            column[1] = mark(level + 1, column[1]);
+        }
+        std::sort(columns.begin(), columns.end());
+        columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
+        for (const std::size_t section : {level, level + 1}) {
+            std::sort(m_marks[section].begin(), m_marks[section].end());
+        }
+        return columns;
+    }
+
+    /// The place on the section @p level and that on the next where the seam between them is: a
+    /// mark of the one or the next, as @p from is 0 or 1, and of both where that can be.
+    std::array<double, 2> seamAt(std::size_t level, std::size_t from) {
+        const std::size_t other = level + 1 - from;
+        const std::vector<double>& marks = m_marks[level + from];
+        double place = marks.empty() ? 0.0 : marks.front();
+        for (const double at : marks) {
+            if (!markNear(other, across(m_between[level], at, from))) continue;
+            place = at;
+            break;
+        }
+        std::array<double, 2> seam{};
+        seam[from] = mark(level + from, place);
+        seam[1 - from] = mark(other, across(m_between[level], place, from));
+        return seam;
+    }
+
+    /// Where @p section is divided already no farther from @p place than the tolerance.
+    std::optional<double> markNear(std::size_t section, double place) const {
         const double near = m_tolerance / m_sections[section].length();
         for (const double other : m_marks[section]) {
             const double by = wrapped(place - other);
             if (std::min(by, 1.0 - by) <= near) return other;
         }
+        return std::nullopt;
+    }
+
+    /// The place of @p section where it is divided at @p place: one that is there already, where
+    /// there is one as near as that.
+    double mark(std::size_t section, double place) {
+        if (const auto there = markNear(section, place)) return *there;
         m_marks[section].push_back(wrapped(place));
         return m_marks[section].back();
     }
@@ -271,8 +309,8 @@ public:
 
     std::unique_ptr<topo::Solid> straight() {
         const std::size_t levels = m_laid.sections().size() - 1;
-        std::vector<Pairs> columns;
-        for (std::size_t k = 0; k < levels; ++k) columns.push_back(m_laid.join(k));
+        const std::vector<Pairs> columns = m_laid.join();
+        keepSectionsApart();
         for (std::size_t k = 0; k <= levels; ++k) addRing(k);
         for (std::size_t k = 0; k < levels; ++k) {
             std::vector<Column> sides;
@@ -290,6 +328,7 @@ public:
     std::unique_ptr<topo::Solid> smooth() {
         const std::size_t last = m_laid.sections().size() - 1;
         const std::vector<std::vector<double>> columns = m_laid.joinAll();
+        keepSectionsApart();
         addRing(0);
         addRing(last);
         std::vector<Column> sides;
@@ -314,7 +353,58 @@ private:
                     " between " + numbered(level->second) + " and " + numbered(level->second + 1);
             }
             throw RunsIntoItself{{"the loft runs into itself" + where + ": " + it.why}, it.face};
+        } catch (const Refusal&) {
+            // Why, in the words of what joins it, is about a face or a curve that nobody drew.
+            throw Refusal{
+                "its sides cannot be joined into a closed shape, as where it turns or narrows too "
+                "much from one section to the next"};
         }
+    }
+
+    /// Refuses sections that come to one another where one goes on to the next: the side has no
+    /// height there.
+    void keepSectionsApart() const {
+        const auto& sections = m_laid.sections();
+        for (std::size_t k = 0; k + 1 < sections.size(); ++k) {
+            const LoftOutline &one = sections[k], &next = sections[k + 1];
+            const auto goesWith = [&](double place) {
+                return across(m_laid.between(k), wrapped(place), 0);
+            };
+            const auto apart = [&](double place) {
+                return one.plane()
+                    .localToWorld(one.at(place))
+                    .distanceTo(next.plane().localToWorld(next.at(goesWith(place))));
+            };
+            // From mark to mark it goes on smoothly.
+            const std::vector<double>& marks = m_laid.marksOf(k);
+            for (std::size_t i = 0; i < marks.size(); ++i) {
+                constexpr int kPlaces = 32;
+                const double to = i + 1 < marks.size() ? marks[i + 1] : marks.front() + 1.0;
+                const double step = (to - marks[i]) / kPlaces;
+                for (int n = 0; n < kPlaces; ++n) {
+                    double low = marks[i] + step * n, high = low + step;
+                    const double reach = one.length() * step +
+                                         next.length() * wrapped(goesWith(high) - goesWith(low));
+                    if (std::min(apart(low), apart(high)) > reach) continue;
+                    // The least of it there, by thirds.
+                    while (high - low > 1e-12) {
+                        const double third = (high - low) / 3.0;
+                        if (apart(low + third) < apart(high - third)) {
+                            high -= third;
+                        } else {
+                            low += third;
+                        }
+                    }
+                    if (apart(low) > m_tolerance.linear) continue;
+                    throw Refusal{numbered(k) + " and " + numbered(k + 1) +
+                                  " meet; a loft joins sections that are apart"};
+                }
+            }
+        }
+    }
+
+    static Refusal tooNarrowAt(std::size_t section) {
+        return {"a side of it would be too narrow at " + numbered(section)};
     }
 
     /// A corner or an edge of the body by where it is on its section.
@@ -371,7 +461,7 @@ private:
         for (std::size_t i = 0; i < n; ++i) {
             const double to = past(marks[i], marks[(i + 1) % n]);
             if ((to - marks[i]) * on.length() <= 2.0 * m_tolerance.linear) {
-                throw Refusal{"a side of it would be too narrow at " + numbered(section)};
+                throw tooNarrowAt(section);
             }
             ring.edges.push_back(m_body.edge(stretchOf(on, marks[i], to), ring.corners[i],
                                              ring.corners[(i + 1) % n]));
@@ -455,6 +545,12 @@ private:
                   bool isLevelNamed) {
         const auto& sections = m_laid.sections();
         const std::size_t last = level + sides.front().from.size() - 1;
+        // Two places that are one, to within the tolerance, have nothing between them.
+        for (const Column& side : sides) {
+            for (std::size_t k = 0; k < side.from.size() && sides.size() > 1; ++k) {
+                if (side.from[k] == side.to[k]) throw tooNarrowAt(level + k);
+            }
+        }
         // Round between two sections that have no corner, it has no edge that goes up.
         const bool isWhole = sides.size() == 1;
         std::vector<int> up;
@@ -478,8 +574,7 @@ private:
             const auto on = sideThrough(parts, through, m_tolerance);
             if (!on) {
                 throw Refusal{
-                    "its arcs change too much from one section to the next to go through "
-                    "smoothly; make it straight between them"};
+                    "its arcs change too much from one section to the next to go through smoothly"};
             }
             const int face = m_body.face(on->surface, on->reversed, names[i]);
             if (isLevelNamed) m_levels.emplace(names[i], level);
@@ -590,17 +685,21 @@ std::unique_ptr<topo::Solid> lofted(const std::vector<LoftSection>& given, Betwe
     if (between == Between::Straight || given.size() == 2) {
         return built(std::move(sections)).straight();
     }
+    const auto isStraightMade = [&] {
+        try {
+            return built(sections).straight() != nullptr;
+        } catch (const Refusal&) {
+            return false;
+        }
+    };
     try {
         return built(sections).smooth();
     } catch (const RunsIntoItself& refusal) {
-        bool isStraightClear = true;
-        try {
-            built(std::move(sections)).straight();
-        } catch (const Refusal&) {
-            isStraightClear = false;
-        }
-        if (!isStraightClear) throw;
+        if (!isStraightMade()) throw;
         throw Refusal{refusal.why + "; straight between its sections it does not"};
+    } catch (const Refusal& refusal) {
+        if (!isStraightMade()) throw;
+        throw Refusal{refusal.why + "; it can be made straight between its sections"};
     }
 }
 

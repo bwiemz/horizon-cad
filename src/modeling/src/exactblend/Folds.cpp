@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <map>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -12,6 +14,7 @@
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
+#include "horizon/math/BoundingBox.h"
 
 namespace hz::model::exact {
 
@@ -73,6 +76,17 @@ public:
     }
 
     const std::vector<Vec3>& points() const { return m_points; }
+
+    /// How far it is on through the rows, at the most.
+    double length() const {
+        double most = 0.0;
+        for (std::size_t j = 0; j < m_columns; ++j) {
+            double sum = 0.0;
+            for (std::size_t i = 0; i + 1 < m_rows; ++i) sum += at(i + 1, j).distanceTo(at(i, j));
+            most = std::max(most, sum);
+        }
+        return most;
+    }
 
     /// Ways, as unit vectors, that make up whatever going on through the rows, at one place along
     /// them, comes to.
@@ -280,6 +294,32 @@ public:
 
     static int countOf(const Cell& cell) { return 1 << cell.cuts; }
 
+    /// All of it that goes away from a stretch of the edge.
+    struct Stretch {
+        Net net;                         ///< with the edge's side of it first
+        std::shared_ptr<InParts> parts;  ///< once they are asked for
+    };
+
+    /// That from the @p k th of so many stretches as so many cuts in halves make.
+    Stretch& stretchOf(int k, int cuts) {
+        const auto [at, isNew] = m_stretches.try_emplace({cuts, k}, Stretch{Net(0, 0), nullptr});
+        if (isNew) {
+            const Net net = Net::of(m_cells.surface(), boxOf(k, cuts));
+            const Net rows = m_isAlongV ? net : net.turned();
+            const Net first = m_isAtMax ? rows.reversed() : rows;
+            at->second.net = m_isTurned ? first.turned().reversed().turned() : first;
+        }
+        return at->second;
+    }
+
+    const InParts& partsOf(int k, int cuts) {
+        Stretch& stretch = stretchOf(k, cuts);
+        if (!stretch.parts) {
+            stretch.parts = std::make_shared<InParts>(partOver(m_cells.surface(), boxOf(k, cuts)));
+        }
+        return *stretch.parts;
+    }
+
 private:
     Sheet(Cells cells, const geo::intersect::UvBox& box, bool isAlongV, bool isAtMax)
         : m_cells(std::move(cells)), m_box(box), m_isAlongV(isAlongV), m_isAtMax(isAtMax) {}
@@ -287,7 +327,49 @@ private:
     Cells m_cells;
     geo::intersect::UvBox m_box;
     bool m_isAlongV, m_isAtMax, m_isTurned = false;
+    std::map<std::pair<int, int>, Stretch> m_stretches;
+
+    geo::intersect::UvBox boxOf(int k, int cuts) const {
+        const int count = 1 << cuts;
+        const int i = m_isTurned ? count - 1 - k : k;
+        const geo::Interval& all = m_isAlongV ? m_box.v : m_box.u;
+        const double by = (all.max - all.min) / count;
+        const geo::Interval on{all.min + by * i, i + 1 == count ? all.max : all.min + by * (i + 1)};
+        return m_isAlongV ? geo::intersect::UvBox{m_box.u, on} : geo::intersect::UvBox{on, m_box.v};
+    }
 };
+
+/// Whether what goes away from the @p i th stretch of the edge on @p a and from the @p j th on @p
+/// b, of so many as so many cuts make, meets only at the edge. They are cut along that only: so
+/// however narrow they are for how long the edge is, those that are not beside one another along it
+/// are soon apart.
+bool meetOnlyAlong(Sheet& a, int i, Sheet& b, int j, int cuts, double margin) {
+    constexpr int kMost = 8;  // times cut
+    const int by = j - i;
+    if (std::abs(by) > 1)
+        return areInPartsApart(a.partsOf(i, cuts), b.partsOf(j, cuts), {}, margin);
+    const Net &one = a.stretchOf(i, cuts).net, &other = b.stretchOf(j, cuts).net;
+    if (one.points().empty() || other.points().empty()) return false;
+    if (by == 0) {
+        if (goApart(one, other)) return true;
+    } else {
+        // Where one is further along the edge than the other, there is but one way between them.
+        std::vector<Vec3> along = one.alongFirst();
+        const std::vector<Vec3> rest = other.alongFirst();
+        along.insert(along.end(), rest.begin(), rest.end());
+        if (by > 0) {
+            for (Vec3& way : along) way = way * -1.0;
+        }
+        if (goApart(one, other, along, false)) return true;
+    }
+    if (cuts == kMost) return false;
+    for (const int k : {0, 1}) {
+        for (const int l : {0, 1}) {
+            if (!meetOnlyAlong(a, 2 * i + k, b, 2 * j + l, cuts + 1, margin)) return false;
+        }
+    }
+    return true;
+}
 
 /// Whether @p one of @p a and @p other of @p b, cut as often, meet only where both are at the edge.
 bool meetOnlyThere(Sheet& a, Cell& one, Sheet& b, Cell& other, double margin) {
@@ -591,10 +673,10 @@ public:
                   alongFor(surface.closedV())),
           m_margin(margin) {}
 
-    bool isClear() { return areClear(m_cells.first()); }
+    bool isClear() { return isClearAlong() || areClear(m_cells.first()); }
 
 private:
-    static constexpr int kMost = 7;  ///< times a cell is cut
+    static constexpr int kMost = 10;  ///< times a cell is cut
 
     /// Six to begin with where it closes: none is then beside another twice, and two beside each
     /// other go less than half round.
@@ -602,6 +684,109 @@ private:
 
     Cells m_cells;
     double m_margin;
+
+    /// A part of it from side to side, all of which goes on one way along it: the rows of its net
+    /// do.
+    struct Length {
+        geo::Interval part;
+        Net net;
+        std::shared_ptr<const InParts> parts;
+        math::BoundingBox box;
+    };
+
+    Length lengthOf(const geo::Interval& part, bool isAlongU) const {
+        const geo::NurbsSurface& on = m_cells.surface();
+        const geo::intersect::UvBox box{isAlongU ? part : on.uRange(),
+                                        isAlongU ? on.vRange() : part};
+        Net net = Net::of(on, box);
+        return {part, isAlongU ? std::move(net) : net.turned(), nullptr, {}};
+    }
+
+    /// The same, told of one that is long for how wide it is, whose cells are ever narrower strips
+    /// side by side: it is cut across only.
+    bool isClearAlong() {
+        const geo::NurbsSurface& on = m_cells.surface();
+        const Net whole = Net::of(on, {on.uRange(), on.vRange()});
+        if (whole.points().empty()) return false;
+        const bool isAlongU = whole.length() > whole.turned().length();
+        if (isAlongU ? on.closedV() : on.closedU()) return false;
+        const bool isClosed = isAlongU ? on.closedU() : on.closedV();
+        const geo::Interval range = isAlongU ? on.uRange() : on.vRange();
+        std::vector<Length> lengths;
+        const int first = alongFor(isClosed);
+        for (int k = 0; k < first; ++k) {
+            const double by = (range.max - range.min) / first;
+            const geo::Interval part{range.min + by * k,
+                                     k + 1 == first ? range.max : range.min + by * (k + 1)};
+            if (!cutAcross(part, isAlongU, lengths, 0)) return false;
+        }
+        const Vec3 reach{m_margin, m_margin, m_margin};
+        for (Length& one : lengths) {
+            for (const Vec3& p : one.net.points()) {
+                one.box.expand(p + reach);
+                one.box.expand(p - reach);
+            }
+        }
+        const std::size_t n = lengths.size();
+        for (std::size_t a = 0; a < n; ++a) {
+            for (std::size_t b = a + 1; b < n; ++b) {
+                Length &one = lengths[a], &other = lengths[b];
+                if (b == a + 1 || (isClosed && a == 0 && b + 1 == n)) {
+                    if (!meetOnlyBetween(b == a + 1 ? one : other, b == a + 1 ? other : one,
+                                         isAlongU, 0)) {
+                        return false;
+                    }
+                } else if (one.box.intersects(other.box) &&
+                           !areLengthsApart(one, other, isAlongU)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    static constexpr int kMostAcross = 12;  ///< times one is cut across
+
+    /// Adds the lengths of @p part that each go on one way; false where there is no end to them.
+    bool cutAcross(const geo::Interval& part, bool isAlongU, std::vector<Length>& lengths,
+                   int cuts) const {
+        Length one = lengthOf(part, isAlongU);
+        if (one.net.points().empty()) return false;
+        if (goOn(one.net.across(), one.net.turned().across())) {
+            lengths.push_back(std::move(one));
+            return true;
+        }
+        if (cuts == kMostAcross) return false;
+        const double middle = 0.5 * (part.min + part.max);
+        return cutAcross({part.min, middle}, isAlongU, lengths, cuts + 1) &&
+               cutAcross({middle, part.max}, isAlongU, lengths, cuts + 1);
+    }
+
+    /// Whether @p one and @p other, which follows it, meet only at the side between them.
+    bool meetOnlyBetween(const Length& one, const Length& other, bool isAlongU, int cuts) const {
+        if (goApart(one.net.reversed(), other.net)) return true;
+        if (cuts == kMost) return false;
+        const auto halvesOf = [&](const geo::Interval& part) {
+            const double middle = 0.5 * (part.min + part.max);
+            return std::array<Length, 2>{lengthOf({part.min, middle}, isAlongU),
+                                         lengthOf({middle, part.max}, isAlongU)};
+        };
+        std::array<Length, 2> a = halvesOf(one.part), b = halvesOf(other.part);
+        return meetOnlyBetween(a[1], b[0], isAlongU, cuts + 1) &&
+               areLengthsApart(a[0], b[0], isAlongU) && areLengthsApart(a[0], b[1], isAlongU) &&
+               areLengthsApart(a[1], b[1], isAlongU);
+    }
+
+    /// Whether @p one and @p other have nothing in common.
+    bool areLengthsApart(Length& one, Length& other, bool isAlongU) const {
+        const geo::NurbsSurface& on = m_cells.surface();
+        for (Length* each : {&one, &other}) {
+            if (each->parts) continue;
+            each->parts = std::make_shared<const InParts>(partOver(
+                on, {isAlongU ? each->part : on.uRange(), isAlongU ? on.vRange() : each->part}));
+        }
+        return areInPartsApart(*one.parts, *other.parts, {}, m_margin);
+    }
 
     bool areClear(std::vector<Cell>& cells) {
         for (std::size_t a = 0; a < cells.size(); ++a) {
@@ -676,7 +861,8 @@ bool meetOnlyAtSide(const topo::Edge& edge, const FaceDomain& a, const FaceDomai
         other->turn();
         if (!isInStep()) return false;
     }
-    return meetOnlyThere(*one, one->cells().first().front(), *other, other->cells().first().front(),
+    return meetOnlyAlong(*one, 0, *other, 0, 0, margin) ||
+           meetOnlyThere(*one, one->cells().first().front(), *other, other->cells().first().front(),
                          margin);
 }
 
@@ -795,6 +981,19 @@ bool meetOnlyAt(const std::vector<const topo::Edge*>& edges, const FaceDomain& a
         if (!hinge.meetOnlyThere({}, {})) return false;
     }
     return true;
+}
+
+bool goesOnAlong(const geo::NurbsSurface& strip) {
+    constexpr int kMost = 20;  // times cut in halves
+    const auto goesOn = [&](const auto& again, const geo::Interval& v, int cuts) -> bool {
+        const Net net = Net::of(strip, {strip.uRange(), v});
+        if (net.points().empty()) return false;
+        if (goOn(net.across(), net.turned().across())) return true;
+        if (cuts == kMost) return false;
+        const double middle = 0.5 * (v.min + v.max);
+        return again(again, {v.min, middle}, cuts + 1) && again(again, {middle, v.max}, cuts + 1);
+    };
+    return goesOn(goesOn, strip.vRange(), 0);
 }
 
 bool isClearOfItself(const geo::NurbsSurface& surface, double margin) {

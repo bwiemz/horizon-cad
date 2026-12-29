@@ -34,21 +34,27 @@ enum class Between {
 ///
 /// **What goes with what.** Two sections of as many corners are joined corner to corner, turned the
 /// way that brings the corners nearest to one another as seen along the loft, with the middles of
-/// the two sections one over the other. Where one has more, a corner goes with the other section's
-/// that is plainly the nearest to it; one that several of the other's are all nearest to goes with
-/// the middle of these, as a corner does with what rounds it; and any other with the place as far
-/// along between the two that do, which divides the side there. A circle has no corners, and is
-/// divided at each of the other's.
+/// the two sections one over the other; of two ways that do, counter-clockwise as seen from where
+/// the loft goes. Where one has more, a corner goes with the other section's that is plainly the
+/// nearest to it; one that several of the other's are all nearest to goes with the middle of these,
+/// as a corner does with what rounds it; and any other with the place as far along between the two
+/// that do, which divides the side there. A circle has no corners, and is divided at each of the
+/// other's. A place where a section is divided counts as a corner of it for the next one, and one
+/// that is smooth is divided along all of its length wherever any section is.
 ///
 /// **Its faces** are flat, or of a cylinder or a cone, wherever that is what they are, and else a
 /// B-spline that holds the sections and, where it is straight, the lines between them exactly. They
 /// are named `<feature>/cap_bottom`, `<feature>/cap_top` and, each side after the first section's
 /// curve that it starts from, `<feature>/lofted:<curve>`. One that is straight through three
 /// sections or more has a face for each stretch, `/level:<k>` after that. The sides that divide one
-/// curve between them have `/to:<curve>` last, after what each goes to.
+/// curve between them have `/to:<curve>` last, after what each goes to on the first section where
+/// no two go to the same, and `/part:<n>` where there is none, counted round from where the first
+/// section starts.
 ///
-/// Refused where a section is not one outline, two next to one another lie in one plane, the last
-/// one is where the first is, or it runs into itself.
+/// Refused where a section is not one outline of lines and arcs; two next to one another lie in one
+/// plane or meet; the loft goes along the plane of one instead of through it; the last one is
+/// centred where the first is; a side would be no wider than the tolerance at a section, or has
+/// arcs that change too much to go through smoothly; or it runs into itself.
 std::unique_ptr<topo::Solid> loft(const std::vector<LoftSection>& sections, Between between,
                                   const std::string& feature, std::string* reason = nullptr);
 

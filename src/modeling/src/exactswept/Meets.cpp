@@ -111,6 +111,9 @@ Halt InsideOf::stopOf(const Vec2& p) const {
     const auto isOn = [&](const PathCurve* way, double by) {
         return way == nullptr || by * way->length() > -2.0 * m_near;
     };
+    const auto isPast = [](const PathCurve* way, double by) {
+        return way != nullptr && way->kind != PathCurve::Kind::Line && by > 1.0;
+    };
     Halt halt;
     halt.at = m_corner.at;
     double at = 0.0, step = 0.125;
@@ -122,7 +125,8 @@ Halt InsideOf::stopOf(const Vec2& p) const {
             next.after *= to / at;
         }
         if (find(p * to, next) && isOn(m_before, next.before) && isOn(m_after, next.after)) {
-            if (next.before > 1.0 || next.after > 1.0) refuse();
+            // A line may go on for longer at its other end: that is seen once both are known.
+            if (isPast(m_before, next.before) || isPast(m_after, next.after)) refuse();
             halt = next;
             at = to;
             step = std::min(2.0 * step, 0.25);

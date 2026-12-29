@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 
+#include "horizon/geometry/curves/Nurbs2D.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 
 namespace hz::topo {
@@ -414,14 +415,46 @@ bool leavesRange(const LoopPolygon& loop, const geo::Surface& surface, double al
     });
 }
 
+namespace {
+
+/// The places of @p along between its ends that its curve is to be seen at where a chord of it goes
+/// past knots, in order: a curve of many spans may wind about within one.
+std::vector<Vec2> betweenKnots(const LoopSegment& along) {
+    std::vector<Vec2> places;
+    const auto* spline = dynamic_cast<const geo::Nurbs2D*>(along.curve);
+    if (spline == nullptr) return places;
+    const double lo = std::min(along.t0, along.t1), hi = std::max(along.t0, along.t1);
+    std::vector<double> stops{lo};
+    for (const double knot : spline->curve().knots()) {
+        if (knot > stops.back() && knot < hi) stops.push_back(knot);
+    }
+    if (stops.size() == 1) return places;
+    stops.push_back(hi);
+    constexpr int kEach = 4;
+    for (std::size_t i = 0; i + 1 < stops.size(); ++i) {
+        for (int k = i == 0 ? 1 : 0; k < kEach; ++k) {
+            places.push_back(along.at(stops[i] + (stops[i + 1] - stops[i]) * k / kEach));
+        }
+    }
+    if (along.t1 < along.t0) std::reverse(places.begin(), places.end());
+    return places;
+}
+
+}  // namespace
+
 double signedArea(const LoopPolygon& loop) {
     if (loop.empty()) return 0.0;
     // About the first point: far from the origin the products would lose their precision.
     const Vec2 o = loop.front().a;
     double twice = 0.0;
     for (size_t i = 0; i < loop.size(); ++i) {
-        const Vec2 p = loop[i].a - o;
+        Vec2 p = loop[i].a - o;
         const Vec2 q = loop[i].b - o;
+        for (const Vec2& between : betweenKnots(loop[i])) {
+            const Vec2 next = between - o;
+            twice += p.x * next.y - next.x * p.y;
+            p = next;
+        }
         twice += p.x * q.y - q.x * p.y;
         // The jump from one pcurve's end to the next one's start: nothing but rounding on most
         // surfaces, a run along the pole or apex on others.

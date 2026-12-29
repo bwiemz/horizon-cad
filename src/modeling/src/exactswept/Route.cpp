@@ -89,17 +89,26 @@ public:
     }
 
     void run() {
+        const std::optional<Spot> spot = nearestCrossing();
         if (m_route.isClosed) {
-            const Spot spot = nearestCrossing().value_or(nearestPlace());
-            setStart(spot.leg, spot.along);
+            const Spot at = spot.value_or(nearestPlace());
+            setStart(at.leg, at.along);
             return;
         }
+        // An end that stops short of the plane is where a line on from it comes to that, unless
+        // the path goes through it nearer to the profile.
         const Vec2 &from = m_route.legs.front().from, &to = m_route.legs.back().to;
-        const bool isFrom = std::abs(m_off.at(from)) <= m_near;
-        const bool isTo = std::abs(m_off.at(to)) <= m_near;
-        if (isFrom != isTo ? isTo : distanceTo(to) < distanceTo(from)) turnBack();
-        start();
-        setStart(0, 0.0);
+        const bool isLast = distanceTo(to) < distanceTo(from);
+        const auto before = beforeEnd(isLast);
+        if (before && (!spot || distanceTo(*before) < farTo(*spot) - m_near)) {
+            startAtEnd(isLast);
+        } else if (!spot) {
+            throw Refusal{"the path does not come to the profile's plane"};
+        } else if (isEnd(*spot)) {
+            startAtEnd(spot->along == 1.0);
+        } else {
+            setStart(spot->leg, spot->along);
+        }
     }
 
 private:
@@ -107,38 +116,82 @@ private:
         return m_route.plane.localToWorld(at).distanceTo(m_middle);
     }
 
-    double throughAt(std::size_t leg, double along) const {
-        return std::abs(m_route.stationOn(leg, along).along.dot(m_normal));
+    double farTo(const Spot& spot) const {
+        return distanceTo(m_route.legs[spot.leg].at(spot.along));
+    }
+
+    double throughAt(const Spot& spot) const {
+        return std::abs(m_route.stationOn(spot.leg, spot.along).along.dot(m_normal));
+    }
+
+    bool isOn(const Vec2& at) const { return std::abs(m_off.at(at)) <= m_near; }
+
+    /// Whether @p spot is where an open path ends.
+    bool isEnd(const Spot& spot) const {
+        return !m_route.isClosed && ((spot.leg == 0 && spot.along == 0.0) ||
+                                     (spot.leg + 1 == m_route.legs.size() && spot.along == 1.0));
     }
 
     void setStart(std::size_t leg, double along) {
         m_route.start = m_route.stationOn(leg, along);
-        if (!(throughAt(leg, along) > 1e-9)) {
+        if (!(throughAt({leg, along}) > 1e-9)) {
             throw Refusal{"the path starts along the profile's plane, so it sweeps no volume"};
         }
     }
 
-    void turnBack() {
-        std::reverse(m_route.legs.begin(), m_route.legs.end());
-        for (PathCurve& leg : m_route.legs) leg = leg.back();
+    void startAtEnd(bool isLast) {
+        if (isLast) {
+            std::reverse(m_route.legs.begin(), m_route.legs.end());
+            for (PathCurve& leg : m_route.legs) leg = leg.back();
+        }
+        reachPlane();
+        setStart(0, 0.0);
     }
 
-    /// Where the path goes through the profile's plane nearest its middle: of two that are one
-    /// place, at a corner, the one at which it does so more squarely.
+    /// Where the path goes through the profile's plane. A leg's end that is on it but for a hair is
+    /// one such place, whichever side of it rounding or the drawing has put it on, and so is all of
+    /// the leg from there that is as near.
+    std::vector<Spot> crossings() const {
+        std::vector<Spot> found;
+        for (std::size_t leg = 0; leg < m_route.legs.size(); ++leg) {
+            const PathCurve& curve = m_route.legs[leg];
+            const bool isFrom = isOn(curve.from), isTo = isOn(curve.to);
+            const auto isOnUpTo = [&](double along, double end) {
+                constexpr int kSteps = 8;
+                for (int i = 1; i < kSteps; ++i) {
+                    if (!isOn(curve.at(along + (end - along) * i / kSteps))) return false;
+                }
+                return true;
+            };
+            if (isFrom) found.push_back({leg, 0.0});
+            for (const double along : crossingsOf(curve, m_off)) {
+                if ((isFrom && isOnUpTo(along, 0.0)) || (isTo && isOnUpTo(along, 1.0))) continue;
+                found.push_back({leg, along});
+            }
+            if (isTo) found.push_back({leg, 1.0});
+        }
+        return found;
+    }
+
+    /// The one of them that is nearest to the profile's middle: of two that are one place, at a
+    /// corner, the one at which the path goes through more squarely, and of two that are as far, an
+    /// end before one that is none.
     std::optional<Spot> nearestCrossing() const {
         std::optional<Spot> best;
         double least = std::numeric_limits<double>::infinity();
-        for (std::size_t leg = 0; leg < m_route.legs.size(); ++leg) {
-            for (const double along : crossingsOf(m_route.legs[leg], m_off)) {
-                const double far = distanceTo(m_route.legs[leg].at(along));
-                const bool isSame = best && std::abs(far - least) <= m_near;
-                if (isSame ? throughAt(leg, along) <= throughAt(best->leg, best->along)
-                           : far >= least) {
-                    continue;
-                }
-                best = {leg, along};
-                least = far;
+        for (const Spot& spot : crossings()) {
+            const double far = farTo(spot);
+            bool isNearer = !best || far < least - m_near;
+            if (best && std::abs(far - least) <= m_near) {
+                const Vec2 there = m_route.legs[best->leg].at(best->along);
+                const bool isSame =
+                    m_route.legs[spot.leg].at(spot.along).distanceTo(there) <= m_near;
+                isNearer = isSame ? throughAt(spot) > throughAt(*best) + 1e-9
+                                  : isEnd(spot) && !isEnd(*best);
             }
+            if (!isNearer) continue;
+            best = spot;
+            least = far;
         }
         return best;
     }
@@ -159,37 +212,40 @@ private:
         return best;
     }
 
-    /// Has the path start on the plane.
-    void start() {
+    /// Where a line on from the path's first end, or its last, comes to the plane that it stops
+    /// short of.
+    std::optional<Vec2> beforeEnd(bool isLast) const {
+        const PathCurve& leg = isLast ? m_route.legs.back() : m_route.legs.front();
+        const Vec2 end = isLast ? leg.to : leg.from;
+        const Vec2 way = isLast ? leg.way(1.0) * -1.0 : leg.way(0.0);
+        const double back = m_off.at(end) / m_off.by.dot(way);
+        if (isOn(end) || !(back > 0.0 && std::isfinite(back))) return std::nullopt;
+        return end - way * back;
+    }
+
+    /// Has the path start on the plane, that its first end is on or stops short of.
+    void reachPlane() {
         std::vector<PathCurve>& legs = m_route.legs;
-        const auto isOn = [&] { return std::abs(m_off.at(legs.front().from)) <= m_near; };
-        if (!isOn()) {
-            if (const auto spot = nearestCrossing()) {
-                legs.erase(legs.begin(), legs.begin() + static_cast<std::ptrdiff_t>(spot->leg));
-                legs.front() = legs.front().part(spot->along, 1.0);
-                if (!(legs.front().length() > m_near)) legs.erase(legs.begin());
-                if (legs.empty()) throw Refusal{"the path ends on the profile's plane"};
+        const bool isLine = legs.front().kind == PathCurve::Kind::Line;
+        if (const auto before = beforeEnd(false)) {
+            if (isLine) {
+                legs.front().from = *before;
+                return;
+            }
+            PathCurve straight;
+            straight.source = legs.front().source + "/before";
+            straight.from = *before;
+            straight.to = legs.front().from;
+            legs.insert(legs.begin(), std::move(straight));
+        } else if (isLine) {
+            // It is put on it even from as near as that, for its end face to be on it.
+            const Vec2 way = legs.front().way(0.0);
+            const double comes = m_off.by.dot(way);
+            const double back = comes == 0.0 ? 0.0 : m_off.at(legs.front().from) / comes;
+            if (std::abs(back) < 0.5 * legs.front().length()) {
+                legs.front().from = legs.front().from - way * back;
             }
         }
-        const Vec2 from = legs.front().from, way = legs.front().way(0.0);
-        const double off = m_off.at(from), comes = m_off.by.dot(way);
-        const double back = comes == 0.0 ? 0.0 : off / comes;
-        const bool isLine = legs.front().kind == PathCurve::Kind::Line;
-        // A line's start is put on it even from as near as that, for its end face to be on it.
-        if (isOn() && (!isLine || !(std::abs(back) < 0.5 * legs.front().length()))) return;
-        if (!isOn() && !(back > 0.0 && std::isfinite(back))) {
-            throw Refusal{"the path does not come to the profile's plane"};
-        }
-        const Vec2 at = from - way * back;
-        if (isLine) {
-            legs.front().from = at;
-            return;
-        }
-        PathCurve straight;
-        straight.source = legs.front().source + "/before";
-        straight.from = at;
-        straight.to = from;
-        legs.insert(legs.begin(), std::move(straight));
     }
 
     Route& m_route;
@@ -215,6 +271,8 @@ bool runsOn(PathCurve& a, const PathCurve& b, double reach, double near) {
         std::abs(a.radius - b.radius) > near) {
         return false;
     }
+    // Round it more than once is into itself.
+    if ((std::abs(a.turn + b.turn) - math::kTwoPi) * a.radius > near) return false;
     a.turn += b.turn;
     a.to = b.to;
     return true;

@@ -34,8 +34,6 @@ struct PathCurve {
 
     /// The same run the other way.
     PathCurve back() const;
-    /// The part of it from @p start to @p end.
-    PathCurve part(double start, double end) const;
 };
 
 struct Path {

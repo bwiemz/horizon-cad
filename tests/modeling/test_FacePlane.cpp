@@ -160,3 +160,28 @@ TEST(FacePlaneTest, AFaceOfSeveralBodiesIsFoundWhole) {
             << face.topoId.tag();
     }
 }
+
+// A mirror image's faces are laid out the other way round: its planes face out of it as well, in
+// facets and exact.
+TEST(FacePlaneTest, AMirrorImagesFacesFaceOutOfIt) {
+    const Mat4 mirror = Mat4::scale(Vec3(-1, 1, 1));
+    const auto exact = hz::model::exact::makeBox({}, 10, 20, 30);
+    ASSERT_TRUE(exact);
+    const auto facets = PrimitiveFactory::makeBox(10, 20, 30);
+    const std::vector<std::pair<std::string, Vec3>> faces{
+        {"box/top", {0, 0, 1}},  {"box/bottom", {0, 0, -1}}, {"box/right", {-1, 0, 0}},
+        {"box/left", {1, 0, 0}}, {"box/front", {0, -1, 0}},  {"box/back", {0, 1, 0}},
+    };
+    for (const auto* box : {exact.get(), facets.get()}) {
+        const auto image = hz::model::Pattern::transformed(*box, mirror);
+        ASSERT_TRUE(image);
+        for (const auto& [name, out] : faces) {
+            const auto plane = planeOfFace(*image, name);
+            if (!plane) {
+                ADD_FAILURE() << "no plane for " << name;
+                continue;
+            }
+            EXPECT_NEAR(plane->normal.dot(out), 1.0, 1e-12) << name;
+        }
+    }
+}

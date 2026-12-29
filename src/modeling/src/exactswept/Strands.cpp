@@ -50,6 +50,39 @@ double Strands::leastAlong(const Vec2& way) const {
     return least;
 }
 
+namespace {
+
+/// Starts @p round, which is whole, at a place of its own rather than where its drawing has an
+/// angle of 0: on the line up from the path, or as near to that as it comes. Every corner of the
+/// path parts its inside from its outside there, so that neither is in two pieces. It is the top of
+/// that line, or the bottom where the profile, @p lean of it farther on, is farther on there.
+///
+/// One that leans more to the side than up is started where it is farthest on: on that line is, or
+/// all but is, where such an end is as far on as the path, and is divided for that.
+void startAbove(Strand& round, const Vec2& lean) {
+    const double turn = round.last - round.first;
+    const auto startAt = [&](double angle) {
+        round.first = angle;
+        round.last = angle + turn;
+        round.from = round.to = round.at(0.0);
+    };
+    if (std::abs(lean.x) > std::abs(lean.y) + 1e-9) {
+        startAt(std::atan2(lean.dot(round.y), lean.dot(round.x)));
+        return;
+    }
+    const double most = std::hypot(round.x.x, round.y.x), off = -round.middle.x;
+    const double toLeft = std::atan2(round.y.x, round.x.x);
+    const double by = std::acos(std::clamp(off / most, -1.0, 1.0));
+    const auto heightAt = [&](double a) {
+        const double height = round.x.y * std::cos(a) + round.y.y * std::sin(a);
+        return lean.y < -1e-9 ? -height : height;
+    };
+    const double one = toLeft + by, other = toLeft - by;
+    startAt(heightAt(one) >= heightAt(other) ? one : other);
+}
+
+}  // namespace
+
 Strands strandsOf(std::vector<Region> regions, const draft::SketchPlane& plane,
                   const Station& station) {
     const Vec3 normal = plane.normal();
@@ -83,6 +116,7 @@ Strands strandsOf(std::vector<Region> regions, const draft::SketchPlane& plane,
                 strand.first = curve.ownStart;
                 strand.last = curve.ownStart + curve.sweep;
                 if (!curve.forward) std::swap(strand.first, strand.last);
+                if (curve.kind == LoopCurve::Kind::Circle) startAbove(strand, strands.lean);
             }
             out.strands.push_back(std::move(strand));
         }

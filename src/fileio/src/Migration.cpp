@@ -421,6 +421,11 @@ ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
     sayRoundNow(tree, fileVersion, report);
     sayPathsNow(tree, report);
     tree.setFormerFeatures(madeOf(tree));
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        if (auto* sweep = dynamic_cast<doc::SweepFeature*>(tree.feature(i))) {
+            sweep->keepFormerLegs();
+        }
+    }
     // Its first build is its first exact one: what that fails on is said too (Document::migrated),
     // and the names kept are read by the build as it gets to them (doc::FormerNames). One of
     // format 33, 34 or 35 may have some from before that itself.

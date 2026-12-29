@@ -1,6 +1,9 @@
 #include "Border.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <deque>
 #include <utility>
 
 #include "../exactboolean/Apart.h"
@@ -13,68 +16,87 @@ using math::Vec3;
 
 namespace {
 
-/// How many times a curve is cut in halves to tell that it does not come back to itself.
-constexpr int kMostHalves = 10;
+/// How many times a curve is cut in halves for each part of it to go on one way.
+constexpr int kMostHalves = 20;
 
-/// Whether @p part of a curve does not come back to itself, but for its two ends being one place
-/// where it @p isClosed.
-bool goesOnOnly(const InParts& part, bool isClosed, double margin, int cuts = 0) {
-    std::vector<Vec3> ways;
-    for (std::size_t i = 1; i < part.hull().size(); ++i) {
-        const Vec3 by = part.hull()[i] - part.hull()[i - 1];
-        const double length = by.length();
-        if (length > 0.0) ways.push_back(by / length);
-    }
-    if (ways.empty()) return false;
-    if (!isClosed && goTogether(ways)) return true;
-    if (cuts == kMostHalves) return false;
-    const InParts &one = part.halves().front(), &other = part.halves().back();
-    if (!goesOnOnly(one, false, margin, cuts + 1) || !goesOnOnly(other, false, margin, cuts + 1)) {
-        return false;
-    }
-    std::vector<Vec3> shared{other.hull().front()};
-    if (isClosed) shared.push_back(one.hull().front());
-    return areInPartsApart(one, other, shared, margin);
-}
-
-/// A stretch of a loop, and which that is.
+/// A part of a loop that does not come back to itself: some way, all of it goes along that.
 struct BorderPart {
-    std::size_t loop, at;
-    Vec3 start, end;
-    InParts parts;
+    std::size_t loop = 0;
+    std::size_t at = 0;  ///< which part of the loop it is
+    const InParts* part = nullptr;
+    Vec3 start, end;  ///< as its curve runs, or the loop: the two are the same places
     math::BoundingBox box;
 };
+
+/// The parts of a curve that go on one way, in order, in @p parts; false where there is no such
+/// form of it, as where it stops and comes back.
+bool cutUp(const InParts& curve, std::vector<const InParts*>& parts, int cuts = 0) {
+    // Beside a knot, rounding may make two points of what is one.
+    double least = 0.0;
+    for (const Vec3& p : curve.hull()) {
+        least = std::max({least, std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+    }
+    least *= 1e-14;
+    std::vector<Vec3> ways;
+    for (std::size_t i = 1; i < curve.hull().size(); ++i) {
+        const Vec3 by = curve.hull()[i] - curve.hull()[i - 1];
+        const double length = by.length();
+        if (length > least) ways.push_back(by / length);
+    }
+    if (ways.empty()) return false;
+    if (goTogether(ways)) {
+        parts.push_back(&curve);
+        return true;
+    }
+    if (cuts == kMostHalves) return false;
+    const std::vector<InParts>& halves = curve.halves();
+    return std::all_of(halves.begin(), halves.end(),
+                       [&](const InParts& half) { return cutUp(half, parts, cuts + 1); });
+}
 
 }  // namespace
 
 bool isBorderClear(const std::vector<std::vector<Stretch>>& loops, double margin) {
     const Vec3 reach{margin, margin, margin};
+    std::deque<InParts> curves;
     std::vector<BorderPart> all;
-    for (std::size_t l = 0; l < loops.size(); ++l) {
-        for (std::size_t i = 0; i < loops[l].size(); ++i) {
-            const Stretch& along = loops[l][i];
-            BorderPart part{
-                l, i, along.start(), along.end(), InParts(*along.curve, along.from, along.to), {}};
-            for (const Vec3& p : part.parts.hull()) {
-                part.box.expand(p + reach);
-                part.box.expand(p - reach);
+    std::vector<std::size_t> counts;  // of each loop's parts
+    for (const std::vector<Stretch>& loop : loops) {
+        std::size_t count = 0;
+        for (const Stretch& along : loop) {
+            curves.emplace_back(*along.curve, along.from, along.to);
+            std::vector<const InParts*> parts;
+            if (!cutUp(curves.back(), parts)) return false;
+            if (along.to < along.from) std::reverse(parts.begin(), parts.end());
+            for (const InParts* part : parts) {
+                BorderPart one{counts.size(),       count++, part, part->hull().front(),
+                               part->hull().back(), {}};
+                if (along.to < along.from) std::swap(one.start, one.end);
+                for (const Vec3& p : part->hull()) {
+                    one.box.expand(p + reach);
+                    one.box.expand(p - reach);
+                }
+                all.push_back(one);
             }
-            if (!goesOnOnly(part.parts, loops[l].size() == 1, margin)) return false;
-            all.push_back(std::move(part));
         }
+        counts.push_back(count);
     }
+    // Only those side by side along x can have anything in common.
+    std::sort(all.begin(), all.end(), [](const BorderPart& a, const BorderPart& b) {
+        return a.box.min().x < b.box.min().x;
+    });
     for (std::size_t a = 0; a < all.size(); ++a) {
         for (std::size_t b = a + 1; b < all.size(); ++b) {
             const BorderPart &one = all[a], &other = all[b];
+            if (other.box.min().x > one.box.max().x) break;
             if (!one.box.intersects(other.box)) continue;
             std::vector<Vec3> shared;
             if (one.loop == other.loop) {
-                if (other.at == one.at + 1) shared.push_back(one.end);
-                if (one.at == 0 && other.at + 1 == loops[one.loop].size()) {
-                    shared.push_back(one.start);
-                }
+                const std::size_t count = counts[one.loop];
+                if (other.at == (one.at + 1) % count) shared.push_back(one.end);
+                if (one.at == (other.at + 1) % count) shared.push_back(one.start);
             }
-            if (!areInPartsApart(one.parts, other.parts, shared, margin)) return false;
+            if (!areInPartsApart(*one.part, *other.part, shared, margin)) return false;
         }
     }
     return true;

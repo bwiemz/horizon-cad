@@ -47,6 +47,7 @@ public:
     explicit InParts(const FaceDomain& face);
     /// The stretch of @p curve between two of its parameters, whichever is first.
     InParts(const geo::Curve3& curve, double from, double to);
+    explicit InParts(std::shared_ptr<const geo::NurbsSurface> surface);
 
     /// The points whose hull holds it; none where it has no such form.
     const std::vector<math::Vec3>& hull() const { return m_hull; }
@@ -59,7 +60,6 @@ public:
 
 private:
     explicit InParts(std::shared_ptr<const geo::NurbsCurve> curve);
-    explicit InParts(std::shared_ptr<const geo::NurbsSurface> surface);
 
     std::shared_ptr<const geo::NurbsCurve> m_curve;
     std::shared_ptr<const geo::NurbsSurface> m_surface;
