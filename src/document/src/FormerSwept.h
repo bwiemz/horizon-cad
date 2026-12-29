@@ -30,8 +30,8 @@ FormerPath formerPath(const Sketch& sketch, int segmentsPerTurn, double chordTol
 
 /// Which stretch between its sections, from 0, the facet @p facet of a loft's side is of, which
 /// starts from the curve @p source of the first of them, @p section: "2" and, of an arc's chord 5,
-/// "5.2" are both of the third, and so is each piece of one that is not flat, "2.<k>" and "5.2.<k>".
-/// -1 where it is none.
+/// "5.2" are both of the third, and so is each piece of one that is not flat, "2.<k>" and
+/// "5.2.<k>". -1 where it is none.
 int formerStretch(const Sketch& section, const std::string& source, const std::string& facet);
 
 }  // namespace hz::doc
