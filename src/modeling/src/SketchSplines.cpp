@@ -442,11 +442,14 @@ std::vector<double> turnsAlong(const geo::NurbsCurve& curve, const Vec2& way) {
 }
 
 geo::NurbsCurve roundOf(const geo::NurbsCurve& curve, double from, double to) {
-    const double end = curve.tMax(), once = end - curve.tMin();
-    if (to <= end) return curve.segment(from, to);
-    if (from >= end) return roundOf(curve, from - once, to - once);
-    const geo::NurbsCurve one = curve.segment(from, end),
-                          other = curve.segment(curve.tMin(), to - once);
+    const double start = curve.tMin(), end = curve.tMax(), once = end - start;
+    // What rounding leaves beside the start and the end is no part of its own: cut out, it would be
+    // the whole curve again. Wider than what NurbsCurve::segment takes for a knot that is there.
+    const double rounding = 4e-12 * once;
+    if (from >= end - rounding) return roundOf(curve, std::max(from - once, start), to - once);
+    if (from <= start + rounding) from = start;
+    if (to <= end + rounding) return curve.segment(from, to >= end - rounding ? end : to);
+    const geo::NurbsCurve one = curve.segment(from, end), other = curve.segment(start, to - once);
     // Clamped, each starts and ends at a point of its own; the two that meet are one.
     std::vector<Vec3> points = one.controlPoints();
     std::vector<double> weights = one.weights(), knots = one.knots();

@@ -17,6 +17,7 @@
 #include "ExactBooleanResults.h"
 #include "ExactShapes.h"
 #include "ExactSweepCases.h"
+#include "SketchSplines.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftLine.h"
@@ -444,6 +445,16 @@ SolidPtr lofted(const std::vector<LoftSection>& sections, Between between = Betw
     return made;
 }
 
+/// A circle of @p radius about the origin drawn as a spline: its four quarters.
+Entities drawnRound(double radius) {
+    const double w = std::sqrt(0.5), r = radius;
+    Entities one;
+    add(one, DraftSpline::onKnots(
+                 {{r, 0}, {r, r}, {0, r}, {-r, r}, {-r, 0}, {-r, -r}, {0, -r}, {r, -r}, {r, 0}},
+                 {1, w, 1, w, 1, w, 1, w, 1}, 2, {0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4}));
+    return one;
+}
+
 }  // namespace
 
 TEST(FreeProfiles, AnEllipseIsLofted) {
@@ -505,14 +516,6 @@ TEST(FreeProfiles, OnesOfEveryKindAreLoftedTogether) {
 // Weights of a circle's quarters turn back where they meet. Through three alike that does not show;
 // beside anything else it would be a crease between the sections, where no section has one.
 TEST(FreeProfiles, ACreaseThatNoSectionHasIsRefused) {
-    const auto drawnRound = [](double radius) {
-        const double w = std::sqrt(0.5), r = radius;
-        Entities one;
-        add(one, DraftSpline::onKnots(
-                     {{r, 0}, {r, r}, {0, r}, {-r, r}, {-r, 0}, {-r, -r}, {0, -r}, {r, -r}, {r, 0}},
-                     {1, w, 1, w, 1, w, 1, w, 1}, 2, {0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4}));
-        return one;
-    };
     SolidPtr three =
         lofted({{drawnRound(5), level(0)}, {drawnRound(8), level(10)}, {drawnRound(5), level(20)}},
                Between::Smooth);
@@ -533,6 +536,64 @@ TEST(FreeProfiles, ACreaseThatNoSectionHasIsRefused) {
     SolidPtr straight = lofted(unlike);
     ASSERT_TRUE(straight);
     hz::boolean_cases::expectSound(asResult(std::move(straight)), 1);
+}
+
+// A place of a closed spline that rounding has moved over its start is the start: what goes round
+// from there goes round once, and not twice for the nothing that is left before the end.
+TEST(FreeProfiles, RoundFromBesideItsStartIsOnce) {
+    for (const std::vector<Vec2>& points : {kBean, std::vector<Vec2>{{0, 0}, {5, 9}, {9, -2}}}) {
+        const DraftSpline drawn(points, true);
+        const auto whole = drawn.curve();
+        const double start = whole->tMin(), once = whole->tMax() - start;
+        const auto lengthOf = [](const hz::geo::NurbsCurve& curve) {
+            constexpr int kParts = 1 << 12;
+            const double by = (curve.tMax() - curve.tMin()) / kParts;
+            double length = 0.0;
+            for (int i = 0; i < kParts; ++i) {
+                length += curve.evaluate(curve.tMin() + by * i)
+                              .distanceTo(curve.evaluate(curve.tMin() + by * (i + 1)));
+            }
+            return length;
+        };
+        const double length = lengthOf(*whole);
+        for (const double off :
+             {1e-17, 1e-16, 1e-14, 1e-13, 9e-13, 1e-12, 1.1e-12, 3e-12, 5e-12, 1e-10, 1e-6, 0.3}) {
+            for (const double from : {start + off * once, start + (1.0 - off) * once}) {
+                SCOPED_TRACE(std::to_string(off * 1e12) + "e-12 off, from " + std::to_string(from));
+                const auto round = hz::model::exact::roundOf(*whole, from, from + once);
+                EXPECT_NEAR(round.tMax() - round.tMin(), once, 1e-11 * once);
+                EXPECT_NEAR(lengthOf(round), length, 1e-5 * length);
+                for (const double f : {0.0, 0.2, 0.5, 0.9, 1.0}) {
+                    double at = from + f * once;
+                    if (at > start + once) at -= once;
+                    EXPECT_NEAR(round.evaluate(round.tMin() + f * (round.tMax() - round.tMin()))
+                                    .distanceTo(whole->evaluate(at)),
+                                0.0, 1e-9)
+                        << f;
+                }
+            }
+        }
+    }
+}
+
+TEST(FreeProfiles, ALoftBetweenClosedSplinesIsMadeWhereverTheyStart) {
+    // From one to the next they start where they go with one another, which rounding may put on
+    // either side of where a spline does.
+    for (const double radius : {4.0, 4.5, 5.0, 5.5, 6.0, 7.0}) {
+        for (const double lean : {0.0, 0.4, 2.0}) {
+            SCOPED_TRACE(std::to_string(radius) + ", turned by " + std::to_string(lean));
+            std::vector<Vec2> bean;
+            for (const Vec2& p : kBean) {
+                bean.emplace_back(p.x * std::cos(lean) - p.y * std::sin(lean),
+                                  p.x * std::sin(lean) + p.y * std::cos(lean));
+            }
+            SolidPtr three = lofted({{drawnRound(radius), level(0)},
+                                     {closedSpline(bean), level(10)},
+                                     {drawnRound(radius), level(20)}});
+            ASSERT_TRUE(three);
+            hz::boolean_cases::expectSound(asResult(std::move(three)), 1);
+        }
+    }
 }
 
 // ---- What comes after
