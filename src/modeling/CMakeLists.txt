@@ -68,6 +68,7 @@ add_library(hz_modeling STATIC
     src/exactblend/Corner.cpp
     src/exactblend/Crossing.cpp
     src/exactblend/Hollow.cpp
+    src/exactblend/Mitre.cpp
     src/exactblend/Net.cpp
     src/exactblend/Offset.cpp
     src/exactblend/Reface.cpp

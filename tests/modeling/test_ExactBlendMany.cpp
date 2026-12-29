@@ -362,22 +362,59 @@ TEST_P(ExactBlendNeck, IsKnownOnBothItsSides) {
 
 INSTANTIATE_TEST_SUITE_P(Slips, ExactBlendNeck, ::testing::Range(0, 3));
 
-// An edge that is all but smoothly followed by the next is not gone on over, nor ended at: what is
-// said is that, and no size.
-TEST(ExactBlendMany, AnEdgeThatIsAllButSmoothlyFollowed) {
+/// A slot 6 high, 12 long and 8 wide whose round ends set out from its straight sides @p off, in
+/// radians, off their way: out over them where that is more than 0.
+SolidPtr slotOff(double off) {
     using hz::draft::DraftArc;
     using hz::draft::DraftLine;
-    for (const double off : {1e-5, 1e-4, 1e-3}) {
-        SCOPED_TRACE(off);
-        const double out = 4 * std::tan(off);
-        const double radius = std::hypot(4, out);
-        const double turn = std::atan2(4, -out);
-        const Profile outline = {
-            std::make_shared<DraftLine>(Vec2(0, -4), Vec2(12, -4)),
-            std::make_shared<DraftArc>(Vec2(12 + out, 0), radius, -turn, turn),
-            std::make_shared<DraftLine>(Vec2(12, 4), Vec2(0, 4)),
-            std::make_shared<DraftArc>(Vec2(-out, 0), radius, kPi - turn, kPi + turn)};
-        const SolidPtr part = upright("slot", outline, 0, 6);
+    const double out = 4 * std::tan(off);
+    const double radius = std::hypot(4, out);
+    const double turn = std::atan2(4, -out);
+    const Profile outline = {
+        std::make_shared<DraftLine>(Vec2(0, -4), Vec2(12, -4)),
+        std::make_shared<DraftArc>(Vec2(12 + out, 0), radius, -turn, turn),
+        std::make_shared<DraftLine>(Vec2(12, 4), Vec2(0, 4)),
+        std::make_shared<DraftArc>(Vec2(-out, 0), radius, kPi - turn, kPi + turn)};
+    return upright("slot", outline, 0, 6);
+}
+
+// An edge that is all but smoothly followed by the next ends there, as at any corner, and two such
+// meet at a mitre, though their blends are one to within the tolerance for much farther than that
+// is long.
+TEST(ExactBlendMany, AnEdgeThatIsAllButSmoothlyFollowed) {
+    for (const double off : {1e-5, 1e-4, 1e-3, 1e-2, -1e-5, -1e-3}) {
+        const SolidPtr part = slotOff(off);
+        for (const bool isRound : {true, false}) {
+            for (const bool isAll : {false, true}) {
+                SCOPED_TRACE(std::to_string(off * 1e5) + "e-5" + (isRound ? ", round" : ", bevel") +
+                             (isAll ? ", all" : ", one"));
+                hz::blend_cases::Asked asked;
+                asked.round = isRound;
+                asked.onLeft = asked.onRight = 1.0;
+                for (const hz::topo::Edge& edge : part->edges()) {
+                    const Vec3 middle =
+                        edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
+                    if (std::abs(middle.z - 6) > 1e-6) continue;
+                    if (!isAll && middle.distanceTo({6, -4, 6}) > 1e-3) continue;
+                    asked.edges.push_back({edge.topoId, 1.0});
+                }
+                ASSERT_EQ(asked.edges.size(), isAll ? 4U : 1U);
+                BlendResult result = asked.of(*part);
+                ASSERT_EQ(result.outcome, BooleanOutcome::Made) << result.reason;
+                std::mt19937 rng(1);
+                EXPECT_EQ(hz::blend_cases::wrongWith(*part, asked, result, rng, 20), "");
+                EXPECT_TRUE(measure(*expectOne(std::move(result))).volume > 0);
+            }
+        }
+    }
+}
+
+// One that cannot be told from a smooth one, nor known to be it, is not gone on over, nor ended at:
+// what is said is that, and no size.
+TEST(ExactBlendMany, AnEdgeThatMayBeSmoothlyFollowed) {
+    for (const double off : {1e-6, -1e-6}) {
+        SCOPED_TRACE(off * 1e6);
+        const SolidPtr part = slotOff(off);
         const std::string why = expectRefused(rounded(*part, {{{6, -4, 6}, 1}}));
         EXPECT_NE(why.find("smooth"), std::string::npos) << why;
         EXPECT_EQ(fittingOf(why), 0.0) << why;

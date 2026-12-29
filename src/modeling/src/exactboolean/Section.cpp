@@ -5,7 +5,9 @@
 #include <cmath>
 #include <exception>
 #include <iterator>
+#include <map>
 #include <numeric>
+#include <optional>
 #include <utility>
 
 #include "Apart.h"
@@ -125,6 +127,10 @@ private:
             return;
         }
         if (gaps_.areFacesApart(f, g, 4.0 * tolerance_.linear)) return;
+        const auto isSpline = [](const FaceDomain& domain) {
+            return domain.face->exactSurface->kind() == geo::SurfaceKind::Nurbs;
+        };
+        if ((isSpline(a) || isSpline(b)) && meetAtEdges(f, g)) return;
         const auto met =
             surfacesMeet(a.face->exactSurface, a.box, b.face->exactSurface, b.box, tolerance_);
         if (!met.problem.empty()) {
@@ -148,6 +154,52 @@ private:
                 keep(branch, s, f, g);
             }
         }
+    }
+
+    /// Whether two faces are known to have nothing in common but what is on an edge of one of them:
+    /// the one lies on a face of the other's solid, as a side of a blend's tool does, and that has
+    /// but its edges in common with the rest of its solid. Two that go over into one another
+    /// smoothly there may be too nearly one for their crossing to be followed.
+    bool meetAtEdges(std::size_t f, std::size_t g) {
+        const auto onG = homeOf(kSecond, g);
+        const auto onF = homeOf(kFirst, f);
+        return (onG && *onG != f) || (onF && *onF != g);
+    }
+
+    /// The face of the other solid that the face @p f of solid @p s is a part of, on one surface.
+    std::optional<std::size_t> homeOf(int s, std::size_t f) {
+        const auto [known, isNew] = homes_[at(s)].try_emplace(f);
+        if (isNew) {
+            const std::vector<FaceDomain>& others = operand_[at(1 - s)]->faces;
+            const auto home = std::find_if(others.begin(), others.end(), [&](const auto& other) {
+                return isPartOf(face(s, f), other);
+            });
+            if (home != others.end()) {
+                known->second = static_cast<std::size_t>(home - others.begin());
+            }
+        }
+        return known->second;
+    }
+
+    /// Whether @p part is a part of @p whole, on the very same surface: no place of its border is
+    /// outside that, and none of that one's inside it.
+    bool isPartOf(const FaceDomain& part, const FaceDomain& whole) const {
+        if (part.face->exactSurface != whole.face->exactSurface) return false;
+        const auto hasNone = [&](const FaceDomain& border, const FaceDomain& in, Where where) {
+            constexpr int kPlaces = 8;  // along each edge
+            for (const auto& ring : border.rings) {
+                for (const topo::HalfEdge* h : ring) {
+                    for (int i = 0; i < kPlaces; ++i) {
+                        const double by = static_cast<double>(i) / kPlaces;
+                        const Vec2 uv = h->pcurve->evaluate(h->pcurveStart +
+                                                            by * (h->pcurveEnd - h->pcurveStart));
+                        if (pointInFace(in, uv, tolerance_.linear) == where) return false;
+                    }
+                }
+            }
+            return true;
+        };
+        return hasNone(part, whole, Where::Outside) && hasNone(whole, part, Where::Inside);
     }
 
     /// How two faces that touch along @p branch face there.
@@ -483,6 +535,8 @@ private:
     Imprint& imprint_;
     Places places_;
     Gaps gaps_;
+    /// What homeOf() has found, of each solid's faces.
+    std::array<std::map<std::size_t, std::optional<std::size_t>>, 2> homes_;
     Sections& out_;
     std::vector<Vec3> wanted_;
 };

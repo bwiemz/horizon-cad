@@ -1,8 +1,8 @@
 #pragma once
 
-// Whether a fillet or a chamfer of any solid with flat, round, conical, ball and ring faces is
-// what it should be, by the numbers of those faces alone: for the random blends, the fuzzer and the
-// comparison with OpenCASCADE. No GoogleTest.
+// Whether a fillet or a chamfer of any solid is what it should be, by the numbers of its flat,
+// round, conical, ball and ring faces alone, and by the places on its B-splines nearest to others:
+// for the random blends, the fuzzer and the comparison with OpenCASCADE. No GoogleTest.
 
 #include <algorithm>
 #include <array>
@@ -25,6 +25,7 @@
 #include "exactboolean/Operand.h"
 #include "exactboolean/Probe.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
+#include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBlend.h"
@@ -40,6 +41,199 @@ using boolean_cases::SolidPtr;
 using math::Vec2;
 using math::Vec3;
 
+/// A B-spline, and what it goes on as past its ends.
+class SplineSkin {
+public:
+    explicit SplineSkin(std::shared_ptr<const geo::NurbsSurface> surface)
+        : m_surface(std::move(surface)) {}
+
+    struct Nearest {
+        Vec3 at;
+        Vec3 normal;
+        double off = 0.0;  ///< along the normal
+    };
+
+    /// Looks for each place from the nearest of a grid that runs well past its ends from now on,
+    /// and not from the nearest within them.
+    void lookFromAfar() {
+        m_isFromAfar = true;
+        m_has = false;
+        m_known.clear();
+    }
+
+    /// The place nearest @p p, by Newton's method: from the nearest of the ones found before where
+    /// that is near, and otherwise from the nearest of those within its ends or of the grid.
+    const Nearest& nearest(const Vec3& p) const {
+        if (m_has && p.x == m_of.x && p.y == m_of.y && p.z == m_of.z) return m_nearest;
+        const Known* near = nullptr;
+        double least = 0.25;
+        for (const Known& known : m_known) {
+            const double far = p.distanceTo(known.of) / known.reach;
+            if (far >= least) continue;
+            least = far;
+            near = &known;
+        }
+        std::optional<Vec2> found;
+        if (near != nullptr) found = near->isNearest ? from(p, near->uv) : near->uv;
+        const bool isNew = !found;
+        bool isNearest = true;
+        if (!found) {
+            const Vec2 within = m_surface->invert(p);
+            found = m_isFromAfar ? fromGrid(p) : from(p, within);
+            isNearest = found.has_value();
+            if (!found) found = within;
+        }
+        const geo::SurfaceDerivatives s = lookAt(*found);
+        m_of = p;
+        m_nearest.at = s.point;
+        m_nearest.normal = s.du.cross(s.dv).normalized();
+        m_nearest.off = (p - s.point).dot(m_nearest.normal);
+        // As far as it may be taken for flat, or less where that is off by much already.
+        const Vec3 along = s.du * (1.0 / s.du.length());
+        const Vec3 across = s.dv * (1.0 / s.dv.length());
+        const double bend = std::max(std::abs(s.duu.dot(m_nearest.normal)) / s.du.dot(s.du),
+                                     std::abs(s.dvv.dot(m_nearest.normal)) / s.dv.dot(s.dv));
+        const double twist =
+            std::abs(s.duv.dot(m_nearest.normal)) / (s.du.length() * s.dv.length());
+        const double wide = along.cross(across).length();
+        const double reach = wide * wide / (bend + twist + 1e-12);
+        if (isNew) {
+            if (m_known.size() == kMost) m_known.clear();
+            // Of a place that it has none for, only for those right beside it: they may have one.
+            m_known.push_back(
+                {p, *found, isNearest ? reach : 0.04 * p.distanceTo(s.point), isNearest});
+        }
+        m_has = true;
+        return m_nearest;
+    }
+
+    /// How far @p p is off it, along the normal, at the place that the one nearest @p first comes
+    /// to as that goes to @p p: another may be nearer, where it bulges.
+    double offAlong(const Vec3& first, const Vec3& p) const {
+        constexpr int kSteps = 8;
+        const double nearest = this->nearest(p).off;
+        std::optional<Vec2> uv = m_surface->invert(first);
+        for (int i = 0; uv && i <= kSteps; ++i) {
+            uv = from(first + (p - first) * (static_cast<double>(i) / kSteps), *uv);
+        }
+        if (!uv) return nearest;
+        const geo::SurfaceDerivatives s = lookAt(*uv);
+        return (p - s.point).dot(s.du.cross(s.dv).normalized());
+    }
+
+private:
+    /// A place that was looked for, where it was found, and how far about it that may be taken for
+    /// flat.
+    struct Known {
+        Vec3 of;
+        Vec2 uv;
+        double reach = 0.0;
+        bool isNearest = true;  ///< not where it goes on past its ends without coming nearest
+    };
+    static constexpr std::size_t kMost = 1000;
+
+    std::shared_ptr<const geo::NurbsSurface> m_surface;
+    bool m_isFromAfar = false;
+    mutable bool m_has = false;
+    mutable Vec3 m_of;  ///< the last
+    mutable Nearest m_nearest;
+    mutable std::vector<Known> m_known;
+    mutable std::vector<Known> m_grid;
+
+    std::optional<Vec2> fromGrid(const Vec3& p) const {
+        if (m_grid.empty()) {
+            constexpr int kSteps = 30;
+            const auto lay = [](const geo::Interval& range, bool closed, int i) {
+                const double share = static_cast<double>(i) / kSteps;
+                return range.min + (range.max - range.min) * (closed ? share : 3.0 * share - 1.0);
+            };
+            for (int i = 0; i <= kSteps; ++i) {
+                for (int j = 0; j <= kSteps; ++j) {
+                    const Vec2 uv(lay(m_surface->uRange(), m_surface->closedU(), i),
+                                  lay(m_surface->vRange(), m_surface->closedV(), j));
+                    m_grid.push_back({lookAt(uv).point, uv, 0.0, true});
+                }
+            }
+        }
+        // Where the two ways of it run at a slant, the nearest node need not be the one beside it.
+        constexpr std::size_t kNear = 12;
+        std::vector<std::pair<double, Vec2>> nodes;
+        for (const Known& node : m_grid) nodes.emplace_back(p.distanceTo(node.of), node.uv);
+        std::partial_sort(nodes.begin(), nodes.begin() + kNear, nodes.end(),
+                          [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::optional<Vec2> best;
+        double least = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < kNear; ++i) {
+            const auto found = from(p, slidTo(p, nodes[i].second));
+            if (!found) continue;
+            const double far = lookAt(*found).point.distanceTo(p);
+            if (far < least) best = found;
+            least = std::min(least, far);
+        }
+        return best;
+    }
+
+    /// A few steps from @p uv to where @p p is over the plane that touches it there.
+    Vec2 slidTo(const Vec3& p, Vec2 uv) const {
+        for (int i = 0; i < 6; ++i) {
+            const geo::SurfaceDerivatives s = lookAt(uv);
+            const Vec3 off = p - s.point;
+            const double a = s.du.dot(s.du);
+            const double b = s.du.dot(s.dv);
+            const double c = s.dv.dot(s.dv);
+            const double all = a * c - b * b;
+            if (!(all > 1e-12 * a * c)) break;
+            const double x = off.dot(s.du);
+            const double y = off.dot(s.dv);
+            uv = uv + Vec2((c * x - b * y) / all, (a * y - b * x) / all);
+        }
+        return uv;
+    }
+
+    geo::SurfaceDerivatives lookAt(const Vec2& uv) const {
+        const auto past = m_surface->continued(uv.x, uv.y);
+        return past ? *past : m_surface->derivatives(uv.x, uv.y);
+    }
+
+    std::optional<Vec2> from(const Vec3& p, Vec2 uv) const {
+        constexpr double kMostPast = 3.0;  // of the surface
+        const geo::Interval u = m_surface->uRange();
+        const geo::Interval v = m_surface->vRange();
+        const auto isTooFar = [&](double t, const geo::Interval& range, bool closed) {
+            const double past = kMostPast * (range.max - range.min);
+            return !closed && (t < range.min - past || t > range.max + past);
+        };
+        // Never farther away than it was: past a bulge there is another one that is nearest.
+        Vec2 last = uv;
+        double least = std::numeric_limits<double>::infinity();
+        for (int i = 0; i < 60; ++i) {
+            const geo::SurfaceDerivatives s = lookAt(uv);
+            const Vec3 off = s.point - p;
+            if (off.length() > least + 1e-13 * (1.0 + p.length())) {
+                uv = last + (uv - last) * 0.5;
+                continue;
+            }
+            least = off.length();
+            last = uv;
+            const double fu = off.dot(s.du);
+            const double fv = off.dot(s.dv);
+            const double a = s.du.dot(s.du) + off.dot(s.duu);
+            const double b = s.du.dot(s.dv) + off.dot(s.duv);
+            const double c = s.dv.dot(s.dv) + off.dot(s.dvv);
+            const double all = a * c - b * b;
+            if (!(a > 0.0 && all > 0.0)) return std::nullopt;  // it is no nearest there
+            const Vec2 by((b * fv - c * fu) / all, (b * fu - a * fv) / all);
+            uv = uv + by;
+            if (!std::isfinite(uv.x + uv.y) || isTooFar(uv.x, u, m_surface->closedU()) ||
+                isTooFar(uv.y, v, m_surface->closedV())) {
+                return std::nullopt;
+            }
+            if ((s.du * by.x + s.dv * by.y).length() < 1e-14 * (1.0 + p.length())) return uv;
+        }
+        return std::nullopt;
+    }
+};
+
 /// The surface of a face without end, as the numbers it is given by.
 struct Skin {
     geo::SurfaceKind kind = geo::SurfaceKind::Plane;
@@ -47,8 +241,8 @@ struct Skin {
     double a = 0.0;    ///< a rod's or a ball's radius, a cone's at its origin, a ring's to its tube
     double b = 0.0;    ///< a cone's half-angle, a ring's tube's radius
     double way = 1.0;  ///< -1 where the solid is on the side away from the axis or the centre
+    std::optional<SplineSkin> spline;
 
-    /// Nothing for a B-spline.
     static std::optional<Skin> of(const topo::Face& face) {
         Skin skin;
         const geo::Surface& surface = *face.exactSurface;
@@ -69,6 +263,11 @@ struct Skin {
             skin.frame = ring->frame();
             skin.a = ring->majorRadius();
             skin.b = ring->minorRadius();
+        } else if (auto fit =
+                       std::dynamic_pointer_cast<const geo::NurbsSurface>(face.exactSurface)) {
+            skin.spline.emplace(std::move(fit));
+            skin.way = face.reversed ? -1.0 : 1.0;
+            return skin;
         } else {
             return std::nullopt;
         }
@@ -82,6 +281,7 @@ struct Skin {
 
     /// How far @p p is out of the solid's side of it; less than 0 within.
     double off(const Vec3& p) const {
+        if (spline) return way * spline->nearest(p).off;
         const Vec3 at = boolean_cases::placeIn(frame, p);
         const double rho = std::hypot(at.x, at.y);
         switch (kind) {
@@ -98,8 +298,14 @@ struct Skin {
         }
     }
 
+    /// The same, at the place that the one nearest @p first comes to as that goes to @p p.
+    double offAlong(const Vec3& first, const Vec3& p) const {
+        return spline ? way * spline->offAlong(first, p) : off(p);
+    }
+
     /// The way out of it at the place nearest @p p.
     Vec3 out(const Vec3& p) const {
+        if (spline) return spline->nearest(p).normal * way;
         const Vec3 at = boolean_cases::placeIn(frame, p);
         const double rho = std::hypot(at.x, at.y);
         const Vec3 round = kind == geo::SurfaceKind::Plane || rho == 0.0
@@ -180,6 +386,20 @@ struct Blended {
         return made;
     }
 
+    /// The same, with the walls' places looked for from afar: where it runs far past a wall's end,
+    /// the way from there may lead to another place that is nearest about itself.
+    Blended fromAfar() const {
+        Blended other = *this;
+        other.places.clear();
+        for (Skin* skin : {&other.left, &other.right}) {
+            if (skin->spline) skin->spline->lookFromAfar();
+        }
+        for (std::optional<Skin>* skin : {&other.leftOnto, &other.rightOnto}) {
+            if (*skin && (*skin)->spline) (*skin)->spline->lookFromAfar();
+        }
+        return other;
+    }
+
     /// The way its own half-edge runs at @p t.
     Vec3 along(double t) const {
         const Vec3 way = edge->exactCurve->derivatives(t).d1.normalized();
@@ -234,22 +454,43 @@ struct Blended {
     /// it goes from behind the section to before it.
     std::vector<Section> through(const Vec3& p) const {
         if (places.empty()) lay();
-        const auto before = [&](const std::optional<Place>& place) {
-            return (p - place->at).dot(place->way) < 0.0;
-        };
+        const auto past = [&](const Place& place) { return (p - place.at).dot(place.way); };
         std::vector<Section> all;
         for (std::size_t i = 1; i < places.size(); ++i) {
-            std::optional<Place> lo = places[i - 1];
-            std::optional<Place> hi = places[i];
-            if (!lo || !hi || before(lo) == before(hi)) continue;
-            for (int k = 0; k < 60 && lo->at.distanceTo(hi->at) > 1e-13 * lo->at.length(); ++k) {
+            if (!places[i - 1] || !places[i]) continue;
+            Place lo = *places[i - 1];
+            Place hi = *places[i];
+            double byLo = past(lo);
+            double byHi = past(hi);
+            if ((byLo < 0.0) == (byHi < 0.0)) continue;
+            // Where a straight line between the two would pass it, and halfway now and then: one
+            // that is off to the same side twice running stands for half of what it is.
+            const double close = 1e-14 * (1.0 + p.length());
+            int same = 0;
+            for (int k = 0; k < 60 && lo.at.distanceTo(hi.at) > 10.0 * close; ++k) {
+                const double share = k % 8 == 7 ? 0.5 : byLo / (byLo - byHi);
+                const Vec3 at = lo.at + (hi.at - lo.at) * share;
                 const auto middle =
-                    centreAt((lo->at + hi->at) * 0.5, (lo->way + hi->way).normalized(),
-                             (lo->at + hi->at) * 0.5);
+                    centreAt(at, (lo.way + (hi.way - lo.way) * share).normalized(), at);
                 if (!middle) break;
-                (before(middle) == before(lo) ? lo : hi) = middle;
+                const double by = past(*middle);
+                if ((by < 0.0) == (byLo < 0.0)) {
+                    lo = *middle;
+                    byLo = by;
+                    if (same < 0) byHi *= 0.5;
+                    same = -1;
+                } else {
+                    hi = *middle;
+                    byHi = by;
+                    if (same > 0) byLo *= 0.5;
+                    same = 1;
+                }
+                if (std::abs(by) <= close) {
+                    lo = *middle;
+                    break;
+                }
             }
-            const auto made = sectionAt(lo->at, lo->way);
+            const auto made = sectionAt(lo.at, lo.way);
             if (made) all.push_back(*made);
         }
         return all;
@@ -259,8 +500,12 @@ struct Blended {
     double off(const Vec3& q, const Vec3& out) const {
         if (round) {
             const Vec3 centre = q - out * (side * onLeft);
-            return std::max(std::abs(left.off(centre) + side * onLeft),
-                            std::abs(right.off(centre) + side * onLeft));
+            // It touches them beside q: what they come to farther up is not between the two.
+            const auto touches = [&](const Skin& wall) {
+                return std::min(std::abs(wall.off(centre) + side * onLeft),
+                                std::abs(wall.offAlong(q, centre) + side * onLeft));
+            };
+            return std::max(touches(left), touches(right));
         }
         double least = std::numeric_limits<double>::infinity();
         for (const Section& section : through(q)) {
@@ -439,6 +684,36 @@ struct Blended {
             }
         }
         return false;
+    }
+
+    /// Whether @p p, which is between the walls, is in no ball that keeps to its side of both: that
+    /// is what is taken, or filled, by its definition. Of all centres within a radius of it, none
+    /// is that far from both. The sections above do not tell where the walls come so close that no
+    /// ball goes between them, as at the tip of a long flat cut.
+    bool isInNoBall(const Vec3& p, double near) const {
+        const auto deep = [&](const Vec3& at) {
+            return std::min(-side * left.off(at), -side * right.off(at));
+        };
+        std::mt19937 rng(1);
+        Vec3 best = p;
+        double most = deep(p);
+        for (double step = 0.5 * onLeft; step > 0.1 * near; step *= 0.6) {
+            for (int k = 0; k < 40; ++k) {
+                const Vec3 one = left.out(best) * -side;
+                const Vec3 two = right.out(best) * -side;
+                const Vec3 way = k == 0   ? (one + two).normalized()
+                                 : k == 1 ? one
+                                 : k == 2 ? two
+                                          : boolean_cases::randomDirection(rng);
+                Vec3 to = best + way * step - p;
+                if (to.length() > onLeft) to = to * (onLeft / to.length());
+                const double there = deep(p + to);
+                if (there <= most) continue;
+                most = there;
+                best = p + to;
+            }
+        }
+        return most < onLeft - near;
     }
 
 private:
@@ -832,6 +1107,12 @@ inline std::string wrongWith(const topo::Solid& part, const Asked& asked,
                     }
                 }
             }
+            for (const std::vector<Blended>& ways : edges) {
+                for (const Blended& way : ways) {
+                    if (off <= near || !way.radii.empty()) continue;
+                    off = std::min(off, way.fromAfar().off(q, out));
+                }
+            }
             if (off > near) return said("a face of the blend is off its place at", q, off);
         }
     }
@@ -884,6 +1165,13 @@ inline std::string wrongWith(const topo::Solid& part, const Asked& asked,
             // An edge that sticks out takes only what was there, and one that turns in adds only
             // what was not.
             if (must && in != (ways.front().side > 0.0)) must = false;
+            for (const std::vector<Blended>& each : edges) {
+                for (const Blended& it : each) {
+                    if (may || !changed) continue;
+                    may = it.fromAfar().holds(p, near) != Blended::Holds::No ||
+                          (asked.round && it.isInNoBall(p, near));
+                }
+            }
             if (changed && !may) return said("it takes or adds what it should not,", p, size);
             if (!changed && must) return said("it leaves what it should not,", p, size);
         }

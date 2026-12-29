@@ -37,11 +37,6 @@ const topo::Face& faceOf(const Taken& one, std::size_t side) {
     return *(side == 0 ? one.along->face : one.along->twin->face);
 }
 
-const FaceDomain& domainOf(const Operand& part, const topo::Face& face) {
-    return *std::find_if(part.faces.begin(), part.faces.end(),
-                         [&](const FaceDomain& each) { return each.face == &face; });
-}
-
 Web& failed(Web& web, std::size_t at, std::string why, bool tooLarge) {
     web.problem = std::move(why);
     web.at = at;
@@ -313,6 +308,11 @@ std::vector<Arrival> Web::arrivals(std::size_t corner) const {
     return all;
 }
 
+const FaceDomain& domainOf(const Operand& part, const topo::Face& face) {
+    return *std::find_if(part.faces.begin(), part.faces.end(),
+                         [&](const FaceDomain& each) { return each.face == &face; });
+}
+
 Web webOf(const std::vector<Chain>& chains, const std::vector<Sizes>& sizes,
           const std::function<bool(const topo::Vertex&)>& alone, const Making& making) {
     Web web;
@@ -377,9 +377,9 @@ Web webOf(const std::vector<Chain>& chains, const std::vector<Sizes>& sizes,
                 }
                 continue;
             }
-            if (!put(pieces.size() == 1
-                         ? ringOf(arrival(to))
-                         : jointOf(arrival(from), arrival(to), piece.one.size, tolerance),
+            if (!put(pieces.size() == 1 ? ringOf(arrival(to))
+                                        : jointOf(arrival(from), arrival(to), piece.one.size,
+                                                  making.reach, tolerance),
                      piece.one.along->origin, {from, to})) {
                 return web;
             }

@@ -45,6 +45,8 @@ constexpr int kLooks = 7;
 constexpr double kSpare = 2.0;
 constexpr double kNearly = 0.3;
 constexpr double kFarthest = 10.0;
+/// Two edges at a corner of a face cross there where the sine between them is more than this.
+constexpr double kSameWay = 0.01;
 
 std::size_t at(int i) {
     return static_cast<std::size_t>(i);
@@ -139,58 +141,104 @@ private:
     }
 };
 
+/// A place on the border of a face, and how far the border of its inner side is off from there.
+struct Rim {
+    Vec2 uv;
+    geo::SurfaceDerivatives here;
+    Vec3 own;           ///< the way out of the part
+    Vec3 out;           ///< out of the face, across the edge
+    double by = 0.0;    ///< how far that way: less than 0 where it is in from it
+    double most = 0.0;  ///< the most that it is taken to be
+    bool isCreased = false;
+};
+
+/// The place at @p part of the edge of @p h.
+Rim rimAt(const topo::HalfEdge& h, double part, double thickness, bool isByOpen) {
+    const topo::Face& face = *h.face;
+    const topo::Face& other = *h.twin->face;
+    const geo::Surface& surface = *face.exactSurface;
+    const topo::Edge& edge = *h.edge;
+    Rim rim;
+    rim.uv = h.pcurve->evaluate(h.pcurveStart + part * (h.pcurveEnd - h.pcurveStart));
+    rim.here = surface.derivatives(rim.uv.x, rim.uv.y);
+    const Vec2 there = other.exactSurface->invert(rim.here.point);
+    rim.own = surface.normal(rim.uv.x, rim.uv.y) * (face.reversed ? -1.0 : 1.0);
+    const Vec3 beyond =
+        other.exactSurface->normal(there.x, there.y) * (other.reversed ? -1.0 : 1.0);
+    const geo::Curve3& curve = *edge.exactCurve;
+    const Vec3 way = curve.derivatives(curve.closestParameter(rim.here.point)).d1;
+    const bool runsUp = (edge.halfEdge == &h) == (edge.curveEnd > edge.curveStart);
+    rim.out = way.cross(rim.own) * ((runsUp ? 1.0 : -1.0) / way.length());
+    // An edge may be smooth in places alone, as a square's corner that goes over into a circle is
+    // by that.
+    rim.isCreased = rim.own.distanceTo(beyond) > kSmooth;
+    rim.most = kFarthest * thickness;
+    if (!rim.isCreased) return rim;
+    const double cosine = rim.own.dot(beyond);
+    const double sine = rim.out.dot(beyond);
+    const double by = thickness * (isByOpen ? cosine : cosine - 1.0);
+    rim.by = std::abs(by) < rim.most * std::abs(sine) ? by / sine
+             : by * sine > 0.0                        ? rim.most
+                                                      : -rim.most;
+    return rim;
+}
+
+/// Where the corner between @p one and @p two, at one place, goes to: to where the lines across
+/// both, moved as those say, cross. Nothing where they run the same way.
+std::optional<Vec3> cornerOf(const Rim& one, const Rim& two) {
+    const double sine = one.out.cross(two.out).dot(one.own);
+    if (!(std::abs(sine) > kSameWay)) return std::nullopt;
+    const Vec3 by = (two.out.cross(one.own) * one.by + one.own.cross(one.out) * two.by) / sine;
+    const double length = by.length();
+    return length > one.most ? by * (one.most / length) : by;
+}
+
 /// The part of the surface of @p domain's face that the face's inner side may be on. It is no more
 /// than the face's own where an edge of it sticks out or goes over into another smoothly; where one
-/// turns in, or an open face is beyond it, it is as much more as the inner side can have there.
+/// turns in, or an open face is beyond it, it is as much more as the inner side can have there. And
+/// a corner of it may go out along one edge, where the other goes in.
 geo::intersect::UvBox neededOf(const FaceDomain& domain, double thickness,
                                const std::set<const topo::Face*>& open) {
     geo::intersect::UvBox box = domain.box;
     const topo::Face& face = *domain.face;
     if (face.exactSurface->kind() != geo::SurfaceKind::Nurbs) return box;
-    const geo::Surface& surface = *face.exactSurface;
+    // As far out as @p by from @p rim, and a little all round.
+    const auto reach = [&](const Rim& rim, const Vec3& by) {
+        const geo::SurfaceDerivatives& here = rim.here;
+        const Vec2& uv = rim.uv;
+        const double e = here.du.dot(here.du);
+        const double f = here.du.dot(here.dv);
+        const double g = here.dv.dot(here.dv);
+        const double far = kSpare / (e * g - f * f);
+        const Vec2 to(uv.x + far * (g * by.dot(here.du) - f * by.dot(here.dv)),
+                      uv.y + far * (e * by.dot(here.dv) - f * by.dot(here.du)));
+        const Vec2 round(kNearly * thickness / std::sqrt(e), kNearly * thickness / std::sqrt(g));
+        if (!std::isfinite(to.x + round.x) || !std::isfinite(to.y + round.y)) return;
+        box.u = {std::min(box.u.min, std::min(uv.x, to.x) - round.x),
+                 std::max(box.u.max, std::max(uv.x, to.x) + round.x)};
+        box.v = {std::min(box.v.min, std::min(uv.y, to.y) - round.y),
+                 std::max(box.v.max, std::max(uv.y, to.y) + round.y)};
+    };
     for (const auto& ring : domain.rings) {
-        for (const topo::HalfEdge* h : ring) {
-            const topo::Face& other = *h->twin->face;
-            if (&other == &face || isSmooth(*h->edge)) continue;
-            const bool runsUp =
-                (h->edge->halfEdge == h) == (h->edge->curveEnd > h->edge->curveStart);
-            for (int i = 0; i < kLooks; ++i) {
-                const double part = static_cast<double>(i) / (kLooks - 1);
-                const Vec2 uv =
-                    h->pcurve->evaluate(h->pcurveStart + part * (h->pcurveEnd - h->pcurveStart));
-                const geo::SurfaceDerivatives here = surface.derivatives(uv.x, uv.y);
-                const Vec2 there = other.exactSurface->invert(here.point);
-                const Vec3 own = surface.normal(uv.x, uv.y) * (face.reversed ? -1.0 : 1.0);
-                const Vec3 beyond =
-                    other.exactSurface->normal(there.x, there.y) * (other.reversed ? -1.0 : 1.0);
-                const geo::Curve3& curve = *h->edge->exactCurve;
-                const Vec3 way = curve.derivatives(curve.closestParameter(here.point)).d1;
-                // An edge may be smooth in places alone, as a square's corner that goes over into
-                // a circle is by that.
-                if (own.distanceTo(beyond) <= kSmooth) continue;
-                // Out of the face, across the edge.
-                const Vec3 out = way.cross(own) * ((runsUp ? 1.0 : -1.0) / way.length());
-                const double cosine = own.dot(beyond);
-                const double sine = out.dot(beyond);
-                const double most = kFarthest * thickness;
-                const double by = thickness * (open.count(&other) != 0 ? cosine : cosine - 1.0);
-                const double moves =
-                    std::abs(by) < most * std::abs(sine) ? by / sine : (sine > 0.0 ? 0.0 : most);
-                if (!(moves > -kNearly * thickness)) continue;
-                // As far out as that, and a little all round.
-                const double e = here.du.dot(here.du);
-                const double f = here.du.dot(here.dv);
-                const double g = here.dv.dot(here.dv);
-                const double far = kSpare * std::max(moves, 0.0) / (e * g - f * f);
-                const Vec2 to(uv.x + far * (g * out.dot(here.du) - f * out.dot(here.dv)),
-                              uv.y + far * (e * out.dot(here.dv) - f * out.dot(here.du)));
-                const Vec2 round(kNearly * thickness / std::sqrt(e),
-                                 kNearly * thickness / std::sqrt(g));
-                if (!std::isfinite(to.x + round.x) || !std::isfinite(to.y + round.y)) continue;
-                box.u = {std::min(box.u.min, std::min(uv.x, to.x) - round.x),
-                         std::max(box.u.max, std::max(uv.x, to.x) + round.x)};
-                box.v = {std::min(box.v.min, std::min(uv.y, to.y) - round.y),
-                         std::max(box.v.max, std::max(uv.y, to.y) + round.y)};
+        std::optional<Rim> last;  // the end of the edge before
+        for (std::size_t i = 0; i <= ring.size(); ++i) {
+            const topo::HalfEdge& h = *ring[i % ring.size()];
+            const topo::Face& other = *h.twin->face;
+            if (&other == &face) {
+                last.reset();
+                continue;
+            }
+            for (int look = 0; look < kLooks; ++look) {
+                const Rim rim = rimAt(h, static_cast<double>(look) / (kLooks - 1), thickness,
+                                      open.count(&other) != 0);
+                if (look == 0 && last && (last->isCreased || rim.isCreased)) {
+                    if (const auto by = cornerOf(*last, rim)) reach(rim, *by);
+                }
+                if (look == 0 && i == ring.size()) break;
+                if (rim.isCreased && rim.by > -kNearly * thickness) {
+                    reach(rim, rim.out * std::max(rim.by, 0.0));
+                }
+                last = rim;
             }
         }
     }

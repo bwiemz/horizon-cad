@@ -1,9 +1,9 @@
 // Fuzz target: fillets and chamfers of exact solids, one after another. The bytes decode to a solid
-// or two joined, cut or crossed (as fuzz_boolean.cpp's do), and to one to three blends, each of up
-// to four edges of what the ones before it left. A blend may be refused, with its reason, and is
-// then asked for as large as that says it can be; one that is not must be named throughout, and
-// its faces, and what it took or added, be where the ball rolls or the flat goes. (Each body is
-// validated by fillet() and chamfer() themselves.) A violation aborts.
+// or two joined, cut or crossed (as fuzz_boolean.cpp's do), or to a loft or a sweep, and to one to
+// three blends, each of up to four edges of what the ones before it left. A blend may be refused,
+// with its reason, and is then asked for as large as that says it can be; one that is not must be
+// named throughout, and its faces, and what it took or added, be where the ball rolls or the flat
+// goes. (Each body is validated by fillet() and chamfer() themselves.) A violation aborts.
 //
 // generate_seeds.cpp writes the seeds in this order of bytes.
 
@@ -20,11 +20,15 @@
 
 #include "ExactBlendOracle.h"
 #include "ExactShapes.h"
+#include "ExactSweepRandom.h"
+#include "ExactSweptRandom.h"
 #include "FuzzSolids.h"
 #include "exactboolean/Work.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactLoft.h"
+#include "horizon/modeling/ExactSweep.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
@@ -43,9 +47,31 @@ constexpr int kPlaces = 16;
 /// three seconds in a release build. One of a part of fitted surfaces can take as long by itself.
 constexpr std::size_t kWork = 18'000'000;
 
-/// A solid, or what comes of two.
+/// A loft or a sweep as the tests draw them, of the two next bytes; the one after them is how wild
+/// it is, or whether it goes along splines too. Null where it cannot be made.
+SolidPtr swept(Reader& in, bool isLoft) {
+    const unsigned high = in.byte();
+    const unsigned seed = 256 * high + in.byte();
+    const double wild = in.byte() / 255.0;
+    std::string why;
+    SolidPtr made;
+    if (isLoft) {
+        std::mt19937 rng(seed);
+        const auto drawn = hz::swept_cases::randomLoft(rng, wild).drawn;
+        made = hz::model::exact::loft(drawn.sections, drawn.between, "a", &why);
+    } else {
+        const auto drawn = hz::swept_cases::randomSweep(seed, 0.25, wild);
+        made = hz::model::exact::sweep(drawn.profile(), drawn.plane, drawn.path(), "a", &why);
+    }
+    if (made == nullptr && why.empty()) fail("a loft or a sweep refused without a reason");
+    return made;
+}
+
+/// A solid, what comes of two, or a loft or a sweep.
 SolidPtr part(Reader& in) {
-    const bool two = in.byte() % 2 != 0;
+    const int kind = in.byte() % 4;
+    if (kind >= 2) return swept(in, kind == 2);
+    const bool two = kind == 1;
     const std::optional<Shape> first = shape(in, nullptr);
     if (!first) return nullptr;
     SolidPtr a = named(*first, 0);

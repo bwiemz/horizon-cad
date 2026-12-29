@@ -1,6 +1,7 @@
 #include "Crossing.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <map>
@@ -308,23 +309,64 @@ private:
                       const std::set<const topo::Vertex*>& corners) const {
         const auto met = geo::intersect::intersect(*edge.edge->exactCurve, {edge.lo, edge.hi},
                                                    face.face->exactSurface, face.box, m_tolerance);
-        const auto isShared = [&](const math::Vec3& p) {
-            return std::any_of(corners.begin(), corners.end(), [&](const topo::Vertex* v) {
-                return (v == edge.atLo || v == edge.atHi) &&
-                       v->point.distanceTo(p) <= 4.0 * reachOf(m_tolerance, v->tolerance);
+        const auto isShared = [&](double t) {
+            const math::Vec3 p = edge.edge->exactCurve->evaluate(t);
+            const std::array<std::pair<const topo::Vertex*, double>, 2> ends = {
+                {{edge.atLo, edge.lo}, {edge.atHi, edge.hi}}};
+            return std::any_of(ends.begin(), ends.end(), [&](const auto& end) {
+                const auto [v, from] = end;
+                const bool isThere =
+                    v->point.distanceTo(p) <= 4.0 * reachOf(m_tolerance, v->tolerance);
+                if (isThere && corners.count(v) != 0) return true;
+                return runsBeside(*edge.edge->exactCurve, from, t, face) &&
+                       comesFrom(*v, face, corners, 0);
             });
         };
-        const auto isIn = [&](const math::Vec2& uv, const math::Vec3& p) {
-            const Where where = pointInFace(face, uv, m_tolerance.linear);
-            return where != Where::Outside && !isShared(p);
+        const auto isIn = [&](const math::Vec2& uv, double t) {
+            return pointInFace(face, uv, m_tolerance.linear) != Where::Outside && !isShared(t);
         };
         return std::any_of(met.points.begin(), met.points.end(),
-                           [&](const auto& point) { return isIn(point.uv, point.point); }) ||
+                           [&](const auto& point) { return isIn(point.uv, point.t); }) ||
                std::any_of(met.overlaps.begin(), met.overlaps.end(), [&](const auto& along) {
                    const double s = 0.5 * (along.pcurve.start + along.pcurve.end);
-                   return isIn(along.pcurve.curve->evaluate(s),
-                               edge.edge->exactCurve->evaluate(0.5 * (along.t0 + along.t1)));
+                   return isIn(along.pcurve.curve->evaluate(s), 0.5 * (along.t0 + along.t1));
                });
+    }
+
+    /// Whether @p v is one of the @p corners of @p face, or is come to from one along edges that
+    /// run beside it. A corner of faces that go over into one another may be several, and what is
+    /// between those is as near to all of them as they are to one another.
+    bool comesFrom(const topo::Vertex& v, const FaceDomain& face,
+                   const std::set<const topo::Vertex*>& corners, int depth) const {
+        constexpr int kMostBetween = 3;
+        if (corners.count(&v) != 0) return true;
+        if (depth == kMostBetween || v.halfEdge == nullptr) return false;
+        const topo::HalfEdge* h = v.halfEdge;
+        do {
+            const topo::Edge& next = *h->edge;
+            if (runsBeside(*next.exactCurve, next.curveStart, next.curveEnd, face) &&
+                comesFrom(*h->twin->origin, face, corners, depth + 1)) {
+                return true;
+            }
+            h = h->twin->next;
+        } while (h != v.halfEdge);
+        return false;
+    }
+
+    /// Whether @p curve is as near to the surface of @p face as at a corner all the way from @p
+    /// from to @p to: one that goes on smoothly past a corner of the face leaves it no sooner.
+    bool runsBeside(const geo::Curve3& curve, double from, double to,
+                    const FaceDomain& face) const {
+        const geo::Surface& surface = *face.face->exactSurface;
+        constexpr int kPlaces = 8;
+        for (int i = 0; i <= kPlaces; ++i) {
+            const math::Vec3 p = curve.evaluate(from + (to - from) * i / kPlaces);
+            const math::Vec2 uv = surface.invert(p);
+            if (!(surface.evaluate(uv.x, uv.y).distanceTo(p) <= 4.0 * m_tolerance.linear)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// Whether @p a and @p b cross in a curve that is inside both all round.

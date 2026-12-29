@@ -48,6 +48,9 @@ constexpr int kFadeLooks = 8;
 /// By less than the first of these they do not tell where along both of them that is, and by more
 /// than the second they do.
 constexpr std::array<double, 2> kTells = {1e-5, 1e-4};
+/// Two that are creased by less than about this, a sine, do not tell it well: a hair that either is
+/// off makes much there.
+constexpr double kHardly = 1e-2;
 /// How far off both surfaces an edge that is told so is at most, in tolerances, and one that is to
 /// be smooth.
 constexpr double kOffFading = 0.25;
@@ -65,6 +68,8 @@ constexpr int kRounds = 24;
 constexpr std::size_t kMostRound = 7;
 /// How far a curve that is fitted stands off at most, as a part of the tolerance.
 constexpr double kShare = 0.02;
+/// Two surfaces that touch, and are fitted, are both come to where that is to within this part.
+constexpr double kFitted = 0.05;
 /// A border that turns by more than this, in radians, goes back beside itself.
 constexpr double kBack = 3.0;
 /// How far past an edge its surfaces are looked at, as a part of it.
@@ -96,17 +101,19 @@ void standTo(std::vector<Bound>& bounds, const Vec3& p, Eigen::VectorXd& off,
 }
 
 /// Moves @p p to where it is as far off each of @p bounds as @p target says, to within @p enough,
-/// or, where that @p isLast, as near as rounding lets it. False where it does not come there.
+/// or, where that @p isLast, as near as rounding lets it, or two that touch there and are fitted.
+/// False where it does not come there.
 bool moveTo(Vec3& p, std::vector<Bound>& bounds, const Eigen::VectorXd& target, double enough,
             bool isLast) {
     Eigen::VectorXd off(target.size());
     Eigen::MatrixXd way(target.size(), 3);
     double least = 1e300;
+    double most = 1e300;
     bool isThere = false;
     for (int i = 0; i < kNewton; ++i) {
         standTo(bounds, p, off, way);
         const Eigen::VectorXd left = target - off;
-        const double most = left.cwiseAbs().maxCoeff();
+        most = left.cwiseAbs().maxCoeff();
         if (!std::isfinite(most)) return false;
         isThere = most <= enough;
         // On, as long as that brings it nearer.
@@ -119,7 +126,7 @@ bool moveTo(Vec3& p, std::vector<Bound>& bounds, const Eigen::VectorXd& target, 
         p = p + Vec3(move.x(), move.y(), move.z());
         if (!isFinite(p)) return false;
     }
-    return isThere;
+    return isThere || (isLast && most <= kFitted / kThere * enough);
 }
 
 /// The place on all of @p bounds that @p from goes to when it is as far from each of them, less and
@@ -542,6 +549,25 @@ private:
             .distanceTo(other.exactSurface->normal(place.on[1].x, place.on[1].y) * same);
     }
 
+    /// How far @p edge ended from the corner that it came to, at its start or @p atEnd: where its
+    /// faces all but touch, that is as sharp as it can be told.
+    static double bluntness(const Net::Edge& edge, bool atEnd) {
+        if (edge.was.empty()) return 0.0;
+        const topo::HalfEdge& h = atEnd ? *edge.was.back() : *edge.was.front();
+        const topo::Edge& old = *h.edge;
+        const double t = (old.halfEdge == &h) == atEnd ? old.curveEnd : old.curveStart;
+        const topo::Vertex& corner = atEnd ? *h.twin->origin : *h.origin;
+        return old.exactCurve->evaluate(t).distanceTo(corner.point);
+    }
+
+    /// How far @p p, by the place @p on of the face that the @p side of @p edge was, was off that.
+    double offWas(const Net::Edge& edge, std::size_t side, const Vec3& p, Vec2 on) const {
+        const double off =
+            standingOf(*m_net.faces[at(edge.faces[side])].was->exactSurface, p, on).off;
+        const double most = kFitted * m_tolerance.linear;
+        return std::clamp(off, -most, most);
+    }
+
     /// Whether @p edge, by a surface that is fitted, hardly is creased somewhere, or turns from one
     /// that sticks out to one that does not.
     bool isFading(const Net::Edge& edge) const {
@@ -658,7 +684,22 @@ private:
                 });
             if (m_rules.along) p = m_rules.along(p, outAt(edge, p, nearest->on[0]));
             std::array<Vec2, 2> near = onFaces(edge, nearest - edge.places.begin(), p);
-            std::array<Standing, 2> stands = {standsTo(0, p, near[0]), standsTo(1, p, near[1])};
+            // The old one may be a hair off its faces, by which two that hardly are creased cross
+            // far away: so far off them it stays there, and past its ends as far as at those.
+            const Vec3 known = oldAt(std::clamp(t, std::min(from, to), std::max(from, to))).point;
+            const std::array<double, 2> before = {offWas(edge, 0, known, nearest->on[0]),
+                                                  offWas(edge, 1, known, nearest->on[1])};
+            const auto standsBy = [&](const Vec3& at) {
+                std::array<Standing, 2> by = {standsTo(0, at, near[0]), standsTo(1, at, near[1])};
+                const double turned =
+                    by[0].way.distanceTo(by[1].way * (by[0].way.dot(by[1].way) < 0.0 ? -1.0 : 1.0));
+                const double part = turned / kHardly;
+                for (const std::size_t side : {0U, 1U}) {
+                    by[side].off -= before[side] / (1.0 + part * part);
+                }
+                return by;
+            };
+            std::array<Standing, 2> stands = standsBy(p);
             // By the line that they cross in there, and as much off either.
             const double same = stands[0].way.dot(stands[1].way) < 0.0 ? -1.0 : 1.0;
             const Vec3 both = stands[0].way + stands[1].way * same;
@@ -669,7 +710,7 @@ private:
                 const Vec3 on = p;
                 const Vec3 way = was.d1 / was.d1.length();
                 for (int i = 0; i < kNewton; ++i) {
-                    stands = {standsTo(0, p, near[0]), standsTo(1, p, near[1])};
+                    stands = standsBy(p);
                     const Vec3 across = stands[0].way.cross(stands[1].way);
                     if (!(std::abs(across.dot(way)) > 0.1 * kTells[0])) break;
                     const Vec3 move =
@@ -805,7 +846,7 @@ private:
             }
         }
         if (std::none_of(faces.begin(), faces.end(), [&](int f) { return face(f).isMoved; }) &&
-            corner.on.size() >= faces.size() && !isMade(edges)) {
+            ((corner.on.size() >= faces.size() && !isMade(edges)) || isOnAll(corner, faces))) {
             m_corners[c] = corner.was;
             return {};
         }
@@ -821,6 +862,37 @@ private:
             return {};
         }
         return comeApart(static_cast<int>(c)) ? "" : problem;
+    }
+
+    /// Whether all of @p faces go through where @p corner was.
+    bool isOnAll(const Net::Corner& corner, const std::vector<int>& faces) const {
+        return std::all_of(faces.begin(), faces.end(), [&](int f) {
+            Bound bound = boundAt(f, corner);
+            return isOn(bound, corner.was, m_tolerance.linear) &&
+                   std::abs(standingOf(*bound.surface, corner.was, bound.near).off) <=
+                       kFitted * m_tolerance.linear;
+        });
+    }
+
+    Bound boundAt(int f, const Net::Corner& corner) const {
+        const auto known = corner.on.find(f);
+        return boundOf(f, known == corner.on.end() ? Vec2() : known->second, corner.was);
+    }
+
+    /// Whether face @p f, which stays, ends at its place @p uv for its surface does: what moves
+    /// away from there cannot be followed.
+    bool endsBy(int f, const Vec2& uv) const {
+        const geo::Surface& surface = *face(f).surface;
+        if (face(f).isMoved || surface.kind() != geo::SurfaceKind::Nurbs) return false;
+        const auto isEnd = [](double at, const geo::Interval& range, bool periodic) {
+            const double close = 1e-9 * (range.max - range.min);
+            return !periodic && (at <= range.min + close || at >= range.max - close);
+        };
+        return isEnd(uv.x, surface.uRange(), surface.periodicU()) ||
+               isEnd(uv.y, surface.vRange(), surface.periodicV());
+    }
+    std::string noFarther(int f) const {
+        return nameOf(f) + " cannot be carried on past its end, where the face next to it moves";
     }
 
     /// Where @p faces meet, by @p corner of the net; those of them that go over into one another
@@ -850,10 +922,11 @@ private:
         for (const int f : faces) {
             where += (where.empty() ? "" : f == faces.back() ? " and " : ", ") + nameOf(f);
         }
-        const auto boundTo = [&](int f) {
+        const auto ended = std::find_if(faces.begin(), faces.end(), [&](int f) {
             const auto known = corner.on.find(f);
-            return boundOf(f, known == corner.on.end() ? Vec2() : known->second, corner.was);
-        };
+            return known != corner.on.end() && endsBy(f, known->second);
+        });
+        const auto boundTo = [&](int f) { return boundAt(f, corner); };
         std::vector<Bound> bounds;
         if (groups.size() < faces.size()) {
             for (const int g : groups) bounds.push_back(boundTo(g));
@@ -877,7 +950,8 @@ private:
             }
         }
         if (!found) {
-            problem = "there is no place left where " + where + " meet";
+            problem = ended != faces.end() ? noFarther(*ended)
+                                           : "there is no place left where " + where + " meet";
             return std::nullopt;
         }
         for (const int f : faces) {
@@ -885,7 +959,8 @@ private:
             if (!isOn(bound, *found, m_tolerance.linear) ||
                 !(std::abs(standingOf(*bound.surface, *found, bound.near).off) <=
                   m_tolerance.linear)) {
-                problem = where + " do not meet at one point any more";
+                problem = ended != faces.end() ? noFarther(*ended)
+                                               : where + " do not meet at one point any more";
                 return std::nullopt;
             }
         }
@@ -895,7 +970,8 @@ private:
             if (group.count(edge.faces[0]) + group.count(edge.faces[1]) < 2) continue;
             if (!(offCourse(e, *found, boundTo(edge.faces[0]), boundTo(edge.faces[1])) <=
                   kNear * m_tolerance.linear)) {
-                problem = where + " do not meet at one point any more";
+                problem = ended != faces.end() ? noFarther(*ended)
+                                               : where + " do not meet at one point any more";
                 return std::nullopt;
             }
         }
@@ -913,7 +989,37 @@ private:
         const double same = first.way.dot(second.way) < 0.0 ? -1.0 : 1.0;
         const double crease = first.way.distanceTo(second.way * same);
         const double apart = std::abs(first.off - second.off * same);
-        return apart <= kThere * m_tolerance.linear ? 0.0 : apart / crease;
+        // The ends of two walls have a line across both in common, whether they are creased or not;
+        // and two that touch have no course there to be off, for they cross nowhere near.
+        const bool isLoose = isBetweenEnds(m_net.edges[at(e)]) || !(crease > kTells[0]);
+        const double close = isLoose ? kFitted : kThere;
+        return apart <= close * m_tolerance.linear ? 0.0 : apart / crease;
+    }
+
+    /// Whether @p edge goes across the walls, between two of the faces they end at.
+    bool isBetweenEnds(const Net::Edge& edge) const {
+        return edge.isLink && m_net.faces[at(edge.faces[0])].was == nullptr &&
+               m_net.faces[at(edge.faces[1])].was == nullptr;
+    }
+
+    /// The straight line from @p start to @p end where that is on both faces of @p edge; none where
+    /// it is not. Two that touch along it cannot be crossed there.
+    std::optional<Stretch> straight(const Net::Edge& edge, const Vec3& start,
+                                    const Vec3& end) const {
+        const Vec3 by = end - start;
+        const double length = by.length();
+        double farthest = 0.0;
+        for (int i = 0; i <= kFadeLooks; ++i) {
+            const Vec3 p = start + by * (static_cast<double>(i) / kFadeLooks);
+            for (const int f : edge.faces) {
+                Bound bound = boundOf(f, {}, p);
+                if (!isOn(bound, p, m_tolerance.linear)) return std::nullopt;
+                farthest =
+                    std::max(farthest, std::abs(standingOf(*bound.surface, p, bound.near).off));
+            }
+        }
+        if (!(farthest <= kFitted * m_tolerance.linear)) return std::nullopt;
+        return Stretch{std::make_shared<geo::LineCurve>(start, by / length), 0.0, length, farthest};
     }
 
     /// Makes several corners of @p corner, each of three of its faces, such that the links between
@@ -1190,9 +1296,11 @@ private:
             const double from =
                 nearestTurn(along.curve->closestParameter(start), along.from, period);
             const double to = nearestTurn(along.curve->closestParameter(end), along.to, period);
-            const double close = kNear * m_tolerance.linear;
-            if (edge.smooth || (along.curve->evaluate(from).distanceTo(start) <= close &&
-                                along.curve->evaluate(to).distanceTo(end) <= close)) {
+            const auto isNear = [&](double t, const Vec3& p, bool atEnd) {
+                return along.curve->evaluate(t).distanceTo(p) <=
+                       kNear * (m_tolerance.linear + bluntness(edge, atEnd));
+            };
+            if (edge.smooth || (isNear(from, start, false) && isNear(to, end, true))) {
                 return set(e, along, from, to, along.to > along.from);
             }
         }
@@ -1245,6 +1353,11 @@ private:
     std::string cross(int e, bool isFree) {
         const Net::Edge& edge = m_net.edges[at(e)];
         std::string none = "there is no place left between " + between(edge);
+        for (const Net::Place& place : edge.places) {
+            for (const std::size_t side : {0U, 1U}) {
+                if (endsBy(edge.faces[side], place.on[side])) none = noFarther(edge.faces[side]);
+            }
+        }
         // Where the old one's places go, and which way it ran by the last of them.
         std::vector<Vec3> places;
         Vec3 way;
@@ -1269,6 +1382,11 @@ private:
         if (edge.isLink && start.distanceTo(end) <= m_tolerance.linear) {
             m_turned.insert(e);
             return {};
+        }
+        if (isBetweenEnds(edge)) {
+            if (const auto line = straight(edge, start, end)) {
+                return set(e, *line, line->from, line->to, true);
+            }
         }
         std::array<geo::intersect::UvBox, 2> box;
         for (const std::size_t side : {0U, 1U}) {

@@ -78,6 +78,9 @@ struct Making {
 Web webOf(const std::vector<Chain>& chains, const std::vector<Sizes>& sizes,
           const std::function<bool(const topo::Vertex&)>& alone, const Making& making);
 
+/// What is known of @p face, one of @p part's.
+const FaceDomain& domainOf(const Operand& part, const topo::Face& face);
+
 /// Finds what costs more to find, once @p web is known to fit; why not in its problem.
 void finish(Web& web, const Making& making);
 

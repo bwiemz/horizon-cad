@@ -261,17 +261,25 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 ### Task 7: What comes after a loft or a sweep
 
-- [ ] Failing tests: W2 to W4, the four faults under "Where things stand" first.
+- [x] Failing tests: W2 to W4, the four faults under "Where things stand" first.
 - [x] *Shells:* a guide point past an edge's new corner is no reason to drop the edge; then what stops the smooth loft's. A search that gives up says that, and not that the wall is too thick.
   - *Every part of the catalogue that has an end to open can be hollowed,* with one end open and with two: the wall is as thick as asked wherever it is looked at. Only the two bars side by side are refused, for a shell opens one body at a time.
   - *At random,* with walls of a two-thousandth to a six-hundredth of the part's size: 98 % of the sweeps and 93 % of the lofts, wild ones among them. No wall came out wrong. The rest are refused, each with its reason.
   - *What it took:* an edge that is a crease in some places and smooth in others, or turns from one to the other; a fit that is cut finer only the way, and only where, it is off, which also has far fewer points; the nearest place on a surface that ends there; a corner that comes apart into two that are as good as one; a circle that starts a hair off its seam.
   - *Known limit:* where a sweep starts or ends at a slant to its profile, a small face fills the wedge between the two. A wall so thick that this face would not be there inside is refused.
-- [ ] *Rims:* a blend that runs over the seam of a closed B-spline face; one that ends on a twisted face; the corners of a loft that folds in.
-- [ ] *Drafts* lean the flat and round sides, and leave a twisted one with its reason.
-- [ ] 4,000 random lofts and sweeps, each with a cut, a fillet and a shell after it; `fuzz_exact_blend` takes them as parts too.
-- [ ] Budgets, each a test: a loft or a sweep of up to 20 faces 5 ms; one along a spline 30 ms; a shelled pipe 10 ms; the twisted loft's rim rounded 0.5 s, and its shell 0.4 s.
-- [ ] Commit: `fix(modeling): blends, shells and drafts on lofted and swept faces`.
+- [x] *Rims:* a blend that runs over the seam of a closed B-spline face; one that ends on a twisted face; the corners of a loft that folds in.
+  - *The rims of all 86 parts of the catalogue that have one* are rounded and bevelled by 0.2, but for one bevel that is too wide for its corner, and says what would fit. From a fortieth of that to three times it, at least 75 of the 86 are; the rest are refused with their reasons.
+  - *What it took:* the two flats or rounds of a corner may cross in a curve that leaves the corner hardly at all, or goes on past it. That is followed place by place now (`exactblend/Mitre.{h,cpp}`), and not guessed from the corner's three walls.
+  - *Known limits:* an edge that comes to nothing on the way; a corner of several faces that the part goes on past; a radius a hundredth of the default at a corner where four sharp twisted edges meet.
+- [x] *Drafts* lean the flat and round sides, and leave a twisted one with its reason. Of the catalogue's 98 parts, 14 have no such side, 64 lean by 0.03, and 20 say why they do not.
+- [x] 4,000 random lofts and sweeps, each with a cut, a fillet or a chamfer, and a shell after it; `fuzz_exact_blend` takes them as parts too.
+  - *Some 9,000 were made,* each step looked at by the validator, by what the two parts of a cut hold together, and by the oracles of the blends and shells. Two were wrong, and are fixed: a bevel that ended where four faces meet went on 0.017 past its own border, and a shell's volume did not settle where a flat side runs smoothly into a fitted one. In sixteen more it was the oracle that was wrong, and each was measured by hand before that was said.
+  - *Blends:* three quarters are made, as large as fits; the others say why not. *Shells:* two in five, with walls of a thousandth to a sixteenth of the part's size. One in six of the refused ones has no end left to open, after a cut across it. The rest are mostly too thick for a part so drawn, cut and rounded; that this is no excuse was seen by asking for thinner ones.
+  - *A wall of a thousandth of the size,* open at both ends, for 228 random parts: 97 % are made as drawn, 93 % after a cut, and 81 % after a fillet or a chamfer too (at first it was 51 of 76). None came out wrong, looked at in and just past the walls. What was in the way was no thickness: a span of no length, where a fit's box ended a hair from one of its knots; inner sides that ended before their own new corners; walls that touch at their ends; a corner that came apart, taken for sides that cross; and two rounds that touch where they meet a side, whose crossing a hair decides.
+  - *Known limits of those:* a bevel along an edge that turns more tightly than the wall is thick; one whose corner lies so far past its end that it cannot be followed there; and a side that leaves its end's plane flat somewhere along the edge between them.
+  - *Volumes* of shelled lofts took up to twenty seconds, as every place of a border took all the knots across a fit by itself. Those are taken once for each strip now, and a face that is good enough is not taken again: two seconds.
+- [x] Budgets, each a test: a loft or a sweep of up to 20 faces 5 ms; one along a spline 30 ms; a shelled pipe 10 ms (3.9); the twisted loft's rim rounded 0.5 s (0.20), and its shell 0.4 s (0.12).
+- [x] Commit: `fix(modeling): blends, shells and drafts on lofted and swept faces`.
 
 ### Task 8: The switch, saved files, and part 1's gate
 

@@ -71,6 +71,9 @@ add_executable(hz_modeling_tests
     test_SweepPath.cpp
     test_ExactSweep.cpp
     test_ExactSweptAfter.cpp
+    test_ExactSweptBlend.cpp
+    test_ExactSweptDraft.cpp
+    test_ExactSweptFuzz.cpp
     test_FacetBooleans.cpp
     test_FacetExact.cpp
     test_Measure.cpp

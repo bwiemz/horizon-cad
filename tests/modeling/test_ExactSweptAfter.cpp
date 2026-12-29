@@ -20,6 +20,7 @@
 #include "ExactSweepCases.h"
 #include "ExactSweepRandom.h"
 #include "ExactSweptCases.h"
+#include "ExactSweptParts.h"
 #include "ExactSweptRandom.h"
 #include "exactblend/Through.h"
 #include "exactboolean/Apart.h"
@@ -44,45 +45,6 @@ using hz::model::exact::BooleanResult;
 using hz::model::exact::Course;
 using hz::model::exact::RefaceResult;
 using SolidPtr = std::unique_ptr<topo::Solid>;
-
-/// One of the catalogue, made only when it is wanted.
-struct SweptPart {
-    std::string name;
-    std::function<SolidPtr(std::string&)> made;
-};
-
-/// Those that lines and arcs alone make.
-std::vector<SweptPart> plainParts(double size) {
-    std::vector<SweptPart> all;
-    for (const std::vector<SweepCase>& some : {directSweeps(size), bentSweeps(size)}) {
-        for (const SweepCase& one : some) {
-            all.push_back({one.name, [one](std::string& why) {
-                               return hz::model::exact::sweep(one.profile(), one.plane, one.path(),
-                                                              "b", &why);
-                           }});
-        }
-    }
-    return all;
-}
-
-/// And all of them.
-std::vector<SweptPart> allParts(double size) {
-    std::vector<SweptPart> all = plainParts(size);
-    for (const SweepCase& one : splineSweeps(size)) {
-        all.push_back({one.name, [one](std::string& why) {
-                           return hz::model::exact::sweep(one.profile(), one.plane, one.path(), "b",
-                                                          &why);
-                       }});
-    }
-    for (const std::vector<LoftCase>& some : {straightLofts(size), smoothLofts(size)}) {
-        for (const LoftCase& one : some) {
-            all.push_back({one.name, [one](std::string& why) {
-                               return hz::model::exact::loft(one.sections, one.between, "b", &why);
-                           }});
-        }
-    }
-    return all;
-}
 
 /// The flat ends of @p part: the top one alone, or both.
 std::vector<topo::TopologyID> endsOf(const topo::Solid& part, bool isBoth) {
@@ -216,6 +178,28 @@ TEST(ExactSurfaceFit, IsCutFinerTheWayThatIsOffAndNotTheWayItLeans) {
     EXPECT_GT(along, 10U);
     EXPECT_GT(across, 0U);
     EXPECT_LT(across, 8U);
+}
+
+TEST(ExactCurveFit, HasNoSpanOfNoLengthWhereABendIsAHairFromAnEnd) {
+    // A part of a B-spline often ends at one of its knots, but for rounding; and one knot may be
+    // told twice.
+    constexpr double kHair = 1e-16;
+    const auto at = [](double t) { return Vec3(std::cos(t), std::sin(t), t * t); };
+    const Course course{0.0, 1.0, {{kHair, 2}, {0.5, 3}, {0.5 + kHair, 2}, {1.0 - kHair, 2}}, {}};
+    const auto fit = hz::model::exact::curveThrough(at, course, 1e-9);
+    ASSERT_NE(fit, nullptr);
+    double last = fit->knots().front();
+    for (const double knot : fit->knots()) {
+        EXPECT_TRUE(knot == last || knot - last > 1e-6) << last << " to " << knot;
+        last = knot;
+    }
+    const auto along = [&](double u, double v) {
+        const Vec3 p = at(u);
+        return geo::SurfacePoint{
+            {p.x, p.y, p.z + v}, {-std::sin(u), std::cos(u), 2.0 * u}, {0.0, 0.0, 1.0}};
+    };
+    const Course across{0.0, 1.0, {}, {}};
+    EXPECT_NE(hz::model::exact::surfaceThrough(along, course, across, 1e-8, 2e-7), nullptr);
 }
 
 TEST(ExactApartTest, ThePartOfASurfaceOverABoxIsNoMoreThanOneTurnOfIt) {

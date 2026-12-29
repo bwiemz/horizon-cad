@@ -26,6 +26,9 @@ constexpr std::size_t kMostSpans = 256;
 constexpr std::array<double, 3> kLooks = {0.23, 0.5, 0.77};
 /// How many lines along each parameter are looked at first, to tell where spans are to be.
 constexpr int kLines = 5;
+/// Bends nearer to one another than this part of a course, or to an end of it, are at one place: a
+/// parameter that was come to in two ways, and rounded. A span between two such has no length.
+constexpr double kOnePlace = 1e-8;
 
 using Values = std::array<double, kDegree + 1>;
 
@@ -225,11 +228,30 @@ private:
     }
 };
 
+/// How near two parameters between @p from and @p to are at one place.
+double onePlace(double from, double to) {
+    return kOnePlace * std::abs(to - from);
+}
+
+/// @p course with one bend where it has several at one place, and none at its ends.
+Course tidied(Course course) {
+    const double near = onePlace(course.from, course.to);
+    std::vector<Bend> bends;
+    for (const Bend& bend : course.bends) {
+        if (!(bend.at > course.from + near && bend.at < course.to - near)) continue;
+        if (bends.empty() || bend.at - bends.back().at > near) {
+            bends.push_back(bend);
+        } else {
+            bends.back().smooth = std::min(bends.back().smooth, bend.smooth);
+        }
+    }
+    course.bends = std::move(bends);
+    return course;
+}
+
 std::set<double> cutsOf(const Course& course) {
     std::set<double> cuts;
-    for (const Bend& bend : course.bends) {
-        if (bend.at > course.from && bend.at < course.to) cuts.insert(bend.at);
-    }
+    for (const Bend& bend : course.bends) cuts.insert(bend.at);
     return cuts;
 }
 
@@ -501,8 +523,11 @@ std::optional<Spline> likeOf(const geo::NurbsSurface& surface, bool alongU, doub
     Spline like{degree, std::vector<double>(p + 1, from), {}};
     const double start = own.knots[p];
     const double end = own.knots[own.knots.size() - p - 1];
+    const double near = onePlace(from, to);
     for (const double knot : own.knots) {
-        if (knot > std::max(from, start) && knot < std::min(to, end)) like.knots.push_back(knot);
+        if (knot > std::max(from + near, start) && knot < std::min(to - near, end)) {
+            like.knots.push_back(knot);
+        }
     }
     like.knots.insert(like.knots.end(), p + 1, to);
     // As often as that, it would come apart there.
@@ -548,7 +573,8 @@ Course courseOff(const geo::NurbsSurface& surface, bool alongU, const geo::Inter
 }
 
 std::shared_ptr<const geo::NurbsCurve> curveThrough(const std::function<Vec3(double)>& at,
-                                                    const Course& course, double close) {
+                                                    const Course& along, double close) {
+    const Course course = tidied(along);
     std::set<double> cuts = cutsOf(course);
     if (!cutFor(at, course, close, cuts)) return nullptr;
     const Basis basis(course, cuts);
@@ -559,8 +585,10 @@ std::shared_ptr<const geo::NurbsCurve> curveThrough(const std::function<Vec3(dou
 }
 
 std::shared_ptr<const geo::NurbsSurface> surfaceThrough(
-    const std::function<geo::SurfacePoint(double, double)>& at, const Course& alongU,
-    const Course& alongV, double close, double angle) {
+    const std::function<geo::SurfacePoint(double, double)>& at, const Course& overU,
+    const Course& overV, double close, double angle) {
+    const Course alongU = tidied(overU);
+    const Course alongV = tidied(overV);
     std::set<double> cutsU = cutsOf(alongU);
     std::set<double> cutsV = cutsOf(alongV);
     // By a few lines first, each as near as the whole is to be.
