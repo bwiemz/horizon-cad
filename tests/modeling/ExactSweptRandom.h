@@ -149,8 +149,9 @@ inline int crossingsOf(const Mesh& mesh) {
 
 /// Two to five sections of three to eight corners each, one over the other but off to a side and
 /// leaning, the more so and the less even the more @p wild it is, from 0 to 1. Each corner is seen
-/// from the middle, one side in three is an arc, and it is plain which corners go together.
-inline RandomLoft randomLoft(std::mt19937& rng, double wild) {
+/// from the middle, one side in three is an arc, or none is where it is not to be @p round, and it
+/// is plain which corners go together.
+inline RandomLoft randomLoft(std::mt19937& rng, double wild, bool round = true) {
     // One number to a line, wherever it matters which is drawn first: a seed is to be the same loft
     // with every compiler.
     const auto real = [&](double lo, double hi) { return boolean_cases::real(rng, lo, hi); };
@@ -180,7 +181,7 @@ inline RandomLoft randomLoft(std::mt19937& rng, double wild) {
         for (std::size_t i = 0; i < at.size(); ++i) {
             const Vec2 a = at[i], b = at[(i + 1) % at.size()];
             const Vec3 from = plane.localToWorld(a);
-            if (whole(0, 2) > 0) {
+            if (whole(0, 2) > 0 || !round) {
                 entities.push_back(std::make_shared<draft::DraftLine>(a, b));
                 runs.push_back(lineRun(from, plane.localToWorld(b)));
             } else {
