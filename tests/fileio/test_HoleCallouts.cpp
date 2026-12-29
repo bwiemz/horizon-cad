@@ -129,15 +129,13 @@ TEST(HoleCalloutsTest, ACalloutSaysTheHoleAndHowMany) {
         << ::testing::PrintToString(texts);
 }
 
-// Stage 5: a drilled plate's holes are whole cylinders, and its sheet is drawn from them
-// (DrawingDocumentIO::cutForSheet). A callout, a diameter and a centre mark read those: the callout
-// counts the hole and its copies, the drill's rim measures 6.6 across and the bore's 11, exactly
-// (the facets' chords drew them 0.03 short), and from above each hole has its cross.
+// Stage 5: a drilled plate's holes are whole cylinders, and its sheet is drawn from them. A
+// callout, a diameter and a centre mark read those: the callout counts the hole and its copies, the
+// drill's rim measures 6.6 across and the bore's 11, exactly (the facets' chords drew them 0.03
+// short), and from above each hole has its cross.
 TEST(HoleCalloutsTest, AfterAnExactCut) {
     Plate plate;
     ASSERT_NE(plate.part.exactSolid(), nullptr) << plate.part.exactNote();
-    const auto cut = DrawingDocumentIO::cutForSheet(*plate.part.exactSolid(), 1.0);
-    ASSERT_NE(cut, nullptr);
     std::size_t top = 99;
     DrawingDocumentSpec spec = plate.sheet(&top);
     ASSERT_LT(top, spec.views.size());
@@ -149,7 +147,7 @@ TEST(HoleCalloutsTest, AfterAnExactCut) {
 
     const auto holes = DrawingDocumentIO::holesOf(plate.part);
     std::vector<std::string> lost;
-    const auto drawing = DrawingDocumentIO::build(*cut, spec, &lost, &holes);
+    const auto drawing = DrawingDocumentIO::build(*plate.part.exactSolid(), spec, &lost, &holes);
     EXPECT_TRUE(lost.empty()) << ::testing::PrintToString(lost);
     const auto& view = drawing.views[top];
     ASSERT_EQ(view.holeCallouts.size(), 1u);

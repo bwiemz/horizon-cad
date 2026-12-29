@@ -1,11 +1,9 @@
-// Drawings from the exact part (stage 3): a sheet of a part that has an exact part
-// (Document::exactSolid) draws it from its exact faces, cut into facets so finely that no chord
-// sags more than 0.01 mm on paper at the sheet's largest scale (model::facetExact at 0.01 / scale
-// mm, its edges named logically), where it was drawn from the faceted part, whose 32 sides put a
-// cylinder's outline up to a quarter of a millimetre inside on a 1:1 sheet of a 50 mm radius. A
-// part that has none (an import is in facets, and with it the part) is drawn as before. Dimensions
-// find their edges on the copy by their logical names; an import beside a primitive is cut as its
-// own bridge cuts it (Ruling 17).
+// Sheets of the exact part (stage 7, Task 11): a view's lines are the part's own curves, however
+// large it is drawn, so an outline is where the round face turns from the viewer and a rim is a
+// circle. Dimensions find their edges by name, and an outline by its face's (`<face>/outline:<k>`),
+// whatever becomes of the scale or of the face's size. A sheet from before, that kept an outline by
+// the number of a line between two facets, is read onto the outline that is there now. A part that
+// has no exact form is drawn from its facets, each a flat face.
 
 #include <gtest/gtest.h>
 
@@ -13,7 +11,9 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "../TimeLimits.h"
+#include "../modeling/ExactViewCases.h"
 #include "BodyInFacets.h"
 #include "StepTestText.h"
 #include "horizon/document/AssemblyDocument.h"
@@ -30,16 +31,20 @@
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DimensionStyle.h"
+#include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftLinearDimension.h"
 #include "horizon/drafting/DraftText.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/AssemblySheet.h"
 #include "horizon/fileio/DrawingDocumentIO.h"
 #include "horizon/fileio/DrawingExport.h"
+#include "horizon/fileio/DxfFormat.h"
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/math/CharConv.h"
 #include "horizon/math/Units.h"
+#include "horizon/modeling/DrawingProjection.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -59,7 +64,17 @@ using hz::model::StandardView;
 
 namespace {
 
-constexpr double kOnPaper = 0.01;  ///< the most a chord may sag on paper, in millimetres
+// What sheets called the lines they drew of cylinder() where it turns from the viewer: written down
+// from what the code before this change drew at 1:1 and at 2:1. In the front view's left; in the
+// right view's right, and in the isometric one's.
+const std::string kLeftAtOne = "primitive_1/side/line:78/of:157/at:0";
+const std::string kLeftAtTwo = "primitive_1/side/line:111/of:222/at:4";
+const std::string kRightViewAtOne = "primitive_1/side/line:38/of:157/at:0";
+const std::string kIsometricAtOne = "primitive_1/side/line:58/of:157/at:0";
+/// Of a hole of radius 3, its side to the left in the front view.
+const std::string kHoleSide = "hole_1/wall/line:19/of:38/at:0";
+/// In the front view's right, where the cylinder has its seam.
+const std::string kSeam = "primitive_1/side/seam:1";
 
 /// A file in a folder of its own under the temporary one, gone with it.
 class TempFolder {
@@ -106,6 +121,21 @@ void savePart(const std::string& path, Document& part) {
     ASSERT_TRUE(hz::io::NativeFormat::save(path, part));
 }
 
+/// Has the sheet at @p path say that its part was of format @p format when it was saved.
+void setPartFormat(const std::string& path, int format) {
+    std::string text;
+    {
+        std::ifstream in(path);
+        text.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    const std::string key = "\"partFormat\":";
+    const std::size_t at = text.find(key);
+    ASSERT_NE(at, std::string::npos);
+    const std::size_t end = text.find_first_of(",}\n", at);
+    text.replace(at, end - at, key + std::to_string(format));
+    std::ofstream(path) << text;
+}
+
 /// The sheet @p spec describes, of the part at @p partPath, saved beside it and read back as a
 /// drawing document is opened (DrawingDocumentIO::load).
 Drawing loadSheet(const TempFolder& folder, const std::string& partPath, DrawingDocumentSpec spec) {
@@ -133,12 +163,6 @@ std::vector<std::string> notDrawnOn(const TempFolder& folder, const std::string&
     return read.notDrawn;
 }
 
-/// What a sheet says of a length on the cylinder's outline it now draws at another place: the
-/// face is there (the final review's A-I2), not "an edge the part no longer has".
-const std::string kOutlineMoved =
-    "view 1: a length on primitive_1/side's outline, which this sheet now draws at another place "
-    "(its scale, or the face's size, changed): place it again";
-
 /// A sheet laid out anew, its four standard views at @p scale (0: the largest that fits).
 DrawingDocumentSpec standardSheet(double scale) {
     DrawingDocumentSpec spec;
@@ -154,110 +178,154 @@ const DrawingView& viewOf(const Drawing& drawing, StandardView kind) {
     return drawing.views.front();
 }
 
-/// How far inside |x| = @p radius, about view-space x = @p centre, the silhouette edges of
-/// @p view that lie within @p near of it reach at most (their ends'), and how many there are.
-std::pair<double, int> silhouetteInside(const DrawingView& view, double centre, double radius,
-                                        double near = 1.0) {
-    double worst = 0.0;
-    int count = 0;
+/// The lines @p view shows of outlines, each a round face's.
+std::vector<const ProjectedEdge*> outlinesOf(const DrawingView& view) {
+    std::vector<const ProjectedEdge*> outlines;
     for (const ProjectedEdge& e : view.edges) {
-        if (e.kind != ProjectedEdge::Kind::Silhouette) continue;
-        for (const Vec2& p : {e.a, e.b}) {
-            const double inside = radius - std::abs(p.x - centre);
-            if (std::abs(inside) > near) continue;
-            worst = std::max(worst, inside);
-            ++count;
-        }
+        if (e.kind == ProjectedEdge::Kind::Silhouette) outlines.push_back(&e);
     }
-    return {worst, count};
+    return outlines;
 }
 
-/// How far off the circle of @p radius about the view's origin any end of @p view's edges is.
-double offTheCircle(const DrawingView& view, double radius) {
-    double worst = 0.0;
-    for (const ProjectedEdge& e : view.edges) {
-        for (const Vec2& p : {e.a, e.b}) {
-            worst = std::max(worst, std::abs(std::hypot(p.x, p.y) - radius));
-        }
+/// The name of the outline that @p view shows upright at @p x.
+std::string outlineAt(const DrawingView& view, double x) {
+    for (const ProjectedEdge* e : outlinesOf(view)) {
+        if (std::abs(e->a.x - x) < 1e-9 && std::abs(e->b.x - x) < 1e-9) return e->sourceEdge.tag();
     }
-    return worst;
+    ADD_FAILURE() << "no outline at " << x;
+    return {};
 }
 
-/// How many edges of each kind and visibility each view of @p drawing has, view by view.
-using Kinds = std::map<std::pair<int, int>, int>;
-std::vector<Kinds> kindsOf(const Drawing& drawing) {
-    std::vector<Kinds> out;
-    for (const DrawingView& v : drawing.views) {
-        Kinds kinds;
-        for (const ProjectedEdge& e : v.edges) {
-            ++kinds[{static_cast<int>(e.kind), static_cast<int>(e.visibility)}];
+/// A length on @p edge.
+hz::io::DrawingDimensionSpec lengthOn(const std::string& edge) {
+    return {edge, hz::io::DrawingDimensionSpec::Kind::Length};
+}
+
+/// The view of @p kind among @p views.
+DrawingViewSpec& specOf(std::vector<DrawingViewSpec>& views, StandardView kind) {
+    const auto found = std::find_if(views.begin(), views.end(), [kind](const DrawingViewSpec& v) {
+        return v.role == hz::model::ViewRole::Projection && v.kind == kind;
+    });
+    EXPECT_NE(found, views.end());
+    return *found;
+}
+
+/// What of the texts on @p drawing's sheet is on the dimensions' layer.
+std::vector<std::string> dimensionTexts(const Drawing& drawing, int precision) {
+    Document sheet;
+    hz::draft::DimensionStyle style = sheet.draftDocument().dimensionStyle();
+    style.precision = precision;
+    sheet.draftDocument().setDimensionStyle(style);
+    hz::io::DrawingExport::populate(sheet, drawing);
+    std::vector<std::string> texts;
+    for (const auto& entity : sheet.draftDocument().entities()) {
+        if (entity->layer() != "Dimensions") continue;
+        if (const auto* text = dynamic_cast<const hz::draft::DraftText*>(entity.get())) {
+            texts.push_back(text->text());
+        } else if (const auto* length =
+                       dynamic_cast<const hz::draft::DraftLinearDimension*>(entity.get())) {
+            texts.push_back(length->displayText(style));
         }
-        out.push_back(std::move(kinds));
     }
-    return out;
+    return texts;
 }
 
 }  // namespace
 
-// A cylinder of radius 50 on a 1:1 sheet. Drawn from its faceted part, 45 sides round, its outline
-// at -x lay in the middle of a facet, 0.12 mm inside; drawn from its exact faces, both sides of
-// the front view's outline lie within 0.01 mm of x = +-50, and seen from above every end of the
-// rims' edges within 0.01 mm of its circle.
-TEST(DrawingExact, ACylindersSilhouetteIsSmooth) {
+// A cylinder of radius 50: each upright view has one line on each side, at x = +-50 to the last
+// digit, and the top view one circle for the two rims, the other marked as under it. Drawn from
+// facets the outline lay 0.12 mm inside, and from a copy cut for the sheet 0.01 mm.
+TEST(DrawingExact, ACylindersOutlineIsWhereItTurnsFromTheViewer) {
     const TempFolder folder("silhouette");
     Document part;
     part.featureTree().addFeature(cylinder());
     savePart(folder.file("cylinder.hzpart"), part);
     ASSERT_NE(part.exactSolid(), nullptr);
 
-    // Master's: drawn from the faceted part.
-    const Drawing faceted = hz::model::DrawingGenerator::sheetLayout(
-        *part.solid(), hz::model::Sheet{}, hz::model::TitleBlock{}, 10.0, nullptr, 1.0);
-    const double before = silhouetteInside(viewOf(faceted, StandardView::Front), 0.0, 50.0).first;
-    EXPECT_NEAR(before, 50.0 * (1.0 - std::cos(hz::math::kPi / 45.0)), 1e-9) << "0.12 inside";
-
     const Drawing drawing = loadSheet(folder, folder.file("cylinder.hzpart"), standardSheet(1.0));
     ASSERT_EQ(drawing.views.size(), 4u);
-    const DrawingView& front = viewOf(drawing, StandardView::Front);
-    EXPECT_DOUBLE_EQ(front.scale, 1.0);
-    const auto [inside, ends] = silhouetteInside(front, 0.0, 50.0);
-    EXPECT_EQ(ends, 4) << "an outline on each side, from rim to rim";
-    EXPECT_LE(inside, kOnPaper);
-    EXPECT_GE(inside, -1e-9);
-    EXPECT_LE(offTheCircle(viewOf(drawing, StandardView::Top), 50.0), kOnPaper);
+    for (const StandardView kind : {StandardView::Front, StandardView::Right}) {
+        SCOPED_TRACE(static_cast<int>(kind));
+        const DrawingView& view = viewOf(drawing, kind);
+        EXPECT_DOUBLE_EQ(view.scale, 1.0);
+        ASSERT_EQ(outlinesOf(view).size(), 2u);
+        EXPECT_NE(outlineAt(view, 50.0), outlineAt(view, -50.0));
+        for (const ProjectedEdge* e : outlinesOf(view)) {
+            EXPECT_EQ(e->curve, nullptr);
+            EXPECT_NEAR(e->length(), 40.0, 1e-9);
+        }
+    }
+    int circles = 0;
+    for (const ProjectedEdge& e : viewOf(drawing, StandardView::Top).edges) {
+        const auto round = e.round();
+        ASSERT_TRUE(round && round->whole) << e.sourceEdge.tag();
+        EXPECT_NEAR(round->radius, 50.0, 1e-9);
+        EXPECT_NEAR(round->centre.length(), 0.0, 1e-9);
+        if (!e.covered) ++circles;
+    }
+    EXPECT_EQ(circles, 1);
 }
 
-// The tolerance is 0.01 mm on paper at the sheet's largest scale: at 2:1 the copy is cut twice as
-// finely, and every outline of the front, right and isometric views lies within 0.005 mm of the
-// cylinder's (0.01 mm on paper), where at 1:1 the right view's lay 0.0099 mm inside.
-TEST(DrawingExact, ATwoToOneViewHalvesTheTolerance) {
-    const TempFolder folder("twotoone");
+// A sheet's scale says how large its lines are drawn, and no more: at 200:1 a view has the lines it
+// has at 1:1, the same to the last bit.
+TEST(DrawingExact, AChangeOfScaleChangesNoLine) {
+    const TempFolder folder("scale");
     Document part;
     part.featureTree().addFeature(cylinder());
     savePart(folder.file("cylinder.hzpart"), part);
 
     const Drawing atOne = loadSheet(folder, folder.file("cylinder.hzpart"), standardSheet(1.0));
-    const double rightAtOne = silhouetteInside(viewOf(atOne, StandardView::Right), 0.0, 50.0).first;
-    EXPECT_GT(rightAtOne, kOnPaper / 2.0);
-    EXPECT_LE(rightAtOne, kOnPaper);
-
-    // Its views as saved, at 2:1: the sheet's largest scale.
     DrawingDocumentSpec spec;
     spec.views = DrawingDocumentIO::viewsOf(atOne);
-    for (DrawingViewSpec& v : spec.views) v.scale = 2.0;
-    const Drawing atTwo = loadSheet(folder, folder.file("cylinder.hzpart"), spec);
-    ASSERT_EQ(atTwo.views.size(), 4u);
-    for (const StandardView kind :
-         {StandardView::Front, StandardView::Right, StandardView::Isometric}) {
-        SCOPED_TRACE(static_cast<int>(kind));
-        const DrawingView& view = viewOf(atTwo, kind);
-        EXPECT_DOUBLE_EQ(view.scale, 2.0);
-        const auto [inside, ends] = silhouetteInside(view, 0.0, 50.0);
-        EXPECT_EQ(ends, 4);
-        EXPECT_LE(inside * view.scale, kOnPaper);
-        EXPECT_GE(inside, -1e-9);
+    for (DrawingViewSpec& v : spec.views) v.scale = 200.0;
+    const Drawing larger = loadSheet(folder, folder.file("cylinder.hzpart"), spec);
+    ASSERT_EQ(larger.views.size(), atOne.views.size());
+    for (std::size_t i = 0; i < atOne.views.size(); ++i) {
+        SCOPED_TRACE(i);
+        EXPECT_DOUBLE_EQ(larger.views[i].scale, 200.0);
+        const auto& was = atOne.views[i].edges;
+        const auto& is = larger.views[i].edges;
+        ASSERT_EQ(is.size(), was.size());
+        for (std::size_t k = 0; k < is.size(); ++k) {
+            EXPECT_EQ(is[k].sourceEdge, was[k].sourceEdge);
+            EXPECT_EQ(is[k].visibility, was[k].visibility);
+            EXPECT_EQ((is[k].a - was[k].a).length() + (is[k].b - was[k].b).length(), 0.0);
+            EXPECT_EQ(is[k].length(), was[k].length());
+        }
     }
-    EXPECT_LE(offTheCircle(viewOf(atTwo, StandardView::Top), 50.0) * 2.0, kOnPaper);
+}
+
+// A thin plate of forty holes: its top view is a rectangle and forty circles, and that is what its
+// DXF has, not chords.
+TEST(DrawingExact, ADxfOfAPlateHasItsHolesAsCircles) {
+    const auto plate = hz::view_cases::plate(6.0);
+    DrawingDocumentSpec spec;
+    DrawingViewSpec top;
+    top.kind = StandardView::Top;
+    top.projection = hz::model::DrawingProjection::standardView(StandardView::Top);
+    top.placement = {50.0, 50.0};
+    spec.views.push_back(top);
+    const Drawing drawing = DrawingDocumentIO::build(*plate, spec);
+
+    const TempFolder folder("plate");
+    ASSERT_TRUE(hz::io::DrawingExport::toDxf(folder.file("plate.dxf"), drawing));
+    Document read;
+    ASSERT_TRUE(hz::io::DxfFormat::load(folder.file("plate.dxf"), read));
+    int circles = 0, lines = 0, others = 0;
+    for (const auto& entity : read.draftDocument().entities()) {
+        if (entity->layer() != "Visible") continue;
+        if (const auto* circle = dynamic_cast<const hz::draft::DraftCircle*>(entity.get())) {
+            EXPECT_NEAR(circle->radius(), 4.0, 1e-9);
+            ++circles;
+        } else if (dynamic_cast<const hz::draft::DraftLine*>(entity.get()) != nullptr) {
+            ++lines;
+        } else {
+            ++others;
+        }
+    }
+    EXPECT_EQ(circles, 40);
+    EXPECT_EQ(lines, 4);
+    EXPECT_EQ(others, 0);
 }
 
 // Stage 5: what a Boolean made is drawn from its exact faces. Two blocks joined side by side have
@@ -295,11 +363,9 @@ TEST(DrawingExact, AFlushFaceHasNoLine) {
     EXPECT_EQ(edges.size(), 12u) << "a block's";
 }
 
-// Ruling 20, stage 5 Task 16: an assembly's sheet is drawn from its components' exact parts, each
-// part cut once, however many place it, and gathered as their facets are: a 45-sided cylinder's
-// outlines, 0.12 mm inside in facets, lie within 0.01 mm on paper of it at the sheet's scale, for
-// each component, one in a subassembly and mirrored ones too. A part with no exact part is drawn
-// from its facets, as it was.
+// An assembly's sheet is drawn from its components' exact parts: a cylinder's outlines are at its
+// radius for each component, one in a subassembly and a mirrored one too. A part with no exact part
+// is drawn from its facets.
 TEST(DrawingExact, ComponentsAreDrawnExactly) {
     using hz::doc::AssemblyDocument;
     using hz::doc::ComponentInstance;
@@ -345,58 +411,62 @@ TEST(DrawingExact, ComponentsAreDrawnExactly) {
             EXPECT_TRUE(sheet.placeSubassembly(c));
         }
     }
-    EXPECT_TRUE(sheet.exact());
-    const auto facets = sheet.faceted();
-    ASSERT_NE(facets, nullptr);
-    EXPECT_EQ(facets->faceCount(), 3 * part->solid()->faceCount() + faceted->solid()->faceCount());
-
-    std::size_t coarser = 0;
-    for (const double scale : {0.5, 2.0}) {
-        SCOPED_TRACE(scale);
-        std::vector<std::string> coarse;
-        const auto solid = sheet.cutFor(scale, &coarse);
-        ASSERT_NE(solid, nullptr);
-        EXPECT_TRUE(coarse.empty());
-        EXPECT_GT(solid->faceCount(), coarser);
-        coarser = solid->faceCount();
-        const DrawingView front =
-            hz::model::DrawingGenerator::makeView(*solid, StandardView::Front);
-        for (const double centre : {0.0, 200.0, 400.0}) {
-            SCOPED_TRACE(centre);
-            const auto [inside, ends] = silhouetteInside(front, centre, 50.0);
-            EXPECT_EQ(ends, 4);
-            EXPECT_LE(inside * scale, kOnPaper);
-            EXPECT_GE(inside, -1e-9);
-        }
-        EXPECT_GT(silhouetteInside(front, 600.0, 50.0).first, 0.1) << "in its own facets";
-        // Named after its components, and after the edge whatever the sheet's scale.
-        const auto has = [&solid](const std::string& edge) {
-            return std::any_of(solid->edges().begin(), solid->edges().end(), [&](const auto& e) {
-                return hz::model::logicalEdge(e.topoId.tag()) == edge;
-            });
-        };
-        for (const std::uint64_t id : {one, image, sub, old}) {
-            const std::string within =
-                id == sub ? AssemblyDocument::namePrefix(inner->components().front().id) : "";
-            EXPECT_TRUE(
-                has(AssemblyDocument::namePrefix(id) + within + "primitive_1/edge:bottom|side"))
-                << id;
+    std::vector<std::string> missing;
+    const auto bodies = sheet.bodies(&missing);
+    EXPECT_EQ(missing, std::vector<std::string>{});
+    ASSERT_EQ(bodies.size(), 4u) << "one of each component's";
+    const auto front = hz::model::DrawingGenerator::makeView(
+        hz::model::DrawnBodies(
+            {bodies[0].get(), bodies[1].get(), bodies[2].get(), bodies[3].get()}),
+        StandardView::Front);
+    EXPECT_EQ(front.problem, "");
+    for (const double centre : {0.0, 200.0, 400.0}) {
+        SCOPED_TRACE(centre);
+        EXPECT_NE(outlineAt(front, centre - 50.0), outlineAt(front, centre + 50.0));
+    }
+    double most = 0.0;
+    for (const ProjectedEdge* e : outlinesOf(front)) {
+        if (e->sourceEdge.tag().find("/facet:") != std::string::npos ||
+            e->sourceEdge.tag().find("/seam:") != std::string::npos) {
+            most = std::max(most, std::abs(e->a.x - 600.0));
         }
     }
+    EXPECT_NEAR(most, 50.0, 0.2) << "in its own facets";
+    // Named after its components.
+    for (const std::uint64_t id : {one, image, sub, old}) {
+        const std::string within =
+            id == sub ? AssemblyDocument::namePrefix(inner->components().front().id) : "";
+        const std::string rim =
+            AssemblyDocument::namePrefix(id) + within + "primitive_1/edge:bottom|side";
+        EXPECT_TRUE(std::any_of(front.edges.begin(), front.edges.end(), [&](const auto& e) {
+            return hz::model::logicalEdge(e.sourceEdge.tag()) == rim;
+        })) << id;
+    }
+
+    // A sheet of the assembly from before, with the height of the mirrored one and that of the one
+    // in the subassembly on lines by their numbers: each is found where its component is.
+    DrawingDocumentSpec spec;
+    DrawingViewSpec view;
+    view.kind = StandardView::Front;
+    view.projection = hz::model::DrawingProjection::standardView(StandardView::Front);
+    const std::string onImage = AssemblyDocument::namePrefix(image);
+    const std::string onSub = AssemblyDocument::namePrefix(sub) +
+                              AssemblyDocument::namePrefix(inner->components().front().id);
+    view.dimensions = {lengthOn(onImage + kLeftAtOne), lengthOn(onSub + kLeftAtOne)};
+    spec.views.push_back(view);
+    DrawingDocumentIO::readFormerLines(spec,
+                                       hz::model::DrawnBodies({bodies[0].get(), bodies[1].get(),
+                                                               bodies[2].get(), bodies[3].get()}),
+                                       sheet.formerLines());
+    // The mirror turns the cylinder's -x side to its right.
+    EXPECT_EQ(spec.views[0].dimensions[0].edge, outlineAt(front, 250.0));
+    EXPECT_EQ(spec.views[0].dimensions[1].edge, outlineAt(front, 350.0));
 }
 
-// A part with an import that is in facets has no exact part: it is drawn from its faceted part, as
-// before. Each view has the lines, of each kind and visibility, that master's drawing of the same
-// part has (DrawingGenerator::sheetLayout, unchanged since 6e822892), and draws the edges, of each
-// kind, that master drew (the part was a cylinder with a slab cut away, faceted then: a cut leaves
-// it exact since stage 5, a chamfer, that was in its place, since stage 6, and a loft since stage
-// 7; this one's edges are recorded at a1425dd, before that). Which of a view's lines are seen and
-// which hidden is not recorded: where a line lies in a face, rounding decides (DrawingProjection
-// casts a ray from each piece's middle), so a 1e-9 mm move of the part moves up to 208 lines of a
-// view between the two on Linux, and Windows' and macOS's builds of master's own cylinder (its
-// points from their libm's sin and cos) drew up to 18 differently from Linux (re-baselined from the
-// line counts recorded on Linux, 364/328, 672/18, 263/431 and 518/175: CI's Windows and macOS
-// builds failed them, the totals too, since a straight edge whose pieces part is two lines).
+// A part with an import that is in facets has no exact part: it is drawn from its facets, each a
+// flat face. Each view shows the edges, of each kind, that the drawings before the exact ones did
+// of the same part (recorded at a1425dd): the rims' chords and the import's edges, and of the lines
+// between the facets those that are its outlines.
 TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
     const TempFolder folder("faceted");
     Document part;
@@ -406,9 +476,6 @@ TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
     ASSERT_EQ(part.exactSolid(), nullptr) << "its import leaves the part faceted";
 
     const Drawing drawing = loadSheet(folder, folder.file("faceted.hzpart"), standardSheet(0.0));
-    const Drawing master = hz::model::DrawingGenerator::sheetLayout(
-        *part.solid(), hz::model::Sheet{}, hz::model::TitleBlock{}, 10.0);
-    EXPECT_EQ(kindsOf(drawing), kindsOf(master));
     ASSERT_EQ(drawing.views.size(), 4u);
     EXPECT_DOUBLE_EQ(drawing.views[0].scale, 1.0);
     // The edges each view draws, by kind: Edge, Tangent, Silhouette (0, 1, 2). Front, Top, Right,
@@ -428,12 +495,9 @@ TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
     EXPECT_EQ(drawn, masters);
 }
 
-// Ruling 54 (the re-review's m1): a part with no exact part (an import leaves it faceted) is drawn
-// from its faceted solid, whose lines between facets are `<face>/seam:<n>`, and its sheet draws
-// them. A length on its side's last seam, lost after its `segments` are lowered (that seam is
-// gone), is said to be on an edge the part no longer has, not on "a line between primitive_1/side's
-// facets, which a sheet of the exact part does not draw": that is an exact part's sheet's reason.
-TEST(DrawingExact, ALostLineOfAFacetedPartsSheetIsNotGivenTheExactPartsReason) {
+// Such a part's outlines have the names of the lines between its facets, `<face>/seam:<n>`. A
+// length on one is lost, and said to be, once its `segments` are fewer and that line is gone.
+TEST(DrawingExact, ALostOutlineOfAFacetedPartIsSaid) {
     const TempFolder folder("seam");
     const std::string path = folder.file("faceted.hzpart");
     Document part;
@@ -442,34 +506,24 @@ TEST(DrawingExact, ALostLineOfAFacetedPartsSheetIsNotGivenTheExactPartsReason) {
     savePart(path, part);
     ASSERT_EQ(part.exactSolid(), nullptr) << "its import leaves the part faceted";
 
-    // The side's seam of the highest number, which 8 segments do not make.
-    std::string last;
-    int highest = -1;
-    const std::string prefix = "primitive_1/side/seam:";
-    for (const auto& e : part.solid()->edges()) {
-        const std::string& tag = e.topoId.tag();
-        if (tag.rfind(prefix, 0) != 0) continue;
-        const int n = std::stoi(tag.substr(prefix.size()));
-        if (n > highest) {
-            highest = n;
-            last = tag;
-        }
-    }
-    ASSERT_GT(highest, 8) << last;
+    const Drawing drawing = loadSheet(folder, path, standardSheet(1.0));
+    const std::string outline = outlineAt(viewOf(drawing, StandardView::Front), -50.0);
+    EXPECT_EQ(outline, "primitive_1/side/seam:16");
     DrawingDocumentSpec spec;
-    spec.views = DrawingDocumentIO::viewsOf(loadSheet(folder, path, standardSheet(1.0)));
-    spec.views[0].dimensions.push_back({last, hz::io::DrawingDimensionSpec::Kind::Length});
-    EXPECT_TRUE(notDrawnOn(folder, path, spec).empty()) << "found while the part has it";
+    spec.views = DrawingDocumentIO::viewsOf(drawing);
+    spec.views[0].dimensions.push_back(lengthOn(outline));
+    EXPECT_EQ(notDrawnOn(folder, path, spec), std::vector<std::string>{});
+    ASSERT_EQ(loadSheet(folder, path, spec).views[0].dimensions.size(), 1u);
 
     ASSERT_TRUE(part.featureTree().feature(0)->setParameter("segments", 8));
     savePart(path, part);
     ASSERT_EQ(part.exactSolid(), nullptr);
     EXPECT_EQ(notDrawnOn(folder, path, spec),
-              std::vector<std::string>{"view 1: a length on an edge the part no longer has"});
+              std::vector<std::string>{"view 1: a length on an outline of primitive_1/side that is "
+                                       "not there now: place it again"});
 }
 
-// A radius dimension on the rim, saved by its logical name, finds the rim on the copy and reads
-// 50.000: the circle the rim's chords record, not a chord.
+// A radius dimension on the rim reads the circle that it is.
 TEST(DrawingExact, ARadiusDimensionIsExact) {
     const TempFolder folder("radius");
     Document part;
@@ -489,17 +543,7 @@ TEST(DrawingExact, ARadiusDimensionIsExact) {
     ASSERT_EQ(drawing.views[top].radialDimensions.size(), 1u);
     EXPECT_NEAR(drawing.views[top].radialDimensions[0].value, 50.0, 1e-9);
 
-    Document sheet;
-    hz::draft::DimensionStyle style = sheet.draftDocument().dimensionStyle();
-    style.precision = 3;
-    sheet.draftDocument().setDimensionStyle(style);
-    hz::io::DrawingExport::populate(sheet, drawing);
-    std::vector<std::string> texts;
-    for (const auto& entity : sheet.draftDocument().entities()) {
-        const auto* text = dynamic_cast<const hz::draft::DraftText*>(entity.get());
-        if (text != nullptr && entity->layer() == "Dimensions") texts.push_back(text->text());
-    }
-    EXPECT_EQ(texts, std::vector<std::string>{"R50.000"});
+    EXPECT_EQ(dimensionTexts(drawing, 3), std::vector<std::string>{"R50.000"});
 }
 
 // Ruling 17: a part of an import, a cylinder cut off on a slant (its side a trimmed curved face,
@@ -532,80 +576,150 @@ TEST(DrawingExact, AnImportBesideAPrimitiveIsDrawnFromItsExactFaces) {
     const DrawingView& front = viewOf(drawing, StandardView::Front);
     RecordProperty("sheetSeconds", std::to_string(seconds));
     RecordProperty("scale", std::to_string(front.scale));
-    const double tolerance = kOnPaper / front.scale;
     for (const double centre : {0.0, 40.0}) {
         SCOPED_TRACE(centre);
-        const auto [inside, ends] = silhouetteInside(front, centre, 10.0, 0.5);
-        EXPECT_GE(ends, 4);
-        EXPECT_LE(inside, tolerance);
-        EXPECT_GE(inside, -1e-9);
+        EXPECT_NE(outlineAt(front, centre - 10.0), outlineAt(front, centre + 10.0));
     }
 }
 
-// Ruling 31: on a sheet's copy of an exact part the lines inside a face are `<face>/line:<n>`,
-// names of the copy alone, for its lines are elsewhere at every scale. A dimension saved on one of
-// the faceted part's lines, `<face>/seam:<n>` (the 45-sided cylinder's outline at -x, measuring
-// its height), is lost on the exact part, and said to be: it is not measured on whichever line of
-// the copy took that number. The faceted part still measured it.
-TEST(DrawingExact, ADimensionOnAFacetedLineIsLostOnTheExactPart) {
+// A sheet from before kept a cylinder's height by the number of the line that was its outline, in a
+// copy cut for the sheet's scale. Read now, it is on the outline that lies there, in each view, at
+// either scale, and on the seam's side too; saved, it has that outline's name. An outline seen
+// aslant is drawn shorter than it is, and says what it is.
+TEST(DrawingExact, ADimensionOnANumberedLineIsReadOntoItsOutline) {
     const TempFolder folder("line");
+    const std::string path = folder.file("cylinder.hzpart");
     Document part;
     part.featureTree().addFeature(cylinder());
-    savePart(folder.file("cylinder.hzpart"), part);
-    ASSERT_NE(part.exactSolid(), nullptr);
+    savePart(path, part);
+    const Drawing plain = loadSheet(folder, path, standardSheet(1.0));
 
-    // The faceted part's line at its outline at -x.
-    std::string line;
-    for (const auto& e : part.solid()->edges()) {
-        const std::string& tag = e.topoId.tag();
-        if (tag.rfind("primitive_1/side/seam:", 0) != 0) continue;
-        if (e.halfEdge->origin->point.x < -49.0 && e.halfEdge->twin->origin->point.x < -49.0) {
-            line = tag;
-            break;
+    struct Case {
+        StandardView kind;
+        std::string line;
+        std::string now;
+    };
+    const DrawingView& front = viewOf(plain, StandardView::Front);
+    const DrawingView& right = viewOf(plain, StandardView::Right);
+    std::string aslant;
+    for (const ProjectedEdge* e : outlinesOf(viewOf(plain, StandardView::Isometric))) {
+        if (e->a.x > 0.0) aslant = e->sourceEdge.tag();
+    }
+    const std::vector<Case> cases{{StandardView::Front, kLeftAtOne, outlineAt(front, -50.0)},
+                                  {StandardView::Front, kLeftAtTwo, outlineAt(front, -50.0)},
+                                  {StandardView::Front, kSeam, outlineAt(front, 50.0)},
+                                  {StandardView::Right, kRightViewAtOne, outlineAt(right, 50.0)},
+                                  {StandardView::Isometric, kIsometricAtOne, aslant}};
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.line);
+        DrawingDocumentSpec spec;
+        spec.partPath = path;
+        spec.views = DrawingDocumentIO::viewsOf(plain);
+        specOf(spec.views, c.kind).dimensions.push_back(lengthOn(c.line));
+        specOf(spec.views, c.kind).datums.push_back({c.line, "A"});
+        const std::string sheet = folder.file("old.hzdwg");
+        ASSERT_TRUE(DrawingDocumentIO::save(sheet, spec));
+        for (const int partFormat : {36, 35}) {
+            SCOPED_TRACE(partFormat);
+            setPartFormat(sheet, partFormat);
+            DrawingDocumentSpec read;
+            Drawing drawing;
+            std::string error;
+            ASSERT_TRUE(DrawingDocumentIO::load(sheet, read, drawing, &error)) << error;
+            EXPECT_EQ(read.notDrawn, std::vector<std::string>{});
+            ASSERT_EQ(specOf(read.views, c.kind).dimensions.size(), 1u);
+            EXPECT_EQ(specOf(read.views, c.kind).dimensions[0].edge, c.now)
+                << "as it is saved next";
+            EXPECT_EQ(specOf(read.views, c.kind).datums[0].edge, c.now);
+            const DrawingView& view = viewOf(drawing, c.kind);
+            ASSERT_EQ(view.dimensions.size(), 1u);
+            EXPECT_NEAR(view.dimensions[0].value, 40.0, 1e-9);
+            EXPECT_EQ(dimensionTexts(drawing, 3), std::vector<std::string>{"40.000"});
         }
     }
-    ASSERT_FALSE(line.empty());
-    for (const auto& e : part.exactSolid()->edges()) ASSERT_NE(e.topoId.tag(), line);
-
-    DrawingDocumentSpec spec;
-    spec.views = DrawingDocumentIO::viewsOf(
-        loadSheet(folder, folder.file("cylinder.hzpart"), standardSheet(1.0)));
-    ASSERT_EQ(spec.views[0].kind, StandardView::Front);
-    spec.views[0].dimensions.push_back({line, hz::io::DrawingDimensionSpec::Kind::Length});
-
-    std::vector<std::string> lost;
-    const Drawing faceted = DrawingDocumentIO::build(*part.solid(), spec, &lost);
-    EXPECT_TRUE(lost.empty());
-    ASSERT_EQ(faceted.views[0].dimensions.size(), 1u);
-    EXPECT_NEAR(faceted.views[0].dimensions[0].value, 40.0, 1e-9);
-
-    const auto copy = DrawingDocumentIO::cutForSheet(*part.exactSolid(), 1.0);
-    ASSERT_NE(copy, nullptr);
-    int lines = 0;
-    for (const auto& e : copy->edges()) {
-        const std::string& tag = e.topoId.tag();
-        if (tag.rfind("primitive_1/side/line:", 0) == 0) ++lines;
-        if (tag.rfind("primitive_1/side/seam:", 0) == 0) {
-            EXPECT_NEAR(e.halfEdge->origin->point.x, 50.0, 1e-9) << tag << ": the exact seam alone";
-        }
-    }
-    EXPECT_GT(lines, 100);
-    const Drawing exact = DrawingDocumentIO::build(*copy, spec, &lost);
-    EXPECT_EQ(lost, std::vector<std::string>{"view 1: a length"});
-    EXPECT_TRUE(exact.views[0].dimensions.empty());
-    EXPECT_TRUE(
-        loadSheet(folder, folder.file("cylinder.hzpart"), spec).views[0].dimensions.empty());
-    // Said for what it is: the part has the face, and the sheet draws no line between its facets
-    // (the final review's A-I2).
-    EXPECT_EQ(notDrawnOn(folder, folder.file("cylinder.hzpart"), spec),
-              std::vector<std::string>{"view 1: a length on a line between primitive_1/side's "
-                                       "facets, which a sheet of the exact part does not draw: "
-                                       "place it again"});
 }
 
-// A section of an exact part is cut from its exact faces too (the section's callers draw from the
-// sheet's copy): the cylinder cut across at half its height is a ring within 0.01 mm of its
-// circle on a 1:1 sheet, points and chords, where the faceted part's lay 0.09 mm inside.
+// So is what else is kept by such a line: a ball's datum, on a chord of its outline or on its seam,
+// which ends at the poles; and a hole's callout, on the side of the hole.
+TEST(DrawingExact, WhatElseIsOnANumberedLineIsReadOntoItsOutline) {
+    const TempFolder folder("else");
+    const std::string path = folder.file("ball.hzpart");
+    Document part;
+    auto ball = PrimitiveFeature::makeSphere(50.0);
+    ball->restoreFeatureID("ball");
+    part.featureTree().addFeature(std::move(ball));
+    savePart(path, part);
+    const auto openedWith = [&](const std::string& partPath, const DrawingViewSpec& view) {
+        DrawingDocumentSpec spec;
+        spec.partPath = partPath;
+        spec.views.push_back(view);
+        const std::string sheet = folder.file("old.hzdwg");
+        EXPECT_TRUE(DrawingDocumentIO::save(sheet, spec));
+        DrawingDocumentSpec read;
+        Drawing drawing;
+        std::string error;
+        EXPECT_TRUE(DrawingDocumentIO::load(sheet, read, drawing, &error)) << error;
+        EXPECT_EQ(read.notDrawn, std::vector<std::string>{});
+        return read.views.at(0);
+    };
+    DrawingViewSpec front;
+    front.projection = hz::model::DrawingProjection::standardView(StandardView::Front);
+    for (const char* line : {"ball/band/line:12126/of:24727/at:0", "ball/band/seam:961"}) {
+        SCOPED_TRACE(line);
+        front.datums = {{line, "A"}};
+        const DrawingViewSpec read = openedWith(path, front);
+        ASSERT_EQ(read.datums.size(), 1u);
+        EXPECT_EQ(read.datums[0].edge, "ball/band/outline:1");
+    }
+
+    // A hole of radius 3 through a plate 5 thick, seen from the front: its sides are 3 to the left
+    // and to the right of its axis, x = 10.
+    Document drilled;
+    auto block = PrimitiveFeature::makeBox(40.0, 20.0, 5.0);
+    block->restoreFeatureID("plate");
+    drilled.featureTree().addFeature(std::move(block));
+    auto hole = hz::doc::HoleFeature::make("plate/top", {10, 10, 5}, 6.0, 5.0);
+    ASSERT_NE(hole, nullptr);
+    hole->restoreFeatureID("hole_1");
+    drilled.featureTree().addFeature(std::move(hole));
+    const std::string platePath = folder.file("plate.hzpart");
+    savePart(platePath, drilled);
+    ASSERT_NE(drilled.exactSolid(), nullptr) << drilled.exactNote();
+    front.datums.clear();
+    front.holeCallouts = {kHoleSide};
+    const DrawingViewSpec read = openedWith(platePath, front);
+    ASSERT_EQ(read.holeCallouts.size(), 1u);
+    EXPECT_EQ(read.holeCallouts[0].rfind("hole_1/wall/outline:", 0), 0u) << read.holeCallouts[0];
+}
+
+// Where a numbered line was no outline of the view it is on now, the dimension stays off and is
+// said, with its face, rather than put on whichever outline is nearest. A line of a cylinder of
+// another radius has another count (`/of:<m>`), and none of its number is taken for it.
+TEST(DrawingExact, ANumberedLineWithNoOutlineThereIsSaid) {
+    const TempFolder folder("nowhere");
+    const std::string path = folder.file("cylinder.hzpart");
+    Document part;
+    part.featureTree().addFeature(cylinder());
+    savePart(path, part);
+    const Drawing plain = loadSheet(folder, path, standardSheet(1.0));
+    const std::vector<std::string> said{
+        "view 1: a length on an outline of primitive_1/side that is not there now: place it again"};
+    for (const std::string& line :
+         {kRightViewAtOne, std::string("primitive_1/side/line:78/of:150/at:0"),
+          std::string("primitive_1/side/line:78/of:157/at:999999999999"),
+          std::string("primitive_1/side/line:999/of:157/at:0")}) {
+        SCOPED_TRACE(line);
+        DrawingDocumentSpec spec;
+        spec.views = DrawingDocumentIO::viewsOf(plain);
+        ASSERT_EQ(spec.views[0].kind, StandardView::Front);
+        spec.views[0].dimensions.push_back(lengthOn(line));
+        EXPECT_TRUE(loadSheet(folder, path, spec).views[0].dimensions.empty());
+        EXPECT_EQ(notDrawnOn(folder, path, spec), said);
+    }
+}
+
+// A section is the part cut by its plane: the cylinder cut across at half its height is a circle,
+// hatched across, each line of the hatch from rim to rim.
 TEST(DrawingExact, ASectionIsCutFromTheExactFaces) {
     const TempFolder folder("section");
     Document part;
@@ -625,93 +739,109 @@ TEST(DrawingExact, ASectionIsCutFromTheExactFaces) {
     section.placement = {300, 200};
     spec.views.push_back(section);
 
-    // How far inside the circle the cut's chords reach at most, and how far off it its points.
-    const auto sag = [](const DrawingView& view) {
-        double inside = 0.0;
-        double off = 0.0;
-        for (const auto& loop : view.sectionLoops) {
-            for (std::size_t k = 0; k < loop.size(); ++k) {
-                const Vec2& a = loop[k];
-                const Vec2& b = loop[(k + 1) % loop.size()];
-                off = std::max(off, std::abs(std::hypot(a.x, a.y) - 50.0));
-                inside = std::max(inside, 50.0 - std::hypot(0.5 * (a.x + b.x), 0.5 * (a.y + b.y)));
-            }
-        }
-        return std::make_pair(inside, off);
-    };
-    const Drawing faceted = DrawingDocumentIO::build(*part.solid(), spec);
-    ASSERT_EQ(faceted.views.size(), 5u);
-    EXPECT_GT(sag(faceted.views[4]).first, 0.09);
-
     const Drawing drawing = loadSheet(folder, folder.file("cylinder.hzpart"), spec);
     ASSERT_EQ(drawing.views.size(), 5u);
-    ASSERT_EQ(drawing.views[4].sectionLoops.size(), 1u);
-    const auto [inside, off] = sag(drawing.views[4]);
-    EXPECT_LE(inside, kOnPaper);
-    EXPECT_LE(off, kOnPaper);
+    const DrawingView& view = drawing.views[4];
+    int cut = 0;
+    for (const ProjectedEdge& e : view.edges) {
+        if (!e.onCut) continue;
+        const auto round = e.round();
+        ASSERT_TRUE(round && round->whole);
+        EXPECT_NEAR(round->radius, 50.0, 1e-9);
+        ++cut;
+    }
+    EXPECT_EQ(cut, 1);
+    EXPECT_GT(view.sectionHatch.size(), 20u);
+    for (const auto& [a, b] : view.sectionHatch) {
+        EXPECT_NEAR(a.length(), 50.0, 1e-9);
+        EXPECT_NEAR(b.length(), 50.0, 1e-9);
+    }
 }
 
-// Ruling 34: an outline line of a sheet's copy is named for the tolerance the copy was cut at,
-// `<face>/line:<n>/at:<k>` (k = 4 log2 of the scale, rounded up). A dimension placed on one, the
-// cylinder's outline at -x, measuring its height, is measured again when the sheet is saved and
-// opened at the same scale; at 2:1 the copy is cut finer, has no line of that name, and the
-// dimension is lost and said to be, not measured on whichever line took that number.
-TEST(DrawingExact, ADimensionOnAnOutlineHoldsAtItsScaleAndIsLostAtAnother) {
+// A dimension on a cylinder's outline, its height, is there at every scale, and after the cylinder
+// is made taller and wider: it reads what the part is.
+TEST(DrawingExact, ADimensionOnAnOutlineFollowsTheScaleAndTheSize) {
     const TempFolder folder("outline");
+    const std::string path = folder.file("cylinder.hzpart");
     Document part;
     part.featureTree().addFeature(cylinder());
-    savePart(folder.file("cylinder.hzpart"), part);
-    EXPECT_EQ(DrawingDocumentIO::toleranceStep(1.0), 0);
-    EXPECT_EQ(DrawingDocumentIO::toleranceStep(2.0), 4);
-    EXPECT_EQ(DrawingDocumentIO::toleranceStep(0.5), -4);
-    EXPECT_EQ(DrawingDocumentIO::toleranceStep(5.0), 10);
+    savePart(path, part);
 
-    const Drawing atOne = loadSheet(folder, folder.file("cylinder.hzpart"), standardSheet(1.0));
-    const DrawingView& front = viewOf(atOne, StandardView::Front);
-    std::string outline;
-    for (const ProjectedEdge& e : front.edges) {
-        if (e.kind == ProjectedEdge::Kind::Silhouette && e.a.x < -49.0)
-            outline = e.sourceEdge.tag();
-    }
-    ASSERT_EQ(outline.rfind("primitive_1/side/line:", 0), 0u) << outline;
-    ASSERT_EQ(outline.substr(outline.size() - 5), "/at:0") << outline;
-    EXPECT_EQ(hz::model::logicalEdge(outline), outline) << "its step is no chord's number";
-
+    const Drawing atOne = loadSheet(folder, path, standardSheet(1.0));
+    const std::string outline = outlineAt(viewOf(atOne, StandardView::Front), -50.0);
+    ASSERT_EQ(outline.rfind("primitive_1/side/outline:", 0), 0u) << outline;
     DrawingDocumentSpec spec;
     spec.views = DrawingDocumentIO::viewsOf(atOne);
     ASSERT_EQ(spec.views[0].kind, StandardView::Front);
-    spec.views[0].dimensions.push_back({outline, hz::io::DrawingDimensionSpec::Kind::Length});
-    const Drawing again = loadSheet(folder, folder.file("cylinder.hzpart"), spec);
-    ASSERT_EQ(again.views[0].dimensions.size(), 1u) << "saved and opened at 1:1";
-    EXPECT_NEAR(again.views[0].dimensions[0].value, 40.0, 1e-9);
-
-    for (DrawingViewSpec& v : spec.views) v.scale = 2.0;
-    EXPECT_TRUE(
-        loadSheet(folder, folder.file("cylinder.hzpart"), spec).views[0].dimensions.empty());
-    const auto finer = DrawingDocumentIO::cutForSheet(*part.exactSolid(), 2.0);
-    ASSERT_NE(finer, nullptr);
-    for (const auto& e : finer->edges()) {
-        EXPECT_NE(hz::model::logicalEdge(e.topoId.tag()), outline);
+    spec.views[0].dimensions.push_back(lengthOn(outline));
+    const auto height = [&] {
+        EXPECT_EQ(notDrawnOn(folder, path, spec), std::vector<std::string>{});
+        const Drawing drawing = loadSheet(folder, path, spec);
+        if (drawing.views[0].dimensions.size() != 1u) return 0.0;
+        EXPECT_EQ(drawing.views[0].dimensions[0].edge.tag(), outline);
+        return drawing.views[0].dimensions[0].value;
+    };
+    for (const double scale : {1.0, 2.0, 0.1, 7.3}) {
+        SCOPED_TRACE(scale);
+        for (DrawingViewSpec& v : spec.views) v.scale = scale;
+        EXPECT_NEAR(height(), 40.0, 1e-9);
     }
-    std::vector<std::string> lost;
-    const Drawing atTwo = DrawingDocumentIO::build(*finer, spec, &lost);
-    EXPECT_TRUE(atTwo.views[0].dimensions.empty());
-    EXPECT_EQ(lost, std::vector<std::string>{"view 1: a length"});
-    EXPECT_EQ(notDrawnOn(folder, folder.file("cylinder.hzpart"), spec),
-              std::vector<std::string>{kOutlineMoved});
+    ASSERT_TRUE(part.featureTree().feature(0)->setParameter("height", 50.0));
+    savePart(path, part);
+    EXPECT_NEAR(height(), 50.0, 1e-9);
+    ASSERT_TRUE(part.featureTree().feature(0)->setParameter("radius", 63.0));
+    savePart(path, part);
+    EXPECT_NEAR(height(), 50.0, 1e-9);
+    EXPECT_EQ(outlineAt(viewOf(loadSheet(folder, path, spec), StandardView::Front), -63.0),
+              outline);
 }
 
-// Ruling 35: the copy is cut for the sheet's views but its details, each cut from its view as
-// drawn: a 10:1 detail of a 1:1 front view leaves the copy cut for 1:1 (the right view's outline
-// 0.0099 mm inside, as at 1:1 alone), not ten times finer, and the detail is drawn from it.
-TEST(DrawingExact, ADetailIsCutFromTheCopyOfItsView) {
+// An outline that the view does not show any more is said with its face: a ball has one round it, a
+// cylinder two up its sides. A length is only of a straight one, and a radius of a round one.
+TEST(DrawingExact, AnOutlineIsMeasuredAsWhatItIs) {
+    using Kind = hz::io::DrawingDimensionSpec::Kind;
+    const TempFolder folder("measured");
+    const std::string path = folder.file("ball.hzpart");
+    Document part;
+    auto ball = PrimitiveFeature::makeSphere(50.0);
+    ball->restoreFeatureID("ball");
+    part.featureTree().addFeature(std::move(ball));
+    savePart(path, part);
+    const Drawing plain = loadSheet(folder, path, standardSheet(1.0));
+    const auto outlines = outlinesOf(viewOf(plain, StandardView::Front));
+    ASSERT_EQ(outlines.size(), 1u);
+    const std::string outline = outlines.front()->sourceEdge.tag();
+
+    DrawingDocumentSpec spec;
+    spec.views = DrawingDocumentIO::viewsOf(plain);
+    spec.views[0].dimensions = {{outline, Kind::Radius}, {outline, Kind::Diameter}};
+    const Drawing drawing = loadSheet(folder, path, spec);
+    ASSERT_EQ(drawing.views[0].radialDimensions.size(), 2u);
+    EXPECT_NEAR(drawing.views[0].radialDimensions[0].value, 50.0, 1e-9);
+    const std::vector<std::string> expected{"R50.000",
+                                            "\xE2\x8C\x80"
+                                            "100.000"};
+    EXPECT_EQ(dimensionTexts(drawing, 3), expected);
+
+    const std::string other = outline.substr(0, outline.rfind(':') + 1) + "7";
+    spec.views[0].dimensions = {{outline, Kind::Length}, {other, Kind::Radius}};
+    EXPECT_EQ(
+        notDrawnOn(folder, path, spec),
+        (std::vector<std::string>{
+            "view 1: a length on an outline of ball/band that is not there now: place it again",
+            "view 1: a radius on an outline of ball/band that is not there now: place it "
+            "again"}));
+}
+
+// A detail is a piece of its view, its curves cut where its circle crosses them. A length on an
+// edge or an outline of which it shows a part is that of the whole, not of what is shown.
+TEST(DrawingExact, ADetailShowsAPieceOfItsViewAndMeasuresTheWhole) {
     const TempFolder folder("detail");
     Document part;
     part.featureTree().addFeature(cylinder());
     savePart(folder.file("cylinder.hzpart"), part);
     const Drawing atOne = loadSheet(folder, folder.file("cylinder.hzpart"), standardSheet(1.0));
-    const double alone = silhouetteInside(viewOf(atOne, StandardView::Right), 0.0, 50.0).first;
-    EXPECT_GT(alone, kOnPaper / 2.0);
+    const std::string outline = outlineAt(viewOf(atOne, StandardView::Front), -50.0);
 
     DrawingDocumentSpec spec;
     spec.views = DrawingDocumentIO::viewsOf(atOne);
@@ -725,125 +855,48 @@ TEST(DrawingExact, ADetailIsCutFromTheCopyOfItsView) {
     detail.detailRadius = 5.0;
     detail.scale = 10.0;
     detail.placement = {300, 200};
+    detail.dimensions.push_back(lengthOn(outline));
     spec.views.push_back(detail);
-    EXPECT_DOUBLE_EQ(DrawingDocumentIO::sheetScale(spec, *part.solid(), spec.titleBlock), 1.0);
     const Drawing drawing = loadSheet(folder, folder.file("cylinder.hzpart"), spec);
     ASSERT_EQ(drawing.views.size(), 5u);
-    EXPECT_DOUBLE_EQ(silhouetteInside(viewOf(drawing, StandardView::Right), 0.0, 50.0).first,
-                     alone);
-    EXPECT_EQ(drawing.views[4].role, hz::model::ViewRole::Detail);
-    EXPECT_FALSE(drawing.views[4].edges.empty());
+    const DrawingView& view = drawing.views[4];
+    EXPECT_EQ(view.role, hz::model::ViewRole::Detail);
+    ASSERT_EQ(view.edges.size(), 1u);
+    EXPECT_NEAR(view.edges[0].length(), 10.0, 1e-9);
+    ASSERT_EQ(view.dimensions.size(), 1u);
+    EXPECT_NEAR(view.dimensions[0].value, 40.0, 1e-9);
+    EXPECT_EQ(dimensionTexts(drawing, 3), std::vector<std::string>{"40.000"});
 }
 
-// Ruling 36: an outline line's name carries how many lines its face is cut into,
-// `<face>/line:<n>/of:<m>/at:<k>`, so a dimension placed on one (the cylinder's outline at -x,
-// its height) holds through an edit that cuts the face alike (a taller cylinder: it measures the
-// new height) and is lost, and said to be, after one that cuts it into another number (a wider
-// cylinder), not measured on whichever line took its number.
-TEST(DrawingExact, ADimensionOnAnOutlineIsLostWhenItsFaceIsCutAnew) {
-    const TempFolder folder("recut");
-    const std::string path = folder.file("cylinder.hzpart");
-    Document part;
-    part.featureTree().addFeature(cylinder());
-    savePart(path, part);
-
-    const Drawing atOne = loadSheet(folder, path, standardSheet(1.0));
-    std::string outline;
-    for (const ProjectedEdge& e : viewOf(atOne, StandardView::Front).edges) {
-        if (e.kind == ProjectedEdge::Kind::Silhouette && e.a.x < -49.0)
-            outline = e.sourceEdge.tag();
-    }
-    ASSERT_NE(outline.find("/of:"), std::string::npos) << outline;
-    DrawingDocumentSpec spec;
-    spec.views = DrawingDocumentIO::viewsOf(atOne);
-    spec.views[0].dimensions.push_back({outline, hz::io::DrawingDimensionSpec::Kind::Length});
-
-    ASSERT_TRUE(part.featureTree().feature(0)->setParameter("height", 50.0));
-    savePart(path, part);
-    const Drawing taller = loadSheet(folder, path, spec);
-    ASSERT_EQ(taller.views[0].dimensions.size(), 1u) << "cut into as many lines";
-    EXPECT_NEAR(taller.views[0].dimensions[0].value, 50.0, 1e-9);
-
-    ASSERT_TRUE(part.featureTree().feature(0)->setParameter("radius", 60.0));
-    savePart(path, part);
-    EXPECT_TRUE(loadSheet(folder, path, spec).views[0].dimensions.empty());
-    const auto wider = DrawingDocumentIO::cutForSheet(*part.exactSolid(), 1.0);
-    ASSERT_NE(wider, nullptr);
-    std::size_t sameNumber = 0;  // a line of the wider copy that took the outline's number
-    const std::string number = outline.substr(0, outline.find("/of:"));
-    for (const auto& e : wider->edges()) {
-        const std::string& tag = e.topoId.tag();
-        EXPECT_NE(tag, outline);
-        if (tag.rfind(number + "/of:", 0) == 0) ++sameNumber;
-    }
-    EXPECT_EQ(sameNumber, 1u) << "the number is taken, by a line elsewhere";
-    std::vector<std::string> lost;
-    EXPECT_TRUE(DrawingDocumentIO::build(*wider, spec, &lost).views[0].dimensions.empty());
-    EXPECT_EQ(lost, std::vector<std::string>{"view 1: a length"});
-    EXPECT_EQ(notDrawnOn(folder, path, spec), std::vector<std::string>{kOutlineMoved});
-}
-
-// The final review's I2: a sheet's scale, which its file may set just under 1e6, drives the
-// tolerance its copy of an exact part is cut at, and there a torus or a sphere would be cut 4096
-// by 4096 (2048 rows a sphere), gigabytes of facets, the app killed for its memory with no reason
-// given. The copy is cut no finer than the part's resolution (topo::exactTolerance), which no sheet
-// can show, and no face of it into more than kMostFacetsPerFace facets: such a sheet does not
-// open, and says which face, how many facets and the tolerance, within a second (ten in a Debug
-// build). At 1e5 it is cut at that same tolerance, the part's resolution.
-TEST(DrawingExact, ASheetAtAMillionToOneSaysWhyWithinASecond) {
-    struct Case {
-        const char* what;
-        std::unique_ptr<PrimitiveFeature> primitive;
-        const char* face;
-    };
-    std::vector<Case> cases;
-    cases.push_back({"a torus", PrimitiveFeature::makeTorus(50.0, 10.0), "patch"});
-    cases.push_back({"a sphere", PrimitiveFeature::makeSphere(50.0), "band"});
-    for (Case& c : cases) {
-        SCOPED_TRACE(c.what);
+// A sheet's file may set its scale just under a million: drawn from facets a ball or a ring was
+// then cut into gigabytes of them, or refused. It is drawn like any other.
+TEST(DrawingExact, ASheetAtAMillionToOneIsDrawnLikeAnyOther) {
+    for (const bool isRing : {true, false}) {
+        SCOPED_TRACE(isRing ? "a torus" : "a sphere");
         TempFolder folder("million");
         Document part;
-        const std::string id = c.primitive->featureID();
-        part.featureTree().addFeature(std::move(c.primitive));
+        part.featureTree().addFeature(isRing ? PrimitiveFeature::makeTorus(50.0, 10.0)
+                                             : PrimitiveFeature::makeSphere(50.0));
         const std::string partPath = folder.file("part.hzpart");
         savePart(partPath, part);
         ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
-        const std::string resolution =
-            hz::math::toDecimalString(hz::topo::exactTolerance(*part.exactSolid()).linear);
-        for (const double scale : {999999.0, 1e5}) {
-            SCOPED_TRACE(scale);
-            DrawingDocumentSpec spec = standardSheet(scale);
-            spec.partPath = partPath;
-            const std::string sheet = folder.file("sheet.hzdwg");
-            ASSERT_TRUE(DrawingDocumentIO::save(sheet, spec));
-            DrawingDocumentSpec read;
-            Drawing drawing;
-            std::string error;
-            const auto start = std::chrono::steady_clock::now();
-            const bool opened = DrawingDocumentIO::load(sheet, read, drawing, &error);
-            const double seconds =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-            EXPECT_FALSE(opened);
-            const std::string said = "its part \"" + partPath +
-                                     "\" could not be drawn: its exact part could not be cut "
-                                     "into facets: face " +
-                                     id + "/" + c.face + " would be cut into ";
-            EXPECT_EQ(error.rfind(said, 0), 0u) << error;
-            const std::string why =
-                " facets, more than the 640000 a face may be: a chord "
-                "tolerance of " +
-                resolution + " is too fine for it";
-            EXPECT_TRUE(error.size() > why.size() &&
-                        error.compare(error.size() - why.size(), why.size(), why) == 0)
-                << error;
+        const auto start = std::chrono::steady_clock::now();
+        const Drawing drawing = loadSheet(folder, partPath, standardSheet(999999.0));
+        const double seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        ASSERT_EQ(drawing.views.size(), 4u);
+        for (const DrawingView& view : drawing.views) {
+            EXPECT_DOUBLE_EQ(view.scale, 999999.0);
+            EXPECT_EQ(view.problem, "");
+            EXPECT_FALSE(view.edges.empty());
+        }
 #ifdef NDEBUG
-            const double bound = 1.0;
+        const double bound = 1.0;
 #else
-            const double bound = 10.0;
+        const double bound = 10.0;
 #endif
-            if (HZ_TIME_LIMITS) {
-                EXPECT_LT(seconds, bound * HZ_UNOPTIMIZED_SLOWDOWN);
-            }
+        if (HZ_TIME_LIMITS) {
+            EXPECT_LT(seconds, bound * HZ_UNOPTIMIZED_SLOWDOWN);
         }
     }
 }
@@ -880,31 +933,31 @@ TEST(DrawingExact, ALengthOnACopyOutlivesAChamferAndAnImportElsewhere) {
         hz::model::DrawingGenerator::sheetLayout(*part.solid(), spec.sheet, spec.titleBlock));
     ASSERT_FALSE(spec.views.empty());
     // Every name the sheet has for an edge between two faces is one the part has.
-    const auto sheet = DrawingDocumentIO::cutForSheet(*part.exactSolid(), 1.0);
-    ASSERT_NE(sheet, nullptr);
-    for (const auto& edge : sheet->edges()) {
-        const std::string name = hz::model::logicalEdge(edge.topoId.tag());
-        EXPECT_EQ(hz::model::findEdges(*part.exactSolid(), name).size(), 1u) << name;
-        EXPECT_EQ(hz::model::findEdges(*part.solid(), name).size(), 1u) << name;
+    for (const DrawingView& view : loadSheet(folder, path, standardSheet(1.0)).views) {
+        for (const ProjectedEdge& e : view.edges) {
+            const std::string name = hz::model::logicalEdge(e.sourceEdge.tag());
+            EXPECT_EQ(hz::model::findEdges(*part.exactSolid(), name).size(), 1u) << name;
+            EXPECT_EQ(hz::model::findEdges(*part.solid(), name).size(), 1u) << name;
+        }
     }
     const std::string copy = "boss/edge:front|top/row:2";
     spec.views.front().dimensions.push_back({copy, hz::io::DrawingDimensionSpec::Kind::Length});
-    const auto lengthOn = [&folder, &path, &spec, &copy] {
+    const auto lengthOfCopy = [&folder, &path, &spec, &copy] {
         const Drawing drawing = loadSheet(folder, path, spec);
         for (const auto& dimension : drawing.views.front().dimensions) {
             if (hz::model::logicalEdge(dimension.edge.tag()) == copy) return dimension.value;
         }
         return 0.0;
     };
-    EXPECT_NEAR(lengthOn(), 12.0, 1e-9);
+    EXPECT_NEAR(lengthOfCopy(), 12.0, 1e-9);
     part.featureTree().addFeature(std::make_unique<hz::doc::ChamferFeature>(
         std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag("plate/edge:left|top")},
         1.0));
     savePart(path, part);
     ASSERT_NE(part.exactSolid(), nullptr);
-    EXPECT_NEAR(lengthOn(), 12.0, 1e-9);
+    EXPECT_NEAR(lengthOfCopy(), 12.0, 1e-9);
     addStump(part);
     savePart(path, part);
     ASSERT_EQ(part.exactSolid(), nullptr);
-    EXPECT_NEAR(lengthOn(), 12.0, 1e-9);
+    EXPECT_NEAR(lengthOfCopy(), 12.0, 1e-9);
 }

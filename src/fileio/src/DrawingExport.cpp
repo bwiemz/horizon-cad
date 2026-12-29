@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "SheetLines.h"
 #include "horizon/document/Document.h"
 #include "horizon/drafting/DimensionStyle.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -25,7 +26,6 @@
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/GeometricTolerance.h"
 #include "horizon/modeling/HoleCallout.h"
-#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Sheet.h"
 #include "horizon/modeling/TitleBlock.h"
 
@@ -243,41 +243,6 @@ void addViewLabels(doc::Document& doc, const model::Drawing& drawing, size_t ind
     }
 }
 
-// Fit a 2D circle through the view's projected segments of @p edgeId.
-// Returns false when the view has fewer than three distinct points for it.
-bool fitProjectedCircle(const model::DrawingView& view, const topo::TopologyID& edgeId,
-                        math::Vec2& outCenter, double& outRadius) {
-    // Every piece of the curve: a circle is one edge of many chords, each
-    // named as part of it.
-    const std::string logical = model::logicalEdge(edgeId.tag());
-    std::vector<math::Vec2> pts;
-    for (const model::ProjectedEdge& e : view.edges) {
-        if (!(e.sourceEdge == edgeId) && model::logicalEdge(e.sourceEdge.tag()) != logical)
-            continue;
-        pts.push_back(e.a);
-        pts.push_back(e.b);
-    }
-    if (pts.size() < 3) return false;
-
-    // Three spread samples → circumcenter.
-    const math::Vec2 a = pts[0];
-    const math::Vec2 b = pts[pts.size() / 3];
-    const math::Vec2 c = pts[(2 * pts.size()) / 3];
-    const double d1x = b.x - a.x;
-    const double d1y = b.y - a.y;
-    const double d2x = c.x - a.x;
-    const double d2y = c.y - a.y;
-    const double d11 = d1x * d1x + d1y * d1y;
-    const double d22 = d2x * d2x + d2y * d2y;
-    const double cross = d1x * d2y - d1y * d2x;
-    if (std::abs(cross) < 1e-12) return false;
-    const double cx = a.x + (d2y * d11 - d1y * d22) / (2.0 * cross);
-    const double cy = a.y + (d1x * d22 - d2x * d11) / (2.0 * cross);
-    outCenter = math::Vec2{cx, cy};
-    outRadius = std::hypot(a.x - cx, a.y - cy);
-    return outRadius > 1e-12;
-}
-
 }  // namespace
 
 const std::vector<std::string>& DrawingExport::layers() {
@@ -300,6 +265,7 @@ void DrawingExport::populate(doc::Document& doc, const model::Drawing& drawing,
                              const model::Sheet* sheet, const model::TitleBlock* titleBlock,
                              const model::PartsList* partsList) {
     addDrawingLayers(doc);
+    const math::Vec2 upAndRight{0.7071067811865476, 0.7071067811865476};
     // Sheet frame and title block first, then the drawing content.
     if (sheet != nullptr) {
         for (auto& e : TitleBlockRenderer::renderBorder(*sheet)) doc.addEntity(std::move(e));
@@ -324,11 +290,10 @@ void DrawingExport::populate(doc::Document& doc, const model::Drawing& drawing,
             const bool visible = e.visibility == model::ProjectedEdge::Visibility::Visible;
             if (!visible && !view.showHidden) continue;
             if (e.kind == model::ProjectedEdge::Kind::Tangent && !view.showTangentEdges) continue;
-            const math::Vec2 a = toSheet(e.a);
-            const math::Vec2 b = toSheet(e.b);
+            if (e.covered) continue;  // another line lies over it
 
-            auto line = std::make_shared<draft::DraftLine>(a, b);
-            line->setLayer(visible ? kVisibleLayer : kHiddenLayer);
+            auto line = sheet::drafted(view, e);
+            line->setLayer(e.onCut ? kSectionLayer : visible ? kVisibleLayer : kHiddenLayer);
             line->setLineType(
                 static_cast<int>(visible ? draft::LineType::Continuous : draft::LineType::Hidden));
             doc.addEntity(std::move(line));
@@ -351,16 +316,7 @@ void DrawingExport::populate(doc::Document& doc, const model::Drawing& drawing,
             }
         }
 
-        // Section views: cut-profile loops and hatch lines (Phase 61).
-        for (const auto& loop : view.sectionLoops) {
-            for (size_t i = 0; i < loop.size(); ++i) {
-                auto line = std::make_shared<draft::DraftLine>(
-                    toSheet(loop[i]), toSheet(loop[(i + 1) % loop.size()]));
-                line->setLayer(kSectionLayer);
-                line->setLineType(static_cast<int>(draft::LineType::Continuous));
-                doc.addEntity(std::move(line));
-            }
-        }
+        // A section's lines across what it cuts (Phase 61).
         for (const auto& seg : view.sectionHatch) {
             auto line = std::make_shared<draft::DraftLine>(toSheet(seg.first), toSheet(seg.second));
             line->setLayer(kHatchLayer);
@@ -368,22 +324,16 @@ void DrawingExport::populate(doc::Document& doc, const model::Drawing& drawing,
             doc.addEntity(std::move(line));
         }
 
-        // Radial dimensions (Phase 61): leader from the projected circle at
-        // 45°, annotated "R…" or "⌀…".
+        // Radial dimensions (Phase 61): a leader from the curve, at 45° where it
+        // goes there, annotated "R…" or "⌀…".
         for (const model::RadialDimension& dim : view.radialDimensions) {
-            math::Vec2 center;
-            double radius = 0.0;
-            if (!fitProjectedCircle(view, dim.edge, center, radius)) continue;
-
-            const double kInvSqrt2 = 0.7071067811865476;
-            const math::Vec2 dir{kInvSqrt2, kInvSqrt2};
+            const auto start = sheet::meets(
+                view, sheet::linesOf(view, sheet::edgeKey(dim.edge.tag())), upAndRight);
+            if (!start) continue;
             // The leader's length is the sheet's, whatever the view's scale.
-            const math::Vec2 onCircle =
-                toSheet({center.x + dir.x * radius, center.y + dir.y * radius});
-            const math::Vec2 textPos{onCircle.x + dir.x * kDimensionOffset,
-                                     onCircle.y + dir.y * kDimensionOffset};
+            const math::Vec2 textPos = start->at + start->out * kDimensionOffset;
 
-            auto leader = std::make_shared<draft::DraftLine>(onCircle, textPos);
+            auto leader = std::make_shared<draft::DraftLine>(start->at, textPos);
             leader->setLayer(kDimensionLayer);
             doc.addEntity(std::move(leader));
 
@@ -404,24 +354,8 @@ void DrawingExport::populate(doc::Document& doc, const model::Drawing& drawing,
         // unit and precision in them. The hole's frames hang under them.
         GeometricToleranceRenderer::Hangers hangers;
         for (const model::HoleCallout& callout : view.holeCallouts) {
-            // The edge's points, in view space: every piece of its circle.
-            std::vector<math::Vec2> points;
-            for (const model::ProjectedEdge& e : view.edges) {
-                if (model::withoutPiece(model::logicalEdge(e.sourceEdge.tag())) != callout.edge) {
-                    continue;
-                }
-                points.push_back(e.a);
-                points.push_back(e.b);
-            }
-            if (points.size() < 3) continue;
-            math::Vec2 center{0.0, 0.0};
-            for (const math::Vec2& q : points) center = center + q;
-            center = center * (1.0 / static_cast<double>(points.size()));
-            double radius = 0.0;
-            for (const math::Vec2& q : points) {
-                radius += std::hypot(q.x - center.x, q.y - center.y);
-            }
-            radius /= static_cast<double>(points.size());
+            const auto start = sheet::meets(view, sheet::linesOf(view, callout.edge), upAndRight);
+            if (!start) continue;
 
             const draft::DimensionStyle& style = doc.draftDocument().dimensionStyle();
             const auto lines = model::holeCalloutLines(
@@ -429,7 +363,7 @@ void DrawingExport::populate(doc::Document& doc, const model::Drawing& drawing,
             // Up and out at 45°, to above the view: its lines, and the
             // frames and datum that hang under them, clear of the part.
             const auto onThisEdge = [&callout](const topo::TopologyID& id) {
-                return model::withoutPiece(model::logicalEdge(id.tag())) == callout.edge;
+                return sheet::edgeKey(id.tag()) == callout.edge;
             };
             const auto hung = std::count_if(
                 view.tolerances.begin(), view.tolerances.end(),
@@ -442,11 +376,9 @@ void DrawingExport::populate(doc::Document& doc, const model::Drawing& drawing,
                 0.5 * kRadialTextHeight +
                 static_cast<double>(hung) * GeometricToleranceRenderer::kFrameHeight +
                 (datumHung ? GeometricToleranceRenderer::kDatumDepth : 0.0);
-            const double kInvSqrt2 = 0.7071067811865476;
-            const math::Vec2 onCircle =
-                toSheet({center.x + kInvSqrt2 * radius, center.y + kInvSqrt2 * radius});
+            const math::Vec2 onCircle = start->at;
             const double top = toSheet(view.boundsMax).y;
-            const double rise = std::max(kInvSqrt2 * kDimensionOffset * 1.5,
+            const double rise = std::max(upAndRight.y * kDimensionOffset * 1.5,
                                          top + kDimensionOffset + below - onCircle.y);
             const math::Vec2 elbow{onCircle.x + rise, onCircle.y + rise};
             const math::Vec2 shoulder{elbow.x + 3.0, elbow.y};

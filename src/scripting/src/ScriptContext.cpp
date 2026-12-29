@@ -256,7 +256,7 @@ bool ScriptContext::rebuild() {
 }
 
 bool ScriptContext::exportDrawingDxf(const std::string& path) const {
-    const auto* solid = m_document.solid();
+    const topo::Solid* solid = m_document.exactOrFacetedSolid();
     if (!solid) return false;
     return io::DrawingExport::standardViewsToDxf(path, *solid);
 }

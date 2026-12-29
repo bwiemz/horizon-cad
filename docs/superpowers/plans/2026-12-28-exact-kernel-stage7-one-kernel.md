@@ -334,11 +334,11 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 **Files:** `DrawingView`, `DrawingWorkbench.cpp`, `DrawingExport.cpp`, `DrawingDocumentIO.cpp`, `AssemblySheet.cpp`, the PDF and SVG writers.
 
-- [ ] Failing tests: a DXF of the plate has 40 circles in its top view; a radius dimension reads the circle; a dimension on a cylinder's outline follows a change of scale and of radius.
-- [ ] Views keep curves. DXF writes `LINE`, `ARC`, `CIRCLE`, `ELLIPSE` and `SPLINE`; PDF and SVG draw them as curves. Nothing is cut for a sheet's scale any more, so a change of scale does no work.
-- [ ] Old sheets: a dimension on a numbered line of a face (`<face>/line:<n>/of:<m>…`, `<face>/seam:<n>`) goes to the outline that lies where the number says. Where none does, it is reported, as today.
-- [ ] A sheet of an assembly draws its components' exact parts.
-- [ ] Commit: `feat(fileio): sheets drawn from the exact part`.
+- [x] Failing tests: a DXF of the plate has 40 circles in its top view; a radius dimension reads the circle; a dimension on a cylinder's outline follows a change of scale and of radius.
+- [x] Views keep curves. DXF writes `LINE`, `ARC`, `CIRCLE`, `ELLIPSE` and `SPLINE`; PDF and SVG draw them as curves. Nothing is cut for a sheet's scale any more, so a change of scale does no work.
+- [x] Old sheets: a dimension on a numbered line of a face (`<face>/line:<n>/of:<m>…`, `<face>/seam:<n>`) goes to the outline that lies where the number says. Where none does, it is reported, as today.
+- [x] A sheet of an assembly draws its components' exact parts.
+- [x] Commit: `feat(fileio): sheets drawn from the exact part`.
 
 ### Task 12: Picks, mates, sketches on faces
 
@@ -452,3 +452,7 @@ The first four change what a user sees, or what an old file means. The owner agr
 16. **Lines over one another** (Task 10). A drawing puts one line where several lie: the nearest that is seen, and the others are marked, not left out, so that a dimension on one of them still finds it. Along a round part's axis all of its rims and cuts lie on one circle, and many of these are fitted curves that run along it to a fraction of the tolerance. Whether such a pair crosses or runs together cannot be told from the curves alone, and one section in thirty of parts on a grid was refused for it. Where the two are that close, every place is now taken where they come within a few tolerances of each other. A place too many costs a line of sight and changes nothing. In 5,342 views of such parts none is refused.
 17. **What a section cuts** (Task 10). It cuts a body where that goes on both before the plane and behind it. A face that lies in the plane is not cut, though the Boolean may join it to what is: a step in the part level with the cut keeps its own outline and is not hatched. Hidden lines are left out of a section, as drawings do. Where the Boolean refuses a cut, the section says so and has no lines. That happened in one of 607 sections through the faces, axes and corners of parts on a grid.
 18. **What the pictures showed** (Task 10). 4,210 random parts were held against meshes of the same view, up to 400 times finer where the two did not agree. A line of sight taken where an edge starts just as its own face turns away had called it hidden, and another sheet of the same face had been taken for the edge's own. Both are kept as tests. What disagreed after that was the picture: something lies in front by less than a mesh can tell, or touches the line, which an exact line of sight confirms.
+19. **What a sheet keeps of an outline** (Task 11). An outline is no edge of the part, so its size comes from the view. Each line of a straight one says how far apart the ends of all of it are in space, whatever of it is hidden, cropped by a detail or seen aslant. A round one is a circle of the view. Dimensions state that size, and an edge's own length, where they stated the length drawn on the sheet.
+20. **Old numbered lines** (Task 11). `<face>/line:<n>/of:<m>/at:<step>` says how finely the part was cut, so the part is cut so once more to see where that line lay, and the outline of the same face that runs along it, to within 2 % of the face's size, takes the dimension. A line with another count, or a face that turns elsewhere now, gives nothing, and the dimension is reported. The names in the tests are what the code before this drew.
+21. **Views once made are kept** (Task 11). A sheet keeps the lines of its views by their camera, so a change of scale or a dimension added makes none again. A section is cut again after a change of scale, since its hatch is spaced on the paper: 20 ms for the plate.
+22. **Bodies in facets** (Task 11). Until Task 13 a part with an import in facets has no exact form. Its sheet is drawn from its facets as flat faces, which shows the same edges as before, but no centre lines, since a flat face has no axis.

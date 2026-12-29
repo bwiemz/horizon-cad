@@ -78,6 +78,7 @@ add_executable(hz_modeling_tests
     test_ExactSweptFuzz.cpp
     test_FacetBooleans.cpp
     test_FacetExact.cpp
+    test_FlatFaces.cpp
     test_Measure.cpp
     test_DrawingProjection.cpp
     test_ExactViewCurves.cpp

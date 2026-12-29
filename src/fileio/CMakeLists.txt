@@ -33,6 +33,7 @@ add_library(hz_fileio STATIC
     src/BinaryFormat.cpp
     src/StlExporter.cpp
     src/StepFormat.cpp
+    src/SheetLines.cpp
     src/StepAssemblyFiles.cpp
     src/AssemblySheet.cpp
     src/AssemblyStepExport.cpp

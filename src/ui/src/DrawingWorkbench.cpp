@@ -39,7 +39,6 @@
 #include "horizon/modeling/HoleCallout.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/SectionView.h"
 #include "horizon/render/Camera.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/ui/FeatureForm.h"
@@ -317,53 +316,15 @@ void filesOf(const doc::AssemblyDocument& assembly, std::vector<std::string>& fi
     }
 }
 
+/// @p solids, for the views to be drawn of.
+model::DrawnBodies bodiesOf(const std::vector<std::shared_ptr<const topo::Solid>>& solids) {
+    std::vector<const topo::Solid*> all;
+    all.reserve(solids.size());
+    for (const auto& solid : solids) all.push_back(solid.get());
+    return {std::move(all)};
+}
+
 }  // namespace
-
-double DrawingWorkbench::scaleOf(const io::DrawingDocumentSpec& spec, const Source& source) {
-    const bool laidOutAnew =
-        spec.version >= 2 && spec.views.empty() && !(std::isfinite(spec.scale) && spec.scale > 0.0);
-    if (!laidOutAnew) {
-        return io::DrawingDocumentIO::sheetScale(spec, *source.faceted, spec.titleBlock);
-    }
-    // The faceted part's layout chooses it, as before, clear of an assembly's parts list: once for
-    // each paper, title block and gap.
-    model::TitleBlock room = spec.titleBlock;
-    if (!source.partsList.rows.empty()) room.height += source.partsList.height();
-    const std::array<double, 5> key{spec.sheet.widthMm(), spec.sheet.heightMm(), spec.sheet.margin,
-                                    room.height, spec.gap};
-    const auto& laidOut = source.laidOut;
-    if (laidOut && laidOut->first == key) return laidOut->second;
-    const double scale = io::DrawingDocumentIO::sheetScale(spec, *source.faceted, room);
-    source.laidOut = std::make_pair(key, scale);
-    return scale;
-}
-
-std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::cutFor(const Source& from,
-                                                                         double scale,
-                                                                         std::string* error) {
-    auto source = std::make_shared<Source>();
-    if (from.assembly) {
-        source->solid = from.assembly->cutFor(scale, &source->coarse);
-    } else {
-        std::string why;
-        source->solid = io::DrawingDocumentIO::cutForSheet(*from.exact, scale, &why);
-        if (!source->solid) {
-            if (error != nullptr) *error = "its part could not be drawn: " + why;
-            return nullptr;
-        }
-    }
-    source->exact = from.exact;
-    source->assembly = from.assembly;
-    source->faceted = from.faceted;
-    source->scale = scale;
-    source->laidOut = from.laidOut;
-    source->partsList = from.partsList;
-    source->balloons = from.balloons;
-    source->files = from.files;
-    source->missing = from.missing;
-    source->holes = from.holes;
-    return source;
-}
 
 std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
     io::DrawingDocumentSpec& spec, std::string* error) {
@@ -379,17 +340,14 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         io::DrawingDocumentIO::readFormerNames(spec, [part](const doc::StoredReference& edge) {
             return doc::readFormerName(*part, edge);
         });
-        // Its own copies: its tab may rebuild meanwhile.
-        auto faceted = model::Pattern::transformed(*part->solid(), math::Mat4::identity());
         const topo::Solid* exact = part->exactSolid();
-        if (exact == nullptr) {
-            source->solid = std::move(faceted);
-            return source;
-        }
-        // An exact part is drawn from its exact faces, cut for the sheet's largest scale.
-        source->exact = model::Pattern::transformed(*exact, math::Mat4::identity());
-        source->faceted = std::move(faceted);
-        return cutFor(*source, scaleOf(spec, *source), error);
+        // Its own copy: its tab may rebuild meanwhile.
+        source->solids.push_back(model::Pattern::transformed(
+            exact != nullptr ? *exact : *part->solid(), math::Mat4::identity()));
+        source->bodies = bodiesOf(source->solids);
+        io::DrawingDocumentIO::readFormerLines(
+            spec, source->bodies, io::DrawingDocumentIO::formerLinesOf(exact, part->solid()));
+        return source;
     }
 
     // The assembly as it is now: its tab's when it is open, else its file's.
@@ -455,12 +413,12 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         }
         return placed;
     };
-    auto sheet = std::make_shared<io::AssemblySheet>();
+    io::AssemblySheet sheet;
     for (const doc::ComponentInstance& c : assembly->components()) {
         if (c.suppressed) continue;
         const Placed& placed = partOf(c);
         if (placed.part != nullptr) {
-            sheet->place(c, *placed.part);
+            sheet.place(c, *placed.part);
             continue;
         }
         // Each use of a subassembly's file: the one read, where this component has it.
@@ -468,9 +426,9 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         sub.id = c.id;
         sub.transform = c.transform;
         sub.mirrored = c.mirrored;
-        if (!sheet->placeSubassembly(sub)) source->missing.push_back(c.id);
+        if (!sheet.placeSubassembly(sub)) source->missing.push_back(c.id);
     }
-    if (sheet->empty()) {
+    if (sheet.empty()) {
         if (error != nullptr) *error = "none of its components could be drawn";
         return nullptr;
     }
@@ -505,30 +463,21 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
             break;
         }
     }
-    // Its parts with an exact part are drawn from its faces, cut for the sheet's largest scale.
-    if (!sheet->exact()) {
-        source->solid = sheet->faceted();
-        return source;
+    source->solids = sheet.bodies(&source->undrawn);
+    if (source->solids.empty()) {
+        if (error != nullptr) {
+            *error = "none of its components could be drawn (" + source->undrawn.front() + ")";
+        }
+        return nullptr;
     }
-    source->faceted = sheet->faceted();
-    source->assembly = std::move(sheet);
-    return cutFor(*source, scaleOf(spec, *source), error);
+    source->bodies = bodiesOf(source->solids);
+    io::DrawingDocumentIO::readFormerLines(spec, source->bodies, sheet.formerLines());
+    return source;
 }
 
 std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceFor(Sheet& sheet,
                                                                             std::string* error) {
-    if (!sheet.source) {
-        sheet.source = sourceOf(sheet.spec, error);
-    } else if (sheet.source->cut()) {
-        // Cut again where the sheet's largest scale has changed: no chord sags more than
-        // 0.01 mm on paper at the scale it is drawn at.
-        const double scale = scaleOf(sheet.spec, *sheet.source);
-        if (scale != sheet.source->scale) {
-            auto cut = cutFor(*sheet.source, scale, error);
-            if (!cut) return nullptr;
-            sheet.source = std::move(cut);
-        }
-    }
+    if (!sheet.source) sheet.source = sourceOf(sheet.spec, error);
     return sheet.source;
 }
 
@@ -541,7 +490,7 @@ model::TitleBlock DrawingWorkbench::roomFor(const Sheet& sheet) {
 void DrawingWorkbench::draw(doc::Document& document, io::DrawingDocumentSpec& spec,
                             const Source& source, model::Drawing* drawn,
                             std::vector<std::string>* notDrawn) {
-    const topo::Solid* solid = source.solid.get();
+    const model::DrawnBodies& bodies = source.bodies;
     const model::PartsList& partsList = source.partsList;
     // The views keep clear of the parts list, above the title block.
     model::TitleBlock room = spec.titleBlock;
@@ -550,39 +499,42 @@ void DrawingWorkbench::draw(doc::Document& document, io::DrawingDocumentSpec& sp
     // The layout, and the scale it chose for the title block to state.
     model::TitleBlock titleBlock = spec.titleBlock;
     model::Drawing drawing;
+    std::vector<std::string> lost;
+    std::vector<std::string> reasons;
+    const bool laidOut = spec.version < 2 || spec.views.empty();
     if (spec.version < 2) {
         // Laid out as version 1 did, and kept so: as its views, which a save
         // writes. Saved without them, it would open again laid out anew.
-        drawing = model::DrawingGenerator::standardViews(*solid, spec.gap);
+        drawing = model::DrawingGenerator::standardViews(bodies, spec.gap);
         spec.views = io::DrawingDocumentIO::viewsOf(drawing);
         spec.version = 2;
     } else if (spec.views.empty()) {
-        // An exact part's cut copy at the scale its faceted part's layout chose (scaleOf).
         double chosen = 1.0;
-        drawing = model::DrawingGenerator::sheetLayout(*solid, spec.sheet, room, spec.gap, &chosen,
-                                                       source.cut() ? source.scale : spec.scale);
+        drawing = model::DrawingGenerator::sheetLayout(bodies, spec.sheet, room, spec.gap, &chosen,
+                                                       spec.scale);
         titleBlock.scale = model::DrawingGenerator::scaleName(chosen);
     } else {
-        std::vector<std::string> lost;
-        std::vector<std::string> reasons;
-        drawing = io::DrawingDocumentIO::build(*solid, spec, &lost, &source.holes, &reasons);
-        // Kept, and drawn again should the part have the edges again. A sheet read says them in
-        // its report (stage 3); its file keeps them, so it is not read in part (Ruling 41). Each
-        // with why: an edge the part no longer has, or an outline now drawn elsewhere (A-I2).
-        const std::vector<std::string> said = io::DrawingDocumentIO::notDrawnOf(lost, reasons);
-        if (notDrawn != nullptr) {
-            *notDrawn = said;
-        } else if (!said.empty()) {
-            QStringList which;
-            for (const std::string& l : said) which << QString::fromStdString(l);
-            m_host.showStatus(tr("Not drawn: %1").arg(which.join(QStringLiteral("; "))), 15000);
-        }
+        drawing = io::DrawingDocumentIO::build(bodies, spec, &lost, &source.holes, &reasons);
         // The sheet's scale is its projections'.
         for (const model::DrawingView& view : drawing.views) {
             if (view.role != model::ViewRole::Projection) continue;
             titleBlock.scale = model::DrawingGenerator::scaleName(view.scale);
             break;
         }
+    }
+    if (laidOut) io::DrawingDocumentIO::addProblems(drawing, lost, &reasons);
+    // Kept, and drawn again should the part have the edges again. A sheet read says them in its
+    // report (stage 3); its file keeps them, so it is not read in part (Ruling 41). Each with why.
+    // An assembly's part that cannot be drawn at all is said first.
+    std::vector<std::string> said = source.undrawn;
+    const std::vector<std::string> notes = io::DrawingDocumentIO::notDrawnOf(lost, reasons);
+    said.insert(said.end(), notes.begin(), notes.end());
+    if (notDrawn != nullptr) {
+        *notDrawn = said;
+    } else if (!said.empty()) {
+        QStringList which;
+        for (const std::string& l : said) which << QString::fromStdString(l);
+        m_host.showStatus(tr("Not drawn: %1").arg(which.join(QStringLiteral("; "))), 15000);
     }
 
     // What the sheet drew before goes; what was drawn on it by hand stays.
@@ -619,12 +571,6 @@ void DrawingWorkbench::draw(doc::Document& document, io::DrawingDocumentSpec& sp
                              nullptr, static_cast<int>(source.missing.size())),
                           15000);
     }
-    if (!source.coarse.empty()) {
-        QStringList which;
-        for (const std::string& part : source.coarse) which << QString::fromStdString(part);
-        m_host.showStatus(tr("Drawn from facets: %1").arg(which.join(QStringLiteral("; "))), 15000);
-    }
-
     document.draftDocument().removeEntities(before);
     io::DrawingExport::populate(document, drawing, &spec.sheet, &titleBlock,
                                 partsList.rows.empty() ? nullptr : &partsList);
@@ -1036,13 +982,19 @@ enum class NoLine { None, NotShown, EndOn, NotStraight };
 std::optional<std::pair<math::Vec2, math::Vec2>> lineOfEdge(const model::DrawingView& view,
                                                             const std::string& named, NoLine& why) {
     std::vector<math::Vec2> points;
+    bool bends = false;
     for (const model::ProjectedEdge& e : view.edges) {
         if (model::withoutPiece(model::logicalEdge(e.sourceEdge.tag())) != named) continue;
+        bends = bends || e.curve != nullptr;
         points.push_back(e.a);
         points.push_back(e.b);
     }
     if (points.empty()) {
         why = NoLine::NotShown;
+        return std::nullopt;
+    }
+    if (bends) {
+        why = NoLine::NotStraight;
         return std::nullopt;
     }
     const auto farthestFrom = [&points](const math::Vec2& from) {
@@ -1133,14 +1085,14 @@ const model::Drawing* DrawingWorkbench::drawnViews(const doc::Document* document
     return sheet != nullptr ? &sheet->drawing : nullptr;
 }
 
-const topo::Solid* DrawingWorkbench::solidOf(doc::Document& document, std::string* error) {
+const model::DrawnBodies* DrawingWorkbench::bodiesOn(doc::Document& document, std::string* error) {
     Sheet* sheet = sheetOf(&document);
     if (sheet == nullptr) {
         refused(kNotASheet, error);
         return nullptr;
     }
     const auto source = sourceFor(*sheet, error);
-    return source ? source->solid.get() : nullptr;
+    return source ? &source->bodies : nullptr;
 }
 
 const std::vector<io::HoleNote>* DrawingWorkbench::holesOf(doc::Document& document,
@@ -1305,9 +1257,8 @@ bool DrawingWorkbench::addEdgeDimension(doc::Document& document, std::size_t vie
     std::string why;
     const auto source = sourceFor(*sheet, &why);
     if (!source) return refused(m_host, tr("%1: %2").arg(verb, QString::fromStdString(why)), error);
-    const topo::Solid* solid = source->solid.get();
     if (std::any_of(dimensions.begin(), dimensions.end(), [&](const auto& d) {
-            return io::DrawingDocumentIO::sameEdge(*solid, d.edge, tag);
+            return io::DrawingDocumentIO::sameEdge(source->bodies, d.edge, tag);
         })) {
         return refused(
             m_host,
@@ -1315,43 +1266,31 @@ bool DrawingWorkbench::addEdgeDimension(doc::Document& document, std::size_t vie
             error);
     }
 
-    const topo::Edge* named = nullptr;
-    for (const topo::Edge& e : solid->edges()) {
-        if (model::logicalEdge(e.topoId.tag()) == tag) {
-            named = &e;
-            break;
-        }
-    }
-    if (named == nullptr) return refused("the part has no edge named \"" + edge + "\"", error);
+    using Size = io::DrawingDocumentIO::EdgeSize;
+    const Size measured =
+        io::DrawingDocumentIO::sizeOf(sheet->drawing.views[view], source->bodies, tag);
     io::DrawingDimensionSpec dimension{tag, io::DrawingDimensionSpec::Kind::Length};
-    double measured = 0.0;
-    if (model::DrawingDimensioner::measureRadius(*solid, named->topoId, measured)) {
-        // A whole circle, or an arc: a curve is one edge of many chords by
-        // one name. It is whole when its chords close, every end shared.
-        std::map<const topo::Vertex*, int> ends;
-        for (const topo::Edge& e : solid->edges()) {
-            if (model::logicalEdge(e.topoId.tag()) != tag || e.halfEdge == nullptr ||
-                e.halfEdge->twin == nullptr) {
-                continue;
-            }
-            ++ends[e.halfEdge->origin];
-            ++ends[e.halfEdge->twin->origin];
-        }
-        const bool closed =
-            !ends.empty() && std::all_of(ends.begin(), ends.end(),
-                                         [](const auto& end) { return end.second % 2 == 0; });
-        dimension.kind = closed ? io::DrawingDimensionSpec::Kind::Diameter
-                                : io::DrawingDimensionSpec::Kind::Radius;
-    } else if (!model::DrawingDimensioner::isStraight(*solid, tag)) {
-        // Neither a circle nor straight (an ellipse, a lofted edge): no one
-        // number says how large it is.
-        return refused(
-            m_host,
-            tr("%1: that edge is curved, but not a circle or arc; its size is not stated")
-                .arg(verb),
-            error);
-    } else if (!model::DrawingDimensioner::measureEdge(*solid, named->topoId, measured) ||
-               measured < 1e-9) {
+    switch (measured.kind) {
+        case Size::Kind::None:
+            return refused("the part has no edge named \"" + edge + "\"", error);
+        case Size::Kind::Curve:
+            // Neither a circle nor straight (an ellipse, a lofted edge): no one number says how
+            // large it is.
+            return refused(
+                m_host,
+                tr("%1: that edge is curved, but not a circle or arc; its size is not stated")
+                    .arg(verb),
+                error);
+        case Size::Kind::Circle:
+            dimension.kind = io::DrawingDimensionSpec::Kind::Diameter;
+            break;
+        case Size::Kind::Arc:
+            dimension.kind = io::DrawingDimensionSpec::Kind::Radius;
+            break;
+        case Size::Kind::Straight:
+            break;
+    }
+    if (measured.size < 1e-9) {
         return refused(m_host, tr("%1: that edge has no length to state").arg(verb), error);
     }
     dimensions.push_back(std::move(dimension));
@@ -1382,7 +1321,7 @@ bool DrawingWorkbench::removeEdgeDimensions(doc::Document& document, std::size_t
         source ? io::DrawingDocumentIO::holeOfEdge(source->holes, named) : nullptr;
     // One kept by another name of the same edge too.
     const auto sameEdge = [&](const std::string& given) {
-        return source && io::DrawingDocumentIO::sameEdge(*source->solid, given, tag);
+        return source && io::DrawingDocumentIO::sameEdge(source->bodies, given, tag);
     };
     const auto ofThatEdge = [&](const std::string& given) {
         const std::string other = model::withoutPiece(model::logicalEdge(given));
@@ -1732,16 +1671,13 @@ bool DrawingWorkbench::layOutAgain(Sheet& sheet, double scale, bool* fits, std::
     }
     const auto source = sourceFor(sheet, error);
     if (!source) return false;
-    const topo::Solid* solid = source->solid.get();
     spec.scale = scale;
     spec.version = 3;
     const model::TitleBlock room = roomFor(sheet);
 
-    // Laid out as before, by the faceted part, an exact part's too: the scale chosen and the
-    // views' places are master's, and the views are drawn from the exact faces at that scale.
     double chosen = 1.0;
     const model::Drawing layout = model::DrawingGenerator::sheetLayout(
-        source->faceted ? *source->faceted : *solid, spec.sheet, room, spec.gap, &chosen, scale);
+        source->bodies, spec.sheet, room, spec.gap, &chosen, scale);
     // The standard views the sheet still has, laid out anew, each keeping
     // its switches and dimensions; one removed stays removed.
     const std::vector<io::DrawingViewSpec> before = spec.views;
@@ -1792,7 +1728,7 @@ bool DrawingWorkbench::layOutAgain(Sheet& sheet, double scale, bool* fits, std::
     spec.views = std::move(views);
 
     // Placed again, one after another, where there is room.
-    const model::Drawing built = io::DrawingDocumentIO::build(*solid, spec);
+    const model::Drawing built = io::DrawingDocumentIO::build(source->bodies, spec);
     model::Drawing placed;
     placed.views.assign(built.views.begin(),
                         built.views.begin() + static_cast<std::ptrdiff_t>(standard));
@@ -1919,8 +1855,12 @@ bool DrawingWorkbench::addSectionView(doc::Document& document, std::size_t view,
         return refused(m_host, tr("%1: %2").arg(verb, QString::fromStdString(why)), error);
     }
     model::DrawingView section =
-        model::SectionGenerator::sectionView(*source->solid, point, sight * -1.0, 3.0 / from.scale);
-    if (section.sectionLoops.empty()) {
+        model::DrawingGenerator::sectionView(source->bodies, point, sight * -1.0, 3.0 / from.scale);
+    if (!section.problem.empty()) {
+        return refused(m_host, tr("%1: %2").arg(verb, QString::fromStdString(section.problem)),
+                       error);
+    }
+    if (section.sectionHatch.empty()) {
         return refused(m_host, tr("%1: the cut misses the part").arg(verb), error);
     }
     io::DrawingViewSpec spec;
@@ -2017,7 +1957,7 @@ bool DrawingWorkbench::addDetailView(doc::Document& document, std::size_t view,
     // The circle in the view's own space (model millimetres).
     const math::Vec2 at{(centre.x - from.placement.x) / from.scale + from.boundsMin.x,
                         (centre.y - from.placement.y) / from.scale + from.boundsMin.y};
-    model::DrawingView detail = model::DrawingGenerator::detailView(from, at, radius, 1.0);
+    model::DrawingView detail = model::DrawingGenerator::detailView(from, at, radius);
     if (detail.edges.empty()) {
         return refused(m_host, tr("%1: the circle holds nothing of the view").arg(verb), error);
     }
@@ -2094,7 +2034,7 @@ bool DrawingWorkbench::addAuxiliaryView(doc::Document& document, std::size_t vie
     if (!source) {
         return refused(m_host, tr("%1: %2").arg(verb, QString::fromStdString(why)), error);
     }
-    model::DrawingView auxiliary = model::DrawingGenerator::makeView(*source->solid, *camera);
+    model::DrawingView auxiliary = model::DrawingGenerator::makeView(source->bodies, *camera);
     io::DrawingViewSpec spec;
     spec.kind = from.kind;
     spec.role = model::ViewRole::Auxiliary;
@@ -2478,19 +2418,16 @@ std::optional<DrawingWorkbench::PickedEdge> DrawingWorkbench::edgeAt(const Sheet
     const auto& views = sheet.drawing.views;
     for (std::size_t i = 0; i < views.size(); ++i) {
         const model::DrawingView& view = views[i];
+        if (!(view.scale > 0.0)) continue;
+        const math::Vec2 inView = (at - view.placement) * (1.0 / view.scale) + view.boundsMin;
         for (const model::ProjectedEdge& e : view.edges) {
             // Only what is drawn, and only an edge with a name to keep.
+            if (e.covered) continue;
             const bool visible = e.visibility == model::ProjectedEdge::Visibility::Visible;
             if (!visible && !view.showHidden) continue;
             if (e.kind == model::ProjectedEdge::Kind::Tangent && !view.showTangentEdges) continue;
             if (e.sourceEdge.tag().empty()) continue;
-            const math::Vec2 a = view.toSheet(e.a);
-            const math::Vec2 b = view.toSheet(e.b);
-            const math::Vec2 ab = b - a;
-            const double length2 = ab.dot(ab);
-            const double t =
-                length2 > 1e-18 ? std::clamp((at - a).dot(ab) / length2, 0.0, 1.0) : 0.0;
-            const double d = distance(at, a + ab * t);
+            const double d = e.distanceTo(inView) * view.scale;
             if (d <= nearest) {
                 nearest = d;
                 best = PickedEdge{static_cast<int>(i), e.sourceEdge};

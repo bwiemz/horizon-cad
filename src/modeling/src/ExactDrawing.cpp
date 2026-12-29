@@ -68,6 +68,7 @@ ProjectedEdge lineOf(const ViewLine& seen) {
     line.kind = seen.kind;
     line.body = seen.body;
     line.covered = seen.covered;
+    line.span = seen.span;
     return line;
 }
 

@@ -1297,7 +1297,7 @@ TEST(WorkbenchesTest, SectionsAndDetailsAreAddedByValue) {
     EXPECT_EQ(section.role, hz::model::ViewRole::Section);
     EXPECT_EQ(section.source, static_cast<int>(front));
     EXPECT_EQ(section.label, "A");
-    EXPECT_FALSE(section.sectionLoops.empty()) << "the cut faces, hatched";
+    EXPECT_FALSE(section.sectionHatch.empty()) << "the cut faces, hatched";
     EXPECT_EQ(sheet.undoStack().undoCount(), 1u);
     const hz::model::ViewProjection cutA = workbench.specOf(&sheet)->views[4].projection;
     expectNear(cutA.origin, middleOnPart + right * -1.5, "a vertical cut, 1.5 mm to the left");

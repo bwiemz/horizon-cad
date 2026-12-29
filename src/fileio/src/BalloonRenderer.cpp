@@ -13,22 +13,10 @@ namespace hz::io {
 
 std::vector<std::shared_ptr<draft::DraftEntity>> BalloonRenderer::render(
     const model::DrawingView& view, const model::DrawingBalloon& balloon) {
-    // Find the projected edge for this balloon's model feature in the view.
-    const model::ProjectedEdge* edge = nullptr;
-    for (const model::ProjectedEdge& e : view.edges) {
-        if (e.sourceEdge == balloon.feature) {
-            edge = &e;
-            break;
-        }
-    }
+    // The leader points at the middle of the edge the view shows of its feature.
+    const model::ProjectedEdge* edge = view.lineOf(balloon.feature);
     if (edge == nullptr) return {};
-
-    // Map view-space coordinates onto the sheet (same mapping DrawingExport uses).
-    const auto toSheet = [&view](const math::Vec2& p) { return view.toSheet(p); };
-    const math::Vec2 a = toSheet(edge->a);
-    const math::Vec2 b = toSheet(edge->b);
-    const math::Vec2 tip((a.x + b.x) * 0.5,
-                         (a.y + b.y) * 0.5);  // leader points at the edge midpoint
+    const math::Vec2 tip = view.toSheet(edge->at(0.5));
 
     const math::Vec2 circleCenter(tip.x + balloon.offset.x, tip.y + balloon.offset.y);
 

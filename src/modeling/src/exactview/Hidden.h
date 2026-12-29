@@ -27,6 +27,7 @@ struct ViewLine {
     bool visible = true;
     /// Whether another line of the view, drawn wherever this one is, lies over all of it.
     bool covered = false;
+    double span = 0.0;  ///< ProjectedEdge::span
 };
 
 /// The lines of a view.

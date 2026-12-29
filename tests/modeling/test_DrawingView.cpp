@@ -7,18 +7,22 @@
 #include <string>
 #include <vector>
 
+#include "ExactShapes.h"
+#include "horizon/geometry/Frame.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/DrawingDimension.h"
 #include "horizon/modeling/DrawingProjection.h"
 #include "horizon/modeling/DrawingView.h"
-#include "horizon/modeling/FilletOp.h"
+#include "horizon/modeling/ExactBlend.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
+using hz::boolean_cases::named;
 using hz::math::Vec2;
 using hz::math::Vec3;
 using hz::model::Drawing;
@@ -52,6 +56,37 @@ TEST(DrawingViewTest, MakeViewComputesBounds) {
     // Front view (look -Y) shows the XZ face: width = X extent, height = Z extent.
     EXPECT_NEAR(v.width(), 4.0, 1e-6);
     EXPECT_NEAR(v.height(), 2.0, 1e-6);
+}
+
+// A view asked for again is the one made before, its curves the same objects: a sheet is drawn anew
+// at every edit. One of another camera, or a section hatched otherwise, is not.
+TEST(DrawingViewTest, AViewOfTheSameBodiesIsMadeOnce) {
+    const auto pin = hz::model::exact::makeCylinder({}, 5.0, 20.0);
+    ASSERT_NE(pin, nullptr);
+    const hz::model::DrawnBodies bodies(*pin);
+    const auto curvesOf = [](const DrawingView& view) {
+        std::vector<const void*> curves;
+        for (const auto& e : view.edges) {
+            if (e.curve) curves.push_back(e.curve.get());
+        }
+        return curves;
+    };
+    const DrawingView first = DrawingGenerator::makeView(bodies, StandardView::Top);
+    ASSERT_FALSE(curvesOf(first).empty());
+    EXPECT_EQ(curvesOf(DrawingGenerator::makeView(bodies, StandardView::Top)), curvesOf(first));
+    const hz::model::DrawnBodies copied = bodies;
+    EXPECT_EQ(curvesOf(DrawingGenerator::makeView(copied, StandardView::Top)), curvesOf(first));
+    EXPECT_NE(curvesOf(DrawingGenerator::makeView(*pin, StandardView::Top)), curvesOf(first));
+
+    const auto cut = [&bodies](double spacing) {
+        return DrawingGenerator::sectionView(bodies, {0.0, 0.0, 10.0}, {0.0, 0.0, 1.0}, spacing);
+    };
+    const DrawingView section = cut(1.0);
+    ASSERT_FALSE(curvesOf(section).empty());
+    EXPECT_EQ(curvesOf(cut(1.0)), curvesOf(section));
+    const DrawingView finer = cut(0.5);
+    EXPECT_NE(curvesOf(finer), curvesOf(section));
+    EXPECT_GT(finer.sectionHatch.size(), section.sectionHatch.size());
 }
 
 TEST(DrawingViewTest, StandardViewsProducesFourNonEmptyViews) {
@@ -186,7 +221,7 @@ TEST(DrawingViewTest, AnAuxiliaryViewOfAnInclinedEdgeLooksSquareToIt) {
                      .has_value());
 }
 
-TEST(DrawingViewTest, DetailViewCropsToCircleAndEnlarges) {
+TEST(DrawingViewTest, DetailViewCropsToCircle) {
     auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
     DrawingView front = DrawingGenerator::makeView(*box, StandardView::Front);
     ASSERT_FALSE(front.edges.empty());
@@ -194,27 +229,64 @@ TEST(DrawingViewTest, DetailViewCropsToCircleAndEnlarges) {
     // Detail around a corner of the front view.
     const Vec2 corner = front.boundsMin;
     const double radius = 1.0;
-    const double scale = 3.0;
-    DrawingView detail = DrawingGenerator::detailView(front, corner, radius, scale);
+    DrawingView detail = DrawingGenerator::detailView(front, corner, radius);
 
     ASSERT_FALSE(detail.edges.empty());  // the corner has geometry within the circle
-    // Cropped geometry lies within `radius` of the corner, then is enlarged
-    // `scale`x about it — so every kept point is within radius*scale of the
-    // corner.
-    const double maxDist = radius * scale + 1e-6;
+    // The two edges of the near corner, and the two of the far one under them.
+    ASSERT_EQ(detail.edges.size(), 4u);
     for (const auto& e : detail.edges) {
-        for (const Vec2& p : {e.a, e.b}) {
-            const double dx = p.x - corner.x;
-            const double dy = p.y - corner.y;
-            EXPECT_LE(std::sqrt(dx * dx + dy * dy), maxDist);
+        EXPECT_NEAR(e.length(), radius, 1e-12) << "from the corner to the circle";
+        for (const Vec2& p : {e.a, e.b}) EXPECT_LE((p - corner).length(), radius + 1e-12);
+    }
+}
+
+// A curve that leaves the circle ends on it, and is the same curve; what it is and whether it is
+// seen are kept.
+TEST(DrawingViewTest, ADetailCutsCurvesWhereTheyCrossItsCircle) {
+    const auto cyl = named(hz::model::exact::makeCylinder({}, 10.0, 5.0));
+    const DrawingView top = DrawingGenerator::makeView(*cyl, StandardView::Top);
+    // Round where the rim's own circle starts and ends, and elsewhere.
+    for (const Vec2& centre : {Vec2(10, 0), Vec2(0, 10), Vec2(-6, -8)}) {
+        const DrawingView detail = DrawingGenerator::detailView(top, centre, 4.0);
+        ASSERT_EQ(detail.edges.size(), top.edges.size()) << "each rim in one piece";
+        for (const auto& e : detail.edges) {
+            const auto round = e.round();
+            ASSERT_TRUE(round);
+            EXPECT_FALSE(round->whole);
+            EXPECT_NEAR(round->radius, 10.0, 1e-12);
+            EXPECT_NEAR((e.a - centre).length(), 4.0, 1e-9);
+            EXPECT_NEAR((e.b - centre).length(), 4.0, 1e-9);
+            EXPECT_NEAR(e.length(), 10.0 * 4.0 * std::asin(4.0 / 20.0), 1e-9);
+        }
+        EXPECT_NEAR(detail.boundsMin.x, centre.x == 10 ? 9.2 : detail.boundsMin.x, 1e-9);
+    }
+    const DrawingView all = DrawingGenerator::detailView(top, {0, 0}, 12.0);
+    ASSERT_EQ(all.edges.size(), top.edges.size());
+    for (const auto& e : all.edges) EXPECT_TRUE(e.round() && e.round()->whole);
+
+    // Ellipses, from an angle, and splines.
+    const DrawingView iso = DrawingGenerator::makeView(*cyl, StandardView::Isometric);
+    const Vec2 near = iso.boundsMin + (iso.boundsMax - iso.boundsMin) * 0.25;
+    const DrawingView part = DrawingGenerator::detailView(iso, near, 5.0);
+    ASSERT_FALSE(part.edges.empty());
+    double inside = 0.0;
+    for (const auto& e : iso.edges) {
+        constexpr int kSteps = 20000;
+        for (int i = 0; i < kSteps; ++i) {
+            const Vec2 from = e.at(static_cast<double>(i) / kSteps);
+            const Vec2 to = e.at(static_cast<double>(i + 1) / kSteps);
+            if (((from + to) * 0.5 - near).length() < 5.0) inside += (to - from).length();
         }
     }
+    double drawn = 0.0;
+    for (const auto& e : part.edges) drawn += e.length();
+    EXPECT_NEAR(drawn, inside, 0.02);
 }
 
 TEST(DrawingViewTest, DetailViewEmptyWhenCircleMissesGeometry) {
     auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
     DrawingView front = DrawingGenerator::makeView(*box, StandardView::Front);
-    DrawingView detail = DrawingGenerator::detailView(front, Vec2(1000.0, 1000.0), 1.0, 2.0);
+    DrawingView detail = DrawingGenerator::detailView(front, Vec2(1000.0, 1000.0), 1.0);
     EXPECT_TRUE(detail.edges.empty());
 }
 
@@ -383,7 +455,7 @@ std::vector<double> centreLineLengths(const DrawingView& view) {
 // A cylinder seen end-on has a cross on its centre, its arms to the
 // outline; seen side-on, its axis end to end; at an angle, none.
 TEST(DrawingViewTest, ACylinderHasCentreLines) {
-    auto cyl = PrimitiveFactory::makeCylinder(10.0, 30.0, 32);  // about Z, from z = 0
+    const auto cyl = named(hz::model::exact::makeCylinder({}, 10.0, 30.0));  // from z = 0
     const DrawingView top = DrawingGenerator::makeView(*cyl, StandardView::Top);
     ASSERT_EQ(top.centreLines.size(), 2u) << "a cross";
     for (const double length : centreLineLengths(top)) EXPECT_NEAR(length, 20.0, 1e-9);
@@ -401,35 +473,61 @@ TEST(DrawingViewTest, ACylinderHasCentreLines) {
     EXPECT_TRUE(iso.centreLines.empty()) << "seen at an angle: an ellipse, not marked";
 
     // A detail keeps what of them is inside its circle.
-    const DrawingView detail = DrawingGenerator::detailView(top, centre, 4.0, 1.0);
+    const DrawingView detail = DrawingGenerator::detailView(top, centre, 4.0);
     ASSERT_EQ(detail.centreLines.size(), 2u);
     for (const double length : centreLineLengths(detail)) EXPECT_NEAR(length, 8.0, 1e-9);
 }
 
 // A hole through a block is marked; the block's straight faces are not.
 TEST(DrawingViewTest, AHoleThroughABlockHasACentreMark) {
-    auto block = PrimitiveFactory::makeBox(40.0, 40.0, 10.0);
-    auto pin = PrimitiveFactory::makeCylinder(5.0, 30.0, 32);
-    pin = hz::model::Pattern::transformed(*pin, hz::math::Mat4::translation(Vec3(20, 20, -10)));
-    auto holed = hz::model::BooleanOp::execute(*block, *pin, hz::model::BooleanType::Subtract);
-    ASSERT_NE(holed, nullptr);
-    const DrawingView top = DrawingGenerator::makeView(*holed, StandardView::Top);
+    const auto block = named(hz::model::exact::makeBlock({0, 0, 0}, {40, 40, 10}));
+    const auto drill = named(hz::model::exact::makeCylinder(
+        hz::geo::Frame::fromAxis({20, 20, -10}, {0, 0, 1}), 5.0, 30.0));
+    const auto holed = hz::model::exact::combine(*block, *drill, hz::model::BooleanType::Subtract);
+    ASSERT_EQ(holed.bodies.size(), 1u) << holed.reason;
+    const DrawingView top = DrawingGenerator::makeView(*holed.bodies[0], StandardView::Top);
     ASSERT_EQ(top.centreLines.size(), 2u);
     for (const double length : centreLineLengths(top)) EXPECT_NEAR(length, 10.0, 1e-9);
-    const DrawingView front = DrawingGenerator::makeView(*holed, StandardView::Front);
+    const DrawingView front = DrawingGenerator::makeView(*holed.bodies[0], StandardView::Front);
     ASSERT_EQ(front.centreLines.size(), 1u);
-    // Its axis is fitted to the hole's facets: good to 1e-5, not exact.
-    EXPECT_NEAR(centreLineLengths(front)[0], 10.0, 1e-4) << "through the block, not past it";
+    EXPECT_NEAR(centreLineLengths(front)[0], 10.0, 1e-9) << "through the block, not past it";
+}
+
+// Bores about one axis share a mark, the largest's; two that are apart have one each, and so has
+// each part of an assembly.
+TEST(DrawingViewTest, ACounterboreHasOneMark) {
+    const auto drilled = [](const Vec3& at) {
+        auto part = named(hz::model::exact::makeBlock(at, at + Vec3(40, 40, 20)));
+        for (const auto& [radius, from] : {std::pair(4.0, -5.0), std::pair(9.0, 12.0)}) {
+            const auto tool = named(hz::model::exact::makeCylinder(
+                hz::geo::Frame::fromAxis(at + Vec3(20, 20, from), {0, 0, 1}), radius, 30.0));
+            auto cut = hz::model::exact::combine(*part, *tool, hz::model::BooleanType::Subtract);
+            EXPECT_EQ(cut.bodies.size(), 1u) << cut.reason;
+            if (!cut.bodies.empty()) part = std::move(cut.bodies[0]);
+        }
+        return part;
+    };
+    const auto one = drilled({0, 0, 0});
+    const auto two = drilled({100, 0, 0});
+    const DrawingView top = DrawingGenerator::makeView(*one, StandardView::Top);
+    ASSERT_EQ(top.centreLines.size(), 2u);
+    for (const double length : centreLineLengths(top)) EXPECT_NEAR(length, 18.0, 1e-9);
+    const DrawingView front = DrawingGenerator::makeView(*one, StandardView::Front);
+    ASSERT_EQ(front.centreLines.size(), 1u);
+    EXPECT_NEAR(centreLineLengths(front)[0], 20.0, 1e-9) << "both bores' depth";
+    const DrawingView both = DrawingGenerator::makeView(
+        std::vector<const hz::topo::Solid*>{one.get(), two.get()}, StandardView::Front);
+    EXPECT_EQ(both.centreLines.size(), 2u);
 }
 
 // A fillet goes a quarter of the way round: not a hole, and not marked, in
 // any view.
 TEST(DrawingViewTest, AFilletHasNoCentreLines) {
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
-    auto rounded = hz::model::FilletOp::execute(*box, {box->edges().front().topoId}, 2.0, "f");
-    ASSERT_NE(rounded.solid, nullptr) << rounded.errorMessage;
+    const auto box = named(hz::model::exact::makeBlock({0, 0, 0}, {10, 10, 10}));
+    const auto rounded = hz::model::exact::fillet(*box, {{box->edges().front().topoId, 2.0}}, "f");
+    ASSERT_EQ(rounded.bodies.size(), 1u) << rounded.reason;
     for (const StandardView v : {StandardView::Front, StandardView::Top, StandardView::Right}) {
-        EXPECT_TRUE(DrawingGenerator::makeView(*rounded.solid, v).centreLines.empty());
+        EXPECT_TRUE(DrawingGenerator::makeView(*rounded.bodies[0], v).centreLines.empty());
     }
 }
 
@@ -471,7 +569,7 @@ TEST(DrawingViewTest, ABalloonPointsAtItsComponentFromOutsideTheView) {
         }
     }
     ASSERT_NE(first, nullptr);
-    const Vec2 tip = front.toSheet((first->a + first->b) * 0.5);
+    const Vec2 tip = front.toSheet(first->at(0.5));
     const Vec2 circle = tip + balloon->offset;
     const bool outside = circle.x + balloon->radius < front.placement.x ||
                          circle.x - balloon->radius > front.placement.x + front.sheetWidth() ||

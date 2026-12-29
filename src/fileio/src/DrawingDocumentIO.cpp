@@ -2,35 +2,47 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <limits>
 #include <locale>
+#include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "SheetLines.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/fileio/AtomicFile.h"
 #include "horizon/fileio/Migration.h"
 #include "horizon/fileio/NativeFormat.h"
+#include "horizon/geometry/curves/Curve3.h"
+#include "horizon/math/BoundingBox.h"
+#include "horizon/math/Constants.h"
+#include "horizon/modeling/DrawingDimension.h"
+#include "horizon/modeling/DrawingProjection.h"
+#include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/FacetResolution.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/SectionView.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
+#include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::io {
@@ -163,15 +175,26 @@ bool usableScale(double s) {
     return std::isfinite(s) && s > 1e-6 && s < 1e6;
 }
 
-/// Name the edges of @p copy, a sheet's copy of the exact part @p exact (DrawingDocumentIO::
-/// cutForSheet; Ruling 31): a chord of an exact edge keeps the name model::facetExact gave it, its
-/// exact edge's, as the faceted part's do, so that a curve's chords share its logical name; any
-/// other line between two faces is named after them (model::nameEdgesLogically); and every other
-/// line inside a face is `<face>/line:<n>/of:<m>/at:<step>`, in storage order, of the face's
-/// @p m such lines (Ruling 36), @p step the copy's tolerance step (Ruling 34): a name the faceted
-/// part's lines (`<face>/seam:<n>`), a copy at another step and a face cut into another number of
-/// lines (a cylinder of another radius) never have. A dimension or callout on one of those is then
-/// lost, and said to be, rather than bound by its number to a line somewhere else.
+// --- The lines of sheets from before the exact views ---------------------------------------------
+//
+// A sheet of an exact part was drawn from a copy of it cut into facets, as finely as its scale
+// asked for, and a dimension on a round face's outline was kept by the number of a line between two
+// of them. Such a copy is made again only to see where that line lay.
+
+/// The most a chord of such a copy sagged on paper, in millimetres.
+constexpr double kChordOnPaper = 0.01;
+/// The most facets one curved face of it was cut into.
+constexpr std::size_t kMostFacetsPerFace = 4 * 400 * 400;
+/// The step of the largest scale a sheet can be drawn at (usableScale).
+constexpr int kLastStep = 80;
+
+/// Name the edges of @p copy, the copy of the exact part @p exact cut at @p step: a chord of an
+/// exact edge keeps the name model::facetExact gave it, its exact edge's, as the faceted part's do,
+/// so that a curve's chords share its logical name; any other line between two faces is named after
+/// them (model::nameEdgesLogically); and every other line inside a face is
+/// `<face>/line:<n>/of:<m>/at:<step>`, in storage order, of the face's
+/// @p m such lines: a name that a copy at another step and a face cut into another number of lines
+/// (a cylinder of another radius) never have.
 void nameForSheet(topo::Solid& copy, const topo::Solid& exact, int step) {
     std::unordered_set<std::string> exactNames;
     for (const topo::Edge& e : exact.edges()) {
@@ -216,6 +239,82 @@ void nameForSheet(topo::Solid& copy, const topo::Solid& exact, int step) {
                                              "/of:" + std::to_string(lines.at(face)) +
                                              "/at:" + std::to_string(step));
     }
+}
+
+/// The copy of @p exact that sheets were drawn from at tolerance step @p step, a quarter octave of
+/// their largest scale: cut 32 to a turn, and so finely that no chord sags more than kChordOnPaper
+/// / 2^(step / 4), but no finer than the part's resolution. Null where it cannot be cut.
+std::unique_ptr<topo::Solid> formerCopy(const topo::Solid& exact, int step) {
+    model::FacetResolution resolution;
+    resolution.segmentsPerTurn = 32;
+    resolution.chordTolerance =
+        std::max(kChordOnPaper * std::exp2(-static_cast<double>(step) / 4.0),
+                 topo::exactTolerance(exact).linear);
+    resolution.mostFacetsPerFace = kMostFacetsPerFace;
+    try {
+        model::FacetedSolid cut = model::facetExact(exact, resolution);
+        if (cut.solid) nameForSheet(*cut.solid, exact, step);
+        return std::move(cut.solid);
+    } catch (const std::exception&) {
+        return nullptr;
+    }
+}
+
+/// Where the number of a line inside a face starts in @p edge, `<face>/line:...` or
+/// `<face>/seam:<n>`; npos where it is no such name.
+std::size_t lineNumberIn(const std::string& edge) {
+    for (const char* number : {"/line:", "/seam:"}) {
+        const std::size_t at = edge.find(number);
+        if (at != std::string::npos && at != 0) return at;
+    }
+    return std::string::npos;
+}
+
+/// Whether @p edge names a line inside a face by its number.
+bool isNumbered(const std::string& edge) {
+    return lineNumberIn(edge) != std::string::npos;
+}
+
+/// The tolerance step in `<face>/line:<n>/of:<m>/at:<step>`; none where it has none that a sheet
+/// was cut at.
+std::optional<int> stepIn(const std::string& edge) {
+    const std::size_t at = edge.rfind("/at:");
+    if (at == std::string::npos || edge.find("/line:") == std::string::npos) return std::nullopt;
+    const char* from = edge.data() + at + 4;
+    const char* end = edge.data() + edge.size();
+    int step = 0;
+    const auto [last, problem] = std::from_chars(from, end, step);
+    if (problem != std::errc() || last != end) return std::nullopt;
+    if (step < -kLastStep || step > kLastStep) return std::nullopt;
+    return step;
+}
+
+/// Where the edge of @p solid named @p edge lies, a line inside a face.
+std::optional<DrawingDocumentIO::FormerLine> lineIn(const topo::Solid& solid,
+                                                    const std::string& edge) {
+    const auto found =
+        std::find_if(solid.edges().begin(), solid.edges().end(), [&](const topo::Edge& e) {
+            return e.alive && e.topoId.tag() == edge && e.halfEdge != nullptr &&
+                   e.halfEdge->twin != nullptr;
+        });
+    if (found == solid.edges().end()) return std::nullopt;
+    // A facet or two off the outline is still it.
+    constexpr double kReach = 0.02;
+    const std::string face = edge.substr(0, lineNumberIn(edge));
+    math::BoundingBox box;
+    for (const topo::Face& f : solid.faces()) {
+        if (!f.alive || model::logicalFace(f.topoId.tag()) != face) continue;
+        for (const topo::Vertex* corner : topo::faceVertices(&f)) box.expand(corner->point);
+    }
+    DrawingDocumentIO::FormerLine line;
+    line.from = found->halfEdge->origin->point;
+    line.to = found->halfEdge->twin->origin->point;
+    line.middle = found->exactCurve != nullptr
+                      ? found->exactCurve->evaluate(0.5 * (found->curveStart + found->curveEnd))
+                      : (line.from + line.to) * 0.5;
+    line.length = (line.to - line.from).length();
+    line.reach = box.isValid() ? kReach * box.diagonal() : 0.0;
+    return line;
 }
 
 }  // namespace
@@ -781,27 +880,17 @@ bool DrawingDocumentIO::load(const std::string& path, DrawingDocumentSpec& outSp
     readFormerNames(spec, [&partDoc](const doc::StoredReference& edge) {
         return doc::readFormerName(partDoc, edge);
     });
-    outSpec = spec;
     const std::vector<HoleNote> holes = holesOf(partDoc);
-    // An exact part is drawn from its exact faces, cut for the sheet's largest scale (stage 3); a
-    // sheet of it laid out anew at the scale its faceted part chooses, as before. Any other part
-    // is drawn from its faceted solid.
-    const topo::Solid* solid = partDoc.solid();
-    std::unique_ptr<topo::Solid> cut;
-    DrawingDocumentSpec drawn = spec;
-    if (const topo::Solid* exact = partDoc.exactSolid()) {
-        const double scale = sheetScale(spec, *solid, spec.titleBlock);
-        std::string why;
-        cut = cutForSheet(*exact, scale, &why);
-        if (!cut) return fail("its part \"" + spec.partPath + "\" could not be drawn: " + why);
-        solid = cut.get();
-        if (drawn.views.empty()) drawn.scale = scale;
-    }
+    const model::DrawnBodies bodies(partDoc.exactSolid() != nullptr ? *partDoc.exactSolid()
+                                                                    : *partDoc.solid());
+    readFormerLines(spec, bodies, formerLinesOf(partDoc.exactSolid(), partDoc.solid()));
+    outSpec = spec;
     // A version 1 file: the four standard views, spaced by its gap, at 1:1.
     std::vector<std::string> lost;
     std::vector<std::string> reasons;
-    outDrawing = spec.version >= 2 ? build(*solid, drawn, &lost, &holes, &reasons)
-                                   : model::DrawingGenerator::standardViews(*solid, spec.gap);
+    outDrawing = spec.version >= 2 ? build(bodies, spec, &lost, &holes, &reasons)
+                                   : model::DrawingGenerator::standardViews(bodies, spec.gap);
+    if (spec.version < 2) addProblems(outDrawing, lost, &reasons);
     // What it finds no edge for is said, not drawn (stage 3), with why; the spec keeps it.
     outSpec.notDrawn = notDrawnOf(lost, reasons);
     return true;
@@ -818,14 +907,127 @@ std::vector<const topo::Edge*> DrawingDocumentIO::edgesOf(const topo::Solid& sol
     return found;
 }
 
-bool DrawingDocumentIO::sameEdge(const topo::Solid& solid, const std::string& kept,
+bool DrawingDocumentIO::sameEdge(const model::DrawnBodies& bodies, const std::string& kept,
                                  const std::string& edge) {
     const std::string named = model::logicalEdge(edge);
     if (model::logicalEdge(kept) == named) return true;
-    const std::vector<const topo::Edge*> edges = edgesOf(solid, kept);
-    return std::any_of(edges.begin(), edges.end(), [&named](const topo::Edge* e) {
-        return model::logicalEdge(e->topoId.tag()) == named;
+    return std::any_of(
+        bodies.solids().begin(), bodies.solids().end(), [&](const topo::Solid* solid) {
+            const std::vector<const topo::Edge*> edges = edgesOf(*solid, kept);
+            return std::any_of(edges.begin(), edges.end(), [&named](const topo::Edge* e) {
+                return model::logicalEdge(e->topoId.tag()) == named;
+            });
+        });
+}
+
+DrawingDocumentIO::FormerLineReader DrawingDocumentIO::formerLinesOf(const topo::Solid* exact,
+                                                                     const topo::Solid* faceted) {
+    // The copies made, by their step: a few, however many a file asks for.
+    constexpr std::size_t kMostCopies = 4;
+    auto copies = std::make_shared<std::map<int, std::unique_ptr<topo::Solid>>>();
+    return [exact, faceted, copies](const std::string& edge) -> std::optional<FormerLine> {
+        if (!isNumbered(edge)) return std::nullopt;
+        if (const std::optional<int> step = stepIn(edge)) {
+            if (exact == nullptr) return std::nullopt;
+            auto copy = copies->find(*step);
+            if (copy == copies->end()) {
+                if (copies->size() >= kMostCopies) return std::nullopt;
+                copy = copies->emplace(*step, formerCopy(*exact, *step)).first;
+            }
+            return copy->second ? lineIn(*copy->second, edge) : std::nullopt;
+        }
+        for (const topo::Solid* solid : {exact, faceted}) {
+            if (solid == nullptr) continue;
+            if (const auto line = lineIn(*solid, edge)) return line;
+        }
+        return std::nullopt;
+    };
+}
+
+namespace {
+
+/// @p v's lines, as build() draws them: of a detail, those of the whole view.
+model::DrawingView viewOf(const model::DrawnBodies& bodies, const DrawingViewSpec& v) {
+    if (v.role != model::ViewRole::Section) {
+        return model::DrawingGenerator::makeView(bodies, v.projection);
+    }
+    // Hatched 3 mm apart on the paper, whatever the scale.
+    return model::DrawingGenerator::sectionView(
+        bodies, v.projection.origin, v.projection.dir.normalized() * -1.0,
+        kHatchSpacing / (usableScale(v.scale) ? v.scale : 1.0));
+}
+
+/// The outline of the face @p face, among @p view's lines, that lies where @p line did: the nearest
+/// all along it. With @p isLength, only a straight one that is as long. Empty where none is that
+/// near.
+std::string outlineAt(const model::DrawingView& view, const std::string& face,
+                      const DrawingDocumentIO::FormerLine& line, bool isLength) {
+    const std::string prefix = face + "/outline:";
+    std::map<std::string, std::vector<const model::ProjectedEdge*>> outlines;
+    for (const model::ProjectedEdge& e : view.edges) {
+        const std::string& tag = e.sourceEdge.tag();
+        if (tag.compare(0, prefix.size(), prefix) == 0) outlines[tag].push_back(&e);
+    }
+    const auto inView = [&view](const math::Vec3& p) {
+        return model::DrawingProjection::toView(view.projection, p);
+    };
+    const std::array<math::Vec2, 3> places{inView(line.from), inView(line.middle), inView(line.to)};
+    std::string best;
+    double nearest = line.reach;
+    for (const auto& [name, lines] : outlines) {
+        if (isLength && std::any_of(lines.begin(), lines.end(), [&line](const auto* e) {
+                return !(e->span > 0.0) || std::abs(e->span - line.length) > line.reach;
+            })) {
+            continue;
+        }
+        double away = 0.0;
+        for (const math::Vec2& p : places) {
+            double least = std::numeric_limits<double>::max();
+            for (const model::ProjectedEdge* e : lines) least = std::min(least, e->distanceTo(p));
+            away = std::max(away, least);
+        }
+        if (away <= nearest && (best.empty() || away < nearest)) {
+            nearest = away;
+            best = name;
+        }
+    }
+    return best;
+}
+
+/// Whether @p view has a line by the name @p edge, or a piece's.
+bool shows(const model::DrawingView& view, const std::string& edge) {
+    const std::string named = sheet::edgeKey(edge);
+    return std::any_of(view.edges.begin(), view.edges.end(), [&](const model::ProjectedEdge& e) {
+        return sheet::edgeKey(e.sourceEdge.tag()) == named;
     });
+}
+
+}  // namespace
+
+void DrawingDocumentIO::readFormerLines(DrawingDocumentSpec& spec, const model::DrawnBodies& bodies,
+                                        const FormerLineReader& where) {
+    for (DrawingViewSpec& v : spec.views) {
+        std::vector<std::pair<std::string*, bool>> named;  // and whether it is for a length
+        named.reserve(v.dimensions.size() + v.holeCallouts.size() + v.tolerances.size() +
+                      v.datums.size());
+        for (DrawingDimensionSpec& d : v.dimensions) {
+            named.emplace_back(&d.edge, d.kind == DrawingDimensionSpec::Kind::Length);
+        }
+        for (std::string& callout : v.holeCallouts) named.emplace_back(&callout, false);
+        for (DrawingToleranceSpec& t : v.tolerances) named.emplace_back(&t.edge, false);
+        for (DrawingDatumSpec& d : v.datums) named.emplace_back(&d.edge, false);
+        std::erase_if(named, [](const auto& note) { return !isNumbered(*note.first); });
+        if (named.empty()) continue;
+        const model::DrawingView view = viewOf(bodies, v);
+        for (const auto& [edge, isLength] : named) {
+            if (shows(view, *edge)) continue;
+            const std::optional<FormerLine> line = where(*edge);
+            if (!line) continue;
+            std::string now =
+                outlineAt(view, edge->substr(0, lineNumberIn(*edge)), *line, isLength);
+            if (!now.empty()) *edge = std::move(now);
+        }
+    }
 }
 
 void DrawingDocumentIO::readFormerNames(DrawingDocumentSpec& spec, const FormerNameReader& read) {
@@ -899,71 +1101,21 @@ void DrawingDocumentIO::readFormerNames(DrawingDocumentSpec& spec, const FormerN
     }
 }
 
-double DrawingDocumentIO::sheetScale(const DrawingDocumentSpec& spec, const topo::Solid& faceted,
-                                     const model::TitleBlock& room) {
-    if (spec.version < 2) return 1.0;
-    if (!spec.views.empty()) {
-        // A detail is cut from its view as drawn, the copy cut for the views it is cut from
-        // (Ruling 35): at 10:1 it would cut the whole part ten times finer.
-        double largest = 0.0;
-        for (const DrawingViewSpec& v : spec.views) {
-            if (v.role == model::ViewRole::Detail) continue;
-            if (usableScale(v.scale)) largest = std::max(largest, v.scale);
-        }
-        return largest > 0.0 ? largest : 1.0;
-    }
-    if (usableScale(spec.scale)) return spec.scale;
-    double chosen = 1.0;
-    model::DrawingGenerator::sheetLayout(faceted, spec.sheet, room, spec.gap, &chosen);
-    return chosen;
-}
-
-int DrawingDocumentIO::toleranceStep(double scale) {
-    if (!usableScale(scale)) return 0;
-    // A scale on a step (1:1, 2:1, 1:2) is on it, whatever log2's last bit says.
-    return static_cast<int>(std::ceil(4.0 * std::log2(scale) - 1e-9));
-}
-
-std::unique_ptr<topo::Solid> DrawingDocumentIO::cutForSheet(const topo::Solid& exact, double scale,
-                                                            std::string* error) {
-    const int step = toleranceStep(scale);
-    model::FacetResolution resolution;
-    resolution.segmentsPerTurn = 32;
-    // No finer than the part's resolution, which no sheet can show; and no face cut into more
-    // facets than a sheet's budget (the final review's I2: a file's scale, up to 1e6, drove a
-    // torus to 4096 by 4096 facets).
-    resolution.chordTolerance =
-        std::max(kChordOnPaper * std::exp2(-static_cast<double>(step) / 4.0),
-                 topo::exactTolerance(exact).linear);
-    resolution.mostFacetsPerFace = kMostFacetsPerFace;
-    model::FacetedSolid cut;
-    try {
-        cut = model::facetExact(exact, resolution);
-    } catch (const std::exception& e) {
-        cut.solid.reset();
-        cut.error = e.what();
-    }
-    if (!cut.solid) {
-        if (error != nullptr) *error = "its exact part could not be cut into facets: " + cut.error;
-        return nullptr;
-    }
-    nameForSheet(*cut.solid, exact, step);
-    return std::move(cut.solid);
-}
-
 namespace {
 
 /// How many holes @p hole made in @p solid: one, and each copy of it a
 /// pattern or a mirror made, each a wall of its own.
-int instancesOf(const topo::Solid& solid, const HoleNote& hole) {
+int instancesOf(const model::DrawnBodies& bodies, const HoleNote& hole) {
     const std::string wall = hole.feature + "/wall";
     std::set<std::string> walls;
-    for (const topo::Face& face : solid.faces()) {
-        const std::string name = model::logicalFace(face.topoId.tag());
-        if (name.compare(0, wall.size(), wall) != 0) continue;
-        if (name.size() > wall.size() && name[wall.size()] != '/') continue;
-        // A wall cut into pieces is one wall.
-        walls.insert(model::withoutPiece(name));
+    for (const topo::Solid* solid : bodies.solids()) {
+        for (const topo::Face& face : solid->faces()) {
+            const std::string name = model::logicalFace(face.topoId.tag());
+            if (name.compare(0, wall.size(), wall) != 0) continue;
+            if (name.size() > wall.size() && name[wall.size()] != '/') continue;
+            // A wall cut into pieces is one wall.
+            walls.insert(model::withoutPiece(name));
+        }
     }
     return std::max(1, static_cast<int>(walls.size()));
 }
@@ -1045,63 +1197,176 @@ std::vector<std::string> DrawingDocumentIO::notDrawnOf(const std::vector<std::st
 
 namespace {
 
-/// Why @p edge, a name build() found no edge of in @p solid, is not drawn, where that is not that
-/// the part no longer has it (the final review's A-I2): a line inside a face of a sheet's copy of
-/// an exact part. Such a copy names a face's lines `<face>/line:...` (nameForSheet), so a `/line:`
-/// name lost there is the face's outline drawn at another place, and a faceted part's
-/// `<face>/seam:<n>` is a line the copy does not draw. A faceted part's sheet names its lines
-/// `<face>/seam:<n>` and draws them: a name of either kind lost there is an edge the part no
-/// longer has, and is given no reason here (Ruling 54, the re-review's m1). Empty otherwise.
-std::string whyNotDrawn(const topo::Solid& solid, const std::string& edge) {
-    bool outline = true;
-    std::size_t at = edge.find("/line:");
-    if (at == std::string::npos) {
-        outline = false;
-        at = edge.find("/seam:");
+/// An edge and the solid it is one of.
+struct EdgeOf {
+    const topo::Solid* solid = nullptr;
+    const topo::Edge* edge = nullptr;
+};
+
+std::vector<EdgeOf> edgesIn(const model::DrawnBodies& bodies, const std::string& name) {
+    std::vector<EdgeOf> edges;
+    for (const topo::Solid* solid : bodies.solids()) {
+        for (const topo::Edge* edge : DrawingDocumentIO::edgesOf(*solid, name)) {
+            edges.push_back({solid, edge});
+        }
     }
-    if (at == std::string::npos || at == 0) return {};
+    return edges;
+}
+
+/// Why what is on @p edge is not drawn on @p view, where that is not that the part no longer has
+/// the edge: the view does not show it, it is not what is measured, or its face no longer has the
+/// line. Empty otherwise.
+std::string whyNotDrawn(const model::DrawnBodies& bodies, const model::DrawingView& view,
+                        const std::string& edge) {
+    const std::size_t outline = edge.find("/outline:");
+    const std::size_t at = outline != std::string::npos ? outline : lineNumberIn(edge);
+    if (at == std::string::npos) {
+        const std::vector<EdgeOf> edges = edgesIn(bodies, edge);
+        if (edges.empty()) return {};
+        const bool isShown = std::any_of(edges.begin(), edges.end(), [&view](const EdgeOf& e) {
+            return shows(view, e.edge->topoId.tag());
+        });
+        return isShown ? "on an edge that has none now" : "on an edge the view does not show";
+    }
     const std::string face = edge.substr(0, at);
-    const std::string lines = face + "/line:";
-    const bool copyOfExact = std::any_of(
-        solid.edges().begin(), solid.edges().end(),
-        [&lines](const topo::Edge& e) { return e.alive && e.topoId.tag().rfind(lines, 0) == 0; });
-    if (!copyOfExact) return {};
-    return outline ? "on " + face +
-                         "'s outline, which this sheet now draws at another place (its scale, or "
-                         "the face's size, changed): place it again"
-                   : "on a line between " + face +
-                         "'s facets, which a sheet of the exact part does not draw: place it "
-                         "again";
+    const bool isThere = std::any_of(
+        bodies.solids().begin(), bodies.solids().end(), [&face](const topo::Solid* solid) {
+            return std::any_of(solid->faces().begin(), solid->faces().end(),
+                               [&face](const topo::Face& f) {
+                                   return f.alive && model::logicalFace(f.topoId.tag()) == face;
+                               });
+        });
+    if (!isThere) return {};
+    return "on an outline of " + face + " that is not there now: place it again";
+}
+
+/// Puts the dimension @p d on @p view, measured from the part as it is, or from the outline the
+/// view shows. False where it has no such edge, or one of another kind.
+bool addDimension(model::DrawingView& view, const model::DrawnBodies& bodies,
+                  const DrawingDimensionSpec& d) {
+    using Size = DrawingDocumentIO::EdgeSize;
+    const Size measured = DrawingDocumentIO::sizeOf(view, bodies, d.edge);
+    if (measured.kind == Size::Kind::None || !shows(view, measured.edge.tag())) return false;
+    if (d.kind == DrawingDimensionSpec::Kind::Length) {
+        if (measured.kind != Size::Kind::Straight) return false;
+        view.dimensions.push_back({measured.edge, measured.size});
+        return true;
+    }
+    if (measured.kind != Size::Kind::Arc && measured.kind != Size::Kind::Circle) return false;
+    view.radialDimensions.push_back(
+        {measured.edge, measured.size, d.kind == DrawingDimensionSpec::Kind::Diameter});
+    return true;
+}
+
+/// Whether the edge named @p name of @p solid closes on itself: every end of its chords shared.
+bool isClosed(const topo::Solid& solid, const std::string& name) {
+    std::map<const topo::Vertex*, int> ends;
+    for (const topo::Edge& e : solid.edges()) {
+        if (!e.alive || e.halfEdge == nullptr || e.halfEdge->twin == nullptr ||
+            model::logicalEdge(e.topoId.tag()) != name) {
+            continue;
+        }
+        ++ends[e.halfEdge->origin];
+        ++ends[e.halfEdge->twin->origin];
+    }
+    return !ends.empty() && std::all_of(ends.begin(), ends.end(),
+                                        [](const auto& end) { return end.second % 2 == 0; });
+}
+
+/// How large the outline is that @p lines are.
+DrawingDocumentIO::EdgeSize outlineSize(const std::vector<const model::ProjectedEdge*>& lines) {
+    using Kind = DrawingDocumentIO::EdgeSize::Kind;
+    if (lines.empty()) return {};
+    const topo::TopologyID& id = lines.front()->sourceEdge;
+    // One length: a section may show parts of an outline on what are two bodies now.
+    const double span = lines.front()->span;
+    const auto isAsLong = [span](const auto* line) {
+        return std::abs(line->span - span) <= 1e-9 * span;
+    };
+    if (span > 0.0 && std::all_of(lines.begin(), lines.end(), isAsLong)) {
+        return {Kind::Straight, span, id};
+    }
+    const auto first = lines.front()->round();
+    if (!first) return {Kind::Curve, 0.0, id};
+    const double near = 1e-9 * first->radius;
+    double round = 0.0;  // how far round its lines go
+    for (const model::ProjectedEdge* line : lines) {
+        const auto circle = line->round();
+        if (!circle || std::abs(circle->radius - first->radius) > near ||
+            (circle->centre - first->centre).length() > near) {
+            return {Kind::Curve, 0.0, id};
+        }
+        round += line->t1 - line->t0;
+    }
+    return {round > math::kTwoPi * (1.0 - 1e-9) ? Kind::Circle : Kind::Arc, first->radius, id};
 }
 
 }  // namespace
 
-model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingDocumentSpec& spec,
+DrawingDocumentIO::EdgeSize DrawingDocumentIO::sizeOf(const model::DrawingView& view,
+                                                      const model::DrawnBodies& bodies,
+                                                      const std::string& name) {
+    if (name.find("/outline:") != std::string::npos) {
+        return outlineSize(sheet::linesOf(view, sheet::edgeKey(name)));
+    }
+    const std::vector<EdgeOf> edges = edgesIn(bodies, name);
+    if (edges.empty()) return {};
+    const topo::Solid& solid = *edges.front().solid;
+    const topo::TopologyID& id = edges.front().edge->topoId;
+    const std::string logical = model::logicalEdge(id.tag());
+    double measured = 0.0;
+    // Any piece of a circle or an arc has its radius.
+    if (model::DrawingDimensioner::measureRadius(solid, id, measured)) {
+        return {isClosed(solid, logical) ? EdgeSize::Kind::Circle : EdgeSize::Kind::Arc, measured,
+                id};
+    }
+    // A length only for a straight edge: a curve's ends say nothing of it. And for one: of an edge
+    // in several pieces now, none is it.
+    const bool isOne = std::all_of(edges.begin(), edges.end(), [&logical](const EdgeOf& e) {
+        return model::logicalEdge(e.edge->topoId.tag()) == logical;
+    });
+    if (isOne && model::DrawingDimensioner::isStraight(solid, logical) &&
+        model::DrawingDimensioner::measureEdge(solid, id, measured)) {
+        return {EdgeSize::Kind::Straight, measured, id};
+    }
+    return {EdgeSize::Kind::Curve, 0.0, id};
+}
+
+void DrawingDocumentIO::addProblems(const model::Drawing& drawing, std::vector<std::string>& lost,
+                                    std::vector<std::string>* reasons) {
+    for (std::size_t i = 0; i < drawing.views.size(); ++i) {
+        const std::string& problem = drawing.views[i].problem;
+        if (problem.empty()) continue;
+        lost.push_back("view " + std::to_string(i + 1) + ": some of its lines");
+        if (reasons != nullptr) reasons->push_back("could not be drawn (" + problem + ")");
+    }
+}
+
+model::Drawing DrawingDocumentIO::build(const model::DrawnBodies& bodies,
+                                        const DrawingDocumentSpec& spec,
                                         std::vector<std::string>* lost,
                                         const std::vector<HoleNote>* holes,
                                         std::vector<std::string>* reasons) {
-    // Each thing not drawn, and, where it is a line inside a face the part has, why.
-    const auto say = [&solid, lost, reasons](std::string what, const std::string& edge) {
+    const auto sayWhy = [lost, reasons](std::string what, std::string why) {
         if (lost == nullptr) return;
         lost->push_back(std::move(what));
-        if (reasons != nullptr) reasons->push_back(whyNotDrawn(solid, edge));
+        if (reasons != nullptr) reasons->push_back(std::move(why));
     };
     if (spec.views.empty()) {
-        return model::DrawingGenerator::sheetLayout(solid, spec.sheet, spec.titleBlock, spec.gap,
-                                                    nullptr, spec.scale);
+        model::Drawing drawing = model::DrawingGenerator::sheetLayout(
+            bodies, spec.sheet, spec.titleBlock, spec.gap, nullptr, spec.scale);
+        if (lost != nullptr) addProblems(drawing, *lost, reasons);
+        return drawing;
     }
     // By names of before that could not be told: not drawn, and why.
     if (lost != nullptr) {
-        for (const auto& [what, why] : spec.formerLost) {
-            lost->push_back(what);
-            if (reasons != nullptr) reasons->push_back(why);
-        }
+        for (const auto& [what, why] : spec.formerLost) sayWhy(what, why);
     }
     // The names, without their pieces, of the edges one kept by @p name is for now.
-    const auto namesOf = [&solid](const std::string& name) {
+    const auto namesOf = [&bodies](const std::string& name) {
         std::set<std::string> names{name};
-        for (const topo::Edge* edge : edgesOf(solid, name)) {
-            names.insert(model::withoutPiece(model::logicalEdge(edge->topoId.tag())));
+        for (const EdgeOf& found : edgesIn(bodies, name)) {
+            names.insert(sheet::edgeKey(found.edge->topoId.tag()));
         }
         return names;
     };
@@ -1111,24 +1376,20 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
             v.source >= 0 && static_cast<std::size_t>(v.source) < drawing.views.size() &&
             drawing.views[static_cast<std::size_t>(v.source)].role == model::ViewRole::Projection;
         model::DrawingView view;
-        if (v.role == model::ViewRole::Section) {
-            // Hatched 3 mm apart on the paper, whatever the scale.
-            view = model::SectionGenerator::sectionView(
-                solid, v.projection.origin, v.projection.dir.normalized() * -1.0,
-                kHatchSpacing / (usableScale(v.scale) ? v.scale : 1.0));
-        } else if (v.role == model::ViewRole::Detail) {
+        if (v.role != model::ViewRole::Detail) {
+            view = viewOf(bodies, v);
+        } else {
             // Cut from its source as built, not enlarged: its scale says how
             // large it is drawn. One with no source stays empty, and keeps the
             // views after it where they are.
             if (fromProjection) {
                 view = model::DrawingGenerator::detailView(
                     drawing.views[static_cast<std::size_t>(v.source)], v.detailCenter,
-                    v.detailRadius, 1.0);
+                    v.detailRadius);
+                view.problem.clear();  // said of its source
             }
             view.detailCenter = v.detailCenter;
             view.detailRadius = v.detailRadius;
-        } else {
-            view = model::DrawingGenerator::makeView(solid, v.projection);
         }
         view.role = v.role;
         view.label = v.label;
@@ -1139,32 +1400,13 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
         view.showHidden = v.showHidden;
         view.showTangentEdges = v.showTangentEdges;
         view.showCentreLines = v.showCentreLines;
+        // Each thing not drawn on it, and, where the part still has its edge, why.
+        const auto say = [&](std::string what, const std::string& edge) {
+            if (lost != nullptr) sayWhy(std::move(what), whyNotDrawn(bodies, view, edge));
+        };
         // Measured from the part as it is: an edge it no longer has is said.
         for (const DrawingDimensionSpec& d : v.dimensions) {
-            const std::vector<const topo::Edge*> edges = edgesOf(solid, d.edge);
-            bool found = false;
-            if (d.kind == DrawingDimensionSpec::Kind::Length) {
-                // A length only for a straight edge: a curve's chords would be measured along
-                // whichever came first. And for one: of an edge in several pieces now, none is it.
-                const std::string name =
-                    edges.empty() ? d.edge : model::logicalEdge(edges.front()->topoId.tag());
-                const bool one = std::all_of(edges.begin(), edges.end(), [&name](const auto* e) {
-                    return model::logicalEdge(e->topoId.tag()) == name;
-                });
-                model::LinearDimension dim;
-                found = !edges.empty() && one &&
-                        model::DrawingDimensioner::isStraight(solid, name) &&
-                        model::DrawingDimensioner::dimensionEdge(solid, edges.front()->topoId, dim);
-                if (found) view.dimensions.push_back(dim);
-            } else {
-                // Any piece of a circle or an arc has its radius.
-                model::RadialDimension dim;
-                found = !edges.empty() && model::DrawingDimensioner::dimensionRadius(
-                                              solid, edges.front()->topoId,
-                                              d.kind == DrawingDimensionSpec::Kind::Diameter, dim);
-                if (found) view.radialDimensions.push_back(dim);
-            }
-            if (!found) {
+            if (!addDimension(view, bodies, d)) {
                 say("view " + std::to_string(drawing.views.size() + 1) + ": a " +
                         dimensionKindName(d.kind),
                     d.edge);
@@ -1173,13 +1415,12 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
         // Each hole called out, as its feature says now, on the edge it was
         // called out on: one the view no longer shows, or no hole made, is said.
         for (const std::string& callout : v.holeCallouts) {
-            const std::string named = model::withoutPiece(model::logicalEdge(callout));
+            const std::string named = sheet::edgeKey(callout);
             const HoleNote* hole = holes != nullptr ? holeOfEdge(*holes, named) : nullptr;
             const std::set<std::string> names = namesOf(named);
             const auto shown = std::find_if(
                 view.edges.begin(), view.edges.end(), [&names](const model::ProjectedEdge& e) {
-                    return names.count(
-                               model::withoutPiece(model::logicalEdge(e.sourceEdge.tag()))) != 0;
+                    return names.count(sheet::edgeKey(e.sourceEdge.tag())) != 0;
                 });
             if (hole == nullptr || shown == view.edges.end()) {
                 say("view " + std::to_string(drawing.views.size() + 1) + ": a hole callout",
@@ -1187,8 +1428,8 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
                 continue;
             }
             model::HoleCallout note;
-            note.edge = model::withoutPiece(model::logicalEdge(shown->sourceEdge.tag()));
-            note.count = instancesOf(solid, *hole);
+            note.edge = sheet::edgeKey(shown->sourceEdge.tag());
+            note.count = instancesOf(bodies, *hole);
             note.kind = hole->kind;
             note.depth = hole->depth;
             note.diameter = hole->diameter;
@@ -1203,7 +1444,7 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
         // it now: one the view no longer shows is said. One on a hole the
         // view calls out goes on the callout's edge, to hang under it.
         const auto shown = [&](const std::string& edge) -> const model::ProjectedEdge* {
-            std::string named = model::withoutPiece(model::logicalEdge(edge));
+            std::string named = sheet::edgeKey(edge);
             const HoleNote* hole = holes != nullptr ? holeOfEdge(*holes, named) : nullptr;
             if (hole != nullptr) {
                 for (const model::HoleCallout& c : view.holeCallouts) {
@@ -1212,7 +1453,7 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
             }
             const std::set<std::string> names = namesOf(named);
             for (const model::ProjectedEdge& e : view.edges) {
-                if (names.count(model::withoutPiece(model::logicalEdge(e.sourceEdge.tag())))) {
+                if (names.count(sheet::edgeKey(e.sourceEdge.tag()))) {
                     return &e;
                 }
             }
@@ -1240,6 +1481,7 @@ model::Drawing DrawingDocumentIO::build(const topo::Solid& solid, const DrawingD
         }
         drawing.views.push_back(std::move(view));
     }
+    if (lost != nullptr) addProblems(drawing, *lost, reasons);
     return drawing;
 }
 

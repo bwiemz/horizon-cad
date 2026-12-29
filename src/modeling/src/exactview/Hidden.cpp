@@ -657,6 +657,7 @@ private:
                 line.kind = strand.curve->kind;
                 line.visible = run.visible;
                 line.covered = run.covered;
+                line.span = strand.curve->span;
                 out_.lines.push_back(std::move(line));
             }
         }

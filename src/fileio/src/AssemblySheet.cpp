@@ -1,9 +1,9 @@
 #include "horizon/fileio/AssemblySheet.h"
 
-#include <algorithm>
+#include <optional>
 #include <utility>
 
-#include "horizon/fileio/DrawingDocumentIO.h"
+#include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/Pattern.h"
 
 namespace hz::io {
@@ -45,46 +45,54 @@ bool AssemblySheet::placeSubassembly(const doc::ComponentInstance& component) {
     return !parts.empty();
 }
 
-bool AssemblySheet::exact() const {
-    return std::any_of(m_parts.begin(), m_parts.end(),
-                       [](const Part& part) { return part.exact != nullptr; });
-}
-
-std::unique_ptr<topo::Solid> AssemblySheet::gather(
-    const std::vector<std::shared_ptr<const topo::Solid>>& parts) const {
-    if (m_placed.empty()) return nullptr;
-    auto gathered = std::make_unique<topo::Solid>();
-    for (const Placed& placed : m_placed) {
-        doc::AssemblyDocument::appendNamed(*gathered, *parts[placed.part], placed.at,
-                                           placed.prefix);
-    }
-    return gathered;
-}
-
-std::unique_ptr<topo::Solid> AssemblySheet::faceted() const {
-    std::vector<std::shared_ptr<const topo::Solid>> parts;
-    parts.reserve(m_parts.size());
-    for (const Part& part : m_parts) parts.push_back(part.faceted);
-    return gather(parts);
-}
-
-std::unique_ptr<topo::Solid> AssemblySheet::cutFor(double scale,
-                                                   std::vector<std::string>* coarse) const {
+std::vector<std::shared_ptr<const topo::Solid>> AssemblySheet::bodies(
+    std::vector<std::string>* missing) const {
     std::vector<std::shared_ptr<const topo::Solid>> parts;
     parts.reserve(m_parts.size());
     for (const Part& part : m_parts) {
-        std::shared_ptr<const topo::Solid> cut = part.faceted;
-        if (part.exact != nullptr) {
-            std::string why;
-            if (auto fine = DrawingDocumentIO::cutForSheet(*part.exact, scale, &why)) {
-                cut = std::move(fine);
-            } else if (coarse != nullptr) {
-                coarse->push_back(part.name + ": " + why);
-            }
+        const std::shared_ptr<const topo::Solid> given = part.exact ? part.exact : part.faceted;
+        if (model::exact::hasExactForm(*given)) {
+            parts.push_back(given);
+            continue;
         }
-        parts.push_back(std::move(cut));
+        std::string why;
+        parts.push_back(model::exact::flatFaced(*given, &why));
+        if (!parts.back() && missing != nullptr) missing->push_back(part.name + ": " + why);
     }
-    return gather(parts);
+    std::vector<std::shared_ptr<const topo::Solid>> bodies;
+    bodies.reserve(m_placed.size());
+    for (const Placed& placed : m_placed) {
+        if (!parts[placed.part]) continue;
+        auto body = std::make_shared<topo::Solid>();
+        doc::AssemblyDocument::appendNamed(*body, *parts[placed.part], placed.at, placed.prefix);
+        bodies.push_back(std::move(body));
+    }
+    return bodies;
+}
+
+DrawingDocumentIO::FormerLineReader AssemblySheet::formerLines() const {
+    std::vector<DrawingDocumentIO::FormerLineReader> parts;
+    parts.reserve(m_parts.size());
+    for (const Part& part : m_parts) {
+        parts.push_back(DrawingDocumentIO::formerLinesOf(part.exact.get(), part.faceted.get()));
+    }
+    return [this, parts = std::move(parts)](
+               const std::string& edge) -> std::optional<DrawingDocumentIO::FormerLine> {
+        // The component it names, the innermost.
+        const Placed* of = nullptr;
+        for (const Placed& placed : m_placed) {
+            if (edge.compare(0, placed.prefix.size(), placed.prefix) != 0) continue;
+            if (of == nullptr || placed.prefix.size() > of->prefix.size()) of = &placed;
+        }
+        if (of == nullptr) return std::nullopt;
+        auto line = parts[of->part](edge.substr(of->prefix.size()));
+        if (line) {
+            line->from = of->at.transformPoint(line->from);
+            line->middle = of->at.transformPoint(line->middle);
+            line->to = of->at.transformPoint(line->to);
+        }
+        return line;
+    };
 }
 
 }  // namespace hz::io

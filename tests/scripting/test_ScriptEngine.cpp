@@ -2,6 +2,8 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <sstream>
 #include <string>
 
@@ -257,6 +259,38 @@ TEST(ScriptEngineTest, ScriptExportsDrawingDxf) {
     EXPECT_TRUE(std::filesystem::exists(path));
     EXPECT_GT(std::filesystem::file_size(path), 0u);
 
+    std::remove(path.c_str());
+}
+
+// The drawing's lines are the part's own: a cylinder's ends are circles, not chords.
+TEST(ScriptEngineTest, AScriptsDrawingOfACylinderHasCircles) {
+    hz::doc::Document doc;
+    doc.setType(hz::doc::DocumentType::Part);
+    ScriptContext ctx(doc);
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "hz_test_script_cylinder.dxf").generic_string();
+    std::remove(path.c_str());
+
+    ScriptEngine engine;
+    auto res =
+        engine.run("doc.add_cylinder(3.0, 10.0)\ndoc.rebuild()\nprint(doc.export_drawing_dxf('" +
+                       path + "'))\n",
+                   &ctx);
+    ASSERT_TRUE(res.ok) << res.error;
+    EXPECT_EQ(res.output, "True\n");
+    std::ifstream in(path);
+    const std::string text(std::istreambuf_iterator<char>(in), {});
+    const auto countOf = [&text](const std::string& entity) {
+        int count = 0;
+        for (std::size_t at = text.find(entity); at != std::string::npos;
+             at = text.find(entity, at + 1)) {
+            ++count;
+        }
+        return count;
+    };
+    EXPECT_EQ(countOf("\nCIRCLE\n"), 1) << "seen from the top";
+    EXPECT_GE(countOf("\nELLIPSE\n"), 1) << "on the isometric view";
+    in.close();
     std::remove(path.c_str());
 }
 

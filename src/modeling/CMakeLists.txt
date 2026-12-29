@@ -33,6 +33,7 @@ add_library(hz_modeling STATIC
     src/Naming.cpp
     src/Faceting.cpp
     src/FacetExact.cpp
+    src/FlatFaces.cpp
     src/RegionFacets.cpp
     src/ExactBuild.cpp
     src/ReferenceGeometry.cpp
@@ -102,7 +103,6 @@ add_library(hz_modeling STATIC
     src/IdealMassProperties.cpp
     src/Measure.cpp
     src/DrawingProjection.cpp
-    src/SectionView.cpp
     src/DrawingView.cpp
     src/HoleCallout.cpp
     src/DrawingDimension.cpp

@@ -41,8 +41,8 @@ struct FacetResolution {
     /// whose grid would have more (its columns times its rows) is refused, with that count and
     /// the chord tolerance that asks for it, before any of it is cut. 0 is no budget beyond
     /// 4096 chords each way, master's own most (a feature's segments ask for master's counts,
-    /// which master made). A drawing's copy sets one (DrawingDocumentIO::cutForSheet), since a
-    /// document's scale drives its tolerance. An import's faces keep their own cap (Ruling 32).
+    /// which master made). What reads an older sheet sets one (DrawingDocumentIO), since the
+    /// document's scale drove its tolerance. An import's faces keep their own cap (Ruling 32).
     std::size_t mostFacetsPerFace = 0;
     /// Whether a face over that budget is cut coarser, down to about it, and not refused: a
     /// blend's, whose fineness is asked for across it, and cuts the edges along it too.

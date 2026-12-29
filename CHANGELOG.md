@@ -47,6 +47,21 @@ work, not "post-1.0".
   old parts, 91 have a feature that cannot be built exactly, and says
   why: most are drafts of twisted or leaning lofts. Files are saved as format
   36, which earlier versions refuse to open.
+- **Drawing sheets are made of true curves.** A hole is a circle in the DXF, PDF
+  and SVG of a sheet, and an arc, an ellipse or a spline is what it is, at any
+  scale. They were short lines, up to 0.01 mm off on paper. What changes:
+  - A dimension on the outline of a round part stays when the sheet's scale or
+    the part's size changes. It used to be lost, and had to be placed again. An
+    older sheet's is moved to the outline that is where it was. If there is none,
+    it is listed when the sheet opens, as before.
+  - The outline of a ball can be given a radius or a diameter.
+  - A length says how long the edge is in the part, also in a view that sees it
+    aslant and in a detail that shows only some of it. It gave the length drawn
+    there, so an edge of 40 mm could read 32.66 in the isometric view.
+  - A dimension on an edge that its view does not show is listed as not drawn.
+    It was left out with nothing said.
+  - A sheet of any scale opens. A round face at a very large one was refused.
+  - Changing a large sheet's scale, or adding to it, takes less time.
 - **Parts of ellipses, and splines on their own knots, are kept from DXF.** They
   were read as many short lines, or as a spline near them. They are written back
   as they came, drawn as true curves in PDF and SVG, and a sweep can follow

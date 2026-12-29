@@ -33,6 +33,7 @@ struct ViewCurve {
     std::optional<std::size_t> left, right;
     /// Whether the material itself covers it all along: an outline where the face is hollow.
     bool covered = false;
+    double span = 0.0;  ///< ProjectedEdge::span
 
     /// Whether what is behind the faces beside it comes into view as one passes over it.
     bool bounds() const { return left.has_value() != right.has_value(); }
@@ -50,7 +51,8 @@ struct ViewCurves {
 /// An edge is a curve of its own kind (Flat.h), in one piece unless what is beside it changes. A
 /// line drawn on a face alone, as the seam of a cylinder is, is none; an edge whose faces go over
 /// into one another (within a degree) is Tangent, and Silhouette where one of the two looks at the
-/// viewer and the other does not: there it is the outline of both.
+/// viewer and the other does not: there it is the outline of both. So is a line between two facets
+/// of one face (logicalFace), and elsewhere it is none.
 ///
 /// A round face's outlines (geo::outlinesOf) are cut where they leave it. One that runs along an
 /// edge is that edge. They are numbered from 1 by the way the face looks there in the view,

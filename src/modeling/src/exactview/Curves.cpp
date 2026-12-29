@@ -5,8 +5,10 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "../exactboolean/Extents.h"
 #include "../exactboolean/Probe.h"
@@ -16,6 +18,7 @@
 #include "horizon/geometry/surfaces/Outline.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/Naming.h"
 
 namespace hz::model::exact {
 
@@ -101,7 +104,11 @@ public:
     ViewCurves find() {
         out_.edgeOn.assign(part_.faces.size(), 0);
         smooth_.reserve(part_.edges.size());
-        for (const EdgeDomain& edge : part_.edges) smooth_.push_back(isSmoothEdge(edge) ? 1 : 0);
+        inFace_.reserve(part_.edges.size());
+        for (const EdgeDomain& edge : part_.edges) {
+            inFace_.push_back(isBetweenFacets(edge) ? 1 : 0);
+            smooth_.push_back(inFace_.back() != 0 || isSmoothEdge(edge) ? 1 : 0);
+        }
         std::vector<ViewCurve> outlines;
         for (std::size_t f = 0; f < part_.faces.size(); ++f) addOutlines(f, outlines);
         for (std::size_t e = 0; e < part_.edges.size(); ++e) addEdge(e);
@@ -116,6 +123,14 @@ private:
 
     static bool onOneFace(const EdgeDomain& edge) {
         return edge.edge->halfEdge->face == edge.edge->halfEdge->twin->face;
+    }
+
+    /// Whether @p edge is between two facets of one round face.
+    static bool isBetweenFacets(const EdgeDomain& edge) {
+        const std::string& own = edge.edge->halfEdge->face->topoId.tag();
+        const std::string& other = edge.edge->halfEdge->twin->face->topoId.tag();
+        return own != other && own.find("/facet:") != std::string::npos &&
+               other.find("/facet:") != std::string::npos && logicalFace(own) == logicalFace(other);
     }
 
     /// Whether the faces beside @p edge go over into one another all along it.
@@ -235,6 +250,7 @@ private:
         }
         if (kept.empty()) return;
         const std::vector<int> numbers = numbered(f, found, kept);
+        const std::size_t first = outlines.size();
         for (const Kept& part : kept) {
             const topo::TopologyID name = face.face->topoId.child("outline", numbers[part.line]);
             for (FlatPiece& piece :
@@ -249,6 +265,39 @@ private:
                 }
             }
         }
+        std::map<std::string, std::vector<ViewCurve*>> named;
+        for (std::size_t i = first; i < outlines.size(); ++i) {
+            named[outlines[i].source.tag()].push_back(&outlines[i]);
+        }
+        for (const auto& [_, parts] : named) {
+            const double span = spanOf(parts);
+            for (ViewCurve* part : parts) part->span = span;
+        }
+    }
+
+    /// How far apart the ends of the outline of which @p parts is all are in space, or in the view
+    /// where it bends but is seen edge on; 0 where it bends in the view.
+    static double spanOf(const std::vector<ViewCurve*>& parts) {
+        const auto isStraight = [](const ViewCurve* c) {
+            return c->piece.curve->kind() == geo::CurveKind::Line;
+        };
+        if (!std::all_of(parts.begin(), parts.end(), isStraight)) return 0.0;
+        const bool isFolded = std::any_of(parts.begin(), parts.end(),
+                                          [](const ViewCurve* c) { return c->piece.folded; });
+        std::vector<Vec3> ends;
+        ends.reserve(2 * parts.size());
+        for (const ViewCurve* c : parts) {
+            for (const double at : {c->piece.lo, c->piece.hi}) {
+                ends.push_back(isFolded ? c->piece.curve->evaluate(at) : c->piece.placeAt(at));
+            }
+        }
+        double span = 0.0;
+        for (std::size_t i = 0; i < ends.size(); ++i) {
+            for (std::size_t j = i + 1; j < ends.size(); ++j) {
+                span = std::max(span, (ends[j] - ends[i]).length());
+            }
+        }
+        return span;
     }
 
     /// The number of each of @p found, those of the face @p f, of which @p kept is left.
@@ -383,6 +432,7 @@ private:
             curve.source = edge.edge->topoId;
             curve.left = onward ? one : two;
             curve.right = onward ? two : one;
+            if (inFace_[e] != 0 && !curve.bounds()) continue;
             if (smooth_[e] != 0) {
                 curve.kind =
                     curve.bounds() ? ProjectedEdge::Kind::Silhouette : ProjectedEdge::Kind::Tangent;
@@ -395,7 +445,7 @@ private:
     const ViewPlane& plane_;
     const math::ModelTolerance tolerance_;
     std::vector<std::vector<double>> cuts_;  ///< of each edge, where an outline meets it
-    std::vector<char> smooth_;               ///< of each edge
+    std::vector<char> smooth_, inFace_;      ///< of each edge
     std::unordered_map<const topo::Face*, std::size_t> places_;
     ViewCurves out_;
 };
