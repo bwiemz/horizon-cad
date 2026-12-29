@@ -220,25 +220,29 @@ geo::intersect::UvBox neededOf(const FaceDomain& domain, double thickness,
                  std::max(box.v.max, std::max(uv.y, to.y) + round.y)};
     };
     for (const auto& ring : domain.rings) {
-        std::optional<Rim> last;  // the end of the edge before
+        // The end of the edge before, where that is not one within the face: no optional, whose
+        // value GCC 11 takes for one that may not be set.
+        Rim last;
+        bool isAfter = false;
         for (std::size_t i = 0; i <= ring.size(); ++i) {
             const topo::HalfEdge& h = *ring[i % ring.size()];
             const topo::Face& other = *h.twin->face;
             if (&other == &face) {
-                last.reset();
+                isAfter = false;
                 continue;
             }
             for (int look = 0; look < kLooks; ++look) {
                 const Rim rim = rimAt(h, static_cast<double>(look) / (kLooks - 1), thickness,
                                       open.count(&other) != 0);
-                if (look == 0 && last && (last->isCreased || rim.isCreased)) {
-                    if (const auto by = cornerOf(*last, rim)) reach(rim, *by);
+                if (look == 0 && isAfter && (last.isCreased || rim.isCreased)) {
+                    if (const auto by = cornerOf(last, rim)) reach(rim, *by);
                 }
                 if (look == 0 && i == ring.size()) break;
                 if (rim.isCreased && rim.by > -kNearly * thickness) {
                     reach(rim, rim.out * std::max(rim.by, 0.0));
                 }
                 last = rim;
+                isAfter = true;
             }
         }
     }
