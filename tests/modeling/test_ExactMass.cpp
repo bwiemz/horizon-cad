@@ -1061,6 +1061,27 @@ TEST(ExactMass, ADenseSplineFaceSettles) {
     EXPECT_TRUE(ideal.withinTolerance) << ideal.estimatedError;
 }
 
+// The same block, drilled at a slant: the hole's rim crosses the dense face's knots both ways. What
+// lies across from a point of it to the face's end is not taken afresh for every one of them, which
+// would be some three times as much work.
+TEST(ExactMass, ADenseFacesSpansAreTakenOnce) {
+    const auto dense = blockWithADenseTop(60);
+    ASSERT_NE(dense, nullptr);
+    const Vec3 from(1.0, 1.5, -1.0);
+    const Vec3 to(1.2, 1.4, 5.0);
+    const auto rod =
+        hz::boolean_cases::renamed(hz::boolean_cases::rod(from, to, 0.7, {1, 0, 0}), "drill");
+    const auto drilled = hz::model::exact::combine(*dense, *rod, hz::model::BooleanType::Subtract);
+    ASSERT_EQ(drilled.bodies.size(), 1u) << drilled.reason;
+    const auto measured =
+        hz::model::detail::measureExact(*drilled.bodies.front(), nullptr, nullptr);
+    ASSERT_TRUE(measured.properties.valid) << measured.properties.problem;
+    const double through = 4.0 * (to - from).length() / 6.0;  // along the slant
+    expectRelative(measured.properties.volume, 24.0 - kPi * 0.49 * through, 1e-12, "its volume");
+    EXPECT_LT(measured.estimatedError, 1e-11);
+    EXPECT_LT(measured.evaluations, 1'200'000u);
+}
+
 // A thin part whose estimate cannot reach the tolerance asked for, even with every face taken to
 // Gauss–Kronrod's floor, says where its estimate stops, rather than reading as within the request:
 // a coin a hundred-thousandth as thick as it is wide, at the default tolerance, and one a hundred
