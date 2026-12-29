@@ -19,6 +19,14 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Ellipses and splines in profiles.** Extrude, revolve, sweep and loft take
+  a profile with ellipses, parts of them, and splines, alone or among lines and
+  arcs. Each sweeps one true surface, or one from corner to corner where a
+  spline has corners. They used to be refused.
+- **Holes close to an edge.** A round hole that ran over the edge of its plate
+  by less than a thousandth of its size was cut, into a face that crossed
+  itself. It is refused with the place, and a wall as thin as that beside a hole
+  is made, where it was refused.
 - **Lofts and sweeps are exact.** A swept rod is a true cylinder, with a true
   ring round each bend, and a lofted side is one true surface from section to
   section. The part stays exact after them, so a hole, a fillet, a shell, a

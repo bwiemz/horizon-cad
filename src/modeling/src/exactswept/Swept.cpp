@@ -110,6 +110,20 @@ Oval ovalOf(const Strand& strand, const Section& on) {
     return oval;
 }
 
+/// @p curve, of a profile whose x is to the left and whose y is up, as it is on @p on.
+geo::NurbsCurve placedOn(const Section& on, const geo::NurbsCurve& curve) {
+    std::vector<Vec3> points = curve.controlPoints();
+    for (Vec3& point : points) point = on.place({point.x, point.y});
+    return {std::move(points), curve.weights(), curve.knots(), curve.degree()};
+}
+
+/// @p strand, which is not straight, on @p on, as a B-spline that goes its curve's own way.
+geo::NurbsCurve splineOf(const Strand& strand, const Section& on, double near) {
+    if (!strand.spline) return *ovalOf(strand, on).spline(near);
+    const auto [lo, hi] = std::minmax(strand.first, strand.last);
+    return placedOn(on, strand.spline->segment(lo, hi));
+}
+
 /// @p strand from @p from to @p to of it.
 Strand partOf(const Strand& strand, double from, double to) {
     Strand part = strand;
@@ -119,37 +133,6 @@ Strand partOf(const Strand& strand, double from, double to) {
     part.first = strand.first + turn * from;
     part.last = strand.first + turn * to;
     return part;
-}
-
-/// The parts of @p strand, from 0 to 1, at which @p way . p is 0, in order; or where it comes
-/// nearest to that, once, where that is within @p near.
-std::vector<double> zerosOf(const Strand& strand, const Vec2& way, double near) {
-    std::vector<double> zeros;
-    if (!strand.isRound) {
-        const double a = way.dot(strand.from), b = way.dot(strand.to);
-        if ((a < 0.0) != (b < 0.0)) zeros.push_back(a / (a - b));
-        return zeros;
-    }
-    const double middle = way.dot(strand.middle), x = way.dot(strand.x), y = way.dot(strand.y);
-    const double most = std::hypot(x, y), toward = std::atan2(y, x);
-    const double turn = strand.last - strand.first;
-    const auto add = [&](double angle) {
-        double goes = std::remainder(angle - strand.first, math::kTwoPi);
-        if (goes * turn < 0.0) goes += std::copysign(math::kTwoPi, turn);
-        const double along = goes / turn;
-        if (along > 0.0 && along < 1.0) zeros.push_back(along);
-    };
-    if (std::abs(middle + most) <= near) {
-        add(toward);
-    } else if (std::abs(middle - most) <= near) {
-        add(toward + math::kPi);
-    } else if (std::abs(middle) < most) {
-        const double by = std::acos(-middle / most);
-        add(toward - by);
-        add(toward + by);
-    }
-    std::sort(zeros.begin(), zeros.end());
-    return zeros;
 }
 
 /// What a leg, or the face of an end, has of a joint: for each strand of a loop the corner that it
@@ -451,7 +434,7 @@ private:
 
     /// Whether @p strand sweeps one flat face all along the path.
     bool isFlat(const Strand& strand) const {
-        return !strand.isRound && std::abs(strand.to.y - strand.from.y) <= m_near;
+        return strand.isStraight() && std::abs(strand.to.y - strand.from.y) <= m_near;
     }
 
     // ---- What a loop of the profile has at a joint
@@ -577,10 +560,10 @@ private:
             marks.push_back(mark);
             if (isFlat(strand) && !isEnd) continue;
             const Vec2 &from = strand.from, &to = strand.to;
-            for (const double along : zerosOf(strand, passage.inside, near)) {
+            for (const double along : strand.zerosOf(passage.inside, near)) {
                 // One at a corner is that corner.
                 const Vec2 at = strand.at(along);
-                if (!strand.isRound &&
+                if (strand.isStraight() &&
                     (std::abs(depth(from)) <= near || std::abs(depth(to)) <= near)) {
                     continue;
                 }
@@ -700,7 +683,7 @@ private:
             return m_route.plane.localToWorld({p.x, p.y}) + m_route.plane.normal() * p.z;
         };
         const Vec2 first = strand.at(from), last = strand.at(to);
-        if (!strand.isRound && std::abs(last.x - first.x) <= m_near && m_ends.first.y == 0.0) {
+        if (strand.isStraight() && std::abs(last.x - first.x) <= m_near && m_ends.first.y == 0.0) {
             // Up and down, it stops at one place of the path's plane.
             const Vec2 a = inside.stopOf(first).at, b = inside.stopOf(last).at;
             return straight(world({a.x, a.y, first.y}), world({b.x, b.y, last.y}));
@@ -829,9 +812,15 @@ private:
 
     /// @p strand as it is on @p section, which it may miss by @p gap.
     int edgeOn(const Section& section, const Strand& strand, double gap, int from, int to) {
-        Stretch along = strand.isRound
-                            ? ovalOf(strand, section).stretch(m_near)
-                            : straight(section.place(strand.from), section.place(strand.to));
+        Stretch along;
+        if (strand.isStraight()) {
+            along = straight(section.place(strand.from), section.place(strand.to));
+        } else if (strand.spline) {
+            along = {std::make_shared<geo::NurbsCurve>(placedOn(section, *strand.spline)),
+                     strand.first, strand.last};
+        } else {
+            along = ovalOf(strand, section).stretch(m_near);
+        }
         return m_body.edge(within(std::move(along), gap), from, to);
     }
 
@@ -893,9 +882,9 @@ private:
         if (m_windings[k]) {
             // Seen along the path: x to the left, and y up.
             const Section seen{{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}};
-            if (strand.isRound) {
+            if (!strand.isStraight()) {
                 return std::make_shared<geo::NurbsSurface>(
-                    m_windings[k]->sweptBy(*ovalOf(strand, seen).spline(m_near)));
+                    m_windings[k]->sweptBy(splineOf(strand, seen, m_near)));
             }
             const geo::NurbsCurve row({seen.place(strand.from), seen.place(strand.to)}, {1.0, 1.0},
                                       {0.0, 0.0, 1.0, 1.0}, 1);
@@ -919,22 +908,20 @@ private:
     std::shared_ptr<const geo::Surface> alongLine(const Strand& strand, const Station& station,
                                                   double from, double to) const {
         const Section square{station.at, station.left, station.up};
-        if (!strand.isRound) {
+        if (strand.isStraight()) {
             const Vec3 at = square.place(strand.from), by = square.way(strand.to - strand.from);
             const Vec3 one = by / by.length();
             return std::make_shared<geo::Plane>(
                 frameAbout(at, one, station.along, one.cross(station.along)));
         }
-        const Oval oval = ovalOf(strand, square);
-        if (oval.isCircle(m_near)) {
-            const Stretch round = oval.stretch(m_near);
+        if (strand.isRound && ovalOf(strand, square).isCircle(m_near)) {
+            const Stretch round = ovalOf(strand, square).stretch(m_near);
             const auto& circle = static_cast<const geo::CircleCurve&>(*round.curve);
             return std::make_shared<geo::Cylinder>(circle.frame(), circle.radius());
         }
-        Oval first = oval;
-        first.middle = first.middle + station.along * from;
-        return std::make_shared<geo::NurbsSurface>(
-            geo::NurbsSurface::makeExtrusion(*first.spline(m_near), station.along * (to - from)));
+        const Section first{station.at + station.along * from, station.left, station.up};
+        return std::make_shared<geo::NurbsSurface>(geo::NurbsSurface::makeExtrusion(
+            splineOf(strand, first, m_near), station.along * (to - from)));
     }
 
     /// The surface of @p strand going round the arc @p leg, and on by the angle @p before what it
@@ -943,7 +930,7 @@ private:
                                                  double before, double after) const {
         const geo::Frame hub = hubOf(leg);
         const Vec3 up = m_route.plane.normal();
-        if (!strand.isRound) {
+        if (strand.isStraight()) {
             const double one = radiusAt(leg, strand.from), other = radiusAt(leg, strand.to);
             if (std::abs(other - one) <= m_near) {
                 return std::make_shared<geo::Cylinder>(hub, 0.5 * (one + other));
@@ -966,8 +953,8 @@ private:
         const double from = -std::min(before, 0.5 * (math::kTwoPi - turn)) / turn;
         const double to = 1.0 + std::min(after, 0.5 * (math::kTwoPi - turn)) / turn;
         const Station start = m_route.stationAt(leg.at(from), leg.way(from));
-        const Oval oval = ovalOf(strand, {start.at, start.left, start.up});
-        if (oval.isCircle(m_near)) {
+        const Section on{start.at, start.left, start.up};
+        if (const Oval oval = ovalOf(strand, on); strand.isRound && oval.isCircle(m_near)) {
             const double radius = 0.5 * (oval.x.length() + oval.y.length());
             const double major = radiusAt(leg, strand.middle);
             geo::Frame frame = hub;
@@ -976,7 +963,7 @@ private:
             return std::make_shared<geo::Torus>(frame, major, radius);
         }
         return std::make_shared<geo::NurbsSurface>(geo::NurbsSurface::makeRevolution(
-            *oval.spline(m_near), hub.origin, hub.z, turn * (to - from)));
+            splineOf(strand, on, m_near), hub.origin, hub.z, turn * (to - from)));
     }
 
     /// A face of @p strand, as it is at @p station, on @p surface, facing out.

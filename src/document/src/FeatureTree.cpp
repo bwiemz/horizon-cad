@@ -20,8 +20,10 @@
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftPolyline.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
@@ -344,7 +346,9 @@ bool ExtrudeFeature::hasCurvedProfile() const {
     for (const auto& ent : m_sketch->entities()) {
         if (ent->construction()) continue;  // not part of the profile
         if (dynamic_cast<const draft::DraftArc*>(ent.get()) ||
-            dynamic_cast<const draft::DraftCircle*>(ent.get())) {
+            dynamic_cast<const draft::DraftCircle*>(ent.get()) ||
+            dynamic_cast<const draft::DraftEllipse*>(ent.get()) ||
+            dynamic_cast<const draft::DraftSpline*>(ent.get())) {
             return true;
         }
     }

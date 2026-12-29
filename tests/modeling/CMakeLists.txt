@@ -82,6 +82,7 @@ add_executable(hz_modeling_tests
     test_Measure.cpp
     test_DrawingProjection.cpp
     test_ExactViewCurves.cpp
+    test_FreeProfiles.cpp
     test_ExactViewFlat.cpp
     test_ExactViewHidden.cpp
     test_SectionView.cpp

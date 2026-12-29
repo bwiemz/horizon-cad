@@ -14,8 +14,8 @@ struct ProfileValidationResult {
     std::vector<std::shared_ptr<draft::DraftEntity>> orderedEdges;
     /// Where each ordered edge came from, for naming what it builds:
     /// "e<id>" for a sketch entity, "e<id>.<k>" for side k of a rectangle or
-    /// polyline. Entity ids are saved with the document, so these survive
-    /// reopening it, and an edit elsewhere in the sketch leaves them alone.
+    /// polyline and for part k of a spline with corners. Entity ids are saved with the document, so
+    /// these survive reopening it, and an edit elsewhere in the sketch leaves them alone.
     std::vector<std::string> edgeSources;
     std::string errorMessage;
 };
@@ -51,9 +51,16 @@ public:
     ///     with the Rectangle or Polyline tool is a profile like any other;
     ///     `orderedEdges` then holds those segments as DraftLines
     ///   - DraftCircle: always forms a closed loop by itself
+    ///   - DraftEllipse: its part, from startPoint() to endPoint(), or a whole
+    ///     one, which forms a closed loop by itself
+    ///   - DraftSpline: from its start to its end, in parts between its
+    ///     corners, so that each sweeps a smooth face; `orderedEdges` then
+    ///     holds each as a DraftSpline on knots of its own, clamped, or as a
+    ///     DraftLine where it goes straight. One that ends where it starts
+    ///     forms a closed loop by itself
     /// Text, dimensions, leaders and hatches are notes on the sketch, not its
     /// shape, and are passed over, as is construction geometry. Anything else
-    /// (an ellipse, a spline) is reported by name.
+    /// (a block reference) is reported by name.
     ///
     /// @param entities  The profile entities to validate.
     /// @param tolerance Maximum gap between consecutive endpoints.

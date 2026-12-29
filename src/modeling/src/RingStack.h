@@ -82,8 +82,10 @@ struct SampledProfile {
     std::vector<int> sourceFacets;
 };
 
-/// Facet an ordered closed profile of lines, arcs, or a single circle.  Arcs
-/// are followed along their curve, not across their chord.  Returns an empty
+/// Facet an ordered closed profile of lines, arcs, parts of ellipses and splines,
+/// or a single closed curve.  Arcs are followed along their curve, not across
+/// their chord, and an ellipse or a spline as arcs that turn as much over as
+/// long a way, with no entry in `arcs`.  Returns an empty
 /// profile on unsupported geometry.
 SampledProfile sampleProfile(const std::vector<std::shared_ptr<draft::DraftEntity>>& orderedEdges,
                              double tolerance, const ProfileResolution& resolution = {});

@@ -2,11 +2,13 @@
 
 // A sweep's profile as it is seen along the path: what each of its curves is across it.
 
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "../ExactProfile.h"
 #include "horizon/drafting/SketchPlane.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 
@@ -18,8 +20,9 @@ struct Station {
     math::Vec3 at, along, left, up;
 };
 
-/// A curve of the profile, as seen along the path: each place of it is (to the left, up). A line,
-/// or an arc of an ellipse, a circle where the profile is square to the path.
+/// A curve of the profile, as seen along the path: each place of it is (to the left, up). A line, a
+/// B-spline, or an arc of an ellipse, as an arc of a circle is where the profile is not square to
+/// the path.
 struct Strand {
     std::string source;
     math::Vec2 from, to;
@@ -27,13 +30,19 @@ struct Strand {
     /// the arc runs clockwise.
     bool isRound = false;
     math::Vec2 middle, x, y;
+    /// Of a B-spline: itself, with z = 0, where its parameter goes from @c first to @c last.
+    std::shared_ptr<const geo::NurbsCurve> spline;
     double first = 0.0, last = 0.0;
 
+    bool isStraight() const { return !isRound && !spline; }
     math::Vec2 at(double along) const;
     /// The way out of the profile at that place, square to the strand, as long as it is.
     math::Vec2 out(double along) const;
     /// The least that `way . p` is over its places p.
     double leastAlong(const math::Vec2& way) const;
+    /// The parts of it, from 0 to 1, at which `way . p` is 0, in order; or where it comes nearest
+    /// to that, once, where that is within @p near.
+    std::vector<double> zerosOf(const math::Vec2& way, double near) const;
 };
 
 /// A closed outline of strands, each from corner i to corner i + 1, what is inside on the left as

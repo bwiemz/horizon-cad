@@ -4,10 +4,14 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <memory>
 
+#include "SketchSplines.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/math/Constants.h"
 #include "horizon/modeling/PrimitiveFactory.h"
@@ -199,6 +203,54 @@ void orientOutward(std::vector<SolidSewer::InputFace>& faces) {
     }
 }
 
+namespace {
+
+Vec2 flat(const Vec3& p) {
+    return {p.x, p.y};
+}
+
+/// An ellipse or a spline of a profile as the clamped B-spline it is; null for another curve.
+std::unique_ptr<geo::NurbsCurve> freeCurveOf(const draft::DraftEntity& entity) {
+    if (const auto* ellipse = dynamic_cast<const draft::DraftEllipse*>(&entity)) {
+        return std::make_unique<geo::NurbsCurve>(exact::splineOf(*ellipse));
+    }
+    if (const auto* spline = dynamic_cast<const draft::DraftSpline*>(&entity)) {
+        return spline->curve();
+    }
+    return nullptr;
+}
+
+/// The ends of the chords along @p curve, after its start: each of its spans in as many as an arc
+/// that turns and is as long as it, or in @p times that many.
+std::vector<Vec2> pointsAlong(const geo::NurbsCurve& curve, const ProfileResolution& resolution,
+                              int times = 1) {
+    std::vector<Vec2> points;
+    double from = curve.tMin();
+    for (const double knot : curve.knots()) {
+        if (!(knot > from)) continue;
+        const geo::NurbsCurve span = curve.segment(from, knot);
+        const auto& legs = span.controlPoints();
+        double length = 0.0, turn = 0.0;
+        Vec2 last;
+        for (size_t i = 0; i + 1 < legs.size(); ++i) {
+            const Vec2 leg = flat(legs[i + 1] - legs[i]);
+            if (!(leg.length() > 0.0)) continue;
+            if (length > 0.0) turn += std::abs(std::atan2(last.cross(leg), last.dot(leg)));
+            length += leg.length();
+            last = leg;
+        }
+        const int steps =
+            times * (turn > 0.0 ? std::max(1, resolution.stepsFor(length / turn, turn)) : 1);
+        for (int k = 1; k <= steps; ++k) {
+            points.push_back(flat(curve.evaluate(from + (knot - from) * k / steps)));
+        }
+        from = knot;
+    }
+    return points;
+}
+
+}  // namespace
+
 SampledProfile sampleProfile(const std::vector<std::shared_ptr<draft::DraftEntity>>& orderedEdges,
                              double tolerance, const ProfileResolution& resolution) {
     SampledProfile out;
@@ -235,6 +287,8 @@ SampledProfile sampleProfile(const std::vector<std::shared_ptr<draft::DraftEntit
             ends = {line->start(), line->end()};
         } else if (auto* arc = dynamic_cast<draft::DraftArc*>(ent.get())) {
             ends = {arc->startPoint(), arc->endPoint()};
+        } else if (const auto drawn = freeCurveOf(*ent)) {
+            ends = {flat(drawn->controlPoints().front()), flat(drawn->controlPoints().back())};
         } else {
             continue;
         }
@@ -270,6 +324,15 @@ SampledProfile sampleProfile(const std::vector<std::shared_ptr<draft::DraftEntit
             run.push_back(e);
             arcIndex = static_cast<int>(out.arcs.size());
             out.arcs.push_back({arc->center(), arc->radius()});
+        } else if (const auto drawn = freeCurveOf(*ent)) {
+            run = pointsAlong(*drawn, resolution);
+            s = flat(drawn->controlPoints().front());
+            e = run.back();
+            // As many points as a loop by itself has corners.
+            const size_t least = orderedEdges.size() == 1 ? 3U : static_cast<size_t>(leastArcSteps);
+            for (int times = 2; run.size() < least; times *= 2) {
+                run = pointsAlong(*drawn, resolution, times);
+            }
         } else {
             out.sourceFacets.push_back(0);
             continue;

@@ -4,7 +4,9 @@ add_library(hz_modeling STATIC
     src/SeamInsertion.cpp
     src/TrimmedFaceMesher.cpp
     src/MeshEdgeSampler.cpp
+    src/ProfileOutline.cpp
     src/ProfileValidator.cpp
+    src/SketchSplines.cpp
     src/Extrude.cpp
     src/ExactProfile.cpp
     src/Revolve.cpp

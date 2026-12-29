@@ -14,7 +14,8 @@
 namespace hz::model::exact {
 
 /// A place on a closed outline is how much of its length lies before it: from 0, where its first
-/// curve starts, to 1. It may go on past 1, round once more.
+/// curve starts, to 1. It may go on past 1, round once more. Along an ellipse or a B-spline it goes
+/// as that one's own parameter does.
 double wrapped(double place);
 
 /// A closed outline on a plane, which it goes round counter-clockwise as seen from the side its
@@ -36,17 +37,18 @@ public:
     /// What it encloses, along its way.
     math::Vec3 area() const;
 
-    bool isRound() const { return m_loop.curves.front().kind == LoopCurve::Kind::Circle; }
-    /// The places of its corners; none of a circle.
+    /// Whether it is one curve with no corner.
+    bool isWhole() const { return m_loop.curves.front().isWhole; }
+    /// The places of its corners; none of a whole one.
     std::vector<double> corners() const;
 
     /// The curve that @p place, up to 2, is on: the one that starts there, at a corner.
     std::size_t curveAt(double place) const;
-    /// How far along that curve @p place is, from 0 to 1; past 1 where it is on the circle's second
-    /// time round.
+    /// How far along that curve @p place is, from 0 to 1 as its own parameter goes; past 1 where it
+    /// is on a whole one's second time round.
     double along(std::size_t curve, double place) const;
-    /// Where @p place is, in the sketch's (x, y), and which way the outline runs there, as long as
-    /// the whole of it is.
+    /// Where @p place is, in the sketch's (x, y), and which way the outline runs there, as fast as
+    /// its place goes: as long as the whole of it is, along lines and arcs.
     math::Vec2 at(double place) const;
     math::Vec2 runs(double place) const;
 

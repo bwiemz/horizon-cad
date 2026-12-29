@@ -16,7 +16,9 @@
 #include <vector>
 
 #include "ExactProfile.h"
+#include "ProfileCurves.h"
 #include "RingStack.h"
+#include "SketchSplines.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
@@ -601,8 +603,8 @@ Vec3 radialOf(const Vec3& p, const Vec3& axisPoint, const Vec3& axisDir) {
 }
 
 /// The points of @p loop on @p plane that say where it lies about the axis, as master's ring of
-/// it did: each curve's ends and, along an arc or a circle, its middle and its quarter points,
-/// then the points where it comes nearest the axis and goes furthest from it.
+/// it did: each curve's ends and, along a curved one, its middle and its quarter points, then the
+/// points where it comes nearest the axis and goes furthest from it.
 std::vector<Vec3> keyPoints(const ProfileValidationResult& loop, const draft::SketchPlane& plane,
                             const Vec3& axisPoint, const Vec3& axisDir) {
     struct Round {
@@ -613,6 +615,7 @@ std::vector<Vec3> keyPoints(const ProfileValidationResult& loop, const draft::Sk
     };
     std::vector<Vec2> points;
     std::vector<Round> rounds;
+    std::vector<exact::LoopCurve> frees;  // ellipses and splines
     for (const auto& e : loop.orderedEdges) {
         if (const auto* l = dynamic_cast<const draft::DraftLine*>(e.get())) {
             points.push_back(l->start());
@@ -623,6 +626,9 @@ std::vector<Vec3> keyPoints(const ProfileValidationResult& loop, const draft::Sk
             rounds.push_back({a->center(), a->radius(), a->startAngle(), a->sweepAngle()});
         } else if (const auto* c = dynamic_cast<const draft::DraftCircle*>(e.get())) {
             rounds.push_back({c->center(), c->radius(), 0.0, math::kTwoPi});
+        } else if (auto free = exact::curveOf(*e, nullptr)) {
+            for (int k = 0; k <= 4; ++k) points.push_back(free->ownPoint(free->ownAt(0.25 * k)));
+            frees.push_back(std::move(*free));
         }
     }
     const auto on = [](const Round& r, double angle) {
@@ -659,6 +665,11 @@ std::vector<Vec3> keyPoints(const ProfileValidationResult& loop, const draft::Sk
         for (const Round& r : rounds) {
             for (const double a : {side, side + math::kPi}) {
                 if (within(r, a)) out.push_back(plane.localToWorld(on(r, a)));
+            }
+        }
+        for (const exact::LoopCurve& free : frees) {
+            for (const double t : free.turnsAlong({sx, sy})) {
+                out.push_back(plane.localToWorld(free.ownPoint(t)));
             }
         }
     }
@@ -723,13 +734,15 @@ std::optional<std::string> placementRefusal(const ProfileRegions& found,
 
 /// What a curve of the profile sweeps, turned about the axis.
 enum class Sweeps {
-    Nothing,     ///< a line on the axis
-    Plane,       ///< a line square to the axis: a disc, a ring or a sector of one
-    Cylinder,    ///< a line along the axis
-    Cone,        ///< any other line, to the apex where it meets the axis
-    Sphere,      ///< an arc centred on the axis
-    Torus,       ///< any other arc: a torus, or its part on this side of the axis
-    Revolution,  ///< an arc that ends on the axis beside its circle's pole: a NURBS surface
+    Nothing,   ///< a line on the axis
+    Plane,     ///< a line square to the axis: a disc, a ring or a sector of one
+    Cylinder,  ///< a line along the axis
+    Cone,      ///< any other line, to the apex where it meets the axis
+    Sphere,    ///< an arc centred on the axis
+    Torus,     ///< any other arc: a torus, or its part on this side of the axis
+    /// An ellipse, a B-spline, or an arc that ends on the axis beside its circle's pole: a NURBS
+    /// surface.
+    Revolution,
 };
 
 /// A point of the half-plane the profile turns in: its distance from the axis and its height
@@ -990,14 +1003,40 @@ private:
         return {from, from + turn * c.sweep};
     }
 
-    /// @p loop with a circle that touches the axis started there: it sweeps one face, from cusp to
-    /// cusp. Nullopt, with @p why, for an arc that comes to the axis between its ends: one that
-    /// touches it was parted there (partedAtTheAxis), unless an end of it is on the axis too, with
-    /// no more than the model's resolution between the two and it.
+    /// Where @p c, an ellipse or a B-spline, comes to the axis between its ends.
+    std::optional<double> touchOf(const exact::LoopCurve& c) const {
+        const Vec2 out(refDir_.dot(plane_.xAxis()), refDir_.dot(plane_.yAxis()));
+        for (const double t : c.turnsAlong(out)) {
+            const Vec2 at = c.ownPoint(t);
+            if (rh(at).r <= axisTol_ && at.distanceTo(c.start) > axisTol_ &&
+                at.distanceTo(c.end) > axisTol_) {
+                return t;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// @p loop with a whole curve that touches the axis started there: it sweeps one face, from
+    /// cusp to cusp. Nullopt, with @p why, for an arc that comes to the axis between its ends: one
+    /// that touches it was parted there (partedAtTheAxis), unless an end of it is on the axis too,
+    /// with no more than the model's resolution between the two and it.
     std::optional<exact::Loop> startedAtTheAxis(const exact::Loop& loop, std::string& why) const {
         exact::Loop out = loop;
         for (exact::LoopCurve& c : out.curves) {
             if (!c.curved()) continue;
+            if (!c.isRound()) {
+                auto touch = touchOf(c);
+                if (touch && c.isWhole) {
+                    c.startAt(*touch);
+                    touch = touchOf(c);
+                }
+                if (touch) {
+                    why = "a curve of the profile reaches the axis between its ends, at " +
+                          describePoint(c.ownPoint(*touch));
+                    return std::nullopt;
+                }
+                continue;
+            }
             const RH centre = rh(c.center);
             if (centre.r - c.radius > axisTol_ || std::abs(centre.r) <= axisTol_) continue;
             // Where it comes nearest the axis (phi = pi), if between its ends.
@@ -1020,6 +1059,21 @@ private:
             return std::nullopt;
         }
         return out;
+    }
+
+    /// What @p c sweeps as the B-spline that it is.
+    void turnProfile(const exact::LoopCurve& c, bool aOn, bool bOn, Band& out) const {
+        out.kind = Sweeps::Revolution;
+        const auto run = c.curve(plane_, Vec3{}, true);
+        const auto profile = ontoAxis(
+            *run.curve->toNurbs(std::min(run.start, run.end), std::max(run.start, run.end)),
+            c.forward ? aOn : bOn, c.forward ? bOn : aOn);
+        auto surface = std::make_shared<geo::NurbsSurface>(
+            geo::NurbsSurface::makeRevolution(profile, axisPoint_, axis_, angle_));
+        out.v0 = c.forward ? surface->vMin() : surface->vMax();
+        out.v1 = c.forward ? surface->vMax() : surface->vMin();
+        out.reversed = out.v1 < out.v0;
+        out.surface = std::move(surface);
     }
 
     /// What @p c, from corner @p a to corner @p b (on the axis where @p aOn, @p bOn say), sweeps:
@@ -1066,6 +1120,10 @@ private:
             out.reversed = (out.v1 - out.v0) * s < 0.0;
             return;
         }
+        if (!c.isRound()) {
+            turnProfile(c, aOn, bOn, out);
+            return;
+        }
         const RH centre = rh(c.center);
         const double rho = c.radius;
         const auto [phi0, phi1] = runOf(c);
@@ -1090,16 +1148,7 @@ private:
         } else {
             // An arc that comes to the axis along it, near enough: where it ends on it is not
             // where its circle does.
-            out.kind = Sweeps::Revolution;
-            const geo::CircleCurve own(c.ownFrame(plane_, Vec3{}), rho);
-            const auto profile =
-                ontoAxis(*own.toNurbs(0.0, c.sweep), c.forward ? aOn : bOn, c.forward ? bOn : aOn);
-            auto surface = std::make_shared<geo::NurbsSurface>(
-                geo::NurbsSurface::makeRevolution(profile, axisPoint_, axis_, angle_));
-            out.v0 = c.forward ? surface->vMin() : surface->vMax();
-            out.v1 = c.forward ? surface->vMax() : surface->vMin();
-            out.reversed = out.v1 < out.v0;
-            out.surface = std::move(surface);
+            turnProfile(c, aOn, bOn, out);
             return;
         }
         out.v0 = phi0;
@@ -1377,8 +1426,58 @@ std::optional<double> touchOf(const draft::DraftArc& arc, const draft::SketchPla
     return at < arc.sweepAngle() ? std::optional(at) : std::nullopt;
 }
 
-/// @p loop with each arc that touches the axis between its ends as two that meet there, in the
-/// loop's order, their sources `<source>/piece:<k>` in the arc's own: what it sweeps comes to a
+/// The parameters at which @p curve, an ellipse or a B-spline that is not a loop by itself, touches
+/// the axis between its ends, in order.
+std::vector<double> touchesOf(const exact::LoopCurve& curve, const draft::SketchPlane& plane,
+                              const Vec3& axisPoint, const Vec3& axisDir, double tol) {
+    const auto offAxis = [&](const Vec2& p) {
+        return radialOf(plane.localToWorld(p), axisPoint, axisDir);
+    };
+    Vec3 out;  // the way from the axis to where it is farthest from it
+    for (int k = 0; k <= 8; ++k) {
+        const Vec3 off = offAxis(curve.ownPoint(curve.ownAt(0.125 * k)));
+        if (off.length() > out.length()) out = off;
+    }
+    std::vector<double> touches;
+    for (const double t : curve.turnsAlong({out.dot(plane.xAxis()), out.dot(plane.yAxis())})) {
+        const Vec2 at = curve.ownPoint(t);
+        if (offAxis(at).length() <= tol && at.distanceTo(curve.start) > tol &&
+            at.distanceTo(curve.end) > tol) {
+            touches.push_back(t);
+        }
+    }
+    return touches;
+}
+
+/// @p entity, an ellipse or a spline of a profile, in parts between its ends and the parameters
+/// @p at of @p curve, which is that entity's.
+std::vector<std::shared_ptr<draft::DraftEntity>> partedAt(const draft::DraftEntity& entity,
+                                                          const exact::LoopCurve& curve,
+                                                          const std::vector<double>& at) {
+    std::vector<std::shared_ptr<draft::DraftEntity>> parts;
+    double from = curve.ownStart;
+    for (std::size_t i = 0; i <= at.size(); ++i) {
+        const double to = i < at.size() ? at[i] : curve.ownStart + curve.sweep;
+        if (const auto* ellipse = dynamic_cast<const draft::DraftEllipse*>(&entity)) {
+            auto part = std::make_shared<draft::DraftEllipse>(
+                ellipse->center(), ellipse->semiMajor(), ellipse->semiMinor(), ellipse->rotation());
+            part->setPart(from, to - from);
+            parts.push_back(std::move(part));
+        } else {
+            const geo::NurbsCurve cut = curve.spline->segment(from, to);
+            std::vector<Vec2> points;
+            points.reserve(cut.controlPoints().size());
+            for (const Vec3& p : cut.controlPoints()) points.emplace_back(p.x, p.y);
+            parts.push_back(
+                draft::DraftSpline::onKnots(points, cut.weights(), cut.degree(), cut.knots()));
+        }
+        from = to;
+    }
+    return parts;
+}
+
+/// @p loop with each curve that touches the axis between its ends as two that meet there, in the
+/// loop's order, their sources `<source>/piece:<k>` in the curve's own: what it sweeps comes to a
 /// cusp on both sides of that place, and is two faces.
 ProfileValidationResult partedAtTheAxis(const ProfileValidationResult& loop,
                                         const draft::SketchPlane& plane, const Vec3& axisPoint,
@@ -1399,23 +1498,32 @@ ProfileValidationResult partedAtTheAxis(const ProfileValidationResult& loop,
             start = line->start();
             end = line->end();
         }
+        const auto free = isFreeCurve(*entity) ? exact::curveOf(*entity, nullptr) : std::nullopt;
+        if (free) {
+            start = free->start;
+            end = free->end;
+        }
         const bool backwards = k > 0 && (reached - end).length() < (reached - start).length();
         reached = backwards ? start : end;
-        const auto touch =
-            arc != nullptr ? touchOf(*arc, plane, axisPoint, axisDir, tol) : std::nullopt;
-        if (!touch) {
+        std::vector<std::shared_ptr<draft::DraftEntity>> pieces;
+        if (arc != nullptr) {
+            if (const auto touch = touchOf(*arc, plane, axisPoint, axisDir, tol)) {
+                const double middle = arc->startAngle() + *touch;
+                pieces = {std::make_shared<draft::DraftArc>(arc->center(), arc->radius(),
+                                                            arc->startAngle(), middle),
+                          std::make_shared<draft::DraftArc>(arc->center(), arc->radius(), middle,
+                                                            arc->endAngle())};
+            }
+        } else if (free && loop.orderedEdges.size() > 1) {
+            pieces = partedAt(*entity, *free, touchesOf(*free, plane, axisPoint, axisDir, tol));
+        }
+        if (pieces.size() < 2) {
             out.orderedEdges.push_back(entity);
             out.edgeSources.push_back(loop.edgeSources[k]);
             continue;
         }
-        const double middle = arc->startAngle() + *touch;
-        const std::array<std::shared_ptr<draft::DraftEntity>, 2> pieces = {
-            std::make_shared<draft::DraftArc>(arc->center(), arc->radius(), arc->startAngle(),
-                                              middle),
-            std::make_shared<draft::DraftArc>(arc->center(), arc->radius(), middle,
-                                              arc->endAngle())};
-        for (const size_t piece :
-             {backwards ? size_t{1} : size_t{0}, backwards ? size_t{0} : size_t{1}}) {
+        for (size_t i = 0; i < pieces.size(); ++i) {
+            const size_t piece = backwards ? pieces.size() - 1 - i : i;
             out.orderedEdges.push_back(pieces[piece]);
             out.edgeSources.push_back(loop.edgeSources[k] + "/piece:" + std::to_string(piece));
         }
@@ -1423,7 +1531,7 @@ ProfileValidationResult partedAtTheAxis(const ProfileValidationResult& loop,
     return out;
 }
 
-/// @p found with each arc that touches the axis between its ends as two that meet there, so that
+/// @p found with each curve that touches the axis between its ends as two that meet there, so that
 /// what is built exactly and what is cut into facets are built of the same curves.
 /// @p axisDir is a unit vector.
 ProfileRegions partedAtTheAxis(const ProfileRegions& found, const draft::SketchPlane& plane,
