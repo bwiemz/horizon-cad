@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <iterator>
 #include <memory>
-#include <optional>
 #include <utility>
 
 #include "exactboolean/Extents.h"
@@ -261,19 +260,18 @@ private:
             meet(side.piece, origin, places, problem);
         }
         std::sort(places.begin(), places.end());
-        std::optional<double> from;
+        double from = 0.0;  // where the line entered, while it is in
+        bool inside = false;
         for (std::size_t i = 0; i + 1 < places.size(); ++i) {
             const double middle = 0.5 * (places[i] + places[i + 1]);
             const bool isShort = !(places[i + 1] - places[i] > 2.0 * tolerance_.linear);
             if (isShort) continue;
             const bool in = holds(origin + along() * middle);
-            if (in && !from) from = places[i];
-            if (!in && from) {
-                add(lines, origin, *from, places[i]);
-                from.reset();
-            }
+            if (in && !inside) from = places[i];
+            if (!in && inside) add(lines, origin, from, places[i]);
+            inside = in;
         }
-        if (from) add(lines, origin, *from, places.back());
+        if (inside) add(lines, origin, from, places.back());
     }
 
     void add(std::vector<std::pair<Vec2, Vec2>>& lines, const Vec3& origin, double from,
