@@ -10,6 +10,7 @@
 #include <tuple>
 #include <utility>
 
+#include "Apart.h"
 #include "Places.h"
 #include "Probe.h"
 #include "Work.h"
@@ -67,7 +68,8 @@ public:
           tolerance_(tolerance),
           also_(also),
           out_(out),
-          places_(out.vertices, a, b, tolerance) {}
+          places_(out.vertices, a, b, tolerance),
+          gaps_(a, b) {}
 
     void run() {
         charge(0);  // what the solids alone come to may be too much
@@ -656,6 +658,7 @@ private:
         }
         if (isKnownToMiss(s, e, on)) return;
         const double reach = reachOf(tolerance_, domain.edge->tolerance);
+        if (gaps_.isEdgeApart(at(s), at(e), f, 4.0 * reach)) return;
         const auto met = geo::intersect::intersect(curve(domain), {domain.lo, domain.hi},
                                                    on.face->exactSurface, on.box, within(reach));
         if (!met.problem.empty()) {
@@ -1028,6 +1031,7 @@ private:
     const std::vector<Vec3>& also_;
     Imprint& out_;
     Places places_;
+    Gaps gaps_;
     std::array<std::vector<std::vector<EdgeMark>>, 2> marks_;  ///< of each edge
     std::array<std::vector<Beside>, 2> beside_;
     std::array<std::vector<std::vector<int>>, 2> insideOf_;  ///< each face's

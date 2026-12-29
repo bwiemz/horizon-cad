@@ -169,10 +169,11 @@ struct DrawingDocumentSpec {
 ///
 /// "partFormat" says the part format whose names its edges go by. A sheet
 /// without it, or of 32 or older, has those of before exact Booleans, one of 33
-/// those of before exact blends, and one of 34 those of before exact shells and
-/// drafts (DrawingViewSpec::former; written again as "former", "former33" and
-/// "former34"). It is no new version: an older build opens no part of a newer
-/// format, whatever its sheet says.
+/// those of before exact blends, one of 34 those of before exact shells and
+/// drafts, and one of 35 those of before exact lofts and sweeps
+/// (DrawingViewSpec::former; written again as "former", "former33", "former34"
+/// and "former35"). It is no new version: an older build opens no part of a
+/// newer format, whatever its sheet says.
 class DrawingDocumentIO {
 public:
     /// Write a `.hzdwg` describing @p spec. The part's path is written relative

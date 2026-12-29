@@ -11,6 +11,7 @@
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/SeamInsertion.h"
+#include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/LoopUnwrap.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -81,8 +82,8 @@ void Body::loop(int face, std::vector<Way> ways) {
     m_faces[at(face)].loops.push_back(std::move(ways));
 }
 
-std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance,
-                                        std::string& problem) const {
+std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance, std::string& problem,
+                                        std::string* crossed) const {
     auto solid = std::make_unique<topo::Solid>();
     topo::Shell* shell = solid->allocShell();
     shell->solid = solid.get();
@@ -137,10 +138,18 @@ std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance,
                 const Stretch run = way.forward ? along : along.back();
                 std::optional<geo::Pcurve> own;
                 if (run.of != nullptr) own = ownCourse(*given.surface, *run.of, run.from, run.to);
-                geo::Pcurve course =
-                    own ? *std::move(own)
-                        : courseOn(*given.surface, *run.curve, run.from, run.to, tolerance,
-                                   2.0 * reachOf(tolerance, along.tolerance));
+                // One that is on the surface is laid out as it runs. Only where it is not does the
+                // form nearest to it do, which may be off to the side.
+                geo::Pcurve course;
+                if (own) {
+                    course = *std::move(own);
+                } else {
+                    for (const double most : {0.0, 2.0}) {
+                        course = courseOn(*given.surface, *run.curve, run.from, run.to, tolerance,
+                                          most * reachOf(tolerance, along.tolerance));
+                        if (course.problem.empty()) break;
+                    }
+                }
                 if (!course.problem.empty()) {
                     problem =
                         "an edge of it could not be laid on " + given.name + ": " + course.problem;
@@ -179,9 +188,24 @@ std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance,
         problem = std::move(why);
         return nullptr;
     }
+    // What stands off by no more than the solid's own resolution has no tolerance of its own, and
+    // what stands off by more a little room for rounding.
+    const topo::ToleranceGrowth growth(topo::exactExtent(*solid));
+    const auto settle = [&growth](double& standsOff) {
+        const double gap = std::exchange(standsOff, 0.0);
+        if (!growth.grow(standsOff, gap)) standsOff = gap;
+    };
+    for (topo::Edge& edge : solid->edges()) settle(edge.tolerance);
+    for (topo::Vertex& vertex : solid->vertices()) settle(vertex.tolerance);
     const auto issues = checkExact(*solid, tolerance);
     if (!issues.empty()) {
-        problem = issues.front().detail;
+        const topo::ExactIssue& issue = issues.front();
+        problem = issue.detail;
+        if (crossed != nullptr && issue.face != nullptr &&
+            (issue.kind == topo::ExactIssueKind::LoopSelfIntersects ||
+             issue.kind == topo::ExactIssueKind::LoopsCross)) {
+            *crossed = issue.face->topoId.tag();
+        }
         return nullptr;
     }
     return solid;

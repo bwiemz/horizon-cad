@@ -229,6 +229,28 @@ std::optional<std::string> roundedOff(const Feature& feature) {
         if (n >= kRoundFrom) return std::nullopt;
         return "turned in " + std::to_string(n) + " steps a turn" + roundNow;
     }
+    if (const auto* sweep = dynamic_cast<const doc::SweepFeature*>(&feature)) {
+        std::optional<int> fewest;
+        for (const auto& sketch : {sweep->profile(), sweep->path()}) {
+            if (!sketch) continue;
+            for (const auto& entity : sketch->entities()) {
+                if (entity->construction()) continue;
+                double radius = 0.0;
+                if (const auto* arc = dynamic_cast<const draft::DraftArc*>(entity.get())) {
+                    radius = arc->radius();
+                } else if (const auto* whole =
+                               dynamic_cast<const draft::DraftCircle*>(entity.get())) {
+                    radius = whole->radius();
+                } else {
+                    continue;
+                }
+                const int n = sweep->facetResolution().stepsFor(radius, math::kTwoPi);
+                fewest = std::min(fewest.value_or(n), n);
+            }
+        }
+        if (!fewest || *fewest >= kRoundFrom) return std::nullopt;
+        return "its arcs were drawn with " + std::to_string(*fewest) + " chords a turn" + roundNow;
+    }
     if (const auto* hole = dynamic_cast<const doc::HoleFeature*>(&feature)) {
         const int n = hole->facetResolution().segmentsPerTurn;
         if (n >= kRoundFrom) return std::nullopt;
@@ -248,9 +270,12 @@ std::optional<std::string> roundedOff(const Feature& feature) {
 
 /// Whether @p feature leaves the part it is in in facets, in this build as before.
 bool leavesFacets(const Feature& feature) {
-    if (const auto* imported = dynamic_cast<const doc::ImportedBodyFeature*>(&feature)) {
-        return !imported->note().empty();
-    }
+    const auto* imported = dynamic_cast<const doc::ImportedBodyFeature*>(&feature);
+    return imported != nullptr && !imported->note().empty();
+}
+
+/// Whether @p feature is a loft or a sweep.
+bool isLofted(const Feature& feature) {
     return dynamic_cast<const doc::LoftFeature*>(&feature) != nullptr ||
            dynamic_cast<const doc::SweepFeature*>(&feature) != nullptr;
 }
@@ -265,12 +290,14 @@ bool reworksFaces(const Feature& feature) {
 /// it was done to, and is exact now.
 bool wasDoneOnFacets(const Feature& feature, int fileVersion) {
     return (fileVersion <= kLastFormatBlendedInFacets && feature.blends()) ||
-           (fileVersion <= kLastFormatShelledInFacets && reworksFaces(feature));
+           (fileVersion <= kLastFormatShelledInFacets && reworksFaces(feature)) ||
+           (fileVersion <= kLastFormatLoftedInFacets && isLofted(feature));
 }
 
 /// Whether the part of @p tree, in facets when its file of format @p fileVersion was written, is
 /// round now: a part of format 32 was in facets from its first Boolean on, or anything else done to
-/// it, one of 33 from its first blend, shell or draft, and one of 34 from its first shell or draft.
+/// it, one of 33 from its first blend, shell or draft, and one of 34 from its first shell or draft,
+/// and any of them, as one of 35, from its first loft or sweep.
 bool isRoundNow(const doc::FeatureTree& tree, int fileVersion) {
     bool inFacets = fileVersion <= kLastFacetedFormat;
     bool first = true;
@@ -294,6 +321,17 @@ void sayRoundNow(const doc::FeatureTree& tree, int fileVersion, ImportReport& re
         if (auto rounded = roundedOff(*tree.feature(i))) {
             report.approximated.push_back(doc::ownerName(tree, i) + ": " + *rounded);
         }
+    }
+}
+
+/// What each sweep of @p tree read otherwise in its path than it is drawn, a line each.
+void sayPathsNow(const doc::FeatureTree& tree, ImportReport& report) {
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        const auto* sweep = dynamic_cast<const doc::SweepFeature*>(tree.feature(i));
+        const std::string before = sweep != nullptr ? sweep->formerPathReadOtherwise() : "";
+        if (before.empty()) continue;
+        report.approximated.push_back(doc::ownerName(tree, i) + ": " + before +
+                                      "; it is followed as it is drawn now");
     }
 }
 
@@ -381,10 +419,16 @@ ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
     if (!onFacets) return report;
     if (fileVersion <= kLastFacetedFormat) nameStable(doc, report);
     sayRoundNow(tree, fileVersion, report);
+    sayPathsNow(tree, report);
     tree.setFormerFeatures(madeOf(tree));
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        if (auto* sweep = dynamic_cast<doc::SweepFeature*>(tree.feature(i))) {
+            sweep->keepFormerLegs();
+        }
+    }
     // Its first build is its first exact one: what that fails on is said too (Document::migrated),
     // and the names kept are read by the build as it gets to them (doc::FormerNames). One of
-    // format 33 or 34 may have some from before that itself.
+    // format 33, 34 or 35 may have some from before that itself.
     doc.setMigrated(true);
     const auto mark = [age](auto& keeper, bool keeps) {
         if (!keeps && keeper.namesGiven() != doc::NameAge::BeforeBooleans) {

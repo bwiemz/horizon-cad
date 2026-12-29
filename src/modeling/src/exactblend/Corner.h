@@ -110,9 +110,13 @@ Corner stopOf(const Arrival& end, double reach, const math::ModelTolerance& tole
 /// the corner, or before it, to the face it has not left there, or has come to already. That piece
 /// is a face of its own, between the two.
 ///
+/// Where that edge is a crease that comes to nothing at the corner, as where a side of a square
+/// goes over into a part of a circle, the faces are smooth there and nowhere beside it: the two
+/// then meet as they do at a corner that is none of a smooth line, see mitreOf.
+///
 /// Refused where the two do not come to the same there, as where edges on both their sides lean
 /// each its own way, and where they pass the end of an edge between two faces that they go over.
-Corner jointOf(const Arrival& from, const Arrival& to, const Sizes& size,
+Corner jointOf(const Arrival& from, const Arrival& to, const Sizes& size, double reach,
                const math::ModelTolerance& tolerance);
 
 /// The same of two parts of one edge, at a place of that, @p at, which is no corner of the part.

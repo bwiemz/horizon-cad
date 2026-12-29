@@ -47,6 +47,8 @@ public:
     int corner(const math::Vec3& at, double tolerance = 0.0);
     /// An edge from one corner to another, or round to the same one.
     int edge(const Stretch& along, int from, int to);
+    /// Where @p edge runs.
+    const Stretch& along(int edge) const { return m_edges[static_cast<std::size_t>(edge)].along; }
     /// A face on @p surface whose way out is its normal's, or the other way where @p reversed.
     int face(std::shared_ptr<const geo::Surface> surface, bool reversed, std::string name);
     void loop(int face, std::vector<Way> ways);
@@ -54,8 +56,10 @@ public:
     /// The solid, with a shell for each set of faces that edges join; null, with why in @p problem,
     /// where an edge is not used once each way or cannot be laid on a face, or the solid is not
     /// sound (model::checkExact).
-    std::unique_ptr<topo::Solid> made(const math::ModelTolerance& tolerance,
-                                      std::string& problem) const;
+    /// Where the outlines of a face cross, as they do on a body that runs into itself, its name is
+    /// in @p crossed.
+    std::unique_ptr<topo::Solid> made(const math::ModelTolerance& tolerance, std::string& problem,
+                                      std::string* crossed = nullptr) const;
 
 private:
     struct Corner {

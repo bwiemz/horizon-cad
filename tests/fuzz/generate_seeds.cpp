@@ -236,7 +236,7 @@ public:
     enum Kind { kBox, kCylinder, kCone, kSphere, kTorus, kSector, kPrism, kTurned };
     enum Type { kUnion, kSubtract, kIntersect };
 
-    explicit Solids(int count) { byte(count - 2); }
+    explicit Solids(int count) { byte(count - 2); }  // see blends() for 4 and 5
 
     /// A solid at whole halves of a unit, along the axes in the order @p axes says (0: as they
     /// are).
@@ -373,6 +373,13 @@ bool blends(const fs::path& dir) {
                                 .anywhere(S::kBox, 20, -30, 10, 40)
                                 .sized({8, 8, 8})
                                 .bytesOf({S::kIntersect, 0, kFillet, 0, 200, 0, 1}));
+    // A loft or a sweep is counted as four or five: which it is, two bytes, and how wild or whether
+    // along splines, another.
+    seed("loft", S(4).bytesOf({0, 18, 0, 0, kFillet, 0, 140, 0, 3}));
+    seed("wild-loft", S(4).bytesOf({0, 34, 220, 0, kChamfer, 0, 140, 0, 1}));
+    seed("sweep-of-lines-and-arcs", S(5).bytesOf({0, 0, 0, 0, kFillet, 1, 150, 0, 1, 6}));
+    seed("sweep-along-splines",
+         S(5).bytesOf({0, 8, 220, 1, kFillet, 0, 140, 0, 2, kChamfer, 0, 0, 5}));
     return ok;
 }
 

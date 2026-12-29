@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <random>
 #include <set>
 #include <string>
 #include <tuple>
@@ -14,15 +15,18 @@
 #include <vector>
 
 #include "ExactBlendCases.h"
+#include "ExactBlendOracle.h"
 #include "ExactBlendRandom.h"
 #include "ExactBlendResults.h"
 #include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
+#include "ExactShellCases.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBlend.h"
+#include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
@@ -31,7 +35,9 @@
 namespace {
 
 using namespace hz::blend_cases;
+using hz::boolean_cases::block;
 using hz::boolean_cases::measure;
+using hz::boolean_cases::renamed;
 using hz::model::exact::BlendEdge;
 using hz::topo::TopologyID;
 
@@ -409,6 +415,130 @@ TEST(ExactBlendCorner, OfNearlyOneSize) {
                 EXPECT_NEAR(before - measure(*after).volume, off, 1e-10 * before + merged);
             }
         }
+    }
+}
+
+/// A block's top, 6 by 6, whose wall by y = 3 is on a rod of @p rod along x and bends away as it
+/// goes down 4: a pocket in a larger one, or the plug that fills it.
+SolidPtr bent(double rod, bool isPocket) {
+    SolidPtr within =
+        one(hz::boolean_cases::rod({-20, 3 - rod, 0}, {20, 3 - rod, 0}, rod, {0, 1, 0}),
+            block({-3, -3, -4}, {3, 4, isPocket ? 1.0 : 0.0}), BooleanType::Intersect);
+    if (!isPocket) return within;
+    return one(block({-5, -5, -6}, {5, 5, 0}), renamed(std::move(within), "pocket"),
+               BooleanType::Subtract);
+}
+
+/// The volume of what is in that pocket, or of that plug, its rim blended by @p size: at each depth
+/// it is a rectangle.
+double withinBent(double rod, bool isPocket, Blend blend, double size) {
+    const double out = isPocket ? 1.0 : -1.0;
+    const auto wall = [&](double z) { return 3 - rod + std::sqrt(rod * rod - z * z); };
+    const auto round = [&](double z) {
+        return std::sqrt(std::max(0.0, size * size - (size - z) * (size - z)));
+    };
+    const auto flat = [&](double z) {
+        if (z >= size) return 3.0;
+        return 3 + out * (blend == Blend::Fillet ? size - round(z) : size - z);
+    };
+    // Where it ends on the round wall: at the ball's touch, or as far from the edge as its size.
+    const double ball = rod + out * size;
+    const double end = blend == Blend::Fillet ? size * rod / ball
+                                              : size * std::sqrt(1 - size * size / (4 * rod * rod));
+    const auto far = [&](double z) {
+        if (z >= end) return wall(z);
+        if (blend == Blend::Fillet) {
+            return 3 - rod + std::sqrt(ball * ball - size * size) - out * round(z);
+        }
+        return 3 + out * size + (wall(end) - 3 - out * size) * z / end;
+    };
+    const auto across = [&](double z) { return 2 * flat(z) * (flat(z) + far(z)); };
+    double volume = 0.0;
+    double from = 0.0;
+    for (const double to : {std::min(size, end), std::max(size, end), 4.0}) {
+        // As even where a round starts as elsewhere.
+        const auto at = [&](double u) {
+            return across(from + (to - from) * 0.5 * (1 - std::cos(u))) * std::sin(u);
+        };
+        volume += hz::blend_cases::shells::integral(at, 0, kPi) * 0.5 * (to - from);
+        from = to;
+    }
+    return volume;
+}
+
+/// Down the edge between them the blend on a wall that bends away comes nearly as far as the one on
+/// a flat wall: what is between the two there may be thinner than can be told, or just not.
+TEST(ExactBlendCorner, ARimWithAWallThatBendsAway) {
+    const std::vector<std::pair<double, std::vector<double>>> sizes = {
+        {5, {0.02, 0.16274, 0.5}},
+        {30, {0.05, 0.1, 0.2, 0.3, 0.35, 0.4329, 0.485, 0.5, 0.54, 0.6}},
+        {100, {0.1, 0.5, 0.75, 0.86, 0.9, 1.0013, 1.15}},
+        {1000, {0.2, 1}}};
+    for (const auto& [rod, all] : sizes) {
+        for (const bool isPocket : {false, true}) {
+            const SolidPtr part = bent(rod, isPocket);
+            ASSERT_NE(part, nullptr);
+            for (const Blend blend : {Blend::Fillet, Blend::Chamfer}) {
+                for (const double size : all) {
+                    SCOPED_TRACE(std::to_string(rod) + (isPocket ? ", pocket" : ", plug") +
+                                 (blend == Blend::Fillet ? ", rounded by " : ", bevelled by ") +
+                                 std::to_string(size));
+                    const std::array<Vec3, 4> rim = {
+                        {{0, 3, 0}, {0, -3, 0}, {3, 0, 0}, {-3, 0, 0}}};
+                    const SolidPtr after = expectOne(
+                        blend == Blend::Fillet
+                            ? rounded(
+                                  *part,
+                                  {{rim[0], size}, {rim[1], size}, {rim[2], size}, {rim[3], size}})
+                            : bevelled(*part, {rim[0], rim[1], rim[2], rim[3]}, size, size));
+                    ASSERT_NE(after, nullptr);
+                    const double within = withinBent(rod, isPocket, blend, size);
+                    EXPECT_NEAR(measure(*after).volume, isPocket ? 600 - within : within, 1e-7);
+                }
+            }
+        }
+    }
+}
+
+/// A flat wall that goes on into a hollow one of 27 smoothly, both cut at a slant: the ball on the
+/// hollow one touches the flat one where they join, and nowhere else.
+TEST(ExactBlendCorner, ARimThatGoesOnFromAFlatWallToAHollowOne) {
+    const auto less = [](const SolidPtr& from, SolidPtr what, const char* name) {
+        return one(from, renamed(std::move(what), name), BooleanType::Subtract);
+    };
+    SolidPtr hollow = less(hz::boolean_cases::rod({0, 30, -3}, {0, 30, 3}, 27, {1, 0, 0}),
+                           block({-40, -10, -4}, {0, 70, 4}), "half");
+    const SolidPtr whole =
+        less(less(block({-3, -3, -1.8421}, {10, 8, 1.8421}), std::move(hollow), "hollow"),
+             block({-4, 3, -4}, {0, 20, 4}), "flat");
+    const double lean = 0.4;
+    hz::geo::Frame slant;
+    slant.z = Vec3(-std::cos(lean), 0, std::sin(lean));
+    slant.y = Vec3(0, 1, 0);
+    slant.x = slant.y.cross(slant.z);
+    slant.origin = slant.x * -20.0 + slant.y * -20.0;
+    const SolidPtr part = less(whole, hz::model::exact::makeBox(slant, 40, 40, 20), "slant");
+    ASSERT_NE(part, nullptr);
+    double before = measure(*part).volume;
+    for (const double radius : {0.08, 0.2, 0.25, 0.28, 0.3, 0.32, 0.33, 0.35, 0.5}) {
+        SCOPED_TRACE(radius);
+        Asked asked;
+        for (const hz::topo::Edge& edge : part->edges()) {
+            for (const hz::topo::Face* face : {edge.halfEdge->face, edge.halfEdge->twin->face}) {
+                if (face->topoId.tag().rfind("slant/", 0) != 0) continue;
+                asked.edges.push_back({edge.topoId, radius});
+            }
+        }
+        BlendResult result = asked.of(*part);
+        std::mt19937 rng(1);
+        if (result.outcome == BooleanOutcome::Made) {
+            EXPECT_EQ(wrongWith(*part, asked, result, rng, 10), "");
+        }
+        const SolidPtr after = expectOne(std::move(result));
+        ASSERT_NE(after, nullptr);
+        const double volume = measure(*after).volume;
+        EXPECT_LT(volume, before);
+        before = volume;
     }
 }
 

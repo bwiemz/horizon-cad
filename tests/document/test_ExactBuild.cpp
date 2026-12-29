@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../TimeLimits.h"
+#include "BodyInFacets.h"
 #include "BuiltPart.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -25,6 +26,7 @@
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftPolyline.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/geometry/MeshData.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
@@ -105,6 +107,12 @@ F* add(Document& part, std::unique_ptr<F> feature) {
     for (const auto& sketch : feature->sketches()) part.addSketch(sketch);
     part.featureTree().addFeature(std::move(feature));
     return added;
+}
+
+/// @p sketch on the plane @p z above the ground.
+std::shared_ptr<Sketch> on(std::shared_ptr<Sketch> sketch, double z) {
+    sketch->setPlane(hz::draft::SketchPlane(Vec3(0, 0, z), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+    return sketch;
 }
 
 /// The mass properties as the window shows them.
@@ -828,19 +836,13 @@ TEST(ExactBuild, WhatIsChosenIsNoneOfItsCopies) {
             EXPECT_NEAR(massOf(exactPart(*hollow)), whole - inside, 1e-6);
         }
     }
-    // On facets, with a loft beside them.
+    // On facets, with an import beside them that has no exact form.
     Document faceted;
     addBox(faceted, "block", Vec3(10, 10, 10), Vec3());
     auto pattern = PatternFeature::makeLinear(Vec3(1, 0, 0), 30.0, 3);
     pattern->setTargets({"block"});
     add(faceted, std::move(pattern));
-    auto low = rectangle(0, 40, 4, 44);
-    auto high = rectangle(0, 40, 4, 44);
-    high->setPlane(hz::draft::SketchPlane(Vec3(0, 0, 5), Vec3(0, 0, 1), Vec3(1, 0, 0)));
-    faceted.addSketch(low);
-    faceted.addSketch(high);
-    add(faceted,
-        std::make_unique<hz::doc::LoftFeature>(std::vector<std::shared_ptr<Sketch>>{low, high}));
+    add(faceted, hz::in_facets::imported(Vec3(0, 40, 0)));
     ASSERT_TRUE(faceted.rebuildModel()) << faceted.lastBuildMessage();
     const double sharp = hz::model::MassPropertiesCalculator::compute(*faceted.solid()).volume;
     auto* round = add(faceted, std::make_unique<hz::doc::FilletFeature>(named({edge}), 2.0));
@@ -942,8 +944,8 @@ TEST(ExactBuild, AHollowsWallIsAsFineAsItsPart) {
     }
 }
 
-// A loft is in facets until stage 7, and so is what is rounded of it.
-TEST(ExactBuild, AFilletOfALoftIsInFacets) {
+// A loft is exact, and so is what is rounded of it (stage 7).
+TEST(ExactBuild, AFilletOfALoftIsExact) {
     Document part;
     part.setType(hz::doc::DocumentType::Part);
     auto low = rectangle(0, 0, 10, 10);
@@ -952,8 +954,8 @@ TEST(ExactBuild, AFilletOfALoftIsInFacets) {
     add(part, std::make_unique<hz::doc::LoftFeature>(
                   std::vector<std::shared_ptr<Sketch>>{std::move(low), std::move(high)}));
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    EXPECT_EQ(part.exactSolid(), nullptr);
-    const double before = massOf(*part.solid());
+    const double before = massOf(exactPart(part));
+    EXPECT_NEAR(before, 10.0 / 3.0 * (100 + 36 + 60), 1e-9);
     std::string edge;
     for (const auto& e : part.solid()->edges()) {
         const Vec3& a = e.halfEdge->origin->point;
@@ -961,10 +963,167 @@ TEST(ExactBuild, AFilletOfALoftIsInFacets) {
         if (a.z == 0.0 && b.z == 0.0 && a.y == 0.0 && b.y == 0.0) edge = e.topoId.tag();
     }
     add(part, std::make_unique<hz::doc::FilletFeature>(named({edge}), 1.0));
-    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    EXPECT_EQ(part.exactSolid(), nullptr);
-    EXPECT_TRUE(part.exactNote().empty()) << part.exactNote();
-    EXPECT_LT(massOf(*part.solid()), before - 1.0);
+    // The section of the edge's blend, along the 10 of it at least and no more than its ends lean
+    // in by.
+    const double lean = std::atan2(2.0, 10.0);
+    const double turn = kPi / 2 + lean;
+    const double removed = std::tan(turn / 2) - turn / 2;
+    const double after = massOf(exactPart(part));
+    EXPECT_LT(after, before - 9.0 * removed);
+    EXPECT_GT(after, before - 10.0 * removed);
+}
+
+// A part with a loft and a sweep is exact through every feature after them, as before them: each
+// volume is its closed form. Until stage 7 either left it in facets.
+TEST(ExactBuild, APartStaysExactThroughLoftsAndSweeps) {
+    // A plate, a pyramid's frustum on it, and a handle beside that, half a ring.
+    Document part;
+    addBox(part, "plate", Vec3(60, 40, 10), Vec3());
+    auto loft = std::make_unique<hz::doc::LoftFeature>(std::vector<std::shared_ptr<Sketch>>{
+        on(rectangle(5, 10, 25, 30), 10), on(rectangle(10, 15, 20, 25), 25)});
+    loft->setOperation(BodyOperation::Join);
+    loft->restoreFeatureID("boss");
+    add(part, std::move(loft));
+    double volume = 24000 + 15.0 / 3.0 * (400 + 100 + 200);
+    EXPECT_NEAR(massOf(exactPart(part)), volume, 1e-9 * volume);
+    const auto ring = std::make_shared<Sketch>(
+        hz::draft::SketchPlane(Vec3(45, 20, 10), Vec3(0, -1, 0), Vec3(1, 0, 0)));
+    ring->addEntity(std::make_shared<hz::draft::DraftArc>(Vec2(0, 0), 6.0, 0.0, kPi));
+    auto handle = std::make_unique<hz::doc::SweepFeature>(on(circle(51, 20, 1), 10), ring);
+    handle->setOperation(BodyOperation::Join);
+    handle->restoreFeatureID("handle");
+    add(part, std::move(handle));
+    volume += kPi * 6 * kPi;
+    EXPECT_NEAR(massOf(exactPart(part)), volume, 1e-9 * volume);
+    // A hole down through the frustum and the plate, a round and a bevel, a slot swept out of the
+    // plate, and a second one of it all.
+    add(part, HoleFeature::make("boss/cap_top", Vec3(15, 20, 25), 4.0, 25.0));
+    volume -= 100 * kPi;
+    EXPECT_NEAR(massOf(exactPart(part)), volume, 1e-9 * volume);
+    add(part, std::make_unique<hz::doc::FilletFeature>(named({"plate/edge:front|left"}), 2.0));
+    volume -= (4 - kPi) * 10;
+    EXPECT_NEAR(massOf(exactPart(part)), volume, 1e-9 * volume);
+    add(part, std::make_unique<hz::doc::ChamferFeature>(named({"plate/edge:back|right"}), 2.0));
+    volume -= 20;
+    EXPECT_NEAR(massOf(exactPart(part)), volume, 1e-9 * volume);
+    const auto across = std::make_shared<Sketch>(
+        hz::draft::SketchPlane(Vec3(35, -1, 0), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+    across->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(0, 0), Vec2(0, 42)));
+    auto tenon = rectangle(-1, 8, 1, 12);
+    tenon->setPlane(hz::draft::SketchPlane(Vec3(35, -1, 0), Vec3(0, -1, 0), Vec3(1, 0, 0)));
+    auto slot = std::make_unique<hz::doc::SweepFeature>(tenon, across);
+    slot->setOperation(BodyOperation::Cut);
+    add(part, std::move(slot));
+    volume -= 2 * 2 * 40;
+    EXPECT_NEAR(massOf(exactPart(part)), volume, 1e-9 * volume);
+    add(part, PatternFeature::makeLinear(Vec3(0, 1, 0), 50.0, 2));
+    EXPECT_NEAR(massOf(exactPart(part)), 2 * volume, 2e-9 * volume);
+
+    // A frustum hollowed, open at its top: its walls lean by a third, so within them it is one too.
+    Document cup;
+    cup.setType(hz::doc::DocumentType::Part);
+    auto body = std::make_unique<hz::doc::LoftFeature>(std::vector<std::shared_ptr<Sketch>>{
+        on(rectangle(-10, -10, 10, 10), 0), on(rectangle(-5, -5, 5, 5), 15)});
+    body->restoreFeatureID("body");
+    add(cup, std::move(body));
+    addShell(cup, "shell", 1.0, {"body/cap_top"});
+    const auto section = [](double z) {
+        const double wide = 2 * (10 - z / 3 - std::sqrt(10.0) / 3);
+        return wide * wide;
+    };
+    volume = 3500 - 14.0 / 6.0 * (section(1) + 4 * section(8) + section(15));
+    EXPECT_NEAR(massOf(exactPart(cup)), volume, 1e-9 * volume);
+}
+
+// A loft through three sections or more is smooth, unless it is set to go straight from each to the
+// next: a choice it has, which through two it does not, there being one way.
+TEST(ExactBuild, ALoftGoesSmoothlyOrStraight) {
+    const std::vector<std::shared_ptr<Sketch>> sections{on(rectangle(-5, -5, 5, 5), 0),
+                                                        on(rectangle(-10, -10, 10, 10), 15),
+                                                        on(rectangle(-5, -5, 5, 5), 30)};
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    auto* loft = add(part, std::make_unique<hz::doc::LoftFeature>(sections));
+    EXPECT_EQ(loft->between(), hz::model::exact::Between::Smooth);
+    EXPECT_EQ(loft->parameterKind("between"), hz::doc::Feature::ParameterKind::Choice);
+    const std::vector<std::string> choices = loft->parameterChoices("between");
+    ASSERT_EQ(choices.size(), 2u);
+    EXPECT_EQ(choices.at(static_cast<std::size_t>(loft->parameters().at("between"))), "Smooth");
+    const hz::topo::Solid& smooth = exactPart(part);
+    EXPECT_EQ(smooth.faceCount(), 6u);
+    // Its half width is the parabola 5 + 5 (1 - t^2), t from -1 to 1 up it: 25 (2 - t^2)^2 * 4.
+    const double curved = 100.0 * 15.0 * 2.0 * (4.0 - 4.0 / 3.0 + 1.0 / 5.0);
+    EXPECT_NEAR(massOf(smooth), curved, 1e-9 * curved);
+
+    EXPECT_FALSE(loft->setParameter("between", 0.5));
+    EXPECT_FALSE(loft->setParameter("between", 2.0));
+    ASSERT_TRUE(loft->setParameter("between", 0.0));
+    EXPECT_EQ(loft->between(), hz::model::exact::Between::Straight);
+    EXPECT_EQ(choices.at(static_cast<std::size_t>(loft->parameters().at("between"))),
+              "Straight between sections");
+    const hz::topo::Solid& straight = exactPart(part);
+    EXPECT_EQ(straight.faceCount(), 10u);
+    EXPECT_NEAR(massOf(straight), 7000.0, 1e-9 * 7000.0);
+
+    const hz::doc::LoftFeature through({sections[0], sections[1]});
+    EXPECT_TRUE(through.parameters().empty());
+}
+
+// A sweep goes along every curve of its path, a spline too, in whatever order and whichever way
+// round they were drawn, and is refused where the path has a gap, which it names.
+TEST(ExactBuild, ASweepFollowsItsWholePath) {
+    const Vec2 a(0, 0), b(0, 12), c(10, 30), d(10, 40);
+    const std::vector<std::shared_ptr<hz::draft::DraftEntity>> curves{
+        std::make_shared<hz::draft::DraftLine>(a, b),
+        std::make_shared<hz::draft::DraftSpline>(
+            std::vector<Vec2>{{0, 6}, b, {0, 18}, {10, 24}, c, {10, 36}}),
+        std::make_shared<hz::draft::DraftLine>(d, c)};
+    double first = 0.0;
+    std::vector<std::vector<std::size_t>> orders{{0, 1, 2}, {2, 0, 1}, {1, 2, 0}, {0, 2}};
+    for (const auto& order : orders) {
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        const auto path =
+            std::make_shared<Sketch>(hz::draft::SketchPlane(Vec3(), Vec3(0, -1, 0), Vec3(1, 0, 0)));
+        for (const std::size_t i : order) path->addEntity(curves[i]);
+        add(part, std::make_unique<hz::doc::SweepFeature>(on(rectangle(-1, -1, 1, 1), 0), path));
+        if (order.size() < curves.size()) {
+            EXPECT_FALSE(part.rebuildModel());
+            EXPECT_NE(part.lastBuildMessage().find("(0, 12)"), std::string::npos)
+                << part.lastBuildMessage();
+            continue;
+        }
+        const double volume = massOf(exactPart(part));
+        // Each section of the profile's middle on the path: its area times the path's length.
+        if (first == 0.0) first = volume;
+        EXPECT_NEAR(volume, first, 1e-9 * first);
+        EXPECT_GT(volume, 4 * (22 + std::hypot(10.0, 18.0)));
+        EXPECT_LT(volume, 4 * (22 + 28));
+    }
+}
+
+// The facets a sweep is shown in are as fine as it asks, by its count of chords a turn or by how
+// far one may be off; its exact faces, and its volume, are the same.
+TEST(ExactBuild, ASweepsFacetsAreAsFineAsItAsks) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    const auto path =
+        std::make_shared<Sketch>(hz::draft::SketchPlane(Vec3(), Vec3(0, -1, 0), Vec3(1, 0, 0)));
+    path->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(0, 0), Vec2(0, 10)));
+    auto* sweep = add(part, std::make_unique<hz::doc::SweepFeature>(on(circle(0, 0, 5), 0), path));
+    sweep->restoreFeatureID("sweep");
+    const auto sides = [&](const std::string& parameter, double value) {
+        EXPECT_TRUE(sweep->setParameter(parameter, value));
+        const hz::topo::Solid& exact = exactPart(part);
+        EXPECT_EQ(exact.faceCount(), 3u);
+        EXPECT_NEAR(massOf(exact), 250 * kPi, 1e-9 * 250 * kPi);
+        return part.solid()->faceCount() - 2;
+    };
+    EXPECT_EQ(sides("segments", 16), 16u);
+    EXPECT_EQ(sides("segments", 48), 48u);
+    const std::size_t fine = sides("chordTolerance", 1e-3);
+    EXPECT_GT(fine, 100u);
+    EXPECT_LE(5 * (1 - std::cos(kPi / static_cast<double>(fine))), 1e-3);
 }
 
 // A sketch on the floor of a pocket follows it.

@@ -2,9 +2,9 @@
 // tools/interop/occt_booleans.py to do the same with OpenCASCADE and compare, and parts with what
 // their exact fillets and chamfers are, for tools/interop/occt_blends.py, or what is left of them
 // hollowed, for tools/interop/occt_shells.py, or what they are with their sides leaning, for
-// tools/interop/occt_drafts.py:
+// tools/interop/occt_drafts.py, and lofts and sweeps for tools/interop/occt_swept.py:
 //
-//   hz_boolean_cases <work dir> [pairs] [blends] [shells] [drafts]
+//   hz_boolean_cases <work dir> [pairs] [blends] [shells] [drafts] [lofts] [sweeps]
 //
 // Half of the pairs are turned and placed at random, half stand on round numbers, flush, touching
 // and about one axis as models are. After them come brackets as a part's features make them, each
@@ -19,7 +19,8 @@
 //
 // So for the parts to hollow (ExactShellCases.h, ExactShellOracle.h) and shells.json, which says
 // where the open faces are; and for those to draft (ExactDraftCases.h, ExactDraftOracle.h) and
-// drafts.json.
+// drafts.json. Of the lofts and sweeps (ExactSweptCases.h, ExactSweepCases.h) swept.json holds what
+// is drawn, as there is no part before them, and the volume by formula of the random ones too.
 //
 // It judges nothing: the comparisons do.
 
@@ -48,15 +49,24 @@
 #include "ExactShapes.h"
 #include "ExactShellCases.h"
 #include "ExactShellOracle.h"
+#include "ExactSweepCases.h"
+#include "ExactSweepRandom.h"
+#include "ExactSweptCases.h"
+#include "ExactSweptRandom.h"
+#include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactLoft.h"
+#include "horizon/modeling/ExactSweep.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/MassProperties.h"
+#include "horizon/modeling/Pattern.h"
 #include "horizon/topology/Solid.h"
 
 namespace fs = std::filesystem;
@@ -411,6 +421,129 @@ std::size_t writeDrafts(const fs::path& work, std::size_t random) {
     return count;
 }
 
+/// What a loft or a sweep came to: its bodies, or why there is none.
+struct Swept {
+    exact::BooleanOutcome outcome = exact::BooleanOutcome::Refused;
+    std::string reason;
+    std::vector<SolidPtr> bodies;
+
+    Swept(const SolidPtr& made, std::string why) : reason(std::move(why)) {
+        if (made == nullptr) return;
+        outcome = exact::BooleanOutcome::Made;
+        bodies = hz::model::Pattern::separate(*made);
+    }
+};
+
+nlohmann::json asJson(const hz::math::Vec2& at) {
+    return {at.x, at.y};
+}
+nlohmann::json asJson(const Vec3& at) {
+    return {at.x, at.y, at.z};
+}
+
+/// What is drawn in @p outlines on @p plane.
+nlohmann::json drawn(const std::vector<hz::swept_cases::Entities>& outlines,
+                     const hz::draft::SketchPlane& plane) {
+    nlohmann::json all = nlohmann::json::array();
+    for (const hz::swept_cases::Entities& outline : outlines) {
+        nlohmann::json one = nlohmann::json::array();
+        for (const auto& entity : outline) {
+            if (const auto* line = dynamic_cast<const hz::draft::DraftLine*>(entity.get())) {
+                one.push_back({{"line", {asJson(line->start()), asJson(line->end())}}});
+            } else if (const auto* arc = dynamic_cast<const hz::draft::DraftArc*>(entity.get())) {
+                one.push_back({{"arc", asJson(arc->center())},
+                               {"radius", arc->radius()},
+                               {"from", arc->startAngle()},
+                               {"to", arc->endAngle()}});
+            } else if (const auto* circle =
+                           dynamic_cast<const hz::draft::DraftCircle*>(entity.get())) {
+                one.push_back({{"circle", asJson(circle->center())}, {"radius", circle->radius()}});
+            } else if (const auto* spline =
+                           dynamic_cast<const hz::draft::DraftSpline*>(entity.get())) {
+                nlohmann::json points = nlohmann::json::array();
+                for (const hz::math::Vec2& point : spline->controlPoints()) {
+                    points.push_back(asJson(point));
+                }
+                one.push_back({{"spline", points}, {"closed", spline->closed()}});
+            } else {
+                throw std::runtime_error("a drawing with something else in it");
+            }
+        }
+        all.push_back(std::move(one));
+    }
+    return {{"origin", asJson(plane.origin())},
+            {"normal", asJson(plane.normal())},
+            {"x", asJson(plane.xAxis())},
+            {"outlines", all}};
+}
+
+/// @p one as swept.json has it, and what Horizon CAD makes of it, written to @p file.
+nlohmann::json loftOf(const std::string& name, const hz::swept_cases::LoftCase& one,
+                      const fs::path& file) {
+    std::string why;
+    const Swept made(exact::loft(one.sections, one.between, "loft", &why), why);
+    nlohmann::json sections = nlohmann::json::array();
+    for (const hz::model::LoftSection& each : one.sections) {
+        sections.push_back(drawn({each.profile}, each.plane));
+    }
+    return {{"name", name},         {"kind", "loft"},
+            {"sections", sections}, {"smooth", one.between == exact::Between::Smooth},
+            {"after", one.volume},  {"result", resultOf(made, file)}};
+}
+
+nlohmann::json sweepOf(const std::string& name, const hz::swept_cases::SweepCase& one,
+                       const fs::path& file) {
+    std::string why;
+    const Swept made(exact::sweep(one.profile(), one.plane, one.path(), "sweep", &why), why);
+    // Whether its profile is drawn at a slant to the path, which OpenCASCADE carries along so.
+    const Vec3 ahead = one.walk.along(one.walk.start());
+    const bool isSlanted = one.plane.normal().cross(ahead).length() > 1e-9 * ahead.length();
+    return {{"name", name},
+            {"kind", "sweep"},
+            {"sections", nlohmann::json::array({drawn(one.outlines, one.plane)})},
+            {"path", drawn({one.walk.drawn()}, one.walk.plane)},
+            {"holed", one.isHoled},
+            {"slanted", isSlanted},
+            {"after", one.volume()},
+            {"result", resultOf(made, file)}};
+}
+
+/// The catalogue of lofts and sweeps, and as many random ones as are asked for that Horizon CAD
+/// makes, written to swept.json and its files; how many there are.
+std::size_t writeSwept(const fs::path& work, std::size_t lofts, std::size_t sweeps) {
+    using namespace hz::swept_cases;
+    nlohmann::json all = nlohmann::json::array();
+    const auto file = [&] { return work / ("swept-" + std::to_string(all.size()) + ".step"); };
+    for (const auto& some : {straightLofts(), smoothLofts()}) {
+        for (const LoftCase& one : some) all.push_back(loftOf(one.name, one, file()));
+    }
+    for (const auto& some : {directSweeps(), bentSweeps(), splineSweeps()}) {
+        for (const SweepCase& one : some) all.push_back(sweepOf(one.name, one, file()));
+    }
+    const auto addRandom = [&](const std::string& what, std::size_t count, const auto& makes) {
+        std::size_t written = 0;
+        for (unsigned seed = 1; written < count; ++seed) {
+            nlohmann::json one = makes("random-" + what + "-" + std::to_string(seed), seed);
+            if (one["result"]["outcome"] != "made") continue;
+            one["random"] = true;
+            all.push_back(std::move(one));
+            ++written;
+        }
+    };
+    addRandom("loft", lofts, [&](const std::string& name, unsigned seed) {
+        std::mt19937 rng(seed);
+        // Every other one of lines alone: OpenCASCADE runs an arc and a line side by side
+        // otherwise.
+        return loftOf(name, randomLoft(rng, real(rng, 0, 1), seed % 2 == 0).drawn, file());
+    });
+    addRandom("sweep", sweeps, [&](const std::string& name, unsigned seed) {
+        return sweepOf(name, randomSweep(seed, 0.25, 0.25), file());
+    });
+    const std::size_t count = all.size();
+    std::ofstream(work / "swept.json") << nlohmann::json{{"swept", all}}.dump(2) << "\n";
+    return count;
+}
+
 /// The @p at th argument as a count, or @p otherwise without one.
 std::size_t countOf(int argc, char* argv[], int at, int otherwise) {
     return static_cast<std::size_t>(std::max(argc > at ? std::atoi(argv[at]) : otherwise, 0));
@@ -419,9 +552,10 @@ std::size_t countOf(int argc, char* argv[], int at, int otherwise) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    if (argc < 2 || argc > 6) {
+    if (argc < 2 || argc > 8) {
         std::fprintf(stderr,
-                     "usage: hz_boolean_cases <work dir> [pairs] [blends] [shells] [drafts]\n");
+                     "usage: hz_boolean_cases <work dir> [pairs] [blends] [shells] [drafts] "
+                     "[lofts] [sweeps]\n");
         return 2;
     }
     try {
@@ -460,8 +594,11 @@ int main(int argc, char* argv[]) {
         const std::size_t blends = writeBlends(work, countOf(argc, argv, 3, 500));
         const std::size_t shells = writeShells(work, countOf(argc, argv, 4, 300));
         const std::size_t drafts = writeDrafts(work, countOf(argc, argv, 5, 200));
-        std::printf("wrote %zu pairs, %zu blends, %zu shells and %zu drafts to %s\n", cases.size(),
-                    blends, shells, drafts, work.string().c_str());
+        const std::size_t swept =
+            writeSwept(work, countOf(argc, argv, 6, 150), countOf(argc, argv, 7, 150));
+        std::printf(
+            "wrote %zu pairs, %zu blends, %zu shells, %zu drafts and %zu lofts and sweeps to %s\n",
+            cases.size(), blends, shells, drafts, swept, work.string().c_str());
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "hz_boolean_cases: %s\n", e.what());

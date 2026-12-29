@@ -118,6 +118,7 @@ RefaceResult shelled(const topo::Solid& part, double thickness,
         return refused("every face is open: there is no wall left");
     }
     const std::string tooThick = "the wall is too thick for this part: ";
+    const std::string lost = "the inner side of the wall could not be found: ";
     const math::BoundingBox box = boundsOf(part);
     if (thickness >= box.min().distanceTo(box.max())) return refused(tooThick + "it is all wall");
     std::string why;
@@ -127,9 +128,10 @@ RefaceResult shelled(const topo::Solid& part, double thickness,
     for (const bool isSquare : {false, true}) {
         stopIfCancelled();
         const Refaced inside = insideOf(faces, thickness, open, isSquare, feature, tolerance);
+        if (!inside.body && inside.isLost && why.empty()) return refused(lost + inside.problem);
         if (!inside.body) return refused(tooThick + (why.empty() ? inside.problem : why));
         const Operand hollow = prepare(*inside.body, tolerance);
-        if (!hollow.problem.empty()) return refused(tooThick + hollow.problem);
+        if (!hollow.problem.empty()) return refused(lost + hollow.problem);
         if (const std::string both = crossingIn(hollow, tolerance); !both.empty()) {
             return refused(tooThick + both + " run into one another");
         }

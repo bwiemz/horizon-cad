@@ -12,11 +12,13 @@
 #include <utility>
 #include <vector>
 
+#include "../exactboolean/Probe.h"
 #include "Across.h"
 #include "Band.h"
 #include "Corner.h"
 #include "Offset.h"
 #include "Web.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Vec2.h"
@@ -353,7 +355,9 @@ private:
                         return (i == 0 ? end.along : end.along->twin)->face;
                     };
                     const topo::Face* face = beside(arrivals[1 - e]);
-                    if (face != beside(arrivals[e]) && passes(band, *face->exactSurface)) {
+                    if (face != beside(arrivals[e]) &&
+                        (passes(band, *face->exactSurface) ||
+                         isClearOfAllOn(band, *face->exactSurface))) {
                         alone.touching.emplace_back(band.surface, face->exactSurface);
                     }
                 }
@@ -405,9 +409,95 @@ private:
                                            }));
             case geo::SurfaceKind::Torus:
             case geo::SurfaceKind::Nurbs:
-                return false;
+                return band.rolled && isNowhereNearer(band, surface);
         }
         return false;
+    }
+
+    /// Whether no place of @p surface is nearer the path of the ball that leaves @p band than those
+    /// where the ball touches its faces: then it does not come through what the ball leaves.
+    bool isNowhereNearer(const Band& band, const geo::Surface& surface) const {
+        return isPassed(band, [&](const Vec3& centre, double radius) {
+            const Vec2 uv = surface.invert(centre);
+            return centre.distanceTo(surface.evaluate(uv.x, uv.y)) >= radius;
+        });
+    }
+
+    /// The same of each face of the part that is on @p surface.
+    bool isClearOfAllOn(const Band& band, const geo::Surface& surface) const {
+        return std::all_of(
+            m_making.part.faces.begin(), m_making.part.faces.end(), [&](const FaceDomain& each) {
+                return each.face->exactSurface.get() != &surface || isClearOf(band, each);
+            });
+    }
+
+    /// The same of one: where its surface is nearer, that is beyond its border, and the border is
+    /// no nearer.
+    bool isClearOf(const Band& band, const FaceDomain& face) const {
+        const geo::Surface& surface = *face.face->exactSurface;
+        if (!band.rolled || !hasOneNearest(surface, band)) return false;
+        const auto isOff = [&](const topo::HalfEdge& h, const Vec3& centre, double radius) {
+            const topo::Edge& edge = *h.edge;
+            const geo::Curve3& curve = *edge.exactCurve;
+            double t = curve.closestParameter(centre);
+            if (!curve.periodic()) {
+                t = std::clamp(t, std::min(edge.curveStart, edge.curveEnd),
+                               std::max(edge.curveStart, edge.curveEnd));
+            }
+            return curve.evaluate(t).distanceTo(centre) >= radius;
+        };
+        return isPassed(band, [&](const Vec3& centre, double radius) {
+            const Vec2 uv = surface.invert(centre);
+            if (centre.distanceTo(surface.evaluate(uv.x, uv.y)) >= radius) return true;
+            if (pointInFace(face, uv, m_making.tolerance.linear) != Where::Outside) return false;
+            return std::all_of(face.rings.begin(), face.rings.end(), [&](const auto& ring) {
+                return std::all_of(ring.begin(), ring.end(), [&](const topo::HalfEdge* h) {
+                    return isOff(*h, centre, radius);
+                });
+            });
+        });
+    }
+
+    /// Whether a face on @p surface is nearest a ball that leaves @p band by where the surface is,
+    /// or by its border: not on the other side of what is rounder than the ball.
+    static bool hasOneNearest(const geo::Surface& surface, const Band& band) {
+        const double radius = radiusOf(band);
+        switch (surface.kind()) {
+            case geo::SurfaceKind::Plane:
+            case geo::SurfaceKind::Nurbs:
+                return true;
+            case geo::SurfaceKind::Cylinder:
+                return static_cast<const geo::Cylinder&>(surface).radius() >= radius;
+            case geo::SurfaceKind::Sphere:
+                return static_cast<const geo::Sphere&>(surface).radius() >= radius;
+            default:
+                return false;
+        }
+    }
+
+    /// The radius of the ball that leaves @p band; nothing where that has no path.
+    static double radiusOf(const Band& band) {
+        if (!band.path.curve || !band.touches[0].curve) return 0.0;
+        const double at = band.touches[0].from;
+        return band.path.curve->evaluate(at).distanceTo(band.touches[0].curve->evaluate(at));
+    }
+
+    /// Whether @p passes says so of the ball that leaves @p band all along its path: of its centre
+    /// there, and how near that may come.
+    template <class Passes>
+    bool isPassed(const Band& band, const Passes& passes) const {
+        if (!band.path.curve || !band.touches[0].curve || !band.touches[1].curve) return false;
+        const double lo = std::min(band.touches[0].from, band.touches[1].from);
+        const double hi = std::max(band.touches[0].to, band.touches[1].to);
+        const double radius = radiusOf(band);
+        // As close as half the ball, but for a long path that would be more than it is worth.
+        const double length = band.path.curve->derivatives(0.5 * (lo + hi)).d1.length() * (hi - lo);
+        const int places = std::clamp(static_cast<int>(2.0 * length / radius), 2 * kPlaces, 200);
+        for (int i = 0; i <= places; ++i) {
+            const Vec3 centre = band.path.curve->evaluate(lo + (hi - lo) * i / places);
+            if (!passes(centre, radius - kOffAPlane * m_making.tolerance.linear)) return false;
+        }
+        return true;
     }
 
     /// Whether a blend's band is on one side of @p surface from end to end, though it may touch it:
@@ -435,7 +525,12 @@ private:
         };
         const double lo = std::min(band.touches[0].from, band.touches[1].from);
         const double hi = std::max(band.touches[0].to, band.touches[1].to);
-        const double side = from(0.5 * (lo + hi), 1.0) >= 0.0 ? 1.0 : -1.0;
+        // By what is off it, where it touches it all along.
+        const double middle = 0.5 * (lo + hi);
+        const double off = band.rolled ? offAt(band.path.curve->evaluate(middle))
+                                       : offAt(band.touches[0].curve->evaluate(middle)) +
+                                             offAt(band.touches[1].curve->evaluate(middle));
+        const double side = off >= 0.0 ? 1.0 : -1.0;
         // Closer and closer to its ends, where it is to touch: there the first that it leaves by is
         // what tells.
         const double least = -kOffAPlane * m_making.tolerance.linear;

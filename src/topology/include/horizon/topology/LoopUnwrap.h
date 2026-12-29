@@ -164,11 +164,12 @@ bool leavesRange(const LoopPolygon& loop, const geo::Surface& surface, double al
 
 /// The signed area (positive counter-clockwise) of an unwrapped loop's chords, with the jump
 /// from each pcurve's end to the next one's start included: the area the exact validator judges
-/// a loop's orientation by. A jump along a pole or an apex is closed along the run unwrapLoop
-/// laid for it round the pole (the arc the face spans there, where unwrapLoop was given the
-/// face's sense), not across the window its pcurves happen to be written in. Everyone who must
-/// agree with it (the STEP reader's face sense, the seams model::insertSeams lays) measures
-/// through this one function.
+/// a loop's orientation by. A chord of a B-spline that goes past knots is taken in shorter ones,
+/// four to each span: of a long spiral, one chord may go round a turn. A jump along a pole or an
+/// apex is closed along the run unwrapLoop laid for it round the pole (the arc the face spans
+/// there, where unwrapLoop was given the face's sense), not across the window its pcurves happen to
+/// be written in. Everyone who must agree with it (the STEP reader's face sense, the seams
+/// model::insertSeams lays) measures through this one function.
 double signedArea(const LoopPolygon& loop);
 
 /// Which way @p loop, unwrapped on a surface of these periods, runs: 1 counter-clockwise, -1

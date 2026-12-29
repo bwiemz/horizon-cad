@@ -3,7 +3,7 @@
 // sags more than 0.01 mm on paper at the sheet's largest scale (model::facetExact at 0.01 / scale
 // mm, its edges named logically), where it was drawn from the faceted part, whose 32 sides put a
 // cylinder's outline up to a quarter of a millimetre inside on a 1:1 sheet of a 50 mm radius. A
-// part that has none (a loft is in facets, and with it the part) is drawn as before. Dimensions
+// part that has none (an import is in facets, and with it the part) is drawn as before. Dimensions
 // find their edges on the copy by their logical names; an import beside a primitive is cut as its
 // own bridge cuts it (Ruling 17).
 
@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "../TimeLimits.h"
+#include "BodyInFacets.h"
 #include "StepTestText.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
@@ -89,24 +90,13 @@ std::unique_ptr<PrimitiveFeature> cylinder(int segments = 45) {
     return feature;
 }
 
-/// Adds to @p part a stump 10 by 10 at its foot, 6 by 6 on top and 10 high, a body of its own 10
-/// over the middle of that cylinder: a loft is made in facets, and leaves the part in them.
+/// Adds to @p part a body of its own over the middle of that cylinder, 10 up, that has no exact
+/// form (hz::in_facets), and leaves the part in facets.
 void addStump(Document& part) {
-    const auto square = [&part](double half, double z) {
-        auto sketch = std::make_shared<hz::doc::Sketch>(
-            hz::draft::SketchPlane(Vec3(0, 0, z), Vec3(0, 0, 1), Vec3(1, 0, 0)));
-        const Vec2 corners[] = {{-half, -half}, {half, -half}, {half, half}, {-half, half}};
-        for (std::size_t i = 0; i < 4; ++i) {
-            sketch->addEntity(
-                std::make_shared<hz::draft::DraftLine>(corners[i], corners[(i + 1) % 4]));
-        }
-        part.addSketch(sketch);
-        return sketch;
-    };
-    auto loft = std::make_unique<hz::doc::LoftFeature>(
-        std::vector<std::shared_ptr<hz::doc::Sketch>>{square(5.0, 50.0), square(3.0, 60.0)});
-    loft->restoreFeatureID("stump");
-    part.featureTree().addFeature(std::move(loft));
+    auto stump = hz::in_facets::imported(Vec3(-3.5, -5.5, 50.0));
+    ASSERT_NE(stump, nullptr);
+    stump->restoreFeatureID("stump");
+    part.featureTree().addFeature(std::move(stump));
 }
 
 /// A part of @p features, built, saved at @p path.
@@ -322,7 +312,7 @@ TEST(DrawingExact, ComponentsAreDrawnExactly) {
     faceted->featureTree().addFeature(cylinder());
     addStump(*faceted);
     ASSERT_TRUE(faceted->rebuildModel()) << faceted->lastBuildMessage();
-    ASSERT_EQ(faceted->exactSolid(), nullptr) << "a loft leaves the part faceted";
+    ASSERT_EQ(faceted->exactSolid(), nullptr) << "its import leaves the part faceted";
 
     const auto at = [](const std::shared_ptr<Document>& of, double x) {
         ComponentInstance c;
@@ -395,26 +385,25 @@ TEST(DrawingExact, ComponentsAreDrawnExactly) {
     }
 }
 
-// A part with a loft has no exact part: it is drawn from its faceted part, as before. Each view
-// has the lines, of each kind and visibility, that master's drawing of the same part has
-// (DrawingGenerator::sheetLayout, unchanged since 6e822892), and draws the edges, of each kind,
-// that master drew (the part was a cylinder with a slab cut away, faceted then: a cut leaves it
-// exact since stage 5, and a chamfer, that was in its place, since stage 6; this one's edges are
-// recorded at 66a0369, before it). Which of a
-// view's lines are seen and which hidden is not recorded: where a line lies in a face, rounding
-// decides (DrawingProjection casts a ray from each piece's middle), so a 1e-9 mm move of the part
-// moves up to 208 lines of a view between the two on Linux, and Windows' and macOS's builds of
-// master's own cylinder (its points from their libm's sin and cos) drew up to 18 differently from
-// Linux (re-baselined from the line counts recorded on Linux, 364/328, 672/18, 263/431 and 518/175:
-// CI's Windows and macOS builds failed them, the totals too, since a straight edge whose pieces
-// part is two lines).
+// A part with an import that is in facets has no exact part: it is drawn from its faceted part, as
+// before. Each view has the lines, of each kind and visibility, that master's drawing of the same
+// part has (DrawingGenerator::sheetLayout, unchanged since 6e822892), and draws the edges, of each
+// kind, that master drew (the part was a cylinder with a slab cut away, faceted then: a cut leaves
+// it exact since stage 5, a chamfer, that was in its place, since stage 6, and a loft since stage
+// 7; this one's edges are recorded at a1425dd, before that). Which of a view's lines are seen and
+// which hidden is not recorded: where a line lies in a face, rounding decides (DrawingProjection
+// casts a ray from each piece's middle), so a 1e-9 mm move of the part moves up to 208 lines of a
+// view between the two on Linux, and Windows' and macOS's builds of master's own cylinder (its
+// points from their libm's sin and cos) drew up to 18 differently from Linux (re-baselined from the
+// line counts recorded on Linux, 364/328, 672/18, 263/431 and 518/175: CI's Windows and macOS
+// builds failed them, the totals too, since a straight edge whose pieces part is two lines).
 TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
     const TempFolder folder("faceted");
     Document part;
     part.featureTree().addFeature(cylinder(32));
     addStump(part);
     savePart(folder.file("faceted.hzpart"), part);
-    ASSERT_EQ(part.exactSolid(), nullptr) << "a loft leaves the part faceted";
+    ASSERT_EQ(part.exactSolid(), nullptr) << "its import leaves the part faceted";
 
     const Drawing drawing = loadSheet(folder, folder.file("faceted.hzpart"), standardSheet(0.0));
     const Drawing master = hz::model::DrawingGenerator::sheetLayout(
@@ -435,11 +424,11 @@ TEST(DrawingExact, AFacetedPartIsDrawnAsBefore) {
         drawn.push_back(std::move(counts));
     }
     const std::vector<std::map<int, std::size_t>> masters{
-        {{0, 72}, {2, 2}}, {{0, 76}}, {{0, 72}, {2, 2}}, {{0, 76}, {2, 2}}};
+        {{0, 73}, {2, 3}}, {{0, 72}}, {{0, 73}, {2, 2}}, {{0, 76}, {2, 2}}};
     EXPECT_EQ(drawn, masters);
 }
 
-// Ruling 54 (the re-review's m1): a part with no exact part (a loft leaves it faceted) is drawn
+// Ruling 54 (the re-review's m1): a part with no exact part (an import leaves it faceted) is drawn
 // from its faceted solid, whose lines between facets are `<face>/seam:<n>`, and its sheet draws
 // them. A length on its side's last seam, lost after its `segments` are lowered (that seam is
 // gone), is said to be on an edge the part no longer has, not on "a line between primitive_1/side's
@@ -451,7 +440,7 @@ TEST(DrawingExact, ALostLineOfAFacetedPartsSheetIsNotGivenTheExactPartsReason) {
     part.featureTree().addFeature(cylinder(32));
     addStump(part);
     savePart(path, part);
-    ASSERT_EQ(part.exactSolid(), nullptr) << "a loft leaves the part faceted";
+    ASSERT_EQ(part.exactSolid(), nullptr) << "its import leaves the part faceted";
 
     // The side's seam of the highest number, which 8 segments do not make.
     std::string last;
@@ -860,10 +849,10 @@ TEST(DrawingExact, ASheetAtAMillionToOneSaysWhyWithinASecond) {
 }
 
 // A sheet calls the part's edges what the part does, exact or in facets: a length on a copy of a
-// boss, placed while the part was exact, is there still after a chamfer elsewhere, and when a loft
-// beside leaves the part in facets. The sheet named a copy's edges after the faces beside them, as
-// the part's facets do not, and the length was lost.
-TEST(DrawingExact, ALengthOnACopyOutlivesAChamferAndALoftElsewhere) {
+// boss, placed while the part was exact, is there still after a chamfer elsewhere, and when an
+// import beside leaves the part in facets. The sheet named a copy's edges after the faces beside
+// them, as the part's facets do not, and the length was lost.
+TEST(DrawingExact, ALengthOnACopyOutlivesAChamferAndAnImportElsewhere) {
     const TempFolder folder("copies");
     Document part;
     part.setType(hz::doc::DocumentType::Part);

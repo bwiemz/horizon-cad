@@ -22,8 +22,10 @@ jobs:
   build:
     name: Build (${{ matrix.os }}${{ matrix.config && format(', {0}', matrix.config) || '' }})
     runs-on: ${{ matrix.os }}
-    # A cold vcpkg cache builds Qt from source, which takes most of this.
-    timeout-minutes: 180
+    # The whole suite takes one runner nearly twice as long as another, and a
+    # cold vcpkg cache builds Qt from source first. A test that hangs is
+    # stopped by its own limit, below.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -32,16 +34,22 @@ jobs:
           # measured yet, so Windows reports warnings without failing on them.
           # Translations are required where the release workflow builds its
           # packages from, so a package cannot quietly ship without them.
+          # The flags are a Debug build's, with the asserts and MSVC's checks
+          # of variables, stack and iterators it is there for, but not its
+          # slowness: the kernel's tests came to take a slow runner over three
+          # hours. macOS and Coverage build without any optimisation.
           - os: windows-latest
             preset: ci-windows
             triplet: x64-windows
             werror: 'OFF'
             translations: 'ON'
+            flags: /Ob1 /Od /RTC1
           - os: ubuntu-22.04
             preset: linux-debug
             triplet: x64-linux
             werror: 'ON'
             translations: 'ON'
+            flags: -g -O1
           # Release: the optimiser finds warnings (-Warray-bounds and the
           # like) and behaviour a Debug build never shows.
           - os: ubuntu-22.04
@@ -184,7 +192,7 @@ jobs:
         id: configure
         # Tests on in every configuration: the linux-release preset turns them
         # off (for a quick local build), and this job ran none in Release.
-        run: cmake --preset ${{ matrix.preset }} -DHZ_BUILD_TESTS=ON -DHZ_WARNINGS_AS_ERRORS=${{ matrix.werror }} -DHZ_ENABLE_SCRIPTING=ON -DHZ_ENABLE_DWG=ON -DHZ_REQUIRE_TRANSLATIONS=${{ matrix.translations || 'OFF' }}
+        run: cmake --preset ${{ matrix.preset }} -DHZ_BUILD_TESTS=ON -DHZ_WARNINGS_AS_ERRORS=${{ matrix.werror }} -DHZ_ENABLE_SCRIPTING=ON -DHZ_ENABLE_DWG=ON -DHZ_REQUIRE_TRANSLATIONS=${{ matrix.translations || 'OFF' }} ${{ matrix.flags && format('"-DCMAKE_CXX_FLAGS_DEBUG={0}"', matrix.flags) || '' }}
 
       # The log is kept so the Windows warnings can be counted below.
       - name: Build
@@ -307,7 +315,7 @@ jobs:
   asan:
     name: AddressSanitizer
     runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       VCPKG_DEFAULT_TRIPLET: x64-linux
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-binary-cache,readwrite"
@@ -641,11 +649,12 @@ jobs:
           # cores), with 5 minutes to finish; the slowest takes seconds. One
           # clang-tidy over every file stopped for good at the same file, one
           # it reads in seconds on its own, and the job sat out its three
-          # hours saying nothing. That file (src/modeling/src/AssemblySolver
-          # .cpp) still stops now and then in a clang-tidy of its own, and
-          # finishes in the next: a file that runs out of time gets three
-          # tries, then fails the gate by name. A file's findings are printed
-          # together, when it is done.
+          # hours saying nothing. What does not end is the check of optionals
+          # (bugprone-unchecked-optional-access), now and then, in a long
+          # function with loops that handles some: move them into a function
+          # of their own, as src/modeling/src/AssemblySolver.cpp does. A file
+          # that runs out of time gets three tries, then fails the gate by
+          # name. A file's findings are printed together, when it is done.
           set -o pipefail
           jq -r '.[].file' build/linux-debug/compile_commands.json \
             | grep -vE '/build/' \
@@ -695,7 +704,7 @@ jobs:
   tsan:
     name: ThreadSanitizer
     runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       VCPKG_DEFAULT_TRIPLET: x64-linux
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-binary-cache,read"
@@ -797,7 +806,7 @@ jobs:
   coverage:
     name: Coverage
     runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       VCPKG_DEFAULT_TRIPLET: x64-linux
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-binary-cache,read"
@@ -875,8 +884,12 @@ jobs:
             ninja-build \
             pkg-config ${{ env.EXTRA_PACKAGES }}
 
+      # Links run two at a time, as in the ASan job: with six at once GitHub
+      # lost the runner twice, both times in the links the build ends with.
       - name: Configure with coverage
-        run: cmake --preset linux-debug -DHZ_ENABLE_COVERAGE=ON -DHZ_WARNINGS_AS_ERRORS=ON
+        run: |
+          cmake --preset linux-debug -DHZ_ENABLE_COVERAGE=ON -DHZ_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_JOB_POOLS=link=2 -DCMAKE_JOB_POOL_LINK=link
 
       - name: Build
         run: cmake --build build/linux-debug --config Debug
@@ -1177,7 +1190,8 @@ jobs:
         run: build/linux-release/tests/interop/hz_step_acceptance tests/interop/step interop-work
 
       # Pairs of solids joined, cut and intersected by the exact kernel, and
-      # parts to fillet, chamfer and hollow, for OpenCASCADE to do the same.
+      # parts to fillet, chamfer, hollow and lean, and drawings to loft and
+      # sweep, for OpenCASCADE to do the same.
       - name: Combine pairs of solids
         run: build/linux-release/tests/interop/hz_boolean_cases boolean-work
 
@@ -1209,6 +1223,10 @@ jobs:
         if: success() || failure()
         run: python tools/interop/occt_drafts.py boolean-work --out boolean-work/occt-drafts.json
 
+      - name: Compare the lofts and sweeps with OpenCASCADE's
+        if: success() || failure()
+        run: python tools/interop/occt_swept.py boolean-work --out boolean-work/occt-swept.json
+
       # What OpenCASCADE found, to merge into the manifest (occt_check.py
       # merge) when a file is added.
       - name: Keep what was found
@@ -1227,4 +1245,6 @@ jobs:
             boolean-work/occt-shells.json
             boolean-work/drafts.json
             boolean-work/occt-drafts.json
+            boolean-work/swept.json
+            boolean-work/occt-swept.json
           if-no-files-found: ignore

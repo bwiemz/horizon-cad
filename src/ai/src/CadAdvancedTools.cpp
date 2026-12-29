@@ -13,6 +13,7 @@
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactLoft.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Measure.h"
 #include "horizon/modeling/Naming.h"
@@ -57,7 +58,10 @@ ToolResult loft(const CadContext& context, const json& in) {
         sections.push_back(sketchOf(context.document, item, "id"));
     }
     if (sections.size() < 2) throw ArgError("a loft needs at least two sections");
+    const std::string between = choice(in, "between", {"smooth", "straight"}, "smooth");
     auto feature = std::make_unique<doc::LoftFeature>(std::move(sections));
+    feature->setBetween(between == "straight" ? model::exact::Between::Straight
+                                              : model::exact::Between::Smooth);
     feature->setOperation(operationOf(context, in));
     return addFeature(context, std::move(feature), "Loft");
 }
@@ -256,19 +260,25 @@ void registerAdvancedTools(ToolRegistry& registry, const Context& context) {
 
     add({"loft",
          "Loft a solid through two or more sketches' closed profiles, first to last (for example "
-         "a rectangle on XY and a smaller one on XY with offset 20). The profiles should have the "
-         "same number of corners.",
+         "a rectangle on XY and a smaller one on XY with offset 20). The profiles may be of "
+         "different shapes and have different numbers of corners, such as a square and a circle.",
          object({{"sketch_ids", arraySchema(json{{"type", "integer"}}, "the sections, in order")},
+                 {"between",
+                  enumSchema({"smooth", "straight"},
+                             "through three or more sections: smooth (default) goes through all "
+                             "of them in one curved side; straight goes flat from each to the "
+                             "next, with an edge at every section")},
                  {"operation", operationSchema()}},
                 {"sketch_ids"})},
         ToolAccess::Modify, &loft);
 
     add({"sweep",
-         "Sweep a sketch's closed profile along a path: another sketch's open chain of lines and "
-         "arcs. Draw the profile on a plane square to the path where it starts (a path on XZ "
+         "Sweep a sketch's closed profile, with any holes in it, along a path: another sketch's "
+         "chain of lines, arcs and splines, open or closed, joined end to end and drawn in any "
+         "order. Draw the profile on a plane square to the path where it starts (a path on XZ "
          "starting along +X wants its profile on YZ).",
          object({{"profile_sketch_id", integerSchema("the closed profile")},
-                 {"path_sketch_id", integerSchema("the open path")},
+                 {"path_sketch_id", integerSchema("the path")},
                  {"operation", operationSchema()}},
                 {"profile_sketch_id", "path_sketch_id"})},
         ToolAccess::Modify, &sweep);

@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,9 @@ struct NewFace {
     bool reversed = false;
     bool isMoved = true;  ///< @c surface is not the one it was on
     std::string name;
+    /// How far @c surface, one that is fitted, is moved along the normals of the one it was on;
+    /// nothing where it is no such one.
+    std::optional<double> by = {};
 };
 
 /// What became of an edge of the body, or of a face that had no surface.
@@ -36,6 +40,8 @@ struct Fate {
 struct Refaced {
     std::unique_ptr<topo::Solid> body;
     std::string problem;  ///< why there is none; empty where there is
+    /// Whether that is no lack of room: what stands there could not be found.
+    bool isLost = false;
     /// Of each edge there was that has a place still, and of each face that has none.
     std::vector<Fate> fates = {};
 };
@@ -58,7 +64,9 @@ struct RefaceRules {
 /// Each corner goes to where its faces' new surfaces meet, being followed from where it was as
 /// those go from where they were; and each edge along the curve its two surfaces cross in, past the
 /// places its own have gone to. Where two faces go over into one another smoothly they do so still:
-/// their edge is the old one, each place of it moved as @p rules say.
+/// their edge is the old one, each place of it moved as @p rules say. So is one that they all but
+/// go over at, somewhere along it, being creased elsewhere: where two such surfaces touch, or cross
+/// more than once, that tells which crossing is the edge.
 ///
 /// A face that is turned over by that, both its sides having crossed one another, as a bevel
 /// narrower than a wall, goes: its neighbours meet in its place. So does one with no surface.

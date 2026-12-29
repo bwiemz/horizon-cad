@@ -116,7 +116,6 @@ KNOWN: dict[str, dict[str, str]] = {
     "DraftedFootFillet": {"area": LEANS},
     "DraftedRimChamfer": {"theirs": BETWEEN, "faces": BETWEEN},
     "DraftedFootChamfer": {"faces": BETWEEN},
-    "random-1182": {"result": RING},
     "grid-2131": {"result": RING},
     "random-2953": {"result": RING},
     "random-3131": {"result": RING},

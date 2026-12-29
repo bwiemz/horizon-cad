@@ -125,7 +125,12 @@ static std::string dumpJson(const json& root, int indent) {
 /// keeps are of that. One still from before may be of format 34, too: "formerNames" and
 /// "formerName". A part of 34 or older is migrated when it is read. An older build would hollow and
 /// draft the part in facets, and a shell read from a file of before 29 only a right prism.
-static constexpr int kFormatVersion = kLastFormatShelledInFacets + 1;
+/// 36: a part's lofts and sweeps are exact (stage 7), and what follows them: the names a file keeps
+/// are of that. One still from before may be of format 35, too: "formerNames" and "formerName". A
+/// loft says how it goes from section to section, "between": "smooth" or "straight"; one of a part
+/// of 35 or older is straight. Such a part is migrated when it is read. An older build would make
+/// both of facets, a loft straight, and leave a spline out of a sweep's path.
+static constexpr int kFormatVersion = kPartFormat;
 
 /// How a file says @p age of the names it keeps, one from before.
 static int nameAgeToJson(doc::NameAge age) {
@@ -136,6 +141,8 @@ static int nameAgeToJson(doc::NameAge age) {
             return kLastFormatBlendedInFacets;
         case doc::NameAge::BeforeShells:
             return kLastFormatShelledInFacets;
+        case doc::NameAge::BeforeLofts:
+            return kLastFormatLoftedInFacets;
         case doc::NameAge::Now:
             break;
     }
@@ -151,7 +158,7 @@ static doc::NameAge nameAgeFromJson(const json& obj, const char* key) {
     }
     if (!said->is_number_unsigned()) return doc::NameAge::Now;
     const auto format = said->get<std::uint64_t>();
-    return format > static_cast<std::uint64_t>(kLastFormatShelledInFacets)
+    return format > static_cast<std::uint64_t>(kLastFormatLoftedInFacets)
                ? doc::NameAge::Now
                : nameAgeOf(static_cast<int>(format));
 }
@@ -260,6 +267,26 @@ static uint64_t idField(const json& obj, const char* key, uint64_t fallback = 0)
 /// intField reads one; @p fallback when it is absent.
 static uint32_t colorField(const json& obj, const char* key, uint32_t fallback) {
     return static_cast<uint32_t>(intField(obj, key, fallback, 0, 0xFFFFFFFFLL));
+}
+
+/// The curves of a sweep's path as an older build followed it (SweepFeature::formerLegs), of the
+/// sweep @p sweep; none where they cannot be read, and then they are as the path is drawn.
+static std::vector<doc::FormerLeg> formerLegsFrom(const json& sweep) {
+    const auto former = sweep.find("formerPath");
+    if (former == sweep.end() || !former->is_array()) return {};
+    std::vector<doc::FormerLeg> legs;
+    for (const json& was : *former) {
+        const auto curve = was.is_object() ? was.find("curve") : was.end();
+        const auto stretches = was.is_object() ? was.find("stretches") : was.end();
+        if (curve == was.end() || !curve->is_string() || stretches == was.end() ||
+            !stretches->is_number_unsigned()) {
+            return {};
+        }
+        const auto goesOn = was.find("goesOn");
+        legs.push_back({curve->get<std::string>(), stretches->get<std::size_t>(),
+                        goesOn != was.end() && *goesOn == true});
+    }
+    return legs;
 }
 
 /// An int field of any value, as intField reads one.
@@ -887,12 +914,23 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
                 if (sk) sectionIds.push_back(sk->id());
             }
             fObj["sketchIds"] = sectionIds;
+            fObj["between"] =
+                loft->between() == model::exact::Between::Smooth ? "smooth" : "straight";
         } else if (const auto* sweep = dynamic_cast<const doc::SweepFeature*>(feat)) {
             fObj["type"] = "sweep";
             if (sweep->profile()) fObj["sketchId"] = sweep->profile()->id();
             if (sweep->path()) fObj["pathSketchId"] = sweep->path()->id();
             fObj["segments"] = sweep->segments();
             if (sweep->chordTolerance() > 0.0) fObj["chordTolerance"] = sweep->chordTolerance();
+            if (!sweep->formerLegs().empty()) {
+                json legs = json::array();
+                for (const doc::FormerLeg& leg : sweep->formerLegs()) {
+                    json was = {{"curve", leg.source}, {"stretches", leg.stretches}};
+                    if (leg.goesOn) was["goesOn"] = true;
+                    legs.push_back(std::move(was));
+                }
+                fObj["formerPath"] = std::move(legs);
+            }
         } else if (const auto* draft = dynamic_cast<const doc::DraftFeature*>(feat)) {
             fObj["type"] = "draft";
             fObj["pullDir"] = {draft->pullDir().x, draft->pullDir().y, draft->pullDir().z};
@@ -1675,6 +1713,17 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                                                     " could be found");
                     }
                     auto feat = std::make_unique<doc::LoftFeature>(std::move(sections));
+                    // Every loft was straight before format 36, which says of each which it is.
+                    const json between = fileVersion > kLastFormatLoftedInFacets
+                                             ? fObj.value("between", json())
+                                             : json("straight");
+                    if (between != "smooth" && between != "straight") {
+                        throw std::invalid_argument(
+                            "it does not say whether it is smooth or straight between its "
+                            "sections");
+                    }
+                    feat->setBetween(between == "smooth" ? model::exact::Between::Smooth
+                                                         : model::exact::Between::Straight);
                     feat->restoreFeatureID(persistedId);
                     addLoaded(std::move(feat));
                     continue;
@@ -1698,6 +1747,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                             feat->setParameter("chordTolerance",
                                                fObj.at("chordTolerance").get<double>());
                         }
+                        feat->setFormerLegs(formerLegsFrom(fObj));
                         feat->restoreFeatureID(persistedId);
                         addLoaded(std::move(feat));
                     }
@@ -2175,10 +2225,10 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                    sketches.end());
 
     // A part built from facets (format 31 or older), or whose Booleans (32), blends (33), shells or
-    // drafts (34) were, is built exactly now: what that changes is said with what the read left out
-    // (spec: Migration).
+    // drafts (34), lofts or sweeps (35) were, is built exactly now: what that changes is said with
+    // what the read left out (spec: Migration).
     doc.setMigrated(false);  // read in place of one that was
-    if (fileVersion <= kLastFormatShelledInFacets) {
+    if (fileVersion <= kLastFormatLoftedInFacets) {
         const ImportReport migrated = migrateToExact(doc, fileVersion);
         if (report != nullptr) {
             report->skipped.insert(report->skipped.end(), migrated.skipped.begin(),
@@ -2754,21 +2804,24 @@ std::shared_ptr<geo::MeshData> NativeFormat::loadPartMesh(const std::string& fil
 
     if (!root.contains("tessellationCache")) return nullptr;
     // The cache of a part of format 32 or older is of facets, or of what Booleans on facets made;
-    // one of format 33 with a fillet or a chamfer, and one of 33 or 34 with a shell or a draft, has
-    // facets from there on: not of the part this build makes of it, which is built instead.
+    // one of format 33 with a fillet or a chamfer, one of 33 or 34 with a shell or a draft, and one
+    // of 33 to 35 with a loft or a sweep, has facets from there on: not of the part this build
+    // makes of it, which is built instead.
     const auto version = root.find("version");
     if (version == root.end() || !version->is_number_integer() ||
         version->get<long long>() <= kLastFormatCutInFacets) {
         return nullptr;
     }
-    if (version->get<long long>() <= kLastFormatShelledInFacets) {
+    if (version->get<long long>() <= kLastFormatLoftedInFacets) {
         const bool blendsToo = version->get<long long>() <= kLastFormatBlendedInFacets;
+        const bool shellsToo = version->get<long long>() <= kLastFormatShelledInFacets;
         const auto features = root.find("featureTree");
         if (features != root.end() && features->is_array() &&
-            std::any_of(features->begin(), features->end(), [blendsToo](const json& feature) {
+            std::any_of(features->begin(), features->end(), [&](const json& feature) {
                 const auto type = feature.is_object() ? feature.find("type") : feature.end();
                 if (!feature.is_object() || type == feature.end()) return false;
-                return *type == "shell" || *type == "draft" ||
+                return *type == "loft" || *type == "sweep" ||
+                       (shellsToo && (*type == "shell" || *type == "draft")) ||
                        (blendsToo && (*type == "fillet" || *type == "chamfer"));
             })) {
             return nullptr;

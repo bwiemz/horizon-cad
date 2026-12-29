@@ -17,8 +17,8 @@ target_link_libraries(hz_step_acceptance PRIVATE hz_step_acceptance_lib)
 
 # Pairs of exact solids and what the exact Boolean makes of them, and parts and
 # their exact fillets, chamfers, shells and drafts, for tools/interop/
-# occt_booleans.py, occt_blends.py, occt_shells.py and occt_drafts.py to do the
-# same with OpenCASCADE.
+# occt_booleans.py, occt_blends.py, occt_shells.py, occt_drafts.py and
+# occt_swept.py to do the same with OpenCASCADE.
 add_executable(hz_boolean_cases boolean_cases_main.cpp)
 target_include_directories(hz_boolean_cases
     PRIVATE
@@ -51,8 +51,8 @@ include(GoogleTest)
 gtest_discover_tests(hz_interop_tests DISCOVERY_TIMEOUT 120 PROPERTIES LABELS interop)
 
 # The OpenCASCADE checks' own comparisons (tools/interop/occt_check.py,
-# occt_booleans.py, occt_blends.py, occt_shells.py and occt_drafts.py), run on
-# readings a run kept: plain Python, no OpenCASCADE, no network.
+# occt_booleans.py, occt_blends.py, occt_shells.py, occt_drafts.py and
+# occt_swept.py), run on readings a run kept: plain Python, no OpenCASCADE, no network.
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME OcctCheckSelfTest
@@ -65,4 +65,6 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_occt_shells.py)
     add_test(NAME OcctDraftsSelfTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_occt_drafts.py)
+    add_test(NAME OcctSweptSelfTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_occt_swept.py)
 endif()

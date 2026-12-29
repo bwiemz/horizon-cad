@@ -232,13 +232,21 @@ def differences(shell: dict[str, Any], found: dict[str, Any]) -> list[tuple[str,
     return [*off, *reads_otherwise(shell, found)]
 
 
+def counts(shell: dict[str, Any], found: dict[str, Any]) -> str | None:
+    """What came of the random @shell in OpenCASCADE."""
+    return counted(shell, Reading(**found["theirs"]))
+
+
 def check(
     shells: list[dict[str, Any]],
     found: dict[str, Any],
     known: dict[str, dict[str, str]],
     what: str = "shells",
+    differ: Callable[[dict[str, Any], dict[str, Any]], list[tuple[str, str]]] = differences,
+    count: Callable[[dict[str, Any], dict[str, Any]], str | None] = counts,
 ) -> int:
-    """Prints every difference; how many are not @known. @what they are, in the plural."""
+    """Prints every difference that @differ finds; how many are not @known. @what they are, in the
+    plural. @count says what came of a random one in OpenCASCADE, or None where it was not asked."""
     failed = 0
     names = {shell["name"] for shell in shells}
     gone = {
@@ -249,7 +257,7 @@ def check(
     }
     for shell in shells:
         name = shell["name"]
-        for kind, text in differences(shell, found[name]):
+        for kind, text in differ(shell, found[name]):
             why = known.get(name, {}).get(kind)
             gone.discard((name, kind))
             if why is not None:
@@ -260,11 +268,8 @@ def check(
     for name, kind in sorted(gone):
         failed += 1
         print(f"FAILED {name}, {kind}: no such difference now; take it off KNOWN")
-    random = [
-        counted(shell, Reading(**found[shell["name"]]["theirs"]))
-        for shell in shells
-        if shell.get("random")
-    ]
+    came = [count(shell, found[shell["name"]]) for shell in shells if shell.get("random")]
+    random = [each for each in came if each is not None]
     if random:
         same, other = random.count("the same"), random.count("of another volume")
         print(

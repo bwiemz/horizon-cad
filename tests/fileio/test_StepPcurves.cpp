@@ -46,10 +46,22 @@ using SolidPtr = std::unique_ptr<topo::Solid>;
 class Written {
 public:
     explicit Written(const std::string& text) {
-        static const std::regex kEntity(R"(#(\d+) = ([^;]*);)");
-        for (auto at = std::sregex_iterator(text.begin(), text.end(), kEntity);
-             at != std::sregex_iterator(); ++at) {
-            entities_[std::stoi((*at)[1])] = (*at)[2];
+        // "#<number> = <entity>;". Neither this nor a list in it is read by a regular expression:
+        // libstdc++ goes one call deeper for each character of either, and a spline's are long
+        // enough to run out of stack.
+        const std::string gives = " = ";
+        for (std::size_t from = text.find('#'); from != std::string::npos;) {
+            const std::size_t after = text.find_first_not_of("0123456789", from + 1);
+            if (after == std::string::npos) break;
+            const std::size_t end = text.find(';', after);
+            if (after > from + 1 && text.compare(after, gives.size(), gives) == 0 &&
+                end != std::string::npos) {
+                entities_[std::stoi(text.substr(from + 1, after - from - 1))] =
+                    text.substr(after + gives.size(), end - after - gives.size());
+                from = text.find('#', end);
+            } else {
+                from = text.find('#', after);
+            }
         }
     }
 
@@ -98,14 +110,22 @@ public:
         return p;
     }
 
+    /// What is in each pair of brackets of @p text that holds something, and of @p these alone.
+    static std::vector<std::string> bracketsOf(const std::string& text, const char* these) {
+        std::vector<std::string> out;
+        for (auto from = text.find('('); from != std::string::npos; from = text.find('(', from)) {
+            const std::size_t to = text.find_first_not_of(these, ++from);
+            if (to == std::string::npos) break;
+            if (to > from && text[to] == ')') out.push_back(text.substr(from, to - from));
+        }
+        return out;
+    }
+
     /// The numbers in each pair of brackets of @p text that holds only numbers.
     static std::vector<std::vector<double>> lists(const std::string& text) {
-        static const std::regex kList(R"(\(([-+\d.,E]+)\))");
         std::vector<std::vector<double>> out;
-        for (auto m = std::sregex_iterator(text.begin(), text.end(), kList);
-             m != std::sregex_iterator(); ++m) {
+        for (const std::string& inside : bracketsOf(text, "-+0123456789.,E")) {
             std::vector<double> values;
-            const std::string inside = (*m)[1];
             static const std::regex kNumber(R"([^,]+)");
             for (auto n = std::sregex_iterator(inside.begin(), inside.end(), kNumber);
                  n != std::sregex_iterator(); ++n) {
@@ -219,12 +239,11 @@ public:
 private:
     std::shared_ptr<const geo::NurbsSurface> splineSurface(const std::string& text) const {
         // The net's rows are the brackets that hold references alone.
-        static const std::regex kRow(R"(\((#\d+(?:,#\d+)*)\))");
         std::vector<std::vector<Vec3>> net;
-        for (auto m = std::sregex_iterator(text.begin(), text.end(), kRow);
-             m != std::sregex_iterator(); ++m) {
+        for (const std::string& row : bracketsOf(text, "#0123456789,")) {
+            if (row.front() != '#') continue;  // how often each knot is there
             net.emplace_back();
-            for (const int r : refs((*m)[1])) net.back().push_back(point(r));
+            for (const int r : refs(row)) net.back().push_back(point(r));
         }
         const auto numbers = lists(text);
         const std::vector<double> u = knots(numbers.at(0), numbers.at(2));

@@ -843,7 +843,8 @@ private:
         std::vector<Node> nodes;
         std::vector<Spans> spans;  ///< to each from the one before, or from each to that
 
-        bool isDone() const { return !(done < all); }
+        /// But for what the sum of so many steps is off by: a last step of that would be no span.
+        bool isDone() const { return !(all - done > 1e-6 * all); }
     };
 
     /// The nodes past the edge's ends, as far as there are any: at both together, so that where it

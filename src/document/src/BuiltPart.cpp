@@ -417,6 +417,10 @@ Applied BuiltPart::combine(const Feature& feature, FeatureOutput made, std::stri
 Applied BuiltPart::add(BodyOperation operation, const Feature& feature, FeatureOutput made,
                        std::string* reason) {
     if (!made.exact && !made.faceted) return Applied::NoBody;
+    if (dynamic_cast<const LoftFeature*>(&feature) != nullptr ||
+        dynamic_cast<const SweepFeature*>(&feature) != nullptr) {
+        m_met.addLoft();
+    }
     const bool first = empty();
     if (made.exact && (first || exact())) {
         const std::size_t before = m_sources.size();
@@ -685,7 +689,8 @@ bool BuiltPart::combineExact(BodyOperation operation, Tool tool, std::string* re
     }
     if (!m_met.piecesAnew(NameAge::BeforeBooleans) ||
         (m_met.wasInFacets(NameAge::BeforeBlends) && !m_met.piecesAnew(NameAge::BeforeBlends)) ||
-        (m_met.wasInFacets(NameAge::BeforeShells) && !m_met.piecesAnew(NameAge::BeforeShells))) {
+        (m_met.wasInFacets(NameAge::BeforeShells) && !m_met.piecesAnew(NameAge::BeforeShells)) ||
+        (m_met.wasInFacets(NameAge::BeforeLofts) && !m_met.piecesAnew(NameAge::BeforeLofts))) {
         math::BoundingBox part;
         math::BoundingBox tools;
         for (const Body& body : m_bodies) part.expand(body.box);
@@ -930,7 +935,7 @@ FeatureOutput::Facets BuiltPart::facetsOf(const Body& body) const {
     now->plan = m_plan;
     return [now](std::string* reason) {
         SourceFacets made;
-        return cutIntoFacets(*now->exact, now->box, now->sources, made, now->plan, reason);
+        return cutAsSources(*now->exact, now->box, now->sources, made, now->plan, reason);
     };
 }
 
@@ -1197,7 +1202,37 @@ void BuiltPart::nameBodiesApart() {
     }
 }
 
-std::unique_ptr<topo::Solid> BuiltPart::cutIntoFacets(
+std::unique_ptr<topo::Solid> cutIntoFacets(const topo::Solid& exact, const model::FacetPlan& plan,
+                                           const std::function<void(topo::Solid&)>& name,
+                                           std::string* reason) {
+    const auto cut = [&](const model::FacetPlan& to) -> std::unique_ptr<topo::Solid> {
+        model::FacetedSolid facets = model::facetExact(exact, to);
+        if (!facets.solid) {
+            if (reason) *reason = "its exact form could not be cut into facets: " + facets.error;
+            return nullptr;
+        }
+        if (!facets.copied) model::nameBridgeEdges(*facets.solid, exact);
+        if (name) name(*facets.solid);
+        return std::move(facets.solid);
+    };
+    auto solid = cut(plan);
+    if (!solid) return nullptr;
+    bool crossing = false;
+    std::string why = solidProblem(*solid, &crossing);
+    if (crossing) {
+        // A wall thinner than the facets either side of it are deep: cut finer there.
+        model::FacetPlan finer = plan;
+        finer.apart = true;
+        solid = cut(finer);
+        if (!solid) return nullptr;
+        why = solidProblem(*solid);
+    }
+    if (why.empty()) return solid;
+    if (reason) *reason = "the result is not a valid solid: " + why;
+    return nullptr;
+}
+
+std::unique_ptr<topo::Solid> BuiltPart::cutAsSources(
     const topo::Solid& exact, const math::BoundingBox& box, const std::vector<Source>& sources,
     SourceFacets& made, const model::FacetPlan& plan, std::string* reason) {
     // Named as the features it is made of name the same places in their own copies: those of a
@@ -1223,31 +1258,10 @@ std::unique_ptr<topo::Solid> BuiltPart::cutIntoFacets(
         }
         return own;
     };
-    const auto cut = [&](const model::FacetPlan& to) -> std::unique_ptr<topo::Solid> {
-        model::FacetedSolid facets = model::facetExact(exact, to);
-        if (!facets.solid) {
-            if (reason) *reason = "its exact form could not be cut into facets: " + facets.error;
-            return nullptr;
-        }
-        if (!facets.copied) model::nameBridgeEdges(*facets.solid, exact);
-        model::nameAsTheirFeatures(*facets.solid, exact, copiesFor(*facets.solid));
-        return std::move(facets.solid);
-    };
-    auto solid = cut(plan);
-    if (!solid) return nullptr;
-    bool crossing = false;
-    std::string why = solidProblem(*solid, &crossing);
-    if (crossing) {
-        // A wall thinner than the facets either side of it are deep: cut finer there.
-        model::FacetPlan finer = plan;
-        finer.apart = true;
-        solid = cut(finer);
-        if (!solid) return nullptr;
-        why = solidProblem(*solid);
-    }
-    if (why.empty()) return solid;
-    if (reason) *reason = "the result is not a valid solid: " + why;
-    return nullptr;
+    return cutIntoFacets(
+        exact, plan,
+        [&](topo::Solid& facets) { model::nameAsTheirFeatures(facets, exact, copiesFor(facets)); },
+        reason);
 }
 
 const topo::Solid* BuiltPart::facets(std::string* reason) {
@@ -1266,7 +1280,7 @@ const topo::Solid* BuiltPart::facets(std::string* reason) {
             const Body& body = m_bodies[b];
             auto cut = body.own
                            ? checked(m_sources[*body.own].facets(&why), &why)
-                           : cutIntoFacets(*body.exact, body.box, m_sources, made, m_plan, &why);
+                           : cutAsSources(*body.exact, body.box, m_sources, made, m_plan, &why);
             if (!cut) return fail(why);
             bodyOfShell.insert(bodyOfShell.end(), cut->shells().size(), b);
             if (m_bodies.size() == 1) {

@@ -21,10 +21,10 @@ class Sketch;
 struct ComponentInstance;
 
 /// Reads the names of faces and edges kept in older files, when Booleans (format 32 and before),
-/// fillets and chamfers (format 33 and before) or shells and drafts (format 34 and before) were
-/// made on facets, as the parts built now have them: a feature's references, a sketch's, a mate's,
-/// a sheet's. No name is ever taken for another face or edge than it was given to: one that cannot
-/// be told is lost, and why is said.
+/// fillets and chamfers (format 33 and before), shells and drafts (format 34 and before) or lofts
+/// and sweeps (format 35 and before) were made on facets, as the parts built now have them: a
+/// feature's references, a sketch's, a mate's, a sheet's. No name is ever taken for another face or
+/// edge than it was given to: one that cannot be told is lost, and why is said.
 ///
 /// Of a file of before format 33:
 ///
@@ -60,6 +60,21 @@ struct ComponentInstance;
 /// - What a shell of before Phase 163 made, which named the part's own faces anew
 ///   (ShellFeature::Method::Prism), is lost.
 ///
+/// In all of them, and in one of format 35, where a loft or a sweep has met the part:
+///
+/// - What was done after it was done on facets, and is read so: a Boolean, a fillet, a shell.
+/// - A facet of one of its sides (`<feature>/lofted:<curve>/facet:<k>`, `<feature>/swept:<curve>/
+///   facet:<k>`) is the face now that it was cut from: of a loft straight between more than two
+///   sections that of the same stretch, of a sweep that along the same curve of the path.
+/// - One of its sides named whole, or an edge between two, went all along the loft or the sweep: it
+///   is each of what goes along it now (Read::others), one for each stretch or curve of the path.
+///   What keeps one name only has lost an edge that is several, and was on the first facet of a
+///   side: on the face that was cut from, or lost where that is gone and more than one is left.
+/// - What is only on the plane of a face, as a sketch and a mate are, has lost a round side: it was
+///   on one flat of it.
+/// - The lines between the facets of one side are lost, those at a section between among them,
+///   though they are edges now.
+///
 /// A feature that stood when the names were given may be gone since, or suppressed, or moved after
 /// what keeps them (FeatureTree::changedSince). What it made is not to be told while it is, nor
 /// which piece a name says of what is in one piece now, or that no Boolean has cut. And after a
@@ -81,6 +96,8 @@ public:
         std::string name;            ///< what it is called now; empty where it is lost
         const char* lost = nullptr;  ///< why; null where it is not
         bool allRound = false;       ///< all of an edge, one chord of which it was before
+        /// What else it is called, where it was one face or edge and is several now.
+        std::vector<std::string> others = {};
     };
     /// The name @p kept has, as @p part has it now. A whole face's or edge's is given as it is,
     /// whether the part has it or not: what keeps it says so when it looks for it. So is that of
@@ -108,6 +125,13 @@ private:
     std::string withSeamsNow(const std::string& name) const;
     /// @p name as a blend names what it makes now: whichever body of several it is on.
     std::string withoutBody(const std::string& name) const;
+    /// @p name, where it is of a facet of a loft's or a sweep's side, as @p part has the face that
+    /// was cut from.
+    std::string withSideNow(const std::string& name,
+                            const std::vector<const topo::Solid*>& part) const;
+    /// @p read, unless what reads only the plane of the face that it names, @p kept, was on one
+    /// flat of a loft's or a sweep's round side: that plane is gone.
+    static Read onPlane(Read read, const StoredReference& kept, const BuildContext& part);
     /// Whether @p name is of what a blend made; and of what a shell did, or one that cut the hollow
     /// of a right prism only and named all of the part anew (ShellFeature::Method::Prism).
     bool isOfBlend(const std::string& name) const;
@@ -143,9 +167,10 @@ NamesRead readNames(const Sketch& sketch, const std::string& owner, bool used,
                     const NameReader& read, std::vector<std::string>& notCarried);
 
 /// Whether the older build that @p given is of took with an edge or a face @p feature names the
-/// copies a pattern or a mirror had made of it: a fillet those in the part's other bodies, while it
-/// was cut from facets, and a shell all of them, while it was. Each is for what it names alone now.
-bool tookCopies(const Feature& feature, NameAge given);
+/// copies a pattern or a mirror had made of it in the part, which @p met has met: a fillet those in
+/// the part's other bodies, while it was cut from facets, and a shell all of them, while it was.
+/// Each is for what it names alone now.
+bool tookCopies(const Feature& feature, NameAge given, const PartMet& met);
 /// Those of them @p part has, by their names, that @p feature does not name: what it is to name
 /// too, for the part to be what it was.
 std::vector<std::string> copiesTaken(const Feature& feature, const BuildContext& part);

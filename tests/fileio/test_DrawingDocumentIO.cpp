@@ -7,14 +7,17 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
+#include "horizon/document/Sketch.h"
 #include "horizon/drafting/DimensionStyle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftLinearDimension.h"
 #include "horizon/drafting/DraftText.h"
+#include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/DrawingDimensionRenderer.h"
 #include "horizon/fileio/DrawingDocumentIO.h"
 #include "horizon/fileio/DrawingExport.h"
@@ -546,7 +549,7 @@ TEST(DrawingDocumentIOTest, WhatASheetLeavesOutIsSaid) {
     const auto dir = std::filesystem::temp_directory_path() / "hz_dwg_left_out";
     std::filesystem::create_directories(dir);
     const std::string dwg = (dir / "d.hzdwg").string();
-    write(dwg, R"({"part": "box.hzpart", "partFormat": 35, "version": 3, "views": [
+    write(dwg, R"({"part": "box.hzpart", "partFormat": 36, "version": 3, "views": [
         {"kind": "Front", "dimensions": [
             {"kind": "length", "edge": "extrude_1/edge:a"},
             {"kind": "torque", "edge": "extrude_1/edge:b"},
@@ -1024,7 +1027,7 @@ TEST(DrawingDocumentIOTest, AnOldSheetsEdgesAreReadAsThePartHasThemNow) {
 
             ASSERT_TRUE(DrawingDocumentIO::save(dwg, spec));
             const auto file = readJson(dwg);
-            EXPECT_EQ(file["partFormat"], 35);
+            EXPECT_EQ(file["partFormat"], 36);
             EXPECT_EQ(file["views"][0]["former"]["dimensions"].size(), 1u);
         }
     }
@@ -1116,7 +1119,7 @@ TEST(DrawingDocumentIOTest, ASheetOfFormat33sNamesAreReadAsThePartHasThemNow) {
                   2);
         ASSERT_TRUE(DrawingDocumentIO::save(dwg, spec));
         const auto file = readJson(dwg);
-        EXPECT_EQ(file["partFormat"], 35);
+        EXPECT_EQ(file["partFormat"], 36);
         EXPECT_EQ(file["views"][0]["former"]["dimensions"].size(), 1u);
         EXPECT_EQ(file["views"][0]["former33"]["dimensions"].size(), 1u);
     }
@@ -1186,10 +1189,79 @@ TEST(DrawingDocumentIOTest, ASheetOfFormat34sNamesAreReadAsThePartHasThemNow) {
         }
         ASSERT_TRUE(DrawingDocumentIO::save(dwg, spec));
         const auto file = readJson(dwg);
-        EXPECT_EQ(file["partFormat"], 35);
+        EXPECT_EQ(file["partFormat"], 36);
         for (const char* former : {"former", "former33", "former34"}) {
             EXPECT_EQ(file["views"][0][former]["dimensions"].size(), 1u) << former;
         }
+    }
+    std::filesystem::remove_all(dir);
+}
+
+// A sheet of part format 35 names edges as they were when lofts and sweeps were made of facets. One
+// that is several now is lost, and kept as it was given, apart.
+TEST(DrawingDocumentIOTest, ASheetOfFormat35sNamesAreReadAsThePartHasThemNow) {
+    const auto dir = std::filesystem::temp_directory_path() / "hz_dwg_former35";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    Document tower;
+    tower.setType(DocumentType::Part);
+    std::vector<std::shared_ptr<hz::doc::Sketch>> sections;
+    for (const double half : {5.0, 4.0, 2.0}) {
+        auto section = std::make_shared<hz::doc::Sketch>(hz::draft::SketchPlane(
+            hz::math::Vec3(0, 0, 10.0 * static_cast<double>(sections.size())),
+            hz::math::Vec3(0, 0, 1), hz::math::Vec3(1, 0, 0)));
+        const std::vector<hz::math::Vec2> corners{
+            {-half, -half}, {half, -half}, {half, half}, {-half, half}};
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            section->addEntity(std::make_shared<hz::draft::DraftLine>(
+                corners[i], corners[(i + 1) % corners.size()]));
+        }
+        tower.addSketch(section);
+        sections.push_back(std::move(section));
+    }
+    const auto side = [&](std::size_t i) {
+        return "lofted:e" + std::to_string(sections.front()->entities().at(i)->id());
+    };
+    auto loft = std::make_unique<hz::doc::LoftFeature>(sections);
+    loft->restoreFeatureID("loft");
+    tower.featureTree().addFeature(std::move(loft));
+    nlohmann::json part = nlohmann::json::parse(NativeFormat::documentToJson(tower, false));
+    part["version"] = 35;
+    write((dir / "tower.hzpart").string(), part.dump());
+
+    // Seen from above: the edge round its foot, and one that went up all of it.
+    const std::string foot = "loft/edge:cap_bottom|" + side(0);
+    const std::string up = "loft/edge:" + side(0) + "|" + side(1);
+    const auto length = [](const std::string& edge) {
+        return nlohmann::json{{"kind", "length"}, {"edge", edge}};
+    };
+    const nlohmann::json view{{"kind", "Top"},
+                              {"direction", {0, 0, -1}},
+                              {"up", {0, 1, 0}},
+                              {"scale", 1.0},
+                              {"dimensions", {length(foot), length(up)}}};
+    const std::string dwg = (dir / "d.hzdwg").string();
+    write(dwg,
+          nlohmann::json{
+              {"part", "tower.hzpart"}, {"version", 5}, {"partFormat", 35}, {"views", {view}}}
+              .dump());
+    for (const bool saved : {false, true}) {  // by this version, and read again
+        SCOPED_TRACE(saved ? "saved again" : "as it was");
+        DrawingDocumentSpec spec;
+        std::string error;
+        ASSERT_TRUE(DrawingDocumentIO::readSpec(dwg, spec, &error)) << error;
+        Drawing drawing;
+        ASSERT_TRUE(DrawingDocumentIO::load(dwg, spec, drawing, &error)) << error;
+        ASSERT_EQ(spec.views.size(), 1u);
+        ASSERT_EQ(spec.views[0].dimensions.size(), 1u);
+        EXPECT_EQ(spec.views[0].dimensions[0].edge, foot + "/level:0");
+        ASSERT_EQ(spec.views[0].former.size(), 1u);
+        ASSERT_EQ(spec.views[0].former.at(NameAge::BeforeLofts).dimensions.size(), 1u);
+        EXPECT_EQ(spec.views[0].former.at(NameAge::BeforeLofts).dimensions[0].edge, up);
+        ASSERT_TRUE(DrawingDocumentIO::save(dwg, spec));
+        const auto file = readJson(dwg);
+        EXPECT_EQ(file["partFormat"], 36);
+        EXPECT_EQ(file["views"][0]["former35"]["dimensions"].size(), 1u);
     }
     std::filesystem::remove_all(dir);
 }

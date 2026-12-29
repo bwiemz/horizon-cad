@@ -51,8 +51,11 @@ inline constexpr std::size_t kMostSolidEvaluations = 200'000'000;
 /// Gauss–Legendre between the surface's knots (in u, or in v where that is cheaper: a cylinder's
 /// or a cone's axis); the line integral is adaptive Gauss–Kronrod (15 points), to 1e-11 of the
 /// face. Where the estimate summed over the faces is still above @p tolerance relative to the
-/// volume or the area (a thin wall), every face is taken again as much tighter as that needs, as
-/// far as Gauss–Kronrod's floor; an estimate still above it there says so (ExactMeasure::note).
+/// volume or the area (a thin wall), the faces that are not yet good enough for it are taken again
+/// as much tighter as that needs, as far as Gauss–Kronrod's floor, or until all that is left of it
+/// is what no finer pass lessens; an estimate still above it there says so (ExactMeasure::note).
+/// Across a B-spline of many spans, the integrals from knot to knot are taken along a few lines of
+/// each of its strips, and the others' read from those where that is as good.
 ///
 /// The boundary is each half-edge's pcurve where that is a closed form (a line, a circle, any
 /// B-spline on a plane); a fitted pcurve is replaced by its edge's exact curve, integrated in its

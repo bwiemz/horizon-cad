@@ -136,6 +136,9 @@ constexpr int kMaxHalvings = 48;
 /// is its share of the estimate.
 constexpr int kMaxIdle = 4;
 
+/// The least error an estimate is given (QUADPACK's), of the integral of the absolute value.
+constexpr double kLeastError = 50.0 * std::numeric_limits<double>::epsilon();
+
 /// An unwrapped loop lies within one period of its surface; a parameter this many periods from
 /// its loop's start is no loop of the face, and is not integrated.
 constexpr double kMaxPeriods = 4.0;
@@ -173,6 +176,9 @@ constexpr std::array<double, 2> kGauss3Weights = {0.5555555555555555555555555555
 /// The pieces, at most, the coarse pass cuts one fitted pcurve into, whatever its knots, and the
 /// accuracy, relative to the face's size, it integrates each face to.
 constexpr int kCoarsePieces = 4;
+/// The spans, at most, that it takes a B-spline surface in each way, whatever its knots: one is
+/// smooth across them, or it is seen by the error, and halved.
+constexpr std::size_t kCoarseSpans = 8;
 constexpr double kCoarseAccuracy = 1e-4;
 
 /// An integral across a B-spline surface, from a loop's reference to one point of its boundary, is
@@ -180,6 +186,23 @@ constexpr double kCoarseAccuracy = 1e-4;
 /// than so many pieces beyond its knots' own: what is left then is counted in the face's error.
 constexpr double kInnerShare = 0.1;
 constexpr int kMostInnerHalvings = 200;
+
+/// An estimate that is no more than this many times what no finer pass lessens is all that.
+constexpr double kAllLost = 1.25;
+
+/// The lines across a strip of a B-spline, between two of its knots, whose inner integrals the
+/// others' there are read from: enough for what a fit's spans hold.
+constexpr std::size_t kStripLines = 8;
+
+/// The integrals in a strip that are worth as much: with those lines, and two more to tell whether
+/// they do.
+constexpr std::size_t kWorthAStrip = 3 * kStripLines;
+
+/// The least whole spans of its knots a line crosses that are worth reading.
+constexpr std::size_t kWorthReading = 3;
+
+/// The most sums kept so for one face: some fifty megabytes.
+constexpr std::size_t kMostKept = std::size_t{1} << 19;
 
 struct GaussRule {
     std::vector<double> nodes;  ///< in [-1, 1]
@@ -353,6 +376,7 @@ struct InnerPiece {
     Terms value{};
     Terms error{};
     double worst = 0.0;  ///< the most of the errors
+    double noise = 0.0;  ///< what the surface's rounding leaves uncertain of any of them
 };
 
 /// One face's surface, and the integrands it gives.
@@ -383,6 +407,7 @@ public:
             du = d.du;
             dv = d.dv;
         }
+        last = {du, dv};
         integrands((point - origin_) * inverse_, du.cross(dv) * inverse2_, out);
         return std::all_of(out.begin(), out.end(), [](double x) { return std::isfinite(x); });
     }
@@ -428,6 +453,7 @@ public:
     const geo::NurbsSurface* nurbs() const { return nurbs_; }
 
     std::size_t evaluations = 0;
+    std::pair<Vec3, Vec3> last;  ///< the surface's derivatives where terms() was asked last
 
 private:
     /// The integrands at @p p, taken from the origin and divided by the size, over the vector area
@@ -460,8 +486,12 @@ private:
 struct FaceResult {
     Terms flux{};      ///< its share of the ten volume integrals and the area, divided by sizes
     Terms error{};     ///< the quadrature's estimated errors
+    Terms lost{};      ///< the part of those that no finer pass lessens
     Terms boundary{};  ///< what its edges' tolerances beyond the resolution leave uncertain
     int pieces = 0;    ///< the most spans one stretch of its boundary was integrated in
+    /// To within how much of its size it was integrated, as it came out: what asks for no more than
+    /// that comes to the same.
+    double reached = std::numeric_limits<double>::infinity();
     std::string problem;
 };
 
@@ -479,12 +509,14 @@ struct Span {
     Terms strip{};       ///< that of its strip alone (Strip)
     Terms rounding{};    ///< what of the error is the rounding of points and what the integrals
                          ///< across the surface leave, which no halving lessens
+    Terms missed{};      ///< what the integrals across leave of that: less where more is asked
     double worst = 0.0;  ///< the most of the rest
 
-    /// Whether its error is no more than what its strip comes to.
+    /// Whether its error is no more than what its strip comes to, or than what no halving lessens.
     bool ofTheStrip() const {
         for (std::size_t k = 0; k < kTerms; ++k) {
-            if (!(error[k] <= strip[k])) return false;
+            const double least = std::max(rounding[k], kLeastError * magnitude[k]);
+            if (!(error[k] <= std::max(strip[k], least))) return false;
         }
         return true;
     }
@@ -560,6 +592,7 @@ public:
     FaceResult run() {
         FaceResult result;
         if (!chooseRule(result.problem) || !collectLoops(result.problem)) return result;
+        layStrips();
         integrate(result);
         work_.spent += surface_.evaluations;
         result.boundary = boundary_;
@@ -619,16 +652,29 @@ private:
                 alongV_ = placesAlong(false) < placesAlong(true) && !hasPole(*n, size_);
                 const int degree = alongV_ ? n->degreeV() : n->degreeU();
                 // Non-rational, the integrands but the area's are of degree 5q - 1 along a
-                // direction of degree q: to 11 the 7-point rule integrates exactly.
+                // direction of degree q: to 11 the 7-point rule integrates exactly. A coarse pass
+                // takes it first in any case, and halves what it does not do for.
                 rule_.kind = InnerRule::Kind::Spans;
-                rule_.coarse = !rational && degree <= 2;
+                rule_.coarse = coarse_ || (!rational && degree <= 2);
                 rule_.breaks = breaksOf(!alongV_);
                 otherBreaks_ = breaksOf(alongV_);
+                if (coarse_) {
+                    thin(rule_.breaks.knots);
+                    thin(otherBreaks_.knots);
+                }
                 budget_ = budgetFor(rule_.breaks, otherBreaks_);
                 break;
             }
         }
         return true;
+    }
+
+    /// Leaves no more than kCoarseSpans spans between these, evenly.
+    static void thin(std::vector<double>& knots) {
+        const std::size_t spans = knots.empty() ? 0 : knots.size() - 1;
+        if (spans <= kCoarseSpans) return;
+        for (std::size_t i = 1; i <= kCoarseSpans; ++i) knots[i] = knots[i * spans / kCoarseSpans];
+        knots.resize(kCoarseSpans + 1);
     }
 
     /// Whether @p n is one point all along u at either end of v, by the size @p size of the part.
@@ -851,6 +897,10 @@ private:
         }
         return true;
     }
+
+    /// Whether the integral of term @p k is to be as good as is asked: of the coarse pass, which is
+    /// for how much a shell encloses, that alone is wanted.
+    bool isAsked(std::size_t k) const { return !coarse_ || k == 0; }
 
     /// Whether @p h's edge has an exact curve to integrate along, in the full pass.
     bool mayFollow(const HalfEdge& h) const { return !coarse_ && h.edge->exactCurve != nullptr; }
@@ -1265,6 +1315,8 @@ private:
         Terms kronrod{};
         Terms gauss{};
         Terms absolute{};
+        double inward = 0.0;
+        double outward = 0.0;
         for (std::size_t j = 0; j < count; ++j) {
             const std::size_t n = std::min(j, count - 1 - j);
             const double at = j < centre ? mid - half * nodes[n] : mid + half * nodes[n];
@@ -1272,12 +1324,18 @@ private:
                 why_ = notFiniteAt(alongV_ ? Vec2(across, at) : Vec2(at, across));
                 return false;
             }
+            const auto& [du, dv] = surface_.last;
+            inward += weights[n] * (alongV_ ? dv : du).length();
+            outward += weights[n] * (alongV_ ? du : dv).length();
             for (std::size_t k = 0; k < kTerms; ++k) {
                 kronrod[k] += weights[n] * f[j][k];
                 absolute[k] += weights[n] * std::fabs(f[j][k]);
                 if (n % 2 == 1) gauss[k] += gaussWeights[n / 2] * f[j][k];
             }
         }
+        // Each derivative is a difference of control points over a span of the knots its way.
+        piece.noise = grain_ * half / size_ *
+                      (inward / otherBreaks_.spanAt(across) + outward / rule_.breaks.spanAt(mid));
         piece.worst = 0.0;
         for (std::size_t k = 0; k < kTerms; ++k) {
             const double mean = 0.5 * kronrod[k];
@@ -1292,37 +1350,250 @@ private:
             }
             piece.value[k] = kronrod[k] * half;
             piece.error[k] = error;
-            piece.worst = std::max(piece.worst, error);
+            if (isAsked(k)) piece.worst = std::max(piece.worst, error);
             magnitude[k] += absolute[k] * half;
         }
         return true;
     }
 
+    /// A strip of a B-spline between two of its knots across the inner direction, with what the
+    /// inner integrals come to from the first knot to each of the others along kStripLines lines
+    /// that lie as Chebyshev's points do. They are smooth between: any other is read from those.
+    struct StripSums {
+        double a = 0.0;
+        double b = 0.0;
+        std::size_t asked = 0;  ///< how many integrals the first spans take in it
+        bool isLaid = false;
+        bool isUsed = false;          ///< whether what is read from it is as good as asked
+        std::vector<Terms> sums;      ///< by line, and then by knot
+        std::vector<double> reached;  ///< by knot: the least accuracy that would take what is read
+        std::vector<Terms> off;       ///< by knot: how far what is read may be off
+
+        /// Where line @p i lies, from -1 to 1.
+        static double lineAt(double i) {
+            return -std::cos(i * math::kPi / static_cast<double>(kStripLines - 1));
+        }
+
+        /// The integral at @p across from the first knot to knot @p k.
+        void read(double across, std::size_t k, std::size_t knots, Terms& out) const {
+            const double x = (2.0 * across - a - b) / (b - a);
+            out.fill(0.0);
+            double all = 0.0;
+            for (std::size_t i = 0; i < kStripLines; ++i) {
+                const Terms& line = sums[i * knots + k];
+                const double by = x - lineAt(static_cast<double>(i));
+                if (by == 0.0) {
+                    out = line;
+                    return;
+                }
+                const double half = i == 0 || i + 1 == kStripLines ? 0.5 : 1.0;
+                const double weight = (i % 2 == 0 ? half : -half) / by;
+                all += weight;
+                for (std::size_t t = 0; t < kTerms; ++t) out[t] += weight * line[t];
+            }
+            for (double& each : out) each /= all;
+        }
+    };
+
+    /// Lays out the strips of a B-spline whose border crosses many of its knots, and counts how
+    /// many integrals its first spans take in each.
+    void layStrips() {
+        if (coarse_ || rule_.kind != InnerRule::Kind::Spans) return;
+        double lo = std::numeric_limits<double>::infinity();
+        double hi = -lo;
+        double outerLo = lo;
+        double outerHi = hi;
+        std::vector<double> places;
+        for (const Pending& p : pending_) {
+            for (const double share : {0.1, 0.5, 0.9}) {
+                const Stretch& s = stretches_[p.stretch];
+                const double t = p.t0 + (p.t1 - p.t0) * share;
+                const Vec2 uv = s.edge != nullptr    ? marchAt(s, t)
+                                : s.curve != nullptr ? s.curve->evaluate(t) + s.shift
+                                                     : s.from + (s.to - s.from) * t;
+                if (!finite(uv)) return;
+                places.push_back(alongV_ ? uv.x : uv.y);
+                hi = std::max(hi, alongV_ ? uv.y : uv.x);
+                lo = std::min(lo, s.reference);
+            }
+        }
+        for (const double at : places) {
+            outerLo = std::min(outerLo, at);
+            outerHi = std::max(outerHi, at);
+        }
+        std::vector<double> across;
+        if (!(lo < hi && outerLo < outerHi) ||
+            !rule_.breaks.between(lo, hi, kMaxStretches, stripKnots_) ||
+            !otherBreaks_.between(outerLo, outerHi, kMaxStretches, across) ||
+            stripKnots_.size() <= kWorthReading) {
+            stripKnots_.clear();
+            return;
+        }
+        across.insert(across.begin(), outerLo);
+        across.push_back(outerHi);
+        for (std::size_t i = 0; i + 1 < across.size(); ++i) {
+            strips_.emplace_back();
+            strips_.back().a = across[i];
+            strips_.back().b = across[i + 1];
+        }
+        for (const double at : places) {
+            if (StripSums* strip = stripAt(at)) strip->asked += 5;
+        }
+    }
+
+    /// The strip that @p across is in; null where it is in none.
+    StripSums* stripAt(double across) {
+        const auto after =
+            std::upper_bound(strips_.begin(), strips_.end(), across,
+                             [](double at, const StripSums& strip) { return at < strip.a; });
+        if (after == strips_.begin() || !(across <= (after - 1)->b)) return nullptr;
+        return &*(after - 1);
+    }
+
+    /// What the inner integrals at @p across come to from the first of stripKnots_ to each of the
+    /// others, into @p sums, and how far each may be off into @p off. With @p noises, also what the
+    /// surface's rounding leaves uncertain of each.
+    bool sumsAlong(double across, std::vector<Terms>& sums, std::vector<Terms>& off,
+                   std::vector<double>* noises = nullptr) {
+        Terms sum{};
+        Terms error{};
+        double noise = 0.0;
+        sums.push_back(sum);
+        off.push_back(error);
+        if (noises != nullptr) noises->push_back(noise);
+        for (std::size_t k = 0; k + 1 < stripKnots_.size(); ++k) {
+            const Terms held = sum;
+            firsts_.assign(1, {stripKnots_[k], stripKnots_[k + 1]});
+            if (!piecesOf(across, held, 1.0, sum, error, &noise)) return false;
+            sums.push_back(sum);
+            off.push_back(error);
+            if (noises != nullptr) noises->push_back(noise);
+        }
+        return true;
+    }
+
+    /// Takes the integrals along @p strip's lines, and tells by two more, between two of those in
+    /// the middle and at its end, how far off what is read from them is.
+    bool lay(StripSums& strip) {
+        strip.isLaid = true;
+        const std::size_t knots = stripKnots_.size();
+        if (kept_ + kStripLines * knots > kMostKept) return true;
+        kept_ += kStripLines * knots;
+        const auto acrossAt = [&](double line) {
+            return 0.5 * (strip.a + strip.b) + 0.5 * (strip.b - strip.a) * StripSums::lineAt(line);
+        };
+        std::vector<Terms> off;
+        for (std::size_t i = 0; i < kStripLines; ++i) {
+            if (!sumsAlong(acrossAt(static_cast<double>(i)), strip.sums, off)) return false;
+        }
+        strip.off.assign(knots, Terms{});
+        for (std::size_t i = 0; i < off.size(); ++i) {
+            Terms& most = strip.off[i % knots];
+            for (std::size_t t = 0; t < kTerms; ++t) most[t] = std::max(most[t], off[i][t]);
+        }
+        const double allowed = std::max(kInnerShare * accuracy_, kLeastError);
+        strip.reached.assign(knots, 0.0);
+        strip.isUsed = true;
+        for (const double line : {0.5, 0.5 * static_cast<double>(kStripLines - 1)}) {
+            const double across = acrossAt(line);
+            std::vector<Terms> fresh;
+            std::vector<double> noise;
+            off.clear();
+            if (!sumsAlong(across, fresh, off, &noise)) return false;
+            for (std::size_t k = 0; k < knots; ++k) {
+                Terms read{};
+                strip.read(across, k, knots, read);
+                double miss = 0.0;
+                double size = 0.0;
+                for (std::size_t t = 0; t < kTerms; ++t) {
+                    const double by = std::fabs(read[t] - fresh[k][t]);
+                    strip.off[k][t] = std::max(strip.off[k][t], by);
+                    miss = std::max(miss, by);
+                    size = std::max(size, std::fabs(fresh[k][t]));
+                }
+                if (miss > std::max(kLeastError * size, noise[k])) {
+                    strip.reached[k] = std::max(strip.reached[k], miss / (kInnerShare * size));
+                }
+                if (!(miss <= std::max(allowed * size, noise[k]))) strip.isUsed = false;
+            }
+        }
+        if (!strip.isUsed) {
+            kept_ -= kStripLines * knots;
+            strip.sums = {};
+        }
+        return true;
+    }
+
     /// A B-spline's inner integral at @p across from @p lo to @p hi, between the breaks_ of its
-    /// knots, signed by @p sign into @p out: the piece whose two rules differ most is halved until
-    /// all of them differ by less than the face's integral is to be out by. What is left of the
-    /// difference goes to @p off.
+    /// knots, signed by @p sign into @p out. What is left uncertain of it goes to @p off.
     bool spansOf(double across, double lo, double hi, double sign, Terms& out, Terms& off) {
+        // What is read from a strip's sums, from one of its knots to another; none where both are
+        // at the end.
+        double readFrom = hi;
+        double readTo = hi;
+        Terms held{};
+        const auto first = std::lower_bound(stripKnots_.begin(), stripKnots_.end(), lo);
+        const auto last = std::upper_bound(stripKnots_.begin(), stripKnots_.end(), hi);
+        if (last - first > static_cast<std::ptrdiff_t>(kWorthReading)) {
+            StripSums* strip = stripAt(across);
+            if (strip != nullptr && strip->asked >= kWorthAStrip) {
+                if (!strip->isLaid && !lay(*strip)) return false;
+                if (strip->isUsed) {
+                    const auto from = static_cast<std::size_t>(first - stripKnots_.begin());
+                    const auto to = static_cast<std::size_t>(last - stripKnots_.begin()) - 1;
+                    readFrom = stripKnots_[from];
+                    readTo = stripKnots_[to];
+                    Terms before{};
+                    strip->read(across, from, stripKnots_.size(), before);
+                    strip->read(across, to, stripKnots_.size(), held);
+                    for (std::size_t k = 0; k < kTerms; ++k) {
+                        held[k] -= before[k];
+                        out[k] += sign * held[k];
+                        off[k] += strip->off[from][k] + strip->off[to][k];
+                    }
+                    innerReached_ =
+                        std::max({innerReached_, strip->reached[from], strip->reached[to]});
+                }
+            }
+        }
+        firsts_.clear();
+        for (const auto& [a, b] : {std::pair(lo, readFrom), std::pair(readTo, hi)}) {
+            double from = a;
+            for (const double knot : breaks_) {
+                if (!(knot > a && knot < b)) continue;
+                firsts_.emplace_back(from, knot);
+                from = knot;
+            }
+            if (b > from) firsts_.emplace_back(from, b);
+        }
+        return piecesOf(across, held, sign, out, off);
+    }
+
+    /// Adds the inner integral at @p across over firsts_, signed by @p sign, to @p out: the piece
+    /// whose two rules differ most is halved until all of them differ by less than the face's
+    /// integral is to be out by, of which @p held is the rest, or by no more than the surface's
+    /// rounding leaves of it: on a face as thin as a millionth of its solid that is far more, and
+    /// measure() counts it. What is left of the difference goes to @p off, and with @p noises that
+    /// rounding is added to it.
+    bool piecesOf(double across, const Terms& held, double sign, Terms& out, Terms& off,
+                  double* noises = nullptr) {
         pieces_.clear();
-        Terms magnitude{};
-        const auto add = [&](double a, double b, bool coarse) {
+        Terms magnitude = held;
+        for (double& x : magnitude) x = std::fabs(x);
+        double noise = 0.0;
+        for (const auto& [a, b] : firsts_) {
             InnerPiece piece;
             piece.a = a;
             piece.b = b;
-            if (!measurePiece(across, coarse, piece, magnitude)) return false;
+            if (!measurePiece(across, rule_.coarse, piece, magnitude)) return false;
+            noise += piece.noise;
             pieces_.push_back(piece);
-            return true;
-        };
-        double from = lo;
-        for (double b : breaks_) {
-            if (!add(from, b, rule_.coarse)) return false;
-            from = b;
         }
-        if (!add(from, hi, rule_.coarse)) return false;
+        if (noises != nullptr) *noises += noise;
         const double size = *std::max_element(magnitude.begin(), magnitude.end());
-        const double allowed = std::max(kInnerShare * (coarse_ ? kCoarseAccuracy : accuracy_),
-                                        50.0 * std::numeric_limits<double>::epsilon()) *
-                               size;
+        const double allowed = std::max(
+            std::max(kInnerShare * (coarse_ ? kCoarseAccuracy : accuracy_), kLeastError) * size,
+            noise);
         for (int halving = 0; halving < kMostInnerHalvings; ++halving) {
             double total = 0.0;
             std::size_t worst = 0;
@@ -1330,7 +1601,12 @@ private:
                 total += pieces_[i].worst;
                 if (pieces_[i].worst > pieces_[worst].worst) worst = i;
             }
-            if (total <= allowed) break;
+            if (total <= allowed) {
+                if (total > std::max(kLeastError * size, noise)) {
+                    innerReached_ = std::max(innerReached_, total / (kInnerShare * size));
+                }
+                break;
+            }
             const InnerPiece whole = pieces_[worst];
             const double mid = 0.5 * (whole.a + whole.b);
             if (!(mid > whole.a && mid < whole.b)) break;
@@ -1483,9 +1759,9 @@ private:
             s.value[k] = kronrod[k] * half;
             s.rounding[k] = (grain_ * absolute[kArea] + missed[k]) * width;
             s.error[k] = std::fabs((kronrod[k] - gauss[k]) * half) + s.rounding[k] +
-                         50.0 * std::numeric_limits<double>::epsilon() * absolute[k] * width;
+                         kLeastError * absolute[k] * width;
             s.magnitude[k] = absolute[k] * width;
-            s.worst = std::max(s.worst, s.error[k] - s.rounding[k]);
+            if (isAsked(k)) s.worst = std::max(s.worst, s.error[k] - s.rounding[k]);
         }
         if (!std::isfinite(s.worst)) {
             why_ = "its integral is not finite";
@@ -1580,10 +1856,11 @@ private:
             // That allows far more than they differ by, for what they both miss of a smooth
             // integrand: one no more than the strip, which rounding may make rough, is the strip's.
             if (difference <= s.strip[k]) error = std::min(error, s.strip[k]);
-            error = std::max(error, 50.0 * std::numeric_limits<double>::epsilon() * absolute);
+            error = std::max(error, kLeastError * absolute);
             s.value[k] = kronrod * half;
             s.error[k] = std::max(error, rounding[k]) + missed[k];
             s.rounding[k] = rounding[k] + missed[k];
+            s.missed[k] = missed[k];
             s.magnitude[k] = absolute;
             s.worst = std::max(s.worst, s.error[k] - s.rounding[k]);
         }
@@ -1677,8 +1954,12 @@ private:
         const auto settled = [&] {
             const double size = *std::max_element(magnitude.begin(), magnitude.end());
             double worst = 0.0;
-            for (std::size_t k = 0; k < kTerms; ++k) worst = std::max(worst, error[k] - lost[k]);
-            return worst <= (coarse_ ? kCoarseAccuracy : accuracy_) * size;
+            for (std::size_t k = 0; k < kTerms; ++k) {
+                if (isAsked(k)) worst = std::max(worst, error[k] - lost[k]);
+            }
+            if (!(worst <= (coarse_ ? kCoarseAccuracy : accuracy_) * size)) return false;
+            result.reached = std::max(innerReached_, size > 0.0 ? worst / size : 0.0);
+            return true;
         };
         std::size_t rounds = 0;
         while (!settled()) {
@@ -1733,10 +2014,12 @@ private:
         // The sums afresh, free of what taking spans out and in left of rounding.
         result.flux.fill(0.0);
         result.error.fill(0.0);
+        result.lost.fill(0.0);
         for (const Span& s : spans_) {
             for (std::size_t k = 0; k < kTerms; ++k) {
                 result.flux[k] += s.value[k];
                 result.error[k] += s.error[k];
+                result.lost[k] += (s.idle >= kMaxIdle ? s.error[k] : s.rounding[k]) - s.missed[k];
             }
         }
         // The loops run as the face's sense says (checked), so the line integrals are the
@@ -1776,7 +2059,13 @@ private:
     std::vector<Span> spans_;
     std::vector<double> breaks_;
     std::vector<InnerPiece> pieces_;
-    std::string why_;                       ///< why measure() or inner() failed
+    std::vector<std::pair<double, double>> firsts_;  ///< what pieces_ start from
+    std::vector<double> stripKnots_;  ///< the inner direction's, that the strips' sums are to
+    std::vector<StripSums> strips_;   ///< in order
+    std::size_t kept_ = 0;            ///< how many sums they hold
+    double innerReached_ = 0.0;  ///< the least accuracy that would have asked no more of any inner
+                                 ///< integral
+    std::string why_;            ///< why measure() or inner() failed
     std::size_t budget_ = kMaxEvaluations;  ///< the evaluations of its surface it may make
 };
 
@@ -1863,6 +2152,8 @@ struct Pass {
     Measures measures;
     double volumeError = 0.0;  ///< the quadrature's, in the volume's units
     double areaError = 0.0;
+    double volumeLost = 0.0;  ///< the part of those that no finer pass lessens
+    double areaLost = 0.0;
     double volumeBoundary = 0.0;  ///< what the edges' tolerances leave uncertain
     double areaBoundary = 0.0;
     int pieces = 0;
@@ -1935,9 +2226,11 @@ std::optional<double> polygonal(const Face& face, double within) {
 /// its polygons, about @p pass's origin. With @p coarse, an exact face by FaceIntegral's coarse
 /// pass, and one that is a polygon (polygonal) by the polygon formulas, which are exact for it.
 /// False, with the pass's problem said, where the face cannot be integrated or @p cancelled is
-/// set.
+/// set. What it comes to is kept in @p known, and taken from there where a pass before came as
+/// close.
 bool addFace(Pass& pass, const Face& face, double size, const math::ModelTolerance& tolerance,
-             double accuracy, Work& work, const std::atomic<bool>* cancelled, bool coarse = false) {
+             double accuracy, Work& work, const std::atomic<bool>* cancelled, bool coarse = false,
+             FaceResult* known = nullptr) {
     if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
         pass.problem = "stopped";
         return false;
@@ -1965,8 +2258,11 @@ bool addFace(Pass& pass, const Face& face, double size, const math::ModelToleran
         pass.plain.insert(face.topoId.isValid() ? logicalFace(face.topoId.tag()) : nameOf(face));
         return true;
     }
-    FaceIntegral integral(face, origin, size, tolerance, accuracy, work, cancelled, coarse);
-    const FaceResult r = integral.run();
+    FaceResult fresh;
+    FaceResult& r = known != nullptr ? *known : fresh;
+    if (!(r.reached <= accuracy)) {
+        r = FaceIntegral(face, origin, size, tolerance, accuracy, work, cancelled, coarse).run();
+    }
     if (!r.problem.empty()) {
         pass.problem = nameOf(face) + ": " + r.problem;
         return false;
@@ -1977,19 +2273,26 @@ bool addFace(Pass& pass, const Face& face, double size, const math::ModelToleran
     pass.measures.area += r.flux[kArea] * size * size;
     pass.volumeError += r.error[0] * size * size * size;
     pass.areaError += r.error[kArea] * size * size;
+    pass.volumeLost += r.lost[0] * size * size * size;
+    pass.areaLost += r.lost[kArea] * size * size;
     pass.volumeBoundary += r.boundary[0] * size * size * size;
     pass.areaBoundary += r.boundary[kArea] * size * size;
     pass.pieces = std::max(pass.pieces, r.pieces);
     return true;
 }
 
+/// @p known holds what each face came to in the pass before, and does in this one.
 Pass integrateFaces(const topo::Solid& solid, const Vec3& origin, double size,
                     const math::ModelTolerance& tolerance, double accuracy, Work& work,
-                    const std::atomic<bool>* cancelled) {
+                    const std::atomic<bool>* cancelled, std::vector<FaceResult>& known) {
     Pass pass;
     pass.measures.origin = origin;
+    known.resize(solid.faces().size());
+    std::size_t i = 0;
     for (const auto& face : solid.faces()) {
-        if (!addFace(pass, face, size, tolerance, accuracy, work, cancelled)) return pass;
+        if (!addFace(pass, face, size, tolerance, accuracy, work, cancelled, false, &known[i++])) {
+            return pass;
+        }
     }
     return pass;
 }
@@ -2023,7 +2326,9 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
     };
     Work work;
     work.most = most;
-    Pass pass = integrateFaces(near, origin, size, tolerance, kRelativeAccuracy, work, cancelled);
+    std::vector<FaceResult> known;
+    Pass pass =
+        integrateFaces(near, origin, size, tolerance, kRelativeAccuracy, work, cancelled, known);
     if (!pass.problem.empty()) return notValid(density, pass.problem);
     // A face's estimate is relative to its own size; summed over faces far larger than the
     // volume they bound (a thin wall) it may still exceed the target. Taken again as much
@@ -2033,12 +2338,17 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
     // more never makes a measured solid unmeasured. Where the estimate is still above the target
     // with every face at the floor, the result says where it stops, rather than leaving it to
     // read as near the request.
-    bool atFloor = false;       // the pass whose estimate is said took every face to the floor
+    // What is left is rounding where that is above the target by itself and all but the whole of
+    // the estimate: no finer pass brings it nearer.
+    const double lost = relative(pass, pass.volumeLost, pass.areaLost);
+    bool atFloor =  // the pass whose estimate is said took every face to the floor, or as good as
+        lost > target && relative(pass, pass.volumeError, pass.areaError) <= kAllLost * lost;
     bool kept = false;          // the last tighter pass settled, and is the one said
     bool spent = work.stopped;  // no more could be taken of it
     work.stopsShort = false;
     const auto tighten = [&](double accuracy) {
-        Pass tighter = integrateFaces(near, origin, size, tolerance, accuracy, work, cancelled);
+        Pass tighter =
+            integrateFaces(near, origin, size, tolerance, accuracy, work, cancelled, known);
         if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) return false;
         kept = tighter.problem.empty();
         if (kept) {
@@ -2050,7 +2360,7 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
         return true;
     };
     const double quadrature = relative(pass, pass.volumeError, pass.areaError);
-    if (!spent && quadrature > 0.5 * target && std::isfinite(quadrature)) {
+    if (!spent && !atFloor && quadrature > 0.5 * target && std::isfinite(quadrature)) {
         const double accuracy =
             std::max(kFinestAccuracy, kRelativeAccuracy * 0.25 * target / quadrature);
         if (accuracy < kRelativeAccuracy) {

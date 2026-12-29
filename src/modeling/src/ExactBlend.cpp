@@ -163,13 +163,13 @@ bool isWhole(const topo::Face& made, const topo::Face& given, double close) {
         const topo::Edge& edge = *one->edge;
         const math::Vec3 middle =
             edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
-        const auto isBorder = [&](const math::Vec3& at) {
+        const auto isBorder = [&](const math::Vec3& at, double wide) {
             return std::any_of(is.edges.begin(), is.edges.end(), [&](const topo::HalfEdge* each) {
                 return isOn(*each->edge, at,
-                            std::max({close, edge.tolerance, each->edge->tolerance}));
+                            std::max({close, wide, edge.tolerance, each->edge->tolerance}));
             });
         };
-        return isBorder(one->origin->point) && isBorder(middle);
+        return isBorder(one->origin->point, one->origin->tolerance) && isBorder(middle, 0.0);
     };
     return std::all_of(is.edges.begin(), is.edges.end(), isGiven) &&
            std::all_of(was.edges.begin(), was.edges.end(), there);

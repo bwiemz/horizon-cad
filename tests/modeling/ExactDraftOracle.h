@@ -19,6 +19,7 @@
 #include "ExactBlendOracle.h"
 #include "exactblend/Rolled.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
+#include "horizon/math/Constants.h"
 #include "horizon/modeling/ExactReface.h"
 
 namespace hz::blend_cases {
@@ -78,6 +79,9 @@ public:
             }
         }
     }
+
+    /// Whether any face of the part is a side.
+    bool hasSides() const { return !m_sides.empty(); }
 
     /// What is wrong with @p result; empty when nothing is.
     std::string wrongWith(const model::exact::RefaceResult& result) const {
@@ -338,7 +342,7 @@ inline AskedDraft randomDraft(const topo::Solid& part, unsigned seed) {
     }
     const double angle = std::pow(10.0, boolean_cases::uniform(rng, -1.0, 1.18));
     const double way = rng() % 2 == 0 ? 1.0 : -1.0;
-    asked.rate = way * std::tan(angle * kPi / 180.0);
+    asked.rate = way * std::tan(angle * math::kPi / 180.0);
     return asked;
 }
 

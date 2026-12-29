@@ -40,6 +40,7 @@ add_library(hz_modeling STATIC
     src/MassProperties.cpp
     src/ExactMass.cpp
     src/ExactCheck.cpp
+    src/exactboolean/Apart.cpp
     src/exactboolean/Extents.cpp
     src/exactboolean/Operand.cpp
     src/exactboolean/Probe.cpp
@@ -54,6 +55,7 @@ add_library(hz_modeling STATIC
     src/exactboolean/Work.cpp
     src/ExactBoolean.cpp
     src/exactblend/Across.cpp
+    src/exactblend/Folds.cpp
     src/exactblend/AtOrigin.cpp
     src/exactblend/Canal.cpp
     src/exactblend/Changing.cpp
@@ -66,6 +68,7 @@ add_library(hz_modeling STATIC
     src/exactblend/Corner.cpp
     src/exactblend/Crossing.cpp
     src/exactblend/Hollow.cpp
+    src/exactblend/Mitre.cpp
     src/exactblend/Net.cpp
     src/exactblend/Offset.cpp
     src/exactblend/Reface.cpp
@@ -76,6 +79,19 @@ add_library(hz_modeling STATIC
     src/exactblend/Tool.cpp
     src/exactblend/Web.cpp
     src/ExactBlend.cpp
+    src/ExactLoft.cpp
+    src/ExactSweep.cpp
+    src/exactswept/Border.cpp
+    src/exactswept/Clear.cpp
+    src/exactswept/Path.cpp
+    src/exactswept/Meets.cpp
+    src/exactswept/Route.cpp
+    src/exactswept/Sections.cpp
+    src/exactswept/Sides.cpp
+    src/exactswept/Strands.cpp
+    src/exactswept/Swept.cpp
+    src/exactswept/Through.cpp
+    src/exactswept/Winding.cpp
     src/ExactDraft.cpp
     src/ExactReface.cpp
     src/IdealMassProperties.cpp

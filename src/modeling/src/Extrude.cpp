@@ -75,6 +75,8 @@ static void assignEdgeCurve(Edge* edge) {
 // Identical algorithm to PrimitiveFactory::buildBoxTopology.
 // ---------------------------------------------------------------------------
 
+namespace {
+
 struct BoxBuild {
     Vertex* v[8] = {};
     Face* bottom = nullptr;
@@ -84,6 +86,8 @@ struct BoxBuild {
     Face* back = nullptr;
     Face* left = nullptr;
 };
+
+}  // namespace
 
 static BoxBuild buildBoxTopology(Solid& solid, const Vec3 pts[8]) {
     BoxBuild b;

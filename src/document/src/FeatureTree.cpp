@@ -15,6 +15,7 @@
 
 #include "BuiltPart.h"
 #include "ExactCounterpart.h"
+#include "FormerSwept.h"
 #include "horizon/document/FormerNames.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftArc.h"
@@ -36,6 +37,7 @@
 #include "horizon/modeling/ExactBuild.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/ExactReface.h"
+#include "horizon/modeling/ExactSweep.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Faceting.h"
@@ -201,7 +203,10 @@ std::vector<StoredReference> storedList(const std::vector<topo::TopologyID>& ids
                                         StoredReference::Kind kind, const char* what) {
     std::vector<StoredReference> references;
     references.reserve(ids.size());
-    for (const auto& id : ids) references.push_back({kind, id.tag(), what});
+    for (const auto& id : ids) {
+        references.push_back({kind, id.tag(), what});
+        references.back().isListed = true;
+    }
     return references;
 }
 
@@ -637,19 +642,95 @@ void LoftFeature::restoreFeatureID(const std::string& id) {
     bumpCounter(s_nextID, id, "loft_");
 }
 
-std::unique_ptr<topo::Solid> LoftFeature::execute(std::unique_ptr<topo::Solid> /*inputSolid*/,
+namespace {
+
+/// What @p context asks for of a body that is built exactly alone, by @p build: its facets are cut
+/// from it, at @p resolution.
+FeatureOutput cutFrom(const BuildContext& context,
+                      std::function<std::unique_ptr<topo::Solid>(std::string* reason)> build,
+                      const model::FacetResolution& resolution, std::string* reason) {
+    const auto kept = std::make_shared<std::unique_ptr<topo::Solid>>();
+    return FeatureOutput::make(
+        context,
+        [&](std::string* why) {
+            auto exact = build(why);
+            if (exact) *kept = model::Pattern::transformed(*exact, math::Mat4::identity());
+            return exact;
+        },
+        [kept, build, resolution](std::string* why) -> std::unique_ptr<topo::Solid> {
+            if (!*kept) *kept = build(why);
+            if (!*kept) return nullptr;
+            return cutIntoFacets(**kept, model::FacetPlan{resolution, {}, false}, {}, why);
+        },
+        reason);
+}
+
+}  // namespace
+
+std::unique_ptr<topo::Solid> LoftFeature::execute(std::unique_ptr<topo::Solid> inputSolid,
                                                   std::string* reason) const {
+    return executeWithExact(inFacets({}), std::move(inputSolid), reason).faceted;
+}
+
+FeatureOutput LoftFeature::executeWithExact(const BuildContext& context,
+                                            std::unique_ptr<topo::Solid> /*inputSolid*/,
+                                            std::string* reason) const {
     std::vector<model::LoftSection> sections;
     sections.reserve(m_sections.size());
     for (const auto& sk : m_sections) {
-        if (!sk) return failWith(reason, "a section's sketch is missing");
+        if (!sk) {
+            if (reason) *reason = "a section's sketch is missing";
+            return {};
+        }
         sections.push_back({sk->entities(), sk->plane()});
     }
-    std::string why;
-    auto solid = model::Loft::execute(sections, m_featureID, model::Loft::kDefaultTwistSegments,
-                                      &why, naming());
-    if (!solid) return failWith(reason, why);
-    return solid;
+    if (naming() != model::NamingScheme::Stable) {
+        return {model::Loft::execute(sections, m_featureID, model::Loft::kDefaultTwistSegments,
+                                     reason, naming()),
+                nullptr,
+                {}};
+    }
+    return cutFrom(
+        context,
+        [sections = std::move(sections), between = m_between, id = m_featureID](std::string* why) {
+            return model::exact::loft(sections, between, id, why);
+        },
+        facetResolution(), reason);
+}
+
+std::vector<std::string> LoftFeature::formerSides(const std::string& side,
+                                                  const std::string& facet) const {
+    static constexpr std::string_view kSide = "lofted:";
+    if (side.rfind(kSide, 0) != 0 || m_sections.empty() || !m_sections.front()) return {};
+    if (m_between == model::exact::Between::Smooth || m_sections.size() < 3) return {""};
+    const int stretch = formerStretch(*m_sections.front(), side.substr(kSide.size()), facet);
+    if (stretch < 0) return {};
+    return {"/level:" + std::to_string(stretch)};
+}
+
+std::map<std::string, double> LoftFeature::parameters() const {
+    if (m_sections.size() < 3) return {};
+    return {{"between", static_cast<double>(m_between)}};
+}
+
+bool LoftFeature::setParameter(const std::string& name, double value) {
+    if (name != "between") return false;
+    for (const auto between : {model::exact::Between::Straight, model::exact::Between::Smooth}) {
+        if (value != static_cast<double>(between)) continue;
+        m_between = between;
+        return true;
+    }
+    return false;
+}
+
+Feature::ParameterKind LoftFeature::parameterKind(const std::string& name) const {
+    if (name == "between") return ParameterKind::Choice;
+    return Feature::parameterKind(name);
+}
+
+std::vector<std::string> LoftFeature::parameterChoices(const std::string& name) const {
+    if (name == "between") return {"Straight between sections", "Smooth"};
+    return Feature::parameterChoices(name);
 }
 
 // ---------------------------------------------------------------------------
@@ -677,93 +758,12 @@ void SweepFeature::restoreFeatureID(const std::string& id) {
     bumpCounter(s_nextID, id, "sweep_");
 }
 
-namespace {
-
-// Extract an open polyline of 3D path points from a path sketch: chain the
-// endpoints of its line/arc entities, or expand a single polyline entity.
-// Points along arc @p arc from its start to its end, excluding the start,
-// at @p segmentsPerTurn steps per full turn (at least one step).
-std::vector<math::Vec2> sampleArc(const draft::DraftArc& arc, int segmentsPerTurn) {
-    const double sweep = arc.sweepAngle();
-    const int steps =
-        std::max(1, static_cast<int>(std::ceil(sweep / math::kTwoPi * segmentsPerTurn - 1e-9)));
-    std::vector<math::Vec2> pts;
-    pts.reserve(static_cast<size_t>(steps));
-    for (int i = 1; i <= steps; ++i) {
-        // Land the last sample on the stored end point exactly, so it welds
-        // with whatever entity follows the arc.
-        if (i == steps) {
-            pts.push_back(arc.endPoint());
-            break;
-        }
-        const double a = arc.startAngle() + sweep * static_cast<double>(i) / steps;
-        pts.emplace_back(arc.center().x + arc.radius() * std::cos(a),
-                         arc.center().y + arc.radius() * std::sin(a));
-    }
-    return pts;
-}
-
-std::vector<math::Vec3> extractPathPoints(const Sketch& sketch, int arcSegmentsPerTurn,
-                                          double chordTolerance) {
-    const auto& plane = sketch.plane();
-    std::vector<math::Vec2> pts2D;
-
-    for (const auto& ent : sketch.entities()) {
-        if (ent->construction()) continue;  // guides the drawing; not the path
-        if (auto* pl = dynamic_cast<const draft::DraftPolyline*>(ent.get())) {
-            for (const auto& p : pl->points()) pts2D.push_back(p);
-            continue;
-        }
-        math::Vec2 s, e;
-        std::vector<math::Vec2> interior;  // points after s, ending at e
-        if (auto* line = dynamic_cast<const draft::DraftLine*>(ent.get())) {
-            s = line->start();
-            e = line->end();
-            interior.push_back(e);
-        } else if (auto* arc = dynamic_cast<const draft::DraftArc*>(ent.get())) {
-            // An arc is followed along its curve, not across its chord.
-            s = arc->startPoint();
-            e = arc->endPoint();
-            // With a tolerance each arc gets the count its own radius needs.
-            const int perTurn =
-                chordTolerance > 0.0
-                    ? model::PrimitiveFactory::segmentsForTolerance(arc->radius(), chordTolerance)
-                    : arcSegmentsPerTurn;
-            interior = sampleArc(*arc, perTurn);
-        } else {
-            continue;
-        }
-        if (pts2D.empty()) {
-            pts2D.push_back(s);
-        } else {
-            const double ds = (pts2D.back() - s).length();
-            const double de = (pts2D.back() - e).length();
-            if (de < ds) {
-                // Traversed end to start: walk the samples backwards.
-                interior.pop_back();
-                std::reverse(interior.begin(), interior.end());
-                interior.push_back(s);
-            }
-        }
-        pts2D.insert(pts2D.end(), interior.begin(), interior.end());
-    }
-
-    std::vector<math::Vec3> pts3D;
-    pts3D.reserve(pts2D.size());
-    for (const auto& p : pts2D) pts3D.push_back(plane.localToWorld(p));
-    return pts3D;
-}
-
-}  // namespace
-
 std::map<std::string, double> SweepFeature::parameters() const {
     return {{"segments", static_cast<double>(m_segments)}, {"chordTolerance", m_chordTolerance}};
 }
 
 bool SweepFeature::setParameter(const std::string& name, double value) {
-    // Arcs in the path are swept as mitered chords, so this decides how close
-    // a curved sweep gets to the exact one.  Three steps per turn is the
-    // fewest that still turns a full circle.
+    // Three steps per turn is the fewest that still turns a full circle.
     if (name == "segments") {
         if (!countParameter(value, 3, kMaxFacetSegments, m_segments)) return false;
         m_chordTolerance = 0.0;
@@ -773,15 +773,82 @@ bool SweepFeature::setParameter(const std::string& name, double value) {
     return false;
 }
 
-std::unique_ptr<topo::Solid> SweepFeature::execute(std::unique_ptr<topo::Solid> /*inputSolid*/,
+model::FacetResolution SweepFeature::facetResolution() const {
+    model::FacetResolution resolution;
+    resolution.segmentsPerTurn = m_segments;
+    resolution.chordTolerance = m_chordTolerance;
+    return resolution;
+}
+
+std::unique_ptr<topo::Solid> SweepFeature::execute(std::unique_ptr<topo::Solid> inputSolid,
                                                    std::string* reason) const {
-    if (!m_profile || !m_path) return failWith(reason, "the profile or path sketch is missing");
-    std::vector<math::Vec3> pathPoints = extractPathPoints(*m_path, m_segments, m_chordTolerance);
-    std::string why;
-    auto solid = model::Sweep::execute(m_profile->entities(), m_profile->plane(), pathPoints,
-                                       m_featureID, m_segments, m_chordTolerance, &why, naming());
-    if (!solid) return failWith(reason, why);
-    return solid;
+    return executeWithExact(inFacets({}), std::move(inputSolid), reason).faceted;
+}
+
+FeatureOutput SweepFeature::executeWithExact(const BuildContext& context,
+                                             std::unique_ptr<topo::Solid> /*inputSolid*/,
+                                             std::string* reason) const {
+    if (!m_profile || !m_path) {
+        if (reason) *reason = "the profile or path sketch is missing";
+        return {};
+    }
+    if (naming() != model::NamingScheme::Stable) {
+        std::vector<math::Vec3> path;
+        for (const math::Vec2& at : formerPath(*m_path, m_segments, m_chordTolerance).points) {
+            path.push_back(m_path->plane().localToWorld(at));
+        }
+        return {model::Sweep::execute(m_profile->entities(), m_profile->plane(), path, m_featureID,
+                                      m_segments, m_chordTolerance, reason, naming()),
+                nullptr,
+                {}};
+    }
+    return cutFrom(
+        context,
+        [profile = m_profile->entities(), plane = m_profile->plane(),
+         path = model::SweepPath{m_path->entities(), m_path->plane()}, id = m_featureID](
+            std::string* why) { return model::exact::sweep(profile, plane, path, id, why); },
+        facetResolution(), reason);
+}
+
+std::vector<std::string> SweepFeature::formerSides(const std::string& side,
+                                                   const std::string& facet) const {
+    if (side.rfind("swept:", 0) != 0 || !m_path) return {};
+    // The last number is the path's stretch; one before it is of the profile's arc's chord.
+    const std::string number = facet.substr(facet.rfind('.') + 1);
+    std::size_t stretch = 0;
+    const auto [end, error] =
+        std::from_chars(number.data(), number.data() + number.size(), stretch);
+    if (error != std::errc() || end != number.data() + number.size()) return {};
+    const std::vector<FormerLeg> legs = m_formerLegs.empty()
+                                            ? formerPath(*m_path, m_segments, m_chordTolerance).legs
+                                            : m_formerLegs;
+    std::size_t leg = 0;
+    while (leg < legs.size() && stretch >= legs[leg].stretches) stretch -= legs[leg++].stretches;
+    if (leg == legs.size()) return {};
+    std::vector<std::string> sides = {"/along:" + legs[leg].source};
+    // A side in one plane all along is called after one of them; and what runs on from the curve
+    // before it is one face with that.
+    const std::string source = side.substr(side.find(':') + 1);
+    if (m_profile && isFlatAlong(*m_profile, source, *m_path)) {
+        for (const FormerLeg& each : legs) {
+            if (each.source != legs[leg].source) sides.push_back("/along:" + each.source);
+        }
+    } else {
+        for (; leg > 0 && legs[leg].goesOn; --leg) {
+            sides.push_back("/along:" + legs[leg - 1].source);
+        }
+    }
+    return sides;
+}
+
+std::string SweepFeature::formerPathReadOtherwise() const {
+    if (!m_profile || !m_path) return {};
+    return formerRunOtherwise(*m_profile, *m_path, m_segments, m_chordTolerance);
+}
+
+void SweepFeature::keepFormerLegs() {
+    if (!m_formerLegs.empty() || !m_path) return;
+    m_formerLegs = formerPath(*m_path, m_segments, m_chordTolerance).legs;
 }
 
 // ---------------------------------------------------------------------------
@@ -1075,6 +1142,10 @@ std::vector<StoredReference> ChamferFeature::storedReferences() const {
 
 void ChamferFeature::setStoredReference(std::size_t index, std::string name) {
     setStoredListEntry(m_edgeIds, index, std::move(name));
+}
+
+void ChamferFeature::addStoredReference(std::string name) {
+    addStoredListEntry(m_edgeIds, name);
 }
 
 std::map<std::string, double> ChamferFeature::parameters() const {
@@ -3067,13 +3138,16 @@ bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
             ": the pieces a cut left of the first body are one body to it now, and stay; "
             "all but one of them were lost here before");
     }
-    // A build of format 34 made a blend exactly, but on what a shell or a draft had met.
-    const bool onFacets = feature.namesGiven() != NameAge::BeforeShells || names.hasGone() ||
-                          part.met().wasInFacets(NameAge::BeforeShells);
+    // A build of format 34 made a blend exactly, but on what a shell or a draft had met, and one of
+    // format 35 on what a loft or a sweep had.
+    const bool madeExactly = feature.namesGiven() == NameAge::BeforeShells ||
+                             feature.namesGiven() == NameAge::BeforeLofts;
+    const bool onFacets =
+        !madeExactly || names.hasGone() || part.met().wasInFacets(feature.namesGiven());
     waits = false;
     // What an older build took with what it was given, a pattern's copies of it, is named too:
     // those of one that is suppressed, when it is back.
-    const bool withCopies = tookCopies(feature, feature.namesGiven());
+    const bool withCopies = tookCopies(feature, feature.namesGiven(), part.met());
     const bool copiesMayBeBack =
         withCopies &&
         std::any_of(m_features.begin(), m_features.begin() + static_cast<std::ptrdiff_t>(index),
@@ -3082,7 +3156,8 @@ bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
     now.waits = waits || copiesMayBeBack;
     now.applyTo(feature);
     if (withCopies) {
-        now.also = copiesTaken(feature, context);
+        const std::vector<std::string> copies = copiesTaken(feature, context);
+        now.also.insert(now.also.end(), copies.begin(), copies.end());
         now.applyTo(feature);
     }
     result.names.push_back(std::move(now));

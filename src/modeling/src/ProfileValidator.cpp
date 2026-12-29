@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "ProfileCurves.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftBlockRef.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -52,9 +53,7 @@ static EndpointPair getEndpoints(const std::shared_ptr<draft::DraftEntity>& enti
     return {{}, {}, false};
 }
 
-/// What kind of entity this is, for a message about one that a profile cannot
-/// use.
-static const char* kindOf(const draft::DraftEntity& entity) {
+const char* kindOf(const draft::DraftEntity& entity) {
     if (dynamic_cast<const draft::DraftCircle*>(&entity)) return "a circle";
     if (dynamic_cast<const draft::DraftEllipse*>(&entity)) return "an ellipse";
     if (dynamic_cast<const draft::DraftSpline*>(&entity)) return "a spline";
@@ -65,19 +64,7 @@ static const char* kindOf(const draft::DraftEntity& entity) {
     return "an entity of this kind";
 }
 
-/// Rectangles and polylines as the line segments they are drawn with; every
-/// other entity as itself, but construction geometry (Phase 157), which is
-/// left out.
-/// The curves a profile is made of, each with the name of where it came from:
-/// "e<id>" for a sketch entity used as it is, "e<id>.<k>" for side k of a
-/// rectangle or polyline (which is read as its line segments, made anew each
-/// time — so their own ids mean nothing, and the source's must be used).
-struct Curves {
-    std::vector<std::shared_ptr<draft::DraftEntity>> curves;
-    std::vector<std::string> sources;
-};
-
-static Curves asCurves(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities) {
+Curves asCurves(const std::vector<std::shared_ptr<draft::DraftEntity>>& entities) {
     Curves out;
     out.curves.reserve(entities.size());
     out.sources.reserve(entities.size());
@@ -149,9 +136,7 @@ static bool isAnnotation(const draft::DraftEntity& entity) {
            dynamic_cast<const draft::DraftHatch*>(&entity) != nullptr;
 }
 
-/// @p entities without the notes on the sketch (text, dimensions, leaders,
-/// hatches) and its construction geometry: the shape a profile is made of.
-static std::vector<std::shared_ptr<draft::DraftEntity>> shapeOf(
+std::vector<std::shared_ptr<draft::DraftEntity>> shapeOf(
     const std::vector<std::shared_ptr<draft::DraftEntity>>& entities) {
     std::vector<std::shared_ptr<draft::DraftEntity>> shape;
     shape.reserve(entities.size());
@@ -167,8 +152,7 @@ static bool pointsMatch(const Vec2& a, const Vec2& b, double tolerance) {
     return (dx * dx + dy * dy) <= tolerance * tolerance;
 }
 
-/// "(3, 4.5)" — a point for a message, as a user would read it off the grid.
-static std::string describePoint(const Vec2& p) {
+std::string describePoint(const Vec2& p) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << '(' << std::setprecision(6) << p.x << ", " << p.y << ')';

@@ -564,6 +564,32 @@ TEST_F(CadToolsTest, LoftBetweenTwoSquares) {
     fails("loft", {{"sketch_ids", {bottom}}});
 }
 
+// Through three sections a loft is smooth, or straight where it is asked to be: 30 up, its middle
+// one 20 wide and the others 10, in frusta it is 2 * 15 / 3 * (400 + 100 + 200), and smooth, its
+// half width the parabola through them, the integral of its square.
+TEST_F(CadToolsTest, ALoftIsSmoothOrStraight) {
+    const auto square = [this](double side, double offset) {
+        return ok("create_sketch", {{"offset", offset},
+                                    {"entities", json::array({{{"type", "rectangle"},
+                                                               {"center", {0, 0}},
+                                                               {"width", side},
+                                                               {"height", side}}})}})["sketch_id"];
+    };
+    const json sections{square(10, 0), square(20, 15), square(10, 30)};
+    const double frusta = 7000.0;
+    ok("loft", {{"sketch_ids", sections}, {"between", "straight"}});
+    EXPECT_NEAR(volume(), frusta, 1e-6);
+    fails("loft", {{"sketch_ids", sections}, {"between", "curved"}});
+    ok("edit_feature", {{"index", 0}, {"parameters", {{"between", 1}}}});
+    const double smooth = volume();
+    EXPECT_GT(smooth, 1.05 * frusta);
+    ok("edit_feature", {{"index", 0}, {"parameters", {{"between", 0}}}});
+    EXPECT_NEAR(volume(), frusta, 1e-6);
+    ok("delete_feature", {{"index", 0}});
+    ok("loft", {{"sketch_ids", sections}});
+    EXPECT_NEAR(volume(), smooth, 1e-9 * smooth) << "smooth where nothing is said";
+}
+
 TEST_F(CadToolsTest, SweepAlongAPath) {
     const json path =
         ok("create_sketch",

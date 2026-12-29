@@ -1189,7 +1189,7 @@ TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     }
 
     const std::string current = folder.file("current.hzasm");
-    writeMated(current, part, side, "primitive_1/side/facet:3", 35);
+    writeMated(current, part, side, "primitive_1/side/facet:3", 36);
     DocumentManager documents;
     readNatively(documents);
     const auto assembly = documents.openAssembly(current);

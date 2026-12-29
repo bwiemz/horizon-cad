@@ -3762,6 +3762,11 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+1"/>
+        <source>Between sections</source>
+        <translation type="unfinished">断面間</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Count</source>
         <translation type="unfinished">個数</translation>
     </message>
@@ -6829,6 +6834,21 @@ Ideal (on the curved surfaces the facets approximate):
         <location line="-13"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">断面 (順番どおり):</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Between sections:</source>
+        <translation type="unfinished">断面間:</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Smooth</source>
+        <translation type="unfinished">滑らか</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Straight between sections</source>
+        <translation type="unfinished">断面間は直線</translation>
     </message>
     <message>
         <location line="+8"/>

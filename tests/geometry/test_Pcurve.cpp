@@ -451,6 +451,31 @@ CircleCurve poleToPole(const Frame& f, double u0, double dir, double radius) {
 
 }  // namespace
 
+TEST(Pcurve, ATorusMeridianThatLeansGoesWhereItsCentreIs) {
+    // Its plane is so little askew to the axis that it still passes for a meridian: off by what
+    // that comes to at the tube, not at the axis.
+    const double major = 30.0, minor = 3.0, tol = 1e-6;
+    const Torus torus(Frame{}, major, minor);
+    for (const double lean : {1e-9, 1e-7, 3e-7}) {
+        const math::Vec3 along{std::sin(lean), std::cos(lean), 0.0};
+        Frame frame;
+        frame.origin = {major, 0.0, 0.0};
+        frame.z = along;
+        frame.x = {along.y, -along.x, 0.0};
+        frame.y = frame.z.cross(frame.x);
+        const CircleCurve circle(frame, minor);
+        const Pcurve pc = pcurveOn(torus, circle, 0.3, 5.0, tol);
+        ASSERT_EQ(pc.problem, "") << lean;
+        double most = 0.0;
+        for (const double part : {0.0, 0.2, 0.5, 0.7, 1.0}) {
+            const math::Vec2 uv = pc.curve->evaluate(pc.start + (pc.end - pc.start) * part);
+            const math::Vec3 at = torus.evaluate(uv.x, uv.y);
+            most = std::max(most, circle.evaluate(circle.closestParameter(at)).distanceTo(at));
+        }
+        EXPECT_LE(most, 1.01 * minor * lean + 1e-13) << lean;
+    }
+}
+
 TEST(Pcurve, ASphereMeridianLeavingAPoleStaysInRange) {
     const double tol = 1e-6;
     for (const bool lh : {false, true}) {

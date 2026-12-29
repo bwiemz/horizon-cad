@@ -96,19 +96,53 @@ public:
     /// What is wrong with @p result, by @p count places in the part's box; empty when nothing is.
     std::string wrongWith(const model::exact::RefaceResult& result, std::mt19937& rng,
                           int count) const {
+        const Vec3 low = m_part.bounds.min();
+        const Vec3 size = m_part.bounds.max() - low;
+        return wrongAt(result, count, [&]() -> std::optional<Vec3> {
+            const double x = boolean_cases::uniform(rng, 0.0, 1.0);
+            const double y = boolean_cases::uniform(rng, 0.0, 1.0);
+            const double z = boolean_cases::uniform(rng, 0.0, 1.0);
+            return low + Vec3(x * size.x, y * size.y, z * size.z);
+        });
+    }
+
+    /// The same by @p count places in and just past its walls, which few in its box are where those
+    /// are thin.
+    std::string wrongBySides(const model::exact::RefaceResult& result, std::mt19937& rng,
+                             int count) const {
+        return wrongAt(result, count, [&]() -> std::optional<Vec3> {
+            const std::size_t i = rng() % m_part.faces.size();
+            const model::exact::FaceDomain& face = m_part.faces[i];
+            const auto& box = face.box;
+            Vec2 uv;  // one after another, that it be the same place with every compiler
+            uv.y = boolean_cases::uniform(rng, box.v.min, box.v.max);
+            uv.x = boolean_cases::uniform(rng, box.u.min, box.u.max);
+            const double deep = boolean_cases::uniform(rng, 0.1, 2.0) * m_thickness;
+            if (m_isOpen[i] || model::exact::pointInFace(face, uv, m_tolerance.linear) !=
+                                   model::exact::Where::Inside) {
+                return std::nullopt;
+            }
+            const geo::Surface& surface = *face.face->exactSurface;
+            const double in = face.face->reversed ? deep : -deep;
+            return surface.evaluate(uv.x, uv.y) + surface.normal(uv.x, uv.y) * in;
+        });
+    }
+
+private:
+    /// What is wrong with @p result at @p count of the places that @p next gives, where it does.
+    template <typename Next>
+    std::string wrongAt(const model::exact::RefaceResult& result, int count,
+                        const Next& next) const {
         const SolidPtr all = model::exact::gather(result.bodies);
         if (all == nullptr) return "nothing is made";
         const model::exact::Operand after = model::exact::prepare(*all, m_tolerance);
         if (!m_part.problem.empty() || !after.problem.empty()) {
             return "it cannot be laid out: " + m_part.problem + after.problem;
         }
-        const Vec3 low = m_part.bounds.min();
-        const Vec3 size = m_part.bounds.max() - low;
         for (int i = 0; i < count; ++i) {
-            const double x = boolean_cases::uniform(rng, 0.0, 1.0);
-            const double y = boolean_cases::uniform(rng, 0.0, 1.0);
-            const double z = boolean_cases::uniform(rng, 0.0, 1.0);
-            const Vec3 p = low + Vec3(x * size.x, y * size.y, z * size.z);
+            const std::optional<Vec3> place = next();
+            if (!place) continue;
+            const Vec3 p = *place;
             const Is is = at(p);
             if (is == Is::Unknown) continue;
             const auto found = model::exact::pointInSolid(after, p, m_tolerance);
@@ -125,7 +159,6 @@ public:
         return "";
     }
 
-private:
     math::ModelTolerance m_tolerance;
     model::exact::Operand m_part;
     double m_thickness;

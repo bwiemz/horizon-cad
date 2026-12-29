@@ -13,6 +13,9 @@ enum class NameAge {
     /// By one whose fillets and chamfers were exact too, but which hollowed and drafted a part in
     /// facets, with every feature after that done on them: format 34.
     BeforeShells,
+    /// By one whose shells and drafts were exact too, but which made a loft and a sweep of facets,
+    /// with every feature after one done on them: format 35.
+    BeforeLofts,
 };
 
 /// Whether a name of @p age was given by an older build than one of @p other.

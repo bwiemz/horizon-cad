@@ -2,11 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iomanip>
-#include <locale>
-#include <sstream>
 #include <utility>
 
+#include "ProfileCurves.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
@@ -21,14 +19,6 @@ using math::Vec2;
 using math::Vec3;
 
 namespace {
-
-/// A point as the profile's messages give one: "(x, y)", six figures.
-std::string describe(const Vec2& p) {
-    std::ostringstream out;
-    out.imbue(std::locale::classic());
-    out << '(' << std::setprecision(6) << p.x << ", " << p.y << ')';
-    return out.str();
-}
 
 /// Twice the area @p curve sweeps about the origin as the loop runs it: x dy - y dx along it.
 double twiceSweptArea(const LoopCurve& curve) {
@@ -84,7 +74,7 @@ std::optional<Loop> chained(const ProfileValidationResult& loop, std::string* wh
             return refuse("its profile has a curve that is not a line, an arc or a circle");
         }
         if (c.curved() && !(c.radius > 0.0 && std::isfinite(c.radius))) {
-            return refuse("an arc of the profile at " + describe(c.center) + " has no radius");
+            return refuse("an arc of the profile at " + describePoint(c.center) + " has no radius");
         }
         // Each curve continues the chain from the end the one before it reached: run backwards
         // where its end is the nearer, as the faceted extrude chains them.
@@ -99,7 +89,7 @@ std::optional<Loop> chained(const ProfileValidationResult& loop, std::string* wh
     out.curves.back().end = out.curves.front().start;
     for (const LoopCurve& c : out.curves) {
         if (c.kind == LoopCurve::Kind::Line && !((c.end - c.start).length() > 0.0)) {
-            return refuse("a line of the profile at " + describe(c.start) + " has no length");
+            return refuse("a line of the profile at " + describePoint(c.start) + " has no length");
         }
     }
     return out;
@@ -114,7 +104,7 @@ std::optional<Loop> oriented(const ProfileValidationResult& from, bool hole, std
     for (const LoopCurve& c : loop->curves) twice += twiceSweptArea(c);
     if (!(std::abs(twice) > 0.0) || !std::isfinite(twice)) {
         if (why) {
-            *why = "a loop of the profile at " + describe(loop->curves.front().start) +
+            *why = "a loop of the profile at " + describePoint(loop->curves.front().start) +
                    " encloses no area";
         }
         return std::nullopt;

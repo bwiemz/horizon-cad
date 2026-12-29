@@ -71,7 +71,7 @@ std::optional<FacePlane> planeOfExact(const topo::Face& face) {
     Vec3 normal;
     if (const auto* plane = dynamic_cast<const geo::Plane*>(face.exactSurface.get())) {
         point = plane->frame().origin;
-        normal = plane->frame().z;
+        normal = plane->normal(0.0, 0.0).normalized();  // a mirrored frame's z is opposite to it
     } else if (const auto* spline = dynamic_cast<const geo::NurbsSurface*>(face.exactSurface.get());
                spline != nullptr && flatSurface(*spline)) {
         const double u = 0.5 * (spline->uMin() + spline->uMax());

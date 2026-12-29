@@ -648,7 +648,7 @@ void expectSavedWhereChosen(const QString& path, const QString& said) {
         }
         EXPECT_EQ(contents(path), before) << "the file it was read from is as it was";
         ASSERT_TRUE(QFileInfo::exists(copy)) << "written as a new file";
-        EXPECT_EQ(formatOf(copy), 35);
+        EXPECT_EQ(formatOf(copy), 36);
         EXPECT_EQ(w.activeDocument()->filePath(), copy.toStdString());
         EXPECT_FALSE(w.activeDocument()->readInPart());
     }
@@ -675,7 +675,7 @@ void expectSavedWhereChosen(const QString& path, const QString& said) {
         EXPECT_TRUE(replace.seen());
     }
     EXPECT_NE(contents(path), before) << "replaced, as confirmed";
-    EXPECT_EQ(formatOf(path), 35);
+    EXPECT_EQ(formatOf(path), 36);
     EXPECT_FALSE(w.activeDocument()->readInPart());
 }
 

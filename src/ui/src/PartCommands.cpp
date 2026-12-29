@@ -18,6 +18,7 @@
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ExactLoft.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/ReferenceGeometry.h"
@@ -209,6 +210,12 @@ void PartCommands::onLoft() {
     }
     FeatureForm form(m_host.dialogParent(), tr("Loft"), part().lengthUnit());
     auto* list = form.checklist(QStringLiteral("sections"), tr("Sections, in order:"), items);
+    // Through two sections there is one way to go.
+    QComboBox* between = nullptr;
+    if (drawn.size() > 2) {
+        between = form.choice(QStringLiteral("between"), tr("Between sections:"),
+                              {tr("Smooth"), tr("Straight between sections")});
+    }
     auto* result = form.operationChoice(proposedOperation());
     if (!form.exec()) return;
     std::vector<std::shared_ptr<doc::Sketch>> sections;
@@ -220,6 +227,9 @@ void PartCommands::onLoft() {
         return;
     }
     auto feature = std::make_unique<doc::LoftFeature>(std::move(sections));
+    if (between != nullptr && between->currentIndex() == 1) {
+        feature->setBetween(model::exact::Between::Straight);
+    }
     feature->setOperation(FeatureForm::operation(result));
     m_host.addFeature(std::move(feature), tr("Loft"));
 }

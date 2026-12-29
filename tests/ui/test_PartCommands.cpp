@@ -10,12 +10,17 @@
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <cmath>
+#include <memory>
 #include <numbers>
 #include <string>
+#include <utility>
 
 #include "UiTestSupport.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
+#include "horizon/document/Sketch.h"
+#include "horizon/drafting/DraftRectangle.h"
+#include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/DxfFormat.h"
 #include "horizon/math/Constants.h"
 #include "horizon/modeling/MassProperties.h"
@@ -132,6 +137,52 @@ TEST(PartCommandsTest, ALoftJoinsSketchesOnADatumPlane) {
         << w.statusBar()->currentMessage().toStdString();
     // A frustum of square sections 4 and 2 wide, 10 high: h/3 (A1 + A2 + sqrt(A1 A2)).
     EXPECT_NEAR(partVolume(doc), 10.0 / 3.0 * (16.0 + 4.0 + 8.0), 1e-6);
+}
+
+// Through three sketches a loft goes smoothly, or straight from each to the next as its form is
+// told; it is asked nothing through two, and its edit form changes it.
+TEST(PartCommandsTest, ALoftThroughThreeSketchesIsSmoothOrStraight) {
+    PartWindow w;
+    auto& doc = *w.activeDocument();
+    for (const double up : {0.0, 15.0, 30.0}) {
+        const double half = up == 15.0 ? 10.0 : 5.0;
+        auto square = std::make_shared<hz::doc::Sketch>(
+            hz::draft::SketchPlane(Vec3(0, 0, up), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+        square->addEntity(
+            std::make_shared<hz::draft::DraftRectangle>(Vec2(-half, -half), Vec2(half, half)));
+        square->setName("Section");
+        doc.addSketch(std::move(square));
+    }
+    const QStringList all{QStringLiteral("Section")};
+    const double frusta = 7000.0;  // 2 * 15 / 3 * (400 + 100 + 200)
+
+    run(w, "action_loft", QStringLiteral("Loft"),
+        FormAnswers()
+            .check(QStringLiteral("sections"), all)
+            .choose(QStringLiteral("between"), QStringLiteral("Straight between sections")));
+    ASSERT_EQ(doc.featureTree().featureCount(), 1u)
+        << w.statusBar()->currentMessage().toStdString();
+    EXPECT_NEAR(partVolume(doc), frusta, 1e-6);
+    trigger(w, "action_undo");
+
+    run(w, "action_loft", QStringLiteral("Loft"),
+        FormAnswers().check(QStringLiteral("sections"), all));
+    ASSERT_EQ(doc.featureTree().featureCount(), 1u);
+    const double smooth = partVolume(doc);
+    EXPECT_GT(smooth, 1.05 * frusta) << "smooth, where nothing is chosen";
+    ASSERT_NE(doc.exactSolid(), nullptr) << doc.exactNote();
+    EXPECT_EQ(doc.exactSolid()->faceCount(), 6u);
+
+    selectFeature(w, 0);
+    FormFiller filler(QStringLiteral("Edit Loft"),
+                      FormAnswers().choose(QStringLiteral("between"),
+                                           QStringLiteral("Straight between sections")));
+    trigger(*w.findChild<hz::ui::FeatureTreePanel*>(), "editFeature");
+    ASSERT_TRUE(filler.seen());
+    EXPECT_NEAR(partVolume(doc), frusta, 1e-6);
+    EXPECT_EQ(doc.exactSolid()->faceCount(), 10u);
+    trigger(w, "action_undo");
+    EXPECT_NEAR(partVolume(doc), smooth, 1e-9 * smooth);
 }
 
 // A square on XZ swept along a line on XY: a bar.

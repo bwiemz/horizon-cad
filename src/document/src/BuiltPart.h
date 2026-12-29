@@ -30,6 +30,13 @@ namespace hz::doc {
 /// corrupting everything built on it.
 std::unique_ptr<topo::Solid> checked(std::unique_ptr<topo::Solid> solid, std::string* reason);
 
+/// @p exact cut into facets that are a valid solid, by @p plan, finer where they would otherwise
+/// pass through one another; its faces and edges named, and then as @p name does, where it is
+/// given. Null with why in @p reason where that cannot be.
+std::unique_ptr<topo::Solid> cutIntoFacets(const topo::Solid& exact, const model::FacetPlan& plan,
+                                           const std::function<void(topo::Solid&)>& name,
+                                           std::string* reason);
+
 /// Whether no two of @p solids have boxes that meet: then none touches another, and together they
 /// are one tool of separate skins.
 bool apart(const std::vector<std::unique_ptr<topo::Solid>>& solids);
@@ -224,7 +231,7 @@ private:
     FeatureOutput::Facets facetsOf(const Body& body) const;
     /// The body @p exact, in @p box, that Booleans made of @p sources, cut into facets that are a
     /// valid solid. The sources' own go into @p made, or are there from another body.
-    static std::unique_ptr<topo::Solid> cutIntoFacets(
+    static std::unique_ptr<topo::Solid> cutAsSources(
         const topo::Solid& exact, const math::BoundingBox& box, const std::vector<Source>& sources,
         SourceFacets& made, const model::FacetPlan& plan, std::string* reason);
     /// Two bodies' faces of one name, after Booleans done on each alone, given names of their own.

@@ -243,30 +243,36 @@ TEST(FeatureTreeTest, SweepFollowsAnArcInThePath) {
     ASSERT_TRUE(feature.parameters().count("segments"));
     EXPECT_EQ(feature.segments(), hz::model::Sweep::kDefaultArcSegments);
 
-    // The arc used to be swept across its chord in one straight segment.  It
-    // is now a chain of mitered chords at `segments` steps per turn, so the
-    // volume is exactly area x (polyline length) and approaches area x (arc
-    // length) from below.
+    // The solid is exact, whatever `segments` is: area x length. Its copy in facets has the two
+    // sides that bend cut at `segments` steps per turn, each of a flat piece a step, and the two
+    // that stay in one plane whole.
+    const double exact = 4.0 * (10.0 + hz::math::kPi * 5.0);
     auto sweptVolume = [&](int segments) {
         EXPECT_TRUE(feature.setParameter("segments", static_cast<double>(segments)));
         auto solid = feature.execute(nullptr);
         EXPECT_NE(solid, nullptr);
         if (!solid) return 0.0;
         const int steps = static_cast<int>(std::ceil(segments / 4.0 - 1e-9));
-        const double chainLength =
-            10.0 + steps * 2.0 * 10.0 * std::sin(hz::math::kPi / 4.0 / steps);
-        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*solid).volume, 4.0 * chainLength,
-                    1e-8);
-        EXPECT_EQ(solid->faceCount(), static_cast<size_t>(4 * (1 + steps) + 2));
-        return hz::model::MassPropertiesCalculator::compute(*solid).volume;
+        EXPECT_EQ(solid->faceCount(), static_cast<size_t>(2 * (1 + steps) + 2 + 2));
+        // The ring's part between radii 9 and 11, a turn's quarter in chords.
+        const double sector = 0.5 * steps * std::sin(hz::math::kPi / 2.0 / steps);
+        const double volume = hz::model::MassPropertiesCalculator::compute(*solid).volume;
+        EXPECT_NEAR(volume, 4.0 * 10.0 + 2.0 * (121.0 - 81.0) * sector, 1e-8);
+        return volume;
     };
-
-    const double exact = 4.0 * (10.0 + hz::math::kPi * 5.0);
     const double coarse = sweptVolume(16);
     const double fine = sweptVolume(128);
     EXPECT_LT(coarse, fine);
-    EXPECT_LT(fine, exact) << "a chord chain is shorter than its arc";
-    EXPECT_LT((exact - fine) / exact, 1e-4);
+    EXPECT_LT(fine, exact);
+    EXPECT_LT((exact - fine) / exact, 1e-3);
+    hz::doc::Document part;
+    auto swept = std::make_unique<SweepFeature>(profile, makeBentPathSketch());
+    ASSERT_TRUE(swept->setParameter("segments", 16.0));
+    part.featureTree().addFeature(std::move(swept));
+    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.exactSolid()).volume, exact,
+                1e-9);
 
     EXPECT_FALSE(feature.setParameter("segments", 2.0));
     EXPECT_EQ(feature.segments(), 128) << "a refused edit must not change the feature";
@@ -926,7 +932,8 @@ TEST(FeatureTreeTest, SweepChordToleranceSamplesEachArcAtItsOwnRadius) {
     ASSERT_NE(solid, nullptr);
     const int perTurn = hz::model::PrimitiveFactory::segmentsForTolerance(10.0, 0.001);
     const int steps = static_cast<int>(std::ceil(perTurn / 4.0 - 1e-9));
-    EXPECT_EQ(solid->faceCount(), static_cast<size_t>(4 * (1 + steps) + 2));
+    EXPECT_EQ(solid->faceCount(), static_cast<size_t>(2 * (1 + steps) + 2 + 2))
+        << "the two sides that bend, in facets";
 }
 
 // ---------------------------------------------------------------------------
