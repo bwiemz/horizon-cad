@@ -234,8 +234,8 @@ what you can locally first:
 | Check | What it runs | Locally |
 |---|---|---|
 | Build (windows-latest) | MSVC, the whole suite | `cmake --preset debug` on Windows |
-| Build (macos-14) | Apple clang, the whole suite | `cmake --preset macos-debug` |
-| Build (ubuntu-22.04), Build (ubuntu-22.04, Release) | GCC 11 with `-Werror`, the whole suite, and `horizon --self-test` under Xvfb | `cmake --preset linux-debug -DHZ_WARNINGS_AS_ERRORS=ON`, build, `ctest` |
+| Build (macos-15) | Apple clang, the whole suite | `cmake --preset macos-debug` |
+| Build (ubuntu-22.04), Build (ubuntu-22.04, Release) | GCC 11 with `-Werror`, the whole suite, and `horizon --self-test` under Xvfb | `cmake --preset linux-debug -DHZ_WARNINGS_AS_ERRORS=ON "-DCMAKE_CXX_FLAGS_DEBUG=-g -O1"`, build, `ctest` (without `-O1` the kernel's tests take five times as long) |
 | AddressSanitizer | the whole suite under ASan and UBSan | `-DHZ_ENABLE_SANITIZERS=ON` |
 | ThreadSanitizer | the suite but the window tests, under TSan | `-DHZ_ENABLE_TSAN=ON` |
 | Coverage | the whole suite; each module's line coverage must stay at or above its floor in `.github/coverage-floors.json` | |

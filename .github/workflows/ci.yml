@@ -22,8 +22,10 @@ jobs:
   build:
     name: Build (${{ matrix.os }}${{ matrix.config && format(', {0}', matrix.config) || '' }})
     runs-on: ${{ matrix.os }}
-    # A cold vcpkg cache builds Qt from source, which takes most of this.
-    timeout-minutes: 180
+    # The whole suite takes one runner nearly twice as long as another, and a
+    # cold vcpkg cache builds Qt from source first. A test that hangs is
+    # stopped by its own limit, below.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -32,16 +34,22 @@ jobs:
           # measured yet, so Windows reports warnings without failing on them.
           # Translations are required where the release workflow builds its
           # packages from, so a package cannot quietly ship without them.
+          # The flags are a Debug build's, with the asserts and MSVC's checks
+          # of variables, stack and iterators it is there for, but not its
+          # slowness: the kernel's tests came to take a slow runner over three
+          # hours. macOS and Coverage build without any optimisation.
           - os: windows-latest
             preset: ci-windows
             triplet: x64-windows
             werror: 'OFF'
             translations: 'ON'
+            flags: /Ob1 /Od /RTC1
           - os: ubuntu-22.04
             preset: linux-debug
             triplet: x64-linux
             werror: 'ON'
             translations: 'ON'
+            flags: -g -O1
           # Release: the optimiser finds warnings (-Warray-bounds and the
           # like) and behaviour a Debug build never shows.
           - os: ubuntu-22.04
@@ -184,7 +192,7 @@ jobs:
         id: configure
         # Tests on in every configuration: the linux-release preset turns them
         # off (for a quick local build), and this job ran none in Release.
-        run: cmake --preset ${{ matrix.preset }} -DHZ_BUILD_TESTS=ON -DHZ_WARNINGS_AS_ERRORS=${{ matrix.werror }} -DHZ_ENABLE_SCRIPTING=ON -DHZ_ENABLE_DWG=ON -DHZ_REQUIRE_TRANSLATIONS=${{ matrix.translations || 'OFF' }}
+        run: cmake --preset ${{ matrix.preset }} -DHZ_BUILD_TESTS=ON -DHZ_WARNINGS_AS_ERRORS=${{ matrix.werror }} -DHZ_ENABLE_SCRIPTING=ON -DHZ_ENABLE_DWG=ON -DHZ_REQUIRE_TRANSLATIONS=${{ matrix.translations || 'OFF' }} ${{ matrix.flags && format('"-DCMAKE_CXX_FLAGS_DEBUG={0}"', matrix.flags) || '' }}
 
       # The log is kept so the Windows warnings can be counted below.
       - name: Build
@@ -307,7 +315,7 @@ jobs:
   asan:
     name: AddressSanitizer
     runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       VCPKG_DEFAULT_TRIPLET: x64-linux
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-binary-cache,readwrite"
@@ -696,7 +704,7 @@ jobs:
   tsan:
     name: ThreadSanitizer
     runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       VCPKG_DEFAULT_TRIPLET: x64-linux
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-binary-cache,read"
@@ -798,7 +806,7 @@ jobs:
   coverage:
     name: Coverage
     runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       VCPKG_DEFAULT_TRIPLET: x64-linux
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-binary-cache,read"
