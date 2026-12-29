@@ -177,9 +177,9 @@ int formerStretch(const Sketch& section, const std::string& source, const std::s
     }
     if (at >= numbers.size()) return -1;
     const std::string& number = numbers[at];
-    const bool isNumber = !number.empty() && number.size() < 9 &&
-                          std::all_of(number.begin(), number.end(),
-                                      [](char c) { return c >= '0' && c <= '9'; });
+    const bool isNumber =
+        !number.empty() && number.size() < 9 &&
+        std::all_of(number.begin(), number.end(), [](char c) { return c >= '0' && c <= '9'; });
     return isNumber ? std::stoi(number) : -1;
 }
 
