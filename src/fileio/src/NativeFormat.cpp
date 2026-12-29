@@ -129,7 +129,9 @@ static std::string dumpJson(const json& root, int indent) {
 /// are of that. One still from before may be of format 35, too: "formerNames" and "formerName". A
 /// loft says how it goes from section to section, "between": "smooth" or "straight"; one of a part
 /// of 35 or older is straight. Such a part is migrated when it is read. An older build would make
-/// both of facets, a loft straight, and leave a spline out of a sweep's path.
+/// both of facets, a loft straight, and leave a spline out of a sweep's path. An ellipse may be a
+/// part of one, "start" and "sweep", and a spline have a "degree" and "knots" of its own: an older
+/// build would draw all of the one, and another curve for the other.
 static constexpr int kFormatVersion = kPartFormat;
 
 /// How a file says @p age of the names it keeps, one from before.
@@ -484,6 +486,10 @@ static json serializeEntity(const draft::DraftEntity& entity) {
             for (double w : spline->weights()) wArray.push_back(w);
             obj["weights"] = wArray;
         }
+        if (spline->hasKnots()) {
+            obj["degree"] = spline->degree();
+            obj["knots"] = spline->knots();
+        }
     } else if (auto* hatch = dynamic_cast<const draft::DraftHatch*>(&entity)) {
         obj["type"] = "hatch";
         obj["pattern"] = static_cast<int>(hatch->pattern());
@@ -500,6 +506,10 @@ static json serializeEntity(const draft::DraftEntity& entity) {
         obj["semiMajor"] = ellipse->semiMajor();
         obj["semiMinor"] = ellipse->semiMinor();
         obj["rotation"] = ellipse->rotation();
+        if (!ellipse->isWhole()) {
+            obj["start"] = ellipse->start();
+            obj["sweep"] = ellipse->sweep();
+        }
     }
 
     return obj;
@@ -1301,14 +1311,18 @@ static std::shared_ptr<draft::DraftEntity> deserializeEntity(
         for (const auto& cp : obj.at("controlPoints")) {
             controlPoints.emplace_back(cp.at("x").get<double>(), cp.at("y").get<double>());
         }
-        auto splineEnt = std::make_shared<draft::DraftSpline>(controlPoints, closed);
-        if (obj.contains("weights")) {
-            std::vector<double> wts;
-            wts.reserve(obj.at("weights").size());
-            for (const auto& w : obj.at("weights")) wts.push_back(w.get<double>());
-            splineEnt->setWeights(wts);
+        std::vector<double> weights;
+        if (obj.contains("weights")) weights = obj.at("weights").get<std::vector<double>>();
+        if (obj.contains("knots")) {
+            const auto degree = static_cast<int>(intField(obj, "degree", 3, 1, 1000));
+            entity = draft::DraftSpline::onKnots(controlPoints, weights, degree,
+                                                 obj.at("knots").get<std::vector<double>>());
+            if (!entity) throw std::runtime_error("its knots do not make a curve");
+        } else {
+            auto uniform = std::make_shared<draft::DraftSpline>(controlPoints, closed);
+            if (!weights.empty()) uniform->setWeights(weights);
+            entity = uniform;
         }
-        entity = splineEnt;
     } else if (type == "hatch") {
         std::vector<math::Vec2> boundary;
         for (const auto& pt : obj.at("boundary")) {
@@ -1326,7 +1340,11 @@ static std::shared_ptr<draft::DraftEntity> deserializeEntity(
         double semiMajor = obj.value("semiMajor", 1.0);
         double semiMinor = obj.value("semiMinor", 1.0);
         double rot = obj.value("rotation", 0.0);
-        entity = std::make_shared<draft::DraftEllipse>(center, semiMajor, semiMinor, rot);
+        auto ellipse = std::make_shared<draft::DraftEllipse>(center, semiMajor, semiMinor, rot);
+        if (obj.contains("sweep")) {
+            ellipse->setPart(obj.value("start", 0.0), obj.at("sweep").get<double>());
+        }
+        entity = ellipse;
     }
 
     if (entity) {

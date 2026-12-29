@@ -58,11 +58,17 @@ TEST(DuplicatesTest, EachKindIsFoundHoweverItWasDrawn) {
         make<DraftText>(Vec2(1, 1), "Note", 2.5),
         make<DraftText>(Vec2(1, 1), "Note", 2.5),   // a copy
         make<DraftText>(Vec2(1, 1), "Other", 2.5),  // other words: not
+        make<DraftEllipse>(Vec2(5, 5), 3.0, 1.0, 0.3),
+        make<DraftEllipse>(Vec2(5, 5), 3.0, 1.0, 0.3 + pi),
+        make<DraftEllipse>(Vec2(5, 5), 3.0, 1.0, 0.3),
     };
+    std::dynamic_pointer_cast<DraftEllipse>(all[18])->setPart(0.5, 2.0);           // a part: not
+    std::dynamic_pointer_cast<DraftEllipse>(all[19])->setPart(0.5 + pi, 2.0);      // the same part
+    std::dynamic_pointer_cast<DraftEllipse>(all[20])->setPart(2.5, 2 * pi - 2.0);  // the rest: not
     const auto copies = duplicateEntities(all, 1e-9);
-    const std::vector<uint64_t> expected = {all[1]->id(), all[3]->id(),  all[6]->id(),
-                                            all[9]->id(), all[12]->id(), all[14]->id(),
-                                            all[16]->id()};
+    const std::vector<uint64_t> expected = {all[1]->id(),  all[3]->id(),  all[6]->id(),
+                                            all[9]->id(),  all[12]->id(), all[14]->id(),
+                                            all[16]->id(), all[19]->id()};
     EXPECT_EQ(copies, expected);
 }
 

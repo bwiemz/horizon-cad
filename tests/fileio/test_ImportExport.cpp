@@ -16,9 +16,11 @@
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftBlockRef.h"
+#include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftLeader.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftLinearDimension.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/fileio/DxfFormat.h"
 #include "horizon/fileio/ImportReport.h"
 #include "horizon/fileio/NativeFormat.h"
@@ -173,6 +175,46 @@ TEST(ImportReportTest, WhatWasDroppedSilentlyIsSaid) {
     EXPECT_TRUE(contains(all, "configuration 2: it has no name")) << all;
     EXPECT_EQ(report.skipped.size(), 4u) << all;
     EXPECT_EQ(doc.leftOut(), report.skipped);
+}
+
+// A part of an ellipse and a spline with a degree and knots of its own come back as they were; one
+// whose knots make no curve is left out, and that is said.
+TEST(NativeCurvesTest, PartsOfEllipsesAndSplinesOnKnotsComeBack) {
+    using hz::draft::DraftEllipse;
+    using hz::draft::DraftSpline;
+    hz::doc::Document doc;
+    auto part = std::make_shared<DraftEllipse>(Vec2(1, 2), 5.0, 3.0, 0.4);
+    part->setPart(5.0, 2.5);
+    doc.draftDocument().addEntity(part);
+    const auto spline = DraftSpline::onKnots({{0, 0}, {1, 1}, {2, 0}, {3, 1}}, {1, 2, 1, 1}, 2,
+                                             {0, 0, 0, 0.3, 1, 1, 1});
+    ASSERT_TRUE(spline);
+    doc.draftDocument().addEntity(spline);
+    std::string text = hz::io::NativeFormat::documentToJson(doc, false);
+    hz::doc::Document back;
+    std::string error;
+    ImportReport report;
+    ASSERT_TRUE(hz::io::NativeFormat::documentFromJson(text, back, &error, &report)) << error;
+    EXPECT_TRUE(report.empty());
+    const auto& read = back.draftDocument().entities();
+    ASSERT_EQ(read.size(), 2u);
+    const auto* readPart = dynamic_cast<const DraftEllipse*>(read[0].get());
+    ASSERT_NE(readPart, nullptr);
+    EXPECT_EQ(readPart->start(), part->start());
+    EXPECT_EQ(readPart->sweep(), part->sweep());
+    const auto* readSpline = dynamic_cast<const DraftSpline*>(read[1].get());
+    ASSERT_NE(readSpline, nullptr);
+    EXPECT_EQ(readSpline->degree(), 2);
+    EXPECT_EQ(readSpline->knots(), spline->knots());
+    EXPECT_EQ(readSpline->weights(), spline->weights());
+
+    const std::size_t at = text.find("0.3", text.find("\"knots\""));
+    ASSERT_NE(at, std::string::npos);
+    text.replace(at, 3, "9.5");
+    ASSERT_TRUE(hz::io::NativeFormat::documentFromJson(text, back, &error, &report)) << error;
+    EXPECT_EQ(back.draftDocument().entities().size(), 1u);
+    ASSERT_EQ(report.skipped.size(), 1u);
+    EXPECT_TRUE(contains(report.skipped[0], "its knots do not make a curve")) << report.skipped[0];
 }
 
 // A block is made from whatever was selected (CreateBlockCommand), and kept

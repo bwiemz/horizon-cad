@@ -45,6 +45,7 @@
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/CharConv.h"
 #include "horizon/math/Constants.h"
+#include "horizon/math/MathUtils.h"
 
 namespace hz::io {
 
@@ -301,6 +302,7 @@ void writeText(std::ostream& out, const draft::DraftText& text) {
 /// three points again at its end, as the knots run on over them; a weighted
 /// one with its weights. Too few points for a cubic are drawn straight, and
 /// written as a spline of degree 1, whose knots put each point on the curve.
+/// One with a degree and knots of its own is written with those.
 void writeSpline(std::ostream& out, const draft::DraftSpline& spline) {
     std::vector<math::Vec2> points = spline.controlPoints();
     if (points.size() < 2) return;  // a point: nothing is drawn
@@ -315,7 +317,7 @@ void writeSpline(std::ostream& out, const draft::DraftSpline& spline) {
         }
     }
     const bool rational = spline.hasNonUniformWeights();
-    const int degree = cubic ? 3 : 1;
+    const int degree = spline.hasKnots() ? spline.degree() : cubic ? 3 : 1;
     const int count = static_cast<int>(points.size());
 
     writeGroup(out, 0, std::string("SPLINE"));
@@ -327,7 +329,9 @@ void writeSpline(std::ostream& out, const draft::DraftSpline& spline) {
     writeGroup(out, 72, count + degree + 1);
     writeGroup(out, 73, count);
     writeGroup(out, 74, 0);  // no fit points
-    if (cubic) {
+    if (spline.hasKnots()) {
+        for (const double knot : spline.knots()) writeGroup(out, 40, knot);
+    } else if (cubic) {
         for (int k = 0; k < count + 4; ++k) writeGroup(out, 40, static_cast<double>(k));
     } else {
         writeGroup(out, 40, 0.0);
@@ -418,18 +422,26 @@ void writeEllipse(std::ostream& out, const draft::DraftEllipse& ellipse) {
     writeGroup(out, 10, ellipse.center().x);
     writeGroup(out, 20, ellipse.center().y);
     writeGroup(out, 30, 0.0);
-    // Endpoint of major axis relative to center.
-    double cosR = std::cos(ellipse.rotation());
-    double sinR = std::sin(ellipse.rotation());
-    writeGroup(out, 11, ellipse.semiMajor() * cosR);
-    writeGroup(out, 21, ellipse.semiMajor() * sinR);
+    // Endpoint of the major axis relative to center: the longer one, whose
+    // ratio is 1 at most. Where that is the drawing's minor one, a quarter
+    // turn on, the parameters are a quarter turn less.
+    const bool isAcross = ellipse.semiMinor() > ellipse.semiMajor();
+    const double major = isAcross ? ellipse.semiMinor() : ellipse.semiMajor();
+    const double minor = isAcross ? ellipse.semiMajor() : ellipse.semiMinor();
+    const double way = ellipse.rotation() + (isAcross ? math::kHalfPi : 0.0);
+    writeGroup(out, 11, major * std::cos(way));
+    writeGroup(out, 21, major * std::sin(way));
     writeGroup(out, 31, 0.0);
     // Ratio of minor to major axis.
-    double ratio = (ellipse.semiMajor() > 1e-12) ? ellipse.semiMinor() / ellipse.semiMajor() : 1.0;
-    writeGroup(out, 40, ratio);
-    // Start and end parameters (full ellipse = 0 to 2*PI).
-    writeGroup(out, 41, 0.0);
-    writeGroup(out, 42, math::kTwoPi);
+    writeGroup(out, 40, major > 1e-12 ? minor / major : 1.0);
+    // Start and end parameters (full ellipse = 0 to 2*PI), the end after the
+    // start.
+    double start = 0.0;
+    if (!ellipse.isWhole()) {
+        start = math::normalizeAngle(ellipse.start() - (isAcross ? math::kHalfPi : 0.0));
+    }
+    writeGroup(out, 41, start);
+    writeGroup(out, 42, start + ellipse.sweep());
 }
 
 // Export a dimension entity as decomposed LINE + TEXT entities.
@@ -1350,11 +1362,12 @@ std::vector<math::Vec2> splineThrough(const std::vector<math::Vec2>& fits, bool 
     return cps;
 }
 
-/// A SPLINE. The drawing's spline is a uniform cubic B-spline (DraftSpline):
-/// one written so, with evenly spaced knots (as writeSpline writes it), comes
+/// A SPLINE. One drawn here is a uniform cubic B-spline (DraftSpline): one
+/// written so, with evenly spaced knots (as writeSpline writes it), comes
 /// back as it was. One of degree 1 is the polyline through its points. Any
-/// other, clamped as most programs write one, comes in as a uniform cubic on
-/// the same points, which is another curve, and is reported. One given only
+/// other, clamped as most programs write one, keeps its degree and knots;
+/// where those make no curve, it comes in as a uniform cubic on the same
+/// points, which is another curve, and is reported. One given only
 /// by the points it runs through (its fit points, as AutoCAD keeps a spline
 /// drawn through points, and LibreDWG writes it) comes in as the uniform
 /// cubic through them, and is reported too: AutoCAD spaces its knots by the
@@ -1419,9 +1432,13 @@ std::shared_ptr<draft::DraftEntity> parseSpline(const std::vector<DxfPair>& grou
             knots.front() + span * static_cast<double>(k) / static_cast<double>(knots.size() - 1);
         uniform = std::abs(knots[k] - even) <= 1e-6 * span;
     }
+    if (!uniform && !badWeights) {
+        if (auto own = draft::DraftSpline::onKnots(cps, weights, degree, knots)) return own;
+    }
     if (!uniform || badWeights) {
         ++im.notes.approximated[{"SPLINE",
-                                 "not a uniform cubic, drawn as one on the same control points"}];
+                                 "its knots or weights make no curve, drawn as a uniform cubic on "
+                                 "its control points"}];
     }
     if (uniform && closed && count >= 6) {
         // Periodic, as written now: its first three points (and weights)
@@ -1441,8 +1458,7 @@ std::shared_ptr<draft::DraftEntity> parseSpline(const std::vector<DxfPair>& grou
     return spline(cps, closed);
 }
 
-/// A partial ELLIPSE (groups 41/42 its start and end parameters) as a
-/// polyline; a whole one as an ellipse.
+/// An ELLIPSE, whole or in part (groups 41/42 its start and end parameters).
 std::shared_ptr<draft::DraftEntity> ellipseEntity(const std::vector<DxfPair>& groups, Import& im) {
     const math::Vec2 c(toDouble(findGroup(groups, 10)), toDouble(findGroup(groups, 20)));
     const math::Vec2 major(toDouble(findGroup(groups, 11)), toDouble(findGroup(groups, 21)));
@@ -1473,18 +1489,13 @@ std::shared_ptr<draft::DraftEntity> ellipseEntity(const std::vector<DxfPair>& gr
     }
     // Within a turn of 0, where cos and sin keep their precision.
     start = std::fmod(start, math::kTwoPi);
-    // The minor axis follows the extrusion: N x major, scaled.
-    const double nz = toDouble(findGroup(groups, 230, "1")) < 0.0 ? -1.0 : 1.0;
-    const math::Vec2 minor = math::Vec2(-nz * major.y, nz * major.x) * ratio;
-    const int steps = std::max(8, static_cast<int>(std::ceil(64.0 * sweep / math::kTwoPi)));
-    std::vector<math::Vec2> pts;
-    pts.reserve(static_cast<size_t>(steps) + 1);
-    for (int k = 0; k <= steps; ++k) {
-        const double t = start + sweep * k / steps;
-        pts.push_back(c + major * std::cos(t) + minor * std::sin(t));
-    }
-    ++im.notes.approximated[{"ELLIPSE", "partial, brought in as a polyline"}];
-    return std::make_shared<draft::DraftPolyline>(pts, false);
+    // The minor axis is N x major: with the extrusion the other way, the
+    // parameters run clockwise.
+    if (toDouble(findGroup(groups, 230, "1")) < 0.0) start = -(start + sweep);
+    auto part = std::make_shared<draft::DraftEllipse>(c, semiMajor, semiMajor * ratio,
+                                                      std::atan2(major.y, major.x));
+    part->setPart(start, sweep);
+    return part;
 }
 
 /// A block's entities placed by an insert: moved from the block's base, scaled

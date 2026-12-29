@@ -162,16 +162,28 @@ TEST(DxfFidelityTest, APartialEllipseIsItsArcNotTheWholeEllipse) {
         "0\nELLIPSE\n8\n0\n10\n0\n20\n0\n11\n4\n21\n0\n40\n0.5\n41\n0\n42\n3.14159265358979\n"
         "0\nELLIPSE\n8\n0\n10\n20\n20\n0\n11\n4\n21\n0\n40\n0.5\n41\n0\n42\n6.28318530717959\n"));
     ASSERT_TRUE(in.ok) << in.error;
-    const auto polys = in.all<hz::draft::DraftPolyline>();
-    ASSERT_EQ(polys.size(), 1u);
-    EXPECT_TRUE(near(polys[0]->points().front(), Vec2(4, 0), 1e-9));
-    EXPECT_TRUE(near(polys[0]->points().back(), Vec2(-4, 0), 1e-6));
-    for (const auto& p : polys[0]->points()) {
-        EXPECT_GE(p.y, -1e-9) << "the upper half only";
-        EXPECT_NEAR(p.x * p.x / 16.0 + p.y * p.y / 4.0, 1.0, 1e-9) << "on the ellipse";
-    }
-    EXPECT_EQ(in.all<hz::draft::DraftEllipse>().size(), 1u) << "a whole one stays an ellipse";
-    EXPECT_TRUE(contains(in.report.approximated, "1 ELLIPSE entity: partial"));
+    const auto ellipses = in.all<hz::draft::DraftEllipse>();
+    ASSERT_EQ(ellipses.size(), 2u);
+    EXPECT_FALSE(ellipses[0]->isWhole());
+    EXPECT_TRUE(near(ellipses[0]->startPoint(), Vec2(4, 0), 1e-12));
+    EXPECT_TRUE(near(ellipses[0]->endPoint(), Vec2(-4, 0), 1e-12));
+    for (const auto& p : ellipses[0]->evaluate()) EXPECT_GE(p.y, -1e-12) << "the upper half only";
+    EXPECT_TRUE(ellipses[1]->isWhole());
+    EXPECT_TRUE(in.report.approximated.empty());
+}
+
+// With its extrusion down, the parameters run the other way round: from (4, 0) by way of (0, -2).
+TEST(DxfFidelityTest, APartialEllipseSeenFromBelowRunsTheOtherWay) {
+    Loaded in(
+        dxf("0\nELLIPSE\n8\n0\n10\n0\n20\n0\n11\n4\n21\n0\n40\n0.5\n41\n0\n42\n2\n"
+            "210\n0\n220\n0\n230\n-1\n"));
+    ASSERT_TRUE(in.ok) << in.error;
+    const auto ellipses = in.all<hz::draft::DraftEllipse>();
+    ASSERT_EQ(ellipses.size(), 1u);
+    const Vec2 far(4 * std::cos(2.0), -2 * std::sin(2.0));
+    EXPECT_TRUE(near(ellipses[0]->endPoint(), Vec2(4, 0), 1e-12));
+    EXPECT_TRUE(near(ellipses[0]->startPoint(), far, 1e-12));
+    for (const auto& p : ellipses[0]->evaluate()) EXPECT_LE(p.y, 1e-12);
 }
 
 // Found by fuzzing: an ELLIPSE whose end parameter (42) is 60 million
@@ -192,10 +204,10 @@ TEST(DxfFidelityTest, AnEllipseOverMoreThanATurnIsTheWholeEllipse) {
     // part, drawn from where it starts.
     Loaded part(dxf("0\nELLIPSE\n8\n0\n10\n0\n20\n0\n11\n4\n21\n0\n40\n0.5\n41\n7\n42\n8\n"));
     ASSERT_TRUE(part.ok) << part.error;
-    const auto polys = part.all<hz::draft::DraftPolyline>();
-    ASSERT_EQ(polys.size(), 1u);
-    EXPECT_TRUE(near(polys[0]->points().front(), Vec2(4 * std::cos(7.0), 2 * std::sin(7.0)), 1e-9));
-    EXPECT_TRUE(near(polys[0]->points().back(), Vec2(4 * std::cos(8.0), 2 * std::sin(8.0)), 1e-9));
+    const auto parts = part.all<hz::draft::DraftEllipse>();
+    ASSERT_EQ(parts.size(), 1u);
+    EXPECT_TRUE(near(parts[0]->startPoint(), Vec2(4 * std::cos(7.0), 2 * std::sin(7.0)), 1e-9));
+    EXPECT_TRUE(near(parts[0]->endPoint(), Vec2(4 * std::cos(8.0), 2 * std::sin(8.0)), 1e-9));
 }
 
 TEST(DxfFidelityTest, InsertsKeepTheirScalesExactly) {
@@ -337,11 +349,10 @@ TEST(DxfFidelityTest, AnEllipsesCenterIsInWorldCoordinatesWhateverItsExtrusion) 
             "210\n0\n220\n0\n230\n-1\n"));
     ASSERT_TRUE(in.ok) << in.error;
     const auto ellipses = in.all<hz::draft::DraftEllipse>();
-    ASSERT_EQ(ellipses.size(), 1u);
+    ASSERT_EQ(ellipses.size(), 2u);
     EXPECT_TRUE(near(ellipses[0]->center(), Vec2(5, 0)));
-    const auto polys = in.all<hz::draft::DraftPolyline>();
-    ASSERT_EQ(polys.size(), 1u);
-    for (const auto& p : polys[0]->points()) EXPECT_LE(p.y, 1e-9) << "below the axis";
+    EXPECT_FALSE(ellipses[1]->isWhole());
+    for (const auto& p : ellipses[1]->evaluate()) EXPECT_LE(p.y, 1e-9) << "below the axis";
 }
 
 // -- Hostile files, round 2 (Phase 124) ----------------------------------------
@@ -670,7 +681,19 @@ std::vector<std::shared_ptr<hz::draft::DraftSpline>> splinesOfEachKind() {
     auto weightedClosed = std::make_shared<DraftSpline>(six, true);
     weightedClosed->setWeights({1, 0.5, 2, 1, 1, 4});
     out.push_back(weightedClosed);
+    // On knots of their own: of degree 2 to 5, some with a corner, as edges of a part are.
+    out.push_back(DraftSpline::onKnots(six, {1, 0.5, 1, 1, 2, 1}, 2, {0, 0, 0, 1, 1, 2, 3, 3, 3}));
+    out.push_back(DraftSpline::onKnots(six, {}, 3, {-1, -1, -1, -1, 0.25, 0.5, 4, 4, 4, 4}));
+    out.push_back(DraftSpline::onKnots(six, {}, 5, {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1}));
+    out.push_back(DraftSpline::onKnots(six, {}, 3, {0, 1, 2.5, 3, 4, 5, 6.5, 7, 8, 9}));
     return out;
+}
+
+/// Whether the curve the drawing shows for @p spline passes through @p point.
+bool runsThrough(const hz::draft::DraftSpline& spline, const Vec2& point) {
+    const auto drawn = spline.evaluate();
+    return std::any_of(drawn.begin(), drawn.end(),
+                       [&point](const Vec2& p) { return (p - point).length() < 1e-9; });
 }
 
 /// Whether @p a and @p b are the same points, exactly.
@@ -711,6 +734,41 @@ TEST(DxfFidelityTest, ASavedEllipseComesBackWholeAndRealsExactly) {
     EXPECT_EQ(lines[0]->start().y, start.y) << "1e-7 was written as 0.000000";
     EXPECT_EQ(lines[0]->end().x, end.x);
     EXPECT_EQ(lines[0]->end().y, end.y);
+}
+
+// Saved and read back, a part of an ellipse is the same part; also where its "minor" axis is the
+// longer, for which DXF has no ratio: it is then written as that of the other axis.
+TEST(DxfFidelityTest, ASavedPartOfAnEllipseReadsBackAsItWas) {
+    hz::doc::Document doc;
+    std::vector<std::shared_ptr<hz::draft::DraftEllipse>> parts;
+    for (const double across : {1.5, 7.0}) {
+        for (const double start : {0.2, 1.0, 5.5}) {
+            parts.push_back(
+                std::make_shared<hz::draft::DraftEllipse>(Vec2(8, 8), 3.0, across, 0.4));
+            parts.back()->setPart(start, 2.5);
+            doc.draftDocument().addEntity(parts.back());
+        }
+    }
+    const auto path = savedAs(doc, "hz_dxf_ellipse_parts.dxf");
+    for (const Groups& record : recordsIn(path, "ELLIPSE")) {
+        for (const auto& [code, value] : record) {
+            if (code != 40) continue;
+            EXPECT_LE(std::stod(value), 1.0);
+        }
+    }
+    Loaded in(dxf(""));
+    std::string error;
+    ASSERT_TRUE(hz::io::DxfFormat::load(path.string(), in.doc, &error, &in.report)) << error;
+    std::filesystem::remove(path);
+    EXPECT_TRUE(in.report.approximated.empty());
+    const auto back = in.all<hz::draft::DraftEllipse>();
+    ASSERT_EQ(back.size(), parts.size());
+    for (std::size_t i = 0; i < back.size(); ++i) {
+        SCOPED_TRACE(i);
+        const auto was = parts[i]->evaluate(), is = back[i]->evaluate();
+        ASSERT_EQ(is.size(), was.size());
+        for (std::size_t k = 0; k < is.size(); ++k) EXPECT_TRUE(near(is[k], was[k], 1e-12));
+    }
 }
 
 // Another program may write a whole turn with six decimals too, or leave the
@@ -905,6 +963,7 @@ TEST(DxfFidelityTest, ASavedSplineIsTheCurveTheDrawingShows) {
         const int perSpan = w.degree == 1 ? 1 : 8;
         std::vector<Vec2> other;
         for (int k = w.degree; k < m; ++k) {
+            if (!(w.knots[k] < w.knots[k + 1])) continue;
             for (int j = 0; j < perSpan; ++j) {
                 const double u = w.knots[k] + (w.knots[k + 1] - w.knots[k]) * j / perSpan;
                 other.push_back(deBoor(w.degree, w.knots, w.points, weights, u));
@@ -941,13 +1000,17 @@ TEST(DxfFidelityTest, ASavedSplineReadsBackAsItWas) {
         EXPECT_EQ(back[s]->closed(), splines[s]->closed());
         EXPECT_TRUE(samePoints(back[s]->controlPoints(), splines[s]->controlPoints()));
         EXPECT_EQ(back[s]->weights(), splines[s]->weights());
+        EXPECT_EQ(back[s]->degree(), splines[s]->degree());
+        EXPECT_EQ(back[s]->knots(), splines[s]->knots());
     }
 }
 
-// A SPLINE the drawing cannot hold as it is, clamped as most programs write
-// one, comes in as a uniform cubic on its control points: another curve,
-// and the report says so. One of degree 1 is the polyline through its points.
-TEST(DxfFidelityTest, ASplineThatIsNotAUniformCubicIsReported) {
+// A SPLINE clamped as most programs write one keeps its knots, and is the
+// curve that it was: it runs from its first point to its last. It came in as a
+// uniform cubic on its control points, another curve. One whose knots go back
+// makes no curve; it still comes in so, and the report says it. One of degree
+// 1 is the polyline through its points.
+TEST(DxfFidelityTest, ASplineKeepsItsKnots) {
     Loaded in(dxf(
         "0\nSPLINE\n8\n0\n70\n8\n71\n3\n72\n8\n73\n4\n74\n0\n"
         "40\n0\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n40\n1\n"
@@ -956,18 +1019,23 @@ TEST(DxfFidelityTest, ASplineThatIsNotAUniformCubicIsReported) {
         "40\n0\n40\n0\n40\n1\n40\n2\n40\n3\n40\n3\n"
         "10\n0\n20\n0\n30\n0\n10\n1\n20\n2\n30\n0\n10\n3\n20\n2\n30\n0\n10\n4\n20\n0\n30\n0\n"));
     ASSERT_TRUE(in.ok) << in.error;
-    EXPECT_EQ(in.all<hz::draft::DraftSpline>().size(), 1u);
-    EXPECT_TRUE(contains(in.report.approximated, "1 SPLINE entity: not a uniform cubic"));
+    const auto splines = in.all<hz::draft::DraftSpline>();
+    ASSERT_EQ(splines.size(), 1u);
+    EXPECT_TRUE(near(splines[0]->evaluate().front(), Vec2(0, 0), 1e-12));
+    EXPECT_TRUE(near(splines[0]->evaluate().back(), Vec2(4, 0), 1e-12));
+    EXPECT_TRUE(runsThrough(*splines[0], Vec2(2, 1.5))) << "the middle of that Bezier";
+    EXPECT_TRUE(in.report.approximated.empty());
     const auto polys = in.all<hz::draft::DraftPolyline>();
     ASSERT_EQ(polys.size(), 1u) << "degree 1";
     EXPECT_TRUE(samePoints(polys[0]->points(), {{0, 0}, {1, 2}, {3, 2}, {4, 0}}));
-}
 
-// Whether the curve the drawing shows for @p spline passes through @p point.
-bool runsThrough(const hz::draft::DraftSpline& spline, const Vec2& point) {
-    const auto drawn = spline.evaluate();
-    return std::any_of(drawn.begin(), drawn.end(),
-                       [&point](const Vec2& p) { return (p - point).length() < 1e-9; });
+    Loaded back(dxf(
+        "0\nSPLINE\n8\n0\n70\n8\n71\n3\n72\n8\n73\n4\n74\n0\n"
+        "40\n0\n40\n0\n40\n0\n40\n0\n40\n-1\n40\n1\n40\n1\n40\n1\n"
+        "10\n0\n20\n0\n30\n0\n10\n1\n20\n2\n30\n0\n10\n3\n20\n2\n30\n0\n10\n4\n20\n0\n30\n0\n"));
+    ASSERT_TRUE(back.ok) << back.error;
+    EXPECT_EQ(back.all<hz::draft::DraftSpline>().size(), 1u);
+    EXPECT_TRUE(contains(back.report.approximated, "1 SPLINE entity: its knots or weights"));
 }
 
 // AutoCAD keeps a spline drawn through points by those points alone, and

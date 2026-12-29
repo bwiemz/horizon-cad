@@ -110,10 +110,19 @@ std::optional<Key> keyOf(const DraftEntity& entity) {
             const Vec2 b = ellipse->center() - axis * length;
             put(shape, before(b, a) ? b : a);
         }
+        // Of a part, its two ends and which way round it goes from the first.
+        key.exact += ellipse->isWhole() ? "\nwhole" : "\npart";
+        if (!ellipse->isWhole()) {
+            put(shape, ellipse->startPoint());
+            put(shape, ellipse->endPoint());
+            put(shape, ellipse->pointAt(ellipse->start() + ellipse->sweep() / 2));
+        }
     } else if (const auto* spline = dynamic_cast<const DraftSpline*>(&entity)) {
         key.exact += spline->closed() ? "\nclosed" : "\nopen";
         for (const Vec2& p : spline->controlPoints()) put(shape, p);
         for (const double w : spline->weights()) shape.push_back(w);
+        key.exact += "\n" + std::to_string(spline->degree());
+        for (const double knot : spline->knots()) shape.push_back(knot);
     } else if (const auto* text = dynamic_cast<const DraftText*>(&entity)) {
         key.exact +=
             '\n' + text->text() + '\n' + std::to_string(static_cast<int>(text->alignment()));

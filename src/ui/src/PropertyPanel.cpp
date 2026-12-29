@@ -576,6 +576,7 @@ void PropertyPanel::updateForSelection(const std::vector<uint64_t>& selectedIds)
         if (splineEnt) {
             m_splinePointCountLabel->setText(QString::number(splineEnt->controlPointCount()));
             m_splineClosedCombo->setCurrentIndex(splineEnt->closed() ? 1 : 0);
+            m_splineClosedCombo->setEnabled(!splineEnt->hasKnots());
             m_splinePropsWidget->show();
         } else {
             m_splinePropsWidget->hide();

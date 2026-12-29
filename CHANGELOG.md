@@ -47,6 +47,10 @@ work, not "post-1.0".
   old parts, 91 have a feature that cannot be built exactly, and says
   why: most are drafts of twisted or leaning lofts. Files are saved as format
   36, which earlier versions refuse to open.
+- **Parts of ellipses, and splines on their own knots, are kept from DXF.** They
+  were read as many short lines, or as a spline near them. They are written back
+  as they came, drawn as true curves in PDF and SVG, and a sweep can follow
+  them. Drag an ellipse's ends to change the part of it that is drawn.
 - **A sketch, a hole or a mate on a mirrored flat face points out of the part.**
   It pointed into it, so a boss was lost in the part and a hole cut nothing.
 - **A part with a hair-thin rounding has a mass.** Where the edge it follows is

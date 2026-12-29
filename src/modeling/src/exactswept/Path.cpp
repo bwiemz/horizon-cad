@@ -158,9 +158,37 @@ Uniform uniformOf(std::vector<Weighted> points, bool isClosed) {
     return made;
 }
 
+/// The parts of @p drawn, a B-spline on knots of its own, between the places where it is less than
+/// twice smooth: it may turn there.
+std::vector<PathCurve> smoothPartsOf(const draft::DraftSpline& drawn, const std::string& source) {
+    const auto whole = drawn.curve();
+    const std::vector<double>& knots = whole->knots();
+    std::vector<double> ends = {whole->tMin()};
+    for (std::size_t i = 0; i < knots.size(); ++i) {
+        if (!(knots[i] > ends.back() && knots[i] < whole->tMax())) continue;
+        const auto times = std::count(knots.begin(), knots.end(), knots[i]);
+        if (whole->degree() - times < 2) ends.push_back(knots[i]);
+    }
+    ends.push_back(whole->tMax());
+    std::vector<PathCurve> curves;
+    for (std::size_t i = 0; i + 1 < ends.size(); ++i) {
+        const geo::NurbsCurve part = whole->segment(ends[i], ends[i + 1]);
+        const std::string name = ends.size() == 2 ? source : source + "." + std::to_string(i);
+        if (part.degree() == 1) {
+            curves.push_back(
+                line(flat(part.controlPoints().front()), flat(part.controlPoints().back()), name));
+        } else {
+            curves.push_back(
+                spline(part.controlPoints(), part.weights(), part.knots(), part.degree(), name));
+        }
+    }
+    return curves;
+}
+
 /// The curves of @p drawn: the B-spline that DraftSpline::evaluate() runs along, uniform and cubic,
 /// or where it has too few points for one the lines between them.
 std::vector<PathCurve> curvesOf(const draft::DraftSpline& drawn, const std::string& source) {
+    if (drawn.hasKnots()) return smoothPartsOf(drawn, source);
     const std::vector<Vec2>& given = drawn.controlPoints();
     const std::size_t n = given.size();
     std::vector<PathCurve> curves;
@@ -192,8 +220,29 @@ std::vector<PathCurve> curvesOf(const draft::DraftSpline& drawn, const std::stri
     return curves;
 }
 
-/// The whole of @p drawn, from an end of its long axis on, as four parabolas.
+/// What is drawn of @p drawn, a whole one from an end of its long axis on, as parabolas of a
+/// quarter turn at most, all of one length: that makes it as smooth from one to the next as it is
+/// along them.
 PathCurve curveOf(const draft::DraftEllipse& drawn, const std::string& source) {
+    if (!drawn.isWhole()) {
+        const auto pieces = static_cast<int>(std::ceil(drawn.sweep() / math::kHalfPi - 1e-9));
+        const double half = drawn.sweep() / pieces / 2;
+        std::vector<Vec3> points;
+        std::vector<double> weights, knots = {0};
+        for (int i = 0; i <= 2 * pieces; ++i) {
+            // Between the ends of a parabola, the point where the ways from both of them meet.
+            const Vec2 on = drawn.pointAt(drawn.start() + half * i) - drawn.center();
+            const Vec2 at = drawn.center() + (i % 2 == 1 ? on / std::cos(half) : on);
+            points.emplace_back(at.x, at.y, 0.0);
+            weights.push_back(i % 2 == 1 ? std::cos(half) : 1.0);
+            if (i % 2 == 0) {
+                const int whole = i / 2;
+                knots.insert(knots.end(), 2, whole);
+            }
+        }
+        knots.push_back(pieces);
+        return spline(std::move(points), std::move(weights), std::move(knots), 2, source);
+    }
     const double c = std::cos(drawn.rotation()), s = std::sin(drawn.rotation());
     const Vec2 a = Vec2(c, s) * drawn.semiMajor(), b = Vec2(-s, c) * drawn.semiMinor();
     std::vector<Vec3> points;
