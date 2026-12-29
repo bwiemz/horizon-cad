@@ -39,7 +39,8 @@ constexpr double kShort = 1000.0;
 constexpr int kStepsShort = 8;
 /// How wide a face between two blends is at least, in tolerances.
 constexpr double kLeastFace = 10.0;
-/// And the radius of what is round in one with three corners.
+/// And the radius of the largest circle in one with three corners: just under half of that, as in
+/// one that is long and as wide.
 constexpr double kLeastRound = 4.75;
 /// And where it would have to go on past the end of a B-spline, which there is no more of, but the
 /// two blends touch the same faces all over it.

@@ -23,8 +23,9 @@ TEST_P(ExactSweptFuzz, IsRightAfterEveryStep) {
 INSTANTIATE_TEST_SUITE_P(AFew, ExactSweptFuzz, ::testing::Values(0U, 2U, 3U, 7U, 8U, 9U, 18U));
 
 // 2691: a bevel that ends where four faces meet went on past its own border. 6122: where a flat
-// face runs smoothly into a fitted one, a shell's volume did not settle.
-INSTANTIATE_TEST_SUITE_P(OnceWrong, ExactSweptFuzz, ::testing::Values(2691U, 6122U));
+// face runs smoothly into a fitted one, a shell's volume did not settle. 700532: a rounding a
+// millionth of the part across, whose integral asked for more than its points' rounding leaves.
+INSTANTIATE_TEST_SUITE_P(OnceWrong, ExactSweptFuzz, ::testing::Values(2691U, 6122U, 700532U));
 
 // ---- Thin walls
 

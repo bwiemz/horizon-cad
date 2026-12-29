@@ -376,6 +376,7 @@ struct InnerPiece {
     Terms value{};
     Terms error{};
     double worst = 0.0;  ///< the most of the errors
+    double noise = 0.0;  ///< what the surface's rounding leaves uncertain of any of them
 };
 
 /// One face's surface, and the integrands it gives.
@@ -406,6 +407,7 @@ public:
             du = d.du;
             dv = d.dv;
         }
+        last = {du, dv};
         integrands((point - origin_) * inverse_, du.cross(dv) * inverse2_, out);
         return std::all_of(out.begin(), out.end(), [](double x) { return std::isfinite(x); });
     }
@@ -451,6 +453,7 @@ public:
     const geo::NurbsSurface* nurbs() const { return nurbs_; }
 
     std::size_t evaluations = 0;
+    std::pair<Vec3, Vec3> last;  ///< the surface's derivatives where terms() was asked last
 
 private:
     /// The integrands at @p p, taken from the origin and divided by the size, over the vector area
@@ -1312,6 +1315,8 @@ private:
         Terms kronrod{};
         Terms gauss{};
         Terms absolute{};
+        double inward = 0.0;
+        double outward = 0.0;
         for (std::size_t j = 0; j < count; ++j) {
             const std::size_t n = std::min(j, count - 1 - j);
             const double at = j < centre ? mid - half * nodes[n] : mid + half * nodes[n];
@@ -1319,12 +1324,18 @@ private:
                 why_ = notFiniteAt(alongV_ ? Vec2(across, at) : Vec2(at, across));
                 return false;
             }
+            const auto& [du, dv] = surface_.last;
+            inward += weights[n] * (alongV_ ? dv : du).length();
+            outward += weights[n] * (alongV_ ? du : dv).length();
             for (std::size_t k = 0; k < kTerms; ++k) {
                 kronrod[k] += weights[n] * f[j][k];
                 absolute[k] += weights[n] * std::fabs(f[j][k]);
                 if (n % 2 == 1) gauss[k] += gaussWeights[n / 2] * f[j][k];
             }
         }
+        // Each derivative is a difference of control points over a span of the knots its way.
+        piece.noise = grain_ * half / size_ *
+                      (inward / otherBreaks_.spanAt(across) + outward / rule_.breaks.spanAt(mid));
         piece.worst = 0.0;
         for (std::size_t k = 0; k < kTerms; ++k) {
             const double mean = 0.5 * kronrod[k];
@@ -1440,18 +1451,23 @@ private:
     }
 
     /// What the inner integrals at @p across come to from the first of stripKnots_ to each of the
-    /// others, into @p sums, and how far each may be off into @p off.
-    bool sumsAlong(double across, std::vector<Terms>& sums, std::vector<Terms>& off) {
+    /// others, into @p sums, and how far each may be off into @p off. With @p noises, also what the
+    /// surface's rounding leaves uncertain of each.
+    bool sumsAlong(double across, std::vector<Terms>& sums, std::vector<Terms>& off,
+                   std::vector<double>* noises = nullptr) {
         Terms sum{};
         Terms error{};
+        double noise = 0.0;
         sums.push_back(sum);
         off.push_back(error);
+        if (noises != nullptr) noises->push_back(noise);
         for (std::size_t k = 0; k + 1 < stripKnots_.size(); ++k) {
             const Terms held = sum;
             firsts_.assign(1, {stripKnots_[k], stripKnots_[k + 1]});
-            if (!piecesOf(across, held, 1.0, sum, error)) return false;
+            if (!piecesOf(across, held, 1.0, sum, error, &noise)) return false;
             sums.push_back(sum);
             off.push_back(error);
+            if (noises != nullptr) noises->push_back(noise);
         }
         return true;
     }
@@ -1481,8 +1497,9 @@ private:
         for (const double line : {0.5, 0.5 * static_cast<double>(kStripLines - 1)}) {
             const double across = acrossAt(line);
             std::vector<Terms> fresh;
+            std::vector<double> noise;
             off.clear();
-            if (!sumsAlong(across, fresh, off)) return false;
+            if (!sumsAlong(across, fresh, off, &noise)) return false;
             for (std::size_t k = 0; k < knots; ++k) {
                 Terms read{};
                 strip.read(across, k, knots, read);
@@ -1494,10 +1511,10 @@ private:
                     miss = std::max(miss, by);
                     size = std::max(size, std::fabs(fresh[k][t]));
                 }
-                if (miss > kLeastError * size) {
+                if (miss > std::max(kLeastError * size, noise[k])) {
                     strip.reached[k] = std::max(strip.reached[k], miss / (kInnerShare * size));
                 }
-                if (!(miss <= allowed * size)) strip.isUsed = false;
+                if (!(miss <= std::max(allowed * size, noise[k]))) strip.isUsed = false;
             }
         }
         if (!strip.isUsed) {
@@ -1554,22 +1571,29 @@ private:
 
     /// Adds the inner integral at @p across over firsts_, signed by @p sign, to @p out: the piece
     /// whose two rules differ most is halved until all of them differ by less than the face's
-    /// integral is to be out by, of which @p held is the rest. What is left of the difference goes
-    /// to @p off.
-    bool piecesOf(double across, const Terms& held, double sign, Terms& out, Terms& off) {
+    /// integral is to be out by, of which @p held is the rest, or by no more than the surface's
+    /// rounding leaves of it: on a face as thin as a millionth of its solid that is far more, and
+    /// measure() counts it. What is left of the difference goes to @p off, and with @p noises that
+    /// rounding is added to it.
+    bool piecesOf(double across, const Terms& held, double sign, Terms& out, Terms& off,
+                  double* noises = nullptr) {
         pieces_.clear();
         Terms magnitude = held;
         for (double& x : magnitude) x = std::fabs(x);
+        double noise = 0.0;
         for (const auto& [a, b] : firsts_) {
             InnerPiece piece;
             piece.a = a;
             piece.b = b;
             if (!measurePiece(across, rule_.coarse, piece, magnitude)) return false;
+            noise += piece.noise;
             pieces_.push_back(piece);
         }
+        if (noises != nullptr) *noises += noise;
         const double size = *std::max_element(magnitude.begin(), magnitude.end());
-        const double allowed =
-            std::max(kInnerShare * (coarse_ ? kCoarseAccuracy : accuracy_), kLeastError) * size;
+        const double allowed = std::max(
+            std::max(kInnerShare * (coarse_ ? kCoarseAccuracy : accuracy_), kLeastError) * size,
+            noise);
         for (int halving = 0; halving < kMostInnerHalvings; ++halving) {
             double total = 0.0;
             std::size_t worst = 0;
@@ -1578,7 +1602,7 @@ private:
                 if (pieces_[i].worst > pieces_[worst].worst) worst = i;
             }
             if (total <= allowed) {
-                if (total > kLeastError * size) {
+                if (total > std::max(kLeastError * size, noise)) {
                     innerReached_ = std::max(innerReached_, total / (kInnerShare * size));
                 }
                 break;

@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <utility>
@@ -54,6 +55,80 @@ void putKnot(double u, std::vector<double>& knots, Eigen::MatrixXd& points) {
     points = std::move(more);
     knots.insert(after, u);
 }
+
+/// The solution of as many equations as there are unknowns, each of a few of them near one another
+/// and, where what is fitted goes round, of some at the other end too: by elimination, each of them
+/// from the equation that has the most of it, and only where an equation is not 0.
+class Elimination {
+public:
+    void compute(const Eigen::MatrixXd& equations) {
+        m_rows = equations;
+        const Eigen::Index count = m_rows.rows();
+        m_order.resize(at(count));
+        std::iota(m_order.begin(), m_order.end(), Eigen::Index{0});
+        m_from.assign(at(count), 0);
+        m_to.assign(at(count), 0);
+        for (Eigen::Index i = 0; i < count; ++i) {
+            Eigen::Index& from = m_from[at(i)];
+            Eigen::Index& to = m_to[at(i)];
+            to = m_rows.cols();
+            while (from < to && m_rows(i, from) == 0.0) ++from;
+            while (to > from && m_rows(i, to - 1) == 0.0) --to;
+        }
+        for (Eigen::Index k = 0; k < count; ++k) {
+            Eigen::Index most = k;
+            for (Eigen::Index i = k + 1; i < count; ++i) {
+                if (m_from[at(i)] > k) continue;
+                if (std::abs(m_rows(i, k)) > std::abs(m_rows(most, k))) most = i;
+            }
+            if (most != k) {
+                m_rows.row(most).swap(m_rows.row(k));
+                std::swap(m_order[at(most)], m_order[at(k)]);
+                std::swap(m_from[at(most)], m_from[at(k)]);
+                std::swap(m_to[at(most)], m_to[at(k)]);
+            }
+            const Eigen::Index beyond = m_to[at(k)] - k - 1;
+            for (Eigen::Index i = k + 1; i < count; ++i) {
+                if (m_from[at(i)] > k) continue;
+                double& part = m_rows(i, k);
+                if (part == 0.0) continue;
+                part /= m_rows(k, k);
+                if (beyond <= 0) continue;
+                m_rows.row(i).segment(k + 1, beyond) -= part * m_rows.row(k).segment(k + 1, beyond);
+                m_to[at(i)] = std::max(m_to[at(i)], m_to[at(k)]);
+            }
+        }
+    }
+
+    /// The unknowns, for each column of @p values.
+    Eigen::MatrixXd solve(const Eigen::MatrixXd& values) const {
+        const Eigen::Index count = m_rows.rows();
+        Rows found(count, values.cols());
+        for (Eigen::Index i = 0; i < count; ++i) {
+            found.row(i) = values.row(m_order[at(i)]);
+            for (Eigen::Index k = m_from[at(i)]; k < i; ++k) {
+                if (m_rows(i, k) != 0.0) found.row(i) -= m_rows(i, k) * found.row(k);
+            }
+        }
+        for (Eigen::Index i = count - 1; i >= 0; --i) {
+            for (Eigen::Index k = i + 1; k < m_to[at(i)]; ++k) {
+                if (m_rows(i, k) != 0.0) found.row(i) -= m_rows(i, k) * found.row(k);
+            }
+            found.row(i) /= m_rows(i, i);
+        }
+        return found;
+    }
+
+private:
+    using Rows = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+
+    Rows m_rows;  ///< what is left of each equation, and before it the parts of others taken out
+    std::vector<Eigen::Index> m_order;  ///< which equation each row was
+    std::vector<Eigen::Index> m_from;   ///< the first of each row that is not 0, or before that
+    std::vector<Eigen::Index> m_to;     ///< past the last
+
+    static std::size_t at(Eigen::Index i) { return static_cast<std::size_t>(i); }
+};
 
 /// A B-spline basis over spans, and the places it is fitted at.
 class Basis {
@@ -159,7 +234,7 @@ private:
     std::vector<double> m_sites;
     /// Where it goes round: its control points, of the fewer that go round with it.
     Eigen::MatrixXd m_round;
-    Eigen::PartialPivLU<Eigen::MatrixXd> m_solver;
+    Elimination m_solver;
 
     void solve() {
         const auto points = static_cast<Eigen::Index>(m_knots.size() - m_degree - 1);

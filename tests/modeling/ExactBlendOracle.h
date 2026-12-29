@@ -633,9 +633,9 @@ struct Blended {
         return std::min(found, most);
     }
 
-    /// This chamfer's piece along its own edge, on the wall of @p next that goes on from its own
-    /// where the two edges meet; nothing where they share both walls, or none does.
-    std::optional<Blended> onto(const Blended& next) const {
+    /// This chamfer's pieces along its own edge, on a wall of @p next that goes on from its own
+    /// where the two edges meet: one, or two where both walls go on in others there.
+    std::vector<Blended> onto(const Blended& next) const {
         const std::array<const topo::Vertex*, 2> ends = {edge->halfEdge->origin,
                                                          edge->halfEdge->twin->origin};
         const std::array<const topo::Vertex*, 2> its = {next.edge->halfEdge->origin,
@@ -644,22 +644,22 @@ struct Blended {
                                                         edge->halfEdge->twin->face};
         const std::array<const topo::Face*, 2> others = {next.edge->halfEdge->face,
                                                          next.edge->halfEdge->twin->face};
+        std::vector<Blended> all;
         for (const topo::Vertex* at : ends) {
             if (at != its[0] && at != its[1]) continue;
             for (const std::size_t i : {0u, 1u}) {
                 for (const std::size_t k : {0u, 1u}) {
-                    if (faces[i] != others[k] || faces[1 - i] == others[1 - k]) continue;
-                    const Skin& own = i == 0 ? right : left;
-                    const Skin& on = k == 0 ? next.right : next.left;
+                    if (faces[i] == others[k]) continue;
+                    const Skin& own = i == 0 ? left : right;
+                    const Skin& on = k == 0 ? next.left : next.right;
                     if (own.out(at->point).dot(on.out(at->point)) < 1.0 - 1e-6) continue;
-                    Blended made = *this;
+                    Blended& made = all.emplace_back(*this);
                     made.places.clear();
-                    (i == 0 ? made.rightOnto : made.leftOnto) = on;
-                    return made;
+                    (i == 0 ? made.leftOnto : made.rightOnto) = on;
                 }
             }
         }
-        return std::nullopt;
+        return all;
     }
 
     /// Whether the ball at a section @p p is in is through a wall of @p other.
@@ -1059,7 +1059,7 @@ inline std::string wrongWith(const topo::Solid& part, const Asked& asked,
         for (const std::vector<Blended>& others : edges) {
             if (asked.round || &ways == &others) continue;
             for (const Blended& way : ways) {
-                if (auto made = way.onto(others.front())) between.push_back(*std::move(made));
+                for (Blended& made : way.onto(others.front())) between.push_back(std::move(made));
             }
         }
     }

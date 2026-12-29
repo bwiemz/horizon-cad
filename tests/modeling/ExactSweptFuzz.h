@@ -50,7 +50,8 @@ public:
     AfterSwept run() {
         const Solid part = after({&SweptFuzz::cut, &SweptFuzz::blend});
         if (part != nullptr) {
-            shell(*part, m_extent * std::pow(10.0, among(-3.0, -1.2)), m_rng() % 2 == 0);
+            const bool isBoth = m_rng() % 2 == 0;
+            shell(*part, m_extent * std::pow(10.0, among(-3.0, -1.2)), isBoth);
         }
         return std::move(m_after);
     }
@@ -139,8 +140,9 @@ private:
         geo::Frame frame = boolean_cases::randomFrame(m_rng, 0.0);
         if (m_rng() % 3 == 0) frame = geo::Frame();
         frame.origin = edge.exactCurve->evaluate(t);
-        const auto size = [&] { return m_extent * among(0.05, 0.4); };
-        const Vec3 half(0.5 * size(), 0.5 * size(), 0.5 * size());
+        // One after another: which of a call's arguments is drawn first is the compiler's to say.
+        Vec3 half;
+        for (double* size : {&half.z, &half.y, &half.x}) *size = 0.5 * m_extent * among(0.05, 0.4);
         geo::Frame foot = frame;
         foot.origin = boolean_cases::pointOf(frame, half * -1.0);
         Solid tool = m_rng() % 2 == 0

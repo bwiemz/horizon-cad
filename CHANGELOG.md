@@ -49,6 +49,9 @@ work, not "post-1.0".
   36, which earlier versions refuse to open.
 - **A sketch, a hole or a mate on a mirrored flat face points out of the part.**
   It pointed into it, so a boss was lost in the part and a hole cut nothing.
+- **A part with a hair-thin rounding has a mass.** Where the edge it follows is
+  all but flat, a rounding can be a millionth of the part across. Its volume was
+  not worked out, and so neither was the part's.
 - **Shells and drafts are exact.** The inside of a shelled part has true round
   walls, and so have the sides of a drafted one: cones where they were
   cylinders. The part stays exact after them, so a hole, a fillet, a mate or a

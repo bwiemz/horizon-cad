@@ -629,7 +629,9 @@ TEST_P(ExactSweepNearly, ASmoothCornerIsClosed) {
         // One with corners a few tolerances to either side of the path.
         {"a kite", outline({{-3, -2}, {2e-3, -2}, {3, 1}, {2e-5, 2}, {-1e-4, 2.3}})}};
     for (const double power : {-9.0, -6.25, -5.5, -4.75, -3.25, -2.75, -1.5}) {
-        for (const auto& [what, profile] : profiles) {
+        for (const auto& named : profiles) {
+            const std::string& what = named.first;
+            const Entities& profile = named.second;
             for (const double sign : {1.0, -1.0}) {
                 const double turn = sign * std::pow(10.0, power);
                 std::vector<SweepCase> cases;

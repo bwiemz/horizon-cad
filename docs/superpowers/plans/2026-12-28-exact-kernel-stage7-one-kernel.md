@@ -295,8 +295,15 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
   - *2,669 random parts of format 35,* 887 of them drawn in fine facets, each with a loft or a sweep, or both, and features after it, built by `a1425dd` and by this build. 2,578 are built exactly. 91 have a feature that is refused, each with its reason: 73 drafts of twisted or leaning lofts, or of bends that run smoothly from a flat side; 9 shells "too thick"; and 9 fillets, most with "no edge is chosen", for their one edge was a chord, or is smooth now.
   - *Volumes,* of the fine ones step by step: 1,802 within a ten-thousandth of what they were, 397 within a thousandth, 152 within three, and 310 within a hundredth, which are round sweeps of 32 chords. The other 34 are sweeps in coarser chords, drafts that lean by a side's true face now, and one where the old build's join of a sweep took material away (2,224.6 to 2,181.7) and the exact one adds the 44.4 that it should.
   - *Names:* no reference was found on another face or edge than before. Where the place was elsewhere, it was a twisted side, which passes elsewhere than its facets did; a rod of 8 to 12 sides, round now; or a sweep's end after an arc, which was up to a step of the arc off square to its path, and is square now.
-- [ ] Second readers over Tasks 1 to 7. The full ctest, the fuzzers, OpenCASCADE.
-- [ ] Commit: `feat(document): exact lofts and sweeps`.
+- [x] Second readers over Tasks 1 to 7. The full ctest, the fuzzers, OpenCASCADE.
+  - *Second readers:* what they found is in rulings 12 and 13. 800 random plain parts, blended, hollowed and drafted, came out no worse than the build before in any of 2,900 results, and up to 34 more were made.
+  - *Tests:* 5,034. Four need a display, and run in CI.
+  - *OpenCASCADE:* 591 blends, 312 Booleans, 341 shells, 252 drafts, and 398 lofts and sweeps. None differs that is not known.
+  - *1,900 new random lofts and sweeps,* each cut, rounded or bevelled, and hollowed: two had a face whose volume was not worked out (ruling 14). Nothing else was wrong.
+  - *A macOS build* was refused a wall that the others make. It had drawn another part from the same number: which of a call's arguments is worked out first is the compiler's to say, and three sizes were drawn in one call. They are drawn one after another now, and Clang and GCC make the same 67 parts of 67.
+  - *The sanitizers in CI* found that Eigen's general solver binds a reference to a block with nothing in it from 256 unknowns on, which no fit had had before. A fit's equations are 0 but for six numbers each, so they are solved by an elimination of their own (`exactblend/Through.cpp`), in half the time and as exactly: 800 parts are as they were to 1e-11.
+  - *The fuzzers,* with the sanitizers: three rounds of blends, shells and drafts by four fuzzers each, 1,578 Booleans, 2,630 intersections, 338,000 files and 981,000 faces to mesh. No crash, and nothing wrong.
+- [x] Commit: `feat(document): exact lofts and sweeps`.
 
 ---
 
@@ -434,3 +441,6 @@ The first four change what a user sees, or what an old file means. The owner agr
     - *A shell in which a face shrinks to nothing:* an edge whose two ends had come together was taken for one that goes all the way round.
     - *Across a smooth joint* two rounds may touch a face that they do not reach. A plane and a large cylinder are asked for that now, as a B-spline was.
     - *Known limits:* two inner tubes that touch where they are mitred. A rod out of a spline at an angle, 5 across, is hollowed with walls up to 1.7 and from 2.5, and between those is refused, for a branch there cannot be followed. And a tube with a bore, drafted across it, says "no seam can be laid on it".
+14. **The volume of a face a millionth of its part across,** which the gate's random parts found. Where a rounded edge is all but flat, its rounding is so thin that the points of its surface, true to a unit in their last place, leave its area uncertain in the tenth digit. Each line across it was cut finer and finer for the twelfth, until the face had spent all it may, and the part had no volume. A line is now taken as far as that rounding allows. What is left is said in the estimate, as it was: 4,700 other volumes are as they were to 4e-15, and take 40% less time.
+
+    *The check of the blends,* too, was wrong of one kind of face, and not the kernel: where a bevel goes over to the next wall at a corner at which both of its walls change, it was held against one new wall, and not both.

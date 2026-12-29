@@ -114,8 +114,9 @@ public:
             const std::size_t i = rng() % m_part.faces.size();
             const model::exact::FaceDomain& face = m_part.faces[i];
             const auto& box = face.box;
-            const Vec2 uv(boolean_cases::uniform(rng, box.u.min, box.u.max),
-                          boolean_cases::uniform(rng, box.v.min, box.v.max));
+            Vec2 uv;  // one after another, that it be the same place with every compiler
+            uv.y = boolean_cases::uniform(rng, box.v.min, box.v.max);
+            uv.x = boolean_cases::uniform(rng, box.u.min, box.u.max);
             const double deep = boolean_cases::uniform(rng, 0.1, 2.0) * m_thickness;
             if (m_isOpen[i] || model::exact::pointInFace(face, uv, m_tolerance.linear) !=
                                    model::exact::Where::Inside) {
