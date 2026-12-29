@@ -344,10 +344,10 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 **Files:** `ModelPicks.cpp`, `ViewportWidget.cpp`, `MateGeometry.cpp`, `FacePlane.cpp`, `EdgeProjection.cpp`, `Measure.cpp`, `PartCommands.cpp`, `ScriptContext.cpp`, the AI's query and model tools.
 
-- [ ] Failing tests, for each: a round face, a fitted one and one with a hole.
-- [ ] A pick, a highlight, a mate and a list of faces read the exact part. A cylinder is one face to all of them, with its true axis and radius.
-- [ ] An edge projected into a sketch is an arc, an ellipse or a spline, and not a polyline. Sketches that hold polylines from before keep them until they are projected again.
-- [ ] Commit: `feat(ui): picks, mates and sketches read the exact part`.
+- [x] Failing tests, for each: a round face, a fitted one and one with a hole.
+- [x] A pick, a highlight, a mate and a list of faces read the exact part. A cylinder is one face to all of them, with its true axis and radius.
+- [x] An edge projected into a sketch is an arc, an ellipse or a spline, and not a polyline. Sketches that hold polylines from before keep them until they are projected again.
+- [x] Commit: `feat(ui): picks, mates and sketches read the exact part`.
 
 ### Task 13: Flat bodies, the other readers, and part 2's gate
 
@@ -458,3 +458,7 @@ The first four change what a user sees, or what an old file means. The owner agr
 22. **Bodies in facets** (Task 11). Until Task 13 a part with an import in facets has no exact form. Its sheet is drawn from its facets as flat faces, which shows the same edges as before, but no centre lines, since a flat face has no axis.
 23. **Profiles of ellipses and splines** (Task 12). An edge projected into a sketch is to be an ellipse or a spline, and neither could be used in a profile, where the polyline that it was could. So extrusions, revolves, sweeps and lofts take them first. A spline sweeps one face from corner to corner. In a smooth loft, one beside an arc of more than a quarter turn takes the arc's weights along its length, and stays as it is drawn. Where weights of its own would leave a crease between the sections, the loft is refused, as it is straight between them.
 24. **Whether loops cross is told by the curves** (Task 12). It was told by a polygon along each, 32 chords to an arc. A hole over the edge of its plate by a thousandth of its size was cut into a face whose loops cross, with nothing said, and a ring thinner than that was refused as crossing itself. Both are found now by the curves themselves, with the search the exact validator has for a face's loops. A loop's size no longer says which loop it is in, but how many others are round it.
+25. **What a projected edge is drawn as** (Task 12). A line, a circle or an arc as before, and else an ellipse, a part of one or a spline. An edge that a Boolean left in several pieces is one part of the ellipse they are on, or one spline that turns where they do. A build draws a projected edge again each time, and a sketch from before is made of its polyline's sides, so an entity that is a polyline stays one and any other becomes the curve. Files need no mark for that. A constraint can hold on to a projected curve's middle and its ends, as it could to a polyline's corners.
+26. **A highlight is what is drawn** (Task 12). Since stage 1 the highlight of a round face was made of its facets, because the commands worked on those. They work on the face now, so it is the face's own triangles, and the stencil and the second set of triangles go.
+27. **The way an axis points** (Task 12). The axis of a round face was worked out from its facets and pointed either way along itself, as they fell. It points as the surface's own does now. An angle mate of an older assembly measures the same angle from the other side where that turned it round, so it is changed to that when the file opens, and the parts stay where they were.
+28. **Two rims between the same two faces** (Task 12). A hole through a pipe leaves two edges of one name. They are listed as two edges of two faces and take a fillet together, and projecting them is refused as before, since they are not one curve.

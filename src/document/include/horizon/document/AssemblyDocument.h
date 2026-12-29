@@ -72,8 +72,9 @@ struct ComponentInstance {
 
     /// Whether its file is an assembly (Phase 159): by its extension.
     bool isAssembly() const;
-    /// The solid it places: its part's, or a subassembly's gathered one,
-    /// mirrored if it is; null when neither is resolved.
+    /// The solid it places: its part's (Document::exactOrFacetedSolid), or a
+    /// subassembly's gathered one, mirrored if it is; null when neither is
+    /// resolved.
     const topo::Solid* solid() const;
     /// Its part's solid as the part is made, not mirrored.
     const topo::Solid* ownSolid() const;

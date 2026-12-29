@@ -69,7 +69,20 @@ public:
     /// a round one; nullopt when it is not there, or neither.
     static std::optional<MateFrame> frameForEdge(const topo::Solid& solid, const std::string& edge);
 
+    /// The frame that all of @p edges, edges of one solid, lie on: a Line or a Circle; nullopt
+    /// where there are none, or they are not on one.
+    static std::optional<MateFrame> frameForEdges(const std::vector<const topo::Edge*>& edges);
+
 private:
+    /// frameForFace() of an exact face: of the surface it is on, by its own numbers. A cylinder's
+    /// and a cone's axis runs as the surface's own does, a cone's away from its apex into the face.
+    static std::optional<MateFrame> exactFrame(const topo::Face& face);
+
+    /// The sphere, the cylinder or the cone through @p points with @p normals (in pairs), which
+    /// are not all one; nullopt when they are on none.
+    static std::optional<MateFrame> roundFrame(const std::vector<math::Vec3>& points,
+                                               const std::vector<math::Vec3>& normals);
+
     /// A cone through @p points with @p normals (in pairs); nullopt when
     /// they are not one within @p tolerance.
     static std::optional<MateFrame> conicalFrame(const std::vector<math::Vec3>& points,

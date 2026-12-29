@@ -200,9 +200,8 @@ namespace {
 using hz::math::Vec3;
 
 /// A cylinder primitive of radius 10 and height 20 about +z from the origin, cut in 6 round its
-/// axis (its corners at 0, 60, ... degrees): Stable, so exact, drawn round, and its faceted copy a
-/// hexagonal prism. With @p box, a box of that size standing at that corner beside it, a body of
-/// its own. Opened in @p w, shown and built; its side's name in @p side.
+/// axis: Stable, so exact, and drawn round. With @p box, a box of that size standing at that corner
+/// beside it, a body of its own. Opened in @p w, shown and built; its side's name in @p side.
 void openCoarseCylinder(hz::ui::MainWindow& w, const QTemporaryDir& dir, std::string& side,
                         const std::optional<std::pair<Vec3, Vec3>>& box = std::nullopt) {
     hz::doc::Document coarse;
@@ -252,12 +251,9 @@ std::string colours(const QColor& before, const QColor& after) {
 
 }  // namespace
 
-// Owner amendment A1 (Task 10) on a real OpenGL: an exact part's face is highlighted from its
-// faceted copy, whose flat facets lie inside the round side drawn (by r (1 - cos 30 degrees) for
-// a cylinder cut in 6), and so behind it; they are drawn where the face drawn is seen (a stencil
-// of it, Ruling 39), whatever their depth, and are seen. Looked at square on one facet's middle,
-// where it lies deepest, the hovered side is lighter and bluer there than it is unhovered.
-TEST(ViewportGraphicsTest, AnExactPartsFacetHighlightIsSeenOverItsRoundSide) {
+// A round face's highlight on a real OpenGL: it is drawn over the face, at the face's own depth,
+// and is seen. Looked at square on, the hovered side is lighter and bluer than it is unhovered.
+TEST(ViewportGraphicsTest, ARoundFacesHighlightIsSeenOverIt) {
     if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
         GTEST_SKIP() << "no OpenGL on the offscreen platform: set QT_QPA_PLATFORM to run it";
     }
@@ -268,10 +264,8 @@ TEST(ViewportGraphicsTest, AnExactPartsFacetHighlightIsSeenOverItsRoundSide) {
     openCoarseCylinder(w, dir, side);
     if (HasFatalFailure()) return;
     auto& viewport = *w.findChild<hz::ui::ViewportWidget*>();
-    // Square on the facet between the corners at 0 and 60 degrees: its middle, at 30 degrees, lies
-    // r cos 30 from the axis, the round side drawn in front of it at r.
     const double at = hz::math::kPi / 6.0;
-    const Vec3 middle(8.66 * std::cos(at), 8.66 * std::sin(at), 10.0);
+    const Vec3 middle(10.0 * std::cos(at), 10.0 * std::sin(at), 10.0);
     viewport.camera().lookAt(Vec3(60 * std::cos(at), 60 * std::sin(at), 10.0), middle,
                              Vec3(0, 0, 1));
     const QImage plain = viewport.grabFramebuffer();
@@ -285,10 +279,10 @@ TEST(ViewportGraphicsTest, AnExactPartsFacetHighlightIsSeenOverItsRoundSide) {
     EXPECT_TRUE(highlighted(before, after)) << colours(before, after);
 }
 
-// Ruling 39: what stands in front of the face hides its highlight there, however near it stands. A
-// thin box 0.3 to 1 in front of the round side, across the middle of the facet facing +y: seen
-// from +y, the box is drawn as it is, unhovered or hovered; the facet beside it is highlighted.
-TEST(ViewportGraphicsTest, AnExactPartsFacetHighlightIsHiddenBehindWhatStandsInFront) {
+// What stands in front of the face hides its highlight there, however near it stands. A thin box
+// 0.3 to 1 in front of the round side, across the line where it faces +y: seen from +y, the box is
+// drawn as it is, unhovered or hovered; the side beside it is highlighted.
+TEST(ViewportGraphicsTest, ARoundFacesHighlightIsHiddenBehindWhatStandsInFront) {
     if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
         GTEST_SKIP() << "no OpenGL on the offscreen platform: set QT_QPA_PLATFORM to run it";
     }
@@ -299,8 +293,7 @@ TEST(ViewportGraphicsTest, AnExactPartsFacetHighlightIsHiddenBehindWhatStandsInF
     openCoarseCylinder(w, dir, side, std::pair{Vec3(3.0, 0.7, 3.0), Vec3(-1.5, 10.3, 8.5)});
     if (HasFatalFailure()) return;
     auto& viewport = *w.findChild<hz::ui::ViewportWidget*>();
-    // The facet between the corners at 60 and 120 degrees: in the plane y = r cos 30.
-    const Vec3 middle(0.0, 8.66, 10.0);
+    const Vec3 middle(0.0, 10.0, 10.0);
     viewport.camera().lookAt(Vec3(0.0, 60.0, 10.0), middle, Vec3(0, 0, 1));
     const QImage plain = viewport.grabFramebuffer();
     if (!viewport.isValid() || !viewport.graphicsProblem().isEmpty()) {
@@ -312,17 +305,15 @@ TEST(ViewportGraphicsTest, AnExactPartsFacetHighlightIsHiddenBehindWhatStandsInF
     const QColor onTheBoxHovered = colourAt(hovered, viewport, middle);
     EXPECT_EQ(onTheBox, onTheBoxHovered)
         << "the box in front: " << colours(onTheBox, onTheBoxHovered);
-    const Vec3 beside(-3.5, 8.66, 15.0);
+    const Vec3 beside(-3.5, std::sqrt(100.0 - 3.5 * 3.5), 15.0);
     const QColor before = colourAt(plain, viewport, beside);
     const QColor after = colourAt(hovered, viewport, beside);
-    EXPECT_TRUE(highlighted(before, after)) << "the facet beside it: " << colours(before, after);
+    EXPECT_TRUE(highlighted(before, after)) << "the side beside it: " << colours(before, after);
 }
 
-// Ruling 39: a facet seen almost edge on is highlighted wherever the round side over it is seen,
-// however far in front of it the side stands along the line of sight. Seen from 110 degrees round
-// the axis, the facet between the corners at 0 and 60 degrees, at a third of its way, lies some 5
-// behind the round side along the line of sight, and is highlighted.
-TEST(ViewportGraphicsTest, AnExactPartsFacetHighlightIsSeenAtAGrazingAngle) {
+// A round face is highlighted as far round as it is seen: at 75 degrees from where it faces the
+// eye.
+TEST(ViewportGraphicsTest, ARoundFacesHighlightIsSeenAtAGrazingAngle) {
     if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
         GTEST_SKIP() << "no OpenGL on the offscreen platform: set QT_QPA_PLATFORM to run it";
     }
@@ -342,10 +333,9 @@ TEST(ViewportGraphicsTest, AnExactPartsFacetHighlightIsSeenAtAGrazingAngle) {
     }
     viewport.setModelHover(hz::ui::ViewportWidget::ModelPick{0, side, false});
     const QImage hovered = viewport.grabFramebuffer();
-    const Vec3 a(10.0, 0.0, 10.0);
-    const Vec3 b(5.0, 8.66, 10.0);
-    const Vec3 onTheFacet = a + (b - a) * 0.35;
-    const QColor before = colourAt(plain, viewport, onTheFacet);
-    const QColor after = colourAt(hovered, viewport, onTheFacet);
+    const double at = 35.0 * hz::math::kPi / 180.0;
+    const Vec3 far(10.0 * std::cos(at), 10.0 * std::sin(at), 10.0);
+    const QColor before = colourAt(plain, viewport, far);
+    const QColor after = colourAt(hovered, viewport, far);
     EXPECT_TRUE(highlighted(before, after)) << colours(before, after);
 }

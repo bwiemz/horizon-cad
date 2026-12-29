@@ -296,6 +296,15 @@ ViewPlane::ViewPlane(const ViewProjection& view)
     std::tie(right, up) = DrawingProjection::axes(view);
 }
 
+ViewPlane ViewPlane::ofSketch(const draft::SketchPlane& sketch) {
+    ViewPlane plane;
+    plane.origin = sketch.origin();
+    plane.right = sketch.xAxis();
+    plane.up = sketch.yAxis();
+    plane.toViewer = sketch.normal();
+    return plane;
+}
+
 double FlatPiece::timeAt(double s) const {
     if (s <= lo) return from;
     if (s >= hi) return to;

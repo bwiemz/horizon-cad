@@ -236,6 +236,21 @@ print(doc.feature_count(), doc.solid_face_count())
     EXPECT_EQ(res.output, "2 6\n");
 }
 
+// A round side is one face, however finely it is drawn.
+TEST(ScriptEngineTest, ACylinderHasThreeFaces) {
+    hz::doc::Document doc;
+    doc.setType(hz::doc::DocumentType::Part);
+    ScriptContext ctx(doc);
+    ScriptEngine engine;
+    auto res = engine.run(
+        "doc.add_cylinder(2.0, 5.0)\n"
+        "doc.rebuild()\n"
+        "print(doc.solid_face_count())\n",
+        &ctx);
+    ASSERT_TRUE(res.ok) << res.error;
+    EXPECT_EQ(res.output, "3\n");
+}
+
 TEST(ScriptEngineTest, ScriptExportsDrawingDxf) {
     hz::doc::Document doc;
     doc.setType(hz::doc::DocumentType::Part);

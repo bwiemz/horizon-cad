@@ -13,8 +13,11 @@
 #include "horizon/document/ModelCommands.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/document/UndoStack.h"
+#include "horizon/math/BoundingBox.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
+#include "horizon/modeling/PartPicks.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::ai {
@@ -28,7 +31,7 @@ void registerCadTools(ToolRegistry& registry, doc::Document& document, CadToolHo
     detail::registerAdvancedTools(registry, context);
     detail::registerDrawingTool(registry, context->hooks.makeDrawing, [&document] {
         return detail::DrawingSource{"part", document.filePath(), document.isDirty(),
-                                     document.solid() == nullptr};
+                                     document.exactOrFacetedSolid() == nullptr};
     });
 }
 
@@ -304,7 +307,7 @@ std::string faceNameOf(const CadContext& context, const std::string& given) {
         {"top", {0, 0, 1}},  {"bottom", {0, 0, -1}}, {"front", {0, -1, 0}},
         {"back", {0, 1, 0}}, {"right", {1, 0, 0}},   {"left", {-1, 0, 0}}};
     const auto side = sides.find(word);
-    const topo::Solid* solid = context.document.solid();
+    const topo::Solid* solid = context.document.exactOrFacetedSolid();
     if (side == sides.end() || solid == nullptr) return model::wholeFaceName(given);
     const double outward = model::outwardSign(*solid);
     std::string best;
@@ -325,27 +328,37 @@ std::string faceNameOf(const CadContext& context, const std::string& given) {
     return best;
 }
 
+const char* shapeName(model::MateFrameKind kind) {
+    switch (kind) {
+        case model::MateFrameKind::Planar:
+            return "plane";
+        case model::MateFrameKind::Cylindrical:
+            return "cylinder";
+        case model::MateFrameKind::Line:
+            return "line";
+        case model::MateFrameKind::Point:
+            return "point";
+        case model::MateFrameKind::Circle:
+            return "circle";
+        case model::MateFrameKind::Spherical:
+            return "sphere";
+        case model::MateFrameKind::Conical:
+            return "cone";
+    }
+    return "other";
+}
+
 json solidSummary(const doc::Document& document) {
-    const topo::Solid* solid = document.solid();
-    if (solid == nullptr) return nullptr;
-    math::Vec3 lo(std::numeric_limits<double>::max(), std::numeric_limits<double>::max(),
-                  std::numeric_limits<double>::max());
-    math::Vec3 hi = lo * -1.0;
-    bool any = false;
-    for (const auto& vertex : solid->vertices()) {
-        if (!vertex.alive) continue;
-        any = true;
-        lo = {std::min(lo.x, vertex.point.x), std::min(lo.y, vertex.point.y),
-              std::min(lo.z, vertex.point.z)};
-        hi = {std::max(hi.x, vertex.point.x), std::max(hi.y, vertex.point.y),
-              std::max(hi.z, vertex.point.z)};
-    }
-    json out = {{"shells", solid->shellCount()}, {"faces", solid->faceCount()}};
-    if (any) {
-        out["bounding_box"] = {{"min", toJson(lo)}, {"max", toJson(hi)}, {"size", toJson(hi - lo)}};
-    }
     // As the part is measured: on its exact counterpart, where it has one.
-    const auto mass = model::MassPropertiesCalculator::compute(*document.exactOrFacetedSolid());
+    const topo::Solid* solid = document.exactOrFacetedSolid();
+    if (solid == nullptr) return nullptr;
+    json out = {{"shells", solid->shellCount()}, {"faces", model::facePicks(*solid).size()}};
+    if (const math::BoundingBox box = model::exact::boundsOf(*solid); box.isValid()) {
+        out["bounding_box"] = {{"min", toJson(box.min())},
+                               {"max", toJson(box.max())},
+                               {"size", toJson(box.max() - box.min())}};
+    }
+    const auto mass = model::MassPropertiesCalculator::compute(*solid);
     if (mass.valid) {
         out["volume_mm3"] = round6(mass.volume);
     } else {

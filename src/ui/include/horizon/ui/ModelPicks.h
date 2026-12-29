@@ -8,6 +8,7 @@
 
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/MateGeometry.h"
 #include "horizon/topology/TopologyID.h"
 #include "horizon/ui/ViewportWidget.h"
 
@@ -35,12 +36,12 @@ struct PickList {
     std::vector<std::pair<QString, QString>> items;
 };
 
-/// The part's edges, listed by their end points: a curve in chords once, as
-/// the curve (Stable names), and the seams between the facets of a curved
-/// face, which are no edge of the part, not at all.
+/// The part's edges (model::edgePicks), listed by what they are: a straight
+/// one by its ends, a circle or an arc by its radius.
 PickList edgesOf(const topo::Solid& solid);
 
-/// The part's faces, listed by which way they face and where their middle is.
+/// The part's faces (model::facePicks), listed by what they are and where: a
+/// flat one by the way it faces, a round one by its radius.
 PickList facesOf(const topo::Solid& solid);
 
 /// Check, in a list of @p picks, the part's own edges (@p edges) or faces
@@ -79,8 +80,13 @@ std::vector<FlatFace> flatFacesOf(const topo::Solid& solid);
 int clickedFlatFace(const std::vector<FlatFace>& faces,
                     const std::vector<ViewportWidget::ModelPick>& picks, int otherwise);
 
-/// The way the first face or edge clicked on the part points: the face's
-/// outward normal, or the edge from its first end to its second.
+/// The axis of the first face or edge clicked on the part that has one: a flat
+/// face's outward normal, through its middle; a round face's axis, or a round
+/// edge's; a straight edge, from its first end to its second.
+std::optional<model::MateFrame> clickedAxis(const topo::Solid& solid,
+                                            const std::vector<ViewportWidget::ModelPick>& picks);
+
+/// The way that axis points.
 std::optional<math::Vec3> clickedDirection(const topo::Solid& solid,
                                            const std::vector<ViewportWidget::ModelPick>& picks);
 

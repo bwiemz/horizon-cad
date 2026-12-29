@@ -867,10 +867,50 @@ TEST_F(CadToolsTest, ListEdgesIsCappedAndCurvesAreOne) {
     const json edges = json::parse(round.run("list_edges", json::object()).content);
     // Two circular rims, each one edge, whatever the facets.
     EXPECT_EQ(edges["total"], 2);
-    EXPECT_EQ(edges["edges"][0]["kind"], "curve");
-    EXPECT_NEAR(edges["edges"][0]["length"].get<double>(), 2 * kPi * 5, 0.2);
+    for (const json& rim : edges["edges"]) {
+        EXPECT_EQ(rim["kind"], "curve");
+        EXPECT_EQ(rim["shape"], "circle") << rim.dump();
+        EXPECT_EQ(rim["radius"], 5.0);
+        EXPECT_NEAR(rim["length"].get<double>(), 2 * kPi * 5, 1e-6);
+        EXPECT_FALSE(rim.contains("pieces")) << "one edge of the part, however it is drawn";
+    }
     const json faces = json::parse(round.run("list_faces", json::object()).content);
     EXPECT_EQ(faces["total"], 3);  // top, bottom, one curved side
+    int sides = 0;
+    for (const json& face : faces["faces"]) {
+        if (face["kind"] != "curved") continue;
+        ++sides;
+        EXPECT_EQ(face["shape"], "cylinder") << face.dump();
+        EXPECT_EQ(face["radius"], 5.0);
+        EXPECT_NEAR(std::abs(face["axis"][2].get<double>()), 1.0, 1e-9);
+        EXPECT_NEAR(face["area_mm2"].get<double>(), 2 * kPi * 5 * 10, 1e-5);
+    }
+    EXPECT_EQ(sides, 1);
+}
+
+// The wall of a hole is a cylinder with the hole's own axis, and its rim is as far from another
+// point as the circle is: neither is what its facets were.
+TEST_F(CadToolsTest, AHoleIsMeasuredByItsAxis) {
+    box(60, 40, 5);
+    ok("add_hole",
+       {{"face", "Top"}, {"position", {8, 9, 5}}, {"diameter", 6}, {"through_all", true}});
+    const json faces = ok("list_faces");
+    json wall;
+    for (const json& face : faces["faces"]) {
+        if (face["kind"] == "curved") wall = face;
+    }
+    ASSERT_FALSE(wall.is_null()) << faces.dump();
+    EXPECT_EQ(wall["radius"], 3.0);
+    EXPECT_EQ(wall["axis_point"][0], 8.0);
+    EXPECT_EQ(wall["axis_point"][1], 9.0);
+    EXPECT_NEAR(wall["area_mm2"].get<double>(), 2 * kPi * 3 * 5, 1e-5);
+    // Of the top's edges the rim is the nearest to its middle, at its radius.
+    const json near = ok("list_edges", {{"near_point", {8, 9, 5}}, {"max", 1}})["edges"];
+    ASSERT_EQ(near.size(), 1u);
+    EXPECT_EQ(near[0]["radius"], 3.0);
+    const json tops = ok("list_faces", {{"facing", {0, 0, 1}}});
+    ASSERT_FALSE(tops["faces"].empty());
+    EXPECT_NEAR(tops["faces"][0]["area_mm2"].get<double>(), 60 * 40 - kPi * 9, 1e-5);
 }
 
 TEST_F(CadToolsTest, NearPointSortsEdges) {

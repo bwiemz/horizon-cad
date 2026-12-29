@@ -473,4 +473,55 @@ geo::NurbsCurve fromZeroToOne(const geo::NurbsCurve& curve) {
     return {curve.controlPoints(), curve.weights(), std::move(knots), curve.degree()};
 }
 
+geo::NurbsCurve otherWay(const geo::NurbsCurve& curve) {
+    const double both = curve.tMin() + curve.tMax();
+    std::vector<Vec3> points(curve.controlPoints().rbegin(), curve.controlPoints().rend());
+    std::vector<double> weights(curve.weights().rbegin(), curve.weights().rend());
+    std::vector<double> knots(curve.knots().rbegin(), curve.knots().rend());
+    for (double& knot : knots) knot = both - knot;
+    return {std::move(points), std::move(weights), std::move(knots), curve.degree()};
+}
+
+geo::NurbsCurve endToEnd(const std::vector<geo::NurbsCurve>& parts) {
+    int degree = 1;
+    for (const geo::NurbsCurve& part : parts) degree = std::max(degree, part.degree());
+    const auto order = static_cast<std::ptrdiff_t>(degree) + 1;
+    std::vector<Vec3> points;
+    std::vector<double> weights;
+    std::vector<double> knots;
+    Vec3 speed;  // at the end of the last part
+    for (geo::NurbsCurve part : parts) {
+        while (part.degree() < degree) part = part.elevateDegree();
+        const Vec3 starts = part.derivative(part.tMin());
+        const Vec3 ends = part.derivative(part.tMax());
+        if (points.empty()) {
+            points = part.controlPoints();
+            weights = part.weights();
+            knots = part.knots();
+            speed = ends;
+            continue;
+        }
+        // One that sets off the way the last one went is run through as fast.
+        double stretch = 1.0;
+        const double was = speed.length();
+        const double now = starts.length();
+        if (was > 0.0 && now > 0.0 && speed.dot(starts) > (1.0 - 1e-12) * was * now) {
+            stretch = now / was;
+        }
+        const double weight = weights.back() / part.weights().front();
+        const double from = knots.back();
+        knots.pop_back();
+        for (auto knot = part.knots().begin() + order; knot != part.knots().end(); ++knot) {
+            knots.push_back(from + (*knot - part.tMin()) * stretch);
+        }
+        points.insert(points.end(), part.controlPoints().begin() + 1, part.controlPoints().end());
+        weights.reserve(points.size());
+        for (std::size_t i = 1; i < part.weights().size(); ++i) {
+            weights.push_back(part.weights()[i] * weight);
+        }
+        speed = ends / stretch;
+    }
+    return {std::move(points), std::move(weights), std::move(knots), degree};
+}
+
 }  // namespace hz::model::exact

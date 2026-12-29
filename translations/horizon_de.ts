@@ -3703,6 +3703,46 @@ um Ihr Teil aufzubauen.</translation>
         <translation>&amp;Neue Zeichnung</translation>
     </message>
     <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a circle of radius %1 around %2</source>
+        <translation type="unfinished">ein Kreis mit Radius %1 um %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>an arc of radius %1, %2 – %3</source>
+        <translation type="unfinished">ein Bogen mit Radius %1, %2 – %3</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>%1 edges of two faces, from %2</source>
+        <translation type="unfinished">%1 Kanten zwischen zwei Flächen, ab %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a curve, %1 – %2</source>
+        <translation type="unfinished">eine Kurve, %1 – %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a cylinder of radius %1, at %2</source>
+        <translation type="unfinished">ein Zylinder mit Radius %1, bei %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a sphere of radius %1, at %2</source>
+        <translation type="unfinished">eine Kugel mit Radius %1, bei %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a cone, at %1</source>
+        <translation type="unfinished">ein Kegel, bei %1</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a curved face, at %1</source>
+        <translation type="unfinished">eine gekrümmte Fläche, bei %1</translation>
+    </message>
+    <message>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+44"/>
         <source>a curve of %1 pieces, from %2</source>
         <translation type="unfinished">eine Kurve aus %1 Teilstücken, ab %2</translation>

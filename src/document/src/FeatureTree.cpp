@@ -2095,9 +2095,13 @@ bool projectAgain(Sketch& sketch, const BuildContext& part, std::string* reason)
     }
     for (const auto& entity : projected) {
         const std::string& edge = entity->sourceEdge();
+        // One drawn as a polyline stays one: what is made of it is made of its sides.
+        const auto as = dynamic_cast<const draft::DraftPolyline*>(entity.get()) != nullptr
+                            ? model::ProjectedAs::Polyline
+                            : model::ProjectedAs::Curve;
         std::string why = "is not there: there is no part before it";
         auto again = !part.solids().empty()
-                         ? model::projectEdge(part.solidsWith(edge), edge, sketch.plane(), &why)
+                         ? model::projectEdge(part.solidsWith(edge), edge, sketch.plane(), &why, as)
                          : nullptr;
         if (!again) {
             if (entity->construction()) continue;  // a guide only: it stays

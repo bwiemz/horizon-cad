@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <numbers>
@@ -11,6 +12,9 @@
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/geometry/Frame.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
+#include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/modeling/AssemblySolver.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/ExactBoolean.h"
@@ -329,4 +333,205 @@ TEST(MateGeometryTest, MatesOnFlatFacesKeepThePartsOutsideEachOther) {
     ASSERT_EQ(result.status, AssemblySolveStatus::Success) << result.message;
     const MateFrame top = faceFrame(*box, "box/top").transformed(result.transforms.at(2));
     EXPECT_NEAR(top.direction.z, 1.0, 1e-6) << "upright";
+}
+
+// ---------------------------------------------------------------------------
+// An exact part: its faces and edges are what they are, each of them whole
+// ---------------------------------------------------------------------------
+
+namespace {
+
+namespace exact = hz::model::exact;
+
+/// A frame that lies along none of the axes.
+hz::geo::Frame leaning() {
+    return hz::geo::Frame::fromAxis(Vec3(3, -4, 5), Vec3(1, 2, 2).normalized(),
+                                    Vec3(2, 1, -2).normalized());
+}
+
+/// How far @p p is from the line through @p on along @p way, a unit vector.
+double offLine(const Vec3& p, const Vec3& on, const Vec3& way) {
+    return (p - on).cross(way).length();
+}
+
+/// The name of the edge of @p solid that is a circle of radius @p r; empty where there is none.
+std::string rimOf(const hz::topo::Solid& solid, double r) {
+    for (const auto& e : solid.edges()) {
+        const auto* circle = dynamic_cast<const hz::geo::CircleCurve*>(e.exactCurve.get());
+        if (circle != nullptr && std::abs(circle->radius() - r) < 1e-12) {
+            return wholeEdgeName(e.topoId.tag());
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
+TEST(MateGeometryTest, AnExactRoundFaceIsItsOwnAxisAndRadius) {
+    const hz::geo::Frame at = leaning();
+    const auto cylinder = exact::makeCylinder(at, 2.5, 12.0);
+    ASSERT_NE(cylinder, nullptr);
+    const MateFrame side = faceFrame(*cylinder, "cylinder/side");
+    EXPECT_EQ(side.kind, MateFrameKind::Cylindrical);
+    EXPECT_NEAR(side.radius, 2.5, 1e-12);
+    EXPECT_NEAR(side.direction.dot(at.z), 1.0, 1e-12) << "the way the cylinder's own axis points";
+    EXPECT_NEAR(offLine(side.origin, at.origin, at.z), 0.0, 1e-12);
+
+    const auto ball = exact::makeSphere(at, 4.0);
+    ASSERT_NE(ball, nullptr);
+    const MateFrame round = faceFrame(*ball, "sphere/band");
+    EXPECT_EQ(round.kind, MateFrameKind::Spherical);
+    EXPECT_NEAR((round.origin - at.origin).length(), 0.0, 1e-12);
+    EXPECT_NEAR(round.radius, 4.0, 1e-12);
+
+    // 4 at the bottom and 2 at the top, 6 high; and the other way round. The apex is 12 along the
+    // axis, or 12 below the top, and the cone opens away from it.
+    for (const bool isWideAbove : {false, true}) {
+        const auto cone =
+            isWideAbove ? exact::makeCone(at, 2.0, 4.0, 6.0) : exact::makeCone(at, 4.0, 2.0, 6.0);
+        ASSERT_NE(cone, nullptr);
+        const MateFrame taper = faceFrame(*cone, "cone/side");
+        EXPECT_EQ(taper.kind, MateFrameKind::Conical);
+        const Vec3 apex = at.origin + at.z * (isWideAbove ? -6.0 : 12.0);
+        EXPECT_NEAR((taper.origin - apex).length(), 0.0, 1e-11);
+        EXPECT_NEAR(taper.direction.dot(at.z), isWideAbove ? 1.0 : -1.0, 1e-12) << "into the cone";
+        EXPECT_NEAR(taper.angle, std::atan2(2.0, 6.0), 1e-12);
+    }
+
+    // A ring is none of these.
+    const auto ring = exact::makeTorus(at, 10.0, 2.0);
+    ASSERT_NE(ring, nullptr);
+    EXPECT_FALSE(MateGeometry::frameForFace(ring->faces().front()).has_value());
+}
+
+TEST(MateGeometryTest, AHolesWallIsItsAxisAndTheFaceItIsInFacesOut) {
+    const auto plate = exact::makePlateWithHole({0, 0, 0}, {40, 30, 8}, {12, 9}, 3.0);
+    ASSERT_NE(plate, nullptr);
+    const MateFrame wall = faceFrame(*plate, "hole/wall");
+    EXPECT_EQ(wall.kind, MateFrameKind::Cylindrical);
+    EXPECT_NEAR(wall.radius, 3.0, 1e-12);
+    EXPECT_NEAR(offLine(wall.origin, {12, 9, 0}, Vec3::UnitZ), 0.0, 1e-12);
+    int flat = 0;
+    for (const auto& face : plate->faces()) {
+        const auto frame = MateGeometry::frameForFace(face);
+        if (!frame || frame->kind != MateFrameKind::Planar) continue;
+        ++flat;
+        // Out of the plate, from a point on the face.
+        const Vec3 in = Vec3(20, 15, 4) - frame->origin;
+        EXPECT_LT(in.dot(frame->direction), -1.0) << face.topoId.tag();
+        const double off = std::min({std::abs(frame->origin.x), std::abs(frame->origin.x - 40.0),
+                                     std::abs(frame->origin.y), std::abs(frame->origin.y - 30.0),
+                                     std::abs(frame->origin.z), std::abs(frame->origin.z - 8.0)});
+        EXPECT_NEAR(off, 0.0, 1e-12) << face.topoId.tag();
+    }
+    EXPECT_EQ(flat, 6);
+}
+
+// An imported part may hold a cylinder as a B-spline, and one that is swept freely is no cylinder.
+TEST(MateGeometryTest, AFittedFaceIsWhatItsShapeIs) {
+    const auto cylinder = exact::makeCylinder(leaning(), 2.5, 12.0);
+    ASSERT_NE(cylinder, nullptr);
+    hz::topo::Face* side = nullptr;
+    for (auto& face : cylinder->faces()) {
+        if (face.topoId.tag() == "cylinder/side") side = &face;
+    }
+    ASSERT_NE(side, nullptr);
+    const Vec3 axis = leaning().z;
+    side->exactSurface = std::make_shared<hz::geo::NurbsSurface>(
+        hz::geo::NurbsSurface::makeCylinder(leaning().origin, axis, 2.5, 12.0));
+    const auto held = MateGeometry::frameForFace(*side);
+    if (!held) FAIL() << "no frame for a cylinder held as a B-spline";
+    EXPECT_EQ(held->kind, MateFrameKind::Cylindrical);
+    EXPECT_NEAR(held->radius, 2.5, 1e-9);
+    EXPECT_NEAR(std::abs(held->direction.dot(axis)), 1.0, 1e-9);
+    EXPECT_NEAR(offLine(held->origin, leaning().origin, axis), 0.0, 1e-6);
+
+    const hz::geo::NurbsCurve bend({Vec3(0, 0, 0), Vec3(4, 6, 0), Vec3(9, -5, 0), Vec3(12, 2, 0)},
+                                   {1, 1, 1, 1}, {0, 0, 0, 0, 1, 1, 1, 1}, 3);
+    side->exactSurface = std::make_shared<hz::geo::NurbsSurface>(
+        hz::geo::NurbsSurface::makeExtrusion(bend, Vec3(0, 0, 5)));
+    EXPECT_FALSE(MateGeometry::frameForFace(*side).has_value());
+    // A flat one is a plane.
+    side->exactSurface = std::make_shared<hz::geo::NurbsSurface>(
+        hz::geo::NurbsSurface::makePlane(leaning().origin, leaning().x, leaning().y, 5.0, 5.0));
+    const auto flat = MateGeometry::frameForFace(*side);
+    if (!flat) FAIL() << "no frame for a plane held as a B-spline";
+    EXPECT_EQ(flat->kind, MateFrameKind::Planar);
+    EXPECT_NEAR(std::abs(flat->direction.dot(axis)), 1.0, 1e-9);
+}
+
+TEST(MateGeometryTest, AnExactEdgeIsItsOwnLineOrCircle) {
+    const hz::geo::Frame at = leaning();
+    const auto cylinder = exact::makeCylinder(at, 2.5, 12.0);
+    ASSERT_NE(cylinder, nullptr);
+    nameEdgesLogically(*cylinder);
+    // One edge all the way round, with one corner.
+    const auto rim = MateGeometry::frameForEdge(*cylinder, rimOf(*cylinder, 2.5));
+    if (!rim) FAIL() << "no circle";
+    EXPECT_EQ(rim->kind, MateFrameKind::Circle);
+    EXPECT_NEAR(rim->radius, 2.5, 1e-12);
+    EXPECT_NEAR(offLine(rim->origin, at.origin, at.z), 0.0, 1e-12);
+    EXPECT_NEAR(std::abs(rim->direction.dot(at.z)), 1.0, 1e-12);
+
+    const auto box = exact::makeBox(at, 10, 20, 30);
+    ASSERT_NE(box, nullptr);
+    nameEdgesLogically(*box);
+    int lines = 0;
+    for (const auto& e : box->edges()) {
+        const auto line = MateGeometry::frameForEdge(*box, wholeEdgeName(e.topoId.tag()));
+        if (!line) {
+            ADD_FAILURE() << "no line for " << e.topoId.tag();
+            continue;
+        }
+        EXPECT_EQ(line->kind, MateFrameKind::Line);
+        for (const Vec3& end : {e.halfEdge->origin->point, e.halfEdge->next->origin->point}) {
+            EXPECT_NEAR(offLine(end, line->origin, line->direction), 0.0, 1e-11);
+        }
+        ++lines;
+    }
+    EXPECT_EQ(lines, 12);
+
+    // A bore through a slanting face ends in an ellipse, which is neither.
+    auto drill = exact::makeCylinder(
+        hz::geo::Frame::fromAxis(Vec3(0, 0, -20), Vec3::UnitZ, Vec3::UnitX), 3.0, 40.0);
+    scopeToFeature(*drill, "drill");
+    nameEdgesLogically(*drill);
+    auto slab = exact::makeBox(
+        hz::geo::Frame::fromAxis(Vec3(-20, -20, 0), Vec3(1, 0, 3).normalized(), Vec3(3, 0, -1)), 40,
+        40, 5);
+    scopeToFeature(*slab, "slab");
+    nameEdgesLogically(*slab);
+    const auto bored = exact::combine(*slab, *drill, BooleanType::Subtract);
+    ASSERT_EQ(bored.bodies.size(), 1U) << bored.reason;
+    int ovals = 0;
+    for (const auto& e : bored.bodies[0]->edges()) {
+        if (dynamic_cast<const hz::geo::EllipseCurve*>(e.exactCurve.get()) == nullptr) continue;
+        ++ovals;
+        EXPECT_FALSE(MateGeometry::frameForEdge(*bored.bodies[0], wholeEdgeName(e.topoId.tag()))
+                         .has_value());
+    }
+    EXPECT_GE(ovals, 2);
+}
+
+// A flat cut along a pin meets its round side in two lines that go by one name: a mate on it has no
+// one line to be on. Four points are on a circle, which it was taken for.
+TEST(MateGeometryTest, TwoLinesOfOneNameAreNoLine) {
+    auto pin = exact::makeCylinder(hz::geo::Frame{}, 5.0, 10.0);
+    scopeToFeature(*pin, "pin");
+    nameEdgesLogically(*pin);
+    auto saw = exact::makeBlock({3, -20, -1}, {20, 20, 11});
+    scopeToFeature(*saw, "saw");
+    nameEdgesLogically(*saw);
+    const auto cut = exact::combine(*pin, *saw, BooleanType::Subtract);
+    ASSERT_EQ(cut.bodies.size(), 1U) << cut.reason;
+    int sides = 0;
+    for (const auto& e : cut.bodies[0]->edges()) {
+        const Vec3 a = e.halfEdge->origin->point, b = e.halfEdge->next->origin->point;
+        if (std::abs((b - a).z) < 9.0 || std::abs(a.x - 3.0) > 1e-9) continue;
+        ++sides;
+        EXPECT_FALSE(
+            MateGeometry::frameForEdge(*cut.bodies[0], wholeEdgeName(e.topoId.tag())).has_value())
+            << e.topoId.tag();
+    }
+    EXPECT_EQ(sides, 2);
 }

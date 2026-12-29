@@ -5,7 +5,10 @@
 #include <cmath>
 #include <vector>
 
+#include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
+#include "horizon/math/ModelTolerance.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Naming.h"
@@ -26,15 +29,15 @@ const topo::Face* MateGeometry::findFace(const topo::Solid& solid, const topo::T
     return model::findFace(solid, id.tag());
 }
 
-std::optional<MateFrame> MateGeometry::frameForFace(const topo::Face& face) {
-    // Prefer the ideal surface the face approximates over its carrier.
-    // Curved primitives are faceted, so a lateral facet's carrier is a plane
-    // and would yield a planar mate frame; the analytic surface is what lets
-    // one pick on that facet still resolve the cylinder it belongs to.
-    const auto* carrier = face.analyticSurface ? face.analyticSurface.get() : face.surface.get();
-    if (carrier == nullptr) return std::nullopt;
-    const auto& surface = *carrier;
+namespace {
 
+/// Points of a surface, each with its normal, a unit vector.
+struct Samples {
+    std::vector<Vec3> points;
+    std::vector<Vec3> normals;
+};
+
+Samples samplesOf(const geo::NurbsSurface& surface) {
     const double u0 = surface.uMin(), u1 = surface.uMax();
     const double v0 = surface.vMin(), v1 = surface.vMax();
 
@@ -60,16 +63,88 @@ std::optional<MateFrame> MateGeometry::frameForFace(const topo::Face& face) {
     double extent = 0.0;
     for (const Vec3& p : sampled) extent = std::max(extent, (p - sampled.front()).length());
     const double coincident = 1e-9 * std::max(extent, 1.0);
-    std::vector<Vec3> points;
-    std::vector<Vec3> normals;
+    Samples samples;
     for (size_t i = 0; i < sampled.size(); ++i) {
         const bool collapsed = std::any_of(sampled.begin(), sampled.end(), [&](const Vec3& q) {
             return &q != &sampled[i] && (q - sampled[i]).length() <= coincident;
         });
         if (collapsed) continue;
-        points.push_back(sampled[i]);
-        normals.push_back(sampledNormals[i]);
+        samples.points.push_back(sampled[i]);
+        samples.normals.push_back(sampledNormals[i]);
     }
+    return samples;
+}
+
+/// The point of the line through @p on along @p way, a unit vector, that is nearest to the part's
+/// origin.
+Vec3 nearestOn(const Vec3& on, const Vec3& way) {
+    return on - way * on.dot(way);
+}
+
+/// The frame of the cone @p face is on: from its apex, along its axis into the part of it that
+/// @p face is.
+MateFrame frameOf(const geo::Cone& cone, const topo::Face& face) {
+    MateFrame frame;
+    frame.kind = MateFrameKind::Conical;
+    const double slope = std::tan(cone.halfAngle());
+    frame.direction = cone.frame().z.normalized();
+    frame.origin = cone.frame().origin - frame.direction * (cone.radius() / slope);
+    frame.angle = std::abs(cone.halfAngle());
+    // By the corner that is farthest along: one may be the apex.
+    double along = 0.0;
+    for (const auto* v : topo::faceVertices(&face)) {
+        const double at = (v->point - frame.origin).dot(frame.direction);
+        if (std::abs(at) > std::abs(along)) along = at;
+    }
+    if (along < 0.0) frame.direction = frame.direction * -1.0;
+    return frame;
+}
+
+}  // namespace
+
+std::optional<MateFrame> MateGeometry::exactFrame(const topo::Face& face) {
+    MateFrame frame;
+    if (const auto plane = planeOf(face, 1.0)) {
+        frame.kind = MateFrameKind::Planar;
+        frame.origin = plane->origin;
+        frame.direction = plane->normal;
+        return frame;
+    }
+    const geo::Surface* surface = face.exactSurface.get();
+    if (const auto* cylinder = dynamic_cast<const geo::Cylinder*>(surface)) {
+        frame.kind = MateFrameKind::Cylindrical;
+        frame.direction = cylinder->frame().z.normalized();
+        frame.origin = nearestOn(cylinder->frame().origin, frame.direction);
+        frame.radius = cylinder->radius();
+        return frame;
+    }
+    if (const auto* cone = dynamic_cast<const geo::Cone*>(surface)) return frameOf(*cone, face);
+    if (const auto* sphere = dynamic_cast<const geo::Sphere*>(surface)) {
+        frame.kind = MateFrameKind::Spherical;
+        frame.origin = sphere->frame().origin;
+        frame.direction = Vec3::UnitZ;
+        frame.radius = sphere->radius();
+        return frame;
+    }
+    // One of a part read from a file may be round and held as a B-spline.
+    if (const auto* spline = dynamic_cast<const geo::NurbsSurface*>(surface)) {
+        const Samples samples = samplesOf(*spline);
+        if (samples.normals.size() >= 4) return roundFrame(samples.points, samples.normals);
+    }
+    return std::nullopt;
+}
+
+std::optional<MateFrame> MateGeometry::frameForFace(const topo::Face& face) {
+    if (face.exactSurface) return exactFrame(face);
+    // Prefer the ideal surface the face approximates over its carrier.
+    // Curved primitives are faceted, so a lateral facet's carrier is a plane
+    // and would yield a planar mate frame; the analytic surface is what lets
+    // one pick on that facet still resolve the cylinder it belongs to.
+    const auto* carrier = face.analyticSurface ? face.analyticSurface.get() : face.surface.get();
+    if (carrier == nullptr) return std::nullopt;
+    const auto& surface = *carrier;
+    const Samples samples = samplesOf(surface);
+    const std::vector<Vec3>& normals = samples.normals;
     if (normals.size() < 4) return std::nullopt;
 
     // Planar test: all normals agree.
@@ -104,11 +179,16 @@ std::optional<MateFrame> MateGeometry::frameForFace(const topo::Face& face) {
             for (const auto* v : verts) sum = sum + v->point;
             frame.origin = sum * (1.0 / static_cast<double>(verts.size()));
         } else {
-            frame.origin = surface.evaluate(0.5 * (u0 + u1), 0.5 * (v0 + v1));
+            frame.origin = surface.evaluate(0.5 * (surface.uMin() + surface.uMax()),
+                                            0.5 * (surface.vMin() + surface.vMax()));
         }
         return frame;
     }
+    return roundFrame(samples.points, normals);
+}
 
+std::optional<MateFrame> MateGeometry::roundFrame(const std::vector<Vec3>& points,
+                                                  const std::vector<Vec3>& normals) {
     const auto count = static_cast<Eigen::Index>(points.size());
     double scale = 0.0;
     for (const Vec3& p : points) scale = std::max(scale, (p - points.front()).length());
@@ -236,13 +316,52 @@ std::optional<MateFrame> MateGeometry::conicalFrame(const std::vector<Vec3>& poi
     return frame;
 }
 
+namespace {
+
+/// The frame that all of @p edges, exact ones, lie on, a line or a circle; nullopt where they are
+/// not on one, as the two lines in which a plane cuts a cylinder's side.
+std::optional<MateFrame> frameOnAll(const std::vector<const topo::Edge*>& edges) {
+    std::vector<Vec3> ends;
+    double size = 0.0;
+    for (const topo::Edge* e : edges) {
+        for (const double t : {e->curveStart, 0.5 * (e->curveStart + e->curveEnd), e->curveEnd}) {
+            ends.push_back(e->exactCurve->evaluate(t));
+            size = std::max(size, (ends.back() - ends.front()).length());
+        }
+    }
+    const double near = 10.0 * math::ModelTolerance::forExtent(size).linear;
+    MateFrame frame;
+    const geo::Curve3* first = edges.front()->exactCurve.get();
+    if (const auto* circle = dynamic_cast<const geo::CircleCurve*>(first)) {
+        frame.kind = MateFrameKind::Circle;
+        frame.origin = circle->frame().origin;
+        frame.direction = circle->frame().z.normalized();
+        frame.radius = circle->radius();
+    } else {
+        frame.kind = MateFrameKind::Line;
+        frame.origin = ends.front();
+        frame.direction = first->derivatives(edges.front()->curveStart).d1.normalized();
+    }
+    const bool isOne = std::all_of(ends.begin(), ends.end(), [&](const Vec3& p) {
+        const Vec3 d = p - frame.origin;
+        const double along = d.dot(frame.direction);
+        const double off = (d - frame.direction * along).length();
+        return frame.kind == MateFrameKind::Line
+                   ? off <= near
+                   : std::abs(along) <= near && std::abs(off - frame.radius) <= near;
+    });
+    if (!isOne) return std::nullopt;
+    return frame;
+}
+
+}  // namespace
+
 std::optional<MateFrame> MateGeometry::frameForEdge(const topo::Solid& solid,
                                                     const std::string& edge) {
-    // Its chords' ends: every point of it the part keeps. Where no edge goes by the name, those of
-    // the face flush with one that did.
-    std::vector<Vec3> points;
+    // Its pieces. Where no edge goes by the name, those of the face flush with one that did.
+    std::vector<const topo::Edge*> edges;
     for (const bool flush : {false, true}) {
-        if (!points.empty()) break;
+        if (!edges.empty()) break;
         for (const auto& e : solid.edges()) {
             const topo::HalfEdge* he = e.halfEdge;
             if (!e.topoId.isValid() || he == nullptr || he->origin == nullptr ||
@@ -250,11 +369,37 @@ std::optional<MateFrame> MateGeometry::frameForEdge(const topo::Solid& solid,
                 continue;
             }
             if (flush ? !isFlushEdge(e, edge) : wholeEdgeName(e.topoId.tag()) != edge) continue;
-            points.push_back(he->origin->point);
-            points.push_back(he->next->origin->point);
+            edges.push_back(&e);
         }
     }
-    if (points.size() < 2) return std::nullopt;
+    return frameForEdges(edges);
+}
+
+std::optional<MateFrame> MateGeometry::frameForEdges(const std::vector<const topo::Edge*>& edges) {
+    if (edges.empty()) return std::nullopt;
+    const auto allAre = [&edges](const auto& is) {
+        return std::all_of(edges.begin(), edges.end(), [&is](const topo::Edge* e) {
+            return e->exactCurve != nullptr && is(e->exactCurve->kind());
+        });
+    };
+    if (allAre([](geo::CurveKind kind) { return kind == geo::CurveKind::Line; }) ||
+        allAre([](geo::CurveKind kind) { return kind == geo::CurveKind::Circle; })) {
+        return frameOnAll(edges);
+    }
+    // Every point of it that the part keeps, its chords' ends; and those along a curve that may
+    // be round or straight and is held as a B-spline.
+    std::vector<Vec3> points;
+    for (const topo::Edge* e : edges) {
+        points.push_back(e->halfEdge->origin->point);
+        if (e->exactCurve) {
+            constexpr int kParts = 8;
+            for (int k = 1; k < kParts; ++k) {
+                points.push_back(e->exactCurve->evaluate(
+                    e->curveStart + (e->curveEnd - e->curveStart) * k / kParts));
+            }
+        }
+        points.push_back(e->halfEdge->next->origin->point);
+    }
     Vec3 far = points.front();
     for (const Vec3& p : points) {
         if ((p - points.front()).length() > (far - points.front()).length()) far = p;

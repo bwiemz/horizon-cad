@@ -248,15 +248,6 @@ private:
     std::vector<Pairs> m_between;
 };
 
-/// @p curve the other way round, its parameter from 0 to 1.
-geo::NurbsCurve turnedRound(const geo::NurbsCurve& curve) {
-    std::vector<Vec3> points(curve.controlPoints().rbegin(), curve.controlPoints().rend());
-    std::vector<double> weights(curve.weights().rbegin(), curve.weights().rend());
-    std::vector<double> knots(curve.knots().rbegin(), curve.knots().rend());
-    for (double& knot : knots) knot = 1.0 - knot;
-    return {std::move(points), std::move(weights), std::move(knots), curve.degree()};
-}
-
 /// @p curve, a B-spline of an outline on @p plane, from the part @p from of it to the part @p to as
 /// the outline goes, which is past 1 on a whole one's second time round. Its parameter goes from 0
 /// to 1.
@@ -272,7 +263,7 @@ std::shared_ptr<const geo::NurbsCurve> splineOn(const draft::SketchPlane& plane,
         }
     }
     geo::NurbsCurve part = fromZeroToOne(roundOf(*curve.spline, lo, hi));
-    if (!curve.forward) part = turnedRound(part);
+    if (!curve.forward) part = otherWay(part);
     std::vector<Vec3> points;
     points.reserve(part.controlPoints().size());
     for (const Vec3& p : part.controlPoints()) points.push_back(plane.localToWorld({p.x, p.y}));

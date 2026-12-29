@@ -793,13 +793,10 @@ TEST(ExactDisplay, StlExportReusesTheKeptMesh) {
     EXPECT_TRUE(QFileInfo::exists(dir.filePath(QStringLiteral("faceted.3mf"))));
 }
 
-// Owner amendment A1 (Task 10): on an exact part, a chosen or hovered face is highlighted from its
-// faceted copy (Document::solid()), every face of it whose logical name is the pick's, not from
-// the exact mesh drawn, so a coarse part shows the facets a command on the face acts on. A
-// cylinder primitive cut in 6 round its axis: its side is drawn round, and highlighted as the
-// faceted copy's 6 flat facets, two triangles each, every corner one of theirs, filled where the
-// round side drawn is seen (its mask, a stencil: Ruling 39), as they lie inside it.
-TEST(ExactDisplay, AFaceHighlightIsDrawnFromTheFacetedCopy) {
+// A chosen or hovered face of an exact part is highlighted as it is drawn: the triangles that the
+// exact mesh has of it. A cylinder primitive cut in 6 round its axis: its side is one face, drawn
+// and highlighted round, whatever its feature's segments say.
+TEST(ExactDisplay, ARoundFaceIsHighlightedAsItIsDrawn) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     Document coarse;
@@ -833,56 +830,12 @@ TEST(ExactDisplay, AFaceHighlightIsDrawnFromTheFacetedCopy) {
     }
     EXPECT_GT(drawn, 12u) << "the side drawn round, in more triangles than its facets'";
 
-    // The faceted copy's side: 6 facets, and their corners.
-    std::set<std::string> facets;
-    std::vector<Vec3> corners;
-    for (const auto& face : part.solid()->faces()) {
-        if (!face.alive || hz::model::logicalFace(face.topoId.tag()) != side) continue;
-        facets.insert(face.topoId.tag());
-        const hz::topo::HalfEdge* he = face.outerLoop->halfEdge;
-        do {
-            corners.push_back(he->origin->point);
-            he = he->next;
-        } while (he != face.outerLoop->halfEdge);
-    }
-    ASSERT_EQ(facets.size(), 6u);
-
     auto* view = w.findChild<hz::ui::ViewportWidget*>();
     ASSERT_NE(view, nullptr);
     const auto highlight = view->faceHighlight({0, side, false});
-    EXPECT_EQ(distinct(highlight.faces), facets);
-    ASSERT_EQ(highlight.triangles.size(), 6u * 2u * 9u) << "two triangles a facet";
+    EXPECT_EQ(distinct(highlight.faces), std::set<std::string>{side});
+    ASSERT_EQ(highlight.triangles.size(), drawn * 9u);
     for (std::size_t i = 0; i + 2 < highlight.triangles.size(); i += 3) {
-        const Vec3 p(highlight.triangles[i], highlight.triangles[i + 1],
-                     highlight.triangles[i + 2]);
-        const bool atAFacetsCorner =
-            std::any_of(corners.begin(), corners.end(),
-                        [&p](const Vec3& c) { return (c - p).length() < 1e-4; });
-        EXPECT_TRUE(atAFacetsCorner) << "(" << p.x << ", " << p.y << ", " << p.z << ")";
+        EXPECT_NEAR(std::hypot(highlight.triangles[i], highlight.triangles[i + 1]), kRadius, 1e-4);
     }
-    // Filled where the side drawn is seen (Ruling 39): its mask is the round side as drawn, the
-    // exact mesh's triangles of it, every corner on the cylinder.
-    ASSERT_EQ(highlight.mask.size(), drawn * 9u);
-    for (std::size_t i = 0; i + 2 < highlight.mask.size(); i += 3) {
-        EXPECT_NEAR(std::hypot(highlight.mask[i], highlight.mask[i + 1]), kRadius, 1e-4);
-    }
-}
-
-// The final review's A M6: a pick on an exact part whose faceted copy has no face of the pick's
-// logical name gives a mask (the face as drawn) and no facets to fill. Through the stencil it was
-// drawn as nothing: the mask set the stencil, and no facet filled it. It is drawn as its mask, the
-// face round, as where there is no stencil. With facets, they are filled through the stencil
-// (Ruling 39); with no mask (not an exact part), the triangles are filled as they are.
-TEST(ExactDisplay, AFaceWithNoFacetsOfItsNameIsHighlightedAsItIsDrawn) {
-    using Way = hz::ui::ViewportWidget::HighlightWay;
-    hz::ui::ViewportWidget::FaceHighlight face;
-    face.mask = {0, 0, 0, 1, 0, 0, 0, 1, 0};
-    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, true), Way::Mask) << "no facets";
-    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, false), Way::Mask);
-    face.triangles = {0, 0, 0, 1, 0, 0, 0, 1, 0};
-    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, true), Way::Stencil);
-    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, false), Way::Mask);
-    face.mask.clear();
-    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, true), Way::Triangles);
-    EXPECT_EQ(hz::ui::ViewportWidget::highlightWay(face, false), Way::Triangles);
 }

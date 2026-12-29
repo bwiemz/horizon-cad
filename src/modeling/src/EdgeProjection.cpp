@@ -7,14 +7,18 @@
 #include <utility>
 #include <vector>
 
+#include "SketchSplines.h"
+#include "exactview/Flat.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftPolyline.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
+#include "horizon/modeling/DraftedCurve.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Naming.h"
 
@@ -117,14 +121,15 @@ double angleAbout(const Vec2& centre, const Vec2& p) {
 
 /// One piece of an exact edge.
 struct Arc {
-    const geo::Curve3* curve = nullptr;
+    std::shared_ptr<const geo::Curve3> curve;
     double from = 0.0;
     double to = 0.0;
     std::string tag;
 };
 
-/// The parameters @p arc is drawn through, both ends among them, by its curve alone: a circle or
-/// an ellipse at 32 to a turn, a line at its ends, anything else wherever it has turned as far.
+/// The parameters @p arc is drawn through as a polyline, both ends among them, by its curve alone:
+/// a circle or an ellipse at 32 to a turn, a line at its ends, anything else wherever it has turned
+/// as far.
 std::vector<double> stepsOf(const Arc& arc) {
     constexpr int kPerTurn = 32;
     std::vector<double> steps{arc.from};
@@ -161,27 +166,88 @@ std::vector<double> stepsOf(const Arc& arc) {
     return steps;
 }
 
-/// The circle all of @p arcs run round, where they do and it lies parallel to @p plane; null where
-/// not.
-const geo::CircleCurve* circleOf(const std::vector<Arc>& arcs, const draft::SketchPlane& plane) {
-    const geo::CircleCurve* circle = nullptr;
+/// The polyline of @p arcs, end to end, on @p plane.
+std::shared_ptr<draft::DraftEntity> polylineOf(const std::vector<Arc>& arcs, bool closed,
+                                               const draft::SketchPlane& plane) {
+    std::vector<Vec2> points;
     for (const Arc& arc : arcs) {
-        const auto* other = dynamic_cast<const geo::CircleCurve*>(arc.curve);
-        if (other == nullptr) return nullptr;
-        if (circle == nullptr) circle = other;
-        const double flat = 1e-9 * std::max(1.0, circle->radius());
-        if (std::abs(other->radius() - circle->radius()) > flat ||
-            (other->frame().origin - circle->frame().origin).length() > flat ||
-            other->frame().z.cross(plane.normal()).length() * circle->radius() > flat) {
-            return nullptr;
-        }
+        std::vector<double> steps = stepsOf(arc);
+        if (!points.empty()) steps.erase(steps.begin());  // where the last one ended
+        for (const double t : steps) points.push_back(plane.worldToLocal(arc.curve->evaluate(t)));
     }
-    return circle;
+    if (closed) points.pop_back();  // a closed polyline joins its last point to its first
+    return std::make_shared<draft::DraftPolyline>(points, closed);
+}
+
+/// A stretch of a curve on the sketch's plane, from one parameter to another, which is less where
+/// the edge goes the other way.
+struct Seen {
+    std::shared_ptr<const geo::Curve3> curve;
+    double from = 0.0;
+    double to = 0.0;
+};
+
+/// A circle or an ellipse, by its centre and its two axes; none for another curve.
+struct Oval {
+    Vec3 centre;
+    Vec3 along;  ///< of its longer axis, unit
+    double major = 0.0;
+    double minor = 0.0;
+    bool isOne = false;
+};
+
+Oval ovalOf(const geo::Curve3& curve) {
+    if (const auto* circle = dynamic_cast<const geo::CircleCurve*>(&curve)) {
+        return {circle->frame().origin, circle->frame().x, circle->radius(), circle->radius(),
+                true};
+    }
+    if (const auto* ellipse = dynamic_cast<const geo::EllipseCurve*>(&curve)) {
+        return {ellipse->frame().origin, ellipse->frame().x, ellipse->majorRadius(),
+                ellipse->minorRadius(), true};
+    }
+    return {};
+}
+
+/// Whether all of @p stretches run along one circle or one ellipse, to within @p tolerance.
+bool isOneOval(const std::vector<Seen>& stretches, double tolerance) {
+    const Oval first = ovalOf(*stretches.front().curve);
+    return first.isOne && std::all_of(stretches.begin(), stretches.end(), [&](const Seen& stretch) {
+               const Oval other = ovalOf(*stretch.curve);
+               return other.isOne && (other.centre - first.centre).length() <= tolerance &&
+                      std::abs(other.major - first.major) <= tolerance &&
+                      std::abs(other.minor - first.minor) <= tolerance &&
+                      other.along.cross(first.along).length() * (first.major - first.minor) <=
+                          tolerance;
+           });
+}
+
+/// @p stretches, end to end, as what draws them exactly: a circle, an ellipse or a part of one
+/// where they are all on it, else a spline.
+std::shared_ptr<draft::DraftEntity> curveAlong(const std::vector<Seen>& stretches, bool closed,
+                                               double tolerance) {
+    if (isOneOval(stretches, tolerance)) {
+        const Seen& first = stretches.front();
+        double turned = 0.0;
+        for (const Seen& stretch : stretches) turned += std::abs(stretch.to - stretch.from);
+        if (closed) turned = math::kTwoPi;
+        const double start = first.to > first.from ? first.from : first.from - turned;
+        return draftedCurve(*first.curve, start, start + turned);
+    }
+    std::vector<geo::NurbsCurve> parts;
+    parts.reserve(stretches.size());
+    for (const Seen& stretch : stretches) {
+        const auto part = stretch.curve->toNurbs(std::min(stretch.from, stretch.to),
+                                                 std::max(stretch.from, stretch.to));
+        if (!part) return nullptr;
+        parts.push_back(stretch.from < stretch.to ? *part : exact::otherWay(*part));
+    }
+    const geo::NurbsCurve all = exact::endToEnd(parts);
+    return draftedCurve(all, all.tMin(), all.tMax());
 }
 
 /// projectEdge() of an edge held as @p arcs of its exact curves.
 std::shared_ptr<draft::DraftEntity> projectExact(std::vector<Arc> arcs,
-                                                 const draft::SketchPlane& plane,
+                                                 const draft::SketchPlane& plane, ProjectedAs as,
                                                  std::string* why) {
     // By their names, so that a closed one begins where it did whatever order they are kept in.
     std::stable_sort(arcs.begin(), arcs.end(), [](const Arc& a, const Arc& b) {
@@ -197,8 +263,9 @@ std::shared_ptr<draft::DraftEntity> projectExact(std::vector<Arc> arcs,
         }
     }
     const double size = box.isValid() ? (box.max() - box.min()).length() : 0.0;
+    const double tolerance = math::ModelTolerance::forExtent(size).linear;
     // Exact edges meet within the model's tolerance, not to the last digit as chords do.
-    const auto order = chain(ends, 10.0 * math::ModelTolerance::forExtent(size).linear);
+    const auto order = chain(ends, 10.0 * tolerance);
     if (!order) return nothing(why, "is in pieces");
     std::vector<Arc> walked;
     walked.reserve(arcs.size());
@@ -208,55 +275,45 @@ std::shared_ptr<draft::DraftEntity> projectExact(std::vector<Arc> arcs,
     }
     const Vec3 start = walked.front().curve->evaluate(walked.front().from);
     const Vec3 end = walked.back().curve->evaluate(walked.back().to);
-    const bool closed = size > 0.0 && (end - start).length() <= 1e-6 * size;
+    const bool closed = size > 0.0 && (end - start).length() <= 10.0 * tolerance;
 
-    if (const geo::CircleCurve* circle = circleOf(walked, plane)) {
-        const Vec2 centre = plane.worldToLocal(circle->frame().origin);
-        if (closed) return std::make_shared<draft::DraftCircle>(centre, circle->radius());
-        // An arc runs counterclockwise from its start.
-        const bool facing = (circle->frame().z.dot(plane.normal()) > 0.0) ==
-                            (walked.front().to > walked.front().from);
-        const double a = angleAbout(centre, plane.worldToLocal(start));
-        const double b = angleAbout(centre, plane.worldToLocal(end));
-        return std::make_shared<draft::DraftArc>(centre, circle->radius(), facing ? a : b,
-                                                 facing ? b : a);
-    }
-
-    std::vector<Vec2> points;
+    // Each as the plane shows it, and the places where what is seen as a line turns back.
+    const exact::ViewPlane view = exact::ViewPlane::ofSketch(plane);
+    std::vector<Seen> stretches;
+    std::vector<Vec2> turns;
+    bool isStraight = true;
     for (const Arc& arc : walked) {
-        std::vector<double> steps = stepsOf(arc);
-        if (!points.empty()) steps.erase(steps.begin());  // where the last one ended
-        for (const double t : steps) points.push_back(plane.worldToLocal(arc.curve->evaluate(t)));
-    }
-    double extent = 0.0;
-    for (const Vec2& p : points) extent = std::max(extent, (p - points.front()).length());
-    if (extent <= 1e-9 * std::max(1.0, size)) return nothing(why, "is seen end on");
-    const double flat = 1e-9 * std::max(1.0, extent);
-    if (const auto line = asLine(points, flat)) {
-        // A round edge seen edge on reaches furthest between the points it is drawn through.
-        const auto* seen = static_cast<const draft::DraftLine*>(line.get());
-        const Vec3 along = plane.localToWorld(seen->end()) - plane.localToWorld(seen->start());
-        for (const Arc& arc : walked) {
-            double turned = 0.0;
-            if (const auto* round = dynamic_cast<const geo::CircleCurve*>(arc.curve)) {
-                turned = std::atan2(round->frame().y.dot(along), round->frame().x.dot(along));
-            } else if (const auto* oval = dynamic_cast<const geo::EllipseCurve*>(arc.curve)) {
-                turned = std::atan2(oval->minorRadius() * oval->frame().y.dot(along),
-                                    oval->majorRadius() * oval->frame().x.dot(along));
-            } else {
-                continue;
+        std::vector<exact::FlatPiece> pieces = exact::flattened(
+            arc.curve, std::min(arc.from, arc.to), std::max(arc.from, arc.to), view, tolerance);
+        const bool isForward = arc.from < arc.to;
+        if (!isForward) std::reverse(pieces.begin(), pieces.end());
+        for (const exact::FlatPiece& piece : pieces) {
+            const double from = isForward ? piece.lo : piece.hi;
+            const double to = isForward ? piece.hi : piece.lo;
+            const bool isLine = piece.curve->kind() == geo::CurveKind::Line;
+            isStraight = isStraight && isLine;
+            if (isLine) {
+                for (const double t : {from, to}) {
+                    const Vec3 at = piece.curve->evaluate(t);
+                    turns.emplace_back(at.x, at.y);
+                }
             }
-            const double lo = std::min(arc.from, arc.to);
-            const double hi = std::max(arc.from, arc.to);
-            for (double t = turned + math::kPi * std::ceil((lo - turned) / math::kPi); t < hi;
-                 t += math::kPi) {
-                points.push_back(plane.worldToLocal(arc.curve->evaluate(t)));
+            if (!stretches.empty() && stretches.back().curve == piece.curve) {
+                stretches.back().to = to;
+            } else {
+                stretches.push_back({piece.curve, from, to});
             }
         }
-        return asLine(points, flat);
     }
-    if (closed) points.pop_back();  // a closed polyline joins its last point to its first
-    return std::make_shared<draft::DraftPolyline>(points, closed);
+    if (stretches.empty()) return nothing(why, "is seen end on");
+    if (isStraight) {
+        if (auto line = asLine(turns, tolerance)) return line;
+    }
+    auto drawn = curveAlong(stretches, closed, tolerance);
+    const bool isRound = dynamic_cast<const draft::DraftCircle*>(drawn.get()) != nullptr ||
+                         dynamic_cast<const draft::DraftArc*>(drawn.get()) != nullptr;
+    if (drawn && (as == ProjectedAs::Curve || isRound)) return drawn;
+    return polylineOf(walked, closed, plane);
 }
 
 }  // namespace
@@ -266,13 +323,15 @@ std::string wholeEdgeName(const std::string& tag) {
 }
 
 std::shared_ptr<draft::DraftEntity> projectEdge(const topo::Solid& solid, const std::string& edge,
-                                                const draft::SketchPlane& plane, std::string* why) {
-    return projectEdge(std::vector<const topo::Solid*>{&solid}, edge, plane, why);
+                                                const draft::SketchPlane& plane, std::string* why,
+                                                ProjectedAs as) {
+    return projectEdge(std::vector<const topo::Solid*>{&solid}, edge, plane, why, as);
 }
 
 std::shared_ptr<draft::DraftEntity> projectEdge(const std::vector<const topo::Solid*>& solids,
                                                 const std::string& edge,
-                                                const draft::SketchPlane& plane, std::string* why) {
+                                                const draft::SketchPlane& plane, std::string* why,
+                                                ProjectedAs as) {
     // The edge that goes by the name; or its pieces, and those of a face flush with one that was
     // beside it.
     std::vector<const topo::Edge*> found;
@@ -301,9 +360,9 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const std::vector<const topo::So
         std::vector<Arc> arcs;
         arcs.reserve(found.size());
         for (const topo::Edge* e : found) {
-            arcs.push_back({e->exactCurve.get(), e->curveStart, e->curveEnd, e->topoId.tag()});
+            arcs.push_back({e->exactCurve, e->curveStart, e->curveEnd, e->topoId.tag()});
         }
-        return projectExact(std::move(arcs), plane, why);
+        return projectExact(std::move(arcs), plane, as, why);
     }
 
     // The chords, by their two ends.

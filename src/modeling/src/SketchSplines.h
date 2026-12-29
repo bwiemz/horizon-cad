@@ -53,4 +53,12 @@ geo::NurbsCurve roundOf(const geo::NurbsCurve& curve, double from, double to);
 /// @p curve with its parameter from 0 to 1.
 geo::NurbsCurve fromZeroToOne(const geo::NurbsCurve& curve);
 
+/// @p curve from its end to its start, its parameter over the same range.
+geo::NurbsCurve otherWay(const geo::NurbsCurve& curve);
+
+/// @p parts, each clamped, as one curve: of the highest degree of them, with a knot of that
+/// multiplicity where one follows another, which starts where the one before it ended, however
+/// near that it did. Where two go on the same way, as fast too.
+geo::NurbsCurve endToEnd(const std::vector<geo::NurbsCurve>& parts);
+
 }  // namespace hz::model::exact

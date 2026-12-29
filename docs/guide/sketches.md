@@ -24,7 +24,9 @@ While editing:
 
 - **Model ▸ Project Edges...** draws edges of the part onto the sketch, as
   construction geometry or as part of the profile. They follow the part and
-  are drawn in violet.
+  are drawn in violet. A round edge seen aslant is an ellipse, and any other
+  curve a spline. In a sketch made before that was so, it stays a chain of
+  lines: delete it and project the edge again to have the curve.
 - **Model ▸ Construction** makes the selected geometry construction geometry
   (dashed, and not part of the profile), or back.
 
@@ -36,7 +38,7 @@ solved to keep them. Choose one from the **Constrain** tab or the
 
 | Constraint | Click |
 |---|---|
-| Coincident | two points (line ends, centres, arc ends, polyline vertices) |
+| Coincident | two points (line ends, centres, arc ends, polyline vertices, a projected curve's ends) |
 | Horizontal, Vertical | two points |
 | Perpendicular, Parallel | two lines |
 | Tangent | a line and a circle or arc, or two circles or arcs |

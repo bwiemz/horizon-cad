@@ -97,6 +97,7 @@ double outwardSign(const topo::Solid& solid) {
 }
 
 std::optional<FacePlane> planeOf(const topo::Face& face, double outward) {
+    if (face.exactSurface) return planeOfExact(face);
     if (!face.outerLoop || !face.outerLoop->halfEdge) return std::nullopt;
     // Not flat, though its corners are in one plane: a facet of a curved
     // face (its ideal, a cylinder's side, curved), or a face on a curved
@@ -186,14 +187,11 @@ std::optional<FacePlane> planeOfFace(const std::vector<const topo::Solid*>& soli
     std::optional<FacePlane> plane;
     double size = 1.0;  // how far apart its pieces are, for the tolerance
     for (const auto& [face, solid] : pieces) {
-        std::optional<FacePlane> piece;
-        if (face->exactSurface) {
-            piece = planeOfExact(*face);
-        } else {
-            if (measured != solid) outward = outwardSign(*solid);
+        if (!face->exactSurface && measured != solid) {
+            outward = outwardSign(*solid);
             measured = solid;
-            piece = planeOf(*face, outward);
         }
+        const std::optional<FacePlane> piece = planeOf(*face, outward);
         if (!piece) {
             if (why != nullptr) *why = "is no longer flat";
             return std::nullopt;

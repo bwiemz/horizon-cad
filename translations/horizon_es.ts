@@ -3703,6 +3703,46 @@ empezar a construir su pieza.</translation>
         <translation>&amp;Nuevo dibujo</translation>
     </message>
     <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a circle of radius %1 around %2</source>
+        <translation type="unfinished">un círculo de radio %1 en torno a %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>an arc of radius %1, %2 – %3</source>
+        <translation type="unfinished">un arco de radio %1, %2 – %3</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>%1 edges of two faces, from %2</source>
+        <translation type="unfinished">%1 aristas entre dos caras, desde %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a curve, %1 – %2</source>
+        <translation type="unfinished">una curva, %1 – %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a cylinder of radius %1, at %2</source>
+        <translation type="unfinished">un cilindro de radio %1, en %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a sphere of radius %1, at %2</source>
+        <translation type="unfinished">una esfera de radio %1, en %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a cone, at %1</source>
+        <translation type="unfinished">un cono, en %1</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <source>a curved face, at %1</source>
+        <translation type="unfinished">una cara curva, en %1</translation>
+    </message>
+    <message>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+44"/>
         <source>a curve of %1 pieces, from %2</source>
         <translation type="unfinished">una curva de %1 tramos, desde %2</translation>

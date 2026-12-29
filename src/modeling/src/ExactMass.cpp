@@ -38,6 +38,7 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -2603,6 +2604,32 @@ VolumeSum sumOfVolumes(const std::vector<Counted>& solids) {
         sum.problem = "the solids could not be measured: an unknown fault";
     }
     return sum;
+}
+
+std::optional<double> exactArea(const topo::Face& face) {
+    const math::BoundingBox around = exact::boundsOf(face);
+    if (!around.isValid()) return std::nullopt;
+    const double size = (around.max() - around.min()).length();
+    if (!(size > 0.0) || !std::isfinite(size)) return std::nullopt;
+    const auto within = [&](const math::ModelTolerance& tolerance) -> std::optional<double> {
+        Pass pass;
+        pass.measures.origin = around.center();
+        Work work;
+        try {
+            if (!addFace(pass, face, size, tolerance, kRelativeAccuracy, work, nullptr)) {
+                return std::nullopt;
+            }
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        return pass.measures.area;
+    };
+    // Its loops close within the resolution of its solid, which is coarser than its own.
+    std::optional<double> area = within(math::ModelTolerance::forExtent(size));
+    if (!area && face.shell != nullptr && face.shell->solid != nullptr) {
+        area = within(topo::exactTolerance(*face.shell->solid));
+    }
+    return area;
 }
 
 ExactMeasure measureExact(const topo::Solid& solid, const Material* material,

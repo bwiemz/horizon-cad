@@ -65,7 +65,7 @@ const topo::Solid* ComponentInstance::Placed::facets() const {
 }
 
 const topo::Solid* ComponentInstance::ownSolid() const {
-    return resolvedPart ? resolvedPart->solid() : assemblySolid.get();
+    return resolvedPart ? resolvedPart->exactOrFacetedSolid() : assemblySolid.get();
 }
 
 const topo::Solid* ComponentInstance::solid() const {

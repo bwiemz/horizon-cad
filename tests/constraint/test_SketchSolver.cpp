@@ -17,7 +17,10 @@
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftDocument.h"
+#include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftLine.h"
+#include "horizon/drafting/DraftSpline.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/math/Vec2.h"
 
 using namespace hz;
@@ -216,6 +219,59 @@ TEST(SketchSolver, AProjectedEdgeIsHeldWhereThePartPutsIt) {
     EXPECT_EQ(dof.totalDOF, 2);
     EXPECT_EQ(dof.entityStatus.at(edge->id()), cstr::EntityDOFStatus::FullyConstrained);
     EXPECT_EQ(dof.entityStatus.at(line->id()), cstr::EntityDOFStatus::Free);
+}
+
+// So is one seen at a slant, an ellipse or a spline there: a line's end is tied to the ellipse's
+// middle, to an end of a part of one, and to an end of a spline. One that is drawn has nothing to
+// be tied to.
+TEST(SketchSolver, AProjectedCurveIsHeldByItsMiddleAndItsEnds) {
+    auto oval = std::make_shared<draft::DraftEllipse>(math::Vec2{1, 2}, 6.0, 3.0, 0.5);
+    auto part = std::make_shared<draft::DraftEllipse>(math::Vec2{1, 2}, 6.0, 3.0, 0.5);
+    part->setPart(0.25, 1.5);
+    auto wave = std::make_shared<draft::DraftSpline>(
+        std::vector<math::Vec2>{{0, 0}, {4, 3}, {8, -2}, {12, 1}, {15, 0}});
+    const auto along = wave->curve();
+    const math::Vec3 end = along->evaluate(along->tMax());
+    struct Tie {
+        std::shared_ptr<draft::DraftEntity> to;
+        int point;
+        math::Vec2 at;
+        int held;
+    };
+    const std::vector<Tie> ties{{oval, 0, {1, 2}, 2},
+                                {part, 1, part->pointAt(0.25), 6},
+                                {part, 2, part->pointAt(1.75), 6},
+                                {wave, 1, {end.x, end.y}, 4}};
+    for (const Tie& tie : ties) {
+        SCOPED_TRACE(tie.point);
+        const cstr::GeometryRef ref{tie.to->id(), cstr::FeatureType::Point, tie.point};
+        tie.to->setSourceEdge("");
+        EXPECT_FALSE(cstr::pointOf(ref, *tie.to).has_value()) << "a drawn one";
+        EXPECT_EQ(cstr::ParameterTable().registerEntity(*tie.to), -1);
+        tie.to->setSourceEdge("extrude_1/edge:cap_top|side:e2");
+        const auto place = cstr::pointOf(ref, *tie.to);
+        ASSERT_TRUE(place.has_value());
+        EXPECT_LT(place->distanceTo(tie.at), 1e-12);
+
+        draft::DraftDocument doc;
+        auto line = std::make_shared<draft::DraftLine>(math::Vec2{3, 4}, math::Vec2{6, 8});
+        doc.addEntity(tie.to);
+        doc.addEntity(line);
+        cstr::ConstraintSystem sys;
+        sys.addConstraint(std::make_shared<cstr::CoincidentConstraint>(
+            ref, cstr::GeometryRef{line->id(), cstr::FeatureType::Point, 0}));
+        auto params = cstr::ParameterTable::buildFromEntities(doc.entities(), sys);
+        EXPECT_EQ(params.fixedCount(), tie.held);
+        cstr::SketchSolver solver;
+        const auto result = solver.solve(params, sys);
+        ASSERT_TRUE(result.status == cstr::SolveStatus::Success ||
+                    result.status == cstr::SolveStatus::UnderConstrained)
+            << result.message;
+        params.applyToEntities(doc.entities());
+        EXPECT_LT(line->start().distanceTo(tie.at), 1e-6);
+        EXPECT_LT(cstr::pointOf(ref, *tie.to)->distanceTo(tie.at), 1e-12) << "where it was";
+        EXPECT_EQ(result.degreesOfFreedom, 2) << "the line's other end";
+    }
 }
 
 // An arc's ends are met by turning and sizing the arc, not only by moving its

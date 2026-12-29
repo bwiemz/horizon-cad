@@ -1,15 +1,35 @@
 #include "horizon/constraint/GeometryRef.h"
 
 #include <stdexcept>
+#include <string>
 
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftPolyline.h"
 #include "horizon/drafting/DraftRectangle.h"
+#include "horizon/drafting/DraftSpline.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
 
 namespace hz::cstr {
+
+std::vector<math::Vec2> projectedPoints(const draft::DraftEntity& entity) {
+    if (entity.sourceEdge().empty()) return {};
+    if (const auto* ellipse = dynamic_cast<const draft::DraftEllipse*>(&entity)) {
+        if (ellipse->isWhole()) return {ellipse->center()};
+        return {ellipse->center(), ellipse->startPoint(), ellipse->endPoint()};
+    }
+    if (const auto* spline = dynamic_cast<const draft::DraftSpline*>(&entity)) {
+        const auto curve = spline->curve();
+        if (!curve) return {};
+        const math::Vec3 start = curve->evaluate(curve->tMin());
+        const math::Vec3 end = curve->evaluate(curve->tMax());
+        return {{start.x, start.y}, {end.x, end.y}};
+    }
+    return {};
+}
 
 std::optional<math::Vec2> pointOf(const GeometryRef& ref, const draft::DraftEntity& entity) {
     if (auto* line = dynamic_cast<const draft::DraftLine*>(&entity)) {
@@ -28,6 +48,10 @@ std::optional<math::Vec2> pointOf(const GeometryRef& ref, const draft::DraftEnti
         auto& pts = poly->points();
         if (ref.featureIndex >= 0 && ref.featureIndex < static_cast<int>(pts.size()))
             return pts[ref.featureIndex];
+    } else {
+        const std::vector<math::Vec2> points = projectedPoints(entity);
+        if (ref.featureIndex >= 0 && ref.featureIndex < static_cast<int>(points.size()))
+            return points[ref.featureIndex];
     }
     return std::nullopt;
 }

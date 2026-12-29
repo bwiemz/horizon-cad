@@ -2,19 +2,26 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <numbers>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "ExactShapes.h"
+#include "SketchSplines.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftCircle.h"
+#include "horizon/drafting/DraftEllipse.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftPolyline.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
@@ -71,6 +78,76 @@ std::unique_ptr<hz::topo::Solid> disc() {
     return hz::model::Extrude::execute(profile, SketchPlane(), Vec3::UnitZ, 12.0, "extrude_8",
                                        hz::model::Extrude::kDefaultSegments, 0.0, nullptr,
                                        hz::model::NamingScheme::Stable);
+}
+
+/// How far @p entity, an ellipse or a spline, passes @p place at.
+double farFrom(const hz::draft::DraftEntity& entity, const Vec2& place) {
+    if (const auto* ellipse = dynamic_cast<const hz::draft::DraftEllipse*>(&entity)) {
+        return ellipse->distanceTo(place);
+    }
+    const auto* spline = dynamic_cast<const hz::draft::DraftSpline*>(&entity);
+    if (spline == nullptr) return 1e300;
+    const auto curve = spline->curve();
+    const Vec3 at(place.x, place.y, 0.0);
+    return (curve->evaluate(curve->closestPoint(at, 1e-12)) - at).length();
+}
+
+/// The ends of what @p entity, a part of an ellipse or a spline, draws.
+std::pair<Vec2, Vec2> endsOf(const hz::draft::DraftEntity& entity) {
+    if (const auto* ellipse = dynamic_cast<const hz::draft::DraftEllipse*>(&entity)) {
+        return {ellipse->startPoint(), ellipse->endPoint()};
+    }
+    const auto& points = dynamic_cast<const hz::draft::DraftSpline&>(entity).controlPoints();
+    return {points.front(), points.back()};
+}
+
+/// That @p entity draws @p edge on @p plane, all of it and no more: places along the edge are on
+/// it, and its ends are the edge's.
+void expectDraws(const hz::draft::DraftEntity& entity, const hz::topo::Edge& edge,
+                 const SketchPlane& plane, double within = 1e-9) {
+    const auto at = [&](double part) {
+        return plane.worldToLocal(
+            edge.exactCurve->evaluate(edge.curveStart + part * (edge.curveEnd - edge.curveStart)));
+    };
+    for (int k = 0; k <= 40; ++k) {
+        EXPECT_LT(farFrom(entity, at(k / 40.0)), within) << "at " << k << " fortieths of the edge";
+    }
+    const auto* whole = dynamic_cast<const hz::draft::DraftEllipse*>(&entity);
+    if (whole != nullptr && whole->isWhole()) return;
+    const auto [a, b] = endsOf(entity);
+    const double onward = std::max(a.distanceTo(at(0.0)), b.distanceTo(at(1.0)));
+    const double back = std::max(a.distanceTo(at(1.0)), b.distanceTo(at(0.0)));
+    EXPECT_LT(std::min(onward, back), within);
+}
+
+/// The first edge of @p solid that is of @p kind and passes @p test at its middle.
+template <typename Test>
+const hz::topo::Edge* edgeOf(const hz::topo::Solid& solid, hz::geo::CurveKind kind, Test test) {
+    for (const auto& edge : solid.edges()) {
+        if (!edge.alive || !edge.exactCurve || edge.exactCurve->kind() != kind) continue;
+        if (test(edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd)))) return &edge;
+    }
+    return nullptr;
+}
+
+/// Planes that show an edge at a slant: turned about an axis along which nothing lies, and one
+/// that looks the other way.
+std::vector<SketchPlane> slants() {
+    return {SketchPlane({0, 0, 0}, {0, 0.6, 0.8}, {1, 0, 0}),
+            SketchPlane({3, -2, 5}, Vec3(0.3, -0.4, 0.8).normalized(),
+                        Vec3(0.8, 0.6, 0.0).normalized()),
+            SketchPlane({3, -2, 5}, Vec3(0.5, 0.4, -0.7).normalized(),
+                        Vec3(0.4, -0.5, 0.0).normalized())};
+}
+
+/// @p profile extruded 10 up, exactly.
+std::unique_ptr<hz::topo::Solid> exactly(
+    const std::vector<std::shared_ptr<hz::draft::DraftEntity>>& profile) {
+    for (std::size_t k = 0; k < profile.size(); ++k) profile[k]->setId(k + 1);
+    std::string why;
+    auto made = hz::model::Extrude::exact(profile, SketchPlane(), Vec3::UnitZ, 10.0, "x", &why);
+    EXPECT_NE(made, nullptr) << why;
+    return made;
 }
 
 }  // namespace
@@ -162,9 +239,10 @@ TEST(EdgeProjectionTest, AnArcRunsCounterclockwiseFromItsStart) {
     EXPECT_NEAR(flipped->center().y + flipped->radius() * std::sin(middle), -5.0, 1e-9);
 }
 
-// The edges of exact bodies: a rim is its own circle, whatever its facets; seen at a slant a
-// polyline of 32 to the turn through points of it, as its facets' was; and one between faces
-// another took in, flush with it, is found by the name it had.
+// The edges of exact bodies: a rim is its own circle, whatever its facets; seen at a slant the
+// ellipse that it is there, or, for a sketch that had it so, a polyline of 32 to the turn through
+// points of it, as its facets' was; and one between faces another took in, flush with it, is found
+// by the name it had.
 TEST(EdgeProjectionTest, AnExactRimIsItsOwnCircle) {
     namespace exact = hz::model::exact;
     using hz::model::BooleanType;
@@ -200,8 +278,17 @@ TEST(EdgeProjectionTest, AnExactRimIsItsOwnCircle) {
     EXPECT_NEAR(drawn->radius(), 4.5, 1e-12);
 
     const SketchPlane slanted(Vec3(0, 0, 0), Vec3(0, 0.6, 0.8), Vec3(1, 0, 0));
-    const auto seen =
-        std::dynamic_pointer_cast<hz::draft::DraftPolyline>(projectEdge(part, rim, slanted, &why));
+    const auto oval =
+        std::dynamic_pointer_cast<hz::draft::DraftEllipse>(projectEdge(part, rim, slanted, &why));
+    ASSERT_NE(oval, nullptr) << why;
+    EXPECT_TRUE(oval->isWhole());
+    expectNear(oval->center(), slanted.worldToLocal({12, 9, 10}), "the rim's centre");
+    EXPECT_NEAR(oval->semiMajor(), 4.5, 1e-12);
+    EXPECT_NEAR(oval->semiMinor(), 4.5 * 0.8, 1e-12);
+    EXPECT_NEAR(std::sin(oval->rotation()), 0.0, 1e-12);
+
+    const auto seen = std::dynamic_pointer_cast<hz::draft::DraftPolyline>(
+        projectEdge(part, rim, slanted, &why, hz::model::ProjectedAs::Polyline));
     ASSERT_NE(seen, nullptr) << why;
     EXPECT_TRUE(seen->closed());
     EXPECT_EQ(seen->points().size(), 32U);
@@ -226,4 +313,201 @@ TEST(EdgeProjectionTest, AnExactRimIsItsOwnCircle) {
     ASSERT_NE(footDrawn, nullptr) << foot << ": " << why;
     expectNear(footDrawn->center(), {28, 15}, "the boss's foot");
     EXPECT_NEAR(footDrawn->radius(), 5.0, 1e-12);
+}
+
+// An arc seen at a slant is the part of an ellipse that it is there, whichever side it is seen
+// from, and as long as it.
+TEST(EdgeProjectionTest, AnArcAtASlantIsAPartOfAnEllipse) {
+    const auto d = exactly(
+        {std::make_shared<hz::draft::DraftArc>(Vec2(0, 0), 5.0, 0.4, 2.9),
+         std::make_shared<hz::draft::DraftLine>(Vec2(5.0 * std::cos(2.9), 5.0 * std::sin(2.9)),
+                                                Vec2(5.0 * std::cos(0.4), 5.0 * std::sin(0.4)))});
+    ASSERT_NE(d, nullptr);
+    const auto* arc = edgeOf(*d, hz::geo::CurveKind::Circle, [](const Vec3& p) { return p.z > 5; });
+    ASSERT_NE(arc, nullptr);
+    for (const SketchPlane& plane : slants()) {
+        const auto drawn = projectEdge(*d, arc->topoId.tag(), plane);
+        const auto* part = dynamic_cast<const hz::draft::DraftEllipse*>(drawn.get());
+        ASSERT_NE(part, nullptr);
+        EXPECT_NEAR(part->sweep(), 2.5, 1e-12);
+        expectDraws(*part, *arc, plane);
+    }
+}
+
+// The slanted end of a bar is an ellipse; along the bar it is seen as the bar's own circle, and
+// square to that as a line as long as it is.
+TEST(EdgeProjectionTest, ASlantedCutIsACircleSeenAlongTheBar) {
+    namespace exact = hz::model::exact;
+    using hz::boolean_cases::renamed;
+    const auto bar = renamed(
+        exact::makeCylinder(hz::geo::Frame::fromAxis({0, 0, 0}, Vec3::UnitZ, Vec3::UnitX), 6, 40),
+        "bar");
+    const auto block = renamed(
+        exact::makeBox(hz::geo::Frame::fromAxis({-20, -20, 20}, Vec3(0, -0.6, 0.8), Vec3::UnitX),
+                       60, 60, 60),
+        "saw");
+    const auto cut = exact::combine(*bar, *block, hz::model::BooleanType::Subtract);
+    ASSERT_EQ(cut.bodies.size(), 1U) << cut.reason;
+    const auto* rim =
+        edgeOf(*cut.bodies[0], hz::geo::CurveKind::Ellipse, [](auto) { return true; });
+    ASSERT_NE(rim, nullptr);
+    const std::string name = hz::model::wholeEdgeName(rim->topoId.tag());
+    const auto along = projectEdge(*cut.bodies[0], name, SketchPlane());
+    const auto* circle = dynamic_cast<const hz::draft::DraftCircle*>(along.get());
+    ASSERT_NE(circle, nullptr);
+    EXPECT_NEAR(circle->radius(), 6.0, 1e-9);
+    expectNear(circle->center(), {0, 0}, "the bar's axis");
+    // From the side the cut goes up along.
+    const auto beside =
+        projectEdge(*cut.bodies[0], name, SketchPlane(Vec3::Zero, Vec3::UnitX, Vec3(0, 1, 0)));
+    const auto* line = dynamic_cast<const hz::draft::DraftLine*>(beside.get());
+    ASSERT_NE(line, nullptr);
+    EXPECT_NEAR(line->start().distanceTo(line->end()), 12.0 / 0.8, 1e-9);
+    // From the front it is as wide as the bar and as high as the cut goes.
+    const auto front =
+        projectEdge(*cut.bodies[0], name, SketchPlane(Vec3::Zero, Vec3(0, -1, 0), Vec3::UnitX));
+    const auto* oval = dynamic_cast<const hz::draft::DraftEllipse*>(front.get());
+    ASSERT_NE(oval, nullptr);
+    EXPECT_NEAR(oval->semiMajor(), 6.0, 1e-9);
+    EXPECT_NEAR(oval->semiMinor(), 6.0 * 0.75, 1e-9);
+    expectDraws(*oval, *rim, SketchPlane(Vec3::Zero, Vec3(0, -1, 0), Vec3::UnitX));
+}
+
+// A spline's edge is that spline, and one between two crossing pipes the curve that they meet in.
+TEST(EdgeProjectionTest, AFreeCurveIsASpline) {
+    namespace exact = hz::model::exact;
+    using hz::boolean_cases::renamed;
+    const auto leaf =
+        exactly({hz::draft::DraftSpline::onKnots({{0, 0}, {4, 9}, {15, 11}, {22, 3}, {30, 0}},
+                                                 {1, 1, 1, 1, 1}, 3, {0, 0, 0, 0, 1, 2, 2, 2, 2}),
+                 std::make_shared<hz::draft::DraftLine>(Vec2(0, 0), Vec2(30, 0))});
+    if (leaf) {
+        const auto* edge =
+            edgeOf(*leaf, hz::geo::CurveKind::Nurbs, [](const Vec3& p) { return p.z > 5; });
+        ASSERT_NE(edge, nullptr);
+        std::vector<SketchPlane> planes = slants();
+        planes.emplace_back();
+        for (const SketchPlane& plane : planes) {
+            const auto drawn = projectEdge(*leaf, edge->topoId.tag(), plane);
+            ASSERT_NE(dynamic_cast<const hz::draft::DraftSpline*>(drawn.get()), nullptr);
+            expectDraws(*drawn, *edge, plane);
+        }
+        // Edge on it is as long as it reaches.
+        const auto side = projectEdge(*leaf, edge->topoId.tag(),
+                                      SketchPlane(Vec3::Zero, Vec3(0, -1, 0), Vec3::UnitX));
+        const auto* line = dynamic_cast<const hz::draft::DraftLine*>(side.get());
+        ASSERT_NE(line, nullptr);
+        EXPECT_NEAR(line->start().distanceTo(line->end()), 30.0, 1e-9);
+    }
+
+    const auto pipe = renamed(
+        exact::makeCylinder(hz::geo::Frame::fromAxis({0, 0, -20}, Vec3::UnitZ, Vec3::UnitX), 6, 40),
+        "pipe");
+    const auto branch = renamed(
+        exact::makeCylinder(hz::geo::Frame::fromAxis({0, 0, 0}, Vec3::UnitX, Vec3::UnitY), 4, 20),
+        "branch");
+    const auto both = exact::combine(*pipe, *branch, hz::model::BooleanType::Union);
+    ASSERT_EQ(both.bodies.size(), 1U) << both.reason;
+    const auto* saddle =
+        edgeOf(*both.bodies[0], hz::geo::CurveKind::Intersection, [](auto) { return true; });
+    ASSERT_NE(saddle, nullptr);
+    for (const SketchPlane& plane : slants()) {
+        const auto drawn =
+            projectEdge(*both.bodies[0], hz::model::wholeEdgeName(saddle->topoId.tag()), plane);
+        const auto* spline = dynamic_cast<const hz::draft::DraftSpline*>(drawn.get());
+        ASSERT_NE(spline, nullptr);
+        expectNear(spline->controlPoints().front(), spline->controlPoints().back(), "closed");
+        expectDraws(*spline, *saddle, plane);
+    }
+}
+
+// An edge in several pieces, as a Boolean may leave it: on one circle they are one part of it, and
+// along different curves one spline that turns where they do.
+TEST(EdgeProjectionTest, PiecesAreOneCurve) {
+    const auto d = exactly({std::make_shared<hz::draft::DraftArc>(Vec2(0, 0), 5.0, 0.0, 1.0),
+                            std::make_shared<hz::draft::DraftArc>(Vec2(0, 0), 5.0, 1.0, 2.5),
+                            std::make_shared<hz::draft::DraftLine>(
+                                Vec2(5.0 * std::cos(2.5), 5.0 * std::sin(2.5)), Vec2(5.0, 0.0))});
+    ASSERT_NE(d, nullptr);
+    std::vector<hz::topo::Edge*> top;
+    for (auto& edge : d->edges()) {
+        if (edge.alive && edge.exactCurve && edge.exactCurve->evaluate(edge.curveStart).z > 5.0 &&
+            edge.exactCurve->evaluate(edge.curveEnd).z > 5.0) {
+            top.push_back(&edge);
+        }
+    }
+    ASSERT_EQ(top.size(), 3U);
+    int piece = 0;
+    std::vector<const hz::topo::Edge*> arcs;
+    for (hz::topo::Edge* edge : top) {
+        if (edge->exactCurve->kind() == hz::geo::CurveKind::Line) continue;
+        edge->topoId = hz::topo::TopologyID::fromTag("x/rim/piece:" + std::to_string(piece++));
+        arcs.push_back(edge);
+    }
+    ASSERT_EQ(piece, 2);
+    for (const SketchPlane& plane : slants()) {
+        const auto drawn = projectEdge(*d, "x/rim", plane);
+        const auto* part = dynamic_cast<const hz::draft::DraftEllipse*>(drawn.get());
+        ASSERT_NE(part, nullptr);
+        EXPECT_NEAR(part->sweep(), 2.5, 1e-12);
+        for (const auto* arc : arcs) {
+            for (const double t :
+                 {arc->curveStart, 0.5 * (arc->curveStart + arc->curveEnd), arc->curveEnd}) {
+                const Vec2 at = plane.worldToLocal(arc->exactCurve->evaluate(t));
+                EXPECT_LT(part->distanceTo(at), 1e-9);
+            }
+        }
+    }
+    // And with the chord: one closed curve, of an arc's two parts and a line.
+    for (hz::topo::Edge* edge : top) {
+        if (edge->exactCurve->kind() != hz::geo::CurveKind::Line) continue;
+        edge->topoId = hz::topo::TopologyID::fromTag("x/rim/piece:2");
+    }
+    std::vector<SketchPlane> planes = slants();
+    planes.emplace_back();
+    for (const SketchPlane& plane : planes) {
+        const auto drawn = projectEdge(*d, "x/rim", plane);
+        const auto* spline = dynamic_cast<const hz::draft::DraftSpline*>(drawn.get());
+        ASSERT_NE(spline, nullptr);
+        expectNear(spline->controlPoints().front(), spline->controlPoints().back(), "closed");
+        for (const hz::topo::Edge* edge : top) {
+            for (int k = 0; k <= 20; ++k) {
+                const Vec3 at = edge->exactCurve->evaluate(
+                    edge->curveStart + k / 20.0 * (edge->curveEnd - edge->curveStart));
+                EXPECT_LT(farFrom(*spline, plane.worldToLocal(at)), 1e-9);
+            }
+        }
+    }
+}
+
+// B-splines put end to end: each as it was, and as smooth where two go on the same way as a
+// derivative says, whatever their degrees, their weights and how fast each was run through.
+TEST(EdgeProjectionTest, SplinesEndToEndAreOne) {
+    using hz::geo::NurbsCurve;
+    const double r = std::sqrt(0.5);
+    // A quarter turn about the origin, then a cubic off the way it went, then a line at a corner.
+    const NurbsCurve quarter({{4, 0, 0}, {4, 4, 0}, {0, 4, 0}}, {1, r, 1}, {0, 0, 0, 1, 1, 1}, 2);
+    const NurbsCurve cubic({{0, 4, 0}, {-3, 4, 0}, {-5, 6, 0}, {-9, 5, 0}}, {2, 2, 2, 2},
+                           {5, 5, 5, 5, 9, 9, 9, 9}, 3);
+    const NurbsCurve line({{-9, 5, 0}, {-9, 0, 0}}, {1, 1}, {0, 0, 3, 3}, 1);
+    const std::vector<NurbsCurve> parts{quarter, cubic, line};
+    const NurbsCurve all = hz::model::exact::endToEnd(parts);
+    EXPECT_EQ(all.degree(), 3);
+    EXPECT_EQ(all.controlPoints().size(), 10U);
+    for (const NurbsCurve& part : parts) {
+        for (int k = 0; k <= 16; ++k) {
+            const Vec3 at = part.evaluate(part.tMin() + k / 16.0 * (part.tMax() - part.tMin()));
+            EXPECT_LT((all.evaluate(all.closestPoint(at, 1e-12)) - at).length(), 1e-12);
+        }
+    }
+    const double first = all.closestPoint({0, 4, 0}, 1e-12);
+    const Vec3 before = all.derivative(first - 1e-9);
+    const Vec3 after = all.derivative(first + 1e-9);
+    EXPECT_LT((after - before).length(), 1e-7 * before.length()) << "as fast on as it came";
+    // The other way it is the same places from the other end.
+    const NurbsCurve back = hz::model::exact::otherWay(all);
+    for (int k = 0; k <= 16; ++k) {
+        const double t = all.tMin() + k / 16.0 * (all.tMax() - all.tMin());
+        EXPECT_LT((back.evaluate(all.tMin() + all.tMax() - t) - all.evaluate(t)).length(), 1e-12);
+    }
 }

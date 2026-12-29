@@ -18,7 +18,8 @@ struct Aabb {
     bool valid = false;  ///< false for an empty solid (no vertices)
 };
 
-/// The axis-aligned bounding box of @p solid, computed from its B-Rep vertices.
+/// The axis-aligned bounding box of @p solid's B-Rep vertices, which leaves out the bulge of its
+/// curved faces.
 Aabb solidAabb(const topo::Solid& solid);
 
 /// Mesh the axis-aligned bounding box of @p solid into a structured tet mesh of
@@ -30,6 +31,9 @@ Aabb solidAabb(const topo::Solid& solid);
 /// until a B-Rep tetrahedralizer exists. Returns an empty mesh for an empty
 /// solid, a zero-extent bounding box, or a subdivision count < 1.
 TetMesh meshSolidBoundingBox(const topo::Solid& solid, int nx, int ny, int nz);
+
+/// The same of @p box, a solid's own.
+TetMesh meshOfBox(const Aabb& box, int nx, int ny, int nz);
 
 /// Indices of the mesh nodes lying on the plane {component[axis] == coord} to
 /// within @p tol. @p axis is 0 (x), 1 (y), or 2 (z). Use this to pick the node

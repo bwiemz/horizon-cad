@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "horizon/drafting/SketchPlane.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/DrawingProjection.h"
@@ -19,6 +20,8 @@ struct ViewPlane {
     math::Vec3 right, up, toViewer;  ///< unit, and square to one another
 
     explicit ViewPlane(const ViewProjection& view);
+    /// A sketch's, seen from the side its normal points to.
+    static ViewPlane ofSketch(const draft::SketchPlane& sketch);
 
     /// Where the view shows @p p, as a point with z = 0.
     math::Vec3 flat(const math::Vec3& p) const { return flatWay(p - origin); }
@@ -30,6 +33,9 @@ struct ViewPlane {
     math::Vec3 place(const math::Vec3& at, double height) const {
         return origin + right * at.x + up * at.y + toViewer * height;
     }
+
+private:
+    ViewPlane() = default;
 };
 
 /// A stretch of a curve in space, as the view shows it.

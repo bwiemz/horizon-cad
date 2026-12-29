@@ -10,6 +10,7 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -23,6 +24,7 @@
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/MeshData.h"
+#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Quaternion.h"
 #include "horizon/modeling/EdgeProjection.h"
@@ -992,8 +994,8 @@ TEST(AssemblyDocumentTest, AMirroredComponentIsItsPartMirrored) {
     const hz::topo::Solid* solid = placed.solid();
     ASSERT_NE(solid, nullptr);
     ASSERT_NE(solid, part->solid()) << "its own mirror";
-    EXPECT_EQ(placed.ownSolid(), part->solid());
-    EXPECT_NEAR(enclosed(*solid), enclosed(*part->solid()), 1e-9) << "facing out";
+    EXPECT_EQ(placed.ownSolid(), part->exactSolid());
+    EXPECT_NEAR(enclosed(*solid), 80.0, 1e-9) << "facing out";
     for (const auto& v : solid->vertices()) {
         EXPECT_LE(v.point.x, 1e-9);
         EXPECT_GE(v.point.x, -10.0 - 1e-9);
@@ -1118,9 +1120,9 @@ std::string joined(const std::vector<std::string>& lines) {
 }  // namespace
 
 // Review Focus 4, assembly side: an assembly saved before format 33, its mate on one facet of a
-// cylinder, `primitive_1/side/facet:7`, of a part saved then too. The bridge numbers the
-// cylinder's facets as master did (Ruling 21), and the name is kept as it is (Ruling 40): the mate
-// finds that facet, itself and not the side it is of, nothing is reported, and it is gathered.
+// cylinder, `primitive_1/side/facet:7`, of a part saved then too. A mate takes the cylinder that
+// the facet is of, and a part's side is one face now: the mate is on it, nothing is reported, and
+// it is gathered. So is one that names a facet in a file of today's format.
 TEST(AssemblyDocument, AnOldMateOnAFacetResolves) {
     const TempFolder folder("facet");
     const std::string part = folder.file("cylinder.hzpart");
@@ -1143,10 +1145,142 @@ TEST(AssemblyDocument, AnOldMateOnAFacetResolves) {
 
     const ComponentInstance& first = assembly->components().front();
     ASSERT_NE(first.solid(), nullptr) << "read whole, to find what its mate names";
-    const hz::topo::Face* found =
-        hz::model::MateGeometry::findFace(*first.solid(), hz::topo::TopologyID::fromTag(facet));
-    ASSERT_NE(found, nullptr);
-    EXPECT_EQ(found->topoId.tag(), facet) << "the facet, not widened to its side";
+    const hz::doc::MateReference& now = assembly->mates().front().a;
+    EXPECT_EQ(now.faceId.tag(), "primitive_1/side");
+    EXPECT_EQ(now.named, hz::doc::NameAge::Now);
+    EXPECT_NE(hz::model::MateGeometry::findFace(*first.solid(), now.faceId), nullptr);
+
+    const std::string current = folder.file("current.hzasm");
+    writeMated(current, part, facet, "primitive_1/side/facet:3", 36);
+    const auto newer = documents.openAssembly(current);
+    ASSERT_NE(newer, nullptr);
+    std::string dir = folder.file("");
+    for (auto& comp : newer->components()) {
+        documents.resolveComponent(comp, hz::doc::ComponentState::Resolved, dir);
+    }
+    const auto mates = AssemblyMates::gather(*newer, &why);
+    if (!mates) FAIL() << why;
+    EXPECT_NEAR(mates->mates().front().frameA.radius, 5.0, 1e-12) << "the side's own";
+}
+
+// A mate's frames are those of the part's own faces and edges, whatever facets it is drawn in: the
+// wall and the rim of a hole drilled in eight, and the plate's top with the hole in it.
+TEST(AssemblyMatesTest, AMateIsOnTheExactPart) {
+    auto plate = std::make_shared<Document>();
+    plate->setType(DocumentType::Part);
+    auto block = PrimitiveFeature::makeBox(40.0, 20.0, 5.0);
+    block->restoreFeatureID("plate");
+    plate->featureTree().addFeature(std::move(block));
+    auto drill = PrimitiveFeature::makeCylinder(3.0, 10.0);
+    drill->restoreFeatureID("drill");
+    ASSERT_TRUE(drill->setParameter("segments", 8));
+    ASSERT_TRUE(drill->setVector("basePoint", Vec3(10, 7, -1)));
+    drill->setOperation(BodyOperation::Cut);
+    plate->featureTree().addFeature(std::move(drill));
+    ASSERT_TRUE(plate->rebuildModel()) << plate->lastBuildMessage();
+    ASSERT_NE(plate->exactSolid(), nullptr);
+    std::string rim;
+    for (const auto& e : plate->exactSolid()->edges()) {
+        const Vec3 p = e.halfEdge->origin->point;
+        if (std::abs(p.z - 5.0) < 1e-9 && std::abs(std::hypot(p.x - 10, p.y - 7) - 3.0) < 1e-9 &&
+            e.exactCurve->kind() == hz::geo::CurveKind::Circle) {
+            rim = hz::model::wholeEdgeName(e.topoId.tag());
+        }
+    }
+    ASSERT_FALSE(rim.empty());
+
+    AssemblyDocument assembly;
+    const uint64_t one = place(assembly, plate, Vec3(0, 0, 0));
+    const uint64_t two = place(assembly, plate, Vec3(3, 4, 30));
+    assembly.component(two)->mirrored = true;
+    const auto mateOn = [&](MateType type, const std::string& name, hz::doc::ReferenceKind kind) {
+        Mate mate;
+        mate.type = type;
+        mate.a = {one, hz::topo::TopologyID::fromTag(name), kind};
+        mate.b = {two, hz::topo::TopologyID::fromTag(name), kind};
+        assembly.addMate(mate);
+    };
+    mateOn(MateType::Concentric, "drill/side", hz::doc::ReferenceKind::Face);
+    mateOn(MateType::Coincident, rim, hz::doc::ReferenceKind::Edge);
+    mateOn(MateType::Parallel, "plate/top", hz::doc::ReferenceKind::Face);
+    std::string why;
+    const auto mates = AssemblyMates::gather(assembly, &why);
+    if (!mates) FAIL() << why;
+    const auto& wall = mates->mates()[0];
+    EXPECT_NEAR(wall.frameA.radius, 3.0, 1e-12);
+    EXPECT_NEAR(wall.frameA.origin.x, 10.0, 1e-12);
+    EXPECT_NEAR(wall.frameA.origin.y, 7.0, 1e-12);
+    EXPECT_NEAR(wall.frameB.origin.x, -10.0, 1e-12) << "mirrored";
+    const auto& edge = mates->mates()[1];
+    EXPECT_EQ(edge.frameA.kind, hz::model::MateFrameKind::Circle);
+    EXPECT_NEAR(edge.frameA.radius, 3.0, 1e-12);
+    EXPECT_NEAR(edge.frameA.origin.z, 5.0, 1e-12);
+    EXPECT_NEAR(edge.frameB.origin.x, -10.0, 1e-12);
+    const auto& top = mates->mates()[2];
+    for (const auto* frame : {&top.frameA, &top.frameB}) {
+        EXPECT_EQ(frame->kind, hz::model::MateFrameKind::Planar);
+        EXPECT_NEAR(frame->direction.z, 1.0, 1e-12);
+        EXPECT_NEAR(frame->origin.z, 5.0, 1e-12);
+    }
+    // Held together: the second turned over on its x, one hole on the other and rim on rim.
+    const auto held = mates->solve();
+    ASSERT_EQ(held.status, hz::model::AssemblySolveStatus::Success) << held.message;
+    const Vec3 at = held.transforms.at(two).transformPoint(edge.frameB.origin);
+    EXPECT_NEAR(at.distanceTo(edge.frameA.origin), 0.0, 1e-6);
+}
+
+// The axis that facets gave a round face pointed either way along it. An angle to one, in a file of
+// before the exact part was read, is measured the way that the components are at; of today's it is
+// what it says.
+TEST(AssemblyDocument, AnOldAngleToAnAxisIsMeasuredAsItWas) {
+    const TempFolder folder("angle");
+    const std::string part = folder.file("cylinder.hzpart");
+    ASSERT_TRUE(hz::io::NativeFormat::save(part, *cylinderPart(hz::model::NamingScheme::Stable)));
+    constexpr double kDegree = std::numbers::pi / 180.0;
+    struct Case {
+        int version;
+        double value;
+        std::optional<double> least, most;
+        double wanted;
+        std::optional<double> wantedLeast, wantedMost;
+    };
+    // The second leans 30 degrees from the first.
+    const std::vector<Case> cases{
+        {35, 150.0, {}, {}, 30.0, {}, {}},           {35, 30.0, {}, {}, 30.0, {}, {}},
+        {35, 150.0, 140.0, 165.0, 30.0, 15.0, 40.0}, {35, 150.0, 140.0, {}, 30.0, {}, 40.0},
+        {35, 90.0, 20.0, 120.0, 90.0, 20.0, 120.0},  {36, 150.0, {}, {}, 150.0, {}, {}},
+    };
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        SCOPED_TRACE(i);
+        const Case& c = cases[i];
+        AssemblyDocument assembly;
+        ComponentInstance comp;
+        comp.name = "pin";
+        comp.partPath = part;
+        const uint64_t one = assembly.addComponent(comp);
+        comp.transform = Mat4::translation(Vec3(20, 0, 0)) * Mat4::rotationX(30.0 * kDegree);
+        const uint64_t two = assembly.addComponent(comp);
+        Mate mate;
+        mate.type = MateType::Angle;
+        mate.a = {one, hz::topo::TopologyID::fromTag("primitive_1/side")};
+        mate.b = {two, hz::topo::TopologyID::fromTag("primitive_1/side")};
+        mate.value = c.value * kDegree;
+        if (c.least) mate.minimum = *c.least * kDegree;
+        if (c.most) mate.maximum = *c.most * kDegree;
+        assembly.addMate(mate);
+        const std::string path = folder.file("angle" + std::to_string(i) + ".hzasm");
+        writeAsFormat(hz::io::NativeFormat::assemblyToJson(assembly, path), path, c.version);
+        DocumentManager documents;
+        readNatively(documents);
+        const auto opened = documents.openAssembly(path);
+        ASSERT_NE(opened, nullptr);
+        const Mate& now = opened->mates().front();
+        EXPECT_NEAR(now.value, c.wanted * kDegree, 1e-12);
+        ASSERT_EQ(now.minimum.has_value(), c.wantedLeast.has_value());
+        ASSERT_EQ(now.maximum.has_value(), c.wantedMost.has_value());
+        EXPECT_NEAR(now.minimum.value_or(0.0), c.wantedLeast.value_or(0.0) * kDegree, 1e-12);
+        EXPECT_NEAR(now.maximum.value_or(0.0), c.wantedMost.value_or(0.0) * kDegree, 1e-12);
+    }
 }
 
 // An assembly saved before format 33 is checked once its components are read: a mate on a face

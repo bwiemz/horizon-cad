@@ -12,7 +12,9 @@
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/fileio/DrawingExport.h"
+#include "horizon/math/BoundingBox.h"
 #include "horizon/math/Vec2.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/simulation/HeatTransfer.h"
 #include "horizon/simulation/LinearStaticSolver.h"
 #include "horizon/simulation/Material.h"
@@ -26,21 +28,32 @@ using hz::math::Vec3;
 
 namespace {
 
+/// The box around @p document's part, the bulge of its round faces included; not valid where there
+/// is no part.
+sim::Aabb boxOf(const doc::Document& document) {
+    sim::Aabb box;
+    const topo::Solid* solid = document.exactOrFacetedSolid();
+    if (solid == nullptr) return box;
+    const math::BoundingBox around = model::exact::boundsOf(*solid);
+    box.valid = around.isValid();
+    if (box.valid) {
+        box.min = around.min();
+        box.max = around.max();
+    }
+    return box;
+}
+
 /// Why the finite-element analyses cannot run on @p document's part, or "" if
-/// they can. They mesh its faceted solid's bounding box (its corners are the
-/// faceted solid's vertices), so they run only on a part that fills it: the
-/// part's volume, measured as it is shown and measured (its exact counterpart
-/// where it has one, Document::exactOrFacetedSolid), must be the box's, to
-/// within rounding.
+/// they can. They mesh the part's bounding box, so they run only on a part that
+/// fills it: its volume must be the box's, to within rounding.
 std::string analysisRefusal(const doc::Document& document) {
-    const topo::Solid* solid = document.solid();
+    const topo::Solid* solid = document.exactOrFacetedSolid();
     if (solid == nullptr) return "there is no solid; add a feature and rebuild";
-    const sim::Aabb box = sim::solidAabb(*solid);
+    const sim::Aabb box = boxOf(document);
     const double boxVolume =
         (box.max.x - box.min.x) * (box.max.y - box.min.y) * (box.max.z - box.min.z);
     if (!box.valid || !(boxVolume > 0.0)) return "the solid has no volume";
-    const double volume =
-        model::MassPropertiesCalculator::compute(*document.exactOrFacetedSolid()).volume;
+    const double volume = model::MassPropertiesCalculator::compute(*solid).volume;
     if (std::abs(volume - boxVolume) > 1e-9 * boxVolume) {
         const int percent = static_cast<int>(std::lround(100.0 * volume / boxVolume));
         return "the analysis meshes the solid's bounding box, so it runs only on an axis-aligned "
@@ -70,16 +83,16 @@ int ScriptContext::sketchCount() const {
 }
 
 bool ScriptContext::hasSolid() const {
-    return m_document.solid() != nullptr;
+    return m_document.exactOrFacetedSolid() != nullptr;
 }
 
 int ScriptContext::solidFaceCount() const {
-    const auto* s = m_document.solid();
+    const auto* s = m_document.exactOrFacetedSolid();
     return s ? static_cast<int>(s->faceCount()) : -1;
 }
 
 int ScriptContext::solidShellCount() const {
-    const auto* s = m_document.solid();
+    const auto* s = m_document.exactOrFacetedSolid();
     return s ? static_cast<int>(s->shellCount()) : -1;
 }
 
@@ -153,14 +166,13 @@ ScriptContext::StaticAnalysisResult ScriptContext::staticAnalysis(double force,
                                                                   double poissonRatio, int axis,
                                                                   int resolution) const {
     StaticAnalysisResult out;
-    const auto* solid = m_document.solid();
     out.error = analysisRefusal(m_document);
     if (!out.error.empty() || axis < 0 || axis > 2 || resolution < 1) return out;
 
-    sim::TetMesh mesh = sim::meshSolidBoundingBox(*solid, resolution, resolution, resolution);
+    sim::TetMesh mesh = sim::meshOfBox(boxOf(m_document), resolution, resolution, resolution);
     if (mesh.elements.empty()) return out;
 
-    const sim::Aabb box = sim::solidAabb(*solid);
+    const sim::Aabb box = boxOf(m_document);
     const double lo = axis == 0 ? box.min.x : (axis == 1 ? box.min.y : box.min.z);
     const double hi = axis == 0 ? box.max.x : (axis == 1 ? box.max.y : box.max.z);
 
@@ -191,14 +203,13 @@ ScriptContext::ModalAnalysisResult ScriptContext::modalAnalysis(double youngsMod
                                                                 int axis, int numModes,
                                                                 int resolution) const {
     ModalAnalysisResult out;
-    const auto* solid = m_document.solid();
     out.error = analysisRefusal(m_document);
     if (!out.error.empty() || axis < 0 || axis > 2 || numModes < 1 || resolution < 1) return out;
 
-    sim::TetMesh mesh = sim::meshSolidBoundingBox(*solid, resolution, resolution, resolution);
+    sim::TetMesh mesh = sim::meshOfBox(boxOf(m_document), resolution, resolution, resolution);
     if (mesh.elements.empty()) return out;
 
-    const sim::Aabb box = sim::solidAabb(*solid);
+    const sim::Aabb box = boxOf(m_document);
     const double lo = axis == 0 ? box.min.x : (axis == 1 ? box.min.y : box.min.z);
     const auto fixed = sim::nodesOnPlane(mesh, axis, lo);
     if (fixed.empty()) return out;
@@ -221,16 +232,15 @@ ScriptContext::ThermalAnalysisResult ScriptContext::thermalAnalysis(double condu
                                                                     int axis,
                                                                     int resolution) const {
     ThermalAnalysisResult out;
-    const auto* solid = m_document.solid();
     out.error = analysisRefusal(m_document);
     if (!out.error.empty() || axis < 0 || axis > 2 || resolution < 1 || conductivity <= 0.0) {
         return out;
     }
 
-    sim::TetMesh mesh = sim::meshSolidBoundingBox(*solid, resolution, resolution, resolution);
+    sim::TetMesh mesh = sim::meshOfBox(boxOf(m_document), resolution, resolution, resolution);
     if (mesh.elements.empty()) return out;
 
-    const sim::Aabb box = sim::solidAabb(*solid);
+    const sim::Aabb box = boxOf(m_document);
     const double lo = axis == 0 ? box.min.x : (axis == 1 ? box.min.y : box.min.z);
     const double hi = axis == 0 ? box.max.x : (axis == 1 ? box.max.y : box.max.z);
 

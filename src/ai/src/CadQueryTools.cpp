@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
+#include "horizon/modeling/PartPicks.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 
@@ -50,56 +52,6 @@ std::string hexColor(std::uint32_t argb) {
     char buffer[8];
     std::snprintf(buffer, sizeof buffer, "#%06X", static_cast<unsigned>(argb & 0xFFFFFFu));
     return buffer;
-}
-
-/// Newell's vector of a loop, from a point near it (never absolute
-/// coordinates: far from the origin they cancel badly).
-Vec3 newell(const topo::Wire* loop, const Vec3& reference, Vec3* vertexSum, int* vertexCount) {
-    Vec3 n;
-    if (loop == nullptr || loop->halfEdge == nullptr) return n;
-    const topo::HalfEdge* start = loop->halfEdge;
-    const topo::HalfEdge* he = start;
-    int guard = 0;
-    do {
-        if (!he->origin || !he->next || !he->next->origin) break;
-        const Vec3 a = he->origin->point - reference;
-        const Vec3 b = he->next->origin->point - reference;
-        n.x += (a.y - b.y) * (a.z + b.z);
-        n.y += (a.z - b.z) * (a.x + b.x);
-        n.z += (a.x - b.x) * (a.y + b.y);
-        if (vertexSum) *vertexSum = *vertexSum + he->origin->point;
-        if (vertexCount) ++*vertexCount;
-        he = he->next;
-    } while (he && he != start && ++guard < 100000);
-    return n;
-}
-
-struct FaceInfo {
-    bool ok = false;
-    Vec3 normal;  ///< out of the part, unit
-    Vec3 centre;  ///< vertex average of the outer loop
-    double area = 0.0;
-};
-
-FaceInfo faceInfo(const topo::Face& face, double outward) {
-    FaceInfo info;
-    if (!face.alive || !face.outerLoop || !face.outerLoop->halfEdge ||
-        !face.outerLoop->halfEdge->origin) {
-        return info;
-    }
-    const Vec3 reference = face.outerLoop->halfEdge->origin->point;
-    Vec3 sum;
-    int count = 0;
-    Vec3 n = newell(face.outerLoop, reference, &sum, &count);
-    for (const topo::Wire* inner : face.innerLoops)
-        n = n + newell(inner, reference, nullptr, nullptr);
-    const double length = n.length();
-    if (count == 0 || !(length > 1e-15)) return info;
-    info.ok = true;
-    info.area = length / 2.0;
-    info.normal = n * (outward / length);
-    info.centre = sum / static_cast<double>(count);
-    return info;
 }
 
 int maxOf(const json& in) {
@@ -256,73 +208,65 @@ ToolResult listSketches(const CadContext& context, const json& in) {
 
 // --- list_faces ---------------------------------------------------------------
 
+/// What @p frame says of a round face, or a round edge, into @p entry: its shape, its radius, and
+/// the axis or the centre it is about.
+void addShape(json& entry, const model::MateFrame& frame) {
+    entry["shape"] = shapeName(frame.kind);
+    if (frame.radius > 0.0) entry["radius"] = round6(frame.radius);
+    if (frame.kind == model::MateFrameKind::Spherical) return;
+    entry["axis_point"] = toJson(frame.origin);
+    entry["axis"] = toJson(frame.direction);
+    if (frame.kind == model::MateFrameKind::Conical) {
+        entry["half_angle_deg"] = round6(frame.angle / kDegree);
+    }
+}
+
 ToolResult listFaces(const CadContext& context, const json& in) {
-    const topo::Solid* solid = context.document.solid();
+    const topo::Solid* solid = context.document.exactOrFacetedSolid();
     if (solid == nullptr) return ToolResult::error("The part has no solid yet.");
     const int max = maxOf(in);
     const bool flatOnly = boolean(in, "flat_only", false);
     const bool filterFacing = has(in, "facing");
     const Vec3 facing = filterFacing ? direction(in, "facing") : Vec3();
 
-    struct Group {
-        std::string id;
-        std::string name;
-        int facets = 0;
-        double area = 0.0;
-        Vec3 weightedCentre;
-        Vec3 normal;
-        bool flat = false;
-    };
-    const double outward = model::outwardSign(*solid);
-    std::vector<Group> groups;
-    std::map<std::string, std::size_t> rowOf;
-    for (const auto& face : solid->faces()) {
-        if (!face.alive || !face.topoId.isValid()) continue;
-        const FaceInfo info = faceInfo(face, outward);
-        if (!info.ok) continue;
-        const std::string logical = model::logicalFace(face.topoId.tag());
-        auto [it, fresh] = rowOf.emplace(logical, groups.size());
-        if (fresh) {
-            Group group;
-            group.id = logical;
-            group.name = model::wholeFaceName(logical);
-            group.normal = info.normal;
-            group.flat = model::planeOf(face, outward).has_value();
-            groups.push_back(group);
-        }
-        Group& group = groups[it->second];
-        ++group.facets;
-        group.area += info.area;
-        group.weightedCentre = group.weightedCentre + info.centre * info.area;
-        if (group.facets > 1) group.flat = false;  // a curved face in facets
-    }
-
-    std::vector<const Group*> chosen;
-    for (const auto& group : groups) {
-        if (flatOnly && !group.flat) continue;
-        if (filterFacing && !(group.flat && group.normal.dot(facing) > std::cos(2.0 * kDegree))) {
+    const std::vector<model::FacePick> picks = model::facePicks(*solid);
+    std::vector<const model::FacePick*> chosen;
+    for (const model::FacePick& pick : picks) {
+        const model::MateFrame* plane = pick.plane();
+        if (flatOnly && plane == nullptr) continue;
+        if (filterFacing &&
+            (plane == nullptr || plane->direction.dot(facing) <= std::cos(2.0 * kDegree))) {
             continue;
         }
-        chosen.push_back(&group);
+        chosen.push_back(&pick);
     }
     if (filterFacing) {
         // The outermost first: "the top face" is the first facing up.
-        std::stable_sort(chosen.begin(), chosen.end(), [&](const Group* a, const Group* b) {
-            const Vec3 ca = a->weightedCentre / a->area;
-            const Vec3 cb = b->weightedCentre / b->area;
-            return ca.dot(facing) > cb.dot(facing);
-        });
+        std::stable_sort(chosen.begin(), chosen.end(),
+                         [&](const model::FacePick* a, const model::FacePick* b) {
+                             return a->middle.dot(facing) > b->middle.dot(facing);
+                         });
     }
     json faces = json::array();
-    for (const Group* group : chosen) {
+    for (const model::FacePick* pick : chosen) {
         if (static_cast<int>(faces.size()) >= max) break;
-        json entry = {{"id", group->id},
-                      {"name", group->name},
-                      {"kind", group->flat ? "flat" : "curved"},
-                      {"center", toJson(group->area > 0 ? group->weightedCentre / group->area
-                                                        : group->weightedCentre)},
-                      {"area_mm2", round6(group->area)}};
-        if (group->flat) entry["normal"] = toJson(group->normal);
+        json entry = {{"id", pick->name},
+                      {"name", model::wholeFaceName(pick->name)},
+                      {"kind", pick->isFlat() ? "flat" : "curved"},
+                      {"center", toJson(pick->middle)}};
+        bool isMeasured = true;
+        double area = 0.0;
+        for (const topo::Face* face : pick->faces) {
+            const auto own = model::areaOf(*face);
+            isMeasured = isMeasured && own.has_value();
+            area += own.value_or(0.0);
+        }
+        if (isMeasured) entry["area_mm2"] = round6(area);
+        if (const model::MateFrame* plane = pick->plane()) {
+            entry["normal"] = toJson(plane->direction);
+        } else if (pick->frame) {
+            addShape(entry, *pick->frame);
+        }
         faces.push_back(std::move(entry));
     }
     json out = {{"faces", std::move(faces)}, {"total", chosen.size()}};
@@ -339,7 +283,7 @@ ToolResult listFaces(const CadContext& context, const json& in) {
 // --- list_edges ---------------------------------------------------------------
 
 ToolResult listEdges(const CadContext& context, const json& in) {
-    const topo::Solid* solid = context.document.solid();
+    const topo::Solid* solid = context.document.exactOrFacetedSolid();
     if (solid == nullptr) return ToolResult::error("The part has no solid yet.");
     const int max = maxOf(in);
     const bool filterDirection = has(in, "direction");
@@ -349,92 +293,75 @@ ToolResult listEdges(const CadContext& context, const json& in) {
     const Vec3 near = nearSort ? vec3(in, "near_point") : Vec3();
     const std::string kindFilter = choice(in, "kind", {"any", "line", "curve"}, std::string("any"));
 
-    struct Group {
-        std::string id;
-        Vec3 from;
-        Vec3 to;
-        Vec3 midSum;
-        double length = 0.0;
-        int pieces = 0;
-        std::vector<std::string> faceIds;
-        std::vector<Vec3> faceNormals;
+    /// The faces on both sides of an edge.
+    const auto sidesOf = [](const model::EdgePick& pick) {
+        std::vector<const topo::Face*> sides;
+        const topo::HalfEdge* he = pick.edges.front()->halfEdge;
+        for (const topo::HalfEdge* side : {he, static_cast<const topo::HalfEdge*>(he->twin)}) {
+            if (side != nullptr && side->face != nullptr) sides.push_back(side->face);
+        }
+        return sides;
     };
-    const double outward = model::outwardSign(*solid);
-    std::vector<Group> groups;
-    std::map<std::string, std::size_t> rowOf;
-    for (const auto& edge : solid->edges()) {
-        const topo::HalfEdge* he = edge.halfEdge;
-        if (!edge.alive || !edge.topoId.isValid() || !he || !he->origin || !he->next ||
-            !he->next->origin) {
+    const auto isOnFace = [&](const topo::Face* face) {
+        const std::string id = model::logicalFace(face->topoId.tag());
+        return id == onFace || model::wholeFaceName(id) == onFace;
+    };
+    const std::vector<model::EdgePick> picks = model::edgePicks(*solid);
+    struct Chosen {
+        const model::EdgePick* pick;
+        double off;  ///< how far it is from near_point
+    };
+    std::vector<Chosen> chosen;
+    for (const model::EdgePick& pick : picks) {
+        if ((kindFilter == "line" && !pick.isStraight) ||
+            (kindFilter == "curve" && pick.isStraight)) {
             continue;
         }
-        // The seams between the facets of one curved face are no edge of the part.
-        if (edge.topoId.tag().find("/seam:") != std::string::npos) continue;
-        const std::string logical = model::logicalEdge(edge.topoId.tag());
-        auto [it, fresh] = rowOf.emplace(logical, groups.size());
-        const Vec3 a = he->origin->point;
-        const Vec3 b = he->next->origin->point;
-        if (fresh) {
-            Group group;
-            group.id = logical;
-            group.from = a;
-            group.to = b;
-            const topo::HalfEdge* sides[] = {he, he->twin};
-            for (const topo::HalfEdge* side : sides) {
-                if (!side || !side->face) continue;
-                const FaceInfo info = faceInfo(*side->face, outward);
-                group.faceIds.push_back(model::logicalFace(side->face->topoId.tag()));
-                group.faceNormals.push_back(info.normal);
-            }
-            groups.push_back(group);
-        }
-        Group& group = groups[it->second];
-        ++group.pieces;
-        group.length += (b - a).length();
-        group.midSum = group.midSum + (a + b) * 0.5;
-        if (group.pieces > 1) group.to = b;
-    }
-
-    std::vector<const Group*> chosen;
-    for (const auto& group : groups) {
-        const bool line = group.pieces == 1;
-        if ((kindFilter == "line" && !line) || (kindFilter == "curve" && line)) continue;
         if (filterDirection) {
-            const Vec3 d = group.to - group.from;
+            const topo::HalfEdge* he = pick.edges.front()->halfEdge;
+            const Vec3 d = he->next->origin->point - he->origin->point;
             const double length = d.length();
-            if (!line || !(length > 0) ||
+            if (!pick.isStraight || !(length > 0) ||
                 std::abs(d.dot(along)) / length < std::cos(1.0 * kDegree)) {
                 continue;
             }
         }
-        if (!onFace.empty() &&
-            std::none_of(group.faceIds.begin(), group.faceIds.end(), [&](const std::string& f) {
-                return f == onFace || model::wholeFaceName(f) == onFace;
-            })) {
-            continue;
+        const auto sides = sidesOf(pick);
+        if (!onFace.empty() && std::none_of(sides.begin(), sides.end(), isOnFace)) continue;
+        double off = 0.0;
+        if (nearSort) {
+            off = std::numeric_limits<double>::max();
+            for (const topo::Edge* edge : pick.edges) {
+                off = std::min(off, model::distanceTo(*edge, near));
+            }
         }
-        chosen.push_back(&group);
+        chosen.push_back({&pick, off});
     }
-    if (nearSort) {
-        std::stable_sort(chosen.begin(), chosen.end(), [&](const Group* a, const Group* b) {
-            return (a->midSum / a->pieces - near).length() <
-                   (b->midSum / b->pieces - near).length();
-        });
-    }
+    std::stable_sort(chosen.begin(), chosen.end(),
+                     [](const Chosen& a, const Chosen& b) { return a.off < b.off; });
+    const double outward = model::outwardSign(*solid);
     json edges = json::array();
-    for (const Group* group : chosen) {
+    for (const Chosen& each : chosen) {
         if (static_cast<int>(edges.size()) >= max) break;
+        const model::EdgePick& pick = *each.pick;
         json faces = json::array();
-        for (std::size_t i = 0; i < group->faceIds.size(); ++i) {
-            faces.push_back({{"id", group->faceIds[i]}, {"normal", toJson(group->faceNormals[i])}});
+        for (const topo::Face* side : sidesOf(pick)) {
+            faces.push_back({{"id", model::logicalFace(side->topoId.tag())},
+                             {"normal", toJson(model::facingAt(*side, pick.middle, outward))}});
         }
-        json entry = {{"id", group->id},
-                      {"kind", group->pieces == 1 ? "line" : "curve"},
-                      {"from", toJson(group->from)},
-                      {"to", toJson(group->to)},
-                      {"mid", toJson(group->midSum / group->pieces)},
-                      {"length", round6(group->length)},
+        double length = 0.0;
+        for (const topo::Edge* edge : pick.edges) length += model::lengthOf(*edge);
+        json entry = {{"id", pick.name},
+                      {"kind", pick.isStraight ? "line" : "curve"},
+                      {"from", toJson(pick.from)},
+                      {"to", toJson(pick.to)},
+                      {"mid", toJson(pick.middle)},
+                      {"length", round6(length)},
                       {"faces", std::move(faces)}};
+        if (pick.isExact() && pick.edges.size() > 1) entry["pieces"] = pick.edges.size();
+        if (pick.frame && pick.frame->kind == model::MateFrameKind::Circle) {
+            addShape(entry, *pick.frame);
+        }
         edges.push_back(std::move(entry));
     }
     json out = {{"edges", std::move(edges)}, {"total", chosen.size()}};
@@ -525,7 +452,8 @@ void registerQueryTools(ToolRegistry& registry, const Context& context) {
     registry.add(
         {"list_faces",
          "List the solid's faces: id (for shell), name (for sketching on a face, holes and "
-         "mirrors), flat or curved, outward normal (flat faces), centre and area. Use facing "
+         "mirrors), flat or curved, outward normal (flat faces), shape, radius and axis (a "
+         "cylinder, a cone, a sphere), centre and area. Use facing "
          "[x,y,z] to find flat faces facing a way, outermost first (facing [0,0,1]: the top).",
          object({{"facing", pointSchema("only flat faces whose outward normal is this direction")},
                  {"flat_only", booleanSchema("only flat faces")},
@@ -535,7 +463,8 @@ void registerQueryTools(ToolRegistry& registry, const Context& context) {
     registry.add(
         {"list_edges",
          "List the solid's edges for fillet and chamfer: id, line or curve, end points, midpoint, "
-         "length, and the two faces it joins (id and outward normal). An edge between a face "
+         "length, a round edge's radius and axis, and the two faces it joins (id and outward "
+         "normal at the midpoint). An edge between a face "
          "facing +Z and a side face is a top edge. Filter by direction (lines parallel to it), "
          "on_face (a face id or name), kind, or sort by near_point.",
          object({{"direction", pointSchema("only straight edges parallel to this [x,y,z]")},

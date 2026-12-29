@@ -27,6 +27,21 @@ work, not "post-1.0".
   by less than a thousandth of its size was cut, into a face that crossed
   itself. It is refused with the place, and a wall as thin as that beside a hole
   is made, where it was refused.
+- **A round face is one face, with its axis and its radius.** Picking a face or
+  an edge, mates, measuring, scripts and the assistant read the part's true
+  shape. They worked on the flats that stood for it. What changes:
+  - The lists of a part's faces and edges say what each is, such as "a cylinder
+    of radius 5" or "a circle of radius 3 around (8, 9, 5)".
+  - An axis made from a round face or a rim that you clicked goes through its
+    own middle. It went through the origin.
+  - A concentric or tangent mate sits on the true axis and radius. An angle
+    from a round part in an older assembly is held as it was.
+  - The face under the cursor is highlighted as it is drawn, round edges too.
+  - A script's `solid_face_count` counts a cylinder's side as one face.
+- **A projected edge is a true curve.** Project Edges draws a rim seen aslant as
+  an ellipse, and any other curve as a spline, and both can be part of a
+  profile. They were chains of 32 lines to a turn. A sketch drawn before keeps
+  its lines, since the part is built from them.
 - **Lofts and sweeps are exact.** A swept rod is a true cylinder, with a true
   ring round each bend, and a lofted side is one true surface from section to
   section. The part stays exact after them, so a hole, a fillet, a shell, a

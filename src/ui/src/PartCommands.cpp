@@ -54,7 +54,7 @@ bool PartCommands::requirePart(const QString& verb) {
 doc::BodyOperation PartCommands::proposedOperation() {
     // Joining is what a second body usually means; the first has nothing to
     // join, so it starts one.
-    return part().solid() ? doc::BodyOperation::Join : doc::BodyOperation::NewBody;
+    return part().exactOrFacetedSolid() ? doc::BodyOperation::Join : doc::BodyOperation::NewBody;
 }
 
 void PartCommands::addPrimitive(
@@ -274,10 +274,10 @@ void PartCommands::onDatumPlane() {
         {tr("The XZ plane"), {math::Vec3::Zero, math::Vec3(0, -1, 0), math::Vec3::UnitX}},
         {tr("The YZ plane"), {math::Vec3::Zero, math::Vec3::UnitX, math::Vec3::UnitY}},
     };
-    if (part().solid()) {
+    if (const topo::Solid* body = part().exactOrFacetedSolid()) {
         for (const auto& pick : m_host.viewport().modelSelection()) {
             if (pick.edge || pick.owner != 0) continue;
-            for (const auto& face : planarFacesOf(*part().solid())) {
+            for (const auto& face : planarFacesOf(*body)) {
                 if (face.tag != pick.tag) continue;
                 bases.insert(bases.begin(),
                              {tr("The face clicked"),
@@ -309,19 +309,21 @@ void PartCommands::onDatumAxis() {
     if (m_host.currentAssembly()) return;
     std::vector<std::pair<QString, math::Vec3>> directions = {
         {tr("X"), math::Vec3::UnitX}, {tr("Y"), math::Vec3::UnitY}, {tr("Z"), math::Vec3::UnitZ}};
-    if (part().solid()) {
-        if (const auto clicked =
-                clickedDirection(*part().solid(), m_host.viewport().modelSelection())) {
-            directions.insert(directions.begin(), {tr("As the face or edge clicked"), *clicked});
+    math::Vec3 through;  // a round face's own axis is through its own middle
+    if (const topo::Solid* body = part().exactOrFacetedSolid()) {
+        if (const auto clicked = clickedAxis(*body, m_host.viewport().modelSelection())) {
+            directions.insert(directions.begin(),
+                              {tr("As the face or edge clicked"), clicked->direction});
+            through = clicked->origin;
         }
     }
     QStringList names;
     for (const auto& [name, direction] : directions) names << name;
     FeatureForm form(m_host.dialogParent(), tr("Datum Axis"), part().lengthUnit());
     auto* along = form.choice(QStringLiteral("direction"), tr("Along:"), names);
-    auto* x = form.length(QStringLiteral("x"), tr("Through x:"), 0.0, -1e6, 1e6);
-    auto* y = form.length(QStringLiteral("y"), tr("y:"), 0.0, -1e6, 1e6);
-    auto* z = form.length(QStringLiteral("z"), tr("z:"), 0.0, -1e6, 1e6);
+    auto* x = form.length(QStringLiteral("x"), tr("Through x:"), through.x, -1e6, 1e6);
+    auto* y = form.length(QStringLiteral("y"), tr("y:"), through.y, -1e6, 1e6);
+    auto* z = form.length(QStringLiteral("z"), tr("z:"), through.z, -1e6, 1e6);
     if (!form.exec()) return;
     const auto axis = model::refgeo::axisFromDirection(
         math::Vec3(x->value(), y->value(), z->value()),
@@ -354,7 +356,7 @@ void PartCommands::onExtrudeSketch() {
     // The part's flat faces parallel to the sketch, to go up to (Phase 157):
     // the one clicked, if any, first.
     std::vector<PlaneChoice> faces;
-    if (const topo::Solid* body = part().solid()) {
+    if (const topo::Solid* body = part().exactOrFacetedSolid()) {
         for (auto& face : planarFacesOf(*body)) {
             if (face.plane.normal().cross(sketch->plane().normal()).length() > 1e-9) continue;
             faces.push_back(std::move(face));
@@ -546,7 +548,7 @@ void PartCommands::combineBodies(model::BooleanType type, const QString& verb) {
 
 const topo::Solid* PartCommands::requireBody(const QString& verb) {
     if (!requirePart(verb)) return nullptr;
-    const topo::Solid* solid = part().solid();
+    const topo::Solid* solid = part().exactOrFacetedSolid();
     if (!solid) {
         m_host.showStatus(tr("%1 works on a body: make one first").arg(verb));
     }
@@ -784,7 +786,7 @@ void PartCommands::onMirror() {
         {tr("ZX plane (y = 0)"), math::Vec3::Zero, math::Vec3::UnitY, {}},
         {tr("XY plane (z = 0)"), math::Vec3::Zero, math::Vec3::UnitZ, {}},
     };
-    const auto faces = flatFacesOf(*part().solid());
+    const auto faces = flatFacesOf(*part().exactOrFacetedSolid());
     const int bases = static_cast<int>(planes.size());
     for (const auto& face : faces) {
         planes.push_back({tr("the face %1").arg(face.text), face.middle, face.normal, face.name});
@@ -815,7 +817,7 @@ void PartCommands::onMirror() {
 void PartCommands::onHole() {
     const QString verb = tr("Hole");
     if (!requireBody(verb)) return;
-    const auto faces = flatFacesOf(*part().solid());
+    const auto faces = flatFacesOf(*part().exactOrFacetedSolid());
     if (faces.empty()) {
         m_host.showStatus(tr("%1: the part has no flat face to drill into").arg(verb));
         return;
