@@ -128,7 +128,7 @@ jobs:
         run: cmake --build build/linux-release --config Release
 
       - name: Test
-        run: ctest --test-dir build/linux-release -C Release --output-on-failure
+        run: ctest --test-dir build/linux-release -C Release --output-on-failure --timeout 900
 
       # What is shipped must start and draw: a Qt with no platform plugin
       # passed every headless test and could not open a window. As in CI.
@@ -256,7 +256,7 @@ jobs:
         run: cmake --build build/ci-windows-release --config Release
 
       - name: Test
-        run: ctest --test-dir build/ci-windows-release -C Release --output-on-failure
+        run: ctest --test-dir build/ci-windows-release -C Release --output-on-failure --timeout 900
 
       # The executable is signed before it is packed, then the installer.
       # signtool is on the path msvc-dev-cmd set up.
