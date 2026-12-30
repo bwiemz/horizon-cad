@@ -130,7 +130,7 @@ std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance, s
             for (const Way& way : ways) {
                 topo::HalfEdge* h = halves[at(way.edge)][way.forward ? 0 : 1];
                 if (h->face != nullptr) {
-                    problem = "an edge of it is used twice one way";
+                    problem = "an edge of face " + given.name + " is used twice one way";
                     return nullptr;
                 }
                 h->face = face;
@@ -177,15 +177,19 @@ std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance, s
         }
     }
     for (const auto& pair : halves) {
-        if (pair[0]->face == nullptr || pair[1]->face == nullptr) {
-            problem = "an edge of it has one face only";
-            return nullptr;
-        }
+        if (pair[0]->face != nullptr && pair[1]->face != nullptr) continue;
+        const topo::Face* one = pair[0]->face != nullptr ? pair[0]->face : pair[1]->face;
+        problem = one == nullptr ? "an edge of it has no face"
+                                 : "an edge of face " + one->topoId.tag() + " has no other";
+        return nullptr;
     }
     apart(*solid, shell);
     for (topo::Face& face : solid->faces()) orderLoops(face, tolerance);
-    if (std::string why = insertSeams(*solid, tolerance); !why.empty()) {
-        problem = std::move(why);
+    // By index: a band cut in two adds a face.
+    for (std::size_t f = 0; f < solid->faces().size(); ++f) {
+        const std::string why = insertSeams(*solid, solid->faces()[f], tolerance);
+        if (why.empty()) continue;
+        problem = "face " + solid->faces()[f].topoId.tag() + ": " + why;
         return nullptr;
     }
     // What stands off by no more than the solid's own resolution has no tolerance of its own, and
@@ -200,7 +204,10 @@ std::unique_ptr<topo::Solid> Body::made(const math::ModelTolerance& tolerance, s
     const auto issues = checkExact(*solid, tolerance);
     if (!issues.empty()) {
         const topo::ExactIssue& issue = issues.front();
-        problem = issue.detail;
+        const topo::Face* face = issue.face;
+        if (face == nullptr && issue.edge != nullptr) face = issue.edge->halfEdge->face;
+        problem =
+            face == nullptr ? issue.detail : "face " + face->topoId.tag() + ": " + issue.detail;
         if (crossed != nullptr && issue.face != nullptr &&
             (issue.kind == topo::ExactIssueKind::LoopSelfIntersects ||
              issue.kind == topo::ExactIssueKind::LoopsCross)) {

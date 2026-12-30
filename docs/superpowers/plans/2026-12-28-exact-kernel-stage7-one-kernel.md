@@ -365,26 +365,26 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 
 ### Task 14: The build without facets
 
-- [ ] Failing tests: a rebuild makes no facets; the plate's rebuild is a third shorter.
-- [ ] `BuiltPart` holds exact bodies and nothing else. `Document` has one solid and one mesh. A feature makes its exact body, and `executeWithExact`, `ExactBuild` and the notes on why a part is not exact go.
-- [ ] `segments` and `chordTolerance` set how finely a feature's faces are drawn, and nothing else. They stay in files and in the dialogs, under a name that says so.
-- [ ] Commit: `refactor(document): a part is its exact bodies`.
+- [x] Failing tests: a rebuild makes no facets; the plate's rebuild is a third shorter.
+- [x] `BuiltPart` holds exact bodies and nothing else. `Document` has one solid and one mesh. A feature makes its exact body, and `executeWithExact`, `ExactBuild` and the notes on why a part is not exact go.
+- [x] `segments` and `chordTolerance` set how finely a feature's faces are drawn, and nothing else. They stay in files and in the dialogs, under a name that says so.
+- [x] Commit: `refactor(document): a part is its exact bodies`.
 
 ### Task 15: The deletion
 
-- [ ] List every test that names the old code (19 files for the Boolean, 9 for the fillet, 16 for the bridge, and so on), and give each its place: moved to the exact operation, covered by a named test, or a test of the old code's insides.
-- [ ] Delete `BooleanOp`'s BSP, `MeshCsg`, `FragmentMerge`, `SolidSewer`, `FilletOp`, `ChamferOp`, `Shell`, `OffsetShell`, `Draft`, `Loft`, `Sweep`, `RingStack`, `Faceting`, `FacetExact`, `RegionFacets`, `IdealMassProperties`, and `BoundaryMesh` and `GeometryValidator` if nothing reads them then.
-- [ ] Delete the faceted builders in `Extrude`, `Revolve`, `PrimitiveFactory` and sheet metal, the two older naming schemes, and a face's and an edge's old carriers and ideal labels.
-- [ ] One naming routine, one welder. The exact extrusion and revolve in files of their own.
-- [ ] Commit in steps, each building and passing: `refactor(modeling): the faceted kernel goes`.
+- [x] List every test that names the old code (19 files for the Boolean, 9 for the fillet, 16 for the bridge, and so on), and give each its place: moved to the exact operation, covered by a named test, or a test of the old code's insides.
+- [x] Delete `BooleanOp`'s BSP, `MeshCsg`, `FragmentMerge`, `SolidSewer`, `FilletOp`, `ChamferOp`, `Shell`, `OffsetShell`, `Draft`, `Loft`, `Sweep`, `RingStack`, `Faceting`, `FacetExact`, `RegionFacets`, `IdealMassProperties`, and `BoundaryMesh` and `GeometryValidator` if nothing reads them then.
+- [x] Delete the faceted builders in `Extrude`, `Revolve`, `PrimitiveFactory` and sheet metal, the two older naming schemes, and a face's and an edge's old carriers and ideal labels.
+- [x] One naming routine, one welder. The exact extrusion and revolve in files of their own.
+- [x] Commit in steps, each building and passing: `refactor(modeling): the faceted kernel goes`.
 
 ### Task 16: Speed
 
-- [ ] Check and measure only the faces an operation changed, and those they touch. The full check still runs in tests after every operation, and when a file is read.
-- [ ] A blend on 2,000 faces in 0.6 s (2.8 s today).
-- [ ] The mesher asks how far a triangle's sides are from the surface, and not from the middle in (u, v): balls and rings in at most one and a half times the triangles they need.
-- [ ] The refusals that say nothing of the part name its face or edge.
-- [ ] Commit: `perf(modeling): check and mesh only what an operation changed`.
+- [x] Check and measure only the faces an operation changed, and those they touch. The full check still runs in tests after every operation, and when a file is read.
+- [x] A blend on 2,000 faces in 0.6 s (2.8 s before): 0.12 s.
+- [x] The mesher asks how far a triangle's sides are from the surface, and not from the middle in (u, v): balls and rings in at most one and a half times the triangles they need. A ball takes 1.3 to 1.4 times as many, and a ring 1.4 to 1.5.
+- [x] The refusals that say nothing of the part name its face or edge.
+- [x] Commit: `perf(modeling): check and mesh only what an operation changed`.
 
 ### Task 17: The stage gate
 
@@ -490,3 +490,9 @@ The first four change what a user sees, or what an old file means. The owner agr
     - **In the library:** `intersect` lost the crossings of a part of a thin ellipse with a spline or another ellipse, and said nothing: up to half of them where it is no thicker than some tolerances, as a circle is when seen all but edge on. The nearest place was sought on the whole ellipse, whose other side is as near, and was then outside the part. `EllipseCurve::closestBetween` seeks it on the part, for `intersect` and for the Boolean's `nearestOn`.
     - A view of a shaft from its end took 20 s with 16 holes across it, since every rim lies on one circle there. Curves that are one all along are found out first: 1.7 s.
     - Held against lines of sight at 21,000 views of random parts, some of them a hair off a standard one, and at the blends, shells and sweeps of the catalogues, no line is wrong.
+37. **A count only draws** (Task 14). `segments`, `arcSegments`, `bendSegments` and `chordTolerance` say how finely a feature's faces are drawn. Up to format 35 a part was cut by them, and drawn with the display's fineness all the same: a count coarser than that is read as the usual one, or every old part would be drawn coarser than it was. A face that cannot be drawn as finely as is asked is drawn at the nearest that can, and nothing is said. A hollow's walls are drawn as the faces they stand inside.
+38. **An old sheet's numbered line** (Task 14). `<face>/line:<n>/of:<m>` and `<face>/seam:<n>` were a line between two facets of a round face, drawn for its outline. It is read as that face's outline in the same view, without cutting the part again. Where the face has two as long as each other, the number tells the side. Where it has none, or they are not as long, the dimension is lost and said: which it was on is not known.
+39. **What is kept of the old kernel** (Task 15). `exact::flatForm` cuts an import that cannot be read exactly into flat faces, so `facetCurved`, `SolidSewer`, `VertexFans` and `GeometryValidator` stay, for that alone, with the names `<face>/facet:<k>`. Such a face keeps `analyticSurface` and `analyticCurve`, by which a mate knows the axis (Ruling 30). An import read exactly keeps the carriers its file gave beside its exact form.
+40. **What an operation vouches for** (Task 16). A solid notes the resolution it was last found sound to, and forgets it when it is opened to be changed. A Boolean of solids so noted checks the faces it cut or joined, and those they touch, and what it left as it was only against those; of any other it checks everything. A build with assertions checks the whole of it as well each time, and so does a test over random pairs with faults put in. The rough measure that tells which way each shell faces still goes over every face: it is a tenth of the time, and a figure kept from before could be out of date.
+41. **What a mesh is held to** (Task 16). A triangle was held to the surface at the (u, v) middles of its sides, though it may lie on it and only slide along it there. Now it is held by how far it is from the surface: at its middle and those of its sides, by what lies under them. Each row of a ball or a ring has steps of its own, or all have the least one where that takes fewer points. A thin ring at a coarse tolerance, which failed at the cap after 8 s, takes 7,080 triangles and 17 ms. Where the angle decides, a ball's rim keeps its 36 chords a turn, for its outline is what is seen of it. The meshes are as near to the surface as was asked, and no nearer than they need be: a drawn volume may be off by more than it was, within that.
+42. **What a refusal says** (Task 16). Of 1,296 random blends, shells and drafts 400 are refused. Ten said only that what it would be is not sound, and by what: they say which face that is of. The rest name an edge or a face, but where it is the whole part: every face is open, or the wall is too thick for it.
