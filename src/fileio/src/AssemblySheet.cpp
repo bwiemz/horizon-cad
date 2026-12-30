@@ -1,6 +1,5 @@
 #include "horizon/fileio/AssemblySheet.h"
 
-#include <optional>
 #include <utility>
 
 #include "horizon/modeling/FlatFaces.h"
@@ -16,7 +15,6 @@ std::size_t AssemblySheet::partOf(const topo::Solid& solid, const doc::Document*
         part.name = name;
         if (document != nullptr) {
             part.solid = document->sharedSolid();
-            part.formerCut = DrawingDocumentIO::formerCutOf(*document);
         } else {
             part.solid = model::Pattern::transformed(solid, math::Mat4::identity());
         }
@@ -69,31 +67,6 @@ std::vector<std::shared_ptr<const topo::Solid>> AssemblySheet::bodies(
         bodies.push_back(std::move(body));
     }
     return bodies;
-}
-
-DrawingDocumentIO::FormerLineReader AssemblySheet::formerLines() const {
-    std::vector<DrawingDocumentIO::FormerLineReader> parts;
-    parts.reserve(m_parts.size());
-    for (const Part& part : m_parts) {
-        parts.push_back(DrawingDocumentIO::formerLinesOf(*part.solid, part.formerCut));
-    }
-    return [this, parts = std::move(parts)](
-               const std::string& edge) -> std::optional<DrawingDocumentIO::FormerLine> {
-        // The component it names, the innermost.
-        const Placed* of = nullptr;
-        for (const Placed& placed : m_placed) {
-            if (edge.compare(0, placed.prefix.size(), placed.prefix) != 0) continue;
-            if (of == nullptr || placed.prefix.size() > of->prefix.size()) of = &placed;
-        }
-        if (of == nullptr) return std::nullopt;
-        auto line = parts[of->part](edge.substr(of->prefix.size()));
-        if (line) {
-            line->from = of->at.transformPoint(line->from);
-            line->middle = of->at.transformPoint(line->middle);
-            line->to = of->at.transformPoint(line->to);
-        }
-        return line;
-    };
 }
 
 }  // namespace hz::io

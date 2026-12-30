@@ -436,8 +436,7 @@ TEST(DrawingExact, ComponentsAreDrawnExactly) {
     view.dimensions = {lengthOn(onImage + kLeftAtOne), lengthOn(onSub + kLeftAtOne)};
     spec.views.push_back(view);
     DrawingDocumentIO::readFormerLines(
-        spec, hz::model::DrawnBodies({bodies[0].get(), bodies[1].get(), bodies[2].get()}),
-        sheet.formerLines());
+        spec, hz::model::DrawnBodies({bodies[0].get(), bodies[1].get(), bodies[2].get()}));
     // The mirror turns the cylinder's -x side to its right.
     EXPECT_EQ(spec.views[0].dimensions[0].edge, outlineAt(front, 250.0));
     EXPECT_EQ(spec.views[0].dimensions[1].edge, outlineAt(front, 350.0));
@@ -589,7 +588,7 @@ TEST(DrawingExact, WhatElseIsOnANumberedLineIsReadOntoItsOutline) {
         front.datums = {{line, "A"}};
         const DrawingViewSpec read = openedWith(path, front);
         ASSERT_EQ(read.datums.size(), 1u);
-        EXPECT_EQ(read.datums[0].edge, "ball/band/outline:1");
+        EXPECT_EQ(read.datums[0].edge.rfind("ball/band/outline:", 0), 0u) << read.datums[0].edge;
     }
 
     // A hole of radius 3 through a plate 5 thick, seen from the front: its sides are 3 to the left
@@ -612,29 +611,76 @@ TEST(DrawingExact, WhatElseIsOnANumberedLineIsReadOntoItsOutline) {
     EXPECT_EQ(read.holeCallouts[0].rfind("hole_1/wall/outline:", 0), 0u) << read.holeCallouts[0];
 }
 
-// Where a numbered line was no outline of the view it is on now, the dimension stays off and is
-// said, with its face, rather than put on whichever outline is nearest. A line of a cylinder of
-// another radius has another count (`/of:<m>`), and none of its number is taken for it.
+// Where the face has no outline in the view now, the dimension stays off and is said, with its
+// face. It does too where the face's outlines there are not as long as each other: which of them
+// it was on the number does not say, and the length would be another.
 TEST(DrawingExact, ANumberedLineWithNoOutlineThereIsSaid) {
     const TempFolder folder("nowhere");
     const std::string path = folder.file("cylinder.hzpart");
     Document part;
     part.featureTree().addFeature(cylinder());
     savePart(path, part);
+    const auto saidOf = [&folder](const std::string& of, StandardView kind) {
+        const Drawing plain = loadSheet(folder, of, standardSheet(1.0));
+        DrawingDocumentSpec spec;
+        spec.views = DrawingDocumentIO::viewsOf(plain);
+        specOf(spec.views, kind).dimensions.push_back(lengthOn(kLeftAtOne));
+        const Drawing drawn = loadSheet(folder, of, spec);
+        EXPECT_TRUE(viewOf(drawn, kind).dimensions.empty());
+        return notDrawnOn(folder, of, spec);
+    };
+    const std::string nowhere =
+        ": a length on an outline of primitive_1/side that is not there now: place it again";
+    EXPECT_EQ(saidOf(path, StandardView::Top), std::vector<std::string>{"view 2" + nowhere});
+
+    // Its top cut off on a slant: 40 high on its left, and 20 on its right.
+    Document slanted;
+    slanted.featureTree().addFeature(cylinder());
+    auto wedge = PrimitiveFeature::makeBox(200.0, 200.0, 100.0);
+    ASSERT_TRUE(wedge->setVector("basePoint", Vec3(-50.0, -100.0, 40.0)));
+    ASSERT_TRUE(wedge->setVector("axisDirection", Vec3(20.0, 0.0, 100.0)));
+    wedge->setOperation(hz::doc::BodyOperation::Cut);
+    slanted.featureTree().addFeature(std::move(wedge));
+    const std::string slantedPath = folder.file("slanted.hzpart");
+    savePart(slantedPath, slanted);
+    EXPECT_EQ(saidOf(slantedPath, StandardView::Front),
+              std::vector<std::string>{"view 1" + nowhere});
+}
+
+// The number tells which side of its face a line was on, if the face goes all round: it says so of
+// as many lines as there were, and the lines of an older one are taken to be 32. Where it says
+// nothing that can be, the length is on one of the two, for they are the same.
+TEST(DrawingExact, ANumberedLinesNumberTellsItsSide) {
+    const TempFolder folder("side");
+    const std::string path = folder.file("cylinder.hzpart");
+    Document part;
+    part.featureTree().addFeature(cylinder());
+    savePart(path, part);
     const Drawing plain = loadSheet(folder, path, standardSheet(1.0));
-    const std::vector<std::string> said{
-        "view 1: a length on an outline of primitive_1/side that is not there now: place it again"};
-    for (const std::string& line :
-         {kRightViewAtOne, std::string("primitive_1/side/line:78/of:150/at:0"),
-          std::string("primitive_1/side/line:78/of:157/at:999999999999"),
-          std::string("primitive_1/side/line:999/of:157/at:0")}) {
+    const DrawingView& front = viewOf(plain, StandardView::Front);
+    const std::string left = outlineAt(front, -50.0);
+    const std::string right = outlineAt(front, 50.0);
+    const std::string side = "primitive_1/side";
+    for (const auto& [line, now] : std::vector<std::pair<std::string, std::string>>{
+             {"/line:3/of:157/at:0", right},
+             {"/line:60/of:157/at:0", left},
+             {"/line:150/of:157/at:0", right},
+             {"/seam:0", right},
+             {"/seam:16", left},
+             {"/seam:31", right},
+             {"/seam:40", ""},
+             {"/line:999/of:157/at:0", ""},
+             {"/line:78/of:157/at:999999999999", left}}) {
         SCOPED_TRACE(line);
         DrawingDocumentSpec spec;
         spec.views = DrawingDocumentIO::viewsOf(plain);
-        ASSERT_EQ(spec.views[0].kind, StandardView::Front);
-        spec.views[0].dimensions.push_back(lengthOn(line));
-        EXPECT_TRUE(loadSheet(folder, path, spec).views[0].dimensions.empty());
-        EXPECT_EQ(notDrawnOn(folder, path, spec), said);
+        specOf(spec.views, StandardView::Front).dimensions.push_back(lengthOn(side + line));
+        const Drawing drawing = loadSheet(folder, path, spec);
+        const DrawingView& view = viewOf(drawing, StandardView::Front);
+        ASSERT_EQ(view.dimensions.size(), 1u);
+        EXPECT_NEAR(view.dimensions[0].value, 40.0, 1e-9);
+        const std::string on = view.dimensions[0].edge.tag();
+        EXPECT_TRUE(now.empty() ? on == left || on == right : on == now) << on;
     }
 }
 

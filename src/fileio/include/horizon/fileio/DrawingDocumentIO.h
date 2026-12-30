@@ -231,28 +231,15 @@ public:
     /// whoever builds a spec readSpec() read.
     static void readFormerNames(DrawingDocumentSpec& spec, const FormerNameReader& read);
 
-    /// Where a line inside a face lay that an older sheet drew: sheets were drawn from facets, and
-    /// what they show of a round face where it turns from the viewer was named by the number of a
-    /// line between two of them.
-    struct FormerLine {
-        math::Vec3 from, middle, to;
-        double length = 0.0;
-        double reach = 0.0;  ///< how far from it the face's outline may be
-    };
-    /// Reads such a name (`<face>/line:<n>/of:<m>/at:<step>`, `<face>/seam:<n>`); nothing where the
-    /// part has none by it.
-    using FormerLineReader = std::function<std::optional<FormerLine>(const std::string& edge)>;
-    /// One that finds them in @p part, which is to last as long as it does, cut again as the
-    /// sheets were drawn from it: by its features' own counts, @p cut, or by the sheet's step.
-    static FormerLineReader formerLinesOf(const topo::Solid& part, model::FacetPlan cut);
-    /// What the features of @p part were each cut into, before a part was its exact faces alone.
-    static model::FacetPlan formerCutOf(const doc::Document& part);
-    /// Puts each dimension, callout, tolerance and datum of @p spec's views that is on such a line
-    /// on the outline of its face that lies there now (a length, on one as long), in that view of
-    /// @p bodies. What it finds none for keeps its name, and build() says it is not drawn. Done by
-    /// load(), after readFormerNames(), and by whoever builds a spec readSpec() read.
-    static void readFormerLines(DrawingDocumentSpec& spec, const model::DrawnBodies& bodies,
-                                const FormerLineReader& where);
+    /// Puts each dimension, callout, tolerance and datum of @p spec's views that is on a line
+    /// inside a round face by its number (`<face>/line:<n>/of:<m>/at:<step>`, `<face>/seam:<n>`) on
+    /// the outline of that face in that view of @p bodies: sheets were drawn from facets, and what
+    /// they showed of a round face where it turns from the viewer was a line between two of them.
+    /// Of two outlines, the one on the side the number tells, if it tells; and a length only where
+    /// they are as long as each other. What it finds none for keeps its name, and build() says it
+    /// is not drawn. Done by load(), after readFormerNames(), and by whoever builds a spec
+    /// readSpec() read.
+    static void readFormerLines(DrawingDocumentSpec& spec, const model::DrawnBodies& bodies);
     /// The edges of @p solid that @p name, kept by a sheet, is for: as model::findEdges() finds
     /// them, but for a pattern's copies, each an edge of its own.
     static std::vector<const topo::Edge*> edgesOf(const topo::Solid& solid,

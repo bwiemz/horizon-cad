@@ -8,7 +8,6 @@
 
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
-#include "horizon/fileio/DrawingDocumentIO.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/topology/Solid.h"
 
@@ -34,15 +33,10 @@ public:
     /// the name of the first component that places it ("pin: ...").
     std::vector<std::shared_ptr<const topo::Solid>> bodies(std::vector<std::string>* missing) const;
 
-    /// Finds the lines an older sheet of the assembly drew inside its faces
-    /// (DrawingDocumentIO::readFormerLines). To be used while this lasts.
-    DrawingDocumentIO::FormerLineReader formerLines() const;
-
 private:
     struct Part {
         std::shared_ptr<const topo::Solid> solid;
-        model::FacetPlan formerCut;  ///< DrawingDocumentIO::formerCutOf
-        std::string name;            ///< of the first component that places it
+        std::string name;  ///< of the first component that places it
     };
     struct Placed {
         std::size_t part = 0;

@@ -88,7 +88,7 @@ struct StoredReference {
     /// Whether the axis of a round face serves as well as the plane of a flat one: a mate's.
     bool orAxis = false;
     /// Whether a line inside a round face, or a chord of an edge, is looked for by its number where
-    /// nothing has numbered it anew: a sheet's (DrawingDocumentIO::formerLinesOf).
+    /// nothing has numbered it anew: a sheet's (DrawingDocumentIO::readFormerLines).
     bool orLine = false;
     /// Whether what is made along the edge goes all round it, whichever part of it was chosen: a
     /// blend's.

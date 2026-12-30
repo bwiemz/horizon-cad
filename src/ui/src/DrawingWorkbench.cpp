@@ -341,10 +341,7 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         });
         source->solids.push_back(part->sharedSolid());
         source->bodies = bodiesOf(source->solids);
-        io::DrawingDocumentIO::readFormerLines(
-            spec, source->bodies,
-            io::DrawingDocumentIO::formerLinesOf(*part->solid(),
-                                                 io::DrawingDocumentIO::formerCutOf(*part)));
+        io::DrawingDocumentIO::readFormerLines(spec, source->bodies);
         return source;
     }
 
@@ -469,7 +466,7 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         return nullptr;
     }
     source->bodies = bodiesOf(source->solids);
-    io::DrawingDocumentIO::readFormerLines(spec, source->bodies, sheet.formerLines());
+    io::DrawingDocumentIO::readFormerLines(spec, source->bodies);
     return source;
 }
 
