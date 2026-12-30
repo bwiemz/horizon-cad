@@ -889,9 +889,13 @@ TEST(ImportExport, AMigratedPartSavedAsBeforeItsFirstBuildIsBuiltFirst) {
     }
     ASSERT_TRUE(w.rebuildRunning());
     w.findChild<QToolButton*>(QStringLiteral("cancelRebuild"))->click();
-    settle(w);
+    {
+        // Under load the worker can finish before Cancel is clicked: its build is applied, and
+        // what that left out is reported here. Unanswered, the report held the test for good.
+        DialogResponder early(QMessageBox::Ok, QStringLiteral("Not Everything Was Read"), 60'000);
+        settle(w);
+    }
     hz::doc::Document& part = *w.activeDocument();
-    // Under load the worker can finish before Cancel is clicked, and its build is applied.
     if (!part.firstBuildPending()) GTEST_SKIP() << "the first build ended before Cancel";
     ASSERT_FALSE(part.readInPart()) << "nothing left out until it is built";
 

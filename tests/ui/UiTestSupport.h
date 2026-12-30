@@ -392,19 +392,16 @@ public:
 private:
     void poll() {
         auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        if (dialog == nullptr) return;
         // One answered and still closing is not the next: it is told by
         // being the same object, alive (the next may be built where it was).
-        if (dialog == nullptr || dialog == m_answered) {
-            if (dialog == nullptr && (m_next >= m_paths.size() || m_clock.elapsed() > 10'000)) {
-                m_timer.stop();
-            }
-            return;
-        }
-        if (m_next >= m_paths.size() || m_clock.elapsed() > 10'000) {
+        // One that does not close is given up like any other.
+        const bool late = m_clock.elapsed() > 10'000;
+        if (dialog == m_answered && !late) return;
+        if (late || m_next >= m_paths.size()) {
             ADD_FAILURE() << "a file dialog was left with nothing to pick, or would not take "
-                          << m_paths.value(m_next).toStdString();
+                          << m_paths.value(std::min(m_next, m_paths.size() - 1)).toStdString();
             dialog->reject();
-            m_timer.stop();
             return;
         }
         auto* name = dialog->findChild<QLineEdit*>(QStringLiteral("fileNameEdit"));
