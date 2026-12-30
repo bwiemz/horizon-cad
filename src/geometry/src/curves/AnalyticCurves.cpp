@@ -15,6 +15,7 @@ namespace hz::geo {
 
 namespace {
 using detail::wrapAngle;
+using math::kPi;
 using math::kTwoPi;
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
@@ -249,6 +250,71 @@ double EllipseCurve::closestParameter(const math::Vec3& point) const {
         }
     }
     return wrapAngle(std::fmod(result, kTwoPi));
+}
+
+std::optional<double> EllipseCurve::closestBetween(const math::Vec3& point, double t0,
+                                                   double t1) const {
+    // Beside the ends of the long axis a thin one turns from coming nearer to going off and back
+    // within a small part of the way, so the steps grow from there on.
+    constexpr int kSteps = 32;
+    constexpr double kWide = 0.2;
+    constexpr double kLeast = 1e-5;
+    constexpr int kHalvings = 60;
+    if (!(t1 > t0)) return std::nullopt;
+    std::vector<double> places;
+    places.reserve(4 * kSteps);
+    places.push_back(t0);
+    places.push_back(t1);
+    const auto add = [&](double t) {
+        if (t > t0 && t < t1) places.push_back(t);
+    };
+    for (int k = 1; k < kSteps; ++k) add(t0 + (t1 - t0) * k / kSteps);
+    const double tip = major_ >= minor_ ? 0.0 : 0.5 * kPi;
+    for (double turns = std::ceil((t0 - kWide - tip) / kPi); tip + turns * kPi < t1 + kWide;
+         turns += 1.0) {
+        const double end = tip + turns * kPi;
+        add(end);
+        for (double off = kWide; off > kLeast; off *= 0.5) {
+            add(end - off);
+            add(end + off);
+        }
+    }
+    std::sort(places.begin(), places.end());
+    const math::Vec3 p = point - frame_.origin;
+    const double px = p.dot(frame_.x);
+    const double py = p.dot(frame_.y);
+    const auto distance2 = [&](double t) {
+        const double dx = major_ * std::cos(t) - px;
+        const double dy = minor_ * std::sin(t) - py;
+        return dx * dx + dy * dy;
+    };
+    const auto goesOff = [&](double t) {
+        const double c = std::cos(t);
+        const double s = std::sin(t);
+        return (px - major_ * c) * major_ * s + (minor_ * s - py) * minor_ * c > 0.0;
+    };
+    std::optional<double> nearest;
+    double least = kInf;
+    bool before = goesOff(t0);
+    for (std::size_t k = 1; k < places.size(); ++k) {
+        const bool after = goesOff(places[k]);
+        if (!before && after) {
+            double a = places[k - 1];
+            double b = places[k];
+            for (int i = 0; i < kHalvings; ++i) {
+                const double middle = 0.5 * (a + b);
+                if (!(middle > a && middle < b)) break;
+                (goesOff(middle) ? b : a) = middle;
+            }
+            const double off = distance2(b);
+            if (off < least) {
+                least = off;
+                nearest = b;
+            }
+        }
+        before = after;
+    }
+    return nearest;
 }
 
 std::unique_ptr<Curve3> EllipseCurve::transformed(const math::Mat4& m) const {

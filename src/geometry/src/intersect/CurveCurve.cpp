@@ -345,6 +345,14 @@ Pair::Pair(const Curve3& a, Interval ra, const Curve3& b, Interval rb,
             bLap_ = bDomain_.max - bDomain_.min;
         }
     }
+    // Near a part of an ellipse that is no thicker than this, the other side is as near, and where
+    // the two are met within the tolerance the foot is on either.
+    constexpr double kThin = 4.0;
+    const auto* ellipse = dynamic_cast<const EllipseCurve*>(&b);
+    if (ellipse != nullptr && rb.max - rb.min < bPeriod_ * (1.0 - kPeriodSlack) &&
+        std::min(ellipse->majorRadius(), ellipse->minorRadius()) <= kThin * tol.linear) {
+        thinB_ = ellipse;
+    }
 }
 
 bool Pair::validateOperands() {
@@ -415,7 +423,11 @@ bool Pair::validateOperands() {
 // --- Pair: the separation ---------------------------------------------------------------------
 
 double Pair::footOf(double t) const {
-    return b_.closestParameter(c_.evaluate(t));
+    const Vec3 p = c_.evaluate(t);
+    if (thinB_ != nullptr) {
+        if (const auto s = thinB_->closestBetween(p, rb_.min, rb_.max)) return *s;
+    }
+    return b_.closestParameter(p);
 }
 
 double Pair::projectOnB(const Vec3& p, double hint) const {

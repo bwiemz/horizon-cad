@@ -530,6 +530,64 @@ TEST(CurveCurve, LinesCirclesAndEllipses) {
     EXPECT_GT(hits, 250);
 }
 
+TEST(CurveCurve, AHalfOfAThinEllipseIsCrossedWhereItIs) {
+    // A circle seen all but edge on. Its other half is no farther off than the tolerance, but is
+    // not asked for: the crossing is on the half that is.
+    const ModelTolerance tol = ModelTolerance::forExtent(kSize);
+    const Frame f = tilted();
+    const auto in = [&](double x, double y) { return f.origin + f.x * x + f.y * y; };
+    std::mt19937 rng(5);
+    const hz::test::Uniform part(0.15, 0.85), lean(0.4, 2.7), size(0.5, 3.0);
+    for (const double thin : {1e-3, 0.1, 0.3, 0.9, 1.2, 2.0, 3.0, 4.5, 10.0, 1000.0}) {
+        const EllipseCurve ellipse(f, 4.0, thin * tol.linear);
+        for (int k = 0; k < 40; ++k) {
+            const double lo = (k % 2) * std::numbers::pi;
+            const Interval half{lo, lo + std::numbers::pi};
+            const double t = lo + part(rng) * std::numbers::pi;
+            const Vec3 at = ellipse.evaluate(t);
+            const double turn = lean(rng);
+            const Vec3 way = in(std::cos(turn), std::sin(turn)) - f.origin;
+            const Vec3 side = in(-std::sin(turn), std::cos(turn)) - f.origin;
+            const double radius = size(rng);
+            const Frame round = Frame::fromAxis(at + side * radius, f.z, side * -1.0);
+            const LineCurve line(at - way * 1.3, way);
+            const CircleCurve circle(round, radius);
+            const EllipseCurve oval(round, radius, 0.7 * radius);
+            const auto spline = oval.toNurbs(-0.9, 0.8);
+            struct Other {
+                const char* name;
+                const Curve3* curve;
+                Interval range;
+            };
+            const std::vector<Other> others = {{"line", &line, {0.0, 3.0}},
+                                               {"circle", &circle, {-0.9, 0.8}},
+                                               {"oval", &oval, {-0.9, 0.8}},
+                                               {"spline", spline.get(), spline->range()}};
+            for (const Other& other : others) {
+                for (const Options& how : {Options{}, generalOnly()}) {
+                    for (const bool first : {true, false}) {
+                        const CurveCurveIntersection met =
+                            first ? intersect(ellipse, half, *other.curve, other.range, tol, how)
+                                  : intersect(*other.curve, other.range, ellipse, half, tol, how);
+                        const std::string what = std::string(other.name) + " and " +
+                                                 std::to_string(thin) + ", " + std::to_string(k);
+                        EXPECT_EQ(met.problem, "") << what;
+                        EXPECT_FALSE(met.points.empty() && met.overlaps.empty()) << what;
+                        double least = met.overlaps.empty() ? 1e9 : 0.0;
+                        for (const auto& point : met.points) {
+                            const double on = first ? point.tA : point.tB;
+                            EXPECT_GE(on, half.min - 1e-9) << what;
+                            EXPECT_LE(on, half.max + 1e-9) << what;
+                            least = std::min(least, (point.point - at).length());
+                        }
+                        EXPECT_LE(least, 4.0 * tol.linear) << what;
+                    }
+                }
+            }
+        }
+    }
+}
+
 TEST(CurveCurve, LinesPassingWithinTheToleranceInSpaceMeetOnce) {
     // Skew lines 0.5 tol apart (not in one plane: their offset is past a thousandth of the
     // tolerance) meet once, at their nearest approach; 1.5 tol apart, not at all.

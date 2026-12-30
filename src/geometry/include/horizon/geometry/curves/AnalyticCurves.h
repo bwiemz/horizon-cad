@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "horizon/geometry/curves/Curve3.h"
 
 namespace hz::geo {
@@ -67,6 +69,10 @@ public:
     /// The foot of the perpendicular from @p point; a point at the ellipse's centre has
     /// arbitrary feet, and gets 0.
     double closestParameter(const math::Vec3& point) const override;
+    /// The nearest of the feet between @p t0 and @p t1 where the ellipse stops coming nearer to
+    /// @p point and goes off again; none where there is no such place. Where the foot of all is on
+    /// the rest of it, the ellipse may come near a second time, and a thin one does all along.
+    std::optional<double> closestBetween(const math::Vec3& point, double t0, double t1) const;
     std::unique_ptr<Curve3> transformed(const math::Mat4& m) const override;
     std::shared_ptr<NurbsCurve> toNurbs(double t0, double t1) const override;
 

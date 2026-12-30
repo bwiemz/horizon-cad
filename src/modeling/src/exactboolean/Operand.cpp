@@ -8,8 +8,10 @@
 #include <sstream>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "Probe.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Circle2D.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
@@ -315,7 +317,11 @@ Nearest nearestOn(const geo::Curve3& curve, double lo, double hi, const Vec3& po
     offer(hi);
     double t = curve.closestParameter(point);
     if (curve.periodic()) t = intoWindow(t, lo, curve.range().max - curve.range().min);
-    if (t > lo && t < hi) offer(t);
+    if (t > lo && t < hi) {
+        offer(t);
+    } else if (const auto* ellipse = dynamic_cast<const geo::EllipseCurve*>(&curve)) {
+        if (const auto again = ellipse->closestBetween(point, lo, hi)) offer(*again);
+    }
     return nearest;
 }
 

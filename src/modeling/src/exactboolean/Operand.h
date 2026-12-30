@@ -107,8 +107,9 @@ struct Nearest {
     double distance = 0.0;
 };
 
-/// The place on @p curve between @p lo and @p hi nearest @p point. Where the curve's own nearest
-/// place lies outside the stretch, the nearer of its two ends.
+/// The place on @p curve between @p lo and @p hi nearest @p point. Where the nearest place of the
+/// whole curve lies outside the stretch, that is the nearer of its two ends, or for an ellipse the
+/// place where it comes near a second time; a B-spline's second one is not looked for.
 Nearest nearestOn(const geo::Curve3& curve, double lo, double hi, const math::Vec3& point);
 
 /// How close two entities must be to be in one place: the model's resolution, and as much more as

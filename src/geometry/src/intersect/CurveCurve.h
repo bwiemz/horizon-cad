@@ -20,6 +20,7 @@
 #include "ClosedCurve.h"
 #include "TouchingRule.h"
 #include "horizon/geometry/Frame.h"
+#include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/intersect/Intersect.h"
@@ -140,6 +141,8 @@ protected:
     /// How far on B is where it was: its period, or all of its domain where that ends at the place
     /// it starts at, though B does not run on there. 0 for one that is open.
     double bLap_ = 0.0;
+    /// B where it is a part of an ellipse about as thin as the tolerance; its foot is on that part.
+    const EllipseCurve* thinB_ = nullptr;
 
 private:
     /// Where a parameter of B lies against B's range.

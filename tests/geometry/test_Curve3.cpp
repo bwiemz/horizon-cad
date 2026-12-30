@@ -287,6 +287,37 @@ TEST(Curve3, EllipseClosestJustInsideTheEvoluteCusp) {
     expectEllipseFoot(EllipseCurve(Frame{}, 2.0, 0.2), {1.9796, 0.0, 0.0}, "a=2 b=0.2");
 }
 
+TEST(Curve3, EllipseClosestBetweenTwoPlaces) {
+    // On the half that is asked for, wherever the nearest of all is.
+    std::mt19937 rng(20261229);
+    const hz::test::Uniform unit(-1.0, 1.0), start(-7.0, 7.0), length(0.1, 6.2), part(0.0, 1.0);
+    for (const double ratio : {1.0, 2.5, 0.5, 1e-2, 1e-4, 1e-7}) {
+        const double a = 3.0;
+        const double b = a * ratio;
+        const EllipseCurve e(tiltedFrame(), a, b);
+        const Frame f = tiltedFrame();
+        for (int i = 0; i < 300; ++i) {
+            const double lo = start(rng);
+            const double hi = lo + length(rng);
+            const math::Vec3 p = e.evaluate(lo + (hi - lo) * part(rng)) +
+                                 (f.x * unit(rng) + f.y * unit(rng)) * (2.0 * std::min(a, b));
+            const auto distance = [&](double t) { return (e.evaluate(t) - p).length(); };
+            const auto found = e.closestBetween(p, lo, hi);
+            double least = std::min(distance(lo), distance(hi));
+            if (found) {
+                EXPECT_GT(*found, lo);
+                EXPECT_LT(*found, hi);
+                least = std::min(least, distance(*found));
+            }
+            for (int k = 1; k < 2000; ++k) {
+                EXPECT_LE(least, distance(lo + (hi - lo) * k / 2000.0) + 1e-9)
+                    << ratio << ": " << lo << " to " << hi;
+            }
+        }
+        EXPECT_FALSE(e.closestBetween(e.evaluate(1.0), 2.0, 2.0));
+    }
+}
+
 TEST(Curve3, EllipseClosestOnTheMinorAxis) {
     for (double ratio : {0.9, 0.5, 0.1}) {
         const double a = 2.0;
