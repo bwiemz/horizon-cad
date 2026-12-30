@@ -128,9 +128,9 @@ struct VolumeSum {
 };
 
 /// The volumes of @p solids, all with exact faces that face out of them, summed as often as each
-/// counts. A face that several have, on the one surface within the one border, is integrated once,
-/// and not at all where it cancels: what an operation left as it was takes no time in what it
-/// changed. Nothing throws.
+/// counts. A loop that faces of several have, on the one surface, is integrated once, and not at
+/// all where it cancels: what an operation left as it was takes no time in what it changed, the
+/// thousand holes in a face whose rim is rounded among it. Nothing throws.
 VolumeSum sumOfVolumes(const std::vector<Counted>& solids);
 
 /// The area of @p face, which has an exact surface, as measureExact() integrates it, to a billionth

@@ -35,6 +35,7 @@ add_executable(hz_modeling_tests
     test_ExactBooleanCoincident.cpp
     test_ExactBooleanProbe.cpp
     test_ExactBooleanRobust.cpp
+    test_ExactChanged.cpp
     test_ExactBooleanScenarios.cpp
     test_ExactBooleanImprint.cpp
     test_ExactBooleanOperands.cpp

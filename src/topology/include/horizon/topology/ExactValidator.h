@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,36 @@ struct ExactIssue {
 /// here but are reported by the mesher. Once @p cancelled is set it stops, with what it has found.
 std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelTolerance& tolerance,
                                       const std::atomic<bool>* cancelled = nullptr);
+
+namespace detail {
+class Unchanged;
+}
+
+/// Solids that validateExact found nothing wrong with, for the check of what is made of them.
+class CheckedBefore {
+public:
+    /// @p solids must be combinatorially valid, and outlive this unchanged.
+    explicit CheckedBefore(const std::vector<const Solid*>& solids);
+    ~CheckedBefore();
+    CheckedBefore(const CheckedBefore&) = delete;
+    CheckedBefore& operator=(const CheckedBefore&) = delete;
+
+    const detail::Unchanged& unchanged() const { return *m_unchanged; }
+
+private:
+    std::unique_ptr<const detail::Unchanged> m_unchanged;
+};
+
+/// What validateExact finds of @p solid, which was made of the solids @p before, looking only at
+/// what is not as it was in one of them: an edge or a loop of another course, or of corners that
+/// moved, and how the loops of a face lie with one that is new to it. On a part of thousands of
+/// faces that is a small part of the time.
+///
+/// Each of @p before must have passed with a tolerance no larger than @p tolerance: of anything
+/// wrong with one of them that is still so in @p solid this may say nothing.
+std::vector<ExactIssue> validateChanged(const Solid& solid, const CheckedBefore& before,
+                                        const math::ModelTolerance& tolerance,
+                                        const std::atomic<bool>* cancelled = nullptr);
 
 /// The distances validateExact measures on a half-edge's pcurve and compares with its edge's
 /// tolerance.

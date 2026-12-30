@@ -11,37 +11,37 @@ Solid::Solid() = default;
 // -- Pool allocators ---------------------------------------------------------
 
 Vertex* Solid::allocVertex() {
-    auto& v = m_vertices.emplace_back();
+    auto& v = changed().m_vertices.emplace_back();
     v.id = m_nextId++;
     return &v;
 }
 
 HalfEdge* Solid::allocHalfEdge() {
-    auto& he = m_halfEdges.emplace_back();
+    auto& he = changed().m_halfEdges.emplace_back();
     he.id = m_nextId++;
     return &he;
 }
 
 Edge* Solid::allocEdge() {
-    auto& e = m_edges.emplace_back();
+    auto& e = changed().m_edges.emplace_back();
     e.id = m_nextId++;
     return &e;
 }
 
 Wire* Solid::allocWire() {
-    auto& w = m_wires.emplace_back();
+    auto& w = changed().m_wires.emplace_back();
     w.id = m_nextId++;
     return &w;
 }
 
 Face* Solid::allocFace() {
-    auto& f = m_faces.emplace_back();
+    auto& f = changed().m_faces.emplace_back();
     f.id = m_nextId++;
     return &f;
 }
 
 Shell* Solid::allocShell() {
-    auto& s = m_shells.emplace_back();
+    auto& s = changed().m_shells.emplace_back();
     s.id = m_nextId++;
     return &s;
 }

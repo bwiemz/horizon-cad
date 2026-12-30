@@ -11,6 +11,7 @@
 
 #include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/math/IntervalBands.h"
 #include "horizon/math/RobustPredicates.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/topology/HalfEdge.h"
@@ -112,8 +113,6 @@ public:
     const UvExtent& extent() const { return extent_; }
 
 private:
-    int bucketOf(double y) const;
-    void fillBuckets();
     /// Calls @p look with each stretch whose box meets @p box, once, until it returns true.
     template <class Look>
     bool anyBeside(const UvExtent& box, const Look& look);
@@ -127,11 +126,8 @@ private:
         stretches_;                ///< the loop's chords, in its order, and then the ways between
     std::vector<UvExtent> boxes_;  ///< around each of them
     UvExtent extent_;
-    /// The stretches by the heights they span, evenly spaced ones from extent_.y0 up: those of
-    /// height b are inBuckets_[starts_[b]] to before inBuckets_[starts_[b + 1]].
-    std::vector<std::size_t> starts_;
-    std::vector<int> inBuckets_;
-    double perHeight_ = 0.0;
+    math::IntervalBands byHeight_;  ///< the stretches' boxes
+    math::IntervalBands byWidth_;   ///< of a loop of many: none of a few, which it would not help
     std::optional<NearParts> own_;  ///< nearItself's, once asked for
     std::vector<int> seen_;         ///< of each stretch, the last search that met it
     int searches_ = 0;

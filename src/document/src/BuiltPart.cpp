@@ -46,17 +46,20 @@ const char* nameOf(BodyOperation operation) {
 }
 
 /// Why @p made, which a feature made, is no sound solid; empty where it is one. Its geometry is
-/// looked at too but for an import's (@p isImport), which was as it was read, and which says of
-/// itself what cannot be drawn.
-std::string unsoundness(const topo::Solid& made, bool isImport) {
+/// looked at too, and noted where it is sound, but for an import's (@p isImport), which was as it
+/// was read, and which says of itself what cannot be drawn.
+std::string unsoundness(topo::Solid& made, bool isImport) {
     if (!made.checkManifold()) {
         return "its faces do not close up: an edge is not shared by exactly two faces";
     }
     if (!made.checkEulerFormula()) return "it has vertex, edge and face counts no solid can have";
     if (isImport) return {};
-    const auto issues =
-        model::checkExact(made, topo::exactTolerance(made), model::BooleanCancellation::flag());
-    if (issues.empty()) return {};
+    const math::ModelTolerance tolerance = topo::exactTolerance(made);
+    const auto issues = model::checkExact(made, tolerance, model::BooleanCancellation::flag());
+    if (issues.empty()) {
+        if (!model::BooleanCancellation::requested()) made.noteSound(tolerance.linear);
+        return {};
+    }
     const std::string& what = issues.front().detail;
     return what.empty() ? "its geometry does not hold together" : what;
 }

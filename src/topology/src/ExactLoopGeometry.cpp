@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <numeric>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -428,10 +427,9 @@ UvExtent boxOfTouch(const Stretch& s, const UvTolerance& tolerance) {
     return {box.x0 - touch, box.y0 - touch, box.x1 + touch, box.y1 + touch};
 }
 
-/// The most heights an index is parted into, and how many entries for each stretch it allows
-/// before it is parted into fewer (long ones, such as an outer loop's sides, span many).
-constexpr std::size_t kMaxBuckets = 1024;
-constexpr std::size_t kEntriesPerStretch = 16;
+/// From how many stretches on a loop is looked through along whichever way takes the fewest looks:
+/// a comb's teeth, say, are all at one height.
+constexpr std::size_t kMany = 64;
 
 /// How far a point of a surface goes, at the most, for how far it goes in a chart of @p scale, its
 /// derivatives there being @p d.
@@ -504,58 +502,29 @@ LoopIndex::LoopIndex(const LoopPolygon& loop) : loop_(loop) {
                    std::max(extent_.x1, box.x1), std::max(extent_.y1, box.y1)};
     }
     way_ = signedArea(loop) < 0.0 ? -1 : 1;
-    fillBuckets();
+    std::vector<math::IntervalBands::Interval> spans;
+    spans.reserve(boxes_.size());
+    for (const UvExtent& box : boxes_) spans.push_back({box.y0, box.y1});
+    byHeight_ = math::IntervalBands(spans);
+    if (stretches_.size() >= kMany) {
+        for (std::size_t i = 0; i < spans.size(); ++i) spans[i] = {boxes_[i].x0, boxes_[i].x1};
+        byWidth_ = math::IntervalBands(spans);
+    }
     seen_.assign(stretches_.size(), 0);
-}
-
-int LoopIndex::bucketOf(double y) const {
-    const double f = std::floor((y - extent_.y0) * perHeight_);
-    const auto last = static_cast<double>(starts_.size() - 2);
-    // Monotone in y, whatever the rounding; past the ends, the end one.
-    return f > 0.0 ? static_cast<int>(std::min(f, last)) : 0;
-}
-
-void LoopIndex::fillBuckets() {
-    const double height = extent_.y1 - extent_.y0;
-    std::size_t count = std::clamp<std::size_t>(stretches_.size() / 2, 1, kMaxBuckets);
-    for (;; count = (count + 1) / 2) {
-        starts_.assign(count + 1, 0);
-        perHeight_ = static_cast<double>(count) / height;
-        std::size_t entries = 0;
-        for (const UvExtent& box : boxes_) {
-            entries += static_cast<std::size_t>(bucketOf(box.y1) - bucketOf(box.y0) + 1);
-        }
-        if (entries <= kEntriesPerStretch * boxes_.size() || count == 1) break;
-    }
-    // How many each has, then where each ends, then each filled from its end down.
-    const auto eachOf = [&](std::size_t i, const auto& f) {
-        const int last = bucketOf(boxes_[i].y1);
-        for (int b = bucketOf(boxes_[i].y0); b <= last; ++b)
-            f(starts_[static_cast<std::size_t>(b)]);
-    };
-    for (std::size_t i = 0; i < boxes_.size(); ++i) eachOf(i, [](std::size_t& at) { ++at; });
-    std::partial_sum(starts_.begin(), starts_.end(), starts_.begin());
-    inBuckets_.resize(starts_.back());
-    for (std::size_t i = boxes_.size(); i-- > 0;) {
-        eachOf(i, [&](std::size_t& at) { inBuckets_[--at] = static_cast<int>(i); });
-    }
 }
 
 template <class Look>
 bool LoopIndex::anyBeside(const UvExtent& box, const Look& look) {
     if (!box.meets(extent_)) return false;
     const int search = ++searches_;
-    const int last = bucketOf(box.y1);
-    for (int b = bucketOf(box.y0); b <= last; ++b) {
-        const auto bucket = static_cast<std::size_t>(b);
-        for (std::size_t at = starts_[bucket]; at < starts_[bucket + 1]; ++at) {
-            const auto k = static_cast<std::size_t>(inBuckets_[at]);
-            if (seen_[k] == search) continue;
-            seen_[k] = search;
-            if (box.meets(boxes_[k]) && look(k)) return true;
-        }
-    }
-    return false;
+    const auto isIt = [&](std::size_t k) {
+        if (seen_[k] == search) return false;
+        seen_[k] = search;
+        return box.meets(boxes_[k]) && look(k);
+    };
+    const bool byWidth =
+        !byWidth_.empty() && byWidth_.looksIn(box.x0, box.x1) < byHeight_.looksIn(box.y0, box.y1);
+    return byWidth ? byWidth_.anyIn(box.x0, box.x1, isIt) : byHeight_.anyIn(box.y0, box.y1, isIt);
 }
 
 std::optional<int> LoopIndex::winding(const Vec2& point, double clear) {

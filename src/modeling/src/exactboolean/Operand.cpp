@@ -69,6 +69,31 @@ void addPieces(const topo::LoopPolygon& loop, FaceDomain& domain) {
     }
 }
 
+/// From how many pieces on a face's boundary is indexed.
+constexpr std::size_t kManyPieces = 64;
+
+/// The index of @p domain's sides and pieces, of a face of many.
+std::shared_ptr<const SideIndex> indexOf(const FaceDomain& domain) {
+    if (domain.pieces.size() < kManyPieces) return nullptr;
+    auto index = std::make_shared<SideIndex>();
+    std::vector<std::pair<std::size_t, BoundingBox>> sides;
+    sides.reserve(domain.sides.size());
+    for (std::size_t k = 0; k < domain.sides.size(); ++k) {
+        const FaceSide& side = domain.sides[k];
+        sides.emplace_back(k, grown(side.bounds, side.edge->tolerance));
+    }
+    index->sides.load(std::move(sides));
+    std::vector<math::IntervalBands::Interval> along;
+    along.reserve(domain.pieces.size());
+    for (const UvPiece& piece : domain.pieces) along.push_back({piece.box.min.x, piece.box.max.x});
+    index->alongU = math::IntervalBands(along);
+    for (std::size_t k = 0; k < along.size(); ++k) {
+        along[k] = {domain.pieces[k].box.min.y, domain.pieces[k].box.max.y};
+    }
+    index->alongV = math::IntervalBands(along);
+    return index;
+}
+
 /// The extent of @p loops along u, or along v, as it is known for certain: each point is where it
 /// is to within half of @p allowance, a distance on @p surface, so at a pole not at all.
 geo::Interval surely(const std::vector<topo::LoopPolygon>& loops, const geo::Surface& surface,
@@ -438,6 +463,7 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
     if (torus != nullptr && runsThroughANarrowThroat(*torus, domain.box.v, tolerance.linear)) {
         return refuse("it runs through the middle of a torus too narrow there to tell its sides");
     }
+    domain.index = indexOf(domain);
     domain.bounds = boundsOfDomain(domain);
     if (!isFinite(domain.bounds)) return refuse("its surface is not finite");
     return domain;
@@ -446,6 +472,7 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
 Operand prepare(const topo::Solid& solid, const math::ModelTolerance& tolerance) {
     Operand operand;
     operand.solid = &solid;
+    operand.given = &solid;
     try {
         std::vector<std::pair<std::size_t, BoundingBox>> entries;
         for (const topo::Face& face : solid.faces()) {

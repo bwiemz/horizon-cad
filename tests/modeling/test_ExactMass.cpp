@@ -1492,6 +1492,40 @@ TEST(ExactMass, WhatACutTakesIsWhatThePartHasLess) {
     }
 }
 
+// Loop by loop, what cancels: the holes in a face whose rim is cut, the rim of one a hole is made
+// or filled in, and a hole that is widened, whose face has another where it was.
+TEST(ExactMass, AFacesLoopsCountEachByItself) {
+    using namespace hz::boolean_cases;
+    using hz::model::BooleanType;
+    using hz::model::detail::sumOfVolumes;
+    const auto only = [](hz::model::exact::BooleanResult made) {
+        EXPECT_EQ(made.bodies.size(), 1U) << made.reason;
+        return made.bodies.empty() ? nullptr : std::move(made.bodies.front());
+    };
+    SolidPtr plate = renamed(block({0, 0, 0}, {20, 20, 4}), "plate");
+    for (int i = 0; i < 9; ++i) {
+        const Vec3 at(5.0 + 5.0 * (i % 3), 5.0 + 5.0 * (i / 3), -1.0);
+        const SolidPtr drill = renamed(pin(at, 1.0, 6.0), "drill" + std::to_string(i));
+        plate = only(hz::model::exact::combine(*plate, *drill, BooleanType::Subtract));
+        ASSERT_NE(plate, nullptr);
+    }
+    const auto less = [&](SolidPtr tool, BooleanType type) {
+        const SolidPtr with = renamed(std::move(tool), "tool");
+        const SolidPtr made = only(hz::model::exact::combine(*plate, *with, type));
+        if (made == nullptr) return 0.0;
+        const auto sum = sumOfVolumes({{plate.get(), 1.0}, {made.get(), -1.0}});
+        EXPECT_EQ(sum.problem, "");
+        EXPECT_LT(sum.error, 1e-5);
+        return sum.volume;
+    };
+    const double pi = std::numbers::pi;
+    EXPECT_NEAR(less(pin({0, 0, -1}, 2.0, 6.0), BooleanType::Subtract), 4 * pi, 1e-8) << "the rim";
+    EXPECT_NEAR(less(pin({7.5, 7.5, 2}, 0.5, 6.0), BooleanType::Subtract), 0.5 * pi, 1e-8);
+    EXPECT_NEAR(less(pin({10, 10, -1}, 1.5, 6.0), BooleanType::Subtract), 5 * pi, 1e-8) << "wider";
+    EXPECT_NEAR(less(pin({10, 10, 0}, 1.0, 4.0), BooleanType::Union), -4 * pi, 1e-8) << "filled";
+    EXPECT_NEAR(less(pin({10, 10, 0}, 1.5, 4.0), BooleanType::Union), -4 * pi, 1e-8) << "over it";
+}
+
 // Far from the origin too: what is said to be off is no less than what is.
 TEST(ExactMass, WhatPiecesMissTheirWholeByIsWithinTheirError) {
     using namespace hz::boolean_cases;

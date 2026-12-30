@@ -562,12 +562,28 @@ public:
                 const int s = piece.lyingOn[l].solid;
                 const auto found = flush[at(s)].find(piece.lyingOn[l].face);
                 if (found == flush[at(s)].end()) continue;
-                for (const std::size_t f : found->second) put(piece, 1 - s, f);
+                for (const std::size_t f : near(piece, 1 - s, found->second)) put(piece, 1 - s, f);
             }
         }
     }
 
 private:
+    /// Those of @p faces, of solid @p s and in order, that the middle of @p piece may be in.
+    std::vector<std::size_t> near(const EdgePiece& piece, int s,
+                                  const std::vector<std::size_t>& faces) const {
+        constexpr std::size_t kFew = 8;
+        if (faces.size() <= kFew) return faces;
+        BoundingBox middle;
+        middle.expand(piece.curve->evaluate(0.5 * (piece.t0 + piece.t1)));
+        std::vector<std::size_t> met =
+            operand_[at(s)]->index.query(grown(middle, reachOf(tolerance_, piece.tolerance)));
+        std::sort(met.begin(), met.end());
+        std::vector<std::size_t> both;
+        std::set_intersection(faces.begin(), faces.end(), met.begin(), met.end(),
+                              std::back_inserter(both));
+        return both;
+    }
+
     void put(EdgePiece& piece, int s, std::size_t f) {
         const FaceDomain& face = operand_[at(s)]->faces[f];
         const std::vector<int>& border = operand_[at(s)]->edgesOf[f];

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ExactLoopGeometry.h"
+#include "Unchanged.h"
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Curve2D.h"
@@ -293,6 +294,8 @@ double roundingAt(const HalfEdge& h, double solidReach) {
 struct Checker {
     const Solid& solid;
     const math::ModelTolerance& tol;
+    /// What was checked before and need not be again; null where all is to be.
+    const detail::Unchanged* unchanged = nullptr;
     std::vector<ExactIssue> issues;
 
     void report(ExactIssueKind kind, const Face* f, const Edge* e, std::string detail,
@@ -452,21 +455,51 @@ struct Checker {
             report(ExactIssueKind::MissingGeometry, &f, nullptr, "face has no exact surface");
             return;
         }
+        const std::vector<const Face*> before = facesBefore(f);
+        if (!before.empty() && before.front() != nullptr &&
+            std::all_of(before.begin(), before.end(),
+                        [&](const Face* one) { return one == before.front(); })) {
+            return;
+        }
         std::vector<LoopInfo> loops;
-        loops.push_back(checkLoop(f, f.outerLoop, true));
-        for (const Wire* w : f.innerLoops) loops.push_back(checkLoop(f, w, false));
+        const auto check = [&](const Wire* w, bool outer) {
+            loops.push_back(
+                checkLoop(f, w, outer, before.empty() ? nullptr : before[loops.size()]));
+        };
+        check(f.outerLoop, true);
+        for (const Wire* w : f.innerLoops) check(w, false);
         checkLoopRelations(f, loops);
+    }
+
+    /// Of each loop of @p f, the outer first, the face that had it before; empty where nothing was
+    /// before.
+    std::vector<const Face*> facesBefore(const Face& f) const {
+        std::vector<const Face*> faces;
+        if (unchanged == nullptr) return faces;
+        std::vector<const HalfEdge*> ring;
+        const auto add = [&](const Wire* w, bool outer) {
+            ring.clear();
+            const bool closed =
+                w != nullptr && w->halfEdge != nullptr && loopHalfEdges(f, *w, ring);
+            faces.push_back(closed ? unchanged->faceOf(ring, outer) : nullptr);
+        };
+        add(f.outerLoop, true);
+        for (const Wire* w : f.innerLoops) add(w, false);
+        return faces;
     }
 
     struct LoopInfo {
         const Wire* wire = nullptr;
-        bool usable = false;  // closed, joined and fully carrying pcurves
+        const Face* before = nullptr;  ///< the face that had it before, where one did
+        bool usable = false;           // closed, joined and fully carrying pcurves
         LoopPolygon poly;
     };
 
-    LoopInfo checkLoop(const Face& f, const Wire* w, bool outer) {
+    /// The loop @p w of @p f, checked but where @p before, a face that had it, was already.
+    LoopInfo checkLoop(const Face& f, const Wire* w, bool outer, const Face* before) {
         LoopInfo info;
         info.wire = w;
+        info.before = before;
         if (!w || !w->halfEdge) {
             report(ExactIssueKind::LoopNotClosed, &f, nullptr, "face has no loop");
             return info;
@@ -486,7 +519,8 @@ struct Checker {
         for (const HalfEdge* h : ring) {
             const double allowance = joinAllowance(*h, tol);
             allowances.push_back(allowance);
-            if (!joins(s, sample(*h, kSamples - 1), sample(*h->next, 0), allowance)) {
+            if (before == nullptr &&
+                !joins(s, sample(*h, kSamples - 1), sample(*h->next, 0), allowance)) {
                 joined = false;
                 report(ExactIssueKind::LoopNotClosed, &f, h->edge,
                        "pcurve does not join the next one in (u, v)");
@@ -503,6 +537,7 @@ struct Checker {
             return info;
         }
         info.usable = true;
+        if (before != nullptr) return info;
         const double most = *std::max_element(allowances.begin(), allowances.end());
         if (spansPastPeriod(info.poly, s, most, uPeriod(s), vPeriod(s))) {
             report(ExactIssueKind::RangeTooLong, &f, w->halfEdge->edge,
@@ -566,8 +601,12 @@ struct Checker {
         }
         // What is found of a pair, by its loops: reported in their order.
         std::map<std::pair<std::size_t, std::size_t>, std::pair<ExactIssueKind, std::string>> found;
+        const auto areAsBefore = [&loops](std::size_t i, std::size_t j) {
+            return loops[i].before != nullptr && loops[i].before == loops[j].before;
+        };
         if (index[0]) {
             for (const std::size_t j : holes) {
+                if (areAsBefore(0, j)) continue;
                 if (index[0]->crosses(*index[j], uvTol)) {
                     found[{0, j}] = {ExactIssueKind::LoopsCross, "two loops of the face cross"};
                 } else if (anySample(laidOut[j], math::Containment::Outside, *index[0], uvTol)) {
@@ -581,6 +620,7 @@ struct Checker {
         detail::eachMeeting(extents, [&](std::size_t one, std::size_t two) {
             const std::size_t i = holes[one];
             const std::size_t j = holes[two];
+            if (areAsBefore(i, j)) return;
             if (index[i]->crosses(*index[j], uvTol)) {
                 found[{i, j}] = {ExactIssueKind::LoopsCross, "two loops of the face cross"};
             } else if (anySample(laidOut[j], math::Containment::Inside, *index[i], uvTol) ||
@@ -604,17 +644,17 @@ struct Checker {
     }
 };
 
-}  // namespace
-
-std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelTolerance& tolerance,
-                                      const std::atomic<bool>* cancelled) {
+std::vector<ExactIssue> validate(const Solid& solid, const math::ModelTolerance& tolerance,
+                                 const detail::Unchanged* unchanged,
+                                 const std::atomic<bool>* cancelled) {
     const auto stop = [cancelled] {
         return cancelled != nullptr && cancelled->load(std::memory_order_relaxed);
     };
-    Checker c{solid, tolerance, {}};
+    Checker c{solid, tolerance, unchanged, {}};
     for (const Edge& e : solid.edges()) {
         if (stop()) break;
-        if (e.alive && e.halfEdge && e.halfEdge->twin) c.checkEdge(e);
+        if (!e.alive || !e.halfEdge || !e.halfEdge->twin) continue;
+        if (unchanged == nullptr || !unchanged->isAsBefore(e)) c.checkEdge(e);
     }
     for (const Face& f : solid.faces()) {
         if (stop()) break;
@@ -622,6 +662,24 @@ std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelToler
     }
     std::vector<ExactIssue> out = std::move(c.issues);
     return out;
+}
+
+}  // namespace
+
+std::vector<ExactIssue> validateExact(const Solid& solid, const math::ModelTolerance& tolerance,
+                                      const std::atomic<bool>* cancelled) {
+    return validate(solid, tolerance, nullptr, cancelled);
+}
+
+CheckedBefore::CheckedBefore(const std::vector<const Solid*>& solids)
+    : m_unchanged(std::make_unique<const detail::Unchanged>(solids)) {}
+
+CheckedBefore::~CheckedBefore() = default;
+
+std::vector<ExactIssue> validateChanged(const Solid& solid, const CheckedBefore& before,
+                                        const math::ModelTolerance& tolerance,
+                                        const std::atomic<bool>* cancelled) {
+    return validate(solid, tolerance, &before.unchanged(), cancelled);
 }
 
 PcurveGaps pcurveGaps(const HalfEdge& h, const math::ModelTolerance& tolerance) {
@@ -713,7 +771,7 @@ std::vector<ExactIssue> validateTakenUp(const Solid& solid, const math::ModelTol
     // validateExact's own order (its edges, then its faces), each check made that a grown
     // tolerance enters: a grown edge's every check, an edge at a grown vertex its ends there, and
     // the faces either bounds, whose loops' joins read both.
-    Checker c{solid, tolerance, {}};
+    Checker c{solid, tolerance, nullptr, {}};
     std::unordered_set<const Face*> faces;
     for (const Edge& e : solid.edges()) {
         if (!e.alive || !e.halfEdge || !e.halfEdge->twin) continue;
