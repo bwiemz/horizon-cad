@@ -47,23 +47,19 @@ constexpr int kBetweenKnots = 2;          // places a span of a B-spline is look
 constexpr int kNarrowSamples = 32;        // rows looked at for where a surface narrows
 constexpr double kNarrow = 0.25;          // and how narrow it is there, of its widest
 constexpr double kEven = 0.5;             // columns whose least width is this much of their widest
-// Where a surface's rows differ in radius (a cone, a torus), a (u, v) diagonal between two of them
-// strays sideways along the surface from its chord, by |S_uv| du dv / 4 for steps du and dv, and
-// the mesher's check counts a stray beside a triangle as much as one off it. A cone's staggered
-// rows reach half a step across: |S_uv| du dv is held to kConeStray times the tolerance, so they
-// stray 15/16 of it. A torus's rows reach a whole step: kTorusStray, so 3/4 of it, where it adds
-// to half the tolerance off the surface (its rows' own sag).
+// Where a cone's rows differ in radius, a (u, v) diagonal between two of them strays sideways along
+// the surface from its chord, by |S_uv| du dv / 4 for steps du and dv. Its staggered rows reach
+// half a step across: |S_uv| du dv is held to kConeStray times the tolerance, so they stray 15/16
+// of it.
 constexpr double kConeStray = 7.5;
-constexpr double kTorusStray = 3.0;
-// A torus's widest u step, in w, is at most kTall times its rows' spacing: wider, and Delaunay
-// joins rows two apart across a gap instead of the rows either side of it (measured on R10 r3 at
-// 1e-4 of its size: 27k triangles, 35k at 3, 45k unbounded).
-constexpr double kTall = 1.5;
-// Where a torus row is saddle-shaped (it curves one way along u and the other along v, on the
-// inner side), a cell's diagonal and centroid stray less than its sides, the two curvatures taking
-// from each other: its row's curve may sag this much of the tolerance, not half.
-constexpr double kSaddleSag = 0.7;
-constexpr int kPoleSamples = 32;  // along a pole, to see that the surface stays at its point
+// Where a row is saddle-shaped (it curves one way along u and the other along v, as on the inner
+// side of a torus), a cell's diagonal and centroid stray less than its sides, the two curvatures
+// taking from each other: its row's curve may sag this much of the tolerance, not half.
+constexpr double kSaddleSag = 0.9;
+constexpr double kBeside = 0.35;     // how far a row strays towards the next (rowSteps)
+constexpr double kRoundAPole = 0.7;  // radians a step turns by round one: nine of them or more
+constexpr double kLeansBy = 0.25;    // and its triangles lean, of maxAngle
+constexpr int kPoleSamples = 32;     // along a pole, to see that the surface stays at its point
 
 std::string num(double x) {
     char buf[32];
@@ -510,8 +506,7 @@ bool EdgeSampler::spansRows(const Plan* plan, const Vec2& a, const Vec2& b) {
     const double to = sp.lined(across(b));
     if (!(std::fabs(to - from) > 1.0 + 1e-6)) return false;
     // As many rows as that apart equally would be further than this.
-    const double equal = sp.lineStep / (sp.byColumns ? sp.su : sp.sv);
-    return std::fabs(across(b) - across(a)) < 0.9 * equal * std::fabs(to - from);
+    return std::fabs(across(b) - across(a)) < 0.9 * sp.apart * std::fabs(to - from);
 }
 
 void EdgeSampler::sampleEdge(const Edge& e, EdgeSamples& es) {
@@ -616,18 +611,27 @@ void EdgeSampler::suitEdge(const Edge& e, EdgeSamples& es) {
     }
 }
 
-/// The u step of a torus's row at @p v over [u0, u1], its rows @p dv apart. Its own radius sets
-/// it, not the largest: the row's curve sags no more than sideTolerance between steps (kSaddleSag
-/// on the inner side) by its whole curvature, 1 / (R + r cos v), not the surface's along it: on
-/// top of a torus the curve lies in the tangent plane, and a row edge's midpoint strays along the
-/// surface beside it, which counts as much as off it. It turns no more than half stepAngle: rows of
-/// different steps do not line up, and a triangle between them spans up to two. And a diagonal
-/// to the next row strays no more than kTorusStray allows. Where the angle sets the steps, that
-/// is no coarser than the grid's one step, and the rows stay as they were. With @p byColumns, a
-/// column's v step instead, u and v changing places throughout.
-double EdgeSampler::rowStep(const geo::Surface& s, double u0, double u1, double v, double dv,
-                            bool byColumns) const {
-    double step = kInfinity;
+/// The u step of a row at @p v over [u0, u1], the rows @p dv apart; with @p byColumns, a column's v
+/// step instead, u and v changing places throughout.
+///
+/// Its own radius sets it, not the largest row's. The row's curve sags no more off the surface than
+/// sideTolerance between steps, or kSaddleSag of the tolerance where the surface curves the other
+/// way across it, and turns no more than stepAngle. It strays no further sideways along the surface
+/// than kBeside of the way to the next row, and turns no more than kRoundAPole along it: beside a
+/// ball's pole a row is a small circle, and what bounds its steps is that. A diagonal to the next
+/// row strays no more than a quarter of the tolerance for the surface's twist.
+///
+/// Rows of different steps do not line up: a triangle on a step of one, with its third corner on
+/// the next, leans by how far that step sags off the surface against the way between the rows, and
+/// the triangle beside it the other way. RowSteps::own holds that to kLeansBy of maxAngle.
+/// RowSteps::same is for rows that do line up, where nothing leans.
+EdgeSampler::RowSteps EdgeSampler::rowSteps(const geo::Surface& s, double u0, double u1, double v,
+                                            double dv, bool byColumns) const {
+    RowSteps steps;
+    const auto bound = [&steps](double step) {
+        steps.own = std::min(steps.own, step);
+        steps.same = std::min(steps.same, step);
+    };
     for (int i = 0; i < kSurfaceSamples; ++i) {
         const double u = u0 + (u1 - u0) * i / (kSurfaceSamples - 1);
         auto d = byColumns ? s.derivatives(v, u) : s.derivatives(u, v);
@@ -636,23 +640,36 @@ double EdgeSampler::rowStep(const geo::Surface& s, double u0, double u1, double 
             std::swap(d.duu, d.dvv);
         }
         const double lu = d.du.length();
-        const Vec3 n = d.du.cross(d.dv);
-        const double ln = n.length();
-        if (!(lu > 0.0) || !(ln > 0.0)) continue;
-        const double kappa = d.du.cross(d.duu).length() / (lu * lu * lu);
-        const double twist = d.duv.length();
-        if (kappa > 0.0) {
-            const bool saddle = n.dot(d.duu) * n.dot(d.dvv) < 0.0;
+        const Vec3 cross = d.du.cross(d.dv);
+        const double area = cross.length();
+        if (!(lu > 0.0) || !(area > 0.0)) continue;
+        const Vec3 n = cross / area;
+        const double apart = area / lu * dv;  // the way to the next row
+        const double off = n.dot(d.duu) / (lu * lu);
+        const double beside = std::fabs(n.cross(d.du).dot(d.duu)) / (lu * lu * lu);
+        const double twist = std::fabs(n.dot(d.duv));
+        if (off != 0.0) {
+            const double kappa = std::fabs(off);
+            const bool saddle = off * n.dot(d.dvv) < 0.0;
             const double sag = saddle ? kSaddleSag * opt_.chordTolerance : sideTolerance();
-            step = std::min(step, allowedTurn(kappa, sag, 0.5 * stepAngle()) / (kappa * lu));
+            const double lean = kLeansBy * opt_.maxAngle * apart;
+            const auto along = [&](double most) {
+                return allowedTurn(kappa, most, stepAngle()) / (kappa * lu);
+            };
+            steps.same = std::min(steps.same, along(sag));
+            steps.own = std::min(steps.own, along(std::min(sag, lean)));
         }
-        if (twist > 0.0) step = std::min(step, kTorusStray * opt_.chordTolerance / (twist * dv));
+        if (beside > 0.0) {
+            bound(std::min(std::sqrt(8.0 * kBeside * apart / beside), kRoundAPole / beside) / lu);
+        }
+        if (twist > 0.0) bound(opt_.chordTolerance / (twist * dv));
     }
-    return step;
+    return steps;
 }
 
-/// Gives each row of @p sp's grid over [@p lo, @p hi] its own u step (Spacing::rowSteps), and the
-/// cells a width in w that suits the widest; with @p byColumns, each column its own v step.
+/// Gives each row of @p sp's grid over [@p lo, @p hi] its own u step (Spacing::rowSteps), or all of
+/// them the least that any needs where that takes fewer points; with @p byColumns, each column its
+/// own v step.
 void EdgeSampler::ownSteps(const geo::Surface& s, const Vec2& lo, const Vec2& hi, bool byColumns,
                            Spacing& sp) const {
     const auto along = [byColumns](const Vec2& p) { return byColumns ? p.y : p.x; };
@@ -666,23 +683,40 @@ void EdgeSampler::ownSteps(const geo::Surface& s, const Vec2& lo, const Vec2& hi
     // included.
     if (!(n > 1.0) || !(n - 1.0 <= 0.5 * static_cast<double>(opt_.maxTrianglesPerFace))) return;
     sp.byColumns = byColumns;
-    sp.lines = gradedLines(s, lo, hi, sp);
-    const bool graded = !sp.lines.empty();
-    const std::size_t rows = graded ? sp.lines.size() - 2 : static_cast<std::size_t>(n) - 1;
-    const double equal = (across(hi) - across(lo)) / n;
-    sp.lineStep = equal * (byColumns ? sp.su : sp.sv);
-    double widest = step;
+    // A ball's rows have fewer points the nearer they are to a pole, and need be no nearer another.
+    if (s.kind() != geo::SurfaceKind::Sphere) sp.lines = gradedLines(s, lo, hi, sp);
+    sp.apart = (across(hi) - across(lo)) / n;
+    if (sp.lines.empty()) {
+        for (double j = 0.0; j < n; j += 1.0) sp.lines.push_back(across(lo) + sp.apart * j);
+        sp.lines.push_back(across(hi));
+    }
+    const double most = along(hi) - along(lo);
+    const auto stepsAt = [&](double at) {
+        RowSteps steps = rowSteps(s, along(lo), along(hi), at, sp.apart, byColumns);
+        for (double* one : {&steps.own, &steps.same}) *one = std::min(std::max(step, *one), most);
+        return steps;
+    };
+    const std::size_t rows = sp.lines.size() - 2;
+    double same = most;
+    double points = 0.0;
     sp.rowSteps.reserve(rows);
     for (std::size_t j = 1; j <= rows; ++j) {
-        const double at = graded ? sp.lines[j] : across(lo) + equal * static_cast<double>(j);
-        sp.rowSteps.push_back(
-            std::max(step, rowStep(s, along(lo), along(hi), at, equal, byColumns)));
-        widest = std::max(widest, std::min(sp.rowSteps.back(), along(hi) - along(lo)));
+        const RowSteps steps = stepsAt(sp.lines[j]);
+        sp.rowSteps.push_back(steps.own);
+        points += most / steps.own;
+        same = std::min(same, steps.same);
     }
-    // Square cells, or as far from it as Delaunay still joins each row to the next: taller, and a
-    // boundary point between two rows joins points many columns along.
-    double& scale = byColumns ? sp.sv : sp.su;
-    scale = std::clamp(scale, sp.lineStep / widest, kTall * sp.lineStep / widest);
+    const bool alike = static_cast<double>(rows) * most / same <= points;
+    if (alike) sp.rowSteps.assign(rows, same);
+    // Rows as far apart in w as their points are: a cell is as high as it is wide wherever it is,
+    // and Delaunay joins each row to the next.
+    const double scale = byColumns ? sp.sv : sp.su;
+    sp.lineW.assign(1, 0.0);
+    for (std::size_t j = 1; j < sp.lines.size(); ++j) {
+        const double gap = sp.lines[j] - sp.lines[j - 1];
+        const double wide = alike ? same : stepsAt(sp.lines[j - 1] + 0.5 * gap).own;
+        sp.lineW.push_back(sp.lineW.back() + scale * wide * gap / sp.apart);
+    }
 }
 
 /// Half the width of @p s along its row at @p at over [@p lo, @p hi]; with @p byColumns, along the
@@ -781,9 +815,13 @@ void EdgeSampler::unevenLines(const geo::NurbsSurface& s, const Vec2& lo, const 
         // are judged by lengths that they have not.
         const double high = byColumns ? sp.dv * sp.sv : sp.du * sp.su;
         const double spaced = length / count;
-        sp.lineStep =
+        const double step =
             std::isfinite(high) && high > 0.0 ? std::max(high, kSquashed * spaced) : spaced;
-        (byColumns ? sp.su : sp.sv) = sp.lineStep * count / (to - from);
+        sp.apart = (to - from) / count;
+        sp.lineW.clear();
+        for (std::size_t j = 0; j < sp.lines.size(); ++j) {
+            sp.lineW.push_back(step * static_cast<double>(j));
+        }
     }
 }
 
@@ -824,7 +862,7 @@ std::vector<double> EdgeSampler::gradedLines(const geo::Surface& s, const Vec2& 
             if (speed > 0.0) bend = std::max(bend, d.dv.cross(d.dvv).length() / speed);
         }
         if (!(bend > 0.0)) return apart;
-        const double column = std::max(step, rowStep(s, from, to, at, apart, byColumns));
+        const double column = std::max(step, rowSteps(s, from, to, at, apart, byColumns).own);
         return std::min(apart, std::sqrt(2.0 * kLean * wide * column / bend));
     };
     // The narrow places: the ends, and wherever between it is narrower than on both sides.
@@ -1056,8 +1094,8 @@ Spacing EdgeSampler::spacingOf(const geo::Surface& s, const Vec2& lo, const Vec2
         sp.du = rows(sp.dv, sp.sv, sp.su, hi.y - lo.y, hi.x - lo.x, kInfinity);
         if (std::isfinite(sp.du)) sp.flat = 0;
         if (sp.flat == 0 && leastV > kEven * sv) sp.sv = sp.su * sp.du / sp.dv;
-    } else if (s.kind() == geo::SurfaceKind::Torus && std::isfinite(sp.du) &&
-               std::isfinite(sp.dv)) {
+    } else if ((s.kind() == geo::SurfaceKind::Torus || s.kind() == geo::SurfaceKind::Sphere) &&
+               std::isfinite(sp.du) && std::isfinite(sp.dv)) {
         ownSteps(s, lo, hi, false, sp);
     } else if (s.kind() == geo::SurfaceKind::Nurbs) {
         // One that narrows across its rows, or its columns, is meshed as a torus is.

@@ -65,9 +65,10 @@ public:
     /// loop runs along a pole or an apex (a stretch of (u, v) between two of its edges along
     /// which the surface is the one point both reach: a sphere's pole, a cone's apex, a
     /// B-spline's collapsed row), that point is one vertex of the face's mesh, every triangle
-    /// there fanned to it, and the triangles that would lie along the stretch are not made. Within
-    /// each triangle the surface at its (u, v) centroid and edge midpoints is within
-    /// chordTolerance of it, and the triangle faces the way the surface does at its centroid.
+    /// there fanned to it, and the triangles that would lie along the stretch are not made. Each
+    /// triangle is within chordTolerance of the surface at its centroid and at the middles of its
+    /// sides (or the surface is of it, at what (u, v) has there), and faces the way the surface
+    /// does under its centroid.
     /// Triangles that share an edge of a face's mesh differ in normal by at most maxAngle. The
     /// last two hold outside each pole's disc: within the tolerance the pole was found by (the
     /// larger of chordTolerance and its join's allowance) the surface is the pole, and its normal

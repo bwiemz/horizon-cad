@@ -140,11 +140,41 @@ std::array<Vec2, 3> triangleUv(const geo::Surface& s, std::array<Vec2, 3> uv,
     return uv;
 }
 
+/// How far @p p is from @p s, looked for from @p uv on by Newton's steps.
+double offSurface(const geo::Surface& s, const Vec3& p, Vec2 uv) {
+    double least = (s.evaluate(uv.x, uv.y) - p).length();
+    for (int i = 0; i < 20; ++i) {
+        const auto d = s.derivatives(uv.x, uv.y);
+        const Vec3 way = p - d.point;
+        const double e = d.du.dot(d.du);
+        const double f = d.du.dot(d.dv);
+        const double g = d.dv.dot(d.dv);
+        const double det = e * g - f * f;
+        if (!(det > 0.0)) break;
+        const double a = way.dot(d.du);
+        const double b = way.dot(d.dv);
+        uv = uv + Vec2{(g * a - f * b) / det, (e * b - f * a) / det};
+        least = std::min(least, (s.evaluate(uv.x, uv.y) - p).length());
+    }
+    return least;
+}
+
+/// How far @p p is from the nearest triangle of @p m.
+double offMesh(const FaceMesh& m, const Vec3& p) {
+    double least = std::numeric_limits<double>::infinity();
+    for (const auto& t : m.triangles) {
+        least =
+            std::min(least, distanceToTriangle(p, m.points[t[0]], m.points[t[1]], m.points[t[2]]));
+    }
+    return least;
+}
+
 /// The brief's properties of a solid's meshes: each face meshed; watertight (every boundary
 /// segment, as an ordered pair of positions, once each way across all the meshes, which covers
 /// shared edges and seams alike; once only on an open sheet, whose edges have no second face);
-/// within the chord tolerance (plus @p slack for the inversion the check itself does) at each
-/// triangle's (u, v) centroid and edge midpoints; every triangle facing the way the surface's
+/// within the chord tolerance (plus @p slack for the inversion the check itself does), the mesh of
+/// the surface at each triangle's centroid and the middles of its sides, and the surface of the
+/// mesh at what it has in (u, v) at those places; every triangle facing the way the surface's
 /// outward normal does at its centroid; normals the surface's, outward. At a pole or an apex
 /// (where the surface collapses, or one of @p poles: a B-spline's row may come together only
 /// within tolerance, its normal there noise) a vertex's (u, v) is its neighbours', and its normal
@@ -200,8 +230,16 @@ Summary checkMeshes(const topo::Solid& solid, const std::vector<FaceMesh>& meshe
             const auto [ua, ub, uc] = triangleUv(s, {uvs[t[0]], uvs[t[1]], uvs[t[2]]},
                                                  {along[t[0]], along[t[1]], along[t[2]]});
             const Vec2 centroid = (ua + ub + uc) / 3.0;
-            for (const Vec2& q : {centroid, (ua + ub) * 0.5, (ub + uc) * 0.5, (uc + ua) * 0.5}) {
-                worst = std::max(worst, distanceToTriangle(s.evaluate(q.x, q.y), a, b, c));
+            const std::array<std::pair<Vec2, Vec3>, 4> places = {
+                {{centroid, (a + b + c) / 3.0},
+                 {(ua + ub) * 0.5, (a + b) * 0.5},
+                 {(ub + uc) * 0.5, (b + c) * 0.5},
+                 {(uc + ua) * 0.5, (c + a) * 0.5}}};
+            for (const auto& [q, middle] : places) {
+                const Vec3 on = s.evaluate(q.x, q.y);
+                const double off = distanceToTriangle(on, a, b, c);
+                if (off <= options.chordTolerance + slack) continue;
+                worst = std::max({worst, offSurface(s, middle, q), offMesh(m, on)});
             }
             const Vec3 n = (b - a).cross(c - a);
             EXPECT_GT(n.dot(s.normal(centroid.x, centroid.y) * sign), 0.0)
@@ -1705,25 +1743,86 @@ TEST(TrimmedFaceMesher, AFrustumIsMeshedWithFewTriangles) {
     }
 }
 
-TEST(TrimmedFaceMesher, ATorusIsMeshedWithFewTriangles) {
-    // R10 r3 at 1e-4 of its diagonal: spaced along u for its outer equator everywhere, it took
-    // 33480 triangles. Each row now takes its own radius's step: 27184 (Ruling 5's bound is
-    // 28000; under the mesher's check no grid of aligned rows gets below about 24k).
-    const double major = 10.0;
-    const double minor = 3.0;
-    for (const Vec3& axis : {Vec3{0, 0, 1}, Vec3{1, -2, 0.5}}) {
-        const auto torus = makeTorus(geo::Frame::fromAxis({4, -2, 7}, axis), major, minor);
-        const double size = topo::exactExtent(*torus);
+/// The fewest triangles that any mesh of a ball (@p major 0) or a ring can have within @p tolerance
+/// of it: a triangle on a surface that bends by a and b its two ways covers 3 sqrt(3) / 2 of the
+/// tolerance over the root of a b, or 2 sqrt(5) of it where they bend opposite ways, on the inner
+/// side of a ring.
+double fewestTriangles(double major, double minor, double tolerance) {
+    constexpr double kRound = 2.5980762113533160;
+    constexpr double kSaddle = 4.4721359549995794;
+    if (major == 0.0) return 4.0 * math::kPi * minor / (kRound * tolerance);
+    double sum = 0.0;
+    constexpr int kSamples = 4000;
+    for (int i = 0; i < kSamples; ++i) {
+        const double c = std::cos((i + 0.5) * math::kTwoPi / kSamples);
+        sum += std::sqrt(minor * (major + minor * c) * std::fabs(c)) / (c > 0.0 ? kRound : kSaddle);
+    }
+    return sum * math::kTwoPi / kSamples * math::kTwoPi / tolerance;
+}
+
+TEST(TrimmedFaceMesher, BallsAndRingsAreMeshedWithFewTriangles) {
+    // With one step along u for every row, and a side judged by the middle that (u, v) gives it, a
+    // ball took 2.8 to 3.6 times the fewest triangles there can be, and a ring twice.
+    struct Case {
+        double major;  ///< 0 for a ball
+        double minor;
+    };
+    for (const Case& c : {Case{0.0, 1.0}, Case{2.0, 1.0}, Case{10.0, 3.0}, Case{100.0, 1.0}}) {
+        for (const Vec3& axis : {Vec3{0, 0, 1}, Vec3{1, -2, 0.5}}) {
+            const geo::Frame frame = geo::Frame::fromAxis({4, -2, 7}, axis);
+            const auto made = c.major == 0.0 ? model::exact::makeSphere(frame, c.minor)
+                                             : makeTorus(frame, c.major, c.minor);
+            const double size = topo::exactExtent(*made);
+            const model::MassProperties exact = model::MassPropertiesCalculator::compute(*made);
+            for (const double tolerance : {1e-2, 1e-3}) {
+                SCOPED_TRACE(std::to_string(c.major) + " by " + std::to_string(c.minor) + " to " +
+                             std::to_string(tolerance));
+                MeshOptions options;
+                options.chordTolerance = tolerance * c.minor;
+                options.maxAngle = 3.0;  // the tolerance alone
+                const auto meshes = meshValid(*made, options, size);
+                ASSERT_EQ(meshes.size(), 1u);
+                EXPECT_LE(static_cast<double>(meshes[0].triangles.size()),
+                          1.5 * fewestTriangles(c.major, c.minor, options.chordTolerance));
+                if (tolerance < 1e-2) continue;
+                const Summary s = checkMeshes(*made, meshes, options, slackFor(size));
+                EXPECT_NEAR(s.volume, exact.volume, totalArea(s) * options.chordTolerance);
+            }
+        }
+    }
+}
+
+TEST(TrimmedFaceMesher, ABallMeshedByTheAngleHasRowsOfTheirOwn) {
+    // Its rims turn half the angle a step, and so do its rows across; along them their points are
+    // as far apart as they are, so that a row by a pole has few.
+    const auto ball = model::exact::makeSphere(geo::Frame::fromAxis({4, -2, 7}, {1, -2, 0.5}), 5.0);
+    for (const double angle : {0.35, 0.1}) {
         MeshOptions options;
-        options.chordTolerance = 1e-4 * size;
-        const auto meshes = meshValid(*torus, options, size);
-        const Summary s = checkMeshes(*torus, meshes, options, slackFor(size));
-        EXPECT_LE(worstNeighbourAngle(meshes), options.maxAngle + 1e-12);
+        options.chordTolerance = 1.0;
+        options.maxAngle = angle;
+        const auto meshes = meshValid(*ball, options, 20.0);
         ASSERT_EQ(meshes.size(), 1u);
-        EXPECT_LE(meshes[0].triangles.size(), 28000u);
-        const double area = 4.0 * math::kPi * math::kPi * major * minor;
-        const double volume = 2.0 * math::kPi * math::kPi * major * minor * minor;
-        EXPECT_NEAR(s.volume, volume, area * options.chordTolerance);
+        checkMeshes(*ball, meshes, options, slackFor(20.0));
+        EXPECT_LE(worstNeighbourAngle(meshes), options.maxAngle + 1e-12);
+        const double cells = 4.0 * math::kPi / (0.25 * angle * angle);
+        EXPECT_LE(static_cast<double>(meshes[0].triangles.size()), 1.1 * 2.0 * cells) << angle;
+    }
+}
+
+TEST(TrimmedFaceMesher, AThinRingAtACoarseToleranceIsMeshed) {
+    // A step along the ring may sag by more than the ring is thick. Where its rows had steps of
+    // their own, the triangles between them leaned every way, and splitting them went on to the
+    // cap, for 8 s; rows of one step line up, and nothing leans.
+    const auto ring = makeTorus(geo::Frame::fromAxis({4, -2, 7}, {1, -2, 0.5}), 1000.0, 0.5);
+    for (const double tolerance : {0.1, 1.0, 10.0}) {
+        SCOPED_TRACE(tolerance);
+        MeshOptions options;
+        options.chordTolerance = tolerance;
+        const auto meshes = meshValid(*ring, options, 3000.0);
+        ASSERT_EQ(meshes.size(), 1u);
+        EXPECT_TRUE(meshes[0].problem.empty()) << meshes[0].problem;
+        EXPECT_LE(meshes[0].triangles.size(), 25000u);
+        EXPECT_LE(worstNeighbourAngle(meshes), options.maxAngle + 1e-12);
     }
 }
 

@@ -1255,7 +1255,8 @@ TEST(PartShape, NoCountLeavesAFaceUndrawn) {
     cases.push_back(
         {"a cone", hz::doc::PrimitiveFeature::makeCone(10.0, 0.0, 20.0), {3, 5, 32, 300}});
     cases.push_back({"a ring", hz::doc::PrimitiveFeature::makeTorus(20.0, 5.0), {3, 5, 32, 200}});
-    cases.push_back({"a thin ring", hz::doc::PrimitiveFeature::makeTorus(1000.0, 0.5), {3, 100}});
+    cases.push_back(
+        {"a thin ring", hz::doc::PrimitiveFeature::makeTorus(1000.0, 0.5), {3, 5, 32, 200}});
     for (Case& c : cases) {
         SCOPED_TRACE(c.what);
         Document part;

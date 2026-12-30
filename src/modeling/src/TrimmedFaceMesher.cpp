@@ -49,6 +49,9 @@ constexpr std::uint32_t kUnused = std::numeric_limits<std::uint32_t>::max();
 constexpr int kFits = -1;     // a triangle that needs no point
 constexpr int kCentroid = 3;  // one that needs its centroid; 0 to 2 name an edge to split
 constexpr int kNoPole = -1;   // a boundary point that is not on a pole
+/// How far a side's middle may be from what (u, v) has at it, of the side's length, to count as
+/// near the surface by what is under it: no side reaches over to another part of the surface.
+constexpr double kSlides = 0.5;
 /// A triangle no higher than this many times the model's resolution faces no way that says
 /// anything: corners on an edge are that edge's points, off the surface by up to its tolerance.
 constexpr double kThin = 10.0;
@@ -152,9 +155,16 @@ private:
         // A point a grid step along it, or the stretch alone where the grid has no step that way
         // (a degenerate patch that is flat along its collapsed side). Each point makes two
         // triangles: one fanned to the pole, one that vanishes there.
+        double alongU = sp.du;
+        double alongV = sp.dv;
+        if (!sp.rowSteps.empty()) {  // as the row beside it has them
+            const bool first =
+                sp.lined(sp.byColumns ? end.x : end.y) < 0.5 * static_cast<double>(sp.lines.size());
+            (sp.byColumns ? alongV : alongU) = first ? sp.rowSteps.front() : sp.rowSteps.back();
+        }
         const double steps =
-            std::ceil(std::max(std::isfinite(sp.du) ? std::fabs(d.x) / sp.du : 0.0,
-                               std::isfinite(sp.dv) ? std::fabs(d.y) / sp.dv : 0.0));
+            std::ceil(std::max(std::isfinite(alongU) ? std::fabs(d.x) / alongU : 0.0,
+                               std::isfinite(alongV) ? std::fabs(d.y) / alongV : 0.0));
         const double n = std::max(1.0, steps);
         if (!(2.0 * n <= static_cast<double>(opt_.maxTrianglesPerFace))) {
             return "the face's pole needs more triangles than the cap of " +
@@ -314,8 +324,8 @@ private:
     }
 
     /// Interior points (in w) on a grid of the spacing over [lo, hi], without those within
-    /// kKeepAway spacings of a boundary segment, which would make slivers along it. A torus's
-    /// rows each take their own u step (Spacing::rowSteps); a cone's are staggered
+    /// kKeepAway spacings of a boundary segment, which would make slivers along it. A ball's or a
+    /// torus's rows each take their own u step (Spacing::rowSteps); a cone's are staggered
     /// (Spacing::staggered).
     std::string gridPoints(const Spacing& sp, const Vec2& lo, const Vec2& hi,
                            const std::vector<std::vector<Vec2>>& loopsW,
@@ -348,9 +358,9 @@ private:
         // Row j is at rowAt(j + rowFirst) in w, stepW from the next; its point i at u = lo.x +
         // step (i + first), for i below count.
         const double stepV = (hi.y - lo.y) / nv;
-        const double stepW = graded ? sp.lineStep : stepV * sp.sv;
+        const double stepW = stepV * sp.sv;  // where they are equally apart
         const auto rowAt = [&](double j) {
-            return graded ? sp.lineStep * j : (lo.y + stepV * j) * sp.sv;
+            return graded ? sp.lineW[static_cast<std::size_t>(j)] : lo.y * sp.sv + stepW * j;
         };
         const double rowFirst = sp.staggered ? 0.5 : 1.0;
         const auto cv = static_cast<std::size_t>(sp.staggered ? nv : nv - 1.0);
@@ -380,10 +390,15 @@ private:
         // A staggered row's ends are half a step from the face's side by design.
         const double keepAway = sp.staggered ? 0.5 * kKeepAway : kKeepAway;
         std::vector<std::vector<bool>> keep(cv);
-        double widest = 0.0;  // the largest keep-away distance of any row
+        std::vector<double> away(cv);  // how far each row's points keep, and the furthest
+        double widest = 0.0;
         for (std::size_t j = 0; j < cv; ++j) {
             keep[j].assign(rows[j].count, true);
-            widest = std::max(widest, keepAway * std::min(rows[j].step * sp.su, stepW));
+            const double apart =
+                graded ? std::min(sp.lineW[j + 1] - sp.lineW[j], sp.lineW[j + 2] - sp.lineW[j + 1])
+                       : stepW;
+            away[j] = keepAway * std::min(rows[j].step * sp.su, apart);
+            widest = std::max(widest, away[j]);
         }
         // The grid indices whose lines lie within [x0, x1] (in w) or a line beyond, clamped,
         // before any cast: ends that are NaN or infinite (a loop that is not finite) included.
@@ -397,21 +412,29 @@ private:
             return std::pair<std::size_t, std::size_t>{static_cast<std::size_t>(first),
                                                        static_cast<std::size_t>(last) + 1};
         };
+        const auto rowsWithin = [&](double y0, double y1) {
+            if (!graded) return lines(y0, y1, rowAt(rowFirst - 1.0), stepW, cv);
+            // The first and the last line are the box's ends, and no rows.
+            const auto begin = sp.lineW.begin() + 1;
+            const auto end = sp.lineW.end() - 1;
+            const auto first = std::lower_bound(begin, end, y0);
+            return std::pair<std::size_t, std::size_t>{
+                static_cast<std::size_t>(first - begin),
+                static_cast<std::size_t>(std::upper_bound(first, end, y1) - begin)};
+        };
         for (const auto& loop : loopsW) {
             for (std::size_t k = 0; k < loop.size(); ++k) {
                 const Vec2& a = loop[k];
                 const Vec2& b = loop[(k + 1) % loop.size()];
                 const auto [j0, j1] =
-                    lines(std::min(a.y, b.y) - widest, std::max(a.y, b.y) + widest,
-                          rowAt(rowFirst - 1.0), stepW, cv);
+                    rowsWithin(std::min(a.y, b.y) - widest, std::max(a.y, b.y) + widest);
                 for (std::size_t j = j0; j < j1; ++j) {
                     const Row& r = rows[j];
-                    const double away = keepAway * std::min(r.step * sp.su, stepW);
                     const auto [i0, i1] =
-                        lines(std::min(a.x, b.x) - away, std::max(a.x, b.x) + away,
+                        lines(std::min(a.x, b.x) - away[j], std::max(a.x, b.x) + away[j],
                               (lo.x + r.step * (r.first - 1.0)) * sp.su, r.step * sp.su, r.count);
                     for (std::size_t i = i0; i < i1; ++i) {
-                        if (distanceToSegment(pointAt(i, j), a, b) < away) keep[j][i] = false;
+                        if (distanceToSegment(pointAt(i, j), a, b) < away[j]) keep[j][i] = false;
                     }
                 }
             }
@@ -440,10 +463,39 @@ private:
         return isThin(p[0], p[1], p[2], n, height);
     }
 
-    /// kFits when the triangle's (u, v) centroid, and the midpoints of its edges that are not
-    /// boundary segments, map within the chord tolerance of it, and it faces the way the
-    /// surface's du x dv does at its centroid (or lies in the disc of one of @p poles, or where @p
-    /// sp says the surface is next to nothing wide, or is too thin itself to face any way).
+    /// The place on @p s, from @p uv on, that @p p is within the chord tolerance of, and nullopt
+    /// where it is not, or not within @p reach of where @p uv is.
+    std::optional<Vec2> under(const geo::Surface& s, const Vec3& p, Vec2 uv, double reach) const {
+        const auto off = [&](const Vec2& at) { return (s.evaluate(at.x, at.y) - p).length(); };
+        if (!(off(uv) <= reach)) return std::nullopt;
+        if (s.kind() != geo::SurfaceKind::Nurbs) {
+            uv = s.invert(p);
+            return off(uv) <= opt_.chordTolerance ? std::optional(uv) : std::nullopt;
+        }
+        constexpr int kSteps = 4;  // of Newton's, from a place as near as that
+        for (int i = 0; i < kSteps; ++i) {
+            const auto d = s.derivatives(uv.x, uv.y);
+            const Vec3 way = p - d.point;
+            const double e = d.du.dot(d.du);
+            const double f = d.du.dot(d.dv);
+            const double g = d.dv.dot(d.dv);
+            const double det = e * g - f * f;
+            if (!(det > 0.0)) return std::nullopt;
+            const double a = way.dot(d.du);
+            const double b = way.dot(d.dv);
+            uv = uv + Vec2{(g * a - f * b) / det, (e * b - f * a) / det};
+            if (off(uv) <= opt_.chordTolerance) return uv;
+        }
+        return std::nullopt;
+    }
+
+    /// kFits when the triangle's centroid, and the middles of its sides that are not boundary
+    /// segments, are within the chord tolerance of the surface, and it faces the way the surface's
+    /// du x dv does under its centroid (or lies in the disc of one of @p poles, or where @p sp says
+    /// the surface is next to nothing wide, or is too thin itself to face any way). A place counts
+    /// as near where what (u, v) has at it is near the triangle, or it is itself near what is under
+    /// it: a side across two rows may be right on the surface while the middle that (u, v) gives it
+    /// is well to one side.
     /// Otherwise where it needs a point: an edge k (from vertex k to
     /// k + 1) whose midpoint strays, as the centroid would leave that edge in place, or kCentroid.
     int misfit(const geo::Surface& s, const Spacing& sp, const std::array<Vec2, 3>& uv,
@@ -452,9 +504,14 @@ private:
         const Vec3 n = (p[1] - p[0]).cross(p[2] - p[0]);
         const double ln = n.length();
         if (!(ln > 0.0)) return kCentroid;
-        const auto near = [&](const Vec2& q) {
-            return distanceToTriangle(s.evaluate(q.x, q.y), p[0], p[1], p[2]) <=
-                   opt_.chordTolerance;
+        // Moves @p q to what is under @p middle where that is what is near.
+        const auto isNear = [&](Vec2& q, const Vec3& middle, double size) {
+            if (distanceToTriangle(s.evaluate(q.x, q.y), p[0], p[1], p[2]) <= opt_.chordTolerance) {
+                return true;
+            }
+            const auto found = under(s, middle, q, kSlides * size);
+            if (found) q = *found;
+            return found.has_value();
         };
         // Middles as w has them, where the triangle would be split: rows that are graded are not
         // equally apart in (u, v).
@@ -465,10 +522,16 @@ private:
         for (int k = 0; k < 3; ++k) {
             // A boundary segment's midpoint was held to its chord when the edge was sampled.
             const auto a = static_cast<std::size_t>(k);
-            if (!onBoundary[a] && !near(at((w[a] + w[(a + 1) % 3]) * 0.5))) return k;
+            if (onBoundary[a]) continue;
+            const std::size_t b = (a + 1) % 3;
+            Vec2 middle = at((w[a] + w[b]) * 0.5);
+            if (!isNear(middle, (p[a] + p[b]) * 0.5, (p[a] - p[b]).length())) return k;
         }
-        const Vec2 c = at((w[0] + w[1] + w[2]) / 3.0);
-        if (!near(c)) return kCentroid;
+        Vec2 c = at((w[0] + w[1] + w[2]) / 3.0);
+        const double size =
+            std::sqrt(std::max({(p[1] - p[0]).lengthSquared(), (p[2] - p[1]).lengthSquared(),
+                                (p[0] - p[2]).lengthSquared()}));
+        if (!isNear(c, (p[0] + p[1] + p[2]) / 3.0, size)) return kCentroid;
         const Vec3 sn = s.normal(c.x, c.y);  // zero at a pole or apex: nothing to keep to
         if (sn.lengthSquared() == 0.0 || n.dot(sn) > 0.0) return kFits;
         if (isNeedle(s, uv, p, n, kThin * edges_.tolerance().linear)) return kFits;

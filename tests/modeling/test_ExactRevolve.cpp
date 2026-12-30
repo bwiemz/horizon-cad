@@ -909,8 +909,14 @@ TEST(ExactRevolve, ATinyHornIsDrawnWhole) {
         ASSERT_NE(solid, nullptr);
         const double volume = kTwoPi * kPi * r * r * r;
         expectValidMeshedAndExact(*solid, volume);
+        // Chords that turn by an angle leave this much of what is in a circle, and there are two of
+        // those: the round's own, and the one it goes in.
+        const double turn = hz::model::SolidTessellator::kDisplayMaxAngle;
+        const double left = std::sin(turn) / turn;
         const auto drawn = hz::model::SolidTessellator::tessellate(*solid);
-        EXPECT_NEAR(hz::drawn::volume(drawn), volume, 0.02 * volume);
+        const double there = hz::drawn::volume(drawn);
+        EXPECT_LT(there, volume);
+        EXPECT_GT(there, left * left * volume);
     }
 }
 
