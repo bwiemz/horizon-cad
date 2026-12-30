@@ -156,8 +156,8 @@ TEST(RebuildJobTest, AWorkersRebuildOfImportsReadsNoStep) {
     ASSERT_NE(part->exactSolid(), nullptr);
     EXPECT_EQ(part->exactNoteKind(), hz::doc::ExactNoteKind::ImportedInFlatFaces);
     EXPECT_EQ(part->exactNote(), note);
-    const auto made = part->exactCounterpart();
-    ASSERT_NE(made, nullptr);
+    const hz::topo::Solid* const shown = part->exactSolid();
+    const auto mesh = part->exactMesh();
     const auto* imported = dynamic_cast<const ImportedBodyFeature*>(part->featureTree().feature(0));
     ASSERT_NE(imported, nullptr);
     {
@@ -174,8 +174,9 @@ TEST(RebuildJobTest, AWorkersRebuildOfImportsReadsNoStep) {
 
     hz::ui::RebuildJob job(*part);
     hz::doc::BuildResult result = ranOnItsWorker(job);
-    EXPECT_EQ(result.exact, made) << "the window's counterpart, made of the same body";
     ASSERT_TRUE(part->applyBuild(std::move(result))) << part->lastBuildMessage();
+    EXPECT_EQ(part->exactSolid(), shown) << "the window's counterpart, made of the same body";
+    EXPECT_EQ(part->exactMesh(), mesh);
     EXPECT_EQ(part->exactNoteKind(), hz::doc::ExactNoteKind::ImportedInFlatFaces)
         << "a box read again from its STEP comes in exact";
     EXPECT_EQ(part->exactNote(), note);
