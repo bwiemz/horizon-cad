@@ -19,6 +19,16 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Fillets whose radius changes along an edge.** Tick **The radius changes
+  along the edges** in the Fillet form. Each chosen edge then has a radius where
+  it starts and one where it ends, and the form says where on the part each is.
+  **+** adds one on the way. The radii are sizes like any other: edited by a
+  double-click, given by variables, and saved with the part. They stay at their
+  own ends when something before the fillet is changed. The assistant makes
+  such fillets too.
+- **Scripts can round edges.** `doc.edges()` lists the edges of the solid, each
+  with its name, ends, middle and length, and `doc.add_fillet()` rounds those it
+  is given, with one radius, one for each, or radii along them.
 - **Parts rebuild several times faster.** Each feature used to make its body
   twice, once exactly and once in flat facets, and the facets are gone. A plate
   with 400 holes in its sketch rebuilds in 0.03 s, where it took 0.6 s, and with a

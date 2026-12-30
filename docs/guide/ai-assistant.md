@@ -50,8 +50,9 @@ Type a request and press **Enter**. **Shift+Enter** starts a new line.
 
 - Describe a part with its sizes: *"A flanged bushing: 20 mm bore, 30 mm
   outside, 25 mm long, with a 45 mm flange 5 mm thick"*.
-- Change what is there: *"Fillet the top edges by 1 mm"*, *"Make the
-  holes 6 mm"*, *"Mirror the boss to the other side"*.
+- Change what is there: *"Fillet the top edges by 1 mm"*, *"Round this edge
+  from 1 mm at the front to 4 mm at the back"*, *"Make the holes 6 mm"*,
+  *"Mirror the boss to the other side"*.
 - Make it parametric: *"Make the plate's thickness a variable called wall,
   and drive the extrusion from it"*.
 - Ask about it: *"What does this part weigh in aluminium?"*.

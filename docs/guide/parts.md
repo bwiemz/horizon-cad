@@ -34,7 +34,8 @@ it.
 | **Sweep...** | A profile sketch and a path sketch; the profile is carried along the path, square to it, with any holes it has. The path may have lines, arcs and splines, drawn in any order, that join end to end; it may close on itself, as a frame does, or go through the profile, which is then carried both ways from there. One with a gap or a branch is refused, with the place; so is a bend tighter than the profile reaches. |
 | **Hole** | The face and the point (the point is moved onto the face), the type (simple, counterbored or countersunk), how far (to a depth, through all, or up to a face), the diameter and depth, and the drill point's angle (0 for a flat bottom). |
 | **Base Flange** (Sheet Metal) | An open sketch of lines (an L, a U, a Z: lines or an open polyline, end to end), and the sheet's thickness, its inside bend radius, its K-factor (where the neutral axis lies, 0 to 1; 0.44 suits most steel), its width along the sketch's normal, and which side of the lines the material is on. Each corner becomes a bend. The lines are one surface of the sheet: the outside of a bend that turns toward the material. |
-| **Fillet** (**Ctrl+Shift+F**), **Chamfer** (**Ctrl+Shift+C**) | The radius or distance, and the edges. |
+| **Fillet** (**Ctrl+Shift+F**) | The radius, and the edges. The radius may change along them (see *A fillet whose radius changes* below). |
+| **Chamfer** (**Ctrl+Shift+C**) | The distance, and the edges. |
 | **Shell** (**Ctrl+Shift+H**) | The wall thickness, and the faces to leave open: one or more (a closed hollow is not made yet). |
 | **Draft** | The pull direction, the neutral plane, and the angle. |
 | **Linear Pattern** | The direction, the spacing and the number of instances, and the features to repeat (none repeats the whole part). A second direction, with its own spacing and number, repeats each row along it, for a grid: a plate of holes is one hole and one pattern. One instance along it is none. |
@@ -47,6 +48,26 @@ full size for cutting: the blank's outline, and a dash-dot line across it at
 each bend with its direction and angle ("UP 90°"). It is also File ▸ Export ▸
 Flat Pattern (DXF). The blank is the flange's own: holes and cuts made
 after it are not in it yet.
+
+### A fillet whose radius changes
+
+Tick **The radius changes along the edges** in the Fillet form. A table then
+lists each edge you chose, with the radius where it starts and where it ends,
+and the coordinates of both.
+
+- A radius you have not typed is the one at the top of the form. So an edge that
+  needs no change needs no typing, and each edge can have a radius of its own.
+- **+** adds a radius on the way. Its place is the part of the edge's length
+  before it: 0.5 is half-way. **−** takes it away again.
+- From one place to the next the radius changes evenly.
+- An edge that closes on itself, such as a rim, has one radius where it starts
+  and ends.
+- Edges that run smoothly on from one you chose are rounded too, with the radius
+  it ends with there.
+
+Double-click the fillet in the Feature Tree to change any of the radii and
+places. The radius cannot change at a corner where three or more rounded edges
+meet; the fillet then says which edge it is.
 
 **Model ▸ Datum** adds reference geometry: a plane (from a face or a
 principal plane, offset and turned), an axis or a point. Datums are drawn
