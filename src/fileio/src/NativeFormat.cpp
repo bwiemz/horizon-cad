@@ -131,7 +131,11 @@ static std::string dumpJson(const json& root, int indent) {
 /// of 35 or older is straight. Such a part is migrated when it is read. An older build would make
 /// both of facets, a loft straight, and leave a spline out of a sweep's path. An ellipse may be a
 /// part of one, "start" and "sweep", and a spline have a "degree" and "knots" of its own: an older
-/// build would draw all of the one, and another curve for the other.
+/// build would draw all of the one, and another curve for the other. An angle mate says that it
+/// is measured to a round face's own axis, "ownAxes"; one that does not, as each before that, was
+/// measured to one worked out from facets, and is turned to it when its parts are read. An imported
+/// body that could not be read exactly, "exact" false, is in flat faces: an older build would have
+/// the part in facets, or that body exact and without the faces that the part's names are of.
 static constexpr int kFormatVersion = kPartFormat;
 
 /// How a file says @p age of the names it keeps, one from before.
@@ -2424,6 +2428,7 @@ static json buildAssemblyRoot(const doc::AssemblyDocument& asmDoc, const std::st
         mObj["value"] = mate.value;
         if (mate.minimum) mObj["minimum"] = *mate.minimum;
         if (mate.maximum) mObj["maximum"] = *mate.maximum;
+        if (mate.type == doc::MateType::Angle && !mate.toFacetsAxes) mObj["ownAxes"] = true;
         matesArray.push_back(mObj);
     }
     root["mates"] = matesArray;
@@ -2600,6 +2605,8 @@ static bool loadAssemblyRoot(const json& root, doc::AssemblyDocument& asmDoc,
                 if (const auto m = mObj.find("maximum"); m != mObj.end() && m->is_number()) {
                     mate.maximum = m->get<double>();
                 }
+                mate.toFacetsAxes =
+                    mate.type == doc::MateType::Angle && !mObj.value("ownAxes", false);
                 asmDoc.addMate(std::move(mate));
             } catch (const std::exception& e) {
                 noteSkipped(report, "mate", thisMate, mObj, jsonMessage(e));
@@ -2719,6 +2726,7 @@ static bool loadAssemblyChecked(const json& root, doc::AssemblyDocument& asmDoc,
             const doc::NameAge age = nameAgeOf(fileVersion);
             asmDoc.setMigrated(age != doc::NameAge::Now);
             for (doc::Mate& mate : asmDoc.mates()) {
+                if (age != doc::NameAge::Now) mate.toFacetsAxes = mate.type == doc::MateType::Angle;
                 for (doc::MateReference* side : {&mate.a, &mate.b}) {
                     // One of format 33 or 34 may have some from before that itself.
                     if (side->named == doc::NameAge::Now &&

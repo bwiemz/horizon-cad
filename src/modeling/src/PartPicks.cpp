@@ -14,7 +14,7 @@
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/modeling/EdgeProjection.h"
-#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactBounds.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/topology/Queries.h"
 
@@ -33,7 +33,7 @@ bool isExactEdge(const topo::Edge& edge) {
 Vec3 middleOf(const std::vector<const topo::Face*>& faces) {
     math::BoundingBox box;
     for (const topo::Face* face : faces) {
-        if (const math::BoundingBox around = exact::boundsOf(*face); around.isValid()) {
+        if (const math::BoundingBox around = exact::smallestBoxOf(*face); around.isValid()) {
             box.expand(around);
         }
     }

@@ -59,6 +59,7 @@ add_library(hz_modeling STATIC
     src/exactboolean/Assemble.cpp
     src/exactboolean/Work.cpp
     src/ExactBoolean.cpp
+    src/ExactBounds.cpp
     src/exactview/Close.cpp
     src/exactview/Curves.cpp
     src/exactview/Flat.cpp

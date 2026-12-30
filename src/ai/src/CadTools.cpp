@@ -14,7 +14,7 @@
 #include "horizon/document/Sketch.h"
 #include "horizon/document/UndoStack.h"
 #include "horizon/math/BoundingBox.h"
-#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactBounds.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/PartPicks.h"
@@ -353,7 +353,7 @@ json solidSummary(const doc::Document& document) {
     const topo::Solid* solid = document.exactOrFacetedSolid();
     if (solid == nullptr) return nullptr;
     json out = {{"shells", solid->shellCount()}, {"faces", model::facePicks(*solid).size()}};
-    if (const math::BoundingBox box = model::exact::boundsOf(*solid); box.isValid()) {
+    if (const math::BoundingBox box = model::exact::smallestBoxOf(*solid); box.isValid()) {
         out["bounding_box"] = {{"min", toJson(box.min())},
                                {"max", toJson(box.max())},
                                {"size", toJson(box.max() - box.min())}};

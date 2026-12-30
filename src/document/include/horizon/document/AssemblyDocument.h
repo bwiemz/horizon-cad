@@ -150,6 +150,10 @@ struct Mate {
     /// kept between them, free within them (its value then not held).
     std::optional<double> minimum;
     std::optional<double> maximum;
+    /// Of an Angle mate read from a file: whether its angle is to an axis as an older build worked
+    /// it out from facets, which points either way along the face's or the edge's own. It is turned
+    /// to that once its components are resolved (AssemblyMates::readFormerNames).
+    bool toFacetsAxes = false;
 };
 
 /// Two placed components that share material.

@@ -125,8 +125,12 @@ std::shared_ptr<AssemblyDocument> DocumentManager::openAssembly(const std::strin
     watchFile(key);
     // One of an older format names its parts' faces and edges as they were when Booleans or blends
     // were done on facets: read as the parts have them now, and what its mates no longer find is
-    // said, never solved on another.
-    if (doc->migrated()) noteUnresolvedMates(*doc);
+    // said, never solved on another. So is an angle that was to an axis worked out from facets.
+    const std::vector<Mate>& mates = doc->mates();
+    if (doc->migrated() || std::any_of(mates.begin(), mates.end(),
+                                       [](const Mate& mate) { return mate.toFacetsAxes; })) {
+        noteUnresolvedMates(*doc);
+    }
     return doc;
 }
 

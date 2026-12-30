@@ -1243,12 +1243,18 @@ TEST(AssemblyDocument, AnOldAngleToAnAxisIsMeasuredAsItWas) {
         std::optional<double> least, most;
         double wanted;
         std::optional<double> wantedLeast, wantedMost;
+        bool says = true;  ///< whether the file says that its angles are to true axes
     };
     // The second leans 30 degrees from the first.
     const std::vector<Case> cases{
-        {35, 150.0, {}, {}, 30.0, {}, {}},           {35, 30.0, {}, {}, 30.0, {}, {}},
-        {35, 150.0, 140.0, 165.0, 30.0, 15.0, 40.0}, {35, 150.0, 140.0, {}, 30.0, {}, 40.0},
-        {35, 90.0, 20.0, 120.0, 90.0, 20.0, 120.0},  {36, 150.0, {}, {}, 150.0, {}, {}},
+        {35, 150.0, {}, {}, 30.0, {}, {}},
+        {35, 30.0, {}, {}, 30.0, {}, {}},
+        {35, 150.0, 140.0, 165.0, 30.0, 15.0, 40.0},
+        {35, 150.0, 140.0, {}, 30.0, {}, 40.0},
+        {35, 90.0, 20.0, 120.0, 90.0, 20.0, 120.0},
+        {36, 150.0, {}, {}, 150.0, {}, {}},
+        // Lofts were of format 36 before mates were read from true faces.
+        {36, 150.0, {}, {}, 30.0, {}, {}, false},
     };
     for (std::size_t i = 0; i < cases.size(); ++i) {
         SCOPED_TRACE(i);
@@ -1269,7 +1275,10 @@ TEST(AssemblyDocument, AnOldAngleToAnAxisIsMeasuredAsItWas) {
         if (c.most) mate.maximum = *c.most * kDegree;
         assembly.addMate(mate);
         const std::string path = folder.file("angle" + std::to_string(i) + ".hzasm");
-        writeAsFormat(hz::io::NativeFormat::assemblyToJson(assembly, path), path, c.version);
+        auto text = nlohmann::json::parse(hz::io::NativeFormat::assemblyToJson(assembly, path));
+        EXPECT_EQ(text["mates"][0].value("ownAxes", false), true);
+        if (!c.says) text["mates"][0].erase("ownAxes");
+        writeAsFormat(text.dump(), path, c.version);
         DocumentManager documents;
         readNatively(documents);
         const auto opened = documents.openAssembly(path);

@@ -41,6 +41,7 @@ add_executable(hz_modeling_tests
     test_InterferenceChecker.cpp
     test_MassProperties.cpp
     test_IdealMassProperties.cpp
+    test_ExactBounds.cpp
     test_ExactMass.cpp
     test_ExactTransform.cpp
     test_ExactBoolean.cpp

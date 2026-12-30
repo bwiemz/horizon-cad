@@ -14,7 +14,7 @@
 #include "horizon/fileio/DrawingExport.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Vec2.h"
-#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactBounds.h"
 #include "horizon/simulation/HeatTransfer.h"
 #include "horizon/simulation/LinearStaticSolver.h"
 #include "horizon/simulation/Material.h"
@@ -34,7 +34,7 @@ sim::Aabb boxOf(const doc::Document& document) {
     sim::Aabb box;
     const topo::Solid* solid = document.exactOrFacetedSolid();
     if (solid == nullptr) return box;
-    const math::BoundingBox around = model::exact::boundsOf(*solid);
+    const math::BoundingBox around = model::exact::smallestBoxOf(*solid);
     box.valid = around.isValid();
     if (box.valid) {
         box.min = around.min();

@@ -60,14 +60,15 @@ std::string unresolvedMate(uint64_t id) {
     return "mate " + std::to_string(id) + " references geometry that could not be resolved";
 }
 
-/// Turns @p mate, an Angle mate of an older file, to the way its axes point now. A round face's or
-/// an edge's axis was worked out from its facets and pointed either way along itself, as they fell;
-/// it points as the face's or the edge's own axis does now, and the angle to it is what is left of
-/// half a turn where that is the other way. The components are where the mate held them: it is
-/// measured the way that is nearer there.
+/// Turns @p mate (Mate::toFacetsAxes) to the way its axes point now, if its components are
+/// resolved. A round face's or an edge's axis was worked out from its facets and pointed either way
+/// along itself, as they fell; it points as the face's or the edge's own axis does now, and the
+/// angle to it is what is left of half a turn where that is the other way. The components are where
+/// the mate held them: it is measured the way that is nearer there.
 void turnWithItsAxes(const AssemblyDocument& assembly, Mate& mate) {
     const auto a = frameOf(assembly, mate.a), b = frameOf(assembly, mate.b);
     if (!a || !b) return;
+    mate.toFacetsAxes = false;
     const auto either = [](const model::MateFrame& frame) {
         return frame.kind == model::MateFrameKind::Cylindrical ||
                frame.kind == model::MateFrameKind::Line ||
@@ -192,7 +193,6 @@ std::vector<std::string> AssemblyMates::unresolved(const AssemblyDocument& assem
 
 void AssemblyMates::readFormerNames(AssemblyDocument& assembly) {
     for (Mate& mate : assembly.mates()) {
-        const bool wasFormer = mate.a.named != NameAge::Now || mate.b.named != NameAge::Now;
         for (MateReference* side : {&mate.a, &mate.b}) {
             if (side->named == NameAge::Now) continue;
             const ComponentInstance* comp = assembly.component(side->componentId);
@@ -208,8 +208,7 @@ void AssemblyMates::readFormerNames(AssemblyDocument& assembly) {
                 kind == StoredReference::Kind::Face ? model::logicalFace(now->name) : now->name);
             side->named = NameAge::Now;
         }
-        if (wasFormer && mate.type == MateType::Angle && mate.a.named == NameAge::Now &&
-            mate.b.named == NameAge::Now) {
+        if (mate.toFacetsAxes && mate.a.named == NameAge::Now && mate.b.named == NameAge::Now) {
             turnWithItsAxes(assembly, mate);
         }
     }
