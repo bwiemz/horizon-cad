@@ -28,8 +28,8 @@ work, not "post-1.0".
   Mass Properties says that it measures those. A mate still finds the axis of a
   round face that came in flat. A body with thin walls is cut finer, so that the
   flats of one side do not go through the other's. A body is left out only where
-  no flat faces would bound it either, or where its faces are more than a
-  hundredth of its size off their edges.
+  no flat faces would bound it either, where they would enclose nothing, or
+  where its faces are more than a hundredth of its size off their edges.
 - **Interference on true shapes alone.** An assembly with a part in facets
   checked all that it touched by facets. It is checked by its own flat faces
   now, and every other part by its true ones.
