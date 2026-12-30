@@ -29,6 +29,14 @@ bool hasExactForm(const topo::Solid& solid);
 /// is seen square on, or one has no corners. Never throws.
 std::unique_ptr<topo::Solid> flatFaced(const topo::Solid& facets, std::string* problem = nullptr);
 
+/// Whether a shell of @p solid whose exact faces are flat and edges straight encloses nothing
+/// thicker than @p least: its faces are folded onto one another. Each may be sound by itself, and
+/// no two go through each other, so that nothing else tells. Other shells are not measured.
+bool enclosesNothing(const topo::Solid& solid, double least);
+
+/// What is said of one that does.
+inline constexpr const char* kEnclosesNothing = "its flat faces enclose nothing";
+
 /// Tells each flat face of @p made what round face it stands for (topo::Face::analyticSurface), and
 /// each of its edges what curve (topo::Edge::analyticCurve), as the one of its name in @p from
 /// does, which it is one of or a piece of: an operation makes its faces and edges anew. Most have

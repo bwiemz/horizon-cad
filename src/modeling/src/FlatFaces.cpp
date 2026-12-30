@@ -542,6 +542,46 @@ std::string whereIn(const topo::Face* face) {
     return face != nullptr ? "face " + face->topoId.tag() + ": " : std::string();
 }
 
+/// Whether what @p shell encloses is thicker than @p least; true where not all of its faces are
+/// flat and its edges straight, whose corners alone do not measure it.
+bool enclosesAnything(const topo::Shell& shell, double least) {
+    double area = 0.0;
+    for (const topo::Face* face : shell.faces) {
+        if (face == nullptr) continue;
+        if (face->exactSurface == nullptr ||
+            face->exactSurface->kind() != geo::SurfaceKind::Plane) {
+            return true;
+        }
+        Vec3 twice;
+        std::vector<const topo::Wire*> wires{face->outerLoop};
+        wires.insert(wires.end(), face->innerLoops.begin(), face->innerLoops.end());
+        for (const topo::Wire* wire : wires) {
+            const std::vector<topo::HalfEdge*> ring = ringOf(wire);
+            for (const topo::HalfEdge* he : ring) {
+                if (he->edge == nullptr || he->edge->exactCurve == nullptr ||
+                    he->edge->exactCurve->kind() != geo::CurveKind::Line) {
+                    return true;
+                }
+                const Vec3 from = he->origin->point - ring.front()->origin->point;
+                twice += from.cross(he->next->origin->point - ring.front()->origin->point);
+            }
+        }
+        area += 0.5 * twice.length();
+    }
+    // Half its area is one of its two sides.
+    return std::abs(topo::signedVolume(shell)) > least * 0.5 * area;
+}
+
+}  // namespace
+
+bool enclosesNothing(const topo::Solid& solid, double least) {
+    return std::any_of(solid.shells().begin(), solid.shells().end(), [&](const topo::Shell& shell) {
+        return !shell.faces.empty() && !enclosesAnything(shell, least);
+    });
+}
+
+namespace {
+
 /// @p read in flat faces at @p steps a turn. @p crossing says that what is wrong with them is that
 /// two of them cross.
 FlatForm flatFormAt(const topo::Solid& read, int steps,
@@ -559,6 +599,12 @@ FlatForm flatFormAt(const topo::Solid& read, int steps,
     std::unique_ptr<topo::Solid> flat = flatFaced(*facets.solid, &made.problem);
     if (flat == nullptr) return made;
     const math::ModelTolerance tolerance = topo::exactTolerance(*flat);
+    // Facets of a face that goes nowhere, up a line and back down it, are folded onto one another:
+    // each is sound, and no two go through each other.
+    if (enclosesNothing(*flat, tolerance.linear)) {
+        made.problem = kEnclosesNothing;
+        return made;
+    }
     const auto issues = checkExact(*flat, tolerance, BooleanCancellation::flag());
     if (!issues.empty()) {
         made.problem = whereIn(issues.front().face) + issues.front().detail;

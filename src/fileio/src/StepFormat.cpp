@@ -5556,6 +5556,9 @@ BuiltSolids buildSolids(const StepParser& parser, const std::vector<SolidGroup>&
         }
         if (notExact.empty()) {
             notExact = exact.problem;
+            if (notExact.empty() && model::exact::enclosesNothing(*solid, exact.resolution)) {
+                notExact = model::exact::kEnclosesNothing;
+            }
             if (notExact.empty() && exact.largestEdgeTolerance > exact.resolution) {
                 built.exactTo.push_back(solidN + ": exact to " +
                                         threeFigures(exact.largestEdgeTolerance) +

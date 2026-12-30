@@ -294,6 +294,27 @@ TEST(FlatFacesTest, ABodyAsReadBecomesFlatFacesThatKnowWhatTheyStandFor) {
     EXPECT_GT(round, 8);
 }
 
+// Folded flat, each of its faces is sound and none goes through another, but there is no body.
+TEST(FlatFacesTest, ABodyThatEnclosesNothingIsRefused) {
+    const auto nameEdges = [](Solid& of) { hz::model::nameEdgesLogically(of); };
+    const std::vector<Vec2> corners = {{0, 0}, {10, 0}, {0, 10}};
+    for (const double thick : {10.0, 1e-3, 0.0}) {
+        const auto body = plate(corners);
+        ASSERT_NE(body, nullptr);
+        for (auto& vertex : body->vertices()) {
+            if (vertex.point.z < 5.0) continue;
+            const Vec2 middle = (corners[0] + corners[1] + corners[2]) * (1.0 / 3.0);
+            vertex.point = {0.5 * (vertex.point.x + middle.x), 0.5 * (vertex.point.y + middle.y),
+                            thick};
+        }
+        for (auto& edge : body->edges()) edge.curve = nullptr;  // those of the plate as it was
+        for (auto& face : body->faces()) face.surface = nullptr;
+        const auto form = hz::model::exact::flatForm(*body, nameEdges);
+        EXPECT_EQ(form.solid != nullptr, thick > 0.0) << thick << ": " << form.problem;
+        EXPECT_EQ(form.problem, thick > 0.0 ? "" : "its flat faces enclose nothing") << thick;
+    }
+}
+
 // A cut, a fillet and a shell make its faces anew: those left of the round ones know them still.
 TEST(FlatFacesTest, FacesAnOperationMakesAnewKnowWhatTheyStandFor) {
     const auto form = flatCylinder();

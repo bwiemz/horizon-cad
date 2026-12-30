@@ -107,8 +107,23 @@ struct Shown {
 /// Whether one of @p lines passes within @p near of @p at in the view.
 bool passes(const std::vector<ViewLine>& lines, const Vec3& at, double near) {
     return std::any_of(lines.begin(), lines.end(), [&](const ViewLine& line) {
+        // It may come near more than once: from place to place along it, then closer in from the
+        // nearest of them.
         const FlatPiece& piece = line.piece;
-        return hz::model::exact::nearestOn(*piece.curve, piece.lo, piece.hi, at).distance <= near;
+        const auto off = [&](double t) { return (piece.curve->evaluate(t) - at).length(); };
+        constexpr int kPlaces = 400;
+        double step = (piece.hi - piece.lo) / kPlaces;
+        double nearest = piece.lo;
+        for (int k = 1; k <= kPlaces; ++k) {
+            const double t = piece.lo + step * k;
+            if (off(t) < off(nearest)) nearest = t;
+        }
+        for (; std::abs(step) > 1e-12 * (std::abs(nearest) + 1.0); step *= 0.5) {
+            for (const double t : {nearest - step, nearest + step}) {
+                if (t >= piece.lo && t <= piece.hi && off(t) < off(nearest)) nearest = t;
+            }
+        }
+        return off(nearest) <= near;
     });
 }
 
@@ -538,7 +553,7 @@ TEST(ExactViewHidden, WhereARoundingTurnsUnderTheShaftItIsHidden) {
     ASSERT_NE(part, nullptr);
     const Shown shown({part.get()}, ViewProjection{{0, 0, 0}, {0, 1, 0}, {0, 0, 1}});
     const Vec3 under(9.52284, 9.87882, 0.0);
-    EXPECT_FALSE(passes(shown.drawn(true), under, 0.02));
+    EXPECT_FALSE(passes(shown.drawn(true), under, 1e-3));  // the shaft's own is 0.003 off
     EXPECT_TRUE(passes(shown.drawn(false), under, 1e-3));
 }
 

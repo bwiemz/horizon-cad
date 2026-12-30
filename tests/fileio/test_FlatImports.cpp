@@ -33,10 +33,12 @@
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/FacePlane.h"
+#include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
+#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/GeometryValidator.h"
@@ -554,6 +556,34 @@ TEST(FlatImports, MakingOneIsStopped) {
     EXPECT_NE(body->exactBody(), nullptr);
     std::string text = hz::in_facets::platesFile();
     EXPECT_TRUE(StepFormat::fromString(text, nullptr, &stopped).empty());
+}
+
+// A block pressed flat, its top folded onto its bottom: each face reads exactly and no two go
+// through each other, but there is no body. One that is a hair thick is one.
+TEST(FlatImports, ABodyFoldedFlatIsLeftOut) {
+    for (const double thick : {1e-3, 0.0}) {
+        const auto block = hz::model::PrimitiveFactory::makeBox(10.0, 10.0, 10.0);
+        for (auto& vertex : block->vertices()) {
+            if (vertex.point.z < 5.0) continue;
+            vertex.point = {2.5 + 0.5 * vertex.point.x, 2.5 + 0.5 * vertex.point.y, thick};
+        }
+        const auto flat = hz::model::exact::flatFaced(*block);
+        ASSERT_NE(flat, nullptr);
+        ImportReport report;
+        const auto read = StepFormat::fromString(StepFormat::toString({flat.get()}), &report);
+        if (thick > 0.0) {
+            ASSERT_EQ(read.size(), 1u) << StepFormat::lastError();
+            EXPECT_TRUE(hz::model::exact::hasExactForm(*read.front()));
+            EXPECT_NEAR(volumeOf(*read.front()), 175.0 / 3.0 * thick, 1e-9);
+            EXPECT_TRUE(report.skipped.empty());
+        } else {
+            EXPECT_TRUE(read.empty());
+            const std::string error = StepFormat::lastError();
+            EXPECT_NE(error.find("exact: its flat faces enclose nothing"), std::string::npos)
+                << error;
+            EXPECT_EQ(error.find("nor in flat faces"), std::string::npos) << "said once";
+        }
+    }
 }
 
 // What no flat faces bound where the file has them is left out, with both reasons: a side whose
