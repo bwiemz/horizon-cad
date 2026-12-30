@@ -21,8 +21,8 @@ work, not "post-1.0".
 
 - **Parts rebuild several times faster.** Each feature used to make its body
   twice, once exactly and once in flat facets, and the facets are gone. A plate
-  with 400 holes in its sketch rebuilds in 0.04 s, where it took 1.2 s, and a
-  corner cut off it in 0.13 s, where that took 3. An operation checks what it
+  with 400 holes in its sketch rebuilds in 0.03 s, where it took 0.6 s, and with a
+  corner cut off it in 0.07 s, where that took 2. An operation checks what it
   changed and no more, so a fillet on one edge of a part with 2,000 faces takes
   an eighth of a second, where it took nearly three.
 - **Segments and chord tolerance say how finely a feature is drawn**, and the
