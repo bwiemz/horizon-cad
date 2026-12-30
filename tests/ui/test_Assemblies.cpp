@@ -386,8 +386,7 @@ TEST(AssembliesTest, TheTreeListsAndEdits) {
 
 // A component can be clicked as soon as it is inserted (its part file's mesh
 // names its faces), and the faces clicked are the mate's: two cylinders,
-// clicked on their sides, made concentric. The dialog listed each facet and
-// took the first for a curved face.
+// clicked on their sides, made concentric.
 TEST(AssembliesTest, ClickedCylindersBecomeConcentric) {
     QTemporaryDir dir;
     const QString pin = dir.filePath(QStringLiteral("pin.hzpart"));
@@ -784,10 +783,9 @@ TEST(AssembliesTest, TheTreeKeepsNoChoiceFromAnotherAssembly) {
 }
 
 // An assembly goes out as a STEP assembly (Phase 153): each part once, and
-// each component a use of it, by its name, where it is placed. (Re-baselined
-// for Task 10: its parts are built for the export with their exact
-// counterparts, in copies of their own, and in Auto on a worker: the file is
-// written once they are.)
+// each component a use of it, by its name, where it is placed. Its parts are
+// built for the export in copies of their own, and in Auto on a worker: the
+// file is written once they are.
 TEST(AssembliesTest, AnAssemblyExportsAsAStepAssembly) {
     QTemporaryDir dir;
     const QString block = dir.filePath(QStringLiteral("block.hzpart"));
@@ -1263,20 +1261,16 @@ void writeAsFormat(const std::string& text, const QString& path, int version) {
 
 /// A cylinder part of format 31 at @p path whose fillet's edge is named by position, which its
 /// migration drops (not carried over, named the old way); the name of that edge in @p edge, and
-/// of a face its old naming gave, which no Stable name is, in @p side.
+/// of a face its old naming gave, which no Stable name is, in @p side: as format 31 named a
+/// cylinder's edges and the flats of its side.
 void writeOldCylinder(const QString& path, std::string& edge, std::string& side) {
     hz::doc::Document part;
     part.setType(hz::doc::DocumentType::Part);
     auto made = hz::doc::PrimitiveFeature::makeCylinder(5.0, 10.0);
     made->setNaming(hz::model::NamingScheme::Positional);
-    const std::string id = made->featureID();
     part.featureTree().addFeature(std::move(made));
-    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    for (const auto& face : part.solid()->faces()) {
-        if (face.topoId.tag().rfind(id + "/", 0) != 0) side = face.topoId.tag();
-    }
-    ASSERT_FALSE(side.empty()) << "named the old way";
-    edge = part.solid()->edges().front().topoId.tag();
+    side = "cylinder/side0";
+    edge = "cylinder/bottom/edge:0";
     auto fillet = std::make_unique<hz::doc::FilletFeature>(
         std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(edge)}, 0.5);
     fillet->setNaming(hz::model::NamingScheme::Positional);

@@ -1058,9 +1058,14 @@ std::vector<FaceMesh> meshFaces(const topo::Solid& solid, const MeshOptions& opt
         return out;
     };
     if (cancelled()) return stopped();
-    detail::EdgeSampler edges(solid, options);
+    detail::EdgeSampler::FinenessOf finenessOf;
+    if (options.finenessOf) {
+        for (const Face* f : faces) finenessOf.emplace(f, options.finenessOf(*f));
+    }
+    detail::EdgeSampler edges(solid, options, finenessOf);
     edges.sampleEdges();
-    const FaceMesher mesher(solid, options, edges);
+    MeshOptions own = options;  // of the face at hand
+    const FaceMesher mesher(solid, own, edges);
     std::vector<FaceMesh> out(faces.size());
     // A face may ask for boundary segments to be halved; that changes the faces on both sides
     // of each, which are meshed again, until none asks.
@@ -1070,6 +1075,9 @@ std::vector<FaceMesh> meshFaces(const topo::Solid& solid, const MeshOptions& opt
         for (std::size_t i = 0; i < faces.size(); ++i) {
             if (todo.count(faces[i]) == 0) continue;
             if (cancelled()) return stopped();
+            if (const auto at = finenessOf.find(faces[i]); at != finenessOf.end()) {
+                static_cast<MeshFineness&>(own) = at->second;
+            }
             std::vector<detail::Halving> segments;
             out[i] = mesher.meshFace(*faces[i], segments);
             if (!segments.empty()) {
@@ -1086,6 +1094,24 @@ std::vector<FaceMesh> meshFaces(const topo::Solid& solid, const MeshOptions& opt
 
 }  // namespace
 
+MeshFineness finenessOfEdge(const topo::Edge& edge,
+                            const std::function<MeshFineness(const topo::Face&)>& of) {
+    const auto isFlat = [](const topo::Face& face) {
+        return face.exactSurface != nullptr && face.exactSurface->kind() == geo::SurfaceKind::Plane;
+    };
+    const Face* a = edge.halfEdge != nullptr ? edge.halfEdge->face : nullptr;
+    const Face* b = edge.halfEdge != nullptr && edge.halfEdge->twin != nullptr
+                        ? edge.halfEdge->twin->face
+                        : nullptr;
+    if (a == nullptr) std::swap(a, b);
+    if (a == nullptr) return {};
+    if (b == nullptr) return of(*a);
+    if (isFlat(*a) != isFlat(*b)) return of(isFlat(*a) ? *b : *a);
+    const MeshFineness ofA = of(*a);
+    const MeshFineness ofB = of(*b);
+    return {std::min(ofA.chordTolerance, ofB.chordTolerance), std::min(ofA.maxAngle, ofB.maxAngle)};
+}
+
 std::vector<FaceMesh> TrimmedFaceMesher::meshSolid(const topo::Solid& solid,
                                                    const MeshOptions& options) {
     std::vector<const Face*> faces;
@@ -1098,11 +1124,17 @@ std::vector<FaceMesh> TrimmedFaceMesher::meshSolid(const topo::Solid& solid,
         for (const Face* f : faces) out.push_back(FaceMesh{f, {}, {}, {}, why});
         return out;
     };
-    if (!(options.chordTolerance > 0.0) || !std::isfinite(options.chordTolerance)) {
-        return every("the chord tolerance must be positive and finite");
+    std::vector<MeshFineness> all{options};
+    if (options.finenessOf) {
+        for (const Face* f : faces) all.push_back(options.finenessOf(*f));
     }
-    if (!(options.maxAngle > 0.0) || !(options.maxAngle <= math::kPi)) {
-        return every("the angle must be above 0 and at most pi");
+    for (const MeshFineness& each : all) {
+        if (!(each.chordTolerance > 0.0) || !std::isfinite(each.chordTolerance)) {
+            return every("the chord tolerance must be positive and finite");
+        }
+        if (!(each.maxAngle > 0.0) || !(each.maxAngle <= math::kPi)) {
+            return every("the angle must be above 0 and at most pi");
+        }
     }
     if (options.maxTrianglesPerFace == 0) return every("the triangle cap must be above 0");
     // A surface or curve that throws (a fault in a file's geometry) stops the solid: every face

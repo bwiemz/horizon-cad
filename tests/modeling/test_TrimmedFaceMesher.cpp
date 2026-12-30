@@ -954,7 +954,8 @@ TEST(TrimmedFaceMesher, APartWhoseVerticesCoincideTakesItsToleranceFromItsSize) 
     const double size = std::sqrt(8.0 * (major + minor) * (major + minor) + 4.0 * minor * minor);
     const double want = math::ModelTolerance::forExtent(size).linear;
     const MeshOptions options;
-    model::detail::EdgeSampler sampler(*torus, options);
+    const model::detail::EdgeSampler::FinenessOf alike;
+    model::detail::EdgeSampler sampler(*torus, options, alike);
     sampler.sampleEdges();
     EXPECT_NEAR(sampler.tolerance().linear, want, want * 1e-12);
     EXPECT_GT(sampler.tolerance().linear, 10.0 * math::ModelTolerance::forExtent(0.0).linear);
@@ -992,7 +993,8 @@ TEST(TrimmedFaceMesher, ARhombusOnASaddleHasItsBoundaryHalved) {
     options.maxTrianglesPerFace = 2000;
 
     // The edges' samples before any face asks for more.
-    model::detail::EdgeSampler first(*face, options);
+    const model::detail::EdgeSampler::FinenessOf alike;
+    model::detail::EdgeSampler first(*face, options, alike);
     first.sampleEdges();
     std::size_t firstSegments = 0;
     for (const auto& e : face->edges()) {

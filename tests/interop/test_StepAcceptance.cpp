@@ -193,8 +193,7 @@ TEST_P(StepCorpus, IsReadAsItsManifestSaysAndComesThroughUnchanged) {
     }
     ASSERT_TRUE(s.reimportedBodies.has_value()) << "sent out as STEP: " << s.exportError;
     EXPECT_EQ(s.reimportedBodies.value_or(0), s.bodies) << "sent out as STEP and read back";
-    // Kept as a part and sent out, each comes back exact (as the part is shown, measured and
-    // exported: its exact counterpart, never its faceted copy) and at the bodies' volume, to
+    // Kept as a part and sent out, each comes back exact and at the bodies' volume, to
     // what that is known to.
     for (const std::string& problem : hz::interop::checkReadBack(s)) ADD_FAILURE() << problem;
 }
@@ -401,7 +400,7 @@ StepSummary readBackExactly(double error) {
     SolidReading solid = exactSolid("solid 1", 1000.0, 1000.0, 1.0);
     solid.exactError = error;
     s.solids.push_back(solid);
-    s.facetedVolume = 1000.0;
+    s.readVolume = 1000.0;
     s.reopenedVolume = 1000.0;
     s.reopenedExact = true;
     s.exportedExact = true;
@@ -420,29 +419,29 @@ TEST(StepCorpusReadBack, ExactAndAtItsVolumeAgrees) {
     EXPECT_TRUE(hz::interop::checkReadBack(near).empty());
 }
 
-// A part reopened as its faceted copy (no exact counterpart, or measured without it) is an
-// error however near its volume: IronCAD's faceted copy is +3.8e-4 from its exact volume,
-// within the 1.69e-3 its file's edges leave it known to.
-TEST(StepCorpusReadBack, APartReopenedAsItsFacetedCopyIsAnErrorWhateverItsVolume) {
+// A part that is not exact when it is reopened is an error however near its volume: in facets,
+// IronCAD's is +3.8e-4 from its exact volume, within the 1.69e-3 its file's edges leave it known
+// to.
+TEST(StepCorpusReadBack, APartReopenedOtherThanExactIsAnErrorWhateverItsVolume) {
     StepSummary s = readBackExactly(1.69e-3);
     s.reopenedVolume = 1000.382;
     s.reopenedExact = false;
-    s.reopenedExactNote = "exact form disagrees with its facets";
+    s.reopenedNote = "not all of it is drawn";
     const auto problems = hz::interop::checkReadBack(s);
     ASSERT_EQ(problems.size(), 1u);
     EXPECT_TRUE(says(problems[0], "kept as a part and read back")) << problems[0];
-    EXPECT_TRUE(says(problems[0], "faceted copy")) << problems[0];
-    EXPECT_TRUE(says(problems[0], s.reopenedExactNote)) << problems[0];
+    EXPECT_TRUE(says(problems[0], "not exact")) << problems[0];
+    EXPECT_TRUE(says(problems[0], s.reopenedNote)) << problems[0];
 }
 
-TEST(StepCorpusReadBack, AnExportOfTheFacetedCopyIsAnErrorWhateverItsVolume) {
+TEST(StepCorpusReadBack, AnExportThatIsNotExactIsAnErrorWhateverItsVolume) {
     StepSummary s = readBackExactly(1.69e-3);
     s.exportedExact = false;
     s.reimportedVolume = 1000.382;
     const auto problems = hz::interop::checkReadBack(s);
     ASSERT_EQ(problems.size(), 1u);
     EXPECT_TRUE(says(problems[0], "sent out as STEP")) << problems[0];
-    EXPECT_TRUE(says(problems[0], "faceted copy")) << problems[0];
+    EXPECT_TRUE(says(problems[0], "not exact")) << problems[0];
 }
 
 // Exact, but further than it is known to: 1e-9 where its estimate is smaller.
@@ -536,14 +535,11 @@ TEST(StepCorpusSummary, ASolidLeftOutForItsExactFormIsNamedWithWhy) {
     EXPECT_FALSE(out.exact);
     EXPECT_TRUE(says(out.exactProblem, "beyond the limit")) << out.exactProblem;
     EXPECT_TRUE(says(out.exactProblem, "; nor in flat faces: ")) << out.exactProblem;
-    // Kept as a part and read back, measured as the part is, and its faceted copy.
+    // Kept as a part and read back, measured as the part is.
     ASSERT_TRUE(s.reopenedVolume.has_value()) << s.reopenError;
     EXPECT_NEAR(s.reopenedVolume.value_or(0.0), 30.0, 1e-9);
-    ASSERT_TRUE(s.reopenedFacetedVolume.has_value());
-    EXPECT_NEAR(s.reopenedFacetedVolume.value_or(0.0), 30.0, 1e-9);
-    // Reopened and sent out, it is its exact counterpart, never its faceted copy.
-    EXPECT_TRUE(s.reopenedExact) << s.reopenedExactNote;
-    EXPECT_TRUE(s.exportedExact) << s.exactNote;
+    EXPECT_TRUE(s.reopenedExact) << s.reopenedNote;
+    EXPECT_TRUE(s.exportedExact) << s.partNote;
     EXPECT_TRUE(hz::interop::checkReadBack(s).empty());
     // The regression list names it, or the summary disagrees with it.
     EXPECT_EQ(hz::interop::checkExactFailures(s, json::object()).size(), 1u);

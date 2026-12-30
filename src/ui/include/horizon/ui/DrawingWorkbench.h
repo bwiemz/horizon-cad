@@ -234,7 +234,7 @@ private:
     /// them: a sheet keeps it until one of its files changes, not re-reading its parts on every
     /// edit, and a part's tab may rebuild meanwhile.
     struct Source {
-        /// A part's exact solid, or its faceted one where it has none; an assembly's components',
+        /// A part's solid; an assembly's components',
         /// each a solid where it goes (io::AssemblySheet).
         std::vector<std::shared_ptr<const topo::Solid>> solids;
         /// Those, as what the views are drawn of: it keeps the views made.

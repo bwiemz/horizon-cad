@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -22,6 +21,7 @@
 #include "horizon/drafting/DraftRectangle.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/modeling/EdgeProjection.h"
+#include "horizon/modeling/ExactBounds.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
 
@@ -41,9 +41,7 @@ double volumeOf(const Document& document) {
 }
 
 double topOf(const Document& document) {
-    double top = -std::numeric_limits<double>::infinity();
-    for (const auto& v : document.solid()->vertices()) top = std::max(top, v.point.z);
-    return top;
+    return hz::model::exact::smallestBoxOf(*document.solid()).max().z;
 }
 
 void expectNear(const Vec3& a, const Vec3& b, const char* what) {
@@ -293,8 +291,8 @@ TEST(SketchFollowTest, ARimAtASlantIsAnEllipseAndAPolylineStaysOne) {
         const Vec3 way = Vec3(0, -0.6, 0.8);
         auto sketch = std::make_shared<Sketch>(SketchPlane(Vec3(0, 0, 40), way, Vec3::UnitX));
         std::string why;
-        ASSERT_NE(doc.exactSolid(), nullptr);
-        auto drawn = hz::model::projectEdge(*doc.exactSolid(), rim, sketch->plane(), &why, as);
+        ASSERT_NE(doc.solid(), nullptr);
+        auto drawn = hz::model::projectEdge(*doc.solid(), rim, sketch->plane(), &why, as);
         ASSERT_NE(drawn, nullptr) << rim << ": " << why;
         drawn->setSourceEdge(rim);
         const uint64_t id = drawn->id();
@@ -327,9 +325,8 @@ TEST(SketchFollowTest, ARimAtASlantIsAnEllipseAndAPolylineStaysOne) {
                 EXPECT_EQ(polyline->points().size(), 32U);
                 area = 16.0 * std::sin(kPi / 16.0) * radius * radius * 0.8;
             }
-            ASSERT_NE(doc.exactSolid(), nullptr);
-            const double volume =
-                hz::model::MassPropertiesCalculator::compute(*doc.exactSolid()).volume;
+            ASSERT_NE(doc.solid(), nullptr);
+            const double volume = hz::model::MassPropertiesCalculator::compute(*doc.solid()).volume;
             const double both = kPi * radius * radius * 10.0 + area * 5.0;
             EXPECT_NEAR(volume, both, 1e-6 * both);
         }

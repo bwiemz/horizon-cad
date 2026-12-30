@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "horizon/document/Document.h"
@@ -40,6 +41,8 @@ constexpr const char* kBuiltFromPieces = "built from pieces before";  // Ruling 
 constexpr int kRoundFrom = 12;
 /// Flats across a fillet's quarter turn from which it looked round.
 constexpr int kFilletRoundFrom = 4;
+/// Chords a turn that a feature is made with, where nothing is said of them.
+constexpr int kUsualTurn = 32;
 
 /// The parts a name is made of, between its separators: its source (`extrude_3` in
 /// `extrude_3/cap_top` and in `extrude_3~hole0/side:e5`), the sources of the faces an edge parts
@@ -175,7 +178,7 @@ const char* Judge::lost(const std::string& name) {
 std::optional<std::string> filletRoundedOff(const Feature& feature) {
     const auto* fillet = dynamic_cast<const doc::FilletFeature*>(&feature);
     if (fillet == nullptr) return std::nullopt;
-    const int n = fillet->facetResolution().stepsFor(fillet->radius(), 0.5 * math::kPi);
+    const int n = fillet->arcSegments();
     if (n >= kFilletRoundFrom) return std::nullopt;
     return "its arcs were cut in " + std::to_string(n) + (n == 1 ? " flat" : " flats") +
            " before; round now";
@@ -187,7 +190,7 @@ std::optional<std::string> roundedOff(const Feature& feature) {
     const std::string roundNow = " before; round now";
     if (const auto* primitive = dynamic_cast<const doc::PrimitiveFeature*>(&feature)) {
         const int n = primitive->segments();
-        if (!primitive->isFaceted() || n >= kRoundFrom) return std::nullopt;
+        if (!primitive->isRound() || n >= kRoundFrom) return std::nullopt;
         const std::string sides = std::to_string(n);
         switch (primitive->kind()) {
             case doc::PrimitiveFeature::Kind::Cylinder:
@@ -201,7 +204,7 @@ std::optional<std::string> roundedOff(const Feature& feature) {
     if (const auto* extrude = dynamic_cast<const doc::ExtrudeFeature*>(&feature)) {
         if (!extrude->sketch() || !extrude->hasCurvedProfile()) return std::nullopt;
         // Each arc as master cut it: the count, or under a chord tolerance its own radius's.
-        const model::FacetResolution resolution = extrude->facetResolution();
+        const model::FacetResolution resolution{extrude->segments(), extrude->chordTolerance()};
         int fewest = kRoundFrom;
         std::size_t inProfile = 0;
         bool circle = false;
@@ -230,6 +233,7 @@ std::optional<std::string> roundedOff(const Feature& feature) {
         return "turned in " + std::to_string(n) + " steps a turn" + roundNow;
     }
     if (const auto* sweep = dynamic_cast<const doc::SweepFeature*>(&feature)) {
+        const model::FacetResolution resolution{sweep->segments(), sweep->chordTolerance()};
         std::optional<int> fewest;
         for (const auto& sketch : {sweep->profile(), sweep->path()}) {
             if (!sketch) continue;
@@ -244,7 +248,7 @@ std::optional<std::string> roundedOff(const Feature& feature) {
                 } else {
                     continue;
                 }
-                const int n = sweep->facetResolution().stepsFor(radius, math::kTwoPi);
+                const int n = resolution.stepsFor(radius, math::kTwoPi);
                 fewest = std::min(fewest.value_or(n), n);
             }
         }
@@ -252,7 +256,7 @@ std::optional<std::string> roundedOff(const Feature& feature) {
         return "its arcs were drawn with " + std::to_string(*fewest) + " chords a turn" + roundNow;
     }
     if (const auto* hole = dynamic_cast<const doc::HoleFeature*>(&feature)) {
-        const int n = hole->facetResolution().segmentsPerTurn;
+        const int n = hole->segments();
         if (n >= kRoundFrom) return std::nullopt;
         return "drawn as a " + std::to_string(n) + "-sided hole" + roundNow;
     }
@@ -327,6 +331,26 @@ void sayRoundNow(const doc::FeatureTree& tree, int fileVersion, ImportReport& re
     for (std::size_t i = 0; i < tree.featureCount(); ++i) {
         if (auto rounded = roundedOff(*tree.feature(i))) {
             report.approximated.push_back(doc::ownerName(tree, i) + ": " + *rounded);
+        }
+    }
+}
+
+/// Has what each feature of @p tree was cut into, where that was fewer chords than a part is drawn
+/// with, not be asked of its drawing: every round face has been drawn round since it was exact,
+/// however few its feature said, which is how finely it is drawn now (doc::DrawnFineness).
+void drawRound(doc::FeatureTree& tree) {
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        Feature& feature = *tree.feature(i);
+        const doc::DrawnFineness drawn = feature.drawnFineness();
+        if (drawn.isAsAnyOther() || drawn.chordTolerance > 0.0 ||
+            drawn.segmentsPerTurn >= kUsualTurn) {
+            continue;
+        }
+        for (const auto& [name, perTurn] : {std::pair("segments", 1), std::pair("arcSegments", 4),
+                                            std::pair("bendSegments", 4)}) {
+            if (feature.parameters().count(name) != 0) {
+                feature.setParameter(name, static_cast<double>(kUsualTurn) / perTurn);
+            }
         }
     }
 }
@@ -423,9 +447,13 @@ ImportReport migrateToExact(doc::Document& doc, int fileVersion) {
     for (std::size_t i = 0; i < tree.featureCount(); ++i) {
         onFacets = onFacets || wasDoneOnFacets(*tree.feature(i), fileVersion);
     }
-    if (!onFacets) return report;
+    if (!onFacets) {
+        drawRound(tree);
+        return report;
+    }
     if (fileVersion <= kLastFacetedFormat) nameStable(doc, report);
     sayRoundNow(tree, fileVersion, report);
+    drawRound(tree);
     sayPathsNow(tree, report);
     tree.setFormerFeatures(madeOf(tree));
     for (std::size_t i = 0; i < tree.featureCount(); ++i) {

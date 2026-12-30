@@ -24,7 +24,6 @@
 #include "horizon/geometry/MeshData.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/BoundingBox.h"
-#include "horizon/modeling/FacetResolution.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/SheetMetal.h"
@@ -63,11 +62,10 @@ hz::math::BoundingBox boundsOf(const Document& doc) {
     return box;
 }
 
-/// The area of a folded L's cross-section as the fold facets it: the flats,
-/// and each bend's ring between radii r and r + t cut into @p chords chords.
-double facetedArea(double flats, double t, double r, double angle, int chords) {
-    const double ring = 0.5 * chords * std::sin(angle / chords) * ((r + t) * (r + t) - r * r);
-    return flats * t + ring;
+/// The area of a folded L's cross-section: the flats, and the bend's ring between radii r and r +
+/// t.
+double foldedArea(double flats, double t, double r, double angle) {
+    return flats * t + 0.5 * angle * ((r + t) * (r + t) - r * r);
 }
 
 /// The radii of @p exact's cylinders, in order.
@@ -80,32 +78,6 @@ std::vector<double> cylinderRadii(const hz::topo::Solid& exact) {
     }
     std::sort(radii.begin(), radii.end());
     return radii;
-}
-
-/// How many chords of @p faceted, the bridge copy of @p exact, lie along each of @p exact's arcs
-/// (the edges between a cylinder and a cap): the edges model::logicalEdge takes to it.
-std::vector<int> chordsPerArc(const hz::topo::Solid& exact, const hz::topo::Solid& faceted) {
-    const auto bend = [](const hz::topo::Face* face) {
-        return dynamic_cast<const hz::geo::Cylinder*>(face->exactSurface.get()) != nullptr;
-    };
-    const auto cap = [](const hz::topo::Face* face) {
-        const std::string tag = face->topoId.tag();
-        return tag.find("/cap_") != std::string::npos;
-    };
-    std::map<std::string, int> chords;
-    for (const auto& edge : exact.edges()) {
-        const hz::topo::Face* a = edge.halfEdge->face;
-        const hz::topo::Face* b = edge.halfEdge->twin->face;
-        if ((bend(a) && cap(b)) || (cap(a) && bend(b))) chords[edge.topoId.tag()] = 0;
-    }
-    for (const auto& edge : faceted.edges()) {
-        const auto found = chords.find(hz::model::logicalEdge(edge.topoId.tag()));
-        if (found != chords.end()) ++found->second;
-    }
-    std::vector<int> counts;
-    counts.reserve(chords.size());
-    for (const auto& entry : chords) counts.push_back(entry.second);
-    return counts;
 }
 
 /// @p exact is a valid exact solid: combinatorially, and its geometry agrees with its topology at
@@ -127,7 +99,7 @@ TEST(SheetMetalFeatureTest, AnLFoldsWhereItWasSketched) {
         std::make_unique<SheetMetalFeature>(polyline({{0, 0}, {50, 0}, {50, 30}}), 2.0, 1.0, 20.0));
     ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
     // Flats 47 and 27 (each line less the setback (r + t) tan 45° = 3).
-    EXPECT_NEAR(volumeOf(doc), 20.0 * facetedArea(47.0 + 27.0, 2.0, 1.0, kPi / 2, 8), 1e-6);
+    EXPECT_NEAR(volumeOf(doc), 20.0 * foldedArea(47.0 + 27.0, 2.0, 1.0, kPi / 2), 1e-6);
     const auto box = boundsOf(doc);
     EXPECT_NEAR(box.min().x, 0.0, 1e-9);
     EXPECT_NEAR(box.max().x, 50.0, 1e-9) << "the sketched corner is the outside's";
@@ -145,7 +117,7 @@ TEST(SheetMetalFeatureTest, FlippedTheMaterialIsOnTheOtherSide) {
     ASSERT_TRUE(flange->setParameter("flip", 1.0));
     doc.featureTree().addFeature(std::move(flange));
     ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
-    EXPECT_NEAR(volumeOf(doc), 20.0 * facetedArea(49.0 + 29.0, 2.0, 1.0, kPi / 2, 8), 1e-6);
+    EXPECT_NEAR(volumeOf(doc), 20.0 * foldedArea(49.0 + 29.0, 2.0, 1.0, kPi / 2), 1e-6);
     const auto box = boundsOf(doc);
     EXPECT_NEAR(box.min().y, -2.0, 1e-9) << "below the first line";
     EXPECT_NEAR(box.max().x, 52.0, 1e-9) << "beyond the second";
@@ -240,13 +212,11 @@ TEST(SheetMetalFeatureTest, AnOpenPolylineIsItsLines) {
     Document doc;
     doc.featureTree().addFeature(std::make_unique<SheetMetalFeature>(sketch, 2.0, 1.0, 20.0));
     ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
-    EXPECT_NEAR(volumeOf(doc), 20.0 * facetedArea(47.0 + 27.0, 2.0, 1.0, kPi / 2, 8), 1e-6);
+    EXPECT_NEAR(volumeOf(doc), 20.0 * foldedArea(47.0 + 27.0, 2.0, 1.0, kPi / 2), 1e-6);
 }
 
 // Stage 3: a bend is exact, two cylinders about one axis, its inside of the bend radius and its
-// outside of the radius and the thickness, and the flange's volume is the closed form. Its faceted
-// body, which every operation not yet exact reads, is master's own flange (Ruling 44): the bend in
-// its bendSegments chords, 8.
+// outside of the radius and the thickness, and the flange's volume is the closed form.
 TEST(SheetMetalFeature, ABendIsTwoCylinders) {
     // An L 30 by 20 on the outside, 1 thick, an inside radius of 2, 10 wide.
     auto flange =
@@ -259,8 +229,8 @@ TEST(SheetMetalFeature, ABendIsTwoCylinders) {
     Document doc;
     doc.featureTree().addFeature(std::move(flange));
     ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
-    const hz::topo::Solid* exact = doc.exactSolid();
-    ASSERT_NE(exact, nullptr) << doc.exactNote();
+    const hz::topo::Solid* exact = doc.solid();
+    ASSERT_NE(exact, nullptr) << doc.partNote();
     expectValidExactly(*exact);
     const auto radii = cylinderRadii(*exact);
     ASSERT_EQ(radii.size(), 2u);
@@ -270,19 +240,10 @@ TEST(SheetMetalFeature, ABendIsTwoCylinders) {
     const auto mass = hz::model::MassPropertiesCalculator::compute(*exact);
     ASSERT_TRUE(mass.valid) << mass.problem;
     EXPECT_NEAR(mass.volume, volume, 1e-9 * volume);
-
-    ASSERT_NE(doc.solid(), nullptr);
-    EXPECT_EQ(chordsPerArc(*exact, *doc.solid()), (std::vector<int>{8, 8, 8, 8}))
-        << "each arc, at each cap";
-    // Master's faceted flange, face for face: 4 flats, 2 ends, 2 caps and 16 chords' facets.
-    EXPECT_EQ(doc.solid()->faceCount(), 24u);
-    EXPECT_NEAR(volumeOf(doc), 10.0 * facetedArea(flats, 1.0, 2.0, kPi / 2, 8), 1e-9);
+    EXPECT_EQ(exact->faceCount(), 4u + 2u + 2u + 2u) << "flats, bend, ends and caps";
 }
 
-// A bend of 60 degrees: exact as any, and its faceted body master's own flange (Ruling 44): every
-// bend, whatever its angle, cut into its bendSegments chords, 8 (re-baselined: the copy was cut
-// from the exact flange by its arcs' own sweep, 6 chords at 32 a turn, FacetResolution::stepsFor
-// of facetResolution(), which since Ruling 45 nothing builds by: the migration's report reads it).
+// A bend of 60 degrees is exact as any.
 TEST(SheetMetalFeature, ABendOtherThanNinetyDegrees) {
     const double angle = kPi / 3.0;
     auto flange = std::make_unique<SheetMetalFeature>(
@@ -294,17 +255,11 @@ TEST(SheetMetalFeature, ABendOtherThanNinetyDegrees) {
     EXPECT_NEAR(strip->bendAngles[0], angle, 1e-12);
     double flats = 0.0;
     for (const double length : strip->segments) flats += length;
-    const hz::model::FacetResolution resolution = flange->facetResolution();
-    EXPECT_EQ(resolution.segmentsPerTurn, 32);
-    EXPECT_EQ(resolution.chordTolerance, 0.0);
-    EXPECT_EQ(resolution.stepsFor(2.0, angle), 6) << "facetResolution's, which nothing builds by";
-    EXPECT_EQ(resolution.stepsFor(3.0, angle), 6);
-    const int chords = 8;  // master's, bendSegments
     Document doc;
     doc.featureTree().addFeature(std::move(flange));
     ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
-    const hz::topo::Solid* exact = doc.exactSolid();
-    ASSERT_NE(exact, nullptr) << doc.exactNote();
+    const hz::topo::Solid* exact = doc.solid();
+    ASSERT_NE(exact, nullptr) << doc.partNote();
     expectValidExactly(*exact);
     const auto radii = cylinderRadii(*exact);
     ASSERT_EQ(radii.size(), 2u);
@@ -314,18 +269,11 @@ TEST(SheetMetalFeature, ABendOtherThanNinetyDegrees) {
     const auto mass = hz::model::MassPropertiesCalculator::compute(*exact);
     ASSERT_TRUE(mass.valid) << mass.problem;
     EXPECT_NEAR(mass.volume, volume, 1e-9 * volume);
-
-    ASSERT_NE(doc.solid(), nullptr);
-    EXPECT_EQ(chordsPerArc(*exact, *doc.solid()),
-              (std::vector<int>{chords, chords, chords, chords}));
-    EXPECT_EQ(doc.solid()->faceCount(), 8u + 2u * static_cast<std::size_t>(chords));
-    EXPECT_NEAR(volumeOf(doc), 10.0 * facetedArea(flats, 1.0, 2.0, angle, chords), 1e-9);
 }
 
-// Named by geometry or by position (a part saved before Stable naming), a flange builds as
-// master did: its cross-section's polygon, every bend in its bendSegments chords whatever its
-// angle, and no exact part.
-TEST(SheetMetalFeature, NamedTheOlderWaysItBuildsAsMasterDid) {
+// A flange of a part saved before Stable naming, which says that it is named by geometry or by
+// position, is built and named as any other.
+TEST(SheetMetalFeature, OneNamedTheOlderWaysIsBuiltAsAnyOther) {
     const double angle = kPi / 3.0;
     for (const auto naming :
          {hz::model::NamingScheme::FromGeometry, hz::model::NamingScheme::Positional}) {
@@ -340,16 +288,16 @@ TEST(SheetMetalFeature, NamedTheOlderWaysItBuildsAsMasterDid) {
         Document doc;
         doc.featureTree().addFeature(std::move(flange));
         ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
-        EXPECT_EQ(doc.exactSolid(), nullptr);
         ASSERT_NE(doc.solid(), nullptr);
-        EXPECT_EQ(doc.solid()->faceCount(), 8u + 2u * 8u);
-        EXPECT_NEAR(volumeOf(doc), 10.0 * facetedArea(flats, 1.0, 2.0, angle, 8), 1e-9);
+        expectValidExactly(*doc.solid());
+        EXPECT_EQ(doc.solid()->faceCount(), 10u);
+        EXPECT_NEAR(volumeOf(doc), 10.0 * foldedArea(flats, 1.0, 2.0, angle), 1e-9);
     }
 }
 
-// Every way a flange folds is exact, and its faceted copy is named for its exact faces: bent up or
-// down, flipped, on a plane of its own, and several bends; its volume the closed form, the flats
-// times the thickness and each bend's ring between its radii, times the width.
+// Every way a flange folds is exact: bent up or down, flipped, on a plane of its own, and several
+// bends; its volume the closed form, the flats times the thickness and each bend's ring between its
+// radii, times the width.
 TEST(SheetMetalFeature, EveryWayItFoldsIsExact) {
     struct Case {
         const char* what;
@@ -384,34 +332,18 @@ TEST(SheetMetalFeature, EveryWayItFoldsIsExact) {
         Document doc;
         doc.featureTree().addFeature(std::move(flange));
         ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
-        const hz::topo::Solid* exact = doc.exactSolid();
-        ASSERT_NE(exact, nullptr) << doc.exactNote();
+        const hz::topo::Solid* exact = doc.solid();
+        ASSERT_NE(exact, nullptr) << doc.partNote();
         expectValidExactly(*exact);
         EXPECT_EQ(cylinderRadii(*exact).size(), 2 * strip->bendAngles.size());
-        // Shown from its exact form's mesh, every face of it.
-        ASSERT_NE(doc.exactMesh(), nullptr);
-        EXPECT_EQ(std::set<std::string>(doc.exactMesh()->faceTags.begin(),
-                                        doc.exactMesh()->faceTags.end())
-                      .size(),
-                  exact->faceCount());
+        // Drawn, every face of it.
+        ASSERT_NE(doc.mesh(), nullptr);
+        EXPECT_EQ(
+            std::set<std::string>(doc.mesh()->faceTags.begin(), doc.mesh()->faceTags.end()).size(),
+            exact->faceCount());
         const auto mass = hz::model::MassPropertiesCalculator::compute(*exact);
         ASSERT_TRUE(mass.valid) << mass.problem;
         EXPECT_NEAR(mass.volume, area * 12.0, 1e-9 * area * 12.0);
-        // Its faceted copy: a facet of each exact face, or several of a bend's, each named for it.
-        ASSERT_NE(doc.solid(), nullptr);
-        std::set<std::string> faces;
-        std::set<std::string> facets;
-        for (const auto& face : exact->faces()) faces.insert(face.topoId.tag());
-        for (const auto& face : doc.solid()->faces()) {
-            facets.insert(hz::model::logicalFace(face.topoId.tag()));
-        }
-        EXPECT_EQ(facets, faces);
-        // And it stands where master's faceted flange stood: the same box.
-        hz::math::BoundingBox exactBox;
-        for (const auto& v : exact->vertices()) exactBox.expand(v.point);
-        const auto facetedBox = boundsOf(doc);
-        EXPECT_LT((exactBox.min() - facetedBox.min()).length(), 1e-9);
-        EXPECT_LT((exactBox.max() - facetedBox.max()).length(), 1e-9);
     }
 }
 
@@ -493,16 +425,15 @@ TEST(SheetMetalFeature, ItsNamesAreTheSameInEveryBuild) {
         flange.restoreFeatureID("sheetmetal_7");
         ASSERT_TRUE(flange.setParameter("flip", 1.0));
         std::string why;
-        const auto once = flange.executeWithExact({}, nullptr, &why);
-        ASSERT_NE(once.exact, nullptr) << why;
+        const auto once = flange.body({}, &why);
+        ASSERT_NE(once, nullptr) << why;
         for (int i = 0; i < 11; ++i) (void)hz::draft::DraftEntity::newId();
-        const auto again = flange.executeWithExact({}, nullptr, &why);
-        ASSERT_NE(again.exact, nullptr) << why;
-        EXPECT_EQ(namesOf(*again.exact), namesOf(*once.exact));
-        EXPECT_EQ(namesOf(*again.faceted), namesOf(*once.faceted));
+        const auto again = flange.body({}, &why);
+        ASSERT_NE(again, nullptr) << why;
+        EXPECT_EQ(namesOf(*again), namesOf(*once));
         const std::string f = "sheetmetal_7/";
         EXPECT_EQ(
-            faceNamesOf(*once.exact),
+            faceNamesOf(*once),
             (std::set<std::string>{
                 f + "cap_bottom", f + "cap_top", f + "flat:" + s[0], f + "flat:" + s[0] + ":back",
                 f + "flat:" + s[1], f + "flat:" + s[1] + ":back", f + "flat:" + s[2],
@@ -520,11 +451,11 @@ TEST(SheetMetalFeature, ItsNamesAreTheSameInEveryBuild) {
         SheetMetalFeature flange(sketch, 2.0, 1.0, 20.0);
         flange.restoreFeatureID("sheetmetal_8");
         std::string why;
-        const auto out = flange.executeWithExact({}, nullptr, &why);
-        ASSERT_NE(out.exact, nullptr) << why;
+        const auto out = flange.body({}, &why);
+        ASSERT_NE(out, nullptr) << why;
         const std::string f = "sheetmetal_8/";
         EXPECT_EQ(
-            faceNamesOf(*out.exact),
+            faceNamesOf(*out),
             (std::set<std::string>{f + "cap_bottom", f + "cap_top", f + "flat:" + e + ".0",
                                    f + "flat:" + e + ".0:back", f + "flat:" + e + ".1",
                                    f + "flat:" + e + ".1:back", f + "bend:" + e + ".0-" + e + ".1",

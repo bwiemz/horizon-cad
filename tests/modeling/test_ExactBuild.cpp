@@ -35,9 +35,9 @@ TEST(ExactBuild, WhatGoesWrongIsSaid) {
     };
     std::string reason;
     EXPECT_EQ(model::buildExactly(says, &reason), nullptr);
-    EXPECT_EQ(reason, "could not be built exactly: it is Tuesday");
+    EXPECT_EQ(reason, "it is Tuesday");
     EXPECT_EQ(model::buildExactly(throws, &reason), nullptr);
-    EXPECT_EQ(reason, "could not be built exactly: out of luck");
+    EXPECT_EQ(reason, "out of luck");
     EXPECT_EQ(model::buildExactly(says, nullptr), nullptr);
 
     const auto expectNeither = [](const model::ExactAndBridge& built) {
@@ -45,7 +45,7 @@ TEST(ExactBuild, WhatGoesWrongIsSaid) {
         EXPECT_EQ(built.faceted, nullptr);
     };
     expectNeither(model::buildWithBridge(says, plan, {}, &reason));
-    EXPECT_EQ(reason, "could not be built exactly: it is Tuesday");
+    EXPECT_EQ(reason, "it is Tuesday");
 
     // Master's own faceted construction, where a feature gives one.
     expectNeither(model::buildWithBridge(rod, plan, {}, &reason, says));

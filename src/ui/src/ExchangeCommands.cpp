@@ -45,16 +45,17 @@ namespace hz::ui {
 
 namespace {
 
-/// The mesh @p part's build kept (Document::exactMesh, its exact counterpart's, made at the part's
-/// display tolerance, model::SolidTessellator::displayTolerance) where that is @p tolerance,
-/// compared exactly: what an export at that tolerance writes, not meshed again. Null otherwise.
+/// The mesh @p part's build kept (Document::mesh, made at the part's display tolerance,
+/// model::SolidTessellator::displayTolerance) where that is @p tolerance, compared exactly, and no
+/// feature asks to be drawn otherwise: what an export at that tolerance writes, not meshed again.
+/// Null otherwise.
 std::shared_ptr<const geo::MeshData> keptMeshAt(const doc::Document& part, double tolerance) {
-    const topo::Solid* exact = part.exactSolid();
-    std::shared_ptr<const geo::MeshData> mesh = part.exactMesh();
-    if (exact == nullptr || mesh == nullptr) return nullptr;
+    const topo::Solid* solid = part.solid();
+    std::shared_ptr<const geo::MeshData> mesh = part.mesh();
+    if (solid == nullptr || mesh == nullptr || !part.isDrawnAlike()) return nullptr;
     // The very tolerance it was meshed at, or not this mesh: compared exactly, not within a
     // margin.
-    if (model::SolidTessellator::displayTolerance(*exact) != tolerance) return nullptr;
+    if (model::SolidTessellator::displayTolerance(*solid) != tolerance) return nullptr;
     return mesh;
 }
 
@@ -409,10 +410,8 @@ void ExchangeCommands::finishDrawingImport(const QString& fileName, const QStrin
 }
 
 const topo::Solid* ExchangeCommands::solidToExport(const QString& format) {
-    // The part as it is shown and measured: its exact counterpart, where it
-    // has one, not the facets its features work on.
     const topo::Solid* solid =
-        m_host.currentAssembly() ? nullptr : m_host.currentDocument()->exactOrFacetedSolid();
+        m_host.currentAssembly() ? nullptr : m_host.currentDocument()->solid();
     if (!solid) {
         m_host.showStatus(tr("%1 export writes a part's body; this document has none").arg(format));
     }
@@ -480,7 +479,7 @@ void ExchangeCommands::exportAssemblyStep() {
             ? tr("Assembly")
             : QFileInfo(QString::fromStdString(assembly->filePath())).completeBaseName();
     // Each part once, and each component a use of it where it is placed: each part built for the
-    // export with its exact counterpart, in a copy of its own, never the part the assembly draws
+    // export in a copy of its own, never the part the assembly draws
     // and mates (Ruling 20). Those builds go to a worker where the rebuild mode sends work there:
     // in Auto, whenever there is one, its time not known, as an opened part's is not.
     io::AssemblyStepJob job = io::prepareAssemblyStep(*assembly, m_host.documents());

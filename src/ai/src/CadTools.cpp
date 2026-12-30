@@ -31,7 +31,7 @@ void registerCadTools(ToolRegistry& registry, doc::Document& document, CadToolHo
     detail::registerAdvancedTools(registry, context);
     detail::registerDrawingTool(registry, context->hooks.makeDrawing, [&document] {
         return detail::DrawingSource{"part", document.filePath(), document.isDirty(),
-                                     document.exactOrFacetedSolid() == nullptr};
+                                     document.solid() == nullptr};
     });
 }
 
@@ -307,7 +307,7 @@ std::string faceNameOf(const CadContext& context, const std::string& given) {
         {"top", {0, 0, 1}},  {"bottom", {0, 0, -1}}, {"front", {0, -1, 0}},
         {"back", {0, 1, 0}}, {"right", {1, 0, 0}},   {"left", {-1, 0, 0}}};
     const auto side = sides.find(word);
-    const topo::Solid* solid = context.document.exactOrFacetedSolid();
+    const topo::Solid* solid = context.document.solid();
     if (side == sides.end() || solid == nullptr) return model::wholeFaceName(given);
     const double outward = model::outwardSign(*solid);
     std::string best;
@@ -349,8 +349,7 @@ const char* shapeName(model::MateFrameKind kind) {
 }
 
 json solidSummary(const doc::Document& document) {
-    // As the part is measured: on its exact counterpart, where it has one.
-    const topo::Solid* solid = document.exactOrFacetedSolid();
+    const topo::Solid* solid = document.solid();
     if (solid == nullptr) return nullptr;
     json out = {{"shells", solid->shellCount()}, {"faces", model::facePicks(*solid).size()}};
     if (const math::BoundingBox box = model::exact::smallestBoxOf(*solid); box.isValid()) {

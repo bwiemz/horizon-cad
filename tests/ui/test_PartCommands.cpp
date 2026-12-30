@@ -23,6 +23,7 @@
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/DxfFormat.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ExactBounds.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/ui/FeatureTreePanel.h"
@@ -170,8 +171,8 @@ TEST(PartCommandsTest, ALoftThroughThreeSketchesIsSmoothOrStraight) {
     ASSERT_EQ(doc.featureTree().featureCount(), 1u);
     const double smooth = partVolume(doc);
     EXPECT_GT(smooth, 1.05 * frusta) << "smooth, where nothing is chosen";
-    ASSERT_NE(doc.exactSolid(), nullptr) << doc.exactNote();
-    EXPECT_EQ(doc.exactSolid()->faceCount(), 6u);
+    ASSERT_NE(doc.solid(), nullptr) << doc.partNote();
+    EXPECT_EQ(doc.solid()->faceCount(), 6u);
 
     selectFeature(w, 0);
     FormFiller filler(QStringLiteral("Edit Loft"),
@@ -180,7 +181,7 @@ TEST(PartCommandsTest, ALoftThroughThreeSketchesIsSmoothOrStraight) {
     trigger(*w.findChild<hz::ui::FeatureTreePanel*>(), "editFeature");
     ASSERT_TRUE(filler.seen());
     EXPECT_NEAR(partVolume(doc), frusta, 1e-6);
-    EXPECT_EQ(doc.exactSolid()->faceCount(), 10u);
+    EXPECT_EQ(doc.solid()->faceCount(), 10u);
     trigger(w, "action_undo");
     EXPECT_NEAR(partVolume(doc), smooth, 1e-9 * smooth);
 }
@@ -285,14 +286,9 @@ TEST(PartCommandsTest, APrimitiveIsPlacedFromItsForm) {
             .number(QStringLiteral("atX"), 5.0)
             .choose(QStringLiteral("axis"), QStringLiteral("+Y")));
     ASSERT_NE(doc.solid(), nullptr) << w.statusBar()->currentMessage().toStdString();
-    double hiY = -1e9;
-    double loX = 1e9;
-    for (const auto& v : doc.solid()->vertices()) {
-        hiY = std::max(hiY, v.point.y);
-        loX = std::min(loX, v.point.x);
-    }
-    EXPECT_NEAR(hiY, 6.0, 1e-9) << "its length along y";
-    EXPECT_NEAR(loX, 4.0, 1e-9) << "its axis through x = 5";
+    const auto box = hz::model::exact::smallestBoxOf(*doc.solid());
+    EXPECT_NEAR(box.max().y, 6.0, 1e-9) << "its length along y";
+    EXPECT_NEAR(box.min().x, 4.0, 1e-9) << "its axis through x = 5";
 }
 
 // Phase 162: Model ▸ Mirror, in the box's face facing +X, makes one solid
@@ -356,8 +352,7 @@ TEST(PartCommandsTest, AHoleIsDrilledFromItsForm) {
             .number(QStringLiteral("boreDepth"), 2.0));
     ASSERT_EQ(doc.featureTree().featureCount(), 2u)
         << w.statusBar()->currentMessage().toStdString();
-    // A 32-gon's area in each circle, as the hole's revolve makes it.
-    const auto section = [](double r) { return 16.0 * r * r * std::sin(std::numbers::pi / 16.0); };
+    const auto section = [](double r) { return std::numbers::pi * r * r; };
     EXPECT_NEAR(partVolume(doc), 1000.0 - section(4) * 2.0 - section(2) * 8.0, 1e-6)
         << "a counterbore 2 deep, then the hole the rest of the way";
     const auto* hole = dynamic_cast<const hz::doc::HoleFeature*>(doc.featureTree().feature(1));
@@ -395,8 +390,8 @@ TEST(PartCommandsTest, AShellOpensTwoFacesOfAPartWithAHole) {
     ASSERT_EQ(doc.featureTree().featureCount(), 3u)
         << w.statusBar()->currentMessage().toStdString();
     // The part less the cavity: 18 x 19 x 9 of the box, less the hole's
-    // wall grown by one (a 32-gon each, as the hole's revolve makes it).
-    const auto section = [](double r) { return 16.0 * r * r * std::sin(std::numbers::pi / 16.0); };
+    // wall grown by one.
+    const auto section = [](double r) { return std::numbers::pi * r * r; };
     const double part = 20.0 * 20.0 * 10.0 - section(2.0) * 10.0;
     const double cavity = 18.0 * 19.0 * 9.0 - section(3.0) * 9.0;
     EXPECT_NEAR(partVolume(doc), part - cavity, 1e-6);
@@ -426,8 +421,8 @@ TEST(PartCommandsTest, ABaseFlangeIsFoldedAndItsFlatPatternExported) {
         dynamic_cast<const hz::doc::SheetMetalFeature*>(doc.featureTree().feature(0));
     ASSERT_NE(flange, nullptr);
     // Flats 47 and 27 (each line less a setback of 3), 2 thick, 20 wide,
-    // and the bend's ring cut into 8 chords.
-    const double ring = 0.5 * 8 * std::sin(3.14159265358979323846 / 2 / 8) * (9.0 - 1.0);
+    // and the bend's quarter ring.
+    const double ring = 0.25 * std::numbers::pi * (9.0 - 1.0);
     EXPECT_NEAR(partVolume(doc), 20.0 * ((47.0 + 27.0) * 2.0 + ring), 1e-6);
 
     // Edited from the tree: its K-factor is a plain number.

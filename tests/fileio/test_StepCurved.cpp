@@ -266,27 +266,22 @@ TEST(StepCurvedTest, TheKernelsSolidsAreNotDescribedByCurves) {
     EXPECT_FALSE(hz::model::describedByCurves(*hz::model::PrimitiveFactory::makeBox(4, 4, 4)));
 }
 
-// An imported body is cut into facets when it is built, each named for the
-// face it is part of; the file's own faces are kept for saving.
-TEST(StepCurvedTest, AnImportedBodyIsBuiltInFacets) {
+// An imported body is built as it was read, each of its faces named for its place in the file.
+TEST(StepCurvedTest, AnImportedBodyIsBuiltAsItWasRead) {
     auto solids = StepFormat::fromString(cylinder(), nullptr, nullptr, inMillimetres());
     ASSERT_EQ(solids.size(), 1u);
     hz::doc::FeatureTree tree;
     auto feature = std::make_unique<hz::doc::ImportedBodyFeature>(
         std::shared_ptr<const hz::topo::Solid>(std::move(solids[0])), "cylinder.step");
     const std::string id = feature->featureID();
-    const auto* imported = feature.get();
     tree.addFeature(std::move(feature));
     const auto built = tree.build();
     ASSERT_NE(built, nullptr);
-    EXPECT_EQ(imported->solid()->faceCount(), 3u) << "as read";
-    EXPECT_GT(built->faceCount(), 32u) << "in facets";
     std::set<std::string> faces;
-    for (const auto& face : built->faces()) faces.insert(hz::model::logicalFace(face.topoId.tag()));
-    EXPECT_EQ(faces.size(), 3u) << "three faces still";
-    EXPECT_TRUE(faces.count(id + "/face:0")) << *faces.begin();
-    const auto ideal = MassPropertiesCalculator::computeIdeal(*built);
-    expectRelative(ideal.properties.volume, 2.0 * kPi, 1e-9, "the cylinder");
+    for (const auto& face : built->faces()) faces.insert(face.topoId.tag());
+    EXPECT_EQ(faces, (std::set<std::string>{id + "/face:0", id + "/face:1", id + "/face:2"}));
+    expectRelative(MassPropertiesCalculator::compute(*built).volume, 2.0 * kPi, 1e-9,
+                   "the cylinder");
 }
 
 // ---------------------------------------------------------------------------
@@ -353,7 +348,8 @@ TEST(StepCurvedTest, APartsCylinderAndAMovedOneAreWrittenAsDesigned) {
     ASSERT_TRUE(part.rebuildModel());
     const auto moved = hz::model::Pattern::transformed(
         *part.solid(), hz::math::Mat4::translation(hz::math::Vec3(10, -4, 2)));
-    for (const hz::topo::Solid* solid : {part.solid(), moved.get()}) {
+    for (const hz::topo::Solid* solid :
+         std::vector<const hz::topo::Solid*>{part.solid(), moved.get()}) {
         const auto [text, faceted] = designed(*solid);
         EXPECT_TRUE(faceted.empty());
         EXPECT_EQ(count(text, "ADVANCED_FACE("), 3u);
@@ -441,7 +437,7 @@ TEST(StepCurvedTest, HolesAndAMirroredPlateAreWrittenAsDesigned) {
         const auto part = platePart(0);
         const auto [text, faceted] = designed(*part->solid());
         EXPECT_TRUE(faceted.empty()) << faceted.front();
-        EXPECT_EQ(count(text, "RATIONAL_B_SPLINE_SURFACE("), 1u) << "the hole's wall";
+        EXPECT_EQ(count(text, "CYLINDRICAL_SURFACE("), 1u) << "the hole's wall";
         const auto m = measure(text);
         EXPECT_TRUE(m.ideal.onIdealSurfaces);
         expectRelative(m.ideal.properties.volume, 16000.0 - hole, 1e-9, "the plate less the hole");
@@ -450,7 +446,7 @@ TEST(StepCurvedTest, HolesAndAMirroredPlateAreWrittenAsDesigned) {
         const auto part = platePart(1);
         const auto [text, faceted] = designed(*part->solid());
         EXPECT_TRUE(faceted.empty()) << faceted.front();
-        EXPECT_EQ(count(text, "RATIONAL_B_SPLINE_SURFACE("), 2u) << "the bore and the wall";
+        EXPECT_EQ(count(text, "CYLINDRICAL_SURFACE("), 2u) << "the bore and the wall";
         const auto m = measure(text);
         EXPECT_TRUE(m.ideal.onIdealSurfaces);
         const double bore = kPi * (64.0 - 25.0) * 4.0;
@@ -465,7 +461,7 @@ TEST(StepCurvedTest, HolesAndAMirroredPlateAreWrittenAsDesigned) {
         ASSERT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
         const auto [text, faceted] = designed(*part->solid());
         EXPECT_TRUE(faceted.empty()) << faceted.front();
-        EXPECT_EQ(count(text, "RATIONAL_B_SPLINE_SURFACE("), 2u) << "a wall each";
+        EXPECT_EQ(count(text, "CYLINDRICAL_SURFACE("), 2u) << "a wall each";
         const auto m = measure(text);
         EXPECT_TRUE(m.ideal.onIdealSurfaces);
         expectRelative(m.ideal.properties.volume, 2.0 * (16000.0 - hole), 1e-9,
@@ -1237,8 +1233,8 @@ void importBand(hz::doc::Document& part, const std::string& topVertex) {
     ASSERT_NE(part.solid(), nullptr);
 }
 
-/// The chords of @p solid's top rim (at z = 2), by the names the part gives them.
-std::vector<std::string> topRimChords(const hz::topo::Solid& solid) {
+/// The edges of @p solid's top rim (at z = 2), by the names the part gives them.
+std::vector<std::string> topRimOf(const hz::topo::Solid& solid) {
     std::vector<std::string> names;
     for (const auto& e : solid.edges()) {
         const hz::math::Vec3 a = e.halfEdge->origin->point;
@@ -1252,41 +1248,34 @@ std::vector<std::string> topRimChords(const hz::topo::Solid& solid) {
 
 }  // namespace
 
-// A fillet saved on an imported band's rim names the rim as the part names it, after the faces
-// it parts: each chord's logical edge. The seam's split of the exact rim leaves that name whole:
-// every chord of both its parts carries it, and nothing else does, so a reference to the rim
-// takes all of it. Where the rims' vertices are in line, the seamed side is cut into a grid of
-// quads, and the fillet rounds the rim all round: about 0.0515 comes off, the corner's
-// (1 - pi / 4) 0.2^2 round it. (Every band's side was cut into triangles before its seam, and a
-// fillet on its rim failed, as it still does where the rim is split, whose parts' chords do not
-// line up with the other rim's to the last bit: a mitered fillet needs three edges at each
-// vertex of its chain.)
+// A fillet saved on an imported band's rim names the rim as the part names it, after the faces it
+// parts. The seam's split of the exact rim leaves that name whole: both its parts carry it, and
+// nothing else does, so a reference to the rim takes all of it, wherever its vertex is. The fillet
+// rounds the rim all round: the corner's (1 - pi / 4) 0.2^2 turned about the axis (Pappus), its
+// centroid 0.2 (10 - 3 pi) / (12 - 3 pi) in from the corner.
 TEST(StepCurvedTest, AFilletOnAnImportedBandsRimRoundsAllOfIt) {
+    const double corner = (1.0 - kPi / 4.0) * 0.04;
+    const double in = 0.2 * (10.0 - 3.0 * kPi) / (12.0 - 3.0 * kPi);
     for (const std::string& top : {std::string("(1.,0.,2.)"), std::string("(0.,1.,2.)")}) {
         SCOPED_TRACE(top);
         hz::doc::Document part;
         importBand(part, top);
         ASSERT_NE(part.solid(), nullptr);
-        const auto chords = topRimChords(*part.solid());
-        ASSERT_EQ(chords.size(), 32u);
-        const std::string rim = hz::model::logicalEdge(chords.front());
-        int named = 0;
+        const auto edges = topRimOf(*part.solid());
+        ASSERT_FALSE(edges.empty());
+        const std::string rim = hz::model::logicalEdge(edges.front());
+        std::size_t named = 0;
         for (const auto& e : part.solid()->edges()) {
             if (hz::model::logicalEdge(e.topoId.tag()) == rim) ++named;
         }
-        for (const auto& chord : chords) EXPECT_EQ(hz::model::logicalEdge(chord), rim);
-        EXPECT_EQ(named, 32) << "the rim's chords, and nothing else";
-    }
+        EXPECT_EQ(named, edges.size()) << "the rim's edges, and nothing else";
 
-    hz::doc::Document part;
-    importBand(part, "(1.,0.,2.)");
-    ASSERT_NE(part.solid(), nullptr);
-    const double before = MassPropertiesCalculator::compute(*part.solid()).volume;
-    const std::string rim = hz::model::logicalEdge(topRimChords(*part.solid()).front());
-    part.featureTree().addFeature(std::make_unique<hz::doc::FilletFeature>(
-        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(rim)}, 0.2));
-    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    ASSERT_NE(part.solid(), nullptr);
-    const double off = before - MassPropertiesCalculator::compute(*part.solid()).volume;
-    EXPECT_NEAR(off, 0.0515, 0.0515 * 0.05) << "all round the rim, not half";
+        const double before = MassPropertiesCalculator::compute(*part.solid()).volume;
+        part.featureTree().addFeature(std::make_unique<hz::doc::FilletFeature>(
+            std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(rim)}, 0.2));
+        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
+        ASSERT_NE(part.solid(), nullptr);
+        const double off = before - MassPropertiesCalculator::compute(*part.solid()).volume;
+        EXPECT_NEAR(off, corner * 2.0 * kPi * (1.0 - in), 1e-9) << "all round the rim, not half";
+    }
 }

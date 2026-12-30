@@ -122,9 +122,9 @@ public:
     std::uint64_t tessellations() const;
 
     /// The status line's words for a part's @p kind of exact note
-    /// (Document::exactNoteKind), translated; empty for None. The note's
+    /// (Document::partNoteKind), translated; empty for None. The note's
     /// detail, the technical reason, is its tooltip.
-    static QString exactNoteText(doc::ExactNoteKind kind);
+    static QString partNoteText(doc::PartNoteKind kind);
     static constexpr qint64 kWorkerImportBytes =
         ExchangeCommands::kWorkerImportBytes;  ///< and a file opened
     /// Mass Properties measures the ideal on a worker, in Auto, for a part
@@ -323,11 +323,6 @@ private:
         int recoveries = 0;
         /// How long its last model rebuild took, in milliseconds.
         qint64 lastBuildMs = 0;  ///< kBuildTimeUnknown before its first build here
-        /// Its model's mesh, tessellated from its build number meshBuild:
-        /// the scene is rebuilt for more than a new model (a sketch opened or
-        /// closed, the tab shown again), and tessellates only a new one.
-        std::shared_ptr<const geo::MeshData> mesh{};
-        std::uint64_t meshBuild = 0;
         /// Its model is out of date: a rebuild for it was dropped while
         /// another tab was shown.
         bool modelStale = false;
@@ -414,7 +409,7 @@ private:
     /// Measure @p solid ideally on a worker, as Mass Properties (@p verb)
     /// asked: its box shown at once in @p text's words while it is measured,
     /// and the measure filled in when it comes. @p solid is not changed while
-    /// it is measured: a copy, or the part's exact counterpart. Refused, and
+    /// it is measured. Refused, and
     /// said, while another is measured.
     void measureOnWorker(const QString& verb, std::shared_ptr<const topo::Solid> solid,
                          const std::optional<model::Material>& material, MassText text);
@@ -478,11 +473,10 @@ private:
     ai::DrawingMade makeDrawingForAssistant(const ai::DrawingRequest& request);
     void activateTabDocument();
     void rebuildScene() override;
-    /// The status line's note of why the part in front has no exact
-    /// counterpart where its bodies would give it one: its kind in the
-    /// window's words (exactNoteText), its detail as the tooltip
-    /// (Document::exactNote), shown while it has one.
-    void updateExactNote();
+    /// The status line's note of the part in front: its kind in the window's
+    /// words (partNoteText), its detail as the tooltip (Document::partNote),
+    /// shown while it has one.
+    void updatePartNote();
     /// The part's features and sketches in their panel, with what the last build said of them.
     void showFeatures();
     void refreshAllPanels();
@@ -595,9 +589,8 @@ private:
     std::unique_ptr<RebuildJob> m_rebuildJob;
     std::shared_ptr<doc::Document> m_rebuildDocument;  ///< what the job builds; kept alive
     bool m_rebuildAgain = false;                       ///< the document changed while the job ran
-    PendingAdds m_pendingAdds;  ///< features added whose builds are yet to be seen
-    bool m_addRefused = false;  ///< the last add was refused at once
-    std::uint64_t m_tessellations = 0;
+    PendingAdds m_pendingAdds;     ///< features added whose builds are yet to be seen
+    bool m_addRefused = false;     ///< the last add was refused at once
     QElapsedTimer m_rebuildClock;  ///< since the job started (monotonic)
     QProgressBar* m_rebuildProgress = nullptr;
     QToolButton* m_rebuildCancel = nullptr;
@@ -643,7 +636,7 @@ private:
     QLabel* m_statusSelection = nullptr;
     QLabel* m_statusTool = nullptr;
     QLabel* m_autosaveWarning = nullptr;
-    QLabel* m_exactNote = nullptr;
+    QLabel* m_partNote = nullptr;
 };
 
 }  // namespace hz::ui

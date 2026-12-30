@@ -1,10 +1,12 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
 #include "horizon/geometry/MeshData.h"
+#include "horizon/modeling/TrimmedFaceMesher.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::model {
@@ -52,9 +54,12 @@ public:
     /// face's seam (an edge with the face on both sides) is not shown; its other edges are,
     /// along their exact curves. @p cancelled is looked at between exact faces: once it is set,
     /// none is meshed, and the first's reason is "cancelled".
-    static geo::MeshData tessellate(const topo::Solid& solid, double tolerance,
-                                    std::string* problem = nullptr,
-                                    const std::atomic<bool>* cancelled = nullptr);
+    /// Each face for which @p finenessOf is given is meshed at what that says in place of both, and
+    /// so are the edges, each at the finer of its faces'.
+    static geo::MeshData tessellate(
+        const topo::Solid& solid, double tolerance, std::string* problem = nullptr,
+        const std::atomic<bool>* cancelled = nullptr,
+        const std::function<MeshFineness(const topo::Face&)>& finenessOf = {});
 
     /// As above, at displayTolerance(@p solid): the part as it is drawn.
     static geo::MeshData tessellate(const topo::Solid& solid);

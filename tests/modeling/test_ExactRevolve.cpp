@@ -895,49 +895,6 @@ TEST(ExactRevolve, NamesAreMastersLogicalNames) {
     }
 }
 
-// One naming, however finely the revolve is cut: a seam's number is what it was at the default
-// fineness (master counted the facets before it), and its chords' names begin with it.
-TEST(ExactRevolve, ItsNamesAreTheSameAtAnyFineness) {
-    Profile holed = offAxisCircle();
-    holed.push_back(circle({10, 5}, 1.0));
-    const std::vector<std::pair<const char*, Profile>> shapes = {
-        {"a ball", semicircle()}, {"a ring", offAxisCircle()}, {"a washer", washer()},
-        {"a lemon", lemon()},     {"a pole", poleAndApex()},   {"a hollow ring", holed},
-    };
-    for (const auto& [what, profile] : shapes) {
-        for (const double angle : {2.0 * kPi, 0.5 * kPi}) {
-            std::string why;
-            const auto exact = Revolve::exact(profile, SketchPlane(), Vec3::Zero, Vec3::UnitY,
-                                              angle, "revolve_1", &why);
-            ASSERT_NE(exact, nullptr) << what << ": " << why;
-            for (const int segments : {8, 32, 50}) {
-                SCOPED_TRACE(std::string(what) + ", " + std::to_string(segments) + " a turn, " +
-                             std::to_string(angle));
-                const auto built =
-                    Revolve::exactAndBridge(profile, SketchPlane(), Vec3::Zero, Vec3::UnitY, angle,
-                                            "revolve_1", segments, 0.0, &why);
-                ASSERT_NE(built.exact, nullptr) << why;
-                ASSERT_NE(built.faceted, nullptr) << why;
-                ASSERT_EQ(built.exact->edges().size(), exact->edges().size());
-                auto expected = exact->edges().begin();
-                for (const auto& edge : built.exact->edges()) {
-                    EXPECT_EQ(edge.topoId.tag(), (expected++)->topoId.tag());
-                }
-                std::set<std::string> lines;
-                std::set<std::string> whole;
-                for (const auto& edge : built.faceted->edges()) {
-                    const std::string tag = edge.topoId.tag();
-                    EXPECT_TRUE(lines.insert(tag).second) << tag << " twice";
-                    whole.insert(tag.substr(0, tag.rfind("/chord:")));
-                }
-                for (const auto& edge : exact->edges()) {
-                    EXPECT_EQ(whole.count(edge.topoId.tag()), 1U) << edge.topoId.tag();
-                }
-            }
-        }
-    }
-}
-
 // What master refuses, the exact revolve refuses in master's words: a profile across the axis, an
 // axis out of the profile's plane, an angle of nothing or of more than a turn.
 TEST(ExactRevolve, WhatMasterRefusesItRefusesAlike) {
@@ -1202,7 +1159,7 @@ TEST(ExactRevolve, OnlyStableNamingBuildsExactly) {
                                &why, NamingScheme::Stable),
               nullptr);
     EXPECT_EQ(why,
-              "could not be built exactly: an arc of the profile about (1, 0) reaches the axis "
+              "an arc of the profile about (1, 0) reaches the axis "
               "beside its end on it");
     EXPECT_EQ(Revolve::execute(rectangle(), SketchPlane(), Vec3(), Vec3(0, 1, 0), kTwoPi, "x", 2,
                                0.0, &why, NamingScheme::Stable),

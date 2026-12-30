@@ -29,14 +29,14 @@ namespace {
 using math::Vec3;
 
 const topo::Solid& solidOf(const CadContext& context) {
-    const topo::Solid* solid = context.document.exactOrFacetedSolid();
+    const topo::Solid* solid = context.document.solid();
     if (solid == nullptr) throw ArgError("the part has no solid yet");
     return *solid;
 }
 
 doc::BodyOperation operationOf(const CadContext& context, const json& in) {
     static const std::vector<std::string> names = {"new", "join", "cut", "intersect"};
-    const std::string fallback = context.document.exactOrFacetedSolid() != nullptr ? "join" : "new";
+    const std::string fallback = context.document.solid() != nullptr ? "join" : "new";
     return doc::bodyOperationFromName(choice(in, "operation", names, fallback))
         .value_or(doc::BodyOperation::NewBody);
 }

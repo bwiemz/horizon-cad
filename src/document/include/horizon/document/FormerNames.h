@@ -28,9 +28,8 @@ struct ComponentInstance;
 ///
 /// Of a file of before format 33:
 ///
-/// - Where no Boolean has met the part, its names are as they were, but for the seams of a
-///   primitive or a revolve not at the default fineness, which had a number of that fineness
-///   (model::nameSeamsAs): read as what they are called now. A piece's is as it was too, and is
+/// - Where no Boolean has met the part, its names are as they were. A piece's is as it was too, and
+/// is
 ///   read again at the next build while a feature before the one that keeps it is suppressed: that
 ///   may be the Boolean that cut the face, whose pieces are numbered anew when it is back
 ///   (FeatureTree::readFormerNames).
@@ -81,6 +80,10 @@ struct ComponentInstance;
 /// Boolean the pieces are numbered anew: it may have been done on facets then for a blend that is
 /// gone, or that came before it. So are the corners of a blend.
 ///
+/// A part has no facets now, but those of an import that could not be read exactly. One facet of a
+/// round face, for what is on its plane, is lost, and is the face for what takes its axis; one of a
+/// flat face is that face. A line between two facets, and one chord of a round edge, is lost.
+///
 /// An edge that something is made all along (a blend's) was one chord of a curve where its name
 /// said so (`/chord:<k>`). It is all of the curve now, on which no chord ends; and that is said.
 class FormerNames {
@@ -121,8 +124,6 @@ public:
 private:
     /// Whether what met the part before what is not to be told from what has met it now.
     bool isOtherwise() const { return hasGone() || m_since.moved; }
-    /// @p name with the seams in it by the names they have now.
-    std::string withSeamsNow(const std::string& name) const;
     /// @p name as a blend names what it makes now: whichever body of several it is on.
     std::string withoutBody(const std::string& name) const;
     /// @p name, where it is of a facet of a loft's or a sweep's side, as @p part has the face that
@@ -132,6 +133,10 @@ private:
     /// @p read, unless what reads only the plane of the face that it names, @p kept, was on one
     /// flat of a loft's or a sweep's round side: that plane is gone.
     static Read onPlane(Read read, const StoredReference& kept, const BuildContext& part);
+    /// What @p kept, one facet that @p part has no more, is now of the face it was cut from, which
+    /// is called @p whole: that face where all of it is on the one plane, or its axis serves.
+    static Read wholeOfFacet(std::string whole, const StoredReference& kept,
+                             const BuildContext& part);
     /// Whether @p name is of what a blend made; and of what a shell did, or one that cut the hollow
     /// of a right prism only and named all of the part anew (ShellFeature::Method::Prism).
     bool isOfBlend(const std::string& name) const;

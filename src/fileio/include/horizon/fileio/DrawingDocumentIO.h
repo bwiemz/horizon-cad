@@ -242,9 +242,11 @@ public:
     /// Reads such a name (`<face>/line:<n>/of:<m>/at:<step>`, `<face>/seam:<n>`); nothing where the
     /// part has none by it.
     using FormerLineReader = std::function<std::optional<FormerLine>(const std::string& edge)>;
-    /// One that finds them in a part whose exact solid is @p exact (Document::exactSolid; null
-    /// where it has none) and faceted one @p faceted, which are to last as long as it does.
-    static FormerLineReader formerLinesOf(const topo::Solid* exact, const topo::Solid* faceted);
+    /// One that finds them in @p part, which is to last as long as it does, cut again as the
+    /// sheets were drawn from it: by its features' own counts, @p cut, or by the sheet's step.
+    static FormerLineReader formerLinesOf(const topo::Solid& part, model::FacetPlan cut);
+    /// What the features of @p part were each cut into, before a part was its exact faces alone.
+    static model::FacetPlan formerCutOf(const doc::Document& part);
     /// Puts each dimension, callout, tolerance and datum of @p spec's views that is on such a line
     /// on the outline of its face that lies there now (a length, on one as long), in that view of
     /// @p bodies. What it finds none for keeps its name, and build() says it is not drawn. Done by

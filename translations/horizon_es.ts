@@ -3779,18 +3779,18 @@ empezar a construir su pieza.</translation>
     </message>
     <message>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
-        <source>Segments per turn</source>
-        <translation type="unfinished">Segmentos por vuelta</translation>
+        <source>Chords drawn per turn</source>
+        <translation type="unfinished">Cuerdas dibujadas por vuelta</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Segments across the round</source>
-        <translation type="unfinished">Segmentos a lo largo del redondeo</translation>
+        <source>Chords drawn across the round</source>
+        <translation type="unfinished">Cuerdas dibujadas a lo largo del redondeo</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Chord tolerance</source>
-        <translation type="unfinished">Tolerancia de cuerda</translation>
+        <source>Chord tolerance, as drawn</source>
+        <translation type="unfinished">Tolerancia de cuerda del dibujo</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3864,8 +3864,8 @@ empezar a construir su pieza.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Chords per bend</source>
-        <translation type="unfinished">Cuerdas por pliegue</translation>
+        <source>Chords drawn per bend</source>
+        <translation type="unfinished">Cuerdas dibujadas por pliegue</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -5173,18 +5173,8 @@ empezar a construir su pieza.</translation>
     </message>
     <message>
         <location line="+501"/>
-        <source>Shown from facets</source>
-        <translation type="unfinished">Mostrado a partir de facetas</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Exact form not checked</source>
-        <translation type="unfinished">Forma exacta no comprobada</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Exact form disagrees with its facets</source>
-        <translation type="unfinished">La forma exacta no coincide con sus facetas</translation>
+        <source>Not all of it is drawn</source>
+        <translation type="unfinished">No está todo dibujado</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -5301,52 +5291,6 @@ empezar a construir su pieza.</translation>
         <location line="+4"/>
         <source>exact</source>
         <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+64"/>
-        <source>
-Measured on the ideal surfaces: every curved face on its own.</source>
-        <translation type="unfinished">
-Medido sobre las superficies ideales: cada cara curva sobre la suya.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>
-Not all on the ideal surfaces: measured as modelled, with no curved surface recorded: %1.</source>
-        <translation type="unfinished">
-No todo sobre las superficies ideales: medido como está modelado, sin superficie curva registrada: %1.</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+6"/>
-        <source>
-Not all on the ideal surfaces: %n edge(s) where the curved surfaces on either side do not meet.</source>
-        <translation type="unfinished">
-            <numerusform>
-No todo sobre las superficies ideales: %n arista donde las superficies curvas a cada lado no se encuentran.</numerusform>
-            <numerusform>
-No todo sobre las superficies ideales: %n aristas donde las superficies curvas a cada lado no se encuentran.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>
-Estimated error %1 (relative), within the tolerance of %2.</source>
-        <translation type="unfinished">
-Error estimado %1 (relativo), dentro de la tolerancia de %2.</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>
-Estimated error %1 (relative): the tolerance of %2 was not reached; refining stopped at %3 pieces an edge.</source>
-        <translation type="unfinished">
-Error estimado %1 (relativo): no se alcanzó la tolerancia de %2; el refinado se detuvo en %3 piezas por arista.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>
-Its error is not estimated: it was measured once, not refined.</source>
-        <translation type="unfinished">
-Su error no está estimado: se midió una vez, sin refinar.</translation>
     </message>
     <message>
         <location line="-2929"/>
@@ -6504,48 +6448,6 @@ Masa: %1 g</translation>
         <translation type="unfinished">%1: densidad %2 g/%3
 
 </translation>
-    </message>
-    <message>
-        <location line="+93"/>
-        <source>
-
-Every face is flat, so the part is exactly as modelled.
-
-</source>
-        <translation type="unfinished">
-
-Todas las caras son planas, así que la pieza es exactamente como está modelada.
-
-</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+12"/>
-        <source>as modelled</source>
-        <translation type="unfinished">tal como está modelada</translation>
-    </message>
-    <message>
-        <location line="-4"/>
-        <source>As modelled (its facets, which Booleans and export use):
-</source>
-        <translation type="unfinished">Tal como está modelada (sus facetas, que usan las operaciones booleanas y la exportación):
-</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>
-
-Ideal (on the curved surfaces the facets approximate):
-</source>
-        <translation type="unfinished">
-
-Ideal (sobre las superficies curvas que aproximan las facetas):
-</translation>
-    </message>
-    <message>
-        <location line="+37"/>
-        <source>ideal</source>
-        <translation type="unfinished">ideal</translation>
     </message>
     <message>
         <location line="-3830"/>

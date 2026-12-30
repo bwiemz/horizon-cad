@@ -44,9 +44,8 @@ void sayBuiltBefore(std::vector<std::string>& said, int index, const std::string
 
 /// What @p comp's part, in @p file, is written from (AssemblyStepJob::Source), added to
 /// @p sources; none where it cannot be read. The part open (the component's, or a tab's), built
-/// as it is written (not needsBuild: a tab's, with its counterpart, or one with none by design),
-/// is written as it is: its counterpart shared, or a copy of its faceted solid, which the window
-/// may build again while the export is finished. One not built since its features changed is a
+/// as it is written (not needsBuild), is written as it is, its solid shared: the window may build
+/// it again while the export is finished. One not built since its features changed is a
 /// snapshot of it, to be built; one not open, its file read again into a copy. The part is never
 /// built here.
 std::optional<std::size_t> readSource(const doc::ComponentInstance& comp, const std::string& file,
@@ -57,10 +56,7 @@ std::optional<std::size_t> readSource(const doc::ComponentInstance& comp, const 
     const std::shared_ptr<doc::Document> open =
         comp.resolvedPart ? comp.resolvedPart : documents.findByPath(file);
     if (open && !open->needsBuild()) {
-        source.ready = open->sharedExactSolid();
-        if (!source.ready && open->solid() != nullptr) {
-            source.ready = model::Pattern::transformed(*open->solid(), math::Mat4::identity());
-        }
+        source.ready = open->sharedSolid();
         source.said = open->leftOut();
         if (open->failedFeatureIndex() >= 0) {
             sayBuiltBefore(source.said, open->failedFeatureIndex(), open->lastBuildMessage());
@@ -71,7 +67,7 @@ std::optional<std::size_t> readSource(const doc::ComponentInstance& comp, const 
         auto copy = std::make_shared<doc::Document>();
         if (NativeFormat::documentFromJson(snapshot, *copy, nullptr, nullptr, &imports)) {
             source.copy = std::move(copy);
-            source.previous = open->exactCounterpart();
+            source.previous = open->shape();
         }
         source.said = open->leftOut();
     } else {
@@ -153,8 +149,7 @@ AssemblyStepJob prepareAssemblyStep(doc::AssemblyDocument& assembly,
 }
 
 AssemblyStepExport finishAssemblyStep(AssemblyStepJob job, const std::atomic<bool>* cancelled) {
-    // Each source's solid: as it is, or its copy built with its exact counterpart, and the
-    // counterpart's solid, else the copy's faceted solid (kept by the copy, the export's own).
+    // Each source's solid: as it is, or its copy's, built.
     std::vector<std::shared_ptr<const topo::Solid>> solids(job.sources.size());
     for (std::size_t k = 0; k < job.sources.size(); ++k) {
         if (cancelled != nullptr && cancelled->load()) return {};
@@ -170,11 +165,7 @@ AssemblyStepExport finishAssemblyStep(AssemblyStepJob job, const std::atomic<boo
         if (copy.failedFeatureIndex() >= 0) {
             sayBuiltBefore(source.said, copy.failedFeatureIndex(), copy.lastBuildMessage());
         }
-        if (auto exact = copy.sharedExactSolid()) {
-            solids[k] = std::move(exact);
-        } else if (copy.solid() != nullptr) {
-            solids[k] = std::shared_ptr<const topo::Solid>(source.copy, copy.solid());
-        }
+        solids[k] = copy.sharedSolid();
     }
     AssemblyStepExport out;
     out.unread = std::move(job.unread);

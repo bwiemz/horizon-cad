@@ -12,7 +12,6 @@
 #include <memory>
 #include <string>
 
-#include "BodyInFacets.h"
 #include "UiTestSupport.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -145,26 +144,17 @@ TEST(GuiThreadFreeTest, APartOpenedIsBuiltOnAWorker) {
     EXPECT_NEAR(volume(*here.activeDocument()), 1000.0, 1e-6);
 }
 
-// The model is tessellated once for each build: the scene is rebuilt for
-// more than a new model (a sketch opened and closed), and tessellated it
-// every time. (With a body that has no exact form: an exact part is
-// drawn with its build's own mesh, and never tessellated here.)
-TEST(GuiThreadFreeTest, TheModelIsTessellatedOnceForEachBuild) {
+// The model is drawn with the mesh its build made, and never tessellated for the view, however
+// often the scene is rebuilt (a sketch opened and closed).
+TEST(GuiThreadFreeTest, TheModelIsNotTessellatedForTheView) {
     PartWindow w;
     box(w);
     box(w, 5.0);
-    EXPECT_EQ(w.tessellations(), 0u) << "an exact part";
-    w.activeDocument()->undoStack().push(std::make_unique<hz::doc::AddFeatureCommand>(
-        *w.activeDocument(), hz::in_facets::importedInFacetsAlone(Vec3(50, 0, 0)), nullptr));
-    trigger(w, "action_undo");  // the window builds after an undo, and a redo, of its own
-    trigger(w, "action_redo");
-    EXPECT_EQ(w.activeDocument()->exactSolid(), nullptr);
-    EXPECT_EQ(w.tessellations(), 1u);
     trigger(w, "action_sketch_xy");
     trigger(w, "action_sketch_finish");
-    EXPECT_EQ(w.tessellations(), 1u) << "the same model";
     box(w, 30.0);
-    EXPECT_EQ(w.tessellations(), 2u) << "a new one";
+    EXPECT_NE(w.activeDocument()->mesh(), nullptr);
+    EXPECT_EQ(w.tessellations(), 0u);
 }
 
 // A large file is read on a worker (here, any: Always), and its tab comes

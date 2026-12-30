@@ -330,12 +330,10 @@ TEST(BoxTrees, FillTheCubesTheyShould) {
         EXPECT_EQ(part.rebuildModel(), left) << part.lastBuildMessage();
         // Where nothing is left the feature fails, and the part is as it was before it.
         const int volume = left ? counted.volume() : before;
-        ASSERT_NE(part.solid(), nullptr);
-        ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
-        EXPECT_NEAR(volumeOf(*part.exactSolid()), volume, 1e-6);
-        EXPECT_NEAR(volumeOf(*part.solid()), volume, 1e-6) << "in facets";
+        ASSERT_NE(part.solid(), nullptr) << part.partNote();
+        EXPECT_NEAR(volumeOf(*part.solid()), volume, 1e-6);
         if (left) {
-            EXPECT_EQ(hz::model::Pattern::separate(*part.exactSolid()).size(), counted.bodies());
+            EXPECT_EQ(hz::model::Pattern::separate(*part.solid()).size(), counted.bodies());
         }
         ++(left ? built : nothingLeft);
     }

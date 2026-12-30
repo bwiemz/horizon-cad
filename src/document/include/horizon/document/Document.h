@@ -145,8 +145,8 @@ public:
     /// Rebuild the solid by replaying the feature tree.
     /// Stores the result (and failure diagnostics) on the document.
     /// Returns true when no feature failed. An empty tree succeeds
-    /// with a null solid. The part's exact counterpart as @p options says,
-    /// the document's own reused (exactCounterpart()).
+    /// with a null solid. What was drawn of the part before is reused
+    /// (shape()).
     bool rebuildModel(const BuildOptions& options = {});
 
     /// Each feature's parameter expressions worked out against the
@@ -157,9 +157,8 @@ public:
 
     /// The part built, its expressions first worked out: what
     /// rebuildModel() applies, and a worker builds from a snapshot. With
-    /// @p options naming no counterpart to reuse, the document's own
-    /// (exactCounterpart()) is: a worker's copy has none, and is given its
-    /// document's.
+    /// @p options naming no shape to reuse, the document's own (shape()) is:
+    /// a worker's copy has none, and is given its document's.
     BuildResult buildWithDiagnostics(BuildControl* control = nullptr, BuildOptions options = {});
 
     /// Take the result of a build made elsewhere (a worker's, from a
@@ -172,68 +171,43 @@ public:
     /// was last built (hz::doc::readFormerName).
     FormerNames formerNames() const;
 
-    /// The solid produced by the last rebuildModel() call (may be null).
-    const topo::Solid* solid() const { return m_solid.get(); }
-    topo::Solid* solid() { return m_solid.get(); }
-
-    /// The part's exact counterpart from the last build (BuildResult::exact):
-    /// the part built exactly, beside solid(), its faceted copy, while every
-    /// feature that has made it is exact: its imported bodies as read, what it
-    /// is extruded and revolved from, and their joins, cuts and holes. Null
-    /// when it has none.
-    const topo::Solid* exactSolid() const;
-    /// exactSolid(), shared: for a reader on another thread (a measurement on
-    /// a worker), which keeps it while the part is rebuilt or closed. It is
-    /// never changed once made. Null with exactSolid().
-    std::shared_ptr<const topo::Solid> sharedExactSolid() const;
+    /// The part as the last build made it: what is shown, measured, drawn on
+    /// sheets and exported. Null where there is none.
+    const topo::Solid* solid() const;
+    /// solid(), shared: for a reader on another thread (a measurement on a
+    /// worker), which keeps it while the part is rebuilt or closed. It is
+    /// never changed once made.
+    std::shared_ptr<const topo::Solid> sharedSolid() const;
     /// Its mesh, made once by its build at its display tolerance
-    /// (model::SolidTessellator::displayTolerance), as the display draws it:
-    /// what the display draws, and anything else that shows the part, without
-    /// meshing it again. Null with exactSolid().
-    std::shared_ptr<const geo::MeshData> exactMesh() const;
-    /// The solid the part is shown, measured and exported as: its exact
-    /// counterpart where it has one (exactSolid()), else solid(), its faceted
-    /// copy. Every feature, Boolean and reader of ideal labels works on
-    /// solid() whatever this is. Null without a solid.
-    const topo::Solid* exactOrFacetedSolid() const {
-        return exactSolid() != nullptr ? exactSolid() : solid();
-    }
+    /// (model::SolidTessellator::displayTolerance) and each feature's own
+    /// (Feature::drawnFineness()), as the display draws it. Null with solid().
+    std::shared_ptr<const geo::MeshData> mesh() const;
+    /// Whether no feature of it is drawn at a fineness of its own: its mesh is
+    /// then what any other of solid() at its display tolerance is.
+    bool isDrawnAlike() const;
     /// How many bodies the part has, as Combine Bodies counts them
     /// (doc::BooleanFeature): a body that a cut has left in pieces is one, and
     /// a cavity is none. 0 without a solid.
-    std::size_t bodyCount() const;
-    /// The mesh the part is shown with: its exact counterpart's (exactMesh()),
-    /// made by its build; else solid() tessellated now at its display
-    /// tolerance (model::SolidTessellator::displayTolerance). Null without a
-    /// solid.
-    std::shared_ptr<const geo::MeshData> exactOrFacetedMesh() const;
-    /// Why the part has no exact counterpart where its bodies would give it
-    /// one, or that an import in it is in flat faces, as a kind, which the
-    /// window says in its own words; None otherwise.
-    ExactNoteKind exactNoteKind() const;
-    /// The note's detail, the technical reason (a face and why it could not
-    /// be meshed, or the two volumes that disagree), for a tooltip or a log;
-    /// the kind is said apart (exactNoteKind). Empty with None.
-    const std::string& exactNote() const;
-    /// The last counterpart a build made, shown or not (a feature that works
-    /// on facets hides it, and its undo shows it again): what the
-    /// next build of this document, or of a copy of it, reuses while the exact
-    /// part it was made from is the part's still (BuildOptions::previous).
-    const std::shared_ptr<const ExactCounterpart>& exactCounterpart() const { return m_exactKept; }
-    /// Forget the exact counterpart, shown and kept: for a document read in
-    /// place of what it held, whose imports' names may be the old ones'.
-    void forgetExactCounterpart() {
-        m_exact.reset();
-        m_exactKept.reset();
-    }
-
-    /// Take ownership of the built solid (e.g. loaded from a cache): a new
-    /// solid, counted as a build. It has no exact counterpart.
-    void setSolid(std::unique_ptr<topo::Solid> solid) {
-        m_solid = std::move(solid);
-        m_exact.reset();
+    std::size_t bodyCount() const { return m_bodies; }
+    /// What there is to say of the part as it is shown (that a face of it could
+    /// not be drawn, or that an import in it is in flat faces), as a kind, which
+    /// the window says in its own words; None otherwise.
+    PartNoteKind partNoteKind() const;
+    /// The note's detail, the technical reason (a face and why it could not be
+    /// drawn), for a tooltip or a log; the kind is said apart (partNoteKind).
+    /// Empty with None.
+    const std::string& partNote() const;
+    /// The last shape a build made, shown or not (a feature that fails may
+    /// leave no part, and its undo shows it again): what the next build of this
+    /// document, or of a copy of it, reuses while the part it was made from is
+    /// the part still (BuildOptions::previous).
+    const std::shared_ptr<const PartShape>& shape() const { return m_shapeKept; }
+    /// Forget the part, shown and kept: for a document read in place of what it
+    /// held, whose imports' names may be the old ones'.
+    void forgetShape() {
+        m_shape.reset();
+        m_shapeKept.reset();
         m_bodies = 0;
-        ++m_builds;
     }
 
     /// How many builds have been applied (rebuildModel or applyBuild, not
@@ -241,7 +215,7 @@ public:
     std::uint64_t builds() const { return m_builds; }
     /// This document object, unique in the process: two reads of one file
     /// are two serials, where their build counts may be equal. With
-    /// builds(), it says which solid a mesh was made from.
+    /// builds(), it says which part a mesh was made from.
     std::uint64_t serial() const { return m_serial; }
     /// Failure message from the last rebuildModel() call (empty on success).
     const std::string& lastBuildMessage() const { return m_lastBuildMessage; }
@@ -361,10 +335,9 @@ private:
     std::vector<std::shared_ptr<Sketch>> m_sketches;
     std::shared_ptr<Sketch> m_editedSketch;
     FeatureTree m_featureTree;
-    std::unique_ptr<topo::Solid> m_solid;
-    std::size_t m_bodies = 0;  ///< of an exact part, as the last build has it (BuildResult::bodies)
-    std::shared_ptr<const ExactCounterpart> m_exact;      ///< shown: the last build's
-    std::shared_ptr<const ExactCounterpart> m_exactKept;  ///< kept: the last one made
+    std::shared_ptr<const PartShape> m_shape;      ///< shown: the last build's
+    std::shared_ptr<const PartShape> m_shapeKept;  ///< kept: the last one made
+    std::size_t m_bodies = 0;                      ///< BuildResult::bodies
     std::string m_lastBuildMessage;
     int m_failedFeatureIndex = -1;
     std::map<std::string, std::vector<std::string>> m_followed;  ///< BuildResult::followed

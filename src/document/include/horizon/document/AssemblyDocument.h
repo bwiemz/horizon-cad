@@ -72,15 +72,14 @@ struct ComponentInstance {
 
     /// Whether its file is an assembly (Phase 159): by its extension.
     bool isAssembly() const;
-    /// The solid it places: its part's (Document::exactOrFacetedSolid), or a
+    /// The solid it places: its part's (Document::solid), or a
     /// subassembly's gathered one, mirrored if it is; null when neither is
     /// resolved.
     const topo::Solid* solid() const;
     /// Its part's solid as the part is made, not mirrored.
     const topo::Solid* ownSolid() const;
-    /// One part it places: its solid as the part is made (the exact one where
-    /// it has one, Document::exactOrFacetedSolid), and where that goes in
-    /// the component, before the component's own transform.
+    /// One part it places: its solid as the part is made, and where that goes
+    /// in the component, before the component's own transform.
     struct Placed {
         const topo::Solid* solid = nullptr;
         math::Mat4 at;

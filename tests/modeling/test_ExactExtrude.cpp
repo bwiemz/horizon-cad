@@ -557,9 +557,7 @@ TEST(ExactExtrude, AGapTooWideForItsSizeIsRefused) {
                            arc({0, 0}, r, kPi / 2, 3 * kPi / 2)};
     std::string why;
     EXPECT_EQ(Extrude::exact(loose, SketchPlane(), Vec3(0, 0, 1), r, "x", &why), nullptr);
-    EXPECT_EQ(why.rfind("could not be built exactly: the profile's curves miss each other at (", 0),
-              0u)
-        << why;
+    EXPECT_EQ(why.rfind("the profile's curves miss each other at (", 0), 0u) << why;
     EXPECT_NE(why.find("more than its exact form can take at its size"), std::string::npos) << why;
     std::string both;
     const auto built =

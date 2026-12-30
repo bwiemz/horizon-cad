@@ -881,9 +881,8 @@ bool DrawingDocumentIO::load(const std::string& path, DrawingDocumentSpec& outSp
         return doc::readFormerName(partDoc, edge);
     });
     const std::vector<HoleNote> holes = holesOf(partDoc);
-    const model::DrawnBodies bodies(partDoc.exactSolid() != nullptr ? *partDoc.exactSolid()
-                                                                    : *partDoc.solid());
-    readFormerLines(spec, bodies, formerLinesOf(partDoc.exactSolid(), partDoc.solid()));
+    const model::DrawnBodies bodies(*partDoc.solid());
+    readFormerLines(spec, bodies, formerLinesOf(*partDoc.solid(), formerCutOf(partDoc)));
     outSpec = spec;
     // A version 1 file: the four standard views, spaced by its gap, at 1:1.
     std::vector<std::string> lost;
@@ -920,27 +919,78 @@ bool DrawingDocumentIO::sameEdge(const model::DrawnBodies& bodies, const std::st
         });
 }
 
-DrawingDocumentIO::FormerLineReader DrawingDocumentIO::formerLinesOf(const topo::Solid* exact,
-                                                                     const topo::Solid* faceted) {
+model::FacetPlan DrawingDocumentIO::formerCutOf(const doc::Document& part) {
+    model::FacetPlan plan;
+    const doc::FeatureTree& tree = part.featureTree();
+    for (std::size_t i = 0; i < tree.featureCount(); ++i) {
+        const doc::Feature* feature = tree.feature(i);
+        model::FacetResolution cut;
+        if (const auto* primitive = dynamic_cast<const doc::PrimitiveFeature*>(feature)) {
+            const int n = primitive->segments();
+            cut.segmentsPerTurn = n;
+            if (primitive->kind() == doc::PrimitiveFeature::Kind::Sphere) {
+                cut.minorSegments = std::max(2, n / 2);
+            } else if (primitive->kind() == doc::PrimitiveFeature::Kind::Torus) {
+                cut.minorSegments = std::max(3, n / 2);
+            }
+        } else if (const auto* extrude = dynamic_cast<const doc::ExtrudeFeature*>(feature)) {
+            cut.segmentsPerTurn = extrude->segments();
+            cut.chordTolerance = extrude->chordTolerance();
+        } else if (const auto* revolve = dynamic_cast<const doc::RevolveFeature*>(feature)) {
+            cut.segmentsPerTurn = cut.aroundAxis = revolve->segments();
+            cut.chordTolerance = revolve->chordTolerance();
+            if (const auto& sketch = revolve->sketch()) {
+                const math::Mat4 placement = sketch->placement();
+                cut.axisPoint = placement.transformPoint(revolve->axisPoint());
+                cut.axisDirection = placement.transformDirection(revolve->axisDir());
+            }
+        } else if (const auto* sweep = dynamic_cast<const doc::SweepFeature*>(feature)) {
+            cut.segmentsPerTurn = sweep->segments();
+            cut.chordTolerance = sweep->chordTolerance();
+        } else if (const auto* hole = dynamic_cast<const doc::HoleFeature*>(feature)) {
+            cut.segmentsPerTurn = hole->segments();
+        } else {
+            continue;
+        }
+        cut.mostFacetsPerFace = kMostFacetsPerFace;
+        plan.byFeature.emplace(feature->featureID(), cut);
+    }
+    return plan;
+}
+
+DrawingDocumentIO::FormerLineReader DrawingDocumentIO::formerLinesOf(const topo::Solid& part,
+                                                                     model::FacetPlan cut) {
     // The copies made, by their step: a few, however many a file asks for.
     constexpr std::size_t kMostCopies = 4;
-    auto copies = std::make_shared<std::map<int, std::unique_ptr<topo::Solid>>>();
-    return [exact, faceted, copies](const std::string& edge) -> std::optional<FormerLine> {
+    struct Copies {
+        std::map<int, std::unique_ptr<topo::Solid>> atStep;
+        std::unique_ptr<topo::Solid> asCut;
+        bool isCut = false;
+    };
+    auto copies = std::make_shared<Copies>();
+    return [&part, cut = std::move(cut),
+            copies](const std::string& edge) -> std::optional<FormerLine> {
         if (!isNumbered(edge)) return std::nullopt;
         if (const std::optional<int> step = stepIn(edge)) {
-            if (exact == nullptr) return std::nullopt;
-            auto copy = copies->find(*step);
-            if (copy == copies->end()) {
-                if (copies->size() >= kMostCopies) return std::nullopt;
-                copy = copies->emplace(*step, formerCopy(*exact, *step)).first;
+            auto copy = copies->atStep.find(*step);
+            if (copy == copies->atStep.end()) {
+                if (copies->atStep.size() >= kMostCopies) return std::nullopt;
+                copy = copies->atStep.emplace(*step, formerCopy(part, *step)).first;
             }
             return copy->second ? lineIn(*copy->second, edge) : std::nullopt;
         }
-        for (const topo::Solid* solid : {exact, faceted}) {
-            if (solid == nullptr) continue;
-            if (const auto line = lineIn(*solid, edge)) return line;
+        if (const auto line = lineIn(part, edge)) return line;
+        if (!copies->isCut) {
+            copies->isCut = true;
+            try {
+                model::FacetedSolid facets = model::facetExact(part, cut);
+                if (facets.solid && !facets.copied) model::nameBridgeEdges(*facets.solid, part);
+                copies->asCut = std::move(facets.solid);
+            } catch (const std::exception&) {
+                copies->asCut = nullptr;
+            }
         }
-        return std::nullopt;
+        return copies->asCut ? lineIn(*copies->asCut, edge) : std::nullopt;
     };
 }
 
@@ -1043,6 +1093,7 @@ void DrawingDocumentIO::readFormerNames(DrawingDocumentSpec& spec, const FormerN
         const auto nowOf = [&](const std::string& edge, const std::string& what, bool room) {
             doc::StoredReference kept{doc::StoredReference::Kind::Edge, edge, {}};
             kept.given = age;
+            kept.orLine = true;
             const std::optional<doc::FormerNames::Read> now = read(kept);
             std::string why;
             if (!now) {

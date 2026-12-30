@@ -828,7 +828,7 @@ TEST(DrawingDocumentIO, ALostDimensionIsReported) {
         ASSERT_TRUE(cylinder->setParameter("segments", 45));
         part.featureTree().addFeature(std::move(cylinder));
         ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-        ASSERT_NE(part.exactSolid(), nullptr);
+        ASSERT_NE(part.solid(), nullptr);
         ASSERT_TRUE(NativeFormat::save(cylinderPath, part));
     }
     DrawingDocumentSpec atOne;
@@ -876,8 +876,7 @@ TEST(DrawingDocumentIO, ALostDimensionIsReported) {
     std::filesystem::remove_all(dir);
 }
 
-// A circle is one edge of many chords: a dimension names the circle, and is
-// measured through its chords and drawn on all of it.
+// A circle is dimensioned by its edge's name, and drawn on all of it.
 TEST(DrawingDocumentIOTest, ACircleIsDimensionedByItsOwnName) {
     Document part;
     part.setType(DocumentType::Part);
@@ -885,13 +884,9 @@ TEST(DrawingDocumentIOTest, ACircleIsDimensionedByItsOwnName) {
     ASSERT_TRUE(part.rebuildModel());
     std::string rim;
     for (const auto& e : part.solid()->edges()) {
-        const std::string logical = hz::model::logicalEdge(e.topoId.tag());
-        if (logical != e.topoId.tag()) {
-            rim = logical;
-            break;
-        }
+        if (e.topoId.tag().find("/edge:side|top") != std::string::npos) rim = e.topoId.tag();
     }
-    ASSERT_FALSE(rim.empty()) << "a rim of chords";
+    ASSERT_FALSE(rim.empty());
 
     DrawingDocumentSpec spec;
     spec.views = DrawingDocumentIO::viewsOf(

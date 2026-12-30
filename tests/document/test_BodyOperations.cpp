@@ -14,7 +14,6 @@
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/math/Constants.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 using hz::doc::BodyOperation;
@@ -67,14 +66,10 @@ TEST(BodyOperationsTest, APlateWithAHole) {
     // extrude used to replace the first.
     Document doc;
     doc.featureTree().addFeature(extrude(rectangle(0, 0, 10, 10), 2.0, BodyOperation::NewBody));
-    auto hole = extrude(circle(5, 5, 2), 2.0, BodyOperation::Cut);
-    const int n = hole->segments();
-    doc.featureTree().addFeature(std::move(hole));
+    doc.featureTree().addFeature(extrude(circle(5, 5, 2), 2.0, BodyOperation::Cut));
 
     const hz::topo::Solid& part = rebuilt(doc);
-    // The hole is the inscribed n-gon prism.
-    const double holeArea = 0.5 * n * 4.0 * std::sin(2.0 * hz::math::kPi / n);
-    EXPECT_NEAR(volumeOf(part), 200.0 - 2.0 * holeArea, 1e-6);
+    EXPECT_NEAR(volumeOf(part), 200.0 - 2.0 * hz::math::kPi * 4.0, 1e-9);
     EXPECT_EQ(part.shells().size(), 1u);
 }
 
@@ -138,11 +133,7 @@ TEST(BodyOperationsTest, EveryBuildPathAgrees) {
 
     const auto built = doc.featureTree().build();
     ASSERT_NE(built, nullptr);
-    const auto bodies = doc.featureTree().buildBodies();
-    ASSERT_EQ(bodies.size(), 1u);
-    const double product = volumeOf(rebuilt(doc));
-    EXPECT_NEAR(volumeOf(*built), product, 1e-9);
-    EXPECT_NEAR(volumeOf(*bodies[0]), product, 1e-9);
+    EXPECT_EQ(volumeOf(*built), volumeOf(rebuilt(doc)));
 }
 
 TEST(BodyOperationsTest, NamesRoundTrip) {
@@ -178,13 +169,10 @@ TEST(BodyOperationsTest, CombiningBodiesFoldsThemInOrder) {
         EXPECT_EQ(part.shells().size(), 1u);
         EXPECT_NEAR(volumeOf(part), c.volume, 1e-6);
 
-        // The other build paths agree.
+        // The other build path agrees.
         const auto built = doc.featureTree().build();
         ASSERT_NE(built, nullptr);
         EXPECT_NEAR(volumeOf(*built), c.volume, 1e-6);
-        const auto bodies = doc.featureTree().buildBodies();
-        ASSERT_EQ(bodies.size(), 1u);
-        EXPECT_NEAR(volumeOf(*bodies[0]), c.volume, 1e-6);
     }
 }
 
@@ -263,6 +251,5 @@ TEST(BodyOperationsTest, BodiesWoundEitherWayMeasureAsBoth) {
     doc.featureTree().addFeature(std::move(cylinder));
     const auto& part = rebuilt(doc);
     EXPECT_EQ(part.shellCount(), 2u);
-    const double cylinderVolume = volumeOf(*hz::model::PrimitiveFactory::makeCylinder(2, 10, 32));
-    EXPECT_NEAR(volumeOf(part), 1000.0 + cylinderVolume, 1e-6);
+    EXPECT_NEAR(volumeOf(part), 1000.0 + hz::math::kPi * 4.0 * 10.0, 1e-9);
 }

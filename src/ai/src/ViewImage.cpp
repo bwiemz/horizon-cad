@@ -410,9 +410,8 @@ ToolResult viewResult(const std::vector<ViewMesh>& meshes, const json& in, const
 void registerViewTool(ToolRegistry& registry, const doc::Document& document) {
     registry.add({"get_view_image", kViewDescription, viewSchema()}, ToolAccess::Read,
                  [&document](const json& in) {
-                     // As the window shows it: its exact counterpart's mesh, where it has one.
                      std::vector<ViewMesh> meshes;
-                     if (auto mesh = document.exactOrFacetedMesh()) {
+                     if (auto mesh = document.mesh()) {
                          meshes.push_back({std::move(mesh), math::Mat4::identity()});
                      }
                      return viewResult(meshes, in,

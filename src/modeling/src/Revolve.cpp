@@ -1840,18 +1840,13 @@ ExactAndBridge buildExactAndBridge(const ProfileRegions& found, const draft::Ske
 
 /// The exact revolve of @p found, its seams named after master's copy of it at the default
 /// fineness, whatever the revolve's own is; as they are built where there is no such copy.
-/// @p facets, where given, takes the copy.
 std::unique_ptr<topo::Solid> buildNamed(const ProfileRegions& found,
                                         const draft::SketchPlane& plane, const Vec3& axisPoint,
                                         const Vec3& axisDir, double angle,
-                                        const std::string& featureID, std::string* reason,
-                                        std::unique_ptr<topo::Solid>* facets = nullptr) {
+                                        const std::string& featureID, std::string* reason) {
     auto named = buildExactAndBridge(found, plane, axisPoint, axisDir, angle, featureID,
                                      Revolve::kDefaultSegments, 0.0, nullptr);
-    if (named.exact) {
-        if (facets) *facets = std::move(named.faceted);
-        return std::move(named.exact);
-    }
+    if (named.exact) return std::move(named.exact);
     return buildExactly(
         [&](std::string& why) {
             return revolveExactly(found, plane, axisPoint, axisDir, angle, featureID, why);
@@ -1864,7 +1859,7 @@ std::unique_ptr<topo::Solid> buildNamed(const ProfileRegions& found,
 std::unique_ptr<topo::Solid> Revolve::exact(
     const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
     const draft::SketchPlane& plane, const Vec3& axisPoint, const Vec3& axisDirection, double angle,
-    const std::string& featureID, std::string* reason, std::unique_ptr<topo::Solid>* facets) {
+    const std::string& featureID, std::string* reason) {
     const ProfileRegions found = ProfileValidator::regions(profile);
     auto refused = refusal(found, axisDirection, angle);
     const Vec3 axis = axisDirection.normalized();
@@ -1873,8 +1868,12 @@ std::unique_ptr<topo::Solid> Revolve::exact(
         if (reason) *reason = std::move(*refused);
         return nullptr;
     }
-    return buildNamed(partedAtTheAxis(found, plane, axisPoint, axis), plane, axisPoint, axis, angle,
-                      featureID, reason, facets);
+    const ProfileRegions parted = partedAtTheAxis(found, plane, axisPoint, axis);
+    return buildExactly(
+        [&](std::string& why) {
+            return revolveExactly(parted, plane, axisPoint, axis, angle, featureID, why);
+        },
+        reason);
 }
 
 Revolve::ExactAndBridge Revolve::exactAndBridge(

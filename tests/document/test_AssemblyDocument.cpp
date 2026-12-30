@@ -391,7 +391,7 @@ std::shared_ptr<Document> boredPart() {
     EXPECT_TRUE(bore->setVector("basePoint", Vec3(10, 10, -1)));
     part->featureTree().addFeature(std::move(bore));
     EXPECT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
-    EXPECT_NE(part->exactSolid(), nullptr) << part->exactNote();
+    EXPECT_NE(part->solid(), nullptr) << part->partNote();
     return part;
 }
 
@@ -994,7 +994,7 @@ TEST(AssemblyDocumentTest, AMirroredComponentIsItsPartMirrored) {
     const hz::topo::Solid* solid = placed.solid();
     ASSERT_NE(solid, nullptr);
     ASSERT_NE(solid, part->solid()) << "its own mirror";
-    EXPECT_EQ(placed.ownSolid(), part->exactSolid());
+    EXPECT_EQ(placed.ownSolid(), part->solid());
     EXPECT_NEAR(enclosed(*solid), 80.0, 1e-9) << "facing out";
     for (const auto& v : solid->vertices()) {
         EXPECT_LE(v.point.x, 1e-9);
@@ -1178,9 +1178,9 @@ TEST(AssemblyMatesTest, AMateIsOnTheExactPart) {
     drill->setOperation(BodyOperation::Cut);
     plate->featureTree().addFeature(std::move(drill));
     ASSERT_TRUE(plate->rebuildModel()) << plate->lastBuildMessage();
-    ASSERT_NE(plate->exactSolid(), nullptr);
+    ASSERT_NE(plate->solid(), nullptr);
     std::string rim;
-    for (const auto& e : plate->exactSolid()->edges()) {
+    for (const auto& e : plate->solid()->edges()) {
         const Vec3 p = e.halfEdge->origin->point;
         if (std::abs(p.z - 5.0) < 1e-9 && std::abs(std::hypot(p.x - 10, p.y - 7) - 3.0) < 1e-9 &&
             e.exactCurve->kind() == hz::geo::CurveKind::Circle) {
@@ -1303,13 +1303,8 @@ TEST(AssemblyDocument, AnOldAngleToAnAxisIsMeasuredAsItWas) {
 TEST(AssemblyDocument, AnOldMateThatResolvesToNothingIsReported) {
     const TempFolder folder("gone");
     const auto old = cylinderPart(hz::model::NamingScheme::Positional);
-    ASSERT_TRUE(old->rebuildModel()) << old->lastBuildMessage();
-    // A face of its side as the old way named it, which Stable names do not.
-    std::string side;
-    for (const auto& face : old->solid()->faces()) {
-        if (face.topoId.tag().rfind("primitive_1/", 0) != 0) side = face.topoId.tag();
-    }
-    ASSERT_FALSE(side.empty()) << "named the old way";
+    // A face of its side as the old way named it, by where it came, which Stable names do not.
+    const std::string side = "cylinder/side7";
     const std::string part = folder.file("cylinder.hzpart");
     writeAsFormat(hz::io::NativeFormat::documentToJson(*old, false), part, 31);
 

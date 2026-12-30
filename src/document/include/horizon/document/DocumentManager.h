@@ -153,7 +153,7 @@ public:
     /// Read the part at @p path into @p into, a document of the caller's own:
     /// not registered, not kept, not built, and nothing a component holds
     /// changed. For an export of an assembly, which builds a copy of each part
-    /// with its exact counterpart apart from the part the assembly draws,
+    /// apart from the part the assembly draws,
     /// mates and checks (Ruling 20). False when it cannot be read (or no part
     /// loader is set).
     bool readPart(const std::string& path, Document& into) const;

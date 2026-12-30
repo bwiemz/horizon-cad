@@ -14,6 +14,7 @@
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/math/Constants.h"
 #include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/PrimitiveFactory.h"
@@ -135,18 +136,27 @@ TEST(FeatureReasonsTest, BooleanReasonsDistinguishEmptyFromFailed) {
 namespace {
 
 /// A feature whose kernel returns a malformed solid: a box with a stray
-/// vertex that belongs to no edge or face, which no solid can have.
+/// vertex that belongs to no edge or face, which no solid can have; or,
+/// @p offItsEdges, one with a corner that is off the edges that end at it.
 class MalformedFeature : public hz::doc::Feature {
 public:
+    explicit MalformedFeature(bool offItsEdges = false) : m_offItsEdges(offItsEdges) {}
     std::string name() const override { return "Malformed"; }
     std::string featureID() const override { return "malformed_1"; }
     bool createsNewBody() const override { return true; }
-    std::unique_ptr<hz::topo::Solid> execute(std::unique_ptr<hz::topo::Solid> /*input*/,
-                                             std::string* /*reason*/) const override {
-        auto box = hz::model::PrimitiveFactory::makeBox(1, 1, 1);
-        box->allocVertex()->point = Vec3(5, 5, 5);
+    std::unique_ptr<hz::topo::Solid> body(const hz::doc::BuildContext& /*context*/,
+                                          std::string* /*reason*/) const override {
+        auto box = hz::model::exact::makeBlock({0, 0, 0}, {1, 1, 1});
+        if (m_offItsEdges) {
+            box->vertices().front().point.x -= 0.01;
+        } else {
+            box->allocVertex()->point = Vec3(5, 5, 5);
+        }
         return box;
     }
+
+private:
+    bool m_offItsEdges;
 };
 
 }  // namespace
@@ -157,4 +167,15 @@ TEST(FeatureReasonsTest, AMalformedResultStopsAtTheFeatureThatMadeIt) {
     doc.featureTree().addFeature(std::make_unique<MalformedFeature>());
     const std::string message = failureAt(doc, 1);
     EXPECT_TRUE(contains(message, "not a valid solid")) << message;
+}
+
+// Nor is one whose counts are right and whose geometry is not: it stops there too, and says what of
+// it is wrong.
+TEST(FeatureReasonsTest, AResultThatIsOffItsEdgesStopsAtTheFeatureThatMadeIt) {
+    Document doc;
+    doc.featureTree().addFeature(hz::doc::PrimitiveFeature::makeBox(10, 10, 10));
+    doc.featureTree().addFeature(std::make_unique<MalformedFeature>(/*offItsEdges=*/true));
+    const std::string message = failureAt(doc, 1);
+    EXPECT_TRUE(contains(message, "the result is not a valid solid: ")) << message;
+    EXPECT_TRUE(contains(message, "0.01")) << "how far off: " << message;
 }

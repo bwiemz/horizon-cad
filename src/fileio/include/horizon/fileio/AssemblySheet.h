@@ -15,7 +15,7 @@
 namespace hz::io {
 
 /// What an assembly's sheet is drawn from (stage 5): each part its components place, once, however
-/// many place it; and where each goes. Copies: a part's tab may be edited, or closed, meanwhile.
+/// many place it; and where each goes. Kept: a part's tab may be edited, or closed, meanwhile.
 class AssemblySheet {
 public:
     /// Component @p component of the assembly drawn places @p part, at its transform and through
@@ -29,9 +29,9 @@ public:
     bool empty() const { return m_placed.empty(); }
 
     /// Each component's parts where they go, each a solid of its own, named as
-    /// AssemblyDocument::drawingSolid names them: a part's exact solid, or its facets as flat faces
-    /// (model::exact::flatFaced). One that has neither is left out, and why goes to @p missing,
-    /// after the name of the first component that places it ("pin: ...").
+    /// AssemblyDocument::drawingSolid names them. One of facets is drawn as flat faces
+    /// (model::exact::flatFaced), or left out where it cannot be, and why goes to @p missing, after
+    /// the name of the first component that places it ("pin: ...").
     std::vector<std::shared_ptr<const topo::Solid>> bodies(std::vector<std::string>* missing) const;
 
     /// Finds the lines an older sheet of the assembly drew inside its faces
@@ -40,9 +40,9 @@ public:
 
 private:
     struct Part {
-        std::shared_ptr<const topo::Solid> faceted;
-        std::shared_ptr<const topo::Solid> exact;  ///< null where the part has none
-        std::string name;                          ///< of the first component that places it
+        std::shared_ptr<const topo::Solid> solid;
+        model::FacetPlan formerCut;  ///< DrawingDocumentIO::formerCutOf
+        std::string name;            ///< of the first component that places it
     };
     struct Placed {
         std::size_t part = 0;
@@ -50,11 +50,11 @@ private:
         std::string prefix;
     };
     /// The part's place in m_parts, added the first time.
-    std::size_t partOf(const topo::Solid& faceted, const topo::Solid* exact,
+    std::size_t partOf(const topo::Solid& solid, const doc::Document* document,
                        const std::string& name);
 
     std::vector<Part> m_parts;
-    std::map<const topo::Solid*, std::size_t> m_known;  ///< by the faceted solid copied
+    std::map<const topo::Solid*, std::size_t> m_known;  ///< by its solid
     std::vector<Placed> m_placed;
 };
 

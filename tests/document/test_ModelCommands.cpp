@@ -167,13 +167,10 @@ TEST(ModelCommandsTest, ASuppressedCutLeavesThePlateWhole) {
     EXPECT_NEAR(volume(p.doc), 200.0, 1e-6);
     EXPECT_EQ(p.doc.failedFeatureIndex(), -1);
 
-    // Every build path agrees.
+    // The other build path agrees.
     const auto built = p.doc.featureTree().build();
     ASSERT_NE(built, nullptr);
     EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*built).volume, 200.0, 1e-6);
-    const auto bodies = p.doc.featureTree().buildBodies();
-    ASSERT_EQ(bodies.size(), 1u);
-    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*bodies[0]).volume, 200.0, 1e-6);
 
     p.doc.undoStack().undo();
     EXPECT_FALSE(p.pocket->isSuppressed());
@@ -418,19 +415,19 @@ TEST(ModelCommandsTest, LoftAndSweepSayWhyTheyFail) {
     open->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(2, 0), Vec2(1, 2)));
     hz::doc::LoftFeature loft({square, open});
     std::string why;
-    EXPECT_EQ(loft.execute(nullptr, &why), nullptr);
+    EXPECT_EQ(loft.body({}, &why), nullptr);
     EXPECT_NE(why.find("section 2"), std::string::npos) << why;
     // Closed, it has a corner fewer than the square, which was refused up to format 35.
     open->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(1, 2), Vec2(0, 0)));
     why.clear();
-    EXPECT_NE(loft.execute(nullptr, &why), nullptr) << why;
+    EXPECT_NE(loft.body({}, &why), nullptr) << why;
 
     // A path in the profile's own plane sweeps nothing.
     auto path = std::make_shared<Sketch>();
     path->addEntity(std::make_shared<hz::draft::DraftLine>(Vec2(0, 0), Vec2(10, 0)));
     hz::doc::SweepFeature sweep(rectangle(0, 0, 1, 1), path);
     why.clear();
-    EXPECT_EQ(sweep.execute(nullptr, &why), nullptr);
+    EXPECT_EQ(sweep.body({}, &why), nullptr);
     EXPECT_NE(why.find("sweeps no volume"), std::string::npos) << why;
 }
 
@@ -756,11 +753,9 @@ TEST(ModelCommandsTest, AMirrorOfAFeatureMirrorsOnlyIt) {
 
 namespace {
 
-/// The area of a hole's section of radius @p r: a regular 32-gon in the
-/// circle, as a revolve of 32 steps makes it.
+/// The area of a hole's section of radius @p r.
 double section(double r) {
-    constexpr int kSteps = 32;
-    return 0.5 * kSteps * r * r * std::sin(2.0 * hz::math::kPi / kSteps);
+    return hz::math::kPi * r * r;
 }
 
 /// A 10 mm box with @p hole drilled into its top at (5, 5); the hole.
@@ -845,16 +840,15 @@ TEST(ModelCommandsTest, AHoleFollowsItsFaceAndKeepsItsCylinder) {
     ASSERT_NEAR(volume(part.doc), 1000.0 - section(2) * 5.0, 1e-6);
     int wall = 0;
     for (const auto& face : part.doc.solid()->faces()) {
-        if (!face.analyticSurface) continue;
         const auto frame = hz::model::MateGeometry::frameForFace(face);
         ASSERT_TRUE(frame.has_value());
-        EXPECT_EQ(frame->kind, hz::model::MateFrameKind::Cylindrical);
+        if (frame->kind != hz::model::MateFrameKind::Cylindrical) continue;
         EXPECT_NEAR(frame->radius, 2.0, 1e-6);
         EXPECT_NE(face.topoId.tag().find(hole->featureID() + "/wall"), std::string::npos)
             << face.topoId.tag();
         ++wall;
     }
-    EXPECT_EQ(wall, 32) << "every facet of the wall";
+    EXPECT_EQ(wall, 1);
 
     // The box made taller: the hole goes down from its top, as deep.
     ASSERT_TRUE(part.doc.featureTree().feature(0)->setParameter("depth", 20.0));

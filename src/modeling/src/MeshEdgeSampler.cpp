@@ -315,7 +315,9 @@ void EdgeSampler::sampleEdges() {
     };
     for (const Face& f : solid_.faces()) {
         if (cancelled()) return;
-        if (f.alive && f.exactSurface) planFace(f);
+        if (!f.alive || !f.exactSurface) continue;
+        suitOptionsTo(f);
+        planFace(f);
     }
     for (const Edge& e : solid_.edges()) {
         if (cancelled()) return;
@@ -324,8 +326,23 @@ void EdgeSampler::sampleEdges() {
             edges_[&e].problem = "an edge of the face has no twin";
             continue;
         }
+        suitOptionsTo(e);
         sampleEdge(e, edges_[&e]);
     }
+}
+
+void EdgeSampler::suitOptionsTo(const Face& f) {
+    if (finenessOf_.empty()) return;
+    const auto own = finenessOf_.find(&f);
+    static_cast<MeshFineness&>(opt_) = own == finenessOf_.end() ? all_ : own->second;
+}
+
+void EdgeSampler::suitOptionsTo(const Edge& e) {
+    if (finenessOf_.empty()) return;
+    static_cast<MeshFineness&>(opt_) = finenessOfEdge(e, [this](const Face& f) {
+        const auto own = finenessOf_.find(&f);
+        return own == finenessOf_.end() ? all_ : own->second;
+    });
 }
 
 /// Halves the given segments of each edge, for both its faces, and suits the edge to them
@@ -351,6 +368,7 @@ std::vector<const Face*> EdgeSampler::halveSegments(const std::vector<Halving>& 
             es.t.insert(es.t.begin() + static_cast<std::ptrdiff_t>(k + 1), between.begin(),
                         between.end());
         }
+        suitOptionsTo(*e);
         suitEdge(*e, es);
         for (const HalfEdge* h : {static_cast<const HalfEdge*>(e->halfEdge),
                                   static_cast<const HalfEdge*>(e->halfEdge->twin)}) {

@@ -273,10 +273,10 @@ TEST(PickingTest, AnAxisThroughAHoleIsTheHolesOwn) {
         std::make_unique<hz::doc::AddFeatureCommand>(doc, std::move(hole), nullptr));
     trigger(w, "action_undo");  // the window builds after an undo, and a redo, of its own
     trigger(w, "action_redo");
-    ASSERT_NE(doc.exactSolid(), nullptr) << doc.lastBuildMessage();
+    ASSERT_NE(doc.solid(), nullptr) << doc.lastBuildMessage();
 
     using hz::model::MateFrameKind;
-    const hz::topo::Solid& part = *doc.exactOrFacetedSolid();
+    const hz::topo::Solid& part = *doc.solid();
     const std::vector<Pick> wall{{0, drill + "/wall", false}};
     const auto axis = hz::ui::clickedAxis(part, wall);
     ASSERT_TRUE(axis.has_value());
@@ -317,17 +317,17 @@ TEST(PickingTest, TheListsSayWhatIsRound) {
     run(w, "action_cylinder", QStringLiteral("Cylinder"),
         FormAnswers().number(QStringLiteral("size0"), 5.0).number(QStringLiteral("size1"), 10.0));
     auto& doc = *w.activeDocument();
-    ASSERT_NE(doc.exactSolid(), nullptr);
+    ASSERT_NE(doc.solid(), nullptr);
     const auto textsOf = [](const hz::ui::PickList& list) {
         QStringList texts;
         for (const auto& item : list.items) texts << item.first;
         texts.sort();
         return texts;
     };
-    EXPECT_EQ(textsOf(hz::ui::edgesOf(*doc.exactOrFacetedSolid())),
+    EXPECT_EQ(textsOf(hz::ui::edgesOf(*doc.solid())),
               (QStringList{QStringLiteral("a circle of radius 5 around (0, 0, 0)"),
                            QStringLiteral("a circle of radius 5 around (0, 0, 10)")}));
-    const QStringList faces = textsOf(hz::ui::facesOf(*doc.exactOrFacetedSolid()));
+    const QStringList faces = textsOf(hz::ui::facesOf(*doc.solid()));
     ASSERT_EQ(faces.size(), 3);
     EXPECT_TRUE(faces[0].startsWith(QStringLiteral("a cylinder of radius 5, at ")))
         << faces[0].toStdString();

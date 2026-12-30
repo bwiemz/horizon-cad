@@ -168,28 +168,6 @@ inline std::string boxFileWithAStraySide() {
     return end == std::string::npos ? std::string() : text.insert(end, ",500.");
 }
 
-/// An import with no exact form, not of flat faces either, which leaves its part and what is made
-/// of it after in facets. No file is known to give one: what a build takes can be made flat.
-class InFacetsAlone final : public doc::ImportedBodyFeature {
-public:
-    using ImportedBodyFeature::ImportedBodyFeature;
-    doc::FeatureOutput executeWithExact(const doc::BuildContext& context,
-                                        std::unique_ptr<topo::Solid> inputSolid,
-                                        std::string* reason) const override {
-        doc::FeatureOutput out;
-        out.faceted = executeIn(context, std::move(inputSolid), reason);
-        return out;
-    }
-};
-
-/// A box 7 by 11 by 13, its first corner at @p at, as such an import.
-inline std::unique_ptr<doc::ImportedBodyFeature> importedInFacetsAlone(const math::Vec3& at = {}) {
-    return std::make_unique<InFacetsAlone>(
-        std::shared_ptr<const topo::Solid>(model::Pattern::transformed(
-            *model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0), math::Mat4::translation(at))),
-        "old.step");
-}
-
 /// The STEP file of a plate of 40 by 30 by 10, one side of it 0.1 off its edges, with a hole of
 /// radius 5 through its middle: in flat faces it has a facet's fold down the hole at each seam.
 inline std::string platesFile() {

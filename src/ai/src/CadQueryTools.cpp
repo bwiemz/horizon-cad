@@ -222,7 +222,7 @@ void addShape(json& entry, const model::MateFrame& frame) {
 }
 
 ToolResult listFaces(const CadContext& context, const json& in) {
-    const topo::Solid* solid = context.document.exactOrFacetedSolid();
+    const topo::Solid* solid = context.document.solid();
     if (solid == nullptr) return ToolResult::error("The part has no solid yet.");
     const int max = maxOf(in);
     const bool flatOnly = boolean(in, "flat_only", false);
@@ -283,7 +283,7 @@ ToolResult listFaces(const CadContext& context, const json& in) {
 // --- list_edges ---------------------------------------------------------------
 
 ToolResult listEdges(const CadContext& context, const json& in) {
-    const topo::Solid* solid = context.document.exactOrFacetedSolid();
+    const topo::Solid* solid = context.document.solid();
     if (solid == nullptr) return ToolResult::error("The part has no solid yet.");
     const int max = maxOf(in);
     const bool filterDirection = has(in, "direction");
@@ -388,11 +388,8 @@ const std::map<std::string, double>& densities() {
 }
 
 ToolResult massProperties(const CadContext& context, const json& in) {
-    // Its exact counterpart where it has one (an imported part), integrated on its faces as read;
-    // else its faceted part.
-    const topo::Solid* solid = context.document.exactOrFacetedSolid();
+    const topo::Solid* solid = context.document.solid();
     if (solid == nullptr) return ToolResult::error("The part has no solid yet.");
-    const bool exact = solid == context.document.exactSolid();
     std::vector<std::string> names;
     for (const auto& [name, density] : densities()) names.push_back(name);
     double density = 1000.0;
@@ -419,9 +416,7 @@ ToolResult massProperties(const CadContext& context, const json& in) {
                                {"material", material},
                                {"mass_g", round6(grams)},
                                {"mass_kg", round6(grams / 1000.0)},
-                               {"note", exact ? "integrated on the part's exact faces"
-                                              : "measured on the faceted solid; curved faces "
-                                                "are slightly under their true volume"}});
+                               {"note", "integrated on the part's exact faces"}});
 }
 
 }  // namespace

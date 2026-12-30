@@ -38,7 +38,6 @@
 #include "horizon/modeling/GeometricTolerance.h"
 #include "horizon/modeling/HoleCallout.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/Pattern.h"
 #include "horizon/render/Camera.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/ui/FeatureForm.h"
@@ -340,13 +339,12 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
         io::DrawingDocumentIO::readFormerNames(spec, [part](const doc::StoredReference& edge) {
             return doc::readFormerName(*part, edge);
         });
-        const topo::Solid* exact = part->exactSolid();
-        // Its own copy: its tab may rebuild meanwhile.
-        source->solids.push_back(model::Pattern::transformed(
-            exact != nullptr ? *exact : *part->solid(), math::Mat4::identity()));
+        source->solids.push_back(part->sharedSolid());
         source->bodies = bodiesOf(source->solids);
         io::DrawingDocumentIO::readFormerLines(
-            spec, source->bodies, io::DrawingDocumentIO::formerLinesOf(exact, part->solid()));
+            spec, source->bodies,
+            io::DrawingDocumentIO::formerLinesOf(*part->solid(),
+                                                 io::DrawingDocumentIO::formerCutOf(*part)));
         return source;
     }
 

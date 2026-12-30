@@ -105,47 +105,44 @@ hz::doc::BuildResult ranOnItsWorker(hz::ui::RebuildJob& job) {
 
 }  // namespace
 
-// A worker's copy of a part shares the document's imported bodies (I4), so a counterpart made on
-// either thread is the other's: a worker's build after the window's reuses the window's, and the
-// window's after a worker's reuses the worker's. Neither meshes the bodies again. (A copy that
-// read its bodies again from their STEP held this cylinder a last bit otherwise, and each switch
-// between the threads meshed it again.) Reused, the counterpart is the one made before it, its
-// part and its mesh the very ones. (Re-baselined for Task 8: a counterpart reused whole says it
-// meshed no body, ExactCounterpart::bodiesMeshed 0, so it is a new object sharing the one made
-// before it, its part, its mesh and its bodies, where it was that object itself.)
-TEST(RebuildJobTest, AWorkerAndTheWindowReuseEachOthersExactCounterpart) {
+// A worker's copy of a part shares the document's imported bodies (I4), so a shape made on either
+// thread is the other's: a worker's build after the window's reuses the window's, and the window's
+// after a worker's reuses the worker's, its solid and its mesh the very ones. Neither meshes the
+// bodies again. (A copy that read its bodies again from their STEP held this cylinder a last bit
+// otherwise, and each switch between the threads meshed it again.)
+TEST(RebuildJobTest, AWorkerAndTheWindowReuseEachOthersShape) {
     {
         SCOPED_TRACE("the window's build first");
         const auto part = partOf(importedCylinderInInches(), "cylinder.step");
         ASSERT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
-        ASSERT_NE(part->exactSolid(), nullptr) << part->exactNote();
-        const hz::topo::Solid* const shown = part->exactSolid();
-        const auto mesh = part->exactMesh();
+        ASSERT_NE(part->solid(), nullptr) << part->partNote();
+        const hz::topo::Solid* const shown = part->solid();
+        const auto mesh = part->mesh();
         hz::ui::RebuildJob job(*part);
         hz::doc::BuildResult result = ranOnItsWorker(job);
         EXPECT_EQ(result.failedFeatureIndex, -1) << result.failureMessage;
         ASSERT_TRUE(part->applyBuild(std::move(result))) << part->lastBuildMessage();
-        EXPECT_EQ(part->exactSolid(), shown) << "the window's counterpart, reused";
-        EXPECT_EQ(part->exactMesh(), mesh);
+        EXPECT_EQ(part->solid(), shown) << "the window's, reused";
+        EXPECT_EQ(part->mesh(), mesh);
     }
     {
         SCOPED_TRACE("a worker's build first");
         const auto part = partOf(importedCylinderInInches(), "cylinder.step");
         hz::ui::RebuildJob job(*part);
         ASSERT_TRUE(part->applyBuild(ranOnItsWorker(job))) << part->lastBuildMessage();
-        ASSERT_NE(part->exactSolid(), nullptr) << part->exactNote();
-        const hz::topo::Solid* const shown = part->exactSolid();
-        const auto mesh = part->exactMesh();
+        ASSERT_NE(part->solid(), nullptr) << part->partNote();
+        const hz::topo::Solid* const shown = part->solid();
+        const auto mesh = part->mesh();
         ASSERT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
-        EXPECT_EQ(part->exactSolid(), shown) << "the worker's counterpart, reused";
-        EXPECT_EQ(part->exactMesh(), mesh);
+        EXPECT_EQ(part->solid(), shown) << "the worker's, reused";
+        EXPECT_EQ(part->mesh(), mesh);
     }
 }
 
 // A worker's rebuild of a part made of imports reads no STEP (I4): its copy's bodies are the
 // document's own. A body kept without its exact form, its carriers and a note saying why (as a
-// part file saved before stage 2 may keep one), is the body the worker builds, and the counterpart
-// the window made of it, in flat faces since stage 7, which says why, is the worker's too. Its STEP
+// part file saved before stage 2 may keep one), is the body the worker builds, and what the window
+// made of it, in flat faces since stage 7, which says why, is the worker's too. Its STEP
 // read again would have come in exact: a box's faces are planes. The flat faces, which can take
 // seconds to make, are the window's as well.
 TEST(RebuildJobTest, AWorkersRebuildOfImportsReadsNoStep) {
@@ -153,11 +150,11 @@ TEST(RebuildJobTest, AWorkersRebuildOfImportsReadsNoStep) {
         "imported body \"old.step\": not exact (as it was saved); kept as it was";
     const auto part = partOf(hz::model::PrimitiveFactory::makeBox(2, 3, 4), "old.step", note);
     ASSERT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
-    ASSERT_NE(part->exactSolid(), nullptr);
-    EXPECT_EQ(part->exactNoteKind(), hz::doc::ExactNoteKind::ImportedInFlatFaces);
-    EXPECT_EQ(part->exactNote(), note);
-    const hz::topo::Solid* const shown = part->exactSolid();
-    const auto mesh = part->exactMesh();
+    ASSERT_NE(part->solid(), nullptr);
+    EXPECT_EQ(part->partNoteKind(), hz::doc::PartNoteKind::ImportedInFlatFaces);
+    EXPECT_EQ(part->partNote(), note);
+    const hz::topo::Solid* const shown = part->solid();
+    const auto mesh = part->mesh();
     const auto* imported = dynamic_cast<const ImportedBodyFeature*>(part->featureTree().feature(0));
     ASSERT_NE(imported, nullptr);
     {
@@ -175,11 +172,11 @@ TEST(RebuildJobTest, AWorkersRebuildOfImportsReadsNoStep) {
     hz::ui::RebuildJob job(*part);
     hz::doc::BuildResult result = ranOnItsWorker(job);
     ASSERT_TRUE(part->applyBuild(std::move(result))) << part->lastBuildMessage();
-    EXPECT_EQ(part->exactSolid(), shown) << "the window's counterpart, made of the same body";
-    EXPECT_EQ(part->exactMesh(), mesh);
-    EXPECT_EQ(part->exactNoteKind(), hz::doc::ExactNoteKind::ImportedInFlatFaces)
+    EXPECT_EQ(part->solid(), shown) << "the window's, made of the same body";
+    EXPECT_EQ(part->mesh(), mesh);
+    EXPECT_EQ(part->partNoteKind(), hz::doc::PartNoteKind::ImportedInFlatFaces)
         << "a box read again from its STEP comes in exact";
-    EXPECT_EQ(part->exactNote(), note);
+    EXPECT_EQ(part->partNote(), note);
     EXPECT_NEAR(volumeOf(*part), 24.0, 1e-9);
 }
 

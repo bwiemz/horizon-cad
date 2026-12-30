@@ -17,7 +17,7 @@ std::unique_ptr<topo::Solid> buildExactly(const ExactBuilder& build, std::string
         solid.reset();
         why = e.what();
     }
-    if (!solid && reason) *reason = "could not be built exactly: " + why;
+    if (!solid && reason) *reason = why;
     return solid;
 }
 

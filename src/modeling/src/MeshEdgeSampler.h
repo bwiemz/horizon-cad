@@ -176,8 +176,11 @@ struct Halving {
 /// Samples every edge of a solid once, for both its faces, and plans every face's grid.
 class EdgeSampler {
 public:
-    EdgeSampler(const topo::Solid& solid, const MeshOptions& options)
-        : solid_(solid), opt_(options) {}
+    /// @p options as they are for all its faces, and @p finenessOf those meshed otherwise
+    /// (MeshOptions::finenessOf), which outlives it.
+    using FinenessOf = std::unordered_map<const Face*, MeshFineness>;
+    EdgeSampler(const topo::Solid& solid, const MeshOptions& options, const FinenessOf& finenessOf)
+        : solid_(solid), opt_(options), all_(options), finenessOf_(finenessOf) {}
 
     /// Plans every live face's grid, then samples every live edge. Stops part way once
     /// MeshOptions::cancelled is set: the mesher then meshes nothing.
@@ -241,8 +244,14 @@ private:
     Spacing spacingOf(const geo::Surface& s, const Vec2& lo, const Vec2& hi, bool band) const;
     double uLineStep(const geo::Surface& s, const Vec2& lo, const Vec2& hi, double v) const;
 
+    /// Works from here on to what @p f, or @p e by the finer of its faces, is meshed at.
+    void suitOptionsTo(const Face& f);
+    void suitOptionsTo(const Edge& e);
+
     const topo::Solid& solid_;
-    const MeshOptions& opt_;
+    MeshOptions opt_;  ///< of the face or the edge at hand
+    const MeshFineness all_;
+    const FinenessOf& finenessOf_;
     math::ModelTolerance tol_;
     std::unordered_map<const Edge*, EdgeSamples> edges_;
     std::unordered_map<const Face*, Plan> plans_;

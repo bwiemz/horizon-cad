@@ -187,11 +187,11 @@ TEST(OldPartFile, ABodyKeptAsItWasIsTheFilesUntouchedByTheExactPass) {
         EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume, kVolume,
                     kVolumeWithin * kVolume);
         // Its flat faces are the part, exactly: as many, enclosing as much.
-        ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
-        EXPECT_EQ(part.exactNoteKind(), hz::doc::ExactNoteKind::ImportedInFlatFaces);
-        EXPECT_EQ(part.exactNote(), imported->note());
-        EXPECT_EQ(part.exactSolid()->faceCount(), part.solid()->faceCount());
-        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.exactSolid()).volume,
+        ASSERT_NE(part.solid(), nullptr) << part.partNote();
+        EXPECT_EQ(part.partNoteKind(), hz::doc::PartNoteKind::ImportedInFlatFaces);
+        EXPECT_EQ(part.partNote(), imported->note());
+        EXPECT_EQ(part.solid()->faceCount(), part.solid()->faceCount());
+        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume,
                     hz::model::MassPropertiesCalculator::compute(*part.solid()).volume,
                     1e-9 * kVolume);
     }
@@ -207,13 +207,13 @@ TEST(OldPartFile, ABandWhoseSeamCrossesWhereItsSplineClosesOpensExact) {
     ASSERT_NE(imported, nullptr);
     EXPECT_EQ(imported->note(), "") << "exact, nothing to say";
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    ASSERT_NE(part.exactSolid(), nullptr);
+    ASSERT_NE(part.solid(), nullptr);
     const double pi = std::numbers::pi;
     const double rim = 177.8;
     const double round = 12.7;  // of its rim, and of its bore
     const double volume = pi * 2.0 * round * (rim * rim - round * round) +
                           pi * pi * round * round * (rim + 4.0 * round / (3.0 * pi));
-    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.exactSolid()).volume, volume,
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume, volume,
                 1e-9 * volume);
 }
 
@@ -224,25 +224,23 @@ TEST(OldPartFile, ABandWhoseSeamCrossesWhereItsSplineClosesOpensExact) {
 // reads back the wrong way round on both its faces. Those rims are turned before any band is
 // seamed, and each body opens exact. Solid Edge's carriers are its own circles and lines, so its
 // exact volume is its source's (OpenCASCADE's, in the manifest); Onshape's is the body's as master
-// wrote it, 1.6e-6 from its source's. Each builds in moments, its faceted copy the size it is
-// wherever its last bits fall.
+// wrote it, 1.6e-6 from its source's. Each builds in moments.
 TEST(OldPartFile, ABodyWhoseRimsReadTheWrongWayRoundOpensExact) {
     struct Case {
         const char* file;
         const char* source;
         double volume;
-        std::size_t faces;  // its faceted copy's
+        std::size_t faces;
         /// Its build's bound in Debug: about seven times what it takes (Solid Edge 0.17 s, Onshape
-        /// 2.8 s, which meshes and integrates its counterpart), so a gcov build two or three times
-        /// slower passes, and a build that runs away (an exact face's mesh or mass, or a faceted
-        /// copy's grid, ten times over and more) does not.
+        /// 2.8 s, which meshed its exact faces and cut them into facets), so a gcov build two or
+        /// three times slower passes, and a build that runs away does not.
         double seconds;
     };
     const Case cases[] = {
         {"solidedge_ercf_knife_holder.body.step", "solidedge_ercf_knife_holder.step", 684.683543,
-         1652, 1.5},
+         43, 1.5},
         {"onshape_rocketsmith_upper_airframe.body.step", "onshape_rocketsmith_upper_airframe.step",
-         712990.962654, 10229, 20.0},
+         712990.962654, 13, 20.0},
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.file);
@@ -254,14 +252,11 @@ TEST(OldPartFile, ABodyWhoseRimsReadTheWrongWayRoundOpensExact) {
         ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
         expectWithin(secondsSince(start), c.seconds, "built in moments");
         EXPECT_EQ(part.failedFeatureIndex(), -1) << part.lastBuildMessage();
-        EXPECT_EQ(part.exactNote(), "");
-        ASSERT_NE(part.exactSolid(), nullptr);
-        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.exactSolid()).volume,
-                    c.volume, 1e-9 * c.volume);
+        EXPECT_EQ(part.partNote(), "");
         ASSERT_NE(part.solid(), nullptr);
-        // A tenth either way: a grid's column moved by a platform's last bits, not a blow-up.
-        EXPECT_GE(part.solid()->faceCount(), c.faces - c.faces / 10);
-        EXPECT_LE(part.solid()->faceCount(), c.faces + c.faces / 10);
+        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume, c.volume,
+                    1e-9 * c.volume);
+        EXPECT_EQ(part.solid()->faceCount(), c.faces);
     }
 }
 

@@ -411,7 +411,7 @@ TEST(FeatureEditingTest, AFilletSaysThatItGoesOnRoundSmoothCorners) {
     action(w, "action_fillet-3d")->trigger();
     ASSERT_TRUE(filler.seen());
     ASSERT_EQ(doc.featureTree().featureCount(), 2u) << "the fillet was refused";
-    EXPECT_NE(doc.exactSolid(), nullptr);
+    EXPECT_NE(doc.solid(), nullptr);
     EXPECT_EQ(Panel(w).status(0), QStringLiteral("OK"));
     EXPECT_EQ(Panel(w).status(1), QStringLiteral("OK, edges added: 3"));
     EXPECT_TRUE(Panel(w).tree->topLevelItem(1)->toolTip(1).contains(QStringLiteral("smoothly")));

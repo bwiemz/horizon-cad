@@ -176,16 +176,16 @@ double turnBetween(const Vec3& a, const Vec3& b) {
 }
 
 /// Points along an exact edge's curve, @p curve from @p t0 to @p t1, strictly between its ends:
-/// each chord within half @p tolerance of the curve at its middle and turning by at most half the
-/// display's angle (TrimmedFaceMesher's sampling of the faces' boundaries), so that the line runs
-/// where the faces it parts meet.
-void sampleBetween(const geo::Curve3& curve, double t0, double t1, double tolerance,
+/// each chord within half the tolerance of @p fineness of the curve at its middle and turning by at
+/// most half its angle (TrimmedFaceMesher's sampling of the faces' boundaries), so that the line
+/// runs where the faces it parts meet.
+void sampleBetween(const geo::Curve3& curve, double t0, double t1, const MeshFineness& fineness,
                    const std::function<void(const Vec3&)>& add) {
     if (curve.kind() == geo::CurveKind::Line) return;  // its ends are all of it
     constexpr int kPieces = 8;  // a closed curve's ends meet: its middle is found first
     constexpr int kDepth = 10;  // at most 8 x 1024 chords
-    constexpr double kTurn = 0.5 * SolidTessellator::kDisplayMaxAngle;  // radians
-    const double sag = 0.5 * tolerance;
+    const double most = 0.5 * fineness.maxAngle;  // radians
+    const double sag = 0.5 * fineness.chordTolerance;
     const std::function<void(double, const Vec3&, double, const Vec3&, int)> split =
         [&](double a, const Vec3& pa, double b, const Vec3& pb, int depth) {
             const double m = 0.5 * (a + b);
@@ -196,7 +196,7 @@ void sampleBetween(const geo::Curve3& curve, double t0, double t1, double tolera
                 length2 > 0.0 ? std::clamp((pm - pa).dot(chord) / length2, 0.0, 1.0) : 0.0;
             const double off = (pm - (pa + chord * along)).length();
             const double turn = turnBetween(curve.derivatives(a).d1, curve.derivatives(b).d1);
-            if (depth < kDepth && (off > sag || turn > kTurn)) {
+            if (depth < kDepth && (off > sag || turn > most)) {
                 split(a, pa, m, pm, depth + 1);
                 add(pm);
                 split(m, pm, b, pb, depth + 1);
@@ -216,7 +216,7 @@ void sampleBetween(const geo::Curve3& curve, double t0, double t1, double tolera
 /// The edges the part shows, as polylines: a line for a straight edge,
 /// sampled along its curve for a curved one. An edge with its face on both
 /// sides (a seam of a periodic face) is never one.
-void appendEdges(const topo::Solid& solid, double tolerance, geo::MeshData& out) {
+void appendEdges(const topo::Solid& solid, const MeshOptions& options, geo::MeshData& out) {
     std::unordered_map<const topo::Face*, Vec3> normals;
     for (const auto& edge : solid.edges()) {
         const topo::HalfEdge* he = edge.halfEdge;
@@ -243,7 +243,9 @@ void appendEdges(const topo::Solid& solid, double tolerance, geo::MeshData& out)
             // From its vertex to its other, along its curve between (curveStart to curveEnd).
             add(he->origin->point);
             if (edge.curveEnd != edge.curveStart) {
-                sampleBetween(*edge.exactCurve, edge.curveStart, edge.curveEnd, tolerance, add);
+                MeshFineness own = options;
+                if (options.finenessOf) own = finenessOfEdge(edge, options.finenessOf);
+                sampleBetween(*edge.exactCurve, edge.curveStart, edge.curveEnd, own, add);
             }
             add(he->next->origin->point);
         } else if (edge.curve && edge.curve->degree() > 1) {
@@ -289,9 +291,10 @@ geo::MeshData SolidTessellator::tessellate(const topo::Solid& solid) {
     return tessellate(solid, displayTolerance(solid));
 }
 
-geo::MeshData SolidTessellator::tessellate(const topo::Solid& solid, double tolerance,
-                                           std::string* problem,
-                                           const std::atomic<bool>* cancelled) {
+geo::MeshData SolidTessellator::tessellate(
+    const topo::Solid& solid, double tolerance, std::string* problem,
+    const std::atomic<bool>* cancelled,
+    const std::function<MeshFineness(const topo::Face&)>& finenessOf) {
     geo::MeshData result;
 
     // extractFacePolygons keeps face order and normalizes loop orientation
@@ -304,6 +307,7 @@ geo::MeshData SolidTessellator::tessellate(const topo::Solid& solid, double tole
     MeshOptions options;
     options.chordTolerance = tolerance;
     options.maxAngle = kDisplayMaxAngle;
+    options.finenessOf = finenessOf;
     options.cancelled = cancelled;
     const auto polygons = BoundaryMesh::extractFacePolygons(solid, options, &unmeshed);
     if (problem != nullptr) *problem = std::move(unmeshed);
@@ -328,7 +332,7 @@ geo::MeshData SolidTessellator::tessellate(const topo::Solid& solid, double tole
         result.faceTags.push_back(poly.topoId.tag());
         result.triangleFaces.resize(result.indices.size() / 3, face);
     }
-    appendEdges(solid, tolerance, result);
+    appendEdges(solid, options, result);
 
     return result;
 }

@@ -66,13 +66,12 @@ struct StepSummary {
     std::size_t bodies = 0;
     bool allValid = true;  ///< every body passes Solid::isValid()
     /// mm³, as MassPropertiesCalculator::compute measures the bodies as read: integrated on
-    /// their exact faces where they have them, else in facets.
-    double facetedVolume = 0.0;
-    /// mm³, as computeIdeal measures them: on their exact faces where they have them, else on
-    /// the surfaces the facets record.
+    /// their exact faces.
+    double readVolume = 0.0;
+    /// mm³, as computeIdeal measures them.
     double idealVolume = 0.0;
     bool onIdealSurfaces = false;  ///< every body measured on its ideals
-    Bounds bounds;                 ///< of the facets' corners
+    Bounds bounds;                 ///< of their meshes' corners
     /// Each solid read, in the order read, then each left out for want of its exact form.
     std::vector<SolidReading> solids;
     std::vector<std::string> skipped;
@@ -90,18 +89,13 @@ struct StepSummary {
     /// built: why that failed, empty when it did not.
     std::string importBuildError;
     /// That part saved, read back and built: its volume then, as the part is
-    /// measured (Document::exactOrFacetedSolid: its exact counterpart where it
-    /// has one). Empty when it could not be.
+    /// measured. Empty when it could not be.
     std::optional<double> reopenedVolume;
-    /// The same part's faceted copy (Document::solid()), which features and
-    /// Booleans work on: its volume.
-    std::optional<double> reopenedFacetedVolume;
-    /// What reopenedVolume measured is exact, every face on its exact surface:
-    /// the part read back has its exact counterpart, and is not measured as its
-    /// faceted copy. With why it has none where it does not
-    /// (Document::exactNoteKind() and exactNote(): "<kind>: <detail>").
+    /// What reopenedVolume measured is exact, every face on its exact surface;
+    /// and what there is to say of the part (Document::partNoteKind() and
+    /// partNote(): "<kind>: <detail>").
     bool reopenedExact = false;
-    std::string reopenedExactNote;
+    std::string reopenedNote;
     std::string reopenError;
     /// Kept as an assembly of part files (saveStepAssembly), read back:
     /// its components. Empty when it could not be.
@@ -109,11 +103,10 @@ struct StepSummary {
     std::string keepError;
     /// Sent out as STEP (the bodies, placed) to this path, and read back.
     std::string exportPath;
-    /// What was sent out is exact, every face on its exact surface: the part's
-    /// exact counterpart, not its faceted copy. With why the part has none
-    /// where it does not (Document::exactNoteKind() and exactNote(): "<kind>: <detail>").
+    /// What was sent out is exact, every face on its exact surface; and what
+    /// there is to say of the part that was (partNoteKind() and partNote()).
     bool exportedExact = false;
-    std::string exactNote;
+    std::string partNote;
     std::optional<std::size_t> reimportedBodies;
     double reimportedVolume = 0.0;  ///< mm³, as compute() measures it read back
     std::string exportError;
@@ -158,7 +151,7 @@ std::vector<std::string> checkExactFailures(const StepSummary& summary,
                                             const nlohmann::json& manifest);
 
 /// Where what @p summary kept as a part, or sent out as STEP, comes back other than as the
-/// bodies read: not exact (the part reopened, or the export made, as its faceted copy), whatever
+/// bodies read: not exact (a face of the part reopened, or of the export, on no surface), whatever
 /// its volume; or its volume further from theirs than they are known to, max(1e-9,
 /// exactError(summary)), relative. Neither is looked at where it was not kept or not sent out
 /// (that is said apart). One line each; none when both come back exact.

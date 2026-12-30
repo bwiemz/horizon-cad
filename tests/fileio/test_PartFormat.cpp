@@ -181,13 +181,13 @@ TEST(PartFormatTest, ProfilesOfEllipsesAndSplinesRoundTrip) {
 
     const auto namesOf = [](const Document& of) {
         std::set<std::string> names;
-        for (const auto& face : of.exactSolid()->faces()) names.insert(face.topoId.tag());
+        for (const auto& face : of.solid()->faces()) names.insert(face.topoId.tag());
         return names;
     };
     const auto volumeOf = [](const Document& of) {
-        return hz::model::MassPropertiesCalculator::compute(*of.exactSolid()).volume;
+        return hz::model::MassPropertiesCalculator::compute(*of.solid()).volume;
     };
-    ASSERT_NE(original.exactSolid(), nullptr);
+    ASSERT_NE(original.solid(), nullptr);
     const std::set<std::string> names = namesOf(original);
     const auto sideOf = [](int hole, const auto& entity) {
         return "extrude_1~hole" + std::to_string(hole) + "/side:e" + std::to_string(entity->id());
@@ -202,7 +202,7 @@ TEST(PartFormatTest, ProfilesOfEllipsesAndSplinesRoundTrip) {
     Document loaded;
     ASSERT_TRUE(NativeFormat::load(path, loaded));
     ASSERT_TRUE(loaded.rebuildModel()) << loaded.lastBuildMessage();
-    ASSERT_NE(loaded.exactSolid(), nullptr);
+    ASSERT_NE(loaded.solid(), nullptr);
     EXPECT_EQ(namesOf(loaded), names);
     EXPECT_NEAR(volumeOf(loaded), volumeOf(original), 1e-9 * volumeOf(original));
     std::remove(path.c_str());
@@ -270,14 +270,11 @@ TEST(PartFormatTest, TessellationCacheIsWrittenForBuiltParts) {
     EXPECT_EQ(mesh->positions.size() % 3, 0u);
     EXPECT_EQ(mesh->indices.size() % 3, 0u);
     // With its faces and edges by name (Phase 143), as the mesh the part is
-    // shown with has them: a component drawn from the cache can be clicked.
-    // (Re-baselined for Ruling 44: the mesh saved is the part as it is shown,
-    // Document::exactOrFacetedMesh, here its exact counterpart's, in the exact
-    // solid's order of faces; its faceted copy is master's prism, whose order
-    // is master's.)
+    // shown with (Document::mesh) has them: a component drawn from the cache
+    // can be clicked.
     EXPECT_TRUE(mesh->hasFaces());
-    ASSERT_NE(doc.exactOrFacetedMesh(), nullptr);
-    const hz::geo::MeshData& own = *doc.exactOrFacetedMesh();
+    ASSERT_NE(doc.mesh(), nullptr);
+    const hz::geo::MeshData& own = *doc.mesh();
     EXPECT_EQ(mesh->faceTags, own.faceTags);
     EXPECT_EQ(mesh->triangleFaces, own.triangleFaces);
     EXPECT_EQ(mesh->edges.size(), own.edges.size());
@@ -571,7 +568,7 @@ TEST(PartFormatTest, ShellFeatureRoundTrip) {
     ASSERT_NE(prism, nullptr);
     EXPECT_EQ(prism->method(), ShellFeature::Method::Prism);
     ASSERT_TRUE(older.rebuildModel());
-    ASSERT_NE(older.exactSolid(), nullptr) << older.exactNote();
+    ASSERT_NE(older.solid(), nullptr) << older.partNote();
     EXPECT_EQ(older.solid()->faceCount(), loaded.solid()->faceCount());
     EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*older.solid()).volume,
                 hz::model::MassPropertiesCalculator::compute(*original.solid()).volume, 1e-9);
@@ -804,18 +801,17 @@ TEST(PartFormatTest, BooleanFeatureRoundTrip) {
     EXPECT_EQ(boolean->booleanType(), hz::model::BooleanType::Subtract);
     EXPECT_EQ(boolean->name(), "Boolean Subtract");
 
-    // The multi-body build folds the two boxes through the persisted Boolean.
-    EXPECT_EQ(loaded.featureTree().buildBodies().size(), 1u);
+    // The build folds the two boxes through the persisted Boolean.
+    ASSERT_TRUE(loaded.rebuildModel()) << loaded.lastBuildMessage();
+    EXPECT_EQ(loaded.bodyCount(), 1u);
 
     std::remove(path.c_str());
 }
 
 // ---------------------------------------------------------------------------
-// Faceting resolution survives a round trip (Phase 88)
+// How finely a feature is drawn survives a round trip (Phase 88)
 //
-// The resolution decides how close a faceted solid's volume is to the exact
-// one, so losing it on reload silently changes the part. Files written before
-// it was a feature property carry no such field and must still load.
+// Files written before it was a feature property carry no such field and must still load.
 // ---------------------------------------------------------------------------
 
 TEST(PartFormatTest, PrimitiveSegmentsRoundTrip) {
@@ -915,7 +911,7 @@ TEST(PartFormatTest, ExtrudeResolutionRoundTrips) {
     ASSERT_TRUE(extrude->setParameter("segments", 72.0));
     original.featureTree().addFeature(std::move(extrude));
     ASSERT_TRUE(original.rebuildModel());
-    EXPECT_EQ(original.solid()->faceCount(), 74u);
+    EXPECT_EQ(original.solid()->faceCount(), 3u);
 
     std::string path = tempPath("hz_test_extrude_segments.hzpart");
     ASSERT_TRUE(NativeFormat::save(path, original));
@@ -926,7 +922,7 @@ TEST(PartFormatTest, ExtrudeResolutionRoundTrips) {
     ASSERT_NE(ext, nullptr);
     EXPECT_EQ(ext->segments(), 72);
     ASSERT_TRUE(loaded.rebuildModel());
-    EXPECT_EQ(loaded.solid()->faceCount(), 74u);
+    EXPECT_EQ(loaded.solid()->faceCount(), 3u);
 
     std::remove(path.c_str());
 }

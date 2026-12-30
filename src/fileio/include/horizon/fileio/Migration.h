@@ -61,8 +61,7 @@ constexpr doc::NameAge nameAgeOf(int version) {
 ///   it is the older. The build reads each when it gets to it, since only it can say what a
 ///   Boolean made of the face: one whose meaning it can tell is kept, by the name it has now; any
 ///   other is dropped and reported (doc::FormerNames says which).
-/// - Where the part was in facets when the file was written, and is not now (nothing in it leaves
-///   it in facets still, as an import with no exact form does), what they made look otherwise is
+/// - Where the part was in facets when the file was written, what they made look otherwise is
 ///   reported in `approximated`, which reads the part whole. A curved primitive, an extrusion with
 ///   arcs, a revolve, a sweep, a hole or a sheet drawn with fewer than 12 chords a turn: "<owner>:
 ///   drawn as a 6-sided prism before; round now", in words for what it is (a revolve "turned in <n>

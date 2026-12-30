@@ -31,6 +31,8 @@
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
+#include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
@@ -58,8 +60,16 @@ struct Step {
     bool finishes = false;  ///< a fillet, a chamfer, a shell or a draft, of a size that may not fit
 };
 
-/// The faces, or the edges, of @p part's body that lie where @p where says all their corners do,
-/// by the names a pick of them has: a face's own, not its facets'.
+/// Whether @p where holds all along @p edge: at its ends, and between them.
+inline bool holdsAlong(const topo::Edge& edge, const std::function<bool(const Vec3&)>& where) {
+    constexpr int kSteps = 4;
+    for (int k = 0; k <= kSteps; ++k) {
+        const double t = edge.curveStart + (edge.curveEnd - edge.curveStart) * k / kSteps;
+        if (!where(edge.exactCurve->evaluate(t))) return false;
+    }
+    return true;
+}
+/// The faces of @p part's body that @p where holds all round, by the names a pick of them has.
 inline std::vector<topo::TopologyID> facesAt(const Document& part,
                                              const std::function<bool(const Vec3&)>& where) {
     std::vector<topo::TopologyID> out;
@@ -69,7 +79,7 @@ inline std::vector<topo::TopologyID> facesAt(const Document& part,
         const topo::HalfEdge* he = face.outerLoop->halfEdge;
         bool all = true;
         do {
-            all = all && where(he->origin->point);
+            all = all && holdsAlong(*he->edge, where);
             he = he->next;
         } while (he != face.outerLoop->halfEdge);
         const std::string name = model::logicalFace(face.topoId.tag());
@@ -83,27 +93,18 @@ inline std::vector<topo::TopologyID> facesAt(const Document& part,
 inline std::string faceLookingUpAt(const Document& part, double z) {
     std::set<std::string> names;
     if (part.solid() == nullptr) return {};
-    const double outward = model::outwardSign(*part.solid());
     for (const auto& face : part.solid()->faces()) {
-        const topo::HalfEdge* he = face.outerLoop->halfEdge;
-        bool all = true;
-        double turning = 0.0;
-        do {
-            const Vec3& a = he->origin->point;
-            const Vec3& b = he->next->origin->point;
-            all = all && std::abs(a.z - z) < 1e-9;
-            turning += a.x * b.y - b.x * a.y;
-            he = he->next;
-        } while (he != face.outerLoop->halfEdge);
-        if (!all || turning * outward <= 0.0) continue;
+        const auto* plane = dynamic_cast<const geo::Plane*>(face.exactSurface.get());
+        if (plane == nullptr || std::abs(plane->frame().origin.z - z) > 1e-9) continue;
+        const double up = face.reversed ? -plane->frame().z.z : plane->frame().z.z;
+        if (up < 1.0 - 1e-12) continue;
         std::string name = face.topoId.tag();
         if (const auto piece = name.find("/piece:"); piece != std::string::npos) name.erase(piece);
         names.insert(std::move(name));
     }
     return names.empty() ? std::string() : *names.begin();
 }
-/// The edges of @p part where @p where holds at both ends, by the names a pick of them has: a
-/// curve's own, and none of its chords'. A line between two facets of one round face is none.
+/// The edges of @p part that @p where holds along, by the names a pick of them has.
 inline std::vector<topo::TopologyID> edgesAt(const Document& part,
                                              const std::function<bool(const Vec3&)>& where) {
     std::vector<topo::TopologyID> out;
@@ -111,12 +112,10 @@ inline std::vector<topo::TopologyID> edgesAt(const Document& part,
     std::set<std::string> seen;
     for (const auto& edge : part.solid()->edges()) {
         const topo::HalfEdge* he = edge.halfEdge;
-        if (he == nullptr || he->twin == nullptr) continue;
-        if (!where(he->origin->point) || !where(he->twin->origin->point)) continue;
+        if (he == nullptr || he->twin == nullptr || he->face == he->twin->face) continue;
+        if (!holdsAlong(edge, where)) continue;
         const std::string name = model::logicalEdge(edge.topoId.tag());
-        if (part.exactSolid() != nullptr && model::findEdges(*part.exactSolid(), name).empty()) {
-            continue;
-        }
+        if (model::findEdges(*part.solid(), name).empty()) continue;
         if (seen.insert(name).second) out.push_back(topo::TopologyID::fromTag(name));
     }
     return out;
@@ -135,7 +134,8 @@ public:
             finish();
             if (chance(0.4)) finish();
             // What a user adds to a part once it is rounded. Drawn last, so that the part of a seed
-            // is the same up to here. Not after a shell, which leaves a part in facets.
+            // is the same up to here. Not after a shell, which left a part in facets when they
+            // were.
             if (!m_shelled && chance(0.7)) {
                 const int more = whole(1, 4);
                 for (int k = 0; k < more; ++k) feature();

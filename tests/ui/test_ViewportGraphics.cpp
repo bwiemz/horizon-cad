@@ -227,7 +227,7 @@ void openCoarseCylinder(hz::ui::MainWindow& w, const QTemporaryDir& dir, std::st
     while (w.backgroundWorkRunning() && waited.elapsed() < 30'000) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     }
-    ASSERT_NE(w.activeDocument()->exactSolid(), nullptr) << w.activeDocument()->exactNote();
+    ASSERT_NE(w.activeDocument()->solid(), nullptr) << w.activeDocument()->partNote();
     auto& viewport = *w.findChild<hz::ui::ViewportWidget*>();
     waited.restart();
     while (!viewport.isValid() && waited.elapsed() < 5000) QCoreApplication::processEvents();

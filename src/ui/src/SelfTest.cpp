@@ -61,7 +61,7 @@ std::string utf8(const QString& path) {
 }
 
 double volumeOf(const doc::Document& document) {
-    const topo::Solid* solid = document.exactOrFacetedSolid();
+    const topo::Solid* solid = document.solid();
     return solid != nullptr ? model::MassPropertiesCalculator::compute(*solid).volume : 0.0;
 }
 
@@ -72,7 +72,7 @@ bool near(double value, double expected) {
 /// @p document built, every feature of it: why not, when it is not.
 std::optional<QString> buildFailure(doc::Document& document) {
     if (document.rebuildModel() && document.failedFeatureIndex() == -1 &&
-        document.exactSolid() != nullptr) {
+        document.solid() != nullptr) {
         return std::nullopt;
     }
     return QStringLiteral("it does not build: %1")
@@ -140,7 +140,7 @@ Step part(const QString& path, double& volume) {
 
     // A hole drilled through it from its top.
     const Vec3 at(kWidth / 2, kDepth / 2, kThickness);
-    const auto top = faceAt(*document.exactSolid(), Vec3(0, 0, 1), at);
+    const auto top = faceAt(*document.solid(), Vec3(0, 0, 1), at);
     if (!top) return fail(step, QStringLiteral("its top face was not found"));
     auto hole = doc::HoleFeature::make(*top, at, kHoleDiameter, kThickness);
     hole->setParameter("extent", 1);  // through all
@@ -187,7 +187,7 @@ Step exchange(const QString& partPath, const QString& path, double volume) {
         buildFailure(document).has_value()) {
         return fail(step, QStringLiteral("there is no part to send out"));
     }
-    if (!io::StepFormat::save(utf8(path), {document.exactSolid()})) {
+    if (!io::StepFormat::save(utf8(path), {document.solid()})) {
         return fail(step, QStringLiteral("it could not be written: %1")
                               .arg(QString::fromStdString(io::StepFormat::lastError())));
     }

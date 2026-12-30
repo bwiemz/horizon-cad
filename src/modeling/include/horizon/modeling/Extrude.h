@@ -58,7 +58,7 @@ public:
     ///                   schemes build master's faceted solid as before.
     /// @return The extruded solid, or nullptr if the profile is invalid (or,
     ///         under Stable naming, its exact form cannot be built or cut into
-    ///         facets: "could not be built exactly: <why>", "its exact form
+    ///         facets: why, "its exact form
     ///         could not be cut into facets: <why>").
     static std::unique_ptr<topo::Solid> execute(
         const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
@@ -89,7 +89,7 @@ public:
     /// master numbered it, whatever its facets' fineness.
     ///
     /// @return nullptr, with @p reason, where master refuses the profile, the distance or the
-    ///         direction (in master's words), or with "could not be built exactly: <why>" where
+    ///         direction (in master's words), or with why where
     ///         only the exact construction cannot build it.
     static std::unique_ptr<topo::Solid> exact(
         const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,

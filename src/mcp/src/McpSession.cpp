@@ -475,8 +475,7 @@ void McpSession::registerDocumentTools() {
             if (extension == ".dxf") {
                 written = io::DxfFormat::save(path, *m_document, &error);
             } else {
-                // As the part is shown and measured: its exact counterpart, where it has one.
-                const topo::Solid* solid = m_document->exactOrFacetedSolid();
+                const topo::Solid* solid = m_document->solid();
                 if (solid == nullptr) {
                     return ai::ToolResult::error("The part has no solid to export.");
                 }

@@ -1,8 +1,7 @@
-// An imported part is shown, measured and exported from its exact faces (stage 2): the window
-// draws the counterpart's mesh its build made, a pick on it names the faceted part's faces and
-// edges, Mass Properties integrates the exact faces, File > Export > STEP writes them as their
-// kind, and a part that has no counterpart says why on the status line. With none, or once a
-// feature follows the import, all is as before: the faceted part.
+// A part is shown, picked, measured and exported from its exact faces: the window draws the mesh
+// its build made, a pick on it names its faces and edges, Mass Properties integrates the faces,
+// File > Export > STEP writes them as their kind, and what there is to say of the part, a face that
+// could not be drawn or an import in flat faces, is on the status line.
 
 #include <gtest/gtest.h>
 
@@ -46,12 +45,12 @@
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/fileio/StlExport.h"
 #include "horizon/fileio/ThreeMfExport.h"
+#include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Units.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/SolidTessellator.h"
 #include "horizon/render/MeshPicker.h"
 #include "horizon/topology/HalfEdge.h"
@@ -139,7 +138,7 @@ void cylinderPrimitive(MainWindow& w) {
     }
     settle(w);
     ASSERT_NE(w.activeDocument(), nullptr);
-    ASSERT_NE(w.activeDocument()->exactSolid(), nullptr) << w.activeDocument()->exactNote();
+    ASSERT_NE(w.activeDocument()->solid(), nullptr) << w.activeDocument()->partNote();
 }
 
 /// The Mass Properties box open now, not blocking (measured on a worker).
@@ -190,13 +189,23 @@ void expectOnTheCylinder(const hz::geo::MeshData& mesh, double within) {
     }
 }
 
-/// Gives the window's drawing, as a part, a body that no exact form holds, which is shown from its
-/// facets.
-void importWithNoExactForm(MainWindow& w) {
+/// Gives the window's drawing, as a part, the cylinder with a side that cannot be drawn: it lacks
+/// what one of its edges is on it.
+void importOneNotDrawn(MainWindow& w) {
+    auto body = cylinder();
+    ASSERT_NE(body, nullptr);
+    for (auto& face : body->faces()) {
+        if (face.exactSurface->kind() == hz::geo::SurfaceKind::Cylinder) {
+            face.outerLoop->halfEdge->pcurve = nullptr;
+        }
+    }
     Document& part = *w.activeDocument();
     part.setType(hz::doc::DocumentType::Part);
     part.undoStack().push(std::make_unique<hz::doc::AddFeatureCommand>(
-        part, hz::in_facets::importedInFacetsAlone(), nullptr));
+        part,
+        std::make_unique<hz::doc::ImportedBodyFeature>(
+            std::shared_ptr<const hz::topo::Solid>(std::move(body)), "cylinder.step"),
+        nullptr));
     trigger(w, "action_undo");  // the window builds after an undo, and a redo, of its own
     trigger(w, "action_redo");
     settle(w);
@@ -217,7 +226,7 @@ QString writeOldPart(const QTemporaryDir& dir) {
     return path;
 }
 
-/// A catalog that translates the status line's words for each kind of exact note, each into
+/// A catalog that translates the status line's words for each kind of note, each into
 /// itself in guillemets, and nothing else: what reaches the window through tr() shows so.
 class MarkingCatalog : public QTranslator {
 public:
@@ -232,17 +241,14 @@ public:
         }
         return {};
     }
-    static constexpr const char* kWords[] = {"Shown from facets", "Exact form not checked",
-                                             "Exact form disagrees with its facets",
-                                             "Imported in flat faces"};
+    static constexpr const char* kWords[] = {"Not all of it is drawn", "Imported in flat faces"};
 };
 
 }  // namespace
 
-// DocumentManager's mesh for the part, which an assembly draws it with, is its exact
-// counterpart's: three faces, not a face for each facet, its corners on the cylinder. The part
-// shown in a tab is built with its counterpart, and placed, resolved or light, it is drawn with
-// that very mesh, not meshed again.
+// DocumentManager's mesh for the part, which an assembly draws it with, is of its three faces, its
+// corners on the cylinder. The part shown in a tab is drawn, and placed, resolved or light, it is
+// drawn with that very mesh, not meshed again.
 TEST(ExactDisplay, AnImportedCylinderIsMeshedFromItsExactFaces) {
     const std::string path =
         (std::filesystem::temp_directory_path() / "hz_exact_display_cylinder.hzpart").string();
@@ -258,46 +264,45 @@ TEST(ExactDisplay, AnImportedCylinderIsMeshedFromItsExactFaces) {
     hz::doc::ComponentInstance resolved;
     resolved.partPath = path;
     ASSERT_TRUE(manager.resolveComponent(resolved, hz::doc::ComponentState::Resolved));
-    ASSERT_NE(shown->exactSolid(), nullptr) << shown->exactNote();
+    ASSERT_NE(shown->solid(), nullptr) << shown->partNote();
     ASSERT_NE(resolved.cachedMesh, nullptr);
     const hz::geo::MeshData& mesh = *resolved.cachedMesh;
     ASSERT_TRUE(mesh.hasFaces());
     EXPECT_EQ(mesh.faceTags.size(), 3u);
-    EXPECT_EQ(distinct(mesh.faceTags), faceNames(*shown->exactSolid()));
+    EXPECT_EQ(distinct(mesh.faceTags), faceNames(*shown->solid()));
     const double diagonal = std::sqrt(4.0 * kRadius * kRadius + kHeight * kHeight);
     expectOnTheCylinder(mesh, 1e-4 * diagonal);
-    EXPECT_EQ(resolved.cachedMesh, shown->exactMesh()) << "the mesh its build made";
+    EXPECT_EQ(resolved.cachedMesh, shown->mesh()) << "the mesh its build made";
 
     hz::doc::ComponentInstance light;
     light.partPath = path;
     ASSERT_TRUE(manager.resolveComponent(light, hz::doc::ComponentState::Lightweight));
     ASSERT_NE(light.cachedMesh, nullptr);
     EXPECT_EQ(light.cachedMesh->faceTags.size(), 3u);
-    EXPECT_EQ(light.cachedMesh, shown->exactMesh());
+    EXPECT_EQ(light.cachedMesh, shown->mesh());
     std::filesystem::remove(path);
 }
 
 // A part file keeps the mesh the part is shown with, for an assembly that draws it without
-// building it: the counterpart's, its three faces by name.
+// building it, its three faces by name.
 TEST(ExactDisplay, APartFileKeepsTheMeshItIsShownWith) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     Document part;
     importCylinder(part);
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    ASSERT_NE(part.exactMesh(), nullptr) << part.exactNote();
+    ASSERT_NE(part.mesh(), nullptr) << part.partNote();
     const std::string path = dir.filePath(QStringLiteral("cylinder.hzpart")).toStdString();
     std::string error;
     ASSERT_TRUE(hz::io::NativeFormat::save(path, part, &error)) << error;
     const auto kept = hz::io::NativeFormat::loadPartMesh(path);
     ASSERT_NE(kept, nullptr);
-    EXPECT_EQ(kept->faceTags, part.exactMesh()->faceTags);
-    EXPECT_EQ(kept->triangleFaces, part.exactMesh()->triangleFaces);
-    EXPECT_EQ(kept->edges.size(), part.exactMesh()->edges.size());
+    EXPECT_EQ(kept->faceTags, part.mesh()->faceTags);
+    EXPECT_EQ(kept->triangleFaces, part.mesh()->triangleFaces);
+    EXPECT_EQ(kept->edges.size(), part.mesh()->edges.size());
 }
 
-// The window draws the kept mesh: the part's counterpart's, made once by its build, never
-// tessellated again for the view.
+// The window draws the part's mesh, made once by its build, never tessellated again for the view.
 TEST(ExactDisplay, TheWindowDrawsTheMeshItsBuildMade) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -306,19 +311,17 @@ TEST(ExactDisplay, TheWindowDrawsTheMeshItsBuildMade) {
     MainWindow w;
     importInto(w, step);
     const Document& part = *w.activeDocument();
-    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    ASSERT_NE(part.solid(), nullptr) << part.partNote();
     const auto mesh = shownMesh(w);
     ASSERT_NE(mesh, nullptr);
-    EXPECT_EQ(distinct(mesh->faceTags), faceNames(*part.exactSolid()));
-    EXPECT_EQ(mesh, part.exactMesh()) << "the very mesh its build made";
+    EXPECT_EQ(distinct(mesh->faceTags), faceNames(*part.solid()));
+    EXPECT_EQ(mesh, part.mesh()) << "the very mesh its build made";
     EXPECT_EQ(w.tessellations(), 0u) << "drawn as its build meshed it";
 }
 
-// A click on the exact mesh names what a click on the faceted part named: the side's tag is the
-// exact face's, and through logicalFace it names the side's facets in solid(), which features
-// work on. Its edges likewise; and its seam, whose name "<side>/seam:0" is also the name of a
-// line between two of the faceted side's facets, is not drawn, so no click resolves to that line.
-TEST(ExactDisplay, APickOnTheExactMeshNamesTheFacetedFace) {
+// A click names the face it is on, and each edge drawn is one between two of the part's faces: the
+// seam of its side is not drawn, so no click resolves to that.
+TEST(ExactDisplay, APickNamesTheFaceOrEdgeOfThePart) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     const QString step = dir.filePath(QStringLiteral("cylinder.step"));
@@ -326,9 +329,7 @@ TEST(ExactDisplay, APickOnTheExactMeshNamesTheFacetedFace) {
     MainWindow w;
     importInto(w, step);
     const Document& part = *w.activeDocument();
-    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
-    const hz::topo::Solid& faceted = *part.solid();
-    const hz::topo::Solid& exact = *part.exactSolid();
+    ASSERT_NE(part.solid(), nullptr) << part.partNote();
     const auto mesh = shownMesh(w);
     ASSERT_NE(mesh, nullptr);
 
@@ -338,62 +339,32 @@ TEST(ExactDisplay, APickOnTheExactMeshNamesTheFacetedFace) {
     ASSERT_TRUE(hit.has_value());
     ASSERT_GE(hit->face, 0);
     const std::string tag = mesh->faceTags[static_cast<std::size_t>(hit->face)];
-    EXPECT_EQ(faceNames(exact).count(tag), 1u) << tag << " is a face of the exact counterpart";
-    const std::string picked = hz::model::logicalFace(tag);
-    std::size_t facets = 0;
-    for (const auto& face : faceted.faces()) {
-        if (hz::model::logicalFace(face.topoId.tag()) != picked) continue;
-        ++facets;
-        const hz::topo::HalfEdge* he = face.outerLoop->halfEdge;
-        EXPECT_NEAR(std::hypot(he->origin->point.x, he->origin->point.y), kRadius, 1e-6)
-            << face.topoId.tag() << " is not on the side";
-    }
-    EXPECT_GT(facets, 1u) << picked << " names the side's facets";
+    const hz::topo::Face* side = hz::model::findFace(*part.solid(), tag);
+    ASSERT_NE(side, nullptr) << tag;
+    EXPECT_EQ(side->exactSurface->kind(), hz::geo::SurfaceKind::Cylinder);
 
-    // The hazard is real: the exact seam's name is an inter-facet line's in the faceted part.
-    const auto logicalFacesOf = [](const hz::topo::Edge& edge) {
-        const hz::topo::HalfEdge* he = edge.halfEdge;
-        return std::pair{hz::model::logicalFace(he->face->topoId.tag()),
-                         hz::model::logicalFace(he->twin->face->topoId.tag())};
-    };
-    std::string seam;
-    for (const auto& edge : exact.edges()) {
-        if (edge.halfEdge->face == edge.halfEdge->twin->face) seam = edge.topoId.tag();
-    }
-    ASSERT_FALSE(seam.empty());
-    bool sharedName = false;
-    for (const auto& edge : faceted.edges()) {
-        if (edge.topoId.tag() != seam) continue;
-        const auto [a, b] = logicalFacesOf(edge);
-        sharedName = sharedName || a == b;
-    }
-    EXPECT_TRUE(sharedName) << seam << " also names a line between two facets of the side";
-
-    // Every edge drawn, as a click names it, is an edge of the faceted part between two faces.
-    ASSERT_FALSE(mesh->edges.empty());
+    ASSERT_EQ(mesh->edges.size(), 2u) << "its rims";
     for (const auto& drawn : mesh->edges) {
-        const std::string name = hz::model::logicalEdge(drawn.tag);
         std::size_t found = 0;
-        for (const auto& edge : faceted.edges()) {
-            if (hz::model::logicalEdge(edge.topoId.tag()) != name) continue;
+        for (const auto& edge : part.solid()->edges()) {
+            if (edge.topoId.tag() != drawn.tag) continue;
             ++found;
-            const auto [a, b] = logicalFacesOf(edge);
-            EXPECT_NE(a, b) << name << " resolves to a line inside the face " << a;
+            EXPECT_NE(edge.halfEdge->face, edge.halfEdge->twin->face) << drawn.tag;
         }
-        EXPECT_GT(found, 0u) << name << " names no edge of the part";
+        EXPECT_EQ(found, 1u) << drawn.tag;
     }
 }
 
-// File > Export > STEP writes the exact counterpart: the side as the CYLINDRICAL_SURFACE it was
-// read as, not its facets, and read back it is the cylinder to 1e-9.
-TEST(ExactDisplay, ExportWritesTheExactCounterpart) {
+// File > Export > STEP writes the exact faces: the side as the CYLINDRICAL_SURFACE it was
+// read as, and read back it is the cylinder to 1e-9.
+TEST(ExactDisplay, ExportWritesTheExactFaces) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     const QString step = dir.filePath(QStringLiteral("cylinder.step"));
     writeCylinder(step);
     MainWindow w;
     importInto(w, step);
-    ASSERT_NE(w.activeDocument()->exactSolid(), nullptr) << w.activeDocument()->exactNote();
+    ASSERT_NE(w.activeDocument()->solid(), nullptr) << w.activeDocument()->partNote();
 
     const QString out = dir.filePath(QStringLiteral("out.step"));
     {
@@ -412,8 +383,7 @@ TEST(ExactDisplay, ExportWritesTheExactCounterpart) {
                 1e-9 * volume);
 }
 
-// Mass Properties measures the exact faces: the cylinder's volume, said as exact, not the
-// facets' as modelled beside an ideal.
+// Mass Properties measures the exact faces: the cylinder's volume, said as exact.
 TEST(ExactDisplay, MassPropertiesMeasuresTheExactFaces) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -421,7 +391,7 @@ TEST(ExactDisplay, MassPropertiesMeasuresTheExactFaces) {
     writeCylinder(step);
     MainWindow w;
     importInto(w, step);
-    ASSERT_NE(w.activeDocument()->exactSolid(), nullptr) << w.activeDocument()->exactNote();
+    ASSERT_NE(w.activeDocument()->solid(), nullptr) << w.activeDocument()->partNote();
 
     DialogResponder answer(QMessageBox::Ok, QStringLiteral("Mass Properties"));
     FormFiller filler(
@@ -457,7 +427,7 @@ TEST(ExactDisplay, MassPropertiesSaysWhatATolerantPartIsExactTo) {
     ASSERT_TRUE(hz::io::StepFormat::save(step.toStdString(), {read.front().get()}));
     MainWindow w;
     importInto(w, step);
-    ASSERT_NE(w.activeDocument()->exactSolid(), nullptr) << w.activeDocument()->exactNote();
+    ASSERT_NE(w.activeDocument()->solid(), nullptr) << w.activeDocument()->partNote();
 
     DialogResponder answer(QMessageBox::Ok, QStringLiteral("Mass Properties"));
     FormFiller filler(
@@ -473,11 +443,9 @@ TEST(ExactDisplay, MassPropertiesSaysWhatATolerantPartIsExactTo) {
     EXPECT_EQ(said.find("Exact (integrated"), std::string::npos) << said;
 }
 
-// A body added after the import is exact as the import is, and the window draws the build's own
-// mesh of both, of the body's bevelled edge, and of a loft beside them. From a body on that no
-// exact form holds the window draws the faceted part, meshed for the view. Its undo brings the
-// exact part's mesh back.
-TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
+// What is added after the import, a body, its bevelled edge, a loft beside them, is drawn with the
+// build's own mesh of it all. An undo brings the mesh before it back.
+TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnAsTheirBuildMeshedThem) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     const QString step = dir.filePath(QStringLiteral("cylinder.step"));
@@ -485,7 +453,7 @@ TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
     MainWindow w;
     importInto(w, step);
     Document& part = *w.activeDocument();
-    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    ASSERT_NE(part.solid(), nullptr) << part.partNote();
     const auto importShown = shownMesh(w);
     ASSERT_NE(importShown, nullptr);
     EXPECT_EQ(importShown->faceTags.size(), 3u);
@@ -500,12 +468,12 @@ TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
         ASSERT_TRUE(filler.seen());
     }
     settle(w);
-    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    ASSERT_NE(part.solid(), nullptr) << part.partNote();
     const auto exactShown = shownMesh(w);
     ASSERT_NE(exactShown, nullptr);
-    EXPECT_EQ(exactShown, part.exactMesh());
+    EXPECT_EQ(exactShown, part.mesh());
     EXPECT_EQ(exactShown->faceTags.size(), 3u + 6u);
-    EXPECT_EQ(distinct(exactShown->faceTags), faceNames(*part.exactSolid()));
+    EXPECT_EQ(distinct(exactShown->faceTags), faceNames(*part.solid()));
     EXPECT_EQ(w.tessellations(), 0u) << "the build's own mesh";
 
     {
@@ -521,9 +489,9 @@ TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
     settle(w);
     ASSERT_EQ(part.featureTree().featureCount(), 3u)
         << w.statusBar()->currentMessage().toStdString();
-    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    ASSERT_NE(part.solid(), nullptr) << part.partNote();
     ASSERT_NE(shownMesh(w), nullptr);
-    EXPECT_EQ(shownMesh(w), part.exactMesh());
+    EXPECT_EQ(shownMesh(w), part.mesh());
     EXPECT_EQ(shownMesh(w)->faceTags.size(), 3u + 7u);
     EXPECT_EQ(w.tessellations(), 0u) << "the build's own mesh";
 
@@ -546,61 +514,47 @@ TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
     settle(w);
     ASSERT_EQ(part.featureTree().featureCount(), 4u)
         << w.statusBar()->currentMessage().toStdString();
-    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
-    EXPECT_EQ(shownMesh(w), part.exactMesh());
+    ASSERT_NE(part.solid(), nullptr) << part.partNote();
+    EXPECT_EQ(shownMesh(w), part.mesh());
     EXPECT_EQ(shownMesh(w)->faceTags.size(), 3u + 7u + 6u);
     EXPECT_EQ(w.tessellations(), 0u) << "the build's own mesh";
 
-    part.undoStack().push(std::make_unique<hz::doc::AddFeatureCommand>(
-        part, hz::in_facets::importedInFacetsAlone(Vec3(80, 0, 0)), nullptr));
-    trigger(w, "action_undo");  // the window builds after an undo, and a redo, of its own
-    trigger(w, "action_redo");
-    settle(w);
-    ASSERT_NE(part.solid(), nullptr) << part.lastBuildMessage();
-    EXPECT_EQ(part.exactSolid(), nullptr);
-    const auto facetsShown = shownMesh(w);
-    ASSERT_NE(facetsShown, nullptr);
-    EXPECT_GT(facetsShown->faceTags.size(), 3u + 7u + 6u + 6u)
-        << "the side in facets, and the others";
-    const auto tessellated = w.tessellations();
-    EXPECT_GT(tessellated, 0u) << "the faceted part, meshed for the view";
-
     trigger(w, "action_undo");
     settle(w);
-    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    ASSERT_NE(part.solid(), nullptr) << part.partNote();
     const auto again = shownMesh(w);
     ASSERT_NE(again, nullptr);
-    EXPECT_EQ(distinct(again->faceTags), faceNames(*part.exactSolid()));
-    EXPECT_EQ(again, part.exactMesh());
-    EXPECT_EQ(w.tessellations(), tessellated) << "the exact part's mesh, not meshed again";
+    EXPECT_EQ(again->faceTags.size(), 3u + 7u);
+    EXPECT_EQ(distinct(again->faceTags), faceNames(*part.solid()));
+    EXPECT_EQ(again, part.mesh());
+    EXPECT_EQ(w.tessellations(), 0u) << "the build's own mesh";
 }
 
-// A part whose imports would give it a counterpart, but cannot, says why on the status line; the
-// note goes with its part. Here one whose body has a cavity that is not in it, and no flat faces.
-// (Re-baselined for Task 10: the note is a kind and its detail; the tooltip is the detail, which
-// no longer begins with the kind's words.)
-TEST(ExactDisplay, WhyAPartIsShownFromFacetsIsOnTheStatusLine) {
+// A part of which a face could not be drawn says so on the status line, and which and why in its
+// tooltip; the note goes with its part.
+TEST(ExactDisplay, WhatCouldNotBeDrawnIsOnTheStatusLine) {
     MainWindow w;
-    auto* note = w.findChild<QLabel*>(QStringLiteral("exactNote"));
+    auto* note = w.findChild<QLabel*>(QStringLiteral("partNote"));
     ASSERT_NE(note, nullptr);
     EXPECT_TRUE(note->isHidden()) << "a drawing has none";
-    importWithNoExactForm(w);
+    importOneNotDrawn(w);
     ASSERT_NE(w.activeDocument()->solid(), nullptr);
-    const std::string why = w.activeDocument()->exactNote();
-    ASSERT_EQ(w.activeDocument()->exactNoteKind(), hz::doc::ExactNoteKind::ShownFromFacets) << why;
+    const std::string why = w.activeDocument()->partNote();
+    ASSERT_EQ(w.activeDocument()->partNoteKind(), hz::doc::PartNoteKind::NotDrawn) << why;
     ASSERT_FALSE(why.empty());
-    EXPECT_EQ(why.find("shown from facets"), std::string::npos) << "the detail alone: " << why;
+    ASSERT_NE(shownMesh(w), nullptr);
+    EXPECT_EQ(shownMesh(w)->edges.size(), 2u) << "its rims, and its ends, are drawn";
     EXPECT_FALSE(note->isHidden());
-    EXPECT_EQ(note->text(), QStringLiteral("Shown from facets"));
+    EXPECT_EQ(note->text(), QStringLiteral("Not all of it is drawn"));
     EXPECT_EQ(note->toolTip().toStdString(), why);
 
-    // Another part, with its counterpart: no note.
+    // Another part, drawn whole: no note.
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     const QString step = dir.filePath(QStringLiteral("cylinder.step"));
     writeCylinder(step);
     importInto(w, step);
-    ASSERT_NE(w.activeDocument()->exactSolid(), nullptr) << w.activeDocument()->exactNote();
+    ASSERT_NE(w.activeDocument()->solid(), nullptr) << w.activeDocument()->partNote();
     EXPECT_TRUE(note->isHidden());
 }
 
@@ -614,16 +568,16 @@ TEST(ExactDisplay, AnImportInFlatFacesSaysSo) {
 
     MainWindow w;
     w.setRebuildMode(MainWindow::RebuildMode::Never);
-    auto* note = w.findChild<QLabel*>(QStringLiteral("exactNote"));
+    auto* note = w.findChild<QLabel*>(QStringLiteral("partNote"));
     ASSERT_NE(note, nullptr);
     ASSERT_TRUE(w.openPath(oldPath));
     settle(w);
-    ASSERT_NE(w.activeDocument()->exactSolid(), nullptr) << w.activeDocument()->exactNote();
-    EXPECT_EQ(shownMesh(w), w.activeDocument()->exactMesh());
+    ASSERT_NE(w.activeDocument()->solid(), nullptr) << w.activeDocument()->partNote();
+    EXPECT_EQ(shownMesh(w), w.activeDocument()->mesh());
     EXPECT_FALSE(note->isHidden());
     EXPECT_EQ(note->text(), QStringLiteral("Imported in flat faces"));
-    EXPECT_EQ(note->toolTip().toStdString(), w.activeDocument()->exactNote());
-    EXPECT_NE(w.activeDocument()->exactNote().find("not exact ("), std::string::npos);
+    EXPECT_EQ(note->toolTip().toStdString(), w.activeDocument()->partNote());
+    EXPECT_NE(w.activeDocument()->partNote().find("not exact ("), std::string::npos);
 
     DialogResponder answer(QMessageBox::Ok, QStringLiteral("Mass Properties"));
     FormFiller filler(
@@ -652,32 +606,30 @@ TEST(ExactDisplay, TheNoteIsTranslatable) {
         ~Uninstalled() { QCoreApplication::removeTranslator(catalog); }
     } const uninstalled{&catalog};
 
-    using hz::doc::ExactNoteKind;
-    const std::vector<std::pair<ExactNoteKind, const char*>> kinds = {
-        {ExactNoteKind::ShownFromFacets, "Shown from facets"},
-        {ExactNoteKind::NotChecked, "Exact form not checked"},
-        {ExactNoteKind::Disagrees, "Exact form disagrees with its facets"},
-        {ExactNoteKind::ImportedInFlatFaces, "Imported in flat faces"},
+    using hz::doc::PartNoteKind;
+    const std::vector<std::pair<PartNoteKind, const char*>> kinds = {
+        {PartNoteKind::NotDrawn, "Not all of it is drawn"},
+        {PartNoteKind::ImportedInFlatFaces, "Imported in flat faces"},
     };
     for (const auto& kind : kinds) {
-        EXPECT_EQ(MainWindow::exactNoteText(kind.first), MarkingCatalog::marked(kind.second))
+        EXPECT_EQ(MainWindow::partNoteText(kind.first), MarkingCatalog::marked(kind.second))
             << kind.second;
     }
-    EXPECT_TRUE(MainWindow::exactNoteText(ExactNoteKind::None).isEmpty());
+    EXPECT_TRUE(MainWindow::partNoteText(PartNoteKind::None).isEmpty());
 
     MainWindow w;
-    auto* note = w.findChild<QLabel*>(QStringLiteral("exactNote"));
+    auto* note = w.findChild<QLabel*>(QStringLiteral("partNote"));
     ASSERT_NE(note, nullptr);
-    importWithNoExactForm(w);
-    ASSERT_EQ(w.activeDocument()->exactNoteKind(), ExactNoteKind::ShownFromFacets);
+    importOneNotDrawn(w);
+    ASSERT_EQ(w.activeDocument()->partNoteKind(), PartNoteKind::NotDrawn);
     EXPECT_FALSE(note->isHidden());
-    EXPECT_EQ(note->text(), MarkingCatalog::marked("Shown from facets"));
-    EXPECT_EQ(note->toolTip().toStdString(), w.activeDocument()->exactNote());
+    EXPECT_EQ(note->text(), MarkingCatalog::marked("Not all of it is drawn"));
+    EXPECT_EQ(note->toolTip().toStdString(), w.activeDocument()->partNote());
 }
 
-// Task 10 (the Stable path, the default since stage 3): a cylinder made with the Cylinder command
-// is exact, and Mass Properties integrates its exact faces, here on the window's thread: 25 pi 10
-// and 150 pi, said as exact, and as integrated on its exact faces, not "as they were imported".
+// Task 10: a cylinder made with the Cylinder command is exact, and Mass Properties integrates its
+// exact faces, here on the window's thread: 25 pi 10 and 150 pi, said as exact, and as integrated
+// on its exact faces, not "as they were imported".
 TEST(ExactDisplay, MassPropertiesOfAPrimitiveIsExact) {
     MainWindow w;
     w.setRebuildMode(MainWindow::RebuildMode::Never);
@@ -698,7 +650,7 @@ TEST(ExactDisplay, MassPropertiesOfAPrimitiveIsExact) {
     EXPECT_EQ(text.find("As modelled"), std::string::npos) << text;
 }
 
-// Task 10: an exact part is measured on a worker under the faceted path's rule (Always; Auto with
+// Task 10: an exact part is measured on a worker as it is asked to be (Always; Auto with
 // kWorkerIdealFaces or more curved faces): the box opens at once, not blocking, and the exact
 // measure comes into it through the task.
 TEST(ExactDisplay, ExactMassRunsOnAWorkerWhenAsked) {
@@ -745,9 +697,9 @@ TEST(ExactDisplay, MassPropertiesSaysWhereAThinPartsEstimateStops) {
     w.setRebuildMode(MainWindow::RebuildMode::Never);
     ASSERT_TRUE(w.openPath(path));
     settle(w);
-    ASSERT_NE(w.activeDocument()->exactSolid(), nullptr) << w.activeDocument()->exactNote();
+    ASSERT_NE(w.activeDocument()->solid(), nullptr) << w.activeDocument()->partNote();
     const auto measured =
-        hz::model::MassPropertiesCalculator::computeIdeal(*w.activeDocument()->exactSolid());
+        hz::model::MassPropertiesCalculator::computeIdeal(*w.activeDocument()->solid());
     ASSERT_FALSE(measured.note.empty()) << "its estimate stops short: " << measured.estimatedError;
 
     DialogResponder answer(QMessageBox::Ok, QStringLiteral("Mass Properties"));
@@ -763,19 +715,20 @@ TEST(ExactDisplay, MassPropertiesSaysWhereAThinPartsEstimateStops) {
     EXPECT_NE(text.find("Volume: 0.03141593 "), std::string::npos) << "pi 100 1e-4: " << text;
 }
 
-// Task 10: File > Export > STL and glTF write the mesh the part's build kept (Document::exactMesh)
+// Task 10: File > Export > STL and glTF write the mesh the part's build kept (Document::mesh)
 // where it was made at the export's tolerance (the part's display tolerance,
 // SolidTessellator::displayTolerance, compared exactly; STL's is 0.1, a 5 mm cylinder's): not
 // meshed again, so the window's count of tessellations does not move, and the STL's triangles are
-// the kept mesh's. A part with no exact counterpart is meshed for the export, and counted.
+// the kept mesh's. A part some of which is drawn at another fineness is meshed for the export, and
+// counted.
 TEST(ExactDisplay, StlExportReusesTheKeptMesh) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     MainWindow w;
     cylinderPrimitive(w);
     Document& part = *w.activeDocument();
-    ASSERT_NE(part.exactMesh(), nullptr);
-    ASSERT_EQ(hz::model::SolidTessellator::displayTolerance(*part.exactSolid()),
+    ASSERT_NE(part.mesh(), nullptr);
+    ASSERT_EQ(hz::model::SolidTessellator::displayTolerance(*part.solid()),
               hz::io::StlExport::kTolerance);
     const auto before = w.tessellations();
 
@@ -791,7 +744,7 @@ TEST(ExactDisplay, StlExportReusesTheKeptMesh) {
     ASSERT_GE(bytes.size(), 84);
     std::uint32_t triangles = 0;
     std::memcpy(&triangles, bytes.constData() + 80, sizeof triangles);
-    EXPECT_EQ(triangles, part.exactMesh()->indices.size() / 3);
+    EXPECT_EQ(triangles, part.mesh()->indices.size() / 3);
     EXPECT_EQ(static_cast<std::size_t>(bytes.size()), 84 + 50 * std::size_t{triangles});
 
     const QString glb = dir.filePath(QStringLiteral("part.glb"));
@@ -813,30 +766,30 @@ TEST(ExactDisplay, StlExportReusesTheKeptMesh) {
     ASSERT_TRUE(package.open(QIODevice::ReadOnly));
     EXPECT_EQ(package.read(4), QByteArray("PK\x03\x04", 4)) << "a ZIP package";
 
-    // Named by position, as a part saved before persistent naming: no exact counterpart, so its
-    // facets are meshed for the export, and counted.
-    part.featureTree().feature(0)->setNaming(hz::model::NamingScheme::Positional);
+    // Drawn as coarsely as its feature asks, it goes out as finely as any part does.
+    const std::size_t asAny = triangles;
+    ASSERT_TRUE(part.featureTree().feature(0)->setParameter("segments", 6.0));
     part.featureTree().markChanged();
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    ASSERT_EQ(part.exactSolid(), nullptr);
-    const auto faceted = w.tessellations();
+    ASSERT_LT(part.mesh()->indices.size() / 3, asAny);
+    const auto coarse = w.tessellations();
+    const QString other = dir.filePath(QStringLiteral("coarse.stl"));
     {
-        FilePicker picker(dir.filePath(QStringLiteral("faceted.stl")));
+        FilePicker picker(other);
         trigger(w, "export_stl");
     }
-    EXPECT_EQ(w.tessellations(), faceted + 1) << "meshed for the export";
-    EXPECT_TRUE(QFileInfo::exists(dir.filePath(QStringLiteral("faceted.stl"))));
+    EXPECT_EQ(w.tessellations(), coarse + 1) << "meshed for the export";
+    EXPECT_EQ(QFileInfo(other).size(), bytes.size());
     {
-        FilePicker picker(dir.filePath(QStringLiteral("faceted.3mf")));
+        FilePicker picker(dir.filePath(QStringLiteral("coarse.3mf")));
         trigger(w, "export_3mf");
     }
-    EXPECT_EQ(w.tessellations(), faceted + 2) << "meshed for the 3MF too";
-    EXPECT_TRUE(QFileInfo::exists(dir.filePath(QStringLiteral("faceted.3mf"))));
+    EXPECT_EQ(w.tessellations(), coarse + 2) << "meshed for the 3MF too";
+    EXPECT_TRUE(QFileInfo::exists(dir.filePath(QStringLiteral("coarse.3mf"))));
 }
 
-// A chosen or hovered face of an exact part is highlighted as it is drawn: the triangles that the
-// exact mesh has of it. A cylinder primitive cut in 6 round its axis: its side is one face, drawn
-// and highlighted round, whatever its feature's segments say.
+// A chosen or hovered face is highlighted as it is drawn: the triangles that the part's mesh has of
+// it. A cylinder drawn with 6 chords a turn: its side is one face, and highlighted whole.
 TEST(ExactDisplay, ARoundFaceIsHighlightedAsItIsDrawn) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -853,10 +806,10 @@ TEST(ExactDisplay, ARoundFaceIsHighlightedAsItIsDrawn) {
     ASSERT_TRUE(w.openPath(path));
     settle(w);
     const Document& part = *w.activeDocument();
-    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    ASSERT_NE(part.solid(), nullptr) << part.partNote();
     const auto mesh = shownMesh(w);
     ASSERT_NE(mesh, nullptr);
-    ASSERT_EQ(mesh, part.exactMesh()) << "drawn round";
+    ASSERT_EQ(mesh, part.mesh());
 
     // A click from +x, halfway up: the side.
     const auto hit = hz::render::MeshPicker::pickFace(
@@ -869,7 +822,8 @@ TEST(ExactDisplay, ARoundFaceIsHighlightedAsItIsDrawn) {
     for (const std::uint32_t face : mesh->triangleFaces) {
         drawn += hz::model::logicalFace(mesh->faceTags[face]) == side ? 1 : 0;
     }
-    EXPECT_GT(drawn, 12u) << "the side drawn round, in more triangles than its facets'";
+    EXPECT_GE(drawn, 12u);
+    EXPECT_LE(drawn, 48u) << "as coarsely as it asks";
 
     auto* view = w.findChild<hz::ui::ViewportWidget*>();
     ASSERT_NE(view, nullptr);

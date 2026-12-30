@@ -82,7 +82,7 @@ public:
     ///                      under Positional.
     /// @return The revolved solid, or nullptr if the profile or angle is invalid
     ///         (or, under Stable naming, its exact form cannot be built or cut into
-    ///         facets: "could not be built exactly: <why>", "its exact form could not
+    ///         facets: why, "its exact form could not
     ///         be cut into facets: <why>").
     static std::unique_ptr<topo::Solid> execute(
         const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
@@ -118,11 +118,8 @@ public:
     /// (model::nameEdgesLogically). Its vertices are where master's faceted revolve put each
     /// loop's corners, at u = 0 and turned by the angle; where the sketch's curves miss a corner
     /// (by no more than the profile's join tolerance), its vertices and the rim it traces carry
-    /// the gap as their tolerance. Its names are exactAndBridge().exact's: a seam is numbered as
-    /// master numbered it at the default fineness, whatever its facets' is.
+    /// the gap as their tolerance.
     ///
-    /// @param facets  Where given, takes exactAndBridge().faceted at the default fineness: the copy
-    ///                the seams are numbered after is that, and it is made for them anyway.
     /// @return nullptr, with @p reason, where master refuses the profile, the angle or the axis
     ///         (in master's words, as Revolve::execute gives them), or with "could not be built
     ///         exactly: <why>" where only the exact construction cannot build it (an arc that
@@ -131,7 +128,7 @@ public:
         const std::vector<std::shared_ptr<draft::DraftEntity>>& profile,
         const draft::SketchPlane& plane, const math::Vec3& axisPoint,
         const math::Vec3& axisDirection, double angle, const std::string& featureID,
-        std::string* reason = nullptr, std::unique_ptr<topo::Solid>* facets = nullptr);
+        std::string* reason = nullptr);
 
     /// exact()'s solid and its faceted body, what Revolve::execute gives under Stable naming.
     using ExactAndBridge = model::ExactAndBridge;

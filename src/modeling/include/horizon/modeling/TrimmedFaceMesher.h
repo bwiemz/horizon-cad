@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -12,10 +13,22 @@
 
 namespace hz::model {
 
-struct MeshOptions {
+/// How finely a face is meshed.
+struct MeshFineness {
     double chordTolerance = 0.01;  // largest distance from the mesh to the surface
     double maxAngle = 0.35;        // radians between neighbouring triangle normals on a face,
                                    // at most pi
+};
+
+/// How finely @p edge is, between faces each meshed at what @p of says: at the finer of the two,
+/// but that a flat face takes a round one's edge as that has it.
+MeshFineness finenessOfEdge(const topo::Edge& edge,
+                            const std::function<MeshFineness(const topo::Face&)>& of);
+
+struct MeshOptions : MeshFineness {
+    /// Where given, how finely each face is meshed in place of the above, and each edge by its two
+    /// (finenessOfEdge).
+    std::function<MeshFineness(const topo::Face&)> finenessOf;
     std::size_t maxTrianglesPerFace = 200000;
     /// Looked at between faces: once set, meshing stops, and every face says "cancelled" and has
     /// no triangles (no mesh is left partial).

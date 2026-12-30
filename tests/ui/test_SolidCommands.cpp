@@ -117,19 +117,15 @@ TEST(SolidCommandsTest, PrimitivesJoinOrCutThePart) {
     MainWindow w;
     hz::doc::Document& doc = *w.activeDocument();
     box(w);
-    // A cylinder of radius 2 cut through it: the inscribed prism of the facet
-    // count the feature uses.
+    // A cylinder of radius 2 cut through it.
     run(w, "action_cylinder", QStringLiteral("Cylinder"),
         FormAnswers()
             .number(QStringLiteral("size0"), 2.0)
             .number(QStringLiteral("size1"), 10.0)
             .combine(BodyOperation::Cut));
     ASSERT_EQ(doc.featureTree().featureCount(), 2u);
-    const auto* cylinder = doc.featureTree().feature(1);
-    const int n = static_cast<int>(cylinder->parameters().at("segments"));
     // Centred on the origin, so a quarter of it lies inside the box.
-    const double prism = 0.5 * n * 4.0 * std::sin(2.0 * std::acos(-1.0) / n) * 10.0;
-    EXPECT_NEAR(partVolume(doc), 1000.0 - prism / 4.0, 1e-6);
+    EXPECT_NEAR(partVolume(doc), 1000.0 - std::acos(-1.0) * 4.0 * 10.0 / 4.0, 1e-6);
 
     // Sphere, cone and torus forms exist and add features.
     run(w, "action_sphere", QStringLiteral("Sphere"),
@@ -338,7 +334,7 @@ TEST(SolidCommandsTest, EditingKeepsAZeroAndRefusesWhatAFeatureCannotUse) {
     EXPECT_DOUBLE_EQ(doc.featureTree().feature(0)->parameters().at("topRadius"), 0.0);
     EXPECT_FALSE(doc.isDirty());
 
-    // Two facets are refused, and said to be; the height edit alongside goes in.
+    // Two chords a turn are refused, and said to be; the height edit alongside goes in.
     const auto history = doc.undoStack().revision();
     {
         FormFiller filler(QStringLiteral("Edit Cone"), FormAnswers()
@@ -347,7 +343,7 @@ TEST(SolidCommandsTest, EditingKeepsAZeroAndRefusesWhatAFeatureCannotUse) {
         edit->trigger();
         ASSERT_TRUE(filler.seen());
     }
-    EXPECT_TRUE(w.statusBar()->currentMessage().contains("Segments per turn"))
+    EXPECT_TRUE(w.statusBar()->currentMessage().contains("Chords drawn per turn"))
         << w.statusBar()->currentMessage().toStdString();
     EXPECT_DOUBLE_EQ(doc.featureTree().feature(0)->parameters().at("height"), 4.0);
     EXPECT_NE(doc.featureTree().feature(0)->parameters().at("segments"), 2.0);

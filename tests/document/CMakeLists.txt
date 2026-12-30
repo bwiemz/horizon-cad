@@ -18,10 +18,9 @@ add_executable(hz_document_tests
     test_FeatureReasons.cpp
     test_ModelCommands.cpp
     test_EntityCommands.cpp
-    test_ExactCounterpart.cpp
+    test_PartShape.cpp
     test_ExactConstruction.cpp
     test_ExactBuild.cpp
-    test_BridgeNumbering.cpp
     test_RegressionSet.cpp
     test_DownstreamNumbering.cpp
     test_RandomParts.cpp
@@ -36,8 +35,7 @@ target_link_libraries(hz_document_tests
 )
 
 # The STEP text the reader's tests write, for parts of bodies imported as they are read; and the
-# part's exact counterpart as a build makes it (src/document/src/ExactCounterpart.h), for a test of
-# the bodies' meshes it keeps.
+# part as a build makes it (src/document/src/PartShape.h), for a test of the bodies' meshes it keeps.
 target_include_directories(hz_document_tests
     PRIVATE
         ${CMAKE_SOURCE_DIR}/src/document/src

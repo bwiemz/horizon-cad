@@ -338,38 +338,10 @@ TEST(ImportExportTest, APlotThatDoesNotFitIsSaidFirst) {
     EXPECT_FALSE(QFileInfo::exists(path));
 }
 
-// A part whose curved face cannot yet go out as designed (a sphere in
-// facets, closed all round: one named by position, as a part saved before
-// persistent naming builds it) is exported as its facets, and the user is
-// told which and why; one that can (a box has none to tell; a sphere
-// primitive is exact, stage 3, and goes out on its sphere) says nothing.
-TEST(ImportExportTest, StepExportSaysWhatWentOutAsFacets) {
+// A part goes out as designed, a sphere on its sphere, and there is nothing to tell the user.
+TEST(ImportExportTest, StepExportOfAPartHasNothingToTell) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
-    const auto sphere = [](MainWindow& window) {
-        FormFiller filler(QStringLiteral("Sphere"),
-                          FormAnswers().number(QStringLiteral("size0"), 5.0));
-        action(window, "action_sphere")->trigger();
-        ASSERT_TRUE(filler.seen());
-    };
-    PartWindow w;
-    sphere(w);
-    {
-        hz::doc::Document& part = *w.activeDocument();
-        ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
-        part.featureTree().feature(0)->setNaming(hz::model::NamingScheme::Positional);
-        part.featureTree().markChanged();
-        ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-        ASSERT_EQ(part.exactSolid(), nullptr) << "built in facets, as master built it";
-    }
-    {
-        DialogResponder told(QMessageBox::Ok, QStringLiteral("Export STEP"));
-        FilePicker picker(dir.filePath(QStringLiteral("ball.step")));
-        action(w, "export_step")->trigger();
-        ASSERT_TRUE(told.seen());
-        EXPECT_TRUE(told.text().contains(QStringLiteral("facets"))) << told.text().toStdString();
-    }
-
     PartWindow plain;
     makeBox(plain);
     DialogResponder told(QMessageBox::Ok, QStringLiteral("Export STEP"), 1000);
@@ -381,8 +353,13 @@ TEST(ImportExportTest, StepExportSaysWhatWentOutAsFacets) {
     EXPECT_TRUE(QFileInfo::exists(dir.filePath(QStringLiteral("box.step"))));
 
     PartWindow exact;
-    sphere(exact);
-    ASSERT_NE(exact.activeDocument()->exactSolid(), nullptr) << exact.activeDocument()->exactNote();
+    {
+        FormFiller filler(QStringLiteral("Sphere"),
+                          FormAnswers().number(QStringLiteral("size0"), 5.0));
+        action(exact, "action_sphere")->trigger();
+        ASSERT_TRUE(filler.seen());
+    }
+    ASSERT_NE(exact.activeDocument()->solid(), nullptr) << exact.activeDocument()->partNote();
     DialogResponder toldOfTheSphere(QMessageBox::Ok, QStringLiteral("Export STEP"), 1000);
     {
         FilePicker picker(dir.filePath(QStringLiteral("sphere.step")));
