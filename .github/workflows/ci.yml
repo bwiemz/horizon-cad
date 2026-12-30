@@ -221,7 +221,9 @@ jobs:
           echo "MSVC /W4 warnings: ${total}"
 
       # A test that hangs (a dialog nothing answers) fails in 15 minutes,
-      # not at the job's limit with every test after it unrun.
+      # not at the job's limit with every test after it unrun. Every step
+      # that runs the tests has this limit, as without it CTest waits for
+      # good. The slowest test takes about five minutes on a slow runner.
       - name: Test
         run: ctest --test-dir build/${{ matrix.preset }} -C ${{ matrix.config || 'Debug' }} --output-on-failure --parallel 4 --timeout 900
 
@@ -251,7 +253,7 @@ jobs:
           sleep 2
           set +e
           DISPLAY=:98 QT_QPA_PLATFORM=xcb HZ_RENDER_TESTS_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 \
-            ctest --test-dir build/linux-debug -C Debug --output-on-failure \
+            ctest --test-dir build/linux-debug -C Debug --output-on-failure --timeout 900 \
             -R 'ViewportGraphicsTest|OpenGLBackendTest' | tee gl-tests.log
           status=${PIPESTATUS[0]}
           set -e
@@ -496,7 +498,7 @@ jobs:
           fi
 
       - name: Test
-        run: ctest --test-dir build/linux-debug -C Debug --output-on-failure --parallel 4
+        run: ctest --test-dir build/linux-debug -C Debug --output-on-failure --parallel 4 --timeout 900
 
       # As in the build jobs: the window tests are there only when Qt has an
       # offscreen plugin, and a Qt without one skipped them without a word.
@@ -799,7 +801,7 @@ jobs:
       # The STEP corpus (label interop) is left out too: it runs no threads,
       # and reads twenty files from other systems many times over.
       - name: Test
-        run: ctest --test-dir build/linux-debug -C Debug --output-on-failure --parallel 4 --label-exclude "window|interop"
+        run: ctest --test-dir build/linux-debug -C Debug --output-on-failure --parallel 4 --timeout 900 --label-exclude "window|interop"
 
   # Which lines the tests run (N4). Reported, not gated: the job summary has
   # a table by module, and the full report is kept with the run.
@@ -895,7 +897,7 @@ jobs:
         run: cmake --build build/linux-debug --config Debug
 
       - name: Test
-        run: ctest --test-dir build/linux-debug -C Debug --output-on-failure --parallel 4
+        run: ctest --test-dir build/linux-debug -C Debug --output-on-failure --parallel 4 --timeout 900
 
       # As in the build jobs: the window tests are there only when Qt has an
       # offscreen plugin, and a Qt without one skipped them without a word.
