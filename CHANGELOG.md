@@ -26,8 +26,10 @@ work, not "post-1.0".
   that is done to it after: a cut, a pattern, a drawing or a STEP file. While
   the body is in the part, the status bar says "Imported in flat faces", and
   Mass Properties says that it measures those. A mate still finds the axis of a
-  round face that came in flat. A body is left out only where no flat faces
-  would bound it either.
+  round face that came in flat. A body with thin walls is cut finer, so that the
+  flats of one side do not go through the other's. A body is left out only where
+  no flat faces would bound it either, or where its faces are more than a
+  hundredth of its size off their edges.
 - **Interference on true shapes alone.** An assembly with a part in facets
   checked all that it touched by facets. It is checked by its own flat faces
   now, and every other part by its true ones.
@@ -35,6 +37,11 @@ work, not "post-1.0".
   a profile with ellipses, parts of them, and splines, alone or among lines and
   arcs. Each sweeps one true surface, or one from corner to corner where a
   spline has corners. They used to be refused.
+- **A large profile closes over a small gap.** Its ends may be apart by a
+  ten-millionth of its size, where a millionth of a millimetre was all. So the
+  outline of a face cut at a slant can be projected into a sketch and extruded.
+- **A revolve may touch its axis twice.** What it makes was no valid solid, and
+  the next cut was refused.
 - **Holes close to an edge.** A round hole that ran over the edge of its plate
   by less than a thousandth of its size was cut, into a face that crossed
   itself. It is refused with the place, and a wall as thin as that beside a hole
@@ -97,6 +104,11 @@ work, not "post-1.0".
     It was left out with nothing said.
   - A sheet of any scale opens. A round face at a very large one was refused.
   - Changing a large sheet's scale, or adding to it, takes less time.
+- **Views that are tilted by a hair.** Such a view of a part, and one of a ring
+  or a spline that turns back on itself, could miss a part of the outline, or
+  draw a line that is behind the part as if it were seen. A narrow part of a
+  section had no hatching. A view along a shaft with many holes through it takes
+  seconds where it took twenty.
 - **Parts of ellipses, and splines on their own knots, are kept from DXF.** They
   were read as many short lines, or as a spline near them. They are written back
   as they came, drawn as true curves in PDF and SVG, and a sweep can follow

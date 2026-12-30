@@ -354,9 +354,9 @@ std::unique_ptr<topo::Solid> sweep(const std::vector<std::shared_ptr<draft::Draf
 - [x] Failing tests: a STEP file with one face that cannot be read exactly; interference, mass, a pattern and an export of it.
 - [x] Such an import becomes a body of exact flat faces, one for each facet, with today's names so that references hold. A facet whose corners are not in one plane is divided into triangles. The report says which face it was, and why.
 - [x] Interference, mass properties, the simulation's mesher and assembly exports read the exact part only.
-- [ ] Budgets: a cut in 4,000 flat faces 250 ms.
+- [x] Budgets: a cut in 4,000 flat faces 250 ms. It took 345: each straight edge on a plane was read as 16 chords, by the Boolean and by the validator after it, where a few are all of it. It takes 230, and a side taken off the same body 170.
 - [x] A search for anything that still asks for facets finds the build alone.
-- [ ] Second readers over Tasks 9 to 13.
+- [x] Second readers over Tasks 9 to 13 (rulings 34 to 36).
 - [x] Commit: `feat(fileio): every import has exact faces`.
 
 ---
@@ -467,3 +467,26 @@ The first four change what a user sees, or what an old file means. The owner agr
 31. **Interference by exact faces alone** (Task 13). A part in facets is checked as its flat faces. A flat across a hole stands a little inside it, so an exact pin of the hole's size is now said to clash with an import in flat faces, by the slivers between them. It was so before wherever the two were not cut at the same places.
 32. **Old parts with such a body** (Task 13). Up to format 35 such an import left the whole part in facets. The part is exact now, so its blends, shells and drafts are read as those of any part that was in facets then: the names they hold are changed to today's, and the file's report says what is round now.
 33. **A facet that is a face** (Task 13). A name `<face>/facet:<k>` meant a piece of a round face wherever it was met. Now it may be a face of the body itself. The numbering of facets after a cut and the check of a part against its facets look for a face of the whole name first. Both had refused every part with such a body, and left it in facets with nothing but a note.
+34. **What second readers found of flat bodies** (Task 13).
+    - Saved in a part and opened again, one could come back exact, since its edges had been moved onto its faces by then, and every name that the part had for its flat faces was lost. The file says `"exact": false` of it now, and it is made flat again, with the same faces.
+    - The hundredth of its size was held for round faces alone. A box with a corner 12 above its place came in as a body nobody drew. It is held for a flat face's edges and for the ends of every edge too.
+    - A tank's wall, 4 thick at a radius of 1000, is thinner than a flat stands off the round at 32 steps a turn. Its two sides went through each other where their steps did not match, which nothing looked for between a body and its cavity. Such a body is cut at 64 steps, or 128, and left out if it still crosses.
+    - A body whose file has one of its shells inside out is put right, as an exact one is.
+    - Making one can take seconds, so it can be stopped, and what the window made is not made again by a rebuild beside it.
+    - A line between two flats is an edge of the body, so a fillet that an older part has on one stays.
+35. **What second readers found of picks and profiles** (Task 12).
+    - An angle mate is changed for the way an axis points (Ruling 27) by a mark of its own, "ownAxes". The part format alone does not say it, since the same format was written both ways while this was built.
+    - The size of a part, as a script or the assistant is told it, and the middle of a face in the lists were taken from a B-spline's control points, which are outside it. They are of the surface itself now.
+    - A fitted edge ends within a tolerance of its corner, and a sketch's curves had to meet within a millionth, so from a size of about 20 on the outline of a cut face, projected into a sketch on it, was refused for a gap. A projected edge is drawn from corner to corner, and any profile's ends may be as far apart as a model of its size tells apart, a ten-millionth of it.
+    - A profile that touches its axis at two places sweeps an outside and a void that meet at points. They were one shell, which is no valid solid, so the next cut was refused. Each is a shell of its own.
+    - A spline is divided where it turns back, so a loop in it is found however small it is.
+36. **What second readers found of views and sections** (Tasks 9 and 10).
+    - Whether a face turns from the viewer beside a curve was asked at one place, 4 tolerances off. A spline whose side is flat for a stretch had no outline there. It is asked farther off, up to a ten-thousandth of the size, until the face leans one way.
+    - Outlines of one face can cross one another, as those of a stretched ring do, and past the crossing each may be a border or not. They are cut there. Nearly 200 of 360 such views had lost a part of their border.
+    - What is in front of a face by no more than the tolerance is one with it, which was held of the height. Of a wall that is all but edge on that is far too much room, and it hid what is behind it or not by chance. The height counts by how much the steeper of the two leans.
+    - Where two curves run together for a part of the way, `intersect` refuses them. Such a pair is followed by `closeStretches`, which stops now where two lie side by side a little farther apart than it was asked for: it halved them without end.
+    - A cut leg narrower than the spacing had no hatch line. Each part of a cut has one at least.
+    - A stretch was judged by one line of sight beside it. Near a corner, or where a border all but touches the curve, that place tells another thing than the rest. Two are asked, both faces beside the curve count, and where the places differ sixteen more are asked and the curve is divided between them. What cannot be told from beside is looked at straight, off the seams.
+    - **In the library:** `intersect` lost the crossings of a part of a thin ellipse with a spline or another ellipse, and said nothing: up to half of them where it is no thicker than some tolerances, as a circle is when seen all but edge on. The nearest place was sought on the whole ellipse, whose other side is as near, and was then outside the part. `EllipseCurve::closestBetween` seeks it on the part, for `intersect` and for the Boolean's `nearestOn`.
+    - A view of a shaft from its end took 20 s with 16 holes across it, since every rim lies on one circle there. Curves that are one all along are found out first: 1.7 s.
+    - Held against lines of sight at 21,000 views of random parts, some of them a hair off a standard one, and at the blends, shells and sweeps of the catalogues, no line is wrong.
