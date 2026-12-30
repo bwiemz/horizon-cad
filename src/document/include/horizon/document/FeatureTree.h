@@ -1454,6 +1454,15 @@ public:
     const std::string& note() const { return m_note; }
     void setNote(std::string note) { m_note = std::move(note); }
 
+    /// Where the body in flat faces is kept once it is made: each build asks for it, and of a large
+    /// body it takes as long as a cut in it does.
+    struct FlatFaces;
+    /// This feature's, for a copy of it made for a rebuild on a worker (shareFlatFaces()), so that
+    /// what one makes the other has.
+    const std::shared_ptr<FlatFaces>& flatFaces() const { return m_flat; }
+    /// Keeps it with @p others, a feature's of the same body.
+    void shareFlatFaces(std::shared_ptr<FlatFaces> others);
+
 private:
     /// Its faces named `<featureID>/face:<i>`, by their order in the solid.
     void nameFaces(topo::Solid& body) const;
@@ -1467,11 +1476,10 @@ private:
         std::unique_ptr<const topo::Solid> solid;
         std::string problem;
     };
-    /// That of a body that was not read exactly: made once, since each build asks for it, and of a
-    /// large body it takes as long as a cut in it does.
+    /// That of a body that was not read exactly, as kept in m_flat, or made and kept there, but
+    /// where the build this thread runs for is cancelled.
     std::shared_ptr<const FlatBody> flatBody() const;
-    mutable std::mutex m_flatLock;
-    mutable std::shared_ptr<const FlatBody> m_flat;
+    std::shared_ptr<FlatFaces> m_flat;
 
     std::shared_ptr<const topo::Solid> m_solid;
     std::string m_source;

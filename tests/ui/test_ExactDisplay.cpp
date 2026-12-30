@@ -190,11 +190,22 @@ void expectOnTheCylinder(const hz::geo::MeshData& mesh, double within) {
     }
 }
 
-/// An old part with a body that is not all that its file says, written into @p dir and kept as it
-/// was: with @p flat a box with one corner raised off its planes, which opened is in flat faces;
-/// else a box whose cavity is not in it, which no solid is, and which is shown from its facets.
-QString writeOldPart(const QTemporaryDir& dir, bool flat = false) {
-    auto body = flat ? hz::in_facets::flatBody() : hz::in_facets::body();
+/// Gives the window's drawing, as a part, a body that no exact form holds, which is shown from its
+/// facets.
+void importWithNoExactForm(MainWindow& w) {
+    Document& part = *w.activeDocument();
+    part.setType(hz::doc::DocumentType::Part);
+    part.undoStack().push(std::make_unique<hz::doc::AddFeatureCommand>(
+        part, hz::in_facets::importedInFacetsAlone(), nullptr));
+    trigger(w, "action_undo");  // the window builds after an undo, and a redo, of its own
+    trigger(w, "action_redo");
+    settle(w);
+}
+
+/// An old part, written into @p dir, with a body that is not all that its file says: a box with one
+/// corner raised off its planes, which opened is in flat faces.
+QString writeOldPart(const QTemporaryDir& dir) {
+    auto body = hz::in_facets::flatBody();
     if (!body) return {};
     Document old;
     old.setType(hz::doc::DocumentType::Part);
@@ -565,21 +576,15 @@ TEST(ExactDisplay, FeaturesAfterAnImportAreDrawnExactlyUntilOneIsFacets) {
 }
 
 // A part whose imports would give it a counterpart, but cannot, says why on the status line; the
-// note goes with its part. Here an old part whose body has a cavity that is not in it.
+// note goes with its part. Here one whose body has a cavity that is not in it, and no flat faces.
 // (Re-baselined for Task 10: the note is a kind and its detail; the tooltip is the detail, which
 // no longer begins with the kind's words.)
 TEST(ExactDisplay, WhyAPartIsShownFromFacetsIsOnTheStatusLine) {
-    QTemporaryDir dir;
-    ASSERT_TRUE(dir.isValid());
-    const QString oldPath = writeOldPart(dir);
-    ASSERT_FALSE(oldPath.isEmpty());
-
     MainWindow w;
     auto* note = w.findChild<QLabel*>(QStringLiteral("exactNote"));
     ASSERT_NE(note, nullptr);
     EXPECT_TRUE(note->isHidden()) << "a drawing has none";
-    ASSERT_TRUE(w.openPath(oldPath));
-    settle(w);
+    importWithNoExactForm(w);
     ASSERT_NE(w.activeDocument()->solid(), nullptr);
     const std::string why = w.activeDocument()->exactNote();
     ASSERT_EQ(w.activeDocument()->exactNoteKind(), hz::doc::ExactNoteKind::ShownFromFacets) << why;
@@ -590,6 +595,8 @@ TEST(ExactDisplay, WhyAPartIsShownFromFacetsIsOnTheStatusLine) {
     EXPECT_EQ(note->toolTip().toStdString(), why);
 
     // Another part, with its counterpart: no note.
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
     const QString step = dir.filePath(QStringLiteral("cylinder.step"));
     writeCylinder(step);
     importInto(w, step);
@@ -602,7 +609,7 @@ TEST(ExactDisplay, WhyAPartIsShownFromFacetsIsOnTheStatusLine) {
 TEST(ExactDisplay, AnImportInFlatFacesSaysSo) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
-    const QString oldPath = writeOldPart(dir, /*flat=*/true);
+    const QString oldPath = writeOldPart(dir);
     ASSERT_FALSE(oldPath.isEmpty());
 
     MainWindow w;
@@ -658,15 +665,10 @@ TEST(ExactDisplay, TheNoteIsTranslatable) {
     }
     EXPECT_TRUE(MainWindow::exactNoteText(ExactNoteKind::None).isEmpty());
 
-    QTemporaryDir dir;
-    ASSERT_TRUE(dir.isValid());
-    const QString oldPath = writeOldPart(dir);
-    ASSERT_FALSE(oldPath.isEmpty());
     MainWindow w;
     auto* note = w.findChild<QLabel*>(QStringLiteral("exactNote"));
     ASSERT_NE(note, nullptr);
-    ASSERT_TRUE(w.openPath(oldPath));
-    settle(w);
+    importWithNoExactForm(w);
     ASSERT_EQ(w.activeDocument()->exactNoteKind(), ExactNoteKind::ShownFromFacets);
     EXPECT_FALSE(note->isHidden());
     EXPECT_EQ(note->text(), MarkingCatalog::marked("Shown from facets"));

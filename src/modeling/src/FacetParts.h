@@ -84,7 +84,9 @@ bool flatOutline(const Face& face, double tolerance);
 /// facet, listed in @p outlined. A flat face, or one with no carrier, is one facet, its holes
 /// kept, or in triangles where its outline strays off its plane (offPlaneFacets, by the part's
 /// @p size). Its edges may lie up to @p off from its surface, where that is more than other systems
-/// leave. False, with @p error, where it has no boundary, or a curved one's outline meets itself.
+/// leave; where they lie in a plane from which the surface strays no farther than from them, the
+/// face is flat. False, with @p error, where it has no boundary, or a curved one's outline meets
+/// itself.
 bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const HalfEdge*)>& along,
                    double size, double maxAngle, double tolerance,
                    std::vector<SolidSewer::InputFace>& faces, std::vector<std::string>& outlined,

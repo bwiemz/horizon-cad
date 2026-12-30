@@ -1874,9 +1874,15 @@ std::unique_ptr<topo::Solid> DatumFeature::execute(std::unique_ptr<topo::Solid> 
 
 math::IdCounter<int> ImportedBodyFeature::s_nextID{1};
 
+struct ImportedBodyFeature::FlatFaces {
+    std::mutex lock;
+    std::shared_ptr<const FlatBody> made;
+};
+
 ImportedBodyFeature::ImportedBodyFeature(std::shared_ptr<const topo::Solid> solid,
                                          std::string source)
-    : m_solid(std::move(solid)),
+    : m_flat(std::make_shared<FlatFaces>()),
+      m_solid(std::move(solid)),
       m_source(std::move(source)),
       m_featureID("imported_" + std::to_string(s_nextID.next())) {}
 
@@ -1910,11 +1916,16 @@ bool ImportedBodyFeature::isInFlatFaces() const {
     return !isReadExactly() && m_solid && !m_solid->faces().empty() && flatBody()->solid != nullptr;
 }
 
+void ImportedBodyFeature::shareFlatFaces(std::shared_ptr<FlatFaces> others) {
+    if (others != nullptr) m_flat = std::move(others);
+}
+
 std::shared_ptr<const ImportedBodyFeature::FlatBody> ImportedBodyFeature::flatBody() const {
-    const std::lock_guard<std::mutex> lock(m_flatLock);
-    if (m_flat != nullptr && m_flat->featureID == m_featureID && m_flat->naming == naming()) {
-        return m_flat;
-    }
+    // Held while it is made: another build that wants it waits for it, which is sooner than its
+    // own.
+    const std::lock_guard<std::mutex> lock(m_flat->lock);
+    const std::shared_ptr<const FlatBody>& kept = m_flat->made;
+    if (kept != nullptr && kept->featureID == m_featureID && kept->naming == naming()) return kept;
     const auto body = model::Pattern::transformed(*m_solid, math::Mat4::identity());
     nameFaces(*body);
     model::exact::FlatForm flat =
@@ -1924,8 +1935,8 @@ std::shared_ptr<const ImportedBodyFeature::FlatBody> ImportedBodyFeature::flatBo
     made->naming = naming();
     made->solid = std::move(flat.solid);
     made->problem = std::move(flat.problem);
-    m_flat = std::move(made);
-    return m_flat;
+    if (!model::BooleanCancellation::requested()) m_flat->made = made;
+    return made;
 }
 
 std::unique_ptr<topo::Solid> ImportedBodyFeature::exactBody(std::string* reason) const {
@@ -3126,16 +3137,17 @@ bool FeatureTree::readFormerNames(std::size_t index, BuiltPart& part,
         kept.allRound = kept.allRound && part.exact();  // on facets it rounds the chords chosen
         FormerNames::Read now = names.read(kept, context);
         if (!kept.allRound || now.lost != nullptr) return now;
-        // Between facets there was a fold to round where there is none now.
+        // Between facets there was a fold to round where there is none now; an import in flat faces
+        // has them yet.
+        const std::vector<const topo::Edge*> edges = model::findEdges(part.bodies(), now.name);
+        const bool isFold = std::any_of(edges.begin(), edges.end(), [](const topo::Edge* edge) {
+            return !model::exact::isSmooth(*edge);
+        });
+        if (isFold) return now;
         if (now.name.find("/seam:") != std::string::npos) {
             return FormerNames::Read{{}, "it is a line on a face, and no edge"};
         }
-        const std::vector<const topo::Edge*> edges = model::findEdges(part.bodies(), now.name);
-        if (!edges.empty() && std::all_of(edges.begin(), edges.end(), [](const topo::Edge* edge) {
-                return model::exact::isSmooth(*edge);
-            })) {
-            return FormerNames::Read{{}, "its faces meet smoothly"};
-        }
+        if (!edges.empty()) return FormerNames::Read{{}, "its faces meet smoothly"};
         return now;
     };
     const std::string owner = ownerName(*this, index);

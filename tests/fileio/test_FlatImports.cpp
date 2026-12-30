@@ -4,9 +4,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <map>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <string>
 #include <utility>
@@ -20,17 +23,23 @@
 #include "horizon/fileio/AssemblyStepExport.h"
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StepFormat.h"
+#include "horizon/geometry/Frame.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/DrawingProjection.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
+#include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
+#include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
@@ -356,15 +365,206 @@ TEST(FlatImports, HowFarOffItsFaceAnEdgeMayStand) {
         << StepFormat::lastError();
 }
 
+// So may a corner off the plane of a flat face, or off the end of an edge's curve; further off it
+// has no say in where the body is.
+TEST(FlatImports, HowFarACornerMayStandOff) {
+    const auto read = [](const std::string& corner) {
+        return StepFormat::fromString(hz::in_facets::boxFileWith("(7.,11.,13.)", corner));
+    };
+    EXPECT_EQ(read("(7.,11.,13.18)").size(), 1u) << StepFormat::lastError();
+    for (const std::string corner : {"(7.,11.,13.2)", "(7.,11.,25.)", "(7.,11.,5.)"}) {
+        SCOPED_TRACE(corner);
+        EXPECT_TRUE(read(corner).empty());
+        EXPECT_NE(StepFormat::lastError().find(" (a hundredth of its size)"), std::string::npos)
+            << StepFormat::lastError();
+    }
+
+    // A cylinder whose top and its rim are 18 above the corner on it.
+    std::string text = hz::step_text::externalStyleCylinder();
+    const std::string top = "#8 = CARTESIAN_POINT('',(0.,0.,2.));";
+    ASSERT_NE(text.find(top), std::string::npos);
+    text.replace(text.find(top), top.size(), "#8 = CARTESIAN_POINT('',(0.,0.,20.));");
+    hz::io::StepReadOptions inMillimetres;
+    inMillimetres.unknownLengthUnit = hz::math::LengthUnit::Millimetre;
+    EXPECT_TRUE(StepFormat::fromString(text, nullptr, nullptr, inMillimetres).empty());
+    EXPECT_NE(StepFormat::lastError().find("nor in flat faces: an edge of it ends 18 from its"),
+              std::string::npos)
+        << StepFormat::lastError();
+}
+
+namespace {
+
+/// A closed tin of radius 1000 and height 3000, its wall 4 thick, @p turned between the seams of
+/// its wall's two faces, written as a STEP file with a bottom 6 off its edges.
+std::string tinsFile(double turned) {
+    const auto round = [](double radius, double from, double to, double at, const char* name) {
+        auto solid = hz::model::exact::makeCylinder(
+            hz::geo::Frame::fromAxis({0, 0, from}, {0, 0, 1}, {std::cos(at), std::sin(at), 0}),
+            radius, to - from);
+        hz::model::scopeToFeature(*solid, name);
+        hz::model::nameEdgesLogically(*solid);
+        return solid;
+    };
+    const auto made = hz::model::exact::combine(*round(1000, 0, 3000, 0, "out"),
+                                                *round(996, 4, 2996, turned, "in"),
+                                                hz::model::BooleanType::Subtract);
+    EXPECT_EQ(made.bodies.size(), 1u) << made.reason;
+    if (made.bodies.size() != 1) return {};
+    return hz::in_facets::withPlaneMoved(StepFormat::toString({made.bodies.front().get()}),
+                                         {0, 0, 1}, 6.0);
+}
+
+}  // namespace
+
+// Flat faces are cut as fine as the body needs: a thin wall's two sides, their seams apart, go
+// through each other where each is cut in 32. (They were, and a hole through it was made of two
+// bodies that shared what they enclosed.)
+TEST(FlatImports, AThinWallIsCutFineEnoughToHoldApart) {
+    for (const auto& [turned, sides] : {std::pair{0.0, 32}, {0.098, 64}}) {
+        SCOPED_TRACE(turned);
+        auto solids = StepFormat::fromString(tinsFile(turned));
+        ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
+        Document part;
+        part.setType(hz::doc::DocumentType::Part);
+        part.featureTree().addFeature(named(std::make_unique<ImportedBodyFeature>(
+            std::shared_ptr<const Solid>(std::move(solids.front())), "tin.step")));
+        const auto prism = [sides = sides](double radius) {
+            return 0.5 * radius * radius * prismOf(sides);
+        };
+        const double whole = prism(1000) * 3000 - prism(996) * 2992;
+        const Solid* exact = built(part);
+        ASSERT_NE(exact, nullptr);
+        EXPECT_NEAR(volumeOf(*exact), whole, 1e-9 * whole);
+        EXPECT_EQ(hz::topo::GeometryValidator::check(*exact, 1e-6).crossingFaces, 0);
+        auto window = PrimitiveFeature::makeBox(400, 200, 200);
+        window->setVector("basePoint", Vec3(800, -103, 1000));
+        window->setOperation(BodyOperation::Cut);
+        part.featureTree().addFeature(std::move(window));
+        exact = built(part);
+        ASSERT_NE(exact, nullptr);
+        // About 4 thick, and 200 square.
+        EXPECT_NEAR(volumeOf(*exact), whole - 200 * 200 * 4.0, 200 * 200 * 0.1);
+        EXPECT_EQ(hz::topo::GeometryValidator::check(*exact, 1e-6).crossingFaces, 0);
+    }
+}
+
+// A body whose file has a shell inside out, among others that are not, is as large as they are.
+TEST(FlatImports, AShellThatIsInsideOutIsTurned) {
+    const auto text = [] {
+        const auto box = hz::model::exact::makeBlock({0, 0, 0}, {10, 10, 10});
+        const auto other = hz::model::exact::makeBlock({50, 0, 0}, {58, 8, 8});
+        hz::topo::Solid both;
+        hz::model::Pattern::append(both, *box, hz::math::Mat4::identity());
+        hz::model::Pattern::append(both, *other, hz::math::Mat4::identity());
+        return hz::in_facets::withPlaneMoved(StepFormat::toString({&both}), {0, 0, 1}, 0.3);
+    }();
+    const auto volumesOf = [](const std::string& file) {
+        std::vector<double> volumes;
+        for (auto& solid : StepFormat::fromString(file)) {
+            ImportedBodyFeature body(std::shared_ptr<const Solid>(std::move(solid)), "two.step");
+            const auto exact = body.exactBody();
+            EXPECT_NE(exact, nullptr);
+            if (exact) volumes.push_back(volumeOf(*exact));
+        }
+        std::sort(volumes.begin(), volumes.end());
+        return volumes;
+    };
+    const std::vector<double> asTheyAre = volumesOf(text);
+    ASSERT_FALSE(asTheyAre.empty()) << StepFormat::lastError();
+    for (const std::size_t shell : {0u, 1u}) {
+        SCOPED_TRACE(shell);
+        const std::vector<double> turned = volumesOf(hz::in_facets::withShellTurned(text, shell));
+        ASSERT_EQ(turned.size(), asTheyAre.size()) << StepFormat::lastError();
+        for (std::size_t k = 0; k < turned.size(); ++k) EXPECT_NEAR(turned[k], asTheyAre[k], 1e-9);
+    }
+}
+
+// A fold between two flat faces of a round one is an edge as any: rounded, in a part that is saved
+// and opened, it stays so.
+TEST(FlatImports, AFoldOfOneIsRounded) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    part.featureTree().addFeature(named(hz::in_facets::importedPlate()));
+    const Solid* exact = built(part);
+    ASSERT_NE(exact, nullptr);
+    const double before = volumeOf(*exact);
+    std::vector<hz::topo::TopologyID> folds;
+    for (const auto& edge : exact->edges()) {
+        const Vec3 from = edge.halfEdge->origin->point, to = edge.halfEdge->next->origin->point;
+        const bool isInHole = std::hypot(from.x - 20, from.y - 15) < 5.1;
+        if (isInHole && std::abs(from.z - to.z) > 1.0) folds.push_back(edge.topoId);
+    }
+    ASSERT_GT(folds.size(), 5u);
+    part.featureTree().addFeature(
+        std::make_unique<hz::doc::FilletFeature>(std::vector<hz::topo::TopologyID>{folds[5]}, 0.3));
+    exact = built(part);
+    ASSERT_NE(exact, nullptr);
+    const double after = volumeOf(*exact);
+    EXPECT_GT(std::abs(after - before), 1e-6);
+
+    const std::string saved = hz::io::NativeFormat::documentToJson(part, false);
+    // And as the release before last kept it, whose folds were a facet's all the same.
+    nlohmann::json older = nlohmann::json::parse(saved);
+    older["version"] = 35;
+    for (const std::string& file : {saved, older.dump()}) {
+        SCOPED_TRACE(file == saved ? "now" : "format 35");
+        Document opened;
+        std::string error;
+        ImportReport report;
+        ASSERT_TRUE(hz::io::NativeFormat::documentFromJson(file, opened, &error, &report)) << error;
+        const Solid* again = built(opened);
+        ASSERT_NE(again, nullptr);
+        EXPECT_NEAR(volumeOf(*again), after, 1e-9 * after);
+        EXPECT_TRUE(opened.leftOut().empty()) << opened.leftOut().front();
+    }
+}
+
+// Opened, one is what it was even where its surfaces could be made exact by then: it is the body
+// that the part was made on, by the names it had.
+TEST(FlatImports, OneThatReadsExactlyLaterStaysInFlatFaces) {
+    Document part;
+    part.setType(hz::doc::DocumentType::Part);
+    part.featureTree().addFeature(named(hz::in_facets::importedPlate()));
+    const Solid* exact = built(part);
+    ASSERT_NE(exact, nullptr);
+    Document opened;
+    std::string error;
+    ImportReport report;
+    ASSERT_TRUE(hz::io::NativeFormat::documentFromJson(
+        hz::io::NativeFormat::documentToJson(part, false), opened, &error, &report))
+        << error;
+    const Solid* again = built(opened);
+    ASSERT_NE(again, nullptr);
+    EXPECT_EQ(again->faceCount(), exact->faceCount());
+    EXPECT_EQ(facesNamed(*again, "imported_1/face:"), facesNamed(*exact, "imported_1/face:"));
+    EXPECT_NEAR(volumeOf(*again), volumeOf(*exact), 1e-9);
+    EXPECT_EQ(opened.exactNoteKind(), ExactNoteKind::ImportedInFlatFaces);
+}
+
+// The build is stopped while the flat faces are made, and what is not finished is not kept.
+TEST(FlatImports, MakingOneIsStopped) {
+    const auto body = named(hz::in_facets::importedPlate());
+    ASSERT_NE(body, nullptr);
+    std::atomic<bool> stopped{true};
+    {
+        const hz::model::BooleanCancellation stop(&stopped);
+        std::string reason;
+        EXPECT_EQ(body->exactBody(&reason), nullptr);
+    }
+    EXPECT_NE(body->exactBody(), nullptr);
+    std::string text = hz::in_facets::platesFile();
+    EXPECT_TRUE(StepFormat::fromString(text, nullptr, &stopped).empty());
+}
+
 // What no flat faces bound where the file has them is left out, with both reasons: a side whose
-// surface is far off its edges, and one whose edges cross.
+// surface is far off its edges, and a corner that is far off them.
 TEST(FlatImports, WhatCannotBeFlatEitherIsLeftOutWithWhy) {
-    const std::string crossed = hz::in_facets::boxFileWith("(7.,11.,13.)", "(-3.,5.,13.)");
+    const std::string moved = hz::in_facets::boxFileWith("(7.,11.,13.)", "(-3.,5.,13.)");
     for (const auto& [text, why] :
          {std::pair{
               hz::in_facets::boxFileWithAStraySide(),
               std::string("; nor in flat faces: a round face of it cannot be cut where it is")},
-          std::pair{crossed, std::string("; nor in flat faces: face ")}}) {
+          std::pair{moved, std::string("; nor in flat faces: an edge of it ends ")}}) {
         SCOPED_TRACE(why);
         EXPECT_TRUE(StepFormat::fromString(text).empty());
         EXPECT_NE(StepFormat::lastError().find(why), std::string::npos) << StepFormat::lastError();

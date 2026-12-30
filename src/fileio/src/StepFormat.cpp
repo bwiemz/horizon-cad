@@ -41,6 +41,7 @@
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/FlatFaces.h"
@@ -5326,6 +5327,29 @@ ExactRead finishExact(topo::Solid& solid, const std::atomic<bool>* cancelled) {
     return read;
 }
 
+/// @p read built again by @p from with each of its shells turned round that has one of the faces
+/// @p names; null where it cannot be.
+std::unique_ptr<topo::Solid> turnedShells(SolidBuilder& from, const topo::Solid& read,
+                                          const std::vector<std::string>& names) {
+    std::vector<std::size_t> shells;
+    std::size_t at = 0;
+    for (const topo::Shell& shell : read.shells()) {
+        if (std::any_of(shell.faces.begin(), shell.faces.end(), [&names](const topo::Face* face) {
+                return std::find(names.begin(), names.end(), face->topoId.tag()) != names.end();
+            })) {
+            shells.push_back(at);
+        }
+        ++at;
+    }
+    if (shells.empty()) return nullptr;
+    std::string why;
+    try {
+        return from.turned(shells, why);
+    } catch (const std::exception&) {
+        return nullptr;
+    }
+}
+
 /// Why @p flat, the flat form of @p read, is not the part that its file means: a face whose loop
 /// bounds two regions (faceSense) was cut as the other one, and faces the other way. Empty where
 /// it is. A loop that uses a seam bounds one alone.
@@ -5538,18 +5562,20 @@ BuiltSolids buildSolids(const StepParser& parser, const std::vector<SolidGroup>&
                                         " mm, as the file gives its edges");
             }
         }
+        if (options.wasNotExact && notExact.empty()) notExact = "as it was saved";
         if (!notExact.empty()) {
             // As the file has it, untouched by an exact pass that failed part way (Ruling 10). What
             // the pass changed is not the file's, and may not even hold together (a seam inserted
             // on one band and the next refused, a ring left merged by a split that threw): the
             // solid is built again from the file, and the exact fields the builder reads with it
             // cleared.
+            std::optional<SolidBuilder> again;
             if (exactPassRan) {
                 std::string why;
                 try {
-                    SolidBuilder again(parser, static_cast<int>(index), cancelled, radians,
-                                       uncertainty / mm);
-                    solid = asTheFileHasIt(again, why);
+                    again.emplace(parser, static_cast<int>(index), cancelled, radians,
+                                  uncertainty / mm);
+                    solid = asTheFileHasIt(*again, why);
                 } catch (const std::exception& e) {
                     why = e.what();
                     solid = nullptr;
@@ -5571,7 +5597,25 @@ BuiltSolids buildSolids(const StepParser& parser, const std::vector<SolidGroup>&
             // its file means. An old part's body stays whatever it is.
             std::size_t flatFaces = 0;
             if (!options.keepWhenNotExact) {
+                const model::BooleanCancellation stop(cancelled);
                 model::exact::FlatForm flat = model::exact::flatForm(*solid, [](topo::Solid&) {});
+                if (!flat.insideOut.empty()) {
+                    // A shell written inside out is turned, as an exact one is above.
+                    SolidBuilder& from = again ? *again : builder;
+                    if (auto turned = turnedShells(from, *solid, flat.insideOut)) {
+                        if (mm != 1.0) {
+                            turned = model::Pattern::transformed(*turned, math::Mat4::scale(mm));
+                        }
+                        auto better = model::exact::flatForm(*turned, [](topo::Solid&) {});
+                        if (better.solid != nullptr) {
+                            solid = std::move(turned);
+                            flat = std::move(better);
+                        }
+                    }
+                }
+                if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
+                    return built;
+                }
                 if (flat.outlined > 0) {
                     flat.problem = "a round face of it cannot be cut where it is";
                 } else if (flat.solid != nullptr) {

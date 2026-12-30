@@ -61,7 +61,9 @@ std::string oldPartFile(const std::string& step, const std::string& source) {
         source));
     json root = json::parse(NativeFormat::documentToJson(part, false));
     for (json& feature : root.at("featureTree")) {
-        if (feature.value("type", "") == "imported") feature["step"] = step;
+        if (feature.value("type", "") != "imported") continue;
+        feature["step"] = step;
+        feature.erase("exact");  // which such a part does not say
     }
     // Of the format a part saved before stage 2 has, whatever this build writes: one of 31 or
     // older is migrated as it is read (Task 11), and an imported body has nothing to migrate.
@@ -144,9 +146,9 @@ const ImportedBodyFeature* opened(Document& part, const std::string& name,
 // laid the seams of both bands. The body is kept as the file has it, not as the failed pass left
 // it: its 4 edges, none a seam or a piece of a split rim, and it builds as on master, 12750 faces
 // enclosing 2799280.9, in moments (CI fix 2: what a platform's last bits may move is bounded, not
-// pinned). Unmoved it was kept so too, until a seam could be laid across where a B-spline surface
-// closes (below), and so was the corpus's Solid Edge body, until its rims read the wrong way round
-// were turned.
+// pinned), exactly those since stage 7, Task 13. Unmoved it was kept so too, until a seam could be
+// laid across where a B-spline surface closes (below), and so was the corpus's Solid Edge body,
+// until its rims read the wrong way round were turned.
 TEST(OldPartFile, ABodyKeptAsItWasIsTheFilesUntouchedByTheExactPass) {
     const std::string step = replaced(readText(oldPartDir() / "edm_ug_moon_buggy_asm.body15.step"),
                                       "#194 = CARTESIAN_POINT('',(-12.699999999999932,",
@@ -183,7 +185,14 @@ TEST(OldPartFile, ABodyKeptAsItWasIsTheFilesUntouchedByTheExactPass) {
         EXPECT_LE(part.solid()->faceCount(), kMostFaces);
         EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume, kVolume,
                     kVolumeWithin * kVolume);
-        EXPECT_EQ(part.exactSolid(), nullptr) << "no exact form holds it";
+        // Its flat faces are the part, exactly: as many, enclosing as much.
+        ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+        EXPECT_EQ(part.exactNoteKind(), hz::doc::ExactNoteKind::ImportedInFlatFaces);
+        EXPECT_EQ(part.exactNote(), imported->note());
+        EXPECT_EQ(part.exactSolid()->faceCount(), part.solid()->faceCount());
+        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.exactSolid()).volume,
+                    hz::model::MassPropertiesCalculator::compute(*part.solid()).volume,
+                    1e-9 * kVolume);
     }
 }
 

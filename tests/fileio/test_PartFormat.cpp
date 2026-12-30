@@ -1443,7 +1443,7 @@ std::shared_ptr<const hz::topo::Solid> savedAndOpened(std::unique_ptr<hz::topo::
 
 }  // namespace
 
-// A box whose corner stands 0.2 off its faces' planes, as a Creo part's did: no exact form holds
+// A box whose corner stands 0.15 off its faces' planes, as a Creo part's did: no exact form holds
 // it (a STEP import has it in flat faces), and a part that holds it as its imported body opens with
 // it kept as master kept it, carriers and no exact fields, and the report says so.
 TEST(PartFormat, AnOldImportedBodyThatCannotBeExactStillOpens) {
@@ -1451,7 +1451,7 @@ TEST(PartFormat, AnOldImportedBodyThatCannotBeExactStillOpens) {
     std::string text = hz::io::StepFormat::toString({box.get()});
     const std::string corner = "(7.,11.,13.)";
     ASSERT_NE(text.find(corner), std::string::npos);
-    text.replace(text.find(corner), corner.size(), "(7.,11.,13.2)");
+    text.replace(text.find(corner), corner.size(), "(7.,11.,13.15)");
     const auto flat = hz::io::StepFormat::fromString(text);
     ASSERT_EQ(flat.size(), 1u) << hz::io::StepFormat::lastError();
     EXPECT_FALSE(hz::topo::hasExactFaces(*flat[0])) << "as the file has it: the part makes them";

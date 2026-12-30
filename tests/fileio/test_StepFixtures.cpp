@@ -406,11 +406,12 @@ TEST(StepFixtures, ASurfaceModelsShellWithAFaceTurnedIsNoSolid) {
 TEST(StepFixtures, AFlatFaceOffItsPlaneComesInAsTriangles) {
     auto box = PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
     std::string text = StepFormat::toString({box.get()});
-    // The corner at (7, 11, 13) moved 0.2 up, off the planes of its faces.
+    // The corner at (7, 11, 13) moved 0.15 up, off the planes of its faces.
     const std::string corner = "(7.,11.,13.)";
     const auto at = text.find(corner);
     ASSERT_NE(at, std::string::npos);
-    text.replace(at, corner.size(), "(7.,11.,13.2)");
+    const std::string raised = "(7.,11.,13.15)";
+    text.replace(at, corner.size(), raised);
     hz::io::ImportReport report;
     ASSERT_EQ(StepFormat::fromString(text, &report).size(), 1u) << StepFormat::lastError();
     ASSERT_EQ(report.approximated.size(), 1u);
@@ -419,7 +420,7 @@ TEST(StepFixtures, AFlatFaceOffItsPlaneComesInAsTriangles) {
         << said;
     EXPECT_NE(said.find("beyond the limit"), std::string::npos) << said;
 
-    text.replace(text.find("(7.,11.,13.2)"), corner.size() + 1, "(-3.,5.,13.)");
+    text.replace(text.find(raised), raised.size(), "(-3.,5.,13.)");
     EXPECT_TRUE(StepFormat::fromString(text).empty());
     EXPECT_NE(StepFormat::lastError().find("; nor in flat faces: "), std::string::npos)
         << StepFormat::lastError();

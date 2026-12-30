@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <iomanip>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -14,12 +16,15 @@
 #include "horizon/geometry/Triangulate2D.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/Line2D.h"
+#include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/BoundingBox.h"
+#include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/HoleCallout.h"
@@ -27,6 +32,7 @@
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
+#include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
@@ -194,9 +200,16 @@ private:
             }
         }
         if (!problem.empty()) return {};
+        std::vector<Vec2> at = outer;
+        for (const std::vector<Vec2>& hole : holes) at.insert(at.end(), hole.begin(), hole.end());
+        std::vector<double> off;
+        off.reserve(corners_.size());
+        for (const topo::HalfEdge* he : corners_) {
+            off.push_back((he->origin->point - plane.origin).dot(plane.z));
+        }
         std::vector<std::array<std::size_t, 3>> triangles;
         triangles.reserve(cut.triangles.size());
-        for (const auto& triangle : cut.triangles) {
+        for (const auto& triangle : nearestToThePlane(cut.triangles, at, off)) {
             const auto first = static_cast<std::size_t>(
                 std::min_element(triangle.begin(), triangle.end()) - triangle.begin());
             triangles.push_back(
@@ -205,6 +218,70 @@ private:
         std::sort(triangles.begin(), triangles.end());
         if (triangles.empty()) problem = "it has no width";
         return triangles;
+    }
+
+    /// @p triangles, which cover a region with corners @p at, turned about the lines between two of
+    /// them until they enclose as little as they can with the plane that the corners are @p off: a
+    /// corner that is off where the others are gets the least of the triangles, not half the face.
+    static std::vector<std::array<std::size_t, 3>> nearestToThePlane(
+        const std::vector<std::array<std::uint32_t, 3>>& triangles, const std::vector<Vec2>& at,
+        const std::vector<double>& off) {
+        const auto turn = [&at](std::size_t a, std::size_t b, std::size_t c) {
+            return (at[b] - at[a]).cross(at[c] - at[a]);
+        };
+        const auto under = [&](std::size_t a, std::size_t b, std::size_t c) {
+            return turn(a, b, c) * std::abs(off[a] + off[b] + off[c]);
+        };
+        std::vector<std::array<std::size_t, 3>> out;
+        out.reserve(triangles.size());
+        for (const auto& [a, b, c] : triangles) out.push_back({a, b, c});
+        const auto key = [](std::size_t a, std::size_t b) {
+            return (static_cast<std::uint64_t>(a) << 32U) | static_cast<std::uint64_t>(b);
+        };
+        std::unordered_map<std::uint64_t, std::size_t> on;  // the triangle left of a line
+        double all = 0.0;
+        for (std::size_t t = 0; t < out.size(); ++t) {
+            for (std::size_t k = 0; k < 3; ++k) on[key(out[t][k], out[t][(k + 1) % 3])] = t;
+            all += under(out[t][0], out[t][1], out[t][2]);
+        }
+        const double least = 1e-9 * all;
+        // Each turn takes from what they enclose; a few times round is as good as settled.
+        constexpr int kTimes = 16;
+        for (int time = 0, turned = 1; time < kTimes && turned > 0; ++time) {
+            turned = 0;
+            for (std::size_t t = 0; t < out.size(); ++t) {
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const std::size_t a = out[t][k], b = out[t][(k + 1) % 3];
+                    const std::size_t c = out[t][(k + 2) % 3];
+                    const auto beside = on.find(key(b, a));
+                    if (beside == on.end() || on.at(key(a, b)) != t) continue;
+                    const std::size_t s = beside->second;
+                    std::size_t d = c;
+                    for (const std::size_t corner : out[s]) {
+                        if (corner != a && corner != b) d = corner;
+                    }
+                    // The other line across the two is inside them.
+                    const double wide = 1e-9 * (at[b] - at[a]).dot(at[b] - at[a]);
+                    if (d == c || turn(c, a, d) <= wide || turn(d, b, c) <= wide) continue;
+                    if (under(c, a, d) + under(d, b, c) >=
+                        under(a, b, c) + under(b, a, d) - least) {
+                        continue;
+                    }
+                    on.erase(key(a, b));
+                    on.erase(key(b, a));
+                    out[t] = {c, a, d};
+                    out[s] = {d, b, c};
+                    for (const std::size_t one : {t, s}) {
+                        for (std::size_t j = 0; j < 3; ++j) {
+                            on[key(out[one][j], out[one][(j + 1) % 3])] = one;
+                        }
+                    }
+                    ++turned;
+                    break;
+                }
+            }
+        }
+        return out;
     }
 
     /// Which of the two lines across a face of four corners is inside it, and the shorter where
@@ -271,6 +348,10 @@ std::unique_ptr<topo::Solid> flattenedCopy(const topo::Solid& facets, std::strin
     }
     Divider divider(*copy);
     for (topo::Face* face : faces) {
+        if (BooleanCancellation::requested()) {
+            problem = "cancelled";
+            return nullptr;
+        }
         const std::vector<topo::HalfEdge*> ring = ringOf(face->outerLoop);
         const auto name = [&] { return "face " + logicalFace(face->topoId.tag()) + ": "; };
         if (ring.size() < 2) {
@@ -371,37 +452,155 @@ void keepRounds(topo::Solid& made, const std::vector<const topo::Solid*>& from) 
 
 namespace {
 
-/// How far off its face's surface, of a solid's size, an edge may lie and its solid still come in
-/// in flat faces: ten times what an exact one may (topo::ToleranceGrowth), and four times as far as
-/// the flats of a round solid stand off it. Past it the file's faces and its edges describe two
-/// things.
+/// How far, of a solid's size, an edge may lie off its face's surface, or a corner off its edge's
+/// curve, and the solid still come in in flat faces: ten times what an exact one may
+/// (topo::ToleranceGrowth), and four times as far as the flats of a round solid stand off it. Past
+/// it the file's faces, its edges and its corners describe two things.
 constexpr double kOffInFlatFaces = 1e-2;
+
+/// How finely round faces are cut, in steps a turn: as every import's, and more finely where walls
+/// thinner than their flats stand off them go through one another.
+constexpr std::array<int, 3> kStepsATurn{32, 64, 128};
+
+std::string threeFigures(double x) {
+    std::ostringstream out;
+    out << std::setprecision(3) << x;
+    return out.str();
+}
+
+/// What of @p read is farther from what it belongs to than kOffInFlatFaces lets it be: the ends of
+/// an edge's curve from its corners, or an edge from the plane of a flat face. Empty where nothing
+/// is. (Round faces are model::facetCurved's to hold to it.)
+std::string whatIsFarOff(const topo::Solid& read) {
+    constexpr int kAlong = 8;
+    math::BoundingBox box;
+    std::unordered_map<const topo::Edge*, std::vector<Vec3>> along;
+    double ends = 0.0;
+    for (const topo::Edge& edge : read.edges()) {
+        if (!edge.alive || edge.halfEdge == nullptr || edge.halfEdge->twin == nullptr) continue;
+        const Vec3& from = edge.halfEdge->origin->point;
+        const Vec3& to = edge.halfEdge->twin->origin->point;
+        std::vector<Vec3>& points = along[&edge];
+        points = {from, to};
+        if (edge.curve != nullptr) {
+            const geo::NurbsCurve& curve = *edge.curve;
+            const Vec3 first = curve.evaluate(curve.tMin());
+            const Vec3 last = curve.evaluate(curve.tMax());
+            const double asItRuns = std::max(first.distanceTo(from), last.distanceTo(to));
+            const double turned = std::max(first.distanceTo(to), last.distanceTo(from));
+            ends = std::max(ends, std::min(asItRuns, turned));
+            points = {first, last};
+            for (int k = 1; k < kAlong && curve.degree() > 1; ++k) {
+                points.push_back(
+                    curve.evaluate(curve.tMin() + (curve.tMax() - curve.tMin()) * k / kAlong));
+            }
+        }
+        for (const Vec3& point : points) box.expand(point);
+    }
+    const double limit = box.isValid() ? kOffInFlatFaces * box.diagonal() : 0.0;
+    const auto beyond = [limit] {
+        return ", beyond the limit of " + threeFigures(limit) + " (a hundredth of its size)";
+    };
+    if (ends > limit)
+        return "an edge of it ends " + threeFigures(ends) + " from its corner" + beyond();
+    for (const topo::Face& face : read.faces()) {
+        Vec3 origin(0, 0, 0);
+        Vec3 normal(0, 0, 0);
+        if (!face.alive || face.surface == nullptr ||
+            !topo::GeometryValidator::facePlane(face, origin, normal)) {
+            continue;
+        }
+        double off = 0.0;
+        std::vector<const topo::Wire*> wires{face.outerLoop};
+        wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
+        for (const topo::Wire* wire : wires) {
+            for (const topo::HalfEdge* he : ringOf(wire)) {
+                off = std::max(off, std::abs((he->origin->point - origin).dot(normal)));
+                for (const Vec3& point : along[he->edge]) {
+                    off = std::max(off, std::abs((point - origin).dot(normal)));
+                }
+            }
+        }
+        if (off > limit) {
+            return "face " + face.topoId.tag() + ": its edges are " + threeFigures(off) +
+                   " off its plane" + beyond();
+        }
+    }
+    return {};
+}
+
+/// Whether @p issue is of outlines that cross, as those of two rims do that are nearer to each
+/// other than their flats stand off them.
+bool isOfACrossing(const topo::ExactIssue& issue) {
+    return issue.kind == topo::ExactIssueKind::LoopSelfIntersects ||
+           issue.kind == topo::ExactIssueKind::LoopsCross ||
+           issue.kind == topo::ExactIssueKind::HoleOutsideOuterLoop ||
+           issue.kind == topo::ExactIssueKind::HoleInsideHole;
+}
+
+std::string whereIn(const topo::Face* face) {
+    return face != nullptr ? "face " + face->topoId.tag() + ": " : std::string();
+}
+
+/// @p read in flat faces at @p steps a turn. @p crossing says that what is wrong with them is that
+/// two of them cross.
+FlatForm flatFormAt(const topo::Solid& read, int steps,
+                    const std::function<void(topo::Solid&)>& nameEdges, bool& crossing) {
+    crossing = false;
+    FlatForm made;
+    const FacetedSolid facets = facetCurved(read, math::kTwoPi / steps, kOffInFlatFaces);
+    made.outlined = facets.outlined.size();
+    if (facets.solid == nullptr) {
+        made.problem = facets.error;
+        return made;
+    }
+    made.turned = topo::signedVolume(*facets.solid) < 0.0;
+    nameEdges(*facets.solid);
+    std::unique_ptr<topo::Solid> flat = flatFaced(*facets.solid, &made.problem);
+    if (flat == nullptr) return made;
+    const math::ModelTolerance tolerance = topo::exactTolerance(*flat);
+    const auto issues = checkExact(*flat, tolerance, BooleanCancellation::flag());
+    if (!issues.empty()) {
+        made.problem = whereIn(issues.front().face) + issues.front().detail;
+        crossing = std::any_of(issues.begin(), issues.end(), isOfACrossing);
+        for (const topo::ExactIssue& issue : issues) {
+            if (issue.kind != topo::ExactIssueKind::InsideOut || issue.face == nullptr) continue;
+            made.insideOut.push_back(logicalFace(issue.face->topoId.tag()));
+        }
+        return made;
+    }
+    const std::vector<const topo::Face*> through = topo::GeometryValidator::crossingFaces(
+        *flat, std::max(topo::GeometryValidator::kDefaultTol, tolerance.linear),
+        topo::GeometryValidator::Between::VoidsToo);
+    if (!through.empty()) {
+        made.problem = whereIn(through.front()) + "another face of it goes through it";
+        crossing = true;
+        return made;
+    }
+    made.solid = std::move(flat);
+    return made;
+}
 
 }  // namespace
 
 FlatForm flatForm(const topo::Solid& read, const std::function<void(topo::Solid&)>& nameEdges) {
     FlatForm made;
     try {
-        const FacetedSolid facets = facetCurved(read, math::kTwoPi / 32.0, kOffInFlatFaces);
-        made.outlined = facets.outlined.size();
-        if (facets.solid == nullptr) {
-            made.problem = facets.error;
-            return made;
+        made.problem = whatIsFarOff(read);
+        if (!made.problem.empty()) return made;
+        for (const int steps : kStepsATurn) {
+            bool crossing = false;
+            FlatForm finer = flatFormAt(read, steps, nameEdges, crossing);
+            if (BooleanCancellation::requested()) {
+                made.problem = "cancelled";
+                return made;
+            }
+            // What is wrong with the coarsest is said where none is right.
+            if (steps == kStepsATurn.front() || finer.solid != nullptr) made = std::move(finer);
+            if (!crossing) break;
         }
-        made.turned = topo::signedVolume(*facets.solid) < 0.0;
-        nameEdges(*facets.solid);
-        std::unique_ptr<topo::Solid> flat = flatFaced(*facets.solid, &made.problem);
-        if (flat == nullptr) return made;
-        const auto issues = checkExact(*flat, topo::exactTolerance(*flat));
-        if (!issues.empty()) {
-            const topo::ExactIssue& first = issues.front();
-            made.problem =
-                (first.face != nullptr ? "face " + first.face->topoId.tag() + ": " : "") +
-                first.detail;
-            return made;
-        }
-        made.solid = std::move(flat);
     } catch (const std::exception& e) {
+        made.solid = nullptr;
         made.problem = e.what();
     }
     return made;

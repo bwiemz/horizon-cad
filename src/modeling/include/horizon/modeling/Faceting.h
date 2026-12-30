@@ -56,6 +56,9 @@ struct FacetedSolid {
 /// An edge lies on the surfaces of its faces to within what other systems leave (about 5e-5 of a
 /// surface's size), or to within @p offOfSize of the size of @p exact where that is more: a round
 /// face with one further off is its outline.
+///
+/// It stops between faces, with the error "cancelled", once what the thread runs for has been
+/// (model::BooleanCancellation).
 FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle = math::kTwoPi / 32.0,
                          double offOfSize = 0.0);
 

@@ -15,6 +15,7 @@
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/surfaces/Surface.h"
+#include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
@@ -38,6 +39,7 @@
 namespace {
 
 using hz::boolean_cases::SolidPtr;
+using hz::math::kPi;
 using hz::math::Vec2;
 using hz::math::Vec3;
 using hz::model::FacetResolution;
@@ -224,6 +226,25 @@ TEST(FlatFacesTest, AFacetWithAHoleThatIsNotFlatIsDividedRoundIt) {
     }
     EXPECT_EQ(triangles, 8);
     EXPECT_NEAR(covered, 96.0, 1e-9) << "all of it but the hole, and none of it twice";
+}
+
+// A corner that is off where the others are takes no more of the face with it than it must: of a
+// disc's rim, the one triangle with the corners beside it.
+TEST(FlatFacesTest, OneCornerThatIsOffTakesLittleOfItsFace) {
+    std::vector<Vec2> rim;
+    for (int k = 0; k < 64; ++k) {
+        rim.emplace_back(10 * std::cos(kPi * k / 32), 10 * std::sin(kPi * k / 32));
+    }
+    const auto facets = plate(rim);
+    ASSERT_NE(facets, nullptr);
+    const double before = hz::topo::signedVolume(*facets);
+    cornerAt(*facets, {10, 0, 10}).point.z = 10.2;
+    std::string problem;
+    const auto flat = flatFaced(*facets, &problem);
+    ASSERT_NE(flat, nullptr) << problem;
+    expectFlat(*flat);
+    const double ear = 0.5 * (rim[1] - rim[0]).cross(rim[63] - rim[0]);
+    EXPECT_NEAR(hz::topo::signedVolume(*flat), before + 0.2 / 3 * std::abs(ear), 1e-9);
 }
 
 // One whose outline crosses itself as the plane nearest it shows it bounds nothing that could be

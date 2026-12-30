@@ -486,11 +486,11 @@ fs::path written(const fs::path& dir, const std::string& name, const std::string
 }
 
 /// The corner stepWithACornerOff raises, as it writes it.
-const std::string kCornerOff = "(7.,11.,13.2)";
+const std::string kCornerOff = "(7.,11.,16.)";
 
-/// A 7 x 11 x 13 box written to STEP with its corner at (7, 11, 13) raised 0.2, off the planes
-/// of its faces: a solid the read cannot make exact (it says "beyond the limit"). With
-/// @p alsoGood, a 2 x 3 x 5 box beside it, written after it, which it can.
+/// A 7 x 11 x 13 box written to STEP with its corner at (7, 11, 13) raised 3, off the planes
+/// of its faces: a solid the read cannot make exact (it says "beyond the limit"), nor, by so much,
+/// in flat faces. With @p alsoGood, a 2 x 3 x 5 box beside it, written after it, which it can.
 std::string stepWithACornerOff(bool alsoGood) {
     const auto off = hz::model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
     const auto good = hz::model::PrimitiveFactory::makeBox(2.0, 3.0, 5.0);
@@ -535,6 +535,7 @@ TEST(StepCorpusSummary, ASolidLeftOutForItsExactFormIsNamedWithWhy) {
     EXPECT_EQ(out.solid, "solid 1");
     EXPECT_FALSE(out.exact);
     EXPECT_TRUE(says(out.exactProblem, "beyond the limit")) << out.exactProblem;
+    EXPECT_TRUE(says(out.exactProblem, "; nor in flat faces: ")) << out.exactProblem;
     // Kept as a part and read back, measured as the part is, and its faceted copy.
     ASSERT_TRUE(s.reopenedVolume.has_value()) << s.reopenError;
     EXPECT_NEAR(s.reopenedVolume.value_or(0.0), 30.0, 1e-9);

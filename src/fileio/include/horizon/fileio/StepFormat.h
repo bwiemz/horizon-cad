@@ -34,6 +34,10 @@ struct StepReadOptions {
     /// <i>: not exact (<why>); kept as it was". A STEP import never sets it: what cannot be made of
     /// flat faces either is left out with why, and what can is said among what was approximated.
     bool keepWhenNotExact = false;
+    /// With keepWhenNotExact: the body had no exact form when it was saved, and is given none now,
+    /// though what is left in the text might be made exact. A flat face with an edge off it is
+    /// written on the plane of its corners, and would be another body, its faces named otherwise.
+    bool wasNotExact = false;
 };
 
 /// What a write as designed could not do: the curved faces kept in

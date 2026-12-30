@@ -44,14 +44,23 @@ struct FlatForm {
     std::size_t outlined = 0;
     /// Whether what was read faces into itself, by the way its loops go round, and was turned.
     bool turned = false;
+    /// Where the problem is that shells of it face the wrong way, a face as read of each.
+    std::vector<std::string> insideOut;
 };
 
 /// @p read in flat faces: a solid as a file described it, on B-spline carriers
 /// (topo::Face::surface, topo::Edge::curve), for which no exact form could be made. Each of its
 /// round faces is cut at 32 steps a turn (model::facetCurved), `<face>/facet:<k>`, @p nameEdges
 /// names the edges, and the facets are made exact as flatFaced() does it. An edge that is off its
-/// face's surface by up to a hundredth of the solid's size bounds the flats as it is. What comes of
-/// it holds together and faces out (model::checkExact), or there is none. Never throws.
+/// face's surface, or whose curve ends off its corner, by up to a hundredth of the solid's size
+/// bounds the flats as it is; there is no form of one farther off.
+///
+/// What comes of it holds together, faces out (model::checkExact) and does not go through itself,
+/// or there is none. Where two of its faces do, as those either side of a wall thinner than the
+/// flats stand off it, it is cut at 64 steps a turn, or at 128.
+///
+/// It stops, with the problem "cancelled", once what the thread runs for has been
+/// (model::BooleanCancellation). Never throws.
 FlatForm flatForm(const topo::Solid& read, const std::function<void(topo::Solid&)>& nameEdges);
 
 }  // namespace hz::model::exact

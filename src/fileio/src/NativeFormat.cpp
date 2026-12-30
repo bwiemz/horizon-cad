@@ -1040,12 +1040,14 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
             // feature of the same ID, which a damaged file may hold, is written as ever).
             if (shared != nullptr && imported->solid() &&
                 shared
-                    ->emplace(imported->featureID(),
-                              SharedImport{imported->solid(), imported->note()})
+                    ->emplace(
+                        imported->featureID(),
+                        SharedImport{imported->solid(), imported->note(), imported->flatFaces()})
                     .second) {
                 fObj["shared"] = true;
             } else if (imported->solid()) {
                 fObj["step"] = StepFormat::toString({imported->solid().get()});
+                if (!imported->isReadExactly()) fObj["exact"] = false;
             }
         } else if (const auto* datum = dynamic_cast<const doc::DatumFeature*>(feat)) {
             fObj["type"] = "datum";
@@ -2049,6 +2051,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                         }
                         auto feat = std::make_unique<doc::ImportedBodyFeature>(body->solid, source);
                         feat->setNote(body->note);
+                        feat->shareFlatFaces(body->flat);
                         feat->restoreFeatureID(persistedId);
                         addLoaded(std::move(feat));
                         continue;
@@ -2061,6 +2064,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                     StepReadOptions embedded;
                     embedded.unknownLengthUnit = math::LengthUnit::Millimetre;
                     embedded.keepWhenNotExact = true;
+                    embedded.wasNotExact = !fObj.value("exact", true);
                     ImportReport bodyReport;
                     auto solids = StepFormat::fromString(fObj.at("step").get<std::string>(),
                                                          &bodyReport, nullptr, embedded);

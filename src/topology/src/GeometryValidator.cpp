@@ -12,6 +12,7 @@
 #include <set>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -606,7 +607,20 @@ private:
 /// whose end lies on the plane touches it too. The faces and edges near each
 /// edge are found by their boxes, all in one index, so the cost grows with
 /// the edges and what is near each, not with their product.
-int countCrossings(const Solid& solid, double tol, std::set<const Face*>* faces = nullptr) {
+///
+/// Faces and edges of two shells are held against each other only where
+/// @p voidsToo, and one of the two faces in.
+int countCrossings(const Solid& solid, double tol, std::set<const Face*>* faces = nullptr,
+                   bool voidsToo = false) {
+    std::unordered_set<const Shell*> voids;
+    if (voidsToo) {
+        for (const Shell& shell : solid.shells()) {
+            if (signedVolume(shell) < 0.0) voids.insert(&shell);
+        }
+    }
+    const auto areHeld = [&voids](const Shell* one, const Shell* other) {
+        return one == other || voids.count(one) != 0 || voids.count(other) != 0;
+    };
     FlatFaces flats;
     flats.faces.reserve(solid.faceCount());
     for (const auto& face : solid.faces()) {
@@ -696,7 +710,8 @@ int countCrossings(const Solid& solid, double tol, std::set<const Face*>* faces 
                 const uint32_t j = k - faceCount;
                 if (j <= i) return;  // each pair once
                 const Segment& o = segments[j];
-                if (o.shell != s.shell || o.a == s.a || o.a == s.b || o.b == s.a || o.b == s.b) {
+                if (!areHeld(o.shell, s.shell) || o.a == s.a || o.a == s.b || o.b == s.a ||
+                    o.b == s.b) {
                     return;
                 }
                 if (segmentsMeetInside(a, b, o.a->point, o.b->point, tol) && cross(s, o)) {
@@ -705,7 +720,7 @@ int countCrossings(const Solid& solid, double tol, std::set<const Face*>* faces 
                 return;
             }
             const FlatFace& f = flats.faces[k];
-            if (f.shell != s.shell) return;
+            if (!areHeld(f.shell, s.shell)) return;
             const auto first = flats.vertices.begin() + static_cast<std::ptrdiff_t>(f.firstVertex);
             const auto last = flats.vertices.begin() + static_cast<std::ptrdiff_t>(f.lastVertex);
             if (std::binary_search(first, last, s.a, less) ||
@@ -1217,9 +1232,10 @@ std::vector<const Face*> GeometryValidator::selfCrossingFaces(const Solid& solid
     return out;
 }
 
-std::vector<const Face*> GeometryValidator::crossingFaces(const Solid& solid, double tol) {
+std::vector<const Face*> GeometryValidator::crossingFaces(const Solid& solid, double tol,
+                                                          Between between) {
     std::set<const Face*> found;
-    if (countCrossings(solid, tol, &found) == 0) return {};
+    if (countCrossings(solid, tol, &found, between == Between::VoidsToo) == 0) return {};
     std::vector<const Face*> out;
     for (const auto& face : solid.faces()) {
         if (found.count(&face) != 0) out.push_back(&face);

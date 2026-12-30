@@ -109,10 +109,15 @@ public:
     /// Convenience: `check(solid, tol, Scope::FailingOnly).ok()`.
     static bool isGeometricallyValid(const Solid& solid, double tol = kDefaultTol);
 
+    /// Which faces crossingFaces() looks for a crossing between: those of one shell, or also those
+    /// of a shell that faces in (a void's) and of any other. Two that face out are two bodies.
+    enum class Between { OneShell, VoidsToo };
+
     /// The faces that Issues::crossingFaces is about, each once, in the
     /// solid's order: those an edge passes through, and those the edges that
     /// pass through a face, or meet another inside both, are of.
-    static std::vector<const Face*> crossingFaces(const Solid& solid, double tol = kDefaultTol);
+    static std::vector<const Face*> crossingFaces(const Solid& solid, double tol = kDefaultTol,
+                                                  Between between = Between::OneShell);
 
     /// The faces that Issues::selfIntersectingLoops counts, in the solid's order.
     static std::vector<const Face*> selfCrossingFaces(const Solid& solid, double tol = kDefaultTol);
