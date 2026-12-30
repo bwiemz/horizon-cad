@@ -278,11 +278,9 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
     // A mesh from a part's model is as new as its last build, of that
     // document (the file read again is another, built as often maybe); one
     // from the file (its cache, or a model built from it apart) as the file.
-    // A part built with its exact counterpart (one a tab shows) is drawn with
-    // the counterpart's mesh, made by that build.
     const auto modelMesh = [this, &key](const Document& part) {
         return sharedMesh(key + "#model/" + std::to_string(part.serial()), part.builds(),
-                          [&part] { return part.exactOrFacetedMesh(); });
+                          [&part] { return part.mesh(); });
     };
     std::error_code timeError;
     const auto fileTime = fs::last_write_time(fullPath, timeError);
@@ -344,7 +342,7 @@ bool DocumentManager::resolveComponent(ComponentInstance& instance, ComponentSta
                 // Said in its assembly's report (componentsLeftOut): the component is drawn as
                 // this read and build made it.
                 m_partsLeftOut[key] = temp.leftOut();
-                if (temp.solid()) return temp.exactOrFacetedMesh();
+                if (temp.solid()) return temp.mesh();
             }
         }
         return nullptr;

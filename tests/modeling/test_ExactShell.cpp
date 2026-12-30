@@ -21,7 +21,7 @@
 #include "ExactShellCases.h"
 #include "ExactShellOracle.h"
 #include "horizon/math/Mat4.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactReface.h"
 #include "horizon/modeling/Pattern.h"

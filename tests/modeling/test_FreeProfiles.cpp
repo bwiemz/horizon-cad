@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <map>
 #include <memory>
 #include <set>
@@ -23,13 +22,12 @@
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftSpline.h"
 #include "horizon/modeling/ExactBlend.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactLoft.h"
 #include "horizon/modeling/ExactReface.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/ExactSweep.h"
-#include "horizon/modeling/Extrude.h"
-#include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/ProfileValidator.h"
-#include "horizon/modeling/Revolve.h"
 
 using namespace hz::swept_cases;
 using hz::boolean_cases::measure;
@@ -37,9 +35,7 @@ using hz::draft::DraftEllipse;
 using hz::draft::DraftLine;
 using hz::draft::DraftSpline;
 using hz::draft::SketchPlane;
-using hz::model::Extrude;
 using hz::model::ProfileValidator;
-using hz::model::Revolve;
 using hz::model::exact::Between;
 using hz::model::exact::BooleanOutcome;
 using hz::model::exact::BooleanResult;
@@ -127,7 +123,7 @@ SolidPtr extruded(const Entities& profile, double by, const SketchPlane& on = {}
                   Vec3 way = {0, 0, 0}) {
     std::string why;
     if (!(way.length() > 0.0)) way = on.normal();
-    SolidPtr made = Extrude::exact(profile, on, way, by, "x", &why);
+    SolidPtr made = hz::model::exact::extrude(profile, on, way, by, "x", &why);
     EXPECT_TRUE(made) << why;
     return made;
 }
@@ -135,7 +131,7 @@ SolidPtr extruded(const Entities& profile, double by, const SketchPlane& on = {}
 SolidPtr turned(const Entities& profile, double by = 2.0 * kPi, Vec3 axis = {0, 1, 0},
                 Vec3 at = {0, 0, 0}) {
     std::string why;
-    SolidPtr made = Revolve::exact(profile, {}, at, axis, by, "r", &why);
+    SolidPtr made = hz::model::exact::revolve(profile, {}, at, axis, by, "r", &why);
     EXPECT_TRUE(made) << why;
     return made;
 }
@@ -234,36 +230,6 @@ TEST(FreeProfiles, OnesWithHolesAreExtruded) {
     Entities ring = ellipse({0, 0}, 20, 10);
     add(ring, std::make_shared<DraftEllipse>(Vec2(1, 0), 15, 6, 0.1));
     expectSolid(extruded(ring, 3), kPi * (200 - 90) * 3, 4);
-}
-
-// A part from before the exact kernel is built of facets, by the names of its time.
-TEST(FreeProfiles, FacetsLieOnWhatIsMade) {
-    using hz::model::NamingScheme;
-    const double area = std::abs(0.5 * twiceSwept(kBean, true));
-    for (const NamingScheme naming :
-         {NamingScheme::Positional, NamingScheme::FromGeometry, NamingScheme::Stable}) {
-        SCOPED_TRACE(static_cast<int>(naming));
-        const auto expectIn = [](const SolidPtr& solid, const std::string& why, double volume) {
-            ASSERT_TRUE(solid) << why;
-            EXPECT_TRUE(solid->isValid()) << solid->validationReport();
-            const auto found = hz::model::MassPropertiesCalculator::compute(*solid);
-            ASSERT_TRUE(found.valid) << found.problem;
-            EXPECT_NEAR(found.volume, volume, 0.01 * volume);
-        };
-        std::string why;
-        const Vec3 up(0, 0, 1);
-        expectIn(
-            Extrude::execute(ellipse({3, 4}, 12, 5, 0.4), {}, up, 7, "x", 64, 0.0, &why, naming),
-            why, kPi * 12 * 5 * 7);
-        expectIn(Extrude::execute(closedSpline(kBean), {}, up, 7, "x", 64, 0.0, &why, naming), why,
-                 area * 7);
-        expectIn(Revolve::execute(ellipse({20, 3}, 9, 4, 0.5), {}, {0, 0, 0}, {0, 1, 0}, 2 * kPi,
-                                  "r", 64, 0.0, &why, naming),
-                 why, 2 * kPi * 20 * kPi * 9 * 4);
-        expectIn(Revolve::execute(halfEllipse({0, 3}, 4, 9, -kPi / 2), {}, {0, 0, 0}, {0, 1, 0},
-                                  2 * kPi, "r", 64, 0.0, &why, naming),
-                 why, 4.0 / 3.0 * kPi * 9 * 4 * 4);
-    }
 }
 
 // ---- Revolves

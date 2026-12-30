@@ -61,8 +61,8 @@ std::vector<topo::TopologyID> edgesOf(
     part.setType(doc::DocumentType::Part);
     EXPECT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
     std::vector<topo::TopologyID> names;
-    if (part.exactSolid() == nullptr) return names;
-    for (const topo::Edge& e : part.exactSolid()->edges()) {
+    if (part.solid() == nullptr) return names;
+    for (const topo::Edge& e : part.solid()->edges()) {
         if (e.halfEdge->face != e.halfEdge->twin->face && keep(e.topoId.tag())) {
             names.push_back(e.topoId);
         }
@@ -75,7 +75,7 @@ std::vector<topo::TopologyID> edgesOf(
 void check(doc::Document& part) {
     part.setType(doc::DocumentType::Part);
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    const topo::Solid* exact = part.exactSolid();
+    const topo::Solid* exact = part.solid();
     ASSERT_NE(exact, nullptr);
 
     // The kinds each edge is drawn as, over four views; and the display's lines.
@@ -90,8 +90,8 @@ void check(doc::Document& part) {
         }
     }
     std::set<std::string> shown;
-    ASSERT_NE(part.exactMesh(), nullptr);
-    for (const auto& line : part.exactMesh()->edges) shown.insert(line.tag);
+    ASSERT_NE(part.mesh(), nullptr);
+    for (const auto& line : part.mesh()->edges) shown.insert(line.tag);
 
     std::size_t edges = 0;
     for (const topo::Edge& e : exact->edges()) {
@@ -234,7 +234,7 @@ TEST(BlendReaders, ABlendedHoleIsStillAHoleToCallOut) {
         const std::string face =
             std::string("fillet_1/") + (bevel ? "chamfer" : "fillet") + "/edge:box/top|hole_1/wall";
         std::map<std::string, double> radii;
-        for (const topo::Edge& e : part.exactSolid()->edges()) {
+        for (const topo::Edge& e : part.solid()->edges()) {
             if (const auto* c = dynamic_cast<const geo::CircleCurve*>(e.exactCurve.get())) {
                 if (e.halfEdge->face != e.halfEdge->twin->face) {
                     radii[e.topoId.tag()] = c->radius();

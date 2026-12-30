@@ -880,10 +880,8 @@ TEST(DrawingsTest, AnAuxiliaryViewIsNotTakenFromACurveDrawnRound) {
         if (view.kind == hz::model::StandardView::Isometric) continue;
         for (const auto& e : view.edges) {
             const bool level = std::abs(e.a.y - e.b.y) < 1e-6 && std::abs(e.a.x - e.b.x) > 1e-3;
-            const hz::math::Vec2 at = view.toSheet({(e.a.x + e.b.x) / 2.0, (e.a.y + e.b.y) / 2.0});
-            if (view.kind == hz::model::StandardView::Top && !onRound &&
-                std::abs(e.a.x - e.b.x) > 1e-6 && std::abs(e.a.y - e.b.y) > 1e-6) {
-                onRound = at;  // a chord of the circle, neither level nor upright
+            if (view.kind == hz::model::StandardView::Top && !onRound && e.round()) {
+                onRound = view.toSheet(e.at(0.3));  // neither level nor upright of its middle
             }
             // The top rim, edge-on: the chord of it at the view's middle, clear
             // of the silhouettes at its ends.
@@ -1659,7 +1657,7 @@ TEST(DrawingsTest, AnExactPartsSheetIsCutForTheScaleItIsDrawnAt) {
         ASSERT_TRUE(drum->setParameter("segments", 45));
         part.featureTree().addFeature(std::move(drum));
         ASSERT_TRUE(part.rebuildModel());
-        ASSERT_NE(part.exactSolid(), nullptr);
+        ASSERT_NE(part.solid(), nullptr);
         ASSERT_TRUE(hz::io::NativeFormat::save(path.toStdString(), part));
     }
     MainWindow w;

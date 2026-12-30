@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <random>
 #include <string>
 #include <utility>
@@ -29,10 +30,10 @@
 #include "horizon/drafting/DraftText.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/math/Constants.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactExtrude.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/ProfileValidator.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/topology/Solid.h"
 
 using hz::draft::DraftCircle;
@@ -54,12 +55,6 @@ std::shared_ptr<DraftEntity> rect(double x0, double y0, double x1, double y1) {
 
 std::shared_ptr<DraftEntity> circle(double x, double y, double r) {
     return std::make_shared<DraftCircle>(Vec2(x, y), r);
-}
-
-/// The area of a circle as the kernel facets it: a regular polygon of @p n
-/// sides inscribed in it.
-double facetedCircleArea(double r, int n) {
-    return 0.5 * n * r * r * std::sin(2.0 * kPi / n);
 }
 
 double volumeOf(const hz::topo::Solid& solid) {
@@ -133,13 +128,11 @@ TEST(ProfileRegionsTest, APlateWithHolesExtrudes) {
     const Profile plate = {rect(0, 0, 100, 60), hole, circle(70, 30, 8)};
     std::string why;
     const auto solid =
-        hz::model::Extrude::execute(plate, SketchPlane(), Vec3(0, 0, 1), 10.0, "extrude_1", 32, 0.0,
-                                    &why, hz::model::NamingScheme::FromGeometry);
+        hz::model::exact::extrude(plate, SketchPlane(), Vec3(0, 0, 1), 10.0, "extrude_1", &why);
     ASSERT_NE(solid, nullptr) << why;
     EXPECT_TRUE(solid->checkManifold());
     EXPECT_TRUE(solid->checkEulerFormula());
-    const double expected =
-        (100.0 * 60.0 - facetedCircleArea(5, 32) - facetedCircleArea(8, 32)) * 10.0;
+    const double expected = (100.0 * 60.0 - std::numbers::pi * (25.0 + 64.0)) * 10.0;
     EXPECT_NEAR(volumeOf(*solid), expected, expected * 1e-9);
 
     const std::string wall = "side:e" + std::to_string(hole->id());
@@ -150,17 +143,16 @@ TEST(ProfileRegionsTest, APlateWithHolesExtrudes) {
     EXPECT_TRUE(named) << "the hole's wall is named after its circle, so it can be picked again";
 
     // Downwards too, and with a negative distance.
-    const auto down = hz::model::Extrude::execute(plate, SketchPlane(), Vec3(0, 0, 1), -10.0,
-                                                  "extrude_1", 32, 0.0, &why);
+    const auto down =
+        hz::model::exact::extrude(plate, SketchPlane(), Vec3(0, 0, 1), -10.0, "extrude_1", &why);
     ASSERT_NE(down, nullptr) << why;
     EXPECT_NEAR(volumeOf(*down), expected, expected * 1e-9);
 }
 
 TEST(ProfileRegionsTest, SeparateRegionsExtrudeTogether) {
     std::string why;
-    const auto solid =
-        hz::model::Extrude::execute({rect(0, 0, 10, 10), rect(20, 0, 25, 4)}, SketchPlane(),
-                                    Vec3(0, 0, 1), 2.0, "e", 32, 0.0, &why);
+    const auto solid = hz::model::exact::extrude({rect(0, 0, 10, 10), rect(20, 0, 25, 4)},
+                                                 SketchPlane(), Vec3(0, 0, 1), 2.0, "e", &why);
     ASSERT_NE(solid, nullptr) << why;
     EXPECT_NEAR(volumeOf(*solid), (100.0 + 20.0) * 2.0, 1e-9);
 }
@@ -175,8 +167,8 @@ TEST(ProfileRegionsTest, AProfileWithAHoleRevolves) {
     for (const double angle : {kPi / 2, 2.0 * kPi}) {
         SCOPED_TRACE(angle);
         std::string why;
-        const auto solid = hz::model::Revolve::execute(section, xz, Vec3(0, 0, 0), Vec3(0, 0, 1),
-                                                       angle, "revolve_1", 128, 0.0, &why);
+        const auto solid = hz::model::exact::revolve(section, xz, Vec3(0, 0, 0), Vec3(0, 0, 1),
+                                                     angle, "revolve_1", &why);
         ASSERT_NE(solid, nullptr) << why;
         EXPECT_TRUE(solid->checkManifold());
         const double pappus = angle * 15.0 * area;
@@ -214,16 +206,8 @@ TEST(ProfileRegionsTest, AProfileAtAPointThatIsNotANumberIsRefused) {
         EXPECT_FALSE(single.isClosed);
         EXPECT_NE(single.errorMessage.find("not a finite number"), std::string::npos)
             << single.errorMessage;
-        for (const auto naming :
-             {hz::model::NamingScheme::Stable, hz::model::NamingScheme::FromGeometry}) {
-            std::string why;
-            EXPECT_EQ(hz::model::Extrude::execute(profile, SketchPlane(), Vec3(0, 0, 1), 2.0, "x",
-                                                  32, 0.0, &why, naming),
-                      nullptr);
-            EXPECT_NE(why.find("not a finite number"), std::string::npos) << why;
-        }
         std::string why;
-        EXPECT_EQ(hz::model::Extrude::exact(profile, SketchPlane(), Vec3(0, 0, 1), 2.0, "x", &why),
+        EXPECT_EQ(hz::model::exact::extrude(profile, SketchPlane(), Vec3(0, 0, 1), 2.0, "x", &why),
                   nullptr);
         EXPECT_NE(why.find("not a finite number"), std::string::npos) << why;
     }

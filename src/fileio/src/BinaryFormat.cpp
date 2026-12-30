@@ -76,9 +76,8 @@ bool BinaryFormat::save(const std::string& filePath, const doc::Document& doc) {
     const std::string payload = NativeFormat::documentToJson(doc, /*includeTessellation=*/false);
     const std::string kind = doc.type() == doc::DocumentType::Part ? "hzpart" : "hcad";
 
-    // The part as it is shown: its exact counterpart's mesh, made by its
-    // build, where it has one.
-    const auto mesh = doc.exactOrFacetedMesh();
+    // The part as it is shown.
+    const auto mesh = doc.mesh();
     const geo::MeshData* meshPtr = mesh && !mesh->positions.empty() ? mesh.get() : nullptr;
     return writeDocumentBuffer(filePath, kind, payload, meshPtr);
 }

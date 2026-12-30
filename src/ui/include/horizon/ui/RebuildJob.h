@@ -21,10 +21,9 @@ namespace hz::ui {
 /// own and rebuilds that, so nothing it reads can change under it. Its
 /// imported bodies are not written into the snapshot and read again: the copy
 /// shares the document's own (io::SharedImports), which no one changes once
-/// read, so a rebuild reads no STEP, and the bodies are the document's, the
-/// counterpart made from them reused by the worker and the window alike. The
-/// result is taken back on the GUI thread and applied only if the document
-/// has not changed since the snapshot (see Stamp).
+/// read, so a rebuild reads no STEP, and what is drawn of them is reused by the
+/// worker and the window alike. The result is taken back on the GUI thread and applied only if the
+/// document has not changed since the snapshot (see Stamp).
 class RebuildJob {
 public:
     /// What the snapshot was taken of. A result is current only while the
@@ -68,8 +67,8 @@ private:
     /// before the snapshot, which fills them).
     io::SharedImports m_imports;
     std::string m_snapshot;
-    /// The document's exact counterpart, for the copy's build to reuse.
-    std::shared_ptr<const doc::ExactCounterpart> m_exact;
+    /// The document's shape, whose meshes the copy's build reuses.
+    std::shared_ptr<const doc::PartShape> m_shape;
     Stamp m_stamp;
     doc::BuildControl m_control;
     doc::BuildResult m_result;

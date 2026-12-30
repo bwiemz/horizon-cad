@@ -3,12 +3,12 @@
 #include <cmath>
 #include <memory>
 
+#include "../Solids.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftText.h"
 #include "horizon/fileio/BalloonRenderer.h"
 #include "horizon/modeling/DrawingBalloon.h"
 #include "horizon/modeling/DrawingView.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -16,14 +16,13 @@ using hz::io::BalloonRenderer;
 using hz::model::DrawingBalloon;
 using hz::model::DrawingGenerator;
 using hz::model::DrawingView;
-using hz::model::PrimitiveFactory;
 using hz::model::StandardView;
 using hz::topo::TopologyID;
 
 // A balloon anchored to an edge in the view renders a circle plus the item
 // number text, and the circle sits at the configured offset from the edge.
 TEST(BalloonRendererTest, RendersCircleAndNumber) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     DrawingView front = DrawingGenerator::makeView(*box, StandardView::Front);
     ASSERT_FALSE(front.edges.empty());
 
@@ -58,7 +57,7 @@ TEST(BalloonRendererTest, RendersCircleAndNumber) {
 
 // A balloon whose feature is not in the view renders to nothing.
 TEST(BalloonRendererTest, ReturnsEmptyWhenFeatureNotInView) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     DrawingView front = DrawingGenerator::makeView(*box, StandardView::Front);
 
     DrawingBalloon balloon;

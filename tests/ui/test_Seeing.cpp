@@ -20,7 +20,6 @@
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/math/Vec4.h"
-#include "horizon/modeling/Naming.h"
 #include "horizon/render/Camera.h"
 #include "horizon/render/DisplayMode.h"
 #include "horizon/ui/MainWindow.h"
@@ -252,22 +251,14 @@ void settle(MainWindow& w) {
     }
 }
 
-/// A cylinder of radius 5 and height 10, made with the Cylinder command and named by position,
-/// as a part saved before persistent naming names it: built in facets as master built it (32 round
-/// its side), with no exact part, so Mass Properties measures it as modelled and ideally. (Named
-/// as a new one is, it is exact: stage 3.)
+/// A cylinder of radius 5 and height 10, made with the Cylinder command.
 void cylinder(MainWindow& w) {
     run(w, "action_cylinder", QStringLiteral("Cylinder"),
         FormAnswers().number(QStringLiteral("size0"), 5.0).number(QStringLiteral("size1"), 10.0));
     settle(w);
-    hz::doc::Document& part = *w.activeDocument();
-    part.featureTree().feature(0)->setNaming(hz::model::NamingScheme::Positional);
-    part.featureTree().markChanged();
-    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    ASSERT_EQ(part.exactSolid(), nullptr) << "built in facets";
 }
 
-/// The Mass Properties box open now, not blocking (the ideal on a worker).
+/// The Mass Properties box open now, not blocking (measured on a worker).
 QMessageBox* openMassBox() {
     for (QWidget* widget : QApplication::topLevelWidgets()) {
         auto* box = qobject_cast<QMessageBox*>(widget);
@@ -281,52 +272,6 @@ QMessageBox* openMassBox() {
 }
 
 }  // namespace
-
-// A cylinder of radius 5 and height 10 as modelled, 32 facets, and ideally
-// (Phase 141): 780.3613 mm3 and 785.3982 (25 pi 10). Named by position: a
-// Stable cylinder primitive is exact (stage 3).
-TEST(SeeingTest, TheMassPropertiesOfACylinderAsModelledAndIdeal) {
-    MainWindow w;
-    w.setRebuildMode(MainWindow::RebuildMode::Never);  // measured here
-    cylinder(w);
-    DialogResponder answer(QMessageBox::Ok, QStringLiteral("Mass Properties"));
-    FormFiller filler(QStringLiteral("Mass Properties"),
-                      FormAnswers().choose(QStringLiteral("material"), QStringLiteral("Steel")));
-    trigger(w, "action_mass_properties");
-    ASSERT_TRUE(answer.seen());
-    const std::string text = answer.text().toStdString();
-    EXPECT_NE(text.find("As modelled"), std::string::npos) << text;
-    EXPECT_NE(text.find("Volume: 780.3613 "), std::string::npos) << text;
-    EXPECT_NE(text.find("Volume: 785.3982 "), std::string::npos) << text;
-    EXPECT_NE(text.find("Mass: 6.165376 g"), std::string::npos) << "7.85 g/cm3, ideally " << text;
-    // Said as what it is: measured on the surfaces, to an estimated error
-    // within the tolerance, not "exact".
-    EXPECT_NE(text.find("Measured on the ideal surfaces"), std::string::npos) << text;
-    EXPECT_NE(text.find("within the tolerance of 1e-10"), std::string::npos) << text;
-    EXPECT_EQ(text.find("Exact"), std::string::npos) << text;
-}
-
-// A part measured on a worker: the box opens at once with the part as
-// modelled, and the ideal comes into it when measured.
-TEST(SeeingTest, TheIdealMassPropertiesComeInWhenMeasured) {
-    MainWindow w;
-    w.setRebuildMode(MainWindow::RebuildMode::Always);
-    cylinder(w);
-    settle(w);
-    FormFiller filler(
-        QStringLiteral("Mass Properties"),
-        FormAnswers().choose(QStringLiteral("material"), QStringLiteral("None (volume only)")));
-    trigger(w, "action_mass_properties");
-    QMessageBox* box = openMassBox();
-    ASSERT_NE(box, nullptr) << "open while it is measured";
-    EXPECT_TRUE(box->text().contains(QStringLiteral("Measuring..."))) << box->text().toStdString();
-    EXPECT_TRUE(w.backgroundWorkRunning());
-    settle(w);
-    ASSERT_FALSE(w.backgroundWorkRunning());
-    EXPECT_TRUE(box->text().contains(QStringLiteral("Volume: 785.3982 ")))
-        << box->text().toStdString();
-    box->accept();
-}
 
 // Closing the box stops the measuring.
 TEST(SeeingTest, ClosingTheMassPropertiesStopsTheMeasuring) {

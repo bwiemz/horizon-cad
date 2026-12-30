@@ -45,16 +45,19 @@ namespace hz::ui {
 
 namespace {
 
-/// The mesh @p part's build kept (Document::exactMesh, its exact counterpart's, made at the part's
-/// display tolerance, model::SolidTessellator::displayTolerance) where that is @p tolerance,
-/// compared exactly: what an export at that tolerance writes, not meshed again. Null otherwise.
+/// The mesh @p part's build kept (Document::mesh, made at the part's display tolerance,
+/// model::SolidTessellator::displayTolerance) where that is @p tolerance, compared exactly, no
+/// feature asks to be drawn otherwise and all of its faces could be meshed: what an export at that
+/// tolerance writes, not meshed again. Null otherwise: meshed for the export, a face that cannot
+/// be is its refusal, not a hole in the file.
 std::shared_ptr<const geo::MeshData> keptMeshAt(const doc::Document& part, double tolerance) {
-    const topo::Solid* exact = part.exactSolid();
-    std::shared_ptr<const geo::MeshData> mesh = part.exactMesh();
-    if (exact == nullptr || mesh == nullptr) return nullptr;
+    const topo::Solid* solid = part.solid();
+    std::shared_ptr<const geo::MeshData> mesh = part.mesh();
+    if (solid == nullptr || mesh == nullptr || !part.isDrawnAlike()) return nullptr;
+    if (part.partNoteKind() == doc::PartNoteKind::NotDrawn) return nullptr;
     // The very tolerance it was meshed at, or not this mesh: compared exactly, not within a
     // margin.
-    if (model::SolidTessellator::displayTolerance(*exact) != tolerance) return nullptr;
+    if (model::SolidTessellator::displayTolerance(*solid) != tolerance) return nullptr;
     return mesh;
 }
 
@@ -409,10 +412,8 @@ void ExchangeCommands::finishDrawingImport(const QString& fileName, const QStrin
 }
 
 const topo::Solid* ExchangeCommands::solidToExport(const QString& format) {
-    // The part as it is shown and measured: its exact counterpart, where it
-    // has one, not the facets its features work on.
     const topo::Solid* solid =
-        m_host.currentAssembly() ? nullptr : m_host.currentDocument()->exactOrFacetedSolid();
+        m_host.currentAssembly() ? nullptr : m_host.currentDocument()->solid();
     if (!solid) {
         m_host.showStatus(tr("%1 export writes a part's body; this document has none").arg(format));
     }
@@ -450,7 +451,7 @@ void ExchangeCommands::onExportStep() {
         askExportPath(tr("STEP"), tr("STEP Files (*.step *.stp)"), QStringLiteral(".step"));
     if (fileName.isEmpty()) return;
     io::StepFormat::WriteReport report;
-    if (!io::StepFormat::save(fileName.toStdString(), {solid}, {}, &report)) {
+    if (!io::StepFormat::save(fileName.toStdString(), {solid}, &report)) {
         m_host.reportFileError(tr("Could not export"), fileName.toStdString(),
                                io::StepFormat::lastError());
         return;
@@ -480,7 +481,7 @@ void ExchangeCommands::exportAssemblyStep() {
             ? tr("Assembly")
             : QFileInfo(QString::fromStdString(assembly->filePath())).completeBaseName();
     // Each part once, and each component a use of it where it is placed: each part built for the
-    // export with its exact counterpart, in a copy of its own, never the part the assembly draws
+    // export in a copy of its own, never the part the assembly draws
     // and mates (Ruling 20). Those builds go to a worker where the rebuild mode sends work there:
     // in Auto, whenever there is one, its time not known, as an opened part's is not.
     io::AssemblyStepJob job = io::prepareAssemblyStep(*assembly, m_host.documents());
@@ -531,7 +532,7 @@ void ExchangeCommands::writeAssemblyStep(const QString& fileName, const QString&
     }
     io::StepFormat::WriteReport report;
     if (!io::StepFormat::saveAssembly(fileName.toStdString(), title.toStdString(), gathered.parts,
-                                      gathered.occurrences, {}, &report)) {
+                                      gathered.occurrences, &report)) {
         m_host.reportFileError(tr("Could not export"), fileName.toStdString(),
                                io::StepFormat::lastError());
         return;
@@ -543,9 +544,9 @@ void ExchangeCommands::writeAssemblyStep(const QString& fileName, const QString&
 void ExchangeCommands::showStepExportReport(const io::StepWriteReport& report,
                                             const std::vector<std::string>& unread,
                                             const std::vector<std::string>& changed) {
-    // Written as designed, but for faces that could not be: said, not
-    // left for the other system to find as a mesh of facets. And any
-    // component left out, and what a part written lost on the way (A-I1).
+    // Each face and edge is written as its kind, but for one that no STEP entity holds: said, not
+    // left for the other system to find. And any component left out, and what a part written lost
+    // on the way (A-I1).
     QStringList lines;
     for (const std::string& name : unread) {
         lines
@@ -557,14 +558,9 @@ void ExchangeCommands::showStepExportReport(const io::StepWriteReport& report,
     for (const std::string& what : changed) {
         lines << tr("Left out of a part: %1").arg(QString::fromStdString(what));
     }
-    for (const std::string& why : report.faceted) lines << QString::fromStdString(why);
+    for (const std::string& why : report.otherwise) lines << QString::fromStdString(why);
     if (lines.isEmpty()) return;
     const auto leftOut = static_cast<int>(unread.size() + report.leftOut.size());
-    const QString faceted =
-        report.faceted.empty()
-            ? QString()
-            : tr("%n curved face(s) were written as their facets, not on their surfaces.", nullptr,
-                 static_cast<int>(report.faceted.size()));
     QStringList said;
     if (leftOut > 0) said << tr("%n component(s) were not written.", nullptr, leftOut);
     if (!changed.empty()) {
@@ -572,15 +568,13 @@ void ExchangeCommands::showStepExportReport(const io::StepWriteReport& report,
             "Some parts were written without what their reading or their build left "
             "out.");
     }
-    if (!faceted.isEmpty()) said << faceted;
+    if (!report.otherwise.empty()) {
+        said << tr("%n face(s) or edge(s) were not written as they are.", nullptr,
+                   static_cast<int>(report.otherwise.size()));
+    }
     QMessageBox box(
         leftOut > 0 || !changed.empty() ? QMessageBox::Warning : QMessageBox::Information,
         tr("Export STEP"), said.join(QLatin1Char(' ')), QMessageBox::Ok, m_host.dialogParent());
-    if (!report.faceted.empty()) {
-        box.setInformativeText(
-            tr("The part is exact as modelled; other systems will see those "
-               "faces as flat facets."));
-    }
     box.setDetailedText(lines.join(QLatin1Char('\n')));
     box.exec();
 }

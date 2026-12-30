@@ -16,7 +16,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -575,10 +574,15 @@ public:
     /// into at most kCoarsePieces stretches whatever its knots, each stretch by the 7-point
     /// Kronrod rule, with the difference from its embedded 3-point Gauss rule for the estimate,
     /// and halved where that is the worst. A sign wants no more.
+    ///
+    /// With @p only, one of its loops, that loop's share of it: what they come to together is the
+    /// face's.
     FaceIntegral(const Face& face, const Vec3& origin, double size,
                  const math::ModelTolerance& tolerance, double accuracy, Work& work,
-                 const std::atomic<bool>* cancelled, bool coarse = false)
+                 const std::atomic<bool>* cancelled, bool coarse = false,
+                 const topo::Wire* only = nullptr)
         : face_(face),
+          only_(only),
           surface_(*face.exactSurface, origin, size),
           tolerance_(tolerance),
           size_(size),
@@ -588,7 +592,8 @@ public:
           cancelled_(cancelled),
           coarse_(coarse),
           wideU_(widthOf(face.exactSurface->uRange())),
-          wideV_(widthOf(face.exactSurface->vRange())) {}
+          wideV_(widthOf(face.exactSurface->vRange())),
+          sense_(face.reversed ? -1.0 : 1.0) {}
 
     FaceResult run() {
         FaceResult result;
@@ -720,14 +725,14 @@ private:
         const double periodV = topo::vPeriod(s);
         for (std::size_t w = 0; w < wires.size(); ++w) {
             const bool outer = w == 0;
+            if (only_ != nullptr && wires[w] != only_) continue;
             if (wires[w] == nullptr || wires[w]->halfEdge == nullptr) {
                 problem = "one of its inner loops is empty";
                 return false;
             }
             std::vector<const HalfEdge*> ring;
-            if (!topo::loopHalfEdges(face_, *wires[w], kMaxStretches, ring)) {
-                problem = "a loop of it does not return to its start within " +
-                          std::to_string(kMaxStretches) + " half-edges";
+            if (!topo::loopHalfEdges(face_, *wires[w], ring)) {
+                problem = "a loop of it does not return to its start";
                 return false;
             }
             std::vector<double> allowances;
@@ -756,7 +761,6 @@ private:
                           " in (u, v))";
                 return false;
             }
-            if (outer) sense_ = turn;
             if (!addLoop(ring, poly, problem)) return false;
         }
         return true;
@@ -2092,6 +2096,7 @@ private:
     };
 
     const Face& face_;
+    const topo::Wire* only_ = nullptr;  ///< the one of its loops that is wanted; null for all
     FaceSurface surface_;
     const math::ModelTolerance& tolerance_;
     double size_;
@@ -2106,7 +2111,7 @@ private:
     InnerRule rule_;
     Breaks otherBreaks_;  ///< a B-spline's knots in the outer direction
     bool alongV_ = false;
-    double sense_ = 1.0;
+    double sense_ = 1.0;  ///< which way round its outer loop runs
     std::vector<Stretch> stretches_;
     std::vector<Pending> pending_;
     std::vector<Span> spans_;
@@ -2209,8 +2214,6 @@ struct Pass {
     double areaLost = 0.0;
     double volumeBoundary = 0.0;  ///< what the edges' tolerances leave uncertain
     double areaBoundary = 0.0;
-    int pieces = 0;
-    std::set<std::string> plain;
     std::string problem;
 };
 
@@ -2260,7 +2263,7 @@ std::optional<double> polygonal(const Face& face, double within) {
     wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
     for (const topo::Wire* wire : wires) {
         std::vector<const HalfEdge*> ring;
-        if (wire == nullptr || !topo::loopHalfEdges(face, *wire, kMaxStretches, ring)) {
+        if (wire == nullptr || !topo::loopHalfEdges(face, *wire, ring)) {
             return std::nullopt;
         }
         for (const HalfEdge* h : ring) {
@@ -2275,15 +2278,38 @@ std::optional<double> polygonal(const Face& face, double within) {
     return strays;
 }
 
-/// Adds @p face to @p pass: an exact face integrated to @p accuracy of its own size, any other by
-/// its polygons, about @p pass's origin. With @p coarse, an exact face by FaceIntegral's coarse
-/// pass, and one that is a polygon (polygonal) by the polygon formulas, which are exact for it.
+/// Adds @p face, which polygonal() has for one, to @p sums by the polygon formulas, and gives its
+/// area. Its loops are cut in fans from one point of it, whose triangles count for and against as
+/// they turn, so that they come to the face within its loops wherever the point is.
+double addPolygon(Measures& sums, const Face& face) {
+    const Vec3 hub = face.outerLoop->halfEdge->origin->point;
+    Vec3 twiceArea;
+    std::vector<const topo::Wire*> wires{face.outerLoop};
+    wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
+    for (const topo::Wire* wire : wires) {
+        const HalfEdge* h = wire->halfEdge;
+        do {
+            const Vec3& from = h->origin->point;
+            const Vec3& to = h->next->origin->point;
+            sums.addVolume(hub - sums.origin, from - sums.origin, to - sums.origin);
+            twiceArea = twiceArea + (from - hub).cross(to - hub);
+            h = h->next;
+        } while (h != wire->halfEdge);
+    }
+    const double area = 0.5 * twiceArea.length();
+    sums.area += area;
+    return area;
+}
+
+/// Adds @p face to @p pass, integrated to @p accuracy of its own size about @p pass's origin. With
+/// @p coarse, by FaceIntegral's coarse pass, and one that is a polygon (polygonal) by the polygon
+/// formulas, which are exact for it.
 /// False, with the pass's problem said, where the face cannot be integrated or @p cancelled is
 /// set. What it comes to is kept in @p known, and taken from there where a pass before came as
 /// close.
 bool addFace(Pass& pass, const Face& face, double size, const math::ModelTolerance& tolerance,
              double accuracy, Work& work, const std::atomic<bool>* cancelled, bool coarse = false,
-             FaceResult* known = nullptr) {
+             FaceResult* known = nullptr, const topo::Wire* only = nullptr) {
     if (cancelled != nullptr && cancelled->load(std::memory_order_relaxed)) {
         pass.problem = "stopped";
         return false;
@@ -2293,28 +2319,21 @@ bool addFace(Pass& pass, const Face& face, double size, const math::ModelToleran
     if (const auto strays = coarse ? polygonal(face, tolerance.linear) : std::nullopt) {
         // Exact for a plane; a patch flat only within its strays is off by that times its area,
         // at most, and rounding.
-        double area = 0.0;
         const double before = pass.measures.sums[0];
-        for (const auto& tri : faceTriangles(face)) {
-            pass.measures.add(tri[0] - origin, tri[1] - origin, tri[2] - origin);
-            area += 0.5 * (tri[1] - tri[0]).cross(tri[2] - tri[0]).length();
-        }
+        const double area = addPolygon(pass.measures, face);
         pass.volumeError += *strays * area + 64.0 * std::numeric_limits<double>::epsilon() *
                                                  std::fabs(pass.measures.sums[0] - before) / 6.0;
         return true;
     }
     if (!face.exactSurface) {
-        // As modelled: the polygon formulas, about the same origin.
-        for (const auto& tri : faceTriangles(face)) {
-            pass.measures.add(tri[0] - origin, tri[1] - origin, tri[2] - origin);
-        }
-        pass.plain.insert(face.topoId.isValid() ? logicalFace(face.topoId.tag()) : nameOf(face));
-        return true;
+        pass.problem = nameOf(face) + ": it has no exact surface";
+        return false;
     }
     FaceResult fresh;
     FaceResult& r = known != nullptr ? *known : fresh;
     if (!(r.reached <= accuracy)) {
-        r = FaceIntegral(face, origin, size, tolerance, accuracy, work, cancelled, coarse).run();
+        r = FaceIntegral(face, origin, size, tolerance, accuracy, work, cancelled, coarse, only)
+                .run();
     }
     if (!r.problem.empty()) {
         pass.problem = nameOf(face) + ": " + r.problem;
@@ -2330,7 +2349,6 @@ bool addFace(Pass& pass, const Face& face, double size, const math::ModelToleran
     pass.areaLost += r.lost[kArea] * size * size;
     pass.volumeBoundary += r.boundary[0] * size * size * size;
     pass.areaBoundary += r.boundary[kArea] * size * size;
-    pass.pieces = std::max(pass.pieces, r.pieces);
     return true;
 }
 
@@ -2428,12 +2446,9 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
         (atFloor || spent) && relative(pass, pass.volumeError, pass.areaError) > target;
 
     ExactMeasure out;
-    out.plainFaces.assign(pass.plain.begin(), pass.plain.end());
-    out.pieces = pass.pieces;
     if (!allFinite(pass.measures)) return notValid(density, "its mass properties are not finite");
-    // Each face is signed by its own sense, so a void subtracts; the solid as a whole may face
-    // in (the kernel's box is wound so, and read back from STEP it is exact so), and finish()
-    // normalises that sign as it does the polygon formulas'.
+    // Each face is signed by its own sense, so a void subtracts; the solid as a whole may face in,
+    // and finish() normalises that sign.
     if (pass.measures.sums[0] == 0.0) return notValid(density, "its faces enclose no volume");
     if (moved.solid != nullptr) {
         pass.measures.origin = middle;
@@ -2445,13 +2460,13 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
         if (out.properties.problem.empty()) out.properties.problem = "its faces enclose no volume";
         return out;
     }
-    out.estimatedError =
+    out.properties.estimatedError =
         relative(pass, pass.volumeError + pass.volumeBoundary, pass.areaError + pass.areaBoundary);
     out.evaluations = work.spent;
     if (stopsShort) {
-        out.note = "its error estimate stops at " + num(out.estimatedError);
+        out.properties.note = "its error estimate stops at " + num(out.properties.estimatedError);
         if (spent) {
-            out.note +=
+            out.properties.note +=
                 ", as far as " + std::to_string(work.most) + " evaluations of its surfaces took it";
         }
     }
@@ -2533,41 +2548,37 @@ ShellVolumes measureShellVolumes(const topo::Solid& solid, bool coarse,
 
 namespace {
 
-/// What a face is: its surface, and its border as that goes round what the surface's normal has on
-/// its left.
-struct Whole {
+/// What a loop of a face is: the surface it is on, and its course round what the surface's normal
+/// has on its left.
+struct Round {
     /// A half-edge's course and its edge's, from one parameter to another, one way or the other.
     using Side = std::tuple<const geo::Curve2D*, const geo::Curve3*, double, double, bool>;
 
     const geo::Surface* surface = nullptr;
-    std::vector<Side> border;
+    std::vector<Side> sides;
 
-    bool operator<(const Whole& other) const {
-        return std::tie(surface, border) < std::tie(other.surface, other.border);
+    bool operator<(const Round& other) const {
+        return std::tie(surface, sides) < std::tie(other.surface, other.sides);
     }
 };
 
-/// Nothing where @p face has no such border.
-std::optional<Whole> wholeOf(const Face& face) {
-    Whole whole;
-    whole.surface = face.exactSurface.get();
-    if (whole.surface == nullptr) return std::nullopt;
-    std::vector<const topo::Wire*> wires{face.outerLoop};
-    wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
-    for (const topo::Wire* wire : wires) {
-        std::vector<const HalfEdge*> ring;
-        if (wire == nullptr || !topo::loopHalfEdges(face, *wire, kMaxStretches, ring)) {
-            return std::nullopt;
-        }
-        for (const HalfEdge* h : ring) {
-            if (h->pcurve == nullptr || h->edge == nullptr) return std::nullopt;
-            const auto [low, high] = std::minmax(h->pcurveStart, h->pcurveEnd);
-            whole.border.emplace_back(h->pcurve.get(), h->edge->exactCurve.get(), low, high,
-                                      (h->pcurveStart < h->pcurveEnd) != face.reversed);
-        }
+/// Nothing where the loop @p wire of @p face has no such course.
+std::optional<Round> roundOf(const Face& face, const topo::Wire& wire) {
+    Round round;
+    round.surface = face.exactSurface.get();
+    std::vector<const HalfEdge*> ring;
+    if (round.surface == nullptr || wire.halfEdge == nullptr ||
+        !topo::loopHalfEdges(face, wire, ring)) {
+        return std::nullopt;
     }
-    std::sort(whole.border.begin(), whole.border.end());
-    return whole;
+    for (const HalfEdge* h : ring) {
+        if (h->pcurve == nullptr || h->edge == nullptr) return std::nullopt;
+        const auto [low, high] = std::minmax(h->pcurveStart, h->pcurveEnd);
+        round.sides.emplace_back(h->pcurve.get(), h->edge->exactCurve.get(), low, high,
+                                 (h->pcurveStart < h->pcurveEnd) != face.reversed);
+    }
+    std::sort(round.sides.begin(), round.sides.end());
+    return round;
 }
 
 /// What rounding leaves uncertain of a volume, for each unit of it.
@@ -2593,35 +2604,45 @@ VolumeSum sumOrThrow(const std::vector<Counted>& solids) {
                 return sum;
             }
             sum.volume += each.times * all.properties.volume;
-            sum.error +=
-                std::fabs(each.times) *
-                ((kApartFar * all.estimatedError + kVolumeRounding) * all.properties.volume +
-                 each.off * all.properties.surfaceArea);
+            sum.error += std::fabs(each.times) *
+                         ((kApartFar * all.properties.estimatedError + kVolumeRounding) *
+                              all.properties.volume +
+                          each.off * all.properties.surfaceArea);
         }
         return sum;
     }
 
-    /// A face, how many times what is behind it counts, and how far it may stand off in all.
+    /// A loop of a face, how many times its share of what is behind that counts, and how far the
+    /// face may stand off in all.
     struct Share {
         const Face* face;
+        const topo::Wire* loop;  ///< null for the whole of a face that has none
         double times, off;
     };
     std::vector<Share> shares;
-    std::map<Whole, std::size_t> seen;
+    std::map<Round, std::size_t> seen;
     for (const Counted& each : solids) {
         for (const Face& face : each.solid->faces()) {
             if (!face.alive) continue;
             const double off = std::fabs(each.times) * each.off;
-            if (std::optional<Whole> whole = wholeOf(face)) {
-                const auto [at, fresh] = seen.emplace(*std::move(whole), shares.size());
-                if (!fresh) {
-                    Share& share = shares[at->second];
-                    share.times += share.face->reversed == face.reversed ? each.times : -each.times;
-                    share.off += off;
-                    continue;
+            std::vector<const topo::Wire*> loops{face.outerLoop};
+            loops.insert(loops.end(), face.innerLoops.begin(), face.innerLoops.end());
+            if (std::find(loops.begin(), loops.end(), nullptr) != loops.end()) loops = {nullptr};
+            for (const topo::Wire* loop : loops) {
+                std::optional<Round> round =
+                    loop != nullptr ? roundOf(face, *loop) : std::optional<Round>();
+                if (round) {
+                    const auto [at, fresh] = seen.emplace(*std::move(round), shares.size());
+                    if (!fresh) {
+                        Share& share = shares[at->second];
+                        share.times +=
+                            share.face->reversed == face.reversed ? each.times : -each.times;
+                        share.off += off;
+                        continue;
+                    }
                 }
+                shares.push_back({&face, loop, each.times, off});
             }
-            shares.push_back({&face, each.times, off});
         }
     }
     const math::ModelTolerance tolerance = topo::exactTolerance(*solids.front().solid);
@@ -2630,7 +2651,8 @@ VolumeSum sumOrThrow(const std::vector<Counted>& solids) {
         if (share.times == 0.0) continue;
         Pass pass;
         pass.measures.origin = origin;
-        if (!addFace(pass, *share.face, size, tolerance, kRelativeAccuracy, work, nullptr)) {
+        if (!addFace(pass, *share.face, size, tolerance, kRelativeAccuracy, work, nullptr, false,
+                     nullptr, share.loop)) {
             sum.problem = pass.problem;
             return sum;
         }
@@ -2638,7 +2660,7 @@ VolumeSum sumOrThrow(const std::vector<Counted>& solids) {
         sum.volume += share.times * volume;
         sum.error += std::fabs(share.times) * (pass.volumeError + pass.volumeBoundary +
                                                kVolumeRounding * std::fabs(volume)) +
-                     share.off * pass.measures.area;
+                     share.off * std::fabs(pass.measures.area);
     }
     if (!std::isfinite(sum.volume) || !std::isfinite(sum.error)) sum.problem = "it is not finite";
     return sum;

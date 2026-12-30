@@ -234,7 +234,7 @@ private:
     /// them: a sheet keeps it until one of its files changes, not re-reading its parts on every
     /// edit, and a part's tab may rebuild meanwhile.
     struct Source {
-        /// A part's exact solid, or its faceted one where it has none; an assembly's components',
+        /// A part's solid; an assembly's components',
         /// each a solid where it goes (io::AssemblySheet).
         std::vector<std::shared_ptr<const topo::Solid>> solids;
         /// Those, as what the views are drawn of: it keeps the views made.
@@ -244,8 +244,6 @@ private:
         std::vector<std::pair<std::string, int>> balloons;
         std::vector<std::string> files;  ///< every file it was read from
         std::vector<uint64_t> missing;   ///< components with no part to draw
-        /// An assembly's parts that have no form to draw: which, and why.
-        std::vector<std::string> undrawn;
         /// A part's hole features, for its holes' callouts; none for an
         /// assembly.
         std::vector<io::HoleNote> holes;

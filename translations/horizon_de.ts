@@ -3082,10 +3082,10 @@ Details stehen im Protokoll:
     </message>
     <message numerus="yes">
         <location line="+8"/>
-        <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
+        <source>%n face(s) or edge(s) were not written as they are.</source>
         <translation type="unfinished">
-            <numerusform>%n gekrümmte Fläche wurde als Facetten geschrieben, nicht als exakte Oberfläche.</numerusform>
-            <numerusform>%n gekrümmte Flächen wurden als Facetten geschrieben, nicht als exakte Oberflächen.</numerusform>
+            <numerusform>%n Fläche oder Kante wurde nicht so geschrieben, wie sie ist.</numerusform>
+            <numerusform>%n Flächen oder Kanten wurden nicht so geschrieben, wie sie sind.</numerusform>
         </translation>
     </message>
     <message>
@@ -3105,11 +3105,6 @@ Details stehen im Protokoll:
             <numerusform>%n Komponente wurde nicht geschrieben.</numerusform>
             <numerusform>%n Komponenten wurden nicht geschrieben.</numerusform>
         </translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
-        <translation type="unfinished">Das Teil ist exakt wie modelliert; andere Systeme sehen diese Flächen als ebene Facetten.</translation>
     </message>
     <message>
         <location line="+8"/>
@@ -3779,18 +3774,18 @@ um Ihr Teil aufzubauen.</translation>
     </message>
     <message>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
-        <source>Segments per turn</source>
-        <translation type="unfinished">Segmente pro Umdrehung</translation>
+        <source>Chords drawn per turn</source>
+        <translation type="unfinished">Gezeichnete Sehnen pro Umdrehung</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Segments across the round</source>
-        <translation type="unfinished">Segmente über die Rundung</translation>
+        <source>Chords drawn across the round</source>
+        <translation type="unfinished">Gezeichnete Sehnen über die Rundung</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Chord tolerance</source>
-        <translation type="unfinished">Sehnentoleranz</translation>
+        <source>Chord tolerance, as drawn</source>
+        <translation type="unfinished">Sehnentoleranz der Darstellung</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3864,8 +3859,8 @@ um Ihr Teil aufzubauen.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Chords per bend</source>
-        <translation type="unfinished">Sehnen je Biegung</translation>
+        <source>Chords drawn per bend</source>
+        <translation type="unfinished">Gezeichnete Sehnen je Biegung</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -5173,18 +5168,8 @@ um Ihr Teil aufzubauen.</translation>
     </message>
     <message>
         <location line="+501"/>
-        <source>Shown from facets</source>
-        <translation type="unfinished">Aus Facetten dargestellt</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Exact form not checked</source>
-        <translation type="unfinished">Exakte Form nicht geprüft</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Exact form disagrees with its facets</source>
-        <translation type="unfinished">Exakte Form weicht von ihren Facetten ab</translation>
+        <source>Not all of it is drawn</source>
+        <translation type="unfinished">Nicht alles davon ist gezeichnet</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -5301,52 +5286,6 @@ um Ihr Teil aufzubauen.</translation>
         <location line="+4"/>
         <source>exact</source>
         <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+64"/>
-        <source>
-Measured on the ideal surfaces: every curved face on its own.</source>
-        <translation type="unfinished">
-Auf den idealen Flächen gemessen: jede gekrümmte Fläche auf ihrer eigenen.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>
-Not all on the ideal surfaces: measured as modelled, with no curved surface recorded: %1.</source>
-        <translation type="unfinished">
-Nicht alles auf den idealen Flächen: wie modelliert gemessen, ohne erfasste gekrümmte Fläche: %1.</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+6"/>
-        <source>
-Not all on the ideal surfaces: %n edge(s) where the curved surfaces on either side do not meet.</source>
-        <translation type="unfinished">
-            <numerusform>
-Nicht alles auf den idealen Flächen: %n Kante, an der sich die gekrümmten Flächen beiderseits nicht treffen.</numerusform>
-            <numerusform>
-Nicht alles auf den idealen Flächen: %n Kanten, an denen sich die gekrümmten Flächen beiderseits nicht treffen.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>
-Estimated error %1 (relative), within the tolerance of %2.</source>
-        <translation type="unfinished">
-Geschätzter Fehler %1 (relativ), innerhalb der Toleranz von %2.</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>
-Estimated error %1 (relative): the tolerance of %2 was not reached; refining stopped at %3 pieces an edge.</source>
-        <translation type="unfinished">
-Geschätzter Fehler %1 (relativ): Die Toleranz von %2 wurde nicht erreicht; die Verfeinerung hielt bei %3 Stücken je Kante an.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>
-Its error is not estimated: it was measured once, not refined.</source>
-        <translation type="unfinished">
-Sein Fehler ist nicht geschätzt: Es wurde einmal gemessen, nicht verfeinert.</translation>
     </message>
     <message>
         <location line="-2929"/>
@@ -6504,48 +6443,6 @@ Masse: %1 g</translation>
         <translation type="unfinished">%1: Dichte %2 g/%3
 
 </translation>
-    </message>
-    <message>
-        <location line="+93"/>
-        <source>
-
-Every face is flat, so the part is exactly as modelled.
-
-</source>
-        <translation type="unfinished">
-
-Alle Flächen sind eben, daher ist das Teil exakt wie modelliert.
-
-</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+12"/>
-        <source>as modelled</source>
-        <translation type="unfinished">wie modelliert</translation>
-    </message>
-    <message>
-        <location line="-4"/>
-        <source>As modelled (its facets, which Booleans and export use):
-</source>
-        <translation type="unfinished">Wie modelliert (seine Facetten, die Boolesche Operationen und Export verwenden):
-</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>
-
-Ideal (on the curved surfaces the facets approximate):
-</source>
-        <translation type="unfinished">
-
-Ideal (auf den gekrümmten Flächen, die die Facetten annähern):
-</translation>
-    </message>
-    <message>
-        <location line="+37"/>
-        <source>ideal</source>
-        <translation type="unfinished">ideal</translation>
     </message>
     <message>
         <location line="-3830"/>

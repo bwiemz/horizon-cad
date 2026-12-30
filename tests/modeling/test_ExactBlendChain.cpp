@@ -19,8 +19,8 @@
 #include "ExactBooleanResults.h"
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftLine.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBlend.h"
+#include "horizon/modeling/ExactBoolean.h"
 
 namespace {
 

@@ -30,7 +30,7 @@ struct Material {
 /// accordingly (e.g. mm → volume in mm³).
 struct MassProperties {
     double volume = 0.0;       ///< enclosed volume (always reported positive)
-    double surfaceArea = 0.0;  ///< boundary area (triangles, or exact faces integrated)
+    double surfaceArea = 0.0;  ///< boundary area
     math::Vec3 centerOfMass;   ///< volume-weighted centroid
     math::Mat3 inertia;        ///< tensor about the center of mass (× density)
     double mass = 0.0;         ///< density × volume
@@ -39,57 +39,13 @@ struct MassProperties {
     /// Why the properties are not valid, where that is known: the face that could not be
     /// measured and why ("<face>: <why>"). Empty when they are valid.
     std::string problem;
-};
-
-/// Mass properties of what a solid is meant to be (Phase 141): each face that
-/// approximates a curved surface measured on that surface (its
-/// topo::Face::analyticSurface), and each edge on the curve it approximates
-/// (topo::Edge::analyticCurve, or its own curve). The faces are refined, their
-/// points put on those surfaces, at rising resolution until the result stops
-/// changing, and the sequence extrapolated to its limit. compute() measures
-/// the facets, which is what Booleans, export and the display use.
-///
-/// It is a measurement, not a closed form: what it is measured on, and how
-/// near its measure came, are said apart. onIdealSurfaces says the first,
-/// withinTolerance and estimatedError the second.
-struct IdealMassProperties {
-    MassProperties properties;  ///< of the ideal geometry
-    /// Every face that approximates a curved surface records it, and the
-    /// ideals of neighbouring faces meet: it is measured on the design's
-    /// surfaces. Where not, the result is between the facets and the
-    /// design: a face without its ideal is measured as modelled, and an
-    /// edge where two ideals part is closed with a sliver.
-    bool onIdealSurfaces = false;
-    /// The faces measured as modelled though they are facets of a curved
-    /// surface (they bend by under 30° from a neighbour that has no ideal
-    /// either), by logical name (model::logicalFace), each once.
-    std::vector<std::string> withoutIdeal;
-    /// The edges where the ideals of the faces on either side do not meet.
-    int partedEdges = 0;
-    /// The last correction the extrapolation made to the volume or the
-    /// area, relative: an estimate of the error, found within a factor of 3
-    /// of it for a torus, a sphere and a cone. 0 when nothing curved was
-    /// refined (every face flat); meaningless when measured once alone
-    /// (refinement 1 with curved faces): withinTolerance is false then.
+    /// The error the integration estimates of the volume and the area, relative, the larger, with
+    /// what edges standing off their surfaces (tolerances beyond the resolution) leave uncertain.
     double estimatedError = 0.0;
-    /// The relative tolerance the estimated error was to come under.
-    double tolerance = 0.0;
-    /// Whether it did: the refinement settled (four measures or more) with
-    /// estimatedError at or under tolerance. False when it stopped first,
-    /// at the budget of triangles, the finest refinement, or edges where
-    /// ideals part; and for a solid measured by its corners alone. True for
-    /// a solid of flat faces, measured as it is.
-    bool withinTolerance = false;
-    /// The finest refinement measured: each edge in this many pieces. For a solid with exact
-    /// faces, integrated not refined, the most pieces one stretch of a face's boundary was
-    /// integrated in, and never under 2: each piece is measured by two rules (7-point Gauss,
-    /// 15-point Kronrod), whose difference is the estimate.
-    int refinement = 1;
-    /// Where the estimate stops short of the tolerance asked for and nothing finer can bring it
-    /// nearer, what it says so: for a solid with exact faces whose estimate, every face taken to
-    /// Gauss–Kronrod's floor, is still above the tolerance (a thin wall, or a tolerance finer than
-    /// the integration can tell), "its error estimate stops at <e>", e its estimatedError. Empty
-    /// otherwise.
+    /// Where that estimate is above the tolerance asked for and nothing finer can bring it nearer
+    /// (a thin wall, or a tolerance finer than the integration can tell), what says so: "its error
+    /// estimate stops at <e>", e the estimatedError. Empty otherwise: what edges off their surfaces
+    /// leave uncertain is in the estimate, and is no reason for one.
     std::string note;
 };
 
@@ -101,43 +57,16 @@ struct ShellVolume {
 
 class MassPropertiesCalculator {
 public:
-    /// Compute mass properties from the solid's boundary. When @p material is
-    /// null a unit density is used. A solid with exact faces (as read from a
-    /// STEP file) is integrated on them, exactly: each face over its own
-    /// region of its own surface, to 1e-11 of the face, its other faces by
-    /// their polygons. A face that cannot be integrated leaves the result not
-    /// valid, with its problem; it is never meshed or faceted instead. Any
-    /// other solid is measured on its triangulated loops; one described by
-    /// curves without exact faces in facets (describedByCurves, facetCurved).
-    /// Nothing throws: a failure is a result that is not valid.
-    static MassProperties compute(const topo::Solid& solid, const Material* material = nullptr);
-
-    /// The ideal mass properties (IdealMassProperties): refined until the
-    /// estimated error of the volume and the area is under @p tolerance,
-    /// relative, or the refinement reaches a budget of triangles; where
-    /// ideals part, at eight pieces an edge. Which it was is said in the
-    /// result (withinTolerance). The default gives the closed forms of the
-    /// primitives to 1e-9. Far slower than compute(): for a
-    /// request, not for every rebuild. Set @p cancelled to stop it, and its
-    /// result is not valid. A solid described by curves is measured in
-    /// facets that record its surfaces; one that cannot be cut into them is
-    /// measured by its corners, and is not exact. A solid with exact faces is
-    /// integrated on them, as compute() integrates it: the same numbers at the
-    /// default tolerance, a thin wall's faces taken tighter where a finer one
-    /// is asked for. estimatedError is the integration's estimate, with what
-    /// edges standing off their surfaces (tolerances beyond the resolution)
-    /// leave uncertain; it is on its ideal surfaces when every face is exact.
-    ///
-    /// @p triangleBudget: no refinement is measured that would make more
-    /// triangles than this. Less trades precision for time: the result says
-    /// when it stopped short (withinTolerance).
-    static IdealMassProperties computeIdeal(const topo::Solid& solid,
-                                            const Material* material = nullptr,
-                                            double tolerance = 1e-10,
-                                            const std::atomic<bool>* cancelled = nullptr,
-                                            double triangleBudget = kIdealTriangleBudget);
-    /// The budget of triangles computeIdeal refines to by default.
-    static constexpr double kIdealTriangleBudget = 6e6;
+    /// The mass properties of @p solid, integrated on its exact faces, each over its own region of
+    /// its own surface to 1e-11 of the face; a thin wall's faces are taken tighter until the
+    /// estimated error of the volume and the area is within @p tolerance, relative, or nothing
+    /// finer brings it nearer (MassProperties::note). When @p material is null a unit density is
+    /// used. A face that has no exact surface, or cannot be integrated, leaves the result not
+    /// valid, with its problem; it is never measured another way. Set @p cancelled to stop it, and
+    /// its result is not valid. Nothing throws: a failure is a result that is not valid.
+    static MassProperties compute(const topo::Solid& solid, const Material* material = nullptr,
+                                  double tolerance = 1e-10,
+                                  const std::atomic<bool>* cancelled = nullptr);
 
     /// The volume each of @p solid's shells encloses, in the solid's shell order, signed by which
     /// way its faces face: positive for a shell whose faces face out of what it encloses,
@@ -148,7 +77,7 @@ public:
     /// lower-order rule, several times cheaper: its sign is beyond doubt where its volume is well
     /// beyond its estimate.
     /// (A flat face bounded by straight edges, coarse, by the polygon formulas, which are exact
-    /// for it.) Each other face by its polygons. With @p which (by shell index), only the shells
+    /// for it.) With @p which (by shell index), only the shells
     /// it marks are measured; each other is given volume 0 and an infinite error. Empty, with
     /// why in @p problem, where a face cannot be integrated, a volume is not finite, or
     /// @p cancelled is set. Nothing throws.

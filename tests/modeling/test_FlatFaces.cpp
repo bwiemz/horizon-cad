@@ -2,13 +2,14 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "../InFacets.h"
+#include "../Solids.h"
 #include "ExactShapes.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
@@ -16,20 +17,16 @@
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
-#include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/ExactReface.h"
-#include "horizon/modeling/Extrude.h"
-#include "horizon/modeling/FacetResolution.h"
-#include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/HoleCallout.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/HalfEdge.h"
@@ -42,8 +39,6 @@ using hz::boolean_cases::SolidPtr;
 using hz::math::kPi;
 using hz::math::Vec2;
 using hz::math::Vec3;
-using hz::model::FacetResolution;
-using hz::model::PrimitiveFactory;
 using hz::model::exact::flatFaced;
 using hz::model::exact::hasExactForm;
 using hz::topo::Solid;
@@ -90,15 +85,15 @@ SolidPtr plate(const std::vector<Vec2>& corners) {
             std::make_shared<hz::draft::DraftLine>(corners[i], corners[(i + 1) % corners.size()]));
     }
     auto exact =
-        hz::model::Extrude::exact(profile, hz::draft::SketchPlane(), Vec3(0, 0, 1), 10.0, "plate");
-    return exact ? hz::model::facetExact(*exact, FacetResolution{}).solid : nullptr;
+        hz::model::exact::extrude(profile, hz::draft::SketchPlane(), Vec3(0, 0, 1), 10.0, "plate");
+    return exact ? hz::test::inFacets(*exact) : nullptr;
 }
 
 }  // namespace
 
 // A box made in facets, whose loops go round inward, faces out in its copy, by its own names.
 TEST(FlatFacesTest, ABoxOfFacetsIsABoxOfPlanes) {
-    const auto facets = PrimitiveFactory::makeBox(2.0, 3.0, 4.0);
+    const auto facets = hz::test::inFacets(*hz::test::turnedInsideOut(*hz::test::makeBox(2, 3, 4)));
     ASSERT_FALSE(hasExactForm(*facets));
     std::string problem = "left";
     const auto flat = flatFaced(*facets, &problem);
@@ -114,20 +109,20 @@ TEST(FlatFacesTest, ABoxOfFacetsIsABoxOfPlanes) {
 // A round part's facets, as an import that could not be read whole has them.
 TEST(FlatFacesTest, ARoundPartsFacetsAreFlatFaces) {
     const auto ball = hz::model::exact::makeSphere({}, 5.0);
-    const auto facets = hz::model::facetExact(*ball, FacetResolution{});
-    ASSERT_NE(facets.solid, nullptr);
+    const auto facets = hz::test::inFacets(*ball);
+    ASSERT_NE(facets, nullptr);
     std::string problem;
-    const auto flat = flatFaced(*facets.solid, &problem);
+    const auto flat = flatFaced(*facets, &problem);
     ASSERT_NE(flat, nullptr) << problem;
     expectFlat(*flat);
-    EXPECT_GE(flat->faceCount(), facets.solid->faceCount());
-    EXPECT_NEAR(hz::topo::signedVolume(*flat), hz::topo::signedVolume(*facets.solid), 1e-9);
+    EXPECT_GE(flat->faceCount(), facets->faceCount());
+    EXPECT_NEAR(hz::topo::signedVolume(*flat), hz::topo::signedVolume(*facets), 1e-9);
 }
 
 // A face whose corners are not in one plane is divided, and so is each beside it that shares the
 // corner; the rest keep their names.
 TEST(FlatFacesTest, AFacetThatIsNotFlatIsDividedInTriangles) {
-    const auto facets = PrimitiveFactory::makeBox(10.0, 10.0, 10.0);
+    const auto facets = hz::test::inFacets(*hz::test::makeBox(10, 10, 10));
     cornerAt(*facets, {10, 10, 10}).point = {11, 12, 13};
     std::string problem;
     const auto flat = flatFaced(*facets, &problem);
@@ -195,8 +190,8 @@ SolidPtr holedPlate(double from, double to) {
     ring(0, 10);
     ring(from, to);
     const auto holed =
-        hz::model::Extrude::exact(profile, hz::draft::SketchPlane(), Vec3(0, 0, 1), 10.0, "plate");
-    return holed ? hz::model::facetExact(*holed, FacetResolution{}).solid : nullptr;
+        hz::model::exact::extrude(profile, hz::draft::SketchPlane(), Vec3(0, 0, 1), 10.0, "plate");
+    return holed ? hz::test::inFacets(*holed) : nullptr;
 }
 
 }  // namespace

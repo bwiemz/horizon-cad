@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,7 +11,7 @@
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactLoft.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MateGeometry.h"
@@ -29,14 +28,14 @@ namespace {
 using math::Vec3;
 
 const topo::Solid& solidOf(const CadContext& context) {
-    const topo::Solid* solid = context.document.exactOrFacetedSolid();
+    const topo::Solid* solid = context.document.solid();
     if (solid == nullptr) throw ArgError("the part has no solid yet");
     return *solid;
 }
 
 doc::BodyOperation operationOf(const CadContext& context, const json& in) {
     static const std::vector<std::string> names = {"new", "join", "cut", "intersect"};
-    const std::string fallback = context.document.exactOrFacetedSolid() != nullptr ? "join" : "new";
+    const std::string fallback = context.document.solid() != nullptr ? "join" : "new";
     return doc::bodyOperationFromName(choice(in, "operation", names, fallback))
         .value_or(doc::BodyOperation::NewBody);
 }
@@ -154,7 +153,7 @@ Target targetOf(const CadContext& context, const json& in, const char* key) {
         const std::string name = faceNameOf(context, text(spec, "face"));
         const topo::Face* face = model::findFace(solid, name);
         if (face == nullptr) throw ArgError("there is no face \"" + name + "\"; use list_faces");
-        const auto plane = model::planeOf(*face, model::outwardSign(solid));
+        const auto plane = model::planeOf(*face);
         if (!plane) {
             throw ArgError("face \"" + name +
                            "\" is not flat: list_faces gives a round one's radius and axis");

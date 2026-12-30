@@ -1,6 +1,5 @@
 #include "horizon/modeling/ExactBoolean.h"
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <exception>
@@ -21,6 +20,7 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Quaternion.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -111,8 +111,10 @@ BooleanResult combineOrThrow(const topo::Solid& a, const topo::Solid& b, Boolean
     const auto otherFirst = withPolesClear(first, second, tolerance);
     const auto otherSecond = withPolesClear(second, first, tolerance);
     if (otherFirst == nullptr && otherSecond == nullptr) return made;
-    const Operand one = prepare(otherFirst != nullptr ? *otherFirst : a, tolerance);
-    const Operand two = prepare(otherSecond != nullptr ? *otherSecond : b, tolerance);
+    Operand one = prepare(otherFirst != nullptr ? *otherFirst : a, tolerance);
+    Operand two = prepare(otherSecond != nullptr ? *otherSecond : b, tolerance);
+    one.given = &a;
+    two.given = &b;
     if (!one.problem.empty() || !two.problem.empty()) return made;
     BooleanResult again = attempt(one, two, type, tolerance);
     return again.outcome == BooleanOutcome::Refused ? std::move(made) : std::move(again);
@@ -235,7 +237,9 @@ std::unique_ptr<topo::Solid> gather(const std::vector<const topo::Solid*>& solid
 std::vector<NewNames> nameApart(const std::vector<topo::Solid*>& bodies) {
     std::vector<std::vector<topo::TopologyID*>> faces(bodies.size());
     std::vector<std::vector<topo::TopologyID*>> edges(bodies.size());
+    std::vector<double> soundTo;  // names say nothing of the geometry
     for (std::size_t b = 0; b < bodies.size(); ++b) {
+        soundTo.push_back(bodies[b]->soundTo());
         for (topo::Face& face : bodies[b]->faces()) {
             if (face.alive && face.topoId.isValid()) faces[b].push_back(&face.topoId);
         }
@@ -246,6 +250,7 @@ std::vector<NewNames> nameApart(const std::vector<topo::Solid*>& bodies) {
     std::vector<NewNames> renamed(bodies.size());
     namePiecesApart(faces, renamed, &NewNames::faces);
     namePiecesApart(edges, renamed, &NewNames::edges);
+    for (std::size_t b = 0; b < bodies.size(); ++b) bodies[b]->noteSound(soundTo[b]);
     return renamed;
 }
 

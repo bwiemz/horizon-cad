@@ -128,9 +128,9 @@ QString parameterLabel(const std::string& name) {
     static const std::map<std::string, const char*> labels = {
         {"distance", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Distance")},
         {"angle", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Angle")},
-        {"segments", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Segments per turn")},
-        {"arcSegments", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Segments across the round")},
-        {"chordTolerance", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Chord tolerance")},
+        {"segments", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Chords drawn per turn")},
+        {"arcSegments", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Chords drawn across the round")},
+        {"chordTolerance", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Chord tolerance, as drawn")},
         {"radius", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Radius")},
         {"thickness", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Thickness")},
         {"operation", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Operation")},
@@ -145,7 +145,7 @@ QString parameterLabel(const std::string& name) {
         {"width", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Width")},
         {"bendRadius", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Bend radius (inside)")},
         {"kFactor", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "K-factor")},
-        {"bendSegments", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Chords per bend")},
+        {"bendSegments", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Chords drawn per bend")},
         {"flip", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Material side")},
         {"height", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Height")},
         {"depth", QT_TRANSLATE_NOOP("hz::ui::MainWindow", "Depth")},
@@ -178,11 +178,10 @@ QString parameterLabel(const std::string& name) {
 
 std::vector<PlaneChoice> planarFacesOf(const topo::Solid& solid) {
     std::vector<PlaneChoice> out;
-    const double outward = model::outwardSign(solid);
     for (const auto& face : solid.faces()) {
         // As a build finds it again (Phase 157), so a sketch on it is placed
         // where it was drawn.
-        const auto plane = model::planeOf(face, outward);
+        const auto plane = model::planeOf(face);
         if (!plane) continue;
         const math::Vec3& normal = plane->normal;
         const math::Vec3 across =

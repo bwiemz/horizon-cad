@@ -13,14 +13,6 @@
 
 namespace hz::io {
 
-/// How StepFormat writes solids.
-struct StepWriteOptions {
-    /// Each curved face written once, on the surface its facets stand in
-    /// for, bounded by its edges' circles (Phase 151): the part as
-    /// designed, as other systems read it. False: each facet as it is,
-    /// the part as modelled, which reads back exactly.
-    bool asDesigned = true;
-};
 /// How StepFormat reads a file.
 struct StepReadOptions {
     /// The unit a file's lengths are read in where it names none, or one
@@ -40,13 +32,11 @@ struct StepReadOptions {
     bool wasNotExact = false;
 };
 
-/// What a write as designed could not do: the curved faces kept in
-/// facets, each with why, and the exact faces and edges not written as their
-/// kind (a surface or curve whose numbers no STEP entity holds), each with
-/// why and what took its place; and, for an assembly, the occurrences left
-/// out.
+/// What a write could not do as asked: the exact faces and edges not written as their kind (a
+/// surface or curve whose numbers no STEP entity holds), each with why and what took its place;
+/// and, for an assembly, the occurrences left out.
 struct StepWriteReport {
-    std::vector<std::string> faceted;
+    std::vector<std::string> otherwise;
     std::vector<std::string> leftOut;
 };
 
@@ -97,14 +87,12 @@ struct StepWritePart {
 /// DEGENERATE_TOROIDAL_SURFACE of the part it is), or its B-spline; an edge with an exact curve as
 /// a LINE (its VECTOR's magnitude the line's scale), CIRCLE, ELLIPSE or
 /// B-spline, a closed edge running with its curve and an open one on a
-/// B-spline over its own span of it. No PCURVE is written. A flat face with
-/// none goes out on its own PLANE; another face with none on its carrier
-/// B-spline. A curved face, modelled as facets that record their surface, is
-/// written as designed (Phase 151): one face on that surface, bounded by
-/// circles, where it can be; otherwise as its facets, and reported. Each
-/// face's same_sense says truly which way it faces, and a body wound facing
-/// in (as the kernel's box is) goes out turned round, facing out.  The reader parses a
-/// practical AP242 subset: B-spline curves/surfaces (polynomial and rational),
+/// B-spline over its own span of it. Its course on each
+/// curved face beside it goes out with it (PCURVE). A body kept as it was read, with no exact form
+/// (StepReadOptions::keepWhenNotExact), goes out on its carriers, its flat faces each on a PLANE.
+/// Each face's same_sense says truly which way it faces, and a body wound facing in goes out turned
+/// round, facing out. The reader parses a practical AP242 subset: B-spline curves/surfaces
+/// (polynomial and rational),
 /// LINE and CIRCLE edge geometry (including OCC-style SURFACE_CURVE /
 /// SEAM_CURVE wrappers), PLANE / CYLINDRICAL_SURFACE face geometry, and the
 /// ADVANCED_FACE same_sense flag (baked into the surface orientation), which
@@ -168,17 +156,16 @@ struct StepWritePart {
 /// with cavities, each a shell facing into its void, and goes out as one.
 class StepFormat {
 public:
-    using WriteOptions = StepWriteOptions;
     using WriteReport = StepWriteReport;
 
     /// Write solids to an AP242 Part-21 file. Returns false on I/O failure or
     /// when @p solids is empty (see lastError()).
     static bool save(const std::string& filePath, const std::vector<const topo::Solid*>& solids,
-                     const WriteOptions& options = {}, WriteReport* report = nullptr);
+                     WriteReport* report = nullptr);
 
     /// Serialize solids to Part-21 text (the exact bytes save() would write).
     static std::string toString(const std::vector<const topo::Solid*>& solids,
-                                const WriteOptions& options = {}, WriteReport* report = nullptr);
+                                WriteReport* report = nullptr);
 
     /// Read all MANIFOLD_SOLID_BREP solids from a Part-21 file, in
     /// millimetres whatever the file's length unit, each with its exact form
@@ -222,12 +209,11 @@ public:
     static bool saveAssembly(const std::string& filePath, const std::string& name,
                              const std::vector<StepWritePart>& parts,
                              const std::vector<StepOccurrence>& occurrences,
-                             const WriteOptions& options = {}, WriteReport* report = nullptr);
+                             WriteReport* report = nullptr);
     /// The Part-21 text saveAssembly() would write.
     static std::string assemblyToString(const std::string& name,
                                         const std::vector<StepWritePart>& parts,
                                         const std::vector<StepOccurrence>& occurrences,
-                                        const WriteOptions& options = {},
                                         WriteReport* report = nullptr);
 
     /// Human-readable description of the most recent load/save failure on this

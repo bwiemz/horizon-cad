@@ -18,11 +18,11 @@
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactLoft.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/ReferenceGeometry.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/render/Camera.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/ui/FeatureForm.h"
@@ -54,7 +54,7 @@ bool PartCommands::requirePart(const QString& verb) {
 doc::BodyOperation PartCommands::proposedOperation() {
     // Joining is what a second body usually means; the first has nothing to
     // join, so it starts one.
-    return part().exactOrFacetedSolid() ? doc::BodyOperation::Join : doc::BodyOperation::NewBody;
+    return part().solid() ? doc::BodyOperation::Join : doc::BodyOperation::NewBody;
 }
 
 void PartCommands::addPrimitive(
@@ -274,7 +274,7 @@ void PartCommands::onDatumPlane() {
         {tr("The XZ plane"), {math::Vec3::Zero, math::Vec3(0, -1, 0), math::Vec3::UnitX}},
         {tr("The YZ plane"), {math::Vec3::Zero, math::Vec3::UnitX, math::Vec3::UnitY}},
     };
-    if (const topo::Solid* body = part().exactOrFacetedSolid()) {
+    if (const topo::Solid* body = part().solid()) {
         for (const auto& pick : m_host.viewport().modelSelection()) {
             if (pick.edge || pick.owner != 0) continue;
             for (const auto& face : planarFacesOf(*body)) {
@@ -310,7 +310,7 @@ void PartCommands::onDatumAxis() {
     std::vector<std::pair<QString, math::Vec3>> directions = {
         {tr("X"), math::Vec3::UnitX}, {tr("Y"), math::Vec3::UnitY}, {tr("Z"), math::Vec3::UnitZ}};
     math::Vec3 through;  // a round face's own axis is through its own middle
-    if (const topo::Solid* body = part().exactOrFacetedSolid()) {
+    if (const topo::Solid* body = part().solid()) {
         if (const auto clicked = clickedAxis(*body, m_host.viewport().modelSelection())) {
             directions.insert(directions.begin(),
                               {tr("As the face or edge clicked"), clicked->direction});
@@ -356,7 +356,7 @@ void PartCommands::onExtrudeSketch() {
     // The part's flat faces parallel to the sketch, to go up to (Phase 157):
     // the one clicked, if any, first.
     std::vector<PlaneChoice> faces;
-    if (const topo::Solid* body = part().exactOrFacetedSolid()) {
+    if (const topo::Solid* body = part().solid()) {
         for (auto& face : planarFacesOf(*body)) {
             if (face.plane.normal().cross(sketch->plane().normal()).length() > 1e-9) continue;
             faces.push_back(std::move(face));
@@ -403,13 +403,10 @@ void PartCommands::onExtrudeSketch() {
     const math::Vec3 direction = drawn.normal() * (way->currentIndex() == 1 ? -1.0 : 1.0);
 
     // Validate the profile BEFORE mutating the document: a failed extrude
-    // must not leave a wrapper sketch or a dead feature behind. Built as the
-    // feature will be (Stable naming: exactly, and its bridge copy), so a
-    // profile only the exact construction refuses is refused here too.
+    // must not leave a wrapper sketch or a dead feature behind.
     std::string why;
-    auto probe = model::Extrude::execute(sketch->entities(), drawn, direction, distance, "probe",
-                                         model::Extrude::kDefaultSegments, 0.0, &why,
-                                         model::NamingScheme::Stable);
+    auto probe =
+        model::exact::extrude(sketch->entities(), drawn, direction, distance, "probe", &why);
     if (!probe) {
         m_host.showStatus(tr("Extrude failed: %1").arg(QString::fromStdString(why)));
         return;
@@ -454,7 +451,7 @@ void PartCommands::onBaseFlange() {
     // Folded first, before the document changes: a flange that cannot be
     // made leaves nothing behind, and says why.
     std::string why;
-    if (!feature->execute(nullptr, &why)) {
+    if (!feature->body({}, &why)) {
         m_host.showStatus(tr("Base Flange failed: %1").arg(QString::fromStdString(why)));
         return;
     }
@@ -493,12 +490,10 @@ void PartCommands::onRevolveSketch() {
     const math::Vec3 axisPoint = plane.origin();
     const math::Vec3 axisDir = axis->currentIndex() == 1 ? plane.xAxis() : plane.yAxis();
 
-    // Built as the feature will be (Stable naming: exactly, and its bridge copy), so a profile
-    // only the exact construction refuses is refused here, before the document changes.
+    // A profile that cannot be turned is refused here, before the document changes.
     std::string why;
-    auto probe = model::Revolve::execute(sketch->entities(), plane, axisPoint, axisDir, angle,
-                                         "probe", model::Revolve::kDefaultSegments, 0.0, &why,
-                                         model::NamingScheme::Stable);
+    auto probe =
+        model::exact::revolve(sketch->entities(), plane, axisPoint, axisDir, angle, "probe", &why);
     if (!probe) {
         m_host.showStatus(tr("Revolve failed: %1").arg(QString::fromStdString(why)));
         return;
@@ -548,7 +543,7 @@ void PartCommands::combineBodies(model::BooleanType type, const QString& verb) {
 
 const topo::Solid* PartCommands::requireBody(const QString& verb) {
     if (!requirePart(verb)) return nullptr;
-    const topo::Solid* solid = part().exactOrFacetedSolid();
+    const topo::Solid* solid = part().solid();
     if (!solid) {
         m_host.showStatus(tr("%1 works on a body: make one first").arg(verb));
     }
@@ -786,7 +781,7 @@ void PartCommands::onMirror() {
         {tr("ZX plane (y = 0)"), math::Vec3::Zero, math::Vec3::UnitY, {}},
         {tr("XY plane (z = 0)"), math::Vec3::Zero, math::Vec3::UnitZ, {}},
     };
-    const auto faces = flatFacesOf(*part().exactOrFacetedSolid());
+    const auto faces = flatFacesOf(*part().solid());
     const int bases = static_cast<int>(planes.size());
     for (const auto& face : faces) {
         planes.push_back({tr("the face %1").arg(face.text), face.middle, face.normal, face.name});
@@ -817,7 +812,7 @@ void PartCommands::onMirror() {
 void PartCommands::onHole() {
     const QString verb = tr("Hole");
     if (!requireBody(verb)) return;
-    const auto faces = flatFacesOf(*part().exactOrFacetedSolid());
+    const auto faces = flatFacesOf(*part().solid());
     if (faces.empty()) {
         m_host.showStatus(tr("%1: the part has no flat face to drill into").arg(verb));
         return;

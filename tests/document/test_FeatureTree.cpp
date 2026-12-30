@@ -14,7 +14,9 @@
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ChordResolution.h"
 #include "horizon/modeling/MassProperties.h"
+#include "horizon/modeling/Pattern.h"
 #include "horizon/topology/Solid.h"
 
 using namespace hz::doc;
@@ -241,38 +243,19 @@ TEST(FeatureTreeTest, SweepFollowsAnArcInThePath) {
     auto profile = makeSquareSketchOnPlane(2.0, 0.0);
     SweepFeature feature(profile, makeBentPathSketch());
     ASSERT_TRUE(feature.parameters().count("segments"));
-    EXPECT_EQ(feature.segments(), hz::model::Sweep::kDefaultArcSegments);
+    EXPECT_EQ(feature.segments(), hz::model::ChordResolution::kUsual);
 
-    // The solid is exact, whatever `segments` is: area x length. Its copy in facets has the two
-    // sides that bend cut at `segments` steps per turn, each of a flat piece a step, and the two
-    // that stay in one plane whole.
+    // The solid is exact, whatever `segments` is: area x length. Of its sides, the two square to
+    // the bend's axis go on flat from the line into the arc: a face each.
     const double exact = 4.0 * (10.0 + hz::math::kPi * 5.0);
-    auto sweptVolume = [&](int segments) {
-        EXPECT_TRUE(feature.setParameter("segments", static_cast<double>(segments)));
-        auto solid = feature.execute(nullptr);
-        EXPECT_NE(solid, nullptr);
-        if (!solid) return 0.0;
-        const int steps = static_cast<int>(std::ceil(segments / 4.0 - 1e-9));
-        EXPECT_EQ(solid->faceCount(), static_cast<size_t>(2 * (1 + steps) + 2 + 2));
-        // The ring's part between radii 9 and 11, a turn's quarter in chords.
-        const double sector = 0.5 * steps * std::sin(hz::math::kPi / 2.0 / steps);
-        const double volume = hz::model::MassPropertiesCalculator::compute(*solid).volume;
-        EXPECT_NEAR(volume, 4.0 * 10.0 + 2.0 * (121.0 - 81.0) * sector, 1e-8);
-        return volume;
-    };
-    const double coarse = sweptVolume(16);
-    const double fine = sweptVolume(128);
-    EXPECT_LT(coarse, fine);
-    EXPECT_LT(fine, exact);
-    EXPECT_LT((exact - fine) / exact, 1e-3);
-    hz::doc::Document part;
-    auto swept = std::make_unique<SweepFeature>(profile, makeBentPathSketch());
-    ASSERT_TRUE(swept->setParameter("segments", 16.0));
-    part.featureTree().addFeature(std::move(swept));
-    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
-    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.exactSolid()).volume, exact,
-                1e-9);
+    for (const int segments : {16, 128}) {
+        SCOPED_TRACE(segments);
+        ASSERT_TRUE(feature.setParameter("segments", static_cast<double>(segments)));
+        const auto solid = feature.body({});
+        ASSERT_NE(solid, nullptr);
+        EXPECT_EQ(solid->faceCount(), 2u + 2u * 2u + 2u) << "sides, and two ends";
+        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*solid).volume, exact, 1e-9);
+    }
 
     EXPECT_FALSE(feature.setParameter("segments", 2.0));
     EXPECT_EQ(feature.segments(), 128) << "a refused edit must not change the feature";
@@ -492,7 +475,7 @@ TEST(FeatureTreeTest, ANegativeConeRadiusDoesNotBuild) {
     auto cone = PrimitiveFeature::makeCone(4.0, 2.0, 6.0);
     ASSERT_TRUE(cone->setParameter("topRadius", -2.0));
     std::string why;
-    EXPECT_EQ(cone->execute(nullptr, &why), nullptr);
+    EXPECT_EQ(cone->body({}, &why), nullptr);
     EXPECT_NE(why.find("must be positive"), std::string::npos) << why;
 }
 
@@ -539,30 +522,37 @@ TEST(FeatureTreeTest, ChamferFeatureBevelsEdge) {
 }
 
 // ---------------------------------------------------------------------------
-// buildBodies() — multi-body trees: each create feature starts a new body,
-// transforms modify the active (most-recently-created) body.
+// Multi-body trees: each create feature starts a new body unless it says otherwise, transforms
+// modify the bodies that have what they name.
 // ---------------------------------------------------------------------------
 
-TEST(FeatureTreeTest, BuildBodiesEmptyTreeReturnsNoBodies) {
-    FeatureTree tree;
-    EXPECT_TRUE(tree.buildBodies().empty());
+/// The bodies @p tree builds, in order.
+static std::vector<std::unique_ptr<hz::topo::Solid>> bodiesOf(const FeatureTree& tree) {
+    const auto solid = tree.build();
+    if (!solid) return {};
+    return hz::model::Pattern::separate(*solid);
 }
 
-TEST(FeatureTreeTest, BuildBodiesSinglePrimitiveIsOneBody) {
+TEST(FeatureTreeTest, AnEmptyTreeHasNoBodies) {
+    FeatureTree tree;
+    EXPECT_TRUE(bodiesOf(tree).empty());
+}
+
+TEST(FeatureTreeTest, ASinglePrimitiveIsOneBody) {
     FeatureTree tree;
     tree.addFeature(PrimitiveFeature::makeBox(2.0, 3.0, 4.0));
-    auto bodies = tree.buildBodies();
+    auto bodies = bodiesOf(tree);
     ASSERT_EQ(bodies.size(), 1u);
     ASSERT_NE(bodies[0], nullptr);
     EXPECT_EQ(bodies[0]->faceCount(), 6u);
     EXPECT_TRUE(bodies[0]->checkEulerFormula());
 }
 
-TEST(FeatureTreeTest, BuildBodiesTwoPrimitivesAreTwoBodies) {
+TEST(FeatureTreeTest, TwoPrimitivesAreTwoBodies) {
     FeatureTree tree;
     tree.addFeature(PrimitiveFeature::makeBox(2.0, 2.0, 2.0));
     tree.addFeature(PrimitiveFeature::makeSphere(3.0));
-    auto bodies = tree.buildBodies();
+    auto bodies = bodiesOf(tree);
     ASSERT_EQ(bodies.size(), 2u);
     ASSERT_NE(bodies[0], nullptr);
     ASSERT_NE(bodies[1], nullptr);
@@ -571,7 +561,7 @@ TEST(FeatureTreeTest, BuildBodiesTwoPrimitivesAreTwoBodies) {
     EXPECT_TRUE(bodies[1]->isValid());
 }
 
-TEST(FeatureTreeTest, BuildBodiesTransformStaysOnActiveBody) {
+TEST(FeatureTreeTest, ATransformStaysOnTheBodyItNames) {
     // Box, then a second box, then a fillet: the fillet modifies the active
     // (second) body, leaving two bodies total.
     FeatureTree tree;
@@ -579,7 +569,7 @@ TEST(FeatureTreeTest, BuildBodiesTransformStaysOnActiveBody) {
     tree.addFeature(PrimitiveFeature::makeBox(6.0, 6.0, 6.0));
 
     // Snapshot the second box's first edge to fillet it.
-    auto twoBoxes = tree.buildBodies();
+    auto twoBoxes = bodiesOf(tree);
     ASSERT_EQ(twoBoxes.size(), 2u);
     const size_t activeFaces = twoBoxes[1]->faceCount();
     ASSERT_FALSE(twoBoxes[1]->edges().empty());
@@ -587,7 +577,7 @@ TEST(FeatureTreeTest, BuildBodiesTransformStaysOnActiveBody) {
 
     tree.addFeature(
         std::make_unique<FilletFeature>(std::vector<hz::topo::TopologyID>{edgeId}, 1.0));
-    auto bodies = tree.buildBodies();
+    auto bodies = bodiesOf(tree);
     ASSERT_EQ(bodies.size(), 2u);
     ASSERT_NE(bodies[0], nullptr);
     ASSERT_NE(bodies[1], nullptr);
@@ -596,28 +586,28 @@ TEST(FeatureTreeTest, BuildBodiesTransformStaysOnActiveBody) {
     EXPECT_TRUE(bodies[1]->isValid());
 }
 
-TEST(FeatureTreeTest, BuildBodiesSkipsLeadingConstructionFeature) {
+TEST(FeatureTreeTest, ALeadingConstructionFeatureIsNoBody) {
     FeatureTree tree;
     tree.addFeature(DatumFeature::makePlane(
         hz::model::DatumPlane{Vec3(0, 0, 0), Vec3(0, 0, 1), Vec3(1, 0, 0)}));
     tree.addFeature(PrimitiveFeature::makeBox(2.0, 2.0, 2.0));
-    auto bodies = tree.buildBodies();
+    auto bodies = bodiesOf(tree);
     ASSERT_EQ(bodies.size(), 1u);  // datum contributes no body
     ASSERT_NE(bodies[0], nullptr);
     EXPECT_EQ(bodies[0]->faceCount(), 6u);
 }
 
-TEST(FeatureTreeTest, BuildBodiesPrimitiveThenFilletIsOneBody) {
+TEST(FeatureTreeTest, APrimitiveThenAFilletIsOneBody) {
     FeatureTree tree;
     tree.addFeature(PrimitiveFeature::makeBox(10.0, 10.0, 10.0));
-    auto box = tree.buildBodies();
+    auto box = bodiesOf(tree);
     ASSERT_EQ(box.size(), 1u);
     ASSERT_FALSE(box[0]->edges().empty());
     const auto edgeId = box[0]->edges().front().topoId;
 
     tree.addFeature(
         std::make_unique<FilletFeature>(std::vector<hz::topo::TopologyID>{edgeId}, 1.0));
-    auto bodies = tree.buildBodies();
+    auto bodies = bodiesOf(tree);
     ASSERT_EQ(bodies.size(), 1u);  // fillet transforms, does not add a body
     ASSERT_NE(bodies[0], nullptr);
     EXPECT_TRUE(bodies[0]->isValid());
@@ -631,7 +621,6 @@ TEST(FeatureTreeTest, BooleanFeatureNameAndParameter) {
     BooleanFeature f(hz::model::BooleanType::Subtract);
     EXPECT_EQ(f.name(), "Boolean Subtract");
     EXPECT_EQ(f.booleanType(), hz::model::BooleanType::Subtract);
-    EXPECT_TRUE(f.consumesAllBodies());
 
     EXPECT_TRUE(f.setParameter("operation", 0));  // -> Union
     EXPECT_EQ(f.booleanType(), hz::model::BooleanType::Union);
@@ -640,51 +629,38 @@ TEST(FeatureTreeTest, BooleanFeatureNameAndParameter) {
     EXPECT_DOUBLE_EQ(f.parameters().at("operation"), 0.0);
 }
 
-TEST(FeatureTreeTest, BuildBodiesBooleanCombinesTwoBodiesIntoOne) {
+TEST(FeatureTreeTest, ABooleanCombinesTwoBodiesIntoOne) {
     // Two overlapping primitives are two bodies until a Boolean folds them.
     for (auto op : {hz::model::BooleanType::Union, hz::model::BooleanType::Subtract,
                     hz::model::BooleanType::Intersect}) {
         FeatureTree tree;
         tree.addFeature(PrimitiveFeature::makeBox(10.0, 10.0, 10.0));
         tree.addFeature(PrimitiveFeature::makeBox(6.0, 6.0, 6.0));
-        EXPECT_EQ(tree.buildBodies().size(), 2u);  // independent bodies
+        EXPECT_EQ(bodiesOf(tree).size(), 2u);  // independent bodies
 
         tree.addFeature(std::make_unique<BooleanFeature>(op));
-        auto bodies = tree.buildBodies();
+        auto bodies = bodiesOf(tree);
         ASSERT_EQ(bodies.size(), 1u);  // the Boolean folded them into one body
         EXPECT_NE(bodies[0], nullptr);
     }
 }
 
-TEST(FeatureTreeTest, BuildBodiesBooleanWithSingleBodyIsNoOp) {
+TEST(FeatureTreeTest, ABooleanWithASingleBodyIsNoOp) {
     FeatureTree tree;
     tree.addFeature(PrimitiveFeature::makeBox(4.0, 4.0, 4.0));
     tree.addFeature(std::make_unique<BooleanFeature>(hz::model::BooleanType::Subtract));
-    auto bodies = tree.buildBodies();
+    auto bodies = bodiesOf(tree);
     ASSERT_EQ(bodies.size(), 1u);  // fewer than two operands -> Boolean is a no-op
     ASSERT_NE(bodies[0], nullptr);
     EXPECT_EQ(bodies[0]->faceCount(), 6u);
 }
 
-TEST(FeatureTreeTest, BuildIgnoresBooleanFeature) {
-    // The single-solid build() path has no second operand, so a Boolean feature
-    // passes the running solid through unchanged.
-    FeatureTree tree;
-    tree.addFeature(PrimitiveFeature::makeBox(4.0, 4.0, 4.0));
-    tree.addFeature(std::make_unique<BooleanFeature>(hz::model::BooleanType::Union));
-    auto solid = tree.build();
-    ASSERT_NE(solid, nullptr);
-    EXPECT_EQ(solid->faceCount(), 6u);  // Boolean is a no-op in single-solid build
-}
-
 // ---------------------------------------------------------------------------
-// Faceting resolution as a feature parameter (Phase 88)
+// How finely a feature is drawn, as a parameter (Phase 88)
 //
-// Phases 84-87 made resolution the knob that decides how close a faceted
-// solid's volume gets to the exact one. These tests pin that the knob is
-// reachable through the generic parametric interface — which is what the UI
-// editor and the save format both go through — and that turning it actually
-// moves the geometry.
+// A count of chords, or how far one may be off, reached through the generic parametric interface,
+// which is what the UI editor and the save format both go through. It says how finely the feature
+// is drawn (test_PartShape), and changes nothing of what is made.
 // ---------------------------------------------------------------------------
 
 static double volumeOf(const hz::topo::Solid& solid) {
@@ -697,30 +673,22 @@ TEST(FeatureTreeTest, CurvedPrimitivesReportSegmentsAndABoxDoesNot) {
     ASSERT_TRUE(cylParams.count("segments"));
     EXPECT_EQ(static_cast<int>(cylParams.at("segments")), cylinder->segments());
 
-    // A box is exact, so it has no resolution to report and refuses one.
+    // A box is flat all over, so it has no count to report and refuses one.
     auto box = PrimitiveFeature::makeBox(1.0, 2.0, 3.0);
     EXPECT_EQ(box->parameters().count("segments"), 0u);
     EXPECT_FALSE(box->setParameter("segments", 64.0));
 }
 
-TEST(FeatureTreeTest, RaisingPrimitiveSegmentsMovesVolumeTowardTheAnalyticValue) {
+TEST(FeatureTreeTest, PrimitiveSegmentsLeaveItsVolume) {
     const double exact = hz::math::kPi * 25.0 * 10.0;
-
-    auto coarse = PrimitiveFeature::makeCylinder(5.0, 10.0);
-    ASSERT_TRUE(coarse->setParameter("segments", 16.0));
-    auto fine = PrimitiveFeature::makeCylinder(5.0, 10.0);
-    ASSERT_TRUE(fine->setParameter("segments", 128.0));
-
-    auto coarseSolid = coarse->execute(nullptr);
-    auto fineSolid = fine->execute(nullptr);
-    ASSERT_NE(coarseSolid, nullptr);
-    ASSERT_NE(fineSolid, nullptr);
-
-    const double coarseError = exact - volumeOf(*coarseSolid);
-    const double fineError = exact - volumeOf(*fineSolid);
-    EXPECT_GT(coarseError, 0.0) << "an inscribed prism can only undershoot";
-    EXPECT_GT(fineError, 0.0);
-    EXPECT_LT(fineError, coarseError * 0.05);
+    for (const double segments : {3.0, 16.0, 128.0}) {
+        auto cylinder = PrimitiveFeature::makeCylinder(5.0, 10.0);
+        ASSERT_TRUE(cylinder->setParameter("segments", segments));
+        const auto solid = cylinder->body({});
+        ASSERT_NE(solid, nullptr);
+        EXPECT_EQ(solid->faceCount(), 3u);
+        EXPECT_NEAR(volumeOf(*solid), exact, exact * 1e-9);
+    }
 }
 
 TEST(FeatureTreeTest, PrimitiveSegmentsBelowThreeAreRefused) {
@@ -731,7 +699,7 @@ TEST(FeatureTreeTest, PrimitiveSegmentsBelowThreeAreRefused) {
     EXPECT_EQ(cylinder->segments(), before) << "a refused edit must not change the feature";
 }
 
-TEST(FeatureTreeTest, RevolveSegmentsAreAParameterAndChangeTheSolid) {
+TEST(FeatureTreeTest, RevolveSegmentsAreAParameterAndLeaveTheSolid) {
     auto sketch = makeOffsetRectSketch();
     RevolveFeature feature(sketch, Vec3::Zero, Vec3::UnitY, kTwoPi * 0.5);
 
@@ -739,53 +707,41 @@ TEST(FeatureTreeTest, RevolveSegmentsAreAParameterAndChangeTheSolid) {
     ASSERT_TRUE(params.count("segments"));
     ASSERT_TRUE(params.count("angle"));
 
-    auto coarse = feature.execute(nullptr);
-    ASSERT_NE(coarse, nullptr);
-    ASSERT_TRUE(feature.setParameter("segments", 128.0));
-    auto fine = feature.execute(nullptr);
-    ASSERT_NE(fine, nullptr);
-
-    EXPECT_GT(fine->faceCount(), coarse->faceCount());
     // Pappus for the half turn of the 5x5 rectangle centred at radius 7.5.
     const double exact = kTwoPi * 0.5 * 7.5 * 25.0;
-    EXPECT_LT(exact - volumeOf(*fine), exact - volumeOf(*coarse));
+    for (const double segments : {8.0, 128.0}) {
+        ASSERT_TRUE(feature.setParameter("segments", segments));
+        const auto solid = feature.body({});
+        ASSERT_NE(solid, nullptr);
+        EXPECT_EQ(solid->faceCount(), 6u);
+        EXPECT_NEAR(volumeOf(*solid), exact, exact * 1e-9);
+    }
 
     EXPECT_FALSE(feature.setParameter("segments", 2.0));
 }
 
-TEST(FeatureTreeTest, FilletArcSegmentsAreAParameterAndChangeTheMaterialRemoved) {
-    FeatureTree tree;
-    tree.addFeature(PrimitiveFeature::makeBox(10.0, 10.0, 10.0));
-    auto box = tree.build();
-    ASSERT_NE(box, nullptr);
-    const auto edgeId = box->edges().front().topoId;
-
-    auto blendedVolume = [&](int arcSegments) {
-        FilletFeature feature(std::vector<hz::topo::TopologyID>{edgeId}, 1.0);
-        EXPECT_TRUE(feature.setParameter("arcSegments", static_cast<double>(arcSegments)));
-        auto input = tree.build();
-        auto out = feature.execute(std::move(input));
-        return out ? volumeOf(*out) : 0.0;
-    };
-
-    // One chord is the degenerate blend: it removes a chamfer's worth of
-    // material. More chords converge on the exact fillet from below.
+TEST(FeatureTreeTest, FilletArcSegmentsAreAParameterAndLeaveTheMaterialRemoved) {
     const double exact = 1000.0 - (1.0 - hz::math::kPi / 4.0) * 10.0;
-    const double chord = blendedVolume(1);
-    const double faceted = blendedVolume(16);
-    ASSERT_GT(chord, 0.0);
-    ASSERT_GT(faceted, 0.0);
-    EXPECT_LT(chord, faceted) << "the chord blend cuts away more than the arc does";
-    EXPECT_NEAR(faceted, exact, 0.05);
-
-    FilletFeature feature(std::vector<hz::topo::TopologyID>{edgeId}, 1.0);
-    ASSERT_TRUE(feature.parameters().count("arcSegments"));
-    EXPECT_FALSE(feature.setParameter("arcSegments", 0.0));
+    for (const int arcSegments : {1, 16}) {
+        FeatureTree tree;
+        tree.addFeature(PrimitiveFeature::makeBox(10.0, 10.0, 10.0));
+        const auto box = tree.build();
+        ASSERT_NE(box, nullptr);
+        auto fillet = std::make_unique<FilletFeature>(
+            std::vector<hz::topo::TopologyID>{box->edges().front().topoId}, 1.0);
+        ASSERT_TRUE(fillet->parameters().count("arcSegments"));
+        EXPECT_FALSE(fillet->setParameter("arcSegments", 0.0));
+        ASSERT_TRUE(fillet->setParameter("arcSegments", static_cast<double>(arcSegments)));
+        tree.addFeature(std::move(fillet));
+        const auto rounded = tree.build();
+        ASSERT_NE(rounded, nullptr);
+        EXPECT_NEAR(volumeOf(*rounded), exact, exact * 1e-9);
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Chord tolerance (Phase 90): accuracy as a distance, not a count.  A fixed
-// facet count sags r(1 - cos(pi/n)), so the same count is ten times less
+// chord count sags r(1 - cos(pi/n)), so the same count is ten times less
 // accurate on a cylinder ten times the size.
 // ---------------------------------------------------------------------------
 
@@ -805,15 +761,11 @@ TEST(FeatureTreeTest, ChordToleranceHoldsAtEveryRadius) {
         // ...the tolerance's does not.
         const int n = cylinder->segments();
         EXPECT_LE(sagitta(radius, n), tolerance * 1.0000001) << "radius " << radius;
-        EXPECT_GT(n, previous) << "a wider circle needs more facets for the same sag";
+        EXPECT_GT(n, previous) << "a wider circle needs more chords for the same sag";
         previous = n;
         if (radius >= 10.0) {
             EXPECT_GT(fixedSag, tolerance);
         }
-
-        auto solid = cylinder->execute(nullptr);
-        ASSERT_NE(solid, nullptr);
-        EXPECT_EQ(solid->faceCount(), static_cast<size_t>(n + 2));
     }
 }
 
@@ -828,7 +780,7 @@ TEST(FeatureTreeTest, ChordToleranceFollowsARadiusEdit) {
     // The governing radius is the widest circle: the outer rim of a torus.
     auto torus = PrimitiveFeature::makeTorus(10.0, 3.0);
     ASSERT_TRUE(torus->setParameter("chordTolerance", 0.01));
-    EXPECT_EQ(torus->segments(), hz::model::PrimitiveFactory::segmentsForTolerance(13.0, 0.01));
+    EXPECT_EQ(torus->segments(), hz::model::ChordResolution::forTolerance(13.0, 0.01));
 }
 
 TEST(FeatureTreeTest, SettingTheCountLeavesToleranceMode) {
@@ -845,7 +797,7 @@ TEST(FeatureTreeTest, SettingTheCountLeavesToleranceMode) {
     EXPECT_FALSE(cylinder->setParameter("chordTolerance", -1.0));
     EXPECT_FALSE(cylinder->setParameter("chordTolerance", std::nan("")));
 
-    // A box is exact: there is nothing for a tolerance to govern.
+    // A box is flat all over: there is nothing for a tolerance to govern.
     auto box = PrimitiveFeature::makeBox(1.0, 2.0, 3.0);
     EXPECT_EQ(box->parameters().count("chordTolerance"), 0u);
     EXPECT_FALSE(box->setParameter("chordTolerance", 0.01));
@@ -856,26 +808,18 @@ TEST(FeatureTreeTest, RevolveChordToleranceUsesTheWidestProfileRadius) {
     RevolveFeature feature(sketch, Vec3::Zero, Vec3::UnitY, hz::math::kTwoPi);
     ASSERT_TRUE(feature.setParameter("chordTolerance", 0.005));
     const int n = feature.segments();
-    EXPECT_EQ(n, hz::model::Revolve::segmentsForTolerance(10.0, 0.005));
+    EXPECT_EQ(n, hz::model::ChordResolution::forTolerance(10.0, 0.005));
     EXPECT_LE(sagitta(10.0, n), 0.005 * 1.0000001);
-    auto solid = feature.execute(nullptr);
-    ASSERT_NE(solid, nullptr);
-
-    // A tighter budget is a closer solid, from below.
     const double exact = hz::math::kTwoPi * 7.5 * 25.0;
-    ASSERT_TRUE(feature.setParameter("chordTolerance", 0.0005));
-    auto finer = feature.execute(nullptr);
-    ASSERT_NE(finer, nullptr);
-    const double coarseErr = exact - hz::model::MassPropertiesCalculator::compute(*solid).volume;
-    const double fineErr = exact - hz::model::MassPropertiesCalculator::compute(*finer).volume;
-    EXPECT_GT(fineErr, 0.0);
-    EXPECT_LT(fineErr, coarseErr);
+    const auto solid = feature.body({});
+    ASSERT_NE(solid, nullptr);
+    EXPECT_NEAR(volumeOf(*solid), exact, exact * 1e-9);
 }
 
 TEST(FeatureTreeTest, FilletChordToleranceDerivesTheArcSegments) {
     FilletFeature feature(std::vector<hz::topo::TopologyID>{}, 2.0);
     ASSERT_TRUE(feature.setParameter("chordTolerance", 0.001));
-    EXPECT_EQ(feature.arcSegments(), hz::model::FilletOp::arcSegmentsForTolerance(2.0, 0.001));
+    EXPECT_EQ(feature.arcSegments(), 25);
     // Doubling the radius at the same budget needs more chords.
     const int before = feature.arcSegments();
     ASSERT_TRUE(feature.setParameter("radius", 8.0));
@@ -885,10 +829,9 @@ TEST(FeatureTreeTest, FilletChordToleranceDerivesTheArcSegments) {
     EXPECT_EQ(feature.arcSegments(), 3);
 }
 
-// A blend spans pi less the angle between its faces, not always a quarter
-// turn. At a 45-degree edge it spans 135 degrees: cut into the chords a
-// quarter turn needs, each sagged twice the budget.
-TEST(FeatureTreeTest, FilletChordToleranceHoldsAtAnyEdgeAngle) {
+// A blend spans pi less the angle between its faces, not always a quarter turn: at a 45-degree
+// edge, 135 degrees.
+TEST(FeatureTreeTest, AFilletSpansWhatItsEdgesAngleLeaves) {
     auto triangle = std::make_shared<Sketch>();
     triangle->addEntity(std::make_shared<DraftLine>(Vec2(0, 0), Vec2(10, 0)));
     triangle->addEntity(std::make_shared<DraftLine>(Vec2(10, 0), Vec2(0, 10)));
@@ -913,38 +856,23 @@ TEST(FeatureTreeTest, FilletChordToleranceHoldsAtAnyEdgeAngle) {
     auto rounded = tree.build();
     ASSERT_NE(rounded, nullptr);
 
-    // The fewest chords across 135 degrees that each sag within 1e-4 ...
+    // What it takes off: the kite between the edge, the touch points and the ball's centre, less
+    // the sector of the arc.
     const double pi = hz::math::kPi;
-    int n = 1;
-    while (1.0 - std::cos(0.75 * pi / (2.0 * n)) > 1e-4) ++n;
-    // ... and the volume they leave: the kite between the edge, the touch
-    // points and the ball's centre, less the n-chord sector of the arc.
     const double theta = pi / 4.0;
-    const double removed = 1.0 / std::tan(theta / 2.0) - 0.5 * n * std::sin((pi - theta) / n);
+    const double removed = 1.0 / std::tan(theta / 2.0) - 0.5 * (pi - theta);
     EXPECT_NEAR(volumeOf(*rounded), 500.0 - 10.0 * removed, 1e-9);
 }
 
-TEST(FeatureTreeTest, SweepChordToleranceSamplesEachArcAtItsOwnRadius) {
-    auto profile = makeSquareSketchOnPlane(2.0, 0.0);
-    SweepFeature feature(profile, makeBentPathSketch());  // one arc, radius 10
-    ASSERT_TRUE(feature.setParameter("chordTolerance", 0.001));
-    auto solid = feature.execute(nullptr);
-    ASSERT_NE(solid, nullptr);
-    const int perTurn = hz::model::PrimitiveFactory::segmentsForTolerance(10.0, 0.001);
-    const int steps = static_cast<int>(std::ceil(perTurn / 4.0 - 1e-9));
-    EXPECT_EQ(solid->faceCount(), static_cast<size_t>(2 * (1 + steps) + 2 + 2))
-        << "the two sides that bend, in facets";
-}
-
 // ---------------------------------------------------------------------------
-// Extrude resolution (Phase 92): reported only when there is an arc to facet.
+// How finely an extrusion is drawn (Phase 92): reported only when there is an arc in it.
 // ---------------------------------------------------------------------------
 
-TEST(FeatureTreeTest, ExtrudeResolutionIsAParameterOfCurvedProfilesOnly) {
+TEST(FeatureTreeTest, ExtrudeFinenessIsAParameterOfCurvedProfilesOnly) {
     auto rect = makeOffsetRectSketch();
     ExtrudeFeature square(rect, Vec3::UnitZ, 5.0);
     EXPECT_EQ(square.parameters().count("segments"), 0u);
-    EXPECT_FALSE(square.setParameter("segments", 64.0)) << "a polygon extrudes exactly";
+    EXPECT_FALSE(square.setParameter("segments", 64.0)) << "a prism is flat all over";
     EXPECT_FALSE(square.setParameter("chordTolerance", 0.01));
 
     auto disc = std::make_shared<Sketch>();
@@ -954,15 +882,12 @@ TEST(FeatureTreeTest, ExtrudeResolutionIsAParameterOfCurvedProfilesOnly) {
     ASSERT_TRUE(cylinder.parameters().count("chordTolerance"));
 
     const double exact = hz::math::kPi * 25.0 * 10.0;
-    auto coarse = cylinder.execute(nullptr);
-    ASSERT_TRUE(cylinder.setParameter("segments", 128.0));
-    auto fine = cylinder.execute(nullptr);
-    ASSERT_NE(coarse, nullptr);
-    ASSERT_NE(fine, nullptr);
-    const double coarseErr = exact - hz::model::MassPropertiesCalculator::compute(*coarse).volume;
-    const double fineErr = exact - hz::model::MassPropertiesCalculator::compute(*fine).volume;
-    EXPECT_GT(fineErr, 0.0);
-    EXPECT_LT(fineErr, coarseErr * 0.1);
+    for (const double segments : {8.0, 128.0}) {
+        ASSERT_TRUE(cylinder.setParameter("segments", segments));
+        const auto solid = cylinder.body({});
+        ASSERT_NE(solid, nullptr);
+        EXPECT_NEAR(volumeOf(*solid), exact, exact * 1e-9);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -977,8 +902,7 @@ class ThrowingFeature : public Feature {
 public:
     std::string name() const override { return "Broken"; }
     std::string featureID() const override { return "broken_1"; }
-    std::unique_ptr<hz::topo::Solid> execute(std::unique_ptr<hz::topo::Solid>,
-                                             std::string* /*reason*/) const override {
+    bool applyTo(BuiltPart&, const BuildContext&, std::string* /*reason*/) const override {
         throw std::invalid_argument("degree must be at least 1");
     }
 };
@@ -999,15 +923,12 @@ TEST(FeatureTreeTest, ThrowingFeatureIsAFailureWithItsReason) {
         << result.failureMessage;
 }
 
-TEST(FeatureTreeTest, ThrowingFeatureFailsEveryBuildPathWithoutEscaping) {
+TEST(FeatureTreeTest, AThrowingFeatureFailsThePlainBuildWithoutEscaping) {
     FeatureTree tree;
     tree.addFeature(std::make_unique<ThrowingFeature>());
     std::unique_ptr<hz::topo::Solid> solid;
     ASSERT_NO_THROW(solid = tree.build());
     EXPECT_EQ(solid, nullptr);
-    std::vector<std::unique_ptr<hz::topo::Solid>> bodies;
-    ASSERT_NO_THROW(bodies = tree.buildBodies());
-    EXPECT_TRUE(bodies.empty());
 }
 
 // -- A failed feature leaves the part as it stood (Phase 123) ------------------
@@ -1028,6 +949,38 @@ TEST(FeatureTreeTest, AFailedFeatureLeavesThePartBeforeIt) {
     EXPECT_FALSE(result.failureMessage.empty());
     ASSERT_NE(result.solid, nullptr) << "the extrude before the failing shell";
     EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*result.solid).volume, 400.0, 1e-6);
+}
+
+// Joined one after another where the bodies there run into each other, what a feature makes had its
+// first half left in the part where the second could not be joined: none of it is.
+TEST(FeatureTreeTest, AJoinThatFailsHalfWayLeavesThePartBeforeIt) {
+    FeatureTree tree;
+    tree.addFeature(PrimitiveFeature::makeBox(100, 10, 10));
+    auto over = PrimitiveFeature::makeBox(10, 10, 10);
+    ASSERT_TRUE(over->setVector("basePoint", Vec3(45, 5, 0)));
+    over->setOperation(BodyOperation::NewBody);
+    tree.addFeature(std::move(over));
+    const double before = hz::model::MassPropertiesCalculator::compute(*tree.build()).volume;
+
+    auto sketch = std::make_shared<Sketch>(
+        hz::draft::SketchPlane(Vec3(0, 0, 5), Vec3(0, 0, 1), Vec3(1, 0, 0)));
+    const auto rectangle = [&sketch](const Vec2& a, const Vec2& c) {
+        const std::vector<Vec2> at{a, Vec2(c.x, a.y), c, Vec2(a.x, c.y)};
+        for (std::size_t i = 0; i < 4; ++i) {
+            sketch->addEntity(std::make_shared<DraftLine>(at[i], at[(i + 1) % 4]));
+        }
+    };
+    rectangle({5, 5}, {8, 20});
+    rectangle({80, 5}, {100 + 2e-5, 9});  // past the end by next to nothing
+    auto both = std::make_unique<ExtrudeFeature>(sketch, Vec3(0, 0, 1), 12.0);
+    both->setOperation(BodyOperation::Join);
+    tree.addFeature(std::move(both));
+
+    const BuildResult result = tree.buildWithDiagnostics();
+    ASSERT_EQ(result.failedFeatureIndex, 2);
+    EXPECT_EQ(result.bodies, 2u);
+    ASSERT_NE(result.solid, nullptr);
+    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*result.solid).volume, before, 1e-6);
 }
 
 // Nothing before the failing feature: no solid, but still the reason.

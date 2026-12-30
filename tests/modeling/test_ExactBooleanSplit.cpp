@@ -38,7 +38,7 @@
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/Revolve.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/LoopUnwrap.h"
 #include "horizon/topology/Solid.h"
@@ -743,7 +743,7 @@ struct OnADome : OnAFace {
         profile.push_back(std::make_shared<hz::draft::DraftLine>(Vec2(0, 5), Vec2(0, 0)));
         std::string why;
         const hz::draft::SketchPlane plane({0, 0, 0}, {0, -1, 0}, {1, 0, 0});
-        SolidPtr made = hz::model::Revolve::exact(profile, plane, {0, 0, 0}, {0, 0, 1}, 2.0 * kPi,
+        SolidPtr made = hz::model::exact::revolve(profile, plane, {0, 0, 0}, {0, 0, 1}, 2.0 * kPi,
                                                   "dome", &why);
         EXPECT_NE(made, nullptr) << why;
         return made;
@@ -1041,7 +1041,7 @@ TEST(ExactBooleanSplit, AFaceThatPointsIntoItsSurface) {
         addLoop(profile, {{4, -3}, {10, -3}, {10, 3}, {4, 3}});
         addLoop(profile, {{6, -1}, {8, -1}, {8, 1}, {6, 1}});
         std::string why;
-        SolidPtr made = hz::model::Revolve::exact(profile, hz::draft::SketchPlane(), Vec3(0, 0, 0),
+        SolidPtr made = hz::model::exact::revolve(profile, hz::draft::SketchPlane(), Vec3(0, 0, 0),
                                                   Vec3(0, 1, 0), 2.0 * kPi, "r", &why);
         EXPECT_NE(made, nullptr) << why;
         return made;

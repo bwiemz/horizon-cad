@@ -3065,9 +3065,9 @@ Details are in the log:
     </message>
     <message numerus="yes">
         <location line="+8"/>
-        <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
+        <source>%n face(s) or edge(s) were not written as they are.</source>
         <translation type="unfinished">
-            <numerusform>곡면 %n개를 곡면 자체가 아닌 패싯으로 기록했습니다.</numerusform>
+            <numerusform>면 또는 모서리 %n개가 원래 모습대로 기록되지 않았습니다.</numerusform>
         </translation>
     </message>
     <message>
@@ -3086,11 +3086,6 @@ Details are in the log:
         <translation type="unfinished">
             <numerusform>구성 요소 %n개를 기록하지 않았습니다.</numerusform>
         </translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
-        <translation type="unfinished">부품은 모델링한 그대로 정확합니다. 다른 시스템에서는 해당 면이 평평한 패싯으로 표시됩니다.</translation>
     </message>
     <message>
         <location line="+8"/>
@@ -3757,18 +3752,18 @@ begin building your part.</source>
     </message>
     <message>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
-        <source>Segments per turn</source>
-        <translation type="unfinished">회전당 세그먼트 수</translation>
+        <source>Chords drawn per turn</source>
+        <translation type="unfinished">회전당 표시 현의 수</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Segments across the round</source>
-        <translation type="unfinished">라운드당 세그먼트 수</translation>
+        <source>Chords drawn across the round</source>
+        <translation type="unfinished">라운드당 표시 현의 수</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Chord tolerance</source>
-        <translation type="unfinished">현 공차</translation>
+        <source>Chord tolerance, as drawn</source>
+        <translation type="unfinished">표시 현 공차</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3842,8 +3837,8 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+1"/>
-        <source>Chords per bend</source>
-        <translation type="unfinished">굽힘당 현의 수</translation>
+        <source>Chords drawn per bend</source>
+        <translation type="unfinished">굽힘당 표시 현의 수</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -5151,18 +5146,8 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+501"/>
-        <source>Shown from facets</source>
-        <translation type="unfinished">패싯으로 표시됨</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Exact form not checked</source>
-        <translation type="unfinished">정확한 형상 검사 안 됨</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Exact form disagrees with its facets</source>
-        <translation type="unfinished">정확한 형상이 패싯과 일치하지 않음</translation>
+        <source>Not all of it is drawn</source>
+        <translation type="unfinished">일부가 그려지지 않음</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -5278,50 +5263,6 @@ begin building your part.</source>
         <location line="+4"/>
         <source>exact</source>
         <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+64"/>
-        <source>
-Measured on the ideal surfaces: every curved face on its own.</source>
-        <translation type="unfinished">
-이상 곡면에서 측정: 각 곡면은 제 곡면에서 측정했습니다.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>
-Not all on the ideal surfaces: measured as modelled, with no curved surface recorded: %1.</source>
-        <translation type="unfinished">
-모두 이상 곡면에서 측정되지는 않았습니다: 곡면이 기록되지 않아 모델링된 대로 측정: %1.</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+6"/>
-        <source>
-Not all on the ideal surfaces: %n edge(s) where the curved surfaces on either side do not meet.</source>
-        <translation type="unfinished">
-            <numerusform>
-모두 이상 곡면에서 측정되지는 않았습니다: 양쪽 곡면이 만나지 않는 모서리 %n개.</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>
-Estimated error %1 (relative), within the tolerance of %2.</source>
-        <translation type="unfinished">
-추정 오차 %1 (상대), 허용 오차 %2 이내.</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>
-Estimated error %1 (relative): the tolerance of %2 was not reached; refining stopped at %3 pieces an edge.</source>
-        <translation type="unfinished">
-추정 오차 %1 (상대): 허용 오차 %2에 도달하지 못했습니다. 세분화는 모서리당 %3조각에서 멈췄습니다.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>
-Its error is not estimated: it was measured once, not refined.</source>
-        <translation type="unfinished">
-오차는 추정되지 않았습니다: 세분화 없이 한 번만 측정했습니다.</translation>
     </message>
     <message>
         <location line="-2929"/>
@@ -6474,48 +6415,6 @@ Mass: %1 g</source>
         <translation type="unfinished">%1: 밀도 %2 g/%3
 
 </translation>
-    </message>
-    <message>
-        <location line="+93"/>
-        <source>
-
-Every face is flat, so the part is exactly as modelled.
-
-</source>
-        <translation type="unfinished">
-
-모든 면이 평평하므로 부품은 모델링한 그대로 정확합니다.
-
-</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+12"/>
-        <source>as modelled</source>
-        <translation type="unfinished">모델링 상태</translation>
-    </message>
-    <message>
-        <location line="-4"/>
-        <source>As modelled (its facets, which Booleans and export use):
-</source>
-        <translation type="unfinished">모델링 상태 (부울 연산과 내보내기에 사용되는 패싯):
-</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>
-
-Ideal (on the curved surfaces the facets approximate):
-</source>
-        <translation type="unfinished">
-
-이상적 (패싯이 근사하는 곡면 기준):
-</translation>
-    </message>
-    <message>
-        <location line="+37"/>
-        <source>ideal</source>
-        <translation type="unfinished">이상적</translation>
     </message>
     <message>
         <location line="-3830"/>

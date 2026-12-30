@@ -5,7 +5,6 @@
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
-#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -19,8 +18,6 @@
 #include <sstream>
 #include <string>
 #include <system_error>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -30,17 +27,19 @@
 #include "horizon/fileio/AtomicFile.h"
 #include "horizon/fileio/Migration.h"
 #include "horizon/fileio/NativeFormat.h"
+#include "horizon/geometry/Frame.h"
+#include "horizon/geometry/curves/Curve2D.h"
 #include "horizon/geometry/curves/Curve3.h"
+#include "horizon/geometry/surfaces/AnalyticSurfaces.h"
+#include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ChordResolution.h"
 #include "horizon/modeling/DrawingDimension.h"
 #include "horizon/modeling/DrawingProjection.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/EdgeProjection.h"
-#include "horizon/modeling/FacetResolution.h"
-#include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
@@ -177,91 +176,11 @@ bool usableScale(double s) {
 
 // --- The lines of sheets from before the exact views ---------------------------------------------
 //
-// A sheet of an exact part was drawn from a copy of it cut into facets, as finely as its scale
-// asked for, and a dimension on a round face's outline was kept by the number of a line between two
-// of them. Such a copy is made again only to see where that line lay.
+// A sheet was drawn from a copy of its part cut into facets, and a dimension on a round face's
+// outline was kept by the number of the line between two of them that was it:
+// `<face>/line:<n>/of:<m>/at:<step>` (of an exact part), or `<face>/seam:<n>`.
 
-/// The most a chord of such a copy sagged on paper, in millimetres.
-constexpr double kChordOnPaper = 0.01;
-/// The most facets one curved face of it was cut into.
-constexpr std::size_t kMostFacetsPerFace = 4 * 400 * 400;
-/// The step of the largest scale a sheet can be drawn at (usableScale).
-constexpr int kLastStep = 80;
-
-/// Name the edges of @p copy, the copy of the exact part @p exact cut at @p step: a chord of an
-/// exact edge keeps the name model::facetExact gave it, its exact edge's, as the faceted part's do,
-/// so that a curve's chords share its logical name; any other line between two faces is named after
-/// them (model::nameEdgesLogically); and every other line inside a face is
-/// `<face>/line:<n>/of:<m>/at:<step>`, in storage order, of the face's
-/// @p m such lines: a name that a copy at another step and a face cut into another number of lines
-/// (a cylinder of another radius) never have.
-void nameForSheet(topo::Solid& copy, const topo::Solid& exact, int step) {
-    std::unordered_set<std::string> exactNames;
-    for (const topo::Edge& e : exact.edges()) {
-        if (e.topoId.isValid()) exactNames.insert(e.topoId.tag());
-    }
-    std::vector<std::string> given;  // facetExact's names, edge by edge
-    given.reserve(copy.edges().size());
-    for (const topo::Edge& e : copy.edges()) {
-        given.push_back(e.topoId.isValid() ? e.topoId.tag() : std::string());
-    }
-    model::nameEdgesLogically(copy);
-    // Each line inside a face, on no exact edge: its face, and how many each face has.
-    std::vector<std::string> lineOf(copy.edges().size());
-    std::unordered_map<std::string, int> lines;
-    std::size_t i = 0;
-    for (topo::Edge& e : copy.edges()) {
-        const std::string& was = given[i];
-        std::string& face = lineOf[i++];
-        const topo::HalfEdge* he = e.halfEdge;
-        if (he == nullptr || he->twin == nullptr || he->face == nullptr ||
-            he->twin->face == nullptr) {
-            continue;
-        }
-        const bool onExact = !was.empty() && (exactNames.count(was) != 0 ||
-                                              (was.find("/chord:") != std::string::npos &&
-                                               exactNames.count(model::logicalEdge(was)) != 0));
-        if (onExact) {
-            e.topoId = topo::TopologyID::fromTag(was);
-            continue;
-        }
-        const std::string logical = model::logicalFace(he->face->topoId.tag());
-        if (logical != model::logicalFace(he->twin->face->topoId.tag())) continue;  // two faces'
-        face = logical;
-        ++lines[face];
-    }
-    std::unordered_map<std::string, int> next;  // by face: its next line's number
-    i = 0;
-    for (topo::Edge& e : copy.edges()) {
-        const std::string& face = lineOf[i++];
-        if (face.empty()) continue;
-        e.topoId = topo::TopologyID::fromTag(face + "/line:" + std::to_string(next[face]++) +
-                                             "/of:" + std::to_string(lines.at(face)) +
-                                             "/at:" + std::to_string(step));
-    }
-}
-
-/// The copy of @p exact that sheets were drawn from at tolerance step @p step, a quarter octave of
-/// their largest scale: cut 32 to a turn, and so finely that no chord sags more than kChordOnPaper
-/// / 2^(step / 4), but no finer than the part's resolution. Null where it cannot be cut.
-std::unique_ptr<topo::Solid> formerCopy(const topo::Solid& exact, int step) {
-    model::FacetResolution resolution;
-    resolution.segmentsPerTurn = 32;
-    resolution.chordTolerance =
-        std::max(kChordOnPaper * std::exp2(-static_cast<double>(step) / 4.0),
-                 topo::exactTolerance(exact).linear);
-    resolution.mostFacetsPerFace = kMostFacetsPerFace;
-    try {
-        model::FacetedSolid cut = model::facetExact(exact, resolution);
-        if (cut.solid) nameForSheet(*cut.solid, exact, step);
-        return std::move(cut.solid);
-    } catch (const std::exception&) {
-        return nullptr;
-    }
-}
-
-/// Where the number of a line inside a face starts in @p edge, `<face>/line:...` or
-/// `<face>/seam:<n>`; npos where it is no such name.
+/// Where the number of a line inside a face starts in @p edge; npos where it is no such name.
 std::size_t lineNumberIn(const std::string& edge) {
     for (const char* number : {"/line:", "/seam:"}) {
         const std::size_t at = edge.find(number);
@@ -275,45 +194,48 @@ bool isNumbered(const std::string& edge) {
     return lineNumberIn(edge) != std::string::npos;
 }
 
-/// The tolerance step in `<face>/line:<n>/of:<m>/at:<step>`; none where it has none that a sheet
-/// was cut at.
-std::optional<int> stepIn(const std::string& edge) {
-    const std::size_t at = edge.rfind("/at:");
-    if (at == std::string::npos || edge.find("/line:") == std::string::npos) return std::nullopt;
-    const char* from = edge.data() + at + 4;
-    const char* end = edge.data() + edge.size();
-    int step = 0;
-    const auto [last, problem] = std::from_chars(from, end, step);
-    if (problem != std::errc() || last != end) return std::nullopt;
-    if (step < -kLastStep || step > kLastStep) return std::nullopt;
-    return step;
-}
+/// What the number of a line between two of a face's facets says.
+struct LineNumber {
+    int number = 0;
+    int facets = model::ChordResolution::kUsual;  ///< that the face was cut into, or a turn of it
+    /// The most a chord of a copy cut for a sheet stood off its face, in millimetres: of a `/line:`
+    /// alone.
+    double chordTolerance = 0.0;
+};
 
-/// Where the edge of @p solid named @p edge lies, a line inside a face.
-std::optional<DrawingDocumentIO::FormerLine> lineIn(const topo::Solid& solid,
-                                                    const std::string& edge) {
-    const auto found =
-        std::find_if(solid.edges().begin(), solid.edges().end(), [&](const topo::Edge& e) {
-            return e.alive && e.topoId.tag() == edge && e.halfEdge != nullptr &&
-                   e.halfEdge->twin != nullptr;
-        });
-    if (found == solid.edges().end()) return std::nullopt;
-    // A facet or two off the outline is still it.
-    constexpr double kReach = 0.02;
-    const std::string face = edge.substr(0, lineNumberIn(edge));
-    math::BoundingBox box;
-    for (const topo::Face& f : solid.faces()) {
-        if (!f.alive || model::logicalFace(f.topoId.tag()) != face) continue;
-        for (const topo::Vertex* corner : topo::faceVertices(&f)) box.expand(corner->point);
+/// What the name of the numbered line @p edge says; nothing where that is nothing a sheet wrote.
+/// `<face>/line:<n>/of:<m>/at:<step>` is the nth of the face's m lines in a copy of the part cut
+/// for a sheet, as finely as a scale of 2^(step / 4) asked for. `<face>/seam:<n>` was a line of a
+/// part from before it was exact, cut into 32 facets a turn unless its feature asked for another
+/// count, of which the sheet says nothing; the first of them, or the second, was the seam.
+std::optional<LineNumber> numberOf(const std::string& edge) {
+    const std::size_t at = lineNumberIn(edge);
+    if (at == std::string::npos) return std::nullopt;
+    const auto after = [&edge](std::size_t from) -> std::optional<int> {
+        int number = 0;
+        const char* end = edge.data() + edge.size();
+        const auto [last, problem] = std::from_chars(edge.data() + from, end, number);
+        if (problem != std::errc() || (last != end && *last != '/')) return std::nullopt;
+        return number;
+    };
+    constexpr std::size_t kKey = 6;  // "/line:", "/seam:"
+    const std::optional<int> number = after(at + kKey);
+    if (!number || *number < 0) return std::nullopt;
+    LineNumber line;
+    if (edge.compare(at, kKey, "/line:") != 0) {
+        if (*number > 1 && *number < line.facets) line.number = *number;
+        return line;
     }
-    DrawingDocumentIO::FormerLine line;
-    line.from = found->halfEdge->origin->point;
-    line.to = found->halfEdge->twin->origin->point;
-    line.middle = found->exactCurve != nullptr
-                      ? found->exactCurve->evaluate(0.5 * (found->curveStart + found->curveEnd))
-                      : (line.from + line.to) * 0.5;
-    line.length = (line.to - line.from).length();
-    line.reach = box.isValid() ? kReach * box.diagonal() : 0.0;
+    const std::size_t of = edge.find("/of:", at);
+    const std::size_t step = edge.find("/at:", at);
+    if (of == std::string::npos || step == std::string::npos) return std::nullopt;
+    const std::optional<int> lines = after(of + 4);
+    const std::optional<int> cutAt = after(step + 4);
+    constexpr int kLastStep = 80;  // of the largest scale a sheet can be drawn at (usableScale)
+    if (!lines || !cutAt || *number >= *lines || std::abs(*cutAt) > kLastStep) return std::nullopt;
+    line.number = *number + 1;  // the seam is none of them
+    line.facets = *lines + 1;
+    line.chordTolerance = 0.01 * std::exp2(-static_cast<double>(*cutAt) / 4.0);
     return line;
 }
 
@@ -881,9 +803,8 @@ bool DrawingDocumentIO::load(const std::string& path, DrawingDocumentSpec& outSp
         return doc::readFormerName(partDoc, edge);
     });
     const std::vector<HoleNote> holes = holesOf(partDoc);
-    const model::DrawnBodies bodies(partDoc.exactSolid() != nullptr ? *partDoc.exactSolid()
-                                                                    : *partDoc.solid());
-    readFormerLines(spec, bodies, formerLinesOf(partDoc.exactSolid(), partDoc.solid()));
+    const model::DrawnBodies bodies(*partDoc.solid());
+    readFormerLines(spec, bodies);
     outSpec = spec;
     // A version 1 file: the four standard views, spaced by its gap, at 1:1.
     std::vector<std::string> lost;
@@ -920,30 +841,6 @@ bool DrawingDocumentIO::sameEdge(const model::DrawnBodies& bodies, const std::st
         });
 }
 
-DrawingDocumentIO::FormerLineReader DrawingDocumentIO::formerLinesOf(const topo::Solid* exact,
-                                                                     const topo::Solid* faceted) {
-    // The copies made, by their step: a few, however many a file asks for.
-    constexpr std::size_t kMostCopies = 4;
-    auto copies = std::make_shared<std::map<int, std::unique_ptr<topo::Solid>>>();
-    return [exact, faceted, copies](const std::string& edge) -> std::optional<FormerLine> {
-        if (!isNumbered(edge)) return std::nullopt;
-        if (const std::optional<int> step = stepIn(edge)) {
-            if (exact == nullptr) return std::nullopt;
-            auto copy = copies->find(*step);
-            if (copy == copies->end()) {
-                if (copies->size() >= kMostCopies) return std::nullopt;
-                copy = copies->emplace(*step, formerCopy(*exact, *step)).first;
-            }
-            return copy->second ? lineIn(*copy->second, edge) : std::nullopt;
-        }
-        for (const topo::Solid* solid : {exact, faceted}) {
-            if (solid == nullptr) continue;
-            if (const auto line = lineIn(*solid, edge)) return line;
-        }
-        return std::nullopt;
-    };
-}
-
 namespace {
 
 /// @p v's lines, as build() draws them: of a detail, those of the whole view.
@@ -957,38 +854,153 @@ model::DrawingView viewOf(const model::DrawnBodies& bodies, const DrawingViewSpe
         kHatchSpacing / (usableScale(v.scale) ? v.scale : 1.0));
 }
 
-/// The outline of the face @p face, among @p view's lines, that lies where @p line did: the nearest
-/// all along it. With @p isLength, only a straight one that is as long. Empty where none is that
-/// near.
-std::string outlineAt(const model::DrawingView& view, const std::string& face,
-                      const DrawingDocumentIO::FormerLine& line, bool isLength) {
-    const std::string prefix = face + "/outline:";
+/// The face of @p bodies named @p name; null where there is none, or more than one.
+const topo::Face* faceNamed(const model::DrawnBodies& bodies, const std::string& name) {
+    const topo::Face* found = nullptr;
+    for (const topo::Solid* solid : bodies.solids()) {
+        for (const topo::Face& face : solid->faces()) {
+            if (!face.alive || face.topoId.tag() != name) continue;
+            if (found != nullptr) return nullptr;
+            found = &face;
+        }
+    }
+    return found;
+}
+
+/// Where @p face begins and ends round its surface, where nothing is cut out of it: it is all that
+/// there is between the two and between two circles, so that each line along it is as long as every
+/// other. None of any other face, nor of one whose surface has no straight lines round an axis.
+std::optional<geo::Interval> wholeBand(const topo::Face& face) {
+    const geo::Surface* surface = face.exactSurface.get();
+    if (surface == nullptr || face.outerLoop == nullptr || !face.innerLoops.empty()) {
+        return std::nullopt;
+    }
+    if (surface->kind() != geo::SurfaceKind::Cylinder &&
+        surface->kind() != geo::SurfaceKind::Cone) {
+        return std::nullopt;
+    }
+    constexpr double kNear = 1e-6;  // of a turn, and of the face's height
+    struct Rim {
+        double from, to, height;
+    };
+    std::vector<Rim> rims;
+    std::vector<double> sides;                // round the surface
+    std::vector<const topo::Edge*> sideOnes;  // whose they are
+    double low = std::numeric_limits<double>::max();
+    double high = std::numeric_limits<double>::lowest();
+    const topo::HalfEdge* const start = face.outerLoop->halfEdge;
+    const topo::HalfEdge* he = start;
+    do {
+        if (he == nullptr || he->pcurve == nullptr || he->twin == nullptr) return std::nullopt;
+        std::array<math::Vec2, 4> at;
+        double left = std::numeric_limits<double>::max();
+        double right = std::numeric_limits<double>::lowest();
+        for (std::size_t i = 0; i < at.size(); ++i) {
+            const double part = static_cast<double>(i) / static_cast<double>(at.size() - 1);
+            at[i] =
+                he->pcurve->evaluate(he->pcurveStart + (he->pcurveEnd - he->pcurveStart) * part);
+            left = std::min(left, at[i].x);
+            right = std::max(right, at[i].x);
+            low = std::min(low, at[i].y);
+            high = std::max(high, at[i].y);
+        }
+        if (right - left > kNear) {
+            for (const math::Vec2& p : at) rims.push_back({left, right, p.y});
+        } else if (he->twin->face != &face) {  // not the line that it is cut open along
+            if (std::find(sideOnes.begin(), sideOnes.end(), he->edge) == sideOnes.end()) {
+                sideOnes.push_back(he->edge);
+                sides.push_back(at.front().x);
+            }
+        }
+        he = he->next;
+    } while (he != start);
+    const double tall = high - low;
+    if (!(tall > 0.0)) return std::nullopt;
+    double from = std::numeric_limits<double>::max();
+    double turn = 0.0;  // along the lower one of its circles, each rim of it told of as four are
+    for (const Rim& rim : rims) {
+        const bool isLow = std::abs(rim.height - low) <= kNear * tall;
+        if (!isLow && std::abs(rim.height - high) > kNear * tall) return std::nullopt;
+        if (!isLow) continue;
+        turn += (rim.to - rim.from) / 4.0;
+        from = std::min(from, rim.from);
+    }
+    // A step in a rim is a side as well.
+    if (sides.empty()) return geo::Interval{from, from + turn};
+    if (sides.size() != 2) return std::nullopt;
+    for (const double side : sides) {
+        // The one that it goes on from.
+        const auto goesOn = [&](const Rim& rim) {
+            return std::abs(rim.from - side) <= kNear && std::abs(rim.height - low) <= kNear * tall;
+        };
+        if (std::any_of(rims.begin(), rims.end(), goesOn)) {
+            return geo::Interval{side, side + turn};
+        }
+    }
+    return std::nullopt;
+}
+
+/// The line along @p face at @p turn round its surface: a point of it, where the face is widest (a
+/// cone's lines meet at its tip), and how far that is from the axis.
+std::pair<math::Vec3, double> lineOf(const topo::Face& face, double turn) {
+    math::Vec3 place;
+    double radius = -1.0;
+    for (const topo::Vertex* corner : topo::faceVertices(&face)) {
+        const double v = face.exactSurface->invert(corner->point).y;
+        const math::Vec3 there = face.exactSurface->evaluate(turn, v);
+        const double wide =
+            0.5 * (there - face.exactSurface->evaluate(turn + math::kPi, v)).length();
+        if (wide <= radius) continue;
+        radius = wide;
+        place = there;
+    }
+    return {place, radius};
+}
+
+/// Whether @p face, all of it from @p band's one side to its other, was cut into as many facets as
+/// @p line says; or something is cut out of it no longer, or its size is another.
+bool isAsItWas(const topo::Face& face, const geo::Interval& band, const LineNumber& line) {
+    if (!(line.chordTolerance > 0.0)) return true;  // it does not say
+    const double radius = lineOf(face, band.min).second;
+    model::ChordResolution fine;
+    fine.chordTolerance = line.chordTolerance;
+    const double sweep = band.max - band.min;
+    const int facets =
+        std::max(model::ChordResolution().stepsFor(radius, sweep), fine.stepsFor(radius, sweep));
+    return std::abs(facets - line.facets) <= 1;
+}
+
+/// The outline among @p view's lines that the numbered line @p edge is now: its face's, on the side
+/// that the line was on where it has more than one, as nearly as the number tells. Empty where the
+/// face has none. A length (@p isLength) was that of the line, so it is on one alone of a face that
+/// has nothing cut out of it, whose every line is as long, and had nothing then: of any other the
+/// number does not tell how long the line was.
+std::string outlineOf(const model::DrawingView& view, const model::DrawnBodies& bodies,
+                      const std::string& edge, bool isLength) {
+    const std::string name = edge.substr(0, lineNumberIn(edge));
+    const std::string prefix = name + "/outline:";
     std::map<std::string, std::vector<const model::ProjectedEdge*>> outlines;
     for (const model::ProjectedEdge& e : view.edges) {
         const std::string& tag = e.sourceEdge.tag();
         if (tag.compare(0, prefix.size(), prefix) == 0) outlines[tag].push_back(&e);
     }
-    const auto inView = [&view](const math::Vec3& p) {
-        return model::DrawingProjection::toView(view.projection, p);
-    };
-    const std::array<math::Vec2, 3> places{inView(line.from), inView(line.middle), inView(line.to)};
-    std::string best;
-    double nearest = line.reach;
-    for (const auto& [name, lines] : outlines) {
-        if (isLength && std::any_of(lines.begin(), lines.end(), [&line](const auto* e) {
-                return !(e->span > 0.0) || std::abs(e->span - line.length) > line.reach;
-            })) {
-            continue;
-        }
-        double away = 0.0;
-        for (const math::Vec2& p : places) {
-            double least = std::numeric_limits<double>::max();
-            for (const model::ProjectedEdge* e : lines) least = std::min(least, e->distanceTo(p));
-            away = std::max(away, least);
-        }
-        if (away <= nearest && (best.empty() || away < nearest)) {
-            nearest = away;
-            best = name;
+    if (outlines.empty()) return {};
+    const topo::Face* face = faceNamed(bodies, name);
+    const std::optional<geo::Interval> band = face != nullptr ? wholeBand(*face) : std::nullopt;
+    const std::optional<LineNumber> line = numberOf(edge);
+    if (isLength && (!band || !line || !isAsItWas(*face, *band, *line))) return {};
+    std::string best = outlines.begin()->first;
+    if (outlines.size() == 1 || !band || !line) return best;
+    const double sweep = line->chordTolerance > 0.0 ? band->max - band->min : math::kTwoPi;
+    const math::Vec2 seen = model::DrawingProjection::toView(
+        view.projection, lineOf(*face, band->min + sweep * line->number / line->facets).first);
+    double least = std::numeric_limits<double>::max();
+    for (const auto& [tag, lines] : outlines) {
+        for (const model::ProjectedEdge* e : lines) {
+            const double away = e->distanceTo(seen);
+            if (!(away < least)) continue;
+            least = away;
+            best = tag;
         }
     }
     return best;
@@ -1004,8 +1016,8 @@ bool shows(const model::DrawingView& view, const std::string& edge) {
 
 }  // namespace
 
-void DrawingDocumentIO::readFormerLines(DrawingDocumentSpec& spec, const model::DrawnBodies& bodies,
-                                        const FormerLineReader& where) {
+void DrawingDocumentIO::readFormerLines(DrawingDocumentSpec& spec,
+                                        const model::DrawnBodies& bodies) {
     for (DrawingViewSpec& v : spec.views) {
         std::vector<std::pair<std::string*, bool>> named;  // and whether it is for a length
         named.reserve(v.dimensions.size() + v.holeCallouts.size() + v.tolerances.size() +
@@ -1021,10 +1033,7 @@ void DrawingDocumentIO::readFormerLines(DrawingDocumentSpec& spec, const model::
         const model::DrawingView view = viewOf(bodies, v);
         for (const auto& [edge, isLength] : named) {
             if (shows(view, *edge)) continue;
-            const std::optional<FormerLine> line = where(*edge);
-            if (!line) continue;
-            std::string now =
-                outlineAt(view, edge->substr(0, lineNumberIn(*edge)), *line, isLength);
+            std::string now = outlineOf(view, bodies, *edge, isLength);
             if (!now.empty()) *edge = std::move(now);
         }
     }
@@ -1043,6 +1052,7 @@ void DrawingDocumentIO::readFormerNames(DrawingDocumentSpec& spec, const FormerN
         const auto nowOf = [&](const std::string& edge, const std::string& what, bool room) {
             doc::StoredReference kept{doc::StoredReference::Kind::Edge, edge, {}};
             kept.given = age;
+            kept.orLine = true;
             const std::optional<doc::FormerNames::Read> now = read(kept);
             std::string why;
             if (!now) {

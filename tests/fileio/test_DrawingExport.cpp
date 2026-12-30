@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "../Solids.h"
 #include "../modeling/ExactShapes.h"
 #include "horizon/document/Document.h"
 #include "horizon/drafting/DimensionStyle.h"
@@ -23,7 +24,6 @@
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/GeometricTolerance.h"
 #include "horizon/modeling/PartsList.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 using hz::doc::Document;
@@ -35,7 +35,6 @@ using hz::model::DrawingGenerator;
 using hz::model::FeatureControlFrame;
 using hz::model::GeometricCharacteristic;
 using hz::model::LinearDimension;
-using hz::model::PrimitiveFactory;
 
 namespace {
 std::string tempPath(const std::string& name) {
@@ -46,7 +45,7 @@ std::string tempPath(const std::string& name) {
 // A projected drawing exports to DXF and round-trips: visible edges land on a
 // "Visible" layer, hidden edges on a "Hidden" layer.
 TEST(DrawingExportTest, StandardViewsRoundTripThroughDxf) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     const std::string path = tempPath("hz_test_drawing_export.dxf");
 
     ASSERT_TRUE(DrawingExport::standardViewsToDxf(path, *box));
@@ -76,7 +75,7 @@ TEST(DrawingExportTest, StandardViewsRoundTripThroughDxf) {
 // The multi-view layout offsets each view to its placement, so the exported
 // geometry spans well beyond a single view's extent (views do not overlap).
 TEST(DrawingExportTest, MultiViewLayoutIsPlacedOnSheet) {
-    auto box = PrimitiveFactory::makeBox(2.0, 2.0, 2.0);
+    auto box = hz::test::makeBox(2.0, 2.0, 2.0);
     auto drawing = DrawingGenerator::standardViews(*box, 10.0);
     const std::string path = tempPath("hz_test_drawing_export_layout.dxf");
 
@@ -107,7 +106,7 @@ TEST(DrawingExportTest, MultiViewLayoutIsPlacedOnSheet) {
 // A drawing carrying dimensions exports them: after round-trip, entities land on
 // the "Dimensions" layer (the DXF writer decomposes each dimension to lines/text).
 TEST(DrawingExportTest, ExportsDimensionsOnDimensionLayer) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     Drawing drawing = DrawingGenerator::standardViews(*box);
     ASSERT_FALSE(drawing.views.empty());
 
@@ -136,7 +135,7 @@ TEST(DrawingExportTest, ExportsDimensionsOnDimensionLayer) {
 // A drawing carrying GD&T frames/datums exports them as text on the "Tolerances"
 // layer, anchored to the toleranced feature's projected edge.
 TEST(DrawingExportTest, ExportsGdtOnToleranceLayer) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     Drawing drawing = DrawingGenerator::standardViews(*box);
     ASSERT_FALSE(drawing.views.empty());
 
@@ -174,7 +173,7 @@ TEST(DrawingExportTest, ExportsGdtOnToleranceLayer) {
 // A drawing carrying BOM balloons exports them on the "Balloons" layer (a circle
 // and a number, at minimum, per balloon).
 TEST(DrawingExportTest, ExportsBalloonsOnBalloonLayer) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     Drawing drawing = DrawingGenerator::standardViews(*box);
     ASSERT_FALSE(drawing.views.empty());
 
@@ -205,7 +204,7 @@ TEST(DrawingExportTest, ExportsBalloonsOnBalloonLayer) {
 // as a chain line with arrows the way it looks; a detail is captioned with
 // its scale and circled on its source. All on the ViewLabels layer.
 TEST(DrawingExportTest, SectionsAndDetailsAreCaptionedAndMarked) {
-    auto box = PrimitiveFactory::makeBox(100.0, 50.0, 20.0);
+    auto box = hz::test::makeBox(100.0, 50.0, 20.0);
     hz::model::Sheet sheet;
     hz::model::TitleBlock tb;
     Drawing drawing = DrawingGenerator::sheetLayout(*box, sheet, tb);
@@ -281,7 +280,7 @@ TEST(DrawingExportTest, SectionsAndDetailsAreCaptionedAndMarked) {
 // square to, from outside, its letter at its tail. All on the ViewLabels
 // layer.
 TEST(DrawingExportTest, AnAuxiliaryViewIsCaptionedAndItsArrowPointsAtItsEdge) {
-    auto box = PrimitiveFactory::makeBox(100.0, 50.0, 20.0);
+    auto box = hz::test::makeBox(100.0, 50.0, 20.0);
     hz::model::Sheet sheet;
     hz::model::TitleBlock tb;
     Drawing drawing = DrawingGenerator::sheetLayout(*box, sheet, tb);
@@ -380,7 +379,7 @@ TEST(DrawingExportTest, CentreLinesRunPastTheOutline) {
 // comma-decimal locale is installed, under it). printf's "%.2f" wrote
 // millimetres whatever the style, and "R12,70" under de_DE.
 TEST(DrawingExportTest, RadialDimensionsFollowTheDimensionStyle) {
-    auto cyl = PrimitiveFactory::makeCylinder(12.7, 30.0, 32);
+    auto cyl = hz::test::makeCylinder(12.7, 30.0);
     Drawing drawing;
     drawing.views.push_back(DrawingGenerator::makeView(*cyl, hz::model::StandardView::Top));
     for (const auto& e : cyl->edges()) {

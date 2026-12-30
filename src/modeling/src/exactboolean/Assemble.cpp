@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <exception>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -30,6 +33,7 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/SeamInsertion.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -181,6 +185,7 @@ private:
         std::unordered_set<const topo::Vertex*> touching;
         std::vector<Vec3> inside;  ///< a point well inside each of its regions
         double volume = 0.0;       ///< negative for a cavity
+        double soundTo = 0.0;      ///< the resolution it was settled by
     };
 
     // --- What is an edge ------------------------------------------------------------------
@@ -1185,6 +1190,30 @@ private:
         }
     }
 
+    /// What is wrong with @p solid, by @p own, its resolution. What it has of one of the two solids
+    /// that is known to be sound by that resolution is not looked at again.
+    std::vector<topo::ExactIssue> faultsOf(const topo::Solid& solid,
+                                           const math::ModelTolerance& own) const {
+        // Two sizes of one solid may part by a rounding, which is nothing to a check.
+        constexpr double kSame = 1.0 + 1e-9;
+        std::vector<const topo::Solid*> sound;
+        for (const Operand* one : operand_) {
+            const double to = one->given->soundTo();
+            if (to > 0.0 && to <= kSame * own.linear) sound.push_back(one->given);
+        }
+        const std::atomic<bool>* cancelled = BooleanCancellation::flag();
+        if (sound.empty()) return validateExact(solid, own, cancelled);
+        if (checked_ == nullptr || sound != checkedOf_) {
+            checked_ = std::make_unique<const topo::CheckedBefore>(sound);
+            checkedOf_ = std::move(sound);
+        }
+        std::vector<topo::ExactIssue> found = validateChanged(solid, *checked_, own, cancelled);
+        // A debug build holds every result to the whole check.
+        assert(!found.empty() || BooleanCancellation::requested() ||
+               validateExact(solid, own).empty());
+        return found;
+    }
+
     /// Grows the tolerances of @p part's edges and vertices to what they are found to stand off by,
     /// and checks it all over.
     void settle(Part& part) const {
@@ -1200,8 +1229,7 @@ private:
             return gap <= most && growth.grow(tolerance, gap);
         };
         for (int round = 0;; ++round) {
-            const std::vector<topo::ExactIssue> issues =
-                topo::validateExact(solid, own, BooleanCancellation::flag());
+            const std::vector<topo::ExactIssue> issues = faultsOf(solid, own);
             stopIfCancelled();
             if (issues.empty()) break;
             bool grown = round < kGrowings;
@@ -1234,6 +1262,7 @@ private:
             }
         }
         dropWithin(solid, own.linear);
+        part.soundTo = own.linear;
         for (const bool coarse : {true, false}) {
             const detail::ShellVolumes found =
                 detail::measureShellVolumes(solid, coarse, BooleanCancellation::flag());
@@ -1451,7 +1480,12 @@ private:
         }
         const std::array<ShellPlaces, 2> places{placesOfShells(*operand_[0]->solid),
                                                 placesOfShells(*operand_[1]->solid)};
-        for (const auto& parts : partsOf) out.origins.push_back(originOf(parts, places));
+        for (std::size_t b = 0; b < bodies.size(); ++b) {
+            out.origins.push_back(originOf(partsOf[b], places));
+            double soundTo = 0.0;  // of its skin: a cavity is smaller, and was held to less
+            for (const Part* part : partsOf[b]) soundTo = std::max(soundTo, part->soundTo);
+            bodies[b]->noteSound(soundTo);
+        }
         return out;
     }
 
@@ -1508,6 +1542,10 @@ private:
     BooleanType type_;
     math::ModelTolerance tolerance_;
     std::size_t pieces_;
+    /// The two solids for faultsOf, once it is asked, and the coarser of the resolutions they
+    /// passed at.
+    mutable std::unique_ptr<const topo::CheckedBefore> checked_;
+    mutable std::vector<const topo::Solid*> checkedOf_;
 
     std::vector<bool> kept_, reversed_;        ///< of each region
     std::vector<std::vector<int>> firstHalf_;  ///< of each loop of each region

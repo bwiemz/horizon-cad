@@ -6,68 +6,25 @@
 
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/Naming.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::model {
 
-/// Linear and circular geometry patterns.
-///
-/// Geometry-pattern strategy (the roadmap default): the source solid's B-Rep
-/// is deep-cloned once per instance with a rigid transform, carrying each
-/// face's and edge's ideal geometry (analyticSurface / analyticCurve) moved
-/// with it. Instances that stay apart — the common pattern case (bosses,
-/// spaced features) — coexist in one result solid as separate bodies
-/// (shells) with no Boolean. Instances whose bounds touch or overlap are
-/// merged with BooleanOp::Union, so shared material is counted once; if a
-/// merge fails the pattern is refused (nullptr) rather than returned as
-/// interpenetrating shells.
-///
-/// Pattern TopologyIDs follow genealogy: instance 0 keeps the source IDs; each
-/// copy k gets `sourceId.child("pattern", k)`.
+/// Copies of solids, whole or by their bodies: what a pattern, a mirror, a part in several bodies
+/// and a component in an assembly are made with. A copy keeps all its geometry, moved with
+/// it, and every TopologyID; which copy of a pattern's it is is told by the feature that makes it
+/// (`<name>/pattern:<k>`).
 class Pattern {
 public:
-    /// Linear pattern: @p count instances spaced @p spacing apart along
-    /// @p direction (instance 0 is the source at its original location).
-    /// @p suppressed lists instance indices to skip.
-    /// Instances that meet are joined, at @p naming's names: Stable keeps
-    /// the instances' names; otherwise by position, as before. With
-    /// @p together (for this and grid() and circular()), in rounds of
-    /// instances clear of one another, each round one Boolean, and a copy
-    /// where an earlier one is is left out: the same body, in a fraction of
-    /// the time for many copies, but with the faces they split cut into
-    /// other pieces, and so named otherwise. @p reason, when given, says why
-    /// there is no result: why the Boolean joining two instances failed.
-    static std::unique_ptr<topo::Solid> linear(const topo::Solid& source,
-                                               const math::Vec3& direction, double spacing,
-                                               int count, const std::vector<int>& suppressed = {},
-                                               NamingScheme naming = NamingScheme::Positional,
-                                               bool together = false,
-                                               std::string* reason = nullptr);
-
-    /// Linear pattern in two directions (SolidWorks' Direction 1 and 2): a
-    /// grid of @p count by @p count2 instances, @p spacing apart along
-    /// @p direction and @p spacing2 along @p direction2. Instance k is
-    /// column k % count of row k / count, as @p suppressed numbers them.
-    static std::unique_ptr<topo::Solid> grid(const topo::Solid& source, const math::Vec3& direction,
-                                             double spacing, int count,
-                                             const math::Vec3& direction2, double spacing2,
-                                             int count2, const std::vector<int>& suppressed = {},
-                                             NamingScheme naming = NamingScheme::Positional,
-                                             bool together = false, std::string* reason = nullptr);
-
     /// Both solids' shells in one solid, as separate bodies: no Boolean, so
-    /// shared material is not merged (use BooleanOp for that). Topology IDs
-    /// are kept. Each is copied wound facing out, as `append` and a
-    /// pattern's bodies are: the kernel's builders wind either way (a box
-    /// primitive inward, a cylinder outward), and a solid of both measured
-    /// the one less the other. A solid with exact faces faces out as they
-    /// say (topo::Face::reversed), whichever way its corners wind, and is
-    /// copied as it is.
+    /// shared material is not merged (exact::combine does that). Topology IDs
+    /// are kept. A solid with exact faces faces out as they say
+    /// (topo::Face::reversed), whichever way its corners wind, and is copied
+    /// as it is; one with none is wound facing out, as `append` does it.
     static std::unique_ptr<topo::Solid> collect(const topo::Solid& a, const topo::Solid& b);
 
     /// @p source's bodies added to @p into, moved by the rigid @p xform, with
-    /// every carrier and ideal moved and every TopologyID kept: `collect`
+    /// all its geometry moved and every TopologyID kept: `collect`
     /// for many solids, each copied once (collecting pairwise copied what
     /// was gathered again for each one added).
     ///
@@ -99,8 +56,8 @@ public:
     static std::vector<std::vector<const topo::Shell*>> bodyShells(
         const topo::Solid& solid, std::vector<std::string>* notes = nullptr);
 
-    /// A deep copy of @p source moved by @p xform, with every carrier and
-    /// ideal moved with it and every TopologyID kept.  This is how a component
+    /// A deep copy of @p source moved by @p xform, with all its
+    /// geometry moved with it and every TopologyID kept.  This is how a component
     /// is placed in an assembly's world space. A mirror (Phase 162: a
     /// transform whose determinant is negative) reverses every loop and
     /// surface as it copies them, so the copy faces out as the original does;
@@ -125,16 +82,6 @@ public:
     /// Whether @p a and @p b move a point to the same place, to the last few
     /// digits: the same copy twice.
     static bool samePlace(const math::Mat4& a, const math::Mat4& b);
-
-    /// Circular pattern: @p count instances rotated @p angleStepRad apart
-    /// about the axis through @p axisPoint along @p axisDir.
-    static std::unique_ptr<topo::Solid> circular(const topo::Solid& source,
-                                                 const math::Vec3& axisPoint,
-                                                 const math::Vec3& axisDir, double angleStepRad,
-                                                 int count, const std::vector<int>& suppressed = {},
-                                                 NamingScheme naming = NamingScheme::Positional,
-                                                 bool together = false,
-                                                 std::string* reason = nullptr);
 };
 
 }  // namespace hz::model

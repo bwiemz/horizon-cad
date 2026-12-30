@@ -9,7 +9,6 @@
 #include <map>
 #include <optional>
 #include <set>
-#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -17,16 +16,13 @@
 #include <utility>
 #include <vector>
 
-#include "FacetParts.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/geometry/surfaces/Surface.h"
-#include "horizon/math/CharConv.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
-#include "horizon/modeling/BooleanOp.h"
-#include "horizon/modeling/PrimitiveFactory.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/SolidSewer.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
@@ -42,18 +38,21 @@ using topo::Face;
 using topo::HalfEdge;
 using topo::Wire;
 
-namespace detail {
-
 namespace {
 
-/// The most points a face cut within its trim is gridded with each way, and so the most steps its
-/// own curvature cuts it into each way under a chord tolerance (Ruling 32): a face that asks for
-/// more, however its curvature or the tolerance asks (an import is untrusted), is cut at it. A
-/// grid over a rectangle of a face's (u, v) has no more than its square of facets.
+/// A point's coordinates, to look it up by.
+using Key = std::tuple<double, double, double>;
+
+Key keyOf(const Vec3& p) {
+    return {p.x, p.y, p.z};
+}
+
+/// The most points a face cut within its trim is gridded with each way (Ruling 32): a face that
+/// asks for more (an import is untrusted) is cut at it. A grid over a rectangle of a face's (u, v)
+/// has no more than its square of facets.
 constexpr std::size_t kGridCap = 400;
 
-}  // namespace
-
+/// Names @p facet the @p k-th of @p face's, and by each other name the face answers to.
 void nameFacet(SolidSewer::InputFace& facet, const Face& face, std::size_t k) {
     const std::string suffix = "/facet:" + std::to_string(k);
     facet.topoId = topo::TopologyID::fromTag(face.topoId.tag() + suffix);
@@ -62,6 +61,7 @@ void nameFacet(SolidSewer::InputFace& facet, const Face& face, std::size_t k) {
     }
 }
 
+/// The half-edges of @p wire from its first; none where it has none, or does not close.
 std::vector<const HalfEdge*> loopOf(const Wire* wire) {
     std::vector<const HalfEdge*> loop;
     if (wire == nullptr || wire->halfEdge == nullptr) return loop;
@@ -78,6 +78,14 @@ std::vector<const HalfEdge*> loopOf(const Wire* wire) {
     return loop;
 }
 
+/// How far a polyline through @p points turns: the angles between its
+/// successive chords. A point nearer the last one kept than @p shortest is
+/// passed over: a chord that short has a direction of rounding alone. Sampled
+/// densely across a span of a few last bits (a seam straight up a band in
+/// (u, v), its ends at one u but for rounding), such chords turned hundreds
+/// of radians, and the span was cut into hundreds of pieces. Where every
+/// chord is at least @p shortest, every point is kept and the turn is as it
+/// always was, to the last bit.
 double turningOf(const std::vector<Vec3>& points, double shortest) {
     std::vector<Vec3> kept;
     kept.reserve(points.size());
@@ -95,6 +103,8 @@ double turningOf(const std::vector<Vec3>& points, double shortest) {
     return turn;
 }
 
+/// The length below which a chord between points of @p points has a direction
+/// of rounding alone: a thousand times the last bit of their largest coordinate.
 double roundingChord(const std::vector<Vec3>& points) {
     double largest = 0.0;
     for (const Vec3& p : points) {
@@ -103,48 +113,10 @@ double roundingChord(const std::vector<Vec3>& points) {
     return 1024.0 * std::numeric_limits<double>::epsilon() * largest;
 }
 
-int piecesWithin(const std::function<Vec3(double)>& at, double t0, double t1, int least,
-                 double tolerance, int most) {
-    if (!(tolerance > 0.0) || least >= most) return least;
-    // Whether cut into @p n, some chord sags more than the tolerance (each measured at points
-    // between its ends).
-    const auto sags = [&](int n) {
-        constexpr int kWithin = 8;
-        for (int k = 0; k < n; ++k) {
-            const double a = t0 + (t1 - t0) * k / n;
-            const double b = t0 + (t1 - t0) * (k + 1) / n;
-            const Vec3 p = at(a);
-            const Vec3 chord = at(b) - p;
-            const double length2 = chord.dot(chord);
-            for (int m = 1; m < kWithin; ++m) {
-                const Vec3 q = at(a + (b - a) * m / kWithin);
-                const double t =
-                    length2 > 0.0 ? std::clamp((q - p).dot(chord) / length2, 0.0, 1.0) : 0.0;
-                if ((q - (p + chord * t)).length() > tolerance) return true;
-            }
-        }
-        return false;
-    };
-    if (!sags(least)) return least;
-    int sagging = least;  // the most known to sag
-    int enough = least;   // the least known not to, once found
-    do {
-        sagging = enough;
-        enough = std::min(most, 2 * enough);
-    } while (enough < most && sags(enough));
-    if (enough == most && sags(enough)) return most;
-    while (enough - sagging > 1) {
-        const int middle = sagging + (enough - sagging) / 2;
-        if (sags(middle)) {
-            sagging = middle;
-        } else {
-            enough = middle;
-        }
-    }
-    return enough;
-}
-
-std::vector<Vec3> sampleEdge(const Edge& e, double maxAngle, int least, double tolerance) {
+/// The points of an edge from its half-edge's origin to its end: along its curve, equal lengths
+/// apart, as many as keep each chord within @p maxAngle of turning, and at least @p least chords of
+/// a curve that turns at all. The ends are its vertices.
+std::vector<Vec3> sampleEdge(const Edge& e, double maxAngle, int least = 1) {
     const Vec3 p = e.halfEdge->origin->point;
     const Vec3 q = e.halfEdge->next->origin->point;
     const geo::NurbsCurve* c = e.curve.get();
@@ -170,21 +142,8 @@ std::vector<Vec3> sampleEdge(const Edge& e, double maxAngle, int least, double t
         length[i] = length[i - 1] + (dense[i] - dense[i - 1]).length();
     }
     const double turn = turningOf(dense, roundingChord(dense));
-    int n = std::max(turn > 1e-9 ? least : 1, static_cast<int>(std::ceil(turn / maxAngle - 1e-9)));
-    if (tolerance > 0.0) {
-        // The point @p s of the way along it by length, as the points below are placed.
-        const auto along = [&](double s) {
-            const double target = length.back() * s;
-            const auto it = std::lower_bound(length.begin() + 1, length.end() - 1, target);
-            const auto i = static_cast<size_t>(it - length.begin());
-            const double span = length[i] - length[i - 1];
-            const double f = span > 0.0 ? (target - length[i - 1]) / span : 0.0;
-            return c->evaluate(ts[i - 1] + (ts[i] - ts[i - 1]) * f);
-        };
-        // No more than the grid's cap for the tolerance's sake (Ruling 32): an untrusted curve,
-        // or a tolerance however fine, asks for no more of its faces' outlines than that.
-        n = std::max(n, piecesWithin(along, 0.0, 1.0, n, tolerance, static_cast<int>(kGridCap)));
-    }
+    const int n =
+        std::max(turn > 1e-9 ? least : 1, static_cast<int>(std::ceil(turn / maxAngle - 1e-9)));
     std::vector<Vec3> out{p};
     size_t at = 1;
     for (int k = 1; k < n; ++k) {
@@ -198,6 +157,9 @@ std::vector<Vec3> sampleEdge(const Edge& e, double maxAngle, int least, double t
     return out;
 }
 
+/// Points along @p e from its half-edge's origin to its end: its vertices and, along its exact
+/// curve, @p samples - 2 between, at equal steps of its parameter; along its NURBS curve where it
+/// has no exact one. For telling whether a face's outline lies in a plane.
 std::vector<Vec3> outlinePoints(const Edge& e, int samples) {
     std::vector<Vec3> out;
     if (e.halfEdge == nullptr || e.halfEdge->origin == nullptr) return out;
@@ -217,6 +179,8 @@ std::vector<Vec3> outlinePoints(const Edge& e, int samples) {
     return out;
 }
 
+/// Whether @p face's outline, its edges along their curves, lies in one plane within
+/// @p tolerance: three of its points not in a line, and every point within it of their plane.
 bool flatOutline(const Face& face, double tolerance) {
     std::vector<Vec3> points;
     std::vector<const Wire*> loops{face.outerLoop};
@@ -247,12 +211,6 @@ bool flatOutline(const Face& face, double tolerance) {
         return std::abs((p - a).dot(n)) <= tolerance;
     });
 }
-
-}  // namespace detail
-
-using namespace detail;
-
-namespace {
 
 using UV = std::pair<double, double>;
 
@@ -590,18 +548,9 @@ std::optional<Rectangle> faceInUV(const std::vector<std::vector<Vec3>>& edges, S
 /// its edge a sphere's is a pole, all rounding). Its turning is measured on
 /// chords no shorter than sixteen times the precision points are found on
 /// the surface to (turningOf), or than rounding: a span shorter than that, a
-/// straight seam's few last bits of u, is one piece. With a positive
-/// @p tolerance, as many more as keep each piece's chord of it sagging no more
-/// than that, up to the grid's cap (kGridCap, Ruling 32).
-size_t piecesAcross(const SurfaceMap& map, UV from, UV to, int dir, double maxAngle,
-                    double tolerance) {
+/// straight seam's few last bits of u, is one piece.
+size_t piecesAcross(const SurfaceMap& map, UV from, UV to, int dir, double maxAngle) {
     constexpr int kDense = 256;
-    const auto along = [&map, &from, &to, dir](double s) {
-        UV uv = from;
-        coord(uv, dir) = coord(from, dir) + (coord(to, dir) - coord(from, dir)) * s;
-        coord(uv, 1 - dir) = 0.5 * (coord(from, 1 - dir) + coord(to, 1 - dir));
-        return map.at(uv);
-    };
     std::vector<Vec3> dense;
     for (int i = 0; i <= kDense; ++i) {
         UV uv = from;
@@ -610,16 +559,11 @@ size_t piecesAcross(const SurfaceMap& map, UV from, UV to, int dir, double maxAn
         dense.push_back(map.at(uv));
     }
     const double turn = turningOf(dense, std::max(16.0 * map.precision(), roundingChord(dense)));
-    const int pieces = std::max(1, static_cast<int>(std::ceil(turn / maxAngle - 1e-9)));
-    // For the tolerance's sake no more than the grid's cap (Ruling 32): a pole-to-pole face's
-    // columns and a band's seam ask for no more than its rows do.
-    return static_cast<size_t>(
-        piecesWithin(along, 0.0, 1.0, pieces, tolerance, static_cast<int>(kGridCap)));
+    return static_cast<size_t>(std::max(1, static_cast<int>(std::ceil(turn / maxAngle - 1e-9))));
 }
 
 std::optional<std::vector<std::vector<Vec3>>> gridFacets(const Rectangle& r, SurfaceMap& map,
-                                                         double size, double maxAngle,
-                                                         double tolerance) {
+                                                         double size, double maxAngle) {
     const auto degenerate = [](const std::vector<LoopPoint>& side) {
         for (const auto& p : side) {
             if ((p.point - side.front().point).length() > 0.0) return false;
@@ -639,9 +583,9 @@ std::optional<std::vector<std::vector<Vec3>>> gridFacets(const Rectangle& r, Sur
     // Corners (u0, v0) and (u1, v1): the bottom's first, the top's first.
     const UV low = bottom.front().uv;
     const UV high = top.front().uv;
-    const size_t nu = bottomPole && topPole ? piecesAcross(map, low, high, 0, maxAngle, tolerance)
+    const size_t nu = bottomPole && topPole ? piecesAcross(map, low, high, 0, maxAngle)
                                             : (bottomPole ? top.size() : bottom.size()) - 1;
-    const size_t nv = leftPole && rightPole ? piecesAcross(map, low, high, 1, maxAngle, tolerance)
+    const size_t nv = leftPole && rightPole ? piecesAcross(map, low, high, 1, maxAngle)
                                             : (leftPole ? right.size() : left.size()) - 1;
     if (!bottomPole && !topPole && bottom.size() != top.size()) return std::nullopt;
     if (!leftPole && !rightPole && left.size() != right.size()) return std::nullopt;
@@ -710,10 +654,9 @@ std::optional<std::vector<std::vector<Vec3>>> gridFacets(const Rectangle& r, Sur
             if (quad.size() < 3) continue;
             if (quad.size() == 4) {
                 // Split where its fourth corner is off the plane of the other three by more than
-                // 1e-9 of the part's size, the scale the bridge matches master's vertices at
-                // (nameAsMasters): a quad of a cylinder's or a cone's side, flat but for rounding,
-                // stays one facet as master's did; one off its plane by more is two triangles, so
-                // no facet is warped (the final review's K M9: stated).
+                // 1e-9 of the part's size: a quad of a cylinder's or a cone's side, flat but for
+                // rounding, stays one facet; one further off its plane is two triangles, so no
+                // facet is warped.
                 const Vec3 n = (quad[1] - quad[0]).cross(quad[2] - quad[0]);
                 const double off =
                     n.length() > 0.0 ? std::abs((quad[3] - quad[0]).dot(n)) / n.length() : 0.0;
@@ -813,12 +756,10 @@ struct Band {
 /// its own, from a point of the one straight to the nearest of the other in
 /// (u, v), it is one polygon: the one loop, the seam, the other loop, and the
 /// seam back a period away. The seam's points are on the surface, the same
-/// on both sides, as close as the surface turns by @p maxAngle (and its chords
-/// sag by @p tolerance, where positive). The face's other loops, which close,
-/// are its holes. It faces as its loops say, or, when they go the same way
-/// round, as its surface does. Nullopt when it is not a band.
-std::optional<Band> bandInUV(std::vector<UVChain> loops, SurfaceMap& map, double maxAngle,
-                             double tolerance) {
+/// on both sides, as close as the surface turns by @p maxAngle. The face's other loops, which
+/// close, are its holes. It faces as its loops say, or, when they go the same way round, as its
+/// surface does. Nullopt when it is not a band.
+std::optional<Band> bandInUV(std::vector<UVChain> loops, SurfaceMap& map, double maxAngle) {
     std::vector<std::size_t> winding;
     for (std::size_t k = 0; k < loops.size(); ++k) {
         if (loops[k].winds >= 0) winding.push_back(k);
@@ -924,8 +865,8 @@ std::optional<Band> bandInUV(std::vector<UVChain> loops, SurfaceMap& map, double
     const auto outlineWith = [&](const std::vector<LoopPoint>& back) {
         const UV a = from.uv;
         const UV b = back.back().uv;
-        const std::size_t pieces = std::max(piecesAcross(map, a, b, 1 - dir, maxAngle, tolerance),
-                                            piecesAcross(map, a, b, dir, maxAngle, tolerance));
+        const std::size_t pieces = std::max(piecesAcross(map, a, b, 1 - dir, maxAngle),
+                                            piecesAcross(map, a, b, dir, maxAngle));
         std::vector<LoopPoint> seam;  // from the one's start to the other's end, inside
         for (std::size_t k = 1; k < pieces; ++k) {
             const double t = static_cast<double>(k) / static_cast<double>(pieces);
@@ -1396,52 +1337,17 @@ void insertPoints(std::vector<RegionVertex>& vertices,
     }
 }
 
-/// The steps in u and in v over the box [@p u0, @p u1] x [@p v0, @p v1] of @p s within which a
-/// chord that way sags no more than @p tolerance off the surface (Ruling 30): sqrt(8 tolerance /
-/// k), k the most the second derivative that way leaves the surface (its part along the normal,
-/// |S_uu . n|, the normal curvature times the speed squared) at 9 x 9 points of the box. Infinite
-/// for a direction that does not curve (a cylinder's along its axis).
-std::pair<double, double> sagSteps(const geo::NurbsSurface& s, double u0, double u1, double v0,
-                                   double v1, double tolerance) {
-    constexpr int kSamples = 9;
-    double bendU = 0.0;
-    double bendV = 0.0;
-    for (int i = 0; i < kSamples; ++i) {
-        for (int j = 0; j < kSamples; ++j) {
-            const double u = u0 + (u1 - u0) * i / (kSamples - 1);
-            const double v = v0 + (v1 - v0) * j / (kSamples - 1);
-            const geo::SurfaceDerivatives d = s.derivatives(u, v);
-            const Vec3 normal = d.du.cross(d.dv);
-            const double length = normal.length();
-            if (!(length > 0.0)) continue;  // a pole: its neighbours say how it bends
-            const Vec3 n = normal * (1.0 / length);
-            bendU = std::max(bendU, std::abs(d.duu.dot(n)));
-            bendV = std::max(bendV, std::abs(d.dvv.dot(n)));
-        }
-    }
-    const auto step = [tolerance](double bend) {
-        return bend > 0.0 ? std::sqrt(8.0 * tolerance / bend)
-                          : std::numeric_limits<double>::infinity();
-    };
-    return {step(bendU), step(bendV)};
-}
-
 /// A curved face with any outline, and holes, cut into facets on its
 /// surface within it (Phase 152): the region in (u, v), scaled to about the
 /// surface's own lengths there, cut into triangles by ears, then points
 /// added inside as far apart as the outline's own, and as near as keeps the
 /// surface turning by no more than @p maxAngle between them across its middle,
-/// kept Delaunay. With a positive @p tolerance (a drawing's copy, Ruling 30),
-/// the region is measured in steps instead, one each way the step its chords
-/// that way sag no more than the tolerance by (sagSteps; no more than a turn
-/// of @p maxAngle, nor than the region), and the points go a step apart: a
-/// cylinder's side is cut round it as finely as the tolerance asks and along
-/// it not at all. Its outline points are the edges' own, so the facets meet
+/// kept Delaunay. Its outline points are the edges' own, so the facets meet
 /// the faces beside. Nullopt when it cannot be (a pole on it, a hole across a
 /// seam).
 std::optional<std::vector<std::vector<Vec3>>> trimmedFacets(
     std::vector<LoopPoint> outer, std::vector<std::vector<LoopPoint>> holes, SurfaceMap& map,
-    double maxAngle, double tolerance) {
+    double maxAngle) {
     const bool reversed = signedArea(outer) < 0.0;
     if (reversed) std::reverse(outer.begin(), outer.end());
     double u0 = 1e300, u1 = -1e300, v0 = 1e300, v1 = -1e300;
@@ -1474,38 +1380,16 @@ std::optional<std::vector<std::vector<Vec3>>> trimmedFacets(
     const UV high{u1, 0.5 * (v0 + v1)};
     const UV lowV{0.5 * (u0 + u1), v0};
     const UV highV{0.5 * (u0 + u1), v1};
-    // Lengths on the surface per unit of u and of v, in the middle; with a tolerance, steps per
-    // unit of each.
-    double su = 0.0;
-    double sv = 0.0;
-    if (tolerance > 0.0) {
-        // A region with no finite extent in (u, v) has no steps to take (Ruling 32).
-        for (const double c : {u0, u1, v0, v1, u1 - u0, v1 - v0}) {
-            if (!std::isfinite(c)) return std::nullopt;
-        }
-        const std::pair<double, double> steps = sagSteps(map.surface(), u0, u1, v0, v1, tolerance);
-        const auto turnsU = static_cast<double>(piecesAcross(map, low, high, 0, maxAngle, 0.0));
-        const auto turnsV = static_cast<double>(piecesAcross(map, lowV, highV, 1, maxAngle, 0.0));
-        // Steps across a range, as many as its curvature and turning ask, at least one and no
-        // more than the grid's cap; the cap where they ask for no number.
-        const auto count = [](double range, double step, double turns) {
-            const double n = std::ceil(std::max(range / step, turns) - 1e-9);
-            if (!std::isfinite(n) || !(n > 0.0)) return static_cast<double>(kGridCap);
-            return std::clamp(n, 1.0, static_cast<double>(kGridCap));
-        };
-        su = count(u1 - u0, steps.first, turnsU) / (u1 - u0);
-        sv = count(v1 - v0, steps.second, turnsV) / (v1 - v0);
-    } else {
-        const UV mid{0.5 * (u0 + u1), 0.5 * (v0 + v1)};
-        const double du = 1e-4 * (u1 - u0);
-        const double dv = 1e-4 * (v1 - v0);
-        su =
-            (map.at({mid.first + du, mid.second}) - map.at({mid.first - du, mid.second})).length() /
-            (2.0 * du);
-        sv =
-            (map.at({mid.first, mid.second + dv}) - map.at({mid.first, mid.second - dv})).length() /
-            (2.0 * dv);
-    }
+    // Lengths on the surface per unit of u and of v, in the middle.
+    const UV mid{0.5 * (u0 + u1), 0.5 * (v0 + v1)};
+    const double du = 1e-4 * (u1 - u0);
+    const double dv = 1e-4 * (v1 - v0);
+    const double su =
+        (map.at({mid.first + du, mid.second}) - map.at({mid.first - du, mid.second})).length() /
+        (2.0 * du);
+    const double sv =
+        (map.at({mid.first, mid.second + dv}) - map.at({mid.first, mid.second - dv})).length() /
+        (2.0 * dv);
     // Finite too: a range of a few last bits gives no scale (Ruling 32).
     if (!(su > 0.0) || !(sv > 0.0) || !std::isfinite(su) || !std::isfinite(sv)) {
         return std::nullopt;
@@ -1552,17 +1436,10 @@ std::optional<std::vector<std::vector<Vec3>>> trimmedFacets(
                      lengths.begin() + static_cast<std::ptrdiff_t>(lengths.size() / 2),
                      lengths.end());
     double spacing = lengths.empty() ? 0.0 : lengths[lengths.size() / 2];
-    if (tolerance > 0.0) {
-        // A step each way; and no nearer than the cap's grid, however densely the outline's
-        // points lie (Ruling 32), so a bridge or an edge listed in the grid is so many pieces.
-        const double widest = std::max((u1 - u0) * su, (v1 - v0) * sv);
-        spacing = std::min(1.0, std::max(spacing, widest / static_cast<double>(kGridCap)));
-    } else {
-        const auto turnsU = piecesAcross(map, low, high, 0, maxAngle, 0.0);
-        const auto turnsV = piecesAcross(map, lowV, highV, 1, maxAngle, 0.0);
-        if (turnsU > 1) spacing = std::min(spacing, (u1 - u0) * su / static_cast<double>(turnsU));
-        if (turnsV > 1) spacing = std::min(spacing, (v1 - v0) * sv / static_cast<double>(turnsV));
-    }
+    const auto turnsU = piecesAcross(map, low, high, 0, maxAngle);
+    const auto turnsV = piecesAcross(map, lowV, highV, 1, maxAngle);
+    if (turnsU > 1) spacing = std::min(spacing, (u1 - u0) * su / static_cast<double>(turnsU));
+    if (turnsV > 1) spacing = std::min(spacing, (v1 - v0) * sv / static_cast<double>(turnsV));
 
     const auto onSurface = [&](double x, double y) {
         const UV uv{x / su, y / sv};
@@ -1718,8 +1595,6 @@ std::optional<std::vector<std::vector<Vec3>>> trimmedFacets(
     return facets;
 }
 
-}  // namespace
-
 /// A flat face whose outline strays off its plane, cut into triangles, each
 /// flat, their corners the outline's own points: nullopt when it is flat
 /// within half what a solid's validity allows (1e-7, or 1e-9 of the part's
@@ -1795,8 +1670,6 @@ std::optional<std::vector<std::vector<Vec3>>> offPlaneFacets(
     return facets;
 }
 
-namespace {
-
 /// Whether a face with @p outline and @p holes is flat, for all that its surface @p s is not quite:
 /// they lie in a plane, and the surface strays from that, less than @p off, by no more than they do
 /// from it. Cut on it, a flat face would be dented where its own edges are not.
@@ -1831,14 +1704,20 @@ bool isMeantFlat(const std::vector<Vec3>& outline, const std::vector<std::vector
     });
 }
 
-}  // namespace
-
-namespace detail {
-
+/// How facetCurved() cuts @p face into @p faces, the points along each half-edge of its loops given
+/// by @p along. A face on a curved NURBS carrier is a grid over a rectangle of its (u, v), else cut
+/// within its trim, else a band cut along a seam of its own: each facet `<face>/facet:<k>`,
+/// recording the carrier, with points inside as near as keep the surface turning no more than
+/// @p maxAngle between them. One that cannot be cut is its outline, one facet, listed in
+/// @p outlined. A flat face, or one with no carrier, is one facet, its holes kept, or in triangles
+/// where its outline strays off its plane (offPlaneFacets, by the part's @p size). Its edges may
+/// lie up to @p off from its surface, where that is more than other systems leave; where they lie
+/// in a plane from which the surface strays no farther than from them, the face is flat. False,
+/// with
+/// @p error, where it has no boundary, or a curved one's outline meets itself.
 bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const HalfEdge*)>& along,
-                   double size, double maxAngle, double tolerance,
-                   std::vector<SolidSewer::InputFace>& faces, std::vector<std::string>& outlined,
-                   std::string& error, double off) {
+                   double size, double maxAngle, std::vector<SolidSewer::InputFace>& faces,
+                   std::vector<std::string>& outlined, std::string& error, double off) {
     const auto outer = loopOf(face.outerLoop);
     if (outer.empty()) {
         error = "a face has no boundary";
@@ -1891,7 +1770,7 @@ bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const
         const auto edges = edgesOf(outer);
         if (inner.empty()) {
             if (const auto rectangle = faceInUV(edges, map)) {
-                if (auto facets = gridFacets(*rectangle, map, size, maxAngle, tolerance)) {
+                if (auto facets = gridFacets(*rectangle, map, size, maxAngle)) {
                     emit(std::move(*facets));
                     return true;
                 }
@@ -1910,8 +1789,8 @@ bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const
                 holes.push_back(std::move(*hole));
             }
             if (read) {
-                if (auto facets = trimmedFacets(std::move(*outline), std::move(holes), map,
-                                                maxAngle, tolerance)) {
+                if (auto facets =
+                        trimmedFacets(std::move(*outline), std::move(holes), map, maxAngle)) {
                     emit(std::move(*facets));
                     return true;
                 }
@@ -1925,9 +1804,9 @@ bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const
             if (auto chain = chainInUV(edgesOf(loop), map)) chains.push_back(std::move(*chain));
         }
         if (chains.size() == inner.size() + 1) {
-            if (auto band = bandInUV(std::move(chains), map, maxAngle, tolerance)) {
+            if (auto band = bandInUV(std::move(chains), map, maxAngle)) {
                 if (auto facets = trimmedFacets(std::move(band->outline), std::move(band->holes),
-                                                map, maxAngle, tolerance)) {
+                                                map, maxAngle)) {
                     emit(std::move(*facets));
                     return true;
                 }
@@ -1964,7 +1843,7 @@ bool cutAsImported(const Face& face, const std::function<std::vector<Vec3>(const
     return true;
 }
 
-}  // namespace detail
+}  // namespace
 
 bool describedByCurves(const topo::Solid& solid) {
     return std::any_of(solid.edges().begin(), solid.edges().end(),
@@ -1975,7 +1854,7 @@ FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle, double offOf
     FacetedSolid result;
     // A face with no carrier is cut below as flat, its outline: where it is not, there is
     // nothing to cut it on, and its corners (two, on an exact cylinder's side) are no outline of
-    // it. Its exact surface is facetExact's to cut.
+    // it. Its exact surface is no carrier.
     double flatness = -1.0;  // the model's resolution, once a face needs it
     for (const auto& face : exact.faces()) {
         if (!face.alive || face.surface != nullptr) continue;
@@ -2056,7 +1935,7 @@ FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle, double offOf
     std::vector<SolidSewer::InputFace> faces;
     for (const auto& face : exact.faces()) {
         if (cancelled()) return result;
-        if (!cutAsImported(face, along, size, maxAngle, 0.0, faces, result.outlined, result.error,
+        if (!cutAsImported(face, along, size, maxAngle, faces, result.outlined, result.error,
                            offSurface)) {
             return result;
         }
@@ -2080,6 +1959,36 @@ FacetedSolid facetCurved(const topo::Solid& exact, double maxAngle, double offOf
     return result;
 }
 
+std::vector<std::optional<std::size_t>> shellsCut(const topo::Solid& facets,
+                                                  const topo::Solid& solid) {
+    // By name; none for one that faces of two shells have, as those of a body and its copy.
+    std::unordered_map<std::string, std::optional<std::size_t>> shellOfFace;
+    for (std::size_t at = 0; at < solid.shells().size(); ++at) {
+        for (const Face* face : solid.shells()[at].faces) {
+            const auto [found, isNew] = shellOfFace.emplace(face->topoId.tag(), at);
+            if (!isNew && found->second != at) found->second.reset();
+        }
+    }
+    // Each facet is named for its face: `<face>` where that was flat, else `<face>/facet:<k>`.
+    const auto shellOf = [&shellOfFace](std::string tag) -> std::optional<std::size_t> {
+        if (const auto whole = shellOfFace.find(tag); whole != shellOfFace.end()) {
+            return whole->second;
+        }
+        if (const auto facet = tag.rfind("/facet:"); facet != std::string::npos) tag.erase(facet);
+        const auto cut = shellOfFace.find(tag);
+        return cut != shellOfFace.end() ? cut->second : std::nullopt;
+    };
+    std::vector<std::optional<std::size_t>> from;
+    for (const auto& shell : facets.shells()) {
+        from.emplace_back();
+        for (const Face* face : shell.faces) {
+            from.back() = shellOf(face->topoId.tag());
+            if (from.back()) break;
+        }
+    }
+    return from;
+}
+
 std::vector<ShellMeasure> measureShells(const topo::Solid& solid) {
     const auto corners = [](const topo::Face& face, math::BoundingBox& box) {
         std::vector<const Wire*> loops{face.outerLoop};
@@ -2094,32 +2003,26 @@ std::vector<ShellMeasure> measureShells(const topo::Solid& solid) {
         }
     };
     std::vector<ShellMeasure> measures;
-    std::unordered_map<std::string, std::size_t> shellOfFace;
     for (const auto& shell : solid.shells()) {
         ShellMeasure measure;
         if (!shell.faces.empty()) {
             measure.volume = topo::signedVolume(shell);
-            for (const Face* face : shell.faces) {
-                corners(*face, measure.box);
-                shellOfFace[face->topoId.tag()] = measures.size();
-            }
+            for (const Face* face : shell.faces) corners(*face, measure.box);
         }
         measures.push_back(measure);
     }
     if (!describedByCurves(solid)) return measures;
     const auto cut = facetCurved(solid);
     if (!cut.solid) return measures;  // measured by its corners, as well as can be
-    // Each facet is named for its face, `<face>` or `<face>/facet:<k>`.
     std::vector<bool> measured(measures.size(), false);
-    for (const auto& shell : cut.solid->shells()) {
-        if (shell.faces.empty()) continue;
-        std::string tag = shell.faces.front()->topoId.tag();
-        if (const auto facet = tag.rfind("/facet:"); facet != std::string::npos) tag.erase(facet);
-        const auto it = shellOfFace.find(tag);
-        if (it == shellOfFace.end()) continue;
-        ShellMeasure& measure = measures[it->second];
-        if (!measured[it->second]) {
-            measured[it->second] = true;
+    const std::vector<std::optional<std::size_t>> from = shellsCut(*cut.solid, solid);
+    for (std::size_t at = 0; at < from.size(); ++at) {
+        const topo::Shell& shell = cut.solid->shells()[at];
+        const std::optional<std::size_t> of = from[at];
+        if (!of) continue;
+        ShellMeasure& measure = measures[*of];
+        if (!measured[*of]) {
+            measured[*of] = true;
             measure = ShellMeasure{};
         }
         measure.volume += topo::signedVolume(shell);

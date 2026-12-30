@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <string>
 
+#include "../Solids.h"
 #include "horizon/document/Document.h"
 #include "horizon/drafting/DraftDocument.h"
 #include "horizon/drafting/DraftText.h"
@@ -11,7 +12,6 @@
 #include "horizon/fileio/DxfFormat.h"
 #include "horizon/fileio/TitleBlockRenderer.h"
 #include "horizon/modeling/DrawingView.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/Sheet.h"
 #include "horizon/modeling/TitleBlock.h"
 #include "horizon/topology/Solid.h"
@@ -22,7 +22,6 @@ using hz::io::DxfFormat;
 using hz::io::TitleBlockRenderer;
 using hz::model::DrawingGenerator;
 using hz::model::PaperSize;
-using hz::model::PrimitiveFactory;
 using hz::model::Sheet;
 using hz::model::TitleBlock;
 
@@ -83,7 +82,7 @@ TEST(TitleBlockRendererTest, RendersTitleAndPopulatedFields) {
 
 // A framed drawing exports border + title-block entities onto their layers.
 TEST(TitleBlockRendererTest, ExportsFramedDrawing) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     auto drawing = DrawingGenerator::standardViews(*box);
 
     Sheet sheet;

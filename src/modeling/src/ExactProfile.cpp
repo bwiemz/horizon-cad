@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <utility>
 
 #include "Gauss.h"
@@ -47,7 +48,7 @@ double twiceSweptArea(const geo::NurbsCurve& spline) {
     return sum;
 }
 
-/// The loop @p loop chains, its corners master's: the first curve's start, then each curve's end
+/// The loop @p loop chains, its corners in order: the first curve's start, then each curve's end
 /// as the chain runs it, the last closing on the first's start. Nullopt with @p why for a curve
 /// it cannot take.
 std::optional<Loop> chained(const ProfileValidationResult& loop, std::string* why) {
@@ -72,7 +73,7 @@ std::optional<Loop> chained(const ProfileValidationResult& loop, std::string* wh
         const Vec2 s = c.start;
         const Vec2 e = c.end;
         // Each curve continues the chain from the end the one before it reached: run backwards
-        // where its end is the nearer, as the faceted extrude chains them.
+        // where its end is the nearer.
         const bool reversed = k > 0 && (chainEnd - e).length() < (chainEnd - s).length();
         c.forward = !c.curved() || !reversed;
         c.start = k == 0 ? s : chainEnd;
@@ -360,6 +361,19 @@ std::optional<Region> regionOf(const ProfileRegion& region, std::string* why) {
         out.holes.push_back(std::move(*loop));
     }
     return out;
+}
+
+std::unique_ptr<topo::Solid> builtOrWhy(
+    const std::function<std::unique_ptr<topo::Solid>(std::string& why)>& build,
+    std::string* reason) {
+    std::string why;
+    try {
+        if (auto solid = build(why)) return solid;
+    } catch (const std::exception& e) {
+        why = e.what();
+    }
+    if (reason) *reason = std::move(why);
+    return nullptr;
 }
 
 }  // namespace hz::model::exact

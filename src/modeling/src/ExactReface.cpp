@@ -17,11 +17,11 @@
 #include "exactboolean/Places.h"
 #include "exactboolean/Probe.h"
 #include "exactboolean/Work.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/topology/ExactTolerance.h"
-#include "horizon/topology/ExactValidator.h"
 
 namespace hz::model::exact {
 

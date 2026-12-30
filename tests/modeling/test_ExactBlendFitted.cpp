@@ -25,7 +25,7 @@
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Quaternion.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
 
@@ -229,7 +229,7 @@ TEST(ExactBlendFitted, GoesOnFromOneThatIsNot) {
     for (const double turn : {-kPi / 2, 0.0, 1.0}) {
         std::string why;
         const SolidPtr drill =
-            madeOr(hz::model::Extrude::exact(
+            madeOr(hz::model::exact::extrude(
                        circle({0, 0}, 1.5),
                        {{12, 0, 3}, Vec3::UnitY, Vec3(std::cos(turn), 0, std::sin(turn))},
                        Vec3::UnitY, 9, "drill", &why),

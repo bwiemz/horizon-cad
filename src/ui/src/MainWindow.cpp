@@ -46,7 +46,6 @@
 #include <functional>
 #include <iterator>
 #include <map>
-#include <numbers>
 #include <optional>
 #include <set>
 #include <string>
@@ -59,7 +58,6 @@
 #include "horizon/document/Commands.h"
 #include "horizon/document/ModelCommands.h"
 #include "horizon/document/UndoStack.h"
-#include "horizon/fileio/BomExport.h"
 #include "horizon/fileio/DrawingDocumentIO.h"
 #include "horizon/fileio/DxfFormat.h"
 #include "horizon/fileio/GltfExport.h"
@@ -76,16 +74,12 @@
 #include "horizon/math/MathUtils.h"
 #include "horizon/math/Quantity.h"
 #include "horizon/modeling/AssemblySolver.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/Pattern.h"
 #include "horizon/modeling/Sheet.h"
-#include "horizon/modeling/SolidTessellator.h"
 #include "horizon/modeling/TitleBlock.h"
 #include "horizon/render/SceneGraph.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -181,7 +175,7 @@ void nameCloseButton(QTabBar& bar, int index) {
 }
 
 /// Whether every body of @p part is an import (ImportedBodyFeature), its features that make no
-/// body (datums) aside: its exact counterpart's faces are as its files gave them, not built.
+/// body (datums) aside: its faces are as its files gave them, not built.
 bool madeOfImportsAlone(const doc::Document& part) {
     const doc::FeatureTree& tree = part.featureTree();
     const int rollback = tree.rollbackIndex();
@@ -197,9 +191,9 @@ bool madeOfImportsAlone(const doc::Document& part) {
     return any;
 }
 
-/// Mass Properties' word for an ideal that could not be measured: with why, where that is known.
-QString notWorkedOut(const model::IdealMassProperties& ideal) {
-    const std::string& why = ideal.properties.problem;
+/// Mass Properties' word for a part that could not be measured: with why, where that is known.
+QString notWorkedOut(const model::MassProperties& measured) {
+    const std::string& why = measured.problem;
     return why.empty()
                ? MainWindow::tr("It could not be worked out.")
                : MainWindow::tr("It could not be worked out: %1.").arg(QString::fromStdString(why));
@@ -557,7 +551,7 @@ void MainWindow::createMenus() {
     exportDxf->setObjectName(QStringLiteral("export_dxf"));
     // Offer what the active document has: a part's body, or a drawing.
     connect(exportMenu, &QMenu::aboutToShow, this, [=, this] {
-        const bool hasBody = !m_assembly && m_document->exactOrFacetedSolid() != nullptr;
+        const bool hasBody = !m_assembly && m_document->solid() != nullptr;
         for (QAction* a : {exportStep, exportStl, export3mf, exportGltf}) a->setEnabled(hasBody);
         // An assembly goes out as a STEP assembly (Phase 153).
         if (m_assembly && !m_assembly->components().empty()) exportStep->setEnabled(true);
@@ -1252,13 +1246,13 @@ void MainWindow::createStatusBar() {
     m_autosaveWarning->hide();
     sb->addPermanentWidget(m_autosaveWarning);
 
-    // Why the part is shown from its facets, where its imports would give it
-    // its exact faces: what it says first, and all of it under the pointer.
-    m_exactNote = new QLabel(this);
-    m_exactNote->setObjectName(QStringLiteral("exactNote"));
-    m_exactNote->setStyleSheet("QLabel { padding: 0 6px; color: #e0b060; }");
-    m_exactNote->hide();
-    sb->addPermanentWidget(m_exactNote);
+    // What there is to say of the part as it is shown (Document::partNote):
+    // its kind here, and all of it under the pointer.
+    m_partNote = new QLabel(this);
+    m_partNote->setObjectName(QStringLiteral("partNote"));
+    m_partNote->setStyleSheet("QLabel { padding: 0 6px; color: #e0b060; }");
+    m_partNote->hide();
+    sb->addPermanentWidget(m_partNote);
 
     // Active tool name.
     m_statusTool = new QLabel(tr("Select"), this);
@@ -1605,27 +1599,9 @@ void MainWindow::rebuildScene() {
             m_document->rebuildModel();
             noteBuildLeftOut(*m_document, before);
         }
-        if (m_document->solid()) {
-            DocTab* tab = activeTab();
-            if (tab != nullptr && tab->document != m_document) tab = nullptr;
-            // An exact part is drawn with the mesh its build made, as it is;
-            // any other part's faceted solid is meshed here once a build.
-            std::shared_ptr<const geo::MeshData> mesh = m_document->exactMesh();
-            const bool meshed =
-                tab != nullptr && tab->mesh && tab->meshBuild == m_document->builds();
-            if (!mesh && meshed) {
-                mesh = tab->mesh;
-            } else if (!mesh) {
-                mesh = std::make_shared<const geo::MeshData>(
-                    model::SolidTessellator::tessellate(*m_document->solid()));
-                ++m_tessellations;
-                if (tab != nullptr) {
-                    tab->mesh = mesh;
-                    tab->meshBuild = m_document->builds();
-                }
-            }
+        if (m_document->mesh()) {
             auto node = std::make_shared<render::SceneNode>("FeatureTree Result");
-            node->shareMesh(mesh);  // the build's or the tab's, not a copy
+            node->shareMesh(m_document->mesh());  // the build's, not a copy
             // While a sketch is edited the view works in its frame.
             if (const auto& sketch = m_document->editedSketch()) {
                 node->setLocalTransform(sketch->plane().worldToLocalMatrix());
@@ -1634,41 +1610,37 @@ void MainWindow::rebuildScene() {
             m_viewport->sceneGraph().addNode(node);
         }
     }
-    updateExactNote();
+    updatePartNote();
 
     m_viewport->update();
 }
 
 std::uint64_t MainWindow::tessellations() const {
-    return m_tessellations + (m_exchange ? m_exchange->tessellations() : 0);
+    return m_exchange ? m_exchange->tessellations() : 0;
 }
 
-QString MainWindow::exactNoteText(doc::ExactNoteKind kind) {
+QString MainWindow::partNoteText(doc::PartNoteKind kind) {
     switch (kind) {
-        case doc::ExactNoteKind::ShownFromFacets:
-            return tr("Shown from facets");
-        case doc::ExactNoteKind::NotChecked:
-            return tr("Exact form not checked");
-        case doc::ExactNoteKind::Disagrees:
-            return tr("Exact form disagrees with its facets");
-        case doc::ExactNoteKind::ImportedInFlatFaces:
+        case doc::PartNoteKind::NotDrawn:
+            return tr("Not all of it is drawn");
+        case doc::PartNoteKind::ImportedInFlatFaces:
             return tr("Imported in flat faces");
-        case doc::ExactNoteKind::None:
+        case doc::PartNoteKind::None:
             break;
     }
     return {};
 }
 
-void MainWindow::updateExactNote() {
-    const doc::ExactNoteKind kind =
-        m_assembly ? doc::ExactNoteKind::None : m_document->exactNoteKind();
-    if (kind == doc::ExactNoteKind::None) {
-        m_exactNote->hide();
+void MainWindow::updatePartNote() {
+    const doc::PartNoteKind kind =
+        m_assembly ? doc::PartNoteKind::None : m_document->partNoteKind();
+    if (kind == doc::PartNoteKind::None) {
+        m_partNote->hide();
         return;
     }
-    m_exactNote->setText(exactNoteText(kind));
-    m_exactNote->setToolTip(QString::fromStdString(m_document->exactNote()));
-    m_exactNote->show();
+    m_partNote->setText(partNoteText(kind));
+    m_partNote->setToolTip(QString::fromStdString(m_document->partNote()));
+    m_partNote->show();
 }
 
 void MainWindow::showFeatures() {
@@ -3141,8 +3113,6 @@ bool MainWindow::replaceTabDocument(const std::shared_ptr<doc::Document>& old, F
     watchDocument(fresh);
     fresh->undoStack().setLimit(static_cast<std::size_t>(Preferences::current().undoLimit));
     tab.document = fresh;
-    tab.mesh.reset();
-    tab.meshBuild = 0;
     tab.lastBuildMs = kBuildTimeUnknown;
     tab.modelStale = fresh->needsBuild();
     tab.heldReport.reset();  // the old document's; this one's reading is said below
@@ -3585,7 +3555,7 @@ void MainWindow::onProjectEdges() {
         statusBar()->showMessage(tr("Edges are projected into a sketch: edit one first"));
         return;
     }
-    const topo::Solid* solid = m_document->exactOrFacetedSolid();
+    const topo::Solid* solid = m_document->solid();
     if (solid == nullptr) {
         statusBar()->showMessage(tr("There is no part to project edges from"));
         return;
@@ -3695,7 +3665,7 @@ void MainWindow::onNewSketchOnPlane(int which) {
 }
 
 void MainWindow::onNewSketchOnFace() {
-    const topo::Solid* part = m_assembly ? nullptr : m_document->exactOrFacetedSolid();
+    const topo::Solid* part = m_assembly ? nullptr : m_document->solid();
     if (part == nullptr) {
         statusBar()->showMessage(tr("There is no part to sketch on a face of"));
         return;
@@ -3835,8 +3805,8 @@ void MainWindow::completeMenusFromRibbon() {
 
 void MainWindow::onMassProperties() {
     const QString verb = tr("Mass Properties");
-    const topo::Solid* solid = m_part->requireBody(verb);
-    if (!solid) return;
+    const topo::Solid* part = m_part->requireBody(verb);
+    if (!part) return;
     const std::vector<std::pair<QString, std::optional<model::Material>>> materials = {
         {tr("None (volume only)"), std::nullopt},
         {tr("Steel"), model::Material::steel()},
@@ -3904,167 +3874,77 @@ void MainWindow::onMassProperties() {
         weighed
             ? tr("%1: density %2 g/%3\n\n").arg(materialName, n(material->density / 1000.0), cm3)
             : QString();
-    // The part's exact counterpart (an import's bodies as read, a primitive's
-    // exact form) is measured, integrated on its exact faces, once, with the
-    // integration's estimate of its error; any other part as modelled, and
-    // ideally below.
-    if (const topo::Solid* exact = m_document->exactSolid()) {
-        // Exact to what its file gives its edges, and said so (goal 6): how far
-        // its edges were let stand off its faces, where that is past the
-        // model's resolution, and the integration's estimate of its error,
-        // which counts them, where that is past a billionth or short of the
-        // tolerance asked for (its note says so). An import's faces are
-        // integrated as they were imported; a part built, or partly built, on
-        // its exact faces.
-        double standOff = 0.0;
-        for (const auto& edge : exact->edges()) {
-            if (edge.alive) standOff = std::max(standOff, edge.tolerance);
-        }
-        const bool tolerant = standOff > topo::exactTolerance(*exact).linear;
-        const bool imported = madeOfImportsAlone(*m_document);
-        // Exact of what the part is; of a flat import, that is its flat faces.
-        const QString first =
-            m_document->exactNoteKind() == doc::ExactNoteKind::ImportedInFlatFaces
-                ? header + tr("An imported body in the part could not be read exactly: it is "
-                              "measured as it is here, in flat faces.\n\n")
-                : header;
-        MassText wording = [=](const model::IdealMassProperties* measured, const QString& why) {
-            if (measured == nullptr) {
-                return first +
-                       (imported ? tr("Exact (integrated on its faces as they were imported):\n")
-                                 : tr("Exact (integrated on its exact faces):\n")) +
-                       why;
-            }
-            const QString within =
-                QString::number(100.0 * measured->estimatedError, 'g', 2) + QLatin1Char('%');
-            QString said;
-            if (tolerant) {
-                said = imported
-                           ? tr("Exact to %1 %2, as its file gives its edges (integrated on its "
-                                "faces as they were imported; its volume and area to within %3):\n")
-                           : tr("Exact to %1 %2, as its file gives its edges (integrated on its "
-                                "exact faces; its volume and area to within %3):\n");
-                // A bound the reader set with a little to spare: its first digits say it.
-                said = said.arg(QString::number(standOff / per, 'g', 3), u, within);
-            } else if (measured->estimatedError > 1e-9 || !measured->note.empty()) {
-                said = imported ? tr("Exact (integrated on its faces as they were imported; its "
-                                     "volume and area to within %1):\n")
-                                : tr("Exact (integrated on its exact faces; its volume and area "
-                                     "to within %1):\n");
-                said = said.arg(within);
-            } else {
-                said = imported ? tr("Exact (integrated on its faces as they were imported):\n")
-                                : tr("Exact (integrated on its exact faces):\n");
-            }
-            return first + said + measures(measured->properties) + QStringLiteral("\n\n") +
-                   inertia(measured->properties, tr("exact"));
-        };
-        // On a worker by the faceted path's rule: always, or in Auto, for a
-        // part with many curved faces.
-        std::size_t curved = 0;
-        for (const auto& face : exact->faces()) {
-            curved += face.alive && face.exactSurface &&
-                              face.exactSurface->kind() != geo::SurfaceKind::Plane
-                          ? 1
-                          : 0;
-        }
-        const bool onWorker = m_rebuildMode == RebuildMode::Always ||
-                              (m_rebuildMode == RebuildMode::Auto && curved >= kWorkerIdealFaces);
-        if (onWorker) {
-            // Shared, not copied: the counterpart is never changed once made.
-            measureOnWorker(verb, m_document->sharedExactSolid(), material, std::move(wording));
-            return;
-        }
-        const auto measured = model::MassPropertiesCalculator::computeIdeal(*exact, density);
-        if (!measured.properties.valid) {
-            refused(measured.properties);
-            return;
-        }
-        QMessageBox::information(this, verb, wording(&measured, {}));
-        return;
+    // Exact to what its file gives its edges, and said so (goal 6): how far
+    // its edges were let stand off its faces, where that is past the
+    // model's resolution, and the integration's estimate of its error,
+    // which counts them, where that is past a billionth or short of the
+    // tolerance asked for (its note says so). An import's faces are
+    // integrated as they were imported; a part built, or partly built, on
+    // its exact faces.
+    double standOff = 0.0;
+    for (const auto& edge : part->edges()) {
+        if (edge.alive) standOff = std::max(standOff, edge.tolerance);
     }
-    const model::MassProperties modelled =
-        model::MassPropertiesCalculator::compute(*solid, density);
-    if (!modelled.valid) {
-        refused(modelled);
-        return;
-    }
-
-    // Faces that approximate a curved surface: without any, the part is
-    // exactly as modelled.
-    std::size_t curved = 0;
-    for (const auto& face : solid->faces()) curved += face.analyticSurface ? 1 : 0;
-    bool curvedEdges = false;
-    for (const auto& edge : solid->edges()) {
-        curvedEdges = curvedEdges || edge.analyticCurve || (edge.curve && edge.curve->degree() > 1);
-    }
-    if (curved == 0 && !curvedEdges) {
-        QMessageBox::information(
-            this, verb,
-            header + measures(modelled) +
-                tr("\n\nEvery face is flat, so the part is exactly as modelled.\n\n") +
-                inertia(modelled, tr("as modelled")));
-        return;
-    }
-
-    // As modelled, the facets (what Booleans and export use); ideally, the
-    // surfaces they approximate. The ideal is null while it is measured, or
-    // not there, for @p why.
-    MassText wording = [=](const model::IdealMassProperties* ideal, const QString& why) {
-        QString text = header + tr("As modelled (its facets, which Booleans and export use):\n") +
-                       measures(modelled) +
-                       tr("\n\nIdeal (on the curved surfaces the facets approximate):\n");
-        if (ideal == nullptr) {
-            return text + why + QStringLiteral("\n\n") + inertia(modelled, tr("as modelled"));
+    const bool tolerant = standOff > topo::exactTolerance(*part).linear;
+    const bool imported = madeOfImportsAlone(*m_document);
+    // Exact of what the part is; of a flat import, that is its flat faces.
+    const QString first =
+        m_document->partNoteKind() == doc::PartNoteKind::ImportedInFlatFaces
+            ? header + tr("An imported body in the part could not be read exactly: it is "
+                          "measured as it is here, in flat faces.\n\n")
+            : header;
+    MassText wording = [=](const model::MassProperties* measured, const QString& why) {
+        if (measured == nullptr) {
+            return first +
+                   (imported ? tr("Exact (integrated on its faces as they were imported):\n")
+                             : tr("Exact (integrated on its exact faces):\n")) +
+                   why;
         }
-        text += measures(ideal->properties);
-        // What it was measured on, and how near it came, said apart: it is a
-        // measurement refined towards the surfaces, not a closed form.
-        if (ideal->onIdealSurfaces) {
-            text += tr("\nMeasured on the ideal surfaces: every curved face on its own.");
+        const QString within =
+            QString::number(100.0 * measured->estimatedError, 'g', 2) + QLatin1Char('%');
+        QString said;
+        if (tolerant) {
+            said = imported
+                       ? tr("Exact to %1 %2, as its file gives its edges (integrated on its "
+                            "faces as they were imported; its volume and area to within %3):\n")
+                       : tr("Exact to %1 %2, as its file gives its edges (integrated on its "
+                            "exact faces; its volume and area to within %3):\n");
+            // A bound the reader set with a little to spare: its first digits say it.
+            said = said.arg(QString::number(standOff / per, 'g', 3), u, within);
+        } else if (measured->estimatedError > 1e-9 || !measured->note.empty()) {
+            said = imported ? tr("Exact (integrated on its faces as they were imported; its "
+                                 "volume and area to within %1):\n")
+                            : tr("Exact (integrated on its exact faces; its volume and area "
+                                 "to within %1):\n");
+            said = said.arg(within);
         } else {
-            if (!ideal->withoutIdeal.empty()) {
-                QStringList faces;
-                for (const auto& face : ideal->withoutIdeal) faces << QString::fromStdString(face);
-                text += tr("\nNot all on the ideal surfaces: measured as modelled, with no "
-                           "curved surface recorded: %1.")
-                            .arg(faces.join(QStringLiteral(", ")));
-            }
-            if (ideal->partedEdges > 0) {
-                text +=
-                    tr("\nNot all on the ideal surfaces: %n edge(s) where the curved "
-                       "surfaces on either side do not meet.",
-                       "", ideal->partedEdges);
-            }
+            said = imported ? tr("Exact (integrated on its faces as they were imported):\n")
+                            : tr("Exact (integrated on its exact faces):\n");
         }
-        const QString error = QString::number(ideal->estimatedError, 'g', 2);
-        const QString tolerance = QString::number(ideal->tolerance, 'g', 2);
-        if (ideal->withinTolerance) {
-            text += tr("\nEstimated error %1 (relative), within the tolerance of %2.")
-                        .arg(error, tolerance);
-        } else if (ideal->refinement > 1) {
-            text += tr("\nEstimated error %1 (relative): the tolerance of %2 was not reached; "
-                       "refining stopped at %3 pieces an edge.")
-                        .arg(error, tolerance)
-                        .arg(ideal->refinement);
-        } else {
-            text += tr("\nIts error is not estimated: it was measured once, not refined.");
-        }
-        return text + QStringLiteral("\n\n") + inertia(ideal->properties, tr("ideal"));
+        return first + said + measures(*measured) + QStringLiteral("\n\n") +
+               inertia(*measured, tr("exact"));
     };
-
+    // On a worker always, or in Auto for a part with many curved faces.
+    std::size_t curved = 0;
+    for (const auto& face : part->faces()) {
+        curved +=
+            face.alive && face.exactSurface && face.exactSurface->kind() != geo::SurfaceKind::Plane
+                ? 1
+                : 0;
+    }
     const bool onWorker = m_rebuildMode == RebuildMode::Always ||
-                          (m_rebuildMode == RebuildMode::Auto && curved >= kWorkerIdealFaces);
-    if (!onWorker) {
-        const auto ideal = model::MassPropertiesCalculator::computeIdeal(*solid, density);
-        QMessageBox::information(
-            this, verb,
-            ideal.properties.valid ? wording(&ideal, {}) : wording(nullptr, notWorkedOut(ideal)));
+                          (m_rebuildMode == RebuildMode::Auto && curved >= kWorkerMassFaces);
+    if (onWorker) {
+        // Shared, not copied: a part's solid is never changed once made.
+        measureOnWorker(verb, m_document->sharedSolid(), material, std::move(wording));
         return;
     }
-    // A copy: the part can be edited, or its tab closed, while it is measured.
-    measureOnWorker(verb, model::Pattern::transformed(*solid, math::Mat4::identity()), material,
-                    std::move(wording));
+    const auto measured = model::MassPropertiesCalculator::compute(*part, density);
+    if (!measured.valid) {
+        refused(measured);
+        return;
+    }
+    QMessageBox::information(this, verb, wording(&measured, {}));
 }
 
 void MainWindow::measureOnWorker(const QString& verb, std::shared_ptr<const topo::Solid> solid,
@@ -4075,12 +3955,12 @@ void MainWindow::measureOnWorker(const QString& verb, std::shared_ptr<const topo
         return;
     }
     m_massText = std::move(text);
-    m_massTask = std::make_unique<BackgroundTask<model::IdealMassProperties>>(
+    m_massTask = std::make_unique<BackgroundTask<model::MassProperties>>(
         [solid = std::move(solid), material](const std::atomic<bool>& cancelled) {
-            return model::MassPropertiesCalculator::computeIdeal(
-                *solid, material ? &*material : nullptr, 1e-10, &cancelled);
+            return model::MassPropertiesCalculator::compute(*solid, material ? &*material : nullptr,
+                                                            1e-10, &cancelled);
         });
-    // Shown now, and the ideal filled in when it is measured; closing it
+    // Shown now, and filled in when it is measured; closing it
     // stops the measuring.
     auto* box = new QMessageBox(QMessageBox::Information, verb,
                                 m_massText(nullptr, tr("Measuring...")), QMessageBox::Ok, this);
@@ -4102,7 +3982,7 @@ void MainWindow::measureOnWorker(const QString& verb, std::shared_ptr<const topo
 
 void MainWindow::onMassPropertiesFinished() {
     if (!m_massTask || !m_massTask->finished()) return;
-    const std::unique_ptr<BackgroundTask<model::IdealMassProperties>> task = std::move(m_massTask);
+    const std::unique_ptr<BackgroundTask<model::MassProperties>> task = std::move(m_massTask);
     updateBusyIndicator();
     m_statusPrompt->setText(tr("Ready"));
     if (!m_massBox) return;  // closed: nobody waits for it
@@ -4116,9 +3996,9 @@ void MainWindow::onMassPropertiesFinished() {
             tr("It could not be worked out: %1").arg(QString::fromStdString(task->error()))));
         return;
     }
-    const auto ideal = task->take();
-    m_massBox->setText(ideal.properties.valid ? m_massText(&ideal, {})
-                                              : m_massText(nullptr, notWorkedOut(ideal)));
+    const auto measured = task->take();
+    m_massBox->setText(measured.valid ? m_massText(&measured, {})
+                                      : m_massText(nullptr, notWorkedOut(measured)));
 }
 
 void MainWindow::onSectionPlane() {
@@ -4384,7 +4264,7 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
 
     // Directions: kept, one of the six axis directions, or the way the face
     // or edge clicked on the part points. Points: their coordinates.
-    const topo::Solid* part = m_document->exactOrFacetedSolid();
+    const topo::Solid* part = m_document->solid();
     const std::optional<math::Vec3> clicked =
         part != nullptr ? clickedDirection(*part, m_viewport->modelSelection()) : std::nullopt;
     const std::vector<std::pair<QString, math::Vec3>> axes = {

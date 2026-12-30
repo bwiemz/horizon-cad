@@ -1,8 +1,8 @@
 // Parts of many features, as a user models them (RandomParts.h), built a feature at a time. Two
 // thousand were built with the exact Boolean and with the Boolean on facets it replaced, and
-// compared; the ones that came out wrong, and what was wrong, are pinned here, with the first of
-// the two thousand as a sample of the rest. Two thousand more had shells and drafts between their
-// features.
+// compared; the ones that came out wrong, and what was wrong with them or with their copy in
+// facets, are pinned here, with the first of the two thousand as a sample of the rest. Two thousand
+// more had shells and drafts between their features.
 
 #include <gtest/gtest.h>
 
@@ -15,9 +15,9 @@
 #include <vector>
 
 #include "RandomParts.h"
+#include "SoundPart.h"
 #include "horizon/document/Document.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/Solid.h"
 
 namespace {
@@ -71,14 +71,9 @@ TEST_P(RandomPartOnceWrong, IsBuilt) {
     const std::size_t before = part.featureTree().featureCount();
     ASSERT_EQ(take(part, steps[once.step]), "");
     ASSERT_EQ(part.featureTree().featureCount(), before + 1) << "it had nothing to work on";
+    hz::sound::expectSound(part);
     ASSERT_NE(part.solid(), nullptr);
-    EXPECT_TRUE(hz::topo::GeometryValidator::isGeometricallyValid(*part.solid()))
-        << hz::topo::GeometryValidator::report(*part.solid());
-    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
-    EXPECT_NE(part.exactMesh(), nullptr) << part.exactNote();
-    EXPECT_NEAR(volumeOf(*part.exactSolid()), once.volume, 1e-6 * once.volume);
-    // At 32 facets a turn a thin wall between two round faces is a few hundredths out.
-    EXPECT_NEAR(volumeOf(*part.solid()), once.volume, 0.02 * once.volume);
+    EXPECT_NEAR(volumeOf(*part.solid()), once.volume, 1e-6 * once.volume);
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -192,9 +187,9 @@ TEST_P(CastPartOnceWrong, IsBuilt) {
     part.setType(DocumentType::Part);
     for (const std::size_t step : once.steps) ASSERT_EQ(take(part, steps[step]), "") << step;
     ASSERT_EQ(part.featureTree().featureCount(), once.steps.size());
-    ASSERT_NE(part.exactSolid(), nullptr);
-    EXPECT_NEAR(volumeOf(*part.exactSolid()), once.volume, 1e-7 * once.volume);
-    EXPECT_NEAR(volumeOf(*part.solid()), once.volume, 0.01 * once.volume);
+    hz::sound::expectSound(part);
+    ASSERT_NE(part.solid(), nullptr);
+    EXPECT_NEAR(volumeOf(*part.solid()), once.volume, 1e-7 * once.volume);
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -238,8 +233,7 @@ bool isByDesign(const std::string& why) {
 class RandomPartSample : public testing::TestWithParam<std::pair<unsigned, unsigned>> {};
 
 // Every feature builds, or says why it cannot by design, except a fillet, a chamfer or a shell,
-// whose size may not fit; the facets it leaves are a sound solid that measures as its exact form
-// does.
+// whose size may not fit; and leaves a sound part, drawn whole.
 TEST_P(RandomPartSample, BuildsAFeatureAtATime) {
     const auto [first, last] = GetParam();
     for (unsigned seed = first; seed <= last; ++seed) {
@@ -253,13 +247,7 @@ TEST_P(RandomPartSample, BuildsAFeatureAtATime) {
             if (!step.finishes) {
                 EXPECT_TRUE(why.empty() || isByDesign(why)) << why;
             }
-            ASSERT_NE(part.solid(), nullptr);
-            EXPECT_TRUE(part.solid()->isValid());
-            EXPECT_TRUE(hz::topo::GeometryValidator::isGeometricallyValid(*part.solid()))
-                << hz::topo::GeometryValidator::report(*part.solid());
-            if (part.exactSolid() == nullptr) continue;
-            const double exact = volumeOf(*part.exactSolid());
-            EXPECT_NEAR(volumeOf(*part.solid()), exact, 0.05 * exact);
+            hz::sound::expectSound(part);
         }
     }
 }
@@ -273,10 +261,10 @@ INSTANTIATE_TEST_SUITE_P(Seeds, RandomPartSample,
                          });
 
 // With shells and drafts as well, each of which may find no place on the part it is given: it says
-// so, and what is built stays exact all the way.
+// so, and what is built stays sound all the way.
 class CastPartSample : public testing::TestWithParam<std::pair<unsigned, unsigned>> {};
 
-TEST_P(CastPartSample, StaysExact) {
+TEST_P(CastPartSample, StaysSound) {
     const auto [first, last] = GetParam();
     for (unsigned seed = first; seed <= last; ++seed) {
         Document part;
@@ -289,13 +277,8 @@ TEST_P(CastPartSample, StaysExact) {
             if (!step.finishes) {
                 EXPECT_TRUE(why.empty() || isByDesign(why)) << why;
             }
-            EXPECT_EQ(why.find("cut into facets"), std::string::npos) << why;
             EXPECT_EQ(why.find("not a valid solid"), std::string::npos) << why;
-            ASSERT_NE(part.solid(), nullptr);
-            EXPECT_TRUE(part.solid()->isValid());
-            ASSERT_NE(part.exactSolid(), nullptr);
-            const double exact = volumeOf(*part.exactSolid());
-            EXPECT_NEAR(volumeOf(*part.solid()), exact, 0.05 * exact);
+            hz::sound::expectSound(part);
         }
     }
 }

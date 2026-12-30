@@ -33,6 +33,10 @@ double distanceTo(const topo::Edge& edge, const Vec3& point) {
         .distance;
 }
 
+/// Which way the ray goes from a point that turns round it are told by. Those of a whole loop are
+/// the other way round along v, and as many.
+enum class Ray { AlongU, AlongV };
+
 /// The turns the straight line from @p a to @p b adds round @p p, by the ray from @p p along u:
 /// +1 where it crosses it upward, -1 downward. @p on is set where @p p is on the line.
 int turnsOf(const Vec2& a, const Vec2& b, const Vec2& p, bool& on) {
@@ -53,11 +57,12 @@ int turnsOf(const Vec2& a, const Vec2& b, const Vec2& p, bool& on) {
 
 /// The same of @p piece: of the chord between its ends where @p p is outside its box, for the
 /// piece can then be drawn straight without passing over @p p; else of its halves.
-int turnsOf(const UvPiece& piece, const Vec2& p, int halvings, bool& on) {
+int turnsOf(const UvPiece& piece, const Vec2& p, Ray ray, int halvings, bool& on) {
     if (on) return 0;
     if (!piece.box.holds(p) || piece.curve == nullptr ||
         dynamic_cast<const geo::Line2D*>(piece.curve) != nullptr) {
-        return turnsOf(piece.a, piece.b, p, on);
+        if (ray == Ray::AlongU) return turnsOf(piece.a, piece.b, p, on);
+        return turnsOf({piece.a.y, piece.a.x}, {piece.b.y, piece.b.x}, {p.y, p.x}, on);
     }
     const double middle = 0.5 * (piece.t0 + piece.t1);
     if (halvings == 0 || middle == piece.t0 || middle == piece.t1) {
@@ -71,7 +76,7 @@ int turnsOf(const UvPiece& piece, const Vec2& p, int halvings, bool& on) {
         part.a = a;
         part.b = b;
         part.bound(UvPiece::kRoughly);
-        return turnsOf(part, p, halvings - 1, on);
+        return turnsOf(part, p, ray, halvings - 1, on);
     };
     const Vec2 at = piece.curve->evaluate(middle) + piece.shift;
     return half(piece.t0, middle, piece.a, at) + half(middle, piece.t1, at, piece.b);
@@ -175,24 +180,51 @@ const topo::Face* faceAt(const Operand& operand, const Vec3& point,
 Where pointInFace(const FaceDomain& face, const Vec2& uv, double tolerance) {
     const geo::Surface& surface = *face.face->exactSurface;
     const Vec3 point = surface.evaluate(uv.x, uv.y);
-    for (const FaceSide& side : face.sides) {
+    const auto isOn = [&](const FaceSide& side) {
         const double own = std::max(tolerance, side.edge->tolerance);
-        if (!grown(side.bounds, own).contains(point)) continue;
-        if (distanceTo(*side.edge, point) <= own) return Where::On;
+        if (!grown(side.bounds, own).contains(point)) return false;
+        if (distanceTo(*side.edge, point) <= own) return true;
         const topo::HalfEdge* one = side.edge->halfEdge;
-        if (one == nullptr) continue;
+        if (one == nullptr) return false;
         for (const topo::HalfEdge* h : {one, static_cast<const topo::HalfEdge*>(one->twin)}) {
             if (h == nullptr || h->origin == nullptr) continue;
             if ((h->origin->point - point).length() <= std::max(tolerance, h->origin->tolerance)) {
-                return Where::On;
+                return true;
             }
+        }
+        return false;
+    };
+    const SideIndex* index = face.index.get();
+    if (index == nullptr) {
+        if (std::any_of(face.sides.begin(), face.sides.end(), isOn)) return Where::On;
+    } else {
+        BoundingBox here;
+        here.expand(point);
+        const std::vector<std::size_t> near = index->sides.query(grown(here, tolerance));
+        if (std::any_of(near.begin(), near.end(),
+                        [&](std::size_t k) { return isOn(face.sides[k]); })) {
+            return Where::On;
         }
     }
     const Vec2 p(intoWindow(uv.x, face.box.u.min, topo::uPeriod(surface)),
                  intoWindow(uv.y, face.box.v.min, topo::vPeriod(surface)));
     int turns = 0;
     bool on = false;
-    for (const UvPiece& piece : face.pieces) turns += turnsAround(piece, p, on);
+    if (index == nullptr) {
+        for (const UvPiece& piece : face.pieces) turns += turnsAround(piece, p, on);
+    } else {
+        // What the ray along u may cross reaches to the point's v, and along v to its u: whichever
+        // is the fewer, which for the teeth of a comb is by far the one along them.
+        const Ray ray = index->alongU.looksIn(p.x, p.x) < index->alongV.looksIn(p.y, p.y)
+                            ? Ray::AlongV
+                            : Ray::AlongU;
+        const auto add = [&](std::size_t k) {
+            turns += turnsOf(face.pieces[k], p, ray, kMaxHalvings, on);
+            return on;
+        };
+        ray == Ray::AlongV ? index->alongU.anyIn(p.x, p.x, add)
+                           : index->alongV.anyIn(p.y, p.y, add);
+    }
     if (on) return Where::On;
     return turns != 0 ? Where::Inside : Where::Outside;
 }
@@ -212,7 +244,7 @@ std::vector<Vec3> placesIn(const FaceDomain& face, const math::ModelTolerance& t
 }
 
 int turnsAround(const UvPiece& piece, const Vec2& p, bool& on) {
-    return turnsOf(piece, p, kMaxHalvings, on);
+    return turnsOf(piece, p, Ray::AlongU, kMaxHalvings, on);
 }
 
 const std::array<Vec3, 16>& probeDirections() {

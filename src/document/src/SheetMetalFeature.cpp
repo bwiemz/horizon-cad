@@ -1,9 +1,8 @@
 // The base flange (sheet metal): an open sketch of lines folded into a sheet.
 // The fold is model::SheetMetalSolid's cross-section, laid on the sketch and
 // extruded along its normal, so the flange is named and placed as an
-// extrusion of its sketch is. Under Stable naming it is built exactly (stage
-// 3): the fold's exact profile, each bend two arcs, so each bend is two
-// cylinders, its faces named after its sketch's segments (Ruling 28).
+// extrusion of its sketch is. Each bend is two arcs, so two cylinders, and its
+// faces are named after its sketch's segments (Ruling 28).
 
 #include <algorithm>
 #include <charconv>
@@ -22,14 +21,11 @@
 #include "horizon/drafting/DraftArc.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftPolyline.h"
-#include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/MathUtils.h"
-#include "horizon/modeling/Extrude.h"
-#include "horizon/modeling/FacetResolution.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/SheetMetal.h"
 #include "horizon/modeling/SheetMetalSolid.h"
-#include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -89,159 +85,25 @@ std::vector<std::string> rolesOf(const model::SheetMetalStrip& strip,
     return roles;
 }
 
-/// The flange's exact outline on the sketch, its pieces and what each is named.
-struct ExactOutline {
-    std::vector<std::shared_ptr<draft::DraftEntity>> pieces;
-    std::vector<std::string> roles;
-    /// The name of the face each of master's lines (the outline's, by index) extrudes to under
-    /// Ruling 28: a flat's or an end's its piece's role, a bend's chord `<bend's role>/facet:<c>`,
-    /// c counted along the bend from the flat before it in the strip's order, as the bridge
-    /// numbers a bend's facets (master's own faceted flange, Ruling 44).
-    std::vector<std::string> lineRoles;
-};
-
-/// The flange's exact outline on the sketch (stage 3), in master's order: @p bent, the strip's
-/// exact profile (model::SheetMetalSolid::profile, in crossSection's order and frame), each flat
-/// and end replaced by master's own line along it, from @p outline (master's cross-section at
-/// @p perBend chords a bend, laid and made in master's order, which a flipped flange runs the
-/// other way round), and each bend's arc laid by @p lay; each piece with its name from @p roles
-/// (rolesOf). Master's lines and master's order keep the bridge's vertices and where its caps'
-/// loops start master's. Empty, with why, where a flat of @p bent is not one of master's lines,
-/// or the names are not one to each piece.
-ExactOutline exactOutline(const std::vector<std::shared_ptr<draft::DraftEntity>>& bent,
-                          const std::vector<std::string>& roles,
-                          const std::vector<std::shared_ptr<draft::DraftEntity>>& outline,
-                          int perBend, bool flipped, const Laying& lay, std::string& why) {
-    const std::size_t n = outline.size();
-    const auto refuse = [&why]() {
-        why = "the sheet's exact profile does not follow its cross-section";
-        return ExactOutline{};
-    };
-    if (roles.size() != bent.size()) return refuse();
-    ExactOutline laid;
-    laid.pieces.reserve(bent.size());
-    laid.roles = roles;
-    laid.lineRoles.assign(n, std::string());
-    // Master's line along crossSection's edge @p e: flipped, master's polygon ran backwards from
-    // its last corner but one, its closing line still last.
-    const auto lineOf = [n, flipped](std::size_t e) {
-        return !flipped || e + 1 == n ? e : n - 2 - e;
-    };
-    std::size_t edge = 0;  // the first of crossSection's edges the piece spans
-    for (std::size_t j = 0; j < bent.size(); ++j) {
-        const auto& piece = bent[j];
-        const bool bend = roles[j].rfind("bend:", 0) == 0;
-        if (auto* arc = dynamic_cast<draft::DraftArc*>(piece.get())) {
-            if (!bend) return refuse();
-            // Mirrored, an arc turns the other way round: its start is its end.
-            const math::Vec2 centre = lay(arc->center());
-            const math::Vec2 start = lay(flipped ? arc->endPoint() : arc->startPoint());
-            const math::Vec2 end = lay(flipped ? arc->startPoint() : arc->endPoint());
-            arc->setCenter(centre);
-            arc->setStartAngle(
-                math::normalizeAngle(std::atan2(start.y - centre.y, start.x - centre.x)));
-            arc->setEndAngle(math::normalizeAngle(std::atan2(end.y - centre.y, end.x - centre.x)));
-            laid.pieces.push_back(piece);
-            // Counted from the flat before the bend in the strip's order, as the bridge numbers
-            // a bend's facets: forward along the bottom, which crossSection walks forward, and
-            // back along the top, which it walks back (after the far end, its middle piece).
-            const auto chords = static_cast<std::size_t>(perBend);
-            const bool top = j > (bent.size() - 2) / 2;
-            for (std::size_t c = 0; c < chords; ++c) {
-                if (edge + c >= n) return refuse();
-                laid.lineRoles[lineOf(edge + c)] =
-                    roles[j] + "/facet:" + std::to_string(top ? chords - 1 - c : c);
-            }
-            edge += static_cast<std::size_t>(perBend);
-            continue;
-        }
-        const auto* line = dynamic_cast<const draft::DraftLine*>(piece.get());
-        if (line == nullptr || bend || edge >= n) return refuse();
-        // Master's line along that edge.
-        const std::size_t k = lineOf(edge);
-        const auto* masters = dynamic_cast<const draft::DraftLine*>(outline[k].get());
-        const math::Vec2 a = lay(line->start());
-        const math::Vec2 b = lay(line->end());
-        if (masters == nullptr || !((same(masters->start(), a) && same(masters->end(), b)) ||
-                                    (same(masters->start(), b) && same(masters->end(), a)))) {
-            return refuse();
-        }
-        laid.pieces.push_back(outline[k]);
-        laid.lineRoles[k] = roles[j];
-        ++edge;
+/// @p piece, of the strip's cross-section, laid on the sketch by @p lay, which mirrors it where
+/// @p flipped: it runs the other way then.
+std::shared_ptr<draft::DraftEntity> laid(const draft::DraftEntity& piece, const Laying& lay,
+                                         bool flipped) {
+    if (const auto* line = dynamic_cast<const draft::DraftLine*>(&piece)) {
+        const math::Vec2 start = lay(flipped ? line->end() : line->start());
+        const math::Vec2 end = lay(flipped ? line->start() : line->end());
+        return std::make_shared<draft::DraftLine>(start, end);
     }
-    if (edge != n || laid.pieces.empty()) return refuse();
-    // Master's polygon, flipped, ran from the top's first flat back to the bottom's, then its
-    // near end.
-    if (flipped) {
-        std::reverse(laid.pieces.begin(), laid.pieces.end() - 1);
-        std::reverse(laid.roles.begin(), laid.roles.end() - 1);
-    }
-    return laid;
-}
-
-/// Each bend's facets of @p made, master's own flange with its faces named after the sketch,
-/// numbered as the bridge cut from @p exact numbered them (Ruling 45): along the u of the bend's
-/// exact face, from where the face starts (after the widest gap between its corners' u round the
-/// cylinder), `<bend>/facet:<k>`.
-void numberBendFacets(topo::Solid& made, const topo::Solid& exact) {
-    for (const auto& face : exact.faces()) {
-        if (!face.alive || face.exactSurface == nullptr || !face.exactSurface->periodicU() ||
-            face.outerLoop == nullptr || face.outerLoop->halfEdge == nullptr) {
-            continue;
-        }
-        const geo::Surface& surface = *face.exactSurface;
-        const geo::Interval range = surface.uRange();
-        const double period = range.max - range.min;
-        if (!(period > 0.0)) continue;
-        const auto uOf = [&surface, &range, period](const math::Vec3& p) {
-            const double u = std::fmod(surface.invert(p).x - range.min, period);
-            return u < 0.0 ? u + period : u;
-        };
-        const std::string prefix = face.topoId.tag() + "/facet:";
-        std::vector<topo::Face*> facets;
-        for (auto& f : made.faces()) {
-            if (f.alive && f.topoId.tag().compare(0, prefix.size(), prefix) == 0)
-                facets.push_back(&f);
-        }
-        if (facets.size() < 2) continue;
-        // Where the face starts round the cylinder: after the widest gap between its corners.
-        std::vector<double> corners;
-        const topo::HalfEdge* he = face.outerLoop->halfEdge;
-        do {
-            corners.push_back(uOf(he->origin->point));
-            he = he->next;
-        } while (he != nullptr && he != face.outerLoop->halfEdge);
-        std::sort(corners.begin(), corners.end());
-        double start = corners.front();
-        double widest = corners.front() + period - corners.back();
-        for (std::size_t i = 1; i < corners.size(); ++i) {
-            if (corners[i] - corners[i - 1] > widest) {
-                widest = corners[i] - corners[i - 1];
-                start = corners[i];
-            }
-        }
-        std::vector<std::pair<double, topo::Face*>> along;
-        along.reserve(facets.size());
-        for (topo::Face* f : facets) {
-            math::Vec3 sum;
-            int n = 0;
-            const topo::HalfEdge* at = f->outerLoop->halfEdge;
-            do {
-                sum = sum + at->origin->point;
-                ++n;
-                at = at->next;
-            } while (at != nullptr && at != f->outerLoop->halfEdge);
-            const double off = std::fmod(uOf(sum * (1.0 / n)) - start + period, period);
-            along.emplace_back(off, f);
-        }
-        std::sort(along.begin(), along.end(), [](const auto& a, const auto& b) {
-            return a.first < b.first || (!(b.first < a.first) && a.second->id < b.second->id);
-        });
-        for (std::size_t k = 0; k < along.size(); ++k) {
-            along[k].second->topoId = topo::TopologyID::fromTag(prefix + std::to_string(k));
-        }
-    }
+    const auto* arc = dynamic_cast<const draft::DraftArc*>(&piece);
+    if (arc == nullptr) return nullptr;
+    // Mirrored, an arc turns the other way round: its start is its end.
+    const math::Vec2 centre = lay(arc->center());
+    const math::Vec2 start = lay(flipped ? arc->endPoint() : arc->startPoint());
+    const math::Vec2 end = lay(flipped ? arc->startPoint() : arc->endPoint());
+    return std::make_shared<draft::DraftArc>(
+        centre, arc->radius(),
+        math::normalizeAngle(std::atan2(start.y - centre.y, start.x - centre.x)),
+        math::normalizeAngle(std::atan2(end.y - centre.y, end.x - centre.x)));
 }
 
 /// @p sketch's lines in order, end to end (SheetMetalFeature::profile), and, in @p sources where
@@ -431,28 +293,15 @@ std::optional<model::SheetMetalStrip> SheetMetalFeature::strip(std::string* why)
     return model::stripFromPolyline(points, m_params, m_flip, why);
 }
 
-std::unique_ptr<topo::Solid> SheetMetalFeature::execute(std::unique_ptr<topo::Solid> inputSolid,
-                                                        std::string* reason) const {
-    BuildContext context;
-    context.form = BuildContext::Form::Facets;
-    return executeWithExact(context, std::move(inputSolid), reason).faceted;
+DrawnFineness SheetMetalFeature::drawnFineness() const {
+    return DrawnFineness::of(4 * m_segments, 0.0);
 }
 
-model::FacetResolution SheetMetalFeature::facetResolution() const {
-    model::FacetResolution resolution;
-    resolution.segmentsPerTurn = 4 * m_segments;
-    resolution.chordTolerance = 0.0;
-    return resolution;
-}
-
-FeatureOutput SheetMetalFeature::executeWithExact(const BuildContext& context,
-                                                  std::unique_ptr<topo::Solid> /*inputSolid*/,
-                                                  std::string* reason) const {
-    // The flange alone; the tree combines it with the part as its operation
-    // says, as for every feature that makes a body.
-    const auto fail = [reason](std::string why) {
+std::unique_ptr<topo::Solid> SheetMetalFeature::body(const BuildContext& /*context*/,
+                                                     std::string* reason) const {
+    const auto fail = [reason](std::string why) -> std::unique_ptr<topo::Solid> {
         if (reason != nullptr) *reason = std::move(why);
-        return FeatureOutput{};
+        return nullptr;
     };
     std::string why;
     // Its lines end to end, and the segment of the sketch each runs along.
@@ -462,9 +311,11 @@ FeatureOutput SheetMetalFeature::executeWithExact(const BuildContext& context,
     const auto folded = model::stripFromPolyline(points, m_params, m_flip, &why);
     if (!folded) return fail(why);
     if (!(m_width > 0.0)) return fail("the width must be more than 0");
-    const std::vector<math::Vec2> section =
-        model::SheetMetalSolid::crossSection(*folded, m_params, m_segments);
-    if (section.size() < 3) return fail("the sheet could not be folded");
+    const auto profile = model::SheetMetalSolid::profile(*folded, m_params);
+    const std::vector<std::string> roles = rolesOf(*folded, sources);
+    if (profile.empty() || roles.size() != profile.size()) {
+        return fail("the sheet could not be folded");
+    }
 
     // The strip runs from the origin along +x, its material toward +y: laid
     // on the sketch from the first point along the first line, its material
@@ -474,92 +325,36 @@ FeatureOutput SheetMetalFeature::executeWithExact(const BuildContext& context,
     const math::Vec2 along{(points[1].x - origin.x) / length, (points[1].y - origin.y) / length};
     const math::Vec2 side = m_flip ? math::Vec2(along.y, -along.x) : math::Vec2(-along.y, along.x);
     const Laying lay{origin, along, side};
-    std::vector<math::Vec2> laid;
-    laid.reserve(section.size());
-    for (const math::Vec2& q : section) laid.push_back(lay(q));
-    // Mirrored onto the right, the outline runs the other way round.
-    if (m_flip) std::reverse(laid.begin(), laid.end());
-    // Master's lines, one to each edge of the polygon, made in its order: under Stable naming the
-    // flats and ends are these very lines (exactOutline).
     std::vector<std::shared_ptr<draft::DraftEntity>> outline;
-    outline.reserve(laid.size());
-    for (std::size_t i = 0; i < laid.size(); ++i) {
-        outline.push_back(std::make_shared<draft::DraftLine>(laid[i], laid[(i + 1) % laid.size()]));
-    }
-    const draft::SketchPlane& plane = m_sketch->plane();
-    FeatureOutput out;
-    if (naming() != model::NamingScheme::Stable) {
-        // Named by geometry or by position: master's faceted flange.
-        out.faceted =
-            model::Extrude::execute(outline, plane, plane.normal(), m_width, m_featureID,
-                                    model::Extrude::kDefaultSegments, 0.0, &why, naming());
-        if (!out.faceted) return fail(why.empty() ? "the sheet could not be made" : why);
-        return out;
-    }
-    // Built exactly (stage 3): each bend two arcs, so two cylinders; the faceted flange every
-    // operation not yet converted reads is master's own, below (Rulings 44 and 45). Its faces are
-    // named after the sketch (Ruling 28): the same in every build and every session.
-    const ExactOutline bent =
-        exactOutline(model::SheetMetalSolid::profile(*folded, m_params), rolesOf(*folded, sources),
-                     outline, m_segments, m_flip, lay, why);
-    if (bent.pieces.empty()) return fail("could not be built exactly: " + why);
-    // Master's refusal in its words, or "could not be built exactly: <why>".
-    auto exact =
-        model::Extrude::exact(bent.pieces, plane, plane.normal(), m_width, m_featureID, &why);
-    if (!exact) {
-        return fail(why.empty() ? "could not be built exactly: the sheet could not be made" : why);
-    }
-    // Each side face the extrusion named after its piece's entity, `side:e<id>`, is named for
-    // what the piece is; the caps keep their names; the edges are named after the faces again.
     std::unordered_map<std::string, std::string> roleOf;
-    for (std::size_t k = 0; k < bent.pieces.size(); ++k) {
-        roleOf.emplace("e" + std::to_string(bent.pieces[k]->id()), bent.roles[k]);
+    for (std::size_t k = 0; k < profile.size(); ++k) {
+        auto piece = laid(*profile[k], lay, m_flip);
+        if (piece == nullptr) return fail("the sheet could not be folded");
+        roleOf.emplace("e" + std::to_string(piece->id()), roles[k]);
+        outline.push_back(std::move(piece));
     }
+    // Mirrored, the outline is walked the other way round, the near end the last still: the order
+    // of its faces, and which way its edges run, which the numbers of an edge's pieces go by.
+    if (m_flip) std::reverse(outline.begin(), outline.end() - 1);
+
+    const draft::SketchPlane& plane = m_sketch->plane();
+    auto sheet = model::exact::extrude(outline, plane, plane.normal(), m_width, m_featureID, &why);
+    if (!sheet) return fail(why.empty() ? "the sheet could not be made" : why);
+    // Each side face the extrusion named after its piece's entity, `side:e<id>`, is named for
+    // what the piece is, the same in every session (Ruling 28); the caps keep their names, and the
+    // edges are named after the faces again.
     const std::string sideOf = m_featureID + "/side:";
-    for (auto& face : exact->faces()) {
+    for (auto& face : sheet->faces()) {
         const std::string tag = face.topoId.tag();
         if (tag.compare(0, sideOf.size(), sideOf) != 0) continue;
         const auto found = roleOf.find(tag.substr(sideOf.size()));
         if (found == roleOf.end()) {
-            return fail("could not be built exactly: its face " + tag +
-                        " is no piece of its sheet");
+            return fail("its face " + tag + " is of no piece of the sheet");
         }
         face.topoId = topo::TopologyID::make(m_featureID, found->second);
     }
-    model::nameEdgesLogically(*exact);
-    if (context.form == BuildContext::Form::Exact) {
-        out.exact = std::move(exact);
-        out.facets = [this](std::string* said) { return execute(nullptr, said); };
-        return out;
-    }
-    // The faceted flange is master's own: its cross-section's polygon extruded as master's Stable
-    // path built it, every bend in master's chords, its faces named after the sketch as the exact
-    // flange's are (Ruling 28) and its edges as the bridge cut from the exact flange named them,
-    // with no copy cut for its names (Rulings 44 and 45).
-    std::string ownWhy;
-    auto made = model::Extrude::mastersSolid(outline, plane, plane.normal(), m_width, m_featureID,
-                                             model::Extrude::kDefaultSegments, 0.0, &ownWhy);
-    if (!made) return fail("its faceted copy could not be built as master built it: " + ownWhy);
-    std::unordered_map<std::string, std::string> lineRole;
-    for (std::size_t k = 0; k < outline.size(); ++k) {
-        lineRole.emplace("e" + std::to_string(outline[k]->id()), bent.lineRoles[k]);
-    }
-    for (auto& face : made->faces()) {
-        const std::string tag = face.topoId.tag();
-        if (tag.compare(0, sideOf.size(), sideOf) != 0) continue;
-        const auto found = lineRole.find(tag.substr(sideOf.size()));
-        if (found == lineRole.end() || found->second.empty()) {
-            return fail("its faceted copy could not be built as master built it: its face " + tag +
-                        " is no line of its sheet's cross-section");
-        }
-        face.topoId = topo::TopologyID::make(m_featureID, found->second);
-    }
-    numberBendFacets(*made, *exact);
-    model::nameEdgesLogically(*made);
-    model::nameChordsAsTheBridge(*made, *exact);
-    out.faceted = std::move(made);
-    if (context.form == BuildContext::Form::Both) out.exact = std::move(exact);
-    return out;
+    model::nameEdgesLogically(*sheet);
+    return sheet;
 }
 
 }  // namespace hz::doc

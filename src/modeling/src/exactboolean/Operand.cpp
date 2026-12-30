@@ -19,10 +19,9 @@
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/topology/ExactTolerance.h"
 
 namespace hz::model::exact {
 
@@ -34,9 +33,6 @@ namespace {
 
 /// How near a fitted course keeps to its curve, in tolerances: as the intersection library's do.
 constexpr double kCourseFit = 0.1;
-
-/// The most half-edges one loop is followed for.
-constexpr std::size_t kMostHalfEdges = 1'000'000;
 
 /// How far past a surface's range, or a period's width, a loop may lie by rounding, against its
 /// size. (A fitted course may be off by its tolerance.)
@@ -71,6 +67,31 @@ void addPieces(const topo::LoopPolygon& loop, FaceDomain& domain) {
         jump.bound(UvPiece::kClosely);
         domain.pieces.push_back(jump);
     }
+}
+
+/// From how many pieces on a face's boundary is indexed.
+constexpr std::size_t kManyPieces = 64;
+
+/// The index of @p domain's sides and pieces, of a face of many.
+std::shared_ptr<const SideIndex> indexOf(const FaceDomain& domain) {
+    if (domain.pieces.size() < kManyPieces) return nullptr;
+    auto index = std::make_shared<SideIndex>();
+    std::vector<std::pair<std::size_t, BoundingBox>> sides;
+    sides.reserve(domain.sides.size());
+    for (std::size_t k = 0; k < domain.sides.size(); ++k) {
+        const FaceSide& side = domain.sides[k];
+        sides.emplace_back(k, grown(side.bounds, side.edge->tolerance));
+    }
+    index->sides.load(std::move(sides));
+    std::vector<math::IntervalBands::Interval> along;
+    along.reserve(domain.pieces.size());
+    for (const UvPiece& piece : domain.pieces) along.push_back({piece.box.min.x, piece.box.max.x});
+    index->alongU = math::IntervalBands(along);
+    for (std::size_t k = 0; k < along.size(); ++k) {
+        along[k] = {domain.pieces[k].box.min.y, domain.pieces[k].box.max.y};
+    }
+    index->alongV = math::IntervalBands(along);
+    return index;
 }
 
 /// The extent of @p loops along u, or along v, as it is known for certain: each point is where it
@@ -402,7 +423,7 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
         const bool outer = wire == face.outerLoop;
         std::vector<const topo::HalfEdge*> ring;
         if (wire == nullptr || wire->halfEdge == nullptr ||
-            !topo::loopHalfEdges(face, *wire, kMostHalfEdges, ring)) {
+            !topo::loopHalfEdges(face, *wire, ring)) {
             return refuse("a loop of it is broken");
         }
         std::vector<double> allowances;
@@ -442,6 +463,7 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
     if (torus != nullptr && runsThroughANarrowThroat(*torus, domain.box.v, tolerance.linear)) {
         return refuse("it runs through the middle of a torus too narrow there to tell its sides");
     }
+    domain.index = indexOf(domain);
     domain.bounds = boundsOfDomain(domain);
     if (!isFinite(domain.bounds)) return refuse("its surface is not finite");
     return domain;
@@ -450,6 +472,7 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
 Operand prepare(const topo::Solid& solid, const math::ModelTolerance& tolerance) {
     Operand operand;
     operand.solid = &solid;
+    operand.given = &solid;
     try {
         std::vector<std::pair<std::size_t, BoundingBox>> entries;
         for (const topo::Face& face : solid.faces()) {
@@ -489,8 +512,7 @@ BoundingBox boundsOf(const topo::Face& face) {
             // The tolerance only joins the loop's ends here: the face's own size gives it.
             std::vector<const topo::HalfEdge*> ring;
             BoundingBox rough;
-            if (face.outerLoop != nullptr &&
-                topo::loopHalfEdges(face, *face.outerLoop, kMostHalfEdges, ring)) {
+            if (face.outerLoop != nullptr && topo::loopHalfEdges(face, *face.outerLoop, ring)) {
                 // A flat face reaches as far as the edges round it.
                 std::vector<FaceSide> sides;
                 if (face.exactSurface->kind() == geo::SurfaceKind::Plane &&
@@ -515,7 +537,7 @@ BoundingBox boundsOf(const topo::Face& face) {
         for (const topo::Wire* wire : wires) {
             std::vector<const topo::HalfEdge*> ring;
             if (wire == nullptr || wire->halfEdge == nullptr ||
-                !topo::loopHalfEdges(face, *wire, kMostHalfEdges, ring)) {
+                !topo::loopHalfEdges(face, *wire, ring)) {
                 return {};
             }
             for (const topo::HalfEdge* h : ring) {

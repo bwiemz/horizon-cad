@@ -19,17 +19,12 @@
 #include "horizon/math/IdCounter.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
-#include "horizon/modeling/ExactBuild.h"
+#include "horizon/modeling/ChordResolution.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactLoft.h"
-#include "horizon/modeling/Extrude.h"
-#include "horizon/modeling/FacetResolution.h"
-#include "horizon/modeling/FilletOp.h"
-#include "horizon/modeling/PrimitiveFactory.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/ReferenceGeometry.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/modeling/SheetMetal.h"
-#include "horizon/modeling/Sweep.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -37,28 +32,25 @@ namespace hz::doc {
 
 class BuiltPart;
 class Sketch;
-struct ExactCounterpart;
+struct PartShape;
 
-/// Why a part whose bodies would give it an exact counterpart is shown from its facets instead, or
-/// what its exact counterpart leaves out, as a kind (Document::exactNoteKind): the window says it
-/// in its own words, translated, and the note's detail (Document::exactNote) beside them. The kind
-/// is what is translated; the document builds no words for it. The detail stays a technical reason
-/// in English, as an import's report and a `problem` string are (Ruling 38): which face, and why,
-/// or the two volumes.
-enum class ExactNoteKind {
-    None,                 ///< no note: the part is shown exactly, or is in facets by design
-    ShownFromFacets,      ///< its exact form could not be had, meshed or measured
-    NotChecked,           ///< its exact form could not be held to its facets (exactNote says why)
-    Disagrees,            ///< its exact form measures otherwise than its facets
-    ImportedInFlatFaces,  ///< it is shown exactly, and an import in it is in flat faces
+/// What there is to say of a part as it is shown, as a kind (Document::partNoteKind): the window
+/// says it in its own words, translated, and the note's detail (Document::partNote) beside them.
+/// The kind is what is translated; the document builds no words for it. The detail stays a
+/// technical reason in English, as an import's report and a `problem` string are (Ruling 38): which
+/// face, and why.
+enum class PartNoteKind {
+    None,                 ///< nothing
+    NotDrawn,             ///< some of its faces could not be drawn: the picture lacks them
+    ImportedInFlatFaces,  ///< an import in it is in flat faces
 };
 
-/// Upper bounds on feature resolution and repetition. Feature parameters come
+/// Upper bounds on a feature's fineness and repetition. Feature parameters come
 /// from files as well as from the UI, and every step or instance costs memory
 /// and time in every later operation, so past these a value is clamped rather
 /// than trusted. (A count of 1e9 from a file would otherwise try to allocate
 /// it on open.)
-inline constexpr int kMaxFacetSegments = 4096;  ///< steps per full turn; see segmentsForTolerance
+inline constexpr int kMaxFacetSegments = 4096;  ///< steps per full turn; see model::ChordResolution
 inline constexpr int kMaxArcSegments = 1024;    ///< chords across one fillet arc
 inline constexpr int kMaxPatternCount = 10000;  ///< instances in one pattern
 
@@ -89,6 +81,11 @@ struct StoredReference {
     /// Whether only what it lies on is read, the face's plane or the edge's line: any piece of it
     /// serves, all on the one.
     bool anyPiece = false;
+    /// Whether the axis of a round face serves as well as the plane of a flat one: a mate's.
+    bool orAxis = false;
+    /// Whether a line inside a round face, or a chord of an edge, is looked for by its number where
+    /// nothing has numbered it anew: a sheet's (DrawingDocumentIO::readFormerLines).
+    bool orLine = false;
     /// Whether what is made along the edge goes all round it, whichever part of it was chosen: a
     /// blend's.
     bool allRound = false;
@@ -209,58 +206,28 @@ struct ChangedSince {
     bool moved = false;             ///< whether any two of the others are in the other order
 };
 
-/// What a feature is built against: the part as it stands before it, and
-/// the features applied before it, in order. Through-all needs the one, a
-/// pattern of features the other.
+/// What a feature is built against: the part as it stands before it, and the features applied
+/// before it, in order. Through-all needs the one, a pattern of features the other.
 struct BuildContext {
-    /// The part in facets; null where there is none, and while it is exact.
-    const topo::Solid* part = nullptr;
-    std::vector<const Feature*> before;
-    /// The part's exact bodies (stage 5), while every feature so far was exact.
+    /// The part's bodies; none where there is no part.
     std::vector<const topo::Solid*> bodies;
-    /// Beside them, makes the part in facets, or gives null where it cannot be cut into them.
-    std::function<const topo::Solid*()> facets;
-
-    /// Which forms of its body a feature built exactly is asked for: its exact form is made even
-    /// for its facets alone, where it fails if that cannot be built (owner decision 1b).
-    enum class Form {
-        Both,
-        Exact,  ///< its facets later, where they are wanted (FeatureOutput::facets)
-        Facets
-    };
-    Form form = Form::Both;
-
-    /// The part, exact or in facets, to be read for a face's plane, an edge or how far it reaches;
-    /// empty where there is none.
-    std::vector<const topo::Solid*> solids() const;
-    /// solids(), or the part in facets for the @p name of a facet, or of a line between two, that
-    /// its exact bodies have nothing of: a reference kept in a file of when the part was in facets.
-    std::vector<const topo::Solid*> solidsWith(const std::string& name) const;
+    std::vector<const Feature*> before;
 };
 
-/// What a feature builds (stage 3): its body in facets, as every operation not yet converted
-/// reads it, and, for a feature built exactly, its exact body. Where master made the body in one
-/// construction (a primitive, a single loop's extrude or revolve, a hole's tool, a sheet's
-/// flange) the faceted body is master's own construction, as master named it (Rulings 44 and
-/// 45); a multi-loop extrude's or revolve's is its exact body cut into facets (model::facetExact;
-/// Ruling 23). `exact` is null for a feature master's construction still builds; both are null
-/// when the feature fails.
-struct FeatureOutput {
-    /// Makes the faceted body, or gives why it cannot in the string given (null where not wanted).
-    /// Called while the feature and its sketches are as they were when it was built.
-    using Facets = std::function<std::unique_ptr<topo::Solid>(std::string* reason)>;
+/// How finely the faces of one feature are drawn, where that is finer than every other's are. It
+/// says nothing of the shape, nor of anything made of it but its picture. None is drawn coarser:
+/// a part was cut by such a count once, and drawn round however few it asked for.
+struct DrawnFineness {
+    /// Chords a turn; 0 for as many as any other face has (model::SolidTessellator).
+    int segmentsPerTurn = 0;
+    /// The most any chord may stand off the surface, where that is less than any other's may; 0 for
+    /// as much as they.
+    double chordTolerance = 0.0;
 
-    std::unique_ptr<topo::Solid> faceted;
-    std::unique_ptr<topo::Solid> exact;
-    /// Makes `faceted`, for a build that asked for the exact body alone (BuildContext::Form::
-    /// Exact): its cost grows with how finely the feature is cut, and a part that stays exact may
-    /// never want it. Empty beside `faceted`.
-    Facets facets;
-
-    /// What @p context asks for of a body whose exact form @p exact makes and whose faceted body
-    /// @p facets does. Nothing, with @p reason, where either is asked for and cannot be made.
-    static FeatureOutput make(const BuildContext& context, const Facets& exact, Facets facets,
-                              std::string* reason);
+    bool isAsAnyOther() const { return segmentsPerTurn == 0 && !(chordTolerance > 0.0); }
+    /// As @p segments and @p chordTolerance of a feature ask, of which the tolerance, where it is
+    /// above 0, is what counts: every count up to the usual is the usual.
+    static DrawnFineness of(int segments, double chordTolerance);
 };
 
 class Feature {
@@ -278,58 +245,20 @@ public:
     /// every mate and downstream reference breaks.
     virtual void restoreFeatureID(const std::string& id) { (void)id; }
 
-    /// Execute this feature.
-    /// @param inputSolid  The solid produced by the previous feature (nullptr for the first).
-    /// @param reason      When given, receives why the feature failed — in the
-    ///                    user's terms, e.g. "the profile has a gap: nothing
-    ///                    continues from (3, 4)".
-    /// @return The resulting solid, or nullptr on failure.
-    virtual std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                                 std::string* reason = nullptr) const = 0;
+    /// The body it makes, alone (createsNewBody()), built against @p context, its faces and edges
+    /// named for it. Null, with why in @p reason, where it cannot be made, in the user's terms:
+    /// "the profile has a gap: nothing continues from (3, 4)". The tree combines it with the part
+    /// as operation() says.
+    virtual std::unique_ptr<topo::Solid> body(const BuildContext& context,
+                                              std::string* reason = nullptr) const;
 
-    /// execute(), knowing what it is built against. The tree builds every
-    /// feature this way; a feature that needs the part or the features
-    /// before it overrides it, and execute() alone builds it against nothing.
-    virtual std::unique_ptr<topo::Solid> executeIn(const BuildContext& context,
-                                                   std::unique_ptr<topo::Solid> inputSolid,
-                                                   std::string* reason = nullptr) const {
-        (void)context;
-        return execute(std::move(inputSolid), reason);
-    }
+    /// Does what a feature that makes no body of its own does, to @p part; @p context is the part's
+    /// and the features' before it. False, and why in @p reason, where it cannot be done: the part
+    /// is no use after.
+    virtual bool applyTo(BuiltPart& part, const BuildContext& context, std::string* reason) const;
 
-    /// executeIn(), with the exact body where the feature is built exactly (stage 3): the tree
-    /// builds every feature this way. A converted feature builds its exact body, named for the
-    /// feature, and gives its faceted body (see FeatureOutput) as `faceted`, which its
-    /// executeIn() gives too. Where its exact body cannot be built it fails, with
-    /// "could not be built exactly: <why>", and never builds master's faceted body in its place.
-    /// Which of the two it gives is BuildContext::form's to say. By default: executeIn(), and no
-    /// exact body.
-    virtual FeatureOutput executeWithExact(const BuildContext& context,
-                                           std::unique_ptr<topo::Solid> inputSolid,
-                                           std::string* reason = nullptr) const {
-        return {executeIn(context, std::move(inputSolid), reason), nullptr, {}};
-    }
-
-    /// Applies the feature to @p part, which is in exact bodies, on them (stage 5); @p context is
-    /// the part's (BuiltPart::context()) and the features before it. False, and why in @p reason,
-    /// where it cannot be: the part is no use after. Nothing, the part untouched, for a feature
-    /// that works on facets, which is most that make no body of their own.
-    virtual std::optional<bool> applyExactly(BuiltPart& /*part*/, const BuildContext& /*context*/,
-                                             std::string* /*reason*/) const {
-        return std::nullopt;
-    }
-
-    /// Master's faceting rule for this feature, for the migration's report: how finely master's
-    /// faceted construction cut its curves, which io::migrateToExact reads to say a feature drawn
-    /// with few chords before is round now. Since Rulings 44 and 45 nothing builds by it: a
-    /// converted feature's faceted body is master's own construction, and no copy is cut from its
-    /// exact body to name it. By default FacetResolution's own.
-    virtual model::FacetResolution facetResolution() const { return {}; }
-
-    /// The seams of its body, by the names files of format 32 and older have for them, with what
-    /// they are called now, where the two differ: a feature not at the default fineness numbered
-    /// them by its own (model::nameSeamsAs). It builds the feature to tell.
-    virtual std::map<std::string, std::string> formerSeams() const { return {}; }
+    /// How finely its faces are drawn.
+    virtual DrawnFineness drawnFineness() const { return {}; }
 
     /// Of a loft or a sweep, which files of format 35 and older have the names of facets of: what
     /// the face that facet @p facet of the side @p side (`<side>/facet:<facet>`, its own name
@@ -354,29 +283,12 @@ public:
 
     /// True if this feature starts a new body rather than transforming the
     /// current one. Create features (primitives, extrude, revolve, loft, sweep)
-    /// return true; transforms (fillet, chamfer, shell, draft, pattern) return
-    /// false. Used by `buildBodies()` for multi-body trees; the single-solid
-    /// `build()` ignores it.
+    /// return true, and make body(); transforms (fillet, chamfer, shell, draft,
+    /// pattern) return false, and work on the part (applyTo()).
     virtual bool createsNewBody() const { return false; }
 
     /// Whether it rounds or bevels edges of the part.
     virtual bool blends() const { return false; }
-
-    /// True if this feature consumes the entire current body list and replaces
-    /// it (e.g. a Boolean combine, which needs two or more operands). When true,
-    /// `buildBodies()` routes the feature through `executeMulti()` instead of the
-    /// single-solid `execute()`. The single-solid `build()` ignores such
-    /// features (via `execute()` returning its input unchanged).
-    virtual bool consumesAllBodies() const { return false; }
-
-    /// Multi-body execution: given all currently live bodies, return the
-    /// replacement body list; none, with why in @p reason, where they do not
-    /// combine. Default is identity (no change). Only called by `buildBodies()`
-    /// when `consumesAllBodies()` is true, and for bodies in facets.
-    virtual std::vector<std::unique_ptr<topo::Solid>> executeMulti(
-        std::vector<std::unique_ptr<topo::Solid>> bodies, std::string* /*reason*/ = nullptr) const {
-        return bodies;
-    }
 
     /// Return editable parameters as name/value pairs.
     virtual std::map<std::string, double> parameters() const { return {}; }
@@ -530,22 +442,10 @@ public:
 
     std::string name() const override;
     std::string featureID() const override;
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
-    /// Its extrusion in facets: under Stable naming, its exact extrusion's faceted body
-    /// (executeWithExact); under the older schemes, master's faceted extrusion.
-    std::unique_ptr<topo::Solid> executeIn(const BuildContext& context,
-                                           std::unique_ptr<topo::Solid> inputSolid,
-                                           std::string* reason = nullptr) const override;
-    /// Its plane and distance found from its extent as before; then, under Stable naming, built
-    /// exactly (stage 3): model::Extrude::exactAndBridge, its faces named for this feature, and its
-    /// faceted body master's own prism for one loop, numbers and all (Rulings 44 and 45), or for
-    /// several the exact extrusion cut into facets at its segments and chord tolerance (Ruling
-    /// 23). An extrusion only the exact construction cannot build fails with "could not be built
-    /// exactly: <why>". Under the older schemes, master's faceted extrusion and no exact body.
-    FeatureOutput executeWithExact(const BuildContext& context,
-                                   std::unique_ptr<topo::Solid> inputSolid,
-                                   std::string* reason = nullptr) const override;
+    /// Its plane and distance found from its extent, and its profile extruded over that
+    /// (model::exact::extrude).
+    std::unique_ptr<topo::Solid> body(const BuildContext& context,
+                                      std::string* reason = nullptr) const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     ParameterKind parameterKind(const std::string& name) const override;
@@ -562,17 +462,15 @@ public:
     double distance() const { return m_distance; }
     void restoreFeatureID(const std::string& id) override;
 
-    /// Chords per full turn of the profile's arcs and circles, the "segments"
-    /// parameter.  Reported only when the profile has any: a polygon extrudes
-    /// exactly.
+    /// Chords per full turn that the profile's arcs and circles are drawn with, the "segments"
+    /// parameter (drawnFineness()).  Reported only when the profile has any.
     int segments() const { return m_segments; }
-    /// Chord-sag budget, the "chordTolerance" parameter: when positive each
-    /// arc is faceted at the count its own radius needs.  0 uses the count.
+    /// How far a chord drawn may stand off its arc, the "chordTolerance" parameter: 0 uses the
+    /// count.
     double chordTolerance() const { return m_chordTolerance; }
     /// Whether the profile has an arc or circle, and so a resolution.
     bool hasCurvedProfile() const;
-    /// {segments(), chordTolerance()}: its profile's resolution.
-    model::FacetResolution facetResolution() const override;
+    DrawnFineness drawnFineness() const override;
 
 private:
     std::shared_ptr<Sketch> m_sketch;
@@ -580,7 +478,7 @@ private:
     double m_distance;
     Extent m_extent = Extent::Blind;
     std::string m_upToFace;
-    int m_segments = model::Extrude::kDefaultSegments;
+    int m_segments = model::ChordResolution::kUsual;
     double m_chordTolerance = 0.0;
     std::string m_featureID;
 
@@ -595,21 +493,9 @@ public:
 
     std::string name() const override;
     std::string featureID() const override;
-    /// Its revolve in facets: under Stable naming, its exact revolve's faceted body
-    /// (executeWithExact); under the older schemes, master's faceted revolve.
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
-    /// Its axis placed with its sketch as before; then, under Stable naming, built exactly (stage
-    /// 3): model::Revolve::exactAndBridge, its faces named for this feature, and its faceted body
-    /// master's own revolve for one loop, numbers and all (Rulings 44 and 45), or for several the
-    /// exact revolve cut into facets at master's counts, numbered as master's where it can be
-    /// (Rulings 21 and 23). A revolve only the exact construction cannot build fails with "could
-    /// not be built exactly: <why>". Under the older schemes, master's faceted revolve and no
-    /// exact body.
-    FeatureOutput executeWithExact(const BuildContext& context,
-                                   std::unique_ptr<topo::Solid> inputSolid,
-                                   std::string* reason = nullptr) const override;
-    std::map<std::string, std::string> formerSeams() const override;
+    /// Its axis placed with its sketch, and its profile turned round it (model::exact::revolve).
+    std::unique_ptr<topo::Solid> body(const BuildContext& context,
+                                      std::string* reason = nullptr) const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     std::map<std::string, math::Vec3> vectors() const override;
@@ -624,21 +510,14 @@ public:
     const math::Vec3& axisDir() const { return m_axisDir; }
     double angle() const { return m_angle; }
 
-    /// Angular steps per full turn, the "segments" parameter.  This is the
-    /// accuracy knob: a revolve is faceted, so its volume converges to the
-    /// exact value from below as this rises.
-    /// With a chord tolerance set, this is the count derived from it for the
-    /// profile's widest radius.
+    /// Chords per full turn that it is drawn with, the "segments" parameter (drawnFineness()).
+    /// With a chord tolerance set, this is the count derived from it for the profile's widest
+    /// radius.
     int segments() const;
-    /// Chord-sag budget, the "chordTolerance" parameter.  When positive, the
-    /// facet count is derived from it and the governing radius on every
-    /// rebuild, so accuracy is a distance that holds at any size rather than a
-    /// count whose error grows with the radius.  0 means the count is used as
-    /// given.  Setting the count explicitly returns to count mode.
+    /// How far a chord drawn may stand off its arc, the "chordTolerance" parameter: 0 uses the
+    /// count.  Setting the count returns to it.
     double chordTolerance() const { return m_chordTolerance; }
-    /// {segments(), chordTolerance()}: its profile's resolution; and round its axis (as its
-    /// sketch places it) segments(), master's one count for every rim (Ruling 24).
-    model::FacetResolution facetResolution() const override;
+    DrawnFineness drawnFineness() const override;
     void restoreFeatureID(const std::string& id) override;
 
 private:
@@ -646,7 +525,7 @@ private:
     math::Vec3 m_axisPoint;
     math::Vec3 m_axisDir;
     double m_angle;
-    int m_segments = model::Revolve::kDefaultSegments;
+    int m_segments = model::ChordResolution::kUsual;
     double m_chordTolerance = 0.0;
     std::string m_featureID;
 
@@ -661,11 +540,8 @@ public:
 
     std::string name() const override;
     std::string featureID() const override;
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
-    FeatureOutput executeWithExact(const BuildContext& context,
-                                   std::unique_ptr<topo::Solid> inputSolid,
-                                   std::string* reason = nullptr) const override;
+    std::unique_ptr<topo::Solid> body(const BuildContext& context,
+                                      std::string* reason = nullptr) const override;
     std::vector<std::string> formerSides(const std::string& side,
                                          const std::string& facet) const override;
     /// How it goes between its sections, "between", reported where it has more than two: through
@@ -708,13 +584,9 @@ public:
 
     std::string name() const override;
     std::string featureID() const override;
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
-    FeatureOutput executeWithExact(const BuildContext& context,
-                                   std::unique_ptr<topo::Solid> inputSolid,
-                                   std::string* reason = nullptr) const override;
-    /// {segments(), chordTolerance()}.
-    model::FacetResolution facetResolution() const override;
+    std::unique_ptr<topo::Solid> body(const BuildContext& context,
+                                      std::string* reason = nullptr) const override;
+    DrawnFineness drawnFineness() const override;
     std::vector<std::string> formerSides(const std::string& side,
                                          const std::string& facet) const override;
     /// What a build of format 35 or older did otherwise with its path than is done now, in words:
@@ -738,18 +610,17 @@ public:
     const std::shared_ptr<Sketch>& path() const { return m_path; }
     std::vector<std::shared_ptr<Sketch>> sketches() const override { return {m_profile, m_path}; }
 
-    /// Chords per full turn of its arcs, the profile's and the path's, in the copy of the part in
-    /// facets that is shown and handed to what reads one, the "segments" parameter.  Its exact
-    /// faces do not go by it.
+    /// Chords per full turn that its arcs, the profile's and the path's, are drawn with, the
+    /// "segments" parameter (drawnFineness()).
     int segments() const { return m_segments; }
-    /// Chord-sag budget, the "chordTolerance" parameter: when positive each arc is cut at the
-    /// count its own radius needs.  0 uses the count.  Setting the count returns to it.
+    /// How far a chord drawn may stand off its arc, the "chordTolerance" parameter: 0 uses the
+    /// count.  Setting the count returns to it.
     double chordTolerance() const { return m_chordTolerance; }
 
 private:
     std::shared_ptr<Sketch> m_profile;
     std::shared_ptr<Sketch> m_path;
-    int m_segments = model::Sweep::kDefaultArcSegments;
+    int m_segments = model::ChordResolution::kUsual;
     double m_chordTolerance = 0.0;
     std::vector<FormerLeg> m_formerLegs;
     std::string m_featureID;
@@ -757,19 +628,15 @@ private:
     static math::IdCounter<int> s_nextID;
 };
 
-/// Draft feature: leans the sides of each of the part's bodies by one angle about a neutral plane.
-/// An exact part's are leant on its true faces (model::exact::draft), and it stays exact; a part in
-/// facets is drafted in facets.
+/// Draft feature: leans the sides of each of the part's bodies by one angle about a neutral plane
+/// (model::exact::draft).
 class DraftFeature : public Feature {
 public:
     DraftFeature(const math::Vec3& pullDir, const math::Vec3& neutralPoint, double angle);
 
     std::string name() const override;
     std::string featureID() const override;
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
-    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
-                                     std::string* reason) const override;
+    bool applyTo(BuiltPart& part, const BuildContext& context, std::string* reason) const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     std::map<std::string, math::Vec3> vectors() const override;
@@ -790,14 +657,12 @@ private:
 };
 
 /// Shell feature: hollows each of the part's bodies that has one of the given faces (by TopologyID)
-/// to a thin wall, open there. An exact part's is hollowed on its true faces (model::exact::shell),
-/// and it stays exact; a part in facets is hollowed in facets.
+/// to a thin wall, open there (model::exact::shell).
 class ShellFeature : public Feature {
 public:
-    /// How it hollows a part in facets. Offset (Phase 163): each face moved inward,
-    /// any shape of one body, the part's faces and their names kept. Prism:
-    /// as a shell read from a file older than that was built, a right prism
-    /// only, so it builds as it did. An exact part is hollowed alike by both.
+    /// How the builds that worked on facets hollowed: any shape of one body, or, as a shell read
+    /// from a file older than that was built, a right prism only. Kept with a part from such a
+    /// file, and for nothing else: both are hollowed alike.
     enum class Method { Prism, Offset };
 
     ShellFeature(double thickness, std::vector<topo::TopologyID> removedFaceIds,
@@ -805,10 +670,7 @@ public:
 
     std::string name() const override;
     std::string featureID() const override;
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
-    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
-                                     std::string* reason) const override;
+    bool applyTo(BuiltPart& part, const BuildContext& context, std::string* reason) const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     void restoreFeatureID(const std::string& id) override;
@@ -830,25 +692,19 @@ private:
 };
 
 /// Fillet feature: rounds the given edges (by TopologyID) of the part, and those that carry on
-/// smoothly from them, with a constant radius. An exact part's are rounded on its true faces
-/// (model::exact::fillet), and it stays exact; a part in facets is rounded in facets.
+/// smoothly from them, with a constant radius (model::exact::fillet).
 class FilletFeature : public Feature {
 public:
     FilletFeature(std::vector<topo::TopologyID> edgeIds, double radius);
 
     std::string name() const override;
     std::string featureID() const override;
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     void restoreFeatureID(const std::string& id) override;
 
-    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
-                                     std::string* reason) const override;
-    /// How the blends of an exact part are cut into facets: as many chords round a whole turn as
-    /// four square edges' blends have, or by the chord tolerance.
-    model::FacetResolution facetResolution() const override;
+    bool applyTo(BuiltPart& part, const BuildContext& context, std::string* reason) const override;
+    DrawnFineness drawnFineness() const override;
 
     double radius() const { return m_radius; }
     const std::vector<topo::TopologyID>& edgeIds() const { return m_edgeIds; }
@@ -857,25 +713,18 @@ public:
     void setStoredReference(std::size_t index, std::string name) override;
     void addStoredReference(std::string name) override;
 
-    /// Chords across a square edge's blend arc, the "arcSegments" parameter. Of an exact part it
-    /// is how finely the blend is shown and handed to what works on facets, and changes nothing of
-    /// its shape. A part in facets has this many across every blend arc, whatever the edge, and
-    /// they decide how much material the fillet removes relative to the exact one.
-    /// With a chord tolerance set, this is the count derived from it for the
-    /// fillet radius at a square edge; each blend is then cut for the arc it
-    /// spans, so a sharper edge's gets more.
+    /// Chords that a square edge's blend is drawn with across it, the "arcSegments" parameter: as
+    /// many round a whole turn as four such blends have (drawnFineness()).
+    /// With a chord tolerance set, this is the count derived from it for the fillet's radius.
     int arcSegments() const;
-    /// Chord-sag budget, the "chordTolerance" parameter.  When positive, the
-    /// chord count is derived from it and the governing radius on every
-    /// rebuild, so accuracy is a distance that holds at any size rather than a
-    /// count whose error grows with the radius.  0 means the count is used as
-    /// given.  Setting the count explicitly returns to count mode.
+    /// How far a chord drawn may stand off its arc, the "chordTolerance" parameter: 0 uses the
+    /// count.  Setting the count returns to it.
     double chordTolerance() const { return m_chordTolerance; }
 
 private:
     std::vector<topo::TopologyID> m_edgeIds;
     double m_radius;
-    int m_arcSegments = model::FilletOp::kDefaultArcSegments;
+    int m_arcSegments = model::ChordResolution::kUsual / 4;
     double m_chordTolerance = 0.0;
     std::string m_featureID;
 
@@ -883,23 +732,18 @@ private:
 };
 
 /// Chamfer feature: bevels the given edges (by TopologyID) of the part, and those that carry on
-/// smoothly from them, by an equal setback distance on both faces. An exact part's are bevelled on
-/// its true faces (model::exact::chamfer), and it stays exact; a part in facets is bevelled in
-/// facets.
+/// smoothly from them, by an equal setback distance on both faces (model::exact::chamfer).
 class ChamferFeature : public Feature {
 public:
     ChamferFeature(std::vector<topo::TopologyID> edgeIds, double distance);
 
     std::string name() const override;
     std::string featureID() const override;
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     void restoreFeatureID(const std::string& id) override;
 
-    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
-                                     std::string* reason) const override;
+    bool applyTo(BuiltPart& part, const BuildContext& context, std::string* reason) const override;
 
     double distance() const { return m_distance; }
     const std::vector<topo::TopologyID>& edgeIds() const { return m_edgeIds; }
@@ -921,28 +765,19 @@ private:
 /// one cut from and every later body is cut from it). A body is what a feature
 /// began as one (see `BodyOperation::NewBody`), with all that was joined to it:
 /// cut in pieces it is one body still, so that what is cut from it is cut from
-/// each piece, and none is lost. Of a part in facets that is not known, and its
-/// bodies are the separate shells of its solid. `buildBodies()` drives the same
-/// fold, for bodies in facets through `executeMulti()`. With fewer than two
-/// bodies there is nothing to combine and the part passes through unchanged.
+/// each piece, and none is lost. With fewer than two bodies there is nothing to
+/// combine and the part passes through unchanged.
 class BooleanFeature : public Feature {
 public:
     explicit BooleanFeature(model::BooleanType type);
 
     std::string name() const override;
     std::string featureID() const override;
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     void restoreFeatureID(const std::string& id) override;
 
-    bool consumesAllBodies() const override { return true; }
-    std::vector<std::unique_ptr<topo::Solid>> executeMulti(
-        std::vector<std::unique_ptr<topo::Solid>> bodies,
-        std::string* reason = nullptr) const override;
-    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
-                                     std::string* reason) const override;
+    bool applyTo(BuiltPart& part, const BuildContext& context, std::string* reason) const override;
 
     model::BooleanType booleanType() const { return m_type; }
 
@@ -953,8 +788,7 @@ private:
     static math::IdCounter<int> s_nextID;
 };
 
-/// Pattern feature: replicates the input solid linearly or circularly.
-/// Consumes the previous feature's solid.
+/// Pattern feature: repeats the part, or some of its features, in a row, a grid or a circle.
 class PatternFeature : public Feature {
 public:
     enum class Kind { Linear, Circular };
@@ -970,18 +804,10 @@ public:
 
     std::string name() const override;
     std::string featureID() const override;
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
     /// With targets, the pattern repeats what those features add or cut, not
     /// the whole part: each target's body, moved to each instance and
-    /// combined as the target combines.
-    std::unique_ptr<topo::Solid> executeIn(const BuildContext& context,
-                                           std::unique_ptr<topo::Solid> inputSolid,
-                                           std::string* reason = nullptr) const override;
-    /// The same on the exact part: copies of each target's exact body, or of the part's, those
-    /// clear of one another combined at once.
-    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
-                                     std::string* reason) const override;
+    /// combined as the target combines, those clear of one another at once.
+    bool applyTo(BuiltPart& part, const BuildContext& context, std::string* reason) const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     std::map<std::string, math::Vec3> vectors() const override;
@@ -1006,13 +832,10 @@ public:
     const math::Vec3& secondDirection() const { return m_vecC; }
     double secondSpacing() const { return m_scalar2; }
     int secondCount() const { return m_count2; }
-    /// Whether copies clear of one another are combined with the part
-    /// together, in one Boolean, rather than each in turn: the same part,
-    /// in a fraction of the time for many copies, but split faces are cut
-    /// into other pieces, and their pieces and edges named otherwise. A
-    /// pattern made now does; one read from a file made before does not,
-    /// so that what refers to its names finds them as it did. (In facets: an
-    /// exact part's names are the same either way, and it always does.)
+    /// Whether the builds that worked on facets combined copies clear of one another with the part
+    /// together, or, as in a pattern read from a file made before that, each in turn, which named
+    /// the pieces of split faces otherwise. Kept with a part from such a file, and for nothing
+    /// else.
     bool combinesTogether() const { return m_together; }
     void setCombinesTogether(bool together) { m_together = together; }
     /// How many instances in all, the first among them: count() by
@@ -1062,17 +885,9 @@ public:
     std::string name() const override { return "Mirror"; }
     std::string featureID() const override { return m_featureID; }
     void restoreFeatureID(const std::string& id) override;
-    /// The whole part, about its point and normal (no face: that needs the
-    /// part it is on, which executeIn has).
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
     /// With targets, each one's own body mirrored and combined as it
     /// combines; with none, the whole part, joined to its image.
-    std::unique_ptr<topo::Solid> executeIn(const BuildContext& context,
-                                           std::unique_ptr<topo::Solid> inputSolid,
-                                           std::string* reason = nullptr) const override;
-    std::optional<bool> applyExactly(BuiltPart& part, const BuildContext& context,
-                                     std::string* reason) const override;
+    bool applyTo(BuiltPart& part, const BuildContext& context, std::string* reason) const override;
     /// "planePoint" and "planeNormal".
     std::map<std::string, math::Vec3> vectors() const override;
     bool setVector(const std::string& name, const math::Vec3& value) override;
@@ -1099,8 +914,6 @@ public:
 
 private:
     MirrorFeature() = default;
-    /// @p image's faces and edges named as this mirror's image.
-    void nameImage(topo::Solid& image) const;
 
     std::vector<std::string> m_targets;
     math::Vec3 m_point;
@@ -1118,7 +931,7 @@ private:
 /// face where each build finds it.
 ///
 /// Built as a half-section revolved about the hole's axis, so its walls are
-/// true cylinders and cones (STEP writes them as designed, a drawing draws
+/// true cylinders and cones (STEP writes them as such, a drawing draws
 /// their centre lines). It is a body cut from the part: the tree subtracts
 /// it, and a pattern or a mirror of it repeats it.
 class HoleFeature : public Feature {
@@ -1135,26 +948,15 @@ public:
     std::string featureID() const override { return m_featureID; }
     void restoreFeatureID(const std::string& id) override;
     bool createsNewBody() const override { return true; }
-    /// Needs the part it is in (executeIn): alone, it says so.
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
-    /// The hole's body alone, to be cut: from the face of context.part (executeWithExact's
-    /// faceted body).
-    std::unique_ptr<topo::Solid> executeIn(const BuildContext& context,
-                                           std::unique_ptr<topo::Solid> inputSolid,
-                                           std::string* reason = nullptr) const override;
-    /// Its half-section found from its face, its type and its extent as before, turned a whole
-    /// turn about its axis: under Stable naming built exactly (stage 3,
-    /// model::Revolve::exactAndBridge), its tool master's own revolve of its half-section,
-    /// master's counts and numbers (Rulings 44 and 45); under the older schemes, master's faceted
-    /// revolve and no exact body. Either way each surface is named for the line of the
-    /// half-section it sweeps (`top`, `wall`, `bottom`, `bore`, `boreFloor`, `sink`), the exact
-    /// body's too. The build cuts it from an exact part exactly (stage 5), as any Cut.
-    FeatureOutput executeWithExact(const BuildContext& context,
-                                   std::unique_ptr<topo::Solid> inputSolid,
-                                   std::string* reason = nullptr) const override;
-    /// {segments, 0}: master's rule, for the migration's report (see Feature).
-    model::FacetResolution facetResolution() const override;
+    /// The hole's body alone, to be cut: its half-section found from its face, its type and its
+    /// extent, turned a whole turn about its axis, each surface named for the line of the
+    /// half-section it sweeps (`top`, `wall`, `bottom`, `bore`, `boreFloor`, `sink`). It needs the
+    /// part it is in, and alone says so.
+    std::unique_ptr<topo::Solid> body(const BuildContext& context,
+                                      std::string* reason = nullptr) const override;
+    /// Chords per full turn that it is drawn with, the "segments" parameter (drawnFineness()).
+    int segments() const { return m_segments; }
+    DrawnFineness drawnFineness() const override;
 
     /// "type" and "extent" (choices), "diameter", "depth", "boreDiameter",
     /// "boreDepth", "sinkDiameter", "sinkAngle" and "pointAngle" (0: a flat
@@ -1229,11 +1031,8 @@ private:
 ///   - `<featureID>/start:<S>` and `<featureID>/end:<S>`: the ends across the
 ///     thickness, at the first segment's start and the last one's end;
 ///   - `<featureID>/cap_bottom` and `<featureID>/cap_top`: the faces at the
-///     sketch and a width along its normal, as master named them.
-/// Edges are named after the faces they part (model::nameEdgesLogically); the
-/// faceted body's facets, chords and seams after the face or edge they are of.
-/// Master named every other face after a line it made anew in each build, a
-/// name no two builds shared.
+///     sketch and a width along its normal.
+/// Edges are named after the faces they part (model::nameEdgesLogically).
 ///
 /// The names follow the way the lines run: the same lines run the other way
 /// name each bend from the other side, `bend:<S'>-<S>`, and swap the ends,
@@ -1248,34 +1047,15 @@ public:
     std::string name() const override;
     std::string featureID() const override;
     void restoreFeatureID(const std::string& id) override;
-    /// Its flange in facets: under Stable naming, its exact flange's faceted body
-    /// (executeWithExact); under the older schemes, master's faceted flange.
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
-    /// Under Stable naming, built exactly (stage 3): the strip's exact profile
-    /// (model::SheetMetalSolid::profile), each bend an inside and an outside arc,
-    /// laid on the sketch as master laid its cross-section (its flats master's
-    /// very lines, in master's order, so the bridge's vertices and where its
-    /// caps' loops start are master's), and extruded by model::Extrude::exact,
-    /// so each bend is two cylinders; its faces named after the sketch (see the
-    /// class), its edges after them. Its faceted body is master's own flange,
-    /// every bend in segmentsPerBend() chords whatever its angle, named as the
-    /// exact flange is, its facets, chords and seams after the face or edge they
-    /// are of (`/facet:<k>`, `/chord:<k>`, `/seam:<k>`; Rulings 28, 44 and 45). One whose exact
-    /// form cannot be built fails, with "could not be built exactly: <why>". Under the older
-    /// schemes, master's faceted flange (each bend in segmentsPerBend() chords, every side face
-    /// named after a line made in that build) and no exact body.
-    FeatureOutput executeWithExact(const BuildContext& context,
-                                   std::unique_ptr<topo::Solid> inputSolid,
-                                   std::string* reason = nullptr) const override;
-    /// {4 x segmentsPerBend(), 0}: a whole turn at master's chords for a
-    /// 90-degree bend, for the migration's report (see Feature). Nothing builds
-    /// by it: master's own flange cuts every bend, of any angle, into
-    /// segmentsPerBend() chords.
-    model::FacetResolution facetResolution() const override;
+    /// The strip's profile (model::SheetMetalSolid::profile), each bend an inside and an outside
+    /// arc, laid on the sketch and extruded (model::exact::extrude), so each bend is two cylinders.
+    std::unique_ptr<topo::Solid> body(const BuildContext& context,
+                                      std::string* reason = nullptr) const override;
+    /// segmentsPerBend() for a bend of a right angle.
+    DrawnFineness drawnFineness() const override;
     std::vector<std::shared_ptr<Sketch>> sketches() const override { return {m_sketch}; }
     bool createsNewBody() const override { return true; }
-    /// thickness, bendRadius, kFactor, width, bendSegments (chords per bend) and
+    /// thickness, bendRadius, kFactor, width, bendSegments (chords each bend is drawn with) and
     /// flip (the material's side: 0 left of the lines, 1 right).
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
@@ -1318,24 +1098,11 @@ public:
 
     std::string name() const override;
     std::string featureID() const override;
-    /// Its body in facets: under Stable naming, its exact body's faceted body (executeWithExact):
-    /// master's own primitive; under the older schemes, master's faceted primitive.
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
-    /// Under Stable naming, built exactly (stage 3): the exact primitive (model::exact) in the
-    /// frame it stands in, its faces named for this feature (`<featureID>/side`), its edges
-    /// after them (model::nameEdgesLogically), renamed where they are seams after master's edge
-    /// at their first chord (model::nameAsMastersNamed; Rulings 18 and 51). Its faceted body is
-    /// master's own primitive, as master's Stable path built, named and placed it (Rulings 44 and
-    /// 45). Under the older schemes, master's faceted primitive and no exact body.
-    FeatureOutput executeWithExact(const BuildContext& context,
-                                   std::unique_ptr<topo::Solid> inputSolid,
-                                   std::string* reason = nullptr) const override;
-    /// {segments(), 0}, and for a sphere its rows from pole to pole, for a torus its count round
-    /// its tube, at half the segments as master's PrimitiveFactory cut them (at least 2 and 3):
-    /// master's rule, for the migration's report (see Feature).
-    std::map<std::string, std::string> formerSeams() const override;
-    model::FacetResolution facetResolution() const override;
+    /// The primitive (model::exact) in the frame it stands in, its faces named for this feature
+    /// (`<featureID>/side`), its edges after them (model::nameEdgesLogically).
+    std::unique_ptr<topo::Solid> body(const BuildContext& context,
+                                      std::string* reason = nullptr) const override;
+    DrawnFineness drawnFineness() const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
     /// Where it stands (Phase 134): its base point, and the way its own z
@@ -1355,38 +1122,20 @@ public:
     double p1() const { return m_p1; }  ///< Box:height Cyl:height Cone:topR Torus:minR
     double p2() const { return m_p2; }  ///< Box:depth Cone:height
 
-    /// Facets around the axis, the "segments" parameter. Under Stable naming
-    /// the primitive is exact (stage 3), and this shapes only its faceted copy,
-    /// which the operations not yet converted read (facetResolution()); under
-    /// the older schemes it is tessellated at construction, and this is the
-    /// accuracy knob: their volumes converge to the analytic value from below
-    /// as it rises. A box has no such knob and does not report the parameter.
-    /// With a chord tolerance set, this is the count derived from it for the
-    /// widest radius.
+    /// Chords per full turn that it is drawn with, the "segments" parameter (drawnFineness()). A
+    /// box has nothing round and does not report the parameter.
+    /// With a chord tolerance set, this is the count derived from it for the widest radius.
     int segments() const;
-    /// Chord-sag budget, the "chordTolerance" parameter.  When positive, the
-    /// facet count is derived from it and the governing radius on every
-    /// rebuild, so accuracy is a distance that holds at any size rather than a
-    /// count whose error grows with the radius.  0 means the count is used as
-    /// given.  Setting the count explicitly returns to count mode.
+    /// How far a chord drawn may stand off its arc, the "chordTolerance" parameter: 0 uses the
+    /// count.  Setting the count returns to it.
     double chordTolerance() const { return m_chordTolerance; }
 
-    /// Whether this kind is faceted, and so has a "segments" parameter.
-    bool isFaceted() const { return m_kind != Kind::Box; }
+    /// Whether this kind has anything round, and so a "segments" parameter.
+    bool isRound() const { return m_kind != Kind::Box; }
 
 private:
     PrimitiveFeature() = default;
 
-    /// Master's faceted primitive, named as its scheme names it (the Positional and FromGeometry
-    /// schemes build it still).
-    /// At @p n facets round.
-    std::unique_ptr<topo::Solid> facetedAsMaster(int n, std::string* reason) const;
-    /// The exact primitive and master's faceted one at @p n facets round, each named for this
-    /// feature, a seam of the first after its first chord in the second.
-    model::ExactAndBridge exactAndFacets(int n, std::string* reason) const;
-    /// The same at its own fineness, the seams named as at the default one: one body has one
-    /// naming.
-    model::ExactAndBridge exactAndFacets(std::string* reason) const;
     /// The turn and move that stand it where it goes: its z axis turned onto the axis direction
     /// (the shortest turn, half round for -Z), then moved to the base point.
     math::Mat4 placement() const;
@@ -1397,7 +1146,7 @@ private:
     double m_p0 = 1.0;
     double m_p1 = 1.0;
     double m_p2 = 1.0;
-    int m_segments = model::PrimitiveFactory::kDefaultSegments;
+    int m_segments = model::ChordResolution::kUsual;
     double m_chordTolerance = 0.0;
     std::string m_featureID;
 
@@ -1416,32 +1165,18 @@ public:
     std::string name() const override { return "Imported"; }
     std::string featureID() const override { return m_featureID; }
     void restoreFeatureID(const std::string& id) override;
-    /// The body with its curved faces in facets, as every feature works on it
-    /// (the faceted copy; Phase 141).
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
-    /// execute()'s faceted copy and exactBody() (null where its body is not exact), whichever of
-    /// the two the build asks for (BuildContext).
-    FeatureOutput executeWithExact(const BuildContext& context,
-                                   std::unique_ptr<topo::Solid> inputSolid,
-                                   std::string* reason = nullptr) const override;
+    /// A copy of the body as read, its faces named `<featureID>/face:<i>`. Where not every face of
+    /// it could be read exactly, the body in flat faces, one for each facet
+    /// (model::exact::flatForm),
+    /// `<featureID>/face:<i>/facet:<k>`. Null, and why in @p reason, where it cannot be made of
+    /// those either.
+    std::unique_ptr<topo::Solid> body(const BuildContext& context,
+                                      std::string* reason = nullptr) const override;
     bool createsNewBody() const override { return true; }
 
-    /// The body as read, exact, for the part's exact counterpart
-    /// (BuildResult::exact): a copy whose faces are named as execute() names
-    /// them, `<featureID>/face:<i>`, the logical face of their facets there,
-    /// and whose edges are named by the same pass. So model::logicalEdge names
-    /// one curve from its chords there and from its edge here, or from its
-    /// pieces here where the body holds it in several (a rim a seam was
-    /// inserted on): `<edge>/chord:<k>` on both sides. Where not every face of
-    /// it could be read exactly, the body in flat faces, one for each facet
-    /// (model::exact::flatForm), and named as they are; null, and why in
-    /// @p reason, where it cannot be made of those either.
-    std::unique_ptr<topo::Solid> exactBody(std::string* reason = nullptr) const;
     /// Whether every face of the body as read is exact.
     bool isReadExactly() const;
-    /// Whether it is not, and is in flat faces: a part it was in was in facets, all of it, in files
-    /// of format 35 and older.
+    /// Whether it is not, and could be made of flat faces.
     bool isInFlatFaces() const;
 
     const std::shared_ptr<const topo::Solid>& solid() const { return m_solid; }
@@ -1472,7 +1207,6 @@ private:
     /// The body in flat faces, or why there is none, and the names it was made with.
     struct FlatBody {
         std::string featureID;
-        model::NamingScheme naming = model::NamingScheme::Positional;
         std::unique_ptr<const topo::Solid> solid;
         std::string problem;
     };
@@ -1502,8 +1236,6 @@ public:
 
     std::string name() const override;
     std::string featureID() const override;
-    std::unique_ptr<topo::Solid> execute(std::unique_ptr<topo::Solid> inputSolid,
-                                         std::string* reason = nullptr) const override;
     bool isConstruction() const override { return true; }
     void restoreFeatureID(const std::string& id) override;
 
@@ -1559,24 +1291,11 @@ struct BuildResult {
     /// The part. When a feature fails, the part as it stands before that
     /// feature (null if nothing before it made a solid), so the user sees
     /// what they had, not an empty viewport.
-    std::unique_ptr<topo::Solid> solid;
-    /// The part built exactly (stages 2, 3 and 5), beside `solid`, its faceted
-    /// copy, which every feature and reader of ideal labels not yet converted
-    /// works on: while every feature that has made the part built its body
-    /// exactly (FeatureOutput::exact: an imported body as read,
-    /// ImportedBodyFeature::exactBody; a primitive, an extrusion, a revolve or
-    /// a hole under Stable naming), as a body of its own or joined to, cut
-    /// from or shared with the part by the exact Boolean
-    /// (model::exact::combine), blended (model::exact::fillet), hollowed
-    /// (model::exact::shell) or drafted (model::exact::draft). Its bodies are gathered as
-    /// `solid` gathers their facets, named as its facets' logical faces and edges are, and meshed
-    /// once for the display. Shared: a later build reuses it while the exact part it was made from
-    /// is as it was (BuildOptions::previous). Null when the part has none by design (a feature not
-    /// built exactly, such as a loft). One that could not be had (an
-    /// import not exact, a face that could not be meshed or measured, a volume other than its
-    /// facets') holds no solid and says why. Document::exactSolid(), exactMesh() and exactNote()
-    /// read it.
-    std::shared_ptr<const ExactCounterpart> exact;
+    std::shared_ptr<const topo::Solid> solid;
+    /// The part with its picture (Document::mesh(), partNote()), whose solid is `solid`. Shared: a
+    /// later build reuses it, whole or by the body, while what it was made from is as it was
+    /// (BuildOptions::previous). Null without a part.
+    std::shared_ptr<const PartShape> shape;
     int lastSuccessfulFeature = -1;
     std::string failureMessage;
     int failedFeatureIndex = -1;
@@ -1593,38 +1312,35 @@ struct BuildResult {
     std::vector<std::string> notCarried;
     /// What has met the part, by which such names of its own are read (FormerNames).
     PartMet met;
-    /// By the name of a fillet or a chamfer of an exact part (Feature::featureID()), the edges it
+    /// By the name of a fillet or a chamfer (Feature::featureID()), the edges it
     /// blended beside those it names: they carry on smoothly from them. None for one with none.
     std::map<std::string, std::vector<std::string>> followed;
-    /// How many bodies Combine Bodies would find in an exact part, the pieces of one that a cut has
-    /// parted being one; 0 for a part in facets, whose bodies are its shells (BooleanFeature).
+    /// How many bodies Combine Bodies would find in the part, the pieces of one that a cut has
+    /// parted being one.
     std::size_t bodies = 0;
 };
 
 /// How a build running on another thread says how far it has got, and learns
 /// it should stop. The build looks between features: a feature already
-/// running finishes first. The part's exact counterpart, when the build makes
-/// it, is a step of its own after the features (counted in `total` once it
-/// begins), and stops between faces.
+/// running finishes first. Drawing the part is a step of its own after the
+/// features (counted in `total` once it begins), and stops between faces.
 struct BuildControl {
     std::atomic<bool> cancel{false};
     std::atomic<int> done{0};   ///< features applied so far
     std::atomic<int> total{0};  ///< features the build will apply
 };
 
-/// What a build makes beside the part.
+/// What a build may go by beside the features.
 struct BuildOptions {
-    /// A counterpart an earlier build made, reused where it was made from the
-    /// exact part the part has now: a rebuild for any other reason meshes
-    /// nothing again.
-    std::shared_ptr<const ExactCounterpart> previous;
+    /// What an earlier build made, reused where it was made from the bodies the part has now: a
+    /// rebuild for any other reason draws nothing again.
+    std::shared_ptr<const PartShape> previous;
 };
 
 /// Ordered list of parametric features that can be replayed to rebuild a solid.
 ///
-/// `build()` executes all features sequentially, passing each feature's output
-/// as the next feature's input.  This is the foundation for parametric/history-
-/// based modeling.
+/// Each feature works on the part that those before it made.  This is the
+/// foundation for parametric/history-based modeling.
 class FeatureTree {
 public:
     FeatureTree() = default;
@@ -1664,20 +1380,12 @@ public:
     /// Remove all features.
     void clear();
 
-    /// Rebuild the solid by replaying all features from scratch.
-    /// Returns nullptr if the tree is empty or any feature fails.
+    /// The part, built from all the features and not drawn. Null where there are none, where one
+    /// fails, or where they make nothing.
     std::unique_ptr<topo::Solid> build() const;
 
-    /// Rebuild as a multi-body model: each `createsNewBody()` feature starts a
-    /// new body; transforms modify the current (most-recently-created) body,
-    /// following the standard "active body" convention. Construction features
-    /// (datums) are skipped. A feature that fails to execute drops the current
-    /// body and starts fresh. Returns one solid per surviving body.
-    std::vector<std::unique_ptr<topo::Solid>> buildBodies() const;
-
     /// Rebuild with diagnostics: records which feature failed and why.
-    /// Respects the rollback index (features beyond it are skipped). Makes the
-    /// part's exact counterpart as @p options says.
+    /// Respects the rollback index (features beyond it are skipped).
     BuildResult buildWithDiagnostics(BuildControl* control = nullptr,
                                      const BuildOptions& options = {}) const;
 
@@ -1720,12 +1428,8 @@ private:
     bool readFormerNames(std::size_t index, BuiltPart& part,
                          const std::vector<const Feature*>& before, BuildResult& result) const;
     /// Apply the features before @p limit again, for the part as it stood
-    /// before a feature that failed. With @p notCut, the part is cut into
-    /// facets after each as well, and where it cannot be, that feature and why
-    /// are put there and the part is as it stood before it. Empty if cancelled
-    /// or if nothing made a solid.
-    BuiltPart replayUpTo(int limit, BuildControl* control,
-                         std::optional<std::pair<int, std::string>>* notCut = nullptr) const;
+    /// before a feature that failed. Empty if cancelled or if nothing made a solid.
+    BuiltPart replayUpTo(int limit, BuildControl* control) const;
     std::vector<std::unique_ptr<Feature>> m_features;
     std::vector<FormerFeature> m_former;
     int m_rollbackIndex = -1;

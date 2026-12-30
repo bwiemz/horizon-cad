@@ -247,14 +247,21 @@ double vPeriod(const geo::Surface& surface) {
     return periodOf(surface.periodicV(), surface.vRange());
 }
 
-bool loopHalfEdges(const Face& face, const Wire& wire, std::size_t limit,
-                   std::vector<const HalfEdge*>& ring) {
+bool loopHalfEdges(const Face& face, const Wire& wire, std::vector<const HalfEdge*>& ring) {
     ring.clear();
-    const HalfEdge* he = wire.halfEdge;
-    while (he && he->face == &face && ring.size() <= limit) {
+    // One of those walked, farther on each time (Brent): met again, the rest goes round without
+    // the wire's first.
+    const HalfEdge* passed = nullptr;
+    std::size_t until = 1;
+    for (const HalfEdge* he = wire.halfEdge; he != nullptr && he->face == &face;) {
         ring.push_back(he);
+        if (ring.size() == until) {
+            passed = he;
+            until *= 2;
+        }
         he = he->next;
         if (he == wire.halfEdge) return true;
+        if (he == passed) return false;
     }
     return false;
 }

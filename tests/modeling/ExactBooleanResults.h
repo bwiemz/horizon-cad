@@ -14,7 +14,6 @@
 #include <vector>
 
 #include "ExactBooleanCases.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/MassProperties.h"
@@ -36,9 +35,9 @@ struct Measure {
 };
 
 inline Measure measure(const topo::Solid& solid) {
-    const auto found = model::MassPropertiesCalculator::computeIdeal(solid);
-    EXPECT_TRUE(found.properties.valid) << found.properties.problem;
-    return {found.properties.volume, found.properties.surfaceArea, found.estimatedError};
+    const auto found = model::MassPropertiesCalculator::compute(solid);
+    EXPECT_TRUE(found.valid) << found.problem;
+    return {found.volume, found.surfaceArea, found.estimatedError};
 }
 
 inline Measure measure(const BooleanResult& result) {

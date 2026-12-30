@@ -3,7 +3,7 @@ add_library(hz_document STATIC
     src/CollaborationSession.cpp
     src/BuiltPart.cpp
     src/FeatureTree.cpp
-    src/ExactCounterpart.cpp
+    src/PartShape.cpp
     src/FormerNames.cpp
     src/FormerSwept.cpp
     src/SheetMetalFeature.cpp

@@ -948,17 +948,14 @@ std::unique_ptr<topo::Solid> importedCylinder() {
 
 }  // namespace
 
-// An imported part is measured on its exact faces (stage 2): pi r^2 h to 1e-9, where its facets,
-// which its features work on, measure short of it.
+// An imported part is measured on its exact faces: pi r^2 h to 1e-9.
 TEST_F(CadToolsTest, MassOfAnImportedPartIsExact) {
     document.setType(doc::DocumentType::Part);
     document.featureTree().addFeature(std::make_unique<doc::ImportedBodyFeature>(
         std::shared_ptr<const topo::Solid>(importedCylinder()), "cylinder.step"));
     ASSERT_TRUE(document.rebuildModel()) << document.lastBuildMessage();
-    ASSERT_NE(document.exactSolid(), nullptr) << document.exactNote();
+    ASSERT_NE(document.solid(), nullptr) << document.partNote();
     const double exact = kPi * 10.0 * 10.0 * 20.0;
-    const double faceted = model::MassPropertiesCalculator::compute(*document.solid()).volume;
-    ASSERT_GT(std::abs(faceted - exact), 1e-6 * exact) << "its facets are not the cylinder";
 
     const json mass = ok("get_mass_properties");
     EXPECT_NEAR(mass["volume_mm3"].get<double>(), exact, 1e-9 * exact) << mass.dump();
@@ -980,11 +977,14 @@ TEST_F(CadToolsTest, AMassThatCannotBeWorkedOutSaysWhy) {
             face.outerLoop->halfEdge->pcurve = nullptr;
         }
     }
-    const auto said = model::MassPropertiesCalculator::compute(*body);
+    document.setType(doc::DocumentType::Part);
+    document.featureTree().addFeature(std::make_unique<doc::ImportedBodyFeature>(
+        std::shared_ptr<const topo::Solid>(std::move(body)), "cylinder.step"));
+    ASSERT_TRUE(document.rebuildModel()) << document.lastBuildMessage();
+    ASSERT_NE(document.solid(), nullptr);
+    const auto said = model::MassPropertiesCalculator::compute(*document.solid());
     ASSERT_FALSE(said.valid);
     ASSERT_FALSE(said.problem.empty());
-    document.setType(doc::DocumentType::Part);
-    document.setSolid(std::move(body));
 
     const std::string message = fails("get_mass_properties", json::object());
     EXPECT_NE(message.find(said.problem), std::string::npos) << message;

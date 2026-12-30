@@ -15,6 +15,7 @@
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/math/BoundingBox.h"
+#include "horizon/math/IntervalBands.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/RTree.h"
 #include "horizon/math/Vec2.h"
@@ -60,6 +61,13 @@ struct FaceSide {
     math::BoundingBox bounds;
 };
 
+/// Finds what of a face of many sides is near a place in it, without a look at each.
+struct SideIndex {
+    math::RTree<std::size_t> sides;  ///< into its sides, by their bounds and own tolerances
+    math::IntervalBands alongU;      ///< its pieces, by how far they reach along u
+    math::IntervalBands alongV;
+};
+
 /// One face, ready to be cut.
 struct FaceDomain {
     const topo::Face* face = nullptr;
@@ -71,8 +79,9 @@ struct FaceDomain {
     std::vector<topo::LoopPolygon> loops;  ///< outer first, all in one window
     /// The half-edges of each of the loops, in the order its chords follow them.
     std::vector<std::vector<const topo::HalfEdge*>> rings;
-    std::vector<UvPiece> pieces;  ///< the loops again, as winding numbers are taken of
-    std::vector<FaceSide> sides;  ///< each edge once, a seam too
+    std::vector<UvPiece> pieces;             ///< the loops again, as winding numbers are taken of
+    std::vector<FaceSide> sides;             ///< each edge once, a seam too
+    std::shared_ptr<const SideIndex> index;  ///< none for a face of few sides
     /// Surfaces that it is known to have nothing in common with but one of its edges (Known.h).
     std::vector<const geo::Surface*> touches;
 };
@@ -80,6 +89,9 @@ struct FaceDomain {
 /// One solid of a Boolean.
 struct Operand {
     const topo::Solid* solid = nullptr;
+    /// The solid as it was given, which has been checked: another only where this one is that with
+    /// its balls' poles moved.
+    const topo::Solid* given = nullptr;
     std::vector<FaceDomain> faces;              ///< the live ones, in the solid's order
     math::RTree<std::size_t> index;             ///< into faces, by their bounds
     std::vector<EdgeDomain> edges;              ///< the live ones, in the solid's order

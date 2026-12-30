@@ -28,8 +28,8 @@
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/Solid.h"
 
@@ -99,7 +99,7 @@ inline SolidPtr prism(const std::vector<math::Vec2>& corners, double z, double h
     addLoop(profile, corners);
     const draft::SketchPlane plane({0, 0, z}, {0, 0, 1}, {1, 0, 0});
     std::string why;
-    return model::Extrude::exact(profile, plane, {0, 0, 1}, height, name, &why);
+    return model::exact::extrude(profile, plane, {0, 0, 1}, height, name, &why);
 }
 
 /// Two solids with their sections.

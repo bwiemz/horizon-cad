@@ -4,8 +4,8 @@
 #include <map>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/modeling/DrawingDimension.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
@@ -13,7 +13,6 @@
 using hz::model::AngularDimension;
 using hz::model::DrawingDimensioner;
 using hz::model::LinearDimension;
-using hz::model::PrimitiveFactory;
 using hz::topo::TopologyID;
 
 namespace {
@@ -37,7 +36,7 @@ std::map<int, int> edgeLengthHistogram(const hz::topo::Solid& solid) {
 // A box has four edges along each axis, so its edge lengths measure to the box
 // dimensions with the right multiplicities.
 TEST(DrawingDimensionTest, MeasuresBoxEdgeLengths) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     auto hist = edgeLengthHistogram(*box);
     EXPECT_EQ(hist[4], 4);  // four edges of length 4 (X)
     EXPECT_EQ(hist[3], 4);  // four edges of length 3 (Y)
@@ -45,7 +44,7 @@ TEST(DrawingDimensionTest, MeasuresBoxEdgeLengths) {
 }
 
 TEST(DrawingDimensionTest, DimensionEdgePopulatesValue) {
-    auto box = PrimitiveFactory::makeBox(5.0, 5.0, 5.0);
+    auto box = hz::test::makeBox(5.0, 5.0, 5.0);
     ASSERT_FALSE(box->edges().empty());
     const TopologyID id = box->edges().front().topoId;
 
@@ -56,7 +55,7 @@ TEST(DrawingDimensionTest, DimensionEdgePopulatesValue) {
 }
 
 TEST(DrawingDimensionTest, UnknownEdgeIdIsNotFound) {
-    auto box = PrimitiveFactory::makeBox(2.0, 2.0, 2.0);
+    auto box = hz::test::makeBox(2.0, 2.0, 2.0);
     double len = -1.0;
     EXPECT_FALSE(DrawingDimensioner::measureEdge(*box, TopologyID::make("box", "edge999"), len));
     EXPECT_DOUBLE_EQ(len, -1.0);                                             // left untouched
@@ -67,8 +66,8 @@ TEST(DrawingDimensionTest, UnknownEdgeIdIsNotFound) {
 // rebuilds), the SAME anchors measured against a differently-sized model report
 // the updated lengths — the dimension follows the model.
 TEST(DrawingDimensionTest, DimensionFollowsModelChange) {
-    auto small = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
-    auto wide = PrimitiveFactory::makeBox(8.0, 3.0, 2.0);  // X doubled; same anchors
+    auto small = hz::test::makeBox(4.0, 3.0, 2.0);
+    auto wide = hz::test::makeBox(8.0, 3.0, 2.0);  // X doubled; same anchors
 
     // Anchor each dimension to a box1 edge, then re-measure it against box2.
     std::map<int, int> updated;
@@ -89,7 +88,7 @@ TEST(DrawingDimensionTest, DimensionFollowsModelChange) {
 // Box edges are axis-aligned, so the angle between any two of them is 0 or 90
 // degrees; both occur among the edges sharing a reference edge.
 TEST(DrawingDimensionTest, MeasuresBoxEdgeAngles) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     ASSERT_GE(box->edges().size(), 12u);
     const TopologyID ref = box->edges().front().topoId;
 
@@ -109,7 +108,7 @@ TEST(DrawingDimensionTest, MeasuresBoxEdgeAngles) {
 }
 
 TEST(DrawingDimensionTest, DimensionAnglePopulatesRightAngle) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     const TopologyID ref = box->edges().front().topoId;
 
     // Find a perpendicular partner edge.
@@ -133,7 +132,7 @@ TEST(DrawingDimensionTest, DimensionAnglePopulatesRightAngle) {
 }
 
 TEST(DrawingDimensionTest, AngleUnknownEdgeIsNotFound) {
-    auto box = PrimitiveFactory::makeBox(2.0, 2.0, 2.0);
+    auto box = hz::test::makeBox(2.0, 2.0, 2.0);
     const TopologyID ref = box->edges().front().topoId;
     double rad = -1.0;
     EXPECT_FALSE(

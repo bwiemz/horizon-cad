@@ -100,7 +100,7 @@ inline SolidPtr boxAllRounded(double radius) {
 inline SolidPtr ell() {
     std::string why;
     return madeOr(
-        model::Extrude::exact(polygon({{0, 0}, {20, 0}, {20, 6}, {6, 6}, {6, 20}, {0, 20}}),
+        model::exact::extrude(polygon({{0, 0}, {20, 0}, {20, 6}, {6, 6}, {6, 20}, {0, 20}}),
                               {Vec3(), Vec3::UnitZ, Vec3::UnitX}, Vec3::UnitZ, 10, "ell", &why),
         "ell", why);
 }
@@ -108,7 +108,7 @@ inline SolidPtr ell() {
 inline SolidPtr halfRoundTop() {
     std::string why;
     const SolidPtr lying =
-        madeOr(model::Extrude::exact(circle({10, -10}, 10), {Vec3(), Vec3::UnitY, Vec3::UnitX},
+        madeOr(model::exact::extrude(circle({10, -10}, 10), {Vec3(), Vec3::UnitY, Vec3::UnitX},
                                      Vec3::UnitY, 20, "lying", &why),
                "lying", why);
     return one(shells::box(), lying, BooleanType::Union);

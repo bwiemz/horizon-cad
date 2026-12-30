@@ -3065,9 +3065,9 @@ Details are in the log:
     </message>
     <message numerus="yes">
         <location line="+8"/>
-        <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
+        <source>%n face(s) or edge(s) were not written as they are.</source>
         <translation type="unfinished">
-            <numerusform>%n 個の曲面は、曲面としてではなくファセットとして書き出されました。</numerusform>
+            <numerusform>%n 個の面またはエッジは、そのままの形では書き出されませんでした。</numerusform>
         </translation>
     </message>
     <message>
@@ -3086,11 +3086,6 @@ Details are in the log:
         <translation type="unfinished">
             <numerusform>%n 個のコンポーネントは書き出されませんでした。</numerusform>
         </translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
-        <translation type="unfinished">部品はモデル化したとおり正確ですが、ほかのシステムではこれらの面が平面のファセットとして扱われます。</translation>
     </message>
     <message>
         <location line="+8"/>
@@ -3757,18 +3752,18 @@ begin building your part.</source>
     </message>
     <message>
         <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
-        <source>Segments per turn</source>
-        <translation type="unfinished">1 回転あたりのセグメント数</translation>
+        <source>Chords drawn per turn</source>
+        <translation type="unfinished">1 回転あたりの描画弦数</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Segments across the round</source>
-        <translation type="unfinished">丸みのセグメント数</translation>
+        <source>Chords drawn across the round</source>
+        <translation type="unfinished">丸みの描画弦数</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Chord tolerance</source>
-        <translation type="unfinished">弦公差</translation>
+        <source>Chord tolerance, as drawn</source>
+        <translation type="unfinished">描画の弦公差</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3842,8 +3837,8 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+1"/>
-        <source>Chords per bend</source>
-        <translation type="unfinished">曲げあたりの弦の数</translation>
+        <source>Chords drawn per bend</source>
+        <translation type="unfinished">曲げあたりの描画弦数</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -5151,18 +5146,8 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+501"/>
-        <source>Shown from facets</source>
-        <translation type="unfinished">ファセットから表示</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Exact form not checked</source>
-        <translation type="unfinished">厳密形状は未検証</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Exact form disagrees with its facets</source>
-        <translation type="unfinished">厳密形状がファセットと一致しません</translation>
+        <source>Not all of it is drawn</source>
+        <translation type="unfinished">一部が描画されていません</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -5278,50 +5263,6 @@ begin building your part.</source>
         <location line="+4"/>
         <source>exact</source>
         <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+64"/>
-        <source>
-Measured on the ideal surfaces: every curved face on its own.</source>
-        <translation type="unfinished">
-理想曲面上で測定: 各曲面はそれぞれ自身の曲面上で測定。</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>
-Not all on the ideal surfaces: measured as modelled, with no curved surface recorded: %1.</source>
-        <translation type="unfinished">
-一部は理想曲面上ではありません: 曲面が記録されていないため、モデルどおりに測定: %1。</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+6"/>
-        <source>
-Not all on the ideal surfaces: %n edge(s) where the curved surfaces on either side do not meet.</source>
-        <translation type="unfinished">
-            <numerusform>
-一部は理想曲面上ではありません: 両側の曲面が合わない辺が %n 本あります。</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>
-Estimated error %1 (relative), within the tolerance of %2.</source>
-        <translation type="unfinished">
-推定誤差 %1 (相対)、許容差 %2 以内。</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>
-Estimated error %1 (relative): the tolerance of %2 was not reached; refining stopped at %3 pieces an edge.</source>
-        <translation type="unfinished">
-推定誤差 %1 (相対): 許容差 %2 に達しませんでした。細分化は辺あたり %3 分割で止まりました。</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>
-Its error is not estimated: it was measured once, not refined.</source>
-        <translation type="unfinished">
-誤差は推定されていません: 細分化せず一度だけ測定しました。</translation>
     </message>
     <message>
         <location line="-2929"/>
@@ -6474,48 +6415,6 @@ Mass: %1 g</source>
         <translation type="unfinished">%1: 密度 %2 g/%3
 
 </translation>
-    </message>
-    <message>
-        <location line="+93"/>
-        <source>
-
-Every face is flat, so the part is exactly as modelled.
-
-</source>
-        <translation type="unfinished">
-
-すべての面が平面のため、部品はモデル化したとおり正確です。
-
-</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+12"/>
-        <source>as modelled</source>
-        <translation type="unfinished">モデル化どおり</translation>
-    </message>
-    <message>
-        <location line="-4"/>
-        <source>As modelled (its facets, which Booleans and export use):
-</source>
-        <translation type="unfinished">モデル化どおり (ブール演算とエクスポートで使用するファセット):
-</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>
-
-Ideal (on the curved surfaces the facets approximate):
-</source>
-        <translation type="unfinished">
-
-理想形状 (ファセットが近似する曲面上):
-</translation>
-    </message>
-    <message>
-        <location line="+37"/>
-        <source>ideal</source>
-        <translation type="unfinished">理想形状</translation>
     </message>
     <message>
         <location line="-3830"/>

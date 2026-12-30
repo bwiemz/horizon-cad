@@ -43,9 +43,8 @@ constexpr double kPi = 3.14159265358979323846;
 /// The whole name of @p solid's flat face facing @p way through @p point.
 std::optional<std::string> faceAt(const hz::topo::Solid& solid, const Vec3& way,
                                   const Vec3& point) {
-    const double outward = hz::model::outwardSign(solid);
     for (const auto& face : solid.faces()) {
-        const auto plane = hz::model::planeOf(face, outward);
+        const auto plane = hz::model::planeOf(face);
         if (plane && plane->normal.dot(way) > 0.999 &&
             std::abs((point - plane->origin).dot(plane->normal)) < 1e-6) {
             return hz::model::wholeFaceName(face.topoId.tag());
@@ -75,8 +74,7 @@ bool fail(const std::string& what) {
 
 /// Build @p doc, and fail on any feature that did not build.
 bool built(hz::doc::Document& doc, const std::string& name) {
-    if (!doc.rebuildModel() || doc.failedFeatureIndex() != -1 ||
-        doc.exactOrFacetedSolid() == nullptr) {
+    if (!doc.rebuildModel() || doc.failedFeatureIndex() != -1 || doc.solid() == nullptr) {
         return fail(name + " does not build: " + doc.lastBuildMessage());
     }
     return true;
@@ -109,15 +107,15 @@ bool bracket(const fs::path& dir) {
         std::make_unique<hz::doc::ExtrudeFeature>(sketch, Vec3(0, 0, 1), 30.0));
     if (!built(doc, "bracket.hzpart")) return false;
 
-    const auto corner = verticalEdgeAt(*doc.exactOrFacetedSolid(), 0.0, 0.0);
+    const auto corner = verticalEdgeAt(*doc.solid(), 0.0, 0.0);
     if (!corner) return fail("the bracket has no outer corner edge");
     doc.featureTree().addFeature(
         std::make_unique<hz::doc::FilletFeature>(std::vector<hz::topo::TopologyID>{*corner}, 6.0));
     if (!built(doc, "bracket.hzpart")) return false;
 
     // A hole through the foot, from its top, and one through the upright.
-    const auto foot = faceAt(*doc.exactOrFacetedSolid(), Vec3(0, 1, 0), Vec3(40, 8, 15));
-    const auto upright = faceAt(*doc.exactOrFacetedSolid(), Vec3(1, 0, 0), Vec3(8, 26, 15));
+    const auto foot = faceAt(*doc.solid(), Vec3(0, 1, 0), Vec3(40, 8, 15));
+    const auto upright = faceAt(*doc.solid(), Vec3(1, 0, 0), Vec3(8, 26, 15));
     if (!foot || !upright) return fail("the bracket's faces for its holes are not there");
     for (const auto& [face, at] :
          {std::pair{*foot, Vec3(40, 8, 15)}, std::pair{*upright, Vec3(8, 26, 15)}}) {
@@ -138,7 +136,7 @@ bool plate(const fs::path& dir, std::string& boxId, std::string& holeId) {
     boxId = box->featureID();
     doc.featureTree().addFeature(std::move(box));
     if (!built(doc, "plate.hzpart")) return false;
-    const auto top = faceAt(*doc.exactOrFacetedSolid(), Vec3(0, 0, 1), Vec3(0, 0, 10));
+    const auto top = faceAt(*doc.solid(), Vec3(0, 0, 1), Vec3(0, 0, 10));
     if (!top) return fail("the plate has no top face");
     auto hole = hz::doc::HoleFeature::make(*top, Vec3(20, 30, 10), 6.5, 10.0);
     hole->setParameter("extent", 1);  // through all

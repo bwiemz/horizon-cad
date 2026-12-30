@@ -10,14 +10,12 @@
 namespace hz::model::exact {
 
 /// Primitives built from whole faces carrying exact geometry: planes, cylinders, cones, spheres,
-/// tori and surfaces of revolution, circles and lines, with pcurves on every half-edge. They are
-/// not faceted, and carry no NURBS carrier (`Face::surface`). Faces are named as PrimitiveFactory
-/// names its faceted ones, as model::logicalFace reads them once nameFacetsLogically has named
-/// the facets: "box/top", "cylinder/side", "cone/side", "sphere/band", "torus/patch", ...
-/// Edges are not named (model::nameEdgesLogically names them).
+/// tori and surfaces of revolution, circles and lines, with pcurves on every half-edge. Faces are
+/// named after what they are and where: "box/top", "cylinder/side", "cone/side", "sphere/band",
+/// "torus/patch", ... Edges are not named (model::nameEdgesLogically names them).
 ///
-/// Every surface of revolution is turned about base.z with its seam at u = 0, along base.x, where
-/// PrimitiveFactory's rings start. A left-handed base gives the same solid as the right-handed
+/// Every surface of revolution is turned about base.z with its seam at u = 0, along base.x. A
+/// left-handed base gives the same solid as the right-handed
 /// frame with the same origin, z and x. Where a profile meets the axis (a sphere's poles, a
 /// cone's apex) there is no edge: the face's loop reaches the point by a jump in (u, v) from one
 /// pcurve's end to the next one's start, as an imported sphere's does.
@@ -29,7 +27,7 @@ namespace hz::model::exact {
 /// An axis-aligned block: 8 vertices, 12 edges, 6 planar faces.
 std::unique_ptr<topo::Solid> makeBlock(const math::Vec3& min, const math::Vec3& max);
 
-/// PrimitiveFactory::makeBox placed by @p base: from base.origin, @p width along base.x,
+/// A box placed by @p base: from base.origin, @p width along base.x,
 /// @p height along base.y, @p depth along base.z (a left-handed base's y included). 8 vertices,
 /// 12 edges, 6 planar faces, "box/bottom" (z = 0), "box/top", "box/front" (y = 0), "box/back",
 /// "box/left" (x = 0) and "box/right".
@@ -45,11 +43,11 @@ std::unique_ptr<topo::Solid> makeCylinder(const geo::Frame& base, double radius,
 /// meridian from the south pole to the north, at u = 0), its two vertices the poles.
 std::unique_ptr<topo::Solid> makeSphere(const geo::Frame& base, double radius);
 
-/// PrimitiveFactory::makeCone placed by @p base: @p bottomRadius at base.origin, @p topRadius at
+/// A cone placed by @p base: @p bottomRadius at base.origin, @p topRadius at
 /// @p height along base.z. Its side ("cone/side") is a `Cone` opening toward its wider end (its
 /// half-angle positive, as STEP wants it: one narrowing upward is placed upside down, its u
 /// running clockwise about base.z from the same seam), or a `Cylinder` where the radii are alike
-/// within the model resolution of the cone's size (as master tags it). A radius within that
+/// within the model resolution of the cone's size . A radius within that
 /// resolution is an apex: the side comes to a point there and that end has no cap; otherwise
 /// "cone/bottom" and "cone/top" are discs. A radius that is negative or not finite, or both radii
 /// within the resolution, is no cone.

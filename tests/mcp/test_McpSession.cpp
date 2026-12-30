@@ -131,7 +131,7 @@ TEST_F(McpSessionTest, ExportsAnImportedPartsExactFaces) {
     part.featureTree().addFeature(std::make_unique<hz::doc::ImportedBodyFeature>(
         std::shared_ptr<const hz::topo::Solid>(std::move(solids.front())), "cylinder.step"));
     ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+    ASSERT_NE(part.solid(), nullptr) << part.partNote();
 
     const std::string path = (dir / "cylinder.step").string();
     ok(session, "export_document", {{"path", path}});

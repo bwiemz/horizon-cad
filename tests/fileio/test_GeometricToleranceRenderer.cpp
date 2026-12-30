@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/drafting/DraftLine.h"
@@ -14,7 +15,6 @@
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/GeometricTolerance.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -30,7 +30,6 @@ using hz::model::FeatureControlFrame;
 using hz::model::Gdt;
 using hz::model::GeometricCharacteristic;
 using hz::model::MaterialCondition;
-using hz::model::PrimitiveFactory;
 using hz::model::StandardView;
 using hz::topo::TopologyID;
 
@@ -87,7 +86,7 @@ struct Seen {
 };
 
 Seen boxFront() {
-    static const auto box = PrimitiveFactory::makeBox(40.0, 30.0, 20.0);
+    static const auto box = hz::test::makeBox(40.0, 30.0, 20.0);
     Seen seen{DrawingGenerator::makeView(*box, StandardView::Front), {}, {}};
     double longest = 0.0;
     for (const auto& e : seen.view.edges) {

@@ -11,6 +11,7 @@
 #include <system_error>
 #include <utility>
 
+#include "../FaceMeshes.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -18,7 +19,6 @@
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StepAssemblyFiles.h"
 #include "horizon/math/Units.h"
-#include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
@@ -34,36 +34,30 @@ using json = nlohmann::json;
 
 namespace {
 
-/// A relative tolerance for the ideal volume: enough to compare with
-/// another reader's, quick enough for a corpus.
-constexpr double kIdealTolerance = 1e-6;
-
-/// @p part's exact note as the corpus's report says it: its kind (Document::exactNoteKind), then
-/// its detail (Document::exactNote); empty with none.
-std::string exactNoteOf(const doc::Document& part) {
+/// @p part's note as the corpus's report says it: its kind (Document::partNoteKind), then its
+/// detail (Document::partNote); empty with none.
+std::string noteOf(const doc::Document& part) {
     const char* kind = nullptr;
-    switch (part.exactNoteKind()) {
-        case doc::ExactNoteKind::None:
+    switch (part.partNoteKind()) {
+        case doc::PartNoteKind::None:
             return {};
-        case doc::ExactNoteKind::ShownFromFacets:
-            kind = "shown from facets";
+        case doc::PartNoteKind::NotDrawn:
+            kind = "not all of it is drawn";
             break;
-        case doc::ExactNoteKind::NotChecked:
-            kind = "exact form not checked";
-            break;
-        case doc::ExactNoteKind::Disagrees:
-            kind = "exact form disagrees with its facets";
-            break;
-        case doc::ExactNoteKind::ImportedInFlatFaces:
+        case doc::PartNoteKind::ImportedInFlatFaces:
             kind = "imported in flat faces";
             break;
     }
-    return std::string(kind) + ": " + part.exactNote();
+    return std::string(kind) + ": " + part.partNote();
 }
 
-void include(Bounds& bounds, const topo::Solid& solid) {
-    for (const auto& vertex : solid.vertices()) {
-        const math::Vec3& p = vertex.point;
+/// Widens @p bounds to hold the points of @p mesh, which lie on the part's surfaces.
+void include(Bounds& bounds, const test::FaceMeshes& mesh) {
+    std::vector<math::Vec3> points;
+    for (const model::FaceMesh& face : mesh.faces) {
+        points.insert(points.end(), face.points.begin(), face.points.end());
+    }
+    for (const math::Vec3& p : points) {
         if (bounds.empty) {
             bounds.min = bounds.max = p;
             bounds.empty = false;
@@ -143,9 +137,10 @@ std::vector<SolidReading> leftOutForExactness(const std::string& error,
     return out;
 }
 
-/// @p solid as read: whether exact, its exact volume (from @p mass, compute()'s of it), and its
-/// read-point mesh against it.
-SolidReading reading(const topo::Solid& solid, const model::MassProperties& mass) {
+/// @p solid as read: whether exact, its exact volume (from @p mass, compute()'s of it), and
+/// @p mesh, its own, against it.
+SolidReading reading(const topo::Solid& solid, const model::MassProperties& mass,
+                     const test::FaceMeshes& mesh) {
     SolidReading out;
     out.solid = readName(solid);
     out.exact = whollyExact(solid);
@@ -158,16 +153,12 @@ SolidReading reading(const topo::Solid& solid, const model::MassProperties& mass
         return out;
     }
     out.exactVolume = mass.volume;
-    // The same integration's own estimate of its error (computeIdeal at its default tolerance
-    // integrates an exact solid as compute() does).
-    out.exactError = MassPropertiesCalculator::computeIdeal(solid).estimatedError;
-    // At the read point's own tolerance, where each triangle lies within it of the surface: the
-    // mesh's volume within its area times that of the exact one.
-    const double tolerance = model::BoundaryMesh::defaultChordTolerance(solid);
-    const auto mesh =
-        model::BoundaryMesh::extractFacePolygons(solid, tolerance, &out.meshProblem, nullptr);
-    out.meshVolume = model::BoundaryMesh::signedVolume(mesh);
-    out.meshAllowance = mass.surfaceArea * tolerance;
+    out.exactError = mass.estimatedError;
+    // Each triangle lies within the tolerance of the surface: the mesh's volume is within its area
+    // times that of the exact one.
+    out.meshProblem = mesh.problem;
+    out.meshVolume = mesh.volume();
+    out.meshAllowance = mass.surfaceArea * test::chordToleranceOf(solid);
     return out;
 }
 
@@ -240,24 +231,16 @@ StepSummary summarize(const fs::path& step, const fs::path& work,
     // Bodies as OpenCASCADE counts solids: one solid read here holds a
     // compound's several, and a body's cavities are shells of it.
     for (const auto& solid : solids) summary.bodies += model::Pattern::bodyShells(*solid).size();
-    summary.onIdealSurfaces = true;
     for (const auto& solid : solids) {
         summary.allValid = summary.allValid && solid->isValid();
         const auto mass = MassPropertiesCalculator::compute(*solid);
-        summary.facetedVolume += mass.volume;
-        summary.solids.push_back(reading(*solid, mass));
+        summary.readVolume += mass.volume;
+        const test::FaceMeshes mesh = test::meshed(*solid);
+        summary.solids.push_back(reading(*solid, mass, mesh));
         if (summary.solids.back().solid.empty()) {
             summary.solids.back().solid = "solid read " + std::to_string(summary.solids.size());
         }
-        const auto ideal = MassPropertiesCalculator::computeIdeal(*solid, nullptr, kIdealTolerance);
-        summary.idealVolume += ideal.properties.volume;
-        summary.onIdealSurfaces = summary.onIdealSurfaces && ideal.onIdealSurfaces;
-        // Its box from its facets' corners, which lie on its surfaces: a
-        // solid as read has few vertices (a cylinder, two), which bound it
-        // short.
-        const auto faceted =
-            model::describedByCurves(*solid) ? model::facetCurved(*solid) : model::FacetedSolid{};
-        include(summary.bounds, faceted.solid ? *faceted.solid : *solid);
+        include(summary.bounds, mesh);
     }
     for (auto& out : leftOutForExactness({}, report.skipped)) summary.solids.push_back(out);
 
@@ -273,20 +256,18 @@ StepSummary summarize(const fs::path& step, const fs::path& work,
         summary.importBuildError = part.lastBuildMessage();
     }
 
-    // Sent out as File ▸ Export ▸ STEP sends it, the part's model: its exact
-    // counterpart, the bodies as read, where it has one (stage 2), else its
-    // faceted copy (its curved faces on their surfaces, as designed); and
-    // read back. The solids as read went out before, a path no user takes, a
+    // Sent out as File ▸ Export ▸ STEP sends it, the part's model, and read
+    // back. The solids as read went out before, a path no user takes, a
     // band round a hole written without the seam other readers need (#184).
     const fs::path exported = work / "export" / (name + ".step");
     summary.exportPath = exported.string();
-    summary.exactNote = exactNoteOf(part);
+    summary.partNote = noteOf(part);
     if (!summary.importBuildError.empty() || part.solid() == nullptr) {
         summary.exportError = "not exported: the part does not build";
     } else if (StepFormat::WriteReport report;
-               StepFormat::save(exported.string(), {part.exactOrFacetedSolid()}, {}, &report)) {
-        summary.exportedExact = whollyExact(*part.exactOrFacetedSolid());
-        summary.exportFaceted = report.faceted;
+               StepFormat::save(exported.string(), {part.solid()}, &report)) {
+        summary.exportedExact = whollyExact(*part.solid());
+        summary.exportOtherwise = report.otherwise;
         const auto again = StepFormat::load(exported.string());
         summary.reimportedBodies = 0;
         for (const auto& solid : again) {
@@ -298,8 +279,7 @@ StepSummary summarize(const fs::path& step, const fs::path& work,
         summary.exportError = StepFormat::lastError();
     }
 
-    // Saved as a part file and read back: measured as the part is shown, measured and exported
-    // (its exact counterpart), and its faceted copy apart.
+    // Saved as a part file and read back: measured as the part is.
     {
         const fs::path kept = work / (name + ".hzpart");
         doc::Document read;
@@ -311,11 +291,10 @@ StepSummary summarize(const fs::path& step, const fs::path& work,
         } else if (!read.rebuildModel() || read.solid() == nullptr) {
             summary.reopenError = "read back, it does not build: " + read.lastBuildMessage();
         } else {
-            const topo::Solid& measured = *read.exactOrFacetedSolid();
+            const topo::Solid& measured = *read.solid();
             summary.reopenedVolume = MassPropertiesCalculator::compute(measured).volume;
             summary.reopenedExact = whollyExact(measured);
-            summary.reopenedExactNote = exactNoteOf(read);
-            summary.reopenedFacetedVolume = MassPropertiesCalculator::compute(*read.solid()).volume;
+            summary.reopenedNote = noteOf(read);
         }
     }
 
@@ -352,9 +331,7 @@ nlohmann::json toJson(const StepSummary& s) {
         {"unitUnknown", s.unitUnknown},
         {"bodies", s.bodies},
         {"allValid", s.allValid},
-        {"facetedVolume", s.facetedVolume},
-        {"idealVolume", s.idealVolume},
-        {"onIdealSurfaces", s.onIdealSurfaces},
+        {"readVolume", s.readVolume},
         {"skipped", s.skipped},
         {"approximated", s.approximated},
         {"converted", s.converted},
@@ -373,14 +350,12 @@ nlohmann::json toJson(const StepSummary& s) {
         s.bounds.empty ? json(nullptr) : json::array({vec(s.bounds.min), vec(s.bounds.max)});
     out["reopenedVolume"] = s.reopenedVolume ? json(*s.reopenedVolume) : json(nullptr);
     out["reopenedExact"] = s.reopenedExact;
-    out["reopenedExactNote"] = s.reopenedExactNote;
+    out["reopenedNote"] = s.reopenedNote;
     out["exportedExact"] = s.exportedExact;
-    out["exactNote"] = s.exactNote;
-    out["reopenedFacetedVolume"] =
-        s.reopenedFacetedVolume ? json(*s.reopenedFacetedVolume) : json(nullptr);
+    out["partNote"] = s.partNote;
     out["keptComponents"] = s.keptComponents ? json(*s.keptComponents) : json(nullptr);
     out["reimportedBodies"] = s.reimportedBodies ? json(*s.reimportedBodies) : json(nullptr);
-    out["exportFaceted"] = s.exportFaceted;
+    out["exportOtherwise"] = s.exportOtherwise;
     out["solids"] = json::array();
     for (const SolidReading& solid : s.solids) out["solids"].push_back(toJson(solid));
     return out;
@@ -453,13 +428,13 @@ std::vector<std::string> checkReadBack(const StepSummary& summary) {
     // the file's edges stand off their faces and their pcurves are fitted again on each read;
     // else to 1e-9, the writer's numbers reading back as written.
     const double known = std::max(1e-9, exactError(summary));
-    const double read = summary.facetedVolume;
+    const double read = summary.readVolume;
     const auto check = [&](const std::string& what, double volume, bool exact,
                            const std::string& note) {
-        // Exact, whatever its volume: a faceted copy may measure within what a file with
+        // Exact, whatever its volume: what is not may measure within what a file with
         // stand-off edges is known to.
         if (!exact) {
-            problems.push_back(what + ": not exact, its faceted copy" +
+            problems.push_back(what + ": not exact" +
                                (note.empty() ? std::string() : " (" + note + ")"));
         }
         const double relative = read != 0.0 ? (volume - read) / read : volume;
@@ -473,11 +448,11 @@ std::vector<std::string> checkReadBack(const StepSummary& summary) {
     };
     if (summary.reopenedVolume) {
         check("kept as a part and read back", *summary.reopenedVolume, summary.reopenedExact,
-              summary.reopenedExactNote);
+              summary.reopenedNote);
     }
     if (summary.reimportedBodies) {
         check("sent out as STEP and read back", summary.reimportedVolume, summary.exportedExact,
-              summary.exactNote);
+              summary.partNote);
     }
     return problems;
 }

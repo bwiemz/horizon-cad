@@ -6,6 +6,7 @@ add_library(hz_topology STATIC
     src/GeometryValidator.cpp
     src/ExactValidator.cpp
     src/ExactLoopGeometry.cpp
+    src/Unchanged.cpp
     src/LoopUnwrap.cpp
     src/PlaneLoops.cpp
     src/ExactTolerance.cpp

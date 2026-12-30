@@ -1,13 +1,13 @@
 #include "horizon/fileio/Migration.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "horizon/document/Document.h"
@@ -18,7 +18,7 @@
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/math/Constants.h"
-#include "horizon/modeling/FacetResolution.h"
+#include "horizon/modeling/ChordResolution.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/ProfileValidator.h"
 #include "horizon/topology/Solid.h"
@@ -64,7 +64,7 @@ bool holds(const std::string& name, const char* part) {
     return name.find(part) != std::string::npos;
 }
 
-/// The source master's faceted primitive of @p kind named its faces after under the old schemes,
+/// What a primitive of @p kind named its faces after under the old schemes,
 /// every primitive of the kind alike (`box/top`; Stable names are the feature's own).
 const char* oldSourceOf(doc::PrimitiveFeature::Kind kind) {
     switch (kind) {
@@ -86,7 +86,7 @@ const char* oldSourceOf(doc::PrimitiveFeature::Kind kind) {
 struct Maker {
     bool old = false;     ///< named Positional or FromGeometry
     bool sheet = false;   ///< a sheet (Ruling 28)
-    bool pieces = false;  ///< an extrusion or revolve of several loops: master's Booleans
+    bool pieces = false;  ///< an extrusion or revolve of several loops: made by Booleans
 };
 
 /// Judges each name kept against the features that made the names it holds.
@@ -175,7 +175,7 @@ const char* Judge::lost(const std::string& name) {
 std::optional<std::string> filletRoundedOff(const Feature& feature) {
     const auto* fillet = dynamic_cast<const doc::FilletFeature*>(&feature);
     if (fillet == nullptr) return std::nullopt;
-    const int n = fillet->facetResolution().stepsFor(fillet->radius(), 0.5 * math::kPi);
+    const int n = fillet->arcSegments();
     if (n >= kFilletRoundFrom) return std::nullopt;
     return "its arcs were cut in " + std::to_string(n) + (n == 1 ? " flat" : " flats") +
            " before; round now";
@@ -187,7 +187,7 @@ std::optional<std::string> roundedOff(const Feature& feature) {
     const std::string roundNow = " before; round now";
     if (const auto* primitive = dynamic_cast<const doc::PrimitiveFeature*>(&feature)) {
         const int n = primitive->segments();
-        if (!primitive->isFaceted() || n >= kRoundFrom) return std::nullopt;
+        if (!primitive->isRound() || n >= kRoundFrom) return std::nullopt;
         const std::string sides = std::to_string(n);
         switch (primitive->kind()) {
             case doc::PrimitiveFeature::Kind::Cylinder:
@@ -200,8 +200,8 @@ std::optional<std::string> roundedOff(const Feature& feature) {
     }
     if (const auto* extrude = dynamic_cast<const doc::ExtrudeFeature*>(&feature)) {
         if (!extrude->sketch() || !extrude->hasCurvedProfile()) return std::nullopt;
-        // Each arc as master cut it: the count, or under a chord tolerance its own radius's.
-        const model::FacetResolution resolution = extrude->facetResolution();
+        // Each arc as it was cut: the count, or under a chord tolerance its own radius's.
+        const model::ChordResolution resolution{extrude->segments(), extrude->chordTolerance()};
         int fewest = kRoundFrom;
         std::size_t inProfile = 0;
         bool circle = false;
@@ -230,6 +230,7 @@ std::optional<std::string> roundedOff(const Feature& feature) {
         return "turned in " + std::to_string(n) + " steps a turn" + roundNow;
     }
     if (const auto* sweep = dynamic_cast<const doc::SweepFeature*>(&feature)) {
+        const model::ChordResolution resolution{sweep->segments(), sweep->chordTolerance()};
         std::optional<int> fewest;
         for (const auto& sketch : {sweep->profile(), sweep->path()}) {
             if (!sketch) continue;
@@ -244,7 +245,7 @@ std::optional<std::string> roundedOff(const Feature& feature) {
                 } else {
                     continue;
                 }
-                const int n = sweep->facetResolution().stepsFor(radius, math::kTwoPi);
+                const int n = resolution.stepsFor(radius, math::kTwoPi);
                 fewest = std::min(fewest.value_or(n), n);
             }
         }
@@ -252,12 +253,12 @@ std::optional<std::string> roundedOff(const Feature& feature) {
         return "its arcs were drawn with " + std::to_string(*fewest) + " chords a turn" + roundNow;
     }
     if (const auto* hole = dynamic_cast<const doc::HoleFeature*>(&feature)) {
-        const int n = hole->facetResolution().segmentsPerTurn;
+        const int n = hole->segments();
         if (n >= kRoundFrom) return std::nullopt;
         return "drawn as a " + std::to_string(n) + "-sided hole" + roundNow;
     }
     if (const auto* sheet = dynamic_cast<const doc::SheetMetalFeature*>(&feature)) {
-        // Master cut every bend into segmentsPerBend() chords: a quarter turn's, four a turn.
+        // Every bend was cut into segmentsPerBend() chords: a quarter turn's, four a turn.
         const int chords = sheet->segmentsPerBend();
         if (4 * chords >= kRoundFrom) return std::nullopt;
         const auto strip = sheet->strip();

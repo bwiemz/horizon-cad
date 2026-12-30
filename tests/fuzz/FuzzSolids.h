@@ -15,11 +15,11 @@
 #include <string>
 #include <vector>
 
-#include "ExactMass.h"
 #include "ExactShapes.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/topology/Solid.h"
 
@@ -190,9 +190,9 @@ struct Size {
 };
 
 inline Size measure(const topo::Solid& solid) {
-    const auto m = model::detail::measureExact(solid, nullptr, nullptr);
-    if (!m.properties.valid) fail("it cannot be measured: " + m.properties.problem);
-    return {m.properties.volume, m.properties.surfaceArea, m.estimatedError * m.properties.volume};
+    const model::MassProperties m = model::MassPropertiesCalculator::compute(solid);
+    if (!m.valid) fail("it cannot be measured: " + m.problem);
+    return {m.volume, m.surfaceArea, m.estimatedError * m.volume};
 }
 
 inline Size measure(const std::vector<SolidPtr>& bodies) {

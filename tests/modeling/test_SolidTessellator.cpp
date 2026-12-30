@@ -9,25 +9,26 @@
 #include <map>
 #include <memory>
 #include <set>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "../DrawnMesh.h"
+#include "../FaceMeshes.h"
+#include "../Solids.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BoundaryMesh.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/SolidTessellator.h"
+#include "horizon/modeling/TrimmedFaceMesher.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
-#include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
 
 using namespace hz::model;
@@ -38,7 +39,7 @@ using hz::math::Vec3;
 // ---------------------------------------------------------------------------
 
 TEST(SolidTessellatorTest, BoxTessellation) {
-    auto solid = PrimitiveFactory::makeBox(10.0, 5.0, 3.0);
+    auto solid = hz::test::makeBox(10.0, 5.0, 3.0);
     auto mesh = SolidTessellator::tessellate(*solid, 0.1);
     EXPECT_FALSE(mesh.positions.empty());
     EXPECT_FALSE(mesh.normals.empty());
@@ -48,7 +49,7 @@ TEST(SolidTessellatorTest, BoxTessellation) {
 }
 
 TEST(SolidTessellatorTest, AllIndicesInRange) {
-    auto solid = PrimitiveFactory::makeBox(10.0, 5.0, 3.0);
+    auto solid = hz::test::makeBox(10.0, 5.0, 3.0);
     auto mesh = SolidTessellator::tessellate(*solid, 0.1);
     size_t vertexCount = mesh.positions.size() / 3;
     for (uint32_t idx : mesh.indices) {
@@ -57,20 +58,20 @@ TEST(SolidTessellatorTest, AllIndicesInRange) {
 }
 
 TEST(SolidTessellatorTest, CylinderTessellation) {
-    auto solid = PrimitiveFactory::makeCylinder(5.0, 10.0);
+    auto solid = hz::test::makeCylinder(5.0, 10.0);
     auto mesh = SolidTessellator::tessellate(*solid, 0.1);
     EXPECT_FALSE(mesh.positions.empty());
     EXPECT_EQ(mesh.indices.size() % 3, 0u);
 }
 
 TEST(SolidTessellatorTest, SphereTessellation) {
-    auto solid = PrimitiveFactory::makeSphere(5.0);
+    auto solid = hz::test::makeSphere(5.0);
     auto mesh = SolidTessellator::tessellate(*solid, 0.1);
     EXPECT_FALSE(mesh.positions.empty());
 }
 
 TEST(SolidTessellatorTest, NormalsAreUnitLength) {
-    auto solid = PrimitiveFactory::makeBox(10.0, 10.0, 10.0);
+    auto solid = hz::test::makeBox(10.0, 10.0, 10.0);
     auto mesh = SolidTessellator::tessellate(*solid, 0.5);
     EXPECT_FALSE(mesh.normals.empty());
     // Every normal should be approximately unit length.
@@ -82,7 +83,7 @@ TEST(SolidTessellatorTest, NormalsAreUnitLength) {
 }
 
 TEST(SolidTessellatorTest, ConeTessellation) {
-    auto solid = PrimitiveFactory::makeCone(3.0, 1.0, 5.0);
+    auto solid = hz::test::makeCone(3.0, 1.0, 5.0);
     auto mesh = SolidTessellator::tessellate(*solid, 0.1);
     EXPECT_FALSE(mesh.positions.empty());
     EXPECT_EQ(mesh.indices.size() % 3, 0u);
@@ -93,7 +94,7 @@ TEST(SolidTessellatorTest, ConeTessellation) {
 }
 
 TEST(SolidTessellatorTest, TorusTessellation) {
-    auto solid = PrimitiveFactory::makeTorus(5.0, 1.5);
+    auto solid = hz::test::makeTorus(5.0, 1.5);
     auto mesh = SolidTessellator::tessellate(*solid, 0.1);
     EXPECT_FALSE(mesh.positions.empty());
     EXPECT_EQ(mesh.indices.size() % 3, 0u);
@@ -111,76 +112,31 @@ TEST(SolidTessellatorTest, EmptySolidProducesEmptyMesh) {
     EXPECT_TRUE(mesh.indices.empty());
 }
 
-// ---------------------------------------------------------------------------
-// Display geometry matches the solid, once per face.
-//
-// SolidTessellator emits a face's whole *untrimmed* carrier when that carrier
-// is curved.  With the old box-topology primitives that meant every face on a
-// shared surface re-emitted the entire surface: a sphere bound one sphere
-// patch to six faces and drew it six times — 480,000 triangles of overlapping
-// geometry for a shape that needs a couple of thousand, and a mesh whose
-// enclosed volume was three times the solid's.
-//
-// Faceted primitives carry planar patches that match their loops, so every
-// face takes the loop path and is emitted exactly once.  These bounds pin
-// that: a regression to shared curved carriers would blow straight past them.
-// ---------------------------------------------------------------------------
-
-TEST(SolidTessellatorTest, CurvedPrimitivesEmitEachFaceExactlyOnce) {
-    struct Case {
-        const char* name;
-        std::unique_ptr<hz::topo::Solid> solid;
-    };
-    std::vector<Case> cases;
-    cases.push_back({"cylinder", PrimitiveFactory::makeCylinder(5.0, 10.0)});
-    cases.push_back({"sphere", PrimitiveFactory::makeSphere(5.0)});
-    cases.push_back({"cone", PrimitiveFactory::makeCone(5.0, 2.0, 10.0)});
-    cases.push_back({"torus", PrimitiveFactory::makeTorus(10.0, 3.0)});
-
-    for (const auto& c : cases) {
-        SCOPED_TRACE(c.name);
-        ASSERT_NE(c.solid, nullptr);
-        const auto mesh = SolidTessellator::tessellate(*c.solid, 0.01);
-        const size_t tris = mesh.indices.size() / 3;
-
-        // A loop of k vertices triangulates to exactly k-2 triangles, so one
-        // pass over the faces gives the count the mesh must have.
-        size_t expected = 0;
-        for (const auto& f : c.solid->faces()) {
-            expected += static_cast<size_t>(hz::topo::loopSize(f.outerLoop)) - 2;
-        }
-        EXPECT_EQ(tris, expected) << "each face must be emitted once — " << tris
-                                  << " triangles for " << c.solid->faceCount() << " faces";
+// The display's mesh encloses what the solid does, to its tolerance over the solid's area.
+TEST(SolidTessellatorTest, TheMeshEnclosesTheSolidsVolume) {
+    constexpr double kTolerance = 0.01;
+    std::vector<std::unique_ptr<hz::topo::Solid>> solids;
+    solids.push_back(hz::test::makeCylinder(5.0, 10.0));
+    solids.push_back(hz::test::makeSphere(5.0));
+    solids.push_back(hz::test::makeCone(5.0, 2.0, 10.0));
+    solids.push_back(hz::test::makeTorus(10.0, 3.0));
+    for (const auto& solid : solids) {
+        ASSERT_NE(solid, nullptr);
+        SCOPED_TRACE(solid->faces().front().topoId.tag());
+        const auto mesh = SolidTessellator::tessellate(*solid, kTolerance);
+        const auto measured = MassPropertiesCalculator::compute(*solid);
+        ASSERT_TRUE(measured.valid) << measured.problem;
+        const double drawn = hz::drawn::volume(mesh);
+        EXPECT_GT(drawn, 0.0) << "facing out";
+        EXPECT_NEAR(drawn, measured.volume, measured.surfaceArea * kTolerance);
     }
-}
-
-TEST(SolidTessellatorTest, TessellatedMeshEnclosesTheSolidsVolume) {
-    // The display mesh and the mass-properties integrator must agree; when
-    // curved carriers were re-emitted per face they did not (a cylinder's mesh
-    // enclosed 2388 against the solid's 785).
-    auto cyl = PrimitiveFactory::makeCylinder(5.0, 10.0);
-    ASSERT_NE(cyl, nullptr);
-    const auto mesh = SolidTessellator::tessellate(*cyl, 0.01);
-
-    double vol6 = 0.0;
-    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        Vec3 p[3];
-        for (int k = 0; k < 3; ++k) {
-            const size_t base = 3 * static_cast<size_t>(mesh.indices[i + static_cast<size_t>(k)]);
-            p[k] = Vec3(mesh.positions[base], mesh.positions[base + 1], mesh.positions[base + 2]);
-        }
-        vol6 += p[0].dot(p[1].cross(p[2]));
-    }
-    const double meshVolume = std::abs(vol6) / 6.0;
-    const double solidVolume = MassPropertiesCalculator::compute(*cyl).volume;
-    EXPECT_NEAR(meshVolume, solidVolume, 1e-6 * solidVolume);
 }
 
 // -- What the mesh says of the solid (Phase 132) ------------------------------
 
 // Every triangle names its face, and the edges are the box's twelve.
 TEST(SolidTessellatorTest, TrianglesNameTheirFacesAndTheEdgesAreThePartsOwn) {
-    const auto box = hz::model::PrimitiveFactory::makeBox(2.0, 3.0, 4.0);
+    const auto box = hz::test::makeBox(2.0, 3.0, 4.0);
     const auto mesh = hz::model::SolidTessellator::tessellate(*box, 0.1);
     ASSERT_TRUE(mesh.hasFaces());
     EXPECT_EQ(mesh.faceTags.size(), 6u);
@@ -191,19 +147,6 @@ TEST(SolidTessellatorTest, TrianglesNameTheirFacesAndTheEdgesAreThePartsOwn) {
         EXPECT_EQ(edge.points.size(), 6u) << "a straight edge is a line";
         EXPECT_FALSE(edge.tag.empty());
     }
-}
-
-// A faceted cylinder shows its two rims, not a seam between every facet.
-TEST(SolidTessellatorTest, ACylindersFacetsDoNotShowAsEdges) {
-    const auto cylinder = hz::model::PrimitiveFactory::makeCylinder(1.0, 2.0, 16);
-    const auto mesh = hz::model::SolidTessellator::tessellate(*cylinder, 0.1);
-    ASSERT_FALSE(mesh.edges.empty());
-    for (const auto& edge : mesh.edges) {
-        const float z0 = edge.points[2];
-        const float z1 = edge.points[edge.points.size() - 1];
-        EXPECT_FLOAT_EQ(z0, z1) << edge.tag << " runs up the side: a seam between facets";
-    }
-    EXPECT_EQ(mesh.edges.size(), 32u) << "sixteen chords round each rim";
 }
 
 // -- A solid with exact faces (stage 2) ---------------------------------------
@@ -355,9 +298,8 @@ TEST(SolidTessellatorTest, AnExactPartIsDrawnAtTheDisplaysAngle) {
     const auto cylinder = exactCylinder(2.0, 4.0);
     ASSERT_NE(cylinder, nullptr);
     const auto mesh = SolidTessellator::tessellate(*cylinder);
-    const auto read =
-        BoundaryMesh::extractFacePolygons(*cylinder, SolidTessellator::kDisplayTolerance);
-    EXPECT_LT(mesh.indices.size() / 3, read.size());
+    const auto read = hz::test::meshed(*cylinder, SolidTessellator::kDisplayTolerance);
+    EXPECT_LT(mesh.indices.size() / 3, read.triangles());
     const auto segments = static_cast<std::size_t>(
         std::ceil(2.0 * hz::math::kPi / (0.5 * SolidTessellator::kDisplayMaxAngle)));
     EXPECT_EQ(rimPoints(mesh, 2.0, 0.0), segments);
@@ -513,4 +455,42 @@ TEST(SolidTessellatorTest, TheDisplayToleranceStepsByAQuarterOctave) {
     EXPECT_EQ(SolidTessellator::displayTolerance(1130.0),
               SolidTessellator::displayTolerance(1330.0))
         << "0.1 x 2^(3/4) from 1121 to 1333 across";
+}
+
+// A ring as thin as the tolerance with a pinhole in it: at that tolerance the mesher finds no way
+// round the hole, and at a quarter of it does. It was left out of the drawing, and not exported.
+TEST(SolidTessellatorTest, AFaceThatCannotBeMeshedIsTriedFiner) {
+    struct Case {
+        double ring;  // its minor radius; its major is 10
+        double hole;
+        double along;   // the angle along the ring
+        double around;  // and round its section
+    };
+    bool needed = false;
+    for (const Case& c : {Case{0.107, 0.01, 2.416, 3.287}, Case{0.108, 0.019, 1.62, 2.606},
+                          Case{0.101, 0.011, 2.057, 3.295}}) {
+        SCOPED_TRACE(c.ring);
+        const Vec3 out(std::cos(c.along), std::sin(c.along), 0.0);
+        const Vec3 way = out * std::cos(c.around) + Vec3(0, 0, std::sin(c.around));
+        const auto ring = exact::makeTorus(hz::geo::Frame{}, 10.0, c.ring);
+        const auto pin = exact::makeCylinder(
+            hz::geo::Frame::fromAxis(out * 10.0 + way * (0.5 * c.ring), way,
+                                     Vec3(-std::sin(c.along), std::cos(c.along), 0.0)),
+            c.hole, c.ring);
+        const auto cut = exact::combine(*ring, *pin, BooleanType::Subtract);
+        ASSERT_EQ(cut.bodies.size(), 1u) << cut.reason;
+        const auto& part = *cut.bodies.front();
+
+        MeshOptions options;
+        options.chordTolerance = 0.1;
+        options.maxAngle = SolidTessellator::kDisplayMaxAngle;
+        for (const FaceMesh& mesh : TrimmedFaceMesher::meshSolid(part, options)) {
+            needed = needed || !mesh.problem.empty();
+        }
+        std::string problem;
+        const auto mesh = SolidTessellator::tessellate(part, 0.1, &problem);
+        EXPECT_TRUE(problem.empty()) << problem;
+        EXPECT_EQ(mesh.faceTags.size(), part.faces().size());
+    }
+    EXPECT_TRUE(needed) << "each is meshed at the first try now: this says nothing";
 }

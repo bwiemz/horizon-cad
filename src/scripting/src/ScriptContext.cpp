@@ -32,7 +32,7 @@ namespace {
 /// is no part.
 sim::Aabb boxOf(const doc::Document& document) {
     sim::Aabb box;
-    const topo::Solid* solid = document.exactOrFacetedSolid();
+    const topo::Solid* solid = document.solid();
     if (solid == nullptr) return box;
     const math::BoundingBox around = model::exact::smallestBoxOf(*solid);
     box.valid = around.isValid();
@@ -47,7 +47,7 @@ sim::Aabb boxOf(const doc::Document& document) {
 /// they can. They mesh the part's bounding box, so they run only on a part that
 /// fills it: its volume must be the box's, to within rounding.
 std::string analysisRefusal(const doc::Document& document) {
-    const topo::Solid* solid = document.exactOrFacetedSolid();
+    const topo::Solid* solid = document.solid();
     if (solid == nullptr) return "there is no solid; add a feature and rebuild";
     const sim::Aabb box = boxOf(document);
     const double boxVolume =
@@ -83,16 +83,16 @@ int ScriptContext::sketchCount() const {
 }
 
 bool ScriptContext::hasSolid() const {
-    return m_document.exactOrFacetedSolid() != nullptr;
+    return m_document.solid() != nullptr;
 }
 
 int ScriptContext::solidFaceCount() const {
-    const auto* s = m_document.exactOrFacetedSolid();
+    const auto* s = m_document.solid();
     return s ? static_cast<int>(s->faceCount()) : -1;
 }
 
 int ScriptContext::solidShellCount() const {
-    const auto* s = m_document.exactOrFacetedSolid();
+    const auto* s = m_document.solid();
     return s ? static_cast<int>(s->shellCount()) : -1;
 }
 
@@ -154,8 +154,7 @@ void ScriptContext::addDatumPoint(const Vec3& position) {
 }
 
 model::MassProperties ScriptContext::massProperties(double density) const {
-    // As the window measures it: its exact counterpart where it has one.
-    const auto* solid = m_document.exactOrFacetedSolid();
+    const auto* solid = m_document.solid();
     if (!solid) return {};
     const model::Material material{"custom", density};
     return model::MassPropertiesCalculator::compute(*solid, &material);
@@ -266,7 +265,7 @@ bool ScriptContext::rebuild() {
 }
 
 bool ScriptContext::exportDrawingDxf(const std::string& path) const {
-    const topo::Solid* solid = m_document.exactOrFacetedSolid();
+    const topo::Solid* solid = m_document.solid();
     if (!solid) return false;
     return io::DrawingExport::standardViewsToDxf(path, *solid);
 }

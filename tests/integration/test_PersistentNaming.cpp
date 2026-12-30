@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -23,14 +24,13 @@
 #include "horizon/drafting/DraftRectangle.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/NativeFormat.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactLoft.h"
+#include "horizon/modeling/ExactSweep.h"
 #include "horizon/modeling/FacePlane.h"
-#include "horizon/modeling/Loft.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/PrimitiveFactory.h"
-#include "horizon/modeling/Sweep.h"
+#include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -123,29 +123,31 @@ TEST(PersistentNamingTest, AnEditElsewhereInTheSketchLeavesAnEdgeItsName) {
     EXPECT_TRUE(part.doc.rebuildModel()) << part.doc.lastBuildMessage();
 }
 
-TEST(PersistentNamingTest, PositionalNamesMoveWhenTheSketchChanges) {
-    // The defect the new names fix, kept for files saved before them: the
-    // same edit gives the old name to a different edge.
-    Square part(NamingScheme::Positional);
-    ASSERT_TRUE(part.doc.rebuildModel());
-    const auto corner = verticalEdgeAt(*part.doc.solid(), 10, 0);
-    ASSERT_TRUE(corner);
+// The defect the names of today mend: named by their positions, as files saved before persistent
+// naming ask for, the same edit gave the old name to a different edge. No feature is named so now,
+// whatever its file says.
+TEST(PersistentNamingTest, NoSchemeMovesANameWhenTheSketchChanges) {
+    for (const NamingScheme scheme : {NamingScheme::Positional, NamingScheme::FromGeometry}) {
+        Square part(scheme);
+        ASSERT_TRUE(part.doc.rebuildModel());
+        const auto corner = verticalEdgeAt(*part.doc.solid(), 10, 0);
+        ASSERT_TRUE(corner);
 
-    part.splitTop();
-    ASSERT_TRUE(part.doc.rebuildModel());
-    const auto after = whereIs(*part.doc.solid(), *corner);
-    ASSERT_TRUE(after);
-    EXPECT_FALSE(std::abs(after->x - 10.0) < 1e-9 && std::abs(after->y) < 1e-9)
-        << "positional names are expected to retarget";
+        part.splitTop();
+        ASSERT_TRUE(part.doc.rebuildModel());
+        const auto after = whereIs(*part.doc.solid(), *corner);
+        ASSERT_TRUE(after);
+        EXPECT_LT((*after - Vec2(10, 0)).length(), 1e-9);
+    }
 }
 
 TEST(PersistentNamingTest, SidesAreNamedAfterTheirSource) {
-    // A rectangle's sides are its segments; a circle's are its facets.
+    // A rectangle's sides are its segments; a circle has one.
     auto rectSketch = std::make_shared<Sketch>();
     auto rect = std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(4, 2));
     rectSketch->addEntity(rect);
     ExtrudeFeature box(rectSketch, Vec3(0, 0, 1), 1.0);
-    auto boxSolid = box.execute(nullptr);
+    auto boxSolid = box.body({});
     ASSERT_NE(boxSolid, nullptr);
     std::set<std::string> names;
     for (const auto& face : boxSolid->faces()) names.insert(face.topoId.tag());
@@ -157,23 +159,13 @@ TEST(PersistentNamingTest, SidesAreNamedAfterTheirSource) {
     auto circle = std::make_shared<hz::draft::DraftCircle>(Vec2(0, 0), 3.0);
     circleSketch->addEntity(circle);
     ExtrudeFeature disc(circleSketch, Vec3(0, 0, 1), 1.0);
-    auto discSolid = disc.execute(nullptr);
+    auto discSolid = disc.body({});
     ASSERT_NE(discSolid, nullptr);
     names.clear();
     for (const auto& face : discSolid->faces()) names.insert(face.topoId.tag());
-    // Stable (Phase 139): the facets are parts of the one curved side.
-    const std::string side = disc.featureID() + "/side:e" + std::to_string(circle->id());
-    EXPECT_TRUE(names.count(side + "/facet:0"));
-    EXPECT_EQ(names.size(), discSolid->faceCount()) << "every face named, none twice";
-    // FromGeometry, as documents saved since Phase 106 name them.
-    ExtrudeFeature older(circleSketch, Vec3(0, 0, 1), 1.0);
-    older.setNaming(NamingScheme::FromGeometry);
-    auto olderSolid = older.execute(nullptr);
-    ASSERT_NE(olderSolid, nullptr);
-    std::set<std::string> olderNames;
-    for (const auto& face : olderSolid->faces()) olderNames.insert(face.topoId.tag());
-    EXPECT_TRUE(
-        olderNames.count(older.featureID() + "/side:e" + std::to_string(circle->id()) + ".f0"));
+    EXPECT_EQ(names, (std::set<std::string>{
+                         disc.featureID() + "/side:e" + std::to_string(circle->id()),
+                         disc.featureID() + "/cap_top", disc.featureID() + "/cap_bottom"}));
 
     std::set<std::string> edgeNames;
     for (const auto& edge : discSolid->edges()) edgeNames.insert(edge.topoId.tag());
@@ -296,43 +288,9 @@ TEST(PersistentNamingTest, APlateWithAHoleCanBeFilleted) {
     EXPECT_EQ(part.doc.solid()->genus(), 1) << "the hole is still there";
 }
 
-TEST(PersistentNamingTest, AnOlderDocumentsBooleanKeepsItsOldNames) {
-    // A Cut in a file saved before persistent naming: its result's names are
-    // the sewer's own, which that file's fillets and chamfers were made
-    // against — so the Cut must not rename them.
-    const auto build = [](NamingScheme naming) {
-        auto part = std::make_unique<Square>(naming);
-        auto hole = std::make_shared<Sketch>();
-        hole->addEntity(std::make_shared<hz::draft::DraftRectangle>(Vec2(3, 3), Vec2(5, 5)));
-        auto cut = std::make_unique<ExtrudeFeature>(hole, Vec3(0, 0, 1), 5.0);
-        cut->setOperation(BodyOperation::Cut);
-        cut->setNaming(naming);
-        part->doc.featureTree().addFeature(std::move(cut));
-        EXPECT_TRUE(part->doc.rebuildModel()) << part->doc.lastBuildMessage();
-        std::vector<std::string> names;
-        for (const auto& edge : part->doc.solid()->edges()) names.push_back(edge.topoId.tag());
-        return names;
-    };
-
-    // What the sewer names an edge when nothing renames it: its first face's
-    // tag, then a running number.
-    const auto numbered = [](const std::string& tag) {
-        const auto at = tag.rfind("/edge:");
-        return at != std::string::npos && tag.find('|') == std::string::npos &&
-               tag.find_first_not_of("0123456789", at + 6) == std::string::npos;
-    };
-    for (const auto& name : build(NamingScheme::Positional)) {
-        EXPECT_TRUE(numbered(name)) << name;
-    }
-    for (const auto& name : build(NamingScheme::FromGeometry)) {
-        EXPECT_FALSE(numbered(name)) << name;
-    }
-}
-
 // Two primitives in one part have names of their own (Phase 139). Every
 // box's top was `box/top` and its edges `box/edge<i>` in storage order, so a
-// fillet named on the second box could land on the first. An older file's
-// primitives, positional, keep the names they had.
+// fillet named on the second box could land on the first.
 TEST(PersistentNamingTest, TwoPrimitivesAreNamedApart) {
     hz::doc::FeatureTree tree;
     auto first = hz::doc::PrimitiveFeature::makeBox(10, 10, 10);
@@ -360,24 +318,12 @@ TEST(PersistentNamingTest, TwoPrimitivesAreNamedApart) {
     ASSERT_NE(rounded, nullptr);
     const double pi = std::acos(-1.0);
     EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*rounded).volume,
-                1875.0 - 10.0 * (1.0 - pi / 4.0), 0.5)
-        << "within the arc's faceting";
+                1875.0 - 10.0 * (1.0 - pi / 4.0), 1e-9);
     double highest = 0.0;
     for (const auto& v : rounded->vertices()) {
         if (v.point.x > 14.999 && v.point.z > 14.999) highest = std::max(highest, v.point.y);
     }
     EXPECT_EQ(highest, 0.0) << "the corner at (15, y, 15) is rounded away";
-
-    // Positional, as an older file's: `box/top` as it always was.
-    hz::doc::FeatureTree old;
-    auto box = hz::doc::PrimitiveFeature::makeBox(2, 2, 2);
-    box->setNaming(NamingScheme::Positional);
-    old.addFeature(std::move(box));
-    auto built = old.build();
-    ASSERT_NE(built, nullptr);
-    bool kept = false;
-    for (const auto& face : built->faces()) kept = kept || face.topoId.tag() == "box/top";
-    EXPECT_TRUE(kept);
 }
 
 // A fillet leaves the names of the edges it did not touch (Phase 139). It
@@ -422,13 +368,14 @@ TEST(PersistentNamingTest, AFilletKeepsTheNamesOfTheEdgesItDidNotTouch) {
 // A part saved since Phase 106 (naming 2) was named `box/top`, and its
 // references were made against that: it keeps it. New features (naming 3)
 // are named after themselves.
-TEST(PersistentNamingTest, APrimitiveKeepsTheSchemeItWasSavedWith) {
+TEST(PersistentNamingTest, APrimitiveIsNamedAfterItsFeatureWhateverItsScheme) {
     Document doc;
     auto older = hz::doc::PrimitiveFeature::makeBox(2, 2, 2);
     older->setNaming(NamingScheme::FromGeometry);
     auto newer = hz::doc::PrimitiveFeature::makeBox(2, 2, 2);
     ASSERT_TRUE(newer->setVector("basePoint", Vec3(10, 0, 0)));
     const std::string id = newer->featureID();
+    const std::string olderId = older->featureID();
     doc.featureTree().addFeature(std::move(older));
     doc.featureTree().addFeature(std::move(newer));
 
@@ -443,8 +390,8 @@ TEST(PersistentNamingTest, APrimitiveKeepsTheSchemeItWasSavedWith) {
     ASSERT_TRUE(loaded.rebuildModel()) << loaded.lastBuildMessage();
     std::set<std::string> faces;
     for (const auto& face : loaded.solid()->faces()) faces.insert(face.topoId.tag());
-    EXPECT_TRUE(faces.count("box/top")) << "the older box, as it was";
-    EXPECT_TRUE(faces.count(id + "/top")) << "the newer, after its feature";
+    EXPECT_TRUE(faces.count(olderId + "/top"));
+    EXPECT_TRUE(faces.count(id + "/top"));
 }
 
 // A chamfer leaves the names of the edges it did not touch, as a fillet does
@@ -483,7 +430,7 @@ TEST(PersistentNamingTest, AShellIsNamedAfterItsFeature) {
         const std::string shellId = shell->featureID();
         part.featureTree().addFeature(std::move(shell));
         ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-        ASSERT_NE(part.exactSolid(), nullptr) << part.exactNote();
+        ASSERT_NE(part.solid(), nullptr) << part.partNote();
         std::set<std::string> faces;
         for (const auto& face : part.solid()->faces()) faces.insert(face.topoId.tag());
         std::set<std::string> expected;
@@ -501,55 +448,6 @@ TEST(PersistentNamingTest, AShellIsNamedAfterItsFeature) {
                                        "edge:" + id + "/top|" + shellId + "/inner:" + id + "/front")
                       .size(),
                   1u);
-    }
-}
-
-namespace {
-
-/// A body in facets alone, with no exact form: no file is known to give one, but the build takes
-/// it.
-class CubeInFacets final : public hz::doc::ImportedBodyFeature {
-public:
-    CubeInFacets()
-        : ImportedBodyFeature(std::shared_ptr<const hz::topo::Solid>(
-                                  hz::model::PrimitiveFactory::makeBox(10.0, 10.0, 10.0)),
-                              "old.step") {}
-    hz::doc::FeatureOutput executeWithExact(const hz::doc::BuildContext& context,
-                                            std::unique_ptr<hz::topo::Solid> inputSolid,
-                                            std::string* reason) const override {
-        hz::doc::FeatureOutput out;
-        out.faceted = executeIn(context, std::move(inputSolid), reason);
-        return out;
-    }
-};
-
-}  // namespace
-
-// Of a part in facets, a shell of before Phase 163 makes what it did.
-TEST(PersistentNamingTest, APrismsShellInFacetsNamesAllOfIt) {
-    Document part;
-    part.setType(hz::doc::DocumentType::Part);
-    part.featureTree().addFeature(std::make_unique<CubeInFacets>());
-    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    ASSERT_EQ(part.exactSolid(), nullptr) << "in facets";
-    std::string top;
-    for (const auto& face : part.solid()->faces()) {
-        const auto plane = hz::model::planeOf(face, hz::model::outwardSign(*part.solid()));
-        if (plane && plane->normal.dot(Vec3(0, 0, 1)) > 0.999) top = face.topoId.tag();
-    }
-    auto shell = std::make_unique<hz::doc::ShellFeature>(
-        1.0, std::vector<TopologyID>{TopologyID::fromTag(top)},
-        hz::doc::ShellFeature::Method::Prism);
-    const std::string shellId = shell->featureID();
-    part.featureTree().addFeature(std::move(shell));
-    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*part.solid()).volume,
-                1000.0 - 8.0 * 8.0 * 9.0, 1e-6);
-    for (const auto& face : part.solid()->faces()) {
-        EXPECT_EQ(face.topoId.tag().rfind(shellId + "/", 0), 0u) << face.topoId.tag();
-    }
-    for (const auto& edge : part.solid()->edges()) {
-        EXPECT_EQ(edge.topoId.tag().rfind(shellId + "/edge:", 0), 0u) << edge.topoId.tag();
     }
 }
 
@@ -577,10 +475,8 @@ TEST(PersistentNamingTest, AnOffsetShellKeepsThePartsNames) {
     }
 }
 
-// A curved face is one face in facets and a curve one edge in chords (Phase
-// 139): a cylinder's side is `<id>/side`, its rim `<id>/edge:side|top`, and
-// a fillet on that one name rounds the whole rim. Each facet and chord was a
-// face and an edge of its own, named apart, picked and listed one by one.
+// A cylinder's side is `<id>/side`, its rim `<id>/edge:side|top`, and a fillet on that one name
+// rounds the whole rim (Phase 139).
 TEST(PersistentNamingTest, ACylinderRimIsOneEdgeToFillet) {
     hz::doc::FeatureTree tree;
     auto cylinder = hz::doc::PrimitiveFeature::makeCylinder(5.0, 10.0);
@@ -588,19 +484,12 @@ TEST(PersistentNamingTest, ACylinderRimIsOneEdgeToFillet) {
     tree.addFeature(std::move(cylinder));
     auto plain = tree.build();
     ASSERT_NE(plain, nullptr);
-    size_t facets = 0;
-    for (const auto& face : plain->faces()) {
-        facets += face.topoId.tag().rfind(id + "/side/facet:", 0) == 0 ? 1 : 0;
-    }
-    EXPECT_GT(facets, 8u) << "the side, in facets";
-    size_t chords = 0;
-    size_t seams = 0;
-    for (const auto& edge : plain->edges()) {
-        chords += edge.topoId.isDescendantOf(TopologyID::fromTag(id + "/edge:side|top")) ? 1 : 0;
-        seams += edge.topoId.tag().rfind(id + "/side/seam:", 0) == 0 ? 1 : 0;
-    }
-    EXPECT_EQ(chords, facets) << "the top rim, a chord for each facet";
-    EXPECT_EQ(seams, facets) << "a seam between each two facets";
+    std::multiset<std::string> named;
+    for (const auto& face : plain->faces()) named.insert(face.topoId.tag());
+    for (const auto& edge : plain->edges()) named.insert(edge.topoId.tag());
+    EXPECT_EQ(named, (std::multiset<std::string>{id + "/bottom", id + "/top", id + "/side",
+                                                 id + "/edge:bottom|side", id + "/edge:side|top",
+                                                 id + "/side/seam:0"}));
 
     const double before = hz::model::MassPropertiesCalculator::compute(*plain).volume;
     tree.addFeature(std::make_unique<hz::doc::FilletFeature>(
@@ -609,25 +498,21 @@ TEST(PersistentNamingTest, ACylinderRimIsOneEdgeToFillet) {
     ASSERT_NE(built.solid, nullptr) << built.failureMessage;
     EXPECT_EQ(built.failedFeatureIndex, -1) << built.failureMessage;
     // Pappus: the corner's section, (1 - pi/4) r^2, turned about the axis at
-    // its centroid, 0.2234 r in from the rim.
+    // its centroid, (10 - 3 pi) / (12 - 3 pi) r in from the rim.
     const double pi = std::acos(-1.0);
-    const double removed = 2.0 * pi * (5.0 - 0.2234) * (1.0 - pi / 4.0);
+    const double in = (10.0 - 3.0 * pi) / (12.0 - 3.0 * pi);
+    const double removed = 2.0 * pi * (5.0 - in) * (1.0 - pi / 4.0);
     const double after = hz::model::MassPropertiesCalculator::compute(*built.solid).volume;
-    EXPECT_NEAR(before - after, removed, 0.15 * removed) << "the whole rim, within faceting";
+    EXPECT_NEAR(before - after, removed, 1e-9) << "the whole rim";
 }
 
-// A revolve names each band after the profile element it sweeps (Phase 139):
-// a ring from a rectangle has four faces, each in facets, and the names hold
-// when the facet count changes. They were `revolved_<i>_<k>`, by position;
-// the top outer rim is one edge. (Filleting it waits for Phase 140: both
-// faces at the rim are faceted, and a chain of chords that share no face is
-// refused.)
+// A revolve names each band after the profile element it sweeps (Phase 139): a ring from a
+// rectangle has four faces, whose names hold when it is drawn finer, and the rim between two of
+// them is one edge. They were `revolved_<i>_<k>`, by position.
 TEST(PersistentNamingTest, ARevolveIsNamedAfterItsProfile) {
-    const auto logicalFaces = [](const hz::topo::Solid& solid) {
-        std::set<std::string> names;
-        for (const auto& face : solid.faces()) {
-            names.insert(hz::model::logicalFace(face.topoId.tag()));
-        }
+    const auto namesOf = [](const hz::topo::Solid& solid) {
+        std::multiset<std::string> names;
+        for (const auto& face : solid.faces()) names.insert(face.topoId.tag());
         return names;
     };
     auto sketch = std::make_shared<Sketch>();
@@ -640,127 +525,109 @@ TEST(PersistentNamingTest, ARevolveIsNamedAfterItsProfile) {
     tree.addFeature(std::move(revolve));
     auto coarse = tree.build();
     ASSERT_NE(coarse, nullptr);
-    const auto names = logicalFaces(*coarse);
+    const auto names = namesOf(*coarse);
     EXPECT_EQ(names.size(), 4u) << "inner, outer, top and bottom";
     for (const auto& name : names) {
         EXPECT_EQ(name.rfind(id + "/revolved:e", 0), 0u) << name;
+        EXPECT_EQ(names.count(name), 1u) << name;
     }
     ASSERT_TRUE(feature->setParameter("segments", 48.0));
     auto fine = tree.build();
     ASSERT_NE(fine, nullptr);
-    EXPECT_GT(fine->faceCount(), coarse->faceCount());
-    EXPECT_EQ(logicalFaces(*fine), names) << "the same faces, in more facets";
+    EXPECT_EQ(namesOf(*fine), names);
 
-    // The outer top rim, one edge in chords, a chord for each step round:
-    // the edges between the two faces that meet at radius 4, height 3.
-    std::string rim;
+    // The outer top rim: at radius 4 and height 3.
+    std::vector<std::string> rims;
     for (const auto& edge : fine->edges()) {
-        const Vec3& p = edge.halfEdge->origin->point;
-        if (std::abs(p.y - 3.0) < 1e-9 && std::abs(std::hypot(p.x, p.z) - 4.0) < 1e-9 &&
-            edge.topoId.tag().find("/chord:") != std::string::npos) {
-            rim = edge.topoId.tag().substr(0, edge.topoId.tag().find("/chord:"));
-            break;
-        }
+        const Vec3& a = edge.halfEdge->origin->point;
+        const Vec3& b = edge.halfEdge->twin->origin->point;
+        const auto on = [](const Vec3& p) {
+            return std::abs(p.y - 3.0) < 1e-9 && std::abs(std::hypot(p.x, p.z) - 4.0) < 1e-9;
+        };
+        if (on(a) && on(b)) rims.push_back(edge.topoId.tag());
     }
-    ASSERT_FALSE(rim.empty());
-    size_t chords = 0;
-    for (const auto& edge : fine->edges()) {
-        chords += edge.topoId.isDescendantOf(TopologyID::fromTag(rim)) ? 1 : 0;
-    }
-    EXPECT_EQ(chords, 48u) << rim;
+    ASSERT_EQ(rims.size(), 1u);
+    EXPECT_EQ(rims.front().rfind(id + "/edge:revolved:e", 0), 0u) << rims.front();
 }
 
-// A sweep names each side after the profile element it sweeps (Phase 139),
-// one facet a path segment, even when the profile runs against the sweep and
-// its ring is turned round: the side named for the rectangle's first
-// segment is the side along it, whichever way the path goes.
+// A sweep names each side after the profile element it sweeps and the part of the path it goes
+// along, even when the profile runs against the sweep and its ring is turned round: the side named
+// for the rectangle's first segment is the side along it, whichever way the path goes.
 TEST(PersistentNamingTest, ASweepIsNamedAfterItsProfile) {
     std::vector<std::shared_ptr<hz::draft::DraftEntity>> profile{
         std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(2, 1))};
     const std::string first = "sweep_t/swept:e" + std::to_string(profile.front()->id()) + ".0";
     for (const double way : {1.0, -1.0}) {
-        const std::vector<Vec3> path{Vec3(0, 0, 0), Vec3(0, 0, 5 * way), Vec3(3, 0, 8 * way)};
+        SCOPED_TRACE(way);
+        // In the plane y = 0, with z up.
+        const auto up = std::make_shared<DraftLine>(Vec2(0, 0), Vec2(0, 5 * way));
+        const auto over = std::make_shared<DraftLine>(Vec2(0, 5 * way), Vec2(3, 8 * way));
+        const hz::model::SweepPath path{
+            {up, over}, hz::draft::SketchPlane(Vec3::Zero, Vec3(0, -1, 0), Vec3(1, 0, 0))};
         std::string why;
-        auto solid = hz::model::Sweep::execute(profile, hz::draft::SketchPlane(), path, "sweep_t",
-                                               hz::model::Sweep::kDefaultArcSegments, 0.0, &why,
-                                               NamingScheme::Stable);
+        const auto solid =
+            hz::model::exact::sweep(profile, hz::draft::SketchPlane(), path, "sweep_t", &why);
         ASSERT_NE(solid, nullptr) << why;
-        std::set<std::string> logical;
-        size_t facetsOfFirst = 0;
-        for (const auto& face : solid->faces()) {
-            logical.insert(hz::model::logicalFace(face.topoId.tag()));
-            if (hz::model::logicalFace(face.topoId.tag()) != first) continue;
-            ++facetsOfFirst;
-            // Where the segment from (0, 0) to (2, 0) goes: along the path,
-            // the first leg of which keeps y = 0 for it.
-            if (face.topoId.tag() == first + "/facet:0") {
-                const auto* he = face.outerLoop->halfEdge;
-                const auto* start = he;
-                do {
-                    EXPECT_NEAR(he->origin->point.y, 0.0, 1e-9) << "way " << way;
-                    he = he->next;
-                } while (he != start);
-            }
+        // Two caps, two sides that the path keeps flat, and two along each part of it.
+        EXPECT_EQ(solid->faceCount(), 8u);
+        const auto* side = hz::model::MateGeometry::findFace(
+            *solid, TopologyID::fromTag(first + "/along:e" + std::to_string(up->id())));
+        ASSERT_NE(side, nullptr);
+        // Where the segment from (0, 0) to (2, 0) goes: the path keeps y = 0 for it.
+        for (const auto* corner : hz::topo::faceVertices(side)) {
+            EXPECT_NEAR(corner->point.y, 0.0, 1e-9);
         }
-        EXPECT_EQ(logical.size(), 6u) << "four sides and two caps";
-        EXPECT_EQ(facetsOfFirst, 2u) << "a facet for each leg of the path";
+        // The next one's, at x = 2 along the first part and leaning from there on.
+        const std::string second = first.substr(0, first.size() - 1) + "1/along:e";
+        for (const auto& along : {up, over}) {
+            const auto* turned = hz::model::MateGeometry::findFace(
+                *solid, TopologyID::fromTag(second + std::to_string(along->id())));
+            ASSERT_NE(turned, nullptr);
+            const auto corners = hz::topo::faceVertices(turned);
+            const bool upright = std::all_of(
+                corners.begin(), corners.end(),
+                [](const auto* corner) { return std::abs(corner->point.x - 2.0) < 1e-9; });
+            EXPECT_EQ(upright, along == up);
+        }
     }
 }
 
-// A loft names each side after the first section's profile element it
-// starts from (Phase 139), a facet for each level; the side named for the
-// first segment starts on it, and a twisted level's pieces are parts of it.
+// A loft names each side after the first section's profile element it starts from: the side named
+// for the first segment starts on it, one face however the section after is turned.
 TEST(PersistentNamingTest, ALoftIsNamedAfterItsFirstSection) {
-    auto rect = std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(4, 4));
-    auto small = std::make_shared<hz::draft::DraftRectangle>(Vec2(1, 1), Vec2(3, 3));
+    const auto small = std::make_shared<hz::draft::DraftRectangle>(Vec2(1, 1), Vec2(3, 3));
     const hz::draft::SketchPlane base;
     const hz::draft::SketchPlane lifted(Vec3(0, 0, 5), Vec3(0, 0, 1), Vec3(1, 0.3, 0));  // twisted
-    std::string why;
-    auto solid = hz::model::Loft::execute({{{rect}, base}, {{small}, lifted}}, "loft_t",
-                                          hz::model::Loft::kDefaultTwistSegments, &why,
-                                          NamingScheme::Stable);
-    ASSERT_NE(solid, nullptr) << why;
-    const std::string first = "loft_t/lofted:e" + std::to_string(rect->id()) + ".0";
-    std::set<std::string> logical;
-    std::set<std::pair<double, double>> atBase;  // the side's points on the first section
-    for (const auto& face : solid->faces()) {
-        const std::string name = hz::model::logicalFace(face.topoId.tag());
-        logical.insert(name);
-        if (name != first) continue;
-        const auto* start = face.outerLoop->halfEdge;
-        const auto* he = start;
-        do {
-            const Vec3& p = he->origin->point;
-            if (std::abs(p.z) < 1e-9) atBase.insert({std::round(p.x), std::round(p.y)});
-            he = he->next;
-        } while (he != start);
-    }
-    EXPECT_EQ(logical.size(), 6u) << "four sides and two caps";
-    const std::set<std::pair<double, double>> segment{{0.0, 0.0}, {4.0, 0.0}};
-    EXPECT_EQ(atBase, segment) << "the side starts on the segment from (0, 0) to (4, 0), all of it";
+    // The first side's points on the first section.
+    const auto atBase = [&](const std::shared_ptr<hz::draft::DraftEntity>& profile) {
+        std::set<std::pair<double, double>> at;
+        std::string why;
+        const auto solid =
+            hz::model::exact::loft({{{profile}, base}, {{small}, lifted}},
+                                   hz::model::exact::Between::Straight, "loft_t", &why);
+        EXPECT_NE(solid, nullptr) << why;
+        if (!solid) return at;
+        EXPECT_EQ(solid->faceCount(), 6u) << "four sides and two caps";
+        const auto* side = hz::model::MateGeometry::findFace(
+            *solid, TopologyID::fromTag("loft_t/lofted:e" + std::to_string(profile->id()) + ".0"));
+        EXPECT_NE(side, nullptr);
+        if (side == nullptr) return at;
+        for (const auto* corner : hz::topo::faceVertices(side)) {
+            const Vec3& p = corner->point;
+            if (std::abs(p.z) < 1e-9) at.insert({std::round(p.x), std::round(p.y)});
+        }
+        return at;
+    };
+    const std::set<std::pair<double, double>> along{{0.0, 0.0}, {4.0, 0.0}};
+    EXPECT_EQ(atBase(std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(4, 4))), along)
+        << "the side starts on the segment from (0, 0) to (4, 0), all of it";
 
-    // Drawn clockwise, the first ring is turned round to wind with the loft:
-    // the names still follow the profile, the first segment (0, 0)-(0, 4).
-    auto clockwise = std::make_shared<hz::draft::DraftPolyline>(
-        std::vector<Vec2>{Vec2(0, 0), Vec2(0, 4), Vec2(4, 4), Vec2(4, 0)}, true);
-    auto turned = hz::model::Loft::execute({{{clockwise}, base}, {{small}, lifted}}, "loft_c",
-                                           hz::model::Loft::kDefaultTwistSegments, &why,
-                                           NamingScheme::Stable);
-    ASSERT_NE(turned, nullptr) << why;
-    const std::string firstOfTurned = "loft_c/lofted:e" + std::to_string(clockwise->id()) + ".0";
-    atBase.clear();
-    for (const auto& face : turned->faces()) {
-        if (hz::model::logicalFace(face.topoId.tag()) != firstOfTurned) continue;
-        const auto* start = face.outerLoop->halfEdge;
-        const auto* he = start;
-        do {
-            const Vec3& p = he->origin->point;
-            if (std::abs(p.z) < 1e-9) atBase.insert({std::round(p.x), std::round(p.y)});
-            he = he->next;
-        } while (he != start);
-    }
-    const std::set<std::pair<double, double>> firstSegment{{0.0, 0.0}, {0.0, 4.0}};
-    EXPECT_EQ(atBase, firstSegment);
+    // Drawn clockwise, the first ring is turned round to wind with the loft: the names still follow
+    // the profile, the first segment (0, 0)-(0, 4).
+    const std::set<std::pair<double, double>> up{{0.0, 0.0}, {0.0, 4.0}};
+    EXPECT_EQ(atBase(std::make_shared<hz::draft::DraftPolyline>(
+                  std::vector<Vec2>{Vec2(0, 0), Vec2(0, 4), Vec2(4, 4), Vec2(4, 0)}, true)),
+              up);
 }
 
 // A pattern copy's curved faces and curves are its own (Phase 139): the
@@ -844,30 +711,24 @@ TEST(PersistentNamingTest, ARoundedRimIsOneFace) {
     }
 }
 
-/// The logical names of the faces of @p solid named `<prefix>...`; whether any has a facet numbered
-/// past @p ownFacets, the first number of those a cut left otherwise than the feature made them.
-std::pair<std::set<std::string>, bool> sidesNamed(const hz::topo::Solid& solid,
-                                                  const std::string& prefix, int ownFacets) {
-    std::set<std::string> sides;
-    bool anew = false;
+/// The names of the faces of @p solid named `<prefix>...`.
+std::multiset<std::string> facesNamed(const hz::topo::Solid& solid, const std::string& prefix) {
+    std::multiset<std::string> names;
     for (const auto& face : solid.faces()) {
-        const std::string& tag = face.topoId.tag();
-        if (tag.rfind(prefix, 0) != 0) continue;
-        sides.insert(hz::model::logicalFace(tag));
-        const std::size_t facet = tag.find("/facet:");
-        if (facet != std::string::npos)
-            anew = anew || std::stoi(tag.substr(facet + 7)) >= ownFacets;
+        if (face.topoId.tag().rfind(prefix, 0) == 0) names.insert(face.topoId.tag());
     }
-    return {sides, anew};
+    return names;
 }
 
-// A cylinder with a notch in it is still one side (Phase 139 review): the
-// pieces of its facets, `side/facet:<k>/piece:<n>`, were grouped as
-// `side/piece:<n>`, each group the first or second piece of every facet,
-// whichever half of the cylinder that was. Since the exact Boolean (stage 5)
-// no facet is in pieces: the side is one face, and the facets beside the
-// notch are cut from it anew and numbered past the cylinder's own. Only a
-// cut right through parts the side, and its pieces are then its two ends.
+/// Whether @p face gives a mate the axis of a cylinder of radius @p radius.
+bool isRound(const hz::topo::Face& face, double radius) {
+    const auto frame = hz::model::MateGeometry::frameForFace(face);
+    return frame && frame->kind == hz::model::MateFrameKind::Cylindrical &&
+           std::abs(frame->radius - radius) < 1e-9;
+}
+
+// A cylinder with a notch in it is still one side (Phase 139 review). Only a cut right through
+// parts the side, and its pieces are then its two ends.
 TEST(PersistentNamingTest, ACutCylinderIsStillOneSide) {
     hz::doc::FeatureTree tree;
     auto cylinder = hz::doc::PrimitiveFeature::makeCylinder(5.0, 10.0);
@@ -880,13 +741,11 @@ TEST(PersistentNamingTest, ACutCylinderIsStillOneSide) {
     const auto built = tree.buildWithDiagnostics();
     ASSERT_NE(built.solid, nullptr) << built.failureMessage;
 
-    const auto [sides, anew] = sidesNamed(*built.solid, id + "/side/", 32);
-    EXPECT_TRUE(anew) << "the notch changes the facets it crosses";
-    EXPECT_EQ(sides, std::set<std::string>{id + "/side"});
+    EXPECT_EQ(facesNamed(*built.solid, id + "/side"), std::multiset<std::string>{id + "/side"});
     const hz::topo::Face* found =
         hz::model::MateGeometry::findFace(*built.solid, TopologyID::fromTag(id + "/side"));
     ASSERT_NE(found, nullptr);
-    EXPECT_NE(found->analyticSurface, nullptr) << "the cylinder, for a concentric mate";
+    EXPECT_TRUE(isRound(*found, 5.0)) << "the cylinder, for a concentric mate";
 
     // Right through, the cylinder is two, and its side two pieces, each one end of it.
     auto through = hz::doc::PrimitiveFeature::makeBox(30, 30, 2);
@@ -914,45 +773,11 @@ TEST(PersistentNamingTest, ACutCylinderIsStillOneSide) {
     }
     found = hz::model::MateGeometry::findFace(*parted.solid, TopologyID::fromTag(id + "/side"));
     ASSERT_NE(found, nullptr) << "a mate saved on the side before it was parted";
-    EXPECT_NE(found->analyticSurface, nullptr);
+    EXPECT_TRUE(isRound(*found, 5.0));
 }
 
-// An older loft's twisted level, cut into triangles named `<side>/facet:<k>`
-// in every scheme, is grouped as its side (Phase 139 review): each triangle
-// carries the side's ruled patch as its ideal, so a reference to the side
-// finds one with the same ideal, and a mate on it the same frame.
-TEST(PersistentNamingTest, AnOlderLoftsTwistedSideIsOneFace) {
-    auto rect = std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(4, 4));
-    auto small = std::make_shared<hz::draft::DraftRectangle>(Vec2(1, 1), Vec2(3, 3));
-    const hz::draft::SketchPlane base;
-    const hz::draft::SketchPlane lifted(Vec3(0, 0, 5), Vec3(0, 0, 1), Vec3(1, 0.3, 0));  // twisted
-    std::string why;
-    auto solid = hz::model::Loft::execute({{{rect}, base}, {{small}, lifted}}, "loft_t",
-                                          hz::model::Loft::kDefaultTwistSegments, &why,
-                                          NamingScheme::FromGeometry);
-    ASSERT_NE(solid, nullptr) << why;
-    std::map<std::string, std::set<const hz::geo::NurbsSurface*>> ideals;
-    for (const auto& face : solid->faces()) {
-        const std::string& tag = face.topoId.tag();
-        if (tag.find("/facet:") == std::string::npos) continue;
-        ideals[hz::model::logicalFace(tag)].insert(face.analyticSurface.get());
-    }
-    ASSERT_EQ(ideals.size(), 4u) << "four twisted sides";
-    EXPECT_TRUE(ideals.count("loft_t/lateral_0_0")) << "the names they always had";
-    for (const auto& [side, surfaces] : ideals) {
-        ASSERT_EQ(surfaces.size(), 1u) << side;
-        ASSERT_NE(*surfaces.begin(), nullptr) << side;
-        const hz::topo::Face* found =
-            hz::model::MateGeometry::findFace(*solid, TopologyID::fromTag(side));
-        ASSERT_NE(found, nullptr) << side;
-        EXPECT_EQ(found->analyticSurface.get(), *surfaces.begin()) << side;
-    }
-}
-
-// A pattern copy's side a later cut parts is still one side (Phase 139
-// review): the piece comes after the copy's `/pattern:1`, where it was kept,
-// so the copy's side was two, and a mate saved on it found neither. (As
-// above, the side is one face since stage 5, its facets there anew.)
+// A pattern copy's side that a later cut notches is still one side (Phase 139
+// review), and a mate saved on it finds it.
 TEST(PersistentNamingTest, ACutPatternCopyIsStillOneSide) {
     hz::doc::FeatureTree tree;
     auto cylinder = hz::doc::PrimitiveFeature::makeCylinder(5.0, 10.0);
@@ -967,9 +792,8 @@ TEST(PersistentNamingTest, ACutPatternCopyIsStillOneSide) {
     const auto built = tree.buildWithDiagnostics();
     ASSERT_NE(built.solid, nullptr) << built.failureMessage;
 
-    const auto [sides, anew] = sidesNamed(*built.solid, id + "/side/", 32);
-    EXPECT_TRUE(anew) << "the notch changes the facets it crosses";
-    EXPECT_EQ(sides, (std::set<std::string>{id + "/side", id + "/side/pattern:1"}));
+    EXPECT_EQ(facesNamed(*built.solid, id + "/side"),
+              (std::multiset<std::string>{id + "/side", id + "/side/pattern:1"}));
     const hz::topo::Face* found = hz::model::MateGeometry::findFace(
         *built.solid, TopologyID::fromTag(id + "/side/pattern:1"));
     ASSERT_NE(found, nullptr);

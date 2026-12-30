@@ -2,8 +2,7 @@
 
 // Mass properties of a solid with exact faces (stage 2 of the exact kernel), integrated on each
 // face's own surface over its own region in (u, v): no mesh is made for them. Private to the
-// modeling library; MassPropertiesCalculator::compute and computeIdeal measure such a solid
-// through it.
+// modeling library; MassPropertiesCalculator measures through it.
 
 #include <atomic>
 #include <cstddef>
@@ -19,20 +18,11 @@ namespace hz::model::detail {
 /// What measureExact gives.
 struct ExactMeasure {
     /// Not valid, with its problem said, when a face could not be integrated, the faces enclose
-    /// no volume or one that is not finite, or the request was stopped.
+    /// no volume or one that is not finite, or the request was stopped. Its note is there where the
+    /// quadrature's estimate is above the tolerance asked for with every face taken as far as
+    /// Gauss–Kronrod's floor, and says that the work was spent where the solid's ceiling on it
+    /// stopped it.
     MassProperties properties;
-    /// The error the integration estimates, relative: the larger of the volume's and the area's.
-    double estimatedError = 0.0;
-    /// The live faces with no exact surface, by logical name, each once: summed by the polygon
-    /// formulas, as modelled.
-    std::vector<std::string> plainFaces;
-    /// The most pieces one stretch of a face's boundary was integrated in.
-    int pieces = 0;
-    /// "its error estimate stops at <e>" (e the estimated error) where the quadrature's estimate
-    /// is above the tolerance asked for with every face taken as far as Gauss–Kronrod's floor: no
-    /// finer request brings it nearer. The same, and that the work was spent, where the solid's
-    /// ceiling on it stopped it. Empty otherwise.
-    std::string note;
     /// The evaluations of its surfaces it took.
     std::size_t evaluations = 0;
 };
@@ -42,7 +32,7 @@ struct ExactMeasure {
 /// part of the STEP corpus does, and half a minute's work at most, optimized.
 inline constexpr std::size_t kMostSolidEvaluations = 200'000'000;
 
-/// The mass properties of @p solid, which has exact faces (topo::hasExactFaces).
+/// The mass properties of @p solid.
 ///
 /// By the divergence theorem each of the ten volume integrals {1, x, y, z, x², y², z², xy, yz,
 /// zx} is a sum over the faces of an integral over the face's trimmed region R, in its unwrapped
@@ -54,7 +44,7 @@ inline constexpr std::size_t kMostSolidEvaluations = 200'000'000;
 /// face. Where the estimate summed over the faces is still above @p tolerance relative to the
 /// volume or the area (a thin wall), the faces that are not yet good enough for it are taken again
 /// as much tighter as that needs, as far as Gauss–Kronrod's floor, or until all that is left of it
-/// is what no finer pass lessens; an estimate still above it there says so (ExactMeasure::note).
+/// is what no finer pass lessens; an estimate still above it there says so (MassProperties::note).
 /// Across a B-spline of many spans, the integrals from knot to knot are taken along a few lines of
 /// each of its strips, and the others' read from those where that is as good.
 ///
@@ -70,15 +60,15 @@ inline constexpr std::size_t kMostSolidEvaluations = 200'000'000;
 /// boundary: rounding on most surfaces, a run along the pole or the apex where a pcurve meets one.
 /// An edge whose tolerance is beyond the resolution is followed the same way on a surface it lies
 /// on; on one it stands off it bounds a region known only to that tolerance: the estimate adds that
-/// width times the edge's length times the integrands' size along it. Faces with no exact surface
-/// are summed by the polygon formulas. Each face is signed by its own sense, so a void subtracts
-/// and a mirror image measures as its original; a solid whose every face faces in measures as the
-/// solid they bound, its sign normalised as the polygon formulas' is (detail::finish).
+/// width times the edge's length times the integrands' size along it. Each face is
+/// signed by its own sense, so a void subtracts and a mirror image measures as its original; a
+/// solid whose every face faces in measures as the solid they bound, its sign normalised
+/// (detail::finish).
 ///
-/// A face that cannot be integrated (no loop, a half-edge with no pcurve, a loop that winds round
-/// its surface or runs against the face's sense, a value that is not finite, an integral that
-/// does not settle within its budget of evaluations, stretches or subdivisions: four million
-/// evaluations of its surface for a face of up to 64 knot spans, proportionally more for a
+/// A face that cannot be integrated (no exact surface, no loop, a half-edge with no pcurve, a loop
+/// that winds round its surface or runs against the face's sense, a value that is not finite, an
+/// integral that does not settle within its budget of evaluations, stretches or subdivisions: four
+/// million evaluations of its surface for a face of up to 64 knot spans, proportionally more for a
 /// B-spline face of more, whose every integral crosses its knots, and never more than a hundred
 /// million, faceEvaluationBudget) leaves the result not valid, its problem "<face>: <why>"; so do
 /// sums that are not finite. Nothing throws.
@@ -112,7 +102,7 @@ struct ShellVolumes {
 /// each exact face is integrated to a ten-thousandth of its size by a lower-order rule on fewer
 /// stretches, its pcurves as they are (FaceIntegral's coarse pass: several times cheaper, enough
 /// to tell a sign beyond its estimate), and a flat one bounded by straight edges by the polygon
-/// formulas; otherwise as measureExact integrates it. Each other face by its polygons. A shell
+/// formulas; otherwise as measureExact integrates it. A shell
 /// whose faces face out of what it encloses is positive; one facing into it (a void's) is negative.
 /// Empty, with the problem said, where a face cannot be integrated, a sum is not finite, or @p
 /// cancelled is set. With @p which (by shell index), only the shells it marks are measured; each
@@ -138,9 +128,9 @@ struct VolumeSum {
 };
 
 /// The volumes of @p solids, all with exact faces that face out of them, summed as often as each
-/// counts. A face that several have, on the one surface within the one border, is integrated once,
-/// and not at all where it cancels: what an operation left as it was takes no time in what it
-/// changed. Nothing throws.
+/// counts. A loop that faces of several have, on the one surface, is integrated once, and not at
+/// all where it cancels: what an operation left as it was takes no time in what it changed, the
+/// thousand holes in a face whose rim is rounded among it. Nothing throws.
 VolumeSum sumOfVolumes(const std::vector<Counted>& solids);
 
 /// The area of @p face, which has an exact surface, as measureExact() integrates it, to a billionth

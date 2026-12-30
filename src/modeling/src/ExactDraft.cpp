@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <exception>
@@ -24,7 +23,7 @@
 #include "exactboolean/Work.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactReface.h"
 #include "horizon/modeling/Naming.h"

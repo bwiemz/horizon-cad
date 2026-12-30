@@ -133,10 +133,9 @@ TEST(StepRounded, APartWrittenToFewDecimalsHasItsVolume) {
                              std::to_string(way));
                 const auto solids = read(writtenIn(part.file, anyFrame(rng), decimals));
                 ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
-                const auto measured = model::MassPropertiesCalculator::computeIdeal(*solids[0]);
-                ASSERT_TRUE(measured.properties.valid) << measured.properties.problem;
-                EXPECT_NEAR(measured.properties.volume / part.volume, 1.0,
-                            20.0 * std::pow(10.0, -decimals));
+                const auto measured = model::MassPropertiesCalculator::compute(*solids[0]);
+                ASSERT_TRUE(measured.valid) << measured.problem;
+                EXPECT_NEAR(measured.volume / part.volume, 1.0, 20.0 * std::pow(10.0, -decimals));
             }
         }
     }
@@ -185,9 +184,9 @@ TEST(StepRounded, ALineThatMissesItsConesTip) {
             file.replace(file.find(down), down.size(), triple(along));
             const auto solids = read(writtenIn(file, anyFrame(rng), 15));
             ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
-            const auto measured = model::MassPropertiesCalculator::computeIdeal(*solids[0]);
-            ASSERT_TRUE(measured.properties.valid) << measured.properties.problem;
-            EXPECT_NEAR(measured.properties.volume / volume, 1.0, 1e-9 + measured.estimatedError);
+            const auto measured = model::MassPropertiesCalculator::compute(*solids[0]);
+            ASSERT_TRUE(measured.valid) << measured.problem;
+            EXPECT_NEAR(measured.volume / volume, 1.0, 1e-9 + measured.estimatedError);
         }
     }
 }
@@ -212,9 +211,9 @@ TEST(StepRounded, ABallThatLeans) {
                 EXPECT_GT(lean, 5e-3) << StepFormat::lastError();
                 continue;
             }
-            const auto measured = model::MassPropertiesCalculator::computeIdeal(*solids[0]);
-            ASSERT_TRUE(measured.properties.valid) << measured.properties.problem;
-            EXPECT_NEAR(measured.properties.volume / volume, 1.0, 1e-6);
+            const auto measured = model::MassPropertiesCalculator::compute(*solids[0]);
+            ASSERT_TRUE(measured.valid) << measured.problem;
+            EXPECT_NEAR(measured.volume / volume, 1.0, 1e-6);
         }
     }
 }

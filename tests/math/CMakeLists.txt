@@ -10,6 +10,7 @@ add_executable(hz_math_tests
     test_ExpressionEdgeCases.cpp
     test_GridCell.cpp
     test_IdCounter.cpp
+    test_IntervalBands.cpp
     test_Units.cpp
     test_Quantity.cpp
     test_CharConv.cpp

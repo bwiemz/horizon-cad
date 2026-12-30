@@ -108,8 +108,8 @@ TEST(SamplesTest, TheBracketIsWhatItSaysItIs) {
     const double corner = (36.0 - pi * 9.0) * 30.0;  // 6 x 6 less a quarter disc
     const double volume = 736.0 * 30.0 - holes - corner;
     EXPECT_NEAR(volumeOf(*doc), volume, 0.01 * 736.0 * 30.0);
-    ASSERT_NE(doc->exactSolid(), nullptr) << doc->exactNote();
-    const auto exact = hz::model::MassPropertiesCalculator::compute(*doc->exactSolid());
+    ASSERT_NE(doc->solid(), nullptr) << doc->partNote();
+    const auto exact = hz::model::MassPropertiesCalculator::compute(*doc->solid());
     EXPECT_NEAR(exact.volume, volume, 1e-9 * volume) << "rounded corner and all";
 }
 

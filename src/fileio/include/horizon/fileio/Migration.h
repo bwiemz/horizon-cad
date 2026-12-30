@@ -61,8 +61,7 @@ constexpr doc::NameAge nameAgeOf(int version) {
 ///   it is the older. The build reads each when it gets to it, since only it can say what a
 ///   Boolean made of the face: one whose meaning it can tell is kept, by the name it has now; any
 ///   other is dropped and reported (doc::FormerNames says which).
-/// - Where the part was in facets when the file was written, and is not now (nothing in it leaves
-///   it in facets still, as an import with no exact form does), what they made look otherwise is
+/// - Where the part was in facets when the file was written, what they made look otherwise is
 ///   reported in `approximated`, which reads the part whole. A curved primitive, an extrusion with
 ///   arcs, a revolve, a sweep, a hole or a sheet drawn with fewer than 12 chords a turn: "<owner>:
 ///   drawn as a 6-sided prism before; round now", in words for what it is (a revolve "turned in <n>
@@ -86,18 +85,14 @@ constexpr doc::NameAge nameAgeOf(int version) {
 ///   The owner is the feature that keeps it (for a sketch's, the first feature made from the
 ///   sketch), "feature <k> (<its name>)", or "sketch '<name>'" for a sketch no feature is made
 ///   from. Why:
-///   - "a sheet's faces are named anew": a face or an edge of a sheet, which master named after
-///     lines it made anew in each build (Ruling 28);
+///   - "a sheet's faces are named anew": a face or an edge of a sheet, which was named after
+///     lines made anew in each build (Ruling 28);
 ///   - "named the old way": one whose name a feature named the old ways made, which the name
 ///     carries (its id, or an old primitive's shared source: `box/top`);
 ///   - "built from pieces before": a piece, a region, a chord or a seam of an extrusion or a
-///     revolve of a profile with holes or of several regions, which master built by Booleans
+///     revolve of a profile with holes or of several regions, which was made by Booleans
 ///     whose names the exact build has not (Ruling 23).
-///   Every other reference is left for the build to read: a feature whose master construction was
-///   one construction has that construction as its faceted copy, named as master named it (Rulings
-///   21 and 44: a partial turn's flat face is master's facets again), so a facet's or a chord's
-///   name means the facet or the chord it meant, and is not widened to its face or edge (Ruling
-///   40).
+///   Every other reference is left for the build to read (doc::FormerNames).
 ImportReport migrateToExact(doc::Document& doc, int fileVersion);
 
 }  // namespace hz::io

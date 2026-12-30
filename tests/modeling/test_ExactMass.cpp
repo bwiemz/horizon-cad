@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "../Solids.h"
 #include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
 #include "ExactMass.h"
@@ -36,13 +37,11 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
@@ -54,7 +53,6 @@ namespace topo = hz::topo;
 using hz::io::StepFormat;
 using hz::math::Vec2;
 using hz::math::Vec3;
-using hz::model::IdealMassProperties;
 using hz::model::MassProperties;
 using hz::model::MassPropertiesCalculator;
 
@@ -85,19 +83,6 @@ topo::Face* faceTagged(topo::Solid& solid, const std::string& tag) {
         if (f.alive && f.topoId.tag() == tag) return &f;
     }
     return nullptr;
-}
-
-/// The solid's volume and area as computeIdeal gives them agree with compute()'s, which is
-/// exact: no refinement, nothing extrapolated.
-void expectIdealIsTheSame(const topo::Solid& solid, const MassProperties& props) {
-    const IdealMassProperties ideal = MassPropertiesCalculator::computeIdeal(solid);
-    EXPECT_TRUE(ideal.properties.valid) << ideal.properties.problem;
-    EXPECT_DOUBLE_EQ(ideal.properties.volume, props.volume);
-    EXPECT_DOUBLE_EQ(ideal.properties.surfaceArea, props.surfaceArea);
-    EXPECT_TRUE(ideal.onIdealSurfaces);
-    EXPECT_TRUE(ideal.withinTolerance);
-    EXPECT_LE(ideal.estimatedError, 1e-9);
-    EXPECT_GT(ideal.refinement, 1) << "the mass dialog says what was estimated";
 }
 
 /// A straight pcurve from @p a to @p b that wiggles a millionth across its course 100,000 times:
@@ -157,7 +142,6 @@ TEST(ExactMass, ACylinderIsExact) {
             EXPECT_NEAR(props.inertia.at(i, j), expected, 1e-9 * across) << i << ", " << j;
         }
     }
-    expectIdealIsTheSame(*cyl, props);
 }
 
 TEST(ExactMass, APlateWithAHoleIsExact) {
@@ -170,7 +154,6 @@ TEST(ExactMass, APlateWithAHoleIsExact) {
                    2.0 * (40.0 * 40.0 - kPi * 25.0) + 4.0 * 40.0 * 10.0 + 2.0 * kPi * 5.0 * 10.0,
                    1e-9, "its area");
     EXPECT_NEAR((props.centerOfMass - Vec3{20, 20, 5}).length(), 0.0, 1e-9 * 30.0);
-    expectIdealIsTheSame(*plate, props);
 }
 
 // Its top is bounded by more edges than any face's boundary was once cut into to integrate it, and
@@ -191,7 +174,7 @@ TEST(ExactMass, APlateWithThousandsOfHolesIsExact) {
         }
     }
     std::string why;
-    const auto plate = hz::model::Extrude::exact(profile, hz::draft::SketchPlane(), Vec3(0, 0, 1),
+    const auto plate = hz::model::exact::extrude(profile, hz::draft::SketchPlane(), Vec3(0, 0, 1),
                                                  2.0, "plate", &why);
     ASSERT_NE(plate, nullptr) << why;
     const MassProperties props = MassPropertiesCalculator::compute(*plate);
@@ -228,7 +211,6 @@ TEST(ExactMass, ImportedSphereTorusAndFrustumAreExact) {
         ASSERT_TRUE(props.valid) << props.problem;
         expectRelative(props.volume, c.volume, 1e-9, "its volume");
         expectRelative(props.surfaceArea, c.area, 1e-9, "its area");
-        expectIdealIsTheSame(*solid, props);
     }
 }
 
@@ -347,7 +329,6 @@ TEST(ExactMass, ARationalSplineCylinderIsExact) {
     expectRelative(props.volume, 2.0 * kPi, 1e-9, "its volume");
     expectRelative(props.surfaceArea, 6.0 * kPi, 1e-9, "its area");
     EXPECT_NEAR((props.centerOfMass - Vec3{0, 0, 1}).length(), 0.0, 1e-9);
-    expectIdealIsTheSame(*cyl, props);
 }
 
 /// block(false) with its plane of number @p which (from 0) a B-spline surface over the control
@@ -403,12 +384,12 @@ TEST(ExactMass, ARationalPatchIsExactHoweverUnevenItsWeights) {
         const auto solid = readOne(
             blockWithASpline(5, {{{4, 0, 0}, {4, 0, 4}}, {{4, 4, 0}, {4, 4, 4}}}, {1.0, weight}));
         ASSERT_NE(solid, nullptr) << StepFormat::lastError();
-        const IdealMassProperties ideal = MassPropertiesCalculator::computeIdeal(*solid);
-        ASSERT_TRUE(ideal.properties.valid) << ideal.properties.problem;
-        EXPECT_TRUE(ideal.withinTolerance);
-        expectRelative(ideal.properties.volume, 64.0, 1e-10, "its volume");
-        expectRelative(ideal.properties.surfaceArea, 96.0, 1e-10, "its area");
-        EXPECT_NEAR((ideal.properties.centerOfMass - Vec3{2, 2, 2}).length(), 0.0, 1e-9);
+        const MassProperties found = MassPropertiesCalculator::compute(*solid);
+        ASSERT_TRUE(found.valid) << found.problem;
+        EXPECT_LE(found.estimatedError, 1e-10);
+        expectRelative(found.volume, 64.0, 1e-10, "its volume");
+        expectRelative(found.surfaceArea, 96.0, 1e-10, "its area");
+        EXPECT_NEAR((found.centerOfMass - Vec3{2, 2, 2}).length(), 0.0, 1e-9);
     }
 }
 
@@ -428,10 +409,10 @@ TEST(ExactMass, ADomesAreaIsWithinItsEstimateHoweverSteep) {
         }
         const auto solid = readOne(blockWithASpline(1, rows));
         ASSERT_NE(solid, nullptr) << StepFormat::lastError();
-        const IdealMassProperties ideal = MassPropertiesCalculator::computeIdeal(*solid);
-        ASSERT_TRUE(ideal.properties.valid) << ideal.properties.problem;
-        EXPECT_TRUE(ideal.withinTolerance);
-        expectRelative(ideal.properties.volume, 64.0 + 4.0 * h, 1e-10, "its volume");
+        const MassProperties found = MassPropertiesCalculator::compute(*solid);
+        ASSERT_TRUE(found.valid) << found.problem;
+        EXPECT_LE(found.estimatedError, 1e-10);
+        expectRelative(found.volume, 64.0 + 4.0 * h, 1e-10, "its volume");
         constexpr int kParts = 400;
         double dome = 0.0;
         for (int i = 0; i < 3 * kParts; ++i) {
@@ -445,7 +426,7 @@ TEST(ExactMass, ADomesAreaIsWithinItsEstimateHoweverSteep) {
             }
         }
         dome *= 16.0 / kParts / kParts;
-        expectRelative(ideal.properties.surfaceArea, 80.0 + dome, 1e-10, "its area");
+        expectRelative(found.surfaceArea, 80.0 + dome, 1e-10, "its area");
     }
 }
 
@@ -511,12 +492,6 @@ TEST(ExactMass, AFaceItCannotIntegrateGivesWhy) {
     EXPECT_EQ(props.volume, 0.0);
     EXPECT_NE(props.problem.find("cylinder/side"), std::string::npos) << props.problem;
     EXPECT_NE(props.problem.find("pcurve"), std::string::npos) << props.problem;
-
-    const IdealMassProperties ideal = MassPropertiesCalculator::computeIdeal(*cyl);
-    EXPECT_FALSE(ideal.properties.valid);
-    EXPECT_EQ(ideal.properties.problem, props.problem);
-    EXPECT_FALSE(ideal.onIdealSurfaces);
-    EXPECT_FALSE(ideal.withinTolerance);
 }
 
 // A face whose surface gives no finite point (a radius that is not a number) says so.
@@ -628,45 +603,32 @@ TEST(ExactMass, AFaceBeyondItsBudgetGivesWhy) {
     }
 }
 
-// A solid with some faces exact and others plain loops: the plain ones are summed by the polygon
-// formulas, as every face was before the exact kernel, and the whole is right.
-TEST(ExactMass, AMixedSolidSumsItsPlainFacesAsPolygons) {
+// A face with no exact surface is not measured another way: the solid's properties are not valid,
+// and say which face it is.
+TEST(ExactMass, AFaceWithNoExactSurfaceIsNotMeasured) {
     auto block = hz::model::exact::makeBlock({0, 0, 0}, {2, 3, 4});
     ASSERT_NE(block, nullptr);
     topo::Face* top = faceTagged(*block, "box/top");
     ASSERT_NE(top, nullptr);
     top->exactSurface = nullptr;
-    topo::HalfEdge* h = top->outerLoop->halfEdge;
-    do {
-        h->pcurve = nullptr;
-        h = h->next;
-    } while (h != top->outerLoop->halfEdge);
-
     const MassProperties props = MassPropertiesCalculator::compute(*block);
-    ASSERT_TRUE(props.valid) << props.problem;
-    EXPECT_NEAR(props.volume, 24.0, 24.0 * 1e-12);
-    EXPECT_NEAR(props.surfaceArea, 52.0, 52.0 * 1e-12);
-    EXPECT_NEAR((props.centerOfMass - Vec3{1, 1.5, 2}).length(), 0.0, 1e-12);
-    const IdealMassProperties ideal = MassPropertiesCalculator::computeIdeal(*block);
-    EXPECT_DOUBLE_EQ(ideal.properties.volume, props.volume);
-    EXPECT_FALSE(ideal.onIdealSurfaces) << "one face is measured as modelled";
+    EXPECT_FALSE(props.valid);
+    EXPECT_EQ(props.volume, 0.0);
+    EXPECT_EQ(props.problem, top->topoId.tag() + ": it has no exact surface");
 }
 
-// The kernel's box is wound facing in; written to STEP and read back, every one of its exact
-// faces faces in, consistently. Each face is signed by its own sense and the solid's sign is
-// normalised, as the polygon formulas normalise it: it measures as the box it bounds.
+// Each face is signed by its own sense and the solid's sign is normalised: a box whose every face
+// faces in measures as the box it bounds.
 TEST(ExactMass, ASolidWhoseFacesAllFaceInMeasuresAsWhatTheyBound) {
-    const auto box = hz::model::PrimitiveFactory::makeBox(10.0, 20.0, 30.0);
+    const auto box = hz::test::makeBox(10.0, 20.0, 30.0);
     ASSERT_NE(box, nullptr);
-    const auto read = readOne(StepFormat::toString({box.get()}));
-    ASSERT_NE(read, nullptr);
-    ASSERT_TRUE(topo::hasExactFaces(*read));
-    const MassProperties props = MassPropertiesCalculator::compute(*read);
+    const auto inward = hz::test::turnedInsideOut(*box);
+    ASSERT_TRUE(topo::validateExact(*inward, topo::exactTolerance(*inward)).empty());
+    const MassProperties props = MassPropertiesCalculator::compute(*inward);
     ASSERT_TRUE(props.valid) << props.problem;
     EXPECT_NEAR(props.volume, 6000.0, 6000.0 * 1e-12);
     EXPECT_NEAR(props.surfaceArea, 2.0 * (200.0 + 600.0 + 300.0), 2200.0 * 1e-12);
-    const MassProperties faceted = MassPropertiesCalculator::compute(*box);
-    EXPECT_NEAR((props.centerOfMass - faceted.centerOfMass).length(), 0.0, 1e-9);
+    EXPECT_NEAR((props.centerOfMass - Vec3(5.0, 10.0, 15.0)).length(), 0.0, 1e-9);
 }
 
 namespace {
@@ -731,7 +693,6 @@ TEST(ExactMass, AFaceBoundedByAFittedCurveIsExact) {
         expectRelative(props.volume, volume, 1e-9, "its volume");
         expectRelative(props.surfaceArea, area, 1e-9, "its area");
         EXPECT_NEAR((props.centerOfMass - centre).length(), 0.0, 1e-9 * centre.length());
-        expectIdealIsTheSame(*cap, props);
     }
 }
 
@@ -744,13 +705,11 @@ TEST(ExactMass, AnEdgeStandingOffItsSurfaceKeepsItsEstimateHonest) {
     double largest = 0.0;
     for (const auto& e : band->edges()) largest = std::max(largest, e.tolerance);
     ASSERT_GT(largest, 5e-4) << "its rims stand off its side";
-    const IdealMassProperties tight = MassPropertiesCalculator::computeIdeal(*band);
-    ASSERT_TRUE(tight.properties.valid) << tight.properties.problem;
+    const MassProperties tight = MassPropertiesCalculator::compute(*band);
+    ASSERT_TRUE(tight.valid) << tight.problem;
     EXPECT_GT(tight.estimatedError, 1e-5);
-    EXPECT_FALSE(tight.withinTolerance);
-    EXPECT_GT(tight.refinement, 1) << "the mass dialog says what was estimated";
-    const IdealMassProperties loose = MassPropertiesCalculator::computeIdeal(*band, nullptr, 1e-1);
-    EXPECT_TRUE(loose.withinTolerance) << loose.estimatedError;
+    const MassProperties loose = MassPropertiesCalculator::compute(*band, nullptr, 1e-1);
+    EXPECT_LE(loose.estimatedError, 1e-1);
 }
 
 // A thin-walled analytic part, a coin a thousandth as thick as it is wide on a tilted axis, is
@@ -760,11 +719,10 @@ TEST(ExactMass, AThinWalledPartIsWithinTheDefaultTolerance) {
     const auto coin =
         hz::model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {1, 1, 0}), 10.0, 0.01);
     ASSERT_NE(coin, nullptr);
-    const IdealMassProperties ideal = MassPropertiesCalculator::computeIdeal(*coin);
-    ASSERT_TRUE(ideal.properties.valid) << ideal.properties.problem;
-    expectRelative(ideal.properties.volume, kPi * 100.0 * 0.01, 1e-9, "its volume");
-    EXPECT_TRUE(ideal.withinTolerance) << ideal.estimatedError;
-    EXPECT_LE(ideal.estimatedError, 1e-10);
+    const MassProperties found = MassPropertiesCalculator::compute(*coin);
+    ASSERT_TRUE(found.valid) << found.problem;
+    expectRelative(found.volume, kPi * 100.0 * 0.01, 1e-9, "its volume");
+    EXPECT_LE(found.estimatedError, 1e-10);
 }
 
 namespace {
@@ -848,7 +806,6 @@ TEST(ExactMass, AnObliqueCutIsExactOnACylinderOfAnySize) {
                        "its area");
         const Vec3 centre = Vec3{1.0 / 16.0, 0.0, 1.0 + 1.0 / 64.0} * r;
         EXPECT_NEAR((props.centerOfMass - centre).length(), 0.0, 1e-9 * centre.length());
-        expectIdealIsTheSame(*cut, props);
     }
 }
 
@@ -880,18 +837,15 @@ TEST(ExactMass, ATighterTargetNeverMakesAValidResultInvalid) {
     const MassProperties props = MassPropertiesCalculator::compute(*coin);
     ASSERT_TRUE(props.valid) << props.problem;
     expectRelative(props.volume, kPi * 100.0 * 1e-4, 1e-9, "its volume");
-    const IdealMassProperties ideal = MassPropertiesCalculator::computeIdeal(*coin);
-    ASSERT_TRUE(ideal.properties.valid) << ideal.properties.problem;
-    EXPECT_EQ(ideal.withinTolerance, ideal.estimatedError <= 1e-10) << ideal.estimatedError;
+    EXPECT_EQ(props.note.empty(), props.estimatedError <= 1e-10) << props.estimatedError;
 
     const auto thicker =
         hz::model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {1, 1, 0}), 10.0, 1e-2);
     ASSERT_NE(thicker, nullptr);
-    const IdealMassProperties fine =
-        MassPropertiesCalculator::computeIdeal(*thicker, nullptr, 1e-12);
-    ASSERT_TRUE(fine.properties.valid) << fine.properties.problem;
-    expectRelative(fine.properties.volume, kPi * 100.0 * 1e-2, 1e-9, "the thicker coin");
-    EXPECT_EQ(fine.withinTolerance, fine.estimatedError <= 1e-12) << fine.estimatedError;
+    const MassProperties fine = MassPropertiesCalculator::compute(*thicker, nullptr, 1e-12);
+    ASSERT_TRUE(fine.valid) << fine.problem;
+    expectRelative(fine.volume, kPi * 100.0 * 1e-2, 1e-9, "the thicker coin");
+    EXPECT_EQ(fine.note.empty(), fine.estimatedError <= 1e-12) << fine.estimatedError;
 }
 
 // A part so large that its second moments pass the largest double is not reported valid with
@@ -938,9 +892,6 @@ TEST(ExactMass, WhatASurfaceThrowsIsCaught) {
         EXPECT_NO_THROW(props = MassPropertiesCalculator::compute(*block));
         EXPECT_FALSE(props.valid);
         EXPECT_FALSE(props.problem.empty());
-        IdealMassProperties ideal;
-        EXPECT_NO_THROW(ideal = MassPropertiesCalculator::computeIdeal(*block));
-        EXPECT_FALSE(ideal.properties.valid);
     }
 }
 
@@ -950,16 +901,16 @@ TEST(ExactMass, AStoppedRequestIsNotValid) {
         hz::model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 5.0, 10.0);
     ASSERT_NE(cyl, nullptr);
     const std::atomic<bool> cancelled{true};
-    const IdealMassProperties ideal =
-        MassPropertiesCalculator::computeIdeal(*cyl, nullptr, 1e-10, &cancelled);
-    EXPECT_FALSE(ideal.properties.valid);
+    const MassProperties found =
+        MassPropertiesCalculator::compute(*cyl, nullptr, 1e-10, &cancelled);
+    EXPECT_FALSE(found.valid);
 }
 
 // Each shell's volume, signed by which way its faces face (compute() normalises the sign away): a
 // block with a ball's void is +64 and -4/3 pi, each integrated on its exact faces; the same block
-// mirrored, its faces turned with its loops, measures the same; the kernel's box, wound facing in
-// and measured by its polygons, is negative; a cancelled request is empty, and says so. Coarse or
-// not, each volume is within its estimated error of the shell's.
+// mirrored, its faces turned with its loops, measures the same; a box turned inside out is
+// negative; a cancelled request is empty, and says so. Coarse or not, each volume is within its
+// estimated error of the shell's.
 TEST(ExactMass, ShellVolumesAreSignedByWhichWayTheirFacesFace) {
     const auto block = readOne(hz::step_text::blockWithABall());
     ASSERT_NE(block, nullptr);
@@ -978,9 +929,9 @@ TEST(ExactMass, ShellVolumesAreSignedByWhichWayTheirFacesFace) {
         }
     }
 
-    const auto box = hz::model::PrimitiveFactory::makeBox(10.0, 20.0, 30.0);
+    const auto inward = hz::test::turnedInsideOut(*hz::test::makeBox(10.0, 20.0, 30.0));
     std::string problem;
-    const auto volumes = MassPropertiesCalculator::shellVolumes(*box, true, &problem);
+    const auto volumes = MassPropertiesCalculator::shellVolumes(*inward, true, &problem);
     ASSERT_EQ(volumes.size(), 1u) << problem;
     EXPECT_NEAR(volumes[0].volume, -6000.0, 6000.0 * 1e-12);
 
@@ -1053,12 +1004,12 @@ std::unique_ptr<topo::Solid> blockWithADenseTop(int spans) {
 TEST(ExactMass, ADenseSplineFaceSettles) {
     const auto dense = blockWithADenseTop(150);
     ASSERT_NE(dense, nullptr);
-    const IdealMassProperties ideal = MassPropertiesCalculator::computeIdeal(*dense);
-    ASSERT_TRUE(ideal.properties.valid) << ideal.properties.problem;
-    EXPECT_EQ(ideal.properties.problem.find("did not settle"), std::string::npos);
-    expectRelative(ideal.properties.volume, 24.0, 1e-12, "its volume");
-    expectRelative(ideal.properties.surfaceArea, 52.0, 1e-12, "its area");
-    EXPECT_TRUE(ideal.withinTolerance) << ideal.estimatedError;
+    const MassProperties found = MassPropertiesCalculator::compute(*dense);
+    ASSERT_TRUE(found.valid) << found.problem;
+    EXPECT_EQ(found.problem.find("did not settle"), std::string::npos);
+    expectRelative(found.volume, 24.0, 1e-12, "its volume");
+    expectRelative(found.surfaceArea, 52.0, 1e-12, "its area");
+    EXPECT_LE(found.estimatedError, 1e-10);
 }
 
 // The same block, drilled at a slant: the hole's rim crosses the dense face's knots both ways. What
@@ -1078,7 +1029,7 @@ TEST(ExactMass, ADenseFacesSpansAreTakenOnce) {
     ASSERT_TRUE(measured.properties.valid) << measured.properties.problem;
     const double through = 4.0 * (to - from).length() / 6.0;  // along the slant
     expectRelative(measured.properties.volume, 24.0 - kPi * 0.49 * through, 1e-12, "its volume");
-    EXPECT_LT(measured.estimatedError, 1e-11);
+    EXPECT_LT(measured.properties.estimatedError, 1e-11);
     EXPECT_LT(measured.evaluations, 1'200'000u);
 }
 
@@ -1087,31 +1038,29 @@ TEST(ExactMass, ADenseFacesSpansAreTakenOnce) {
 // a coin a hundred-thousandth as thick as it is wide, at the default tolerance, and one a hundred
 // times thicker at a hundredth of it. Where the request is reached, nothing is said.
 TEST(ExactMass, AThinPartSaysWhereItsEstimateStops) {
-    const auto says = [](const IdealMassProperties& ideal) {
+    const auto says = [](const MassProperties& found) {
         const std::string head = "its error estimate stops at ";
-        ASSERT_EQ(ideal.note.rfind(head, 0), 0u) << ideal.note;
-        const double stops = std::stod(ideal.note.substr(head.size()));
-        EXPECT_NEAR(stops, ideal.estimatedError, 1e-3 * ideal.estimatedError) << ideal.note;
+        ASSERT_EQ(found.note.rfind(head, 0), 0u) << found.note;
+        const double stops = std::stod(found.note.substr(head.size()));
+        EXPECT_NEAR(stops, found.estimatedError, 1e-3 * found.estimatedError) << found.note;
     };
     const auto coin =
         hz::model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {1, 1, 0}), 10.0, 1e-4);
     ASSERT_NE(coin, nullptr);
-    const IdealMassProperties thin = MassPropertiesCalculator::computeIdeal(*coin);
-    ASSERT_TRUE(thin.properties.valid) << thin.properties.problem;
-    expectRelative(thin.properties.volume, kPi * 100.0 * 1e-4, 1e-9, "its volume");
-    EXPECT_FALSE(thin.withinTolerance);
+    const MassProperties thin = MassPropertiesCalculator::compute(*coin);
+    ASSERT_TRUE(thin.valid) << thin.problem;
+    expectRelative(thin.volume, kPi * 100.0 * 1e-4, 1e-9, "its volume");
     EXPECT_GT(thin.estimatedError, 1e-10);
     says(thin);
 
     const auto thicker =
         hz::model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {1, 1, 0}), 10.0, 1e-2);
     ASSERT_NE(thicker, nullptr);
-    const IdealMassProperties within = MassPropertiesCalculator::computeIdeal(*thicker);
-    EXPECT_TRUE(within.withinTolerance) << within.estimatedError;
+    const MassProperties within = MassPropertiesCalculator::compute(*thicker);
+    EXPECT_LE(within.estimatedError, 1e-10);
     EXPECT_EQ(within.note, "");
-    const IdealMassProperties finer =
-        MassPropertiesCalculator::computeIdeal(*thicker, nullptr, 1e-12);
-    EXPECT_FALSE(finer.withinTolerance) << finer.estimatedError;
+    const MassProperties finer = MassPropertiesCalculator::compute(*thicker, nullptr, 1e-12);
+    EXPECT_GT(finer.estimatedError, 1e-12);
     says(finer);
 }
 
@@ -1128,11 +1077,10 @@ TEST(ExactMass, AThinTaperedDiscsEstimateIsHonest) {
                 const auto disc = hz::model::exact::makeCone(
                     geo::Frame::fromAxis({0, 0, 0}, axis, aside), 1.0, top, high);
                 ASSERT_NE(disc, nullptr);
-                const auto found = hz::model::detail::measureExact(*disc, nullptr, nullptr);
-                ASSERT_TRUE(found.properties.valid) << found.properties.problem;
+                const MassProperties found = MassPropertiesCalculator::compute(*disc);
+                ASSERT_TRUE(found.valid) << found.problem;
                 const double volume = kPi / 3.0 * high * (1.0 + top + top * top);
-                expectRelative(found.properties.volume, volume, 1e-14 + found.estimatedError,
-                               "volume");
+                expectRelative(found.volume, volume, 1e-14 + found.estimatedError, "volume");
                 EXPECT_LT(found.estimatedError, 1e-7);
             }
         }
@@ -1161,9 +1109,9 @@ TEST(ExactMass, AFacesBudgetIsCappedHoweverDenseItIs) {
 // closest together where it turns, and never takes a point near the pole for one across it.
 TEST(ExactMass, AnEdgeThatWhipsPastAPole) {
     const auto volumeOf = [](const topo::Solid& solid) {
-        const auto found = MassPropertiesCalculator::computeIdeal(solid);
-        EXPECT_TRUE(found.properties.valid) << found.properties.problem;
-        return found.properties.volume;
+        const auto found = MassPropertiesCalculator::compute(solid);
+        EXPECT_TRUE(found.valid) << found.problem;
+        return found.volume;
     };
     const auto at = [](const Vec3& origin, const Vec3& axis) {
         return geo::Frame::fromAxis(origin, axis);
@@ -1199,8 +1147,8 @@ TEST(ExactMass, AnEdgeThatIsOutOfStepWithItsCourse) {
             hz::model::exact::combine(*cone, *knife, hz::model::BooleanType::Subtract);
         ASSERT_EQ(half.bodies.size(), 1U) << half.reason;
         topo::Solid& solid = *half.bodies[0];
-        const auto before = MassPropertiesCalculator::computeIdeal(solid);
-        ASSERT_TRUE(before.properties.valid) << before.properties.problem;
+        const auto before = MassPropertiesCalculator::compute(solid);
+        ASSERT_TRUE(before.valid) << before.problem;
         int fitted = 0;
         for (auto& e : solid.edges()) {
             for (auto* h : {e.halfEdge, e.halfEdge->twin}) {
@@ -1218,10 +1166,9 @@ TEST(ExactMass, AnEdgeThatIsOutOfStepWithItsCourse) {
             }
         }
         EXPECT_GT(fitted, 0);
-        const auto after = MassPropertiesCalculator::computeIdeal(solid);
-        ASSERT_TRUE(after.properties.valid) << after.properties.problem;
-        EXPECT_NEAR(after.properties.volume, before.properties.volume,
-                    1e-9 * before.properties.volume);
+        const auto after = MassPropertiesCalculator::compute(solid);
+        ASSERT_TRUE(after.valid) << after.problem;
+        EXPECT_NEAR(after.volume, before.volume, 1e-9 * before.volume);
     }
 }
 
@@ -1238,11 +1185,10 @@ double overATurn(const F& f) {
 }
 
 /// What @p result measures to, all its bodies together.
-hz::model::detail::ExactMeasure measured(const hz::model::exact::BooleanResult& result) {
+MassProperties measured(const hz::model::exact::BooleanResult& result) {
     EXPECT_EQ(result.outcome, hz::model::exact::BooleanOutcome::Made) << result.reason;
     if (result.bodies.empty()) return {};
-    return hz::model::detail::measureExact(*hz::model::exact::gather(result.bodies), nullptr,
-                                           nullptr);
+    return MassPropertiesCalculator::compute(*hz::model::exact::gather(result.bodies));
 }
 
 }  // namespace
@@ -1269,8 +1215,8 @@ TEST(ExactMass, UnequalRodsToNineDigits) {
         18.0 * overATurn([&](double s) {
             return square(std::cos(s)) / std::sqrt(1.0 - 0.36 * square(std::sin(s)));
         });
-    EXPECT_NEAR(common.properties.volume, volume, 1e-9);
-    EXPECT_NEAR(common.properties.surfaceArea, area, 1e-9);
+    EXPECT_NEAR(common.volume, volume, 1e-9);
+    EXPECT_NEAR(common.surfaceArea, area, 1e-9);
     EXPECT_LT(common.estimatedError, 1e-12);
 }
 
@@ -1291,8 +1237,8 @@ TEST(ExactMass, RodsThatAllButTouch) {
         const auto two = hz::boolean_cases::rod({0, 0, -15}, {0, 0, 15}, 5.0 + c.wider, {0, 1, 0});
         const auto common =
             measured(hz::model::exact::combine(*one, *two, hz::model::BooleanType::Intersect));
-        EXPECT_NEAR(common.properties.volume, c.volume, 1e-9);
-        EXPECT_NEAR(common.properties.volume, c.volume, (common.estimatedError + 1e-15) * c.volume);
+        EXPECT_NEAR(common.volume, c.volume, 1e-9);
+        EXPECT_NEAR(common.volume, c.volume, (common.estimatedError + 1e-15) * c.volume);
         EXPECT_LT(common.estimatedError, 1e-11);
     }
 }
@@ -1311,10 +1257,10 @@ TEST(ExactMass, VivianiToNineDigits) {
             measured(hz::model::exact::combine(*ball, *bore, hz::model::BooleanType::Subtract));
         const double removed = 2000.0 / 3.0 * (kPi - 4.0 / 3.0);
         ASSERT_NEAR(removed, 1205.506213504307, 1e-11);
-        EXPECT_NEAR(common.properties.volume, removed, 1e-9);
-        EXPECT_NEAR(left.properties.volume, 4000.0 / 3.0 * kPi - removed, 1e-9);
-        EXPECT_NEAR(common.properties.surfaceArea, 200.0 * kPi, 1e-9);
-        EXPECT_NEAR(left.properties.surfaceArea, 200.0 * kPi + 800.0, 1e-9);
+        EXPECT_NEAR(common.volume, removed, 1e-9);
+        EXPECT_NEAR(left.volume, 4000.0 / 3.0 * kPi - removed, 1e-9);
+        EXPECT_NEAR(common.surfaceArea, 200.0 * kPi, 1e-9);
+        EXPECT_NEAR(left.surfaceArea, 200.0 * kPi + 800.0, 1e-9);
         EXPECT_LT(common.estimatedError, 1e-11);
         EXPECT_LT(left.estimatedError, 1e-11);
     }
@@ -1337,21 +1283,18 @@ TEST(ExactMass, ARingsFlatSideAgainstARod) {
             measured(hz::model::exact::combine(*rod, *ring, hz::model::BooleanType::Intersect));
         const auto less =
             measured(hz::model::exact::combine(*rod, *ring, hz::model::BooleanType::Subtract));
-        ASSERT_TRUE(common.properties.valid) << common.properties.problem;
-        ASSERT_TRUE(less.properties.valid) << less.properties.problem;
+        ASSERT_TRUE(common.valid) << common.problem;
+        ASSERT_TRUE(less.valid) << less.problem;
         const double whole = 48.0 * kPi;
-        const double within = common.estimatedError * common.properties.volume +
-                              less.estimatedError * less.properties.volume + 1e-14 * whole;
-        EXPECT_NEAR(common.properties.volume + less.properties.volume, whole, within);
+        const double within = common.estimatedError * common.volume +
+                              less.estimatedError * less.volume + 1e-14 * whole;
+        EXPECT_NEAR(common.volume + less.volume, whole, within);
         EXPECT_LT(within, 1e-8);
     }
 }
 
 // What a cut leaves and what it takes come to the whole, within what the three say they are off.
 TEST(ExactMass, ItsEstimateIsHonest) {
-    const auto measure = [](const topo::Solid& solid) {
-        return hz::model::detail::measureExact(solid, nullptr, nullptr);
-    };
     int made = 0;
     double most = 0.0;
     const auto check = [&](unsigned seed) {
@@ -1366,16 +1309,14 @@ TEST(ExactMass, ItsEstimateIsHonest) {
             hz::model::exact::combine(*whole, *tool, hz::model::BooleanType::Intersect);
         if (less.bodies.empty() || common.bodies.empty()) return;
         ++made;
-        const auto a = measure(*whole);
+        const auto a = MassPropertiesCalculator::compute(*whole);
         const auto b = measured(less);
         const auto c = measured(common);
-        ASSERT_TRUE(a.properties.valid && b.properties.valid && c.properties.valid)
-            << b.properties.problem << c.properties.problem;
-        const double within = a.estimatedError * a.properties.volume +
-                              b.estimatedError * b.properties.volume +
-                              c.estimatedError * c.properties.volume;
-        EXPECT_NEAR(b.properties.volume + c.properties.volume, a.properties.volume, within);
-        most = std::max(most, within / a.properties.volume);
+        ASSERT_TRUE(a.valid && b.valid && c.valid) << b.problem << c.problem;
+        const double within =
+            a.estimatedError * a.volume + b.estimatedError * b.volume + c.estimatedError * c.volume;
+        EXPECT_NEAR(b.volume + c.volume, a.volume, within);
+        most = std::max(most, within / a.volume);
     };
     for (unsigned seed = 0; seed < 400; ++seed) check(seed);
     // A point of a fit whose nearest on a face was taken a rounding short of it put the course
@@ -1403,20 +1344,19 @@ TEST(ExactMass, FarFromTheOriginItMeasuresTheSame) {
         ASSERT_FALSE(made.bodies.empty()) << made.reason;
         const auto away = hz::boolean_cases::randomDirection(rng) * 1e6;
         for (const topo::Solid* solid : {one.get(), made.bodies.front().get()}) {
-            const auto near = hz::model::detail::measureExact(*solid, nullptr, nullptr);
-            ASSERT_TRUE(near.properties.valid) << near.properties.problem;
+            const auto near = MassPropertiesCalculator::compute(*solid);
+            ASSERT_TRUE(near.valid) << near.problem;
             const auto moved =
                 hz::model::Pattern::transformed(*solid, hz::math::Mat4::translation(away));
             ASSERT_NE(moved, nullptr);
-            const auto far = hz::model::detail::measureExact(*moved, nullptr, nullptr);
-            ASSERT_TRUE(far.properties.valid) << far.properties.problem;
+            const auto far = MassPropertiesCalculator::compute(*moved);
+            ASSERT_TRUE(far.valid) << far.problem;
             EXPECT_EQ(far.note, "");
             // The points themselves have moved by their rounding there.
             const double within = 1e-9 + near.estimatedError + far.estimatedError;
-            expectRelative(far.properties.volume, near.properties.volume, within, "volume");
-            expectRelative(far.properties.surfaceArea, near.properties.surfaceArea, within, "area");
-            EXPECT_LT((far.properties.centerOfMass - near.properties.centerOfMass - away).length(),
-                      1e-8);
+            expectRelative(far.volume, near.volume, within, "volume");
+            expectRelative(far.surfaceArea, near.surfaceArea, within, "area");
+            EXPECT_LT((far.centerOfMass - near.centerOfMass - away).length(), 1e-8);
             EXPECT_LT(far.estimatedError, 1e-8);
             for (const topo::Edge& edge : solid->edges()) {
                 fitted += edge.exactCurve->kind() == geo::CurveKind::Intersection ? 1 : 0;
@@ -1455,15 +1395,16 @@ TEST(ExactMass, FlatFacesWithStraightSidesTakeThreePointsASide) {
             {*slotted.bodies.front(), 24.0, 62.0 - 6.0 + 14.0,
              Vec3((30.0 * 2.5 - 6.0 * 2.0) / 24.0, (30.0 * 1.5 - 6.0 * 1.25) / 24.0, 1.0), 48}};
         for (const auto& c : cases) {
-            const auto measured = hz::model::detail::measureExact(c.solid, nullptr, nullptr);
-            ASSERT_TRUE(measured.properties.valid) << measured.properties.problem;
-            expectRelative(measured.properties.volume, c.volume, 1e-13, "volume");
-            expectRelative(measured.properties.surfaceArea, c.area, 1e-13, "area");
+            const auto [measured, evaluations] =
+                hz::model::detail::measureExact(c.solid, nullptr, nullptr);
+            ASSERT_TRUE(measured.valid) << measured.problem;
+            expectRelative(measured.volume, c.volume, 1e-13, "volume");
+            expectRelative(measured.surfaceArea, c.area, 1e-13, "area");
             const Vec3 centre =
                 base.origin + base.x * c.centre.x + base.y * c.centre.y + base.z * c.centre.z;
-            EXPECT_LT((measured.properties.centerOfMass - centre).length(), 1e-13 * 20.0);
+            EXPECT_LT((measured.centerOfMass - centre).length(), 1e-13 * 20.0);
             EXPECT_LT(measured.estimatedError, 1e-12);
-            EXPECT_LE(measured.evaluations, 12 * c.sides);
+            EXPECT_LE(evaluations, 12 * c.sides);
         }
     }
 }
@@ -1483,19 +1424,20 @@ TEST(ExactMass, StopsAtItsCeiling) {
     const topo::Solid& solid = *made.bodies.front();
     const auto free = measure(solid, 1e-10, hz::model::detail::kMostSolidEvaluations);
     ASSERT_TRUE(free.properties.valid) << free.properties.problem;
-    EXPECT_EQ(free.note, "");
+    EXPECT_EQ(free.properties.note, "");
     ASSERT_GT(free.evaluations, 3000U);
 
     const std::size_t third = free.evaluations / 3;
     const auto stopped = measure(solid, 1e-10, third);
     ASSERT_TRUE(stopped.properties.valid) << stopped.properties.problem;
     EXPECT_LT(stopped.evaluations, 2 * third);
-    EXPECT_GT(stopped.estimatedError, 1e-6);
+    EXPECT_GT(stopped.properties.estimatedError, 1e-6);
     EXPECT_NEAR(stopped.properties.volume, free.properties.volume,
-                stopped.estimatedError * stopped.properties.volume);
-    EXPECT_NE(stopped.note.find("its error estimate stops at"), std::string::npos) << stopped.note;
-    EXPECT_NE(stopped.note.find("as far as " + std::to_string(third)), std::string::npos)
-        << stopped.note;
+                stopped.properties.estimatedError * stopped.properties.volume);
+    EXPECT_NE(stopped.properties.note.find("its error estimate stops at"), std::string::npos)
+        << stopped.properties.note;
+    EXPECT_NE(stopped.properties.note.find("as far as " + std::to_string(third)), std::string::npos)
+        << stopped.properties.note;
 
     // With too little for one look at each face it is not measured.
     const auto barely = measure(solid, 1e-10, 100);
@@ -1508,7 +1450,7 @@ TEST(ExactMass, StopsAtItsCeiling) {
     const auto finer = measure(solid, 1e-15, free.evaluations + 100);
     ASSERT_TRUE(finer.properties.valid) << finer.properties.problem;
     EXPECT_EQ(finer.properties.volume, free.properties.volume);
-    EXPECT_NE(finer.note.find("as far as"), std::string::npos) << finer.note;
+    EXPECT_NE(finer.properties.note.find("as far as"), std::string::npos) << finer.properties.note;
 }
 
 // ---- Several solids at once
@@ -1548,6 +1490,40 @@ TEST(ExactMass, WhatACutTakesIsWhatThePartHasLess) {
         EXPECT_NEAR(over.volume, 27 * std::numbers::pi, 1e-5);
         EXPECT_GT(std::abs(over.volume), over.error);
     }
+}
+
+// Loop by loop, what cancels: the holes in a face whose rim is cut, the rim of one a hole is made
+// or filled in, and a hole that is widened, whose face has another where it was.
+TEST(ExactMass, AFacesLoopsCountEachByItself) {
+    using namespace hz::boolean_cases;
+    using hz::model::BooleanType;
+    using hz::model::detail::sumOfVolumes;
+    const auto only = [](hz::model::exact::BooleanResult made) {
+        EXPECT_EQ(made.bodies.size(), 1U) << made.reason;
+        return made.bodies.empty() ? nullptr : std::move(made.bodies.front());
+    };
+    SolidPtr plate = renamed(block({0, 0, 0}, {20, 20, 4}), "plate");
+    for (int i = 0; i < 9; ++i) {
+        const Vec3 at(5.0 + 5.0 * (i % 3), 5.0 + 5.0 * (i / 3), -1.0);
+        const SolidPtr drill = renamed(pin(at, 1.0, 6.0), "drill" + std::to_string(i));
+        plate = only(hz::model::exact::combine(*plate, *drill, BooleanType::Subtract));
+        ASSERT_NE(plate, nullptr);
+    }
+    const auto less = [&](SolidPtr tool, BooleanType type) {
+        const SolidPtr with = renamed(std::move(tool), "tool");
+        const SolidPtr made = only(hz::model::exact::combine(*plate, *with, type));
+        if (made == nullptr) return 0.0;
+        const auto sum = sumOfVolumes({{plate.get(), 1.0}, {made.get(), -1.0}});
+        EXPECT_EQ(sum.problem, "");
+        EXPECT_LT(sum.error, 1e-5);
+        return sum.volume;
+    };
+    const double pi = std::numbers::pi;
+    EXPECT_NEAR(less(pin({0, 0, -1}, 2.0, 6.0), BooleanType::Subtract), 4 * pi, 1e-8) << "the rim";
+    EXPECT_NEAR(less(pin({7.5, 7.5, 2}, 0.5, 6.0), BooleanType::Subtract), 0.5 * pi, 1e-8);
+    EXPECT_NEAR(less(pin({10, 10, -1}, 1.5, 6.0), BooleanType::Subtract), 5 * pi, 1e-8) << "wider";
+    EXPECT_NEAR(less(pin({10, 10, 0}, 1.0, 4.0), BooleanType::Union), -4 * pi, 1e-8) << "filled";
+    EXPECT_NEAR(less(pin({10, 10, 0}, 1.5, 4.0), BooleanType::Union), -4 * pi, 1e-8) << "over it";
 }
 
 // Far from the origin too: what is said to be off is no less than what is.

@@ -44,9 +44,9 @@ public:
     //    allocated. Adding or removing through them breaks the pools'
     //    pointer stability; use the allocators. ---------------------------
 
-    std::deque<Vertex>& vertices() { return m_vertices; }
-    std::deque<Edge>& edges() { return m_edges; }
-    std::deque<Face>& faces() { return m_faces; }
+    std::deque<Vertex>& vertices() { return changed().m_vertices; }
+    std::deque<Edge>& edges() { return changed().m_edges; }
+    std::deque<Face>& faces() { return changed().m_faces; }
 
     size_t vertexCount() const;
     size_t edgeCount() const;
@@ -77,7 +77,23 @@ public:
     /// Human-readable report of all validation issues found.
     std::string validationReport() const;
 
+    // -- What is known of its geometry -----------------------------------------
+
+    /// The resolution (math::ModelTolerance::linear) by which topo::validateExact found nothing
+    /// wrong with the solid, as whoever checked it noted; 0 where nobody has since it was last
+    /// open to change. The allocators and the mutable views forget it. A pointer to one of its
+    /// entities that was kept does not: whoever changes the solid through one notes 0.
+    double soundTo() const { return m_soundTo; }
+    void noteSound(double resolution) { m_soundTo = resolution; }
+
 private:
+    /// This, of which nothing is known any more. (Written only where something was: a solid read
+    /// by several threads at once through its mutable views has nothing noted.)
+    Solid& changed() {
+        if (m_soundTo != 0.0) m_soundTo = 0.0;
+        return *this;
+    }
+
     /// V − E + F − R.
     int eulerCharacteristicLessRings() const;
 
@@ -88,6 +104,7 @@ private:
     std::deque<Face> m_faces;
     std::deque<Shell> m_shells;
     uint32_t m_nextId = 1;
+    double m_soundTo = 0.0;
 };
 
 }  // namespace hz::topo

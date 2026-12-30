@@ -16,18 +16,15 @@
 #include <utility>
 #include <vector>
 
+#include "../InFacets.h"
 #include "BenchTimes.h"
 #include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
 #include "ExactShapes.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/FacetResolution.h"
-#include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/FlatFaces.h"
-#include "horizon/modeling/Naming.h"
 #include "horizon/topology/Solid.h"
 
 using namespace hz::boolean_cases;
@@ -131,12 +128,9 @@ TEST(ExactBooleanBench, DISABLED_APlateLessAHundredPins) {
 
 TEST(ExactBooleanBench, DISABLED_ACutInFourThousandFlatFaces) {
     // As an import that could not be read exactly is (stage 7, Task 13).
-    hz::model::FacetResolution fine;
-    fine.segmentsPerTurn = 90;
-    const auto facets = hz::model::facetExact(*renamed(exact::makeSphere({}, 20.0), "ball"), fine);
-    ASSERT_NE(facets.solid, nullptr) << facets.error;
-    hz::model::nameEdgesLogically(*facets.solid);
-    const SolidPtr ball = exact::flatFaced(*facets.solid);
+    const auto facets = hz::test::inFacets(*renamed(exact::makeSphere({}, 20.0), "ball"), 90);
+    ASSERT_NE(facets, nullptr);
+    const SolidPtr ball = exact::flatFaced(*facets);
     ASSERT_NE(ball, nullptr);
     ASSERT_GE(ball->faces().size(), 4000U);
     const SolidPtr drill = renamed(pin(Vec3(3, 2, -30), 4.0, 60.0), "drill");

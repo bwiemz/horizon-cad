@@ -3,7 +3,7 @@
 #include <cmath>
 #include <vector>
 
-#include "horizon/modeling/PrimitiveFactory.h"
+#include "../Solids.h"
 #include "horizon/simulation/LinearStaticSolver.h"
 #include "horizon/simulation/Material.h"
 #include "horizon/simulation/SolidMesher.h"
@@ -11,7 +11,6 @@
 #include "horizon/topology/Solid.h"
 
 using hz::math::Vec3;
-using hz::model::PrimitiveFactory;
 using hz::sim::Aabb;
 using hz::sim::LinearStaticSolver;
 using hz::sim::meshSolidBoundingBox;
@@ -23,7 +22,7 @@ using hz::sim::TetMesh;
 
 // The AABB of a box primitive spans [0,w] x [0,h] x [0,d].
 TEST(SolidMesherTest, BoxAabb) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     const Aabb bb = solidAabb(*box);
     ASSERT_TRUE(bb.valid);
     EXPECT_NEAR(bb.min.x, 0.0, 1e-9);
@@ -37,7 +36,7 @@ TEST(SolidMesherTest, BoxAabb) {
 // Meshing a box solid yields a mesh covering its bounding box, and face-node
 // selection picks the expected grid counts.
 TEST(SolidMesherTest, MeshBoxAndSelectFaces) {
-    auto box = PrimitiveFactory::makeBox(4.0, 2.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 2.0, 2.0);
     const int nx = 4, ny = 2, nz = 2;
     TetMesh mesh = meshSolidBoundingBox(*box, nx, ny, nz);
 
@@ -55,7 +54,7 @@ TEST(SolidMesherTest, MeshBoxAndSelectFaces) {
 // recover the analytical bar-in-tension elongation delta = FL/(A E).
 TEST(SolidMesherTest, ModelToFeaBarInTension) {
     const double L = 10.0, a = 1.0, A = a * a;
-    auto box = PrimitiveFactory::makeBox(L, a, a);
+    auto box = hz::test::makeBox(L, a, a);
     TetMesh mesh = meshSolidBoundingBox(*box, 8, 2, 2);
     ASSERT_FALSE(mesh.nodes.empty());
 

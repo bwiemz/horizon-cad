@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "../InFacets.h"
 #include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
 #include "exactboolean/Flush.h"
@@ -27,13 +28,9 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
-#include "horizon/modeling/ChamferOp.h"
+#include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/FacetResolution.h"
-#include "horizon/modeling/Faceting.h"
-#include "horizon/modeling/FilletOp.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
@@ -967,42 +964,35 @@ TEST(ExactBooleanNaming, ACopyKeepsEveryNameOfAFace) {
                                          "a/top=b/top"};
     EXPECT_EQ(otherNames(bar), names);
 
-    // Moved, and patterned: an instance's faces answer to its own.
+    // Moved.
     std::string problem;
     const auto moved =
         hz::model::Pattern::transformed(bar, hz::math::Mat4::translation({5, 6, 7}), &problem);
     ASSERT_NE(moved, nullptr) << problem;
     EXPECT_EQ(otherNames(*moved), names);
-    const auto row = hz::model::Pattern::linear(bar, {0, 1, 0}, 50, 2);
-    ASSERT_NE(row, nullptr);
-    const auto* top = hz::model::findFace(*row, "b/top/pattern:1");
-    ASSERT_NE(top, nullptr);
-    EXPECT_EQ(top->topoId.tag(), "a/top/pattern:1");
 
-    // Cut into facets, and then with an edge blunted or rounded.
-    const auto flat = hz::model::facetExact(bar, hz::model::FacetResolution{32, 0.0});
-    ASSERT_NE(flat.solid, nullptr) << flat.error;
-    EXPECT_EQ(otherNames(*flat.solid), names);
-    const auto edges =
-        hz::model::findEdges(*flat.solid, hz::model::edgeNameBetween("b/right", "b/top"));
+    // With an edge blunted or rounded, and in facets as an import's is.
+    const auto edges = hz::model::findEdges(bar, hz::model::edgeNameBetween("b/right", "b/top"));
     ASSERT_EQ(edges.size(), 1U);
-    const auto blunt =
-        hz::model::ChamferOp::executeEqual(*flat.solid, {edges[0]->topoId}, 1.0, "blunt");
-    ASSERT_NE(blunt.solid, nullptr) << blunt.errorMessage;
-    EXPECT_EQ(otherNames(*blunt.solid), names);
-    const auto round = hz::model::FilletOp::execute(*flat.solid, {edges[0]->topoId}, 1.0, "round");
-    ASSERT_NE(round.solid, nullptr) << round.errorMessage;
-    EXPECT_EQ(otherNames(*round.solid), names);
+    const auto blunt = exact::chamfer(bar, {edges[0]->topoId}, 1.0, 1.0, "blunt");
+    ASSERT_EQ(blunt.bodies.size(), 1U) << blunt.reason;
+    EXPECT_EQ(otherNames(*blunt.bodies[0]), names);
+    const auto round = exact::fillet(bar, {{edges[0]->topoId, 1.0, {}}}, "round");
+    ASSERT_EQ(round.bodies.size(), 1U) << round.reason;
+    EXPECT_EQ(otherNames(*round.bodies[0]), names);
+    const auto flat = hz::test::inFacets(bar);
+    ASSERT_NE(flat, nullptr);
+    EXPECT_EQ(otherNames(*flat), names);
 
     // A curved face's facets are each other name's facets too.
     const BooleanResult rod = exact::combine(*renamed(pin({0, 0, 0}, 5, 10), "a"),
                                              *renamed(pin({0, 0, 10}, 5, 10), "b"), kUnion);
     ASSERT_EQ(rod.bodies.size(), 1U);
-    const auto facets = hz::model::facetExact(*rod.bodies[0], hz::model::FacetResolution{32, 0.0});
-    ASSERT_NE(facets.solid, nullptr) << facets.error;
-    EXPECT_EQ(otherNames(*facets.solid).size(), 32U);
+    const auto facets = hz::test::inFacets(*rod.bodies[0]);
+    ASSERT_NE(facets, nullptr);
+    EXPECT_EQ(otherNames(*facets).size(), 32U);
     for (const char* facet : {"/side/facet:0", "/side/facet:31"}) {
-        const auto* found = hz::model::findFace(*facets.solid, std::string("b") + facet);
+        const auto* found = hz::model::findFace(*facets, std::string("b") + facet);
         ASSERT_NE(found, nullptr) << facet;
         EXPECT_EQ(found->topoId.tag(), std::string("a") + facet);
     }

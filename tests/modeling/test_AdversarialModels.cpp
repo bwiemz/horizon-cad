@@ -13,22 +13,17 @@
 #include <gtest/gtest.h>
 
 #include <random>
-#include <set>
 
 #include "../PortableRandom.h"
+#include "../Solids.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
-#include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
-#include "horizon/modeling/ChamferOp.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/InterferenceChecker.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
-#include "horizon/modeling/Shell.h"
-#include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/Queries.h"
 
 using hz::draft::DraftEntity;
@@ -36,39 +31,15 @@ using hz::draft::DraftLine;
 using hz::draft::SketchPlane;
 using hz::math::Vec2;
 using hz::math::Vec3;
-using hz::model::BooleanOp;
 using hz::model::BooleanType;
-using hz::model::ChamferOp;
-using hz::model::Extrude;
 using hz::model::InterferenceChecker;
 using hz::model::MassPropertiesCalculator;
 using hz::model::Pattern;
-using hz::model::PrimitiveFactory;
-using hz::model::Shell;
-using hz::topo::GeometryValidator;
 
 namespace {
 
 double volumeOf(const hz::topo::Solid& solid) {
     return MassPropertiesCalculator::compute(solid).volume;
-}
-
-void offsetSolid(hz::topo::Solid& solid, const Vec3& offset) {
-    for (auto& v : const_cast<std::deque<hz::topo::Vertex>&>(solid.vertices())) {
-        v.point = v.point + offset;
-    }
-    std::set<hz::geo::NurbsSurface*> translated;
-    for (auto& face : const_cast<std::deque<hz::topo::Face>&>(solid.faces())) {
-        if (!face.surface || translated.count(face.surface.get()) != 0) continue;
-        translated.insert(face.surface.get());
-        auto cps = face.surface->controlPoints();
-        for (auto& row : cps) {
-            for (auto& cp : row) cp = cp + offset;
-        }
-        face.surface = std::make_shared<hz::geo::NurbsSurface>(
-            std::move(cps), face.surface->weights(), face.surface->knotsU(), face.surface->knotsV(),
-            face.surface->degreeU(), face.surface->degreeV());
-    }
 }
 
 }  // namespace
@@ -79,18 +50,18 @@ void offsetSolid(hz::topo::Solid& solid, const Vec3& offset) {
 // ---------------------------------------------------------------------------
 
 TEST(AdversarialModels, PlateWithHolePattern) {
-    auto plate = PrimitiveFactory::makeBox(100, 60, 10);
+    auto plate = hz::test::makeBox(100, 60, 10);
     ASSERT_NE(plate, nullptr);
 
-    auto drill = PrimitiveFactory::makeBox(6, 6, 30);
+    auto drill = hz::test::makeBox(6, 6, 30);
     ASSERT_NE(drill, nullptr);
-    offsetSolid(*drill, Vec3(10, 27, -10));
+    drill = hz::test::moved(*drill, Vec3(10, 27, -10));
 
-    auto drills = Pattern::linear(*drill, Vec3(1, 0, 0), 18.0, 5);
+    auto drills = hz::test::inRow(*drill, Vec3(18, 0, 0), 5);
     ASSERT_NE(drills, nullptr);
     ASSERT_EQ(drills->shellCount(), 5u);
 
-    auto holed = BooleanOp::execute(*plate, *drills, BooleanType::Subtract);
+    auto holed = hz::test::combined(*plate, *drills, BooleanType::Subtract);
     ASSERT_NE(holed, nullptr);
     // 5 through-holes of 6×6×10 each.
     EXPECT_NEAR(volumeOf(*holed), 100.0 * 60.0 * 10.0 - 5.0 * 6.0 * 6.0 * 10.0, 1e-6);
@@ -103,30 +74,30 @@ TEST(AdversarialModels, PlateWithHolePattern) {
 // ---------------------------------------------------------------------------
 
 TEST(AdversarialModels, NestedPocketsWithBoss) {
-    auto base = PrimitiveFactory::makeBox(50, 50, 50);
+    auto base = hz::test::makeBox(50, 50, 50);
     ASSERT_NE(base, nullptr);
     double expected = 50.0 * 50.0 * 50.0;
 
     // Open pocket from the top: 30×30, 20 deep.
-    auto pocket = PrimitiveFactory::makeBox(30, 30, 30);
-    offsetSolid(*pocket, Vec3(10, 10, 30));
-    auto step1 = BooleanOp::execute(*base, *pocket, BooleanType::Subtract);
+    auto pocket = hz::test::makeBox(30, 30, 30);
+    pocket = hz::test::moved(*pocket, Vec3(10, 10, 30));
+    auto step1 = hz::test::combined(*base, *pocket, BooleanType::Subtract);
     ASSERT_NE(step1, nullptr);
     expected -= 30.0 * 30.0 * 20.0;
     EXPECT_NEAR(volumeOf(*step1), expected, 1e-6);
 
     // Deeper inner pocket in the pocket floor: 10×10, 15 deep.
-    auto inner = PrimitiveFactory::makeBox(10, 10, 30);
-    offsetSolid(*inner, Vec3(20, 20, 15));
-    auto step2 = BooleanOp::execute(*step1, *inner, BooleanType::Subtract);
+    auto inner = hz::test::makeBox(10, 10, 30);
+    inner = hz::test::moved(*inner, Vec3(20, 20, 15));
+    auto step2 = hz::test::combined(*step1, *inner, BooleanType::Subtract);
     ASSERT_NE(step2, nullptr);
     expected -= 10.0 * 10.0 * 15.0;
     EXPECT_NEAR(volumeOf(*step2), expected, 1e-6);
 
     // A boss standing on the inner pocket floor (union adds material).
-    auto boss = PrimitiveFactory::makeBox(4, 4, 10);
-    offsetSolid(*boss, Vec3(23, 23, 15));
-    auto step3 = BooleanOp::execute(*step2, *boss, BooleanType::Union);
+    auto boss = hz::test::makeBox(4, 4, 10);
+    boss = hz::test::moved(*boss, Vec3(23, 23, 15));
+    auto step3 = hz::test::combined(*step2, *boss, BooleanType::Union);
     ASSERT_NE(step3, nullptr);
     expected += 4.0 * 4.0 * 10.0;
     EXPECT_NEAR(volumeOf(*step3), expected, 1e-6);
@@ -134,24 +105,15 @@ TEST(AdversarialModels, NestedPocketsWithBoss) {
 }
 
 // ---------------------------------------------------------------------------
-// ChamferOp: geometry and topology now agree.
-//
-// This case used to pin a known defect — ChamferOp emitted combinatorially
-// valid topology (manifold + Euler both passed) whose loop *geometry* was
-// inconsistent, so the mass-properties integrator reported 3200 for a 20mm
-// box with two 2mm edge chamfers instead of 7920.  Rebuilding the
-// reconstruction on SolidSewer fixed it; the expectation is now the exact
-// closed-form volume, and the drilled follow-up checks a real number rather
-// than merely not crashing.
+// Two edges of a block bevelled, and the block drilled after: the exact
+// volumes, and a chamfer's result as sound an operand as any.
 // ---------------------------------------------------------------------------
 
 TEST(AdversarialModels, ChamferedBoxHasExactVolume) {
-    auto box = PrimitiveFactory::makeBox(20, 20, 20);
+    auto box = hz::test::makeBox(20, 20, 20);
     ASSERT_NE(box, nullptr);
 
     // Two opposite top edges (both endpoints at z = 20, edge along X).
-    // ChamferOp does not support edges sharing a vertex (vertex blends), so
-    // adjacent-edge selections are rejected — a documented limitation.
     std::vector<hz::topo::TopologyID> topEdges;
     for (const auto& e : box->edges()) {
         if (e.halfEdge == nullptr || e.halfEdge->twin == nullptr) continue;
@@ -161,21 +123,21 @@ TEST(AdversarialModels, ChamferedBoxHasExactVolume) {
     }
     ASSERT_EQ(topEdges.size(), 2u);
 
-    auto chamfered = ChamferOp::executeEqual(*box, topEdges, 2.0, "chamfer");
-    ASSERT_NE(chamfered.solid, nullptr) << chamfered.errorMessage;
-    EXPECT_EQ(chamfered.solid->faceCount(), 8u);
-    EXPECT_TRUE(chamfered.solid->checkManifold());
-    EXPECT_TRUE(GeometryValidator::isGeometricallyValid(*chamfered.solid))
-        << GeometryValidator::report(*chamfered.solid);
+    std::string why;
+    const auto chamfered = hz::test::bevelled(*box, topEdges, 2.0, 2.0, &why);
+    ASSERT_NE(chamfered, nullptr) << why;
+    EXPECT_EQ(chamfered->faceCount(), 8u);
+    EXPECT_TRUE(chamfered->checkManifold());
+    EXPECT_EQ(hz::test::faultsOf(*chamfered), "");
 
     // Each chamfer removes a triangular prism of section (1/2)(2)(2) run 20.
-    EXPECT_NEAR(volumeOf(*chamfered.solid), 8000.0 - 2.0 * 0.5 * 2.0 * 2.0 * 20.0, 1e-6);
+    EXPECT_NEAR(volumeOf(*chamfered), 8000.0 - 2.0 * 0.5 * 2.0 * 2.0 * 20.0, 1e-6);
 
     // The chamfered solid is a first-class Boolean operand: drill a 2x2 hole
     // clear through it, away from the chamfered corners.
-    auto drill = PrimitiveFactory::makeBox(2, 2, 40);
-    offsetSolid(*drill, Vec3(9, 9, -10));
-    auto drilled = BooleanOp::execute(*chamfered.solid, *drill, BooleanType::Subtract);
+    auto drill = hz::test::makeBox(2, 2, 40);
+    drill = hz::test::moved(*drill, Vec3(9, 9, -10));
+    auto drilled = hz::test::combined(*chamfered, *drill, BooleanType::Subtract);
     ASSERT_NE(drilled, nullptr);
     EXPECT_TRUE(drilled->checkManifold()) << drilled->validationReport();
     EXPECT_NEAR(volumeOf(*drilled), 7920.0 - 2.0 * 2.0 * 20.0, 1e-6);
@@ -198,14 +160,14 @@ TEST(AdversarialModels, LBracketExtrudeDrilled) {
     profile.push_back(std::make_shared<DraftLine>(Vec2(0, 40), Vec2(0, 0)));
 
     SketchPlane plane;  // XY at origin
-    auto bracket = Extrude::execute(profile, plane, Vec3(0, 0, 1), 12.0, "bracket");
+    auto bracket = hz::model::exact::extrude(profile, plane, Vec3(0, 0, 1), 12.0, "bracket");
     ASSERT_NE(bracket, nullptr);
     const double lArea = 40.0 * 15.0 + 15.0 * 25.0;
     EXPECT_NEAR(volumeOf(*bracket), lArea * 12.0, 1e-6);
 
-    auto drill = PrimitiveFactory::makeBox(5, 5, 40);
-    offsetSolid(*drill, Vec3(25, 5, -10));
-    auto drilled = BooleanOp::execute(*bracket, *drill, BooleanType::Subtract);
+    auto drill = hz::test::makeBox(5, 5, 40);
+    drill = hz::test::moved(*drill, Vec3(25, 5, -10));
+    auto drilled = hz::test::combined(*bracket, *drill, BooleanType::Subtract);
     ASSERT_NE(drilled, nullptr);
     EXPECT_NEAR(volumeOf(*drilled), lArea * 12.0 - 5.0 * 5.0 * 12.0, 1e-6);
     EXPECT_TRUE(drilled->checkManifold()) << drilled->validationReport();
@@ -217,7 +179,7 @@ TEST(AdversarialModels, LBracketExtrudeDrilled) {
 // ---------------------------------------------------------------------------
 
 TEST(AdversarialModels, ShelledContainerInterferenceSemantics) {
-    auto box = PrimitiveFactory::makeBox(20, 20, 20);
+    auto box = hz::test::makeBox(20, 20, 20);
     ASSERT_NE(box, nullptr);
 
     // Remove the top face (both endpoints of its loop at z = 20).
@@ -233,22 +195,22 @@ TEST(AdversarialModels, ShelledContainerInterferenceSemantics) {
     }
     ASSERT_TRUE(topFace.isValid());
 
-    auto shelled = Shell::execute(std::move(box), 2.0, {topFace});
-    ASSERT_TRUE(shelled.ok) << shelled.message;
-    ASSERT_NE(shelled.solid, nullptr);
+    std::string why;
+    const auto shelled = hz::test::hollowed(*box, 2.0, {topFace}, &why);
+    ASSERT_NE(shelled, nullptr) << why;
 
     // Wall material only: outer minus the open inner cavity (16×16×18).
-    EXPECT_NEAR(volumeOf(*shelled.solid), 8000.0 - 16.0 * 16.0 * 18.0, 1e-6);
+    EXPECT_NEAR(volumeOf(*shelled), 8000.0 - 16.0 * 16.0 * 18.0, 1e-6);
 
     // A small part floating inside the cavity — no interference.
-    auto floating = PrimitiveFactory::makeBox(4, 4, 4);
-    offsetSolid(*floating, Vec3(8, 8, 8));
-    EXPECT_FALSE(InterferenceChecker::solidsInterfere(*shelled.solid, *floating));
+    auto floating = hz::test::makeBox(4, 4, 4);
+    floating = hz::test::moved(*floating, Vec3(8, 8, 8));
+    EXPECT_FALSE(InterferenceChecker::solidsInterfere(*shelled, *floating));
 
     // The same part shifted into a wall — real interference.
-    auto poking = PrimitiveFactory::makeBox(4, 4, 4);
-    offsetSolid(*poking, Vec3(0, 8, 8));  // spans x ∈ [0,4]: crosses the 2-thick wall
-    EXPECT_TRUE(InterferenceChecker::solidsInterfere(*shelled.solid, *poking));
+    auto poking = hz::test::makeBox(4, 4, 4);
+    poking = hz::test::moved(*poking, Vec3(0, 8, 8));  // spans x ∈ [0,4]: crosses the 2-thick wall
+    EXPECT_TRUE(InterferenceChecker::solidsInterfere(*shelled, *poking));
 }
 
 // ---------------------------------------------------------------------------
@@ -267,17 +229,17 @@ TEST(AdversarialModels, BooleanVolumeConservationFuzz) {
         const double sx = size(rng), sy = size(rng), sz = size(rng);
         const Vec3 off(offset(rng), offset(rng), offset(rng));
 
-        auto mkA = [] { return PrimitiveFactory::makeBox(10, 10, 10); };
+        auto mkA = [] { return hz::test::makeBox(10, 10, 10); };
         auto mkB = [&] {
-            auto b = PrimitiveFactory::makeBox(sx, sy, sz);
-            offsetSolid(*b, off);
+            auto b = hz::test::makeBox(sx, sy, sz);
+            b = hz::test::moved(*b, off);
             return b;
         };
 
-        auto aMinusB = BooleanOp::execute(*mkA(), *mkB(), BooleanType::Subtract);
-        auto bMinusA = BooleanOp::execute(*mkB(), *mkA(), BooleanType::Subtract);
-        auto inter = BooleanOp::execute(*mkA(), *mkB(), BooleanType::Intersect);
-        auto uni = BooleanOp::execute(*mkA(), *mkB(), BooleanType::Union);
+        auto aMinusB = hz::test::combined(*mkA(), *mkB(), BooleanType::Subtract);
+        auto bMinusA = hz::test::combined(*mkB(), *mkA(), BooleanType::Subtract);
+        auto inter = hz::test::combined(*mkA(), *mkB(), BooleanType::Intersect);
+        auto uni = hz::test::combined(*mkA(), *mkB(), BooleanType::Union);
 
         const double vAmB = aMinusB ? volumeOf(*aMinusB) : 0.0;
         const double vBmA = bMinusA ? volumeOf(*bMinusA) : 0.0;
@@ -301,17 +263,17 @@ TEST(AdversarialModels, LongBooleanChainStaysManifold) {
     std::mt19937 rng(11);
     hz::test::Uniform pos(0.0, 24.0);
 
-    auto current = PrimitiveFactory::makeBox(30, 30, 8);
+    auto current = hz::test::makeBox(30, 30, 8);
     ASSERT_NE(current, nullptr);
     double volume = 30.0 * 30.0 * 8.0;
 
     for (int i = 0; i < 8; ++i) {
         const bool add = (i % 2 == 0);
-        auto tool = PrimitiveFactory::makeBox(6, 6, 24);
-        offsetSolid(*tool, Vec3(pos(rng), pos(rng), -8.0));
+        auto tool = hz::test::makeBox(6, 6, 24);
+        tool = hz::test::moved(*tool, Vec3(pos(rng), pos(rng), -8.0));
 
         auto next =
-            BooleanOp::execute(*current, *tool, add ? BooleanType::Union : BooleanType::Subtract);
+            hz::test::combined(*current, *tool, add ? BooleanType::Union : BooleanType::Subtract);
         ASSERT_NE(next, nullptr) << "chain step " << i;
         EXPECT_TRUE(next->checkManifold()) << "step " << i << ": " << next->validationReport();
 
@@ -331,16 +293,14 @@ TEST(AdversarialModels, LongBooleanChainStaysManifold) {
 // Geometric validity of the modeling pipeline.
 //
 // Manifold + Euler are combinatorial: they never look at a coordinate, so a
-// solid can pass both while its loops are self-intersecting, non-planar, or
-// spanning positions its twin half-edges disagree about.  GeometryValidator
-// closes that gap; these cases assert the pipeline's real output clears it.
+// solid can pass both while its loops cross themselves or stand off their
+// faces. These cases check what the pipeline makes for that as well.
 // ---------------------------------------------------------------------------
 
 TEST(AdversarialModels, BooleanPipelineOutputIsGeometricallyValid) {
-    auto plate = PrimitiveFactory::makeBox(60, 40, 10);
+    auto plate = hz::test::makeBox(60, 40, 10);
     ASSERT_NE(plate, nullptr);
-    EXPECT_TRUE(GeometryValidator::isGeometricallyValid(*plate))
-        << GeometryValidator::report(*plate);
+    EXPECT_EQ(hz::test::faultsOf(*plate), "");
 
     // Drill a 3x2 hole pattern, then pocket, then boss — the same chain the
     // volume tests above walk, checked for geometric (not just structural)
@@ -348,13 +308,11 @@ TEST(AdversarialModels, BooleanPipelineOutputIsGeometricallyValid) {
     std::unique_ptr<hz::topo::Solid> current = std::move(plate);
     for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 2; ++j) {
-            auto drill = PrimitiveFactory::makeBox(4, 4, 30);
-            offsetSolid(*drill, Vec3(10 + i * 16.0, 10 + j * 16.0, -10));
-            auto next = BooleanOp::execute(*current, *drill, BooleanType::Subtract);
+            auto drill = hz::test::makeBox(4, 4, 30);
+            drill = hz::test::moved(*drill, Vec3(10 + i * 16.0, 10 + j * 16.0, -10));
+            auto next = hz::test::combined(*current, *drill, BooleanType::Subtract);
             ASSERT_NE(next, nullptr) << "hole " << i << "," << j;
-            EXPECT_TRUE(GeometryValidator::isGeometricallyValid(*next))
-                << "hole " << i << "," << j << "\n"
-                << GeometryValidator::report(*next);
+            EXPECT_EQ(hz::test::faultsOf(*next), "") << "hole " << i << "," << j;
             current = std::move(next);
         }
     }
@@ -370,12 +328,11 @@ TEST(AdversarialModels, ExtrudeAndShellOutputIsGeometricallyValid) {
     profile.push_back(std::make_shared<DraftLine>(Vec2(0, 40), Vec2(0, 0)));
 
     SketchPlane plane;
-    auto bracket = Extrude::execute(profile, plane, Vec3(0, 0, 1), 12.0, "bracket");
+    auto bracket = hz::model::exact::extrude(profile, plane, Vec3(0, 0, 1), 12.0, "bracket");
     ASSERT_NE(bracket, nullptr);
-    EXPECT_TRUE(GeometryValidator::isGeometricallyValid(*bracket))
-        << GeometryValidator::report(*bracket);
+    EXPECT_EQ(hz::test::faultsOf(*bracket), "");
 
-    auto box = PrimitiveFactory::makeBox(40, 30, 20);
+    auto box = hz::test::makeBox(40, 30, 20);
     ASSERT_NE(box, nullptr);
     hz::topo::TopologyID topFace;
     for (const auto& f : box->faces()) {
@@ -389,8 +346,8 @@ TEST(AdversarialModels, ExtrudeAndShellOutputIsGeometricallyValid) {
     }
     ASSERT_TRUE(topFace.isValid());
 
-    auto cup = Shell::execute(std::move(box), 2.0, {topFace});
-    ASSERT_NE(cup.solid, nullptr) << cup.message;
-    EXPECT_TRUE(GeometryValidator::isGeometricallyValid(*cup.solid))
-        << GeometryValidator::report(*cup.solid);
+    std::string why;
+    const auto cup = hz::test::hollowed(*box, 2.0, {topFace}, &why);
+    ASSERT_NE(cup, nullptr) << why;
+    EXPECT_EQ(hz::test::faultsOf(*cup), "");
 }

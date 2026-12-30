@@ -200,7 +200,9 @@ void AssemblyMates::readFormerNames(AssemblyDocument& assembly) {
             const auto kind = side->kind == ReferenceKind::Edge ? StoredReference::Kind::Edge
                                                                 : StoredReference::Kind::Face;
             StoredReference kept{kind, side->faceId.tag(), {}};
-            kept.anyPiece = true;  // a mate takes the frame of it: a plane, an axis, a line
+            // A mate takes the frame of it: a plane, an axis, a line.
+            kept.anyPiece = true;
+            kept.orAxis = true;
             kept.given = side->named;
             const auto now = readFormerName(*comp, kept);
             if (!now || now->lost != nullptr) continue;

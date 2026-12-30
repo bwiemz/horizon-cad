@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/document/Document.h"
 #include "horizon/drafting/DraftDocument.h"
 #include "horizon/fileio/DrawingExport.h"
@@ -17,7 +18,6 @@
 #include "horizon/modeling/DrawingDimension.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/GeometricTolerance.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/Sheet.h"
 #include "horizon/modeling/TitleBlock.h"
 #include "horizon/pdm/RevisionArchive.h"
@@ -38,7 +38,7 @@ std::string tempPath(const std::string& name) {
 TEST(Era3PipelineTest, AnnotatedFramedDrawingRoundTrips) {
     using namespace hz;
 
-    auto box = model::PrimitiveFactory::makeBox(40.0, 30.0, 20.0);
+    auto box = hz::test::makeBox(40.0, 30.0, 20.0);
     model::Drawing drawing = model::DrawingGenerator::standardViews(*box);
     ASSERT_FALSE(drawing.views.empty());
 
@@ -113,7 +113,7 @@ TEST(Era3PipelineTest, ModelFeedsFiniteElementAnalysis) {
     using namespace hz;
 
     const double L = 20.0, a = 2.0, A = a * a;
-    auto bar = model::PrimitiveFactory::makeBox(L, a, a);
+    auto bar = hz::test::makeBox(L, a, a);
     sim::TetMesh mesh = sim::meshSolidBoundingBox(*bar, 10, 2, 2);
     ASSERT_FALSE(mesh.elements.empty());
 

@@ -135,7 +135,7 @@ TEST(HoleCalloutsTest, ACalloutSaysTheHoleAndHowMany) {
 // short), and from above each hole has its cross.
 TEST(HoleCalloutsTest, AfterAnExactCut) {
     Plate plate;
-    ASSERT_NE(plate.part.exactSolid(), nullptr) << plate.part.exactNote();
+    ASSERT_NE(plate.part.solid(), nullptr) << plate.part.partNote();
     std::size_t top = 99;
     DrawingDocumentSpec spec = plate.sheet(&top);
     ASSERT_LT(top, spec.views.size());
@@ -147,7 +147,7 @@ TEST(HoleCalloutsTest, AfterAnExactCut) {
 
     const auto holes = DrawingDocumentIO::holesOf(plate.part);
     std::vector<std::string> lost;
-    const auto drawing = DrawingDocumentIO::build(*plate.part.exactSolid(), spec, &lost, &holes);
+    const auto drawing = DrawingDocumentIO::build(*plate.part.solid(), spec, &lost, &holes);
     EXPECT_TRUE(lost.empty()) << ::testing::PrintToString(lost);
     const auto& view = drawing.views[top];
     ASSERT_EQ(view.holeCallouts.size(), 1u);

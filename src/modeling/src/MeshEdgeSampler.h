@@ -58,16 +58,18 @@ struct Spacing {
     double du = kInfinity;
     double dv = kInfinity;
     int flat = -1;  // for a surface bent one way, the parameter (0 u, 1 v) it is flat along
-    /// The grid of a torus, or of a B-spline surface that narrows to a pole: each interior row's
-    /// own u step (EdgeSampler::rowStep), bottom row first. Empty for a grid of one u step. With
-    /// byColumns, each interior column's own v step.
+    /// The grid of a ball, a torus, or a B-spline surface that narrows to a pole: each interior
+    /// row's own u step (EdgeSampler::ownSteps), bottom row first. Empty for a grid of one u step.
+    /// With byColumns, each interior column's own v step.
     std::vector<double> rowSteps;
     bool byColumns = false;
-    /// Where the rows are (or the columns, with byColumns), the box's ends first and last, if they
-    /// are not equally apart: nearer where the surface narrows to a point, or where its parameter
-    /// runs faster. Each is @c lineStep in w from the last.
+    /// Where the rows are (or the columns, with byColumns), the box's ends first and last, where
+    /// they have steps of their own or are not equally apart: nearer where the surface narrows to a
+    /// point, or where its parameter runs faster. Line k is at lineW[k] in w; equally apart, they
+    /// would be @c apart from one another in (u, v).
     std::vector<double> lines;
-    double lineStep = 0.0;
+    std::vector<double> lineW;
+    double apart = 0.0;
     /// How far a chord on the face may sag where the surface bends least: the chord tolerance, or
     /// less where even there one that sagged so far would turn by more than maxAngle.
     double sag = 0.0;
@@ -84,25 +86,29 @@ struct Spacing {
     /// (u, v) in w, and back.
     Vec2 toW(const Vec2& p) const {
         if (lines.empty()) return {p.x * su, p.y * sv};
-        return byColumns ? Vec2{lined(p.x) * lineStep, p.y * sv}
-                         : Vec2{p.x * su, lined(p.y) * lineStep};
+        return byColumns ? Vec2{moved(lines, lineW, p.x), p.y * sv}
+                         : Vec2{p.x * su, moved(lines, lineW, p.y)};
     }
     Vec2 fromW(const Vec2& w) const {
         if (lines.empty()) return {w.x / su, w.y / sv};
-        return byColumns ? Vec2{unlined(w.x / lineStep), w.y / sv}
-                         : Vec2{w.x / su, unlined(w.y / lineStep)};
+        return byColumns ? Vec2{moved(lineW, lines, w.x), w.y / sv}
+                         : Vec2{w.x / su, moved(lineW, lines, w.y)};
     }
-    /// How many lines up from the first @p at is, and back; past the ends as in the last space.
+    /// How many lines up from the first @p at is; past the ends as in the last space.
     double lined(double at) const {
-        const auto after = std::upper_bound(lines.begin(), lines.end(), at) - lines.begin();
-        const std::size_t k =
-            std::clamp<std::size_t>(static_cast<std::size_t>(after), 1, lines.size() - 1) - 1;
+        const std::size_t k = spaceOf(lines, at);
         return static_cast<double>(k) + (at - lines[k]) / (lines[k + 1] - lines[k]);
     }
-    double unlined(double count) const {
-        const double last = static_cast<double>(lines.size() - 2);
-        const auto k = static_cast<std::size_t>(std::clamp(std::floor(count), 0.0, last));
-        return lines[k] + (count - static_cast<double>(k)) * (lines[k + 1] - lines[k]);
+    /// Which space between two of @p ends @p at is in, or is nearest to.
+    static std::size_t spaceOf(const std::vector<double>& ends, double at) {
+        const auto after = std::upper_bound(ends.begin(), ends.end(), at) - ends.begin();
+        return std::clamp<std::size_t>(static_cast<std::size_t>(after), 1, ends.size() - 1) - 1;
+    }
+    /// The place among the lines @p to that @p at has among the same lines @p from; past the ends
+    /// as in the last space.
+    static double moved(const std::vector<double>& from, const std::vector<double>& to, double at) {
+        const std::size_t k = spaceOf(from, at);
+        return to[k] + (at - from[k]) / (from[k + 1] - from[k]) * (to[k + 1] - to[k]);
     }
     /// Whether the @p count places from @p p on are all in one stretch where the surface is next to
     /// nothing wide (thin).
@@ -176,8 +182,11 @@ struct Halving {
 /// Samples every edge of a solid once, for both its faces, and plans every face's grid.
 class EdgeSampler {
 public:
-    EdgeSampler(const topo::Solid& solid, const MeshOptions& options)
-        : solid_(solid), opt_(options) {}
+    /// @p options as they are for all its faces, and @p finenessOf those meshed otherwise
+    /// (MeshOptions::finenessOf), which outlives it.
+    using FinenessOf = std::unordered_map<const Face*, MeshFineness>;
+    EdgeSampler(const topo::Solid& solid, const MeshOptions& options, const FinenessOf& finenessOf)
+        : solid_(solid), opt_(options), all_(options), finenessOf_(finenessOf) {}
 
     /// Plans every live face's grid, then samples every live edge. Stops part way once
     /// MeshOptions::cancelled is set: the mesher then meshes nothing.
@@ -224,8 +233,14 @@ private:
 
     void planFace(const Face& f);
     double rowsAlong(const HalfEdge& h) const;
-    double rowStep(const geo::Surface& s, double u0, double u1, double v, double dv,
-                   bool byColumns) const;
+    /// The u steps a row of a grid may have: with the rows beside it at steps of their own, or all
+    /// at the same.
+    struct RowSteps {
+        double own = kInfinity;
+        double same = kInfinity;
+    };
+    RowSteps rowSteps(const geo::Surface& s, double u0, double u1, double v, double dv,
+                      bool byColumns) const;
     void ownSteps(const geo::Surface& s, const Vec2& lo, const Vec2& hi, bool byColumns,
                   Spacing& sp) const;
     std::vector<double> gradedLines(const geo::Surface& s, const Vec2& lo, const Vec2& hi,
@@ -241,8 +256,14 @@ private:
     Spacing spacingOf(const geo::Surface& s, const Vec2& lo, const Vec2& hi, bool band) const;
     double uLineStep(const geo::Surface& s, const Vec2& lo, const Vec2& hi, double v) const;
 
+    /// Works from here on to what @p f, or @p e by the finer of its faces, is meshed at.
+    void suitOptionsTo(const Face& f);
+    void suitOptionsTo(const Edge& e);
+
     const topo::Solid& solid_;
-    const MeshOptions& opt_;
+    MeshOptions opt_;  ///< of the face or the edge at hand
+    const MeshFineness all_;
+    const FinenessOf& finenessOf_;
     math::ModelTolerance tol_;
     std::unordered_map<const Edge*, EdgeSamples> edges_;
     std::unordered_map<const Face*, Plan> plans_;

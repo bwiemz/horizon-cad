@@ -182,6 +182,64 @@ TEST(ExactChamfer, OfAHoleFromBothSides) {
                 2 * 2 * kPi * (4 * sliver.area + sliver.moment), 1e-9);
 }
 
+/// A plate 40 by 30 by 10 with a hole down through it for each of @p holes.
+SolidPtr plateWith(const std::vector<hz::blend_cases::Profile>& holes) {
+    SolidPtr plate = upright("plate", rectangle({0, 0}, {40, 30}), 0, 10);
+    for (std::size_t k = 0; k < holes.size(); ++k) {
+        plate = one(plate, upright("hole" + std::to_string(k), holes[k], -5, 20),
+                    BooleanType::Subtract);
+    }
+    return plate;
+}
+
+/// Expects @p part with the edges @p on bevelled @p by all round to hold @p more than it did, and
+/// each face to have the holes it had: @p holes in the top and as many in the bottom.
+void expectBevelled(const SolidPtr& part, std::initializer_list<Vec3> on, double by, double more,
+                    std::size_t holes) {
+    const SolidPtr after = expectOne(bevelled(*part, on, by, by));
+    ASSERT_NE(after, nullptr);
+    EXPECT_EQ(after->faceCount(), part->faceCount() + on.size());
+    EXPECT_NEAR(measure(*after).volume - measure(*part).volume, more, 1e-9);
+    std::size_t found = 0;
+    for (const auto& face : after->faces()) found += face.innerLoops.size();
+    EXPECT_EQ(found, 2 * holes);
+}
+
+/// Every hole of a face whose edges are bevelled stays: under one edge, an upright one, all round
+/// the top. And a hole's own corners, which are filled.
+TEST(ExactChamfer, OfAPlateWithHoles) {
+    const Vec3 front(20, 0, 10);
+    const SolidPtr three =
+        plateWith({circle({10, 15}, 3), circle({20, 15}, 4), rectangle({28, 12}, {34, 18})});
+    ASSERT_NE(three, nullptr);
+    expectBevelled(three, {front}, 1.5, -1.125 * 40, 3);
+    expectBevelled(three, {{0, 0, 5}}, 2, -2.0 * 10, 3);
+    // The triangle along each side, less a pyramid of a third at each corner, which two count.
+    expectBevelled(three, {front, {40, 15, 10}, {20, 30, 10}, {0, 15, 10}}, 1,
+                   -0.5 * 140 + 4.0 / 3.0, 3);
+    const SolidPtr square = plateWith({rectangle({15, 10}, {25, 20})});
+    ASSERT_NE(square, nullptr);
+    expectBevelled(square, {{15, 10, 5}}, 2, 2.0 * 10, 1);
+    expectBevelled(square, {{15, 10, 5}, {25, 10, 5}, {25, 20, 5}, {15, 20, 5}}, 2, 4 * 2.0 * 10,
+                   1);
+}
+
+/// Up to a hole beside its edge, and no farther: what would run into it is refused, with what fits.
+TEST(ExactChamfer, ThatWouldRunIntoAHoleIsRefused) {
+    const SolidPtr plate = plateWith({rectangle({10, 3}, {30, 15})});
+    ASSERT_NE(plate, nullptr);
+    const Vec3 front(20, 0, 10);
+    expectBevelled(plate, {front}, 2.9, -0.5 * 2.9 * 2.9 * 40, 1);
+    for (const double by : {3.0, 4.0}) {
+        const std::string why = expectRefused(bevelled(*plate, {front}, by, by));
+        EXPECT_NE(why.find(by > 3.0 ? "it would run over the edge of plate/cap_top; "
+                                    : " would run into something else of the part; "),
+                  std::string::npos)
+            << why;
+        EXPECT_NE(why.find("; 2.976 would fit"), std::string::npos) << why;
+    }
+}
+
 // ---- At corners
 
 /// All twelve edges of a cube.
@@ -253,7 +311,7 @@ TEST(ExactChamfer, RunsOnAtACornerUntilTheOthersCutIt) {
                        : Vec3{random.between(-0.4, 0.4), random.between(-0.4, 0.4), 1}.normalized();
         std::string why;
         const SolidPtr part =
-            madeOr(hz::model::Extrude::exact(polygon(corners), {Vec3(), Vec3::UnitZ, Vec3::UnitX},
+            madeOr(hz::model::exact::extrude(polygon(corners), {Vec3(), Vec3::UnitZ, Vec3::UnitX},
                                              up, 9, "prism", &why),
                    "prism", why);
         const double left = random.between(0.2, 1.0);

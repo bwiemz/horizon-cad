@@ -1,34 +1,26 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
-#include <deque>
 #include <memory>
 #include <numbers>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 using namespace hz::model;
 using hz::math::Vec3;
-
-namespace {
-void translate(hz::topo::Solid& solid, const Vec3& d) {
-    for (auto& v : const_cast<std::deque<hz::topo::Vertex>&>(solid.vertices()))
-        v.point = v.point + d;
-}
-}  // namespace
 
 // ---------------------------------------------------------------------------
 // Volume / area / centroid — exact for a box (planar faces)
 // ---------------------------------------------------------------------------
 
 TEST(MassPropertiesTest, BoxVolumeAndArea) {
-    auto box = PrimitiveFactory::makeBox(2.0, 3.0, 4.0);  // [0,2]x[0,3]x[0,4]
+    auto box = hz::test::makeBox(2.0, 3.0, 4.0);  // [0,2]x[0,3]x[0,4]
     auto mp = MassPropertiesCalculator::compute(*box);
     ASSERT_TRUE(mp.valid);
     EXPECT_NEAR(mp.volume, 24.0, 1e-6);                              // 2*3*4
@@ -39,8 +31,7 @@ TEST(MassPropertiesTest, BoxVolumeAndArea) {
 }
 
 TEST(MassPropertiesTest, VolumeInvariantUnderTranslation) {
-    auto box = PrimitiveFactory::makeBox(2.0, 2.0, 2.0);
-    translate(*box, Vec3(100, -50, 30));
+    const auto box = hz::test::moved(*hz::test::makeBox(2.0, 2.0, 2.0), Vec3(100, -50, 30));
     auto mp = MassPropertiesCalculator::compute(*box);
     ASSERT_TRUE(mp.valid);
     EXPECT_NEAR(mp.volume, 8.0, 1e-6);
@@ -56,7 +47,7 @@ TEST(MassPropertiesTest, VolumeInvariantUnderTranslation) {
 
 TEST(MassPropertiesTest, BoxInertiaTensor) {
     const double w = 2.0, h = 4.0, d = 6.0;
-    auto box = PrimitiveFactory::makeBox(w, h, d);
+    auto box = hz::test::makeBox(w, h, d);
     auto mp = MassPropertiesCalculator::compute(*box);  // unit density → mass = volume
     ASSERT_TRUE(mp.valid);
     const double m = mp.volume;  // density 1
@@ -74,7 +65,7 @@ TEST(MassPropertiesTest, BoxInertiaTensor) {
 // ---------------------------------------------------------------------------
 
 TEST(MassPropertiesTest, MaterialScalesMass) {
-    auto box = PrimitiveFactory::makeBox(1.0, 1.0, 1.0);  // volume 1
+    auto box = hz::test::makeBox(1.0, 1.0, 1.0);  // volume 1
     Material steel = Material::steel();
     auto mp = MassPropertiesCalculator::compute(*box, &steel);
     ASSERT_TRUE(mp.valid);
@@ -93,28 +84,21 @@ TEST(MassPropertiesTest, PresetDensities) {
 }
 
 // ---------------------------------------------------------------------------
-// Curved primitive: properties reflect the actual B-Rep polytope (an inscribed
-// prism), so the centroid is symmetry-exact and the volume is bounded by the
-// ideal round cylinder.
+// Curved primitive: on its true faces
 // ---------------------------------------------------------------------------
 
-TEST(MassPropertiesTest, CylinderCentroidAndBounds) {
-    auto cyl = PrimitiveFactory::makeCylinder(5.0, 10.0);  // [-5,5]×[-5,5]×[0,10]
+TEST(MassPropertiesTest, ACylinderIsRound) {
+    const auto cyl = hz::test::makeCylinder(5.0, 10.0);
     ASSERT_NE(cyl, nullptr);
-    auto mp = MassPropertiesCalculator::compute(*cyl);
-    ASSERT_TRUE(mp.valid);
-
-    // Centroid is exact by symmetry regardless of facet count.
-    EXPECT_NEAR(mp.centerOfMass.x, 0.0, 1e-9);
-    EXPECT_NEAR(mp.centerOfMass.y, 0.0, 1e-9);
-    EXPECT_NEAR(mp.centerOfMass.z, 5.0, 1e-9);
-
-    // The inscribed B-Rep prism has positive volume bounded above by the ideal
-    // round cylinder π r² h ≈ 785.4.
-    const double roundVol = std::numbers::pi * 25.0 * 10.0;
-    EXPECT_GT(mp.volume, 0.0);
-    EXPECT_LE(mp.volume, roundVol + 1e-6);
-    EXPECT_GT(mp.surfaceArea, 0.0);
+    const auto mp = MassPropertiesCalculator::compute(*cyl);
+    ASSERT_TRUE(mp.valid) << mp.problem;
+    EXPECT_NEAR((mp.centerOfMass - Vec3(0, 0, 5)).length(), 0.0, 1e-9);
+    const double pi = std::numbers::pi;
+    EXPECT_NEAR(mp.volume, pi * 250.0, 1e-9 * pi * 250.0);
+    EXPECT_NEAR(mp.surfaceArea, pi * 150.0, 1e-9 * pi * 150.0);
+    EXPECT_NEAR(mp.inertia.at(2, 2), mp.volume * 12.5, 1e-8 * mp.volume * 12.5);
+    EXPECT_LE(mp.estimatedError, 1e-10);
+    EXPECT_EQ(mp.note, "");
 }
 
 // The caps of a U-channel are non-convex. Fanned from their first corner,
@@ -128,7 +112,7 @@ TEST(MassPropertiesTest, NonConvexFacesHaveTheirTrueArea) {
         profile.push_back(std::make_shared<hz::draft::DraftLine>(u[i], u[(i + 1) % u.size()]));
     }
     auto channel =
-        Extrude::execute(profile, hz::draft::SketchPlane{}, Vec3(0, 0, 1), 3.0, "channel");
+        hz::model::exact::extrude(profile, hz::draft::SketchPlane{}, Vec3(0, 0, 1), 3.0, "channel");
     ASSERT_NE(channel, nullptr);
     const MassProperties props = MassPropertiesCalculator::compute(*channel);
     // Cap: 100 - 6 x 8 = 52; perimeter 56.

@@ -4,6 +4,7 @@
 // Private to the modeling library.
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -17,6 +18,7 @@
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ProfileValidator.h"
+#include "horizon/topology/Solid.h"
 
 namespace hz::model::exact {
 
@@ -43,7 +45,7 @@ struct LoopCurve {
     math::Vec2 end;    ///< the corner it reaches; a closed curve's is its start
     /// An arc's or a circle's own circle, which it follows counter-clockwise from the angle
     /// `ownStart` by `sweep` radians (2 pi for a circle, whose own start is angle 0: on the
-    /// sketch's x axis, where master's ring starts).
+    /// sketch's x axis).
     math::Vec2 center;
     double radius = 0.0;
     /// An ellipse's two half axes from `center`: `major` to where its angle is 0, and `minor`, a
@@ -105,8 +107,8 @@ std::optional<LoopCurve> curveOf(const draft::DraftEntity& entity, std::string* 
 /// the sketch's (x, y), a hole clockwise. Curve i runs from corner i to corner i + 1.
 struct Loop {
     std::vector<LoopCurve> curves;
-    /// Whether it runs against the chain the profile validator made of it (and master's faceted
-    /// extrude followed): then its curve i is the chain's curve n - 1 - i, and its corner i the
+    /// Whether it runs against the chain the profile validator made of it, which the names of
+    /// its faces count along: then its curve i is the chain's curve n - 1 - i, and its corner i the
     /// chain's corner (n - i) mod n, n the number of curves.
     bool againstChain = false;
 };
@@ -128,10 +130,15 @@ void reverse(Loop& loop);
 /// by as much as the sketch's ends missed each other (a line runs corner to corner).
 double cornerGap(const Loop& loop, std::size_t j);
 
-/// @p region's loops as exact curves, each oriented (Loop). The corners are where master's
-/// faceted extrude put its vertices (ringstack::sampleProfile): the first curve's start, then
-/// where each curve ends as the loop chains them. Nullopt, with @p why, where a curve is none that
-/// a profile is made of, a line has no length or an arc no radius, or a loop encloses no area.
+/// @p region's loops as exact curves, each oriented (Loop). The corners are the first curve's
+/// start, then where each curve ends as the loop chains them. Nullopt, with @p why, where a curve
+/// is none that a profile is made of, a line has no length or an arc no radius, or a loop encloses
+/// no area.
 std::optional<Region> regionOf(const ProfileRegion& region, std::string* why);
+
+/// The solid that @p build makes, or null, with what it says or throws in @p reason.
+std::unique_ptr<topo::Solid> builtOrWhy(
+    const std::function<std::unique_ptr<topo::Solid>(std::string& why)>& build,
+    std::string* reason);
 
 }  // namespace hz::model::exact

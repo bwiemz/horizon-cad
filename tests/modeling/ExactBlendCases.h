@@ -31,13 +31,12 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
@@ -277,7 +276,7 @@ inline SolidPtr madeOr(SolidPtr made, const std::string& what, const std::string
 /// @p profile swept @p height up from @p z, as a feature called @p name makes it.
 inline SolidPtr upright(const std::string& name, const Profile& profile, double z, double height) {
     std::string why;
-    return madeOr(model::Extrude::exact(profile, {{0, 0, z}, Vec3::UnitZ, Vec3::UnitX}, Vec3::UnitZ,
+    return madeOr(model::exact::extrude(profile, {{0, 0, z}, Vec3::UnitZ, Vec3::UnitX}, Vec3::UnitZ,
                                         height, name, &why),
                   name, why);
 }
@@ -286,7 +285,7 @@ inline SolidPtr upright(const std::string& name, const Profile& profile, double 
 inline SolidPtr alongY(const std::string& name, const std::vector<Vec2>& corners, double length) {
     // The plane's axes are x and z, and so its normal is -y.
     std::string why;
-    return madeOr(model::Extrude::exact(polygon(corners), {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX},
+    return madeOr(model::exact::extrude(polygon(corners), {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX},
                                         Vec3::UnitY, length, name, &why),
                   name, why);
 }
@@ -294,7 +293,7 @@ inline SolidPtr alongY(const std::string& name, const std::vector<Vec2>& corners
 /// @p corners in x (never negative) and z, turned about z.
 inline SolidPtr turned(const std::string& name, const std::vector<Vec2>& corners) {
     std::string why;
-    return madeOr(model::Revolve::exact(polygon(corners), {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX},
+    return madeOr(model::exact::revolve(polygon(corners), {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX},
                                         Vec3(), Vec3::UnitZ, 2.0 * kPi, name, &why),
                   name, why);
 }
@@ -319,7 +318,7 @@ inline SolidPtr rodAlong(const std::string& name, const Vec3& at, const Vec3& wa
                          double length) {
     const Vec3 x = std::abs(way.x) < 0.7 ? way.cross(Vec3::UnitX) : way.cross(Vec3::UnitY);
     std::string why;
-    return madeOr(model::Extrude::exact(circle({0, 0}, radius), {at, way, x.normalized()}, way,
+    return madeOr(model::exact::extrude(circle({0, 0}, radius), {at, way, x.normalized()}, way,
                                         length, name, &why),
                   name, why);
 }
@@ -369,7 +368,7 @@ inline SolidPtr drafted(const DraftedBox& box) {
     std::string why;
     const SolidPtr sharp =
         one(alongY("roof", side, box.side),
-            madeOr(model::Extrude::exact(polygon(side), {Vec3(), Vec3::UnitX, Vec3::UnitY},
+            madeOr(model::exact::extrude(polygon(side), {Vec3(), Vec3::UnitX, Vec3::UnitY},
                                          Vec3::UnitX, box.side, "gable", &why),
                    "gable", why),
             BooleanType::Intersect);
@@ -391,13 +390,6 @@ inline SolidPtr drafted(const DraftedBox& box) {
 
 // ---- The cases
 
-/// What the faceted FilletOp and ChamferOp make of a case at their default fineness, as the
-/// application measures it: what the exact blends are to do better than. A test holds this to them.
-struct Faceted {
-    bool made = false;
-    double off = 0.0;  ///< by how much more it takes off or adds than it should, as a part of that
-};
-
 struct BlendCase {
     std::string name;
     std::string rows;  ///< of the plan's catalogue
@@ -410,7 +402,6 @@ struct BlendCase {
     double before = 0.0;
     double after = 0.0;     ///< the volume, by formula
     std::size_t faces = 0;  ///< how many the part has then
-    Faceted faceted;
 
     std::vector<topo::TopologyID> edges(const topo::Solid& made) const {
         std::vector<topo::TopologyID> ids;
@@ -441,7 +432,7 @@ inline SolidPtr pyramid() {
     const std::vector<Vec2> side = {{0, 0}, {20, 0}, {10, 12}};
     std::string why;
     return one(alongY("roof", side, 20),
-               madeOr(model::Extrude::exact(polygon(side), {Vec3(), Vec3::UnitX, Vec3::UnitY},
+               madeOr(model::exact::extrude(polygon(side), {Vec3(), Vec3::UnitX, Vec3::UnitY},
                                             Vec3::UnitX, 20, "gable", &why),
                       "gable", why),
                BooleanType::Intersect);
@@ -510,8 +501,7 @@ inline std::vector<BlendCase> allCases() {
     std::vector<BlendCase> cases;
     const auto add = [&cases](const std::string& name, const std::string& rows, int task,
                               std::function<SolidPtr()> part, std::vector<Vec3> on, Blend blend,
-                              double size, double before, double after, std::size_t faces,
-                              Faceted faceted) {
+                              double size, double before, double after, std::size_t faces) {
         cases.push_back({name + (blend == Blend::Fillet ? "Fillet" : "Chamfer"),
                          rows,
                          task,
@@ -522,11 +512,8 @@ inline std::vector<BlendCase> allCases() {
                          {},
                          before,
                          after,
-                         faces,
-                         faceted});
+                         faces});
     };
-    const auto fails = Faceted{};
-    const auto off = [](double by) { return Faceted{true, by}; };  // off(0): right
 
     // A box 20 by 20 by 10: one edge, two and three at a corner, a face's four, and all twelve.
     for (const Blend blend : kBoth) {
@@ -536,14 +523,13 @@ inline std::vector<BlendCase> allCases() {
         const Vec3 x(10, 20, 10);
         const Vec3 y(20, 10, 10);
         const Vec3 z(20, 20, 5);
-        add("BoxEdge", "E1 V1", round ? 4 : 5, box, {y}, blend, 2, 4000, 4000 - 20 * s.area, 7,
-            off(0));
+        add("BoxEdge", "E1 V1", round ? 4 : 5, box, {y}, blend, 2, 4000, 4000 - 20 * s.area, 7);
         add("BoxTwoAtACorner", "E1 V4", round ? 7 : 5, box, {x, y}, blend, 2, 4000,
-            4000 - 40 * s.area + 2 * s.moment, 8, off(0));
+            4000 - 40 * s.area + 2 * s.moment, 8);
         add("BoxThreeAtACorner", "E1 V5", round ? 7 : 5, box, {x, y, z}, blend, 2, 4000,
-            4000 - 50 * s.area + corner, round ? 10 : 9, off(0));
+            4000 - 50 * s.area + corner, round ? 10 : 9);
         add("BoxTop", "E1 V4 R1", round ? 7 : 5, box, {x, y, {10, 0, 10}, {0, 10, 10}}, blend, 2,
-            4000, 4000 - 80 * s.area + 8 * s.moment, 10, off(0));
+            4000, 4000 - 80 * s.area + 8 * s.moment, 10);
         std::vector<Vec3> all;
         for (const double p : {0.0, 20.0}) {
             for (const double q : {0.0, 20.0}) {
@@ -551,7 +537,7 @@ inline std::vector<BlendCase> allCases() {
             }
         }
         add("BoxAllTwelve", "E1 V5", round ? 7 : 5, box, all, blend, 2, 4000,
-            4000 - 200 * s.area + 8 * corner, round ? 26 : 18, off(0));
+            4000 - 200 * s.area + 8 * corner, round ? 26 : 18);
     }
 
     // A pyramid's tip, where four faces meet: one of the edges that go up to it, which ends on two
@@ -568,7 +554,7 @@ inline std::vector<BlendCase> allCases() {
                           Vec3::UnitZ,
                           {out[2], out[3]}};
         add("PyramidEdge", "E1 V3", 7, pyramid, {{5, 5, 6}}, blend, size, 1600,
-            1600 - up.removed(blend, size), 6, fails);
+            1600 - up.removed(blend, size), 6);
         if (!round) continue;
         // Its centre is right below the tip, and the edges end where that is across them.
         const Vec3 centre = tip - Vec3::UnitZ * (size / out[0].z);
@@ -577,8 +563,7 @@ inline std::vector<BlendCase> allCases() {
         below.last = {up.way};
         add("PyramidTip", "E1 V7", 7, pyramid, {{5, 5, 6}, {15, 5, 6}, {15, 15, 6}, {5, 15, 6}},
             blend, size, 1600,
-            1600 - 4 * below.removed(blend, size) - removedAtTip(tip, out, centre, size), 10,
-            fails);
+            1600 - 4 * below.removed(blend, size) - removedAtTip(tip, out, centre, size), 10);
     }
 
     // A wedge's sharp edge, whose faces are 36.87 degrees apart; an L's inner edge; a notch's three
@@ -588,11 +573,11 @@ inline std::vector<BlendCase> allCases() {
         const std::vector<Vec2> wedge = {{0, 0}, {12, 0}, {0, 9}};
         add(
             "WedgeEdge", "E1 V1", round ? 4 : 5, [wedge] { return alongY("wedge", wedge, 20); },
-            {{12, 10, 0}}, blend, 1, 54 * 20, outlined(wedge, 1, blend, 1).area() * 20, 6, off(0));
+            {{12, 10, 0}}, blend, 1, 54 * 20, outlined(wedge, 1, blend, 1).area() * 20, 6);
         const Sliver two = sliverOf(blend, 2);
         const auto bent = [] { return alongY("ell", ell(), 20); };
         add("EllInside", "E1 V1", round ? 4 : 5, bent, {{8, 10, 5}}, blend, 2, 4400,
-            4400 + 20 * two.area, 9, off(0));
+            4400 + 20 * two.area, 9);
         const Sliver s = sliverOf(blend, 1);
         const auto notched = [] {
             return one(box(), upright("notch", rectangle({12, 12}, {25, 25}), 5, 10),
@@ -600,12 +585,12 @@ inline std::vector<BlendCase> allCases() {
         };
         add("NotchThreeInside", "E1 V5", round ? 7 : 5, notched,
             {{12, 12, 7.5}, {12, 16, 5}, {16, 12, 5}}, blend, 1, 3680,
-            3680 + 21 * s.area - sharedAtCorner(blend, 1), round ? 13 : 12, round ? fails : off(0));
+            3680 + 21 * s.area - sharedAtCorner(blend, 1), round ? 13 : 12);
         if (!round) continue;
         // The outer two go round the inner one, which is rolled first: a quarter turn of radius 1,
         // the material outside it.
         add("EllCorner", "E1 V6", 7, bent, {{8, 10, 5}, {14, 20, 5}, {8, 20, 12.5}}, blend, 1, 4400,
-            4400 + 20 * s.area - 25 * s.area - kPi / 2 * (s.area + s.moment), 12, fails);
+            4400 + 20 * s.area - 25 * s.area - kPi / 2 * (s.area + s.moment), 12);
     }
 
     // Rims: a rod's, with a ball less than half as large, more than half, and as large as the rod;
@@ -615,8 +600,7 @@ inline std::vector<BlendCase> allCases() {
         const std::vector<Vec2> half = {{0, 0}, {5, 0}, {5, 10}, {0, 10}};
         const std::string name = r == 2 ? "RodRim" : r == 3 ? "RodRimOverHalf" : "RodDome";
         add(name, "E2 R1", 4, cylinder, {{-5, 0, 10}}, kFillet, r, rod,
-            outlined(half, 2, kFillet, r).turned(), r == 5 ? 3 : 4,
-            r == 5 ? fails : off(r == 3 ? 0.0264 : 0));
+            outlined(half, 2, kFillet, r).turned(), r == 5 ? 3 : 4);
     }
     for (const Blend blend : kBoth) {
         const bool round = blend == kFillet;
@@ -625,12 +609,12 @@ inline std::vector<BlendCase> allCases() {
         const Sliver s = sliverOf(blend, 1);
         if (!round) {
             add("RodRim", "E2 R1", task, cylinder, {{-5, 0, 10}}, blend, 2, rod,
-                rod - 2 * kPi * (5 * two.area - two.moment), 4, off(0.0162));
+                rod - 2 * kPi * (5 * two.area - two.moment), 4);
         }
         add(
             "PostFoot", "E2 R1", task, [] { return one(plate(), cylinder(), BooleanType::Union); },
             {{-5, 0, 0}}, blend, 2, 8000 + rod, 8000 + rod + 2 * kPi * (5 * two.area + two.moment),
-            9, round ? off(0) : fails);
+            9);
         add(
             "HoleRim", "E2 R1", task,
             [] {
@@ -638,7 +622,7 @@ inline std::vector<BlendCase> allCases() {
                            BooleanType::Subtract);
             },
             {{-5, 0, 0}}, blend, 2, 8000 - 125 * kPi,
-            8000 - 125 * kPi - 2 * kPi * (5 * two.area + two.moment), 8, round ? off(0) : fails);
+            8000 - 125 * kPi - 2 * kPi * (5 * two.area + two.moment), 8);
         add(
             "HoleFloor", "E2 R1", task,
             [] {
@@ -646,12 +630,11 @@ inline std::vector<BlendCase> allCases() {
                            BooleanType::Subtract);
             },
             {{-5, 0, -3}}, blend, 1, 8000 - 75 * kPi,
-            8000 - 75 * kPi + 2 * kPi * (5 * s.area - s.moment), 9, off(round ? 0 : 0.0327));
+            8000 - 75 * kPi + 2 * kPi * (5 * s.area - s.moment), 9);
         // A slot's rim, all of it: 12 between its ends' centres, 4 round, 6 high.
         const double whole = 96 * kPi + 576;
         add("SlotRim", "E1 E2 R1 R2", 6, slot, {{6, -4, 6}, {16, 0, 6}, {6, 4, 6}, {-4, 0, 6}},
-            blend, 1, whole, whole - 24 * s.area - 2 * kPi * (4 * s.area - s.moment), 10,
-            round ? fails : off(0.0128));
+            blend, 1, whole, whole - 24 * s.area - 2 * kPi * (4 * s.area - s.moment), 10);
     }
 
     // Round faces about one axis that are not square to one another: a frustum's top, and where a
@@ -663,12 +646,12 @@ inline std::vector<BlendCase> allCases() {
         add(
             "FrustumRim", "E3 R1", task, [frustum] { return turned("frustum", frustum); },
             {{-4, 0, 10}}, blend, 1, plain(frustum).turned(),
-            outlined(frustum, 2, blend, 1).turned(), 4, round ? off(0) : fails);
+            outlined(frustum, 2, blend, 1).turned(), 4);
         const std::vector<Vec2> shaft = {{0, 0}, {5, 0}, {5, 6}, {2, 10}, {0, 10}};
         add(
             "ShaftShoulder", "E3 R1", task, [shaft] { return turned("shaft", shaft); },
-            {{-5, 0, 6}}, blend, 1, plain(shaft).turned(), outlined(shaft, 2, blend, 1).turned(), 5,
-            round ? fails : off(0.0929));
+            {{-5, 0, 6}}, blend, 1, plain(shaft).turned(), outlined(shaft, 2, blend, 1).turned(),
+            5);
 
         const Vec2 rim(std::sqrt(27.0), 3);
         Outline cut({0, -6});
@@ -686,7 +669,7 @@ inline std::vector<BlendCase> allCases() {
                            BooleanType::Subtract);
             },
             {{-rim.x, 0, 3}}, blend, 1, Outline({0, -6}).round({0, 0}, rim).to({0, 3}).turned(),
-            cut.to({0, 3}).turned(), 3, round ? off(0.2563) : fails);
+            cut.to({0, 3}).turned(), 3);
 
         // Balls 5 and 4 round, their centres 6 apart: they meet 3.75 up from the first's.
         const Vec2 above(0, 6);
@@ -707,7 +690,7 @@ inline std::vector<BlendCase> allCases() {
             },
             {{-neck.x, 0, neck.y}}, blend, 1,
             Outline({0, -5}).round({0, 0}, neck).round(above, {0, 10}).turned(),
-            joined.round(above, {0, 10}).turned(), 3, fails);
+            joined.round(above, {0, 10}).turned(), 3);
     }
 
     // Edges along a cylinder: a rod with a flat, one of its long edges; two rods side by side, both
@@ -731,7 +714,7 @@ inline std::vector<BlendCase> allCases() {
             },
             {{3, 4, 10}}, blend, 0.5,
             Outline({3, -4}).to({3, 4}).round({0, 0}, {3, -4}).area() * 20,
-            flat.round({0, 0}, {3, -4}).area() * 20, 5, off(round ? 0.4937 : 0.0887));
+            flat.round({0, 0}, {3, -4}).area() * 20, 5);
 
         const Vec2 right(8, 0);
         const auto between = [&](Outline outline, double way) {
@@ -752,7 +735,7 @@ inline std::vector<BlendCase> allCases() {
             between(between(Outline({-5, 0}), -1).round(right, {13, 0}), 1).round({0, 0}, {-5, 0});
         add("TwoRodsBetween", "E5 V1", task, twoRods, {{4, 3, 5}, {4, -3, 5}}, blend, 1,
             Outline({4, -3}).round(right, {4, 3}).round({0, 0}, {4, -3}).area() * 10,
-            both.area() * 10, 6, fails);
+            both.area() * 10, 6);
     }
 
     // The box with a post through it at (18, 14), 4 round, that stands out of one side: the top
@@ -779,7 +762,7 @@ inline std::vector<BlendCase> allCases() {
             [] {
                 return one(box(), upright("post", circle({18, 14}, 4), -5, 20), BooleanType::Union);
             },
-            {{20, 5, 10}}, blend, d, before, before - removed, 11, fails);
+            {{20, 5, 10}}, blend, d, before, before - removed, 11);
     }
     // A rod 5 round out of one 8 round, from the middle of that at 90, 60 and 30 degrees to it, and
     // the hole it leaves right through it; a rod cut off at 45 degrees; one that stands out of a
@@ -810,7 +793,7 @@ inline std::vector<BlendCase> allCases() {
                 [post, way] {
                     return one(post(), rodAlong("side", {}, way, 5, 38), BooleanType::Union);
                 },
-                {edge(1).even(10, 0)}, blend, 1, joined, joined + change(edge(1)), 6, fails);
+                {edge(1).even(10, 0)}, blend, 1, joined, joined + change(edge(1)), 6);
             const double bored = tall - 2 * within;
             add(
                 "RodThroughRodAt" + at, "E6 R1", 8,
@@ -818,7 +801,7 @@ inline std::vector<BlendCase> allCases() {
                     return one(post(), rodAlong("drill", way * -38, way, 5, 76),
                                BooleanType::Subtract);
                 },
-                {edge(-1).even(10, 0)}, blend, 1, bored, bored - change(edge(-1)), 5, fails);
+                {edge(-1).even(10, 0)}, blend, 1, bored, bored - change(edge(-1)), 5);
         }
 
         const Vec3 slanted = Vec3(1, 0, 1).normalized();
@@ -829,8 +812,7 @@ inline std::vector<BlendCase> allCases() {
                            rodAlong("knife", {}, slanted, 60, 60), BooleanType::Subtract);
             },
             {{0, 5, 0}}, blend, 1, 250 * kPi,
-            250 * kPi - change({Wall::rod({}, up, 5), Wall::plane({}, slanted), {-1, -1}}), 4,
-            fails);
+            250 * kPi - change({Wall::rod({}, up, 5), Wall::plane({}, slanted), {-1, -1}}), 4);
 
         const double wide = 0.4;  // for each unit down from its tip, 25 up
         const double cone = kPi * wide * wide * 45 * 45 * 45 / 3 + 9 * kPi * 30 -
@@ -846,7 +828,7 @@ inline std::vector<BlendCase> allCases() {
                 return one(turned("cone", {{0, -20}, {45 * wide, -20}, {0, 25}}),
                            rodAlong("side", {}, Vec3::UnitX, 3, 30), BooleanType::Union);
             },
-            {onCone.even(10, 0)}, blend, 1, cone, cone + change(onCone), 5, fails);
+            {onCone.even(10, 0)}, blend, 1, cone, cone + change(onCone), 5);
         const double balled = 4000 * kPi / 3 + 9 * kPi * 30 - overDisc(3, [](double x, double y) {
                                   return std::sqrt(100 - (4 + x) * (4 + x) - y * y);
                               });
@@ -858,7 +840,7 @@ inline std::vector<BlendCase> allCases() {
                 return one(ball({0, 0, 0}, 10), rodAlong("side", {0, 4, 0}, Vec3::UnitX, 3, 30),
                            BooleanType::Union);
             },
-            {onBall.even(10, 0)}, blend, 1, balled, balled + change(onBall), 4, fails);
+            {onBall.even(10, 0)}, blend, 1, balled, balled + change(onBall), 4);
     }
 
     // B-splines. An oval rod 14 by 10, its rim, and its foot on a plate of flat faces: square to
@@ -872,12 +854,11 @@ inline std::vector<BlendCase> allCases() {
                          kPi / 2);
         const auto oval = [] { return scaled(cylinder(), Vec3(1.4, 1, 1)); };
         add("OvalRim", "E7 R1", 8, oval, {{-7, 0, 10}}, blend, 1, 350 * kPi,
-            350 * kPi - about * s.area + 2 * kPi * s.moment, 4, fails);
+            350 * kPi - about * s.area + 2 * kPi * s.moment, 4);
         add(
             "OvalFoot", "E7 R1", 8, [oval] { return one(plate(), oval(), BooleanType::Union); },
             {{-7, 0, 0}}, blend, 1, 8000 + 350 * kPi,
-            8000 + 350 * kPi + about * s.area + 2 * kPi * s.moment, 9,
-            round ? off(-0.0649) : fails);
+            8000 + 350 * kPi + about * s.area + 2 * kPi * s.moment, 9);
         for (const char* name : {"BoxThreeAtACorner", "SlotRim"}) {
             const std::string kind = round ? "Fillet" : "Chamfer";
             const auto same = std::find_if(cases.begin(), cases.end(), [&](const BlendCase& each) {
@@ -888,7 +869,6 @@ inline std::vector<BlendCase> allCases() {
             bent.rows += " E7";
             bent.task = 8;
             bent.part = [flat = same->part] { return asSplines(flat()); };
-            if (bent.name.starts_with("Slot")) bent.faceted = fails;
             cases.push_back(std::move(bent));
         }
     }
@@ -906,15 +886,14 @@ inline std::vector<BlendCase> allCases() {
         const double four = 4000 - 10 * left(4);
         add(
             "RimOverAFillet", "E8 R2", 9, [corner] { return with(box(), kFillet, corner, 4); },
-            {level}, blend, 1, four, four - (32 + 2 * kPi) * s.area + kPi / 2 * s.moment, 10,
-            fails);
+            {level}, blend, 1, four, four - (32 + 2 * kPi) * s.area + kPi / 2 * s.moment, 10);
         if (round) {
             const Sliver large = sliverOf(blend, 2);
             const double two = 4000 - 10 * left(2);
             add(
                 "RimOverAFilletAsLarge", "E8 R2", 9,
                 [corner] { return with(box(), kFillet, corner, 2); }, {level}, blend, 2, two,
-                two - (36 + kPi) * large.area + kPi / 2 * large.moment, 10, fails);
+                two - (36 + kPi) * large.area + kPi / 2 * large.moment, 10);
         }
 
         const Vec3 slanted = Vec3(0, 1, 1).normalized();
@@ -923,7 +902,7 @@ inline std::vector<BlendCase> allCases() {
         add(
             "BothEdgesOfAChamfer", "E8 V1", 9, [level] { return with(box(), kChamfer, level, 2); },
             {{10, 18, 10}, {10, 20, 8}}, blend, 0.5, bevelled,
-            bevelled - 2 * above.removed(blend, 0.5), 9, off(0));
+            bevelled - 2 * above.removed(blend, 0.5), 9);
 
         const Vec3 at(10, 17, 0);
         const EdgeRoundRod rim{Wall::rod(at, Vec3::UnitZ, 1.5),
@@ -940,7 +919,7 @@ inline std::vector<BlendCase> allCases() {
                            rodAlong("drill", at, Vec3::UnitZ, 1.5, 20), BooleanType::Subtract);
             },
             {rim.even(10, 0)}, blend, 0.4, holed,
-            holed - (round ? rim.rounded(0.4) : rim.bevelled(0.4)), 9, fails);
+            holed - (round ? rim.rounded(0.4) : rim.bevelled(0.4)), 9);
 
         // How far the box goes at y, and how much of a blend 1 large is u from the wall of the step
         // at y = 17.
@@ -964,8 +943,7 @@ inline std::vector<BlendCase> allCases() {
                            upright("step", rectangle({-1, 17}, {21, 21}), 4, 7),
                            BooleanType::Subtract);
             },
-            {{10, 17, 4}, {10, 17, 10}}, blend, 1, stepped, stepped + taken(1) - taken(-1), 11,
-            fails);
+            {{10, 17, 4}, {10, 17, 10}}, blend, 1, stepped, stepped + taken(1) - taken(-1), 11);
     }
 
     // The top and the foot of a box whose sides lean in, with its uprights rounded.
@@ -980,7 +958,7 @@ inline std::vector<BlendCase> allCases() {
                 top ? "DraftedRim" : "DraftedFoot", "E8 E6 R2", 10,
                 [leaning] { return drafted(leaning); }, {on}, blend, 1, leaning.volume(),
                 leaning.volume() - (round ? leaning.rounded(1, top) : leaning.bevelled(1, top)),
-                round ? 18 : 26, fails);
+                round ? 18 : 26);
         }
     }
 
@@ -990,8 +968,8 @@ inline std::vector<BlendCase> allCases() {
     const auto changing = [&](const std::string& name, const std::string& rows,
                               const std::function<SolidPtr()>& part, const Vec3& on,
                               std::vector<model::exact::RadiusAt> radii, double before,
-                              double after, std::size_t faces, Faceted faceted) {
-        add(name, rows, 10, part, {on}, kFillet, 0, before, after, faces, faceted);
+                              double after, std::size_t faces) {
+        add(name, rows, 10, part, {on}, kFillet, 0, before, after, faces);
         cases.back().radii = std::move(radii);
     };
     const std::vector<model::exact::RadiusAt> up = {{0, 1}, {1, 2}};
@@ -999,22 +977,19 @@ inline std::vector<BlendCase> allCases() {
     const Sliver each = sliverOf(kFillet, 1);
     const double square = each.area * 7 / 3;
     const double turned = each.moment * 15 / 4;
-    changing("BoxEdgeChanging", "E1 V1 R3", box, {20, 10, 10}, up, 4000, 4000 - 20 * square, 7,
-             off(0));
-    changing("BoxEdgeUpAndDown", "E1 V1 R3", box, {20, 10, 10}, back, 4000, 4000 - 20 * square, 8,
-             off(0));
+    changing("BoxEdgeChanging", "E1 V1 R3", box, {20, 10, 10}, up, 4000, 4000 - 20 * square, 7);
+    changing("BoxEdgeUpAndDown", "E1 V1 R3", box, {20, 10, 10}, back, 4000, 4000 - 20 * square, 8);
     changing(
         "EllInsideChanging", "E1 V1 R3", [] { return upright("ell", polygon(ell()), 0, 10); },
-        {8, 5, 5}, up, 2200, 2200 + 10 * square, 9, off(0));
+        {8, 5, 5}, up, 2200, 2200 + 10 * square, 9);
     changing("RodRimChanging", "E2 R1 R3", cylinder, {-5, 0, 10}, back, 250 * kPi,
-             250 * kPi - 2 * kPi * (5 * square - turned), 5, fails);
+             250 * kPi - 2 * kPi * (5 * square - turned), 5);
     changing(
         "HoleRimChanging", "E2 R1 R3",
         [] {
             return one(plate(), upright("drill", circle({0, 0}, 5), -6, 8), BooleanType::Subtract);
         },
-        {-5, 0, 0}, back, 8000 - 125 * kPi, 8000 - 125 * kPi - 2 * kPi * (5 * square + turned), 9,
-        fails);
+        {-5, 0, 0}, back, 8000 - 125 * kPi, 8000 - 125 * kPi - 2 * kPi * (5 * square + turned), 9);
     const auto slanted60 = std::find_if(cases.begin(), cases.end(), [](const BlendCase& each) {
         return each.name == "RodsAt60Fillet";
     });
@@ -1028,7 +1003,6 @@ inline std::vector<BlendCase> allCases() {
     rods.radii = {{0, 0.5}, {0.5, 1.5}, {1, 0.5}};  // the edge starts where the seam is, at 0
     rods.after = rods.before + between.rounded(0.5, 1.5, 0);
     rods.faces += 1;
-    rods.faceted = fails;
     cases.push_back(std::move(rods));
     return cases;
 }

@@ -85,9 +85,9 @@ TEST(AssemblyStepExport, TwoPrimitivePartsExportExact) {
     const auto mated = assembly.component(cylinder)->resolvedPart;
     ASSERT_NE(mated, nullptr);
     ASSERT_NE(mated->solid(), nullptr);
-    ASSERT_NE(mated->exactSolid(), nullptr) << mated->exactNote();
+    ASSERT_NE(mated->solid(), nullptr) << mated->partNote();
     const auto builds = mated->builds();
-    const hz::topo::Solid* exact = mated->exactSolid();
+    const hz::topo::Solid* exact = mated->solid();
 
     const hz::io::AssemblyStepExport gathered = hz::io::gatherAssemblyStep(assembly, manager);
     EXPECT_TRUE(gathered.unread.empty());
@@ -98,7 +98,7 @@ TEST(AssemblyStepExport, TwoPrimitivePartsExportExact) {
         EXPECT_TRUE(hz::topo::hasExactFaces(*part.bodies.front())) << part.name;
     }
     EXPECT_EQ(mated->builds(), builds) << "the part is not built again";
-    EXPECT_EQ(mated->exactSolid(), exact);
+    EXPECT_EQ(mated->solid(), exact);
     EXPECT_FALSE(mated->needsBuild());
     EXPECT_TRUE(gathered.parts.front().bodies.front() == exact ||
                 gathered.parts.back().bodies.front() == exact)
@@ -106,9 +106,9 @@ TEST(AssemblyStepExport, TwoPrimitivePartsExportExact) {
     EXPECT_EQ(assembly.component(cone)->resolvedPart, nullptr) << "nor is the other resolved";
 
     hz::io::StepFormat::WriteReport report;
-    const std::string text = hz::io::StepFormat::assemblyToString(
-        "Assembly", gathered.parts, gathered.occurrences, {}, &report);
-    EXPECT_TRUE(report.faceted.empty());
+    const std::string text = hz::io::StepFormat::assemblyToString("Assembly", gathered.parts,
+                                                                  gathered.occurrences, &report);
+    EXPECT_TRUE(report.otherwise.empty());
     EXPECT_NE(text.find("CYLINDRICAL_SURFACE"), std::string::npos);
     EXPECT_NE(text.find("CONICAL_SURFACE"), std::string::npos);
     EXPECT_EQ(text.find("B_SPLINE_SURFACE"), std::string::npos) << "no face in facets";
@@ -136,9 +136,9 @@ TEST(AssemblyStepExport, AMirroredPrimitivePartExportsExact) {
         EXPECT_TRUE(hz::topo::hasExactFaces(*part.bodies.front())) << part.name;
     }
     hz::io::StepFormat::WriteReport report;
-    const std::string text = hz::io::StepFormat::assemblyToString(
-        "Assembly", gathered.parts, gathered.occurrences, {}, &report);
-    EXPECT_TRUE(report.faceted.empty());
+    const std::string text = hz::io::StepFormat::assemblyToString("Assembly", gathered.parts,
+                                                                  gathered.occurrences, &report);
+    EXPECT_TRUE(report.otherwise.empty());
     EXPECT_EQ(text.find("B_SPLINE_SURFACE"), std::string::npos) << "no face in facets";
     const auto back = hz::io::StepFormat::fromString(text);
     ASSERT_EQ(back.size(), 2u) << hz::io::StepFormat::lastError();
@@ -154,7 +154,7 @@ TEST(AssemblyStepExport, APartATabShowsIsWrittenAsItsTabBuiltIt) {
     const auto shown = manager.openPart("/parts/cylinder.hzpart");
     ASSERT_NE(shown, nullptr);
     ASSERT_TRUE(shown->rebuildModel()) << shown->lastBuildMessage();
-    ASSERT_NE(shown->exactSolid(), nullptr) << shown->exactNote();
+    ASSERT_NE(shown->solid(), nullptr) << shown->partNote();
     const auto builds = shown->builds();
     hz::doc::AssemblyDocument assembly;
     place(assembly, "cylinder.hzpart", {0, 0, 0});
@@ -162,7 +162,7 @@ TEST(AssemblyStepExport, APartATabShowsIsWrittenAsItsTabBuiltIt) {
     const hz::io::AssemblyStepExport gathered = hz::io::gatherAssemblyStep(assembly, manager);
     ASSERT_EQ(gathered.parts.size(), 1u);
     ASSERT_EQ(gathered.parts.front().bodies.size(), 1u);
-    EXPECT_EQ(gathered.parts.front().bodies.front(), shown->exactSolid()) << "the tab's own";
+    EXPECT_EQ(gathered.parts.front().bodies.front(), shown->solid()) << "the tab's own";
     EXPECT_EQ(shown->builds(), builds);
 }
 
@@ -197,7 +197,7 @@ TEST(AssemblyStepExport, APreparedExportIsBuiltOnAWorkerWhileThePartChanges) {
     for (const auto& written : gathered.parts) {
         ASSERT_EQ(written.bodies.size(), 1u) << written.name;
         EXPECT_TRUE(hz::topo::hasExactFaces(*written.bodies.front())) << written.name;
-        EXPECT_NE(written.bodies.front(), part->exactSolid()) << "its own copy's";
+        EXPECT_NE(written.bodies.front(), part->solid()) << "its own copy's";
     }
 }
 

@@ -25,8 +25,8 @@
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/intersect/Intersect.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
 
 namespace {
 
@@ -102,7 +102,7 @@ using Entities = std::vector<std::shared_ptr<hz::draft::DraftEntity>>;
 
 SolidPtr raised(const Entities& profile, double height, const std::string& name) {
     return named(
-        hz::model::Extrude::exact(profile, hz::draft::SketchPlane(), Vec3(0, 0, 1), height, name));
+        hz::model::exact::extrude(profile, hz::draft::SketchPlane(), Vec3(0, 0, 1), height, name));
 }
 
 /// The plate of the budgets: 200 by 100 by 10, with 40 holes.

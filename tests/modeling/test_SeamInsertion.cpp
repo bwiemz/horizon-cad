@@ -15,13 +15,13 @@
 #include <utility>
 #include <vector>
 
+#include "../FaceMeshes.h"
 #include "horizon/geometry/Pcurve.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Constants.h"
-#include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/SeamInsertion.h"
@@ -265,9 +265,7 @@ const topo::Face* faceNamed(const topo::Solid& solid, const std::string& name) {
 
 /// Why @p solid's exact faces do not mesh, or "".
 std::string meshProblem(const topo::Solid& solid) {
-    std::string problem;
-    hz::model::BoundaryMesh::extractFacePolygons(solid, 1e-3, &problem);
-    return problem;
+    return hz::test::meshed(solid, 1e-3).problem;
 }
 
 /// The volume of @p solid, integrated on its exact faces: a seam laid wrong (a region cut short,
@@ -426,17 +424,6 @@ TEST(SeamInsertion, LoopsWindingTheSameWayAreSeamed) {
     expectCarriersOnTheirCurves(*solid);
     const double volume = kPi * 1.15 * 1.15 * 7.6;
     EXPECT_NEAR(exactVolume(*solid), volume, volume * kExactVolumeError);
-
-    // The rim left whole, its carrier the whole circle, now runs its edge's way, as the split
-    // rim's parts do: the faceted copy samples a closed carrier its own way, and reads the
-    // seamed side as one rectangle whose sides run the way its loop does (test_StepExact's
-    // ABandComesInExact measures it).
-    for (const auto& e : solid->edges()) {
-        if (e.halfEdge->origin != e.halfEdge->twin->origin) continue;
-        const Vec3 along =
-            e.exactCurve->derivatives(e.curveStart).d1 * (e.curveEnd >= e.curveStart ? 1.0 : -1.0);
-        EXPECT_GT(along.dot(e.curve->derivative(e.curve->tMin(), 1)), 0.0) << e.topoId.tag();
-    }
 }
 
 namespace {
@@ -929,19 +916,11 @@ TEST(SeamInsertion, ATorusBandWindingBothWaysGetsTwoSeams) {
     EXPECT_NEAR(props.centerOfMass.length(), 0.0, 1e-9);
 
     // Each band is half the torus: its pieces' triangles, at a chord of 1e-3.
-    std::string problem;
-    const auto mesh = hz::model::BoundaryMesh::extractFacePolygons(*solid, 1e-3, &problem);
-    ASSERT_EQ(problem, "");
-    double one = 0.0;
-    double two = 0.0;
-    for (const auto& t : mesh) {
-        if (t.points.size() != 3) continue;
-        const double a =
-            (t.points[1] - t.points[0]).cross(t.points[2] - t.points[0]).length() / 2.0;
-        (t.topoId.tag().rfind("test/helix/one/", 0) == 0 ? one : two) += a;
-    }
+    const hz::test::FaceMeshes mesh = hz::test::meshed(*solid, 1e-3);
+    ASSERT_EQ(mesh.problem, "");
+    const double one = mesh.area("test/helix/one/");
     EXPECT_NEAR(one, area / 2.0, area * 1e-3);
-    EXPECT_NEAR(two, area / 2.0, area * 1e-3);
+    EXPECT_NEAR(mesh.area() - one, area / 2.0, area * 1e-3);
 }
 
 // The final review's K l.105: a face whose one loop winds round its torus both ways (a torus cut
@@ -965,8 +944,8 @@ TEST(SeamInsertion, AFaceWhoseOneLoopWindsBothWaysSaysSo) {
 }
 
 // The parts of a rim a seam's line splits are pieces of it, `<rim>/piece:0` and `/piece:1`: a
-// reference to the rim, as a feature keeps it, has no exact match left and takes both (FilletOp
-// and ChamferOp take an exact match alone where there is one).
+// reference to the rim, as a feature keeps it, has no exact match left and takes both (a
+// fillet and a chamfer take an exact match alone where there is one).
 TEST(SeamInsertion, ASplitRimsPartsAreItsPieces) {
     const auto solid = bandCylinder(2.0);
     ASSERT_NE(solid, nullptr);

@@ -189,9 +189,8 @@ print(round(mp2.mass, 3), mp.valid)
     EXPECT_EQ(res.output, "12.0 12.0 1.5\n24.0 True\n");
 }
 
-// Task 10: a part made of a primitive is exact (stage 3), and a script measures it as the window
-// does, as its exact counterpart (Document::exactOrFacetedSolid): a cylinder of radius 5 and
-// height 10 to its closed form, 25 pi 10, not its 32 facets' 780.36.
+// A script measures a part as the window does, by its exact faces: a cylinder of radius 5 and
+// height 10 to its closed form, 25 pi 10.
 TEST(Scripting, MassOfAPrimitivePartIsExact) {
     hz::doc::Document doc;
     doc.setType(hz::doc::DocumentType::Part);
@@ -206,7 +205,7 @@ print(repr(mp.volume), mp.valid)
 )",
                           &ctx);
     ASSERT_TRUE(res.ok) << res.error;
-    ASSERT_NE(doc.exactSolid(), nullptr) << doc.exactNote();
+    ASSERT_NE(doc.solid(), nullptr) << doc.partNote();
     std::istringstream said(res.output);
     double volume = 0.0;
     std::string valid;

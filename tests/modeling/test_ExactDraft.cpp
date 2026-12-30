@@ -21,7 +21,7 @@
 #include "ExactDraftOracle.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactReface.h"
@@ -268,6 +268,28 @@ TEST(ExactDraftTest, EachOfSeveralBodiesLeans) {
     // They are 10 apart, and grow by 5 each on each side by the top.
     asked.rate = 0.6;
     EXPECT_NE(refusalOf(*part, asked).find("run into one another"), std::string::npos);
+}
+
+/// A void leans as a hole does, whatever leans in it: narrower the higher.
+TEST(ExactDraftTest, AVoidLeansAsAHoleDoes) {
+    const AskedDraft asked{Vec3::UnitZ, Vec3(), 0.1};
+    const auto side = [](double all) {
+        return [all](double out) { return (all + 2 * out) * (all + 2 * out); };
+    };
+    for (const double top : {7.0, 12.0}) {  // from 2 up: closed all round, and open at the top
+        SCOPED_TRACE(top);
+        const auto cut = hz::model::exact::combine(
+            *block({0, 0, 0}, {10, 10, 10}),
+            *hz::boolean_cases::renamed(block({3, 3, 2}, {7, 7, top}), "void"),
+            BooleanType::Subtract);
+        ASSERT_EQ(cut.bodies.size(), 1u) << cut.reason;
+        const topo::Solid& part = *cut.bodies.front();
+        ASSERT_EQ(part.shellCount(), top < 10 ? 2u : 1u);
+        // The sides of the void turn in as the block's turn out.
+        const double left = drafts::grown(side(10), 0.1, 0, 10) -
+                            drafts::grown(side(4), -0.1, 2, std::min(top, 10.0));
+        EXPECT_NEAR(expectDraft(asked.of(part), part, asked, 1), left, 1e-8);
+    }
 }
 
 TEST(ExactDraftTest, WhatCannotBeAskedIsRefused) {

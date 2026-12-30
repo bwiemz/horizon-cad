@@ -1,8 +1,6 @@
-// Curved STEP faces made the kernel's way (Phase 141): a cylinder, cone,
-// sphere or torus as a file describes it (a face bounded by circles and a
-// seam, a pole a vertex) cut into facets that record the surface, so its
-// volume is right as modelled and exact as designed. As read, a cylinder's
-// caps are loops of one vertex, which the boundary mesh skips.
+// Curved STEP faces read, cut into flat ones where they must be (Phase 141, what an import that
+// cannot be read exactly is made of), and written: a cylinder, cone, sphere or torus as a file
+// describes it, a face bounded by circles and a seam, a pole a vertex.
 
 #include <gtest/gtest.h>
 
@@ -19,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "../Solids.h"
 #include "StepTestText.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -29,14 +28,14 @@
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Mat4.h"
-#include "horizon/modeling/BooleanOp.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
+#include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
 
 namespace fs = std::filesystem;
@@ -119,11 +118,11 @@ std::string fixture(const std::string& name) {
     return text.str();
 }
 
-/// @p text read, its one solid cut into facets, and measured both ways.
+/// @p text read, its one solid measured on its exact faces, and cut into facets.
 struct Measured {
-    double modelled = 0.0;
-    hz::model::IdealMassProperties ideal;
-    size_t outlined = 0;
+    hz::model::MassProperties exact;
+    double inFacets = 0.0;  ///< the volume that its facets hold
+    size_t outlined = 0;    ///< its curved faces that are one facet, their outline
 };
 
 Measured measure(const std::string& text) {
@@ -131,12 +130,13 @@ Measured measure(const std::string& text) {
     const auto solids = StepFormat::fromString(text, nullptr, nullptr, inMillimetres());
     EXPECT_EQ(solids.size(), 1u) << StepFormat::lastError();
     if (solids.size() != 1) return m;
+    m.exact = MassPropertiesCalculator::compute(*solids[0]);
+    EXPECT_TRUE(m.exact.valid) << m.exact.problem;
     const auto faceted = hz::model::facetCurved(*solids[0]);
     EXPECT_NE(faceted.solid, nullptr) << faceted.error;
     if (!faceted.solid) return m;
     EXPECT_TRUE(faceted.solid->isValid()) << faceted.solid->validationReport();
-    m.modelled = MassPropertiesCalculator::compute(*faceted.solid).volume;
-    m.ideal = MassPropertiesCalculator::computeIdeal(*faceted.solid);
+    m.inFacets = hz::topo::signedVolume(*faceted.solid);
     m.outlined = faceted.outlined.size();
     return m;
 }
@@ -147,42 +147,36 @@ void expectRelative(double actual, double expected, double relative, const char*
 
 }  // namespace
 
-// The cylinder's caps, bounded by one circle each, are polygons now; its
-// side is in facets. Its volume as modelled is the 32-gon prism's, exactly,
-// and as designed the cylinder's.
+// The caps of a cylinder are bounded by one circle each. In facets they are polygons, and its
+// volume the 32-gon prism's, exactly.
 TEST(StepCurvedTest, AnOccStyleCylinderHasTheRightVolumeBothWays) {
     const auto m = measure(cylinder());
     const double prism = 16.0 * std::sin(2.0 * kPi / 32.0) * 2.0;  // (n/2) r^2 sin(2 pi / n) h
-    EXPECT_NEAR(m.modelled, prism, 1e-9);
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, 2.0 * kPi, 1e-9, "the cylinder");
-    expectRelative(m.ideal.properties.surfaceArea, 2.0 * kPi * 2.0 + 2.0 * kPi, 1e-9, "its area");
+    EXPECT_NEAR(m.inFacets, prism, 1e-9);
+    expectRelative(m.exact.volume, 2.0 * kPi, 1e-9, "the cylinder");
+    expectRelative(m.exact.surfaceArea, 2.0 * kPi * 2.0 + 2.0 * kPi, 1e-9, "its area");
     EXPECT_EQ(m.outlined, 0u);
 }
 
 TEST(StepCurvedTest, AConeIsReadAndMeasured) {
     const auto m = measure(cone());
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, kPi * 4.0 * 3.0 / 3.0, 1e-9, "the cone");
-    expectRelative(m.ideal.properties.surfaceArea, kPi * 4.0 + kPi * 2.0 * std::sqrt(13.0), 1e-9,
-                   "its area");
-    expectRelative(m.modelled, kPi * 4.0, 0.01, "its facets, within 1 %");
+    expectRelative(m.exact.volume, kPi * 4.0 * 3.0 / 3.0, 1e-9, "the cone");
+    expectRelative(m.exact.surfaceArea, kPi * 4.0 + kPi * 2.0 * std::sqrt(13.0), 1e-9, "its area");
+    expectRelative(m.inFacets, kPi * 4.0, 0.01, "its facets, within 1 %");
 }
 
 TEST(StepCurvedTest, ASphereIsReadAndMeasured) {
     const auto m = measure(sphere());
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, 4.0 / 3.0 * kPi * 3.375, 1e-9, "the sphere");
-    expectRelative(m.ideal.properties.surfaceArea, 4.0 * kPi * 2.25, 1e-9, "its area");
-    expectRelative(m.modelled, 4.0 / 3.0 * kPi * 3.375, 0.02, "its facets, within 2 %");
+    expectRelative(m.exact.volume, 4.0 / 3.0 * kPi * 3.375, 1e-9, "the sphere");
+    expectRelative(m.exact.surfaceArea, 4.0 * kPi * 2.25, 1e-9, "its area");
+    expectRelative(m.inFacets, 4.0 / 3.0 * kPi * 3.375, 0.02, "its facets, within 2 %");
 }
 
 TEST(StepCurvedTest, ATorusIsReadAndMeasured) {
     const auto m = measure(torus());
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, 2.0 * kPi * kPi * 4.0, 1e-9, "the torus");
-    expectRelative(m.ideal.properties.surfaceArea, 4.0 * kPi * kPi * 4.0, 1e-9, "its area");
-    expectRelative(m.modelled, 2.0 * kPi * kPi * 4.0, 0.02, "its facets, within 2 %");
+    expectRelative(m.exact.volume, 2.0 * kPi * kPi * 4.0, 1e-9, "the torus");
+    expectRelative(m.exact.surfaceArea, 4.0 * kPi * kPi * 4.0, 1e-9, "its area");
+    expectRelative(m.inFacets, 2.0 * kPi * kPi * 4.0, 0.02, "its facets, within 2 %");
 }
 
 // A semi-angle in degrees is read in degrees.
@@ -195,102 +189,56 @@ TEST(StepCurvedTest, AConeInDegreesIsTheSameCone) {
         "#104 = (GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#103,#102)) "
         "REPRESENTATION_CONTEXT('',''));\n";
     const auto m = measure(cone("33.690067525979785", degrees));  // atan(2/3)
-    expectRelative(m.ideal.properties.volume, kPi * 4.0, 1e-9, "the same cone");
+    expectRelative(m.exact.volume, kPi * 4.0, 1e-9, "the same cone");
 }
 
 // A plate with a round hole: its faces keep the hole, and the hole's wall,
 // two half-cylinders, is in facets. 200 less the bore.
 TEST(StepCurvedTest, APlateWithABoreHasTheRightVolumeBothWays) {
     const auto m = measure(fixture("plate_with_round_hole.step"));
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, 200.0 - 8.0 * kPi, 1e-9, "the plate");
-    expectRelative(m.modelled, 200.0 - 8.0 * kPi, 0.001, "its facets");
+    expectRelative(m.exact.volume, 200.0 - 8.0 * kPi, 1e-9, "the plate");
+    expectRelative(m.inFacets, 200.0 - 8.0 * kPi, 0.001, "its facets");
 }
 
-// A solid as read, its faces bounded by circles, is measured on its exact
-// faces (stage 2: they are read with it), integrated on them: the cylinder,
-// to 1e-9, where its 32-gon of facets holds less. Measured by the corners of
-// its loops, its volume was 0 and, from computeIdeal, "exact". Scripts
-// measure what they read.
-TEST(StepCurvedTest, ASolidAsReadIsMeasuredOnItsExactFaces) {
-    const auto solids = StepFormat::fromString(cylinder(), nullptr, nullptr, inMillimetres());
-    ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
-    const hz::topo::Solid& read = *solids[0];
-    EXPECT_TRUE(hz::model::describedByCurves(read));
-    const auto faceted = hz::model::facetCurved(read);
-    ASSERT_NE(faceted.solid, nullptr) << faceted.error;
-    EXPECT_FALSE(hz::model::describedByCurves(*faceted.solid)) << "its edges are chords";
-
-    const auto modelled = MassPropertiesCalculator::compute(read);
-    const double facets = MassPropertiesCalculator::compute(*faceted.solid).volume;  // 6.2429
-    EXPECT_GT(modelled.volume, facets);
-    expectRelative(modelled.volume, 2.0 * kPi, 1e-9, "the cylinder");
-    expectRelative(modelled.surfaceArea, 6.0 * kPi, 1e-9, "its area");
-    const auto ideal = MassPropertiesCalculator::computeIdeal(read);
-    EXPECT_TRUE(ideal.onIdealSurfaces);
-    expectRelative(ideal.properties.volume, 2.0 * kPi, 1e-9, "as designed");
-    expectRelative(ideal.properties.surfaceArea, 6.0 * kPi, 1e-9, "as designed");
-}
-
-// One whose exact faces cannot be integrated, here a face with no boundary
-// (which cannot be cut into facets either), is not measured at all: not
-// valid, not exact, and its problem names the face. It is never measured by
-// its corners or its facets instead. A request to stop is heard.
-TEST(StepCurvedTest, ASolidAsReadThatCannotBeFacetedIsNotExact) {
+// One whose exact faces cannot be integrated, here a face with no boundary (which cannot be cut
+// into facets either), is not measured at all: not valid, and its problem names the face. A request
+// to stop is heard.
+TEST(StepCurvedTest, ASolidAsReadWithAFaceWithoutABoundaryIsNotMeasured) {
     auto solids = StepFormat::fromString(cylinder(), nullptr, nullptr, inMillimetres());
     ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
     hz::topo::Solid& read = *solids[0];
+    const std::atomic<bool> cancelled{true};
+    EXPECT_FALSE(MassPropertiesCalculator::compute(read, nullptr, 1e-10, &cancelled).valid);
+    EXPECT_TRUE(MassPropertiesCalculator::compute(read).valid);
+
     read.faces().front().outerLoop = nullptr;  // "a face has no boundary"
     ASSERT_EQ(hz::model::facetCurved(read).solid, nullptr);
-
-    const auto ideal = MassPropertiesCalculator::computeIdeal(read);
-    EXPECT_FALSE(ideal.onIdealSurfaces);
-    EXPECT_FALSE(ideal.withinTolerance);
-    EXPECT_FALSE(ideal.properties.valid);
-    EXPECT_NE(ideal.properties.problem.find(read.faces().front().topoId.tag()), std::string::npos)
-        << "the dialog says why it is not exact: " << ideal.properties.problem;
-    const auto modelled = MassPropertiesCalculator::compute(read);  // no crash
-    EXPECT_FALSE(modelled.valid);
-    EXPECT_EQ(modelled.problem, ideal.properties.problem);
-
-    const std::atomic<bool> cancelled{true};
-    const auto stopped =
-        MassPropertiesCalculator::computeIdeal(*solids[0], nullptr, 1e-10, &cancelled);
-    EXPECT_FALSE(stopped.onIdealSurfaces);
-    EXPECT_FALSE(stopped.properties.valid);
+    const auto measured = MassPropertiesCalculator::compute(read);
+    EXPECT_FALSE(measured.valid);
+    EXPECT_NE(measured.problem.find(read.faces().front().topoId.tag()), std::string::npos)
+        << "the dialog says why: " << measured.problem;
 }
 
-// The kernel's own solids are made of chords already, curved or not.
-TEST(StepCurvedTest, TheKernelsSolidsAreNotDescribedByCurves) {
-    EXPECT_FALSE(hz::model::describedByCurves(*hz::model::PrimitiveFactory::makeCylinder(4, 12)));
-    EXPECT_FALSE(hz::model::describedByCurves(*hz::model::PrimitiveFactory::makeBox(4, 4, 4)));
-}
-
-// An imported body is cut into facets when it is built, each named for the
-// face it is part of; the file's own faces are kept for saving.
-TEST(StepCurvedTest, AnImportedBodyIsBuiltInFacets) {
+// An imported body is built as it was read, each of its faces named for its place in the file.
+TEST(StepCurvedTest, AnImportedBodyIsBuiltAsItWasRead) {
     auto solids = StepFormat::fromString(cylinder(), nullptr, nullptr, inMillimetres());
     ASSERT_EQ(solids.size(), 1u);
     hz::doc::FeatureTree tree;
     auto feature = std::make_unique<hz::doc::ImportedBodyFeature>(
         std::shared_ptr<const hz::topo::Solid>(std::move(solids[0])), "cylinder.step");
     const std::string id = feature->featureID();
-    const auto* imported = feature.get();
     tree.addFeature(std::move(feature));
     const auto built = tree.build();
     ASSERT_NE(built, nullptr);
-    EXPECT_EQ(imported->solid()->faceCount(), 3u) << "as read";
-    EXPECT_GT(built->faceCount(), 32u) << "in facets";
     std::set<std::string> faces;
-    for (const auto& face : built->faces()) faces.insert(hz::model::logicalFace(face.topoId.tag()));
-    EXPECT_EQ(faces.size(), 3u) << "three faces still";
-    EXPECT_TRUE(faces.count(id + "/face:0")) << *faces.begin();
-    const auto ideal = MassPropertiesCalculator::computeIdeal(*built);
-    expectRelative(ideal.properties.volume, 2.0 * kPi, 1e-9, "the cylinder");
+    for (const auto& face : built->faces()) faces.insert(face.topoId.tag());
+    EXPECT_EQ(faces, (std::set<std::string>{id + "/face:0", id + "/face:1", id + "/face:2"}));
+    expectRelative(MassPropertiesCalculator::compute(*built).volume, 2.0 * kPi, 1e-9,
+                   "the cylinder");
 }
 
 // ---------------------------------------------------------------------------
-// Written as designed (Phase 151)
+// Written on their surfaces (Phase 151)
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -303,11 +251,11 @@ std::size_t count(const std::string& text, const std::string& what) {
     return n;
 }
 
-/// @p solid written as designed: the file, and the faces kept in facets.
-std::pair<std::string, std::vector<std::string>> designed(const hz::topo::Solid& solid) {
+/// @p solid written: the file, and what of it was not written as its kind.
+std::pair<std::string, std::vector<std::string>> written(const hz::topo::Solid& solid) {
     StepFormat::WriteReport report;
-    const std::string text = StepFormat::toString({&solid}, {}, &report);
-    return {text, report.faceted};
+    const std::string text = StepFormat::toString({&solid}, &report);
+    return {text, report.otherwise};
 }
 
 }  // namespace
@@ -315,88 +263,79 @@ std::pair<std::string, std::vector<std::string>> designed(const hz::topo::Solid&
 // A cylinder goes out as three faces, its side one face on the cylinder,
 // bounded by its rims' circles: other systems read a cylinder, not a
 // 34-faced prism. Read back, it measures as the cylinder it is.
-TEST(StepCurvedTest, ACylinderIsWrittenAsDesigned) {
-    const auto cyl = hz::model::PrimitiveFactory::makeCylinder(4.0, 12.0);
-    const auto [text, faceted] = designed(*cyl);
-    EXPECT_TRUE(faceted.empty()) << faceted.front();
+TEST(StepCurvedTest, ACylinderIsWrittenOnItsSurfaces) {
+    const auto cyl = hz::test::makeCylinder(4.0, 12.0);
+    const auto [text, otherwise] = written(*cyl);
+    EXPECT_TRUE(otherwise.empty()) << otherwise.front();
     EXPECT_EQ(count(text, "ADVANCED_FACE("), 3u);
-    EXPECT_EQ(count(text, "RATIONAL_B_SPLINE_SURFACE("), 1u) << "the side, on the cylinder";
-    EXPECT_EQ(count(text, "CIRCLE("), 64u) << "each rim chord an arc of its circle";
+    EXPECT_EQ(count(text, "CYLINDRICAL_SURFACE("), 1u) << "the side";
+    EXPECT_EQ(count(text, "CIRCLE("), 2u) << "its rims";
     const auto m = measure(text);
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, kPi * 16.0 * 12.0, 1e-9, "the cylinder");
-    expectRelative(m.ideal.properties.surfaceArea, 2.0 * kPi * 4.0 * 12.0 + 2.0 * kPi * 16.0, 1e-9,
+    expectRelative(m.exact.volume, kPi * 16.0 * 12.0, 1e-9, "the cylinder");
+    expectRelative(m.exact.surfaceArea, 2.0 * kPi * 4.0 * 12.0 + 2.0 * kPi * 16.0, 1e-9,
                    "its area");
 }
 
-// A frustum goes out as designed too, its side one face on the cone it is
-// part of. Its ideal cone ran from the wrong end until Phase 160, which the
-// side did not fit, so it went out as its facets.
-TEST(StepCurvedTest, AFrustumIsWrittenAsDesigned) {
-    const auto cone = hz::model::PrimitiveFactory::makeCone(5.0, 2.0, 8.0);
-    const auto [text, faceted] = designed(*cone);
-    EXPECT_TRUE(faceted.empty()) << faceted.front();
+// A frustum goes out so too, its side one face on the cone it is part of.
+TEST(StepCurvedTest, AFrustumIsWrittenOnItsSurfaces) {
+    const auto cone = hz::test::makeCone(5.0, 2.0, 8.0);
+    const auto [text, otherwise] = written(*cone);
+    EXPECT_TRUE(otherwise.empty()) << otherwise.front();
     EXPECT_EQ(count(text, "ADVANCED_FACE("), 3u) << "bottom, top, and one side";
     const auto m = measure(text);
-    // pi h (R^2 + R r + r^2) / 3, as near as its side is faceted when read:
-    // 32 chords a turn hold (32 / 2 pi) sin(2 pi / 32), 0.64% less.
     const double frustum = kPi * 8.0 * (25.0 + 10.0 + 4.0) / 3.0;
-    expectRelative(m.modelled, frustum, 1e-2, "the frustum");
-    EXPECT_LT(m.modelled, frustum) << "facets inside it";
+    expectRelative(m.exact.volume, frustum, 1e-9, "the frustum");
+    // 32 chords a turn hold (32 / 2 pi) sin(2 pi / 32), 0.64% less.
+    expectRelative(m.inFacets, frustum, 1e-2, "the frustum");
+    EXPECT_LT(m.inFacets, frustum) << "facets inside it";
 }
 
 // A cylinder made as a part is made (a feature, stably named), and one
-// moved there, go out as designed too.
-TEST(StepCurvedTest, APartsCylinderAndAMovedOneAreWrittenAsDesigned) {
+// moved there, go out so too.
+TEST(StepCurvedTest, APartsCylinderAndAMovedOneAreWrittenOnTheirSurfaces) {
     hz::doc::Document part;
     part.featureTree().addFeature(hz::doc::PrimitiveFeature::makeCylinder(3.0, 5.0));
     ASSERT_TRUE(part.rebuildModel());
     const auto moved = hz::model::Pattern::transformed(
         *part.solid(), hz::math::Mat4::translation(hz::math::Vec3(10, -4, 2)));
-    for (const hz::topo::Solid* solid : {part.solid(), moved.get()}) {
-        const auto [text, faceted] = designed(*solid);
-        EXPECT_TRUE(faceted.empty());
+    for (const hz::topo::Solid* solid :
+         std::vector<const hz::topo::Solid*>{part.solid(), moved.get()}) {
+        const auto [text, otherwise] = written(*solid);
+        EXPECT_TRUE(otherwise.empty());
         EXPECT_EQ(count(text, "ADVANCED_FACE("), 3u);
         const auto m = measure(text);
-        expectRelative(m.ideal.properties.volume, kPi * 9.0 * 5.0, 1e-9, "the cylinder");
+        expectRelative(m.exact.volume, kPi * 9.0 * 5.0, 1e-9, "the cylinder");
     }
 }
 
-// A boss joined to a block: its side one face, its foot's circle found
-// where the Boolean left none, and the whole measured exactly.
-TEST(StepCurvedTest, ABossJoinedToABlockIsWrittenAsDesigned) {
-    const auto block = hz::model::PrimitiveFactory::makeBox(40, 40, 10);
-    const auto boss =
-        hz::model::Pattern::transformed(*hz::model::PrimitiveFactory::makeCylinder(5, 10),
-                                        hz::math::Mat4::translation(hz::math::Vec3(20, 20, 10)));
-    const auto joined = hz::model::BooleanOp::execute(*block, *boss, hz::model::BooleanType::Union);
+// A boss joined to a block: its side one face, and the whole measured
+// exactly.
+TEST(StepCurvedTest, ABossJoinedToABlockIsWrittenOnItsSurfaces) {
+    const auto block = hz::test::makeBox(40, 40, 10);
+    const auto boss = hz::model::Pattern::transformed(
+        *hz::test::makeCylinder(5, 10), hz::math::Mat4::translation(hz::math::Vec3(20, 20, 10)));
+    const auto joined = hz::test::combined(*block, *boss, hz::model::BooleanType::Union);
     ASSERT_NE(joined, nullptr);
-    const auto [text, faceted] = designed(*joined);
-    EXPECT_TRUE(faceted.empty()) << faceted.front();
-    EXPECT_EQ(count(text, "RATIONAL_B_SPLINE_SURFACE("), 1u);
+    const auto [text, otherwise] = written(*joined);
+    EXPECT_TRUE(otherwise.empty()) << otherwise.front();
+    EXPECT_EQ(count(text, "CYLINDRICAL_SURFACE("), 1u);
     const auto m = measure(text);
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, 40.0 * 40.0 * 10.0 + kPi * 25.0 * 10.0, 1e-9,
-                   "block and boss");
+    expectRelative(m.exact.volume, 40.0 * 40.0 * 10.0 + kPi * 25.0 * 10.0, 1e-9, "block and boss");
 }
 
-// A hole cut through a plate as a part's features cut one (names kept
-// stably): its wall one face on the cylinder, its rims circles, and the
+// A hole cut through a plate: its wall one face on the cylinder, its rims circles, and the
 // plate measured exactly with the hole out of it.
-TEST(StepCurvedTest, AHoleCutThroughAPlateIsWrittenAsDesigned) {
-    const auto plate = hz::model::PrimitiveFactory::makeBox(40, 40, 10);
-    const auto pin =
-        hz::model::Pattern::transformed(*hz::model::PrimitiveFactory::makeCylinder(5, 30),
-                                        hz::math::Mat4::translation(hz::math::Vec3(20, 20, -10)));
-    const auto holed = hz::model::BooleanOp::execute(*plate, *pin, hz::model::BooleanType::Subtract,
-                                                     nullptr, hz::model::NamingScheme::Stable);
+TEST(StepCurvedTest, AHoleCutThroughAPlateIsWrittenOnItsSurfaces) {
+    const auto plate = hz::test::makeBox(40, 40, 10);
+    const auto pin = hz::model::Pattern::transformed(
+        *hz::test::makeCylinder(5, 30), hz::math::Mat4::translation(hz::math::Vec3(20, 20, -10)));
+    const auto holed = hz::test::combined(*plate, *pin, hz::model::BooleanType::Subtract);
     ASSERT_NE(holed, nullptr);
-    const auto [text, faceted] = designed(*holed);
-    EXPECT_TRUE(faceted.empty()) << faceted.front();
-    EXPECT_EQ(count(text, "RATIONAL_B_SPLINE_SURFACE("), 1u) << "the hole's wall";
+    const auto [text, otherwise] = written(*holed);
+    EXPECT_TRUE(otherwise.empty()) << otherwise.front();
+    EXPECT_EQ(count(text, "CYLINDRICAL_SURFACE("), 1u) << "the hole's wall";
     const auto m = measure(text);
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, 40.0 * 40.0 * 10.0 - kPi * 25.0 * 10.0, 1e-9,
+    expectRelative(m.exact.volume, 40.0 * 40.0 * 10.0 - kPi * 25.0 * 10.0, 1e-9,
                    "the plate less the hole");
 }
 
@@ -404,9 +343,8 @@ namespace {
 
 /// The whole name of @p solid's flat face facing @p way.
 std::string faceFacing(const hz::topo::Solid& solid, const hz::math::Vec3& way) {
-    const double outward = hz::model::outwardSign(solid);
     for (const auto& face : solid.faces()) {
-        const auto plane = hz::model::planeOf(face, outward);
+        const auto plane = hz::model::planeOf(face);
         if (plane && plane->normal.dot(way) > 0.99) {
             return hz::model::wholeFaceName(face.topoId.tag());
         }
@@ -417,11 +355,10 @@ std::string faceFacing(const hz::topo::Solid& solid, const hz::math::Vec3& way) 
 
 }  // namespace
 
-// Phase 162: a Hole through a plate, and a counterbored one, go out as
-// designed: each wall one face on its cylinder, the plate measured exactly.
-// The plate mirrored in its side, holes and all, goes out as designed too:
-// a mirror image's surfaces face out.
-TEST(StepCurvedTest, HolesAndAMirroredPlateAreWrittenAsDesigned) {
+// Phase 162: a Hole through a plate, and a counterbored one: each wall goes out as one face on its
+// cylinder, the plate measured exactly. The plate mirrored in its side, holes and all, does too: a
+// mirror image's surfaces face out.
+TEST(StepCurvedTest, HolesAndAMirroredPlateAreWrittenOnTheirSurfaces) {
     const auto platePart = [](int type) {
         auto part = std::make_unique<hz::doc::Document>();
         part->featureTree().addFeature(hz::doc::PrimitiveFeature::makeBox(40, 40, 10));
@@ -439,22 +376,20 @@ TEST(StepCurvedTest, HolesAndAMirroredPlateAreWrittenAsDesigned) {
     const double hole = kPi * 25.0 * 10.0;
     {
         const auto part = platePart(0);
-        const auto [text, faceted] = designed(*part->solid());
-        EXPECT_TRUE(faceted.empty()) << faceted.front();
-        EXPECT_EQ(count(text, "RATIONAL_B_SPLINE_SURFACE("), 1u) << "the hole's wall";
+        const auto [text, otherwise] = written(*part->solid());
+        EXPECT_TRUE(otherwise.empty()) << otherwise.front();
+        EXPECT_EQ(count(text, "CYLINDRICAL_SURFACE("), 1u) << "the hole's wall";
         const auto m = measure(text);
-        EXPECT_TRUE(m.ideal.onIdealSurfaces);
-        expectRelative(m.ideal.properties.volume, 16000.0 - hole, 1e-9, "the plate less the hole");
+        expectRelative(m.exact.volume, 16000.0 - hole, 1e-9, "the plate less the hole");
     }
     {
         const auto part = platePart(1);
-        const auto [text, faceted] = designed(*part->solid());
-        EXPECT_TRUE(faceted.empty()) << faceted.front();
-        EXPECT_EQ(count(text, "RATIONAL_B_SPLINE_SURFACE("), 2u) << "the bore and the wall";
+        const auto [text, otherwise] = written(*part->solid());
+        EXPECT_TRUE(otherwise.empty()) << otherwise.front();
+        EXPECT_EQ(count(text, "CYLINDRICAL_SURFACE("), 2u) << "the bore and the wall";
         const auto m = measure(text);
-        EXPECT_TRUE(m.ideal.onIdealSurfaces);
         const double bore = kPi * (64.0 - 25.0) * 4.0;
-        expectRelative(m.ideal.properties.volume, 16000.0 - hole - bore, 1e-9,
+        expectRelative(m.exact.volume, 16000.0 - hole - bore, 1e-9,
                        "the plate less the counterbored hole");
     }
     {
@@ -463,78 +398,12 @@ TEST(StepCurvedTest, HolesAndAMirroredPlateAreWrittenAsDesigned) {
         mirror->setReference("planeFace", faceFacing(*part->solid(), hz::math::Vec3(1, 0, 0)));
         part->featureTree().addFeature(std::move(mirror));
         ASSERT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
-        const auto [text, faceted] = designed(*part->solid());
-        EXPECT_TRUE(faceted.empty()) << faceted.front();
-        EXPECT_EQ(count(text, "RATIONAL_B_SPLINE_SURFACE("), 2u) << "a wall each";
+        const auto [text, otherwise] = written(*part->solid());
+        EXPECT_TRUE(otherwise.empty()) << otherwise.front();
+        EXPECT_EQ(count(text, "CYLINDRICAL_SURFACE("), 2u) << "a wall each";
         const auto m = measure(text);
-        EXPECT_TRUE(m.ideal.onIdealSurfaces);
-        expectRelative(m.ideal.properties.volume, 2.0 * (16000.0 - hole), 1e-9,
-                       "the plate and its image");
+        expectRelative(m.exact.volume, 2.0 * (16000.0 - hole), 1e-9, "the plate and its image");
     }
-}
-
-// What cannot yet go out as designed goes out as its facets, and says why:
-// a sphere (closed all round), a cone (its apex inside it), and a hole cut
-// by a Boolean named by position, as older files are (it leaves the cut's
-// triangles, its rim's chords split off the circle). Each still reads back
-// as the solid it is.
-TEST(StepCurvedTest, WhatCannotBeWrittenAsDesignedIsKeptInFacetsAndSaid) {
-    const auto sphere = hz::model::PrimitiveFactory::makeSphere(5.0);
-    const auto cone = hz::model::PrimitiveFactory::makeCone(4.0, 0.0, 12.0);
-    const auto plate = hz::model::PrimitiveFactory::makeBox(40, 40, 10);
-    const auto pin =
-        hz::model::Pattern::transformed(*hz::model::PrimitiveFactory::makeCylinder(5, 30),
-                                        hz::math::Mat4::translation(hz::math::Vec3(20, 20, -10)));
-    const auto holed =
-        hz::model::BooleanOp::execute(*plate, *pin, hz::model::BooleanType::Subtract);
-    ASSERT_NE(holed, nullptr);
-    const std::vector<std::pair<const hz::topo::Solid*, std::string>> cases{
-        {sphere.get(), "closed all round"},
-        {cone.get(), "comes to a point"},
-        {holed.get(), "not all on one circle"}};
-    for (const auto& [solid, why] : cases) {
-        const auto [text, faceted] = designed(*solid);
-        ASSERT_EQ(faceted.size(), 1u) << why;
-        EXPECT_NE(faceted.front().find(why), std::string::npos) << faceted.front();
-        EXPECT_EQ(count(text, "RATIONAL_B_SPLINE_SURFACE("), 0u) << "its facets, as they are";
-        const auto back = StepFormat::fromString(text);
-        ASSERT_EQ(back.size(), 1u);
-        EXPECT_NEAR(MassPropertiesCalculator::compute(*back[0]).volume,
-                    MassPropertiesCalculator::compute(*solid).volume,
-                    1e-9 * MassPropertiesCalculator::compute(*solid).volume)
-            << why;
-    }
-    // A box has no curved face: as it was.
-    const auto box = hz::model::PrimitiveFactory::makeBox(2, 3, 4);
-    const auto [text, faceted] = designed(*box);
-    EXPECT_TRUE(faceted.empty());
-    EXPECT_EQ(count(text, "ADVANCED_FACE("), 6u);
-}
-
-// A rim's circle is shared by its chords, and a Boolean gives it to the
-// pieces of a chord it cuts, one end inside the circle: an edge whose own
-// ends are not on its circle is not written as an arc of it (the arc would
-// not end at its vertex), and its face goes out in facets, said.
-TEST(StepCurvedTest, AnEdgeWhoseEndsAreOffItsCircleIsNotWrittenOnIt) {
-    auto cyl = hz::model::Pattern::transformed(*hz::model::PrimitiveFactory::makeCylinder(4.0, 6.0),
-                                               hz::math::Mat4::identity());
-    hz::topo::Edge* rim = nullptr;
-    for (auto& e : cyl->edges()) {
-        if (e.analyticCurve && e.halfEdge != nullptr &&
-            std::abs(e.halfEdge->origin->point.z) < 1e-12) {
-            rim = &e;
-            break;
-        }
-    }
-    ASSERT_NE(rim, nullptr) << "a bottom rim chord";
-    rim->analyticCurve = std::make_shared<hz::geo::NurbsCurve>(
-        hz::geo::NurbsCurve::makeCircle(hz::math::Vec3(0, 0, 0), 4.1));
-    const auto [text, faceted] = designed(*cyl);
-    ASSERT_EQ(faceted.size(), 1u);
-    EXPECT_NE(faceted.front().find("off its circle"), std::string::npos) << faceted.front();
-    EXPECT_EQ(count(text, "RATIONAL_B_SPLINE_SURFACE("), 0u);
-    const auto back = StepFormat::fromString(text);
-    ASSERT_EQ(back.size(), 1u) << StepFormat::lastError();
 }
 
 // ---------------------------------------------------------------------------
@@ -612,9 +481,8 @@ TEST(StepCurvedTest, ASlantCutCylindersSideIsCutWithinItsOutline) {
     }
     const auto m = measure(text);
     EXPECT_EQ(m.outlined, 0u) << "every curved face in facets on its surface";
-    expectRelative(m.modelled, kPi, 0.01, "its facets, within 1 %");
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, kPi, 1e-8, "the cut cylinder");
+    expectRelative(m.inFacets, kPi, 0.01, "its facets, within 1 %");
+    expectRelative(m.exact.volume, kPi, 1e-8, "the cut cylinder");
 }
 
 namespace {
@@ -779,9 +647,8 @@ std::string pocketedCylinder(double a = 0.3, double low = 1.5, double high = 2.5
 TEST(StepCurvedTest, ACurvedFaceWithAHoleIsCutRoundIt) {
     const auto m = measure(pocketedCylinder());
     EXPECT_EQ(m.outlined, 0u);
-    expectRelative(m.modelled, 16.0 * kPi - 0.525, 0.01, "its facets, within 1 %");
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, 16.0 * kPi - 0.525, 1e-8, "the pocketed cylinder");
+    expectRelative(m.inFacets, 16.0 * kPi - 0.525, 0.01, "its facets, within 1 %");
+    expectRelative(m.exact.volume, 16.0 * kPi - 0.525, 1e-8, "the pocketed cylinder");
 }
 
 // A hole over much of a curved face, cut finely: the points on the grid in
@@ -799,8 +666,8 @@ TEST(StepCurvedTest, AWideHoleIsCutRoundFinely) {
     EXPECT_TRUE(fine.solid->isValid()) << fine.solid->validationReport();
     EXPECT_TRUE(fine.outlined.empty());
     EXPECT_GT(fine.solid->faces().size(), 4 * coarse.solid->faces().size());
-    const double coarseVolume = MassPropertiesCalculator::compute(*coarse.solid).volume;
-    const double fineVolume = MassPropertiesCalculator::compute(*fine.solid).volume;
+    const double coarseVolume = hz::topo::signedVolume(*coarse.solid);
+    const double fineVolume = hz::topo::signedVolume(*fine.solid);
     expectRelative(fineVolume, exact, 1e-3, "its fine facets, within 0.1 %");
     EXPECT_LT(std::abs(fineVolume - exact), std::abs(coarseVolume - exact)) << "nearer when finer";
 }
@@ -826,7 +693,7 @@ std::string importedBuildProblem(const std::string& text) {
 }
 
 /// @p text's one solid imported as a body, and exported as File ▸ Export
-/// writes the part: its model, curved faces as designed.
+/// writes the part: its model.
 std::string exportedAsAPart(const std::string& text) {
     auto solids = StepFormat::fromString(text, nullptr, nullptr, inMillimetres());
     if (solids.size() != 1) return {};
@@ -876,38 +743,6 @@ TEST(StepCurvedTest, AnImportedPartIsCutWhereItsSurfacesClose) {
     EXPECT_EQ(seamsWhereTheirSurfacesClose(text), std::make_pair(1, 0));
 }
 
-// A side whose surface closes where none of its facets' rulings is goes
-// out on its surface cut to close along the ruling it is cut along, and
-// measures whole.
-TEST(StepCurvedTest, ASideIsWrittenOnItsSurfaceCutToCloseAlongItsSeam) {
-    auto cyl = hz::model::PrimitiveFactory::makeCylinder(4.0, 12.0);
-    std::shared_ptr<hz::geo::NurbsSurface> turned;
-    for (auto& face : cyl->faces()) {
-        if (!face.analyticSurface || !face.analyticSurface->closedU()) continue;
-        if (!turned) {
-            const auto& s = *face.analyticSurface;
-            // A tenth of a turn and a little: between two of its 32 rulings.
-            const auto cut = s.startingAtU(s.uMin() + 0.1037 * (s.uMax() - s.uMin()));
-            if (!cut) {
-                ADD_FAILURE() << "the cylinder is not cut";
-                return;
-            }
-            turned = std::make_shared<hz::geo::NurbsSurface>(*cut);
-        }
-        face.analyticSurface = turned;
-    }
-    ASSERT_NE(turned, nullptr);
-    const auto [text, faceted] = designed(*cyl);
-    EXPECT_TRUE(faceted.empty()) << faceted.front();
-    EXPECT_EQ(count(text, "ADVANCED_FACE("), 3u);
-    EXPECT_EQ(seamsWhereTheirSurfacesClose(text), std::make_pair(1, 0));
-    const auto m = measure(text);
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, kPi * 16.0 * 12.0, 1e-9, "the cylinder");
-    expectRelative(m.ideal.properties.surfaceArea, 2.0 * kPi * 4.0 * 12.0 + 2.0 * kPi * 16.0, 1e-9,
-                   "its area");
-}
-
 // A cylinder's side between its two rims, with no seam, is a band: cut
 // along a seam of its own, it is cut into facets like any side. It came in
 // as one facet, its outline: not flat, so the imported part failed to build,
@@ -915,9 +750,8 @@ TEST(StepCurvedTest, ASideIsWrittenOnItsSurfaceCutToCloseAlongItsSeam) {
 TEST(StepCurvedTest, ASideBetweenTwoRimsWithNoSeamIsCutIntoFacets) {
     const auto m = measure(bandCylinder());
     EXPECT_EQ(m.outlined, 0u);
-    expectRelative(m.modelled, 2.0 * kPi, 0.01, "its facets, within 1 %");
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, 2.0 * kPi, 1e-8, "the cylinder");
+    expectRelative(m.inFacets, 2.0 * kPi, 0.01, "its facets, within 1 %");
+    expectRelative(m.exact.volume, 2.0 * kPi, 1e-8, "the cylinder");
     EXPECT_EQ(importedBuildProblem(bandCylinder()), "");
 }
 
@@ -933,7 +767,7 @@ TEST(StepCurvedTest, ASideBetweenTwoRimsWithNoSeamIsCutIntoFacets) {
 TEST(StepCurvedTest, ARimAMicrometreOffItsSurfaceStillBoundsIt) {
     const auto near = measure(bandCylinder("1.0005"));
     EXPECT_EQ(near.outlined, 0u) << "half a micrometre off";
-    expectRelative(near.modelled, 2.0 * kPi, 0.01, "its facets, within 1 %");
+    expectRelative(near.inFacets, 2.0 * kPi, 0.01, "its facets, within 1 %");
     EXPECT_EQ(importedBuildProblem(bandCylinder("1.0005")), "");
 
     hz::io::ImportReport report;
@@ -955,9 +789,8 @@ TEST(StepCurvedTest, ARimAMicrometreOffItsSurfaceStillBoundsIt) {
 TEST(StepCurvedTest, AFaceOfPlainBoundsHasItsWidestLoopForItsOutline) {
     const auto m = measure(alibreTube());
     EXPECT_EQ(m.outlined, 0u);
-    expectRelative(m.modelled, 6.0 * kPi, 0.01, "its facets, within 1 %");
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, 6.0 * kPi, 1e-8, "the tube");
+    expectRelative(m.inFacets, 6.0 * kPi, 0.01, "its facets, within 1 %");
+    expectRelative(m.exact.volume, 6.0 * kPi, 1e-8, "the tube");
     EXPECT_EQ(importedBuildProblem(alibreTube()), "");
 }
 
@@ -1014,9 +847,8 @@ TEST(StepCurvedTest, ATorusOfTwoBandsIsBothItsHalves) {
     const auto m = measure(torusOfTwoBands());
     EXPECT_EQ(m.outlined, 0u);
     const double torus = 2.0 * kPi * kPi * 4.0 * 1.0;
-    expectRelative(m.modelled, torus, 0.02, "its facets, within 2 %");
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, torus, 1e-6, "the torus");
+    expectRelative(m.inFacets, torus, 0.02, "its facets, within 2 %");
+    expectRelative(m.exact.volume, torus, 1e-6, "the torus");
     EXPECT_EQ(importedBuildProblem(torusOfTwoBands()), "");
 }
 
@@ -1073,27 +905,22 @@ std::string slantCutCylinder() {
 TEST(StepCurvedTest, AnEllipseEdgeIsRead) {
     const auto m = measure(slantCutCylinder());
     EXPECT_EQ(m.outlined, 0u);
-    expectRelative(m.modelled, 2.0 * kPi, 0.01, "its facets, within 1 %");
-    EXPECT_TRUE(m.ideal.onIdealSurfaces);
-    expectRelative(m.ideal.properties.volume, 2.0 * kPi, 1e-6, "the slant-cut cylinder");
+    expectRelative(m.inFacets, 2.0 * kPi, 0.01, "its facets, within 1 %");
+    expectRelative(m.exact.volume, 2.0 * kPi, 1e-6, "the slant-cut cylinder");
     EXPECT_EQ(importedBuildProblem(slantCutCylinder()), "");
 }
 
-// The kernel's own solids are not described by curves (their edges are
-// chords, each with the curve it stands for beside it): telling a cavity
-// from a body in them, in a Boolean's or a fillet's rebuild, measures their
-// corners and never facets them. A box with a ball cut out of it is one
-// body with a cavity.
+// The kernel's own solids have no carriers to be described by: a cavity is told from a body in them
+// on their exact faces. A box with a ball cut out of it is one body with a cavity.
 TEST(StepCurvedTest, AKernelSolidIsNotDescribedByCurves) {
-    const auto cylinder = hz::model::PrimitiveFactory::makeCylinder(5.0, 10.0);
+    const auto cylinder = hz::test::makeCylinder(5.0, 10.0);
     ASSERT_NE(cylinder, nullptr);
     EXPECT_FALSE(hz::model::describedByCurves(*cylinder));
 
-    const auto box = hz::model::PrimitiveFactory::makeBox(20, 20, 20);
-    const auto ball = hz::model::Pattern::transformed(*hz::model::PrimitiveFactory::makeSphere(4.0),
+    const auto box = hz::test::makeBox(20, 20, 20);
+    const auto ball = hz::model::Pattern::transformed(*hz::test::makeSphere(4.0),
                                                       hz::math::Mat4::translation({10, 10, 10}));
-    const auto hollow =
-        hz::model::BooleanOp::execute(*box, *ball, hz::model::BooleanType::Subtract);
+    const auto hollow = hz::test::combined(*box, *ball, hz::model::BooleanType::Subtract);
     ASSERT_NE(hollow, nullptr);
     ASSERT_EQ(hollow->shells().size(), 2u);
     EXPECT_FALSE(hz::model::describedByCurves(*hollow));
@@ -1104,19 +931,17 @@ TEST(StepCurvedTest, AKernelSolidIsNotDescribedByCurves) {
 // described by curves: its shells are told apart on their facets
 // (measureShells), and it is one body with its void.
 TEST(StepCurvedTest, ACurvedCavityComesBackAsOneBody) {
-    const auto box = hz::model::PrimitiveFactory::makeBox(20, 20, 20);
-    const auto core =
-        hz::model::Pattern::transformed(*hz::model::PrimitiveFactory::makeCylinder(3.0, 10.0),
-                                        hz::math::Mat4::translation({10, 10, 5}));
-    const auto hollow =
-        hz::model::BooleanOp::execute(*box, *core, hz::model::BooleanType::Subtract);
+    const auto box = hz::test::makeBox(20, 20, 20);
+    const auto core = hz::model::Pattern::transformed(*hz::test::makeCylinder(3.0, 10.0),
+                                                      hz::math::Mat4::translation({10, 10, 5}));
+    const auto hollow = hz::test::combined(*box, *core, hz::model::BooleanType::Subtract);
     ASSERT_NE(hollow, nullptr);
     ASSERT_EQ(hollow->shells().size(), 2u);
 
     hz::io::StepWriteReport written;
-    const std::string text = StepFormat::toString({hollow.get()}, {}, &written);
+    const std::string text = StepFormat::toString({hollow.get()}, &written);
     EXPECT_NE(text.find("BREP_WITH_VOIDS("), std::string::npos);
-    EXPECT_TRUE(written.faceted.empty()) << "the void on its cylinder, its rims circles";
+    EXPECT_TRUE(written.otherwise.empty()) << "the void on its cylinder, its rims circles";
     EXPECT_NE(text.find("CIRCLE("), std::string::npos);
 
     const auto again = StepFormat::fromString(text);
@@ -1127,8 +952,7 @@ TEST(StepCurvedTest, ACurvedCavityComesBackAsOneBody) {
     ASSERT_EQ(shells.size(), 2u);
     EXPECT_LT(shells[0].volume * shells[1].volume, 0.0) << "the void faces into itself";
     const double exact = 20.0 * 20 * 20 - kPi * 9.0 * 10.0;
-    const auto ideal = MassPropertiesCalculator::computeIdeal(*again[0], nullptr, 1e-6);
-    EXPECT_NEAR(ideal.properties.volume, exact, 1e-3 * exact);
+    EXPECT_NEAR(MassPropertiesCalculator::compute(*again[0]).volume, exact, 1e-9 * exact);
 }
 
 // A face bounded by two gentle curves between the same two corners (a
@@ -1146,9 +970,8 @@ TEST(StepCurvedTest, AFaceBetweenTwoGentleCurvesHasAnOutline) {
                                               -kPi / 2 - half, -kPi / 2 + half),
     };
     std::string why;
-    const auto slab =
-        hz::model::Extrude::execute(lens, hz::draft::SketchPlane(), hz::math::Vec3(0, 0, 1), 2.0,
-                                    "lens", hz::model::Extrude::kDefaultSegments, 0.0, &why);
+    const auto slab = hz::model::exact::extrude(lens, hz::draft::SketchPlane(),
+                                                hz::math::Vec3(0, 0, 1), 2.0, "lens", &why);
     ASSERT_NE(slab, nullptr) << why;
     const std::string text = StepFormat::toString({slab.get()});
     const auto again = StepFormat::fromString(text);
@@ -1162,131 +985,6 @@ TEST(StepCurvedTest, AFaceBetweenTwoGentleCurvesHasAnOutline) {
     // A lens 2 thick: twice a circular segment of radius 100 and 6 degrees.
     const double angle = 2.0 * half;
     const double segment = 0.5 * 100.0 * 100.0 * (angle - std::sin(angle));
-    EXPECT_NEAR(MassPropertiesCalculator::compute(*faceted.solid).volume, 2.0 * 2.0 * segment,
+    EXPECT_NEAR(hz::topo::signedVolume(*faceted.solid), 2.0 * 2.0 * segment,
                 0.3 * 2.0 * 2.0 * segment);
-}
-
-namespace {
-
-/// @p text with @p from replaced by @p to, which it must hold once.
-std::string replaced(std::string text, const std::string& from, const std::string& to) {
-    const auto at = text.find(from);
-    EXPECT_NE(at, std::string::npos) << from;
-    if (at != std::string::npos) text.replace(at, from.size(), to);
-    return text;
-}
-
-}  // namespace
-
-// A closed surface's whole face bounded by a point alone, as Unigraphics
-// writes a ball and a ring: read as the seams other systems write for it,
-// a sphere's from pole to pole, a torus's two circles. Measured as they are.
-TEST(StepCurvedTest, AFaceBoundedByAPointAloneIsItsWholeSurface) {
-    const auto ball =
-        measure(replaced(sphere(), "#16 = EDGE_LOOP('',(#14,#15));", "#16 = VERTEX_LOOP('',#9);"));
-    expectRelative(ball.ideal.properties.volume, 4.0 / 3.0 * kPi * 3.375, 1e-9, "the ball");
-    EXPECT_EQ(ball.outlined, 0u);
-
-    const auto ring = measure(
-        replaced(torus(), "#19 = EDGE_LOOP('',(#15,#16,#17,#18));", "#19 = VERTEX_LOOP('',#7);"));
-    expectRelative(ring.ideal.properties.volume, 2.0 * kPi * kPi * 4.0 * 1.0, 1e-9, "the ring");
-    EXPECT_EQ(ring.outlined, 0u);
-}
-
-// A cone's apex written as a second bound, a point, beside its base circle
-// (Unigraphics'): its side reaches the apex along a seam, as other systems
-// write it, and it is the whole cone.
-TEST(StepCurvedTest, AConesApexWrittenAsAPointIsReached) {
-    std::string text = replaced(cone(), "#21 = EDGE_LOOP('',(#18,#19,#20));",
-                                "#21 = EDGE_LOOP('',(#18));\n#31 = VERTEX_LOOP('',#9);\n"
-                                "#32 = FACE_BOUND('',#31,.T.);");
-    text = replaced(text, "#23 = ADVANCED_FACE('',(#22),#17,.T.);",
-                    "#23 = ADVANCED_FACE('',(#22,#32),#17,.T.);");
-    const auto m = measure(text);
-    expectRelative(m.ideal.properties.volume, kPi * 4.0 * 3.0 / 3.0, 1e-9, "the cone");
-    EXPECT_EQ(m.outlined, 0u);
-}
-
-// A side written as its base swept along the axis (SURFACE_OF_LINEAR_
-// EXTRUSION, an ellipse's in Unigraphics'): an elliptic cylinder, 2 by 1
-// across and 2 high, its caps ellipses.
-TEST(StepCurvedTest, ASweptEllipseIsAnEllipticCylinder) {
-    std::string text = replaced(cylinder(), "#5 = CIRCLE('',#4,1.);", "#5 = ELLIPSE('',#4,2.,1.);");
-    text = replaced(text, "#11 = CIRCLE('',#10,1.);", "#11 = ELLIPSE('',#10,2.,1.);");
-    text = replaced(text, "#10 = AXIS2_PLACEMENT_3D('',#8,#2,#9);",
-                    "#10 = AXIS2_PLACEMENT_3D('',#8,#2,#3);");
-    text = replaced(text, "#20 = CYLINDRICAL_SURFACE('',#19,1.);",
-                    "#20 = SURFACE_OF_LINEAR_EXTRUSION('',#5,#50);\n#50 = VECTOR('',#2,1.);");
-    const auto m = measure(text);
-    expectRelative(m.ideal.properties.volume, kPi * 2.0 * 1.0 * 2.0, 1e-9, "the cylinder");
-    EXPECT_EQ(m.outlined, 0u);
-}
-
-namespace {
-
-/// bandCylinder(), its top rim's vertex at @p topVertex, imported into @p part as a body.
-void importBand(hz::doc::Document& part, const std::string& topVertex) {
-    std::string text = bandCylinder();
-    const std::string vertex = "#12 = CARTESIAN_POINT('',(1.,0.,2.));";
-    text.replace(text.find(vertex), vertex.size(), "#12 = CARTESIAN_POINT(''," + topVertex + ");");
-    auto solids = StepFormat::fromString(text, nullptr, nullptr, inMillimetres());
-    ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
-    part.featureTree().addFeature(std::make_unique<hz::doc::ImportedBodyFeature>(
-        std::shared_ptr<const hz::topo::Solid>(std::move(solids[0])), "band.step"));
-    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    ASSERT_NE(part.solid(), nullptr);
-}
-
-/// The chords of @p solid's top rim (at z = 2), by the names the part gives them.
-std::vector<std::string> topRimChords(const hz::topo::Solid& solid) {
-    std::vector<std::string> names;
-    for (const auto& e : solid.edges()) {
-        const hz::math::Vec3 a = e.halfEdge->origin->point;
-        const hz::math::Vec3 b = e.halfEdge->twin->origin->point;
-        if (std::abs(a.z - 2.0) < 1e-9 && std::abs(b.z - 2.0) < 1e-9) {
-            names.push_back(e.topoId.tag());
-        }
-    }
-    return names;
-}
-
-}  // namespace
-
-// A fillet saved on an imported band's rim names the rim as the part names it, after the faces
-// it parts: each chord's logical edge. The seam's split of the exact rim leaves that name whole:
-// every chord of both its parts carries it, and nothing else does, so a reference to the rim
-// takes all of it. Where the rims' vertices are in line, the seamed side is cut into a grid of
-// quads, and the fillet rounds the rim all round: about 0.0515 comes off, the corner's
-// (1 - pi / 4) 0.2^2 round it. (Every band's side was cut into triangles before its seam, and a
-// fillet on its rim failed, as it still does where the rim is split, whose parts' chords do not
-// line up with the other rim's to the last bit: a mitered fillet needs three edges at each
-// vertex of its chain.)
-TEST(StepCurvedTest, AFilletOnAnImportedBandsRimRoundsAllOfIt) {
-    for (const std::string& top : {std::string("(1.,0.,2.)"), std::string("(0.,1.,2.)")}) {
-        SCOPED_TRACE(top);
-        hz::doc::Document part;
-        importBand(part, top);
-        ASSERT_NE(part.solid(), nullptr);
-        const auto chords = topRimChords(*part.solid());
-        ASSERT_EQ(chords.size(), 32u);
-        const std::string rim = hz::model::logicalEdge(chords.front());
-        int named = 0;
-        for (const auto& e : part.solid()->edges()) {
-            if (hz::model::logicalEdge(e.topoId.tag()) == rim) ++named;
-        }
-        for (const auto& chord : chords) EXPECT_EQ(hz::model::logicalEdge(chord), rim);
-        EXPECT_EQ(named, 32) << "the rim's chords, and nothing else";
-    }
-
-    hz::doc::Document part;
-    importBand(part, "(1.,0.,2.)");
-    ASSERT_NE(part.solid(), nullptr);
-    const double before = MassPropertiesCalculator::compute(*part.solid()).volume;
-    const std::string rim = hz::model::logicalEdge(topRimChords(*part.solid()).front());
-    part.featureTree().addFeature(std::make_unique<hz::doc::FilletFeature>(
-        std::vector<hz::topo::TopologyID>{hz::topo::TopologyID::fromTag(rim)}, 0.2));
-    ASSERT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    ASSERT_NE(part.solid(), nullptr);
-    const double off = before - MassPropertiesCalculator::compute(*part.solid()).volume;
-    EXPECT_NEAR(off, 0.0515, 0.0515 * 0.05) << "all round the rim, not half";
 }

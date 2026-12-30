@@ -1538,6 +1538,106 @@ a user can see. Each is several PRs.
    (skinning, sweeping along curves); the faceted bridge, the BSP CSG and the
    ideal labels are deleted.
 
+   *Landed:* `model::exact::loft` and `model::exact::sweep`
+   (`modeling/ExactLoft.h`, `modeling/ExactSweep.h`) put a loft and a sweep
+   together directly, each edge made once for the two faces beside it, and the
+   build has no facets left in it: every part is its exact bodies, from the
+   first feature to the last.
+   The rulings named here are stage 7's
+   (`docs/superpowers/notes/2026-12-30-exact-kernel-stage7-rulings.md`).
+
+   How a loft goes: the corners of its sections are matched, the sparser
+   section divided where the other has a corner, and each side is a plane, a
+   cylinder or a cone where that is what it is, and otherwise a B-spline that
+   has both sections in it exactly. Through three sections or more it is smooth,
+   or straight from each to the next where that is asked for. How a sweep goes:
+   along lines and arcs each side is a plane, a cylinder, a cone or a ring;
+   along a spline the way of the profile's points is fitted, to a twentieth of
+   the tolerance, and the section is exact everywhere. A sharp corner is mitred.
+   Profiles may have holes, ellipses and splines, and a path may close.
+
+   What reads a part reads its true faces: drawings, sections and their
+   dimensions, picks, mates, projected edges, sketches on faces, interference,
+   and every export. An import with a face that cannot be read exactly is flat
+   faces throughout, each of them an exact plane, and no kernel of its own is
+   needed for it. A count of segments says only how finely a feature is drawn,
+   where that is finer than the rest.
+
+   The faceted kernel is deleted: the BSP Boolean, the faceted extrusion,
+   revolve, loft, sweep, fillet, chamfer, shell and draft, the bridge that cut
+   an exact part into facets, `BoundaryMesh`, the ideal labels and their mass
+   properties. The last part of the stage takes 45,500 lines out, tests
+   included, and puts 10,400 in. What stays of it cuts such an import into its
+   flat faces (Ruling 39).
+
+   *Seen:* a bent pipe with its flanges, a hollow vase through five circles, a
+   duct from a square to a circle and a handle along a spline
+   (`docs/superpowers/notes/images/exact-kernel-stage7.jpg`).
+
+   *Checked:* a catalogue of lofts and sweeps, and 300 random ones, against
+   formulas and OpenCASCADE; 7,500 random lofts and 2,569 random sweeps by
+   themselves, and some 9,000 steps of cuts, blends and shells after them;
+   21,000 views of random parts against lines of sight, and 4,210 against fine
+   meshes; and 2,669 random parts of format 35 with a loft or a sweep, built by
+   this kernel and by the one that wrote them.
+
+   Refused, each with its reason:
+   - a turn of the path tighter than the profile reaches to its inside, a path
+     with a gap or a fork, and a spline with a corner in it;
+   - a loft or a sweep that runs into itself, and sections that touch;
+   - a loft of a spline beside an arc of more than a quarter turn that would
+     have a crease between its sections;
+   - some fillets, shells and drafts of twisted lofts, and of tubes whose two
+     sides touch at a mitre (Ruling 13).
+
+   *Time,* in Release, and beside it what the build before took on the same
+   machine: the bracket sample rebuilds in 3.6 ms (6.2), the plate sample in
+   2.2 ms (9.0), a plate with 400 holes in its sketch in 29 ms (610), and with a
+   corner cut off it in 68 ms (2,070). One edge rounded on a part of 2,000 faces
+   takes 0.12 s, where it took 2.8 s.
+
+   Beside their budgets: a loft up to 9 ms (15), a sweep along lines and arcs up
+   to 8 ms (10), or 14 ms where an edge of a corner has to be fitted (40), one
+   along a spline up to 21 ms (40), a twisted loft's rim rounded 0.16 s (0.5), and
+   the loft hollowed 0.09 s (0.4), three views of a plate with 584 lines in them
+   33 ms (75), a cut in 4,000 flat faces 0.2 s (0.25). Two primitives take 0.5 to
+   8 ms, and one pair 13 ms, a ring with a sector of a ball: still over the 12 it
+   was given in stage 5, and well within the 50 ms of this specification. A hole
+   in a part of 500 faces takes 29 ms (30; 200 here).
+
+   *What is left,* and no stage is to come for it:
+   - guide curves, a twist or a change of size along a path, a loft to a point,
+     sections with holes, and a dialog for a fillet whose radius changes. Each
+     is a feature of its own;
+   - refusals that a user would not expect: fillets of unequal radii at a
+     corner, hollows that fall into two, drafts that leave a face no place.
+     Each names the face or the edge, and is where the kernel grows next.
+
+### The exact kernel, against its goals
+
+The seven stages took from 2026-11-24 to 2026-12-30.
+
+1. **Faces are exact.** Met. A cylinder is three faces, and so is every part's
+   and every import's that can be read; of one that cannot, each flat face is.
+2. **Exact intersections.** Met: closed forms for the pairs of planes,
+   cylinders, cones, balls and rings that have one, and one general search for
+   the rest, those that touch and those that overlap among them. What it cannot
+   finish it says. Its list of cases it refuses is stage 4's, less what the
+   stages since have made of it.
+3. **Exact Booleans.** Met, and the BSP is gone.
+4. **Exact blends.** Met for a constant radius between any two faces, with the
+   corners where they meet, and for bevels. A radius that changes along an edge
+   is made by the library, and no dialog asks for it. At a corner of three or
+   more, unequal radii are refused.
+5. **Every existing feature keeps working.** Met. What was built before and is
+   refused now is listed where each operation was switched over, and says why.
+6. **Exact numbers.** Met: every catalogue is held to 1e-9 of its closed forms
+   in CI. An edge that is fitted is followed on demand. An import is as exact as
+   its file, and the report says how exact that is.
+7. **Exact exchange.** Met, for STEP. OpenCASCADE reads what is written, in CI,
+   and finds the volume, the area and the topology that are measured here.
+8. **One kernel at the end.** Met.
+
 ### Testing
 
 - **Oracles, not snapshots.** Results are checked against what is known:

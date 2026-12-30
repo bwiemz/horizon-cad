@@ -7,19 +7,18 @@
 #include <string>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/fileio/ImportReport.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/math/Mat4.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 using hz::io::StepFormat;
 using hz::model::MassPropertiesCalculator;
-using hz::model::PrimitiveFactory;
 
 namespace fs = std::filesystem;
 
@@ -174,7 +173,7 @@ void expectRestyledReimportMatches(const hz::topo::Solid& original, const std::s
 }  // namespace
 
 TEST(StepFixtures, ReimportSurvivesCommentsAndWhitespaceReflow) {
-    auto box = PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
+    auto box = hz::test::makeBox(7.0, 11.0, 13.0);
     ASSERT_NE(box, nullptr);
     std::string text = StepFormat::toString({box.get()});
 
@@ -195,7 +194,7 @@ TEST(StepFixtures, ReimportSurvivesCommentsAndWhitespaceReflow) {
 }
 
 TEST(StepFixtures, ReimportSurvivesEntityReordering) {
-    auto box = PrimitiveFactory::makeBox(3.0, 5.0, 9.0);
+    auto box = hz::test::makeBox(3.0, 5.0, 9.0);
     ASSERT_NE(box, nullptr);
     const std::string text = StepFormat::toString({box.get()});
 
@@ -230,10 +229,10 @@ namespace {
 /// A 10 mm cube with a 4 mm cube cut out of its middle: a body with a
 /// cavity, the second shell a Boolean leaves.
 std::unique_ptr<hz::topo::Solid> hollowCube() {
-    auto outer = PrimitiveFactory::makeBox(10, 10, 10);
-    auto inner = hz::model::Pattern::transformed(*PrimitiveFactory::makeBox(4, 4, 4),
+    auto outer = hz::test::makeBox(10, 10, 10);
+    auto inner = hz::model::Pattern::transformed(*hz::test::makeBox(4, 4, 4),
                                                  hz::math::Mat4::translation({3, 3, 3}));
-    return hz::model::BooleanOp::execute(*outer, *inner, hz::model::BooleanType::Subtract);
+    return hz::test::combined(*outer, *inner, hz::model::BooleanType::Subtract);
 }
 
 }  // namespace
@@ -404,7 +403,7 @@ TEST(StepFixtures, ASurfaceModelsShellWithAFaceTurnedIsNoSolid) {
 // no triangles between its corners cover, since it crosses itself, is not read
 // so either, and its solid is left out.
 TEST(StepFixtures, AFlatFaceOffItsPlaneComesInAsTriangles) {
-    auto box = PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
+    auto box = hz::test::makeBox(7.0, 11.0, 13.0);
     std::string text = StepFormat::toString({box.get()});
     // The corner at (7, 11, 13) moved 0.15 up, off the planes of its faces.
     const std::string corner = "(7.,11.,13.)";

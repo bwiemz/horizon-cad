@@ -19,7 +19,6 @@
 #include "ExactShapes.h"
 #include "FuzzSolids.h"
 #include "horizon/math/ModelTolerance.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/Solid.h"

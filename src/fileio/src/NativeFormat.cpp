@@ -135,7 +135,10 @@ static std::string dumpJson(const json& root, int indent) {
 /// is measured to a round face's own axis, "ownAxes"; one that does not, as each before that, was
 /// measured to one worked out from facets, and is turned to it when its parts are read. An imported
 /// body that could not be read exactly, "exact" false, is in flat faces: an older build would have
-/// the part in facets, or that body exact and without the faces that the part's names are of.
+/// the part in facets, or that body exact and without the faces that the part's names are of. A
+/// feature's "segments", "arcSegments", "bendSegments" and "chordTolerance" are how finely its
+/// faces are drawn, and no longer what they are cut into: a count of a part of 35 or older that is
+/// under what every part is drawn with is that when it is read. An older build would cut them so.
 static constexpr int kFormatVersion = kPartFormat;
 
 /// How a file says @p age of the names it keeps, one from before.
@@ -1087,7 +1090,7 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
             fObj["p0"] = prim->p0();
             fObj["p1"] = prim->p1();
             fObj["p2"] = prim->p2();
-            if (prim->isFaceted()) fObj["segments"] = prim->segments();
+            if (prim->isRound()) fObj["segments"] = prim->segments();
             if (prim->chordTolerance() > 0.0) fObj["chordTolerance"] = prim->chordTolerance();
             // Where it stands (Phase 134); absent, at the origin along +Z.
             if (prim->isPlaced()) {
@@ -1142,9 +1145,8 @@ static json buildDocumentRoot(const doc::Document& doc, bool includeTessellation
 
     // --- Tessellation cache (v16+, parts only) ---
     // Enables lightweight assembly loading: readers can display the part
-    // without replaying the feature tree. The part as it is shown: its exact
-    // counterpart's mesh, made by its build, where it has one.
-    const auto shown = includeTessellation ? doc.exactOrFacetedMesh() : nullptr;
+    // without replaying the feature tree. The part as it is shown.
+    const auto shown = includeTessellation ? doc.mesh() : nullptr;
     if (shown) {
         const geo::MeshData& mesh = *shown;
         json cache;
@@ -1398,9 +1400,9 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
     doc.layerManager().clear();
     doc.constraintSystem().clear();
     doc.parameterRegistry().clear();
-    // Its imports read again may take the old ones' names: no counterpart of
-    // theirs is reused for them.
-    doc.forgetExactCounterpart();
+    // Its imports read again may take the old ones' names: no mesh of theirs
+    // is reused for them.
+    doc.forgetShape();
 
     // --- Document type (v16+; earlier files are all drawings) ---
     // Defensive read: a malformed (non-string) "type" must not throw.
@@ -2074,7 +2076,7 @@ static bool loadDocumentRoot(const json& root, int fileVersion, doc::Document& d
                     }
                     // "solid 1: not exact (…); kept as it was", said of the
                     // body: in the report, and by the body, for the part's
-                    // exact counterpart it has none of.
+                    // note.
                     std::string note;
                     for (const std::string& line : bodyReport.converted) {
                         const auto colon = line.find(": not exact (");

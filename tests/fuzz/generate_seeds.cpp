@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -32,7 +33,6 @@
 #include "horizon/fileio/DxfFormat.h"
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StepFormat.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/pdm/RevisionArchive.h"
 #include "horizon/pdm/VaultManifest.h"
 #include "horizon/topology/Solid.h"
@@ -414,9 +414,8 @@ int main(int argc, char** argv) {
         }
     }
 
-    using hz::model::PrimitiveFactory;
-    const auto box = PrimitiveFactory::makeBox(10.0, 20.0, 30.0);
-    const auto cylinder = PrimitiveFactory::makeCylinder(5.0, 10.0, 8);
+    const auto box = hz::test::makeBox(10.0, 20.0, 30.0);
+    const auto cylinder = hz::test::makeCylinder(5.0, 10.0);
     ok &= write(root / "step" / "box.step", hz::io::StepFormat::toString({box.get()}));
     ok &= write(root / "step" / "cylinder.step", hz::io::StepFormat::toString({cylinder.get()}));
 

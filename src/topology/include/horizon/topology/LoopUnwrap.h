@@ -67,11 +67,10 @@ double uPeriod(const geo::Surface& surface);
 /// The period of @p surface along v: the width of its v range when v wraps, else 0.
 double vPeriod(const geo::Surface& surface);
 
-/// The half-edges of loop @p wire of @p face, from the wire's first, following next. False when
-/// the cycle leaves the face or does not return to its start within @p limit half-edges; @p ring
-/// then holds what was walked.
-bool loopHalfEdges(const Face& face, const Wire& wire, std::size_t limit,
-                   std::vector<const HalfEdge*>& ring);
+/// The half-edges of loop @p wire of @p face, from the wire's first, following next, however many.
+/// False when the cycle leaves the face or does not return to its start; @p ring then holds what
+/// was walked.
+bool loopHalfEdges(const Face& face, const Wire& wire, std::vector<const HalfEdge*>& ring);
 
 /// How far apart (a distance on the surface) the end of @p h's pcurve and the start of the next
 /// half-edge's may be and still join: each end may be off their shared vertex by the larger of

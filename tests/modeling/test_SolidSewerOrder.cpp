@@ -1,21 +1,19 @@
-// Welding is the first thing the sewer does to the positions a Boolean hands
-// it, and it used to depend on the order those positions arrived in. A
-// Boolean's faces come out of its split in whatever order the split produced
-// them, so the same two solids could sew to different vertex counts, and a
+// Welding is the first thing the sewer does to the positions it is handed, and it used to depend on
+// the order those positions arrived in: the same solid could sew to different vertex counts, and a
 // solid's face could then say it had more vertices than the solid did.
 //
-// The test sews one real Boolean result twice — once as listed, once in
-// reverse — and asks for the same solid both times. That is the property that
-// matters: not that any particular count is right, but that the count does not
-// depend on something outside the solid.
+// The test sews one real solid twice, once as listed and once in reverse, and asks for the same
+// solid both times. That is the property that matters: not that any particular count is right, but
+// that the count does not depend on something outside the solid.
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <string>
 #include <vector>
 
-#include "horizon/modeling/BooleanOp.h"
-#include "horizon/modeling/PrimitiveFactory.h"
+#include "../InFacets.h"
+#include "../Solids.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/SolidSewer.h"
 #include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/HalfEdge.h"
@@ -62,26 +60,20 @@ std::vector<SolidSewer::InputFace> asSewerInput(const Solid& solid, bool reverse
 
 }  // namespace
 
-// A box with a cylinder cut through it. The cut splits faces at points that
-// are near, but not equal to, one another — which is where welding decides
-// whether two splits are one vertex or two, and so where an order-dependent
-// weld shows. Swept over the cylinders a part is actually made of, since it
-// is the one whose split points land awkwardly that shows it.
+// A box with a cylinder cut through it, off its middle, in facets as a file may have it: the bore's
+// facets of every fineness, from three round a turn, meet the caps' corners.
 TEST(SolidSewerTest, SewingTheSameSolidGivesTheSameResultWhicheverWayRoundItComes) {
     for (const int segments : {7, 11, 13, 17, 19, 23, 29}) {
         for (const double radius : {3.3, 5.0, 6.1, 7.5}) {
             SCOPED_TRACE("segments " + std::to_string(segments) + ", radius " +
                          std::to_string(radius));
-
-            const auto box = PrimitiveFactory::makeBox(20.0, 20.0, 20.0);
-            const auto cylinder = PrimitiveFactory::makeCylinder(radius, 40.0, segments);
-            ASSERT_NE(box, nullptr);
-            ASSERT_NE(cylinder, nullptr);
-
-            const auto cut = BooleanOp::execute(*box, *cylinder, BooleanType::Subtract);
-            if (cut == nullptr) {
-                continue;  // this combination is not a solid; nothing to sew
-            }
+            const auto box = hz::test::makeBox(20.0, 20.0, 20.0);
+            const auto cylinder =
+                hz::test::moved(*hz::test::makeCylinder(radius, 40.0), Vec3(10.0, 9.0, -10.0));
+            const auto exact = hz::test::combined(*box, *cylinder, BooleanType::Subtract);
+            ASSERT_NE(exact, nullptr);
+            const auto cut = hz::test::inFacets(*exact, segments);
+            ASSERT_NE(cut, nullptr);
 
             const auto forward = SolidSewer::sew(asSewerInput(*cut, false));
             const auto reversed = SolidSewer::sew(asSewerInput(*cut, true));
@@ -160,7 +152,7 @@ TEST(SolidSewerTest, ASliverThatRunsOutAndBackIsLeftOut) {
 // A STEP file with one absurd coordinate brought the welder positions its grid could not count.
 // They are welded as any others: the corners stay apart, and each is one vertex.
 TEST(SolidSewerTest, ABoxPastTheReachOfTheWeldersGridKeepsItsCorners) {
-    const auto box = PrimitiveFactory::makeBox(1.0, 2.0, 3.0);
+    const auto box = hz::test::makeBox(1.0, 2.0, 3.0);
     ASSERT_NE(box, nullptr);
     for (const double scale : {1.0, 1e13, 1e30, 1e129}) {
         SCOPED_TRACE(scale);
@@ -174,5 +166,58 @@ TEST(SolidSewerTest, ABoxPastTheReachOfTheWeldersGridKeepsItsCorners) {
         ASSERT_NE(sewn, nullptr);
         EXPECT_EQ(sewn->vertexCount(), 8u);
         EXPECT_EQ(sewn->faceCount(), 6u);
+    }
+}
+
+// Bodies touching face to face, sewn together (as faceting a STEP file of
+// touching bodies sews them): the face of the one lying back to back on the
+// other's is met at no turn about their edges, and on faces not quite flat
+// (a curved face's facets) a hair either side of none. Taken first, it sewed
+// the two bodies into one shell; it is taken last, and they are two. Each
+// box's contact face is the same quad, its far corner a thousandth off the
+// plane, its loop started at each corner in turn, in either order.
+TEST(SolidSewerTest, BodiesTouchingFaceToFaceAreSewnApart) {
+    using InputFace = SolidSewer::InputFace;
+    const auto turned = [](const std::vector<Vec3>& loop, int start) {
+        std::vector<Vec3> out;
+        for (size_t i = 0; i < loop.size(); ++i) {
+            out.push_back(loop[(i + static_cast<size_t>(start)) % loop.size()]);
+        }
+        return out;
+    };
+    // A box's faces, outward wound, from its corners (bottom 0-3, top 4-7).
+    const auto box = [&turned](const std::vector<Vec3>& c, int bottomStart, int topStart) {
+        std::vector<InputFace> faces(6);
+        faces[0].points = turned({c[0], c[3], c[2], c[1]}, bottomStart);
+        faces[1].points = turned({c[4], c[5], c[6], c[7]}, topStart);
+        faces[2].points = {c[0], c[1], c[5], c[4]};
+        faces[3].points = {c[1], c[2], c[6], c[5]};
+        faces[4].points = {c[2], c[3], c[7], c[6]};
+        faces[5].points = {c[3], c[0], c[4], c[7]};
+        return faces;
+    };
+    for (const double off : {1e-3, -1e-3}) {
+        const Vec3 corner(1, 1, 1 + off);  // shared by both contact faces
+        const std::vector<Vec3> lower = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
+                                         {0, 0, 1}, {1, 0, 1}, corner,    {0, 1, 1}};
+        const std::vector<Vec3> upper = {{0, 0, 1}, {1, 0, 1}, corner,    {0, 1, 1},
+                                         {0, 0, 2}, {1, 0, 2}, {1, 1, 2}, {0, 1, 2}};
+        for (int start = 0; start < 16; ++start) {
+            for (const bool lowerFirst : {true, false}) {
+                const auto a = box(lower, 0, start % 4);
+                const auto b = box(upper, start / 4, 0);
+                std::vector<InputFace> faces = lowerFirst ? a : b;
+                const auto& rest = lowerFirst ? b : a;
+                faces.insert(faces.end(), rest.begin(), rest.end());
+                const auto sewn = SolidSewer::sew(faces);
+                ASSERT_NE(sewn, nullptr);
+                const std::string what = "off " + std::to_string(off) + ", starts " +
+                                         std::to_string(start) +
+                                         (lowerFirst ? ", lower first" : ", upper first");
+                ASSERT_EQ(sewn->shellCount(), 2u) << what;
+                for (const auto& shell : sewn->shells()) EXPECT_EQ(shell.faces.size(), 6u) << what;
+                EXPECT_TRUE(sewn->isValid()) << what << "\n" << sewn->validationReport();
+            }
+        }
     }
 }

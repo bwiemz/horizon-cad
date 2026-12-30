@@ -86,8 +86,8 @@ private:
     int m_rollbackBefore = -1;
 };
 
-/// Set several of a feature's parameters, in an order that holds: a facet
-/// count set explicitly returns a faceted feature to count mode, clearing its
+/// Set several of a feature's parameters, in an order that holds: a count of
+/// chords set explicitly has the feature drawn by that count, clearing its
 /// chord tolerance, so the tolerance is set after everything else. Returns the
 /// names the feature refused (a zero distance, too few segments).
 std::vector<std::string> setParameters(Feature& feature,
@@ -105,7 +105,7 @@ std::vector<std::string> refusedVectors(Feature& feature,
 
 /// Change a feature's parameters and, for a feature that builds a body, how
 /// that body combines with the part. Undo puts back every parameter, not only
-/// the edited ones: setting one can change another (a facet count clears a
+/// the edited ones: setting one can change another (a count of chords clears a
 /// chord tolerance).
 class EditFeatureCommand : public Command {
 public:

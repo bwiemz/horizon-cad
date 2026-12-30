@@ -12,16 +12,14 @@ namespace hz::doc {
 class AssemblyDocument;
 class Document;
 class DocumentManager;
-struct ExactCounterpart;
+struct PartShape;
 }  // namespace hz::doc
 
 namespace hz::io {
 
 /// What a STEP export of an assembly writes (Phase 153): each part once, from
 /// its file, and each unsuppressed component a use of it, placed; the
-/// components whose part could not be read, by name. Each part is written as
-/// its own export writes it (Task 10): its exact counterpart where it has one
-/// (Document::exactOrFacetedSolid), else its faceted solid; `held` holds them.
+/// components whose part could not be read, by name. `held` holds the parts.
 /// A subassembly's parts are placed in one level with the rest, their
 /// transforms composed with its (Phase 159); a mirrored component's part is a
 /// part of its own, its mirror (Phase 162).
@@ -34,10 +32,8 @@ struct AssemblyStepExport {
     /// "<file>: <line>"), and a build that failed, "<file>: written as built before feature <n>:
     /// <why>". A part is written as it was read and built; this says what that left out.
     std::vector<std::string> changed;
-    /// The solids `parts` writes, the export's own: a part's counterpart,
-    /// shared (it is never changed), a copy's, or a mirror made of one. None
-    /// is the solid of a part an assembly places, which the window may build
-    /// again.
+    /// The solids `parts` writes: a part's, shared (it is never changed), a
+    /// copy's, or a mirror made of one.
     std::vector<std::shared_ptr<const topo::Solid>> held;
 };
 
@@ -47,19 +43,16 @@ struct AssemblyStepExport {
 /// each use of it. It holds nothing of the parts the assembly places, so the
 /// window may change them while it is finished.
 struct AssemblyStepJob {
-    /// One part file. Written as it is (`ready`: the part's exact
-    /// counterpart, shared, or a copy of its faceted solid, where the part is
-    /// built as it is written: a tab's, or one with no counterpart by design),
-    /// or from `copy`, a document of the export's own read from the part (a
-    /// snapshot of the part open, or its file read again), built with its
-    /// exact counterpart when the job is finished. The part itself is never
-    /// built for it (Ruling 20).
+    /// One part file. Written as it is (`ready`: the part's solid, shared,
+    /// where the part is built), or from `copy`, a document of the export's
+    /// own read from the part (a snapshot of the part open, or its file read
+    /// again), built when the job is finished. The part itself is never built
+    /// for it (Ruling 20).
     struct Source {
         std::shared_ptr<const topo::Solid> ready;
         std::shared_ptr<doc::Document> copy;
-        /// The part's counterpart, reused by the copy's build where it was
-        /// made from the exact part the copy has.
-        std::shared_ptr<const doc::ExactCounterpart> previous;
+        /// What is drawn of the part, reused by the copy's build.
+        std::shared_ptr<const doc::PartShape> previous;
         /// Its file's name, and what the part's read left out and (where it is built already)
         /// its build's failure: AssemblyStepExport::changed's, as the copy's build adds to it.
         std::string file;
@@ -89,8 +82,7 @@ struct AssemblyStepJob {
 AssemblyStepJob prepareAssemblyStep(doc::AssemblyDocument& assembly,
                                     doc::DocumentManager& documents);
 
-/// Finish @p job, on any thread: each copy built with its exact counterpart,
-/// and each part written as it, or its faceted solid where it has none, a
+/// Finish @p job, on any thread: each copy built, and each part written, a
 /// mirrored part as its mirror. A part none could be had for (its copy's build
 /// made no solid) is left out, and its uses are unread. Once @p cancelled is
 /// set, it stops between copies, and what it gathers is empty.

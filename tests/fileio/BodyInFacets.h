@@ -16,18 +16,17 @@
 #include <utility>
 #include <vector>
 
+#include "../Solids.h"
 #include "StepTestText.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::in_facets {
@@ -35,7 +34,7 @@ namespace hz::in_facets {
 /// The STEP file of a box 7 by 11 by 13, the first @p from in it written as @p to; empty, with a
 /// failed test, where there is none.
 inline std::string boxFileWith(const std::string& from, const std::string& to) {
-    const auto box = model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
+    const auto box = hz::test::makeBox(7.0, 11.0, 13.0);
     std::string text = io::StepFormat::toString({box.get()});
     const std::size_t found = text.find(from);
     EXPECT_NE(found, std::string::npos) << from;
@@ -166,28 +165,6 @@ inline std::string boxFileWithAStraySide() {
     const std::size_t end = at == std::string::npos ? at : text.find(')', at);
     EXPECT_NE(end, std::string::npos);
     return end == std::string::npos ? std::string() : text.insert(end, ",500.");
-}
-
-/// An import with no exact form, not of flat faces either, which leaves its part and what is made
-/// of it after in facets. No file is known to give one: what a build takes can be made flat.
-class InFacetsAlone final : public doc::ImportedBodyFeature {
-public:
-    using ImportedBodyFeature::ImportedBodyFeature;
-    doc::FeatureOutput executeWithExact(const doc::BuildContext& context,
-                                        std::unique_ptr<topo::Solid> inputSolid,
-                                        std::string* reason) const override {
-        doc::FeatureOutput out;
-        out.faceted = executeIn(context, std::move(inputSolid), reason);
-        return out;
-    }
-};
-
-/// A box 7 by 11 by 13, its first corner at @p at, as such an import.
-inline std::unique_ptr<doc::ImportedBodyFeature> importedInFacetsAlone(const math::Vec3& at = {}) {
-    return std::make_unique<InFacetsAlone>(
-        std::shared_ptr<const topo::Solid>(model::Pattern::transformed(
-            *model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0), math::Mat4::translation(at))),
-        "old.step");
 }
 
 /// The STEP file of a plate of 40 by 30 by 10, one side of it 0.1 off its edges, with a hole of

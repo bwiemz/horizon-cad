@@ -1,6 +1,5 @@
-// What test_BooleanOp, test_BooleanRobustness and test_AdversarialModels ask of the faceted
-// Boolean, asked of the exact one (exact kernel, stage 5): parts as people model them, each step
-// against its closed form, and with the faces a person would count.
+// Parts as people model them, one Boolean after another: each step against its closed form, and
+// with the faces a person would count.
 
 #include <gtest/gtest.h>
 
@@ -23,7 +22,6 @@
 #include "horizon/geometry/Frame.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"

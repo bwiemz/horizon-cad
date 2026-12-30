@@ -19,6 +19,40 @@ work, not "post-1.0".
 
 ## Unreleased — Toward a beta
 
+- **Parts rebuild several times faster.** Each feature used to make its body
+  twice, once exactly and once in flat facets, and the facets are gone. A plate
+  with 400 holes in its sketch rebuilds in 0.03 s, where it took 0.6 s, and with a
+  corner cut off it in 0.07 s, where that took 2. An operation checks what it
+  changed and no more, so a fillet on one edge of a part with 2,000 faces takes
+  an eighth of a second, where it took nearly three.
+- **Segments and chord tolerance say how finely a feature is drawn**, and the
+  dialogs call them so. They change neither the part nor its volume, and none
+  makes a feature coarser to look at than the rest of the part. An older part
+  keeps the ones it has, and looks as it did.
+- **A dimension on the outline of a round face** of an older drawing keeps its
+  place where the face has nothing cut out of it. Of any other face the file
+  does not say how long the line was, so the sheet says that the dimension is
+  to be placed again.
+- **Balls and rings are drawn with half the triangles**, as near to their true
+  shape as before, and so are the STL, 3MF and GLB files made of them. A thin
+  ring at a coarse tolerance could not be drawn at all, and is now.
+- **Faces that could not be drawn.** A round face with a cut thinner than the
+  tolerance across it, and an import whose edges stand well off its faces, are
+  drawn at every tolerance. A part with a face that still cannot be drawn is not
+  exported to STL, 3MF or GLB, and the reason names the face. It was written
+  with a hole there.
+- **A join of several bodies that fails half-way** leaves the part as it was,
+  and not some of them joined.
+- **A fillet, a pattern, a mirror or a cut of nothing** says that there is no
+  body yet.
+- **A blend, a shell or a draft that is refused says where.** Some said only
+  what was wrong with the part they would have made. Now each names the face or
+  the edge, unless it is about the whole part.
+- **Parts with more than 16,000 sides** can be measured, and so be cut.
+- **Tiny parts that touch, far from the origin,** are no longer said to run into
+  one another.
+- **A cavity stays in its own body.** In a STEP file with several bodies it
+  could be given to another of them.
 - **Every import has exact faces.** A STEP body with a face that cannot be read
   exactly comes in with flat faces throughout, and the import's report says
   which face it was and why. It used to be left out. A part saved with such a
@@ -198,20 +232,18 @@ work, not "post-1.0".
   STEP gets a cylinder. A face cut by a hole stays one face, and the flush
   faces of two joined bodies become one. How many segments a feature has no
   longer changes the part, or how long a cut takes. When one of them cannot be
-  made, its feature says why. A shell or a draft still works on flat facets,
-  and so does what follows it.
+  made, its feature says why.
 - **Interference is found on the true shapes.** A pin as large as its hole
   now fits: before, the flats of one cut into the flats of the other, and
   every such fit was reported as a clash. Where two components do clash, the
   volume they share is exact, however small the overlap is. A motion study
   checks each step the same way, and a pair that cannot be checked is listed
-  with the reason. Components with a shelled or otherwise faceted part are
-  still checked on their facets, and so is what is checked against one: a ball
-  beside a shelled housing took most of a minute, and takes a moment.
+  with the reason. A ball beside a shelled housing took most of a minute, and
+  takes a moment.
 - **Assemblies are drawn and exported from their exact parts.** A drawing of
   an assembly is as smooth as its scale needs, as a drawing of one part
   already was, and so are STL, 3MF and GLB files the AI assistant exports of
-  one. A part that has to be drawn from its facets is named, with the reason.
+  one.
 - **A hollow part inside another keeps its hollow.** A shaft with a closed
   hollow, gathered with a sleeve round it, could lose the hollow to the sleeve
   when bodies were separated, patterned or written to STEP.
@@ -241,8 +273,6 @@ work, not "post-1.0".
   pieces for the second body, and the part lost it with nothing said. Now all
   of the first body's pieces stay, and a part of one body in pieces has
   nothing to combine. An older part that this changes says so when it opens.
-  This holds while the part is exact: after a shell each piece still counts as
-  a body.
 - **Bosses, bores and pockets at the very edge.** One that just touches a side
   of its face or the rim of a round part, or leaves a wall thinner than its
   facets are deep, or of no thickness along a line, is now built, shown and

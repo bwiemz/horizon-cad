@@ -9,6 +9,7 @@
 #include <set>
 #include <string>
 
+#include "../Solids.h"
 #include "StepTestText.h"
 #include "horizon/constraint/Constraint.h"
 #include "horizon/constraint/ConstraintSystem.h"
@@ -27,8 +28,8 @@
 #include "horizon/geometry/MeshData.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ChordResolution.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/Solid.h"
@@ -181,13 +182,13 @@ TEST(PartFormatTest, ProfilesOfEllipsesAndSplinesRoundTrip) {
 
     const auto namesOf = [](const Document& of) {
         std::set<std::string> names;
-        for (const auto& face : of.exactSolid()->faces()) names.insert(face.topoId.tag());
+        for (const auto& face : of.solid()->faces()) names.insert(face.topoId.tag());
         return names;
     };
     const auto volumeOf = [](const Document& of) {
-        return hz::model::MassPropertiesCalculator::compute(*of.exactSolid()).volume;
+        return hz::model::MassPropertiesCalculator::compute(*of.solid()).volume;
     };
-    ASSERT_NE(original.exactSolid(), nullptr);
+    ASSERT_NE(original.solid(), nullptr);
     const std::set<std::string> names = namesOf(original);
     const auto sideOf = [](int hole, const auto& entity) {
         return "extrude_1~hole" + std::to_string(hole) + "/side:e" + std::to_string(entity->id());
@@ -202,7 +203,7 @@ TEST(PartFormatTest, ProfilesOfEllipsesAndSplinesRoundTrip) {
     Document loaded;
     ASSERT_TRUE(NativeFormat::load(path, loaded));
     ASSERT_TRUE(loaded.rebuildModel()) << loaded.lastBuildMessage();
-    ASSERT_NE(loaded.exactSolid(), nullptr);
+    ASSERT_NE(loaded.solid(), nullptr);
     EXPECT_EQ(namesOf(loaded), names);
     EXPECT_NEAR(volumeOf(loaded), volumeOf(original), 1e-9 * volumeOf(original));
     std::remove(path.c_str());
@@ -270,14 +271,11 @@ TEST(PartFormatTest, TessellationCacheIsWrittenForBuiltParts) {
     EXPECT_EQ(mesh->positions.size() % 3, 0u);
     EXPECT_EQ(mesh->indices.size() % 3, 0u);
     // With its faces and edges by name (Phase 143), as the mesh the part is
-    // shown with has them: a component drawn from the cache can be clicked.
-    // (Re-baselined for Ruling 44: the mesh saved is the part as it is shown,
-    // Document::exactOrFacetedMesh, here its exact counterpart's, in the exact
-    // solid's order of faces; its faceted copy is master's prism, whose order
-    // is master's.)
+    // shown with (Document::mesh) has them: a component drawn from the cache
+    // can be clicked.
     EXPECT_TRUE(mesh->hasFaces());
-    ASSERT_NE(doc.exactOrFacetedMesh(), nullptr);
-    const hz::geo::MeshData& own = *doc.exactOrFacetedMesh();
+    ASSERT_NE(doc.mesh(), nullptr);
+    const hz::geo::MeshData& own = *doc.mesh();
     EXPECT_EQ(mesh->faceTags, own.faceTags);
     EXPECT_EQ(mesh->triangleFaces, own.triangleFaces);
     EXPECT_EQ(mesh->edges.size(), own.edges.size());
@@ -571,7 +569,7 @@ TEST(PartFormatTest, ShellFeatureRoundTrip) {
     ASSERT_NE(prism, nullptr);
     EXPECT_EQ(prism->method(), ShellFeature::Method::Prism);
     ASSERT_TRUE(older.rebuildModel());
-    ASSERT_NE(older.exactSolid(), nullptr) << older.exactNote();
+    ASSERT_NE(older.solid(), nullptr) << older.partNote();
     EXPECT_EQ(older.solid()->faceCount(), loaded.solid()->faceCount());
     EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*older.solid()).volume,
                 hz::model::MassPropertiesCalculator::compute(*original.solid()).volume, 1e-9);
@@ -804,18 +802,17 @@ TEST(PartFormatTest, BooleanFeatureRoundTrip) {
     EXPECT_EQ(boolean->booleanType(), hz::model::BooleanType::Subtract);
     EXPECT_EQ(boolean->name(), "Boolean Subtract");
 
-    // The multi-body build folds the two boxes through the persisted Boolean.
-    EXPECT_EQ(loaded.featureTree().buildBodies().size(), 1u);
+    // The build folds the two boxes through the persisted Boolean.
+    ASSERT_TRUE(loaded.rebuildModel()) << loaded.lastBuildMessage();
+    EXPECT_EQ(loaded.bodyCount(), 1u);
 
     std::remove(path.c_str());
 }
 
 // ---------------------------------------------------------------------------
-// Faceting resolution survives a round trip (Phase 88)
+// How finely a feature is drawn survives a round trip (Phase 88)
 //
-// The resolution decides how close a faceted solid's volume is to the exact
-// one, so losing it on reload silently changes the part. Files written before
-// it was a feature property carry no such field and must still load.
+// Files written before it was a feature property carry no such field and must still load.
 // ---------------------------------------------------------------------------
 
 TEST(PartFormatTest, PrimitiveSegmentsRoundTrip) {
@@ -915,7 +912,7 @@ TEST(PartFormatTest, ExtrudeResolutionRoundTrips) {
     ASSERT_TRUE(extrude->setParameter("segments", 72.0));
     original.featureTree().addFeature(std::move(extrude));
     ASSERT_TRUE(original.rebuildModel());
-    EXPECT_EQ(original.solid()->faceCount(), 74u);
+    EXPECT_EQ(original.solid()->faceCount(), 3u);
 
     std::string path = tempPath("hz_test_extrude_segments.hzpart");
     ASSERT_TRUE(NativeFormat::save(path, original));
@@ -926,7 +923,7 @@ TEST(PartFormatTest, ExtrudeResolutionRoundTrips) {
     ASSERT_NE(ext, nullptr);
     EXPECT_EQ(ext->segments(), 72);
     ASSERT_TRUE(loaded.rebuildModel());
-    EXPECT_EQ(loaded.solid()->faceCount(), 74u);
+    EXPECT_EQ(loaded.solid()->faceCount(), 3u);
 
     std::remove(path.c_str());
 }
@@ -1013,7 +1010,7 @@ TEST(PartFormatTest, FilesWithoutResolutionFieldsLoadAtTheFeatureDefaults) {
     ASSERT_EQ(loaded.featureTree().featureCount(), 1u);
     const auto* prim = dynamic_cast<const PrimitiveFeature*>(loaded.featureTree().feature(0));
     ASSERT_NE(prim, nullptr);
-    EXPECT_EQ(prim->segments(), hz::model::PrimitiveFactory::kDefaultSegments);
+    EXPECT_EQ(prim->segments(), hz::model::ChordResolution::kUsual);
     EXPECT_TRUE(loaded.rebuildModel());
 
     std::remove(path.c_str());
@@ -1447,7 +1444,7 @@ std::shared_ptr<const hz::topo::Solid> savedAndOpened(std::unique_ptr<hz::topo::
 // it (a STEP import has it in flat faces), and a part that holds it as its imported body opens with
 // it kept as master kept it, carriers and no exact fields, and the report says so.
 TEST(PartFormat, AnOldImportedBodyThatCannotBeExactStillOpens) {
-    auto box = hz::model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
+    auto box = hz::test::makeBox(7.0, 11.0, 13.0);
     std::string text = hz::io::StepFormat::toString({box.get()});
     const std::string corner = "(7.,11.,13.)";
     ASSERT_NE(text.find(corner), std::string::npos);
@@ -1492,8 +1489,7 @@ TEST(PartFormat, ACopyThatSharesItsImportsHoldsTheDocumentsOwnBodiesAndNoStep) {
     auto cylinder = std::make_unique<ImportedBodyFeature>(
         std::shared_ptr<const hz::topo::Solid>(std::move(read[0])), "cylinder.step");
     auto box = std::make_unique<ImportedBodyFeature>(
-        std::shared_ptr<const hz::topo::Solid>(hz::model::PrimitiveFactory::makeBox(1, 2, 3)),
-        "old.step");
+        std::shared_ptr<const hz::topo::Solid>(hz::test::makeBox(1, 2, 3)), "old.step");
     box->setNote("imported body \"old.step\": not exact (as it was saved); kept as it was");
     const ImportedBodyFeature* const imports[] = {cylinder.get(), box.get()};
     original.featureTree().addFeature(std::move(cylinder));

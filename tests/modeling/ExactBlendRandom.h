@@ -27,9 +27,9 @@
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBoolean.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactExtrude.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/topology/TopologyID.h"
 
 namespace hz::blend_cases {
@@ -147,7 +147,7 @@ inline Sample swept(Random& random, Sides sides) {
     made.frame = f;
     made.length = length;
     made.on = f.origin + f.x * at.x + f.y * at.y + f.z * (length * 0.3);
-    made.part = madeOr(model::Extrude::exact(cornered(random, at, size, sides),
+    made.part = madeOr(model::exact::extrude(cornered(random, at, size, sides),
                                              {f.origin, f.z, f.x}, f.z, length, "swept", &why),
                        "swept", why);
     return made;
@@ -163,7 +163,7 @@ inline Sample turnedRound(Random& random, const geo::Frame& f, const Profile& pr
     made.turns = true;
     const double angle = random.between(0.1, 6.1);
     made.on = f.origin + (f.x * std::cos(angle) + f.y * std::sin(angle)) * at.x + f.z * at.y;
-    made.part = madeOr(model::Revolve::exact(profile, {f.origin, f.y * -1.0, f.x}, f.origin, f.z,
+    made.part = madeOr(model::exact::revolve(profile, {f.origin, f.y * -1.0, f.x}, f.origin, f.z,
                                              2 * kPi, "turned", &why),
                        "turned", why);
     return made;
@@ -329,7 +329,7 @@ inline IntoAWall intoAWall(Random& random, int kind) {
 inline std::optional<double> upToTheWall(const Profile& section, const IntoAWall& made) {
     std::string why;
     const SolidPtr sliver =
-        madeOr(model::Extrude::exact(section, {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX},
+        madeOr(model::exact::extrude(section, {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX},
                                      Vec3::UnitY, 20, "sliver", &why),
                "sliver", why);
     const auto left = model::exact::combine(*sliver, *made.thing, BooleanType::Subtract);

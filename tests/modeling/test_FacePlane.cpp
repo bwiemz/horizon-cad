@@ -5,20 +5,19 @@
 #include <string>
 #include <vector>
 
+#include "../InFacets.h"
+#include "../Solids.h"
 #include "horizon/math/Mat4.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/TopologyID.h"
 
 using hz::math::Mat4;
 using hz::math::Vec3;
 using hz::model::planeOfFace;
-using hz::model::PrimitiveFactory;
 using hz::model::wholeFaceName;
 
 TEST(FacePlaneTest, AFaceIsNamedWholeWithoutItsPieces) {
@@ -38,7 +37,7 @@ TEST(FacePlaneTest, AFaceIsNamedWholeWithoutItsPieces) {
 }
 
 TEST(FacePlaneTest, ABoxsFacesFaceOutOfIt) {
-    const auto box = PrimitiveFactory::makeBox(10, 20, 30);
+    const auto box = hz::test::makeBox(10, 20, 30);
     const auto top = planeOfFace(*box, "box/top");
     if (!top) FAIL() << "no plane for the top";
     EXPECT_NEAR(top->normal.z, 1.0, 1e-12);
@@ -51,16 +50,13 @@ TEST(FacePlaneTest, ABoxsFacesFaceOutOfIt) {
     EXPECT_NEAR(bottom->origin.z, 0.0, 1e-12);
 }
 
-// A part far from the origin for its size faces out as it does at the
-// origin. Its winding was measured about the origin, where the rounding of
-// each term outweighed the part's own volume and turned the sign.
+// A part far from the origin for its size faces out as it does at the origin.
 TEST(FacePlaneTest, APartFarFromTheOriginFacesOut) {
-    const auto near = PrimitiveFactory::makeBox(1, 1, 1);
+    const auto near = hz::test::makeBox(1, 1, 1);
     const Mat4 turn = Mat4::rotationX(0.3) * Mat4::rotationZ(0.7);
     for (const double far : {1e6, 1e7}) {
         const Mat4 place = Mat4::translation(Vec3(0.3, 0.7, 0.1) * far) * turn;
         const auto moved = hz::model::Pattern::transformed(*near, place);
-        EXPECT_EQ(hz::model::outwardSign(*moved), hz::model::outwardSign(*near)) << far;
         const auto top = planeOfFace(*moved, "box/top");
         if (!top) FAIL() << "no plane for the top";
         EXPECT_NEAR(top->normal.dot(turn.transformDirection(Vec3::UnitZ)), 1.0, 1e-9) << far;
@@ -68,32 +64,57 @@ TEST(FacePlaneTest, APartFarFromTheOriginFacesOut) {
 }
 
 TEST(FacePlaneTest, AFaceThatIsGoneOrCurvedIsSaidSo) {
-    const auto box = PrimitiveFactory::makeBox(10, 20, 30);
+    const auto box = hz::test::makeBox(10, 20, 30);
     std::string why;
     EXPECT_FALSE(planeOfFace(*box, "box/nosuch", &why).has_value());
     EXPECT_EQ(why, "is not there");
 
-    const auto cylinder = PrimitiveFactory::makeCylinder(5.0, 12.0);
+    const auto cylinder = hz::test::makeCylinder(5.0, 12.0);
     why.clear();
-    EXPECT_FALSE(planeOfFace(*cylinder, "cylinder/side0", &why).has_value())
-        << "a facet of its side is flat, and a facet of a curved face";
+    EXPECT_FALSE(planeOfFace(*cylinder, "cylinder/side", &why).has_value());
     EXPECT_EQ(why, "is no longer flat");
     EXPECT_TRUE(planeOfFace(*cylinder, "cylinder/top").has_value());
+}
+
+// Before a part was exact, a face was kept by one of its facets: where the face is flat, that is
+// the face; where it is round, it is said to be, and not that it is gone.
+TEST(FacePlaneTest, AFacetOfAFaceIsTheFace) {
+    const auto cylinder = hz::test::makeCylinder(5.0, 12.0);
+    const auto top = planeOfFace(*cylinder, "cylinder/top/facet:7");
+    if (!top) FAIL() << "no plane for the top";
+    EXPECT_NEAR(top->normal.z, 1.0, 1e-12);
+    EXPECT_NEAR(top->origin.z, 12.0, 1e-12);
+    std::string why;
+    EXPECT_FALSE(planeOfFace(*cylinder, "cylinder/side/facet:7", &why).has_value());
+    EXPECT_EQ(why, "was one flat of a side that is curved now");
+    for (const char* gone : {"cylinder/gone/facet:7", "/facet:7", "facet:7"}) {
+        why.clear();
+        EXPECT_FALSE(planeOfFace(*cylinder, gone, &why).has_value());
+        EXPECT_EQ(why, "is not there") << gone;
+    }
+    // One read as facets has faces of those names: each is its own.
+    const auto facets = hz::test::asFlatImport(*cylinder);
+    ASSERT_NE(facets, nullptr);
+    for (auto& face : facets->faces()) face.analyticSurface = nullptr;  // flat for good
+    why.clear();
+    EXPECT_FALSE(planeOfFace(*facets, "cylinder/side/facet:999", &why).has_value());
+    EXPECT_EQ(why, "is not there");
+    const auto side = planeOfFace(*facets, "cylinder/side/facet:7");
+    if (!side) FAIL() << "no plane for a facet of the side";
+    EXPECT_NEAR(side->normal.z, 0.0, 1e-9);
 }
 
 // A groove cut across a block's top splits it in two: the face named whole
 // is both pieces, in one plane.
 TEST(FacePlaneTest, ASplitFaceIsFoundWhole) {
-    const auto block = PrimitiveFactory::makeBox(10, 10, 5);
-    auto cutter = hz::model::Pattern::transformed(*PrimitiveFactory::makeBox(2, 12, 5),
+    const auto block = hz::test::makeBox(10, 10, 5);
+    auto cutter = hz::model::Pattern::transformed(*hz::test::makeBox(2, 12, 5),
                                                   Mat4::translation(Vec3(4, -1, 3)));
     int k = 0;
     for (auto& face : cutter->faces()) {
         face.topoId = hz::topo::TopologyID::fromTag("cutter/f" + std::to_string(k++));
     }
-    const auto grooved =
-        hz::model::BooleanOp::execute(*block, *cutter, hz::model::BooleanType::Subtract, nullptr,
-                                      hz::model::NamingScheme::FromGeometry);
+    const auto grooved = hz::test::combined(*block, *cutter, hz::model::BooleanType::Subtract);
     ASSERT_NE(grooved, nullptr);
     int pieces = 0;
     for (const auto& face : grooved->faces()) {
@@ -167,7 +188,7 @@ TEST(FacePlaneTest, AMirrorImagesFacesFaceOutOfIt) {
     const Mat4 mirror = Mat4::scale(Vec3(-1, 1, 1));
     const auto exact = hz::model::exact::makeBox({}, 10, 20, 30);
     ASSERT_TRUE(exact);
-    const auto facets = PrimitiveFactory::makeBox(10, 20, 30);
+    const auto facets = hz::test::makeBox(10, 20, 30);
     const std::vector<std::pair<std::string, Vec3>> faces{
         {"box/top", {0, 0, 1}},  {"box/bottom", {0, 0, -1}}, {"box/right", {-1, 0, 0}},
         {"box/left", {1, 0, 0}}, {"box/front", {0, -1, 0}},  {"box/back", {0, 1, 0}},

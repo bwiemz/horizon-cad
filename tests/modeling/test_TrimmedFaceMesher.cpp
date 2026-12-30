@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "../FaceMeshes.h"
 #include "../TimeLimits.h"
 #include "MeshEdgeSampler.h"  // the tolerance the mesher lays loops out with
 #include "PoleSolids.h"
@@ -36,14 +37,13 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
-#include "horizon/modeling/BooleanOp.h"
-#include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/MassProperties.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/modeling/TrimmedFaceMesher.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
@@ -141,11 +141,41 @@ std::array<Vec2, 3> triangleUv(const geo::Surface& s, std::array<Vec2, 3> uv,
     return uv;
 }
 
+/// How far @p p is from @p s, looked for from @p uv on by Newton's steps.
+double offSurface(const geo::Surface& s, const Vec3& p, Vec2 uv) {
+    double least = (s.evaluate(uv.x, uv.y) - p).length();
+    for (int i = 0; i < 20; ++i) {
+        const auto d = s.derivatives(uv.x, uv.y);
+        const Vec3 way = p - d.point;
+        const double e = d.du.dot(d.du);
+        const double f = d.du.dot(d.dv);
+        const double g = d.dv.dot(d.dv);
+        const double det = e * g - f * f;
+        if (!(det > 0.0)) break;
+        const double a = way.dot(d.du);
+        const double b = way.dot(d.dv);
+        uv = uv + Vec2{(g * a - f * b) / det, (e * b - f * a) / det};
+        least = std::min(least, (s.evaluate(uv.x, uv.y) - p).length());
+    }
+    return least;
+}
+
+/// How far @p p is from the nearest triangle of @p m.
+double offMesh(const FaceMesh& m, const Vec3& p) {
+    double least = std::numeric_limits<double>::infinity();
+    for (const auto& t : m.triangles) {
+        least =
+            std::min(least, distanceToTriangle(p, m.points[t[0]], m.points[t[1]], m.points[t[2]]));
+    }
+    return least;
+}
+
 /// The brief's properties of a solid's meshes: each face meshed; watertight (every boundary
 /// segment, as an ordered pair of positions, once each way across all the meshes, which covers
 /// shared edges and seams alike; once only on an open sheet, whose edges have no second face);
-/// within the chord tolerance (plus @p slack for the inversion the check itself does) at each
-/// triangle's (u, v) centroid and edge midpoints; every triangle facing the way the surface's
+/// within the chord tolerance (plus @p slack for the inversion the check itself does), the mesh of
+/// the surface at each triangle's centroid and the middles of its sides, and the surface of the
+/// mesh at what it has in (u, v) at those places; every triangle facing the way the surface's
 /// outward normal does at its centroid; normals the surface's, outward. At a pole or an apex
 /// (where the surface collapses, or one of @p poles: a B-spline's row may come together only
 /// within tolerance, its normal there noise) a vertex's (u, v) is its neighbours', and its normal
@@ -201,8 +231,16 @@ Summary checkMeshes(const topo::Solid& solid, const std::vector<FaceMesh>& meshe
             const auto [ua, ub, uc] = triangleUv(s, {uvs[t[0]], uvs[t[1]], uvs[t[2]]},
                                                  {along[t[0]], along[t[1]], along[t[2]]});
             const Vec2 centroid = (ua + ub + uc) / 3.0;
-            for (const Vec2& q : {centroid, (ua + ub) * 0.5, (ub + uc) * 0.5, (uc + ua) * 0.5}) {
-                worst = std::max(worst, distanceToTriangle(s.evaluate(q.x, q.y), a, b, c));
+            const std::array<std::pair<Vec2, Vec3>, 4> places = {
+                {{centroid, (a + b + c) / 3.0},
+                 {(ua + ub) * 0.5, (a + b) * 0.5},
+                 {(ub + uc) * 0.5, (b + c) * 0.5},
+                 {(uc + ua) * 0.5, (c + a) * 0.5}}};
+            for (const auto& [q, middle] : places) {
+                const Vec3 on = s.evaluate(q.x, q.y);
+                const double off = distanceToTriangle(on, a, b, c);
+                if (off <= options.chordTolerance + slack) continue;
+                worst = std::max({worst, offSurface(s, middle, q), offMesh(m, on)});
             }
             const Vec3 n = (b - a).cross(c - a);
             EXPECT_GT(n.dot(s.normal(centroid.x, centroid.y) * sign), 0.0)
@@ -954,20 +992,14 @@ TEST(TrimmedFaceMesher, APartWhoseVerticesCoincideTakesItsToleranceFromItsSize) 
     const double size = std::sqrt(8.0 * (major + minor) * (major + minor) + 4.0 * minor * minor);
     const double want = math::ModelTolerance::forExtent(size).linear;
     const MeshOptions options;
-    model::detail::EdgeSampler sampler(*torus, options);
+    const model::detail::EdgeSampler::FinenessOf alike;
+    model::detail::EdgeSampler sampler(*torus, options, alike);
     sampler.sampleEdges();
     EXPECT_NEAR(sampler.tolerance().linear, want, want * 1e-12);
     EXPECT_GT(sampler.tolerance().linear, 10.0 * math::ModelTolerance::forExtent(0.0).linear);
-    // One size for all: the mesher's tolerance is the solid's, and the read point meshes at
-    // 1e-4 of the size that tolerance comes from.
+    // One size for all: the mesher's tolerance is the solid's.
     EXPECT_EQ(sampler.tolerance().linear, topo::exactTolerance(*torus).linear);
     EXPECT_NEAR(topo::exactExtent(*torus), size, size * 1e-12);
-    std::string problem;
-    const auto polys = model::BoundaryMesh::extractFacePolygons(*torus);
-    EXPECT_EQ(polys.size(), model::BoundaryMesh::extractFacePolygons(
-                                *torus, 1e-4 * topo::exactExtent(*torus), &problem)
-                                .size());
-    EXPECT_TRUE(problem.empty()) << problem;
 }
 
 TEST(TrimmedFaceMesher, ARhombusOnASaddleHasItsBoundaryHalved) {
@@ -992,7 +1024,8 @@ TEST(TrimmedFaceMesher, ARhombusOnASaddleHasItsBoundaryHalved) {
     options.maxTrianglesPerFace = 2000;
 
     // The edges' samples before any face asks for more.
-    model::detail::EdgeSampler first(*face, options);
+    const model::detail::EdgeSampler::FinenessOf alike;
+    model::detail::EdgeSampler first(*face, options, alike);
     first.sampleEdges();
     std::size_t firstSegments = 0;
     for (const auto& e : face->edges()) {
@@ -1711,26 +1744,215 @@ TEST(TrimmedFaceMesher, AFrustumIsMeshedWithFewTriangles) {
     }
 }
 
-TEST(TrimmedFaceMesher, ATorusIsMeshedWithFewTriangles) {
-    // R10 r3 at 1e-4 of its diagonal: spaced along u for its outer equator everywhere, it took
-    // 33480 triangles. Each row now takes its own radius's step: 27184 (Ruling 5's bound is
-    // 28000; under the mesher's check no grid of aligned rows gets below about 24k).
-    const double major = 10.0;
-    const double minor = 3.0;
-    for (const Vec3& axis : {Vec3{0, 0, 1}, Vec3{1, -2, 0.5}}) {
-        const auto torus = makeTorus(geo::Frame::fromAxis({4, -2, 7}, axis), major, minor);
-        const double size = topo::exactExtent(*torus);
-        MeshOptions options;
-        options.chordTolerance = 1e-4 * size;
-        const auto meshes = meshValid(*torus, options, size);
-        const Summary s = checkMeshes(*torus, meshes, options, slackFor(size));
-        EXPECT_LE(worstNeighbourAngle(meshes), options.maxAngle + 1e-12);
-        ASSERT_EQ(meshes.size(), 1u);
-        EXPECT_LE(meshes[0].triangles.size(), 28000u);
-        const double area = 4.0 * math::kPi * math::kPi * major * minor;
-        const double volume = 2.0 * math::kPi * math::kPi * major * minor * minor;
-        EXPECT_NEAR(s.volume, volume, area * options.chordTolerance);
+/// The fewest triangles that any mesh of a ball (@p major 0) or a ring can have within @p tolerance
+/// of it: a triangle on a surface that bends by a and b its two ways covers 3 sqrt(3) / 2 of the
+/// tolerance over the root of a b, or 2 sqrt(5) of it where they bend opposite ways, on the inner
+/// side of a ring.
+double fewestTriangles(double major, double minor, double tolerance) {
+    constexpr double kRound = 2.5980762113533160;
+    constexpr double kSaddle = 4.4721359549995794;
+    if (major == 0.0) return 4.0 * math::kPi * minor / (kRound * tolerance);
+    double sum = 0.0;
+    constexpr int kSamples = 4000;
+    for (int i = 0; i < kSamples; ++i) {
+        const double c = std::cos((i + 0.5) * math::kTwoPi / kSamples);
+        sum += std::sqrt(minor * (major + minor * c) * std::fabs(c)) / (c > 0.0 ? kRound : kSaddle);
     }
+    return sum * math::kTwoPi / kSamples * math::kTwoPi / tolerance;
+}
+
+TEST(TrimmedFaceMesher, BallsAndRingsAreMeshedWithFewTriangles) {
+    // With one step along u for every row, and a side judged by the middle that (u, v) gives it, a
+    // ball took 2.8 to 3.6 times the fewest triangles there can be, and a ring twice.
+    struct Case {
+        double major;  ///< 0 for a ball
+        double minor;
+    };
+    for (const Case& c : {Case{0.0, 1.0}, Case{2.0, 1.0}, Case{10.0, 3.0}, Case{100.0, 1.0}}) {
+        for (const Vec3& axis : {Vec3{0, 0, 1}, Vec3{1, -2, 0.5}}) {
+            const geo::Frame frame = geo::Frame::fromAxis({4, -2, 7}, axis);
+            const auto made = c.major == 0.0 ? model::exact::makeSphere(frame, c.minor)
+                                             : makeTorus(frame, c.major, c.minor);
+            const double size = topo::exactExtent(*made);
+            const model::MassProperties exact = model::MassPropertiesCalculator::compute(*made);
+            for (const double tolerance : {1e-2, 1e-3}) {
+                SCOPED_TRACE(std::to_string(c.major) + " by " + std::to_string(c.minor) + " to " +
+                             std::to_string(tolerance));
+                MeshOptions options;
+                options.chordTolerance = tolerance * c.minor;
+                options.maxAngle = 3.0;  // the tolerance alone
+                const auto meshes = meshValid(*made, options, size);
+                ASSERT_EQ(meshes.size(), 1u);
+                EXPECT_LE(static_cast<double>(meshes[0].triangles.size()),
+                          1.5 * fewestTriangles(c.major, c.minor, options.chordTolerance));
+                if (tolerance < 1e-2) continue;
+                const Summary s = checkMeshes(*made, meshes, options, slackFor(size));
+                EXPECT_NEAR(s.volume, exact.volume, totalArea(s) * options.chordTolerance);
+            }
+        }
+    }
+}
+
+TEST(TrimmedFaceMesher, ABallMeshedByTheAngleHasRowsOfTheirOwn) {
+    // Its rims turn half the angle a step, and so do its rows across; along them their points are
+    // as far apart as they are, so that a row by a pole has few.
+    const auto ball = model::exact::makeSphere(geo::Frame::fromAxis({4, -2, 7}, {1, -2, 0.5}), 5.0);
+    for (const double angle : {0.35, 0.1}) {
+        MeshOptions options;
+        options.chordTolerance = 1.0;
+        options.maxAngle = angle;
+        const auto meshes = meshValid(*ball, options, 20.0);
+        ASSERT_EQ(meshes.size(), 1u);
+        checkMeshes(*ball, meshes, options, slackFor(20.0));
+        EXPECT_LE(worstNeighbourAngle(meshes), options.maxAngle + 1e-12);
+        const double cells = 4.0 * math::kPi / (0.25 * angle * angle);
+        EXPECT_LE(static_cast<double>(meshes[0].triangles.size()), 1.1 * 2.0 * cells) << angle;
+    }
+}
+
+TEST(TrimmedFaceMesher, AThinRingAtACoarseToleranceIsMeshed) {
+    // A step along the ring may sag by more than the ring is thick. Where its rows had steps of
+    // their own, the triangles between them leaned every way, and splitting them went on to the
+    // cap, for 8 s; rows of one step line up, and nothing leans.
+    const auto ring = makeTorus(geo::Frame::fromAxis({4, -2, 7}, {1, -2, 0.5}), 1000.0, 0.5);
+    for (const double tolerance : {0.1, 1.0, 10.0}) {
+        SCOPED_TRACE(tolerance);
+        MeshOptions options;
+        options.chordTolerance = tolerance;
+        const auto meshes = meshValid(*ring, options, 3000.0);
+        ASSERT_EQ(meshes.size(), 1u);
+        EXPECT_TRUE(meshes[0].problem.empty()) << meshes[0].problem;
+        EXPECT_LE(meshes[0].triangles.size(), 25000u);
+        EXPECT_LE(worstNeighbourAngle(meshes), options.maxAngle + 1e-12);
+    }
+}
+
+// A small hole through the round of a wide rim, and through a thin ring: a step along either is
+// many times as long as the way between its rows. Where the rows were as far apart to Delaunay as
+// their points, the hole's edge was joined to points far along the row, and halved for them until
+// its face had ten times the triangles of the round without it, or was not drawn.
+TEST(TrimmedFaceMesher, ASmallHoleInALongThinFaceIsMeshed) {
+    const auto drilled = [](const topo::Solid& body, const Vec3& at, double radius) {
+        const auto tool = model::exact::makeCylinder(
+            geo::Frame::fromAxis({at.x, at.y, at.z - 10.0}, {0, 0, 1}), radius, 20.0);
+        auto cut = model::exact::combine(body, *tool, model::BooleanType::Subtract);
+        EXPECT_EQ(cut.bodies.size(), 1u) << cut.reason;
+        return cut.bodies.empty() ? nullptr : std::move(cut.bodies.front());
+    };
+    const auto rounded = [](double radius, double round) {
+        const auto pin =
+            model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), radius, 5.0);
+        model::nameEdgesLogically(*pin);
+        const topo::Edge* rim = nullptr;
+        for (const topo::Edge& e : pin->edges()) {
+            if (e.halfEdge->face != e.halfEdge->twin->face && e.halfEdge->origin->point.z > 4.0) {
+                rim = &e;
+            }
+        }
+        auto made = model::exact::fillet(*pin, {{rim->topoId, round}}, "round");
+        EXPECT_EQ(made.bodies.size(), 1u) << made.reason;
+        return made.bodies.empty() ? nullptr : std::move(made.bodies.front());
+    };
+    struct Case {
+        const char* what;
+        std::unique_ptr<topo::Solid> body;
+        Vec3 at;
+        double radius;
+        std::size_t most;
+    };
+    const auto around = [](double from, double angle) {
+        return Vec3(from * std::cos(angle), from * std::sin(angle), 0.0);
+    };
+    std::vector<Case> cases;
+    cases.push_back({"a pin of 10, round 0.3", rounded(10.0, 0.3), around(9.85, 1.0), 0.06, 3000});
+    cases.push_back({"a pin of 25, round 0.2", rounded(25.0, 0.2), around(25.0, 0.3), 1.0, 9000});
+    cases.push_back({"a pin of 60, round 0.2", rounded(60.0, 0.2), around(57.6, 0.3), 3.0, 9000});
+    cases.push_back(
+        {"a thin ring", makeTorus(geo::Frame{}, 20.0, 0.2), around(20.0, 0.3), 0.1, 9000});
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.what);
+        ASSERT_NE(c.body, nullptr);
+        const auto part = drilled(*c.body, c.at, c.radius);
+        ASSERT_NE(part, nullptr);
+        MeshOptions options;
+        options.chordTolerance = 0.1;
+        options.maxAngle = 0.5;
+        const auto meshes = meshValid(*part, options, 150.0);
+        std::size_t triangles = 0;
+        for (const FaceMesh& m : meshes) {
+            EXPECT_TRUE(m.problem.empty()) << m.problem;
+            triangles += m.triangles.size();
+        }
+        EXPECT_LE(triangles, c.most);
+        EXPECT_LE(worstNeighbourAngle(meshes), options.maxAngle + 1e-12);
+    }
+}
+
+// The sides of a cut far thinner than the tolerance, sampled at places of their own: the chords of
+// one cross those of the other, straying across the cut, which is no part of the face. It was the
+// other side's that were halved for it, those that cut into the face, and the face was not drawn.
+TEST(TrimmedFaceMesher, AThinCutAcrossARoundSideIsMeshed) {
+    const auto rod =
+        model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 10.0, 40.0);
+    for (const double wide : {0.05, 0.01, 0.002}) {
+        for (const double turned : {0.3, 0.9, 1.3}) {
+            SCOPED_TRACE(std::to_string(wide) + " wide, turned " + std::to_string(turned));
+            const Vec3 along(std::cos(turned), 0.0, std::sin(turned));
+            const Vec3 across(-std::sin(turned), 0.0, std::cos(turned));
+            // From outside the rod to its middle, seen along y.
+            const auto blade = model::exact::makeBox(
+                geo::Frame::fromAxis(Vec3(0, -9, 20) - along * 30.0, across, along), 60.0, 30.0,
+                wide);
+            // A step in one of its sides: that side's edges are sampled from there.
+            const auto step = model::exact::makeBox(
+                geo::Frame::fromAxis(Vec3(0, -9, 20) + along * 1.7, across, along), 0.9, 30.0, 1.0);
+            auto slotted = model::exact::combine(*rod, *blade, model::BooleanType::Subtract);
+            ASSERT_FALSE(slotted.bodies.empty()) << slotted.reason;
+            auto part =
+                model::exact::combine(*slotted.bodies.front(), *step, model::BooleanType::Subtract);
+            ASSERT_FALSE(part.bodies.empty()) << part.reason;
+            MeshOptions options;
+            options.maxAngle = 0.5;
+            for (const double tolerance : {0.4, 0.1, 0.03}) {
+                options.chordTolerance = tolerance;
+                std::size_t triangles = 0;
+                for (const FaceMesh& m : meshValid(*part.bodies.front(), options, 60.0)) {
+                    EXPECT_TRUE(m.problem.empty()) << tolerance << ": " << m.problem;
+                    triangles += m.triangles.size();
+                }
+                EXPECT_LE(triangles, 4000u) << tolerance;
+            }
+        }
+    }
+}
+
+// An edge read from a file may stand off its face, by as much as its tolerance says: so do the
+// points it is meshed with, and no finer sampling brings them nearer.
+TEST(TrimmedFaceMesher, AnEdgeThatStandsOffItsFaceIsMeshed) {
+    const auto rod = model::exact::makeCylinder(geo::Frame{}, 2000.0, 4000.0);
+    for (topo::Face& face : rod->faces()) {
+        const auto* plane = dynamic_cast<const geo::Plane*>(face.exactSurface.get());
+        if (plane == nullptr || plane->frame().origin.z < 1.0) continue;
+        geo::Frame off = plane->frame();
+        off.origin = off.origin + Vec3(0, 0, 1.0);
+        face.exactSurface = std::make_shared<geo::Plane>(off);
+    }
+    for (topo::Edge& edge : rod->edges()) {
+        if (edge.halfEdge->origin->point.z > 1.0) edge.tolerance = 1.0;
+    }
+    for (topo::Vertex& vertex : rod->vertices()) {
+        if (vertex.point.z > 1.0) vertex.tolerance = 1.0;
+    }
+    MeshOptions options;
+    options.chordTolerance = 0.1;
+    options.maxAngle = 0.5;
+    std::size_t triangles = 0;
+    for (const FaceMesh& m : meshValid(*rod, options, 4000.0)) {
+        EXPECT_TRUE(m.problem.empty()) << m.problem;
+        triangles += m.triangles.size();
+    }
+    EXPECT_GT(triangles, 100u);
+    EXPECT_LT(triangles, 8000u);
 }
 
 TEST(TrimmedFaceMesher, AGridTooFineForDoublesSaysSoPromptly) {
@@ -2574,7 +2796,7 @@ TEST(TrimmedFaceMesher, TheTipOfANeedleIsMeshed) {
     const std::vector<std::shared_ptr<draft::DraftEntity>> disc = {
         std::make_shared<draft::DraftCircle>(math::Vec2(10, 0), 10.0)};
     const auto horn =
-        model::Revolve::exact(disc, draft::SketchPlane({0, 0, 0}, {0, -1, 0}, {1, 0, 0}), {0, 0, 0},
+        model::exact::revolve(disc, draft::SketchPlane({0, 0, 0}, {0, -1, 0}, {1, 0, 0}), {0, 0, 0},
                               {0, 0, 1}, 2.0, "horn", &why);
     ASSERT_NE(horn, nullptr) << why;
     for (const double from : {0.15, 0.3}) {
@@ -2814,8 +3036,7 @@ TEST(TrimmedFaceMesher, WhatItCannotMeshFailsFast) {
 }
 
 // Task 9 (Ruling 51): a cancel is looked at between faces. Once set, no face is meshed: each says
-// "cancelled" and has no triangles, so no mesh is left partial; the read point says so of its
-// first exact face.
+// "cancelled" and has no triangles, so no mesh is left partial.
 TEST(TrimmedFaceMesher, ACancelStopsItBetweenFaces) {
     const auto block = model::exact::makeBlock({0, 0, 0}, {4, 3, 2});
     ASSERT_NE(block, nullptr);
@@ -2829,15 +3050,43 @@ TEST(TrimmedFaceMesher, ACancelStopsItBetweenFaces) {
         EXPECT_EQ(mesh.problem, "cancelled");
         EXPECT_TRUE(mesh.triangles.empty());
     }
-    std::string problem;
-    const auto polygons =
-        model::BoundaryMesh::extractFacePolygons(*block, 1e-3, &problem, &cancelled);
-    EXPECT_TRUE(polygons.empty());
-    EXPECT_EQ(problem, block->faces().front().topoId.tag() + ": cancelled");
 
     const std::atomic<bool> going{false};
     options.cancelled = &going;
     for (const FaceMesh& mesh : TrimmedFaceMesher::meshSolid(*block, options)) {
         EXPECT_TRUE(mesh.problem.empty()) << mesh.problem;
+    }
+}
+
+// A mirrored part's mesh faces out of it as the part's own does.
+TEST(TrimmedFaceMesher, AMirroredPartsMeshFacesOut) {
+    const auto cylinder =
+        model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 5.0, 10.0);
+    ASSERT_NE(cylinder, nullptr);
+    const double volume = math::kPi * 25.0 * 10.0;
+    for (const math::Mat4& mirror :
+         {math::Mat4::scale({-1, 1, 1}), math::Mat4::reflection({0, 0, 0}, {0, 1, 0})}) {
+        const auto mirrored = model::Pattern::transformed(*cylinder, mirror);
+        ASSERT_NE(mirrored, nullptr);
+        const test::FaceMeshes mesh = test::meshed(*mirrored);
+        EXPECT_EQ(mesh.problem, "");
+        EXPECT_NEAR(mesh.volume(), volume, 1e-3 * volume);
+    }
+}
+
+// A face that cannot be meshed says why and has no triangles, and the others are meshed: here one
+// whose loop has lost the pcurve of a half-edge.
+TEST(TrimmedFaceMesher, OneFaceThatCannotBeMeshedLeavesTheOthers) {
+    const auto cylinder =
+        model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 5.0, 10.0);
+    ASSERT_NE(cylinder, nullptr);
+    const topo::Face& broken = cylinder->faces().front();
+    broken.outerLoop->halfEdge->pcurve = nullptr;
+    const test::FaceMeshes mesh = test::meshed(*cylinder);
+    ASSERT_EQ(mesh.faces.size(), 3u);
+    EXPECT_EQ(mesh.problem.rfind(broken.topoId.tag() + ": ", 0), 0u) << mesh.problem;
+    for (const FaceMesh& face : mesh.faces) {
+        EXPECT_EQ(face.triangles.empty(), face.face == &broken) << face.face->topoId.tag();
+        EXPECT_EQ(face.problem.empty(), face.face != &broken) << face.problem;
     }
 }

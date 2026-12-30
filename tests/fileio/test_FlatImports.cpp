@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+#include "../InFacets.h"
+#include "../Solids.h"
 #include "BodyInFacets.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
@@ -28,7 +30,7 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/DrawingProjection.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
@@ -38,7 +40,6 @@
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/GeometryValidator.h"
@@ -50,8 +51,8 @@ namespace {
 
 using hz::doc::BodyOperation;
 using hz::doc::Document;
-using hz::doc::ExactNoteKind;
 using hz::doc::ImportedBodyFeature;
+using hz::doc::PartNoteKind;
 using hz::doc::PatternFeature;
 using hz::doc::PrimitiveFeature;
 using hz::io::ImportReport;
@@ -97,8 +98,8 @@ void addCylinder(Document& part) {
 /// @p part's exact solid, built, clean and every face of it exact.
 const Solid* built(Document& part) {
     EXPECT_TRUE(part.rebuildModel()) << part.lastBuildMessage();
-    const Solid* exact = part.exactSolid();
-    EXPECT_NE(exact, nullptr) << part.exactNote();
+    const Solid* exact = part.solid();
+    EXPECT_NE(exact, nullptr) << part.partNote();
     if (exact == nullptr) return nullptr;
     EXPECT_TRUE(hz::topo::hasExactFaces(*exact));
     for (const auto& issue : hz::topo::validateExact(*exact, hz::topo::exactTolerance(*exact))) {
@@ -137,8 +138,8 @@ TEST(FlatImports, APartOfOneIsFlatFacesExactly) {
     for (const auto& face : exact->faces()) {
         EXPECT_EQ(face.exactSurface->kind(), hz::geo::SurfaceKind::Plane);
     }
-    EXPECT_EQ(part.exactNoteKind(), ExactNoteKind::ImportedInFlatFaces);
-    EXPECT_NE(part.exactNote().find("off.step"), std::string::npos) << part.exactNote();
+    EXPECT_EQ(part.partNoteKind(), PartNoteKind::ImportedInFlatFaces);
+    EXPECT_NE(part.partNote().find("off.step"), std::string::npos) << part.partNote();
     // Its facets are its faces: by the same names, on the same corners.
     ASSERT_NE(part.solid(), nullptr);
     EXPECT_EQ(part.solid()->faceCount(), exact->faceCount());
@@ -167,7 +168,7 @@ TEST(FlatImports, OneIsCutAndCopiedAsAnyOther) {
     const double drilled = prismOf(sides) - 0.25 * kPi * 2.0;
     EXPECT_NEAR(volumeOf(*exact), drilled, 1e-9);
     EXPECT_EQ(facesNamed(*exact, "drill/side"), 1) << "round";
-    EXPECT_EQ(part.exactNoteKind(), ExactNoteKind::ImportedInFlatFaces);
+    EXPECT_EQ(part.partNoteKind(), PartNoteKind::ImportedInFlatFaces);
 
     auto pattern = PatternFeature::makeLinear(Vec3(1, 0, 0), 5.0, 3);
     pattern->restoreFeatureID("row");
@@ -203,7 +204,7 @@ TEST(FlatImports, AFlatFaceIsMatedAsTheRoundOneItStandsFor) {
         EXPECT_NEAR(side->radius, 1.01, 1e-9);
         EXPECT_NEAR(std::abs(side->direction.z), 1.0, 1e-12);
         EXPECT_NEAR(std::hypot(side->origin.x, side->origin.y), 0.0, 1e-9);
-        EXPECT_FALSE(hz::model::planeOf(*facet, 1.0)) << "it is no flat face of the part's design";
+        EXPECT_FALSE(hz::model::planeOf(*facet)) << "it is no flat face of the part's design";
         // Its rim, of chords, is the circle through them.
         for (const auto& edge : exact->edges()) {
             if (edge.analyticCurve == nullptr) continue;
@@ -241,8 +242,8 @@ TEST(FlatImports, WhatOneSharesWithAnotherIsMeasured) {
     }
     const auto& flat = assembly.component(ids[0])->resolvedPart;
     ASSERT_NE(flat, nullptr);
-    ASSERT_NE(flat->exactSolid(), nullptr) << flat->exactNote();
-    const int sides = facesNamed(*flat->exactSolid(), "imported_1/face:0/facet:");
+    ASSERT_NE(flat->solid(), nullptr) << flat->partNote();
+    const int sides = facesNamed(*flat->solid(), "imported_1/face:0/facet:");
     auto report = assembly.findInterference();
     ASSERT_EQ(report.pairs.size(), 1u);
     EXPECT_TRUE(report.pairs[0].volumeResolved) << report.pairs[0].problem;
@@ -251,7 +252,7 @@ TEST(FlatImports, WhatOneSharesWithAnotherIsMeasured) {
     // share is narrower than the flat.
     double flatAt = 0.0;  // how far the first is from the axis
     double at = 0.0;      // and which way it faces
-    for (const auto& face : flat->exactSolid()->faces()) {
+    for (const auto& face : flat->solid()->faces()) {
         if (face.topoId.tag() != "imported_1/face:0/facet:0") continue;
         Vec3 out = face.exactSurface->normal(0, 0);
         if (face.reversed) out = out * -1.0;
@@ -324,10 +325,10 @@ TEST(FlatImports, APartOfOneOpensAsItWasSaved) {
         };
         EXPECT_EQ(namesOf(*again), namesOf(*exact));
         EXPECT_NEAR(volumeOf(*again), volumeOf(*exact), 1e-9);
-        EXPECT_EQ(opened.exactNoteKind(), ExactNoteKind::ImportedInFlatFaces);
-        EXPECT_NE(opened.exactNote().find(boxed ? "old.step" : "beyond the limit"),
+        EXPECT_EQ(opened.partNoteKind(), PartNoteKind::ImportedInFlatFaces);
+        EXPECT_NE(opened.partNote().find(boxed ? "old.step" : "beyond the limit"),
                   std::string::npos)
-            << opened.exactNote();
+            << opened.partNote();
     }
 }
 
@@ -337,13 +338,10 @@ TEST(FlatImports, ARenamedOneIsNamedAnew) {
     ASSERT_NE(body, nullptr);
     for (const std::string id : {"one", "one", "two"}) {
         body->restoreFeatureID(id);
-        const auto exact = body->exactBody();
-        const auto facets = body->execute(nullptr);
+        const auto exact = body->body({});
         ASSERT_NE(exact, nullptr);
-        ASSERT_NE(facets, nullptr);
         EXPECT_EQ(exact->faceCount(), 7u);
         EXPECT_EQ(facesNamed(*exact, id + "/face:"), 7);
-        EXPECT_EQ(facesNamed(*facets, id + "/face:"), 7);
     }
 }
 
@@ -464,7 +462,7 @@ TEST(FlatImports, AShellThatIsInsideOutIsTurned) {
         std::vector<double> volumes;
         for (auto& solid : StepFormat::fromString(file)) {
             ImportedBodyFeature body(std::shared_ptr<const Solid>(std::move(solid)), "two.step");
-            const auto exact = body.exactBody();
+            const auto exact = body.body({});
             EXPECT_NE(exact, nullptr);
             if (exact) volumes.push_back(volumeOf(*exact));
         }
@@ -540,7 +538,7 @@ TEST(FlatImports, OneThatReadsExactlyLaterStaysInFlatFaces) {
     EXPECT_EQ(again->faceCount(), exact->faceCount());
     EXPECT_EQ(facesNamed(*again, "imported_1/face:"), facesNamed(*exact, "imported_1/face:"));
     EXPECT_NEAR(volumeOf(*again), volumeOf(*exact), 1e-9);
-    EXPECT_EQ(opened.exactNoteKind(), ExactNoteKind::ImportedInFlatFaces);
+    EXPECT_EQ(opened.partNoteKind(), PartNoteKind::ImportedInFlatFaces);
 }
 
 // The build is stopped while the flat faces are made, and what is not finished is not kept.
@@ -551,9 +549,9 @@ TEST(FlatImports, MakingOneIsStopped) {
     {
         const hz::model::BooleanCancellation stop(&stopped);
         std::string reason;
-        EXPECT_EQ(body->exactBody(&reason), nullptr);
+        EXPECT_EQ(body->body({}, &reason), nullptr);
     }
-    EXPECT_NE(body->exactBody(), nullptr);
+    EXPECT_NE(body->body({}), nullptr);
     std::string text = hz::in_facets::platesFile();
     EXPECT_TRUE(StepFormat::fromString(text, nullptr, &stopped).empty());
 }
@@ -562,7 +560,7 @@ TEST(FlatImports, MakingOneIsStopped) {
 // through each other, but there is no body. One that is a hair thick is one.
 TEST(FlatImports, ABodyFoldedFlatIsLeftOut) {
     for (const double thick : {1e-3, 0.0}) {
-        const auto block = hz::model::PrimitiveFactory::makeBox(10.0, 10.0, 10.0);
+        const auto block = hz::test::inFacets(*hz::test::makeBox(10, 10, 10));
         for (auto& vertex : block->vertices()) {
             if (vertex.point.z < 5.0) continue;
             vertex.point = {2.5 + 0.5 * vertex.point.x, 2.5 + 0.5 * vertex.point.y, thick};
@@ -587,14 +585,20 @@ TEST(FlatImports, ABodyFoldedFlatIsLeftOut) {
 }
 
 // What no flat faces bound where the file has them is left out, with both reasons: a side whose
-// surface is far off its edges, and a corner that is far off them.
+// surface is far off its edges, a corner that is far off its faces, and one far off a rim's end.
 TEST(FlatImports, WhatCannotBeFlatEitherIsLeftOutWithWhy) {
     const std::string moved = hz::in_facets::boxFileWith("(7.,11.,13.)", "(-3.,5.,13.)");
+    const auto cylinder = hz::test::makeCylinder(5.0, 12.0);
+    std::string torn = StepFormat::toString({cylinder.get()});
+    const std::string corner = "(5.,0.,12.)";
+    ASSERT_NE(torn.find(corner), std::string::npos);
+    torn.replace(torn.find(corner), corner.size(), "(9.,0.,12.)");
     for (const auto& [text, why] :
          {std::pair{
               hz::in_facets::boxFileWithAStraySide(),
               std::string("; nor in flat faces: a round face of it cannot be cut where it is")},
-          std::pair{moved, std::string("; nor in flat faces: an edge of it ends ")}}) {
+          std::pair{moved, std::string(" off its plane, beyond the limit of ")},
+          std::pair{torn, std::string("; nor in flat faces: an edge of it ends 4 ")}}) {
         SCOPED_TRACE(why);
         EXPECT_TRUE(StepFormat::fromString(text).empty());
         EXPECT_NE(StepFormat::lastError().find(why), std::string::npos) << StepFormat::lastError();

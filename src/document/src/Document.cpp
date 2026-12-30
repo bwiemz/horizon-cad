@@ -10,15 +10,13 @@
 #include <string>
 #include <utility>
 
-#include "ExactCounterpart.h"
+#include "PartShape.h"
 #include "horizon/document/Commands.h"
 #include "horizon/document/FormerNames.h"
 #include "horizon/document/UndoStack.h"
 #include "horizon/geometry/MeshData.h"
 #include "horizon/math/Expression.h"
 #include "horizon/math/Quantity.h"
-#include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/SolidTessellator.h"
 
 namespace hz::doc {
 
@@ -123,10 +121,7 @@ void Document::clear() {
     m_sketches.clear();
 
     m_featureTree.clear();
-    m_solid.reset();
-    m_bodies = 0;
-    m_exact.reset();
-    m_exactKept.reset();
+    forgetShape();
     m_lastBuildMessage.clear();
     m_failedFeatureIndex = -1;
     m_followed.clear();
@@ -139,40 +134,33 @@ bool Document::rebuildModel(const BuildOptions& options) {
 
 BuildResult Document::buildWithDiagnostics(BuildControl* control, BuildOptions options) {
     applyExpressions();
-    if (!options.previous) options.previous = m_exactKept;
+    if (!options.previous) options.previous = m_shapeKept;
     return m_featureTree.buildWithDiagnostics(control, options);
 }
 
-const topo::Solid* Document::exactSolid() const {
-    return m_exact ? m_exact->solid.get() : nullptr;
+const topo::Solid* Document::solid() const {
+    return m_shape ? m_shape->solid.get() : nullptr;
 }
 
-std::shared_ptr<const topo::Solid> Document::sharedExactSolid() const {
-    return m_exact ? m_exact->solid : nullptr;
+std::shared_ptr<const topo::Solid> Document::sharedSolid() const {
+    return m_shape ? m_shape->solid : nullptr;
 }
 
-std::size_t Document::bodyCount() const {
-    if (m_solid == nullptr) return 0;
-    return m_bodies > 0 ? m_bodies : model::Pattern::separate(*m_solid).size();
+std::shared_ptr<const geo::MeshData> Document::mesh() const {
+    return m_shape ? m_shape->mesh : nullptr;
 }
 
-std::shared_ptr<const geo::MeshData> Document::exactMesh() const {
-    return m_exact ? m_exact->mesh : nullptr;
+bool Document::isDrawnAlike() const {
+    return !m_shape || m_shape->isDrawnAlike;
 }
 
-std::shared_ptr<const geo::MeshData> Document::exactOrFacetedMesh() const {
-    if (auto mesh = exactMesh()) return mesh;
-    if (m_solid == nullptr) return nullptr;
-    return std::make_shared<const geo::MeshData>(model::SolidTessellator::tessellate(*m_solid));
+PartNoteKind Document::partNoteKind() const {
+    return m_shape ? m_shape->noteKind : PartNoteKind::None;
 }
 
-ExactNoteKind Document::exactNoteKind() const {
-    return m_exact ? m_exact->noteKind : ExactNoteKind::None;
-}
-
-const std::string& Document::exactNote() const {
+const std::string& Document::partNote() const {
     static const std::string kNone;
-    return m_exact ? m_exact->note : kNone;
+    return m_shape ? m_shape->note : kNone;
 }
 
 std::map<std::string, std::string> Document::effectiveDefinitions() const {
@@ -277,10 +265,9 @@ std::size_t Document::edgesFollowed(const std::string& feature) const {
 bool Document::applyBuild(BuildResult result) {
     if (result.cancelled) return m_failedFeatureIndex < 0;
     ++m_builds;
-    m_solid = std::move(result.solid);
+    m_shape = std::move(result.shape);
+    if (m_shape) m_shapeKept = m_shape;
     m_bodies = result.bodies;
-    m_exact = std::move(result.exact);
-    if (m_exact) m_exactKept = m_exact;
     m_met = result.met;
     m_lastBuildMessage = result.failureMessage;
     m_failedFeatureIndex = result.failedFeatureIndex;
@@ -347,7 +334,7 @@ void Document::readFormerNames(const BuildResult& result) {
     m_leftOut.insert(m_leftOut.end(), result.notCarried.begin(), result.notCarried.end());
     // A sketch no feature is made from is placed by no build: read of the whole part, once it is
     // built whole.
-    if (m_failedFeatureIndex >= 0 || m_featureTree.rollbackIndex() >= 0 || m_solid == nullptr) {
+    if (m_failedFeatureIndex >= 0 || m_featureTree.rollbackIndex() >= 0 || solid() == nullptr) {
         return;
     }
     std::set<const Sketch*> used;

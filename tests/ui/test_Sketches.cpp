@@ -83,9 +83,8 @@ bool near(const Vec3& a, const Vec3& b) {
     return (a - b).length() < 1e-6;
 }
 
-/// A circle of @p r as the kernel facets it: a polygon of @p n sides.
-double facetedCircleArea(double r, int n = 32) {
-    return 0.5 * n * r * r * std::sin(2.0 * hz::math::kPi / n);
+double circleArea(double r) {
+    return hz::math::kPi * r * r;
 }
 
 void rectangle(ToolDriver& drive, MainWindow& w, const Vec2& a, const Vec2& b) {
@@ -146,7 +145,7 @@ TEST(SketchesTest, APlateWithAHoleIsExtrudedFromItsSketch) {
         FormAnswers().number(QStringLiteral("size"), 3.0));
     ASSERT_NE(doc.solid(), nullptr) << w.statusBar()->currentMessage().toStdString();
     EXPECT_EQ(doc.editedSketch(), nullptr) << "Extrude finishes the sketch it takes";
-    EXPECT_NEAR(partVolume(doc), (200.0 - facetedCircleArea(2.0)) * 3.0, 1e-6);
+    EXPECT_NEAR(partVolume(doc), (200.0 - circleArea(2.0)) * 3.0, 1e-6);
 }
 
 // The drawing itself, with a note on it: the note no longer stops Extrude.
@@ -184,7 +183,7 @@ TEST(SketchesTest, ASketchOnAFaceStandsOnIt) {
     circle(drive, w, Vec2(0, 0), 2.0);
     run(w, "action_extrude", QStringLiteral("Extrude"),
         FormAnswers().number(QStringLiteral("size"), 3.0).combine(hz::doc::BodyOperation::Join));
-    EXPECT_NEAR(partVolume(doc), 1000.0 + facetedCircleArea(2.0) * 3.0, 1e-6)
+    EXPECT_NEAR(partVolume(doc), 1000.0 + circleArea(2.0) * 3.0, 1e-6)
         << w.statusBar()->currentMessage().toStdString();
     EXPECT_NEAR(boundsOf(*doc.solid()).hi.z, 13.0, 1e-9);
 }
@@ -361,7 +360,7 @@ TEST(SketchesTest, AHoleCutUpToTheBottomFaceStaysThrough) {
             .chooseContaining(QStringLiteral("upToFace"), QStringLiteral("facing (0, 0, -1)"))
             .choose(QStringLiteral("way"), QStringLiteral("Reversed"))
             .combine(hz::doc::BodyOperation::Cut));
-    const double hole = facetedCircleArea(2.0);
+    const double hole = circleArea(2.0);
     EXPECT_NEAR(partVolume(doc), 1000.0 - hole * 10.0, 1e-6)
         << w.statusBar()->currentMessage().toStdString();
     const auto* cut = dynamic_cast<const hz::doc::ExtrudeFeature*>(doc.featureTree().feature(1));
@@ -430,7 +429,7 @@ TEST(SketchesTest, TheRimOfAHoleInARodIsProjectedAsASpline) {
     cut->setOperation(hz::doc::BodyOperation::Cut);
     doc.featureTree().addFeature(std::move(cut));
     ASSERT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
-    ASSERT_NE(doc.exactSolid(), nullptr);
+    ASSERT_NE(doc.solid(), nullptr);
 
     trigger(w, "action_sketch_yz");
     const auto sketch = doc.editedSketch();

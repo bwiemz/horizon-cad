@@ -12,14 +12,14 @@
 #include <string>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/fileio/ImportReport.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/SolidTessellator.h"
 #include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/Solid.h"
@@ -121,12 +121,12 @@ TEST(StepFidelityTest, APlateWithAHoleRoundTripsAndTakesABoolean) {
 
     // A Boolean reads the faces as they are, hole and all: cutting a corner
     // takes its volume and no more.
-    const auto corner = hz::model::PrimitiveFactory::makeBox(2, 2, 4);
+    const auto corner = hz::test::makeBox(2, 2, 4);
     const auto moved =
         hz::model::Pattern::transformed(*corner, hz::math::Mat4::translation(Vec3(-1, -1, -1)));
     std::string reason;
-    const auto cut = hz::model::BooleanOp::execute(*imported[0], *moved,
-                                                   hz::model::BooleanType::Subtract, &reason);
+    const auto cut =
+        hz::test::combined(*imported[0], *moved, hz::model::BooleanType::Subtract, &reason);
     ASSERT_NE(cut, nullptr) << reason;
     EXPECT_NEAR(volumeOf(*cut), 168.0 - 1 * 1 * 2, 1e-6);
 }
@@ -239,8 +239,8 @@ TEST(StepFidelityTest, AUnitThatCannotBeReadIsNotGuessed) {
 // ---------------------------------------------------------------------------
 
 TEST(StepFidelityTest, ASolidThatCannotBeReadDoesNotTakeTheOthersWithIt) {
-    const auto small = hz::model::PrimitiveFactory::makeBox(1, 2, 3);
-    const auto large = hz::model::PrimitiveFactory::makeBox(4, 5, 6);
+    const auto small = hz::test::makeBox(1, 2, 3);
+    const auto large = hz::test::makeBox(4, 5, 6);
     std::string text = StepFormat::toString({small.get(), large.get()});
 
     // The second solid's shell reference points at nothing. The whole file

@@ -38,10 +38,6 @@ Curves smoothCurves(const Curves& curves);
 /// Whether @p entity is an ellipse or a spline.
 bool isFreeCurve(const draft::DraftEntity& entity);
 
-/// Whether an ellipse or a spline is among the curves of @p loop: no faceted construction before
-/// the exact one was made of such, for its facets and their names to be like.
-bool hasFreeCurve(const ProfileValidationResult& loop);
-
 /// What kind of entity this is, for a message about one that cannot be used.
 const char* kindOf(const draft::DraftEntity& entity);
 
