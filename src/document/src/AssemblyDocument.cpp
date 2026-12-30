@@ -14,7 +14,6 @@
 #include "horizon/math/Quaternion.h"
 #include "horizon/modeling/InterferenceChecker.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::doc {
@@ -270,13 +269,7 @@ void AssemblyDocument::appendNamed(topo::Solid& gathered, const topo::Solid& par
 
 std::size_t AssemblyDocument::InterferenceInput::faceCount() const {
     std::size_t faces = 0;
-    // Two exact solids of twenty-five faces each, one through the other, take about as long as two
-    // of a thousand facets.
-    constexpr std::size_t kFacetsPerExactFace = 40;
-    for (const auto& solid : placed) {
-        if (!solid) continue;
-        faces += solid->faceCount() * (topo::hasExactFaces(*solid) ? kFacetsPerExactFace : 1);
-    }
+    for (const auto& solid : placed) faces += solid ? solid->faceCount() : 0;
     return faces;
 }
 

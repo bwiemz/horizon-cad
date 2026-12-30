@@ -16,9 +16,9 @@
 #include <utility>
 #include <vector>
 
+#include "../DrawnMesh.h"
 #include "../TimeLimits.h"
 #include "BuiltPart.h"
-#include "DrawnMesh.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
@@ -32,8 +32,8 @@
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/EdgeProjection.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
@@ -117,7 +117,7 @@ std::shared_ptr<Sketch> on(std::shared_ptr<Sketch> sketch, double z) {
 
 /// The mass properties as the window shows them.
 double massOf(const hz::topo::Solid& solid) {
-    return hz::model::MassPropertiesCalculator::computeIdeal(solid).properties.volume;
+    return hz::model::MassPropertiesCalculator::compute(solid).volume;
 }
 
 /// The edges named @p names, for a fillet or a chamfer.
@@ -1934,21 +1934,6 @@ TEST(ExactBuild, ACancelStopsIt) {
     EXPECT_EQ(result.shape, nullptr);
 }
 
-// A build runs no Boolean of facets.
-TEST(ExactBuild, NoBspRunsOnAnExactPart) {
-    Document part;
-    const std::string id = plate(part)->featureID();
-    add(part, HoleFeature::make(id + "/cap_top", Vec3(15, 12, 10), 6.0, 5.0));
-    add(part, extrude(circle(30, 15, 4), 25.0, BodyOperation::Join));
-    add(part, extrude(rectangle(-1, 20, 41, 31), 5.0, BodyOperation::Cut));
-    auto keep = extrude(rectangle(0, 0, 38, 30), 40.0, BodyOperation::Intersect);
-    add(part, std::move(keep));
-    const auto before = hz::model::BooleanOp::runs();
-    exactPart(part);
-    EXPECT_NE(part.featureTree().build(), nullptr);
-    EXPECT_EQ(hz::model::BooleanOp::runs(), before);
-}
-
 // Where two bodies overlap, a Boolean of each alone gives them faces of one name: one of the two
 // has the next piece's, and a name kept for the first still finds it.
 TEST(ExactBuild, BodiesCutApartHaveNamesOfTheirOwn) {
@@ -2005,11 +1990,9 @@ TEST(ExactBuild, AGridOfHoles) {
     const std::string drill = add(part, std::move(hole))->featureID();
     auto* pattern = repeat(part, drill, 20.0, 10);
     ASSERT_TRUE(pattern->setSecondDirection(Vec3(0, 1, 0), 20.0, 10));
-    const auto runs = hz::model::BooleanOp::runs();
     const auto began = std::chrono::steady_clock::now();
     const hz::topo::Solid& exact = exactPart(part);
     const std::chrono::duration<double> took = std::chrono::steady_clock::now() - began;
-    EXPECT_EQ(hz::model::BooleanOp::runs(), runs) << "a Boolean of facets";
     EXPECT_EQ(exact.faceCount(), 106u);
     EXPECT_EQ(exact.shellCount(), 1u);
     const double volume = 400000.0 - 4000.0 * kPi;
@@ -2239,6 +2222,25 @@ TEST(ExactBuild, ThePartRepeated) {
         for (const char* copy : {"/pattern:1", "/pattern:2"}) {
             EXPECT_NE(hz::model::findFace(exact, wall + copy), nullptr) << copy;
         }
+    }
+}
+
+// A face that is two features' at once goes by both names, and so does each copy of it by its own.
+TEST(ExactBuild, ACopysFaceGoesByEachOfItsNames) {
+    Document part;
+    const std::string first = plate(part)->featureID() + "/cap_top";
+    const std::string second =
+        add(part, extrude(rectangle(40, 0, 50, 30), 10.0, BodyOperation::Join))->featureID() +
+        "/cap_top";
+    add(part, PatternFeature::makeLinear(Vec3(1, 0, 0), 60.0, 3));
+    const hz::topo::Solid& exact = exactPart(part);
+    ASSERT_EQ(exact.shellCount(), 3u);
+    std::set<const hz::topo::Face*> tops;
+    for (const char* copy : {"", "/pattern:1", "/pattern:2"}) {
+        const hz::topo::Face* top = hz::model::findFace(exact, first + copy);
+        ASSERT_NE(top, nullptr) << copy;
+        EXPECT_EQ(hz::model::findFace(exact, second + copy), top) << copy;
+        EXPECT_TRUE(tops.insert(top).second) << copy;
     }
 }
 
@@ -2667,7 +2669,6 @@ TEST(ExactBuild, AThinTubeOnABaseFacesOut) {
         Document part;
         tube(part);
         EXPECT_NEAR(massOf(exactPart(part)), volume, 1e-6);
-        EXPECT_EQ(hz::model::outwardSign(*part.solid()), 1.0);
         const auto under = hz::model::planeOfFace(*part.solid(), "base/cap_bottom");
         ASSERT_TRUE(under.has_value());
         EXPECT_NEAR(under->normal.z, -1.0, 1e-12);

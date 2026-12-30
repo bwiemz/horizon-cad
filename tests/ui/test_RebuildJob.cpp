@@ -18,6 +18,8 @@
 #include <string>
 #include <thread>
 
+#include "../InFacets.h"
+#include "../Solids.h"
 #include "UiTestSupport.h"
 #include "horizon/document/Commands.h"
 #include "horizon/document/Document.h"
@@ -29,7 +31,6 @@
 #include "horizon/geometry/Frame.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/ui/MainWindow.h"
 #include "horizon/ui/RebuildJob.h"
@@ -148,7 +149,8 @@ TEST(RebuildJobTest, AWorkerAndTheWindowReuseEachOthersShape) {
 TEST(RebuildJobTest, AWorkersRebuildOfImportsReadsNoStep) {
     const std::string note =
         "imported body \"old.step\": not exact (as it was saved); kept as it was";
-    const auto part = partOf(hz::model::PrimitiveFactory::makeBox(2, 3, 4), "old.step", note);
+    const auto part =
+        partOf(hz::test::onCarriersAlone(*hz::test::makeBox(2, 3, 4)), "old.step", note);
     ASSERT_TRUE(part->rebuildModel()) << part->lastBuildMessage();
     ASSERT_NE(part->solid(), nullptr);
     EXPECT_EQ(part->partNoteKind(), hz::doc::PartNoteKind::ImportedInFlatFaces);
@@ -218,7 +220,7 @@ TEST(RebuildJobTest, AStepImportOnAWorkerMakesThePart) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("bracket.step"));
-    auto box = hz::model::PrimitiveFactory::makeBox(3, 4, 5);
+    auto box = hz::test::makeBox(3, 4, 5);
     ASSERT_TRUE(hz::io::StepFormat::save(path.toStdString(), {box.get()}));
 
     MainWindow w;

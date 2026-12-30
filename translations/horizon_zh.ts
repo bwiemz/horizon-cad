@@ -3065,9 +3065,9 @@ Details are in the log:
     </message>
     <message numerus="yes">
         <location line="+8"/>
-        <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
+        <source>%n face(s) or edge(s) were not written as they are.</source>
         <translation type="unfinished">
-            <numerusform>%n 个曲面以小平面形式写入，而非写在其曲面上。</numerusform>
+            <numerusform>%n 个面或边未按其原样写入。</numerusform>
         </translation>
     </message>
     <message>
@@ -3086,11 +3086,6 @@ Details are in the log:
         <translation type="unfinished">
             <numerusform>%n 个零部件未写入。</numerusform>
         </translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
-        <translation type="unfinished">零件本身与建模结果完全一致；其他系统会将这些面视为平面小平面。</translation>
     </message>
     <message>
         <location line="+8"/>

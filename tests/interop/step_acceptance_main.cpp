@@ -31,7 +31,7 @@ int main(int argc, char* argv[]) {
                 corpus / entry.file, work / fs::path(entry.file).stem(), entry.unitIfUnnamed);
             std::printf("%-44s %s\n", entry.file.c_str(),
                         summary.error.empty() ? (std::to_string(summary.bodies) + " bodies, " +
-                                                 std::to_string(summary.idealVolume) + " mm3")
+                                                 std::to_string(summary.readVolume) + " mm3")
                                                     .c_str()
                                               : ("not read: " + summary.error).c_str());
             files.push_back(hz::interop::toJson(summary));

@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "horizon/geometry/surfaces/Surface.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/topology/Solid.h"
 

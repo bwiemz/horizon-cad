@@ -4,7 +4,6 @@
 #include <cctype>
 #include <cstddef>
 #include <iterator>
-#include <map>
 #include <set>
 #include <string_view>
 #include <utility>
@@ -12,7 +11,6 @@
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/Sketch.h"
-#include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/topology/HalfEdge.h"
@@ -329,7 +327,7 @@ FormerNames::Read FormerNames::onPlane(Read read, const StoredReference& kept,
     for (const topo::Solid* solid : part.bodies) {
         const topo::Face* face = model::findFace(*solid, read.name);
         if (face == nullptr) continue;
-        if (!model::planeOf(*face, model::outwardSign(*solid))) return {{}, kRoundNow};
+        if (!model::planeOf(*face)) return {{}, kRoundNow};
         return read;
     }
     return read;

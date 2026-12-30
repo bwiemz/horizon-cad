@@ -6,7 +6,6 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
@@ -20,7 +19,6 @@
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
-#include <variant>
 
 #include "horizon/fileio/AtomicFile.h"
 #include "horizon/fileio/ImportReport.h"
@@ -41,7 +39,7 @@
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/FlatFaces.h"
@@ -712,45 +710,8 @@ std::optional<int> writePcurve(StepWriter& w, const topo::HalfEdge& h, const Wri
 }
 
 // ---------------------------------------------------------------------------
-// Curved faces as designed (Phase 151)
+// Solids
 // ---------------------------------------------------------------------------
-
-/// A circle: what a rim's chords stand in for.
-struct Circle {
-    Vec3 center;
-    Vec3 normal;  ///< unit
-    double radius = 0.0;
-};
-
-/// @p curve as a circle, if it is one: three points on it make a circle,
-/// and every other point sampled must lie on that one.
-std::optional<Circle> circleOf(const geo::NurbsCurve& curve) {
-    const double t0 = curve.tMin();
-    const double t1 = curve.tMax();
-    const Vec3 a = curve.evaluate(t0);
-    const Vec3 b = curve.evaluate(t0 + (t1 - t0) / 3.0);
-    const Vec3 c = curve.evaluate(t0 + 2.0 * (t1 - t0) / 3.0);
-    const Vec3 ab = b - a;
-    const Vec3 ac = c - a;
-    const Vec3 n = ab.cross(ac);
-    const double n2 = n.dot(n);
-    const double scale = std::max({ab.length(), ac.length(), 1e-300});
-    if (n2 <= 1e-18 * scale * scale * scale * scale) return std::nullopt;  // collinear
-    // The circumcentre of a, b, c.
-    const Vec3 center =
-        a + (n.cross(ab) * ac.dot(ac) + ac.cross(n) * ab.dot(ab)) * (1.0 / (2.0 * n2));
-    Circle circle{center, n * (1.0 / std::sqrt(n2)), (a - center).length()};
-    const double tolerance = 1e-9 * std::max(1.0, circle.radius);
-    for (int i = 0; i <= 16; ++i) {
-        const Vec3 p = curve.evaluate(t0 + (t1 - t0) * i / 16.0);
-        const Vec3 off = p - circle.center;
-        if (std::abs(off.length() - circle.radius) > tolerance ||
-            std::abs(off.dot(circle.normal)) > tolerance) {
-            return std::nullopt;
-        }
-    }
-    return circle;
-}
 
 /// A face's plane, from its outer loop (Newell): its normal (unit, the way
 /// the loop runs) and a point on it. None for a degenerate loop.
@@ -783,7 +744,7 @@ std::optional<std::pair<Vec3, Vec3>> planeOf(const topo::Face& f) {
 /// loop's (planeOf: its normal the way the loop runs), where its carrier, if it has one, is flat,
 /// and every corner of its loops and every control point of its edges' curves lies within
 /// @p tolerance of that plane. A flat face goes out on its plane, not on its carrier, a patch
-/// sized to its corners that the circles of its rims, written as designed, stand outside of.
+/// sized to its corners.
 std::optional<std::pair<Vec3, Vec3>> flatPlaneOf(const topo::Face& f, double tolerance) {
     const auto plane = planeOf(f);
     if (!plane) return std::nullopt;
@@ -894,544 +855,15 @@ bool carrierRunsWithLoops(const topo::Face& f) {
     return area > 0.0;
 }
 
-/// A curved face as designed: the facets that stand in for one analytic
-/// surface, joined by their shared edges, and how they are written as one
-/// face on it. `why` says why they are not, when they are not.
-struct CurvedFace {
-    std::vector<const topo::Face*> facets;
-    const geo::NurbsSurface* surface = nullptr;
-    /// Its outline: the half-edges of its facets whose other side is not
-    /// one of them, in loops as its facets run.
-    std::vector<std::vector<const topo::HalfEdge*>> loops;
-    /// A closed face's (a cylinder's side): the edges between its two
-    /// outlines it is cut along, one straight line of them, as half-edges
-    /// from the first outline to the second.
-    std::vector<const topo::HalfEdge*> seam;
-    /// Its surface cut to close along its seam, where it closed elsewhere.
-    std::optional<geo::NurbsSurface> cut;
-    bool sameSense = true;
-    std::string why;  ///< empty: written as designed
-};
-
-/// The curved faces of @p solid (Phase 151): the facets of each analytic
-/// surface, joined over their shared edges, and whether each can be written
-/// as one face on its surface. One that cannot keeps its facets, and says
-/// why. @p curved receives the edges written on their ideal curves, and
-/// @p rims the circles recovered for those whose ideal was lost (a hole's
-/// rim, cut by a Boolean: where a cylinder meets a plane square to it).
-std::vector<CurvedFace> planCurvedFaces(const topo::Solid& solid,
-                                        std::unordered_set<const topo::Edge*>& curved,
-                                        std::unordered_map<const topo::Edge*, Circle>& rims) {
-    // Facets of one surface, joined over their shared edges.
-    std::unordered_map<const topo::Face*, const topo::Face*> parent;
-    const std::function<const topo::Face*(const topo::Face*)> root = [&](const topo::Face* f) {
-        const topo::Face* r = f;
-        while (parent.at(r) != r) r = parent.at(r);
-        while (parent.at(f) != r) {
-            const topo::Face* next = parent.at(f);
-            parent[f] = r;
-            f = next;
-        }
-        return r;
-    };
-    for (const auto& f : solid.faces()) {
-        if (f.analyticSurface) parent[&f] = &f;
-    }
-    for (const auto& e : solid.edges()) {
-        const topo::HalfEdge* h = e.halfEdge;
-        if (h == nullptr || h->twin == nullptr || h->face == nullptr || h->twin->face == nullptr) {
-            continue;
-        }
-        const topo::Face* a = h->face;
-        const topo::Face* b = h->twin->face;
-        if (a == b || !a->analyticSurface || a->analyticSurface != b->analyticSurface) continue;
-        const topo::Face* ra = root(a);
-        const topo::Face* rb = root(b);
-        if (ra != rb) parent[ra] = rb;
-    }
-    std::unordered_map<const topo::Face*, std::size_t> groupOf;
-    std::vector<CurvedFace> faces;
-    for (const auto& f : solid.faces()) {  // in the solid's order, so the file is too
-        if (!f.analyticSurface) continue;
-        const topo::Face* r = root(&f);
-        auto it = groupOf.find(r);
-        if (it == groupOf.end()) {
-            it = groupOf.emplace(r, faces.size()).first;
-            faces.emplace_back();
-            faces.back().surface = f.analyticSurface.get();
-        }
-        groupOf[&f] = it->second;
-        faces[it->second].facets.push_back(&f);
-    }
-    const auto groupIndex = [&](const topo::Face* f) -> std::optional<std::size_t> {
-        const auto it = groupOf.find(f);
-        if (it == groupOf.end()) return std::nullopt;
-        return it->second;
-    };
-    const auto inGroup = [&](const topo::Face* f, std::size_t g) {
-        const auto i = groupIndex(f);
-        return i && *i == g;
-    };
-    const auto onSurface = [](const geo::NurbsSurface& surface, const Vec3& p, double scale) {
-        const auto [u, v] = surface.locate(p);
-        return (surface.evaluate(u, v) - p).length() <= 1e-7 * std::max(1.0, scale);
-    };
-
-    for (std::size_t g = 0; g < faces.size(); ++g) {
-        CurvedFace& face = faces[g];
-        const geo::NurbsSurface& surface = *face.surface;
-        // Its outline, and whether any of its corners is inside it: a pole,
-        // or an apex, which no one outline goes round.
-        std::vector<const topo::HalfEdge*> outline;
-        std::unordered_set<const topo::Vertex*> corners;
-        std::unordered_set<const topo::Vertex*> onOutline;
-        std::size_t halfEdges = 0;
-        for (const topo::Face* f : face.facets) {
-            std::vector<const topo::Wire*> wires{f->outerLoop};
-            wires.insert(wires.end(), f->innerLoops.begin(), f->innerLoops.end());
-            for (const topo::Wire* wire : wires) {
-                if (wire == nullptr || wire->halfEdge == nullptr) continue;
-                const topo::HalfEdge* start = wire->halfEdge;
-                const topo::HalfEdge* he = start;
-                do {
-                    ++halfEdges;
-                    corners.insert(he->origin);
-                    if (he->twin == nullptr || !inGroup(he->twin->face, g)) {
-                        outline.push_back(he);
-                        onOutline.insert(he->origin);
-                        if (he->next != nullptr) onOutline.insert(he->next->origin);
-                    }
-                    he = he->next;
-                } while (he != nullptr && he != start && halfEdges < 10000000);
-            }
-        }
-        if (outline.empty()) {
-            face.why = "it is closed all round (a sphere or a torus)";
-            continue;
-        }
-        // A corner inside it is a pole or an apex only where the surface
-        // folds to a point (its tangents parallel, or nothing): a fillet
-        // band round a rim (Phase 164) has its arc's samples inside it, on a
-        // torus that is smooth there.
-        // How big it is: its area element there is next to nothing at a
-        // pole, where the parameters fold (the tangents there keep their
-        // angle, so it is their size that tells).
-        math::BoundingBox extent;
-        for (const topo::Vertex* corner : corners) extent.expand(corner->point);
-        const double size = extent.isValid() ? (extent.max() - extent.min()).length() : 0.0;
-        bool pole = false;
-        for (const topo::Vertex* corner : corners) {
-            if (onOutline.count(corner) != 0) continue;
-            const auto [u, v] = surface.locate(corner->point);
-            const auto at = surface.evaluateWithDerivatives(u, v);
-            if (!(at.du.cross(at.dv).length() > 1e-8 * size * size)) {
-                pole = true;
-                break;
-            }
-        }
-        if (pole) {
-            face.why = "it comes to a point inside it (a cone's apex, a pole)";
-            continue;
-        }
-        // The outline in loops: from a half-edge on it to the next, round
-        // the vertex it ends at, over the facets' own edges.
-        std::unordered_set<const topo::HalfEdge*> left(outline.begin(), outline.end());
-        std::size_t nextStart = 0;
-        while (!left.empty()) {
-            std::vector<const topo::HalfEdge*> loop;
-            // The same start each time, whatever the set's order: the first
-            // of the outline, in its own order, still left.
-            while (left.count(outline[nextStart]) == 0) ++nextStart;
-            const topo::HalfEdge* he = outline[nextStart];
-            bool closed = false;
-            for (std::size_t guard = 0; guard <= halfEdges; ++guard) {
-                loop.push_back(he);
-                left.erase(he);
-                const topo::HalfEdge* next = he->next;
-                std::size_t turns = 0;
-                while (next != nullptr && next->twin != nullptr && inGroup(next->twin->face, g) &&
-                       turns++ <= halfEdges) {
-                    next = next->twin->next;
-                }
-                if (next == nullptr) break;
-                if (next == loop.front()) {
-                    closed = true;
-                    break;
-                }
-                if (left.count(next) == 0) break;  // not a simple outline
-                he = next;
-            }
-            if (!closed) {
-                face.why = "its outline does not close";
-                break;
-            }
-            face.loops.push_back(std::move(loop));
-        }
-        if (!face.why.empty()) continue;
-        if (face.loops.size() > 2) {
-            face.why = "it has more than two outlines";
-            continue;
-        }
-
-        // Every edge of its outline, on it: a circle, a curve of its own
-        // span, a straight edge along it (a cylinder's rulings), or a rim
-        // where it meets a plane square to it, whose circle a Boolean did
-        // not keep.
-        const auto frame = model::MateGeometry::frameForFace(*face.facets.front());
-        // A rim's circle from its own corners, which lie on it exactly: the
-        // circle through three of them, the rest checked against it. (The
-        // cylinder's own centre is fitted to its facets, 5e-6 off.)
-        bool rimOffCircle = false;  // a rim found, its corners not all on one circle
-        const auto rimOf = [&](const std::vector<const topo::HalfEdge*>& loop,
-                               const topo::HalfEdge* he) -> std::optional<Circle> {
-            if (!frame || frame->kind != model::MateFrameKind::Cylindrical || he->twin == nullptr ||
-                groupIndex(he->twin->face)) {
-                return std::nullopt;
-            }
-            const auto plane = planeOf(*he->twin->face);
-            if (!plane || std::abs(std::abs(plane->first.dot(frame->direction)) - 1.0) > 1e-9) {
-                return std::nullopt;
-            }
-            // Its corners: of the outline's edges into that plane, whatever
-            // faces it is in (a Boolean leaves a plane in triangles).
-            std::vector<Vec3> corners;
-            for (const topo::HalfEdge* h : loop) {
-                if (h->twin == nullptr || h->twin->face == nullptr) continue;
-                const auto other = planeOf(*h->twin->face);
-                if (!other || other->first.dot(plane->first) < 1.0 - 1e-12 ||
-                    std::abs((other->second - plane->second).dot(plane->first)) >
-                        1e-9 * std::max(1.0, plane->second.length())) {
-                    continue;
-                }
-                corners.push_back(h->origin->point);
-            }
-            if (corners.size() < 3) return std::nullopt;
-            const Vec3& p = corners[0];
-            const Vec3& q = corners[corners.size() / 3];
-            const Vec3& r = corners[2 * corners.size() / 3];
-            const Vec3 pq = q - p;
-            const Vec3 pr = r - p;
-            const Vec3 n = pq.cross(pr);
-            const double n2 = n.dot(n);
-            if (n2 <= 0.0) return std::nullopt;
-            const Vec3 centre =
-                p + (n.cross(pq) * pr.dot(pr) + pr.cross(n) * pq.dot(pq)) * (1.0 / (2.0 * n2));
-            const Circle rim{centre, plane->first, (p - centre).length()};
-            const double tol = 1e-9 * std::max(1.0, rim.radius + centre.length());
-            // The cylinder's own rim, every corner on it: a Boolean may split
-            // a chord in two, at a point inside the circle, and then no one
-            // circle goes through its corners.
-            bool onCircle =
-                std::abs(rim.radius - frame->radius) <= 1e-5 * std::max(1.0, rim.radius);
-            for (const Vec3& corner : corners) {
-                const Vec3 off = corner - rim.center;
-                onCircle = onCircle && std::abs(off.length() - rim.radius) <= tol &&
-                           std::abs(off.dot(rim.normal)) <= tol;
-            }
-            if (!onCircle) {
-                rimOffCircle = true;
-                return std::nullopt;
-            }
-            return rim;
-        };
-        double scale = 0.0;
-        for (const auto* he : outline) {
-            scale = std::max(scale, he->origin->point.length());
-        }
-        for (const auto& loop : face.loops) {
-            for (const topo::HalfEdge* he : loop) {
-                const topo::Edge* e = he->edge;
-                if (e == nullptr || e->halfEdge == nullptr || e->halfEdge->twin == nullptr) {
-                    face.why = "an edge of its outline is incomplete";
-                    break;
-                }
-                const Vec3& a = e->halfEdge->origin->point;
-                const Vec3& b = e->halfEdge->twin->origin->point;
-                if (e->analyticCurve) {
-                    // A rim's circle is shared by its chords, and a Boolean
-                    // gives it to the pieces of a chord it cuts, whose cut
-                    // end is inside the circle: this edge's own ends on it.
-                    if (const auto circle = circleOf(*e->analyticCurve)) {
-                        const double tol = 1e-9 * std::max(1.0, circle->radius);
-                        const auto onIt = [&](const Vec3& p) {
-                            const Vec3 off = p - circle->center;
-                            return std::abs(off.length() - circle->radius) <= tol &&
-                                   std::abs(off.dot(circle->normal)) <= tol;
-                        };
-                        if (onIt(a) && onIt(b)) continue;
-                        face.why =
-                            "an edge of its outline has an end off its circle (a cut "
-                            "chord)";
-                        break;
-                    }
-                    const Vec3 c0 = e->analyticCurve->evaluate(e->analyticCurve->tMin());
-                    const Vec3 c1 = e->analyticCurve->evaluate(e->analyticCurve->tMax());
-                    const double tol = 1e-9 * std::max(1.0, scale);
-                    if ((((c0 - a).length() <= tol && (c1 - b).length() <= tol) ||
-                         ((c0 - b).length() <= tol && (c1 - a).length() <= tol))) {
-                        continue;  // its own span
-                    }
-                    face.why = "an edge of its outline is part of a curve other than a circle";
-                    break;
-                }
-                if (const auto rim = rimOf(loop, he)) {
-                    rims[e] = *rim;
-                    continue;
-                }
-                if (!onSurface(surface, (a + b) * 0.5, scale)) {
-                    face.why = rimOffCircle
-                                   ? "its rim's corners are not all on one circle (a Boolean "
-                                     "split its chords)"
-                                   : "a straight edge of its outline leaves its surface";
-                    break;
-                }
-            }
-            if (!face.why.empty()) break;
-        }
-        if (!face.why.empty()) continue;
-
-        // Two outlines (a cylinder's side): cut along a line of its edges
-        // from one to the other, on the surface (a ruling, not a triangle's
-        // diagonal) — one edge, or several where its facets are a grid —
-        // where the surface closes if one does. A face cut elsewhere crosses
-        // where it closes, and a reader that takes a closed B-spline surface
-        // for an open one (OpenCASCADE) trims it there, measuring it short
-        // (#184): where no line is, the surface is cut to close along one.
-        if (face.loops.size() == 2) {
-            std::unordered_set<const topo::Vertex*> first;
-            std::unordered_set<const topo::Vertex*> second;
-            for (const auto* he : face.loops[0]) first.insert(he->origin);
-            for (const auto* he : face.loops[1]) second.insert(he->origin);
-            const double tol = 1e-7 * std::max(1.0, scale);
-            // Straight: a ruling of the file's own, which keeps its line.
-            const auto straight = [tol](const topo::Edge& e) {
-                if (!e.analyticCurve) return true;
-                const Vec3 a = e.analyticCurve->evaluate(e.analyticCurve->tMin());
-                const Vec3 b = e.analyticCurve->evaluate(e.analyticCurve->tMax());
-                const Vec3 m = e.analyticCurve->evaluate(
-                    0.5 * (e.analyticCurve->tMin() + e.analyticCurve->tMax()));
-                return ((a + b) * 0.5 - m).length() <= tol;
-            };
-            // Along where it closes: both its ends on that line of it.
-            const auto whereItCloses = [&](const Vec3& a, const Vec3& b) {
-                const auto [ua, va] = surface.locate(a);
-                const auto [ub, vb] = surface.locate(b);
-                return (surface.closedU() &&
-                        (surface.evaluate(surface.uMin(), va) - a).length() <= tol &&
-                        (surface.evaluate(surface.uMin(), vb) - b).length() <= tol) ||
-                       (surface.closedV() &&
-                        (surface.evaluate(ua, surface.vMin()) - a).length() <= tol &&
-                        (surface.evaluate(ub, surface.vMin()) - b).length() <= tol);
-            };
-            // Its edges inside it, by the vertex they leave; a ruling's.
-            std::unordered_map<const topo::Vertex*, std::vector<const topo::HalfEdge*>> leaving;
-            for (const topo::Face* f : face.facets) {
-                const topo::HalfEdge* start = f->outerLoop->halfEdge;
-                const topo::HalfEdge* he = start;
-                do {
-                    if (he->twin != nullptr && inGroup(he->twin->face, g) && he->next != nullptr) {
-                        leaving[he->origin].push_back(he);
-                    }
-                    he = he->next;
-                } while (he != nullptr && he != start);
-            }
-            const auto ruling = [&](const topo::HalfEdge* he) {
-                const Vec3 mid = (he->origin->point + he->next->origin->point) * 0.5;
-                return straight(*he->edge) && onSurface(surface, mid, scale);
-            };
-            // From @p up, on to the second outline straight on: the line of
-            // edges, or none.
-            const auto lineFrom = [&](const topo::HalfEdge* up) {
-                std::vector<const topo::HalfEdge*> line{up};
-                const Vec3 way = up->next->origin->point - up->origin->point;
-                const double length = way.length();
-                if (!(length > 0.0)) return std::vector<const topo::HalfEdge*>{};
-                const Vec3 along = way * (1.0 / length);
-                while (second.count(line.back()->next->origin) == 0) {
-                    const topo::Vertex* at = line.back()->next->origin;
-                    if (first.count(at) != 0 || line.size() > face.facets.size())
-                        return std::vector<const topo::HalfEdge*>{};
-                    const topo::HalfEdge* next = nullptr;
-                    const auto out = leaving.find(at);
-                    if (out != leaving.end()) {
-                        for (const topo::HalfEdge* he : out->second) {
-                            const Vec3 step = he->next->origin->point - at->point;
-                            const double stepLength = step.length();
-                            if (stepLength > 0.0 && step.dot(along) >= (1.0 - 1e-9) * stepLength &&
-                                ruling(he)) {
-                                next = he;
-                                break;
-                            }
-                        }
-                    }
-                    if (next == nullptr) return std::vector<const topo::HalfEdge*>{};
-                    line.push_back(next);
-                }
-                return line;
-            };
-            bool onJoin = false;
-            for (const topo::HalfEdge* rim : face.loops[0]) {  // in its order: the file's too
-                const auto out = leaving.find(rim->origin);
-                if (out == leaving.end()) continue;
-                for (const topo::HalfEdge* up : out->second) {
-                    if (second.count(up->origin) != 0 || !ruling(up)) continue;
-                    auto line = lineFrom(up);
-                    if (line.empty()) continue;
-                    const bool closesHere = whereItCloses(line.front()->origin->point,
-                                                          line.back()->next->origin->point);
-                    if (face.seam.empty() || closesHere) face.seam = std::move(line);
-                    if (closesHere) {
-                        onJoin = true;
-                        break;
-                    }
-                }
-                if (onJoin) break;
-            }
-            if (face.seam.empty()) {
-                face.why =
-                    "no line of edges from one of its outlines to the other lies on its surface";
-                continue;
-            }
-            if (!onJoin && (surface.closedU() || surface.closedV())) {
-                // Cut the way it goes round: across the seam, whose ends
-                // share their parameter that way (a torus closes both ways).
-                const Vec3& a = face.seam.front()->origin->point;
-                const Vec3& b = face.seam.back()->next->origin->point;
-                const auto [ua, va] = surface.locate(a);
-                const auto [ub, vb] = surface.locate(b);
-                const auto apart = [](double x, double y, double lo, double hi) {
-                    const double d = std::fmod(std::abs(x - y), hi - lo);
-                    return std::min(d, hi - lo - d) / (hi - lo);
-                };
-                const bool inU =
-                    surface.closedU() &&
-                    (!surface.closedV() || apart(ua, ub, surface.uMin(), surface.uMax()) <=
-                                               apart(va, vb, surface.vMin(), surface.vMax()));
-                const auto [u, v] = surface.locate((a + b) * 0.5);
-                face.cut = inU ? surface.startingAtU(u) : surface.startingAtV(v);
-                if (!face.cut) {
-                    face.why = "its surface closes where no line joining its outlines lies";
-                    continue;
-                }
-            }
-        }
-
-        // Which way it faces: each facet's normal against the surface's.
-        int along = 0;
-        int against = 0;
-        const std::size_t step = std::max<std::size_t>(1, face.facets.size() / 16);
-        for (std::size_t i = 0; i < face.facets.size(); i += step) {
-            const auto plane = planeOf(*face.facets[i]);
-            if (!plane) continue;
-            const auto [u, v] = surface.locate(plane->second);
-            const double d = surface.normal(u, v).dot(plane->first);
-            if (d > 1e-6) ++along;
-            if (d < -1e-6) ++against;
-        }
-        if (along > 0 && against > 0) {
-            face.why = "its facets face both ways on its surface";
-            continue;
-        }
-        if (along == 0 && against == 0) {
-            face.why = "which way it faces cannot be told";
-            continue;
-        }
-        face.sameSense = along > 0;
-    }
-
-    // The edges of the outlines written on their ideal curves; each must be
-    // on the face across it too: another written as designed, or a plane
-    // the curve lies in (a cylinder's cap). A face kept in facets is
-    // bounded by chords, and one written as designed beside it cannot be.
-    for (bool changed = true; changed;) {
-        changed = false;
-        curved.clear();
-        for (std::size_t g = 0; g < faces.size(); ++g) {
-            CurvedFace& face = faces[g];
-            if (!face.why.empty()) continue;
-            for (const auto& loop : face.loops) {
-                for (const topo::HalfEdge* he : loop) {
-                    const topo::Edge* e = he->edge;
-                    const auto rim = rims.find(e);
-                    if (!e->analyticCurve && rim == rims.end()) continue;
-                    const topo::Face* across = he->twin->face;
-                    const auto other = groupIndex(across);
-                    bool accepted = other && faces[*other].why.empty();
-                    if (!accepted && !other) {
-                        const auto plane = planeOf(*across);
-                        accepted = plane.has_value();
-                        for (int i = 0; accepted && i <= 8; ++i) {
-                            Vec3 p;
-                            if (e->analyticCurve) {
-                                p = e->analyticCurve->evaluate(
-                                    e->analyticCurve->tMin() +
-                                    (e->analyticCurve->tMax() - e->analyticCurve->tMin()) * i /
-                                        8.0);
-                            } else {
-                                // A recovered rim lies in the plane it was
-                                // found from: its circle's points, by angle.
-                                const Circle& c = rim->second;
-                                const Vec3 ref =
-                                    std::abs(c.normal.x) < 0.9 ? Vec3(1, 0, 0) : Vec3(0, 1, 0);
-                                const Vec3 u =
-                                    c.normal.cross(ref) * (1.0 / c.normal.cross(ref).length());
-                                const Vec3 w = c.normal.cross(u);
-                                const double angle = 2.0 * math::kPi * i / 8.0;
-                                p = c.center +
-                                    (u * std::cos(angle) + w * std::sin(angle)) * c.radius;
-                            }
-                            accepted = std::abs((p - plane->second).dot(plane->first)) <=
-                                       1e-7 * std::max(1.0, p.length());
-                        }
-                    }
-                    if (!accepted) {
-                        face.why = "a face beside it is kept in facets";
-                        changed = true;
-                        break;
-                    }
-                    curved.insert(e);
-                }
-                if (!face.why.empty()) break;
-            }
-        }
-    }
-    return faces;
-}
-
 /// Emit one solid; returns one solid id per body (Horizon solids may hold
 /// several disjoint bodies, e.g. Pattern results — STEP expresses those as
 /// sibling solids in one representation): a MANIFOLD_SOLID_BREP, or a
 /// BREP_WITH_VOIDS for a body with cavities.
-std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index, bool asDesigned,
-                            std::vector<std::string>* faceted) {
-    // Its curved faces as designed, where they can be (Phase 151).
-    std::unordered_set<const topo::Edge*> curved;
-    std::unordered_map<const topo::Edge*, Circle> rims;
-    std::vector<CurvedFace> designed;
-    if (asDesigned) designed = planCurvedFaces(solid, curved, rims);
-    std::unordered_map<const topo::Face*, const CurvedFace*> designedOf;
-    std::unordered_set<const topo::Edge*> seams;
-    for (const CurvedFace& face : designed) {
-        if (!face.why.empty()) {
-            if (faceted != nullptr) {
-                faceted->push_back("a curved face of " + std::to_string(face.facets.size()) +
-                                   " facets: " + face.why);
-            }
-            continue;
-        }
-        for (const topo::Face* f : face.facets) designedOf[f] = &face;
-        for (const topo::HalfEdge* he : face.seam) seams.insert(he->edge);
-    }
-    // An edge between two facets of one face written as designed is inside
-    // it, and not written: but for the seam it is cut along.
-    const auto inside = [&](const topo::Edge& e) {
-        const topo::HalfEdge* h = e.halfEdge;
-        if (h == nullptr || h->twin == nullptr || seams.count(&e) != 0) return false;
-        const auto a = designedOf.find(h->face);
-        const auto b = designedOf.find(h->twin->face);
-        return a != designedOf.end() && b != designedOf.end() && a->second == b->second;
-    };
-
+///
+/// Its faces and edges go out on their exact surfaces and curves. One of a body kept as it was
+/// read, which has none (StepReadOptions::keepWhenNotExact), goes out on its carrier.
+std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index,
+                            std::vector<std::string>* otherwise) {
     // Vertices.
     std::unordered_map<const topo::Vertex*, int> vertexIds;
     for (const auto& v : solid.vertices()) {
@@ -1440,12 +872,12 @@ std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index, 
 
     // An exact face or edge whose geometry STEP holds no entity for: said in the report, with
     // what took its place.
-    const auto say = [faceted](const char* what, const topo::TopologyID& id, const std::string& why,
-                               bool onCarrier) {
-        if (faceted == nullptr) return;
-        faceted->push_back(std::string(what) + " " + (id.isValid() ? id.tag() : "(unnamed)") +
-                           ": not written as its kind (" + why + "); " +
-                           (onCarrier ? "written on its carrier" : "left out"));
+    const auto say = [otherwise](const char* what, const topo::TopologyID& id,
+                                 const std::string& why, bool onCarrier) {
+        if (otherwise == nullptr) return;
+        otherwise->push_back(std::string(what) + " " + (id.isValid() ? id.tag() : "(unnamed)") +
+                             ": not written as its kind (" + why + "); " +
+                             (onCarrier ? "written on its carrier" : "left out"));
     };
 
     // The exact faces' surfaces, which their edges' curves on them name.
@@ -1496,7 +928,7 @@ std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index, 
     std::unordered_map<const topo::Edge*, int> edgeIds;
     for (const auto& e : solid.edges()) {
         if (e.halfEdge == nullptr || e.halfEdge->twin == nullptr ||
-            (e.curve == nullptr && e.exactCurve == nullptr) || inside(e)) {
+            (e.curve == nullptr && e.exactCurve == nullptr)) {
             continue;
         }
         const topo::Vertex* start = e.halfEdge->origin;
@@ -1536,40 +968,6 @@ std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index, 
             }
             say("edge", e.topoId, why, e.curve != nullptr);
             if (e.curve == nullptr) continue;
-        }
-        if (curved.count(&e) != 0) {
-            const auto rim = rims.find(&e);
-            const std::optional<Circle> circle =
-                rim != rims.end() ? std::optional<Circle>(rim->second) : circleOf(*e.analyticCurve);
-            if (circle) {
-                // On its circle, the short way from its start to its end: the
-                // circle's axis turned so that way runs anticlockwise.
-                const Vec3 from = start->point - circle->center;
-                const Vec3 to = end->point - circle->center;
-                const Vec3 axis = from.cross(to).dot(circle->normal) >= 0.0 ? circle->normal
-                                                                            : circle->normal * -1.0;
-                const Vec3 ref = from * (1.0 / from.length());
-                const int placement = w.add(
-                    "AXIS2_PLACEMENT_3D('',#" + std::to_string(w.addPoint(circle->center)) + ",#" +
-                    std::to_string(w.add("DIRECTION('',(" + fmtReal(axis.x) + "," +
-                                         fmtReal(axis.y) + "," + fmtReal(axis.z) + "))")) +
-                    ",#" +
-                    std::to_string(w.add("DIRECTION('',(" + fmtReal(ref.x) + "," + fmtReal(ref.y) +
-                                         "," + fmtReal(ref.z) + "))")) +
-                    ")");
-                const int circleId = w.add("CIRCLE('',#" + std::to_string(placement) + "," +
-                                           fmtReal(circle->radius) + ")");
-                edgeIds[&e] =
-                    w.add("EDGE_CURVE(''," + ends + ",#" + std::to_string(circleId) + ",.T.)");
-                continue;
-            }
-            // A curve of the edge's own span.
-            const Vec3 c0 = e.analyticCurve->evaluate(e.analyticCurve->tMin());
-            const bool senseForward = (c0 - start->point).length() <= (c0 - end->point).length();
-            const int curveId = writeCurve(w, *e.analyticCurve);
-            edgeIds[&e] = w.add("EDGE_CURVE(''," + ends + ",#" + std::to_string(curveId) + "," +
-                                (senseForward ? ".T." : ".F.") + ")");
-            continue;
         }
         // same_sense: does the curve run start → end?
         const Vec3 c0 = e.curve->evaluate(e.curve->tMin());
@@ -1646,71 +1044,12 @@ std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index, 
                      std::to_string(*surfId) + "," + sense(withLoops != reversed) + ")");
     };
 
-    // A curved face as designed: one face on its surface, round its outline;
-    // a closed one's two outlines joined into one loop along its seam, used
-    // once each way, as other systems (and this one's reader) expect.
-    auto writeDesigned = [&](const CurvedFace& face, bool reversed) -> std::optional<int> {
-        const auto oriented = [&](const topo::HalfEdge* he) -> std::optional<int> {
-            const auto it = edgeIds.find(he->edge);
-            if (it == edgeIds.end()) return std::nullopt;
-            const bool forward = he->origin == he->edge->halfEdge->origin;
-            return w.add("ORIENTED_EDGE('',*,*,#" + std::to_string(it->second) + "," +
-                         (forward ? ".T." : ".F.") + ")");
-        };
-        std::vector<const topo::HalfEdge*> path;
-        const auto from = [](const std::vector<const topo::HalfEdge*>& loop,
-                             const topo::Vertex* v) {
-            std::vector<const topo::HalfEdge*> turned;
-            const auto at = std::find_if(loop.begin(), loop.end(),
-                                         [v](const topo::HalfEdge* he) { return he->origin == v; });
-            if (at == loop.end()) return turned;
-            turned.insert(turned.end(), at, loop.end());
-            turned.insert(turned.end(), loop.begin(), at);
-            return turned;
-        };
-        if (face.seam.empty()) {
-            path = face.loops.front();
-        } else {
-            const auto first = from(face.loops[0], face.seam.front()->origin);
-            const auto second = from(face.loops[1], face.seam.back()->next->origin);
-            if (first.empty() || second.empty()) return std::nullopt;
-            path = first;
-            path.insert(path.end(), face.seam.begin(), face.seam.end());
-            path.insert(path.end(), second.begin(), second.end());
-            for (auto he = face.seam.rbegin(); he != face.seam.rend(); ++he) {
-                path.push_back((*he)->twin);
-            }
-        }
-        std::vector<int> edges;
-        for (const topo::HalfEdge* he : path) {
-            const auto id = oriented(he);
-            if (!id) return std::nullopt;
-            edges.push_back(*id);
-        }
-        const int loop = w.add("EDGE_LOOP(''," + StepWriter::refList(edges) + ")");
-        const int bound =
-            w.add("FACE_OUTER_BOUND('',#" + std::to_string(loop) + "," + sense(!reversed) + ")");
-        const int surfId = writeSurface(w, face.cut ? *face.cut : *face.surface);
-        return w.add("ADVANCED_FACE('',(#" + std::to_string(bound) + "),#" +
-                     std::to_string(surfId) + "," + sense(face.sameSense != reversed) + ")");
-    };
-
     // A CLOSED_SHELL of @p faces.
     auto writeShell = [&](const std::vector<const topo::Face*>& faces,
                           bool reversed) -> std::optional<int> {
         std::vector<int> faceIds;
-        std::unordered_set<const CurvedFace*> written;
         for (const topo::Face* f : faces) {
             if (f == nullptr) continue;
-            const auto designedFace = designedOf.find(f);
-            if (designedFace != designedOf.end()) {
-                // Its facets are the one face: written once, for the first.
-                if (!written.insert(designedFace->second).second) continue;
-                if (auto id = writeDesigned(*designedFace->second, reversed)) {
-                    faceIds.push_back(*id);
-                }
-                continue;
-            }
             if (auto id = writeFace(*f, reversed)) faceIds.push_back(*id);
         }
         if (faceIds.empty()) return std::nullopt;
@@ -1734,7 +1073,7 @@ std::vector<int> writeSolid(StepWriter& w, const topo::Solid& solid, int index, 
 
     // Each body: its outer shell, and a void for each cavity it encloses.
     std::vector<int> solidIds;
-    for (const auto& shells : model::Pattern::bodyShells(solid, faceted)) {
+    for (const auto& shells : model::Pattern::bodyShells(solid, otherwise)) {
         const auto facesOf = [](const topo::Shell* shell) {
             return std::vector<const topo::Face*>(shell->faces.begin(), shell->faces.end());
         };
@@ -5220,10 +4559,10 @@ ExactRead finishExact(topo::Solid& solid, const std::atomic<bool>* cancelled) {
         }
     }
 
-    // A rim read the wrong way round on both its faces (a part file saved by master holds them,
-    // its writer unable to tell which way a closed edge's curve ran) turned, before any band is
-    // seamed: a band beside it winds round it the same way as its other loop until it is. A face
-    // turned that is not a band takes its sense from its loops again.
+    // A rim read the wrong way round on both its faces (a part file from before the exact kernel
+    // holds them, its writer unable to tell which way a closed edge's curve ran) turned, before any
+    // band is seamed: a band beside it winds round it the same way as its other loop until it is. A
+    // face turned that is not a band takes its sense from its loops again.
     if (!bands.empty()) {
         for (topo::Face* f : model::turnBackwardRims(solid, resolution)) {
             if (stop()) return read;
@@ -5403,7 +4742,7 @@ std::string flatAgainstItsSense(const topo::Solid& flat, bool turned, const topo
     return {};
 }
 
-/// @p solid without its exact form, as master reads it: every exact field cleared, so nothing
+/// @p solid without its exact form: every exact field cleared, so nothing
 /// half-exact survives a solid kept though its exact form failed part way.
 void clearExact(topo::Solid& solid) {
     for (auto& v : solid.vertices()) v.tolerance = 0.0;
@@ -5814,10 +5153,10 @@ bool isRigid(const Mat4& m) {
 // ===========================================================================
 
 std::string StepFormat::toString(const std::vector<const topo::Solid*>& solids,
-                                 const WriteOptions& options, WriteReport* report) {
+                                 WriteReport* report) {
     StepWriter w;
     if (report != nullptr) {
-        report->faceted.clear();
+        report->otherwise.clear();
         report->leftOut.clear();
     }
     const Preamble pre = writePreamble(w, uncertaintyOf(solids));
@@ -5825,8 +5164,8 @@ std::string StepFormat::toString(const std::vector<const topo::Solid*>& solids,
     int index = 0;
     for (const topo::Solid* solid : solids) {
         if (solid == nullptr) continue;
-        const std::vector<int> msbs = writeSolid(w, *solid, index, options.asDesigned,
-                                                 report != nullptr ? &report->faceted : nullptr);
+        const std::vector<int> msbs =
+            writeSolid(w, *solid, index, report != nullptr ? &report->otherwise : nullptr);
         if (msbs.empty()) continue;
 
         const std::string name = "'part_" + std::to_string(index) + "'";
@@ -5843,10 +5182,10 @@ std::string StepFormat::toString(const std::vector<const topo::Solid*>& solids,
 std::string StepFormat::assemblyToString(const std::string& name,
                                          const std::vector<StepWritePart>& parts,
                                          const std::vector<StepOccurrence>& occurrences,
-                                         const WriteOptions& options, WriteReport* report) {
+                                         WriteReport* report) {
     StepWriter w;
     if (report != nullptr) {
-        report->faceted.clear();
+        report->otherwise.clear();
         report->leftOut.clear();
     }
     const auto leaveOut = [report](const std::string& why) {
@@ -5903,8 +5242,7 @@ std::string StepFormat::assemblyToString(const std::string& name,
         for (const topo::Solid* body : parts[p].bodies) {
             if (body == nullptr) continue;
             const std::vector<int> msbs =
-                writeSolid(w, *body, index++, options.asDesigned,
-                           report != nullptr ? &report->faceted : nullptr);
+                writeSolid(w, *body, index++, report != nullptr ? &report->otherwise : nullptr);
             if (msbs.empty()) continue;
             bodies.push_back(w.add("ADVANCED_BREP_SHAPE_REPRESENTATION(" + quoted + "," +
                                    StepWriter::refList(msbs) + ",#" + std::to_string(pre.context) +
@@ -5971,14 +5309,14 @@ std::string StepFormat::assemblyToString(const std::string& name,
 }
 
 bool StepFormat::save(const std::string& filePath, const std::vector<const topo::Solid*>& solids,
-                      const WriteOptions& options, WriteReport* report) {
+                      WriteReport* report) {
     g_lastError.clear();
     if (solids.empty()) {
         g_lastError = "no solids to export";
         return false;
     }
     std::string error;
-    if (!writeFileAtomically(pathFromUtf8(filePath), toString(solids, options, report), &error)) {
+    if (!writeFileAtomically(pathFromUtf8(filePath), toString(solids, report), &error)) {
         g_lastError = error;
         return false;
     }
@@ -5987,12 +5325,11 @@ bool StepFormat::save(const std::string& filePath, const std::vector<const topo:
 
 bool StepFormat::saveAssembly(const std::string& filePath, const std::string& name,
                               const std::vector<StepWritePart>& parts,
-                              const std::vector<StepOccurrence>& occurrences,
-                              const WriteOptions& options, WriteReport* report) {
+                              const std::vector<StepOccurrence>& occurrences, WriteReport* report) {
     g_lastError.clear();
     WriteReport own;
     WriteReport& said = report != nullptr ? *report : own;
-    const std::string text = assemblyToString(name, parts, occurrences, options, &said);
+    const std::string text = assemblyToString(name, parts, occurrences, &said);
     if (said.leftOut.size() >= occurrences.size()) {
         g_lastError = "no component to place";
         return false;

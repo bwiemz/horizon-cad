@@ -1001,36 +1001,6 @@ std::shared_ptr<geo::NurbsCurve> seamCarrier(const geo::Curve3& curve, double w0
     return nullptr;
 }
 
-/// @p curve run backwards over the same domain: its points and weights reversed, its knots
-/// mirrored.
-geo::NurbsCurve reversedCurve(const geo::NurbsCurve& curve) {
-    std::vector<Vec3> points(curve.controlPoints().rbegin(), curve.controlPoints().rend());
-    std::vector<double> weights(curve.weights().rbegin(), curve.weights().rend());
-    const std::vector<double>& knots = curve.knots();
-    std::vector<double> mirrored;
-    mirrored.reserve(knots.size());
-    for (auto k = knots.rbegin(); k != knots.rend(); ++k) {
-        mirrored.push_back(knots.front() + knots.back() - *k);
-    }
-    return {std::move(points), std::move(weights), std::move(mirrored), curve.degree()};
-}
-
-/// Turns the carrier of @p e, a closed edge, to run the way the edge does (its curve from
-/// curveStart to curveEnd). A closed carrier's ends cannot say which way round it runs, so the
-/// faceted copy samples one its own way: a seamed loop is one rectangle there, whose sides must
-/// all run the way the loop does, where a band's rims could each run either way.
-void carrierWithItsEdge(Edge& e) {
-    if (!e.curve || !e.exactCurve || e.halfEdge == nullptr || e.halfEdge->twin == nullptr ||
-        e.halfEdge->origin != e.halfEdge->twin->origin) {
-        return;
-    }
-    const Vec3 along =
-        e.exactCurve->derivatives(e.curveStart).d1 * (e.curveEnd >= e.curveStart ? 1.0 : -1.0);
-    const Vec3 carried = e.curve->derivative(e.curve->tMin(), 1);
-    if (along.dot(carried) < 0.0)
-        e.curve = std::make_shared<geo::NurbsCurve>(reversedCurve(*e.curve));
-}
-
 /// topo::joinAllowance for each half-edge of @p ring, joining the next in the ring: for a ring
 /// not linked yet.
 std::vector<double> allowancesOf(const std::vector<const HalfEdge*>& ring,
@@ -1151,10 +1121,6 @@ std::string sewSeam(Solid& solid, Face& face, int dir, const SeamRun& run, HalfE
         up->next = down;
         down->prev = up;
         vb->halfEdge = down;
-    }
-
-    for (const std::vector<HalfEdge*>* ring : {&ringA, &ringB}) {
-        for (HalfEdge* h : *ring) carrierWithItsEdge(*h->edge);
     }
 
     auto& inner = face.innerLoops;

@@ -28,26 +28,20 @@ public:
     bool empty() const { return m_placed.empty(); }
 
     /// Each component's parts where they go, each a solid of its own, named as
-    /// AssemblyDocument::drawingSolid names them. One of facets is drawn as flat faces
-    /// (model::exact::flatFaced), or left out where it cannot be, and why goes to @p missing, after
-    /// the name of the first component that places it ("pin: ...").
-    std::vector<std::shared_ptr<const topo::Solid>> bodies(std::vector<std::string>* missing) const;
+    /// AssemblyDocument::drawingSolid names them.
+    std::vector<std::shared_ptr<const topo::Solid>> bodies() const;
 
 private:
-    struct Part {
-        std::shared_ptr<const topo::Solid> solid;
-        std::string name;  ///< of the first component that places it
-    };
     struct Placed {
         std::size_t part = 0;
         math::Mat4 at;
         std::string prefix;
     };
-    /// The part's place in m_parts, added the first time.
-    std::size_t partOf(const topo::Solid& solid, const doc::Document* document,
-                       const std::string& name);
+    /// The part's place in m_parts, added the first time: @p document's own solid, or a copy of
+    /// @p solid where it has no document.
+    std::size_t partOf(const topo::Solid& solid, const doc::Document* document);
 
-    std::vector<Part> m_parts;
+    std::vector<std::shared_ptr<const topo::Solid>> m_parts;
     std::map<const topo::Solid*, std::size_t> m_known;  ///< by its solid
     std::vector<Placed> m_placed;
 };

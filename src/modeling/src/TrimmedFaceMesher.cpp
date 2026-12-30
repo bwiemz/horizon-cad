@@ -109,9 +109,8 @@ struct Boundary {
 /// Meshes the faces of a solid from its edges' samples.
 class FaceMesher {
 public:
-    FaceMesher(const topo::Solid& solid, const MeshOptions& options,
-               const detail::EdgeSampler& edges)
-        : solid_(solid), opt_(options), edges_(edges) {}
+    FaceMesher(const MeshOptions& options, const detail::EdgeSampler& edges)
+        : opt_(options), edges_(edges) {}
 
     /// @p f meshed, or why not. With @p halve not empty, the face needs those boundary
     /// segments halved first and its mesh is to be made again.
@@ -181,8 +180,7 @@ private:
         topo::LoopPolygon outer;
         for (std::size_t w = 0; w < wires.size(); ++w) {
             std::vector<const HalfEdge*> ring;
-            if (!wires[w] ||
-                !topo::loopHalfEdges(f, *wires[w], 2 * solid_.edges().size() + 1, ring)) {
+            if (!wires[w] || !topo::loopHalfEdges(f, *wires[w], ring)) {
                 return "a loop of the face does not close";
             }
             std::vector<double> allowances;
@@ -1039,7 +1037,6 @@ private:
         }
     }
 
-    const topo::Solid& solid_;
     const MeshOptions& opt_;
     const detail::EdgeSampler& edges_;
 };
@@ -1065,7 +1062,7 @@ std::vector<FaceMesh> meshFaces(const topo::Solid& solid, const MeshOptions& opt
     detail::EdgeSampler edges(solid, options, finenessOf);
     edges.sampleEdges();
     MeshOptions own = options;  // of the face at hand
-    const FaceMesher mesher(solid, own, edges);
+    const FaceMesher mesher(own, edges);
     std::vector<FaceMesh> out(faces.size());
     // A face may ask for boundary segments to be halved; that changes the faces on both sides
     // of each, which are meshed again, until none asks.

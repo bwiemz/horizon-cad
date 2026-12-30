@@ -13,9 +13,15 @@
 
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
+
+namespace hz::model {
+
+/// Two bodies made one, the second cut from the first, or what both are in.
+enum class BooleanType { Union, Subtract, Intersect };
+
+}  // namespace hz::model
 
 namespace hz::model::exact {
 

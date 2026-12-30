@@ -34,9 +34,9 @@ std::unique_ptr<hz::topo::Solid> throughAFile(const hz::topo::Solid& solid) {
 }
 
 double volumeOf(const hz::topo::Solid& solid) {
-    const auto found = hz::model::MassPropertiesCalculator::computeIdeal(solid);
-    EXPECT_TRUE(found.properties.valid) << found.properties.problem;
-    return found.properties.volume;
+    const auto found = hz::model::MassPropertiesCalculator::compute(solid);
+    EXPECT_TRUE(found.valid) << found.problem;
+    return found.volume;
 }
 
 class StepBlend : public ::testing::TestWithParam<std::string> {};

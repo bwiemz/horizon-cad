@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "../Solids.h"
 #include "UiTestSupport.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -36,7 +37,6 @@
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 #include "horizon/ui/DwgImport.h"
@@ -113,7 +113,7 @@ TEST(ImportExportTest, ImportingStepMakesAPartOfItsBodies) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("bracket.step"));
-    auto box = hz::model::PrimitiveFactory::makeBox(3, 4, 5);
+    auto box = hz::test::makeBox(3, 4, 5);
     ASSERT_TRUE(hz::io::StepFormat::save(path.toStdString(), {box.get()}));
 
     MainWindow w;
@@ -249,7 +249,7 @@ TEST(ImportExportTest, AStepFileInMetresComesInAsMillimetresAndSaysSo) {
     ASSERT_TRUE(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("metres.step"));
     {
-        auto box = hz::model::PrimitiveFactory::makeBox(1, 2, 3);
+        auto box = hz::test::makeBox(1, 2, 3);
         std::string text = hz::io::StepFormat::toString({box.get()});
         const std::string mm = "SI_UNIT(.MILLI.,.METRE.)";
         const size_t at = text.find(mm);
@@ -379,7 +379,7 @@ TEST(ImportExportTest, AStepFileWithoutItsUnitIsReadInTheOneChosen) {
     ASSERT_TRUE(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("bracket.step"));
     {
-        auto box = hz::model::PrimitiveFactory::makeBox(3, 4, 5);
+        auto box = hz::test::makeBox(3, 4, 5);
         std::string text = hz::io::StepFormat::toString({box.get()});
         const std::string unit = "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))";
         const auto at = text.find(unit);

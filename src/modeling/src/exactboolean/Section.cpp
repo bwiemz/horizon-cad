@@ -20,7 +20,6 @@
 #include "horizon/math/RTree.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
 
 namespace hz::model::exact {
 

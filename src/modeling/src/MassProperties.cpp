@@ -1,18 +1,14 @@
 #include "horizon/modeling/MassProperties.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
-#include <exception>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "ExactMass.h"
 #include "MassIntegrals.h"
-#include "horizon/modeling/BoundaryMesh.h"
-#include "horizon/modeling/Faceting.h"
-#include "horizon/topology/ExactTolerance.h"
-#include "horizon/topology/HalfEdge.h"
 
 namespace hz::model {
 
@@ -21,30 +17,8 @@ using hz::math::Vec3;
 
 namespace {
 
-using Triangle = std::array<Vec3, 3>;
-
-// Triangulate the solid's boundary directly from its B-Rep face loops (fan
-// from each outer loop's first vertex). Manifold twin-linking makes every
-// loop's winding globally consistent up to one overall inward/outward sign,
-// which compute() fixes by negating all integrals when the total volume comes
-// out negative. Triangles therefore keep their loop winding; flipping them
-// individually (the old interior-reference heuristic) only worked for
-// star-shaped solids and reported non-convex solids — like a sheet-metal
-// L-fold — at a fraction of their true volume. Curved faces are approximated
-// by their loop polygon. A solid with exact faces is integrated on them
-// instead (ExactMass.h). A face with holes is triangulated as a whole, its
-// holes bridged in: fans of its loops would give the right volume but count
-// each hole's area into the surface area instead of out of it.
-std::vector<Triangle> boundaryTriangles(const topo::Solid& solid) {
-    std::vector<Triangle> tris;
-    for (const auto& face : solid.faces()) {
-        for (const Triangle& tri : detail::faceTriangles(face)) tris.push_back(tri);
-    }
-    return tris;
-}
-
 // Eberly, "Polyhedral Mass Properties (Revisited)": the 10 volume integrals
-// {1, x, y, z, x², y², z², xy, yz, zx} over the meshed solid.
+// {1, x, y, z, x², y², z², xy, yz, zx} over a boundary of triangles.
 void subexpressions(double w0, double w1, double w2, double& f1, double& f2, double& f3, double& g0,
                     double& g1, double& g2) {
     const double t0 = w0 + w1;
@@ -61,40 +35,6 @@ void subexpressions(double w0, double w1, double w2, double& f1, double& f2, dou
 }  // namespace
 
 namespace detail {
-
-std::vector<Triangle> faceTriangles(const topo::Face& face) {
-    std::vector<Triangle> tris;
-    const topo::Wire* w = face.outerLoop;
-    if (!w || !w->halfEdge) return tris;
-
-    std::vector<Vec3> loop;
-    const topo::HalfEdge* start = w->halfEdge;
-    const topo::HalfEdge* cur = start;
-    do {
-        if (cur && cur->origin) loop.push_back(cur->origin->point);
-        cur = cur ? cur->next : nullptr;
-    } while (cur && cur != start && loop.size() < 100000);
-
-    if (!face.innerLoops.empty() && loop.size() >= 3) {
-        std::vector<std::vector<Vec3>> holes;
-        for (const topo::Wire* inner : face.innerLoops) {
-            if (inner) holes.push_back(BoundaryMesh::loopPoints(*inner, true));
-        }
-        const auto keyhole = BoundaryMesh::keyholePolygon(loop, std::move(holes));
-        for (const auto& tri : BoundaryMesh::triangulatePolygon(keyhole)) tris.push_back(tri);
-        return tris;
-    }
-
-    // A fan from the first corner overlaps itself on a non-convex face
-    // (a U-shaped cap counted 11 for 7), and the surface area adds
-    // triangle areas unsigned: triangulate the face properly instead.
-    if (loop.size() == 3) {
-        tris.push_back({loop[0], loop[1], loop[2]});
-    } else if (loop.size() > 3) {
-        for (const auto& tri : BoundaryMesh::triangulatePolygon(loop)) tris.push_back(tri);
-    }
-    return tris;
-}
 
 void Measures::addVolume(const Vec3& p0, const Vec3& p1, const Vec3& p2) {
     const double a1 = p1.x - p0.x, b1 = p1.y - p0.y, c1 = p1.z - p0.z;
@@ -120,11 +60,6 @@ void Measures::addVolume(const Vec3& p0, const Vec3& p1, const Vec3& p2) {
     sums[7] += d0 * (p0.y * g0x + p1.y * g1x + p2.y * g2x);
     sums[8] += d1 * (p0.z * g0y + p1.z * g1y + p2.z * g2y);
     sums[9] += d2 * (p0.x * g0z + p1.x * g1z + p2.x * g2z);
-}
-
-void Measures::add(const Vec3& p0, const Vec3& p1, const Vec3& p2) {
-    area += 0.5 * (p1 - p0).cross(p2 - p0).length();
-    addVolume(p0, p1, p2);
 }
 
 MassProperties finish(const Measures& measures, double density) {
@@ -183,49 +118,10 @@ MassProperties finish(const Measures& measures, double density) {
 
 }  // namespace detail
 
-MassProperties detail::measureLoops(const topo::Solid& solid, const Material* material) {
-    if (topo::hasExactFaces(solid)) return measureExact(solid, material, nullptr).properties;
-    const double density = material ? material->density : 1.0;
-    std::vector<Triangle> tris = boundaryTriangles(solid);
-    if (tris.size() < 4) {  // need a closed volume
-        MassProperties props;
-        props.density = density;
-        return props;
-    }
-    // Surface area is the sum of unsigned triangle areas — accurate for the
-    // non-planar (saddle) face loops that Loft/Fillet produce, where a single
-    // signed vector area over the whole loop would undercount.
-    detail::Measures measures;
-    for (const Triangle& t : tris) measures.add(t[0], t[1], t[2]);
-    return detail::finish(measures, density);
-}
-
-MassProperties MassPropertiesCalculator::compute(const topo::Solid& solid,
-                                                 const Material* material) {
-    try {
-        // A solid with exact faces is integrated on them (ExactMass.h), never meshed.
-        if (topo::hasExactFaces(solid)) {
-            return detail::measureExact(solid, material, nullptr).properties;
-        }
-        // A solid as read, bounded by curves, is measured in facets: the corners
-        // of its loops alone (two on a cylinder's side) enclose nothing like it.
-        // Where it cannot be cut into facets, its corners are all there is.
-        if (describedByCurves(solid)) {
-            const auto faceted = facetCurved(solid);
-            if (faceted.solid) return detail::measureLoops(*faceted.solid, material);
-        }
-        return detail::measureLoops(solid, material);
-    } catch (const std::exception& e) {
-        MassProperties props;
-        props.density = material ? material->density : 1.0;
-        props.problem = std::string("the solid could not be measured: ") + e.what();
-        return props;
-    } catch (...) {
-        MassProperties props;
-        props.density = material ? material->density : 1.0;
-        props.problem = "the solid could not be measured: an unknown fault";
-        return props;
-    }
+MassProperties MassPropertiesCalculator::compute(const topo::Solid& solid, const Material* material,
+                                                 double tolerance,
+                                                 const std::atomic<bool>* cancelled) {
+    return detail::measureExact(solid, material, cancelled, tolerance).properties;
 }
 
 std::vector<ShellVolume> MassPropertiesCalculator::shellVolumes(const topo::Solid& solid,

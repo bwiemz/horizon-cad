@@ -1,17 +1,75 @@
 #include "Work.h"
 
 #include <algorithm>
+#include <atomic>
 #include <limits>
 
-#include "../MeshCsg.h"
 #include "Places.h"
 #include "horizon/geometry/Evaluations.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 
-namespace hz::model::exact {
+namespace hz::model {
 
 namespace {
 
+/// What is set on this thread: zero where it is the default, null where there is none.
+struct Allowed {
+    std::size_t work = 0;                          ///< BooleanWorkLimits
+    std::size_t* seriesWork = nullptr;             ///< BooleanSeries: what it has come to
+    std::size_t seriesLimit = 0;                   ///< and may
+    const std::atomic<bool>* cancelled = nullptr;  ///< BooleanCancellation
+};
+thread_local Allowed t_allowed;
+
+}  // namespace
+
+BooleanWorkLimits::BooleanWorkLimits(std::size_t work) : m_saved(t_allowed.work) {
+    if (work != 0) t_allowed.work = work;
+}
+
+BooleanWorkLimits::~BooleanWorkLimits() {
+    t_allowed.work = m_saved;
+}
+
+BooleanSeries::BooleanSeries(std::size_t work) {
+    if (t_allowed.seriesWork != nullptr) return;  // the outer series counts
+    m_outermost = true;
+    t_allowed.seriesWork = &m_work;
+    t_allowed.seriesLimit = work;
+}
+
+BooleanSeries::~BooleanSeries() {
+    if (!m_outermost) return;
+    t_allowed.seriesWork = nullptr;
+    t_allowed.seriesLimit = 0;
+}
+
+BooleanCancellation::BooleanCancellation(const std::atomic<bool>* cancelled)
+    : m_saved(t_allowed.cancelled) {
+    t_allowed.cancelled = cancelled;
+}
+
+BooleanCancellation::~BooleanCancellation() {
+    t_allowed.cancelled = m_saved;
+}
+
+const std::atomic<bool>* BooleanCancellation::flag() {
+    return t_allowed.cancelled;
+}
+
+bool BooleanCancellation::requested() {
+    const std::atomic<bool>* cancelled = flag();
+    return cancelled != nullptr && cancelled->load(std::memory_order_relaxed);
+}
+
+namespace exact {
+
+namespace {
+
+/// How much one operation may do, at least: a minute or two of work.
+constexpr std::size_t kLimit = 4'000'000'000;
+/// And those of one series together: a few minutes.
+constexpr std::size_t kSeriesLimit = 2 * kLimit;
 /// What solids of so many faces take where each meets a few of the other's, several times over.
 constexpr std::size_t kLimitPerFace = 40 * kWorkPerFace;
 
@@ -33,15 +91,14 @@ thread_local std::size_t t_soFar = 0;
 
 WorkScope::WorkScope(std::size_t faces)
     : savedWork_(t_work.done), savedLimit_(t_work.limit), savedOfSeries_(t_work.ofSeries) {
-    const CsgLimits& set = csgLimitsOnThisThread();
-    const std::size_t own =
-        set.work != 0 ? set.work : std::max(kCsgWorkLimit, kLimitPerFace * faces);
+    const Allowed& set = t_allowed;
+    const std::size_t own = set.work != 0 ? set.work : std::max(kLimit, kLimitPerFace * faces);
     std::size_t left = own;
     if (set.seriesWork != nullptr) {
         series_ = set.seriesWork;
         const std::size_t cap = set.seriesLimit != 0
                                     ? set.seriesLimit
-                                    : std::max(kCsgSeriesWorkLimit, 2 * kLimitPerFace * faces);
+                                    : std::max(kSeriesLimit, 2 * kLimitPerFace * faces);
         left = cap - std::min(cap, *series_);
     }
     t_work = {kWorkPerFace * faces, std::min(own, left), left < own};
@@ -86,4 +143,5 @@ std::size_t workSoFar() {
     return t_soFar + geo::splineEvaluations();
 }
 
-}  // namespace hz::model::exact
+}  // namespace exact
+}  // namespace hz::model

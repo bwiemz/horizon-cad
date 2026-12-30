@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "../FaceMeshes.h"
 #include "ExactBlendCases.h"
 #include "ExactBlendOracle.h"
 #include "ExactBlendRandom.h"
@@ -26,8 +27,8 @@
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBlend.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
@@ -273,7 +274,7 @@ SolidPtr body(const std::vector<std::pair<Vec3, double>>& cuts, double in) {
         const std::string name = "cut" + std::to_string(i);
         made =
             one(made,
-                madeOr(hz::model::Extrude::exact(rectangle({-40, -40}, {40, 40}),
+                madeOr(hz::model::exact::extrude(rectangle({-40, -40}, {40, 40}),
                                                  {out * (far - in), out, x}, out, 40, name, &why),
                        name, why),
                 BooleanType::Subtract);
@@ -380,6 +381,25 @@ TEST(ExactBlendCorner, TheBallsPiecesAreNumberedByWhereTheyAre) {
         std::reverse(edges.begin(), edges.end());
         std::rotate(edges.begin(), edges.begin() + 5, edges.end());
     }
+}
+
+/// A ball is drawn only where it is the part's: an eighth of it at a box's corner.
+TEST(ExactBlendCorner, ABallIsDrawnWhereItIsThePartsOnly) {
+    const SolidPtr part = hz::blend_cases::named("BoxAllTwelveFillet").part();
+    const SolidPtr after =
+        expectOne(rounded(*part, {{{10, 0, 10}, 2}, {{0, 10, 10}, 2}, {{0, 0, 5}, 2}}));
+    ASSERT_NE(after, nullptr);
+    const auto drawn = hz::test::meshed(*after);
+    ASSERT_EQ(drawn.problem, "");
+    const double eighth = 4.0 * kPi * 4.0 / 8.0;
+    double area = 0.0;
+    for (const auto& face : after->faces()) {
+        const std::string name = face.topoId.tag();
+        if (name.find("corner:") != std::string::npos) area += drawn.area(name);
+    }
+    EXPECT_NEAR(area, eighth, 0.01 * eighth);
+    const double whole = measure(*after).area;
+    EXPECT_NEAR(drawn.area(), whole, 0.001 * whole);
 }
 
 /// Two of nearly one size at a corner. The larger takes a strip of the smaller one's side beside

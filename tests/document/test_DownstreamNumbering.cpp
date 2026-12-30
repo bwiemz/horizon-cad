@@ -341,9 +341,8 @@ std::unique_ptr<PrimitiveFeature> box(double w, double h, double d, const char* 
 
 /// The whole name of @p solid's flat face facing up through @p point.
 std::optional<std::string> topAt(const hz::topo::Solid& solid, const Vec3& point) {
-    const double outward = hz::model::outwardSign(solid);
     for (const auto& face : solid.faces()) {
-        const auto plane = hz::model::planeOf(face, outward);
+        const auto plane = hz::model::planeOf(face);
         if (plane && plane->normal.dot(Vec3(0, 0, 1)) > 0.999 &&
             std::abs((point - plane->origin).dot(plane->normal)) < 1e-6) {
             return hz::model::wholeFaceName(face.topoId.tag());

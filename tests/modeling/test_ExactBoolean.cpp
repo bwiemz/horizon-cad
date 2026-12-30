@@ -33,12 +33,11 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/HalfEdge.h"
@@ -924,7 +923,7 @@ TEST(ExactBoolean, AKnifeEdgeStandingOnAFace) {
         const Vec3 foot(middle, middle, 10);
         std::string why;
         const SolidPtr ring =
-            hz::model::Revolve::exact(triangle, hz::draft::SketchPlane(foot, {0, -1, 0}, {1, 0, 0}),
+            hz::model::exact::revolve(triangle, hz::draft::SketchPlane(foot, {0, -1, 0}, {1, 0, 0}),
                                       foot, {0, 0, 1}, 2 * kPi, "ring", &why);
         ASSERT_NE(ring, nullptr) << why;
         const Measure one = measure(*plate);
@@ -969,7 +968,7 @@ TEST(ExactBoolean, AHornTurnedPartOfTheWayRound) {
     }();
     for (const double angle : {0.7, 2.0, kPi, 5.5}) {
         std::string why;
-        const SolidPtr horn = hz::model::Revolve::exact(
+        const SolidPtr horn = hz::model::exact::revolve(
             disc, hz::draft::SketchPlane({0, 0, 0}, {0, -1, 0}, {1, 0, 0}), {0, 0, 0}, {0, 0, 1},
             angle, "horn", &why);
         ASSERT_NE(horn, nullptr) << why;

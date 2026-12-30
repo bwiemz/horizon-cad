@@ -13,7 +13,7 @@
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactExtrude.h"
 
 namespace hz::view_cases {
 
@@ -29,7 +29,7 @@ inline boolean_cases::SolidPtr plate(double thick) {
         profile.push_back(std::make_shared<draft::DraftCircle>(centre, 4.0));
     }
     return boolean_cases::named(
-        model::Extrude::exact(profile, draft::SketchPlane(), math::Vec3(0, 0, 1), thick, "plate"));
+        model::exact::extrude(profile, draft::SketchPlane(), math::Vec3(0, 0, 1), thick, "plate"));
 }
 
 }  // namespace hz::view_cases

@@ -10,7 +10,6 @@
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/HalfEdge.h"
-#include "horizon/topology/Queries.h"
 
 namespace hz::model {
 
@@ -64,8 +63,10 @@ std::vector<Vec3> outlineOf(const topo::Face& face) {
     return points;
 }
 
-/// The plane an exact face lies on, facing out of its solid; nullopt where its surface is curved.
-std::optional<FacePlane> planeOfExact(const topo::Face& face) {
+}  // namespace
+
+std::optional<FacePlane> planeOf(const topo::Face& face) {
+    if (face.analyticSurface != nullptr && !flatSurface(*face.analyticSurface)) return std::nullopt;
     if (!face.outerLoop || !face.outerLoop->halfEdge) return std::nullopt;
     Vec3 point;
     Vec3 normal;
@@ -88,55 +89,6 @@ std::optional<FacePlane> planeOfExact(const topo::Face& face) {
     centre = centre / static_cast<double>(outline.size());
     return FacePlane{centre - normal * (centre - point).dot(normal),
                      face.reversed ? normal * -1.0 : normal};
-}
-
-}  // namespace
-
-double outwardSign(const topo::Solid& solid) {
-    return topo::signedVolume(solid) < 0.0 ? -1.0 : 1.0;
-}
-
-std::optional<FacePlane> planeOf(const topo::Face& face, double outward) {
-    if (face.exactSurface && !face.analyticSurface) return planeOfExact(face);
-    if (!face.outerLoop || !face.outerLoop->halfEdge) return std::nullopt;
-    // Not flat, though its corners are in one plane: a facet of a curved
-    // face (its ideal, a cylinder's side, curved), or a face on a curved
-    // carrier.
-    if (face.analyticSurface != nullptr && !flatSurface(*face.analyticSurface)) {
-        return std::nullopt;
-    }
-    Vec3 carrierOrigin;
-    Vec3 carrierNormal;
-    if (face.surface != nullptr &&
-        !topo::GeometryValidator::facePlane(face, carrierOrigin, carrierNormal)) {
-        return std::nullopt;
-    }
-    std::vector<Vec3> points;
-    Vec3 normal;
-    Vec3 centre;
-    const topo::HalfEdge* start = face.outerLoop->halfEdge;
-    const topo::HalfEdge* he = start;
-    do {
-        if (!he->origin || !he->next || !he->next->origin) break;
-        const Vec3& a = he->origin->point;
-        const Vec3& b = he->next->origin->point;
-        normal.x += (a.y - b.y) * (a.z + b.z);
-        normal.y += (a.z - b.z) * (a.x + b.x);
-        normal.z += (a.x - b.x) * (a.y + b.y);
-        centre = centre + a;
-        points.push_back(a);
-        he = he->next;
-    } while (he && he != start && points.size() < 100000);
-    if (points.size() < 3 || normal.length() < 1e-12) return std::nullopt;
-    normal = normal.normalized() * outward;
-    centre = centre / static_cast<double>(points.size());
-    double size = 0.0;
-    for (const auto& q : points) size = std::max(size, (q - centre).length());
-    const bool flat = std::all_of(points.begin(), points.end(), [&](const Vec3& q) {
-        return std::abs((q - centre).dot(normal)) <= 1e-7 * std::max(size, 1.0);
-    });
-    if (!flat) return std::nullopt;
-    return FacePlane{centre, normal};
 }
 
 std::string wholeFaceName(const std::string& tag) {
@@ -182,16 +134,10 @@ std::optional<FacePlane> planeOfFace(const std::vector<const topo::Solid*>& soli
         }
     }
     if (pieces.empty()) pieces = std::move(flush);
-    const topo::Solid* measured = nullptr;
-    double outward = 1.0;
     std::optional<FacePlane> plane;
     double size = 1.0;  // how far apart its pieces are, for the tolerance
     for (const auto& [face, solid] : pieces) {
-        if (!face->exactSurface && measured != solid) {
-            outward = outwardSign(*solid);
-            measured = solid;
-        }
-        const std::optional<FacePlane> piece = planeOf(*face, outward);
+        const std::optional<FacePlane> piece = planeOf(*face);
         if (!piece) {
             if (why != nullptr) *why = "is no longer flat";
             return std::nullopt;

@@ -17,9 +17,8 @@
 #include "horizon/drafting/DraftSpline.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/ChordResolution.h"
 #include "horizon/modeling/ExactSweep.h"
-#include "horizon/modeling/FacetResolution.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/ProfileValidator.h"
 
 namespace hz::doc {
@@ -120,7 +119,7 @@ private:
 
     int segmentsOf(const draft::DraftArc& arc) const {
         return m_chordTolerance > 0.0
-                   ? model::PrimitiveFactory::segmentsForTolerance(arc.radius(), m_chordTolerance)
+                   ? model::ChordResolution::forTolerance(arc.radius(), m_chordTolerance)
                    : m_segmentsPerTurn;
     }
 
@@ -253,7 +252,7 @@ int formerStretch(const Sketch& section, const std::string& source, const std::s
             if (const auto* arc = dynamic_cast<const draft::DraftArc*>(edge)) {
                 const bool isLens = outline.orderedEdges.size() == 2;
                 const int chords =
-                    model::FacetResolution{}.stepsFor(arc->radius(), arc->sweepAngle());
+                    model::ChordResolution{}.stepsFor(arc->radius(), arc->sweepAngle());
                 at = isLens || chords > 1 ? 1 : 0;
             }
         }

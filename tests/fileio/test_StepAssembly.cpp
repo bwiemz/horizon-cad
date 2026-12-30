@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -29,7 +30,6 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 namespace fs = std::filesystem;
@@ -41,7 +41,6 @@ using hz::io::StepWritePart;
 using hz::math::Mat4;
 using hz::math::Vec3;
 using hz::model::MassPropertiesCalculator;
-using hz::model::PrimitiveFactory;
 using hz::topo::Solid;
 
 namespace {
@@ -61,14 +60,10 @@ fs::path fixture(const char* name) {
     return fs::path(HZ_STEP_FIXTURE_DIR) / "import_ok" / name;
 }
 
-/// @p solid measured as a part measures it: its curved faces in facets on
-/// their surfaces, as designed where it can be. (A cylinder read from STEP
-/// has one vertex on each circle, which its corners alone mismeasure.)
 hz::model::MassProperties measured(const Solid& solid) {
-    const auto faceted = hz::model::facetCurved(solid);
-    const Solid& facets = faceted.solid ? *faceted.solid : solid;
-    const auto ideal = MassPropertiesCalculator::computeIdeal(facets);
-    return ideal.onIdealSurfaces ? ideal.properties : MassPropertiesCalculator::compute(facets);
+    const auto found = MassPropertiesCalculator::compute(solid);
+    EXPECT_TRUE(found.valid) << found.problem;
+    return found;
 }
 
 Vec3 centroidOf(const Solid& solid) {
@@ -103,8 +98,8 @@ std::set<std::string> faceNames(const Solid& solid) {
 
 /// A rig: a bracket placed twice, once turned, and a pin once, tilted.
 struct Rig {
-    std::unique_ptr<Solid> bracket = PrimitiveFactory::makeBox(10, 20, 30);
-    std::unique_ptr<Solid> pin = PrimitiveFactory::makeCylinder(5, 10);
+    std::unique_ptr<Solid> bracket = hz::test::makeBox(10, 20, 30);
+    std::unique_ptr<Solid> pin = hz::test::makeCylinder(5, 10);
 
     std::vector<StepWritePart> parts() const {
         return {{"Bracket", {bracket.get()}}, {"Pin", {pin.get()}}};
@@ -260,7 +255,7 @@ TEST(StepAssemblyTest, AFileOfPartsAloneReadsAsItDidBefore) {
     expectSameTransform(read.occurrences[1].transform, Mat4::identity(), "where drawn");
 
     // Horizon's own part file: one product, one part, placed once.
-    const auto box = PrimitiveFactory::makeBox(1, 2, 3);
+    const auto box = hz::test::makeBox(1, 2, 3);
     const StepAssembly part = StepFormat::assemblyFromString(StepFormat::toString({box.get()}));
     EXPECT_FALSE(part.structured);
     ASSERT_EQ(part.parts.size(), 1u);
@@ -294,7 +289,7 @@ TEST(StepAssemblyTest, WhatCannotBePlacedIsLeftOutAndSaid) {
                                                           {{0, "doubled", Mat4::scale(2.0)},
                                                            {7, "of no part", Mat4::identity()},
                                                            {1, "pin", Mat4::identity()}},
-                                                          {}, &report);
+                                                          &report);
     ASSERT_EQ(report.leftOut.size(), 2u);
     EXPECT_NE(report.leftOut[0].find("doubled"), std::string::npos);
     EXPECT_NE(report.leftOut[1].find("of no part"), std::string::npos);
@@ -329,7 +324,7 @@ TEST(StepAssemblyTest, AnAssemblyThatContainsItselfIsFollowedOnce) {
 // Assemblies that multiply (each using the one below twice, 24 deep) are
 // cut short, and said, instead of placing a part 16 million times.
 TEST(StepAssemblyTest, AssembliesThatMultiplyAreCutShort) {
-    const auto box = PrimitiveFactory::makeBox(1, 1, 1);
+    const auto box = hz::test::makeBox(1, 1, 1);
     const std::string text = StepFormat::toString({box.get()});
     const auto ids = definitionIds(text);
     ASSERT_EQ(ids.size(), 1u);
@@ -527,7 +522,7 @@ TEST(StepAssemblyTest, APartOfManySolidsPlacedManyTimesIsCutShort) {
     boxes.reserve(30);
     part.bodies.reserve(30);
     for (int k = 0; k < 30; ++k) {
-        boxes.push_back(PrimitiveFactory::makeBox(1, 1, 1));
+        boxes.push_back(hz::test::makeBox(1, 1, 1));
         part.bodies.push_back(boxes.back().get());
     }
     std::vector<StepOccurrence> occurrences;

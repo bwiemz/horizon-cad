@@ -19,13 +19,13 @@
 #include <utility>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/fileio/ThreeMfExport.h"
 #include "horizon/fileio/ZipArchive.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/math/CharConv.h"
 #include "horizon/math/Constants.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/SolidTessellator.h"
 
 namespace {
@@ -224,7 +224,7 @@ TEST(ZipArchiveTest, WhatIsWrittenIsReadBack) {
 }
 
 TEST(ThreeMfExportTest, ABoxIsOneWatertightObjectInMillimetres) {
-    const auto box = hz::model::PrimitiveFactory::makeBox(10.0, 6.0, 4.0);
+    const auto box = hz::test::makeBox(10.0, 6.0, 4.0);
     ASSERT_NE(box, nullptr);
     const auto mesh = hz::model::SolidTessellator::tessellate(*box, 0.1);
     std::string error;
@@ -300,7 +300,7 @@ TEST(ThreeMfExportTest, APartWithNoSurfaceIsRefused) {
 }
 
 TEST(ThreeMfExportTest, SaveWritesThePackage) {
-    const auto box = hz::model::PrimitiveFactory::makeBox(2.0, 3.0, 4.0);
+    const auto box = hz::test::makeBox(2.0, 3.0, 4.0);
     ASSERT_NE(box, nullptr);
     const auto path = std::filesystem::temp_directory_path() / "hz_3mf_box.3mf";
     std::string error;

@@ -59,12 +59,11 @@
 #include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/StepFormat.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactLoft.h"
 #include "horizon/modeling/ExactSweep.h"
-#include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/Solid.h"
@@ -107,7 +106,7 @@ SolidPtr block(const std::string& name, const Vec3& at, double width, double dep
     for (std::size_t i = 0; i < corners.size(); ++i) {
         outline.push_back(std::make_shared<hz::draft::DraftLine>(corners[i], corners[(i + 1) % 4]));
     }
-    return hz::model::Extrude::exact(outline, {at, Vec3::UnitZ, Vec3::UnitX}, Vec3::UnitZ, height,
+    return hz::model::exact::extrude(outline, {at, Vec3::UnitZ, Vec3::UnitX}, Vec3::UnitZ, height,
                                      name);
 }
 
@@ -115,7 +114,7 @@ SolidPtr block(const std::string& name, const Vec3& at, double width, double dep
 SolidPtr bar(const std::string& name, const Vec3& at, const Vec3& axis, double radius,
              double length) {
     const Vec3 across = std::abs(axis.z) > 0.5 ? Vec3::UnitX : Vec3::UnitZ;
-    return hz::model::Extrude::exact(
+    return hz::model::exact::extrude(
         {std::make_shared<hz::draft::DraftCircle>(hz::math::Vec2(0, 0), radius)},
         {at, axis, across}, axis, length, name);
 }
@@ -167,11 +166,11 @@ std::vector<Case> brackets() {
 
 void write(const fs::path& file, const std::vector<const hz::topo::Solid*>& solids) {
     hz::io::StepWriteReport report;
-    if (!hz::io::StepFormat::save(file.string(), solids, {}, &report)) {
+    if (!hz::io::StepFormat::save(file.string(), solids, &report)) {
         throw std::runtime_error(file.string() + ": " + hz::io::StepFormat::lastError());
     }
-    if (!report.faceted.empty()) {
-        throw std::runtime_error(file.string() + ": " + report.faceted.front());
+    if (!report.otherwise.empty()) {
+        throw std::runtime_error(file.string() + ": " + report.otherwise.front());
     }
 }
 
@@ -188,10 +187,10 @@ nlohmann::json resultOf(const Result& result, const fs::path& file) {
     std::size_t faces = 0;
     std::vector<const hz::topo::Solid*> solids;
     for (const auto& body : result.bodies) {
-        const auto found = hz::model::MassPropertiesCalculator::computeIdeal(*body);
-        if (!found.properties.valid) throw std::runtime_error(found.properties.problem);
-        volume += found.properties.volume;
-        area += found.properties.surfaceArea;
+        const auto found = hz::model::MassPropertiesCalculator::compute(*body);
+        if (!found.valid) throw std::runtime_error(found.problem);
+        volume += found.volume;
+        area += found.surfaceArea;
         faces += body->faces().size();
         solids.push_back(body.get());
     }
@@ -232,7 +231,7 @@ void addRandomBlends(const fs::path& work, std::size_t count, nlohmann::json& al
                     on.push_back({at.x, at.y, at.z});
                 }
             }
-            const auto before = hz::model::MassPropertiesCalculator::computeIdeal(*part);
+            const auto before = hz::model::MassPropertiesCalculator::compute(*part);
             write(work / (name + "-part.step"), {part.get()});
             nlohmann::json made = resultOf(result, work / (name + "-blend.step"));
             all.push_back({{"name", name},
@@ -241,7 +240,7 @@ void addRandomBlends(const fs::path& work, std::size_t count, nlohmann::json& al
                            {"kind", asked->round ? "fillet" : "chamfer"},
                            {"size", asked->onLeft},
                            {"on", on},
-                           {"before", before.properties.volume},
+                           {"before", before.volume},
                            {"after", made["volume"]},
                            {"faces", made["faces"]},
                            {"result", made}});
@@ -329,7 +328,7 @@ void addRandomShells(const fs::path& work, std::size_t count, nlohmann::json& al
                 const Vec3 at = placeOn(*part, id);
                 open.push_back({at.x, at.y, at.z});
             }
-            const auto before = hz::model::MassPropertiesCalculator::computeIdeal(*part);
+            const auto before = hz::model::MassPropertiesCalculator::compute(*part);
             write(work / (name + "-solid.step"), {part.get()});
             nlohmann::json made = resultOf(result, work / (name + "-shell.step"));
             all.push_back({{"name", name},
@@ -337,7 +336,7 @@ void addRandomShells(const fs::path& work, std::size_t count, nlohmann::json& al
                            {"file", name + "-solid.step"},
                            {"thickness", asked.thickness},
                            {"open", open},
-                           {"before", before.properties.volume},
+                           {"before", before.volume},
                            {"after", made["volume"]},
                            {"solids", made["solids"]},
                            {"result", made}});
@@ -404,9 +403,9 @@ std::size_t writeDrafts(const fs::path& work, std::size_t random) {
             const exact::RefaceResult result = asked.of(*part);
             if (result.outcome != exact::BooleanOutcome::Made) continue;
             const std::string name = (onGrid ? "grid-" : "random-") + std::to_string(seed);
-            const auto before = hz::model::MassPropertiesCalculator::computeIdeal(*part);
+            const auto before = hz::model::MassPropertiesCalculator::compute(*part);
             nlohmann::json draft =
-                draftOf(name, asked.pull, asked.neutral, asked.rate, before.properties.volume);
+                draftOf(name, asked.pull, asked.neutral, asked.rate, before.volume);
             write(work / (name + "-upright.step"), {part.get()});
             draft["random"] = true;
             draft["result"] = resultOf(result, work / (name + "-draft.step"));

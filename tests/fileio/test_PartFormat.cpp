@@ -9,6 +9,7 @@
 #include <set>
 #include <string>
 
+#include "../Solids.h"
 #include "StepTestText.h"
 #include "horizon/constraint/Constraint.h"
 #include "horizon/constraint/ConstraintSystem.h"
@@ -27,8 +28,8 @@
 #include "horizon/geometry/MeshData.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ChordResolution.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/Solid.h"
@@ -1009,7 +1010,7 @@ TEST(PartFormatTest, FilesWithoutResolutionFieldsLoadAtTheFeatureDefaults) {
     ASSERT_EQ(loaded.featureTree().featureCount(), 1u);
     const auto* prim = dynamic_cast<const PrimitiveFeature*>(loaded.featureTree().feature(0));
     ASSERT_NE(prim, nullptr);
-    EXPECT_EQ(prim->segments(), hz::model::PrimitiveFactory::kDefaultSegments);
+    EXPECT_EQ(prim->segments(), hz::model::ChordResolution::kUsual);
     EXPECT_TRUE(loaded.rebuildModel());
 
     std::remove(path.c_str());
@@ -1443,7 +1444,7 @@ std::shared_ptr<const hz::topo::Solid> savedAndOpened(std::unique_ptr<hz::topo::
 // it (a STEP import has it in flat faces), and a part that holds it as its imported body opens with
 // it kept as master kept it, carriers and no exact fields, and the report says so.
 TEST(PartFormat, AnOldImportedBodyThatCannotBeExactStillOpens) {
-    auto box = hz::model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
+    auto box = hz::test::makeBox(7.0, 11.0, 13.0);
     std::string text = hz::io::StepFormat::toString({box.get()});
     const std::string corner = "(7.,11.,13.)";
     ASSERT_NE(text.find(corner), std::string::npos);
@@ -1488,8 +1489,7 @@ TEST(PartFormat, ACopyThatSharesItsImportsHoldsTheDocumentsOwnBodiesAndNoStep) {
     auto cylinder = std::make_unique<ImportedBodyFeature>(
         std::shared_ptr<const hz::topo::Solid>(std::move(read[0])), "cylinder.step");
     auto box = std::make_unique<ImportedBodyFeature>(
-        std::shared_ptr<const hz::topo::Solid>(hz::model::PrimitiveFactory::makeBox(1, 2, 3)),
-        "old.step");
+        std::shared_ptr<const hz::topo::Solid>(hz::test::makeBox(1, 2, 3)), "old.step");
     box->setNote("imported body \"old.step\": not exact (as it was saved); kept as it was");
     const ImportedBodyFeature* const imports[] = {cylinder.get(), box.get()};
     original.featureTree().addFeature(std::move(cylinder));

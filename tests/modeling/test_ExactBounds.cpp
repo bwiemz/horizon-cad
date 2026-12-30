@@ -18,9 +18,9 @@
 #include "horizon/drafting/DraftSpline.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactBounds.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
-#include "horizon/modeling/Revolve.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/SolidTessellator.h"
 
 namespace {
@@ -80,7 +80,7 @@ TEST(ExactBounds, AnExtrudedEllipseIsAsWideAsItIs) {
     // it 26 by 18.6.
     const double c = std::cos(0.4);
     const double s = std::sin(0.4);
-    const SolidPtr part = named(hz::model::Extrude::exact(
+    const SolidPtr part = named(hz::model::exact::extrude(
         {std::make_shared<hz::draft::DraftEllipse>(Vec2(3, 4), 12.0, 5.0, 0.4)}, {}, Vec3(0, 0, 1),
         20.0, "ellipse"));
     ASSERT_NE(part, nullptr);
@@ -128,7 +128,7 @@ TEST(ExactBounds, AConeAndABodyTurnedFromASpline) {
         std::make_shared<hz::draft::DraftLine>(Vec2(10, 10), Vec2(5, 10)),
         std::make_shared<hz::draft::DraftLine>(Vec2(5, 10), Vec2(5, 0)),
         std::make_shared<hz::draft::DraftLine>(Vec2(5, 0), Vec2(10, 0))};
-    const auto turned = named(hz::model::Revolve::exact(vase, {}, {0, 0, 0}, {0, 1, 0},
+    const auto turned = named(hz::model::exact::revolve(vase, {}, {0, 0, 0}, {0, 1, 0},
                                                         2.0 * hz::boolean_cases::kPi, "vase"));
     ASSERT_NE(turned, nullptr);
     const BoundingBox box = smallestBoxOf(*turned);

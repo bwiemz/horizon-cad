@@ -26,7 +26,7 @@
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/SignedDistance.h"
-#include "horizon/modeling/Revolve.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/topology/ExactTolerance.h"
 
 namespace {
@@ -259,7 +259,7 @@ TEST(ExactBlendRoll, WhereNoClosedFormIsItIsFitted) {
     // Two rods that cross: along the edge the ball touches a new place of each all the way.
     std::string why;
     const SolidPtr across =
-        madeOr(hz::model::Extrude::exact(circle({0, 0}, 3), {{-10, 0, 5}, Vec3::UnitX, Vec3::UnitY},
+        madeOr(hz::model::exact::extrude(circle({0, 0}, 3), {{-10, 0, 5}, Vec3::UnitX, Vec3::UnitY},
                                          Vec3::UnitX, 20, "across", &why),
                "across", why);
     const SolidPtr part = one(upright("rod", circle({0, 0}, 5), 0, 10), across, BooleanType::Union);
@@ -296,7 +296,7 @@ TEST(ExactBlendRoll, FromPoleToPoleOfABall) {
             std::make_shared<hz::draft::DraftArc>(Vec2(0, 0), kBall, -kPi / 2, kPi / 2),
             std::make_shared<hz::draft::DraftLine>(Vec2(0, kBall), Vec2(0, -kBall))};
         std::string why;
-        SolidPtr made = hz::model::Revolve::exact(half, {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX},
+        SolidPtr made = hz::model::exact::revolve(half, {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX},
                                                   Vec3(), Vec3::UnitZ, angle, "w", &why);
         return madeOr(std::move(made), "wedge", why);
     };
@@ -433,7 +433,7 @@ TEST(ExactBlendChain, StraightOnUnderAnotherWallIsNoSmoothChain) {
     // edge along their tops runs straight on from the one to the other.
     std::string why;
     const auto block = [&why](const std::vector<Vec2>& corners, double from) {
-        return madeOr(hz::model::Extrude::exact(
+        return madeOr(hz::model::exact::extrude(
                           polygon(corners), {{0, from, 0}, Vec3::UnitY * -1.0, Vec3::UnitX},
                           Vec3::UnitY, 10, from > 0 ? "behind" : "front", &why),
                       "block", why);

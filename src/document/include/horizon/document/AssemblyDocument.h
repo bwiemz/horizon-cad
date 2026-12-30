@@ -356,8 +356,7 @@ public:
         std::vector<std::unique_ptr<topo::Solid>> placed;
         std::vector<uint64_t> ids;        ///< the component of each placed solid
         std::vector<uint64_t> unchecked;  ///< components with no solid to check
-        /// Faces in all the placed solids, an exact one counted as forty facets: how long the
-        /// measuring will take.
+        /// Faces in all the placed solids: how long the measuring will take.
         std::size_t faceCount() const;
     };
     InterferenceInput interferenceInput() const;

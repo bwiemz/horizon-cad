@@ -16,7 +16,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -725,9 +724,8 @@ private:
                 return false;
             }
             std::vector<const HalfEdge*> ring;
-            if (!topo::loopHalfEdges(face_, *wires[w], kMaxStretches, ring)) {
-                problem = "a loop of it does not return to its start within " +
-                          std::to_string(kMaxStretches) + " half-edges";
+            if (!topo::loopHalfEdges(face_, *wires[w], ring)) {
+                problem = "a loop of it does not return to its start";
                 return false;
             }
             std::vector<double> allowances;
@@ -2209,8 +2207,6 @@ struct Pass {
     double areaLost = 0.0;
     double volumeBoundary = 0.0;  ///< what the edges' tolerances leave uncertain
     double areaBoundary = 0.0;
-    int pieces = 0;
-    std::set<std::string> plain;
     std::string problem;
 };
 
@@ -2260,7 +2256,7 @@ std::optional<double> polygonal(const Face& face, double within) {
     wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
     for (const topo::Wire* wire : wires) {
         std::vector<const HalfEdge*> ring;
-        if (wire == nullptr || !topo::loopHalfEdges(face, *wire, kMaxStretches, ring)) {
+        if (wire == nullptr || !topo::loopHalfEdges(face, *wire, ring)) {
             return std::nullopt;
         }
         for (const HalfEdge* h : ring) {
@@ -2275,9 +2271,32 @@ std::optional<double> polygonal(const Face& face, double within) {
     return strays;
 }
 
-/// Adds @p face to @p pass: an exact face integrated to @p accuracy of its own size, any other by
-/// its polygons, about @p pass's origin. With @p coarse, an exact face by FaceIntegral's coarse
-/// pass, and one that is a polygon (polygonal) by the polygon formulas, which are exact for it.
+/// Adds @p face, which polygonal() has for one, to @p sums by the polygon formulas, and gives its
+/// area. Its loops are cut in fans from one point of it, whose triangles count for and against as
+/// they turn, so that they come to the face within its loops wherever the point is.
+double addPolygon(Measures& sums, const Face& face) {
+    const Vec3 hub = face.outerLoop->halfEdge->origin->point;
+    Vec3 twiceArea;
+    std::vector<const topo::Wire*> wires{face.outerLoop};
+    wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
+    for (const topo::Wire* wire : wires) {
+        const HalfEdge* h = wire->halfEdge;
+        do {
+            const Vec3& from = h->origin->point;
+            const Vec3& to = h->next->origin->point;
+            sums.addVolume(hub - sums.origin, from - sums.origin, to - sums.origin);
+            twiceArea = twiceArea + (from - hub).cross(to - hub);
+            h = h->next;
+        } while (h != wire->halfEdge);
+    }
+    const double area = 0.5 * twiceArea.length();
+    sums.area += area;
+    return area;
+}
+
+/// Adds @p face to @p pass, integrated to @p accuracy of its own size about @p pass's origin. With
+/// @p coarse, by FaceIntegral's coarse pass, and one that is a polygon (polygonal) by the polygon
+/// formulas, which are exact for it.
 /// False, with the pass's problem said, where the face cannot be integrated or @p cancelled is
 /// set. What it comes to is kept in @p known, and taken from there where a pass before came as
 /// close.
@@ -2293,23 +2312,15 @@ bool addFace(Pass& pass, const Face& face, double size, const math::ModelToleran
     if (const auto strays = coarse ? polygonal(face, tolerance.linear) : std::nullopt) {
         // Exact for a plane; a patch flat only within its strays is off by that times its area,
         // at most, and rounding.
-        double area = 0.0;
         const double before = pass.measures.sums[0];
-        for (const auto& tri : faceTriangles(face)) {
-            pass.measures.add(tri[0] - origin, tri[1] - origin, tri[2] - origin);
-            area += 0.5 * (tri[1] - tri[0]).cross(tri[2] - tri[0]).length();
-        }
+        const double area = addPolygon(pass.measures, face);
         pass.volumeError += *strays * area + 64.0 * std::numeric_limits<double>::epsilon() *
                                                  std::fabs(pass.measures.sums[0] - before) / 6.0;
         return true;
     }
     if (!face.exactSurface) {
-        // As modelled: the polygon formulas, about the same origin.
-        for (const auto& tri : faceTriangles(face)) {
-            pass.measures.add(tri[0] - origin, tri[1] - origin, tri[2] - origin);
-        }
-        pass.plain.insert(face.topoId.isValid() ? logicalFace(face.topoId.tag()) : nameOf(face));
-        return true;
+        pass.problem = nameOf(face) + ": it has no exact surface";
+        return false;
     }
     FaceResult fresh;
     FaceResult& r = known != nullptr ? *known : fresh;
@@ -2330,7 +2341,6 @@ bool addFace(Pass& pass, const Face& face, double size, const math::ModelToleran
     pass.areaLost += r.lost[kArea] * size * size;
     pass.volumeBoundary += r.boundary[0] * size * size * size;
     pass.areaBoundary += r.boundary[kArea] * size * size;
-    pass.pieces = std::max(pass.pieces, r.pieces);
     return true;
 }
 
@@ -2428,12 +2438,9 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
         (atFloor || spent) && relative(pass, pass.volumeError, pass.areaError) > target;
 
     ExactMeasure out;
-    out.plainFaces.assign(pass.plain.begin(), pass.plain.end());
-    out.pieces = pass.pieces;
     if (!allFinite(pass.measures)) return notValid(density, "its mass properties are not finite");
-    // Each face is signed by its own sense, so a void subtracts; the solid as a whole may face
-    // in (the kernel's box is wound so, and read back from STEP it is exact so), and finish()
-    // normalises that sign as it does the polygon formulas'.
+    // Each face is signed by its own sense, so a void subtracts; the solid as a whole may face in,
+    // and finish() normalises that sign.
     if (pass.measures.sums[0] == 0.0) return notValid(density, "its faces enclose no volume");
     if (moved.solid != nullptr) {
         pass.measures.origin = middle;
@@ -2445,13 +2452,13 @@ ExactMeasure measure(const topo::Solid& solid, const Material* material,
         if (out.properties.problem.empty()) out.properties.problem = "its faces enclose no volume";
         return out;
     }
-    out.estimatedError =
+    out.properties.estimatedError =
         relative(pass, pass.volumeError + pass.volumeBoundary, pass.areaError + pass.areaBoundary);
     out.evaluations = work.spent;
     if (stopsShort) {
-        out.note = "its error estimate stops at " + num(out.estimatedError);
+        out.properties.note = "its error estimate stops at " + num(out.properties.estimatedError);
         if (spent) {
-            out.note +=
+            out.properties.note +=
                 ", as far as " + std::to_string(work.most) + " evaluations of its surfaces took it";
         }
     }
@@ -2556,7 +2563,7 @@ std::optional<Whole> wholeOf(const Face& face) {
     wires.insert(wires.end(), face.innerLoops.begin(), face.innerLoops.end());
     for (const topo::Wire* wire : wires) {
         std::vector<const HalfEdge*> ring;
-        if (wire == nullptr || !topo::loopHalfEdges(face, *wire, kMaxStretches, ring)) {
+        if (wire == nullptr || !topo::loopHalfEdges(face, *wire, ring)) {
             return std::nullopt;
         }
         for (const HalfEdge* h : ring) {
@@ -2593,10 +2600,10 @@ VolumeSum sumOrThrow(const std::vector<Counted>& solids) {
                 return sum;
             }
             sum.volume += each.times * all.properties.volume;
-            sum.error +=
-                std::fabs(each.times) *
-                ((kApartFar * all.estimatedError + kVolumeRounding) * all.properties.volume +
-                 each.off * all.properties.surfaceArea);
+            sum.error += std::fabs(each.times) *
+                         ((kApartFar * all.properties.estimatedError + kVolumeRounding) *
+                              all.properties.volume +
+                          each.off * all.properties.surfaceArea);
         }
         return sum;
     }

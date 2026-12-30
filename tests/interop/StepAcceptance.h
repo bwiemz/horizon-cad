@@ -35,12 +35,12 @@ struct SolidReading {
     /// Empty when neither. Where it is not, the solid is one for the corpus's regression list
     /// (the manifest's exact_failures).
     std::string exactProblem;
-    /// The exact volume's own estimate of its relative error (computeIdeal's estimatedError at
-    /// its default tolerance, the integration compute() makes): the quadrature's, and what its
+    /// The exact volume's own estimate of its relative error (MassProperties::estimatedError): the
+    /// quadrature's, and what its
     /// edges standing off their surfaces leave uncertain. 0 when not exact.
     double exactError = 0.0;
-    /// The read point's mesh of an exact solid (BoundaryMesh::extractFacePolygons at a chord
-    /// tolerance of 1e-4 of its size): its volume, mm³; the most that may differ from
+    /// The mesh of an exact solid (TrimmedFaceMesher at a chord tolerance of 1e-4 of its size): its
+    /// volume, mm³; the most that may differ from
     /// exactVolume, its area times that tolerance; and the face it could not mesh, with why
     /// (empty when it meshed every face).
     double meshVolume = 0.0;
@@ -68,10 +68,7 @@ struct StepSummary {
     /// mm³, as MassPropertiesCalculator::compute measures the bodies as read: integrated on
     /// their exact faces.
     double readVolume = 0.0;
-    /// mm³, as computeIdeal measures them.
-    double idealVolume = 0.0;
-    bool onIdealSurfaces = false;  ///< every body measured on its ideals
-    Bounds bounds;                 ///< of their meshes' corners
+    Bounds bounds;  ///< of their meshes' corners
     /// Each solid read, in the order read, then each left out for want of its exact form.
     std::vector<SolidReading> solids;
     std::vector<std::string> skipped;
@@ -110,9 +107,9 @@ struct StepSummary {
     std::optional<std::size_t> reimportedBodies;
     double reimportedVolume = 0.0;  ///< mm³, as compute() measures it read back
     std::string exportError;
-    /// The curved faces the export kept in facets, each with why (File ▸
-    /// Export's report): an export so kept measures as its facets there.
-    std::vector<std::string> exportFaceted;
+    /// The faces and edges the export did not write as their kind, each with why (File ▸ Export's
+    /// report).
+    std::vector<std::string> exportOtherwise;
 };
 
 /// One file of the corpus, as its manifest (manifest.json) describes it:

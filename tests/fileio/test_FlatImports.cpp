@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+#include "../InFacets.h"
+#include "../Solids.h"
 #include "BodyInFacets.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
@@ -28,7 +30,7 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/DrawingProjection.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
@@ -38,7 +40,6 @@
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/GeometryValidator.h"
@@ -203,7 +204,7 @@ TEST(FlatImports, AFlatFaceIsMatedAsTheRoundOneItStandsFor) {
         EXPECT_NEAR(side->radius, 1.01, 1e-9);
         EXPECT_NEAR(std::abs(side->direction.z), 1.0, 1e-12);
         EXPECT_NEAR(std::hypot(side->origin.x, side->origin.y), 0.0, 1e-9);
-        EXPECT_FALSE(hz::model::planeOf(*facet, 1.0)) << "it is no flat face of the part's design";
+        EXPECT_FALSE(hz::model::planeOf(*facet)) << "it is no flat face of the part's design";
         // Its rim, of chords, is the circle through them.
         for (const auto& edge : exact->edges()) {
             if (edge.analyticCurve == nullptr) continue;
@@ -559,7 +560,7 @@ TEST(FlatImports, MakingOneIsStopped) {
 // through each other, but there is no body. One that is a hair thick is one.
 TEST(FlatImports, ABodyFoldedFlatIsLeftOut) {
     for (const double thick : {1e-3, 0.0}) {
-        const auto block = hz::model::PrimitiveFactory::makeBox(10.0, 10.0, 10.0);
+        const auto block = hz::test::inFacets(*hz::test::makeBox(10, 10, 10));
         for (auto& vertex : block->vertices()) {
             if (vertex.point.z < 5.0) continue;
             vertex.point = {2.5 + 0.5 * vertex.point.x, 2.5 + 0.5 * vertex.point.y, thick};
@@ -584,14 +585,20 @@ TEST(FlatImports, ABodyFoldedFlatIsLeftOut) {
 }
 
 // What no flat faces bound where the file has them is left out, with both reasons: a side whose
-// surface is far off its edges, and a corner that is far off them.
+// surface is far off its edges, a corner that is far off its faces, and one far off a rim's end.
 TEST(FlatImports, WhatCannotBeFlatEitherIsLeftOutWithWhy) {
     const std::string moved = hz::in_facets::boxFileWith("(7.,11.,13.)", "(-3.,5.,13.)");
+    const auto cylinder = hz::test::makeCylinder(5.0, 12.0);
+    std::string torn = StepFormat::toString({cylinder.get()});
+    const std::string corner = "(5.,0.,12.)";
+    ASSERT_NE(torn.find(corner), std::string::npos);
+    torn.replace(torn.find(corner), corner.size(), "(9.,0.,12.)");
     for (const auto& [text, why] :
          {std::pair{
               hz::in_facets::boxFileWithAStraySide(),
               std::string("; nor in flat faces: a round face of it cannot be cut where it is")},
-          std::pair{moved, std::string("; nor in flat faces: an edge of it ends ")}}) {
+          std::pair{moved, std::string(" off its plane, beyond the limit of ")},
+          std::pair{torn, std::string("; nor in flat faces: an edge of it ends 4 ")}}) {
         SCOPED_TRACE(why);
         EXPECT_TRUE(StepFormat::fromString(text).empty());
         EXPECT_NE(StepFormat::lastError().find(why), std::string::npos) << StepFormat::lastError();

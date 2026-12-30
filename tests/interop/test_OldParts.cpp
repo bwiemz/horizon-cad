@@ -16,6 +16,7 @@
 #include <string>
 #include <utility>
 
+#include "../Solids.h"
 #include "../TimeLimits.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -26,7 +27,7 @@
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
+#include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
 
 using hz::doc::Document;
@@ -57,8 +58,7 @@ std::string oldPartFile(const std::string& step, const std::string& source) {
     Document part;
     part.setType(DocumentType::Part);
     part.featureTree().addFeature(std::make_unique<ImportedBodyFeature>(
-        std::shared_ptr<const hz::topo::Solid>(hz::model::PrimitiveFactory::makeBox(1, 1, 1)),
-        source));
+        std::shared_ptr<const hz::topo::Solid>(hz::test::makeBox(1, 1, 1)), source));
     json root = json::parse(NativeFormat::documentToJson(part, false));
     for (json& feature : root.at("featureTree")) {
         if (feature.value("type", "") != "imported") continue;
@@ -309,8 +309,7 @@ TEST(OldPartFile, ItsFacetedCopyIsTheSameSizeWhereverItsLastBitsFall) {
         EXPECT_LE(faceted.solid->faceCount(), kMost) << "moved by " << d;
         // 0.16 s in Debug; the regression this guards took up to 13.5 s here, 90 s on macOS.
         expectWithin(seconds, 5.0, "moved by " + std::to_string(d) + " (0.16 s, Debug)");
-        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*faceted.solid).volume,
-                    kKeptVolume, kKeptWithin * kKeptVolume)
+        EXPECT_NEAR(hz::topo::signedVolume(*faceted.solid), kKeptVolume, kKeptWithin * kKeptVolume)
             << "moved by " << d;
     }
 }

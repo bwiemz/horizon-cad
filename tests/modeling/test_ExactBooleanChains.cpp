@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "../FaceMeshes.h"
 #include "ExactBooleanCases.h"
 #include "ExactBooleanResults.h"
 #include "SplineSolids.h"
@@ -23,11 +24,9 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
-#include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
@@ -572,10 +571,7 @@ TEST(ExactBooleanChains, ABoreAcrossTheRimIsFilledInAgain) {
 
 /// Why @p solid's exact faces do not mesh as they are drawn, or "".
 std::string meshProblem(const topo::Solid& solid) {
-    std::string problem;
-    using hz::model::BoundaryMesh;
-    BoundaryMesh::extractFacePolygons(solid, BoundaryMesh::defaultChordTolerance(solid), &problem);
-    return problem;
+    return hz::test::meshed(solid).problem;
 }
 
 TEST(ExactBooleanChains, OneBodyStandingOnAnotherIsHalved) {
@@ -643,7 +639,7 @@ TEST(ExactBooleanChains, ARodWhoseHolesNoStraightSeamPasses) {
         const Vec3 along{std::sin(angle), -std::cos(angle), 0.0};
         const hz::draft::SketchPlane plane(Vec3{0, 0, z} - along * 15.0, along, across);
         std::string why;
-        SolidPtr made = hz::model::Extrude::exact(profile, plane, along, 30.0, "comb", &why);
+        SolidPtr made = hz::model::exact::extrude(profile, plane, along, 30.0, "comb", &why);
         EXPECT_NE(made, nullptr) << why;
         return made;
     };

@@ -339,7 +339,6 @@ ToolResult listEdges(const CadContext& context, const json& in) {
     }
     std::stable_sort(chosen.begin(), chosen.end(),
                      [](const Chosen& a, const Chosen& b) { return a.off < b.off; });
-    const double outward = model::outwardSign(*solid);
     json edges = json::array();
     for (const Chosen& each : chosen) {
         if (static_cast<int>(edges.size()) >= max) break;
@@ -347,7 +346,7 @@ ToolResult listEdges(const CadContext& context, const json& in) {
         json faces = json::array();
         for (const topo::Face* side : sidesOf(pick)) {
             faces.push_back({{"id", model::logicalFace(side->topoId.tag())},
-                             {"normal", toJson(model::facingAt(*side, pick.middle, outward))}});
+                             {"normal", toJson(model::facingAt(*side, pick.middle))}});
         }
         double length = 0.0;
         for (const topo::Edge* edge : pick.edges) length += model::lengthOf(*edge);

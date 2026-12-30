@@ -16,18 +16,17 @@
 #include <utility>
 #include <vector>
 
+#include "../Solids.h"
 #include "StepTestText.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::in_facets {
@@ -35,7 +34,7 @@ namespace hz::in_facets {
 /// The STEP file of a box 7 by 11 by 13, the first @p from in it written as @p to; empty, with a
 /// failed test, where there is none.
 inline std::string boxFileWith(const std::string& from, const std::string& to) {
-    const auto box = model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
+    const auto box = hz::test::makeBox(7.0, 11.0, 13.0);
     std::string text = io::StepFormat::toString({box.get()});
     const std::size_t found = text.find(from);
     EXPECT_NE(found, std::string::npos) << from;

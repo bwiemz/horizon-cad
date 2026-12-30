@@ -142,9 +142,8 @@ bool DrawingDimensioner::measureRadius(const topo::Solid& solid, const topo::Top
         outRadius = circle->radius();
         return true;
     }
-    // Else its exact curve's, a spline that may go round one. A straight edge may be a chord of a
-    // faceted rim: the arc it stands in for is what carries the radius a radial dimension is asking
-    // for.
+    // Else its exact curve's, a spline that may go round one. A straight edge may be a chord
+    // of an import made of flat faces: the arc it stands for has the radius asked for.
     const geo::NurbsCurve* nurbs =
         edge->analyticCurve ? edge->analyticCurve.get() : edge->curve.get();
     const bool isExact =

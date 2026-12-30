@@ -22,10 +22,10 @@
 #include <utility>
 #include <vector>
 
+#include "../Solids.h"
 #include "Corpus.h"
 #include "StepAcceptance.h"
 #include "horizon/fileio/StepFormat.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 
 using hz::interop::corpus;
 using hz::interop::corpusDir;
@@ -161,11 +161,11 @@ TEST_P(StepCorpus, IsReadAsItsManifestSaysAndComesThroughUnchanged) {
         EXPECT_EQ(s.approximated.size(), expect["approximated"].get<std::size_t>())
             << "approximated: " << json(s.approximated).dump(1);
     }
-    // Its curved faces the export keeps in facets, as many as the manifest
-    // says: one more is a face that went out whole before.
-    if (expect.contains("export_faceted")) {
-        EXPECT_EQ(s.exportFaceted.size(), expect["export_faceted"].get<std::size_t>())
-            << "kept in facets when sent out: " << json(s.exportFaceted).dump(1);
+    // Its faces and edges the export does not write as their kind, as many as the manifest says:
+    // one more is one that went out as it is before.
+    if (expect.contains("export_otherwise")) {
+        EXPECT_EQ(s.exportOtherwise.size(), expect["export_otherwise"].get<std::size_t>())
+            << "not written as they are: " << json(s.exportOtherwise).dump(1);
     }
     if (expect.value("valid", true)) {
         EXPECT_TRUE(s.allValid);
@@ -491,8 +491,8 @@ const std::string kCornerOff = "(7.,11.,16.)";
 /// of its faces: a solid the read cannot make exact (it says "beyond the limit"), nor, by so much,
 /// in flat faces. With @p alsoGood, a 2 x 3 x 5 box beside it, written after it, which it can.
 std::string stepWithACornerOff(bool alsoGood) {
-    const auto off = hz::model::PrimitiveFactory::makeBox(7.0, 11.0, 13.0);
-    const auto good = hz::model::PrimitiveFactory::makeBox(2.0, 3.0, 5.0);
+    const auto off = hz::test::makeBox(7.0, 11.0, 13.0);
+    const auto good = hz::test::makeBox(2.0, 3.0, 5.0);
     std::vector<const hz::topo::Solid*> solids{off.get()};
     if (alsoGood) solids.push_back(good.get());
     std::string text = hz::io::StepFormat::toString(solids);

@@ -32,8 +32,8 @@
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/Solid.h"
@@ -548,7 +548,7 @@ TEST(ExactBlendMany, ARimBesideABoreIsRefusedEachTime) {
             std::make_shared<hz::draft::DraftArc>(centre, 1.5, turn + kPi, turn + 2 * kPi)};
         std::string why;
         const SolidPtr bore =
-            renamed(hz::model::Extrude::exact(
+            renamed(hz::model::exact::extrude(
                         halves, hz::draft::SketchPlane({0, -35, 0}, {0, -1, 0}, {1, 0, 0}),
                         {0, 1, 0}, 70, "x", &why),
                     "bore");

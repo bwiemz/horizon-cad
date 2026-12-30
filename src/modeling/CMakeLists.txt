@@ -1,5 +1,4 @@
 add_library(hz_modeling STATIC
-    src/PrimitiveFactory.cpp
     src/ExactPrimitives.cpp
     src/SeamInsertion.cpp
     src/TrimmedFaceMesher.cpp
@@ -7,39 +6,23 @@ add_library(hz_modeling STATIC
     src/ProfileOutline.cpp
     src/ProfileValidator.cpp
     src/SketchSplines.cpp
-    src/Extrude.cpp
     src/ExactProfile.cpp
-    src/Revolve.cpp
     src/SolidTessellator.cpp
-    src/ExactPredicates.cpp
-    src/SurfaceSurfaceIntersection.cpp
-    src/BoundaryMesh.cpp
-    src/MeshCsg.cpp
-    src/FragmentMerge.cpp
     src/SolidSewer.cpp
     src/VertexFans.cpp
-    src/BooleanOp.cpp
-    src/FilletOp.cpp
-    src/ChamferOp.cpp
     src/MateGeometry.cpp
     src/FacePlane.cpp
     src/PartPicks.cpp
     src/DraftedCurve.cpp
     src/EdgeProjection.cpp
     src/AssemblySolver.cpp
-    src/RingStack.cpp
-    src/Loft.cpp
-    src/Sweep.cpp
-    src/Draft.cpp
-    src/Shell.cpp
-    src/OffsetShell.cpp
     src/Pattern.cpp
     src/Naming.cpp
+    src/ChordResolution.cpp
     src/Faceting.cpp
-    src/FacetExact.cpp
     src/FlatFaces.cpp
-    src/RegionFacets.cpp
-    src/ExactBuild.cpp
+    src/ExactExtrude.cpp
+    src/ExactRevolve.cpp
     src/ReferenceGeometry.cpp
     src/InterferenceChecker.cpp
     src/MassProperties.cpp
@@ -105,7 +88,6 @@ add_library(hz_modeling STATIC
     src/exactswept/Winding.cpp
     src/ExactDraft.cpp
     src/ExactReface.cpp
-    src/IdealMassProperties.cpp
     src/Measure.cpp
     src/DrawingProjection.cpp
     src/DrawingView.cpp

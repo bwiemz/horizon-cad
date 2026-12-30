@@ -21,7 +21,7 @@
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/Solid.h"

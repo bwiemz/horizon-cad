@@ -11,15 +11,8 @@
 
 namespace hz::model {
 
-/// Converts a B-Rep Solid into a triangle mesh (geo::MeshData).
-///
-/// Planar faces are triangulated from their trimmed vertex loops — their
-/// stored surfaces are bounding-rectangle patches that over-cover any
-/// non-rectangular face (see Extrude).  Curved faces fall back to NURBS
-/// surface tessellation for smooth shading. A face with an exact surface
-/// (topo::Face::exactSurface, as read from a STEP file) is meshed at the
-/// read point (BoundaryMesh::extractFacePolygons) at the display's angle,
-/// shaded by its surface's normals.
+/// Converts a solid into a triangle mesh (geo::MeshData), for the display: each face meshed on its
+/// exact surface (TrimmedFaceMesher) at the display's angle, and shaded by its normals.
 class SolidTessellator {
 public:
     /// The least chord tolerance a part is drawn at, in model units: a part's own is
@@ -36,7 +29,7 @@ public:
     /// tolerance is kDisplayTolerance x 2^(k / 4), the step at or below the owner's.
     static constexpr double kDisplayStepsPerOctave = 4.0;
     /// The angle an exact face's mesh is drawn at (MeshOptions::maxAngle, between neighbouring
-    /// triangles' normals), in radians: the owner's choice, coarser than the read point's 0.35.
+    /// triangles' normals), in radians: the owner's choice, coarser than MeshOptions' own 0.35.
     /// The mesh is cached in the part file and loaded for every part of an assembly, so it is
     /// kept light; at 0.5 rad (about 29 degrees) it still shades smoothly by the surface's
     /// normals. Where the angle, not the tolerance, sets a round edge's chords, they turn by half
@@ -44,16 +37,14 @@ public:
     static constexpr double kDisplayMaxAngle = 0.5;
 
     /// Tessellate all faces of @p solid and return a merged mesh: one entry of faceTags for each
-    /// face, which each of its triangles names (triangleFaces), and the edges the part shows.
-    /// @param tolerance  Tessellation chord-height tolerance (curved faces; an exact face's
-    ///                   mesh and its edges, absolute). An exact face is meshed at
+    /// face, which each of its triangles names (triangleFaces), and the edges the part shows, along
+    /// their curves.
+    /// @param tolerance  Chord-height tolerance of the faces and the edges, absolute. The angle is
     ///                   kDisplayMaxAngle, whatever the tolerance.
-    /// An exact face is meshed through the read point's problem overload, so nothing is thrown
-    /// for a face that cannot be meshed: it is left out of the mesh, and with @p problem given,
-    /// it says which and why ("<tag>: <reason>"; empty when every face was meshed). An exact
-    /// face's seam (an edge with the face on both sides) is not shown; its other edges are,
-    /// along their exact curves. @p cancelled is looked at between exact faces: once it is set,
-    /// none is meshed, and the first's reason is "cancelled".
+    /// Nothing is thrown for a face that cannot be meshed: it is left out of the mesh, and with
+    /// @p problem given, that says which and why ("<tag>: <reason>"; empty when every face was
+    /// meshed). A seam (an edge with the face on both sides) is not shown. @p cancelled is looked
+    /// at between faces: once it is set, none is meshed, and the first's reason is "cancelled".
     /// Each face for which @p finenessOf is given is meshed at what that says in place of both, and
     /// so are the edges, each at the finer of its faces'.
     static geo::MeshData tessellate(

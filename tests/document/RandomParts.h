@@ -36,7 +36,7 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/topology/HalfEdge.h"

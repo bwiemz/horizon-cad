@@ -1,6 +1,5 @@
 #include "horizon/modeling/ExactBoolean.h"
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <exception>
@@ -21,6 +20,7 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Quaternion.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/ExactTolerance.h"

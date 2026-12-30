@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "../Solids.h"
 #include "ExactShapes.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/math/Mat4.h"
@@ -19,7 +20,6 @@
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 using hz::boolean_cases::named;
@@ -28,7 +28,6 @@ using hz::math::Vec3;
 using hz::model::Drawing;
 using hz::model::DrawingGenerator;
 using hz::model::DrawingView;
-using hz::model::PrimitiveFactory;
 using hz::model::StandardView;
 using hz::model::ViewProjection;
 
@@ -50,7 +49,7 @@ bool overlaps(const Box2& a, const Box2& b) {
 }  // namespace
 
 TEST(DrawingViewTest, MakeViewComputesBounds) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     DrawingView v = DrawingGenerator::makeView(*box, StandardView::Front);
     ASSERT_FALSE(v.edges.empty());
     // Front view (look -Y) shows the XZ face: width = X extent, height = Z extent.
@@ -90,7 +89,7 @@ TEST(DrawingViewTest, AViewOfTheSameBodiesIsMadeOnce) {
 }
 
 TEST(DrawingViewTest, StandardViewsProducesFourNonEmptyViews) {
-    auto box = PrimitiveFactory::makeBox(2.0, 2.0, 2.0);
+    auto box = hz::test::makeBox(2.0, 2.0, 2.0);
     Drawing d = DrawingGenerator::standardViews(*box);
     ASSERT_EQ(d.views.size(), 4u);
 
@@ -107,7 +106,7 @@ TEST(DrawingViewTest, StandardViewsProducesFourNonEmptyViews) {
 }
 
 TEST(DrawingViewTest, StandardViewsAreLaidOutWithoutOverlap) {
-    auto box = PrimitiveFactory::makeBox(3.0, 2.0, 4.0);
+    auto box = hz::test::makeBox(3.0, 2.0, 4.0);
     Drawing d = DrawingGenerator::standardViews(*box, 10.0);
     ASSERT_EQ(d.views.size(), 4u);
 
@@ -121,7 +120,7 @@ TEST(DrawingViewTest, StandardViewsAreLaidOutWithoutOverlap) {
 }
 
 TEST(DrawingViewTest, MakeViewFromArbitraryProjection) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     ViewProjection proj;
     proj.dir = Vec3(-1.0, -1.0, -1.0);  // an isometric-ish direction
     proj.up = Vec3(0.0, 0.0, 1.0);
@@ -138,7 +137,7 @@ TEST(DrawingViewTest, MakeViewFromArbitraryProjection) {
 TEST(DrawingViewTest, AuxiliaryViewMatchesEquivalentStandardView) {
     // Looking square at the +X face (outward normal +X) means viewing along -X,
     // which is exactly the Right standard view — so the two agree edge-for-edge.
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
 
     DrawingView aux = DrawingGenerator::auxiliaryView(*box, Vec3(1.0, 0.0, 0.0));
     DrawingView right = DrawingGenerator::makeView(*box, StandardView::Right);
@@ -222,7 +221,7 @@ TEST(DrawingViewTest, AnAuxiliaryViewOfAnInclinedEdgeLooksSquareToIt) {
 }
 
 TEST(DrawingViewTest, DetailViewCropsToCircle) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     DrawingView front = DrawingGenerator::makeView(*box, StandardView::Front);
     ASSERT_FALSE(front.edges.empty());
 
@@ -284,7 +283,7 @@ TEST(DrawingViewTest, ADetailCutsCurvesWhereTheyCrossItsCircle) {
 }
 
 TEST(DrawingViewTest, DetailViewEmptyWhenCircleMissesGeometry) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     DrawingView front = DrawingGenerator::makeView(*box, StandardView::Front);
     DrawingView detail = DrawingGenerator::detailView(front, Vec2(1000.0, 1000.0), 1.0);
     EXPECT_TRUE(detail.edges.empty());
@@ -315,7 +314,7 @@ bool overlap(const SheetBox& a, const SheetBox& b) {
 // the border, above the title block, apart from each other, with Top over
 // Front and Right beside it, aligned as third-angle projection has them.
 TEST(DrawingViewTest, TheSheetLayoutFitsAtAStandardScale) {
-    auto box = PrimitiveFactory::makeBox(100.0, 50.0, 20.0);
+    auto box = hz::test::makeBox(100.0, 50.0, 20.0);
     hz::model::Sheet sheet;  // A3 landscape, 10 mm margin
     hz::model::TitleBlock tb;
     double scale = 0.0;
@@ -350,10 +349,10 @@ TEST(DrawingViewTest, TheSheetScaleFollowsThePartsSize) {
     hz::model::Sheet sheet;
     hz::model::TitleBlock tb;
     double scale = 0.0;
-    auto big = PrimitiveFactory::makeBox(2000.0, 1000.0, 400.0);
+    auto big = hz::test::makeBox(2000.0, 1000.0, 400.0);
     DrawingGenerator::sheetLayout(*big, sheet, tb, 10.0, &scale);
     EXPECT_LE(scale, 0.1);
-    auto small = PrimitiveFactory::makeBox(5.0, 3.0, 2.0);
+    auto small = hz::test::makeBox(5.0, 3.0, 2.0);
     DrawingGenerator::sheetLayout(*small, sheet, tb, 10.0, &scale);
     EXPECT_DOUBLE_EQ(scale, 10.0);
     EXPECT_EQ(DrawingGenerator::scaleName(0.5), "1:2");
@@ -383,7 +382,7 @@ TEST(DrawingViewTest, AScaleIsNamedWithAPoint) {
 TEST(DrawingViewTest, AChosenSheetScaleIsKept) {
     hz::model::Sheet sheet;
     hz::model::TitleBlock tb;
-    auto box = PrimitiveFactory::makeBox(100.0, 50.0, 20.0);
+    auto box = hz::test::makeBox(100.0, 50.0, 20.0);
     double scale = 0.0;
     const auto d = DrawingGenerator::sheetLayout(*box, sheet, tb, 10.0, &scale, 5.0);
     EXPECT_DOUBLE_EQ(scale, 5.0);
@@ -397,7 +396,7 @@ TEST(DrawingViewTest, AChosenSheetScaleIsKept) {
 // of the title block, and the gap from every view and caption. One too large
 // for any room goes beside the sheet, and says so.
 TEST(DrawingViewTest, AnAddedViewIsPlacedWhereThereIsRoom) {
-    auto box = PrimitiveFactory::makeBox(100.0, 50.0, 20.0);
+    auto box = hz::test::makeBox(100.0, 50.0, 20.0);
     hz::model::Sheet sheet;  // A3 landscape
     hz::model::TitleBlock tb;
     hz::model::Drawing d = DrawingGenerator::sheetLayout(*box, sheet, tb);
@@ -536,7 +535,7 @@ TEST(DrawingViewTest, AFilletHasNoCentreLines) {
 // one name, is not straight: DrawingDocumentIOTest builds one as the
 // application does.)
 TEST(DrawingViewTest, OnlyAStraightEdgeHasALength) {
-    auto box = PrimitiveFactory::makeBox(10, 20, 30);
+    auto box = hz::test::makeBox(10, 20, 30);
     for (const auto& e : box->edges()) {
         EXPECT_TRUE(hz::model::DrawingDimensioner::isStraight(*box, e.topoId.tag()));
     }
@@ -546,8 +545,8 @@ TEST(DrawingViewTest, OnlyAStraightEdgeHasALength) {
 // A balloon goes on the longest edge the view shows of its component, its
 // circle outside the view; a component the view does not show has none.
 TEST(DrawingViewTest, ABalloonPointsAtItsComponentFromOutsideTheView) {
-    auto a = PrimitiveFactory::makeBox(10, 10, 10);
-    auto b = hz::model::Pattern::transformed(*PrimitiveFactory::makeBox(20, 10, 10),
+    auto a = hz::test::makeBox(10, 10, 10);
+    auto b = hz::model::Pattern::transformed(*hz::test::makeBox(20, 10, 10),
                                              hz::math::Mat4::translation(Vec3(30, 0, 0)));
     for (auto& e : a->edges()) e.topoId = hz::topo::TopologyID::fromTag("c1/" + e.topoId.tag());
     for (auto& e : b->edges()) e.topoId = hz::topo::TopologyID::fromTag("c2/" + e.topoId.tag());

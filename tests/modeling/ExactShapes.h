@@ -25,11 +25,11 @@
 #include "horizon/geometry/Frame.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/topology/Solid.h"
 
 namespace hz::boolean_cases {
@@ -102,10 +102,10 @@ struct Shape {
             case Kind::Sector:
                 return model::exact::makeSphereSector(frame, a, b);
             case Kind::Prism:
-                return model::Extrude::exact(
+                return model::exact::extrude(
                     profile(), draft::SketchPlane(frame.origin, frame.z, frame.x), frame.z, c, "x");
             case Kind::Turned:
-                return model::Revolve::exact(
+                return model::exact::revolve(
                     profile(), draft::SketchPlane(frame.origin, frame.y * -1.0, frame.x),
                     frame.origin, frame.z, 2.0 * kPi, "x");
         }

@@ -19,10 +19,10 @@
 #include "exactboolean/Operand.h"
 #include "exactboolean/Probe.h"
 #include "horizon/modeling/ExactBlend.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactReface.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/topology/ExactTolerance.h"
 
 namespace hz::blend_cases {
@@ -159,7 +159,7 @@ inline Vec3 around(double radius, double z) {
 inline SolidPtr underBoth(const std::vector<Vec2>& inX, const std::vector<Vec2>& inY) {
     std::string why;
     const SolidPtr along =
-        madeOr(model::Extrude::exact(polygon(inY), {Vec3(-20, 0, 0), Vec3::UnitX, Vec3::UnitY},
+        madeOr(model::exact::extrude(polygon(inY), {Vec3(-20, 0, 0), Vec3::UnitX, Vec3::UnitY},
                                      Vec3::UnitX, 40, "along", &why),
                "along", why);
     const SolidPtr across =
@@ -208,7 +208,7 @@ inline SolidPtr rodOnRod() {
 inline SolidPtr bend() {
     std::string why;
     return madeOr(
-        model::Revolve::exact(circle({10, 0}, 3), {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX}, Vec3(),
+        model::exact::revolve(circle({10, 0}, 3), {Vec3(), Vec3::UnitY * -1.0, Vec3::UnitX}, Vec3(),
                               Vec3::UnitZ, kPi, "bend", &why),
         "bend", why);
 }

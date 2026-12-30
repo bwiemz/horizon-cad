@@ -1,46 +1,31 @@
 add_executable(hz_modeling_tests
-    test_PrimitiveFactory.cpp
+    test_ChordResolution.cpp
     test_ExactPrimitives.cpp
     test_ExactDraft.cpp
     test_ExactDraftRandom.cpp
     test_ExactShell.cpp
     test_ExactShellRandom.cpp
-    test_ExactBuild.cpp
     test_ExactExtrude.cpp
     test_ExactRevolve.cpp
     test_ExactLoopGeometry.cpp
     test_ExactValidator.cpp
     test_SeamInsertion.cpp
     test_TrimmedFaceMesher.cpp
-    test_ExactReadPoint.cpp
     test_ProfileValidator.cpp
     test_ProfileRegions.cpp
-    test_Extrude.cpp
     test_LargeProfiles.cpp
-    test_Revolve.cpp
     test_SolidTessellator.cpp
-    test_ExactPredicates.cpp
-    test_SurfaceSurfaceIntersection.cpp
-    test_BooleanOp.cpp
-    test_BooleanRobustness.cpp
     test_SolidSewerOrder.cpp
     test_AdversarialModels.cpp
-    test_FilletOp.cpp
-    test_ChamferOp.cpp
     test_MateGeometry.cpp
     test_FacePlane.cpp
     test_PartPicks.cpp
     test_EdgeProjection.cpp
     test_AssemblySolver.cpp
-    test_Loft.cpp
-    test_Sweep.cpp
-    test_Draft.cpp
-    test_Shell.cpp
     test_Pattern.cpp
     test_ReferenceGeometry.cpp
     test_InterferenceChecker.cpp
     test_MassProperties.cpp
-    test_IdealMassProperties.cpp
     test_ExactBounds.cpp
     test_ExactMass.cpp
     test_ExactTransform.cpp
@@ -78,8 +63,7 @@ add_executable(hz_modeling_tests
     test_ExactSweptBlend.cpp
     test_ExactSweptDraft.cpp
     test_ExactSweptFuzz.cpp
-    test_FacetBooleans.cpp
-    test_FacetExact.cpp
+    test_DrawnBooleans.cpp
     test_FlatFaces.cpp
     test_Measure.cpp
     test_DrawingProjection.cpp

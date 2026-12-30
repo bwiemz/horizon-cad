@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "../FaceMeshes.h"
 #include "../TimeLimits.h"
 #include "MeshEdgeSampler.h"  // the tolerance the mesher lays loops out with
 #include "PoleSolids.h"
@@ -36,14 +37,12 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
-#include "horizon/modeling/BooleanOp.h"
-#include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/modeling/TrimmedFaceMesher.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
@@ -959,16 +958,9 @@ TEST(TrimmedFaceMesher, APartWhoseVerticesCoincideTakesItsToleranceFromItsSize) 
     sampler.sampleEdges();
     EXPECT_NEAR(sampler.tolerance().linear, want, want * 1e-12);
     EXPECT_GT(sampler.tolerance().linear, 10.0 * math::ModelTolerance::forExtent(0.0).linear);
-    // One size for all: the mesher's tolerance is the solid's, and the read point meshes at
-    // 1e-4 of the size that tolerance comes from.
+    // One size for all: the mesher's tolerance is the solid's.
     EXPECT_EQ(sampler.tolerance().linear, topo::exactTolerance(*torus).linear);
     EXPECT_NEAR(topo::exactExtent(*torus), size, size * 1e-12);
-    std::string problem;
-    const auto polys = model::BoundaryMesh::extractFacePolygons(*torus);
-    EXPECT_EQ(polys.size(), model::BoundaryMesh::extractFacePolygons(
-                                *torus, 1e-4 * topo::exactExtent(*torus), &problem)
-                                .size());
-    EXPECT_TRUE(problem.empty()) << problem;
 }
 
 TEST(TrimmedFaceMesher, ARhombusOnASaddleHasItsBoundaryHalved) {
@@ -2576,7 +2568,7 @@ TEST(TrimmedFaceMesher, TheTipOfANeedleIsMeshed) {
     const std::vector<std::shared_ptr<draft::DraftEntity>> disc = {
         std::make_shared<draft::DraftCircle>(math::Vec2(10, 0), 10.0)};
     const auto horn =
-        model::Revolve::exact(disc, draft::SketchPlane({0, 0, 0}, {0, -1, 0}, {1, 0, 0}), {0, 0, 0},
+        model::exact::revolve(disc, draft::SketchPlane({0, 0, 0}, {0, -1, 0}, {1, 0, 0}), {0, 0, 0},
                               {0, 0, 1}, 2.0, "horn", &why);
     ASSERT_NE(horn, nullptr) << why;
     for (const double from : {0.15, 0.3}) {
@@ -2816,8 +2808,7 @@ TEST(TrimmedFaceMesher, WhatItCannotMeshFailsFast) {
 }
 
 // Task 9 (Ruling 51): a cancel is looked at between faces. Once set, no face is meshed: each says
-// "cancelled" and has no triangles, so no mesh is left partial; the read point says so of its
-// first exact face.
+// "cancelled" and has no triangles, so no mesh is left partial.
 TEST(TrimmedFaceMesher, ACancelStopsItBetweenFaces) {
     const auto block = model::exact::makeBlock({0, 0, 0}, {4, 3, 2});
     ASSERT_NE(block, nullptr);
@@ -2831,15 +2822,43 @@ TEST(TrimmedFaceMesher, ACancelStopsItBetweenFaces) {
         EXPECT_EQ(mesh.problem, "cancelled");
         EXPECT_TRUE(mesh.triangles.empty());
     }
-    std::string problem;
-    const auto polygons =
-        model::BoundaryMesh::extractFacePolygons(*block, 1e-3, &problem, &cancelled);
-    EXPECT_TRUE(polygons.empty());
-    EXPECT_EQ(problem, block->faces().front().topoId.tag() + ": cancelled");
 
     const std::atomic<bool> going{false};
     options.cancelled = &going;
     for (const FaceMesh& mesh : TrimmedFaceMesher::meshSolid(*block, options)) {
         EXPECT_TRUE(mesh.problem.empty()) << mesh.problem;
+    }
+}
+
+// A mirrored part's mesh faces out of it as the part's own does.
+TEST(TrimmedFaceMesher, AMirroredPartsMeshFacesOut) {
+    const auto cylinder =
+        model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 5.0, 10.0);
+    ASSERT_NE(cylinder, nullptr);
+    const double volume = math::kPi * 25.0 * 10.0;
+    for (const math::Mat4& mirror :
+         {math::Mat4::scale({-1, 1, 1}), math::Mat4::reflection({0, 0, 0}, {0, 1, 0})}) {
+        const auto mirrored = model::Pattern::transformed(*cylinder, mirror);
+        ASSERT_NE(mirrored, nullptr);
+        const test::FaceMeshes mesh = test::meshed(*mirrored);
+        EXPECT_EQ(mesh.problem, "");
+        EXPECT_NEAR(mesh.volume(), volume, 1e-3 * volume);
+    }
+}
+
+// A face that cannot be meshed says why and has no triangles, and the others are meshed: here one
+// whose loop has lost the pcurve of a half-edge.
+TEST(TrimmedFaceMesher, OneFaceThatCannotBeMeshedLeavesTheOthers) {
+    const auto cylinder =
+        model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 5.0, 10.0);
+    ASSERT_NE(cylinder, nullptr);
+    const topo::Face& broken = cylinder->faces().front();
+    broken.outerLoop->halfEdge->pcurve = nullptr;
+    const test::FaceMeshes mesh = test::meshed(*cylinder);
+    ASSERT_EQ(mesh.faces.size(), 3u);
+    EXPECT_EQ(mesh.problem.rfind(broken.topoId.tag() + ": ", 0), 0u) << mesh.problem;
+    for (const FaceMesh& face : mesh.faces) {
+        EXPECT_EQ(face.triangles.empty(), face.face == &broken) << face.face->topoId.tag();
+        EXPECT_EQ(face.problem.empty(), face.face != &broken) << face.problem;
     }
 }

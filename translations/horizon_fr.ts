@@ -3082,10 +3082,10 @@ Les détails figurent dans le journal :
     </message>
     <message numerus="yes">
         <location line="+8"/>
-        <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
+        <source>%n face(s) or edge(s) were not written as they are.</source>
         <translation type="unfinished">
-            <numerusform>%n face courbe a été écrite sous forme de facettes, et non sur sa surface.</numerusform>
-            <numerusform>%n faces courbes ont été écrites sous forme de facettes, et non sur leurs surfaces.</numerusform>
+            <numerusform>%n face ou arête n&apos;a pas été écrite telle quelle.</numerusform>
+            <numerusform>%n faces ou arêtes n&apos;ont pas été écrites telles quelles.</numerusform>
         </translation>
     </message>
     <message>
@@ -3105,11 +3105,6 @@ Les détails figurent dans le journal :
             <numerusform>%n composant n&apos;a pas été écrit.</numerusform>
             <numerusform>%n composants n&apos;ont pas été écrits.</numerusform>
         </translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
-        <translation type="unfinished">La pièce est exacte telle que modélisée ; les autres logiciels verront ces faces comme des facettes planes.</translation>
     </message>
     <message>
         <location line="+8"/>

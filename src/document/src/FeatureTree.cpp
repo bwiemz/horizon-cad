@@ -5,7 +5,6 @@
 #include <charconv>
 #include <cmath>
 #include <exception>
-#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -30,21 +29,19 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Quaternion.h"
 #include "horizon/math/RTree.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/ExactReface.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/ExactSweep.h"
-#include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/FacePlane.h"
-#include "horizon/modeling/FilletOp.h"
 #include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
-#include "horizon/modeling/Revolve.h"
 
 namespace hz::doc {
 
@@ -100,7 +97,7 @@ DrawnFineness DrawnFineness::of(int segments, double chordTolerance) {
     if (chordTolerance > 0.0) return {0, chordTolerance};
     // From what everything is drawn with to what a feature is made with.
     constexpr int kUsual = 26;
-    if (segments >= kUsual && segments <= model::PrimitiveFactory::kDefaultSegments) return {};
+    if (segments >= kUsual && segments <= model::ChordResolution::kUsual) return {};
     return {segments, 0.0};
 }
 
@@ -334,7 +331,7 @@ std::unique_ptr<topo::Solid> ExtrudeFeature::body(const BuildContext& context,
     // Placed on a face that has turned, the sketch takes its direction along.
     const math::Vec3 direction = m_sketch->placement().transformDirection(m_direction);
     const auto extrude = [&](const draft::SketchPlane& from, double distance) {
-        return model::Extrude::exact(m_sketch->entities(), from, direction, distance, m_featureID,
+        return model::exact::extrude(m_sketch->entities(), from, direction, distance, m_featureID,
                                      reason);
     };
     // Along the direction, a plane the sketch's, moved @p by.
@@ -460,9 +457,9 @@ bool RevolveFeature::setVector(const std::string& name, const math::Vec3& value)
 int RevolveFeature::segments() const {
     if (m_chordTolerance > 0.0 && m_sketch) {
         // As drawn: the axis as it is kept, with the plane it was drawn on.
-        const double radius = model::Revolve::profileRadius(
-            m_sketch->entities(), m_sketch->drawnPlane(), m_axisPoint, m_axisDir);
-        if (radius > 0.0) return model::Revolve::segmentsForTolerance(radius, m_chordTolerance);
+        const double radius = model::exact::reachFrom(m_sketch->entities(), m_sketch->drawnPlane(),
+                                                      m_axisPoint, m_axisDir);
+        if (radius > 0.0) return model::ChordResolution::forTolerance(radius, m_chordTolerance);
     }
     return m_segments;
 }
@@ -485,7 +482,7 @@ std::unique_ptr<topo::Solid> RevolveFeature::body(const BuildContext& /*context*
                                                   std::string* reason) const {
     // Placed on a face that has moved, the sketch takes its axis along.
     const math::Mat4 placement = m_sketch->placement();
-    return model::Revolve::exact(
+    return model::exact::revolve(
         m_sketch->entities(), m_sketch->plane(), placement.transformPoint(m_axisPoint),
         placement.transformDirection(m_axisDir), m_angle, m_featureID, reason);
 }
@@ -837,8 +834,8 @@ int FilletFeature::arcSegments() const {
     if (!(m_chordTolerance > 0.0)) return m_arcSegments;
     // Of a quarter turn, what a square edge's blend spans.
     return std::max(
-        1, static_cast<int>(std::ceil(
-               model::PrimitiveFactory::segmentsForTolerance(m_radius, m_chordTolerance) / 4.0)));
+        1, static_cast<int>(
+               std::ceil(model::ChordResolution::forTolerance(m_radius, m_chordTolerance) / 4.0)));
 }
 
 bool FilletFeature::applyTo(BuiltPart& part, const BuildContext& /*context*/,
@@ -1270,7 +1267,7 @@ int PrimitiveFeature::segments() const {
     double radius = m_p0;
     if (m_kind == Kind::Cone) radius = std::max(m_p0, m_p1);
     if (m_kind == Kind::Torus) radius = m_p0 + m_p1;
-    return model::PrimitiveFactory::segmentsForTolerance(radius, m_chordTolerance);
+    return model::ChordResolution::forTolerance(radius, m_chordTolerance);
 }
 
 DrawnFineness PrimitiveFeature::drawnFineness() const {
@@ -2166,7 +2163,7 @@ std::unique_ptr<topo::Solid> HoleFeature::body(const BuildContext& context,
     const math::Vec3 seed = std::abs(n.x) < 0.9 ? math::Vec3::UnitX : math::Vec3::UnitY;
     const math::Vec3 across = (seed - n * seed.dot(n)).normalized();
     const draft::SketchPlane plane(at, across.cross(into), across);
-    auto tool = model::Revolve::exact(profile, plane, at, into, 2.0 * math::kPi, m_featureID, &why);
+    auto tool = model::exact::revolve(profile, plane, at, into, 2.0 * math::kPi, m_featureID, &why);
     if (!tool) return fail("the hole could not be made: " + why);
     // Each surface named for what it is (`top`, `wall`, `bottom`, `bore`, `boreFloor`, `sink`).
     for (auto& f : tool->faces()) {

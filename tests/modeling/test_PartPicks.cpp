@@ -8,12 +8,12 @@
 #include <string>
 #include <vector>
 
+#include "../InFacets.h"
 #include "ExactShapes.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/FacePlane.h"
-#include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/PartPicks.h"
@@ -86,10 +86,8 @@ TEST(PartPicksTest, ACylinderIsOneSideAndTwoRims) {
 // The same cylinder in facets is the same faces and edges, each of its facets and chords together.
 TEST(PartPicksTest, ACylinderInFacetsIsAsManyFacesAndEdges) {
     const auto exactly = cases::renamed(exact::makeCylinder({{1, 2, 3}}, 5.0, 10.0), "pin");
-    const auto made = hz::model::facetExact(*exactly, hz::model::FacetResolution{});
-    ASSERT_NE(made.solid, nullptr) << made.error;
-    hz::model::nameEdgesLogically(*made.solid);
-    const auto& part = made.solid;
+    const auto part = hz::test::asFlatImport(*exactly);
+    ASSERT_NE(part, nullptr);
     const auto faces = hz::model::facePicks(*part);
     std::size_t round = 0, flat = 0, rims = 0;
     for (const FacePick& pick : faces) {
@@ -102,7 +100,6 @@ TEST(PartPicksTest, ACylinderInFacetsIsAsManyFacesAndEdges) {
             EXPECT_NEAR(pick.middle.distanceTo({1, 2, 8}), 0.0, 1e-9);
         }
     }
-    const double outward = hz::model::outwardSign(*part);
     for (const EdgePick& pick : hz::model::edgePicks(*part)) {
         EXPECT_FALSE(pick.isExact());
         EXPECT_FALSE(pick.isStraight) << pick.name;
@@ -116,7 +113,7 @@ TEST(PartPicksTest, ACylinderInFacetsIsAsManyFacesAndEdges) {
     EXPECT_GE(round, 1U);
     for (const FacePick& pick : faces) {
         if (!pick.isFlat()) continue;
-        const Vec3 way = hz::model::facingAt(*pick.faces.front(), pick.middle, outward);
+        const Vec3 way = hz::model::facingAt(*pick.faces.front(), pick.middle);
         EXPECT_NEAR(way.distanceTo(pick.frame->direction), 0.0, 1e-9) << pick.name;
     }
 }
@@ -142,7 +139,7 @@ TEST(PartPicksTest, AHolesWallAndTheFaceAroundIt) {
         EXPECT_EQ(pick.frame->kind, MateFrameKind::Cylindrical);
         EXPECT_NEAR(pick.middle.distanceTo({10, 7, 2.5}), 0.0, 1e-9);
         EXPECT_NEAR(*own, 30.0 * kPi, 1e-7);
-        const Vec3 way = hz::model::facingAt(*pick.faces.front(), {13, 7, 2}, 1.0);
+        const Vec3 way = hz::model::facingAt(*pick.faces.front(), {13, 7, 2});
         EXPECT_NEAR(way.distanceTo({-1, 0, 0}), 0.0, 1e-12) << "into the hole, out of the plate";
     }
     EXPECT_TRUE(sawWall);

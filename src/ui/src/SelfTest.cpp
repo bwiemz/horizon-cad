@@ -81,9 +81,8 @@ std::optional<QString> buildFailure(doc::Document& document) {
 
 /// The whole name of @p solid's flat face facing @p way through @p point.
 std::optional<std::string> faceAt(const topo::Solid& solid, const Vec3& way, const Vec3& point) {
-    const double outward = model::outwardSign(solid);
     for (const auto& face : solid.faces()) {
-        const auto plane = model::planeOf(face, outward);
+        const auto plane = model::planeOf(face);
         if (plane && plane->normal.dot(way) > 0.999 &&
             std::abs((point - plane->origin).dot(plane->normal)) < 1e-6) {
             return model::wholeFaceName(face.topoId.tag());

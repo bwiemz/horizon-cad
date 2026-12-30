@@ -13,25 +13,19 @@
 #include <string>
 #include <vector>
 
+#include "../FaceMeshes.h"
+#include "../Solids.h"
 #include "../TimeLimits.h"
 #include "horizon/drafting/DraftPolyline.h"
 #include "horizon/drafting/SketchPlane.h"
-#include "horizon/modeling/BooleanOp.h"
-#include "horizon/modeling/BoundaryMesh.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 using hz::math::Vec2;
-using hz::math::Vec3;
-using hz::model::BooleanOp;
 using hz::model::BooleanType;
-using hz::model::BoundaryMesh;
-using hz::model::Extrude;
 using hz::model::MassPropertiesCalculator;
-using hz::model::NamingScheme;
-using hz::model::PrimitiveFactory;
 
 namespace {
 
@@ -62,8 +56,8 @@ std::unique_ptr<hz::topo::Solid> prism(const std::vector<Vec2>& outline, double 
     const auto profile = std::make_shared<hz::draft::DraftPolyline>(outline, true);
     const hz::draft::SketchPlane plane;
     std::string why;
-    auto solid = Extrude::execute({profile}, plane, plane.normal(), height, "extrude_1", 32, 0.0,
-                                  &why, NamingScheme::Stable);
+    auto solid =
+        hz::model::exact::extrude({profile}, plane, plane.normal(), height, "extrude_1", &why);
     EXPECT_NE(solid, nullptr) << why;
     return solid;
 }
@@ -98,24 +92,23 @@ TEST(LargeProfileTest, FiftyThousandPointsExtrudeQuickly) {
 #endif
 }
 
-// A face of 30,000 corners is triangulated as it was, corner for corner, but
-// each ear is tested against the points near it, not all of them: seconds,
-// where it was minutes.
-TEST(LargeProfileTest, ALargeFaceIsTriangulatedWhole) {
+// A face of 30,000 corners is meshed corner for corner, in seconds, where it was minutes once.
+TEST(LargeProfileTest, ALargeFaceIsMeshedWhole) {
     const auto outline = wavyOutline(30'000);
-    std::vector<Vec3> face;
-    for (const Vec2& p : outline) face.emplace_back(p.x, p.y, 2.0);
+    const auto solid = prism(outline, 5.0);
+    ASSERT_NE(solid, nullptr);
     const auto start = std::chrono::steady_clock::now();
-    const auto triangles = BoundaryMesh::triangulatePolygon(face);
+    const hz::test::FaceMeshes mesh = hz::test::meshed(*solid);
     const double seconds = secondsSince(start);
-    ASSERT_EQ(triangles.size(), face.size() - 2);
-    double area = 0.0;
-    for (const auto& t : triangles) {
-        const double z = (t[1] - t[0]).cross(t[2] - t[0]).z;
-        EXPECT_GT(z, 0.0) << "every triangle turns the face's way";
-        area += 0.5 * z;
+    EXPECT_EQ(mesh.problem, "");
+    std::size_t caps = 0;
+    for (const hz::model::FaceMesh& face : mesh.faces) {
+        if (face.points.size() < outline.size()) continue;  // a side
+        ++caps;
+        EXPECT_EQ(face.triangles.size(), outline.size() - 2);
     }
-    EXPECT_NEAR(area, areaOf(outline), 1e-9 * areaOf(outline));
+    EXPECT_EQ(caps, 2u);
+    EXPECT_NEAR(mesh.volume(), 5.0 * areaOf(outline), 1e-9 * areaOf(outline));
 #if HZ_TIME_LIMITS
 #ifdef NDEBUG
     EXPECT_LT(seconds, 5.0);
@@ -135,11 +128,10 @@ TEST(LargeProfileTest, APrismOfTenThousandSidesIsCut) {
     const auto outline = wavyOutline(10'000);
     const auto solid = prism(outline, 5.0);
     ASSERT_NE(solid, nullptr);
-    const auto box = PrimitiveFactory::makeBox(4.0, 4.0, 20.0);
+    const auto box = hz::test::makeBox(4.0, 4.0, 20.0);
     const auto start = std::chrono::steady_clock::now();
     std::string why;
-    const auto cut =
-        BooleanOp::execute(*solid, *box, BooleanType::Subtract, &why, NamingScheme::Stable);
+    const auto cut = hz::test::combined(*solid, *box, BooleanType::Subtract, &why);
     const double seconds = secondsSince(start);
     ASSERT_NE(cut, nullptr) << why;
     EXPECT_TRUE(cut->isValid()) << cut->validationReport();
@@ -164,10 +156,9 @@ TEST(LargeProfileTest, AFinelyFacetedPrismsCapMeetsItsSidesCornerToCorner) {
     const auto outline = wavyOutline(25'000);
     const auto solid = prism(outline, 5.0);
     ASSERT_NE(solid, nullptr);
-    const auto box = PrimitiveFactory::makeBox(4.0, 4.0, 20.0);
+    const auto box = hz::test::makeBox(4.0, 4.0, 20.0);
     std::string why;
-    const auto cut =
-        BooleanOp::execute(*solid, *box, BooleanType::Subtract, &why, NamingScheme::Stable);
+    const auto cut = hz::test::combined(*solid, *box, BooleanType::Subtract, &why);
     ASSERT_NE(cut, nullptr) << why;
     EXPECT_TRUE(cut->isValid()) << cut->validationReport();
     EXPECT_TRUE(cut->checkManifold());

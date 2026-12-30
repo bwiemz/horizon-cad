@@ -19,10 +19,9 @@
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/topology/ExactTolerance.h"
 
 namespace hz::model::exact {
 
@@ -34,9 +33,6 @@ namespace {
 
 /// How near a fitted course keeps to its curve, in tolerances: as the intersection library's do.
 constexpr double kCourseFit = 0.1;
-
-/// The most half-edges one loop is followed for.
-constexpr std::size_t kMostHalfEdges = 1'000'000;
 
 /// How far past a surface's range, or a period's width, a loop may lie by rounding, against its
 /// size. (A fitted course may be off by its tolerance.)
@@ -402,7 +398,7 @@ FaceDomain layOut(const topo::Face& face, const math::ModelTolerance& tolerance,
         const bool outer = wire == face.outerLoop;
         std::vector<const topo::HalfEdge*> ring;
         if (wire == nullptr || wire->halfEdge == nullptr ||
-            !topo::loopHalfEdges(face, *wire, kMostHalfEdges, ring)) {
+            !topo::loopHalfEdges(face, *wire, ring)) {
             return refuse("a loop of it is broken");
         }
         std::vector<double> allowances;
@@ -489,8 +485,7 @@ BoundingBox boundsOf(const topo::Face& face) {
             // The tolerance only joins the loop's ends here: the face's own size gives it.
             std::vector<const topo::HalfEdge*> ring;
             BoundingBox rough;
-            if (face.outerLoop != nullptr &&
-                topo::loopHalfEdges(face, *face.outerLoop, kMostHalfEdges, ring)) {
+            if (face.outerLoop != nullptr && topo::loopHalfEdges(face, *face.outerLoop, ring)) {
                 // A flat face reaches as far as the edges round it.
                 std::vector<FaceSide> sides;
                 if (face.exactSurface->kind() == geo::SurfaceKind::Plane &&
@@ -515,7 +510,7 @@ BoundingBox boundsOf(const topo::Face& face) {
         for (const topo::Wire* wire : wires) {
             std::vector<const topo::HalfEdge*> ring;
             if (wire == nullptr || wire->halfEdge == nullptr ||
-                !topo::loopHalfEdges(face, *wire, kMostHalfEdges, ring)) {
+                !topo::loopHalfEdges(face, *wire, ring)) {
                 return {};
             }
             for (const topo::HalfEdge* h : ring) {

@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "../FaceMeshes.h"
 #include "../TimeLimits.h"
 #include "PoleSolids.h"
 #include "horizon/geometry/Frame.h"
@@ -22,12 +23,10 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
-#include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/TrimmedFaceMesher.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
@@ -473,16 +472,14 @@ std::vector<Expected> eachPrimitive() {
     };
 }
 
-/// @p solid validates, meshes at the read point with no problem, and measures @p volume to 1e-9.
+/// @p solid validates, meshes with no problem, and measures @p volume to 1e-9.
 void expectValidMeshedAndExact(const topo::Solid& solid, double volume) {
     const auto issues = topo::validateExact(solid, topo::exactTolerance(solid));
     EXPECT_TRUE(issues.empty()) << issues.size() << " issues, the first: "
                                 << (issues.empty() ? "" : issues.front().detail);
-    std::string problem;
-    const auto polygons = model::BoundaryMesh::extractFacePolygons(
-        solid, model::BoundaryMesh::defaultChordTolerance(solid), &problem);
-    EXPECT_TRUE(problem.empty()) << problem;
-    EXPECT_FALSE(polygons.empty());
+    const hz::test::FaceMeshes mesh = hz::test::meshed(solid);
+    EXPECT_EQ(mesh.problem, "");
+    EXPECT_GT(mesh.triangles(), 0u);
     const model::MassProperties props = model::MassPropertiesCalculator::compute(solid);
     ASSERT_TRUE(props.valid) << props.problem;
     EXPECT_NEAR(props.volume, volume, 1e-9 * volume);
@@ -497,21 +494,6 @@ std::set<std::string> faceTags(const std::unique_ptr<topo::Solid>& solid) {
     }
     for (const auto& f : solid->faces()) {
         if (f.alive) tags.insert(f.topoId.tag());
-    }
-    return tags;
-}
-
-/// The logical faces of a faceted primitive of master's: its facets named as the Stable scheme
-/// names them, each read back as the face it is of.
-std::set<std::string> logicalTags(std::unique_ptr<topo::Solid> faceted) {
-    std::set<std::string> tags;
-    if (faceted == nullptr) {
-        ADD_FAILURE() << "master's factory made nothing";
-        return tags;
-    }
-    model::nameFacetsLogically(*faceted);
-    for (const auto& f : faceted->faces()) {
-        if (f.alive) tags.insert(model::logicalFace(f.topoId.tag()));
     }
     return tags;
 }
@@ -563,33 +545,29 @@ TEST(ExactPrimitives, ABoxSpansItsFramesAxes) {
     }
 }
 
-TEST(ExactPrimitives, NamesAreMastersLogicalNames) {
+// The names that files and saved references have for them, whatever the shape: a point where a cap
+// would be has no name.
+TEST(ExactPrimitives, TheirFacesAreNamed) {
     const geo::Frame f;
-    using model::PrimitiveFactory;
+    using Names = std::set<std::string>;
     EXPECT_EQ(faceTags(model::exact::makeBox(f, 2, 3, 4)),
-              logicalTags(PrimitiveFactory::makeBox(2, 3, 4)));
+              (Names{"box/back", "box/bottom", "box/front", "box/left", "box/right", "box/top"}));
     EXPECT_EQ(faceTags(model::exact::makeCylinder(f, 5, 10)),
-              logicalTags(PrimitiveFactory::makeCylinder(5, 10)));
-    EXPECT_EQ(faceTags(model::exact::makeSphere(f, 3)),
-              logicalTags(PrimitiveFactory::makeSphere(3)));
+              (Names{"cylinder/bottom", "cylinder/side", "cylinder/top"}));
+    EXPECT_EQ(faceTags(model::exact::makeSphere(f, 3)), Names{"sphere/band"});
     EXPECT_EQ(faceTags(model::exact::makeCone(f, 2, 1, 4)),
-              logicalTags(PrimitiveFactory::makeCone(2, 1, 4)));
-    EXPECT_EQ(faceTags(model::exact::makeCone(f, 2, 0, 4)),
-              logicalTags(PrimitiveFactory::makeCone(2, 0, 4)));
-    EXPECT_EQ(faceTags(model::exact::makeCone(f, 0, 2, 4)),
-              logicalTags(PrimitiveFactory::makeCone(0, 2, 4)));
+              (Names{"cone/bottom", "cone/side", "cone/top"}));
+    EXPECT_EQ(faceTags(model::exact::makeCone(f, 2, 0, 4)), (Names{"cone/bottom", "cone/side"}));
+    EXPECT_EQ(faceTags(model::exact::makeCone(f, 0, 2, 4)), (Names{"cone/side", "cone/top"}));
     EXPECT_EQ(faceTags(model::exact::makeCone(f, 2, 2, 4)),
-              logicalTags(PrimitiveFactory::makeCone(2, 2, 4)));
-    EXPECT_EQ(faceTags(model::exact::makeTorus(f, 5, 1)),
-              logicalTags(PrimitiveFactory::makeTorus(5, 1)));
-    // Master makes no spindle (it refuses R <= r): the apple is named as the torus it stands for.
-    EXPECT_EQ(faceTags(model::exact::makeTorus(f, 1, 2)),
-              logicalTags(PrimitiveFactory::makeTorus(5, 1)));
+              (Names{"cone/bottom", "cone/side", "cone/top"}));
+    EXPECT_EQ(faceTags(model::exact::makeTorus(f, 5, 1)), Names{"torus/patch"});
+    EXPECT_EQ(faceTags(model::exact::makeTorus(f, 1, 2)), Names{"torus/patch"});
 }
 
-// A cone whose radii are alike is a cylinder, as master tags its side; a frustum narrowing upward
+// A cone whose radii are alike has a cylinder for its side; a frustum narrowing upward
 // opens downward (its half-angle positive, its normal out), a widening one upward.
-TEST(ExactPrimitives, ConeSidesAreTheSurfacesMasterTagsThem) {
+TEST(ExactPrimitives, AConesSideIsAConeOrACylinder) {
     const geo::Frame f;
     const auto kindOfSide = [](const topo::Solid& s) {
         for (const auto& face : s.faces()) {
@@ -618,7 +596,7 @@ TEST(ExactPrimitives, ConeSidesAreTheSurfacesMasterTagsThem) {
     }
 }
 
-// The surfaces of revolution seam at u = 0 along the frame's x, where master's rings start, and a
+// The surfaces of revolution seam at u = 0 along the frame's x, and a
 // left-handed frame builds the right-handed one's solid.
 TEST(ExactPrimitives, TurnedPrimitivesSeamAlongTheFramesX) {
     for (const geo::Frame& right : placements()) {
@@ -681,21 +659,19 @@ TEST(ExactPrimitives, AHornTorusIsAnAppleWithOnePole) {
     }
 }
 
-// A cusp at a pole is read as polygons like any face, at the tolerance a view takes: a horn's, and
-// that of a spindle within 5% of one. (Refused until stage 6, by stage 3's Ruling 9.)
-TEST(ExactPrimitives, TheReadPointMeshesACusp) {
+// A cusp at a pole is meshed like any face, a horn's, and that of a spindle within 5% of one.
+// (Refused until stage 6, by stage 3's Ruling 9.)
+TEST(ExactPrimitives, ACuspIsMeshed) {
     const double limit = (HZ_TIME_LIMITS ? 15.0 : 150.0) * HZ_UNOPTIMIZED_SLOWDOWN;
     for (const double major : {2.0, 1.9}) {
         SCOPED_TRACE(major);
         const auto apple = model::exact::makeTorus(placements().back(), major, 2.0);
         ASSERT_NE(apple, nullptr);
-        std::string problem;
         const auto start = std::chrono::steady_clock::now();
-        const auto polygons = model::BoundaryMesh::extractFacePolygons(
-            *apple, model::BoundaryMesh::defaultChordTolerance(*apple), &problem);
+        const hz::test::FaceMeshes mesh = hz::test::meshed(*apple);
         const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
-        EXPECT_EQ(problem, "");
-        EXPECT_FALSE(polygons.empty());
+        EXPECT_EQ(mesh.problem, "");
+        EXPECT_GT(mesh.triangles(), 0u);
         EXPECT_LT(took.count(), limit);
     }
 }
@@ -747,7 +723,11 @@ TEST(ExactPrimitives, DegeneratePrimitivesGiveNothing) {
     EXPECT_EQ(model::exact::makeCone(f, 0, 0, 4), nullptr);
     EXPECT_EQ(model::exact::makeCone(f, -1, 2, 4), nullptr);
     EXPECT_EQ(model::exact::makeCone(f, 2, 1, 0), nullptr);
+    EXPECT_EQ(model::exact::makeCone(f, 2, -1, 4), nullptr);
     EXPECT_EQ(model::exact::makeCone(f, std::nan(""), 1, 4), nullptr);
+    EXPECT_EQ(model::exact::makeCone(f, 2, inf, 4), nullptr);
+    EXPECT_EQ(model::exact::makeCone(f, 2, 1, std::nan("")), nullptr);
+    EXPECT_EQ(model::exact::makeCone(f, 2, 1, inf), nullptr);
     EXPECT_EQ(model::exact::makeTorus(f, 0, 1), nullptr);
     EXPECT_EQ(model::exact::makeTorus(f, 5, 0), nullptr);
     EXPECT_EQ(model::exact::makeSphereSector(f, 3, 0), nullptr);
@@ -757,10 +737,10 @@ TEST(ExactPrimitives, DegeneratePrimitivesGiveNothing) {
 
 namespace {
 
-/// The area of each face of @p solid's mesh at the read point's chord tolerance, by its tag.
+/// The area of each face of @p solid's mesh, by its tag.
 std::map<std::string, double> meshedAreas(const topo::Solid& solid) {
     model::MeshOptions options;
-    options.chordTolerance = model::BoundaryMesh::defaultChordTolerance(solid);
+    options.chordTolerance = hz::test::chordToleranceOf(solid);
     std::map<std::string, double> areas;
     for (const model::FaceMesh& m : model::TrimmedFaceMesher::meshSolid(solid, options)) {
         EXPECT_TRUE(m.problem.empty()) << m.problem;

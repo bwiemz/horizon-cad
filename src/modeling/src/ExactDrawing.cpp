@@ -18,7 +18,6 @@
 #include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/ModelTolerance.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/topology/HalfEdge.h"

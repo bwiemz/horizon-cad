@@ -7,7 +7,6 @@
 #include <utility>
 
 #include "ExactMass.h"
-#include "MassIntegrals.h"
 #include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/IntersectionCurve.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
@@ -16,7 +15,6 @@
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/ExactBounds.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/topology/Queries.h"
 
 namespace hz::model {
 
@@ -26,7 +24,7 @@ namespace {
 
 /// Whether @p edge is exact, and not a chord.
 bool isExactEdge(const topo::Edge& edge) {
-    return edge.exactCurve != nullptr && edge.analyticCurve == nullptr;
+    return edge.analyticCurve == nullptr;
 }
 
 /// The middle of the box around all of @p faces.
@@ -42,10 +40,10 @@ Vec3 middleOf(const std::vector<const topo::Face*>& faces) {
 
 /// Whether each of @p edges is straight.
 bool areStraight(const std::vector<const topo::Edge*>& edges) {
-    // A facetted solid's straight edge is one; one name's several are a curve's chords.
+    // Several chords of one name are a curve's.
     if (!isExactEdge(*edges.front())) return edges.size() == 1;
     for (const topo::Edge* edge : edges) {
-        if (edge->exactCurve && edge->exactCurve->kind() == geo::CurveKind::Line) continue;
+        if (edge->exactCurve->kind() == geo::CurveKind::Line) continue;
         const auto frame = MateGeometry::frameForEdges({edge});
         if (!frame || frame->kind != MateFrameKind::Line) return false;
     }
@@ -96,7 +94,7 @@ double lengthOver(const geo::Curve3& curve, double from, double to) {
 }  // namespace
 
 bool FacePick::isExact() const {
-    return faces.front()->exactSurface != nullptr && faces.front()->analyticSurface == nullptr;
+    return faces.front()->analyticSurface == nullptr;
 }
 
 bool EdgePick::isExact() const {
@@ -192,13 +190,6 @@ std::vector<MatePick> matePicks(const topo::Solid& solid, bool withEdges) {
 
 double distanceTo(const topo::Edge& edge, const Vec3& point) {
     const Vec3 from = edge.halfEdge->origin->point, to = edge.halfEdge->next->origin->point;
-    if (!edge.exactCurve) {
-        const Vec3 way = to - from;
-        const double length2 = way.dot(way);
-        const double t =
-            length2 > 0.0 ? std::clamp((point - from).dot(way) / length2, 0.0, 1.0) : 0.0;
-        return (point - (from + way * t)).length();
-    }
     const double least = std::min(edge.curveStart, edge.curveEnd);
     const double most = std::max(edge.curveStart, edge.curveEnd);
     const auto part = edge.exactCurve->toNurbs(least, most);
@@ -207,19 +198,10 @@ double distanceTo(const topo::Edge& edge, const Vec3& point) {
 }
 
 std::optional<double> areaOf(const topo::Face& face) {
-    if (face.exactSurface) return detail::exactArea(face);
-    double area = 0.0;
-    for (const auto& [a, b, c] : detail::faceTriangles(face)) {
-        area += 0.5 * (b - a).cross(c - a).length();
-    }
-    return area;
+    return detail::exactArea(face);
 }
 
 double lengthOf(const topo::Edge& edge) {
-    if (!edge.exactCurve) {
-        const topo::HalfEdge* he = edge.halfEdge;
-        return (he->next->origin->point - he->origin->point).length();
-    }
     const double from = edge.curveStart, to = edge.curveEnd;
     const geo::Curve3& curve = *edge.exactCurve;
     if (curve.kind() == geo::CurveKind::Line || curve.kind() == geo::CurveKind::Circle) {
@@ -244,14 +226,10 @@ double lengthOf(const topo::Edge& edge) {
 }
 
 Vec3 middleOf(const topo::Edge& edge) {
-    if (edge.exactCurve) {
-        return edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
-    }
-    return (edge.halfEdge->origin->point + edge.halfEdge->next->origin->point) * 0.5;
+    return edge.exactCurve->evaluate(0.5 * (edge.curveStart + edge.curveEnd));
 }
 
-Vec3 facingAt(const topo::Face& face, const Vec3& point, double outward) {
-    if (!face.exactSurface) return topo::loopNormal(&face) * outward;
+Vec3 facingAt(const topo::Face& face, const Vec3& point) {
     const math::Vec2 at = face.exactSurface->invert(point);
     const Vec3 normal = face.exactSurface->normal(at.x, at.y);
     return face.reversed ? normal * -1.0 : normal;

@@ -12,11 +12,11 @@
 #include <string>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/fileio/DrawingDocumentIO.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/GeometricTolerance.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 using hz::io::DrawingDatumSpec;
@@ -30,7 +30,7 @@ using nlohmann::json;
 namespace {
 
 const std::unique_ptr<hz::topo::Solid>& block() {
-    static const auto solid = hz::model::PrimitiveFactory::makeBox(40.0, 30.0, 20.0);
+    static const auto solid = hz::test::makeBox(40.0, 30.0, 20.0);
     return solid;
 }
 

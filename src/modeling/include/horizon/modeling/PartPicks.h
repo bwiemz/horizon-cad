@@ -12,16 +12,16 @@ namespace hz::model {
 
 // What there is to pick on a part, and what each of it is: its faces and its edges, each listed
 // once by the name a feature or a mate keeps it by. A round face is one face, with the radius and
-// the axis it has. A solid with no exact form is listed as it is in facets: the facets of a round
-// face are one, and so are the chords of a curve.
+// the axis it has. The flat faces that an import has for a round face (exact::flatForm) are one
+// face, and so are the chords of a curve one edge.
 
 /// A face to pick.
 struct FacePick {
     std::string name;  ///< its logical name (logicalFace)
     std::vector<const topo::Face*>
-        faces;  ///< the faces that go by it: one, or a round one's facets
+        faces;  ///< the faces that go by it: one, or the flat ones a round one is made of
     /// What it is where it is flat, facing out of the part, or round (MateGeometry::frameForFace).
-    /// Nullopt of a curved one that has neither, and of one in facets that are each flat.
+    /// Nullopt of a curved one that has neither.
     std::optional<MateFrame> frame;
     /// The middle: of a flat face, of its outline; of a curved one, of the box around it.
     math::Vec3 middle;
@@ -31,7 +31,7 @@ struct FacePick {
         return frame.has_value() && frame->kind == MateFrameKind::Planar ? &*frame : nullptr;
     }
     [[nodiscard]] bool isFlat() const { return plane() != nullptr; }
-    /// Whether it is exact, and not a facet, or the facets, of a round face.
+    /// Whether it is the face itself, and not the flat faces made for a round one.
     [[nodiscard]] bool isExact() const;
 };
 
@@ -47,7 +47,7 @@ struct EdgePick {
     math::Vec3 middle;        ///< half-way along its middle piece
     bool isStraight = false;  ///< whether each of its edges is straight
 
-    /// Whether it is exact, and not a chord, or the chords, of a curve.
+    /// Whether it is the edge itself, and not the chords made for a curve.
     [[nodiscard]] bool isExact() const;
 };
 
@@ -55,7 +55,7 @@ struct EdgePick {
 std::vector<FacePick> facePicks(const topo::Solid& solid);
 
 /// The edges of @p solid, in its order. One with no name is left out, and so are the seams between
-/// the facets of a round face, which are no edge of the part.
+/// the flat faces made for a round one, which are no edge of the part.
 std::vector<EdgePick> edgePicks(const topo::Solid& solid);
 
 /// A face or an edge that a mate can take: a flat or a round face by its logical name, a straight
@@ -70,11 +70,11 @@ struct MatePick {
 /// @p withEdges is false.
 std::vector<MatePick> matePicks(const topo::Solid& solid, bool withEdges = true);
 
-/// The area of @p face: of an exact one, of its own surface within its own edges, to a billionth;
-/// of any other, of its polygon. Nullopt where it cannot be measured.
+/// The area of @p face, of its own surface within its own edges, to a billionth. Nullopt where it
+/// cannot be measured.
 std::optional<double> areaOf(const topo::Face& face);
 
-/// The length of @p edge: of an exact one, along its curve.
+/// The length of @p edge, along its curve.
 double lengthOf(const topo::Edge& edge);
 
 /// The point half-way along @p edge, by the parameter of its curve.
@@ -84,8 +84,7 @@ math::Vec3 middleOf(const topo::Edge& edge);
 double distanceTo(const topo::Edge& edge, const math::Vec3& point);
 
 /// The way @p face faces, out of its solid, where it comes nearest to @p point: a unit vector.
-/// Zero where it has none there, as at an apex. One with no exact surface faces one way all over:
-/// as its outline runs, times @p outward (outwardSign of its solid).
-math::Vec3 facingAt(const topo::Face& face, const math::Vec3& point, double outward);
+/// Zero where it has none there, as at an apex.
+math::Vec3 facingAt(const topo::Face& face, const math::Vec3& point);
 
 }  // namespace hz::model

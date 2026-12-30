@@ -24,7 +24,6 @@
 #include "ExactSweptRandom.h"
 #include "FuzzSolids.h"
 #include "exactboolean/Work.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactLoft.h"

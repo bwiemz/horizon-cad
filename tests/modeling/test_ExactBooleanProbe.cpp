@@ -32,10 +32,9 @@
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
-#include "horizon/modeling/PrimitiveFactory.h"
-#include "horizon/modeling/Revolve.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/HalfEdge.h"
 #include "horizon/topology/Solid.h"
@@ -257,7 +256,7 @@ TEST(ExactBooleanProbe, SplineFacesKnowTheirInside) {
         const Vec3 along = Vec3(0.6, 0.0, 0.8);
         Shape leaning;
         leaning.name = "leaning disc";
-        leaning.solid = hz::model::Extrude::exact(disc, hz::draft::SketchPlane(), along, 10.0, "x");
+        leaning.solid = hz::model::exact::extrude(disc, hz::draft::SketchPlane(), along, 10.0, "x");
         leaning.distance = [along](const Vec3& p) {
             const double t = p.z / along.z;
             const double rho = std::hypot(p.x - t * along.x, p.y) - 3.0;
@@ -331,7 +330,7 @@ TEST(ExactBooleanProbe, ACavityIsOutside) {
     const hz::draft::SketchPlane plane;
     Shape ring;
     ring.name = "ring with a channel inside it";
-    ring.solid = hz::model::Revolve::exact(profile, plane, Vec3(0, 0, 0), Vec3(0, 1, 0), 2.0 * kPi,
+    ring.solid = hz::model::exact::revolve(profile, plane, Vec3(0, 0, 0), Vec3(0, 1, 0), 2.0 * kPi,
                                            "r", &why);
     ASSERT_NE(ring.solid, nullptr) << why;
     ring.distance = [](const Vec3& p) {
@@ -454,10 +453,11 @@ TEST(ExactBooleanProbe, WhatCannotBeCutIsSaid) {
     const auto problem = [](const topo::Solid& solid) {
         return exact::prepare(solid, ModelTolerance::forExtent(10.0)).problem;
     };
-    EXPECT_NE(problem(*hz::model::PrimitiveFactory::makeBox(1, 2, 3)).find("no exact surface"),
-              std::string::npos);
-
     auto box = exact::makeBox(geo::Frame{}, 1, 2, 3);
+    box->faces()[2].exactSurface = nullptr;
+    EXPECT_NE(problem(*box).find("no exact surface"), std::string::npos);
+
+    box = exact::makeBox(geo::Frame{}, 1, 2, 3);
     box->faces()[2].outerLoop->halfEdge->pcurve = nullptr;
     EXPECT_NE(problem(*box), "");
     box = exact::makeBox(geo::Frame{}, 1, 2, 3);

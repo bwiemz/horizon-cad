@@ -2320,7 +2320,7 @@ std::string nameSince35(const Document& doc, StoredReference::Kind kind, const s
 
 double idealVolume(const Document& doc) {
     if (doc.solid() == nullptr) return 0.0;
-    return hz::model::MassPropertiesCalculator::computeIdeal(*doc.solid()).properties.volume;
+    return hz::model::MassPropertiesCalculator::compute(*doc.solid()).volume;
 }
 
 }  // namespace

@@ -651,7 +651,7 @@ TEST(ExactDisplay, MassPropertiesOfAPrimitiveIsExact) {
 }
 
 // Task 10: an exact part is measured on a worker as it is asked to be (Always; Auto with
-// kWorkerIdealFaces or more curved faces): the box opens at once, not blocking, and the exact
+// kWorkerMassFaces or more curved faces): the box opens at once, not blocking, and the exact
 // measure comes into it through the task.
 TEST(ExactDisplay, ExactMassRunsOnAWorkerWhenAsked) {
     MainWindow w;
@@ -699,7 +699,7 @@ TEST(ExactDisplay, MassPropertiesSaysWhereAThinPartsEstimateStops) {
     settle(w);
     ASSERT_NE(w.activeDocument()->solid(), nullptr) << w.activeDocument()->partNote();
     const auto measured =
-        hz::model::MassPropertiesCalculator::computeIdeal(*w.activeDocument()->solid());
+        hz::model::MassPropertiesCalculator::compute(*w.activeDocument()->solid());
     ASSERT_FALSE(measured.note.empty()) << "its estimate stops short: " << measured.estimatedError;
 
     DialogResponder answer(QMessageBox::Ok, QStringLiteral("Mass Properties"));

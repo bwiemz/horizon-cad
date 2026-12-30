@@ -110,8 +110,7 @@ struct Drawing {
 };
 
 /// What a drawing is of: one solid, or several that may hide one another, as an
-/// assembly's parts do. Each is drawn from its exact faces; one that has none
-/// (it was made in facets) from its facets as flat ones (exact::flatFaced).
+/// assembly's parts do. Each is drawn from its exact faces.
 ///
 /// It keeps the views DrawingGenerator makes of it, and gives them again: a sheet's lines are the
 /// same at every scale, and after a dimension is added. The solids are to stay as they are, and to
@@ -123,18 +122,13 @@ public:
     // NOLINTNEXTLINE(google-explicit-constructor)
     DrawnBodies(std::vector<const topo::Solid*> solids);
 
-    /// Each solid's exact form, in the order given.
     const std::vector<const topo::Solid*>& solids() const { return m_solids; }
-    /// Which of them could not be had, and why; empty when all could.
-    const std::string& problem() const { return m_problem; }
 
 private:
     friend class DrawingGenerator;
     struct Kept;
 
     std::vector<const topo::Solid*> m_solids;
-    std::vector<std::shared_ptr<const topo::Solid>> m_made;
-    std::string m_problem;
     std::shared_ptr<Kept> m_kept;  ///< the views made; a copy shares them
 };
 

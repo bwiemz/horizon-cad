@@ -19,16 +19,12 @@
 #include "horizon/math/IdCounter.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ChordResolution.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactLoft.h"
-#include "horizon/modeling/Extrude.h"
-#include "horizon/modeling/FacetResolution.h"
-#include "horizon/modeling/FilletOp.h"
-#include "horizon/modeling/PrimitiveFactory.h"
+#include "horizon/modeling/Naming.h"
 #include "horizon/modeling/ReferenceGeometry.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/modeling/SheetMetal.h"
-#include "horizon/modeling/Sweep.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -54,7 +50,7 @@ enum class PartNoteKind {
 /// and time in every later operation, so past these a value is clamped rather
 /// than trusted. (A count of 1e9 from a file would otherwise try to allocate
 /// it on open.)
-inline constexpr int kMaxFacetSegments = 4096;  ///< steps per full turn; see segmentsForTolerance
+inline constexpr int kMaxFacetSegments = 4096;  ///< steps per full turn; see model::ChordResolution
 inline constexpr int kMaxArcSegments = 1024;    ///< chords across one fillet arc
 inline constexpr int kMaxPatternCount = 10000;  ///< instances in one pattern
 
@@ -445,7 +441,7 @@ public:
     std::string name() const override;
     std::string featureID() const override;
     /// Its plane and distance found from its extent, and its profile extruded over that
-    /// (model::Extrude::exact).
+    /// (model::exact::extrude).
     std::unique_ptr<topo::Solid> body(const BuildContext& context,
                                       std::string* reason = nullptr) const override;
     std::map<std::string, double> parameters() const override;
@@ -480,7 +476,7 @@ private:
     double m_distance;
     Extent m_extent = Extent::Blind;
     std::string m_upToFace;
-    int m_segments = model::Extrude::kDefaultSegments;
+    int m_segments = model::ChordResolution::kUsual;
     double m_chordTolerance = 0.0;
     std::string m_featureID;
 
@@ -495,7 +491,7 @@ public:
 
     std::string name() const override;
     std::string featureID() const override;
-    /// Its axis placed with its sketch, and its profile turned round it (model::Revolve::exact).
+    /// Its axis placed with its sketch, and its profile turned round it (model::exact::revolve).
     std::unique_ptr<topo::Solid> body(const BuildContext& context,
                                       std::string* reason = nullptr) const override;
     std::map<std::string, double> parameters() const override;
@@ -527,7 +523,7 @@ private:
     math::Vec3 m_axisPoint;
     math::Vec3 m_axisDir;
     double m_angle;
-    int m_segments = model::Revolve::kDefaultSegments;
+    int m_segments = model::ChordResolution::kUsual;
     double m_chordTolerance = 0.0;
     std::string m_featureID;
 
@@ -622,7 +618,7 @@ public:
 private:
     std::shared_ptr<Sketch> m_profile;
     std::shared_ptr<Sketch> m_path;
-    int m_segments = model::Sweep::kDefaultArcSegments;
+    int m_segments = model::ChordResolution::kUsual;
     double m_chordTolerance = 0.0;
     std::vector<FormerLeg> m_formerLegs;
     std::string m_featureID;
@@ -726,7 +722,7 @@ public:
 private:
     std::vector<topo::TopologyID> m_edgeIds;
     double m_radius;
-    int m_arcSegments = model::FilletOp::kDefaultArcSegments;
+    int m_arcSegments = model::ChordResolution::kUsual / 4;
     double m_chordTolerance = 0.0;
     std::string m_featureID;
 
@@ -933,7 +929,7 @@ private:
 /// face where each build finds it.
 ///
 /// Built as a half-section revolved about the hole's axis, so its walls are
-/// true cylinders and cones (STEP writes them as designed, a drawing draws
+/// true cylinders and cones (STEP writes them as such, a drawing draws
 /// their centre lines). It is a body cut from the part: the tree subtracts
 /// it, and a pattern or a mirror of it repeats it.
 class HoleFeature : public Feature {
@@ -1033,7 +1029,7 @@ private:
 ///   - `<featureID>/start:<S>` and `<featureID>/end:<S>`: the ends across the
 ///     thickness, at the first segment's start and the last one's end;
 ///   - `<featureID>/cap_bottom` and `<featureID>/cap_top`: the faces at the
-///     sketch and a width along its normal, as master named them.
+///     sketch and a width along its normal.
 /// Edges are named after the faces they part (model::nameEdgesLogically).
 ///
 /// The names follow the way the lines run: the same lines run the other way
@@ -1050,7 +1046,7 @@ public:
     std::string featureID() const override;
     void restoreFeatureID(const std::string& id) override;
     /// The strip's profile (model::SheetMetalSolid::profile), each bend an inside and an outside
-    /// arc, laid on the sketch and extruded (model::Extrude::exact), so each bend is two cylinders.
+    /// arc, laid on the sketch and extruded (model::exact::extrude), so each bend is two cylinders.
     std::unique_ptr<topo::Solid> body(const BuildContext& context,
                                       std::string* reason = nullptr) const override;
     /// segmentsPerBend() for a bend of a right angle.
@@ -1148,7 +1144,7 @@ private:
     double m_p0 = 1.0;
     double m_p1 = 1.0;
     double m_p2 = 1.0;
-    int m_segments = model::PrimitiveFactory::kDefaultSegments;
+    int m_segments = model::ChordResolution::kUsual;
     double m_chordTolerance = 0.0;
     std::string m_featureID;
 

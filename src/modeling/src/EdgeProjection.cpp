@@ -402,8 +402,8 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const std::vector<const topo::So
     for (const topo::Solid* solid : solids) {
         for (const topo::Edge& e : solid->edges()) {
             const topo::HalfEdge* he = e.halfEdge;
-            if (!e.alive || !e.topoId.isValid() || he == nullptr || he->origin == nullptr ||
-                he->next == nullptr || he->next->origin == nullptr) {
+            if (!e.alive || !e.topoId.isValid() || !e.exactCurve || he == nullptr ||
+                he->origin == nullptr || he->next == nullptr || he->next->origin == nullptr) {
                 continue;
             }
             const std::string logical = logicalEdge(e.topoId.tag());
@@ -421,9 +421,7 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const std::vector<const topo::So
     const auto isChord = [](const topo::Edge* e) {
         return e->analyticCurve != nullptr && e->exactCurve->kind() == geo::CurveKind::Line;
     };
-    if (std::all_of(found.begin(), found.end(),
-                    [](const topo::Edge* e) { return e->exactCurve != nullptr; }) &&
-        !std::all_of(found.begin(), found.end(), isChord)) {
+    if (!std::all_of(found.begin(), found.end(), isChord)) {
         std::vector<Arc> arcs;
         arcs.reserve(found.size());
         for (const topo::Edge* e : found) {
@@ -435,7 +433,7 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const std::vector<const topo::So
 
     // The chords, by their two ends.
     std::vector<std::pair<Vec3, Vec3>> chords;
-    bool round = false;  // an ideal curve under the chords: a circle's
+    bool round = false;  // chords that stand for a curve: a circle's
     double size = 0.0;
     for (const topo::Edge* e : found) {
         chords.emplace_back(e->halfEdge->origin->point, e->halfEdge->next->origin->point);

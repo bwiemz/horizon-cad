@@ -24,7 +24,7 @@
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/HoleCallout.h"

@@ -3082,10 +3082,10 @@ Los detalles están en el registro:
     </message>
     <message numerus="yes">
         <location line="+8"/>
-        <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
+        <source>%n face(s) or edge(s) were not written as they are.</source>
         <translation type="unfinished">
-            <numerusform>%n cara curva se escribió como sus facetas, no sobre su superficie.</numerusform>
-            <numerusform>%n caras curvas se escribieron como sus facetas, no sobre sus superficies.</numerusform>
+            <numerusform>%n cara o arista no se escribió tal como es.</numerusform>
+            <numerusform>%n caras o aristas no se escribieron tal como son.</numerusform>
         </translation>
     </message>
     <message>
@@ -3105,11 +3105,6 @@ Los detalles están en el registro:
             <numerusform>No se escribió %n componente.</numerusform>
             <numerusform>No se escribieron %n componentes.</numerusform>
         </translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
-        <translation type="unfinished">La pieza es exacta tal como está modelada; otros sistemas verán esas caras como facetas planas.</translation>
     </message>
     <message>
         <location line="+8"/>

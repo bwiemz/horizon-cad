@@ -21,7 +21,7 @@
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/math/Constants.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
@@ -681,9 +681,8 @@ namespace {
 /// The whole name of @p doc's face facing @p way.
 std::string faceFacing(Document& doc, const Vec3& way) {
     EXPECT_TRUE(doc.rebuildModel()) << doc.lastBuildMessage();
-    const double outward = hz::model::outwardSign(*doc.solid());
     for (const auto& face : doc.solid()->faces()) {
-        const auto plane = hz::model::planeOf(face, outward);
+        const auto plane = hz::model::planeOf(face);
         if (plane && plane->normal.dot(way) > 0.99) {
             return hz::model::wholeFaceName(face.topoId.tag());
         }

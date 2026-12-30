@@ -43,9 +43,8 @@ constexpr double kPi = 3.14159265358979323846;
 /// The whole name of @p solid's flat face facing @p way through @p point.
 std::optional<std::string> faceAt(const hz::topo::Solid& solid, const Vec3& way,
                                   const Vec3& point) {
-    const double outward = hz::model::outwardSign(solid);
     for (const auto& face : solid.faces()) {
-        const auto plane = hz::model::planeOf(face, outward);
+        const auto plane = hz::model::planeOf(face);
         if (plane && plane->normal.dot(way) > 0.999 &&
             std::abs((point - plane->origin).dot(plane->normal)) < 1e-6) {
             return hz::model::wholeFaceName(face.topoId.tag());

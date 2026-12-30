@@ -8,23 +8,25 @@
 #include <string>
 #include <vector>
 
+#include "../InFacets.h"
+#include "../Solids.h"
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
+#include "horizon/geometry/curves/Curve3.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
+#include "horizon/geometry/surfaces/Surface.h"
 #include "horizon/modeling/AssemblySolver.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
-#include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 using namespace hz::model;
@@ -37,7 +39,7 @@ using hz::topo::TopologyID;
 // ---------------------------------------------------------------------------
 
 TEST(MateGeometryTest, FindFaceByExactId) {
-    auto box = PrimitiveFactory::makeBox(10, 20, 30);
+    auto box = hz::test::makeBox(10, 20, 30);
     ASSERT_NE(box, nullptr);
 
     const auto* top = MateGeometry::findFace(*box, TopologyID::make("box", "top"));
@@ -53,7 +55,7 @@ TEST(MateGeometryTest, FindFaceByExactId) {
 // ---------------------------------------------------------------------------
 
 TEST(MateGeometryTest, PlanarFrameFromBoxFace) {
-    auto box = PrimitiveFactory::makeBox(10, 20, 30);
+    auto box = hz::test::makeBox(10, 20, 30);
     ASSERT_NE(box, nullptr);
 
     const auto* top = MateGeometry::findFace(*box, TopologyID::make("box", "top"));
@@ -73,11 +75,10 @@ TEST(MateGeometryTest, PlanarFrameFromBoxFace) {
 // ---------------------------------------------------------------------------
 
 TEST(MateGeometryTest, CylindricalFrameFromCylinderFace) {
-    auto cyl = PrimitiveFactory::makeCylinder(5.0, 12.0);
+    auto cyl = hz::test::makeCylinder(5.0, 12.0);
     ASSERT_NE(cyl, nullptr);
 
-    // The lateral surface is built as four quarter-cylinder patches.
-    const auto* lateral = MateGeometry::findFace(*cyl, TopologyID::make("cylinder", "side0"));
+    const auto* lateral = MateGeometry::findFace(*cyl, TopologyID::make("cylinder", "side"));
     ASSERT_NE(lateral, nullptr);
 
     auto frame = MateGeometry::frameForFace(*lateral);
@@ -115,10 +116,12 @@ TEST(MateGeometryTest, TransformedFrame) {
 
 namespace {
 
-/// The frame of the first face of @p solid with an ideal surface.
+/// The frame of the first face of @p solid that is not flat.
 std::optional<MateFrame> curvedFrame(const hz::topo::Solid& solid) {
     for (const auto& face : solid.faces()) {
-        if (face.analyticSurface) return MateGeometry::frameForFace(face);
+        if (face.exactSurface->kind() != hz::geo::SurfaceKind::Plane) {
+            return MateGeometry::frameForFace(face);
+        }
     }
     return std::nullopt;
 }
@@ -126,7 +129,7 @@ std::optional<MateFrame> curvedFrame(const hz::topo::Solid& solid) {
 }  // namespace
 
 TEST(MateGeometryTest, ASphereIsItsCentreAndRadius) {
-    const auto ball = PrimitiveFactory::makeSphere(4.0);
+    const auto ball = hz::test::makeSphere(4.0);
     ASSERT_NE(ball, nullptr);
     const auto frame = curvedFrame(*ball);
     if (!frame) FAIL() << "no frame";
@@ -138,7 +141,7 @@ TEST(MateGeometryTest, ASphereIsItsCentreAndRadius) {
 TEST(MateGeometryTest, AConeIsItsApexAxisAndHalfAngle) {
     // 4 at the bottom, 2 at the top, 6 high: its apex 12 up, where it would
     // come to a point.
-    const auto cone = PrimitiveFactory::makeCone(4.0, 2.0, 6.0);
+    const auto cone = hz::test::makeCone(4.0, 2.0, 6.0);
     ASSERT_NE(cone, nullptr);
     const auto frame = curvedFrame(*cone);
     if (!frame) FAIL() << "no frame";
@@ -162,10 +165,10 @@ TEST(MateGeometryTest, ANarrowPieceOfAConeIsItsCone) {
             hz::model::exact::makeBlock(Vec3(-30, -wide / 2, -5), Vec3(30, wide / 2, 55));
         const auto bar = hz::model::exact::combine(*cone, *slab, hz::model::BooleanType::Intersect);
         ASSERT_EQ(bar.bodies.size(), 1u) << bar.reason;
-        const auto facets = hz::model::facetExact(*bar.bodies.front(), hz::model::FacetPlan{});
-        ASSERT_NE(facets.solid, nullptr) << facets.error;
+        const auto facets = hz::test::inFacets(*bar.bodies.front());
+        ASSERT_NE(facets, nullptr);
         int round = 0;
-        for (const auto& face : facets.solid->faces()) {
+        for (const auto& face : facets->faces()) {
             if (face.analyticSurface == nullptr) continue;
             const auto frame = MateGeometry::frameForFace(face);
             if (!frame) FAIL() << face.topoId.tag();
@@ -181,7 +184,7 @@ TEST(MateGeometryTest, ANarrowPieceOfAConeIsItsCone) {
 }
 
 TEST(MateGeometryTest, AStraightEdgeIsALineAndARoundOneACircle) {
-    const auto box = PrimitiveFactory::makeBox(10, 20, 30);
+    const auto box = hz::test::makeBox(10, 20, 30);
     std::string upright;
     for (const auto& e : box->edges()) {
         const auto* he = e.halfEdge;
@@ -200,17 +203,16 @@ TEST(MateGeometryTest, AStraightEdgeIsALineAndARoundOneACircle) {
     EXPECT_NEAR(line->origin.x, 10.0, 1e-12);
     EXPECT_NEAR(line->origin.y, 20.0, 1e-12);
 
-    // A disc's rim, named as features name it: one curve in chords.
+    // A disc's rim, named as features name it.
     std::vector<std::shared_ptr<hz::draft::DraftEntity>> profile{
         std::make_shared<hz::draft::DraftCircle>(hz::math::Vec2(1, 2), 5.0)};
-    const auto disc =
-        Extrude::execute(profile, hz::draft::SketchPlane(), Vec3::UnitZ, 12.0, "extrude_7",
-                         Extrude::kDefaultSegments, 0.0, nullptr, NamingScheme::Stable);
+    const auto disc = hz::model::exact::extrude(profile, hz::draft::SketchPlane(), Vec3::UnitZ,
+                                                12.0, "extrude_7");
     ASSERT_NE(disc, nullptr);
     std::string rim;
     for (const auto& e : disc->edges()) {
         const auto* he = e.halfEdge;
-        if (e.analyticCurve && he != nullptr && he->origin != nullptr &&
+        if (e.exactCurve->kind() == hz::geo::CurveKind::Circle && he->origin != nullptr &&
             std::abs(he->origin->point.z - 12.0) < 1e-9) {
             rim = wholeEdgeName(e.topoId.tag());
         }
@@ -258,8 +260,8 @@ MateFrame faceFrame(const hz::topo::Solid& solid, const std::string& tag) {
 // box's bottom, back and left faces, an extrusion's bottom cap and the sides
 // of a profile drawn clockwise faced into it.
 TEST(MateGeometryTest, AFlatFaceFacesOutOfItsPart) {
-    expectEveryFlatFaceFacesOut(*PrimitiveFactory::makeBox(10, 10, 10), Vec3(5, 5, 5));
-    expectEveryFlatFaceFacesOut(*PrimitiveFactory::makeCylinder(3, 10), Vec3(0, 0, 5));
+    expectEveryFlatFaceFacesOut(*hz::test::makeBox(10, 10, 10), Vec3(5, 5, 5));
+    expectEveryFlatFaceFacesOut(*hz::test::makeCylinder(3, 10), Vec3(0, 0, 5));
 
     std::vector<std::shared_ptr<hz::draft::DraftEntity>> clockwise;
     const std::vector<hz::math::Vec2> corners{{0, 0}, {0, 4}, {6, 4}, {6, 0}};
@@ -268,7 +270,7 @@ TEST(MateGeometryTest, AFlatFaceFacesOutOfItsPart) {
             std::make_shared<hz::draft::DraftLine>(corners[i], corners[(i + 1) % corners.size()]));
     }
     const auto prism =
-        Extrude::execute(clockwise, hz::draft::SketchPlane(), Vec3::UnitZ, 2.0, "prism");
+        hz::model::exact::extrude(clockwise, hz::draft::SketchPlane(), Vec3::UnitZ, 2.0, "prism");
     ASSERT_NE(prism, nullptr);
     expectEveryFlatFaceFacesOut(*prism, Vec3(3, 2, 1));
 
@@ -276,7 +278,7 @@ TEST(MateGeometryTest, AFlatFaceFacesOutOfItsPart) {
     // about the origin rounded the wrong way.
     const Mat4 far =
         Mat4::translation(Vec3(3e6, 7e6, 1e6)) * Mat4::rotationX(0.3) * Mat4::rotationZ(0.7);
-    const auto moved = Pattern::transformed(*PrimitiveFactory::makeBox(1, 1, 1), far);
+    const auto moved = Pattern::transformed(*hz::test::makeBox(1, 1, 1), far);
     expectEveryFlatFaceFacesOut(*moved, far.transformPoint(Vec3(0.5, 0.5, 0.5)));
 }
 
@@ -284,8 +286,8 @@ TEST(MateGeometryTest, AFlatFaceFacesOutOfItsPart) {
 // them: a cylinder tangent to a box's left face went inside the box, and a
 // distance from it was measured into the box.
 TEST(MateGeometryTest, MatesOnFlatFacesKeepThePartsOutsideEachOther) {
-    const auto box = PrimitiveFactory::makeBox(10, 10, 10);
-    const auto cylinder = PrimitiveFactory::makeCylinder(3, 10);
+    const auto box = hz::test::makeBox(10, 10, 10);
+    const auto cylinder = hz::test::makeCylinder(3, 10);
     SolverComponent base;
     base.id = 1;
     base.grounded = true;
@@ -298,7 +300,7 @@ TEST(MateGeometryTest, MatesOnFlatFacesKeepThePartsOutsideEachOther) {
     tangent.componentA = 1;
     tangent.componentB = 2;
     tangent.frameA = faceFrame(*box, "box/left");
-    tangent.frameB = faceFrame(*cylinder, "cylinder/side0");
+    tangent.frameB = faceFrame(*cylinder, "cylinder/side");
     other.transform = Mat4::translation(Vec3(-20, 5, 0));
     auto result = solver.solve({base, other}, {tangent});
     ASSERT_EQ(result.status, AssemblySolveStatus::Success) << result.message;

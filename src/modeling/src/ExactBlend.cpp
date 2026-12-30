@@ -26,9 +26,9 @@
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/FlatFaces.h"
 #include "horizon/topology/ExactTolerance.h"
-#include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/HalfEdge.h"
 
 namespace hz::model::exact {

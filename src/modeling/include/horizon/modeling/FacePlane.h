@@ -16,20 +16,10 @@ struct FacePlane {
     math::Vec3 normal;
 };
 
-/// +1 when @p solid's face loops wind counterclockwise seen from outside,
-/// -1 when they wind the other way: its volume by the divergence theorem,
-/// over each loop fanned from its first vertex, has that sign. A solid's
-/// loops all wind one way, but which way depends on how it was built.
-double outwardSign(const topo::Solid& solid);
-
-/// @p face's plane, facing out of a solid whose outwardSign() is
-/// @p outward: through the middle of its outline, normal by Newell's
-/// method. Nullopt when it is not flat (its corners out of one plane, or a
-/// curved surface under them: a facet of a cylinder's side is flat, but its
-/// ideal is not), or has fewer than three corners. An exact face
-/// (topo::Face::exactSurface) is on its surface's own plane, and faces out by
-/// itself, whatever @p outward is.
-std::optional<FacePlane> planeOf(const topo::Face& face, double outward);
+/// @p face's plane, that of its exact surface, through the middle of its outline and facing out of
+/// its solid. Nullopt when it is not flat, or stands for a round face it is a flat piece of
+/// (topo::Face::analyticSurface).
+std::optional<FacePlane> planeOf(const topo::Face& face);
 
 /// A face's name as what refers to it keeps it: without the `/piece:<n>` a
 /// Boolean gives each piece of a face it splits (or an edge it keeps: see

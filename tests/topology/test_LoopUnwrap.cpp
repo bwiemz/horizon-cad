@@ -355,4 +355,36 @@ TEST(LoopUnwrap, CoursesThatMeetAtAPlaceJoin) {
     EXPECT_TRUE(topo::joins(ball, {1.0, pole}, {2.5, pole}, 1e-6));
 }
 
+// A loop is walked however long it is, and one that never comes back to its start is told, wherever
+// it goes round instead.
+TEST(LoopUnwrap, ALoopIsWalkedToItsEnd) {
+    topo::Face face;
+    topo::Face other;
+    topo::Wire wire;
+    std::vector<const topo::HalfEdge*> ring;
+    for (const std::size_t count : {1U, 2U, 3U, 7U, 100'000U}) {
+        std::vector<topo::HalfEdge> loop(count);
+        for (std::size_t k = 0; k < count; ++k) {
+            loop[k].face = &face;
+            loop[k].next = &loop[(k + 1) % count];
+        }
+        wire.halfEdge = &loop.front();
+        ASSERT_TRUE(topo::loopHalfEdges(face, wire, ring)) << count;
+        ASSERT_EQ(ring.size(), count);
+        for (std::size_t k = 0; k < count; ++k) ASSERT_EQ(ring[k], &loop[k]);
+
+        for (const std::size_t back : {std::size_t{1}, count / 2, count - 1}) {
+            if (back == 0 || back >= count) continue;
+            loop.back().next = &loop[back];
+            EXPECT_FALSE(topo::loopHalfEdges(face, wire, ring)) << count << ", back to " << back;
+            EXPECT_LE(ring.size(), 4 * count);
+        }
+        loop.back().next = nullptr;
+        EXPECT_FALSE(topo::loopHalfEdges(face, wire, ring));
+        loop.back().next = &loop.front();
+        loop[count / 2].face = &other;
+        EXPECT_FALSE(topo::loopHalfEdges(face, wire, ring)) << "it leaves the face";
+    }
+}
+
 }  // namespace

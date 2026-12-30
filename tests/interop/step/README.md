@@ -183,8 +183,8 @@ whose exact volume cannot be integrated is a failure too. One solid is listed:
    the solid and the why from the `solids` of `summary.json`. If it is not read
    at all for another reason, set `not_read` to part of the error, and
    `why_not_read`. Set `expect.skipped`, `expect.approximated` and
-   `expect.export_faceted` (the curved faces its export keeps in facets, the
-   `exportFaceted` of `summary.json`) to what it reports now.
+   `expect.export_otherwise` (the faces and edges its export does not write as
+   their kind, the `exportOtherwise` of `summary.json`) to what it reports now.
 
 ## Provenance and licences
 

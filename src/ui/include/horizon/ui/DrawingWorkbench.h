@@ -244,8 +244,6 @@ private:
         std::vector<std::pair<std::string, int>> balloons;
         std::vector<std::string> files;  ///< every file it was read from
         std::vector<uint64_t> missing;   ///< components with no part to draw
-        /// An assembly's parts that have no form to draw: which, and why.
-        std::vector<std::string> undrawn;
         /// A part's hole features, for its holes' callouts; none for an
         /// assembly.
         std::vector<io::HoleNote> holes;

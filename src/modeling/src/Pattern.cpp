@@ -4,7 +4,6 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
-#include <map>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -31,10 +30,9 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Quaternion.h"
 #include "horizon/math/RTree.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
-#include "horizon/modeling/ExactPredicates.h"
 #include "horizon/modeling/Faceting.h"
+#include "horizon/modeling/FlatFaces.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/LoopUnwrap.h"
@@ -90,12 +88,6 @@ double similarityScale(const Mat4& xform) {
         }
     }
     return std::sqrt(s2);
-}
-
-TopologyID instanceId(const TopologyID& original, int instanceIndex) {
-    if (instanceIndex == 0) return original;  // seed keeps identity
-    if (!original.isValid()) return original;
-    return original.child("pattern", instanceIndex);
 }
 
 /// Which way a solid's loops are wound, all of them: +1 when they face out of
@@ -181,10 +173,7 @@ std::pair<double, double> spanOf(double lo, double hi, double period, geo::Inter
 class NonSimilarCarry {
 public:
     NonSimilarCarry(const Solid& src, const Mat4& xform)
-        : xform_(xform),
-          srcTolerance_(topo::exactTolerance(src)),
-          loopLimit_(2 * src.edges().size() + 1),
-          stretch_(largestStretch(xform)) {
+        : xform_(xform), srcTolerance_(topo::exactTolerance(src)), stretch_(largestStretch(xform)) {
         const double det = xform.determinant3();
         if (!(std::abs(det) > 1e-12 * stretch_ * stretch_ * stretch_) || !std::isfinite(det)) {
             fail("the matrix flattens the solid (its determinant is " + threeFigures(det) + ")");
@@ -359,7 +348,7 @@ private:
         std::vector<const HalfEdge*> ring;
         const std::size_t perEdge = topo::kLoopSamples - 1;
         for (const Wire* w : loops) {
-            if (w == nullptr || !topo::loopHalfEdges(f, *w, loopLimit_, ring)) {
+            if (w == nullptr || !topo::loopHalfEdges(f, *w, ring)) {
                 fail("a loop of a face does not close");
                 return std::nullopt;
             }
@@ -436,7 +425,6 @@ private:
 
     const Mat4& xform_;
     math::ModelTolerance srcTolerance_;
-    std::size_t loopLimit_;  ///< the most half-edges a loop of the source can have
     double stretch_;
     std::string problem_;
     std::unordered_set<const Face*> converted_;                    ///< source faces made NURBS
@@ -451,21 +439,18 @@ private:
 // reversed as it is copied, and each surface with it, so the copy faces out
 // as the original does.
 //
-// With @p outward, the copy is wound facing out, whichever way src is: for a
-// solid gathered from several (collect, append, a pattern's bodies). Every
-// computation that reads a solid's loops (mass properties, the Booleans,
-// which shells are cavities) takes one sign for all of them, so a part of an
-// inward-wound box and an outward-wound cylinder measured the box less the
-// cylinder, and took the cylinder for a cavity in it. A solid with exact faces
-// faces out as they say (Face::reversed), and is copied as it is: its corners,
-// joined by straight lines, need not wind as its faces do (a C-shaped clip's
-// enclose a negative volume), and turned round for them it was inside out.
+// With @p outward, the copy of a solid with no exact faces is wound facing out, whichever way src
+// is: for a solid gathered from several (collect, append). What reads such a solid's loops (which
+// shells are cavities) takes one sign for all of them. A solid with exact faces faces out as they
+// say (Face::reversed), and is copied as it is: its corners, joined by straight lines, need not
+// wind as its faces do (a C-shaped clip's enclose a negative volume), and turned round for them it
+// was inside out.
 //
 // Exact geometry rides along through a similarity, moved as it is (Ruling 9). Through any other
 // matrix it rides along only where @p nonSimilarProblem is given (transformed()): as the NURBS
 // it is, by NonSimilarCarry, which says there why it cannot; otherwise the copy's exact fields
 // are left empty.
-void cloneInto(Solid& dst, const Solid& src, const Mat4& xform, int instanceIndex,
+void cloneInto(Solid& dst, const Solid& src, const Mat4& xform,
                const std::vector<const Shell*>* only = nullptr, bool outward = false,
                std::string* nonSimilarProblem = nullptr) {
     const bool mirrors = xform.determinant3() < 0.0;
@@ -515,20 +500,19 @@ void cloneInto(Solid& dst, const Solid& src, const Mat4& xform, int instanceInde
         const auto it = map.find(key);
         return it == map.end() ? Target{nullptr} : it->second;
     };
-    // An ideal shared by many facets or chords (one cylinder, one circle) is
-    // moved once, and stays shared: that sharing is what says they are one
-    // face or one curve (drawings, STEP export as designed). Moved one by
-    // one, each facet had a cylinder of its own.
-    std::unordered_map<const void*, std::shared_ptr<geo::NurbsSurface>> idealSurfaces;
-    std::unordered_map<const void*, std::shared_ptr<geo::NurbsCurve>> idealCurves;
-    const auto idealSurface = [&](const std::shared_ptr<geo::NurbsSurface>& ideal) {
-        auto& moved = idealSurfaces[ideal.get()];
-        if (!moved) moved = moveSurface(*ideal);
+    // What many flat faces or chords of an import stand for (one cylinder, one circle) is moved
+    // once, and stays shared: that sharing is what says they are one face or one curve. Moved one
+    // by one, each facet had a cylinder of its own.
+    std::unordered_map<const void*, std::shared_ptr<geo::NurbsSurface>> stoodForSurfaces;
+    std::unordered_map<const void*, std::shared_ptr<geo::NurbsCurve>> stoodForCurves;
+    const auto movedStoodForSurface = [&](const std::shared_ptr<geo::NurbsSurface>& surface) {
+        auto& moved = stoodForSurfaces[surface.get()];
+        if (!moved) moved = moveSurface(*surface);
         return moved;
     };
-    const auto idealCurve = [&](const std::shared_ptr<geo::NurbsCurve>& ideal) {
-        auto& moved = idealCurves[ideal.get()];
-        if (!moved) moved = transformCurve(*ideal, xform);
+    const auto movedStoodForCurve = [&](const std::shared_ptr<geo::NurbsCurve>& curve) {
+        auto& moved = stoodForCurves[curve.get()];
+        if (!moved) moved = transformCurve(*curve, xform);
         return moved;
     };
 
@@ -572,7 +556,7 @@ void cloneInto(Solid& dst, const Solid& src, const Mat4& xform, int instanceInde
         if (!copies(usedVertices, &v)) continue;
         Vertex* nv = dst.allocVertex();
         nv->point = xform.transformPoint(v.point);
-        nv->topoId = instanceId(v.topoId, instanceIndex);
+        nv->topoId = v.topoId;
         if (carryExact) nv->tolerance = v.tolerance * toleranceScale;
         vmap[&v] = nv;
     }
@@ -581,9 +565,9 @@ void cloneInto(Solid& dst, const Solid& src, const Mat4& xform, int instanceInde
     for (const auto& e : src.edges()) {
         if (!copies(usedEdges, &e)) continue;
         Edge* ne = dst.allocEdge();
-        ne->topoId = instanceId(e.topoId, instanceIndex);
+        ne->topoId = e.topoId;
         if (e.curve) ne->curve = transformCurve(*e.curve, xform);
-        if (e.analyticCurve) ne->analyticCurve = idealCurve(e.analyticCurve);
+        if (e.analyticCurve) ne->analyticCurve = movedStoodForCurve(e.analyticCurve);
         if (carryExact && e.exactCurve) {
             if (similar) {
                 ne->exactCurve = movedCurve(e.exactCurve);
@@ -608,15 +592,14 @@ void cloneInto(Solid& dst, const Solid& src, const Mat4& xform, int instanceInde
     // Faces (with transformed surfaces).
     for (const Face* f : faces) {
         Face* nf = dst.allocFace();
-        nf->topoId = instanceId(f->topoId, instanceIndex);
+        nf->topoId = f->topoId;
         nf->alsoNamed.reserve(f->alsoNamed.size());
         for (const auto& name : f->alsoNamed) {
-            nf->alsoNamed.push_back(instanceId(name, instanceIndex));
+            nf->alsoNamed.push_back(name);
         }
         if (f->surface) nf->surface = moveSurface(*f->surface);
-        // Each instance of a faceted boss must still resolve to its own
-        // cylinder, so the ideal is carried and moved with the facets.
-        if (f->analyticSurface) nf->analyticSurface = idealSurface(f->analyticSurface);
+        // The flat faces that stand for a cylinder still do, moved with it.
+        if (f->analyticSurface) nf->analyticSurface = movedStoodForSurface(f->analyticSurface);
         if (carryExact && f->exactSurface) {
             if (similar) {
                 nf->exactSurface = movedSurface(f->exactSurface);
@@ -717,216 +700,12 @@ void cloneInto(Solid& dst, const Solid& src, const Mat4& xform, int instanceInde
     }
 }
 
-// Visit the vertices of every loop of a face.
-template <typename Visit>
-void forEachLoopVertex(const Face& face, Visit&& visit) {
-    const auto walk = [&visit](const Wire* wire) {
-        if (!wire || !wire->halfEdge) return;
-        const HalfEdge* start = wire->halfEdge;
-        const HalfEdge* he = start;
-        do {
-            if (!he->origin) return;
-            visit(he->origin->point);
-            he = he->next;
-        } while (he && he != start);
-    };
-    walk(face.outerLoop);
-    for (const Wire* inner : face.innerLoops) walk(inner);
-}
-
-BoundingBox boundsOf(const Solid& solid) {
-    BoundingBox box;
-    for (const auto& v : solid.vertices()) box.expand(v.point);
-    return box;
-}
-
-int findRoot(std::vector<int>& parent, int i) {
-    while (parent[static_cast<size_t>(i)] != i) {
-        parent[static_cast<size_t>(i)] =
-            parent[static_cast<size_t>(parent[static_cast<size_t>(i)])];
-        i = parent[static_cast<size_t>(i)];
-    }
-    return i;
-}
-
-std::unique_ptr<topo::Solid> buildPattern(const Solid& source, const std::vector<Mat4>& transforms,
-                                          const std::vector<int>& suppressed, NamingScheme naming,
-                                          bool together, std::string* reason) {
-    // Its joins share one budget: 10,000 copies that all overlap, each join
-    // well within its own limits, took hours.
-    const BooleanSeries series;
-    std::unordered_set<int> skip(suppressed.begin(), suppressed.end());
-    if (together) {
-        // A copy where another already is adds nothing to their union: a
-        // pattern of no spacing, of thousands of copies, joined thousands
-        // of times one body to the same body.
-        std::vector<size_t> kept;
-        for (size_t k = 0; k < transforms.size(); ++k) {
-            if (skip.count(static_cast<int>(k))) continue;
-            const bool again = std::any_of(kept.begin(), kept.end(), [&](size_t j) {
-                return Pattern::samePlace(transforms[j], transforms[k]);
-            });
-            if (again) {
-                skip.insert(static_cast<int>(k));
-            } else if (kept.size() < 64) {
-                kept.push_back(k);  // a repeat is found among the first few
-            }
-        }
-    }
-
-    // Stopped as the build is cancelled: copying 40 instances of a cylinder
-    // of 1,024 facets, and the tool of each round, took seconds in a debug
-    // build, between the Booleans that hear a cancel.
-    const auto stopped = [reason]() -> std::unique_ptr<Solid> {
-        if (reason) *reason = "cancelled";
-        return nullptr;
-    };
-
-    // Each instance as its own solid, so overlapping ones can be merged.
-    std::vector<std::unique_ptr<Solid>> instances;
-    std::vector<BoundingBox> bounds;
-    for (size_t k = 0; k < transforms.size(); ++k) {
-        if (skip.count(static_cast<int>(k))) continue;
-        if (BooleanCancellation::requested()) return stopped();
-        auto inst = std::make_unique<Solid>();
-        cloneInto(*inst, source, transforms[k], static_cast<int>(k));
-        bounds.push_back(boundsOf(*inst));
-        instances.push_back(std::move(inst));
-    }
-
-    // Group instances whose bounds touch or overlap.  Instances that meet
-    // must become one body: left as separate shells they would count shared
-    // material once per instance and present faces inside the part.
-    const size_t n = instances.size();
-    std::vector<int> parent(n);
-    for (size_t i = 0; i < n; ++i) parent[i] = static_cast<int>(i);
-    for (size_t i = 0; i < n; ++i) {
-        const Vec3 span = bounds[i].max() - bounds[i].min();
-        const double pad = 1e-9 * std::max(1.0, span.length());
-        BoundingBox grown(bounds[i].min() - Vec3(pad, pad, pad),
-                          bounds[i].max() + Vec3(pad, pad, pad));
-        for (size_t j = i + 1; j < n; ++j) {
-            if (grown.intersects(bounds[j])) {
-                parent[static_cast<size_t>(findRoot(parent, static_cast<int>(i)))] =
-                    findRoot(parent, static_cast<int>(j));
-            }
-        }
-    }
-
-    // Union each group in instance order.  A group the Boolean cannot merge
-    // is refused rather than returned as overlapping shells.
-    std::vector<std::unique_ptr<Solid>> bodies(n);
-    if (together) {
-        // In rounds: each takes every instance left whose box is clear of
-        // the others it takes, as one tool of separate skins, and joins them
-        // to the group at once. One instance at a time, each join remade all
-        // the group had grown to: a grid of 40 overlapping cylinders of
-        // 4,096 facets took 37 minutes. A grid whose copies overlap their
-        // neighbours takes four rounds; copies that all overlap take one
-        // each, as before.
-        std::vector<std::vector<size_t>> members(n);
-        for (size_t i = 0; i < n; ++i) {
-            members[static_cast<size_t>(findRoot(parent, static_cast<int>(i)))].push_back(i);
-        }
-        for (size_t root = 0; root < n; ++root) {
-            if (members[root].empty()) continue;
-            std::unique_ptr<Solid> group = std::move(instances[members[root].front()]);
-            std::vector<size_t> left(members[root].begin() + 1, members[root].end());
-            while (!left.empty()) {
-                if (BooleanCancellation::requested()) return stopped();
-                math::RTree<size_t> taken;
-                std::vector<size_t> round;
-                std::vector<size_t> later;
-                for (const size_t i : left) {
-                    const Vec3 span = bounds[i].max() - bounds[i].min();
-                    const double pad = 1e-9 * std::max(1.0, span.length());
-                    const BoundingBox grown(bounds[i].min() - Vec3(pad, pad, pad),
-                                            bounds[i].max() + Vec3(pad, pad, pad));
-                    if (taken.query(grown).empty()) {
-                        taken.insert(i, grown);
-                        round.push_back(i);
-                    } else {
-                        later.push_back(i);
-                    }
-                }
-                std::unique_ptr<Solid> tool;
-                if (round.size() == 1) {
-                    tool = std::move(instances[round.front()]);
-                } else {
-                    tool = std::make_unique<Solid>();
-                    for (const size_t i : round) {
-                        cloneInto(*tool, *instances[i], Mat4::identity(), 0, nullptr, true);
-                    }
-                }
-                auto merged = BooleanOp::execute(*group, *tool, BooleanType::Union, reason, naming);
-                if (!merged) return nullptr;
-                group = std::move(merged);
-                left = std::move(later);
-            }
-            bodies[root] = std::move(group);
-        }
-    } else {
-        for (size_t i = 0; i < n; ++i) {
-            const auto root = static_cast<size_t>(findRoot(parent, static_cast<int>(i)));
-            if (!bodies[root]) {
-                bodies[root] = std::move(instances[i]);
-                continue;
-            }
-            auto merged = BooleanOp::execute(*bodies[root], *instances[i], BooleanType::Union,
-                                             reason, naming);
-            if (!merged) return nullptr;
-            bodies[root] = std::move(merged);
-        }
-    }
-
-    if (BooleanCancellation::requested()) return stopped();
-    auto result = std::make_unique<Solid>();
-    for (const auto& body : bodies) {
-        if (body) cloneInto(*result, *body, Mat4::identity(), 0, nullptr, true);
-    }
-    return result;
-}
-
 }  // namespace
-
-std::unique_ptr<topo::Solid> Pattern::linear(const topo::Solid& source, const Vec3& direction,
-                                             double spacing, int count,
-                                             const std::vector<int>& suppressed,
-                                             NamingScheme naming, bool together,
-                                             std::string* reason) {
-    if (count < 1) return nullptr;
-    Vec3 dir = direction.normalized();
-    std::vector<Mat4> transforms;
-    transforms.reserve(static_cast<size_t>(count));
-    for (int k = 0; k < count; ++k) {
-        transforms.push_back(Mat4::translation(dir * (spacing * k)));
-    }
-    return buildPattern(source, transforms, suppressed, naming, together, reason);
-}
-
-std::unique_ptr<topo::Solid> Pattern::grid(const topo::Solid& source, const Vec3& direction,
-                                           double spacing, int count, const Vec3& direction2,
-                                           double spacing2, int count2,
-                                           const std::vector<int>& suppressed, NamingScheme naming,
-                                           bool together, std::string* reason) {
-    if (count < 1 || count2 < 1) return nullptr;
-    const Vec3 dir = direction.normalized();
-    const Vec3 dir2 = direction2.normalized();
-    std::vector<Mat4> transforms;
-    transforms.reserve(static_cast<size_t>(count) * static_cast<size_t>(count2));
-    for (int row = 0; row < count2; ++row) {
-        for (int column = 0; column < count; ++column) {
-            transforms.push_back(
-                Mat4::translation(dir * (spacing * column) + dir2 * (spacing2 * row)));
-        }
-    }
-    return buildPattern(source, transforms, suppressed, naming, together, reason);
-}
 
 std::unique_ptr<topo::Solid> Pattern::collect(const topo::Solid& a, const topo::Solid& b) {
     auto out = std::make_unique<Solid>();
-    cloneInto(*out, a, Mat4::identity(), 0, nullptr, true);
-    cloneInto(*out, b, Mat4::identity(), 0, nullptr, true);
+    cloneInto(*out, a, Mat4::identity(), nullptr, true);
+    cloneInto(*out, b, Mat4::identity(), nullptr, true);
     return out;
 }
 
@@ -957,9 +736,9 @@ struct MeasuredShell {
 
 /// @p solid's shells that have faces, each measured on its exact faces where all of them are exact:
 /// the volume integrated on them, coarse where that is enough to tell its sign, and the box round
-/// them, the bulge of a curved face in it. Any other, on its facets where it is described by
-/// curves, else by its corners (measureShells); so is one whose exact faces cannot be integrated,
-/// and which and why goes to @p notes.
+/// them, the bulge of a curved face in it. Any other, as a file has it that could not be read
+/// exactly, on its facets where its edges are curves, else by its corners (measureShells); so is
+/// one whose exact faces cannot be integrated, and which and why goes to @p notes.
 std::vector<MeasuredShell> measured(const topo::Solid& solid, std::vector<std::string>* notes) {
     const std::size_t count = solid.shells().size();
     std::vector<MeasuredShell> parts;
@@ -996,7 +775,7 @@ std::vector<MeasuredShell> measured(const topo::Solid& solid, std::vector<std::s
             if (notes != nullptr) {
                 notes->push_back("the shell of face " + part.shell->faces.front()->topoId.tag() +
                                  " could not be measured on its exact faces (" + found.problem +
-                                 "): its facets tell whether it is a body or a cavity");
+                                 "): its corners tell whether it is a body or a cavity");
             }
         }
         if (!otherwise) otherwise = measureShells(solid);
@@ -1009,57 +788,49 @@ std::vector<MeasuredShell> measured(const topo::Solid& solid, std::vector<std::s
 /// Tells which of a solid's shells lie in which.
 class ShellNesting {
 public:
-    explicit ShellNesting(const topo::Solid& solid)
-        : m_solid(solid), m_tolerance(topo::exactTolerance(solid)) {
-        for (const Shell& shell : solid.shells()) {
-            m_exact = m_exact && (shell.faces.empty() || exactThroughout(shell));
+    explicit ShellNesting(const topo::Solid& solid) : m_tolerance(topo::exactTolerance(solid)) {
+        if (std::all_of(solid.shells().begin(), solid.shells().end(), [](const Shell& shell) {
+                return shell.faces.empty() || exactThroughout(shell);
+            })) {
+            prepare(solid);
+            return;
         }
-        if (!m_exact) return;
-        exact::Operand whole = exact::prepare(solid, m_tolerance);
-        m_exact = whole.problem.empty();
-        if (m_exact) m_shells = exact::shellsOf(std::move(whole));
+        // One as read, on its carriers, is told of in flat faces.
+        const FacetedSolid facets = facetCurved(solid);
+        if (facets.solid != nullptr) m_flat = exact::flatFaced(*facets.solid);
+        if (m_flat == nullptr) return;
+        prepare(*m_flat);
+        if (m_shells.empty()) return;
+        const std::vector<std::optional<std::size_t>> from = shellsCut(*m_flat, solid);
+        std::vector<exact::Operand> cut = std::move(m_shells);
+        m_shells.clear();
+        m_shells.resize(solid.shells().size());
+        std::vector<int> times(m_shells.size(), 0);
+        for (std::size_t at = 0; at < from.size() && at < cut.size(); ++at) {
+            if (!from[at]) continue;
+            m_shells[*from[at]] = std::move(cut[at]);
+            ++times[*from[at]];
+        }
+        for (std::size_t at = 0; at < times.size(); ++at) {
+            if (times[at] != 1 && !solid.shells()[at].faces.empty()) m_shells.clear();
+        }
     }
 
     /// Whether @p inner lies in what @p outer is round; nothing where it cannot be told.
-    std::optional<bool> isIn(const MeasuredShell& inner, const MeasuredShell& outer) {
-        if (m_exact) {
-            return exact::isInside(m_shells[inner.place], m_shells[outer.place], m_tolerance);
-        }
-        // On their triangles: most of a few of the inner's middles say.
-        const std::vector<Vec3>& own = trianglesOf(inner);
-        const std::vector<Vec3>& round = trianglesOf(outer);
-        constexpr std::size_t kPlaces = 9;
-        const std::size_t triangles = own.size() / 3;
-        const std::size_t step = std::max<std::size_t>(1, triangles / kPlaces);
-        int in = 0;
-        int out = 0;
-        for (std::size_t t = 0; t < triangles; t += step) {
-            const Vec3 middle = (own[3 * t] + own[3 * t + 1] + own[3 * t + 2]) * (1.0 / 3.0);
-            const int side = ExactPredicates::classifyPointAgainstMesh(middle, round);
-            in += side < 0 ? 1 : 0;
-            out += side > 0 ? 1 : 0;
-        }
-        if (in == out) return std::nullopt;
-        return in > out;
+    std::optional<bool> isIn(const MeasuredShell& inner, const MeasuredShell& outer) const {
+        if (m_shells.empty()) return std::nullopt;
+        return exact::isInside(m_shells[inner.place], m_shells[outer.place], m_tolerance);
     }
 
 private:
-    const std::vector<Vec3>& trianglesOf(const MeasuredShell& part) {
-        const auto [found, first] = m_triangles.try_emplace(part.place);
-        if (first) {
-            Solid alone;
-            const std::vector<const Shell*> only{part.shell};
-            cloneInto(alone, m_solid, Mat4::identity(), 0, &only);
-            found->second = ExactPredicates::tessellateSolid(alone);
-        }
-        return found->second;
+    void prepare(const topo::Solid& solid) {
+        exact::Operand whole = exact::prepare(solid, m_tolerance);
+        if (whole.problem.empty()) m_shells = exact::shellsOf(std::move(whole));
     }
 
-    const topo::Solid& m_solid;
     math::ModelTolerance m_tolerance;
-    bool m_exact = true;
-    std::vector<exact::Operand> m_shells;
-    std::map<std::size_t, std::vector<Vec3>> m_triangles;
+    std::unique_ptr<topo::Solid> m_flat;   ///< what m_shells are of, where the solid is not exact
+    std::vector<exact::Operand> m_shells;  ///< by place; none where they cannot be told apart
 };
 
 }  // namespace
@@ -1143,14 +914,14 @@ std::vector<std::unique_ptr<topo::Solid>> Pattern::separate(const topo::Solid& s
     std::vector<std::unique_ptr<topo::Solid>> bodies;
     for (const auto& group : groups) {
         auto body = std::make_unique<Solid>();
-        cloneInto(*body, solid, Mat4::identity(), 0, &group);
+        cloneInto(*body, solid, Mat4::identity(), &group);
         bodies.push_back(std::move(body));
     }
     return bodies;
 }
 
 void Pattern::append(topo::Solid& into, const topo::Solid& source, const Mat4& xform) {
-    cloneInto(into, source, xform, 0, nullptr, true);
+    cloneInto(into, source, xform, nullptr, true);
 }
 
 bool Pattern::samePlace(const Mat4& a, const Mat4& b) {
@@ -1168,27 +939,9 @@ std::unique_ptr<topo::Solid> Pattern::transformed(const topo::Solid& source, con
                                                   std::string* problem) {
     auto out = std::make_unique<Solid>();
     std::string why;
-    cloneInto(*out, source, xform, 0, nullptr, false, &why);
+    cloneInto(*out, source, xform, nullptr, false, &why);
     if (problem != nullptr) *problem = std::move(why);
     return out;
-}
-
-std::unique_ptr<topo::Solid> Pattern::circular(const topo::Solid& source, const Vec3& axisPoint,
-                                               const Vec3& axisDir, double angleStepRad, int count,
-                                               const std::vector<int>& suppressed,
-                                               NamingScheme naming, bool together,
-                                               std::string* reason) {
-    if (count < 1) return nullptr;
-    Vec3 axis = axisDir.normalized();
-    std::vector<Mat4> transforms;
-    transforms.reserve(static_cast<size_t>(count));
-    const Mat4 toOrigin = Mat4::translation(-axisPoint);
-    const Mat4 fromOrigin = Mat4::translation(axisPoint);
-    for (int k = 0; k < count; ++k) {
-        Mat4 rot = Mat4::rotation(Quaternion::fromAxisAngle(axis, angleStepRad * k));
-        transforms.push_back(fromOrigin * rot * toOrigin);
-    }
-    return buildPattern(source, transforms, suppressed, naming, together, reason);
 }
 
 }  // namespace hz::model

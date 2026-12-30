@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "../InFacets.h"
+#include "../Solids.h"
 #include "../TimeLimits.h"
 #include "ExactShapes.h"
 #include "horizon/geometry/Frame.h"
@@ -23,9 +25,6 @@
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/FacetResolution.h"
-#include "horizon/modeling/Faceting.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 using hz::boolean_cases::kPi;
@@ -35,7 +34,6 @@ using hz::math::Vec2;
 using hz::math::Vec3;
 using hz::model::DrawingGenerator;
 using hz::model::DrawingProjection;
-using hz::model::PrimitiveFactory;
 using hz::model::ProjectedEdge;
 using hz::model::StandardView;
 
@@ -136,8 +134,8 @@ TEST(ProjectedEdgeTest, ItIsMeasuredAlongItsCurve) {
 // ---------------------------------------------------------------------------
 
 TEST(DrawingProjectionTest, IsometricCubeNineVisibleThreeHidden) {
-    for (const SolidPtr& box : {PrimitiveFactory::makeBox(2.0, 2.0, 2.0),
-                                hz::model::exact::makeBlock({0, 0, 0}, {2, 2, 2})}) {
+    for (const SolidPtr& box :
+         {hz::test::makeBox(2.0, 2.0, 2.0), hz::model::exact::makeBlock({0, 0, 0}, {2, 2, 2})}) {
         const auto view = DrawingGenerator::makeView(*box, StandardView::Isometric);
         EXPECT_EQ(view.problem, "");
         ASSERT_EQ(view.edges.size(), 12u);  // straight edges → one segment each
@@ -151,7 +149,7 @@ TEST(DrawingProjectionTest, IsometricCubeNineVisibleThreeHidden) {
 // ---------------------------------------------------------------------------
 
 TEST(DrawingProjectionTest, FrontViewDropsViewParallelEdges) {
-    auto box = PrimitiveFactory::makeBox(2.0, 2.0, 2.0);
+    auto box = hz::test::makeBox(2.0, 2.0, 2.0);
     // Front view looks along +Y: the four Y-parallel "depth" edges project to
     // points and are dropped, leaving the eight edges in the XZ view plane —
     // four on the near face (visible) and four on the far face (hidden), which
@@ -171,7 +169,7 @@ TEST(DrawingProjectionTest, FrontViewDropsViewParallelEdges) {
 // ---------------------------------------------------------------------------
 
 TEST(DrawingProjectionTest, ProjectedEdgesCarrySourceTopologyId) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     const auto edges = DrawingGenerator::makeView(*box, StandardView::Isometric).edges;
     ASSERT_FALSE(edges.empty());
     for (const auto& e : edges) {
@@ -239,8 +237,7 @@ TEST(DrawingProjectionTest, ACylinderSeenSideOnIsItsOutlinesAndRims) {
 // of its round side but where the side turns away from the viewer.
 TEST(DrawingProjectionTest, ACylinderInFacetsIsItsOutlinesAndRims) {
     constexpr double r = 3.0;
-    const auto facets =
-        hz::model::facetExact(*cylinder(r, 6.0), hz::model::FacetResolution{}).solid;
+    const auto facets = hz::test::asFlatImport(*cylinder(r, 6.0));
     ASSERT_NE(facets, nullptr);
     const auto view = DrawingGenerator::makeView(*facets, StandardView::Front);
     EXPECT_EQ(view.problem, "");
@@ -289,7 +286,7 @@ TEST(DrawingProjectionTest, AFilletsEdgesWithItsFacesAreTangent) {
 // The Front view looks from the front, as the viewport's Front does, with
 // +X to the right. It looked from behind, mirrored.
 TEST(DrawingProjectionTest, TheFrontViewHasXToTheRight) {
-    auto box = PrimitiveFactory::makeBox(10, 4, 2);  // x in [0, 10]
+    auto box = hz::test::makeBox(10, 4, 2);  // x in [0, 10]
     const auto view = DrawingGenerator::makeView(*box, StandardView::Front);
     ASSERT_FALSE(view.edges.empty());
     EXPECT_NEAR(view.boundsMin.x, 0.0, 1e-12);
@@ -299,7 +296,7 @@ TEST(DrawingProjectionTest, TheFrontViewHasXToTheRight) {
 // A finely faceted part is drawn in a moment: every edge was cut into 24
 // pieces, however short, and each piece's ray tried every triangle.
 TEST(DrawingProjectionTest, AFinelyFacetedCylinderIsDrawnQuickly) {
-    auto cyl = PrimitiveFactory::makeCylinder(10.0, 10.0, 2048);
+    auto cyl = hz::test::makeCylinder(10.0, 10.0);
     const auto start = std::chrono::steady_clock::now();
     const auto view = DrawingGenerator::makeView(*cyl, StandardView::Isometric);
     const double seconds =

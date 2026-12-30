@@ -8,14 +8,12 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
 #include "horizon/document/FeatureTree.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Mat4.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactReface.h"

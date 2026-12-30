@@ -3065,9 +3065,9 @@ Details are in the log:
     </message>
     <message numerus="yes">
         <location line="+8"/>
-        <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
+        <source>%n face(s) or edge(s) were not written as they are.</source>
         <translation type="unfinished">
-            <numerusform>곡면 %n개를 곡면 자체가 아닌 패싯으로 기록했습니다.</numerusform>
+            <numerusform>면 또는 모서리 %n개가 원래 모습대로 기록되지 않았습니다.</numerusform>
         </translation>
     </message>
     <message>
@@ -3086,11 +3086,6 @@ Details are in the log:
         <translation type="unfinished">
             <numerusform>구성 요소 %n개를 기록하지 않았습니다.</numerusform>
         </translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
-        <translation type="unfinished">부품은 모델링한 그대로 정확합니다. 다른 시스템에서는 해당 면이 평평한 패싯으로 표시됩니다.</translation>
     </message>
     <message>
         <location line="+8"/>

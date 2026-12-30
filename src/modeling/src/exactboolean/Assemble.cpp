@@ -30,6 +30,7 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/SeamInsertion.h"
 #include "horizon/topology/ExactTolerance.h"

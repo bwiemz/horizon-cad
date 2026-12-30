@@ -4,26 +4,17 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <cmath>
-#include <cstddef>
 #include <limits>
 #include <map>
 #include <set>
 #include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "ExactBlendCases.h"
 #include "ExactBooleanResults.h"
 #include "horizon/geometry/curves/Curve3.h"
-#include "horizon/modeling/ChamferOp.h"
 #include "horizon/modeling/ExactBlend.h"
-#include "horizon/modeling/FacetResolution.h"
-#include "horizon/modeling/Faceting.h"
-#include "horizon/modeling/FilletOp.h"
-#include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/Naming.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -73,45 +64,6 @@ TEST_P(ExactBlendCase, IsMadeOrStillToCome) {
     ASSERT_EQ(result.bodies.size(), 1u);
     EXPECT_NEAR(measure(*result.bodies[0]).volume, one.after, 1e-9 * one.after);
     EXPECT_EQ(result.bodies[0]->faceCount(), one.faces);
-}
-
-/// What the faceted operations make of it at their default fineness, as the application measures
-/// it: the record that the exact blends' regression set starts from.
-TEST_P(ExactBlendCase, IsAsRecordedOnFacets) {
-    const SolidPtr part = one.part();
-    auto cut = hz::model::facetExact(*part, hz::model::FacetPlan{});
-    ASSERT_NE(cut.solid, nullptr) << cut.error;
-    if (!cut.copied) hz::model::nameBridgeEdges(*cut.solid, *part);
-    const std::vector<TopologyID> edges = one.edges(*part);
-    SolidPtr made;
-    std::string why;
-    if (!one.radii.empty()) {
-        std::vector<hz::model::RadiusStop> stops;
-        for (const exact::RadiusAt& each : one.radii) stops.push_back({each.at, each.radius});
-        auto result =
-            hz::model::FilletOp::executeVariable(*cut.solid, edges.front(), stops, "blend");
-        made = std::move(result.solid);
-        why = result.errorMessage;
-    } else if (one.blend == Blend::Fillet) {
-        auto result = hz::model::FilletOp::execute(*cut.solid, edges, one.size, "blend",
-                                                   hz::model::FilletOp::kDefaultArcSegments,
-                                                   hz::model::NamingScheme::Stable);
-        made = std::move(result.solid);
-        why = result.errorMessage;
-    } else {
-        auto result = hz::model::ChamferOp::executeEqual(*cut.solid, edges, one.size, "blend");
-        made = std::move(result.solid);
-        why = result.errorMessage;
-    }
-    ASSERT_EQ(made != nullptr, one.faceted.made) << why;
-    if (!made) return;
-    // With a sixth of the triangles allowed by default: the record is to half a hundredth.
-    const auto volume = [](const hz::topo::Solid& solid) {
-        return hz::model::MassPropertiesCalculator::computeIdeal(solid, nullptr, 1e-7, nullptr, 1e6)
-            .properties.volume;
-    };
-    const double change = volume(*made) - volume(*cut.solid);
-    EXPECT_NEAR(change / (one.after - one.before) - 1.0, one.faceted.off, 0.005);
 }
 
 std::vector<std::string> names() {

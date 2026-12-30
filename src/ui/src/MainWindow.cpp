@@ -46,7 +46,6 @@
 #include <functional>
 #include <iterator>
 #include <map>
-#include <numbers>
 #include <optional>
 #include <set>
 #include <string>
@@ -59,7 +58,6 @@
 #include "horizon/document/Commands.h"
 #include "horizon/document/ModelCommands.h"
 #include "horizon/document/UndoStack.h"
-#include "horizon/fileio/BomExport.h"
 #include "horizon/fileio/DrawingDocumentIO.h"
 #include "horizon/fileio/DxfFormat.h"
 #include "horizon/fileio/GltfExport.h"
@@ -76,12 +74,10 @@
 #include "horizon/math/MathUtils.h"
 #include "horizon/math/Quantity.h"
 #include "horizon/modeling/AssemblySolver.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/Sheet.h"
 #include "horizon/modeling/TitleBlock.h"
@@ -195,9 +191,9 @@ bool madeOfImportsAlone(const doc::Document& part) {
     return any;
 }
 
-/// Mass Properties' word for an ideal that could not be measured: with why, where that is known.
-QString notWorkedOut(const model::IdealMassProperties& ideal) {
-    const std::string& why = ideal.properties.problem;
+/// Mass Properties' word for a part that could not be measured: with why, where that is known.
+QString notWorkedOut(const model::MassProperties& measured) {
+    const std::string& why = measured.problem;
     return why.empty()
                ? MainWindow::tr("It could not be worked out.")
                : MainWindow::tr("It could not be worked out: %1.").arg(QString::fromStdString(why));
@@ -3897,7 +3893,7 @@ void MainWindow::onMassProperties() {
             ? header + tr("An imported body in the part could not be read exactly: it is "
                           "measured as it is here, in flat faces.\n\n")
             : header;
-    MassText wording = [=](const model::IdealMassProperties* measured, const QString& why) {
+    MassText wording = [=](const model::MassProperties* measured, const QString& why) {
         if (measured == nullptr) {
             return first +
                    (imported ? tr("Exact (integrated on its faces as they were imported):\n")
@@ -3925,8 +3921,8 @@ void MainWindow::onMassProperties() {
             said = imported ? tr("Exact (integrated on its faces as they were imported):\n")
                             : tr("Exact (integrated on its exact faces):\n");
         }
-        return first + said + measures(measured->properties) + QStringLiteral("\n\n") +
-               inertia(measured->properties, tr("exact"));
+        return first + said + measures(*measured) + QStringLiteral("\n\n") +
+               inertia(*measured, tr("exact"));
     };
     // On a worker always, or in Auto for a part with many curved faces.
     std::size_t curved = 0;
@@ -3937,15 +3933,15 @@ void MainWindow::onMassProperties() {
                 : 0;
     }
     const bool onWorker = m_rebuildMode == RebuildMode::Always ||
-                          (m_rebuildMode == RebuildMode::Auto && curved >= kWorkerIdealFaces);
+                          (m_rebuildMode == RebuildMode::Auto && curved >= kWorkerMassFaces);
     if (onWorker) {
         // Shared, not copied: a part's solid is never changed once made.
         measureOnWorker(verb, m_document->sharedSolid(), material, std::move(wording));
         return;
     }
-    const auto measured = model::MassPropertiesCalculator::computeIdeal(*part, density);
-    if (!measured.properties.valid) {
-        refused(measured.properties);
+    const auto measured = model::MassPropertiesCalculator::compute(*part, density);
+    if (!measured.valid) {
+        refused(measured);
         return;
     }
     QMessageBox::information(this, verb, wording(&measured, {}));
@@ -3959,12 +3955,12 @@ void MainWindow::measureOnWorker(const QString& verb, std::shared_ptr<const topo
         return;
     }
     m_massText = std::move(text);
-    m_massTask = std::make_unique<BackgroundTask<model::IdealMassProperties>>(
+    m_massTask = std::make_unique<BackgroundTask<model::MassProperties>>(
         [solid = std::move(solid), material](const std::atomic<bool>& cancelled) {
-            return model::MassPropertiesCalculator::computeIdeal(
-                *solid, material ? &*material : nullptr, 1e-10, &cancelled);
+            return model::MassPropertiesCalculator::compute(*solid, material ? &*material : nullptr,
+                                                            1e-10, &cancelled);
         });
-    // Shown now, and the ideal filled in when it is measured; closing it
+    // Shown now, and filled in when it is measured; closing it
     // stops the measuring.
     auto* box = new QMessageBox(QMessageBox::Information, verb,
                                 m_massText(nullptr, tr("Measuring...")), QMessageBox::Ok, this);
@@ -3986,7 +3982,7 @@ void MainWindow::measureOnWorker(const QString& verb, std::shared_ptr<const topo
 
 void MainWindow::onMassPropertiesFinished() {
     if (!m_massTask || !m_massTask->finished()) return;
-    const std::unique_ptr<BackgroundTask<model::IdealMassProperties>> task = std::move(m_massTask);
+    const std::unique_ptr<BackgroundTask<model::MassProperties>> task = std::move(m_massTask);
     updateBusyIndicator();
     m_statusPrompt->setText(tr("Ready"));
     if (!m_massBox) return;  // closed: nobody waits for it
@@ -4000,9 +3996,9 @@ void MainWindow::onMassPropertiesFinished() {
             tr("It could not be worked out: %1").arg(QString::fromStdString(task->error()))));
         return;
     }
-    const auto ideal = task->take();
-    m_massBox->setText(ideal.properties.valid ? m_massText(&ideal, {})
-                                              : m_massText(nullptr, notWorkedOut(ideal)));
+    const auto measured = task->take();
+    m_massBox->setText(measured.valid ? m_massText(&measured, {})
+                                      : m_massText(nullptr, notWorkedOut(measured)));
 }
 
 void MainWindow::onSectionPlane() {

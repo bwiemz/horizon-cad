@@ -11,6 +11,7 @@
 #include <system_error>
 #include <utility>
 
+#include "../FaceMeshes.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -18,7 +19,6 @@
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StepAssemblyFiles.h"
 #include "horizon/math/Units.h"
-#include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
@@ -33,10 +33,6 @@ using model::MassPropertiesCalculator;
 using json = nlohmann::json;
 
 namespace {
-
-/// A relative tolerance for the ideal volume: enough to compare with
-/// another reader's, quick enough for a corpus.
-constexpr double kIdealTolerance = 1e-6;
 
 /// @p part's note as the corpus's report says it: its kind (Document::partNoteKind), then its
 /// detail (Document::partNote); empty with none.
@@ -55,9 +51,13 @@ std::string noteOf(const doc::Document& part) {
     return std::string(kind) + ": " + part.partNote();
 }
 
-void include(Bounds& bounds, const topo::Solid& solid) {
-    for (const auto& vertex : solid.vertices()) {
-        const math::Vec3& p = vertex.point;
+/// Widens @p bounds to hold the points of @p mesh, which lie on the part's surfaces.
+void include(Bounds& bounds, const test::FaceMeshes& mesh) {
+    std::vector<math::Vec3> points;
+    for (const model::FaceMesh& face : mesh.faces) {
+        points.insert(points.end(), face.points.begin(), face.points.end());
+    }
+    for (const math::Vec3& p : points) {
         if (bounds.empty) {
             bounds.min = bounds.max = p;
             bounds.empty = false;
@@ -137,9 +137,10 @@ std::vector<SolidReading> leftOutForExactness(const std::string& error,
     return out;
 }
 
-/// @p solid as read: whether exact, its exact volume (from @p mass, compute()'s of it), and its
-/// read-point mesh against it.
-SolidReading reading(const topo::Solid& solid, const model::MassProperties& mass) {
+/// @p solid as read: whether exact, its exact volume (from @p mass, compute()'s of it), and
+/// @p mesh, its own, against it.
+SolidReading reading(const topo::Solid& solid, const model::MassProperties& mass,
+                     const test::FaceMeshes& mesh) {
     SolidReading out;
     out.solid = readName(solid);
     out.exact = whollyExact(solid);
@@ -152,16 +153,12 @@ SolidReading reading(const topo::Solid& solid, const model::MassProperties& mass
         return out;
     }
     out.exactVolume = mass.volume;
-    // The same integration's own estimate of its error (computeIdeal at its default tolerance
-    // integrates an exact solid as compute() does).
-    out.exactError = MassPropertiesCalculator::computeIdeal(solid).estimatedError;
-    // At the read point's own tolerance, where each triangle lies within it of the surface: the
-    // mesh's volume within its area times that of the exact one.
-    const double tolerance = model::BoundaryMesh::defaultChordTolerance(solid);
-    const auto mesh =
-        model::BoundaryMesh::extractFacePolygons(solid, tolerance, &out.meshProblem, nullptr);
-    out.meshVolume = model::BoundaryMesh::signedVolume(mesh);
-    out.meshAllowance = mass.surfaceArea * tolerance;
+    out.exactError = mass.estimatedError;
+    // Each triangle lies within the tolerance of the surface: the mesh's volume is within its area
+    // times that of the exact one.
+    out.meshProblem = mesh.problem;
+    out.meshVolume = mesh.volume();
+    out.meshAllowance = mass.surfaceArea * test::chordToleranceOf(solid);
     return out;
 }
 
@@ -234,24 +231,16 @@ StepSummary summarize(const fs::path& step, const fs::path& work,
     // Bodies as OpenCASCADE counts solids: one solid read here holds a
     // compound's several, and a body's cavities are shells of it.
     for (const auto& solid : solids) summary.bodies += model::Pattern::bodyShells(*solid).size();
-    summary.onIdealSurfaces = true;
     for (const auto& solid : solids) {
         summary.allValid = summary.allValid && solid->isValid();
         const auto mass = MassPropertiesCalculator::compute(*solid);
         summary.readVolume += mass.volume;
-        summary.solids.push_back(reading(*solid, mass));
+        const test::FaceMeshes mesh = test::meshed(*solid);
+        summary.solids.push_back(reading(*solid, mass, mesh));
         if (summary.solids.back().solid.empty()) {
             summary.solids.back().solid = "solid read " + std::to_string(summary.solids.size());
         }
-        const auto ideal = MassPropertiesCalculator::computeIdeal(*solid, nullptr, kIdealTolerance);
-        summary.idealVolume += ideal.properties.volume;
-        summary.onIdealSurfaces = summary.onIdealSurfaces && ideal.onIdealSurfaces;
-        // Its box from its facets' corners, which lie on its surfaces: a
-        // solid as read has few vertices (a cylinder, two), which bound it
-        // short.
-        const auto faceted =
-            model::describedByCurves(*solid) ? model::facetCurved(*solid) : model::FacetedSolid{};
-        include(summary.bounds, faceted.solid ? *faceted.solid : *solid);
+        include(summary.bounds, mesh);
     }
     for (auto& out : leftOutForExactness({}, report.skipped)) summary.solids.push_back(out);
 
@@ -276,9 +265,9 @@ StepSummary summarize(const fs::path& step, const fs::path& work,
     if (!summary.importBuildError.empty() || part.solid() == nullptr) {
         summary.exportError = "not exported: the part does not build";
     } else if (StepFormat::WriteReport report;
-               StepFormat::save(exported.string(), {part.solid()}, {}, &report)) {
+               StepFormat::save(exported.string(), {part.solid()}, &report)) {
         summary.exportedExact = whollyExact(*part.solid());
-        summary.exportFaceted = report.faceted;
+        summary.exportOtherwise = report.otherwise;
         const auto again = StepFormat::load(exported.string());
         summary.reimportedBodies = 0;
         for (const auto& solid : again) {
@@ -343,8 +332,6 @@ nlohmann::json toJson(const StepSummary& s) {
         {"bodies", s.bodies},
         {"allValid", s.allValid},
         {"readVolume", s.readVolume},
-        {"idealVolume", s.idealVolume},
-        {"onIdealSurfaces", s.onIdealSurfaces},
         {"skipped", s.skipped},
         {"approximated", s.approximated},
         {"converted", s.converted},
@@ -368,7 +355,7 @@ nlohmann::json toJson(const StepSummary& s) {
     out["partNote"] = s.partNote;
     out["keptComponents"] = s.keptComponents ? json(*s.keptComponents) : json(nullptr);
     out["reimportedBodies"] = s.reimportedBodies ? json(*s.reimportedBodies) : json(nullptr);
-    out["exportFaceted"] = s.exportFaceted;
+    out["exportOtherwise"] = s.exportOtherwise;
     out["solids"] = json::array();
     for (const SolidReading& solid : s.solids) out["solids"].push_back(toJson(solid));
     return out;

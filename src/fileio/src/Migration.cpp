@@ -1,7 +1,6 @@
 #include "horizon/fileio/Migration.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <map>
 #include <memory>
@@ -19,7 +18,7 @@
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftEntity.h"
 #include "horizon/math/Constants.h"
-#include "horizon/modeling/FacetResolution.h"
+#include "horizon/modeling/ChordResolution.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/ProfileValidator.h"
 #include "horizon/topology/Solid.h"
@@ -67,7 +66,7 @@ bool holds(const std::string& name, const char* part) {
     return name.find(part) != std::string::npos;
 }
 
-/// The source master's faceted primitive of @p kind named its faces after under the old schemes,
+/// What a primitive of @p kind named its faces after under the old schemes,
 /// every primitive of the kind alike (`box/top`; Stable names are the feature's own).
 const char* oldSourceOf(doc::PrimitiveFeature::Kind kind) {
     switch (kind) {
@@ -89,7 +88,7 @@ const char* oldSourceOf(doc::PrimitiveFeature::Kind kind) {
 struct Maker {
     bool old = false;     ///< named Positional or FromGeometry
     bool sheet = false;   ///< a sheet (Ruling 28)
-    bool pieces = false;  ///< an extrusion or revolve of several loops: master's Booleans
+    bool pieces = false;  ///< an extrusion or revolve of several loops: made by Booleans
 };
 
 /// Judges each name kept against the features that made the names it holds.
@@ -203,8 +202,8 @@ std::optional<std::string> roundedOff(const Feature& feature) {
     }
     if (const auto* extrude = dynamic_cast<const doc::ExtrudeFeature*>(&feature)) {
         if (!extrude->sketch() || !extrude->hasCurvedProfile()) return std::nullopt;
-        // Each arc as master cut it: the count, or under a chord tolerance its own radius's.
-        const model::FacetResolution resolution{extrude->segments(), extrude->chordTolerance()};
+        // Each arc as it was cut: the count, or under a chord tolerance its own radius's.
+        const model::ChordResolution resolution{extrude->segments(), extrude->chordTolerance()};
         int fewest = kRoundFrom;
         std::size_t inProfile = 0;
         bool circle = false;
@@ -233,7 +232,7 @@ std::optional<std::string> roundedOff(const Feature& feature) {
         return "turned in " + std::to_string(n) + " steps a turn" + roundNow;
     }
     if (const auto* sweep = dynamic_cast<const doc::SweepFeature*>(&feature)) {
-        const model::FacetResolution resolution{sweep->segments(), sweep->chordTolerance()};
+        const model::ChordResolution resolution{sweep->segments(), sweep->chordTolerance()};
         std::optional<int> fewest;
         for (const auto& sketch : {sweep->profile(), sweep->path()}) {
             if (!sketch) continue;
@@ -261,7 +260,7 @@ std::optional<std::string> roundedOff(const Feature& feature) {
         return "drawn as a " + std::to_string(n) + "-sided hole" + roundNow;
     }
     if (const auto* sheet = dynamic_cast<const doc::SheetMetalFeature*>(&feature)) {
-        // Master cut every bend into segmentsPerBend() chords: a quarter turn's, four a turn.
+        // Every bend was cut into segmentsPerBend() chords: a quarter turn's, four a turn.
         const int chords = sheet->segmentsPerBend();
         if (4 * chords >= kRoundFrom) return std::nullopt;
         const auto strip = sheet->strip();

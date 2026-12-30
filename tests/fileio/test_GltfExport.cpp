@@ -14,15 +14,14 @@
 #include <unistd.h>
 #endif
 
+#include "../Solids.h"
 #include "horizon/fileio/GltfExport.h"
 #include "horizon/geometry/Frame.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/SolidTessellator.h"
 #include "horizon/render/MaterialLibrary.h"
 
 using hz::io::GltfExport;
-using hz::model::PrimitiveFactory;
 using hz::model::SolidTessellator;
 using nlohmann::json;
 
@@ -54,7 +53,7 @@ void parseGlb(const std::vector<uint8_t>& glb, json& outRoot, size_t& outBinLeng
 }
 
 GltfExport::Item boxItem(const std::string& material = "Polished Steel") {
-    auto box = PrimitiveFactory::makeBox(10.0, 6.0, 4.0);
+    auto box = hz::test::makeBox(10.0, 6.0, 4.0);
     GltfExport::Item item;
     item.mesh = SolidTessellator::tessellate(*box);
     item.material = hz::render::MaterialLibrary::find(material);
@@ -188,7 +187,7 @@ TEST(GltfExportTest, ZUpToYUpRootNode) {
 }
 
 TEST(GltfExportTest, MultipleItemsShareOneBuffer) {
-    auto cyl = PrimitiveFactory::makeCylinder(3.0, 8.0);
+    auto cyl = hz::test::makeCylinder(3.0, 8.0);
     GltfExport::Item second;
     second.mesh = SolidTessellator::tessellate(*cyl);
     second.material = hz::render::MaterialLibrary::find("Rubber");
@@ -206,7 +205,7 @@ TEST(GltfExportTest, MultipleItemsShareOneBuffer) {
 }
 
 TEST(GltfExportTest, SaveSolidWritesFile) {
-    auto box = PrimitiveFactory::makeBox(2.0, 2.0, 2.0);
+    auto box = hz::test::makeBox(2.0, 2.0, 2.0);
     // Unique per process so parallel `ctest -j` runs never clobber each other.
     const auto path = std::filesystem::temp_directory_path() / ("hz_gltf_test_" +
                                                                 std::to_string(

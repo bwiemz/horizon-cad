@@ -104,7 +104,7 @@ MateFrame frameOf(const geo::Cone& cone, const topo::Face& face) {
 
 std::optional<MateFrame> MateGeometry::exactFrame(const topo::Face& face) {
     MateFrame frame;
-    if (const auto plane = planeOf(face, 1.0)) {
+    if (const auto plane = planeOf(face)) {
         frame.kind = MateFrameKind::Planar;
         frame.origin = plane->origin;
         frame.direction = plane->normal;
@@ -135,54 +135,17 @@ std::optional<MateFrame> MateGeometry::exactFrame(const topo::Face& face) {
 }
 
 std::optional<MateFrame> MateGeometry::frameForFace(const topo::Face& face) {
-    if (face.exactSurface && !face.analyticSurface) return exactFrame(face);
-    // Prefer the ideal surface the face approximates over its carrier.
-    // Curved primitives are faceted, so a lateral facet's carrier is a plane
-    // and would yield a planar mate frame; the analytic surface is what lets
-    // one pick on that facet still resolve the cylinder it belongs to.
-    const auto* carrier = face.analyticSurface ? face.analyticSurface.get() : face.surface.get();
-    if (carrier == nullptr) return std::nullopt;
-    const auto& surface = *carrier;
-    const Samples samples = samplesOf(surface);
+    if (face.analyticSurface == nullptr) return exactFrame(face);
+    // A flat piece of a round face, of an import that could not be read exactly: a pick on it is a
+    // pick on the round face.
+    const Samples samples = samplesOf(*face.analyticSurface);
     const std::vector<Vec3>& normals = samples.normals;
     if (normals.size() < 4) return std::nullopt;
-
-    // Planar test: all normals agree.
     constexpr double kPlanarTol = 1e-6;
-    bool planar = true;
-    for (const auto& n : normals) {
-        if (n.dot(normals.front()) < 1.0 - kPlanarTol) {
-            planar = false;
-            break;
-        }
-    }
-
-    if (planar) {
-        MateFrame frame;
-        frame.kind = MateFrameKind::Planar;
-        frame.direction = normals.front();
-        // Out of the part. The surface's normal follows the way it was laid
-        // out, and a box's bottom, back and left faces, an extrusion's
-        // bottom cap and the sides of a profile drawn clockwise face in: a
-        // Tangent mate put a cylinder inside the box, and a Distance or an
-        // Angle mate measured from the inside. The face's loop, by its
-        // solid's winding, says which side is out.
-        if (face.shell != nullptr && face.shell->solid != nullptr) {
-            const Vec3 out = topo::loopNormal(&face) * outwardSign(*face.shell->solid);
-            if (out.dot(frame.direction) < 0.0) frame.direction = frame.direction * -1.0;
-        }
-        // Origin: centroid of the face's vertex loop (more representative
-        // than the parameter-space midpoint for trimmed faces).
-        auto verts = topo::faceVertices(&face);
-        if (!verts.empty()) {
-            Vec3 sum = Vec3::Zero;
-            for (const auto* v : verts) sum = sum + v->point;
-            frame.origin = sum * (1.0 / static_cast<double>(verts.size()));
-        } else {
-            frame.origin = surface.evaluate(0.5 * (surface.uMin() + surface.uMax()),
-                                            0.5 * (surface.vMin() + surface.vMax()));
-        }
-        return frame;
+    if (std::all_of(normals.begin(), normals.end(), [&normals](const Vec3& n) {
+            return n.dot(normals.front()) >= 1.0 - kPlanarTol;
+        })) {
+        return exactFrame(face);
     }
     return roundFrame(samples.points, normals);
 }

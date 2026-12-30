@@ -10,7 +10,7 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/math/RTree.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/Naming.h"

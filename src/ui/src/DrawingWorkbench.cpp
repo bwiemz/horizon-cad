@@ -11,7 +11,6 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -458,13 +457,7 @@ std::shared_ptr<const DrawingWorkbench::Source> DrawingWorkbench::sourceOf(
             break;
         }
     }
-    source->solids = sheet.bodies(&source->undrawn);
-    if (source->solids.empty()) {
-        if (error != nullptr) {
-            *error = "none of its components could be drawn (" + source->undrawn.front() + ")";
-        }
-        return nullptr;
-    }
+    source->solids = sheet.bodies();
     source->bodies = bodiesOf(source->solids);
     io::DrawingDocumentIO::readFormerLines(spec, source->bodies);
     return source;
@@ -520,10 +513,7 @@ void DrawingWorkbench::draw(doc::Document& document, io::DrawingDocumentSpec& sp
     if (laidOut) io::DrawingDocumentIO::addProblems(drawing, lost, &reasons);
     // Kept, and drawn again should the part have the edges again. A sheet read says them in its
     // report (stage 3); its file keeps them, so it is not read in part (Ruling 41). Each with why.
-    // An assembly's part that cannot be drawn at all is said first.
-    std::vector<std::string> said = source.undrawn;
-    const std::vector<std::string> notes = io::DrawingDocumentIO::notDrawnOf(lost, reasons);
-    said.insert(said.end(), notes.begin(), notes.end());
+    std::vector<std::string> said = io::DrawingDocumentIO::notDrawnOf(lost, reasons);
     if (notDrawn != nullptr) {
         *notDrawn = said;
     } else if (!said.empty()) {

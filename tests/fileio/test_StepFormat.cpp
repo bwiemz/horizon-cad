@@ -5,32 +5,27 @@
 #include <cctype>
 #include <clocale>
 #include <cmath>
-#include <deque>
 #include <filesystem>
-#include <fstream>
 #include <memory>
-#include <numbers>
 #include <string>
 #include <vector>
 
+#include "../InFacets.h"
+#include "../Solids.h"
 #include "StepTestText.h"
 #include "horizon/fileio/StepFormat.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
-#include "horizon/math/Constants.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 using hz::io::StepFormat;
 using hz::math::Vec3;
-using hz::model::BooleanOp;
 using hz::model::BooleanType;
 using hz::model::MassPropertiesCalculator;
 using hz::model::Pattern;
-using hz::model::PrimitiveFactory;
 
 namespace {
 
@@ -69,7 +64,7 @@ std::filesystem::path tempStepPath(const std::string& name) {
 // ===========================================================================
 
 TEST(StepFormat, ExportBoxContainsRequiredEntities) {
-    auto box = PrimitiveFactory::makeBox(10.0, 20.0, 30.0);
+    auto box = hz::test::makeBox(10.0, 20.0, 30.0);
     ASSERT_NE(box, nullptr);
 
     const std::string text = StepFormat::toString(refs(*box));
@@ -92,7 +87,7 @@ TEST(StepFormat, ExportBoxContainsRequiredEntities) {
 }
 
 TEST(StepFormat, SaveWritesFileAndLoadReadsIt) {
-    auto box = PrimitiveFactory::makeBox(5.0, 5.0, 5.0);
+    auto box = hz::test::makeBox(5.0, 5.0, 5.0);
     ASSERT_NE(box, nullptr);
 
     const auto path = tempStepPath("hz_step_box.step");
@@ -106,7 +101,7 @@ TEST(StepFormat, SaveWritesFileAndLoadReadsIt) {
 // Cancelling a STEP import stops the reading. The import on a worker ran to
 // its end whatever Cancel said, and quitting waited for it.
 TEST(StepFormat, ACancelledReadStopsAndGivesNothing) {
-    auto box = PrimitiveFactory::makeBox(5.0, 5.0, 5.0);
+    auto box = hz::test::makeBox(5.0, 5.0, 5.0);
     const std::string text = StepFormat::toString(refs(*box));
     std::atomic<bool> cancelled{true};
     EXPECT_TRUE(StepFormat::fromString(text, nullptr, &cancelled).empty());
@@ -126,7 +121,7 @@ TEST(StepFormat, SaveEmptyFails) {
 // ===========================================================================
 
 TEST(StepFormat, BoxRoundTrip) {
-    auto box = PrimitiveFactory::makeBox(10.0, 20.0, 30.0);
+    auto box = hz::test::makeBox(10.0, 20.0, 30.0);
     ASSERT_NE(box, nullptr);
 
     auto solids = StepFormat::fromString(StepFormat::toString(refs(*box)));
@@ -142,17 +137,14 @@ TEST(StepFormat, BoxRoundTrip) {
     expectSameMassProperties(*box, imported);
 }
 
-TEST(StepFormat, CylinderRoundTripIsExactForTheFacetedSolid) {
-    auto cyl = PrimitiveFactory::makeCylinder(4.0, 12.0);
+// A cylinder is written on its cylinder, and no spline; and it comes back as it was.
+TEST(StepFormat, CylinderRoundTrip) {
+    auto cyl = hz::test::makeCylinder(4.0, 12.0);
     ASSERT_NE(cyl, nullptr);
 
-    // Written as modelled, a cylinder's faces are its planar facets, each on
-    // its own PLANE (exact kernel stage 2, Ruling 13; a bilinear patch until
-    // then), and the export carries no B-spline surface: the written model
-    // is exactly the model in memory. (Written as designed, the default since
-    // Phase 151, its side is one face on the cylinder: StepCurvedTest.)
-    const std::string text = StepFormat::toString(refs(*cyl), {false});
-    EXPECT_EQ(text.find("B_SPLINE_SURFACE"), std::string::npos);
+    const std::string text = StepFormat::toString(refs(*cyl));
+    EXPECT_EQ(text.find("B_SPLINE"), std::string::npos);
+    EXPECT_NE(text.find(" CYLINDRICAL_SURFACE("), std::string::npos);
     EXPECT_NE(text.find(" PLANE("), std::string::npos);
 
     auto solids = StepFormat::fromString(text);
@@ -163,37 +155,26 @@ TEST(StepFormat, CylinderRoundTripIsExactForTheFacetedSolid) {
     EXPECT_EQ(imported.vertexCount(), cyl->vertexCount());
     EXPECT_EQ(imported.edgeCount(), cyl->edgeCount());
     EXPECT_TRUE(imported.isValid()) << imported.validationReport();
-    expectSameMassProperties(*cyl, imported);
+    expectSameMassProperties(*cyl, imported, 1e-12);
 }
 
+// A body with nothing but the splines that it was read as goes out as those, in the complex
+// instance that weights are written in, and is read back as the cylinder that they are.
 TEST(StepFormat, RationalGeometrySurvivesTheRoundTrip) {
-    // A rational carrier still round-trips through the complex-instance form;
-    // a revolve keeps one, since Revolve binds the swept surface directly.
-    auto cyl = PrimitiveFactory::makeCylinder(4.0, 12.0);
+    const auto cyl = hz::test::makeCylinder(4.0, 12.0);
     ASSERT_NE(cyl, nullptr);
-    ASSERT_FALSE(cyl->faces().empty());
-
-    // Bind the cylinder each lateral facet records as its analytic surface and
-    // check the writer emits it in rational form.
-    const hz::geo::NurbsSurface* analytic = nullptr;
-    for (const auto& f : cyl->faces()) {
-        if (f.analyticSurface) {
-            analytic = f.analyticSurface.get();
-            break;
-        }
-    }
-    ASSERT_NE(analytic, nullptr) << "lateral facets must record the cylinder they facet";
-
-    auto probe = PrimitiveFactory::makeBox(1.0, 1.0, 1.0);
-    ASSERT_NE(probe, nullptr);
-    const_cast<std::deque<hz::topo::Face>&>(probe->faces()).front().surface =
-        std::make_shared<hz::geo::NurbsSurface>(*analytic);
-    const std::string text = StepFormat::toString(refs(*probe));
+    const auto read = hz::test::onCarriersAlone(*cyl);
+    ASSERT_NE(read, nullptr);
+    const std::string text = StepFormat::toString(refs(*read));
     EXPECT_NE(text.find("RATIONAL_B_SPLINE_SURFACE"), std::string::npos);
+    EXPECT_NE(text.find("RATIONAL_B_SPLINE_CURVE"), std::string::npos);
+    const auto solids = StepFormat::fromString(text);
+    ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
+    expectSameMassProperties(*cyl, *solids[0]);
 }
 
 TEST(StepFormat, SphereRoundTrip) {
-    auto sphere = PrimitiveFactory::makeSphere(6.0);
+    auto sphere = hz::test::makeSphere(6.0);
     ASSERT_NE(sphere, nullptr);
 
     auto solids = StepFormat::fromString(StepFormat::toString(refs(*sphere)));
@@ -202,29 +183,24 @@ TEST(StepFormat, SphereRoundTrip) {
     expectSameMassProperties(*sphere, *solids[0]);
 }
 
-TEST(StepFormat, ConeRoundTripIsExactForTheFacetedSolid) {
-    auto cone = PrimitiveFactory::makeCone(5.0, 2.0, 8.0);
+TEST(StepFormat, ConeRoundTrip) {
+    auto cone = hz::test::makeCone(5.0, 2.0, 8.0);
     ASSERT_NE(cone, nullptr);
 
-    // Written as modelled: its facets, exactly.
-    auto solids = StepFormat::fromString(StepFormat::toString(refs(*cone), {false}));
+    auto solids = StepFormat::fromString(StepFormat::toString(refs(*cone)));
     ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
     EXPECT_TRUE(solids[0]->isValid()) << solids[0]->validationReport();
     EXPECT_EQ(solids[0]->faceCount(), cone->faceCount());
     expectSameMassProperties(*cone, *solids[0]);
 }
 
-/// The BSP-CSG Boolean splits faces at the A/B boundary and sews a manifold
-/// result, so Boolean output now survives a full STEP round trip.  (The
-/// phase-36 face-level Boolean left an unstitched seam here, which this test
-/// used to pin as a detected import failure.)
 TEST(StepFormat, BooleanResultRoundTripsThroughStep) {
-    auto a = PrimitiveFactory::makeBox(10.0, 10.0, 10.0);
-    auto b = PrimitiveFactory::makeBox(4.0, 4.0, 20.0);
+    auto a = hz::test::makeBox(10.0, 10.0, 10.0);
+    auto b = hz::test::makeBox(4.0, 4.0, 20.0);
     ASSERT_NE(a, nullptr);
     ASSERT_NE(b, nullptr);
 
-    auto cut = BooleanOp::execute(*a, *b, BooleanType::Subtract);
+    auto cut = hz::test::combined(*a, *b, BooleanType::Subtract);
     ASSERT_NE(cut, nullptr);
     EXPECT_TRUE(cut->checkManifold()) << cut->validationReport();
 
@@ -237,14 +213,12 @@ TEST(StepFormat, BooleanResultRoundTripsThroughStep) {
 }
 
 TEST(StepFormat, MultiSolidRoundTrip) {
-    auto box = PrimitiveFactory::makeBox(2.0, 3.0, 4.0);
-    auto cyl = PrimitiveFactory::makeCylinder(1.5, 5.0);
+    auto box = hz::test::makeBox(2.0, 3.0, 4.0);
+    auto cyl = hz::test::makeCylinder(1.5, 5.0);
     ASSERT_NE(box, nullptr);
     ASSERT_NE(cyl, nullptr);
 
-    // As modelled: the solids and their facets exactly (as designed is
-    // StepCurvedTest's).
-    auto solids = StepFormat::fromString(StepFormat::toString({box.get(), cyl.get()}, {false}));
+    auto solids = StepFormat::fromString(StepFormat::toString({box.get(), cyl.get()}));
     ASSERT_EQ(solids.size(), 2u) << StepFormat::lastError();
     EXPECT_TRUE(solids[0]->isValid());
     EXPECT_TRUE(solids[1]->isValid());
@@ -252,16 +226,15 @@ TEST(StepFormat, MultiSolidRoundTrip) {
     expectSameMassProperties(*cyl, *solids[1]);
 }
 
-/// Horizon multi-shell solids (Pattern results) export one MANIFOLD_SOLID_BREP
-/// per shell inside a shared representation and re-import as ONE solid.
-TEST(StepFormat, MultiShellPatternRoundTrip) {
-    auto box = PrimitiveFactory::makeBox(2.0, 2.0, 2.0);
+/// A solid of several bodies goes out as one MANIFOLD_SOLID_BREP for each shell inside a shared
+/// representation, and is read back as one solid.
+TEST(StepFormat, MultiShellRoundTrip) {
+    auto box = hz::test::makeBox(2.0, 2.0, 2.0);
     ASSERT_NE(box, nullptr);
-    auto pattern = Pattern::linear(*box, Vec3{1.0, 0.0, 0.0}, 5.0, 2);
-    ASSERT_NE(pattern, nullptr);
-    ASSERT_EQ(pattern->shellCount(), 2u);
+    const auto row = hz::test::inRow(*box, Vec3{5.0, 0.0, 0.0}, 2);
+    ASSERT_EQ(row->shellCount(), 2u);
 
-    const std::string text = StepFormat::toString(refs(*pattern));
+    const std::string text = StepFormat::toString(refs(*row));
     auto solids = StepFormat::fromString(text);
     ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
 
@@ -270,13 +243,13 @@ TEST(StepFormat, MultiShellPatternRoundTrip) {
     EXPECT_EQ(imported.faceCount(), 12u);
     EXPECT_EQ(imported.vertexCount(), 16u);
     EXPECT_TRUE(imported.isValid()) << imported.validationReport();
-    expectSameMassProperties(*pattern, imported);
+    expectSameMassProperties(*row, imported);
 }
 
 /// Part-21 reals must always carry a '.' in the mantissa (ISO 10303-21
 /// clause 6.4.2): "1E-07" is invalid, "1.E-07" is required.
 TEST(StepFormat, SmallCoordinatesEmitValidPart21Reals) {
-    auto box = PrimitiveFactory::makeBox(1e-7, 1.0, 2e+16);
+    auto box = hz::test::makeBox(1e-7, 1.0, 2e+16);
     ASSERT_NE(box, nullptr);
     const std::string text = StepFormat::toString(refs(*box));
 
@@ -311,7 +284,7 @@ TEST(StepFormat, SmallCoordinatesEmitValidPart21Reals) {
 
 /// Era-2 stabilization criterion: export → import → export must be stable.
 TEST(StepFormat, RoundTripIsIdempotent) {
-    auto box = PrimitiveFactory::makeBox(7.0, 8.0, 9.0);
+    auto box = hz::test::makeBox(7.0, 8.0, 9.0);
     ASSERT_NE(box, nullptr);
 
     const std::string first = StepFormat::toString(refs(*box));
@@ -569,7 +542,7 @@ TEST(StepFormat, RejectsFileWithoutSolids) {
 }
 
 TEST(StepFormat, RejectsTruncatedFile) {
-    auto box = PrimitiveFactory::makeBox(1.0, 1.0, 1.0);
+    auto box = hz::test::makeBox(1.0, 1.0, 1.0);
     ASSERT_NE(box, nullptr);
     std::string text = StepFormat::toString(refs(*box));
     text.resize(text.size() / 2);
@@ -711,7 +684,7 @@ TEST(StepFormat, OversizedEntityNumberIsRejected) {
 TEST(StepFormat, CoordinatesRoundTripExactly) {
     // "%.15g" dropped the last digits of a double; the shortest round-trip
     // form reads back as the same value.
-    auto box = PrimitiveFactory::makeBox(1.0 / 3.0, 0.1 + 0.2, std::sqrt(2.0));
+    auto box = hz::test::makeBox(1.0 / 3.0, 0.1 + 0.2, std::sqrt(2.0));
     ASSERT_NE(box, nullptr);
     auto solids = StepFormat::fromString(StepFormat::toString(refs(*box)));
     ASSERT_EQ(solids.size(), 1u) << StepFormat::lastError();
@@ -743,7 +716,7 @@ TEST(StepFormat, NumbersIgnoreACommaDecimalLocale) {
     }
     if (comma == nullptr) GTEST_SKIP() << "no comma-decimal locale installed";
 
-    auto box = PrimitiveFactory::makeBox(0.5, 1.5, 2.5);
+    auto box = hz::test::makeBox(0.5, 1.5, 2.5);
     const std::string text = StepFormat::toString(refs(*box));
     auto solids = StepFormat::fromString(text);
     std::setlocale(LC_NUMERIC, saved.c_str());
@@ -758,11 +731,11 @@ TEST(StepFormat, APartWithAHoleThroughItRoundTrips) {
     // Import validates the solid, and the Euler check used to read
     // V − E + F = 2(S − R): every torus, every part with a hole through it,
     // was refused as "failed validation".
-    auto torus = PrimitiveFactory::makeTorus(5.0, 1.5);
-    auto boxA = PrimitiveFactory::makeBox(10, 10, 10);
-    auto boxB = Pattern::transformed(*PrimitiveFactory::makeBox(4, 4, 20),
+    auto torus = hz::test::makeTorus(5.0, 1.5);
+    auto boxA = hz::test::makeBox(10, 10, 10);
+    auto boxB = Pattern::transformed(*hz::test::makeBox(4, 4, 20),
                                      hz::math::Mat4::translation(Vec3(3, 3, -5)));
-    auto pierced = BooleanOp::execute(*boxA, *boxB, BooleanType::Subtract);
+    auto pierced = hz::test::combined(*boxA, *boxB, BooleanType::Subtract);
     ASSERT_NE(pierced, nullptr);
     ASSERT_EQ(pierced->genus(), 1);
 

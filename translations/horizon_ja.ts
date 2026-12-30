@@ -3065,9 +3065,9 @@ Details are in the log:
     </message>
     <message numerus="yes">
         <location line="+8"/>
-        <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
+        <source>%n face(s) or edge(s) were not written as they are.</source>
         <translation type="unfinished">
-            <numerusform>%n 個の曲面は、曲面としてではなくファセットとして書き出されました。</numerusform>
+            <numerusform>%n 個の面またはエッジは、そのままの形では書き出されませんでした。</numerusform>
         </translation>
     </message>
     <message>
@@ -3086,11 +3086,6 @@ Details are in the log:
         <translation type="unfinished">
             <numerusform>%n 個のコンポーネントは書き出されませんでした。</numerusform>
         </translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
-        <translation type="unfinished">部品はモデル化したとおり正確ですが、ほかのシステムではこれらの面が平面のファセットとして扱われます。</translation>
     </message>
     <message>
         <location line="+8"/>

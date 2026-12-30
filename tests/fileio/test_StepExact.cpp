@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "../FaceMeshes.h"
+#include "../Solids.h"
 #include "../modeling/PoleSolids.h"
 #include "StepTestText.h"
 #include "horizon/fileio/ImportReport.h"
@@ -33,14 +35,12 @@
 #include "horizon/math/Constants.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BoundaryMesh.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/ExactReface.h"
 #include "horizon/modeling/Faceting.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 #include "horizon/topology/Solid.h"
@@ -318,10 +318,7 @@ TEST(StepExact, ACylinderComesInAsThreeExactFaces) {
     expectExactEdges(cyl);
     EXPECT_EQ(firstIssue(cyl), "");
 
-    std::string problem;
-    const auto polygons = hz::model::BoundaryMesh::extractFacePolygons(cyl, 1e-3, &problem);
-    EXPECT_EQ(problem, "");
-    EXPECT_FALSE(polygons.empty());
+    EXPECT_EQ(hz::test::meshed(cyl, 1e-3).problem, "");
     const double volume = hz::model::MassPropertiesCalculator::compute(cyl).volume;
     EXPECT_NEAR(volume, 2.0 * hz::math::kPi, 2.0 * hz::math::kPi * 1e-9);
 }
@@ -352,9 +349,7 @@ TEST(StepExact, EachSurfaceKindKeepsItsKind) {
         expectExactEdges(*solids[0]);
         EXPECT_EQ(firstIssue(*solids[0]), "");
         if (c.meshes) {
-            std::string problem;
-            hz::model::BoundaryMesh::extractFacePolygons(*solids[0], 1e-3, &problem);
-            EXPECT_EQ(problem, "");
+            EXPECT_EQ(hz::test::meshed(*solids[0], 1e-3).problem, "");
         }
     }
 
@@ -431,9 +426,7 @@ TEST(StepExact, EdgesOffTheirSurfaceWithinTheFileTolerance) {
     expectExactEdges(*solids[0]);
     EXPECT_EQ(firstIssue(*solids[0]), "");
     EXPECT_TRUE(anySays(report.converted, "exact to")) << report.converted.size();
-    std::string problem;
-    hz::model::BoundaryMesh::extractFacePolygons(*solids[0], 1e-3, &problem);
-    EXPECT_EQ(problem, "");
+    EXPECT_EQ(hz::test::meshed(*solids[0], 1e-3).problem, "");
 }
 
 // An edge's tolerance covers what the validator measures, on every platform. A cylinder's rims
@@ -768,9 +761,7 @@ TEST(StepExact, EdgesBeyondTheFileUncertaintyGrowAndAreReported) {
     expectExactEdges(*solids[0]);
     EXPECT_EQ(firstIssue(*solids[0]), "");
     EXPECT_TRUE(anySays(report.converted, "solid 1: exact to ")) << report.converted.size();
-    std::string problem;
-    hz::model::BoundaryMesh::extractFacePolygons(*solids[0], 1e-3, &problem);
-    EXPECT_EQ(problem, "");
+    EXPECT_EQ(hz::test::meshed(*solids[0], 1e-3).problem, "");
 }
 
 // Ruling 11: a face's sense comes from its loops. A block whose front face's plane faces into it,
@@ -807,10 +798,7 @@ TEST(StepExact, ALuneWhoseSpheresSeamLiesInsideItReadsExact) {
     const auto props = hz::model::MassPropertiesCalculator::compute(solid);
     ASSERT_TRUE(props.valid) << props.problem;
     EXPECT_NEAR(props.volume, hz::math::kPi * 9.0, 1e-9 * hz::math::kPi * 9.0);
-    std::string problem;
-    hz::model::BoundaryMesh::extractFacePolygons(
-        solid, hz::model::BoundaryMesh::defaultChordTolerance(solid), &problem);
-    EXPECT_EQ(problem, "");
+    EXPECT_EQ(hz::test::meshed(solid).problem, "");
 }
 
 // ---------------------------------------------------------------------------
@@ -1491,18 +1479,10 @@ TEST(StepExact, ABandComesInExact) {
         EXPECT_EQ(solid.vertexCount(), c.vertices);
         expectExactEdges(solid);
         EXPECT_EQ(firstIssue(solid), "");
-        std::string problem;
-        hz::model::BoundaryMesh::extractFacePolygons(solid, 1e-3, &problem);
-        EXPECT_EQ(problem, "");
+        EXPECT_EQ(hz::test::meshed(solid, 1e-3).problem, "");
         // Integrated on its exact faces.
         EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(solid).volume, c.volume,
                     c.volume * 1e-9);
-        // The faceted copy, over the carriers split with the exact edges.
-        const auto faceted = hz::model::facetCurved(solid);
-        ASSERT_NE(faceted.solid, nullptr) << faceted.error;
-        const auto ideal = hz::model::MassPropertiesCalculator::computeIdeal(*faceted.solid);
-        EXPECT_TRUE(ideal.onIdealSurfaces);
-        EXPECT_NEAR(ideal.properties.volume, c.volume, c.volume * 1e-8);
     }
 }
 
@@ -2073,10 +2053,10 @@ TEST(StepExact, TypedSurfacesAreWrittenAsTheirKind) {
     }
 }
 
-// Ruling 41: the kernel's box is wound facing in. Written and read back it is a solid whose every
-// face faces out, away from its centre, and that holds together.
-TEST(StepExact, TheKernelsBoxWrittenAndReadBackFacesOut) {
-    const auto box = hz::model::PrimitiveFactory::makeBox(10.0, 20.0, 30.0);
+// Written and read back, a box is a solid whose every face faces out, away from its centre, and
+// that holds together.
+TEST(StepExact, ABoxWrittenAndReadBackFacesOut) {
+    const auto box = hz::test::makeBox(10.0, 20.0, 30.0);
     ASSERT_NE(box, nullptr);
     const auto back = writtenAndRead(*box);
     ASSERT_NE(back, nullptr);
@@ -2134,47 +2114,42 @@ std::string splineBand() {
 
 // A band given its seam where it is read, which splits a rim: Solid Edge's bore (its rims each a
 // closed edge against its circle, .F.) and a band whose split rim is a closed B-spline (Onshape's
-// airframe's). Written and read back, every face is still cut into facets, as it was when first
-// read, so an imported part saved and opened again builds: a closed edge goes out running with
-// its curve, and an open edge on a B-spline on its own span of it, which a reader cannot take
-// for the other half of a closed curve.
-TEST(StepExact, ASeamedBandWrittenAndReadBackIsCutIntoFacetsAsBefore) {
+// airframe's). Written and read back it is the same solid, so an imported part saved and opened
+// again builds: a closed edge goes out running with its curve, and an open edge on a B-spline on
+// its own span of it, which a reader cannot take for the other half of a closed curve.
+TEST(StepExact, ASeamedBandWrittenAndReadBackIsTheSame) {
     for (const auto& [what, text] :
          {std::pair<std::string, std::string>{"Solid Edge's bore", solidEdgeCylinder()},
           {"a band with a B-spline rim", splineBand()}}) {
         SCOPED_TRACE(what);
         const auto in = StepFormat::fromString(text, nullptr, nullptr, inMillimetres());
         ASSERT_EQ(in.size(), 1u) << StepFormat::lastError();
-        const auto first = hz::model::facetCurved(*in[0]);
-        ASSERT_NE(first.solid, nullptr) << first.error;
         const auto back = writtenAndRead(*in[0]);
         ASSERT_NE(back, nullptr);
         EXPECT_EQ(firstIssue(*back), "");
-        const auto again = hz::model::facetCurved(*back);
-        ASSERT_NE(again.solid, nullptr) << again.error;
-        EXPECT_EQ(again.solid->faceCount(), first.solid->faceCount());
-        const double volume = hz::model::MassPropertiesCalculator::compute(*first.solid).volume;
-        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*again.solid).volume, volume,
+        EXPECT_EQ(back->faceCount(), in[0]->faceCount());
+        const double volume = hz::model::MassPropertiesCalculator::compute(*in[0]).volume;
+        EXPECT_GT(volume, 0.0);
+        EXPECT_NEAR(hz::model::MassPropertiesCalculator::compute(*back).volume, volume,
                     volume * 1e-9);
     }
 }
 
-// A solid of an exact body and a body of the kernel's (in facets, wound facing in) goes out with
-// each face as it is: the exact cylinder's on its cylinder and planes, the box's on their planes
-// (Ruling 13), each body facing out. Read back, both bodies are exact and face out, and the solid
-// measures the two.
-TEST(StepExact, AMixedSolidGoesOutWithEachFaceAsItIs) {
+// A solid of two bodies goes out with each face as it is, the cylinder's on its cylinder and
+// planes, the box's on their planes (Ruling 13), each body facing out. Read back, both bodies are
+// exact and face out, and the solid measures the two.
+TEST(StepExact, ASolidOfTwoBodiesGoesOutWithEachFaceAsItIs) {
     const auto cylinder =
         hz::model::exact::makeCylinder(geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}), 1.0, 2.0);
-    const auto box = hz::model::Pattern::transformed(*hz::model::PrimitiveFactory::makeBox(2, 3, 4),
+    const auto box = hz::model::Pattern::transformed(*hz::test::makeBox(2, 3, 4),
                                                      hz::math::Mat4::translation({5, 0, 0}));
     ASSERT_NE(cylinder, nullptr);
     ASSERT_NE(box, nullptr);
-    topo::Solid mixed;
-    hz::model::Pattern::append(mixed, *cylinder, hz::math::Mat4::identity());
-    hz::model::Pattern::append(mixed, *box, hz::math::Mat4::identity());
+    topo::Solid both;
+    hz::model::Pattern::append(both, *cylinder, hz::math::Mat4::identity());
+    hz::model::Pattern::append(both, *box, hz::math::Mat4::identity());
     std::string text;
-    const auto back = writtenAndRead(mixed, &text);
+    const auto back = writtenAndRead(both, &text);
     ASSERT_NE(back, nullptr);
     EXPECT_NE(text.find("CYLINDRICAL_SURFACE("), std::string::npos);
     EXPECT_EQ(text.find("B_SPLINE_SURFACE"), std::string::npos);
@@ -2333,13 +2308,13 @@ TEST(StepExact, AnExactFaceOrEdgeNotWrittenAsItsKindIsSaid) {
         }
     }
     StepFormat::WriteReport report;
-    const std::string text = StepFormat::toString({&cylinder}, {}, &report);
+    const std::string text = StepFormat::toString({&cylinder}, &report);
     EXPECT_EQ(text.find("CONICAL_SURFACE"), std::string::npos);
-    EXPECT_TRUE(anySays(report.faceted,
+    EXPECT_TRUE(anySays(report.otherwise,
                         "face step/solid:0/f:27: not written as its kind (its cone's half-angle is "
                         "not between 0 and 90 degrees); written on its carrier"))
-        << (report.faceted.empty() ? "nothing said" : report.faceted.front());
-    EXPECT_TRUE(anySays(report.faceted,
+        << (report.otherwise.empty() ? "nothing said" : report.otherwise.front());
+    EXPECT_TRUE(anySays(report.otherwise,
                         "edge step/solid:0/e:14: not written as its kind (its circle's radius is "
                         "not positive); written on its carrier"));
 
@@ -2352,11 +2327,11 @@ TEST(StepExact, AnExactFaceOrEdgeNotWrittenAsItsKindIsSaid) {
         }
     }
     StepFormat::WriteReport left;
-    StepFormat::toString({primitive.get()}, {}, &left);
-    EXPECT_TRUE(anySays(left.faceted,
+    StepFormat::toString({primitive.get()}, &left);
+    EXPECT_TRUE(anySays(left.otherwise,
                         "face cylinder/side: not written as its kind (its cone's "
                         "half-angle is not between 0 and 90 degrees); left out"))
-        << (left.faceted.empty() ? "nothing said" : left.faceted.front());
+        << (left.otherwise.empty() ? "nothing said" : left.otherwise.front());
 }
 
 namespace {
@@ -2406,13 +2381,13 @@ TEST(StepExact, AConeIsWrittenWhicheverWayItNarrows) {
                                   std::to_string(each.pull.z) + " from " +
                                   std::to_string(each.neutral.z);
         StepFormat::WriteReport report;
-        const std::string text = StepFormat::toString({solid.get()}, {}, &report);
-        EXPECT_TRUE(report.faceted.empty()) << which << ": " << report.faceted.front();
+        const std::string text = StepFormat::toString({solid.get()}, &report);
+        EXPECT_TRUE(report.otherwise.empty()) << which << ": " << report.otherwise.front();
         EXPECT_NE(text.find("CONICAL_SURFACE"), std::string::npos) << which;
         const auto back = StepFormat::fromString(text);
         ASSERT_EQ(back.size(), 1u) << which << ": " << StepFormat::lastError();
         const auto volumeOf = [](const topo::Solid& of) {
-            return hz::model::MassPropertiesCalculator::computeIdeal(of).properties.volume;
+            return hz::model::MassPropertiesCalculator::compute(of).volume;
         };
         // Its radius goes from 1 to 1 + rate x height, whichever end is the wider.
         const double high = each.part == whole.get() ? 110.0 : 10.0;
@@ -2450,8 +2425,8 @@ TEST(StepExact, ADrilledBracketComesBack) {
     EXPECT_EQ(bracket->faceCount(), 8u + 4u);
 
     StepFormat::WriteReport report;
-    const std::string text = StepFormat::toString({bracket.get()}, {}, &report);
-    EXPECT_TRUE(report.faceted.empty()) << report.faceted.front();
+    const std::string text = StepFormat::toString({bracket.get()}, &report);
+    EXPECT_TRUE(report.otherwise.empty()) << report.otherwise.front();
     EXPECT_TRUE(report.leftOut.empty()) << report.leftOut.front();
     auto back = StepFormat::fromString(text);
     ASSERT_EQ(back.size(), 1u) << StepFormat::lastError();
@@ -2557,8 +2532,8 @@ TEST(StepExact, ATorusWhoseTubeCrossesItsAxisComesBack) {
             SCOPED_TRACE(i);
             ASSERT_NE(solids[i], nullptr);
             StepFormat::WriteReport report;
-            const std::string text = StepFormat::toString({solids[i].get()}, {}, &report);
-            EXPECT_TRUE(report.faceted.empty()) << report.faceted.front();
+            const std::string text = StepFormat::toString({solids[i].get()}, &report);
+            EXPECT_TRUE(report.otherwise.empty()) << report.otherwise.front();
             const std::string says = major > 0.0 ? ",3.,5.,.T.)" : ",3.,5.,.F.)";
             EXPECT_NE(text.find("DEGENERATE_TOROIDAL_SURFACE("), std::string::npos);
             EXPECT_NE(text.find(says), std::string::npos);

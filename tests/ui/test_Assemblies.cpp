@@ -40,6 +40,7 @@
 #include <string>
 #include <vector>
 
+#include "../Solids.h"
 #include "UiTestSupport.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/BillOfMaterials.h"
@@ -53,7 +54,6 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 #include "horizon/ui/AssemblyTreePanel.h"
@@ -828,8 +828,8 @@ TEST(AssembliesTest, AnAssemblyExportsAsAStepAssembly) {
 // in a folder beside it, and it opened, placing them as the file did.
 TEST(AssembliesTest, ImportingAStepAssemblyKeepsItsPartsAsFiles) {
     QTemporaryDir dir;
-    const auto bracket = hz::model::PrimitiveFactory::makeBox(10, 20, 30);
-    const auto pin = hz::model::PrimitiveFactory::makeCylinder(5, 10);
+    const auto bracket = hz::test::makeBox(10, 20, 30);
+    const auto pin = hz::test::makeCylinder(5, 10);
     const QString step = dir.filePath(QStringLiteral("rig.step"));
     ASSERT_TRUE(hz::io::StepFormat::saveAssembly(
         step.toStdString(), "Rig", {{"Bracket", {bracket.get()}}, {"Pin", {pin.get()}}},
@@ -860,8 +860,8 @@ namespace {
 
 /// A STEP assembly of a bracket placed twice and a pin, at @p step.
 void writeRig(const QString& step) {
-    const auto bracket = hz::model::PrimitiveFactory::makeBox(10, 20, 30);
-    const auto pin = hz::model::PrimitiveFactory::makeCylinder(5, 10);
+    const auto bracket = hz::test::makeBox(10, 20, 30);
+    const auto pin = hz::test::makeCylinder(5, 10);
     ASSERT_TRUE(hz::io::StepFormat::saveAssembly(
         step.toStdString(), "Rig", {{"Bracket", {bracket.get()}}, {"Pin", {pin.get()}}},
         {{0, "Bracket:1", hz::math::Mat4::translation({100, 0, 0})},

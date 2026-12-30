@@ -449,7 +449,7 @@ void ExchangeCommands::onExportStep() {
         askExportPath(tr("STEP"), tr("STEP Files (*.step *.stp)"), QStringLiteral(".step"));
     if (fileName.isEmpty()) return;
     io::StepFormat::WriteReport report;
-    if (!io::StepFormat::save(fileName.toStdString(), {solid}, {}, &report)) {
+    if (!io::StepFormat::save(fileName.toStdString(), {solid}, &report)) {
         m_host.reportFileError(tr("Could not export"), fileName.toStdString(),
                                io::StepFormat::lastError());
         return;
@@ -530,7 +530,7 @@ void ExchangeCommands::writeAssemblyStep(const QString& fileName, const QString&
     }
     io::StepFormat::WriteReport report;
     if (!io::StepFormat::saveAssembly(fileName.toStdString(), title.toStdString(), gathered.parts,
-                                      gathered.occurrences, {}, &report)) {
+                                      gathered.occurrences, &report)) {
         m_host.reportFileError(tr("Could not export"), fileName.toStdString(),
                                io::StepFormat::lastError());
         return;
@@ -542,9 +542,9 @@ void ExchangeCommands::writeAssemblyStep(const QString& fileName, const QString&
 void ExchangeCommands::showStepExportReport(const io::StepWriteReport& report,
                                             const std::vector<std::string>& unread,
                                             const std::vector<std::string>& changed) {
-    // Written as designed, but for faces that could not be: said, not
-    // left for the other system to find as a mesh of facets. And any
-    // component left out, and what a part written lost on the way (A-I1).
+    // Each face and edge is written as its kind, but for one that no STEP entity holds: said, not
+    // left for the other system to find. And any component left out, and what a part written lost
+    // on the way (A-I1).
     QStringList lines;
     for (const std::string& name : unread) {
         lines
@@ -556,14 +556,9 @@ void ExchangeCommands::showStepExportReport(const io::StepWriteReport& report,
     for (const std::string& what : changed) {
         lines << tr("Left out of a part: %1").arg(QString::fromStdString(what));
     }
-    for (const std::string& why : report.faceted) lines << QString::fromStdString(why);
+    for (const std::string& why : report.otherwise) lines << QString::fromStdString(why);
     if (lines.isEmpty()) return;
     const auto leftOut = static_cast<int>(unread.size() + report.leftOut.size());
-    const QString faceted =
-        report.faceted.empty()
-            ? QString()
-            : tr("%n curved face(s) were written as their facets, not on their surfaces.", nullptr,
-                 static_cast<int>(report.faceted.size()));
     QStringList said;
     if (leftOut > 0) said << tr("%n component(s) were not written.", nullptr, leftOut);
     if (!changed.empty()) {
@@ -571,15 +566,13 @@ void ExchangeCommands::showStepExportReport(const io::StepWriteReport& report,
             "Some parts were written without what their reading or their build left "
             "out.");
     }
-    if (!faceted.isEmpty()) said << faceted;
+    if (!report.otherwise.empty()) {
+        said << tr("%n face(s) or edge(s) were not written as they are.", nullptr,
+                   static_cast<int>(report.otherwise.size()));
+    }
     QMessageBox box(
         leftOut > 0 || !changed.empty() ? QMessageBox::Warning : QMessageBox::Information,
         tr("Export STEP"), said.join(QLatin1Char(' ')), QMessageBox::Ok, m_host.dialogParent());
-    if (!report.faceted.empty()) {
-        box.setInformativeText(
-            tr("The part is exact as modelled; other systems will see those "
-               "faces as flat facets."));
-    }
     box.setDetailedText(lines.join(QLatin1Char('\n')));
     box.exec();
 }

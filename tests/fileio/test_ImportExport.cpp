@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/Document.h"
 #include "horizon/document/FeatureTree.h"
@@ -26,7 +27,6 @@
 #include "horizon/fileio/NativeFormat.h"
 #include "horizon/fileio/StlExport.h"
 #include "horizon/modeling/MassProperties.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/SolidTessellator.h"
 #include "horizon/topology/Solid.h"
 
@@ -350,7 +350,7 @@ TEST(ImportReportTest, ADxfDocumentKeepsWhatItDidNotReadAsItWas) {
 }
 
 TEST(StlExportTest, ABoxIsTwelveTrianglesWithUnitNormals) {
-    auto box = hz::model::PrimitiveFactory::makeBox(1, 2, 3);
+    auto box = hz::test::makeBox(1, 2, 3);
     const std::string stl = hz::io::StlExport::toBinary(*box);
     ASSERT_GE(stl.size(), 84u);
     EXPECT_NE(stl.compare(0, 5, "solid"), 0) << "an ASCII STL's first word";
@@ -379,7 +379,7 @@ TEST(StlExportTest, ABoxIsTwelveTrianglesWithUnitNormals) {
 // its solid meshed at STL's tolerance, and a triangle naming a corner the mesh has not is left
 // out, not read past the end.
 TEST(StlExportTest, AMeshIsWrittenAsItIs) {
-    auto box = hz::model::PrimitiveFactory::makeBox(1, 2, 3);
+    auto box = hz::test::makeBox(1, 2, 3);
     const hz::geo::MeshData mesh =
         hz::model::SolidTessellator::tessellate(*box, hz::io::StlExport::kTolerance);
     EXPECT_EQ(hz::io::StlExport::toBinary(mesh), hz::io::StlExport::toBinary(*box));
@@ -398,7 +398,7 @@ TEST(StlExportTest, AMeshIsWrittenAsItIs) {
 TEST(ImportedBodyTest, AnImportedBodyTravelsWithThePartAndTakesACut) {
     hz::doc::Document original;
     original.setType(hz::doc::DocumentType::Part);
-    std::shared_ptr<const hz::topo::Solid> box = hz::model::PrimitiveFactory::makeBox(10, 10, 10);
+    std::shared_ptr<const hz::topo::Solid> box = hz::test::makeBox(10, 10, 10);
     original.featureTree().addFeature(
         std::make_unique<hz::doc::ImportedBodyFeature>(box, "block.step"));
 

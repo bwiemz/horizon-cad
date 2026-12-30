@@ -2,23 +2,16 @@
 
 #include <utility>
 
-#include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/Pattern.h"
 
 namespace hz::io {
 
-std::size_t AssemblySheet::partOf(const topo::Solid& solid, const doc::Document* document,
-                                  const std::string& name) {
+std::size_t AssemblySheet::partOf(const topo::Solid& solid, const doc::Document* document) {
     const auto [known, added] = m_known.emplace(&solid, m_parts.size());
     if (added) {
-        Part part;
-        part.name = name;
-        if (document != nullptr) {
-            part.solid = document->sharedSolid();
-        } else {
-            part.solid = model::Pattern::transformed(solid, math::Mat4::identity());
-        }
-        m_parts.push_back(std::move(part));
+        m_parts.push_back(document != nullptr
+                              ? document->sharedSolid()
+                              : model::Pattern::transformed(solid, math::Mat4::identity()));
     }
     return known->second;
 }
@@ -28,42 +21,28 @@ void AssemblySheet::place(const doc::ComponentInstance& component, const doc::Do
     const math::Mat4 at = component.mirrored
                               ? component.transform * doc::ComponentInstance::ownMirror()
                               : component.transform;
-    m_placed.push_back({partOf(*part.solid(), &part, component.name), at,
-                        doc::AssemblyDocument::namePrefix(component.id)});
+    m_placed.push_back(
+        {partOf(*part.solid(), &part), at, doc::AssemblyDocument::namePrefix(component.id)});
 }
 
 bool AssemblySheet::placeSubassembly(const doc::ComponentInstance& component) {
     const std::vector<doc::ComponentInstance::Placed> parts = component.parts();
     for (const auto& part : parts) {
         const bool known = part.document != nullptr && part.document->solid() != nullptr;
-        const std::size_t at = known
-                                   ? partOf(*part.document->solid(), part.document, component.name)
-                                   : partOf(*part.solid, nullptr, component.name);
+        const std::size_t at =
+            known ? partOf(*part.document->solid(), part.document) : partOf(*part.solid, nullptr);
         m_placed.push_back({at, component.transform * part.at,
                             doc::AssemblyDocument::namePrefix(component.id) + part.within});
     }
     return !parts.empty();
 }
 
-std::vector<std::shared_ptr<const topo::Solid>> AssemblySheet::bodies(
-    std::vector<std::string>* missing) const {
-    std::vector<std::shared_ptr<const topo::Solid>> parts;
-    parts.reserve(m_parts.size());
-    for (const Part& part : m_parts) {
-        if (model::exact::hasExactForm(*part.solid)) {
-            parts.push_back(part.solid);
-            continue;
-        }
-        std::string why;
-        parts.push_back(model::exact::flatFaced(*part.solid, &why));
-        if (!parts.back() && missing != nullptr) missing->push_back(part.name + ": " + why);
-    }
+std::vector<std::shared_ptr<const topo::Solid>> AssemblySheet::bodies() const {
     std::vector<std::shared_ptr<const topo::Solid>> bodies;
     bodies.reserve(m_placed.size());
     for (const Placed& placed : m_placed) {
-        if (!parts[placed.part]) continue;
         auto body = std::make_shared<topo::Solid>();
-        doc::AssemblyDocument::appendNamed(*body, *parts[placed.part], placed.at, placed.prefix);
+        doc::AssemblyDocument::appendNamed(*body, *m_parts[placed.part], placed.at, placed.prefix);
         bodies.push_back(std::move(body));
     }
     return bodies;

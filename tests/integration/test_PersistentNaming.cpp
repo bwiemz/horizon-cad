@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -23,14 +24,13 @@
 #include "horizon/drafting/DraftRectangle.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/fileio/NativeFormat.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactLoft.h"
+#include "horizon/modeling/ExactSweep.h"
 #include "horizon/modeling/FacePlane.h"
-#include "horizon/modeling/Loft.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/PrimitiveFactory.h"
-#include "horizon/modeling/Sweep.h"
+#include "horizon/topology/Queries.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -550,97 +550,84 @@ TEST(PersistentNamingTest, ARevolveIsNamedAfterItsProfile) {
     EXPECT_EQ(rims.front().rfind(id + "/edge:revolved:e", 0), 0u) << rims.front();
 }
 
-// A sweep names each side after the profile element it sweeps (Phase 139),
-// one facet a path segment, even when the profile runs against the sweep and
-// its ring is turned round: the side named for the rectangle's first
-// segment is the side along it, whichever way the path goes.
+// A sweep names each side after the profile element it sweeps and the part of the path it goes
+// along, even when the profile runs against the sweep and its ring is turned round: the side named
+// for the rectangle's first segment is the side along it, whichever way the path goes.
 TEST(PersistentNamingTest, ASweepIsNamedAfterItsProfile) {
     std::vector<std::shared_ptr<hz::draft::DraftEntity>> profile{
         std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(2, 1))};
     const std::string first = "sweep_t/swept:e" + std::to_string(profile.front()->id()) + ".0";
     for (const double way : {1.0, -1.0}) {
-        const std::vector<Vec3> path{Vec3(0, 0, 0), Vec3(0, 0, 5 * way), Vec3(3, 0, 8 * way)};
+        SCOPED_TRACE(way);
+        // In the plane y = 0, with z up.
+        const auto up = std::make_shared<DraftLine>(Vec2(0, 0), Vec2(0, 5 * way));
+        const auto over = std::make_shared<DraftLine>(Vec2(0, 5 * way), Vec2(3, 8 * way));
+        const hz::model::SweepPath path{
+            {up, over}, hz::draft::SketchPlane(Vec3::Zero, Vec3(0, -1, 0), Vec3(1, 0, 0))};
         std::string why;
-        auto solid = hz::model::Sweep::execute(profile, hz::draft::SketchPlane(), path, "sweep_t",
-                                               hz::model::Sweep::kDefaultArcSegments, 0.0, &why,
-                                               NamingScheme::Stable);
+        const auto solid =
+            hz::model::exact::sweep(profile, hz::draft::SketchPlane(), path, "sweep_t", &why);
         ASSERT_NE(solid, nullptr) << why;
-        std::set<std::string> logical;
-        size_t facetsOfFirst = 0;
-        for (const auto& face : solid->faces()) {
-            logical.insert(hz::model::logicalFace(face.topoId.tag()));
-            if (hz::model::logicalFace(face.topoId.tag()) != first) continue;
-            ++facetsOfFirst;
-            // Where the segment from (0, 0) to (2, 0) goes: along the path,
-            // the first leg of which keeps y = 0 for it.
-            if (face.topoId.tag() == first + "/facet:0") {
-                const auto* he = face.outerLoop->halfEdge;
-                const auto* start = he;
-                do {
-                    EXPECT_NEAR(he->origin->point.y, 0.0, 1e-9) << "way " << way;
-                    he = he->next;
-                } while (he != start);
-            }
+        // Two caps, two sides that the path keeps flat, and two along each part of it.
+        EXPECT_EQ(solid->faceCount(), 8u);
+        const auto* side = hz::model::MateGeometry::findFace(
+            *solid, TopologyID::fromTag(first + "/along:e" + std::to_string(up->id())));
+        ASSERT_NE(side, nullptr);
+        // Where the segment from (0, 0) to (2, 0) goes: the path keeps y = 0 for it.
+        for (const auto* corner : hz::topo::faceVertices(side)) {
+            EXPECT_NEAR(corner->point.y, 0.0, 1e-9);
         }
-        EXPECT_EQ(logical.size(), 6u) << "four sides and two caps";
-        EXPECT_EQ(facetsOfFirst, 2u) << "a facet for each leg of the path";
+        // The next one's, at x = 2 along the first part and leaning from there on.
+        const std::string second = first.substr(0, first.size() - 1) + "1/along:e";
+        for (const auto& along : {up, over}) {
+            const auto* turned = hz::model::MateGeometry::findFace(
+                *solid, TopologyID::fromTag(second + std::to_string(along->id())));
+            ASSERT_NE(turned, nullptr);
+            const auto corners = hz::topo::faceVertices(turned);
+            const bool upright = std::all_of(
+                corners.begin(), corners.end(),
+                [](const auto* corner) { return std::abs(corner->point.x - 2.0) < 1e-9; });
+            EXPECT_EQ(upright, along == up);
+        }
     }
 }
 
-// A loft names each side after the first section's profile element it
-// starts from (Phase 139), a facet for each level; the side named for the
-// first segment starts on it, and a twisted level's pieces are parts of it.
+// A loft names each side after the first section's profile element it starts from: the side named
+// for the first segment starts on it, one face however the section after is turned.
 TEST(PersistentNamingTest, ALoftIsNamedAfterItsFirstSection) {
-    auto rect = std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(4, 4));
-    auto small = std::make_shared<hz::draft::DraftRectangle>(Vec2(1, 1), Vec2(3, 3));
+    const auto small = std::make_shared<hz::draft::DraftRectangle>(Vec2(1, 1), Vec2(3, 3));
     const hz::draft::SketchPlane base;
     const hz::draft::SketchPlane lifted(Vec3(0, 0, 5), Vec3(0, 0, 1), Vec3(1, 0.3, 0));  // twisted
-    std::string why;
-    auto solid = hz::model::Loft::execute({{{rect}, base}, {{small}, lifted}}, "loft_t",
-                                          hz::model::Loft::kDefaultTwistSegments, &why,
-                                          NamingScheme::Stable);
-    ASSERT_NE(solid, nullptr) << why;
-    const std::string first = "loft_t/lofted:e" + std::to_string(rect->id()) + ".0";
-    std::set<std::string> logical;
-    std::set<std::pair<double, double>> atBase;  // the side's points on the first section
-    for (const auto& face : solid->faces()) {
-        const std::string name = hz::model::logicalFace(face.topoId.tag());
-        logical.insert(name);
-        if (name != first) continue;
-        const auto* start = face.outerLoop->halfEdge;
-        const auto* he = start;
-        do {
-            const Vec3& p = he->origin->point;
-            if (std::abs(p.z) < 1e-9) atBase.insert({std::round(p.x), std::round(p.y)});
-            he = he->next;
-        } while (he != start);
-    }
-    EXPECT_EQ(logical.size(), 6u) << "four sides and two caps";
-    const std::set<std::pair<double, double>> segment{{0.0, 0.0}, {4.0, 0.0}};
-    EXPECT_EQ(atBase, segment) << "the side starts on the segment from (0, 0) to (4, 0), all of it";
+    // The first side's points on the first section.
+    const auto atBase = [&](const std::shared_ptr<hz::draft::DraftEntity>& profile) {
+        std::set<std::pair<double, double>> at;
+        std::string why;
+        const auto solid =
+            hz::model::exact::loft({{{profile}, base}, {{small}, lifted}},
+                                   hz::model::exact::Between::Straight, "loft_t", &why);
+        EXPECT_NE(solid, nullptr) << why;
+        if (!solid) return at;
+        EXPECT_EQ(solid->faceCount(), 6u) << "four sides and two caps";
+        const auto* side = hz::model::MateGeometry::findFace(
+            *solid, TopologyID::fromTag("loft_t/lofted:e" + std::to_string(profile->id()) + ".0"));
+        EXPECT_NE(side, nullptr);
+        if (side == nullptr) return at;
+        for (const auto* corner : hz::topo::faceVertices(side)) {
+            const Vec3& p = corner->point;
+            if (std::abs(p.z) < 1e-9) at.insert({std::round(p.x), std::round(p.y)});
+        }
+        return at;
+    };
+    const std::set<std::pair<double, double>> along{{0.0, 0.0}, {4.0, 0.0}};
+    EXPECT_EQ(atBase(std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(4, 4))), along)
+        << "the side starts on the segment from (0, 0) to (4, 0), all of it";
 
-    // Drawn clockwise, the first ring is turned round to wind with the loft:
-    // the names still follow the profile, the first segment (0, 0)-(0, 4).
-    auto clockwise = std::make_shared<hz::draft::DraftPolyline>(
-        std::vector<Vec2>{Vec2(0, 0), Vec2(0, 4), Vec2(4, 4), Vec2(4, 0)}, true);
-    auto turned = hz::model::Loft::execute({{{clockwise}, base}, {{small}, lifted}}, "loft_c",
-                                           hz::model::Loft::kDefaultTwistSegments, &why,
-                                           NamingScheme::Stable);
-    ASSERT_NE(turned, nullptr) << why;
-    const std::string firstOfTurned = "loft_c/lofted:e" + std::to_string(clockwise->id()) + ".0";
-    atBase.clear();
-    for (const auto& face : turned->faces()) {
-        if (hz::model::logicalFace(face.topoId.tag()) != firstOfTurned) continue;
-        const auto* start = face.outerLoop->halfEdge;
-        const auto* he = start;
-        do {
-            const Vec3& p = he->origin->point;
-            if (std::abs(p.z) < 1e-9) atBase.insert({std::round(p.x), std::round(p.y)});
-            he = he->next;
-        } while (he != start);
-    }
-    const std::set<std::pair<double, double>> firstSegment{{0.0, 0.0}, {0.0, 4.0}};
-    EXPECT_EQ(atBase, firstSegment);
+    // Drawn clockwise, the first ring is turned round to wind with the loft: the names still follow
+    // the profile, the first segment (0, 0)-(0, 4).
+    const std::set<std::pair<double, double>> up{{0.0, 0.0}, {0.0, 4.0}};
+    EXPECT_EQ(atBase(std::make_shared<hz::draft::DraftPolyline>(
+                  std::vector<Vec2>{Vec2(0, 0), Vec2(0, 4), Vec2(4, 4), Vec2(4, 0)}, true)),
+              up);
 }
 
 // A pattern copy's curved faces and curves are its own (Phase 139): the
@@ -787,38 +774,6 @@ TEST(PersistentNamingTest, ACutCylinderIsStillOneSide) {
     found = hz::model::MateGeometry::findFace(*parted.solid, TopologyID::fromTag(id + "/side"));
     ASSERT_NE(found, nullptr) << "a mate saved on the side before it was parted";
     EXPECT_TRUE(isRound(*found, 5.0));
-}
-
-// An older loft's twisted level, cut into triangles named `<side>/facet:<k>`
-// in every scheme, is grouped as its side (Phase 139 review): each triangle
-// carries the side's ruled patch as its ideal, so a reference to the side
-// finds one with the same ideal, and a mate on it the same frame.
-TEST(PersistentNamingTest, AnOlderLoftsTwistedSideIsOneFace) {
-    auto rect = std::make_shared<hz::draft::DraftRectangle>(Vec2(0, 0), Vec2(4, 4));
-    auto small = std::make_shared<hz::draft::DraftRectangle>(Vec2(1, 1), Vec2(3, 3));
-    const hz::draft::SketchPlane base;
-    const hz::draft::SketchPlane lifted(Vec3(0, 0, 5), Vec3(0, 0, 1), Vec3(1, 0.3, 0));  // twisted
-    std::string why;
-    auto solid = hz::model::Loft::execute({{{rect}, base}, {{small}, lifted}}, "loft_t",
-                                          hz::model::Loft::kDefaultTwistSegments, &why,
-                                          NamingScheme::FromGeometry);
-    ASSERT_NE(solid, nullptr) << why;
-    std::map<std::string, std::set<const hz::geo::NurbsSurface*>> ideals;
-    for (const auto& face : solid->faces()) {
-        const std::string& tag = face.topoId.tag();
-        if (tag.find("/facet:") == std::string::npos) continue;
-        ideals[hz::model::logicalFace(tag)].insert(face.analyticSurface.get());
-    }
-    ASSERT_EQ(ideals.size(), 4u) << "four twisted sides";
-    EXPECT_TRUE(ideals.count("loft_t/lateral_0_0")) << "the names they always had";
-    for (const auto& [side, surfaces] : ideals) {
-        ASSERT_EQ(surfaces.size(), 1u) << side;
-        ASSERT_NE(*surfaces.begin(), nullptr) << side;
-        const hz::topo::Face* found =
-            hz::model::MateGeometry::findFace(*solid, TopologyID::fromTag(side));
-        ASSERT_NE(found, nullptr) << side;
-        EXPECT_EQ(found->analyticSurface.get(), *surfaces.begin()) << side;
-    }
 }
 
 // A pattern copy's side that a later cut notches is still one side (Phase 139

@@ -9,8 +9,8 @@
 
 namespace hz::model::exact {
 
-/// The work of an exact Boolean, counted in the unit of the faceted one's limits
-/// (BooleanWorkLimits): about as many corners of polygons are tested against a plane in the time.
+/// The work of an exact Boolean, in the unit of its limits (BooleanWorkLimits), of which it does
+/// about 60 million a second.
 inline constexpr std::size_t kWorkPerFace = 10'000;   ///< laid out, divided, built and checked
 inline constexpr std::size_t kWorkPerPair = 2'000;    ///< of faces or edges that may meet
 inline constexpr std::size_t kWorkPerBranch = 5'000;  ///< a curve that two faces cross in

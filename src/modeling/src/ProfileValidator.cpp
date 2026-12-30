@@ -5,7 +5,6 @@
 #include <iomanip>
 #include <locale>
 #include <memory>
-#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -152,11 +151,6 @@ Curves smoothCurves(const Curves& curves) {
 bool isFreeCurve(const draft::DraftEntity& entity) {
     return dynamic_cast<const draft::DraftEllipse*>(&entity) != nullptr ||
            dynamic_cast<const draft::DraftSpline*>(&entity) != nullptr;
-}
-
-bool hasFreeCurve(const ProfileValidationResult& loop) {
-    return std::any_of(loop.orderedEdges.begin(), loop.orderedEdges.end(),
-                       [](const auto& curve) { return isFreeCurve(*curve); });
 }
 
 /// Why @p curve, one a profile is made of, is at no point: a number that places it (a line's

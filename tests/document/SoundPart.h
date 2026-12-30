@@ -6,7 +6,7 @@
 
 #include <string>
 
-#include "DrawnMesh.h"
+#include "../DrawnMesh.h"
 #include "horizon/document/Document.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/topology/ExactTolerance.h"

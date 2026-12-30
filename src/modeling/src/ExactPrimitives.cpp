@@ -13,12 +13,10 @@
 #include "horizon/geometry/curves/Arc2D.h"
 #include "horizon/geometry/curves/Circle2D.h"
 #include "horizon/geometry/curves/Line2D.h"
-#include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/geometry/surfaces/AnalyticSurfaces.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Constants.h"
 #include "horizon/math/ModelTolerance.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/TopologyID.h"
 
 namespace hz::model::exact {
@@ -124,6 +122,26 @@ std::array<Vec3, 8> blockCorners(const Vec3& min, const Vec3& max) {
              {min.x, max.y, max.z}}};
 }
 
+/// The radii of a cone with these, @p height long: one that cannot be told from nothing at the
+/// cone's size is nothing, an apex, and two that cannot be told apart are one, a cylinder's.
+/// Nothing where the two make no cone: one negative or not finite, or both nothing.
+std::optional<std::pair<double, double>> coneRadii(double bottomRadius, double topRadius,
+                                                   double height) {
+    // A negative radius is no cone. It was built as a point, while the cone recorded for the side
+    // took the signed radius, its apex and angle wrong; one that is no number made no shape at all.
+    if (!std::isfinite(bottomRadius) || !std::isfinite(topRadius) || !std::isfinite(height) ||
+        bottomRadius < 0.0 || topRadius < 0.0) {
+        return std::nullopt;
+    }
+    const math::ModelTolerance tolerance = math::ModelTolerance::forExtent(
+        std::hypot(2.0 * std::max(bottomRadius, topRadius), height));
+    if (tolerance.within(bottomRadius)) bottomRadius = 0.0;
+    if (tolerance.within(topRadius)) topRadius = 0.0;
+    if (bottomRadius == 0.0 && topRadius == 0.0) return std::nullopt;
+    if (tolerance.within(std::abs(bottomRadius - topRadius))) topRadius = bottomRadius;
+    return std::pair{bottomRadius, topRadius};
+}
+
 /// The pieces of the block that a hole through it needs.
 struct Block {
     Builder builder;
@@ -132,8 +150,8 @@ struct Block {
 };
 
 /// Builds the six planar faces of the block whose corners are @p pts: the bottom four (z = 0)
-/// counter-clockwise about @p axes' z from the origin's corner, then the top four above them, as
-/// PrimitiveFactory::makeBox numbers them; @p axes' x, y and z run along the block's sides. Every
+/// counter-clockwise about @p axes' z from the origin's corner, then the top four above them;
+/// @p axes' x, y and z run along the block's sides. Every
 /// face's frame has z along its outward normal, so no face is reversed, and each outer loop runs
 /// counter-clockwise seen from outside, which is counter-clockwise in the face's (u, v). Where
 /// @p axes is left-handed the corners as numbered run clockwise, and each loop is reversed.
@@ -339,7 +357,7 @@ std::unique_ptr<Solid> makeCylinder(const geo::Frame& frame, double radius, doub
 
 std::unique_ptr<Solid> makeCone(const geo::Frame& frame, double bottomRadius, double topRadius,
                                 double height) {
-    const auto radii = PrimitiveFactory::coneRadii(bottomRadius, topRadius, height);
+    const auto radii = coneRadii(bottomRadius, topRadius, height);
     if (!radii || !positiveFinite(height) || !(frame.z.length() > 0.0)) return nullptr;
     return buildTurnedSide(frame, "cone", radii->first, radii->second, height);
 }

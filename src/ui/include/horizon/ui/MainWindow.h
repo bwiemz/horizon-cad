@@ -127,9 +127,9 @@ public:
     static QString partNoteText(doc::PartNoteKind kind);
     static constexpr qint64 kWorkerImportBytes =
         ExchangeCommands::kWorkerImportBytes;  ///< and a file opened
-    /// Mass Properties measures the ideal on a worker, in Auto, for a part
+    /// Mass Properties measures on a worker, in Auto, for a part
     /// with at least this many faces on curved surfaces.
-    static constexpr std::size_t kWorkerIdealFaces = 100;
+    static constexpr std::size_t kWorkerMassFaces = 100;
 
 public slots:
     /// Write a recovery snapshot of every modified document that changed since
@@ -405,8 +405,8 @@ private:
     bool reportsHeld() const;
     /// The Mass Properties box's text, given the measure (null: none yet, or
     /// none, for the reason given).
-    using MassText = std::function<QString(const model::IdealMassProperties*, const QString&)>;
-    /// Measure @p solid ideally on a worker, as Mass Properties (@p verb)
+    using MassText = std::function<QString(const model::MassProperties*, const QString&)>;
+    /// Measure @p solid on a worker, as Mass Properties (@p verb)
     /// asked: its box shown at once in @p text's words while it is measured,
     /// and the measure filled in when it comes. @p solid is not changed while
     /// it is measured. Refused, and
@@ -618,9 +618,9 @@ private:
     std::unique_ptr<PartCommands> m_part;
     /// The 2D drafting commands on the selection, and the clipboard.
     std::unique_ptr<DraftingCommands> m_drafting;
-    /// The ideal mass properties being measured, the dialog waiting for them,
+    /// The mass properties being measured, the dialog waiting for them,
     /// and its text given them (null: still measuring; a reason: none).
-    std::unique_ptr<BackgroundTask<model::IdealMassProperties>> m_massTask;
+    std::unique_ptr<BackgroundTask<model::MassProperties>> m_massTask;
     QPointer<QMessageBox> m_massBox;
     QPointer<HelpWindow> m_help;
     QPointer<GettingStartedTour> m_tour;

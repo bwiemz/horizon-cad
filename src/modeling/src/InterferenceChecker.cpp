@@ -3,19 +3,20 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "horizon/math/ModelTolerance.h"
 #include "horizon/math/RTree.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/FlatFaces.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/topology/ExactTolerance.h"
 
 namespace hz::model {
 
@@ -32,6 +33,21 @@ BoundingBox overlapBox(const BoundingBox& a, const BoundingBox& b) {
     return BoundingBox(mn, mx);
 }
 
+/// Whether two bodies whose boxes have @p box in common do no more than touch there: it is no
+/// thicker than what the kernel takes for one place in them, @p size large together, or than
+/// rounding leaves uncertain of where they are, far from the origin.
+bool isTouch(const BoundingBox& box, double size) {
+    constexpr double kUlps = 4.0;
+    const Vec3 across = box.max() - box.min();
+    double farthest = 0.0;
+    for (const Vec3& corner : {box.min(), box.max()}) {
+        farthest = std::max({farthest, std::abs(corner.x), std::abs(corner.y), std::abs(corner.z)});
+    }
+    const double rounding = kUlps * std::numeric_limits<double>::epsilon() * farthest;
+    return std::min({across.x, across.y, across.z}) <=
+           std::max(math::ModelTolerance::forExtent(size).linear, rounding);
+}
+
 /// A solid to be checked against others.
 class Candidate {
 public:
@@ -45,32 +61,22 @@ public:
         BoundingBox box;
     };
     /// Its bodies, each one solid: they may touch one another, which an operand of one exact
-    /// Boolean may not. One in facets has them flat faces (exact::flatFaced). None, and problem()
-    /// says why, where it can not. Taken apart once, when the first pair asks.
+    /// Boolean may not. Taken apart once, when the first pair asks.
     const std::vector<Body>& bodies() {
         if (m_asked) return m_bodies;
         m_asked = true;
-        const topo::Solid* whole = m_solid;
-        if (!topo::hasExactFaces(*m_solid)) {
-            m_flat = exact::flatFaced(*m_solid, &m_problem);
-            whole = m_flat.get();
-            if (whole == nullptr) return m_bodies;
-        }
-        if (whole->shells().size() > 1) m_apart = Pattern::separate(*whole);
-        if (m_apart.size() < 2) return m_bodies = {{whole, m_box}};
+        if (m_solid->shells().size() > 1) m_apart = Pattern::separate(*m_solid);
+        if (m_apart.size() < 2) return m_bodies = {{m_solid, m_box}};
         for (const auto& body : m_apart) {
             m_bodies.push_back({body.get(), InterferenceChecker::solidBounds(*body)});
         }
         return m_bodies;
     }
-    const std::string& problem() const { return m_problem; }
 
 private:
     const topo::Solid* m_solid;
     BoundingBox m_box;
     bool m_asked = false;
-    std::unique_ptr<topo::Solid> m_flat;
-    std::string m_problem;
     std::vector<std::unique_ptr<topo::Solid>> m_apart;
     std::vector<Body> m_bodies;
 };
@@ -98,12 +104,12 @@ Shared sharedBy(Candidate& a, Candidate& b) {
     };
     Shared shared;
     shared.resolved = true;
-    for (Candidate* one : {&a, &b}) {
-        if (one->bodies().empty()) return unknown(one->problem());
-    }
     for (const Candidate::Body& of : a.bodies()) {
         for (const Candidate::Body& with : b.bodies()) {
             if (!of.box.intersects(with.box)) continue;
+            BoundingBox both = of.box;
+            both.expand(with.box);
+            if (isTouch(overlapBox(of.box, with.box), both.diagonal())) continue;
             const auto common = exact::combine(*of.solid, *with.solid, BooleanType::Intersect);
             if (common.outcome == exact::BooleanOutcome::Cancelled) return {};
             if (common.outcome == exact::BooleanOutcome::Refused) return unknown(common.reason);
@@ -125,7 +131,6 @@ Shared sharedBy(Candidate& a, Candidate& b) {
 BoundingBox InterferenceChecker::solidBounds(const topo::Solid& solid) {
     BoundingBox box;
     for (const auto& vtx : solid.vertices()) box.expand(vtx.point);
-    if (!topo::hasExactFaces(solid)) return box;
     for (const topo::Face& face : solid.faces()) {
         if (!face.alive || face.exactSurface == nullptr) continue;
         if (const BoundingBox around = exact::boundsOf(face); around.isValid()) box.expand(around);

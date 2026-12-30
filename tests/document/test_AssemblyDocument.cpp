@@ -15,6 +15,7 @@
 #include <system_error>
 #include <vector>
 
+#include "../Solids.h"
 #include "horizon/document/AssemblyDocument.h"
 #include "horizon/document/AssemblyMates.h"
 #include "horizon/document/BillOfMaterials.h"
@@ -32,7 +33,6 @@
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/MateGeometry.h"
 #include "horizon/modeling/Naming.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/modeling/ReferenceGeometry.h"
 #include "horizon/modeling/SolidTessellator.h"
 #include "horizon/topology/HalfEdge.h"
@@ -336,7 +336,7 @@ TEST(AssemblyDocumentTest, InterferenceIsMeasuredFromCopiesTheAssemblyCanChangeU
     place(asmDoc, block, hz::math::Vec3(0, 0, 0));
     const uint64_t moved = place(asmDoc, block, hz::math::Vec3(8, 0, 0));
     const auto input = asmDoc.interferenceInput();
-    EXPECT_EQ(input.faceCount(), 2u * 6u * 40u) << "exact faces, each counted as forty facets";
+    EXPECT_EQ(input.faceCount(), 2u * 6u);
 
     // Moved clear after the input was taken: the measurement is of the input.
     asmDoc.component(moved)->transform = hz::math::Mat4::translation(hz::math::Vec3(50, 0, 0));
@@ -364,7 +364,7 @@ TEST(AssemblyDocument, AnInterferenceSaysWhyItWasNotMeasured) {
     // y = 0, at z = 0 and 4. The box straddles that line.
     AssemblyDocument::InterferenceInput input;
     input.placed.push_back(std::move(cylinder));
-    input.placed.push_back(hz::model::PrimitiveFactory::makeBox(2, 2, 2));
+    input.placed.push_back(hz::test::makeBox(2, 2, 2));
     for (auto& vertex : input.placed.back()->vertices()) {
         vertex.point = vertex.point + Vec3(1, -1, 1);
     }

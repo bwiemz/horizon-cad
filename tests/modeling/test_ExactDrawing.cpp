@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "../InFacets.h"
 #include "../TimeLimits.h"
 #include "ExactBooleanCases.h"
 #include "ExactDrilledShaft.h"
@@ -24,7 +25,6 @@
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactDrawing.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 
 namespace {
 
@@ -111,7 +111,8 @@ TEST(ExactDrawing, ALineIsWhatItIsInTheView) {
 }
 
 TEST(ExactDrawing, OnlyExactBodiesAreDrawn) {
-    const SolidPtr faceted = hz::model::PrimitiveFactory::makeCylinder(5.0, 20.0);
+    const SolidPtr faceted =
+        hz::test::inFacets(*hz::boolean_cases::rod({0, 0, 0}, {0, 0, 20}, 5, {1, 0, 0}));
     const SolidPtr exact = named(block({0, 0, 0}, {1, 1, 1}));
     const auto from = DrawingProjection::standardView(StandardView::Front);
     for (const Solid* other : {static_cast<const Solid*>(faceted.get()), (const Solid*)nullptr}) {

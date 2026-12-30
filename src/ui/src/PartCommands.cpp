@@ -18,11 +18,11 @@
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactLoft.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/ReferenceGeometry.h"
-#include "horizon/modeling/Revolve.h"
 #include "horizon/render/Camera.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/ui/FeatureForm.h"
@@ -406,7 +406,7 @@ void PartCommands::onExtrudeSketch() {
     // must not leave a wrapper sketch or a dead feature behind.
     std::string why;
     auto probe =
-        model::Extrude::exact(sketch->entities(), drawn, direction, distance, "probe", &why);
+        model::exact::extrude(sketch->entities(), drawn, direction, distance, "probe", &why);
     if (!probe) {
         m_host.showStatus(tr("Extrude failed: %1").arg(QString::fromStdString(why)));
         return;
@@ -493,7 +493,7 @@ void PartCommands::onRevolveSketch() {
     // A profile that cannot be turned is refused here, before the document changes.
     std::string why;
     auto probe =
-        model::Revolve::exact(sketch->entities(), plane, axisPoint, axisDir, angle, "probe", &why);
+        model::exact::revolve(sketch->entities(), plane, axisPoint, axisDir, angle, "probe", &why);
     if (!probe) {
         m_host.showStatus(tr("Revolve failed: %1").arg(QString::fromStdString(why)));
         return;

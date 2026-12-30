@@ -309,12 +309,11 @@ std::string faceNameOf(const CadContext& context, const std::string& given) {
     const auto side = sides.find(word);
     const topo::Solid* solid = context.document.solid();
     if (side == sides.end() || solid == nullptr) return model::wholeFaceName(given);
-    const double outward = model::outwardSign(*solid);
     std::string best;
     double bestReach = -std::numeric_limits<double>::max();
     for (const auto& face : solid->faces()) {
         if (!face.alive || !face.topoId.isValid()) continue;
-        const auto plane = model::planeOf(face, outward);
+        const auto plane = model::planeOf(face);
         if (!plane || plane->normal.dot(side->second) < std::cos(2.0 * kDegree)) continue;
         const double reach = plane->origin.dot(side->second);
         if (reach > bestReach) {

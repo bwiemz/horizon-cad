@@ -17,10 +17,10 @@
 #include <utility>
 #include <vector>
 
+#include "../DrawnMesh.h"
 #include "../TimeLimits.h"
 #include "BodyInFacets.h"
 #include "BuiltPart.h"
-#include "DrawnMesh.h"
 #include "PartShape.h"
 #include "StepTestText.h"
 #include "horizon/document/Document.h"

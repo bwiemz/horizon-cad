@@ -384,8 +384,7 @@ std::vector<const Face*> EdgeSampler::halveSegments(const std::vector<Halving>& 
 void EdgeSampler::planFace(const Face& f) {
     const geo::Surface& s = *f.exactSurface;
     std::vector<const HalfEdge*> ring;
-    if (!f.outerLoop ||
-        !topo::loopHalfEdges(f, *f.outerLoop, 2 * solid_.edges().size() + 1, ring)) {
+    if (!f.outerLoop || !topo::loopHalfEdges(f, *f.outerLoop, ring)) {
         return;
     }
     std::vector<double> allowances;

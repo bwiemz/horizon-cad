@@ -178,11 +178,10 @@ QString parameterLabel(const std::string& name) {
 
 std::vector<PlaneChoice> planarFacesOf(const topo::Solid& solid) {
     std::vector<PlaneChoice> out;
-    const double outward = model::outwardSign(solid);
     for (const auto& face : solid.faces()) {
         // As a build finds it again (Phase 157), so a sketch on it is placed
         // where it was drawn.
-        const auto plane = model::planeOf(face, outward);
+        const auto plane = model::planeOf(face);
         if (!plane) continue;
         const math::Vec3& normal = plane->normal;
         const math::Vec3 across =

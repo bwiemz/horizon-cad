@@ -22,7 +22,6 @@
 #include "ExactShellOracle.h"
 #include "ExactSweepRandom.h"
 #include "ExactSweptRandom.h"
-#include "horizon/modeling/BooleanOp.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactCheck.h"
 #include "horizon/modeling/ExactLoft.h"
@@ -112,9 +111,9 @@ private:
             for (const auto& issue : model::checkExact(*body, topo::exactTolerance(*body))) {
                 isWrong(step, issue.detail);
             }
-            const auto mass = model::MassPropertiesCalculator::computeIdeal(*body);
-            if (!mass.properties.valid) isWrong(step, mass.properties.problem);
-            all += mass.properties.volume;
+            const auto mass = model::MassPropertiesCalculator::compute(*body);
+            if (!mass.valid) isWrong(step, mass.problem);
+            all += mass.volume;
         }
         return all;
     }
@@ -124,9 +123,9 @@ private:
         Solid* most = nullptr;
         double held = -1.0;
         for (Solid& body : bodies) {
-            const auto mass = model::MassPropertiesCalculator::computeIdeal(*body);
-            if (mass.properties.volume <= held) continue;
-            held = mass.properties.volume;
+            const auto mass = model::MassPropertiesCalculator::compute(*body);
+            if (mass.volume <= held) continue;
+            held = mass.volume;
             most = &body;
         }
         return most == nullptr ? nullptr : std::move(*most);

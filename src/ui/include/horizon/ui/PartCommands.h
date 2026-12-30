@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "horizon/document/FeatureTree.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/ExactBoolean.h"
 
 namespace hz::doc {
 class Document;

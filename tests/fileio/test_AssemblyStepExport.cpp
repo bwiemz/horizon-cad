@@ -106,9 +106,9 @@ TEST(AssemblyStepExport, TwoPrimitivePartsExportExact) {
     EXPECT_EQ(assembly.component(cone)->resolvedPart, nullptr) << "nor is the other resolved";
 
     hz::io::StepFormat::WriteReport report;
-    const std::string text = hz::io::StepFormat::assemblyToString(
-        "Assembly", gathered.parts, gathered.occurrences, {}, &report);
-    EXPECT_TRUE(report.faceted.empty());
+    const std::string text = hz::io::StepFormat::assemblyToString("Assembly", gathered.parts,
+                                                                  gathered.occurrences, &report);
+    EXPECT_TRUE(report.otherwise.empty());
     EXPECT_NE(text.find("CYLINDRICAL_SURFACE"), std::string::npos);
     EXPECT_NE(text.find("CONICAL_SURFACE"), std::string::npos);
     EXPECT_EQ(text.find("B_SPLINE_SURFACE"), std::string::npos) << "no face in facets";
@@ -136,9 +136,9 @@ TEST(AssemblyStepExport, AMirroredPrimitivePartExportsExact) {
         EXPECT_TRUE(hz::topo::hasExactFaces(*part.bodies.front())) << part.name;
     }
     hz::io::StepFormat::WriteReport report;
-    const std::string text = hz::io::StepFormat::assemblyToString(
-        "Assembly", gathered.parts, gathered.occurrences, {}, &report);
-    EXPECT_TRUE(report.faceted.empty());
+    const std::string text = hz::io::StepFormat::assemblyToString("Assembly", gathered.parts,
+                                                                  gathered.occurrences, &report);
+    EXPECT_TRUE(report.otherwise.empty());
     EXPECT_EQ(text.find("B_SPLINE_SURFACE"), std::string::npos) << "no face in facets";
     const auto back = hz::io::StepFormat::fromString(text);
     ASSERT_EQ(back.size(), 2u) << hz::io::StepFormat::lastError();

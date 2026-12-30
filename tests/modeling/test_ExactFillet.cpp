@@ -21,8 +21,9 @@
 #include "ExactBlendResults.h"
 #include "ExactBooleanResults.h"
 #include "exactblend/Roll.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/ExactBlend.h"
+#include "horizon/modeling/ExactBoolean.h"
 #include "horizon/topology/ExactTolerance.h"
 
 namespace {
@@ -230,7 +231,7 @@ TEST(ExactFillet, OfAnEdgeThatIsAlmostSmooth) {
         const double x = 10 * std::cos(turn / 2);
         const double y = -10 * std::sin(turn / 2);
         std::string why;
-        return madeOr(hz::model::Extrude::exact(
+        return madeOr(hz::model::exact::extrude(
                           polygon({{x, -10}, {x, y}, {0, 0}, {-x, y}, {-x, -10}}),
                           {Vec3(), Vec3::UnitZ, Vec3::UnitX}, Vec3::UnitZ, 5, "roof", &why),
                       "roof", why);

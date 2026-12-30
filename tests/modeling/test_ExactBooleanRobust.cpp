@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "../DrawnMesh.h"
 #include "ExactBooleanCases.h"
 #include "ExactBooleanOracle.h"
 #include "ExactBooleanResults.h"
@@ -28,10 +29,10 @@
 #include "horizon/geometry/Frame.h"
 #include "horizon/math/Units.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
+#include "horizon/modeling/BooleanWork.h"
 #include "horizon/modeling/ExactBoolean.h"
-#include "horizon/modeling/FacetResolution.h"
-#include "horizon/modeling/Faceting.h"
+#include "horizon/modeling/SolidTessellator.h"
+#include "horizon/modeling/TrimmedFaceMesher.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/Solid.h"
 
@@ -410,11 +411,11 @@ TEST(ExactBooleanRobust, StopsAtItsLimits) {
     for (const double part : {0.001, 0.5, 0.99}) {
         SCOPED_TRACE(part);
         const hz::model::BooleanWorkLimits limits(
-            static_cast<std::size_t>(part * static_cast<double>(work)), 0);
+            static_cast<std::size_t>(part * static_cast<double>(work)));
         EXPECT_EQ(why(), "combining them would take far longer than any part needs");
     }
     {
-        const hz::model::BooleanWorkLimits limits(work, 0);
+        const hz::model::BooleanWorkLimits limits(work);
         EXPECT_EQ(exact::combine(*plate, *pins, BooleanType::Subtract).outcome,
                   BooleanOutcome::Made);
     }
@@ -424,31 +425,9 @@ TEST(ExactBooleanRobust, StopsAtItsLimits) {
     EXPECT_EQ(why(), "combining them all would take far longer than any part needs");
 }
 
-namespace {
-
-/// What the flat faces of @p solid enclose, whatever surfaces they stand for.
-double facetedVolume(const hz::topo::Solid& solid) {
-    double six = 0.0;
-    for (const hz::topo::Face& face : solid.faces()) {
-        const Vec3 from = face.outerLoop->halfEdge->origin->point;
-        const auto add = [&](const hz::topo::Wire* loop) {
-            const hz::topo::HalfEdge* h = loop->halfEdge;
-            do {
-                six += from.dot(h->origin->point.cross(h->next->origin->point));
-                h = h->next;
-            } while (h != loop->halfEdge);
-        };
-        add(face.outerLoop);
-        for (const hz::topo::Wire* loop : face.innerLoops) add(loop);
-    }
-    return six / 6.0;
-}
-
-}  // namespace
-
-TEST(ExactBooleanRobust, FacetsConvergeToIt) {
-    // The faceted Boolean of the same two solids comes to the same volume as its facets are cut
-    // finer: about a sixteenth as far off for four times as many round a turn.
+TEST(ExactBooleanRobust, WhatIsDrawnConvergesToIt) {
+    // What it is drawn as comes to the same volume as it is drawn finer: about a sixteenth as far
+    // off for four times as many chords to the turn.
     using Kind = Shape::Kind;
     std::mt19937 rng(5);
     const Shape box{Kind::Box, randomFrame(rng, 1.0), 6, 7, 8, {}};
@@ -465,7 +444,6 @@ TEST(ExactBooleanRobust, FacetsConvergeToIt) {
          {Kind::Torus, over({5, 6, 4}, {1, 2, 3}), 3.0, 1.0, 0, {}}}};
     for (const Shape& round : rounds) {
         SCOPED_TRACE(static_cast<int>(round.kind));
-        const bool twice = round.kind == Kind::Sphere || round.kind == Kind::Torus;
         const SolidPtr a = renamed(box.made(), "a");
         const SolidPtr b = renamed(round.made(), "b");
         for (const BooleanType type : kAll) {
@@ -474,23 +452,22 @@ TEST(ExactBooleanRobust, FacetsConvergeToIt) {
             ASSERT_EQ(result.outcome, BooleanOutcome::Made) << result.reason;
             const double volume = measure(result).volume;
             double last = 0.0;
-            const std::vector<int> counts =
-                kOptimised ? std::vector<int>{32, 128, 512} : std::vector<int>{16, 64};
-            for (const int segments : counts) {
-                // Curved both ways, 512 round a turn are over a hundred thousand facets: the
-                // faceted Boolean refuses them.
-                if (segments == 512 && twice) break;
-                hz::model::FacetResolution resolution;
-                resolution.segmentsPerTurn = segments;
-                const auto one = hz::model::facetExact(*a, resolution);
-                const auto two = hz::model::facetExact(*b, resolution);
-                ASSERT_NE(one.solid, nullptr) << one.error;
-                ASSERT_NE(two.solid, nullptr) << two.error;
-                std::string why;
-                const SolidPtr faceted = hz::model::BooleanOp::execute(
-                    *one.solid, *two.solid, type, &why, hz::model::NamingScheme::Stable);
-                ASSERT_NE(faceted, nullptr) << why;
-                const double off = std::abs(facetedVolume(*faceted) - volume);
+            for (const int segments : {32, 128}) {
+                double enclosed = 0.0;
+                for (const auto& body : result.bodies) {
+                    std::string problem;
+                    const auto mesh = hz::model::SolidTessellator::tessellate(
+                        *body, 0.01, &problem, nullptr, [segments](const hz::topo::Face&) {
+                            // As far from a face as so many chords are from the widest round one.
+                            return hz::model::MeshFineness{
+                                2.01 * 4.0 * (1.0 - std::cos(kPi / segments)),
+                                4.0 * kPi / segments};
+                        });
+                    ASSERT_EQ(problem, "");
+                    EXPECT_TRUE(hz::drawn::isClosed(mesh));
+                    enclosed += hz::drawn::volume(mesh);
+                }
+                const double off = std::abs(enclosed - volume);
                 RecordProperty("off" + std::to_string(segments), std::to_string(off / volume));
                 EXPECT_GT(off, 0.0);
                 EXPECT_LT(off, 40.0 / (segments * segments) * round.volume()) << segments;

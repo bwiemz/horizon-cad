@@ -14,6 +14,7 @@
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/math/Constants.h"
+#include "horizon/modeling/ChordResolution.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Pattern.h"
 #include "horizon/topology/Solid.h"
@@ -242,7 +243,7 @@ TEST(FeatureTreeTest, SweepFollowsAnArcInThePath) {
     auto profile = makeSquareSketchOnPlane(2.0, 0.0);
     SweepFeature feature(profile, makeBentPathSketch());
     ASSERT_TRUE(feature.parameters().count("segments"));
-    EXPECT_EQ(feature.segments(), hz::model::Sweep::kDefaultArcSegments);
+    EXPECT_EQ(feature.segments(), hz::model::ChordResolution::kUsual);
 
     // The solid is exact, whatever `segments` is: area x length. Of its sides, the two square to
     // the bend's axis go on flat from the line into the arc: a face each.
@@ -779,7 +780,7 @@ TEST(FeatureTreeTest, ChordToleranceFollowsARadiusEdit) {
     // The governing radius is the widest circle: the outer rim of a torus.
     auto torus = PrimitiveFeature::makeTorus(10.0, 3.0);
     ASSERT_TRUE(torus->setParameter("chordTolerance", 0.01));
-    EXPECT_EQ(torus->segments(), hz::model::PrimitiveFactory::segmentsForTolerance(13.0, 0.01));
+    EXPECT_EQ(torus->segments(), hz::model::ChordResolution::forTolerance(13.0, 0.01));
 }
 
 TEST(FeatureTreeTest, SettingTheCountLeavesToleranceMode) {
@@ -807,7 +808,7 @@ TEST(FeatureTreeTest, RevolveChordToleranceUsesTheWidestProfileRadius) {
     RevolveFeature feature(sketch, Vec3::Zero, Vec3::UnitY, hz::math::kTwoPi);
     ASSERT_TRUE(feature.setParameter("chordTolerance", 0.005));
     const int n = feature.segments();
-    EXPECT_EQ(n, hz::model::Revolve::segmentsForTolerance(10.0, 0.005));
+    EXPECT_EQ(n, hz::model::ChordResolution::forTolerance(10.0, 0.005));
     EXPECT_LE(sagitta(10.0, n), 0.005 * 1.0000001);
     const double exact = hz::math::kTwoPi * 7.5 * 25.0;
     const auto solid = feature.body({});
@@ -818,7 +819,7 @@ TEST(FeatureTreeTest, RevolveChordToleranceUsesTheWidestProfileRadius) {
 TEST(FeatureTreeTest, FilletChordToleranceDerivesTheArcSegments) {
     FilletFeature feature(std::vector<hz::topo::TopologyID>{}, 2.0);
     ASSERT_TRUE(feature.setParameter("chordTolerance", 0.001));
-    EXPECT_EQ(feature.arcSegments(), hz::model::FilletOp::arcSegmentsForTolerance(2.0, 0.001));
+    EXPECT_EQ(feature.arcSegments(), 25);
     // Doubling the radius at the same budget needs more chords.
     const int before = feature.arcSegments();
     ASSERT_TRUE(feature.setParameter("radius", 8.0));

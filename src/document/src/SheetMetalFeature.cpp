@@ -22,7 +22,7 @@
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftPolyline.h"
 #include "horizon/math/MathUtils.h"
-#include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/SheetMetal.h"
 #include "horizon/modeling/SheetMetalSolid.h"
@@ -333,7 +333,7 @@ std::unique_ptr<topo::Solid> SheetMetalFeature::body(const BuildContext& /*conte
     }
 
     const draft::SketchPlane& plane = m_sketch->plane();
-    auto sheet = model::Extrude::exact(outline, plane, plane.normal(), m_width, m_featureID, &why);
+    auto sheet = model::exact::extrude(outline, plane, plane.normal(), m_width, m_featureID, &why);
     if (!sheet) return fail(why.empty() ? "the sheet could not be made" : why);
     // Each side face the extrusion named after its piece's entity, `side:e<id>`, is named for
     // what the piece is, the same in every session (Ruling 28); the caps keep their names, and the

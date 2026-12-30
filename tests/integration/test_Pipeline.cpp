@@ -7,7 +7,6 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <cmath>
 #include <memory>
 #include <random>
 #include <set>
@@ -15,6 +14,7 @@
 #include <vector>
 
 #include "../PortableRandom.h"
+#include "../Solids.h"
 #include "horizon/document/FeatureTree.h"
 #include "horizon/document/Sketch.h"
 #include "horizon/drafting/DraftCircle.h"
@@ -22,14 +22,10 @@
 #include "horizon/drafting/SketchPlane.h"
 #include "horizon/geometry/surfaces/NurbsSurface.h"
 #include "horizon/math/Vec3.h"
-#include "horizon/modeling/BooleanOp.h"
-#include "horizon/modeling/ChamferOp.h"
-#include "horizon/modeling/Extrude.h"
-#include "horizon/modeling/FilletOp.h"
-#include "horizon/modeling/PrimitiveFactory.h"
-#include "horizon/modeling/Revolve.h"
+#include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
+#include "horizon/modeling/ExactRevolve.h"
 #include "horizon/modeling/SolidTessellator.h"
-#include "horizon/topology/GeometryValidator.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -88,29 +84,6 @@ static std::shared_ptr<Sketch> makeRectSketch(double w, double h) {
     return sketch;
 }
 
-/// Offset all vertices AND surface control points of a solid by a translation.
-static void offsetSolid(Solid& solid, const Vec3& offset) {
-    for (auto& v : const_cast<std::deque<Vertex>&>(solid.vertices())) {
-        v.point = v.point + offset;
-    }
-    std::set<hz::geo::NurbsSurface*> translated;
-    for (auto& face : const_cast<std::deque<Face>&>(solid.faces())) {
-        if (!face.surface) continue;
-        auto* ptr = face.surface.get();
-        if (translated.count(ptr)) continue;
-        translated.insert(ptr);
-        auto oldCPs = face.surface->controlPoints();
-        for (auto& row : oldCPs) {
-            for (auto& cp : row) {
-                cp = cp + offset;
-            }
-        }
-        face.surface = std::make_shared<hz::geo::NurbsSurface>(
-            std::move(oldCPs), face.surface->weights(), face.surface->knotsU(),
-            face.surface->knotsV(), face.surface->degreeU(), face.surface->degreeV());
-    }
-}
-
 // ===========================================================================
 // Extrude variations (10 tests)
 // ===========================================================================
@@ -118,7 +91,7 @@ static void offsetSolid(Solid& solid, const Vec3& offset) {
 TEST(PipelineTest, ExtrudeRectangle) {
     auto profile = makeRectProfile(5.0, 3.0);
     SketchPlane plane;
-    auto solid = Extrude::execute(profile, plane, Vec3::UnitZ, 4.0, "ext_rect");
+    auto solid = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 4.0, "ext_rect");
     ASSERT_NE(solid, nullptr);
     EXPECT_EQ(solid->vertexCount(), 8u);
     EXPECT_EQ(solid->edgeCount(), 12u);
@@ -129,7 +102,7 @@ TEST(PipelineTest, ExtrudeRectangle) {
 TEST(PipelineTest, ExtrudeTriangle) {
     auto profile = makeTriangleProfile();
     SketchPlane plane;
-    auto solid = Extrude::execute(profile, plane, Vec3::UnitZ, 5.0, "ext_tri");
+    auto solid = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 5.0, "ext_tri");
     ASSERT_NE(solid, nullptr);
     EXPECT_EQ(solid->vertexCount(), 6u);
     EXPECT_EQ(solid->edgeCount(), 9u);
@@ -140,17 +113,16 @@ TEST(PipelineTest, ExtrudeTriangle) {
 TEST(PipelineTest, ExtrudeCircle) {
     auto profile = makeCircleProfile(5.0);
     SketchPlane plane;
-    auto solid = Extrude::execute(profile, plane, Vec3::UnitZ, 10.0, "ext_cir");
+    auto solid = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 10.0, "ext_cir");
     ASSERT_NE(solid, nullptr);
-    // A faceted cylinder: two caps and one lateral face per chord.
-    EXPECT_EQ(solid->faceCount(), static_cast<size_t>(Extrude::kDefaultSegments + 2));
+    EXPECT_EQ(solid->faceCount(), 3u) << "two caps and its side";
     EXPECT_TRUE(solid->isValid()) << solid->validationReport();
 }
 
 TEST(PipelineTest, ExtrudeSmallProfile) {
     auto profile = makeRectProfile(0.001, 0.001);
     SketchPlane plane;
-    auto solid = Extrude::execute(profile, plane, Vec3::UnitZ, 0.001, "ext_small");
+    auto solid = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 0.001, "ext_small");
     ASSERT_NE(solid, nullptr);
     EXPECT_TRUE(solid->checkEulerFormula());
     EXPECT_TRUE(solid->isValid()) << solid->validationReport();
@@ -159,7 +131,7 @@ TEST(PipelineTest, ExtrudeSmallProfile) {
 TEST(PipelineTest, ExtrudeLargeProfile) {
     auto profile = makeRectProfile(1000.0, 1000.0);
     SketchPlane plane;
-    auto solid = Extrude::execute(profile, plane, Vec3::UnitZ, 1000.0, "ext_large");
+    auto solid = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 1000.0, "ext_large");
     ASSERT_NE(solid, nullptr);
     EXPECT_TRUE(solid->checkEulerFormula());
     EXPECT_TRUE(solid->isValid()) << solid->validationReport();
@@ -171,8 +143,7 @@ TEST(PipelineTest, ExtrudeZeroDistanceIsRefused) {
     auto profile = makeRectProfile(5.0, 3.0);
     SketchPlane plane;
     std::string why;
-    auto solid = Extrude::execute(profile, plane, Vec3::UnitZ, 0.0, "ext_zero",
-                                  Extrude::kDefaultSegments, 0.0, &why);
+    auto solid = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 0.0, "ext_zero", &why);
     EXPECT_EQ(solid, nullptr);
     EXPECT_NE(why.find("distance"), std::string::npos) << why;
 }
@@ -182,33 +153,33 @@ TEST(PipelineTest, ExtrudeOpenProfileFails) {
     profile.push_back(std::make_shared<DraftLine>(Vec2(0, 0), Vec2(1, 0)));
     profile.push_back(std::make_shared<DraftLine>(Vec2(1, 0), Vec2(1, 1)));
     SketchPlane plane;
-    auto solid = Extrude::execute(profile, plane, Vec3::UnitZ, 1.0, "ext_open");
+    auto solid = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 1.0, "ext_open");
     EXPECT_EQ(solid, nullptr);
 }
 
 TEST(PipelineTest, ExtrudeEmptyProfileFails) {
     std::vector<std::shared_ptr<DraftEntity>> profile;
     SketchPlane plane;
-    auto solid = Extrude::execute(profile, plane, Vec3::UnitZ, 1.0, "ext_empty");
+    auto solid = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 1.0, "ext_empty");
     EXPECT_EQ(solid, nullptr);
 }
 
 TEST(PipelineTest, ExtrudeHasValidEuler) {
     auto profile = makeRectProfile(7.0, 4.0);
     SketchPlane plane;
-    auto solid = Extrude::execute(profile, plane, Vec3::UnitZ, 3.0, "ext_euler");
+    auto solid = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 3.0, "ext_euler");
     ASSERT_NE(solid, nullptr);
     EXPECT_TRUE(solid->checkEulerFormula());
     EXPECT_TRUE(solid->checkManifold());
 }
 
-TEST(PipelineTest, ExtrudeHasNURBSSurfaces) {
+TEST(PipelineTest, ExtrudeHasSurfaces) {
     auto profile = makeRectProfile(4.0, 4.0);
     SketchPlane plane;
-    auto solid = Extrude::execute(profile, plane, Vec3::UnitZ, 2.0, "ext_nurbs");
+    auto solid = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 2.0, "ext_nurbs");
     ASSERT_NE(solid, nullptr);
     for (const auto& f : solid->faces()) {
-        EXPECT_NE(f.surface, nullptr) << "Face " << f.id << " has no NURBS surface";
+        EXPECT_NE(f.exactSurface, nullptr) << "Face " << f.id << " has no surface";
     }
 }
 
@@ -219,10 +190,10 @@ TEST(PipelineTest, ExtrudeHasNURBSSurfaces) {
 TEST(PipelineTest, RevolveRectangle) {
     auto profile = makeOffsetRectProfile(5.0, 10.0, 0.0, 5.0);
     SketchPlane plane;
-    auto solid = Revolve::execute(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi, "rev_rect", 32);
+    auto solid =
+        hz::model::exact::revolve(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi, "rev_rect");
     ASSERT_NE(solid, nullptr);
-    // One band of four quads per angular step.
-    EXPECT_EQ(solid->faceCount(), 128u);
+    EXPECT_EQ(solid->faceCount(), 4u) << "a face to each of the rectangle's sides";
     EXPECT_TRUE(solid->checkManifold());
 }
 
@@ -231,13 +202,15 @@ TEST(PipelineTest, RevolveHasValidEuler) {
     SketchPlane plane;
     // A full revolution clear of the axis is a torus: genus 1.  A partial
     // revolution is capped at both ends and so is genus 0.
-    auto full = Revolve::execute(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi, "rev_euler");
+    auto full =
+        hz::model::exact::revolve(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi, "rev_euler");
     ASSERT_NE(full, nullptr);
     EXPECT_TRUE(full->checkManifold());
     EXPECT_TRUE(full->checkEulerFormula());
     EXPECT_EQ(full->genus(), 1);
 
-    auto half = Revolve::execute(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi * 0.5, "rev_half");
+    auto half = hz::model::exact::revolve(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi * 0.5,
+                                          "rev_half");
     ASSERT_NE(half, nullptr);
     EXPECT_TRUE(half->checkManifold());
     EXPECT_TRUE(half->checkEulerFormula());
@@ -248,14 +221,16 @@ TEST(PipelineTest, RevolveInvalidProfileFails) {
     std::vector<std::shared_ptr<DraftEntity>> profile;
     profile.push_back(std::make_shared<DraftLine>(Vec2(0, 0), Vec2(10, 0)));
     SketchPlane plane;
-    auto solid = Revolve::execute(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi, "rev_bad");
+    auto solid =
+        hz::model::exact::revolve(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi, "rev_bad");
     EXPECT_EQ(solid, nullptr);
 }
 
 TEST(PipelineTest, RevolveHasTopologyIDs) {
     auto profile = makeOffsetRectProfile(5.0, 10.0, 0.0, 5.0);
     SketchPlane plane;
-    auto solid = Revolve::execute(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi, "rev_id");
+    auto solid =
+        hz::model::exact::revolve(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi, "rev_id");
     ASSERT_NE(solid, nullptr);
     for (const auto& f : solid->faces()) {
         EXPECT_TRUE(f.topoId.isValid());
@@ -265,13 +240,14 @@ TEST(PipelineTest, RevolveHasTopologyIDs) {
     }
 }
 
-TEST(PipelineTest, RevolveHasNURBSSurfaces) {
+TEST(PipelineTest, RevolveHasSurfaces) {
     auto profile = makeOffsetRectProfile(5.0, 10.0, 0.0, 5.0);
     SketchPlane plane;
-    auto solid = Revolve::execute(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi, "rev_nurbs");
+    auto solid =
+        hz::model::exact::revolve(profile, plane, Vec3::Zero, Vec3::UnitY, kTwoPi, "rev_nurbs");
     ASSERT_NE(solid, nullptr);
     for (const auto& f : solid->faces()) {
-        EXPECT_NE(f.surface, nullptr);
+        EXPECT_NE(f.exactSurface, nullptr);
     }
 }
 
@@ -280,55 +256,55 @@ TEST(PipelineTest, RevolveHasNURBSSurfaces) {
 // ===========================================================================
 
 TEST(PipelineTest, BoolUnionTwoBoxes) {
-    auto a = PrimitiveFactory::makeBox(10, 10, 10);
-    auto b = PrimitiveFactory::makeBox(10, 10, 10);
-    offsetSolid(*b, Vec3(5, 0, 0));
-    auto r = BooleanOp::execute(*a, *b, BooleanType::Union);
+    auto a = hz::test::makeBox(10, 10, 10);
+    auto b = hz::test::makeBox(10, 10, 10);
+    b = hz::test::moved(*b, Vec3(5, 0, 0));
+    auto r = hz::test::combined(*a, *b, BooleanType::Union);
     ASSERT_NE(r, nullptr);
     EXPECT_GT(r->faceCount(), 0u);
 }
 
 TEST(PipelineTest, BoolSubtractBoxFromBox) {
-    auto a = PrimitiveFactory::makeBox(10, 10, 10);
-    auto b = PrimitiveFactory::makeBox(4, 4, 20);
-    offsetSolid(*b, Vec3(3, 3, -5));
-    auto r = BooleanOp::execute(*a, *b, BooleanType::Subtract);
+    auto a = hz::test::makeBox(10, 10, 10);
+    auto b = hz::test::makeBox(4, 4, 20);
+    b = hz::test::moved(*b, Vec3(3, 3, -5));
+    auto r = hz::test::combined(*a, *b, BooleanType::Subtract);
     ASSERT_NE(r, nullptr);
     EXPECT_GT(r->faceCount(), 0u);
 }
 
 TEST(PipelineTest, BoolIntersectTwoBoxes) {
-    auto a = PrimitiveFactory::makeBox(10, 10, 10);
-    auto b = PrimitiveFactory::makeBox(10, 10, 10);
-    offsetSolid(*b, Vec3(5, 5, 5));
-    auto r = BooleanOp::execute(*a, *b, BooleanType::Intersect);
+    auto a = hz::test::makeBox(10, 10, 10);
+    auto b = hz::test::makeBox(10, 10, 10);
+    b = hz::test::moved(*b, Vec3(5, 5, 5));
+    auto r = hz::test::combined(*a, *b, BooleanType::Intersect);
     ASSERT_NE(r, nullptr);
     EXPECT_GT(r->faceCount(), 0u);
 }
 
 TEST(PipelineTest, BoolNonOverlappingUnion) {
-    auto a = PrimitiveFactory::makeBox(10, 10, 10);
-    auto b = PrimitiveFactory::makeBox(10, 10, 10);
-    offsetSolid(*b, Vec3(100, 0, 0));
-    auto r = BooleanOp::execute(*a, *b, BooleanType::Union);
+    auto a = hz::test::makeBox(10, 10, 10);
+    auto b = hz::test::makeBox(10, 10, 10);
+    b = hz::test::moved(*b, Vec3(100, 0, 0));
+    auto r = hz::test::combined(*a, *b, BooleanType::Union);
     ASSERT_NE(r, nullptr);
     EXPECT_GE(r->faceCount(), 10u);
 }
 
 TEST(PipelineTest, BoolNonOverlappingSubtract) {
-    auto a = PrimitiveFactory::makeBox(10, 10, 10);
-    auto b = PrimitiveFactory::makeBox(10, 10, 10);
-    offsetSolid(*b, Vec3(100, 0, 0));
-    auto r = BooleanOp::execute(*a, *b, BooleanType::Subtract);
+    auto a = hz::test::makeBox(10, 10, 10);
+    auto b = hz::test::makeBox(10, 10, 10);
+    b = hz::test::moved(*b, Vec3(100, 0, 0));
+    auto r = hz::test::combined(*a, *b, BooleanType::Subtract);
     ASSERT_NE(r, nullptr);
     EXPECT_GE(r->faceCount(), 4u);
 }
 
 TEST(PipelineTest, BoolResultHasTopologyIDs) {
-    auto a = PrimitiveFactory::makeBox(10, 10, 10);
-    auto b = PrimitiveFactory::makeBox(4, 4, 20);
-    offsetSolid(*b, Vec3(3, 3, -5));
-    auto r = BooleanOp::execute(*a, *b, BooleanType::Subtract);
+    auto a = hz::test::makeBox(10, 10, 10);
+    auto b = hz::test::makeBox(4, 4, 20);
+    b = hz::test::moved(*b, Vec3(3, 3, -5));
+    auto r = hz::test::combined(*a, *b, BooleanType::Subtract);
     ASSERT_NE(r, nullptr);
     int validIds = 0;
     for (const auto& f : r->faces()) {
@@ -338,39 +314,39 @@ TEST(PipelineTest, BoolResultHasTopologyIDs) {
 }
 
 TEST(PipelineTest, BoolSubtractPreservesAFaces) {
-    auto a = PrimitiveFactory::makeBox(10, 10, 10);
-    auto b = PrimitiveFactory::makeBox(10, 10, 10);
-    offsetSolid(*b, Vec3(100, 0, 0));
+    auto a = hz::test::makeBox(10, 10, 10);
+    auto b = hz::test::makeBox(10, 10, 10);
+    b = hz::test::moved(*b, Vec3(100, 0, 0));
     // Non-overlapping subtract should preserve A's faces
-    auto r = BooleanOp::execute(*a, *b, BooleanType::Subtract);
+    auto r = hz::test::combined(*a, *b, BooleanType::Subtract);
     ASSERT_NE(r, nullptr);
     EXPECT_GE(r->faceCount(), 4u);
     EXPECT_LE(r->faceCount(), 8u);
 }
 
 TEST(PipelineTest, BoolUnionHasFaces) {
-    auto a = PrimitiveFactory::makeBox(10, 10, 10);
-    auto b = PrimitiveFactory::makeBox(10, 10, 10);
-    offsetSolid(*b, Vec3(5, 5, 5));
-    auto r = BooleanOp::execute(*a, *b, BooleanType::Union);
+    auto a = hz::test::makeBox(10, 10, 10);
+    auto b = hz::test::makeBox(10, 10, 10);
+    b = hz::test::moved(*b, Vec3(5, 5, 5));
+    auto r = hz::test::combined(*a, *b, BooleanType::Union);
     ASSERT_NE(r, nullptr);
     EXPECT_GE(r->faceCount(), 6u);
 }
 
 TEST(PipelineTest, BoolIntersectHasFaces) {
-    auto a = PrimitiveFactory::makeBox(10, 10, 10);
-    auto b = PrimitiveFactory::makeBox(10, 10, 10);
-    offsetSolid(*b, Vec3(5, 5, 5));
-    auto r = BooleanOp::execute(*a, *b, BooleanType::Intersect);
+    auto a = hz::test::makeBox(10, 10, 10);
+    auto b = hz::test::makeBox(10, 10, 10);
+    b = hz::test::moved(*b, Vec3(5, 5, 5));
+    auto r = hz::test::combined(*a, *b, BooleanType::Intersect);
     ASSERT_NE(r, nullptr);
     EXPECT_GT(r->faceCount(), 0u);
 }
 
 TEST(PipelineTest, BoolResultTessellates) {
-    auto a = PrimitiveFactory::makeBox(10, 10, 10);
-    auto b = PrimitiveFactory::makeBox(10, 10, 10);
-    offsetSolid(*b, Vec3(5, 0, 0));
-    auto r = BooleanOp::execute(*a, *b, BooleanType::Union);
+    auto a = hz::test::makeBox(10, 10, 10);
+    auto b = hz::test::makeBox(10, 10, 10);
+    b = hz::test::moved(*b, Vec3(5, 0, 0));
+    auto r = hz::test::combined(*a, *b, BooleanType::Union);
     ASSERT_NE(r, nullptr);
     auto mesh = SolidTessellator::tessellate(*r, 0.5);
     // The result should produce at least some triangles
@@ -382,80 +358,87 @@ TEST(PipelineTest, BoolResultTessellates) {
 // ===========================================================================
 
 TEST(PipelineTest, FilletOneEdge) {
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box = hz::test::makeBox(10, 10, 10);
     auto& edges = box->edges();
     ASSERT_FALSE(edges.empty());
     std::vector<TopologyID> edgeIds = {edges.front().topoId};
-    auto result = FilletOp::execute(*box, edgeIds, 1.0, "fillet_pipe");
-    ASSERT_TRUE(result.errorMessage.empty()) << result.errorMessage;
-    ASSERT_NE(result.solid, nullptr);
-    EXPECT_GT(result.solid->faceCount(), box->faceCount());
+    std::string why;
+    const auto result = hz::test::rounded(*box, edgeIds, 1.0, &why);
+    ASSERT_NE(result, nullptr) << why;
+    EXPECT_GT(result->faceCount(), box->faceCount());
 }
 
 TEST(PipelineTest, FilletHasEuler) {
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box = hz::test::makeBox(10, 10, 10);
     auto& edges = box->edges();
     std::vector<TopologyID> edgeIds = {edges.front().topoId};
-    auto result = FilletOp::execute(*box, edgeIds, 1.0, "fillet_euler");
-    ASSERT_NE(result.solid, nullptr);
-    EXPECT_TRUE(result.solid->checkEulerFormula());
+    std::string why;
+    const auto result = hz::test::rounded(*box, edgeIds, 1.0, &why);
+    ASSERT_NE(result, nullptr) << why;
+    EXPECT_TRUE(result->checkEulerFormula());
 }
 
 TEST(PipelineTest, FilletHasTopologyIDs) {
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box = hz::test::makeBox(10, 10, 10);
     auto& edges = box->edges();
     std::vector<TopologyID> edgeIds = {edges.front().topoId};
-    auto result = FilletOp::execute(*box, edgeIds, 1.0, "fillet_id");
-    ASSERT_NE(result.solid, nullptr);
-    for (const auto& f : result.solid->faces()) {
+    std::string why;
+    const auto result = hz::test::rounded(*box, edgeIds, 1.0, &why);
+    ASSERT_NE(result, nullptr) << why;
+    for (const auto& f : result->faces()) {
         EXPECT_TRUE(f.topoId.isValid());
     }
 }
 
 TEST(PipelineTest, FilletTooLargeFails) {
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box = hz::test::makeBox(10, 10, 10);
     auto& edges = box->edges();
     std::vector<TopologyID> edgeIds = {edges.front().topoId};
-    auto result = FilletOp::execute(*box, edgeIds, 100.0, "fillet_big");
-    EXPECT_FALSE(result.errorMessage.empty());
+    std::string why;
+    const auto result = hz::test::rounded(*box, edgeIds, 100.0, &why);
+    EXPECT_EQ(result, nullptr);
+    EXPECT_FALSE(why.empty());
 }
 
 TEST(PipelineTest, FilletInvalidEdgeFails) {
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box = hz::test::makeBox(10, 10, 10);
     std::vector<TopologyID> edgeIds = {TopologyID::make("nonexistent", "edge")};
-    auto result = FilletOp::execute(*box, edgeIds, 1.0, "fillet_bad");
-    EXPECT_FALSE(result.errorMessage.empty());
+    std::string why;
+    const auto result = hz::test::rounded(*box, edgeIds, 1.0, &why);
+    EXPECT_EQ(result, nullptr);
+    EXPECT_FALSE(why.empty());
 }
 
 TEST(PipelineTest, ChamferOneEdge) {
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box = hz::test::makeBox(10, 10, 10);
     auto& edges = box->edges();
     ASSERT_FALSE(edges.empty());
     std::vector<TopologyID> edgeIds = {edges.front().topoId};
-    auto result = ChamferOp::executeEqual(*box, edgeIds, 1.0, "cham_pipe");
-    ASSERT_TRUE(result.errorMessage.empty()) << result.errorMessage;
-    ASSERT_NE(result.solid, nullptr);
-    EXPECT_GT(result.solid->faceCount(), box->faceCount());
+    std::string why;
+    const auto result = hz::test::bevelled(*box, edgeIds, 1.0, 1.0, &why);
+    ASSERT_NE(result, nullptr) << why;
+    EXPECT_GT(result->faceCount(), box->faceCount());
 }
 
 TEST(PipelineTest, ChamferTwoDistance) {
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box = hz::test::makeBox(10, 10, 10);
     auto& edges = box->edges();
     ASSERT_FALSE(edges.empty());
     std::vector<TopologyID> edgeIds = {edges.front().topoId};
-    auto result = ChamferOp::executeTwoDistance(*box, edgeIds, 1.0, 2.0, "cham_2d");
-    ASSERT_TRUE(result.errorMessage.empty()) << result.errorMessage;
-    ASSERT_NE(result.solid, nullptr);
-    EXPECT_TRUE(result.solid->checkEulerFormula());
+    std::string why;
+    const auto result = hz::test::bevelled(*box, edgeIds, 1.0, 2.0, &why);
+    ASSERT_NE(result, nullptr) << why;
+    EXPECT_TRUE(result->checkEulerFormula());
 }
 
 TEST(PipelineTest, ChamferHasEuler) {
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box = hz::test::makeBox(10, 10, 10);
     auto& edges = box->edges();
     std::vector<TopologyID> edgeIds = {edges.front().topoId};
-    auto result = ChamferOp::executeEqual(*box, edgeIds, 1.0, "cham_euler");
-    ASSERT_NE(result.solid, nullptr);
-    EXPECT_TRUE(result.solid->checkEulerFormula());
+    std::string why;
+    const auto result = hz::test::bevelled(*box, edgeIds, 1.0, 1.0, &why);
+    ASSERT_NE(result, nullptr) << why;
+    EXPECT_TRUE(result->checkEulerFormula());
 }
 
 // ===========================================================================
@@ -557,7 +540,7 @@ TEST(PipelineTest, FeatureTreeBuildWithDiagnostics) {
 // ===========================================================================
 
 TEST(PipelineTest, PrimitiveBoxValid) {
-    auto box = PrimitiveFactory::makeBox(10, 5, 3);
+    auto box = hz::test::makeBox(10, 5, 3);
     ASSERT_NE(box, nullptr);
     EXPECT_EQ(box->vertexCount(), 8u);
     EXPECT_EQ(box->edgeCount(), 12u);
@@ -568,7 +551,7 @@ TEST(PipelineTest, PrimitiveBoxValid) {
 }
 
 TEST(PipelineTest, PrimitiveCylinderValid) {
-    auto cyl = PrimitiveFactory::makeCylinder(5.0, 10.0);
+    auto cyl = hz::test::makeCylinder(5.0, 10.0);
     ASSERT_NE(cyl, nullptr);
     EXPECT_TRUE(cyl->checkEulerFormula());
     EXPECT_TRUE(cyl->checkManifold());
@@ -576,7 +559,7 @@ TEST(PipelineTest, PrimitiveCylinderValid) {
 }
 
 TEST(PipelineTest, PrimitiveSphereValid) {
-    auto sph = PrimitiveFactory::makeSphere(5.0);
+    auto sph = hz::test::makeSphere(5.0);
     ASSERT_NE(sph, nullptr);
     EXPECT_TRUE(sph->checkEulerFormula());
     EXPECT_TRUE(sph->checkManifold());
@@ -584,7 +567,7 @@ TEST(PipelineTest, PrimitiveSphereValid) {
 }
 
 TEST(PipelineTest, PrimitiveConeValid) {
-    auto cone = PrimitiveFactory::makeCone(5.0, 2.0, 10.0);
+    auto cone = hz::test::makeCone(5.0, 2.0, 10.0);
     ASSERT_NE(cone, nullptr);
     EXPECT_TRUE(cone->checkEulerFormula());
     EXPECT_TRUE(cone->checkManifold());
@@ -592,15 +575,14 @@ TEST(PipelineTest, PrimitiveConeValid) {
 }
 
 TEST(PipelineTest, PrimitiveTorusValid) {
-    auto torus = PrimitiveFactory::makeTorus(5.0, 1.5);
+    auto torus = hz::test::makeTorus(5.0, 1.5);
     ASSERT_NE(torus, nullptr);
     EXPECT_TRUE(torus->checkManifold());
     // Genus 1: V - E + F is 0 = 2(S - G).
     EXPECT_TRUE(torus->checkEulerFormula());
     EXPECT_EQ(torus->genus(), 1);
     EXPECT_TRUE(torus->isValid()) << torus->validationReport();
-    EXPECT_TRUE(hz::topo::GeometryValidator::isGeometricallyValid(*torus))
-        << hz::topo::GeometryValidator::report(*torus);
+    EXPECT_EQ(hz::test::faultsOf(*torus), "");
 }
 
 // ===========================================================================
@@ -612,7 +594,7 @@ TEST(PipelineTest, FuzzRandomExtrudes) {
     hz::test::Uniform sizeDist(1.0, 20.0);
     for (int i = 0; i < 10; ++i) {
         double w = sizeDist(rng), h = sizeDist(rng), d = sizeDist(rng);
-        auto box = PrimitiveFactory::makeBox(w, h, d);
+        auto box = hz::test::makeBox(w, h, d);
         EXPECT_TRUE(box->checkEulerFormula()) << "Failed at iteration " << i;
         EXPECT_TRUE(box->isValid()) << "Invalid at iteration " << i;
     }
@@ -623,10 +605,10 @@ TEST(PipelineTest, FuzzRandomBooleans) {
     hz::test::Uniform offsetDist(-5.0, 15.0);
     int success = 0;
     for (int i = 0; i < 10; ++i) {
-        auto a = PrimitiveFactory::makeBox(10, 10, 10);
-        auto b = PrimitiveFactory::makeBox(10, 10, 10);
-        offsetSolid(*b, Vec3(offsetDist(rng), offsetDist(rng), offsetDist(rng)));
-        auto r = BooleanOp::execute(*a, *b, BooleanType::Subtract);
+        auto a = hz::test::makeBox(10, 10, 10);
+        auto b = hz::test::makeBox(10, 10, 10);
+        b = hz::test::moved(*b, Vec3(offsetDist(rng), offsetDist(rng), offsetDist(rng)));
+        auto r = hz::test::combined(*a, *b, BooleanType::Subtract);
         if (r && r->faceCount() > 0) ++success;
     }
     EXPECT_GE(success, 3) << "Too many Boolean failures";
@@ -639,53 +621,54 @@ TEST(PipelineTest, FuzzRandomFillets) {
     int success = 0;
     for (int i = 0; i < 5; ++i) {
         double s = sizeDist(rng);
-        auto box = PrimitiveFactory::makeBox(s, s, s);
+        auto box = hz::test::makeBox(s, s, s);
         auto& edges = box->edges();
         if (edges.empty()) continue;
         std::vector<TopologyID> edgeIds = {edges.front().topoId};
-        auto result = FilletOp::execute(*box, edgeIds, radiusDist(rng), "fuzz_fillet");
-        if (result.solid && result.solid->checkEulerFormula()) ++success;
+        std::string why;
+        const auto result = hz::test::rounded(*box, edgeIds, radiusDist(rng), &why);
+        if (result && result->checkEulerFormula()) ++success;
     }
     EXPECT_GE(success, 3) << "Too many fillet failures";
 }
 
 TEST(PipelineTest, FuzzManifoldInvariant) {
     // Every primitive should be manifold
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box = hz::test::makeBox(10, 10, 10);
     EXPECT_TRUE(box->checkManifold());
 
-    auto cyl = PrimitiveFactory::makeCylinder(5, 10);
+    auto cyl = hz::test::makeCylinder(5, 10);
     EXPECT_TRUE(cyl->checkManifold());
 
-    auto sph = PrimitiveFactory::makeSphere(5);
+    auto sph = hz::test::makeSphere(5);
     EXPECT_TRUE(sph->checkManifold());
 
-    auto cone = PrimitiveFactory::makeCone(5, 2, 10);
+    auto cone = hz::test::makeCone(5, 2, 10);
     EXPECT_TRUE(cone->checkManifold());
 
-    auto torus = PrimitiveFactory::makeTorus(5, 1.5);
+    auto torus = hz::test::makeTorus(5, 1.5);
     EXPECT_TRUE(torus->checkManifold());
 }
 
 TEST(PipelineTest, FuzzEulerInvariant) {
     // Every primitive and extrude should satisfy Euler
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box = hz::test::makeBox(10, 10, 10);
     EXPECT_TRUE(box->checkEulerFormula());
 
-    auto cyl = PrimitiveFactory::makeCylinder(5, 10);
+    auto cyl = hz::test::makeCylinder(5, 10);
     EXPECT_TRUE(cyl->checkEulerFormula());
 
-    auto sph = PrimitiveFactory::makeSphere(5);
+    auto sph = hz::test::makeSphere(5);
     EXPECT_TRUE(sph->checkEulerFormula());
 
     auto profile = makeRectProfile(5.0, 3.0);
     SketchPlane plane;
-    auto extruded = Extrude::execute(profile, plane, Vec3::UnitZ, 4.0, "fuzz_ext");
+    auto extruded = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 4.0, "fuzz_ext");
     ASSERT_NE(extruded, nullptr);
     EXPECT_TRUE(extruded->checkEulerFormula());
 
     auto triProf = makeTriangleProfile();
-    auto triSolid = Extrude::execute(triProf, plane, Vec3::UnitZ, 3.0, "fuzz_tri");
+    auto triSolid = hz::model::exact::extrude(triProf, plane, Vec3::UnitZ, 3.0, "fuzz_tri");
     ASSERT_NE(triSolid, nullptr);
     EXPECT_TRUE(triSolid->checkEulerFormula());
 }
@@ -699,7 +682,7 @@ TEST(TNPRegressionTest, ExtrudeTopologyIDsStable) {
     SketchPlane plane;
 
     // Build once, record face TopologyID tags
-    auto solid1 = Extrude::execute(profile, plane, Vec3::UnitZ, 3.0, "tnp_ext");
+    auto solid1 = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 3.0, "tnp_ext");
     ASSERT_NE(solid1, nullptr);
     std::set<std::string> tags1;
     for (const auto& f : solid1->faces()) {
@@ -707,7 +690,7 @@ TEST(TNPRegressionTest, ExtrudeTopologyIDsStable) {
     }
 
     // Build again with same featureID
-    auto solid2 = Extrude::execute(profile, plane, Vec3::UnitZ, 3.0, "tnp_ext");
+    auto solid2 = hz::model::exact::extrude(profile, plane, Vec3::UnitZ, 3.0, "tnp_ext");
     ASSERT_NE(solid2, nullptr);
     std::set<std::string> tags2;
     for (const auto& f : solid2->faces()) {
@@ -719,12 +702,12 @@ TEST(TNPRegressionTest, ExtrudeTopologyIDsStable) {
 
 TEST(TNPRegressionTest, FilletResolvesEdgeAfterRebuild) {
     // Build a box, record an edge TopologyID, rebuild, fillet using the recorded ID
-    auto box1 = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box1 = hz::test::makeBox(10, 10, 10);
     ASSERT_FALSE(box1->edges().empty());
     TopologyID targetEdge = box1->edges().front().topoId;
 
     // Rebuild box (simulates model rebuild)
-    auto box2 = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box2 = hz::test::makeBox(10, 10, 10);
 
     // Collect all edge IDs from box2
     std::vector<TopologyID> candidates;
@@ -738,10 +721,10 @@ TEST(TNPRegressionTest, FilletResolvesEdgeAfterRebuild) {
 
     // Fillet using the resolved ID
     std::vector<TopologyID> edgeIds = {resolved.value()};
-    auto result = FilletOp::execute(*box2, edgeIds, 1.0, "tnp_fillet");
-    ASSERT_TRUE(result.errorMessage.empty()) << result.errorMessage;
-    ASSERT_NE(result.solid, nullptr);
-    EXPECT_TRUE(result.solid->checkEulerFormula());
+    std::string why;
+    const auto result = hz::test::rounded(*box2, edgeIds, 1.0, &why);
+    ASSERT_NE(result, nullptr) << why;
+    EXPECT_TRUE(result->checkEulerFormula());
 }
 
 TEST(TNPRegressionTest, FeatureTreePreservesIDs) {
@@ -775,7 +758,7 @@ TEST(PerfTest, PrimitiveTessellation) {
     using Clock = std::chrono::high_resolution_clock;
 
     // Box tessellation at various tolerances
-    auto box = PrimitiveFactory::makeBox(10, 10, 10);
+    auto box = hz::test::makeBox(10, 10, 10);
     {
         auto start = Clock::now();
         auto mesh = SolidTessellator::tessellate(*box, 1.0);
@@ -793,7 +776,7 @@ TEST(PerfTest, PrimitiveTessellation) {
     }
 
     // Cylinder tessellation
-    auto cyl = PrimitiveFactory::makeCylinder(5, 10);
+    auto cyl = hz::test::makeCylinder(5, 10);
     {
         auto start = Clock::now();
         auto mesh = SolidTessellator::tessellate(*cyl, 0.1);
@@ -803,7 +786,7 @@ TEST(PerfTest, PrimitiveTessellation) {
     }
 
     // Sphere tessellation
-    auto sph = PrimitiveFactory::makeSphere(5);
+    auto sph = hz::test::makeSphere(5);
     {
         auto start = Clock::now();
         auto mesh = SolidTessellator::tessellate(*sph, 0.1);

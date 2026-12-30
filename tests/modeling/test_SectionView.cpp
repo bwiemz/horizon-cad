@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "../Solids.h"
 #include "ExactShapes.h"
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec2.h"
@@ -14,7 +15,6 @@
 #include "horizon/modeling/DrawingView.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Pattern.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 
 using hz::boolean_cases::kPi;
@@ -26,7 +26,6 @@ using hz::model::DrawingDimensioner;
 using hz::model::DrawingGenerator;
 using hz::model::DrawingView;
 using hz::model::Pattern;
-using hz::model::PrimitiveFactory;
 using hz::model::ProjectedEdge;
 using hz::model::RadialDimension;
 
@@ -56,8 +55,8 @@ constexpr double kFine = 0.01;
 
 TEST(SectionViewTest, MidBoxSectionYieldsRectangularProfile) {
     // One made in facets, and one with exact faces.
-    for (const auto& box : {PrimitiveFactory::makeBox(10.0, 6.0, 4.0),
-                            hz::model::exact::makeBlock({0, 0, 0}, {10, 6, 4})}) {
+    for (const auto& box :
+         {hz::test::makeBox(10.0, 6.0, 4.0), hz::model::exact::makeBlock({0, 0, 0}, {10, 6, 4})}) {
         // Cut at x = 5 looking along -X: the profile is the 6×4 cross-section.
         const DrawingView view =
             DrawingGenerator::sectionView(*box, Vec3(5.0, 0.0, 0.0), Vec3(1.0, 0.0, 0.0), kFine);
@@ -103,7 +102,7 @@ TEST(SectionViewTest, ARoundPartIsCutToItsCircle) {
 }
 
 TEST(SectionViewTest, PlaneMissingTheSolidYieldsNoProfile) {
-    auto box = PrimitiveFactory::makeBox(10.0, 6.0, 4.0);
+    auto box = hz::test::makeBox(10.0, 6.0, 4.0);
     ASSERT_NE(box, nullptr);
 
     const DrawingView view =
@@ -114,9 +113,9 @@ TEST(SectionViewTest, PlaneMissingTheSolidYieldsNoProfile) {
 
 // Bodies of one solid, and solids given together, are each cut.
 TEST(SectionViewTest, EachBodyIsCutToAProfileOfItsOwn) {
-    auto box = PrimitiveFactory::makeBox(4.0, 4.0, 4.0);
+    auto box = hz::test::makeBox(4.0, 4.0, 4.0);
     ASSERT_NE(box, nullptr);
-    auto pattern = Pattern::linear(*box, Vec3(0.0, 0.0, 1.0), 8.0, 2);
+    auto pattern = hz::test::inRow(*box, Vec3(0.0, 0.0, 8.0), 2);
     ASSERT_NE(pattern, nullptr);
     ASSERT_EQ(pattern->shellCount(), 2u);
     const auto above = Pattern::transformed(*box, Mat4::translation(Vec3(0, 0, 8)));
@@ -150,7 +149,7 @@ TEST(SectionViewTest, BodiesThatRunIntoOneAnotherAreEachDrawn) {
 }
 
 TEST(SectionViewTest, AngledSectionProfileAreaMatchesAnalytic) {
-    auto box = PrimitiveFactory::makeBox(10.0, 10.0, 10.0);
+    auto box = hz::test::makeBox(10.0, 10.0, 10.0);
     ASSERT_NE(box, nullptr);
 
     // Cut through the body diagonal plane x = y: the profile is the diagonal
@@ -166,7 +165,7 @@ TEST(SectionViewTest, AngledSectionProfileAreaMatchesAnalytic) {
 // ---------------------------------------------------------------------------
 
 TEST(RadialDimensionTest, MeasuresCylinderRimRadius) {
-    auto cyl = PrimitiveFactory::makeCylinder(5.0, 10.0);
+    auto cyl = hz::test::makeCylinder(5.0, 10.0);
     ASSERT_NE(cyl, nullptr);
 
     // Find a circular edge (a rim) and measure it.
@@ -203,7 +202,7 @@ TEST(RadialDimensionTest, AnExactRimsRadiusIsItsCircles) {
 }
 
 TEST(RadialDimensionTest, StraightEdgeIsNotCircular) {
-    auto box = PrimitiveFactory::makeBox(10.0, 10.0, 10.0);
+    auto box = hz::test::makeBox(10.0, 10.0, 10.0);
     ASSERT_NE(box, nullptr);
 
     double r = 0.0;
@@ -211,7 +210,7 @@ TEST(RadialDimensionTest, StraightEdgeIsNotCircular) {
 }
 
 TEST(RadialDimensionTest, MissingEdgeFails) {
-    auto box = PrimitiveFactory::makeBox(10.0, 10.0, 10.0);
+    auto box = hz::test::makeBox(10.0, 10.0, 10.0);
     double r = 0.0;
     EXPECT_FALSE(
         DrawingDimensioner::measureRadius(*box, hz::topo::TopologyID::make("no", "such"), r));

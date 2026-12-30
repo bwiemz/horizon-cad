@@ -311,19 +311,7 @@ struct DrawnBodies::Kept {
 };
 
 DrawnBodies::DrawnBodies(std::vector<const topo::Solid*> solids)
-    : m_solids(std::move(solids)), m_kept(std::make_shared<Kept>()) {
-    for (const topo::Solid*& solid : m_solids) {
-        if (solid == nullptr || exact::hasExactForm(*solid)) continue;
-        std::string why;
-        std::shared_ptr<const topo::Solid> flat = exact::flatFaced(*solid, &why);
-        if (!flat) {
-            if (m_problem.empty()) m_problem = why;
-            continue;
-        }
-        solid = flat.get();
-        m_made.push_back(std::move(flat));
-    }
-}
+    : m_solids(std::move(solids)), m_kept(std::make_shared<Kept>()) {}
 
 DrawingView DrawingGenerator::makeView(const DrawnBodies& bodies,
                                        const ViewProjection& projection) {
@@ -332,7 +320,7 @@ DrawingView DrawingGenerator::makeView(const DrawnBodies& bodies,
         dv.projection = projection;
         exact::LineDrawing lines = exact::drawn(bodies.solids(), projection);
         dv.edges = std::move(lines.edges);
-        dv.problem = bodies.problem().empty() ? lines.problem : bodies.problem();
+        dv.problem = lines.problem;
         if (!dv.edges.empty()) dv.centreLines = centreLinesOf(bodies.solids(), projection);
         computeBounds(dv);
         return dv;
@@ -364,7 +352,7 @@ DrawingView DrawingGenerator::sectionView(const DrawnBodies& bodies, const math:
         dv.projection = cut.view;
         dv.edges = std::move(cut.edges);
         dv.sectionHatch = std::move(cut.hatch);
-        dv.problem = bodies.problem().empty() ? cut.problem : bodies.problem();
+        dv.problem = cut.problem;
         computeBounds(dv);
         return dv;
     };

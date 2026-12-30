@@ -19,19 +19,17 @@ struct InterferencePair {
     math::BoundingBox overlapBounds;
     /// Volume of material the two solids share: their Boolean intersection,
     /// integrated.  How much two parts clash is what decides whether it is a
-    /// press fit or a design error. It is on their true faces, to 1e-9 of it;
-    /// of one in facets, on those. A solid of several bodies is taken body by body:
-    /// what two of its own bodies both fill is counted twice, as its volume
-    /// counts it.
+    /// press fit or a design error. It is on their true faces, to 1e-9 of it. A solid of several
+    /// bodies is taken body by body: what two of its own bodies both fill is counted twice, as its
+    /// volume counts it.
     double volume = 0.0;
     /// False when the intersection Boolean could not resolve the overlap
     /// (a degenerate, near-touching configuration); the pair is still
     /// reported, because the narrow phase found it, but @c volume is 0.
     bool volumeResolved = false;
     /// Why the pair could not be worked out, when it could not: the exact
-    /// Boolean's reason, or, for one in facets that they cannot be made exact
-    /// flat faces, and which of them (exact::flatFaced's). Such a pair is reported, to be looked
-    /// at, not passed as clear, with no volume. Empty otherwise.
+    /// Boolean's reason, or that a face or an edge of one is not exact, and which. Such a pair is
+    /// reported, to be looked at, not passed as clear, with no volume. Empty otherwise.
     std::string problem;
 };
 

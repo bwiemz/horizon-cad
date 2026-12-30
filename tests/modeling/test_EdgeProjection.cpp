@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "../Solids.h"
 #include "ExactShapes.h"
 #include "SketchSplines.h"
 #include "horizon/drafting/DraftArc.h"
@@ -25,13 +26,12 @@
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/modeling/EdgeProjection.h"
 #include "horizon/modeling/ExactBoolean.h"
+#include "horizon/modeling/ExactExtrude.h"
 #include "horizon/modeling/ExactPrimitives.h"
-#include "horizon/modeling/Extrude.h"
 #include "horizon/modeling/FacePlane.h"
 #include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
 #include "horizon/modeling/PartPicks.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/ExactTolerance.h"
 #include "horizon/topology/ExactValidator.h"
 
@@ -52,7 +52,7 @@ std::string edgeWhere(const hz::topo::Solid& solid, Test test, bool round = fals
             he->next->origin == nullptr || !e.topoId.isValid()) {
             continue;
         }
-        if (round != (e.analyticCurve != nullptr)) continue;
+        if (round != (e.exactCurve->kind() != hz::geo::CurveKind::Line)) continue;
         if (test(he->origin->point) && test(he->next->origin->point)) {
             return hz::model::wholeEdgeName(e.topoId.tag());
         }
@@ -71,9 +71,7 @@ std::unique_ptr<hz::topo::Solid> dShape() {
     std::vector<std::shared_ptr<hz::draft::DraftEntity>> profile{
         std::make_shared<hz::draft::DraftArc>(Vec2(0, 0), 5.0, 0.0, std::numbers::pi),
         std::make_shared<hz::draft::DraftLine>(Vec2(-5, 0), Vec2(5, 0))};
-    return hz::model::Extrude::execute(profile, SketchPlane(), Vec3::UnitZ, 10.0, "extrude_9",
-                                       hz::model::Extrude::kDefaultSegments, 0.0, nullptr,
-                                       hz::model::NamingScheme::Stable);
+    return hz::model::exact::extrude(profile, SketchPlane(), Vec3::UnitZ, 10.0, "extrude_9");
 }
 
 /// A disc of radius 5 about the z axis, 12 high, named as features name it:
@@ -81,9 +79,7 @@ std::unique_ptr<hz::topo::Solid> dShape() {
 std::unique_ptr<hz::topo::Solid> disc() {
     std::vector<std::shared_ptr<hz::draft::DraftEntity>> profile{
         std::make_shared<hz::draft::DraftCircle>(Vec2(0, 0), 5.0)};
-    return hz::model::Extrude::execute(profile, SketchPlane(), Vec3::UnitZ, 12.0, "extrude_8",
-                                       hz::model::Extrude::kDefaultSegments, 0.0, nullptr,
-                                       hz::model::NamingScheme::Stable);
+    return hz::model::exact::extrude(profile, SketchPlane(), Vec3::UnitZ, 12.0, "extrude_8");
 }
 
 /// How far @p entity, an ellipse or a spline, passes @p place at.
@@ -151,7 +147,7 @@ std::unique_ptr<hz::topo::Solid> exactly(
     const std::vector<std::shared_ptr<hz::draft::DraftEntity>>& profile) {
     for (std::size_t k = 0; k < profile.size(); ++k) profile[k]->setId(k + 1);
     std::string why;
-    auto made = hz::model::Extrude::exact(profile, SketchPlane(), Vec3::UnitZ, 10.0, "x", &why);
+    auto made = hz::model::exact::extrude(profile, SketchPlane(), Vec3::UnitZ, 10.0, "x", &why);
     EXPECT_NE(made, nullptr) << why;
     return made;
 }
@@ -159,7 +155,7 @@ std::unique_ptr<hz::topo::Solid> exactly(
 }  // namespace
 
 TEST(EdgeProjectionTest, AStraightEdgeIsALine) {
-    const auto box = hz::model::PrimitiveFactory::makeBox(10, 20, 30);
+    const auto box = hz::test::makeBox(10, 20, 30);
     // The top's edge along x at y = 20.
     const std::string edge =
         edgeWhere(*box, [](const Vec3& p) { return p.z == 30.0 && p.y == 20.0; });
@@ -174,7 +170,7 @@ TEST(EdgeProjectionTest, AStraightEdgeIsALine) {
 }
 
 TEST(EdgeProjectionTest, NothingIsDrawnForAnEdgeGoneOrSeenEndOn) {
-    const auto box = hz::model::PrimitiveFactory::makeBox(10, 20, 30);
+    const auto box = hz::test::makeBox(10, 20, 30);
     std::string why;
     EXPECT_EQ(projectEdge(*box, "box/nosuch", SketchPlane(), &why), nullptr);
     EXPECT_EQ(why, "is not there");
@@ -208,14 +204,19 @@ TEST(EdgeProjectionTest, ARimIsACircleSeenSquareOnAndALineSeenEdgeOn) {
     EXPECT_NEAR(std::abs(line->end().x - line->start().x), 10.0, 1e-9);
     EXPECT_NEAR(line->start().y, 12.0, 1e-9);
 
-    // At a slant: an ellipse, drawn through the chords' ends.
+    // At a slant: an ellipse.
     const double c = std::cos(std::numbers::pi / 6.0);
     const double s = std::sin(std::numbers::pi / 6.0);
     const auto slant =
         projectEdge(*cylinder, rim, SketchPlane(Vec3::Zero, Vec3(0, -s, c), Vec3::UnitX));
-    const auto* polyline = dynamic_cast<const hz::draft::DraftPolyline*>(slant.get());
-    ASSERT_NE(polyline, nullptr);
-    EXPECT_TRUE(polyline->closed());
+    const auto* ellipse = dynamic_cast<const hz::draft::DraftEllipse*>(slant.get());
+    ASSERT_NE(ellipse, nullptr);
+    for (int k = 0; k < 8; ++k) {
+        const double at = k * std::numbers::pi / 4.0;
+        EXPECT_NEAR(
+            ellipse->distanceTo(Vec2(5.0 * std::cos(at), 5.0 * c * std::sin(at) + 12.0 * s)), 0.0,
+            1e-9);
+    }
 }
 
 TEST(EdgeProjectionTest, AnArcRunsCounterclockwiseFromItsStart) {
@@ -520,7 +521,7 @@ TEST(EdgeProjectionTest, ACutFacesOwnOutlineIsAProfile) {
             int faces = 0;
             for (const auto& body : cut.bodies) {
                 for (const auto& face : body->faces()) {
-                    const auto on = hz::model::planeOf(face, 1.0);
+                    const auto on = hz::model::planeOf(face);
                     if (!on || on->normal.dot(up) < 1.0 - 1e-9) continue;
                     ++faces;
                     const SketchPlane plane(on->origin, on->normal, {1, 0, 0});
@@ -542,7 +543,7 @@ TEST(EdgeProjectionTest, ACutFacesOwnOutlineIsAProfile) {
                     // off it.
                     std::string why;
                     const auto solid =
-                        hz::model::Extrude::exact(drawn, plane, on->normal, radius, "x", &why);
+                        hz::model::exact::extrude(drawn, plane, on->normal, radius, "x", &why);
                     ASSERT_NE(solid, nullptr) << why;
                     const auto measured = hz::model::MassPropertiesCalculator::compute(*solid);
                     const double area = hz::model::areaOf(face).value_or(0.0);

@@ -3082,10 +3082,10 @@ Details stehen im Protokoll:
     </message>
     <message numerus="yes">
         <location line="+8"/>
-        <source>%n curved face(s) were written as their facets, not on their surfaces.</source>
+        <source>%n face(s) or edge(s) were not written as they are.</source>
         <translation type="unfinished">
-            <numerusform>%n gekrümmte Fläche wurde als Facetten geschrieben, nicht als exakte Oberfläche.</numerusform>
-            <numerusform>%n gekrümmte Flächen wurden als Facetten geschrieben, nicht als exakte Oberflächen.</numerusform>
+            <numerusform>%n Fläche oder Kante wurde nicht so geschrieben, wie sie ist.</numerusform>
+            <numerusform>%n Flächen oder Kanten wurden nicht so geschrieben, wie sie sind.</numerusform>
         </translation>
     </message>
     <message>
@@ -3105,11 +3105,6 @@ Details stehen im Protokoll:
             <numerusform>%n Komponente wurde nicht geschrieben.</numerusform>
             <numerusform>%n Komponenten wurden nicht geschrieben.</numerusform>
         </translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>The part is exact as modelled; other systems will see those faces as flat facets.</source>
-        <translation type="unfinished">Das Teil ist exakt wie modelliert; andere Systeme sehen diese Flächen als ebene Facetten.</translation>
     </message>
     <message>
         <location line="+8"/>

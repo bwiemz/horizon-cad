@@ -472,7 +472,7 @@ struct Checker {
             return info;
         }
         std::vector<const HalfEdge*> ring;
-        if (!loopHalfEdges(f, *w, 2 * solid.edges().size() + 1, ring)) {
+        if (!loopHalfEdges(f, *w, ring)) {
             report(ExactIssueKind::LoopNotClosed, &f, w->halfEdge->edge,
                    "the half-edge cycle does not return to its start");
             return info;

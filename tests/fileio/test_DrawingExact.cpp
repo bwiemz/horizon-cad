@@ -401,9 +401,7 @@ TEST(DrawingExact, ComponentsAreDrawnExactly) {
             EXPECT_TRUE(sheet.placeSubassembly(c));
         }
     }
-    std::vector<std::string> missing;
-    const auto bodies = sheet.bodies(&missing);
-    EXPECT_EQ(missing, std::vector<std::string>{});
+    const auto bodies = sheet.bodies();
     ASSERT_EQ(bodies.size(), 3u) << "one of each component's";
     const auto front = hz::model::DrawingGenerator::makeView(
         hz::model::DrawnBodies({bodies[0].get(), bodies[1].get(), bodies[2].get()}),

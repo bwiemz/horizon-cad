@@ -4,12 +4,12 @@
 #include <cmath>
 #include <tuple>
 
+#include "../Solids.h"
 #include "horizon/drafting/DimensionStyle.h"
 #include "horizon/drafting/DraftLinearDimension.h"
 #include "horizon/fileio/DrawingDimensionRenderer.h"
 #include "horizon/modeling/DrawingDimension.h"
 #include "horizon/modeling/DrawingView.h"
-#include "horizon/modeling/PrimitiveFactory.h"
 #include "horizon/topology/Solid.h"
 #include "horizon/topology/TopologyID.h"
 
@@ -18,14 +18,13 @@ using hz::model::DrawingDimensioner;
 using hz::model::DrawingGenerator;
 using hz::model::DrawingView;
 using hz::model::LinearDimension;
-using hz::model::PrimitiveFactory;
 using hz::model::StandardView;
 using hz::topo::TopologyID;
 
 // A model-driven dimension renders onto its view as a drafted linear dimension
 // spanning the edge's projection.
 TEST(DrawingDimensionRendererTest, RendersEdgeDimensionInView) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     DrawingView front = DrawingGenerator::makeView(*box, StandardView::Front);
     ASSERT_FALSE(front.edges.empty());
 
@@ -47,7 +46,7 @@ TEST(DrawingDimensionRendererTest, RendersEdgeDimensionInView) {
 
 // A dimension whose edge is not in the view renders to nothing.
 TEST(DrawingDimensionRendererTest, ReturnsNullWhenEdgeNotInView) {
-    auto box = PrimitiveFactory::makeBox(4.0, 3.0, 2.0);
+    auto box = hz::test::makeBox(4.0, 3.0, 2.0);
     DrawingView front = DrawingGenerator::makeView(*box, StandardView::Front);
 
     LinearDimension dim;
