@@ -4,7 +4,7 @@
 <context>
     <name>QObject</name>
     <message>
-        <location filename="../src/ui/src/ConstraintTool.cpp" line="+326"/>
+        <location filename="../src/ui/src/ConstraintTool.cpp" line="+335"/>
         <source>Distance Constraint</source>
         <translation type="unfinished">Contrainte de distance</translation>
     </message>
@@ -134,7 +134,6 @@
         <translation type="unfinished">Variables définies</translation>
     </message>
     <message numerus="yes">
-        <location line="-54"/>
         <source>list of %n</source>
         <translation type="unfinished">
             <numerusform>%n élément</numerusform>
@@ -142,7 +141,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+52"/>
+        <location line="-2"/>
         <source>Shapes drawn: %n</source>
         <translation type="unfinished">
             <numerusform>%n forme dessinée</numerusform>
@@ -789,7 +788,7 @@ Les détails figurent dans le journal :
 <context>
     <name>hz::ui::AssemblyWorkbench</name>
     <message>
-        <location filename="../src/ui/src/AssemblyWorkbench.cpp" line="+94"/>
+        <location filename="../src/ui/src/AssemblyWorkbench.cpp" line="+95"/>
         <source>plane facing %1</source>
         <translation type="unfinished">plan de normale %1</translation>
     </message>
@@ -931,7 +930,7 @@ Les détails figurent dans le journal :
         <translation type="unfinished">%1 est maintenu par une contrainte Fixe : il n&apos;est pas déplacé</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+47"/>
         <source>%1 is not dragged: %2</source>
         <translation type="unfinished">%1 n&apos;est pas déplacé : %2</translation>
     </message>
@@ -1040,7 +1039,7 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Insérez d&apos;abord au moins deux composants</translation>
     </message>
     <message>
-        <location line="+67"/>
+        <location line="+52"/>
         <location line="+142"/>
         <source>Add Mate</source>
         <translation type="unfinished">Ajouter une contrainte d&apos;assemblage</translation>
@@ -1140,13 +1139,13 @@ Les détails figurent dans le journal :
         <translation type="unfinished">%1 : %2 (#%3)</translation>
     </message>
     <message>
-        <location line="-509"/>
-        <location line="+512"/>
+        <location line="-494"/>
+        <location line="+497"/>
         <source>%1: %2 and %3 (#%4)</source>
         <translation type="unfinished">%1 : %2 et %3 (#%4)</translation>
     </message>
     <message>
-        <location line="-571"/>
+        <location line="-556"/>
         <source>overlap not measured: %1</source>
         <translation type="unfinished">chevauchement non mesuré : %1</translation>
     </message>
@@ -1293,7 +1292,7 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Garder la position du mouvement</translation>
     </message>
     <message>
-        <location line="+309"/>
+        <location line="+294"/>
         <source>Mate:</source>
         <translation type="unfinished">Contrainte d&apos;assemblage :</translation>
     </message>
@@ -2049,7 +2048,7 @@ Les détails figurent dans le journal :
         <translation type="unfinished">%1 s&apos;applique à une mise en plan : ouvrez-en une, ou créez-en une à partir d&apos;une pièce</translation>
     </message>
     <message numerus="yes">
-        <location line="+287"/>
+        <location line="+280"/>
         <source>%n component(s) could not be drawn: their parts could not be read</source>
         <translation type="unfinished">
             <numerusform>%n composant n&apos;a pas pu être dessiné : sa pièce n&apos;a pas pu être lue</numerusform>
@@ -2057,7 +2056,7 @@ Les détails figurent dans le journal :
         </translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+27"/>
         <source>New Drawing from Part or Assembly</source>
         <translation type="unfinished">Nouvelle mise en plan à partir d&apos;une pièce ou d&apos;un assemblage</translation>
     </message>
@@ -2103,8 +2102,8 @@ Les détails figurent dans le journal :
         <translation type="unfinished">%1 : la mise en plan n&apos;a pas pu être redessinée : %2</translation>
     </message>
     <message>
-        <location line="+226"/>
-        <location line="+470"/>
+        <location line="+232"/>
+        <location line="+463"/>
         <source>Title Block</source>
         <translation type="unfinished">Cartouche</translation>
     </message>
@@ -2169,36 +2168,37 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Portrait</translation>
     </message>
     <message>
-        <location line="-485"/>
+        <location line="-478"/>
         <location line="+18"/>
-        <location line="+125"/>
-        <location line="+128"/>
+        <location line="+117"/>
+        <location line="+129"/>
         <location line="+120"/>
-        <location line="+350"/>
-        <location line="+176"/>
-        <location line="+514"/>
+        <location line="+347"/>
+        <location line="+5"/>
+        <location line="+175"/>
+        <location line="+511"/>
         <source>%1: %2</source>
         <translation type="unfinished">%1 : %2</translation>
     </message>
     <message>
-        <location line="-922"/>
+        <location line="-920"/>
         <source>Not every view has room on this paper: those without are beside it</source>
         <translation type="unfinished">Toutes les vues ne tiennent pas sur ce papier : celles qui n&apos;y tiennent pas sont placées à côté</translation>
     </message>
     <message>
-        <location line="-497"/>
-        <location line="+503"/>
+        <location line="-490"/>
+        <location line="+496"/>
         <source>Drawing Scale</source>
         <translation type="unfinished">Échelle de la mise en plan</translation>
     </message>
     <message>
-        <location line="-1104"/>
+        <location line="-1095"/>
         <source>Not drawn: %1</source>
         <translation type="unfinished">Non dessiné : %1</translation>
     </message>
     <message>
-        <location line="+715"/>
-        <location line="+170"/>
+        <location line="+713"/>
+        <location line="+163"/>
         <location line="+52"/>
         <location line="+54"/>
         <source>%1: that view holds %2 of them, as many as a view keeps</source>
@@ -2211,12 +2211,12 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+11"/>
-        <location line="+1121"/>
+        <location line="+1119"/>
         <source>Add Geometric Tolerance</source>
         <translation type="unfinished">Ajouter une tolérance géométrique</translation>
     </message>
     <message>
-        <location line="-1099"/>
+        <location line="-1097"/>
         <source>%1: the sheet has no datum %2; Add Datum Feature puts one on an edge first</source>
         <translation type="unfinished">%1 : la feuille n&apos;a pas de référence %2 ; Ajouter un élément de référence en place d&apos;abord une sur une arête</translation>
     </message>
@@ -2232,18 +2232,18 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+12"/>
-        <location line="+1132"/>
+        <location line="+1130"/>
         <source>Add Datum Feature</source>
         <translation type="unfinished">Ajouter un élément de référence</translation>
     </message>
     <message>
-        <location line="-1112"/>
-        <location line="+1124"/>
+        <location line="-1110"/>
+        <location line="+1122"/>
         <source>%1: &quot;%2&quot; is not a datum letter: one or two capitals, not I, O or Q</source>
         <translation type="unfinished">%1 : « %2 » n&apos;est pas une lettre de référence : une ou deux majuscules, ni I, ni O, ni Q</translation>
     </message>
     <message>
-        <location line="-1117"/>
+        <location line="-1115"/>
         <source>%1: the sheet has datum %2 already</source>
         <translation type="unfinished">%1 : la feuille a déjà la référence %2</translation>
     </message>
@@ -2254,12 +2254,12 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+13"/>
-        <location line="+991"/>
+        <location line="+989"/>
         <source>Hole Callout</source>
         <translation type="unfinished">Cote de perçage</translation>
     </message>
     <message>
-        <location line="-969"/>
+        <location line="-967"/>
         <source>%1: that edge is not a hole&apos;s (a Hole feature&apos;s)</source>
         <translation type="unfinished">%1 : cette arête n&apos;appartient pas à un perçage (une fonction Perçage)</translation>
     </message>
@@ -2275,17 +2275,17 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+7"/>
-        <location line="+587"/>
+        <location line="+588"/>
         <source>Scale:</source>
         <translation type="unfinished">Échelle :</translation>
     </message>
     <message>
-        <location line="-574"/>
+        <location line="-575"/>
         <source>At this scale not every view has room on the sheet: those without are beside it</source>
         <translation type="unfinished">À cette échelle, toutes les vues ne tiennent pas sur la feuille : celles qui n&apos;y tiennent pas sont placées à côté</translation>
     </message>
     <message>
-        <location line="+131"/>
+        <location line="+128"/>
         <source>%1: a sheet holds at most %2 views</source>
         <translation type="unfinished">%1 : une feuille contient au plus %2 vues</translation>
     </message>
@@ -2301,7 +2301,7 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+27"/>
-        <location line="+294"/>
+        <location line="+298"/>
         <source>Add Section View</source>
         <translation type="unfinished">Ajouter une vue en coupe</translation>
     </message>
@@ -2408,8 +2408,8 @@ Les détails figurent dans le journal :
         <translation type="unfinished">%1 : le cercle ne contient rien de la vue</translation>
     </message>
     <message>
-        <location line="-808"/>
-        <location line="+1183"/>
+        <location line="-802"/>
+        <location line="+1177"/>
         <source>Move View</source>
         <translation type="unfinished">Déplacer la vue</translation>
     </message>
@@ -2434,30 +2434,30 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Pas sur la mise en plan de la vue</translation>
     </message>
     <message>
-        <location line="-1191"/>
-        <location line="+1234"/>
+        <location line="-1185"/>
+        <location line="+1228"/>
         <source>Remove View</source>
         <translation type="unfinished">Supprimer la vue</translation>
     </message>
     <message>
-        <location line="-1218"/>
-        <location line="+1223"/>
+        <location line="-1212"/>
+        <location line="+1217"/>
         <source>%1: a sheet keeps at least one view</source>
         <translation type="unfinished">%1 : une feuille conserve au moins une vue</translation>
     </message>
     <message>
         <location line="+8"/>
-        <location line="+234"/>
+        <location line="+231"/>
         <source>View:</source>
         <translation type="unfinished">Vue :</translation>
     </message>
     <message>
-        <location line="-1446"/>
+        <location line="-1437"/>
         <source>%1: the views taken from it went with it (%2)</source>
         <translation type="unfinished">%1 : les vues qui en dérivaient ont été supprimées avec elle (%2)</translation>
     </message>
     <message>
-        <location line="+1255"/>
+        <location line="+1246"/>
         <source>Click an edge of a view (Esc when done)</source>
         <translation type="unfinished">Cliquez sur une arête d&apos;une vue (Échap pour terminer)</translation>
     </message>
@@ -2467,59 +2467,59 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Pas sur la mise en plan en cours de cotation</translation>
     </message>
     <message>
-        <location line="-183"/>
-        <location line="+188"/>
+        <location line="-180"/>
+        <location line="+185"/>
         <source>No edge there</source>
         <translation type="unfinished">Aucune arête à cet endroit</translation>
     </message>
     <message>
-        <location line="-1235"/>
-        <location line="+1250"/>
+        <location line="-1226"/>
+        <location line="+1241"/>
         <source>Add Dimension</source>
         <translation type="unfinished">Ajouter une cote</translation>
     </message>
     <message>
-        <location line="-1163"/>
-        <location line="+1289"/>
+        <location line="-1166"/>
+        <location line="+1292"/>
         <location line="+19"/>
         <source>Remove Dimension</source>
         <translation type="unfinished">Supprimer une cote</translation>
     </message>
     <message>
-        <location line="-1366"/>
+        <location line="-1351"/>
         <source>%1: that edge is dimensioned already; Remove Dimension removes it</source>
         <translation type="unfinished">%1 : cette arête est déjà cotée ; Supprimer une cote permet de retirer la cote</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+16"/>
         <source>%1: that edge is curved, but not a circle or arc; its size is not stated</source>
         <translation type="unfinished">%1 : cette arête est courbe, mais ce n&apos;est ni un cercle ni un arc ; sa taille n&apos;est pas indiquée</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+13"/>
         <source>%1: that edge has no length to state</source>
         <translation type="unfinished">%1 : cette arête n&apos;a pas de longueur à indiquer</translation>
     </message>
     <message>
         <location line="+17"/>
-        <location line="+28"/>
-        <location line="+1274"/>
+        <location line="+33"/>
+        <location line="+1272"/>
         <source>%1: that edge has no dimension</source>
         <translation type="unfinished">%1 : cette arête n&apos;a pas de cote</translation>
     </message>
     <message>
-        <location line="-1400"/>
-        <location line="+1408"/>
+        <location line="-1391"/>
+        <location line="+1399"/>
         <source>View Properties</source>
         <translation type="unfinished">Propriétés de la vue</translation>
     </message>
     <message>
-        <location line="-808"/>
+        <location line="-809"/>
         <source>%1: another view is labelled %2 already; %3 is free</source>
         <translation type="unfinished">%1 : une autre vue porte déjà l&apos;étiquette %2 ; %3 est libre</translation>
     </message>
     <message>
-        <location line="+169"/>
+        <location line="+173"/>
         <location line="+264"/>
         <location line="+53"/>
         <source>Add Auxiliary View</source>
@@ -2571,7 +2571,7 @@ Les détails figurent dans le journal :
         <translation type="unfinished">%1 : la vue a changé pendant que le formulaire était ouvert ; ajoutez la vue à nouveau</translation>
     </message>
     <message>
-        <location line="+174"/>
+        <location line="+171"/>
         <source>Position</source>
         <translation type="unfinished">Localisation</translation>
     </message>
@@ -2731,8 +2731,8 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Mettre à jour depuis la pièce</translation>
     </message>
     <message>
-        <location line="-1095"/>
-        <location line="+1104"/>
+        <location line="-1093"/>
+        <location line="+1102"/>
         <source>The drawing could not be drawn again: %1</source>
         <translation type="unfinished">La mise en plan n&apos;a pas pu être redessinée : %1</translation>
     </message>
@@ -2805,7 +2805,6 @@ Les détails figurent dans le journal :
         <translation type="unfinished">la lecture a été annulée</translation>
     </message>
     <message numerus="yes">
-        <location line="+3"/>
         <source>LibreDWG had not read it after %n second(s), and was stopped</source>
         <translation type="unfinished">
             <numerusform>LibreDWG ne l&apos;avait pas lu après %n seconde, et a été arrêté</numerusform>
@@ -2813,7 +2812,7 @@ Les détails figurent dans le journal :
         </translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
         <source>LibreDWG stopped while reading it: the file may be damaged, or hold something LibreDWG cannot read yet</source>
         <translation type="unfinished">LibreDWG s&apos;est arrêté en le lisant : le fichier est peut-être endommagé, ou contient quelque chose que LibreDWG ne sait pas encore lire</translation>
     </message>
@@ -2829,9 +2828,93 @@ Les détails figurent dans le journal :
     </message>
 </context>
 <context>
+    <name>hz::ui::EdgeRadiiTable</name>
+    <message>
+        <location filename="../src/ui/src/EdgeRadiiTable.cpp" line="+52"/>
+        <source>Between two places the radius changes evenly. A place on the way is the part of the edge&apos;s length before it: 0 is its start, 1 its end.</source>
+        <translation type="unfinished">Entre deux positions, le rayon change régulièrement. Une position intermédiaire est la part de la longueur de l&apos;arête qui la précède : 0 est le début, 1 la fin.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Radii along the edges</source>
+        <translation type="unfinished">Rayons le long des arêtes</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Where</source>
+        <translation type="unfinished">Où</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Place</source>
+        <translation type="unfinished">Position</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+152"/>
+        <source>Radius</source>
+        <translation type="unfinished">Rayon</translation>
+    </message>
+    <message>
+        <location line="-54"/>
+        <source>on the way</source>
+        <translation type="unfinished">intermédiaire</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Radius on the way</source>
+        <translation type="unfinished">Rayon intermédiaire</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Place on the way, from 0 to 1</source>
+        <translation type="unfinished">Position intermédiaire, de 0 à 1</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Remove this place</source>
+        <translation type="unfinished">Supprimer cette position</translation>
+    </message>
+    <message>
+        <location line="+33"/>
+        <source>all along: it is in pieces</source>
+        <translation type="unfinished">sur toute la longueur : elle est en segments</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>start and end, %1</source>
+        <translation type="unfinished">début et fin, %1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>start, %1</source>
+        <translation type="unfinished">début, %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Radius at the start, %1</source>
+        <translation type="unfinished">Rayon au début, %1</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Add a place on the way</source>
+        <translation type="unfinished">Ajouter une position intermédiaire</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>end, %1</source>
+        <translation type="unfinished">fin, %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Radius at the end, %1</source>
+        <translation type="unfinished">Rayon à la fin, %1</translation>
+    </message>
+</context>
+<context>
     <name>hz::ui::ExchangeCommands</name>
     <message>
-        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+130"/>
+        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+133"/>
         <source>Length Unit Not Given</source>
         <translation type="unfinished">Unité de longueur non indiquée</translation>
     </message>
@@ -2886,12 +2969,12 @@ Les détails figurent dans le journal :
         <location line="-142"/>
         <location line="+15"/>
         <location line="+136"/>
-        <location line="+153"/>
+        <location line="+151"/>
         <source>Ready</source>
         <translation type="unfinished">Prêt</translation>
     </message>
     <message>
-        <location line="-303"/>
+        <location line="-301"/>
         <location line="+152"/>
         <source>Import cancelled</source>
         <translation type="unfinished">Importation annulée</translation>
@@ -2984,20 +3067,20 @@ Les détails figurent dans le journal :
         </translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+8"/>
         <source>%1 export writes a part&apos;s body; this document has none</source>
         <translation type="unfinished">L&apos;export %1 écrit le corps d&apos;une pièce ; ce document n&apos;en a pas</translation>
     </message>
     <message>
         <location line="+8"/>
         <location line="+5"/>
-        <location line="+332"/>
+        <location line="+325"/>
         <location line="+44"/>
         <source>Export %1</source>
         <translation type="unfinished">Exporter en %1</translation>
     </message>
     <message>
-        <location line="-375"/>
+        <location line="-368"/>
         <source>Horizon CAD does not write DWG files: give the file a name ending in %1.</source>
         <translation type="unfinished">Horizon CAD n&apos;écrit pas de fichiers DWG : donnez au fichier un nom se terminant par %1.</translation>
     </message>
@@ -3018,7 +3101,7 @@ Les détails figurent dans le journal :
         <location line="-22"/>
         <location line="+63"/>
         <location line="+18"/>
-        <location line="+65"/>
+        <location line="+58"/>
         <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
@@ -3028,9 +3111,9 @@ Les détails figurent dans le journal :
         <translation type="unfinished">Impossible d&apos;exporter</translation>
     </message>
     <message>
-        <location line="-371"/>
+        <location line="-364"/>
         <location line="+81"/>
-        <location line="+64"/>
+        <location line="+57"/>
         <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
@@ -3039,7 +3122,7 @@ Les détails figurent dans le journal :
         <translation type="unfinished">%1 exporté.</translation>
     </message>
     <message>
-        <location line="-365"/>
+        <location line="-358"/>
         <location line="+61"/>
         <source>STEP export writes an assembly&apos;s components; none of this one&apos;s parts can be read</source>
         <translation type="unfinished">L&apos;export STEP écrit les composants d&apos;un assemblage ; aucune des pièces de celui-ci ne peut être lue</translation>
@@ -3071,17 +3154,17 @@ Les détails figurent dans le journal :
     </message>
     <message>
         <location line="+3"/>
-        <location line="+155"/>
+        <location line="+148"/>
         <source>Left out: %1</source>
         <translation type="unfinished">Omis : %1</translation>
     </message>
     <message>
-        <location line="-152"/>
+        <location line="-145"/>
         <source>Left out of a part: %1</source>
         <translation type="unfinished">Omis d&apos;une pièce : %1</translation>
     </message>
     <message numerus="yes">
-        <location line="+8"/>
+        <location line="+13"/>
         <source>%n face(s) or edge(s) were not written as they are.</source>
         <translation type="unfinished">
             <numerusform>%n face ou arête n&apos;a pas été écrite telle quelle.</numerusform>
@@ -3089,17 +3172,17 @@ Les détails figurent dans le journal :
         </translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="-5"/>
         <source>Some parts were written without what their reading or their build left out.</source>
         <translation type="unfinished">Certaines pièces ont été écrites sans ce que leur lecture ou leur reconstruction a omis.</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+10"/>
         <source>Export STEP</source>
         <translation type="unfinished">Exporter en STEP</translation>
     </message>
     <message numerus="yes">
-        <location line="-9"/>
+        <location line="-12"/>
         <source>%n component(s) were not written.</source>
         <translation type="unfinished">
             <numerusform>%n composant n&apos;a pas été écrit.</numerusform>
@@ -3107,7 +3190,7 @@ Les détails figurent dans le journal :
         </translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+18"/>
         <location line="+3"/>
         <source>STL</source>
         <translation type="unfinished">STL</translation>
@@ -3293,7 +3376,7 @@ Les détails figurent dans le journal :
 <context>
     <name>hz::ui::FeatureForm</name>
     <message>
-        <location filename="../src/ui/src/FeatureForm.cpp" line="+104"/>
+        <location filename="../src/ui/src/FeatureForm.cpp" line="+105"/>
         <source>Join the part</source>
         <translation type="unfinished">Joindre à la pièce</translation>
     </message>
@@ -3415,17 +3498,17 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">Retour arrière</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+73"/>
         <source>OK, edges added: %1</source>
         <translation type="unfinished">OK, arêtes ajoutées : %1</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+2"/>
         <source>It also takes the edges that run smoothly on from those chosen: %1</source>
         <translation type="unfinished">Prend aussi les arêtes qui prolongent sans angle celles choisies : %1</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="-71"/>
         <source>OK</source>
         <translation type="unfinished">OK</translation>
     </message>
@@ -3460,7 +3543,7 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">ÉCHEC</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+49"/>
         <source>(Its own variables)</source>
         <translation type="unfinished">(Ses propres variables)</translation>
     </message>
@@ -3678,7 +3761,7 @@ commencer à construire votre pièce.</translation>
 <context>
     <name>hz::ui::MainWindow</name>
     <message>
-        <location filename="../src/ui/src/MainWindow.cpp" line="+487"/>
+        <location filename="../src/ui/src/MainWindow.cpp" line="+481"/>
         <source>&amp;File</source>
         <translation>&amp;Fichier</translation>
     </message>
@@ -3698,58 +3781,58 @@ commencer à construire votre pièce.</translation>
         <translation>&amp;Nouveau dessin</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+53"/>
         <source>a circle of radius %1 around %2</source>
         <translation type="unfinished">un cercle de rayon %1 autour de %2</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+4"/>
         <source>an arc of radius %1, %2 – %3</source>
         <translation type="unfinished">un arc de rayon %1, %2 – %3</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+5"/>
         <source>%1 edges of two faces, from %2</source>
         <translation type="unfinished">%1 arêtes entre deux faces, depuis %2</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+5"/>
         <source>a curve, %1 – %2</source>
         <translation type="unfinished">une courbe, %1 – %2</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+14"/>
         <source>a cylinder of radius %1, at %2</source>
         <translation type="unfinished">un cylindre de rayon %1, en %2</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+4"/>
         <source>a sphere of radius %1, at %2</source>
         <translation type="unfinished">une sphère de rayon %1, en %2</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+3"/>
         <source>a cone, at %1</source>
         <translation type="unfinished">un cône, en %1</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+11"/>
         <source>a curved face, at %1</source>
         <translation type="unfinished">une face courbe, en %1</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+44"/>
+        <location line="-56"/>
         <source>a curve of %1 pieces, from %2</source>
         <translation type="unfinished">une courbe de %1 segments, depuis %2</translation>
     </message>
     <message>
-        <location line="+48"/>
-        <location line="+91"/>
+        <location line="+31"/>
+        <location line="+150"/>
         <source>facing %1 at %2</source>
         <translation type="unfinished">normale %1, en %2</translation>
     </message>
     <message>
-        <location line="-85"/>
+        <location line="-129"/>
         <source>a curved face of %1 facets, around %2</source>
         <translation type="unfinished">une face courbe de %1 facettes, autour de %2</translation>
     </message>
@@ -3761,7 +3844,7 @@ commencer à construire votre pièce.</translation>
     <message>
         <location line="+930"/>
         <location line="+17"/>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+25"/>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+44"/>
         <source>Distance</source>
         <translation type="unfinished">Distance</translation>
     </message>
@@ -3981,6 +4064,26 @@ commencer à construire votre pièce.</translation>
         <location line="+1"/>
         <source>Into the face</source>
         <translation type="unfinished">Dans la face</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Radius where edge %1 starts</source>
+        <translation type="unfinished">Rayon au début de l&apos;arête %1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Radius where edge %1 ends</source>
+        <translation type="unfinished">Rayon à la fin de l&apos;arête %1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Place %2 on edge %1, from 0 to 1</source>
+        <translation type="unfinished">Position %2 sur l&apos;arête %1, de 0 à 1</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Radius at place %2 on edge %1</source>
+        <translation type="unfinished">Rayon à la position %2 sur l&apos;arête %1</translation>
     </message>
     <message>
         <location filename="../src/ui/src/MainWindow.cpp" line="-855"/>
@@ -5046,7 +5149,6 @@ commencer à construire votre pièce.</translation>
     <message>
         <location line="+3"/>
         <location line="+9"/>
-        <location line="+0"/>
         <location line="+13"/>
         <location line="+66"/>
         <source>Modify</source>
@@ -5167,7 +5269,7 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">Développé</translation>
     </message>
     <message>
-        <location line="+501"/>
+        <location line="+482"/>
         <source>Not all of it is drawn</source>
         <translation type="unfinished">Tout n&apos;est pas dessiné</translation>
     </message>
@@ -5177,7 +5279,7 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">Importé en faces planes</translation>
     </message>
     <message>
-        <location line="+581"/>
+        <location line="+591"/>
         <source>All Supported Files (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD Drawings (*.hcad);;Horizon Parts (*.hzpart);;Horizon Assemblies (*.hzasm);;Horizon Drawing Sheets (*.hzdwg);;DXF Files (*.dxf);;DWG Files (*.dwg);;All Files (*)</source>
         <translation type="unfinished">Tous les fichiers pris en charge (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Dessins Horizon CAD (*.hcad);;Pièces Horizon (*.hzpart);;Assemblages Horizon (*.hzasm);;Mises en plan Horizon (*.hzdwg);;Fichiers DXF (*.dxf);;Fichiers DWG (*.dwg);;Tous les fichiers (*)</translation>
     </message>
@@ -5230,28 +5332,29 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">Ce que la pièce d&apos;un composant a omis concerne la pièce : enregistrer l&apos;assemblage conserve tout ce que contient son fichier, et la pièce le signale à son ouverture.</translation>
     </message>
     <message>
-        <location line="+291"/>
+        <location line="+289"/>
         <source>Nothing selected to zoom to: Fit All (F) shows everything</source>
         <translation type="unfinished">Rien de sélectionné pour zoomer : Tout afficher (F) montre tout</translation>
     </message>
     <message>
-        <location line="+603"/>
+        <location line="+604"/>
         <source>The part&apos;s mass properties could not be worked out: %1</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Les propriétés de masse de la pièce n&apos;ont pas pu être calculées : %1</translation>
     </message>
     <message>
-        <location line="+68"/>
-        <location line="+21"/>
+        <location line="+69"/>
+        <location line="+22"/>
         <source>Exact (integrated on its exact faces):
 </source>
         <translation type="unfinished">Exacte (intégrée sur ses faces exactes) :
 </translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-14"/>
         <source>Exact to %1 %2, as its file gives its edges (integrated on its faces as they were imported; its volume and area to within %3):
 </source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Exacte à %1 %2 près, comme son fichier en donne les arêtes (intégrée sur ses faces telles qu&apos;elles ont été importées ; volume et aire à %3 près) :
+</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -5261,41 +5364,43 @@ commencer à construire votre pièce.</translation>
 </translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Exact (integrated on its faces as they were imported; its volume and area to within %1):
 </source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Exacte (intégrée sur ses faces telles qu&apos;elles ont été importées ; volume et aire à %1 près) :
+</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="-22"/>
         <source>An imported body in the part could not be read exactly: it is measured as it is here, in flat faces.
 
 </source>
-        <translation type="unfinished">Un corps importé de la pièce n'a pas pu être lu exactement : il est mesuré tel qu'il est ici, en faces planes.
+        <translation type="unfinished">Un corps importé de la pièce n&apos;a pas pu être lu exactement : il est mesuré tel qu&apos;il est ici, en faces planes.
 
 </translation>
     </message>
     <message>
-        <location line="-15"/>
-        <location line="+21"/>
+        <location line="+6"/>
+        <location line="+22"/>
         <source>Exact (integrated on its faces as they were imported):
 </source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Exacte (intégrée sur ses faces telles qu&apos;elles ont été importées) :
+</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>exact</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">exacte</translation>
     </message>
     <message>
-        <location line="-2929"/>
+        <location line="-2828"/>
         <source>Radial</source>
         <translation type="unfinished">Radiale</translation>
     </message>
     <message>
         <location line="-898"/>
         <source>It could not be worked out: %1.</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Le calcul n&apos;a pas abouti : %1.</translation>
     </message>
     <message>
         <location line="+899"/>
@@ -5519,17 +5624,17 @@ commencer à construire votre pièce.</translation>
         <location line="+97"/>
         <location line="+3"/>
         <location line="+10"/>
-        <location line="+1181"/>
+        <location line="+1170"/>
         <location line="+281"/>
         <location line="+298"/>
-        <location line="+1022"/>
-        <location line="+604"/>
+        <location line="+938"/>
+        <location line="+599"/>
         <location line="+13"/>
         <source>Ready</source>
         <translation type="unfinished">Prêt</translation>
     </message>
     <message>
-        <location line="-3477"/>
+        <location line="-3377"/>
         <source>Cancel</source>
         <translation type="unfinished">Annuler</translation>
     </message>
@@ -5550,17 +5655,17 @@ commencer à construire votre pièce.</translation>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3113"/>
+        <location line="+3019"/>
         <source>None</source>
         <translation type="unfinished">Aucun</translation>
     </message>
     <message>
-        <location line="-3107"/>
+        <location line="-3013"/>
         <source>%1 selected</source>
         <translation>%1 sélectionné(s)</translation>
     </message>
     <message>
-        <location line="+415"/>
+        <location line="+404"/>
         <source> (recovered)</source>
         <translation type="unfinished"> (récupéré)</translation>
     </message>
@@ -6126,7 +6231,7 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">&quot;%1&quot; a été modifié par un autre programme ; les modifications faites entre-temps sont conservées, et les enregistrer remplace celles de l&apos;autre programme</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+27"/>
         <source>&quot;%1&quot; was changed by another program, and has been read again</source>
         <translation type="unfinished">&quot;%1&quot; a été modifié par un autre programme et a été relu</translation>
     </message>
@@ -6136,14 +6241,14 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">X : %1  Y : %2</translation>
     </message>
     <message>
-        <location line="+399"/>
+        <location line="+402"/>
         <source>Exact (integrated on its exact faces; its volume and area to within %1):
 </source>
         <translation type="unfinished">Exacte (intégrée sur ses faces exactes ; volume et aire à %1 près) :
 </translation>
     </message>
     <message>
-        <location line="+448"/>
+        <location line="+364"/>
         <source>y:</source>
         <translation type="unfinished">y :</translation>
     </message>
@@ -6153,7 +6258,7 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">z :</translation>
     </message>
     <message>
-        <location line="-823"/>
+        <location line="-742"/>
         <source>An assembly has no sketches: sketch in a part</source>
         <translation type="unfinished">Un assemblage n&apos;a pas d&apos;esquisses : esquissez dans une pièce</translation>
     </message>
@@ -6278,7 +6383,7 @@ commencer à construire votre pièce.</translation>
         <translation type="unfinished">le plan XY</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>There is no part to sketch on a face of</source>
         <translation type="unfinished">Aucune pièce n&apos;offre de face sur laquelle esquisser</translation>
     </message>
@@ -6445,12 +6550,12 @@ Masse : %1 g</translation>
 </translation>
     </message>
     <message>
-        <location line="-3830"/>
+        <location line="-3677"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">Le calcul n&apos;a pas abouti.</translation>
     </message>
     <message>
-        <location line="+3851"/>
+        <location line="+3756"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">Les propriétés de masse sont déjà en cours de mesure</translation>
     </message>
@@ -6545,7 +6650,7 @@ Masse : %1 g</translation>
         <translation type="unfinished">Modifier %1</translation>
     </message>
     <message>
-        <location line="+112"/>
+        <location line="+113"/>
         <source>+X</source>
         <translation type="unfinished">+X</translation>
     </message>
@@ -6606,7 +6711,7 @@ Masse : %1 g</translation>
         <translation type="unfinished">%1 ne peut pas utiliser la valeur donnée pour : %2</translation>
     </message>
     <message>
-        <location line="+87"/>
+        <location line="+81"/>
         <source>Feature rebuild failed at feature %1: %2</source>
         <translation type="unfinished">Échec de la reconstruction à la fonction %1 : %2</translation>
     </message>
@@ -6626,7 +6731,7 @@ Masse : %1 g</translation>
         <translation type="unfinished">Reconstruction annulée : le modèle est tel qu&apos;il était avant la dernière modification.</translation>
     </message>
     <message>
-        <location line="-3493"/>
+        <location line="-3393"/>
         <source>0 selected</source>
         <translation>0 sélectionné</translation>
     </message>
@@ -6684,7 +6789,7 @@ Masse : %1 g</translation>
 <context>
     <name>hz::ui::PartCommands</name>
     <message>
-        <location filename="../src/ui/src/PartCommands.cpp" line="+48"/>
+        <location filename="../src/ui/src/PartCommands.cpp" line="+50"/>
         <source>%1 works on a part; open or create one</source>
         <translation type="unfinished">%1 s&apos;applique à une pièce ; ouvrez-en une ou créez-en une</translation>
     </message>
@@ -6695,20 +6800,20 @@ Masse : %1 g</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+240"/>
+        <location line="+251"/>
         <location line="+13"/>
         <source>y:</source>
         <translation type="unfinished">y :</translation>
     </message>
     <message>
-        <location line="-252"/>
-        <location line="+240"/>
+        <location line="-263"/>
+        <location line="+251"/>
         <location line="+13"/>
         <source>z:</source>
         <translation type="unfinished">z :</translation>
     </message>
     <message>
-        <location line="-251"/>
+        <location line="-262"/>
         <source>Standing along:</source>
         <translation type="unfinished">Orienté selon :</translation>
     </message>
@@ -6740,12 +6845,12 @@ Masse : %1 g</translation>
     <message>
         <location line="+0"/>
         <location line="+7"/>
-        <location line="+454"/>
+        <location line="+458"/>
         <source>Radius:</source>
         <translation type="unfinished">Rayon :</translation>
     </message>
     <message>
-        <location line="-461"/>
+        <location line="-465"/>
         <location line="+17"/>
         <source>Height:</source>
         <translation type="unfinished">Hauteur :</translation>
@@ -6802,17 +6907,17 @@ Masse : %1 g</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+14"/>
+        <location line="+23"/>
         <source>Loft</source>
         <translation type="unfinished">Lissage</translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-22"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">Sections, dans l&apos;ordre :</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+4"/>
         <source>Between sections:</source>
         <translation type="unfinished">Entre les sections :</translation>
     </message>
@@ -6822,17 +6927,17 @@ Masse : %1 g</translation>
         <translation type="unfinished">Lisse</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Straight between sections</source>
         <translation type="unfinished">Droit entre les sections</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>Loft not added: choose two sections or more</source>
         <translation type="unfinished">Lissage non ajouté : choisissez au moins deux sections</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+23"/>
         <source>A sweep takes a profile sketch along a path sketch: make them first</source>
         <translation type="unfinished">Un balayage fait suivre à une esquisse de profil une esquisse de trajectoire : créez-les d&apos;abord</translation>
     </message>
@@ -6914,12 +7019,12 @@ Masse : %1 g</translation>
         <translation type="unfinished">Z</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>As the face or edge clicked</source>
         <translation type="unfinished">Comme la face ou l&apos;arête cliquée</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <location line="+9"/>
         <source>Datum Axis</source>
         <translation type="unfinished">Axe de référence</translation>
@@ -6947,30 +7052,30 @@ Masse : %1 g</translation>
     </message>
     <message>
         <location line="+15"/>
-        <location line="+123"/>
+        <location line="+120"/>
         <source>Draw a closed profile first</source>
         <translation type="unfinished">Dessinez d&apos;abord un profil fermé</translation>
     </message>
     <message>
-        <location line="-102"/>
-        <location line="+49"/>
+        <location line="-99"/>
+        <location line="+46"/>
         <source>Extrude</source>
         <translation type="unfinished">Extrusion</translation>
     </message>
     <message>
-        <location line="-48"/>
-        <location line="+201"/>
+        <location line="-45"/>
+        <location line="+194"/>
         <source>Distance:</source>
         <translation type="unfinished">Distance :</translation>
     </message>
     <message>
-        <location line="-200"/>
-        <location line="+481"/>
+        <location line="-193"/>
+        <location line="+496"/>
         <source>Goes:</source>
         <translation type="unfinished">Étendue :</translation>
     </message>
     <message>
-        <location line="-480"/>
+        <location line="-495"/>
         <source>To the distance</source>
         <translation type="unfinished">Jusqu&apos;à la distance</translation>
     </message>
@@ -6981,23 +7086,23 @@ Masse : %1 g</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+481"/>
+        <location line="+496"/>
         <source>Through all</source>
         <translation type="unfinished">À travers tout</translation>
     </message>
     <message>
-        <location line="-480"/>
+        <location line="-495"/>
         <source>Through all, both ways</source>
         <translation type="unfinished">À travers tout, des deux côtés</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+480"/>
+        <location line="+495"/>
         <source>Up to a face</source>
         <translation type="unfinished">Jusqu&apos;à une face</translation>
     </message>
     <message>
-        <location line="-476"/>
+        <location line="-491"/>
         <source>(no flat face of the part is parallel to the sketch)</source>
         <translation type="unfinished">(aucune face plane de la pièce n&apos;est parallèle à l&apos;esquisse)</translation>
     </message>
@@ -7008,12 +7113,12 @@ Masse : %1 g</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+320"/>
+        <location line="+335"/>
         <source>Direction:</source>
         <translation type="unfinished">Direction :</translation>
     </message>
     <message>
-        <location line="-319"/>
+        <location line="-334"/>
         <source>Out of the sketch</source>
         <translation type="unfinished">Sortant de l&apos;esquisse</translation>
     </message>
@@ -7028,7 +7133,7 @@ Masse : %1 g</translation>
         <translation type="unfinished">Extrusion non ajoutée : aucune face plane de la pièce n&apos;est parallèle à l&apos;esquisse</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+17"/>
         <source>Extrude failed: %1</source>
         <translation type="unfinished">Échec de l&apos;extrusion : %1</translation>
     </message>
@@ -7085,18 +7190,18 @@ Masse : %1 g</translation>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+30"/>
+        <location line="+28"/>
         <source>Revolve</source>
         <translation type="unfinished">Révolution</translation>
     </message>
     <message>
-        <location line="-29"/>
-        <location line="+147"/>
+        <location line="-27"/>
+        <location line="+165"/>
         <source>Angle:</source>
         <translation type="unfinished">Angle :</translation>
     </message>
     <message>
-        <location line="-143"/>
+        <location line="-161"/>
         <source>Axis:</source>
         <translation type="unfinished">Axe :</translation>
     </message>
@@ -7111,7 +7216,7 @@ Masse : %1 g</translation>
         <translation type="unfinished">L&apos;axe horizontal de l&apos;esquisse (X)</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+16"/>
         <source>Revolve failed: %1</source>
         <translation type="unfinished">Échec de la révolution : %1</translation>
     </message>
@@ -7131,7 +7236,7 @@ Masse : %1 g</translation>
         <translation type="unfinished">Intersection</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+7"/>
         <source>%1 combines the part&apos;s bodies, and it has fewer than two (make one with Result: New body)</source>
         <translation type="unfinished">%1 combine les corps de la pièce, qui en a moins de deux (créez-en un avec Résultat : Nouveau corps)</translation>
     </message>
@@ -7156,12 +7261,17 @@ Masse : %1 g</translation>
         <translation type="unfinished">Arêtes :</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+5"/>
+        <source>The radius changes along the edges</source>
+        <translation type="unfinished">Le rayon change le long des arêtes</translation>
+    </message>
+    <message>
+        <location line="+24"/>
         <source>%1 not added: no edges were chosen</source>
         <translation type="unfinished">Fonction %1 non ajoutée : aucune arête choisie</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+15"/>
         <source>Shell</source>
         <translation type="unfinished">Coque</translation>
     </message>
@@ -7820,7 +7930,7 @@ afficher et modifier ses propriétés.</translation>
         <translation type="unfinished">%1 entités</translation>
     </message>
     <message>
-        <location line="+261"/>
+        <location line="+262"/>
         <source>Entity Color</source>
         <translation type="unfinished">Couleur de l&apos;entité</translation>
     </message>
@@ -7915,7 +8025,7 @@ afficher et modifier ses propriétés.</translation>
 <context>
     <name>hz::ui::ViewportWidget</name>
     <message>
-        <location filename="../src/ui/src/ViewportWidget.cpp" line="+48"/>
+        <location filename="../src/ui/src/ViewportWidget.cpp" line="+46"/>
         <source>Viewport</source>
         <translation type="unfinished">Fenêtre graphique</translation>
     </message>
@@ -7925,7 +8035,7 @@ afficher et modifier ses propriétés.</translation>
         <translation type="unfinished">Le dessin ou le modèle, tel qu&apos;il est affiché. Travaillez-y à partir des menus, du ruban et des raccourcis clavier.</translation>
     </message>
     <message>
-        <location line="+591"/>
+        <location line="+467"/>
         <source>The graphics driver provides OpenGL %1.%2; Horizon CAD needs 3.3.</source>
         <translation type="unfinished">Le pilote graphique fournit OpenGL %1.%2 ; Horizon CAD nécessite la version 3.3.</translation>
     </message>

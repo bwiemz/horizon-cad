@@ -4,7 +4,7 @@
 <context>
     <name>QObject</name>
     <message>
-        <location filename="../src/ui/src/ConstraintTool.cpp" line="+326"/>
+        <location filename="../src/ui/src/ConstraintTool.cpp" line="+335"/>
         <source>Distance Constraint</source>
         <translation type="unfinished">距離拘束</translation>
     </message>
@@ -134,14 +134,13 @@
         <translation type="unfinished">変数を設定しました</translation>
     </message>
     <message numerus="yes">
-        <location line="-54"/>
         <source>list of %n</source>
         <translation type="unfinished">
             <numerusform>%n 個の項目</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+52"/>
+        <location line="-2"/>
         <source>Shapes drawn: %n</source>
         <translation type="unfinished">
             <numerusform>図形を %n 個描画しました</numerusform>
@@ -783,7 +782,7 @@ Details are in the log:
 <context>
     <name>hz::ui::AssemblyWorkbench</name>
     <message>
-        <location filename="../src/ui/src/AssemblyWorkbench.cpp" line="+94"/>
+        <location filename="../src/ui/src/AssemblyWorkbench.cpp" line="+95"/>
         <source>plane facing %1</source>
         <translation type="unfinished">%1 向きの平面</translation>
     </message>
@@ -925,7 +924,7 @@ Details are in the log:
         <translation type="unfinished">%1 は固定合致で保持されているため、ドラッグできません</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+47"/>
         <source>%1 is not dragged: %2</source>
         <translation type="unfinished">%1 はドラッグできません: %2</translation>
     </message>
@@ -1033,7 +1032,7 @@ Details are in the log:
         <translation type="unfinished">先に 2 つ以上のコンポーネントを挿入してください</translation>
     </message>
     <message>
-        <location line="+67"/>
+        <location line="+52"/>
         <location line="+142"/>
         <source>Add Mate</source>
         <translation type="unfinished">合致の追加</translation>
@@ -1133,13 +1132,13 @@ Details are in the log:
         <translation type="unfinished">%1: %2 (#%3)</translation>
     </message>
     <message>
-        <location line="-509"/>
-        <location line="+512"/>
+        <location line="-494"/>
+        <location line="+497"/>
         <source>%1: %2 and %3 (#%4)</source>
         <translation type="unfinished">%1: %2 と %3 (#%4)</translation>
     </message>
     <message>
-        <location line="-571"/>
+        <location line="-556"/>
         <source>overlap not measured: %1</source>
         <translation type="unfinished">重なりは計測されていません: %1</translation>
     </message>
@@ -1286,7 +1285,7 @@ Details are in the log:
         <translation type="unfinished">モーションの位置を保持</translation>
     </message>
     <message>
-        <location line="+309"/>
+        <location line="+294"/>
         <source>Mate:</source>
         <translation type="unfinished">合致:</translation>
     </message>
@@ -2038,14 +2037,14 @@ Details are in the log:
         <translation type="unfinished">%1 は図面シートに対して使用します: 図面シートを開くか、部品から作成してください</translation>
     </message>
     <message numerus="yes">
-        <location line="+287"/>
+        <location line="+280"/>
         <source>%n component(s) could not be drawn: their parts could not be read</source>
         <translation type="unfinished">
             <numerusform>%n 個のコンポーネントを描画できませんでした: 部品を読み込めませんでした</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+27"/>
         <source>New Drawing from Part or Assembly</source>
         <translation type="unfinished">部品またはアセンブリから新規図面</translation>
     </message>
@@ -2091,8 +2090,8 @@ Details are in the log:
         <translation type="unfinished">%1: 図面を再作成できませんでした: %2</translation>
     </message>
     <message>
-        <location line="+226"/>
-        <location line="+470"/>
+        <location line="+232"/>
+        <location line="+463"/>
         <source>Title Block</source>
         <translation type="unfinished">表題欄</translation>
     </message>
@@ -2157,36 +2156,37 @@ Details are in the log:
         <translation type="unfinished">縦</translation>
     </message>
     <message>
-        <location line="-485"/>
+        <location line="-478"/>
         <location line="+18"/>
-        <location line="+125"/>
-        <location line="+128"/>
+        <location line="+117"/>
+        <location line="+129"/>
         <location line="+120"/>
-        <location line="+350"/>
-        <location line="+176"/>
-        <location line="+514"/>
+        <location line="+347"/>
+        <location line="+5"/>
+        <location line="+175"/>
+        <location line="+511"/>
         <source>%1: %2</source>
         <translation type="unfinished">%1: %2</translation>
     </message>
     <message>
-        <location line="-922"/>
+        <location line="-920"/>
         <source>Not every view has room on this paper: those without are beside it</source>
         <translation type="unfinished">この用紙にはすべてのビューが収まりません: 収まらないビューは用紙の横に配置されます</translation>
     </message>
     <message>
-        <location line="-497"/>
-        <location line="+503"/>
+        <location line="-490"/>
+        <location line="+496"/>
         <source>Drawing Scale</source>
         <translation type="unfinished">図面の尺度</translation>
     </message>
     <message>
-        <location line="-1104"/>
+        <location line="-1095"/>
         <source>Not drawn: %1</source>
         <translation type="unfinished">未表示: %1</translation>
     </message>
     <message>
-        <location line="+715"/>
-        <location line="+170"/>
+        <location line="+713"/>
+        <location line="+163"/>
         <location line="+52"/>
         <location line="+54"/>
         <source>%1: that view holds %2 of them, as many as a view keeps</source>
@@ -2199,12 +2199,12 @@ Details are in the log:
     </message>
     <message>
         <location line="+11"/>
-        <location line="+1121"/>
+        <location line="+1119"/>
         <source>Add Geometric Tolerance</source>
         <translation type="unfinished">幾何公差の追加</translation>
     </message>
     <message>
-        <location line="-1099"/>
+        <location line="-1097"/>
         <source>%1: the sheet has no datum %2; Add Datum Feature puts one on an edge first</source>
         <translation type="unfinished">%1: シートにデータム %2 がありません。先にデータム形体の追加でエッジに設定してください</translation>
     </message>
@@ -2220,18 +2220,18 @@ Details are in the log:
     </message>
     <message>
         <location line="+12"/>
-        <location line="+1132"/>
+        <location line="+1130"/>
         <source>Add Datum Feature</source>
         <translation type="unfinished">データム形体の追加</translation>
     </message>
     <message>
-        <location line="-1112"/>
-        <location line="+1124"/>
+        <location line="-1110"/>
+        <location line="+1122"/>
         <source>%1: &quot;%2&quot; is not a datum letter: one or two capitals, not I, O or Q</source>
         <translation type="unfinished">%1: 「%2」はデータム文字ではありません。大文字 1～2 文字で、I、O、Q は使えません</translation>
     </message>
     <message>
-        <location line="-1117"/>
+        <location line="-1115"/>
         <source>%1: the sheet has datum %2 already</source>
         <translation type="unfinished">%1: シートにはすでにデータム %2 があります</translation>
     </message>
@@ -2242,12 +2242,12 @@ Details are in the log:
     </message>
     <message>
         <location line="+13"/>
-        <location line="+991"/>
+        <location line="+989"/>
         <source>Hole Callout</source>
         <translation type="unfinished">穴の注記</translation>
     </message>
     <message>
-        <location line="-969"/>
+        <location line="-967"/>
         <source>%1: that edge is not a hole&apos;s (a Hole feature&apos;s)</source>
         <translation type="unfinished">%1: そのエッジは穴 (穴フィーチャー) のものではありません</translation>
     </message>
@@ -2263,17 +2263,17 @@ Details are in the log:
     </message>
     <message>
         <location line="+7"/>
-        <location line="+587"/>
+        <location line="+588"/>
         <source>Scale:</source>
         <translation type="unfinished">尺度:</translation>
     </message>
     <message>
-        <location line="-574"/>
+        <location line="-575"/>
         <source>At this scale not every view has room on the sheet: those without are beside it</source>
         <translation type="unfinished">この尺度ではシートにすべてのビューが収まりません: 収まらないビューはシートの横に配置されます</translation>
     </message>
     <message>
-        <location line="+131"/>
+        <location line="+128"/>
         <source>%1: a sheet holds at most %2 views</source>
         <translation type="unfinished">%1: 1 枚のシートに置けるビューは最大 %2 個です</translation>
     </message>
@@ -2289,7 +2289,7 @@ Details are in the log:
     </message>
     <message>
         <location line="+27"/>
-        <location line="+294"/>
+        <location line="+298"/>
         <source>Add Section View</source>
         <translation type="unfinished">断面図の追加</translation>
     </message>
@@ -2396,8 +2396,8 @@ Details are in the log:
         <translation type="unfinished">%1: 円内にビューの要素がありません</translation>
     </message>
     <message>
-        <location line="-808"/>
-        <location line="+1183"/>
+        <location line="-802"/>
+        <location line="+1177"/>
         <source>Move View</source>
         <translation type="unfinished">ビューの移動</translation>
     </message>
@@ -2422,30 +2422,30 @@ Details are in the log:
         <translation type="unfinished">ビューがある図面上ではありません</translation>
     </message>
     <message>
-        <location line="-1191"/>
-        <location line="+1234"/>
+        <location line="-1185"/>
+        <location line="+1228"/>
         <source>Remove View</source>
         <translation type="unfinished">ビューの削除</translation>
     </message>
     <message>
-        <location line="-1218"/>
-        <location line="+1223"/>
+        <location line="-1212"/>
+        <location line="+1217"/>
         <source>%1: a sheet keeps at least one view</source>
         <translation type="unfinished">%1: シートには少なくとも 1 つのビューが必要です</translation>
     </message>
     <message>
         <location line="+8"/>
-        <location line="+234"/>
+        <location line="+231"/>
         <source>View:</source>
         <translation type="unfinished">ビュー:</translation>
     </message>
     <message>
-        <location line="-1446"/>
+        <location line="-1437"/>
         <source>%1: the views taken from it went with it (%2)</source>
         <translation type="unfinished">%1: このビューから作成されたビューも削除されました (%2)</translation>
     </message>
     <message>
-        <location line="+1255"/>
+        <location line="+1246"/>
         <source>Click an edge of a view (Esc when done)</source>
         <translation type="unfinished">ビューのエッジをクリックしてください (完了したら Esc)</translation>
     </message>
@@ -2455,59 +2455,59 @@ Details are in the log:
         <translation type="unfinished">寸法を記入中の図面上ではありません</translation>
     </message>
     <message>
-        <location line="-183"/>
-        <location line="+188"/>
+        <location line="-180"/>
+        <location line="+185"/>
         <source>No edge there</source>
         <translation type="unfinished">そこにはエッジがありません</translation>
     </message>
     <message>
-        <location line="-1235"/>
-        <location line="+1250"/>
+        <location line="-1226"/>
+        <location line="+1241"/>
         <source>Add Dimension</source>
         <translation type="unfinished">寸法の追加</translation>
     </message>
     <message>
-        <location line="-1163"/>
-        <location line="+1289"/>
+        <location line="-1166"/>
+        <location line="+1292"/>
         <location line="+19"/>
         <source>Remove Dimension</source>
         <translation type="unfinished">寸法の削除</translation>
     </message>
     <message>
-        <location line="-1366"/>
+        <location line="-1351"/>
         <source>%1: that edge is dimensioned already; Remove Dimension removes it</source>
         <translation type="unfinished">%1: そのエッジには既に寸法があります。「寸法の削除」で削除できます</translation>
     </message>
     <message>
-        <location line="+42"/>
+        <location line="+16"/>
         <source>%1: that edge is curved, but not a circle or arc; its size is not stated</source>
         <translation type="unfinished">%1: そのエッジは円や円弧ではない曲線のため、寸法を記入できません</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+13"/>
         <source>%1: that edge has no length to state</source>
         <translation type="unfinished">%1: そのエッジには記入する長さがありません</translation>
     </message>
     <message>
         <location line="+17"/>
-        <location line="+28"/>
-        <location line="+1274"/>
+        <location line="+33"/>
+        <location line="+1272"/>
         <source>%1: that edge has no dimension</source>
         <translation type="unfinished">%1: そのエッジには寸法がありません</translation>
     </message>
     <message>
-        <location line="-1400"/>
-        <location line="+1408"/>
+        <location line="-1391"/>
+        <location line="+1399"/>
         <source>View Properties</source>
         <translation type="unfinished">ビューのプロパティ</translation>
     </message>
     <message>
-        <location line="-808"/>
+        <location line="-809"/>
         <source>%1: another view is labelled %2 already; %3 is free</source>
         <translation type="unfinished">%1: 別のビューがすでにラベル %2 を使用しています。%3 は使用できます</translation>
     </message>
     <message>
-        <location line="+169"/>
+        <location line="+173"/>
         <location line="+264"/>
         <location line="+53"/>
         <source>Add Auxiliary View</source>
@@ -2559,7 +2559,7 @@ Details are in the log:
         <translation type="unfinished">%1: フォームを開いている間にビューが変わりました。ビューをもう一度追加してください</translation>
     </message>
     <message>
-        <location line="+174"/>
+        <location line="+171"/>
         <source>Position</source>
         <translation type="unfinished">位置度</translation>
     </message>
@@ -2719,8 +2719,8 @@ Details are in the log:
         <translation type="unfinished">部品から更新</translation>
     </message>
     <message>
-        <location line="-1095"/>
-        <location line="+1104"/>
+        <location line="-1093"/>
+        <location line="+1102"/>
         <source>The drawing could not be drawn again: %1</source>
         <translation type="unfinished">図面を再作成できませんでした: %1</translation>
     </message>
@@ -2793,14 +2793,13 @@ Details are in the log:
         <translation type="unfinished">読み込みはキャンセルされました</translation>
     </message>
     <message numerus="yes">
-        <location line="+3"/>
         <source>LibreDWG had not read it after %n second(s), and was stopped</source>
         <translation type="unfinished">
             <numerusform>LibreDWG は %n 秒たっても読み込みを終えなかったため、停止しました</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
         <source>LibreDWG stopped while reading it: the file may be damaged, or hold something LibreDWG cannot read yet</source>
         <translation type="unfinished">LibreDWG が読み込み中に停止しました。ファイルが破損しているか、LibreDWG がまだ読み込めない内容が含まれている可能性があります</translation>
     </message>
@@ -2816,9 +2815,93 @@ Details are in the log:
     </message>
 </context>
 <context>
+    <name>hz::ui::EdgeRadiiTable</name>
+    <message>
+        <location filename="../src/ui/src/EdgeRadiiTable.cpp" line="+52"/>
+        <source>Between two places the radius changes evenly. A place on the way is the part of the edge&apos;s length before it: 0 is its start, 1 its end.</source>
+        <translation type="unfinished">2 つの位置の間で半径は一定の割合で変化します。途中の位置は、エッジの長さのうちその手前にある割合です: 0 が始点、1 が終点です。</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Radii along the edges</source>
+        <translation type="unfinished">エッジに沿った半径</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Where</source>
+        <translation type="unfinished">場所</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Place</source>
+        <translation type="unfinished">位置</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+152"/>
+        <source>Radius</source>
+        <translation type="unfinished">半径</translation>
+    </message>
+    <message>
+        <location line="-54"/>
+        <source>on the way</source>
+        <translation type="unfinished">途中</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Radius on the way</source>
+        <translation type="unfinished">途中の半径</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Place on the way, from 0 to 1</source>
+        <translation type="unfinished">途中の位置 (0 ～ 1)</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Remove this place</source>
+        <translation type="unfinished">この位置を削除</translation>
+    </message>
+    <message>
+        <location line="+33"/>
+        <source>all along: it is in pieces</source>
+        <translation type="unfinished">全体: 複数のセグメントからなります</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>start and end, %1</source>
+        <translation type="unfinished">始点と終点、%1</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>start, %1</source>
+        <translation type="unfinished">始点、%1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Radius at the start, %1</source>
+        <translation type="unfinished">始点の半径、%1</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Add a place on the way</source>
+        <translation type="unfinished">途中の位置を追加</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>end, %1</source>
+        <translation type="unfinished">終点、%1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Radius at the end, %1</source>
+        <translation type="unfinished">終点の半径、%1</translation>
+    </message>
+</context>
+<context>
     <name>hz::ui::ExchangeCommands</name>
     <message>
-        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+130"/>
+        <location filename="../src/ui/src/ExchangeCommands.cpp" line="+133"/>
         <source>Length Unit Not Given</source>
         <translation type="unfinished">長さの単位が指定されていません</translation>
     </message>
@@ -2873,12 +2956,12 @@ Details are in the log:
         <location line="-142"/>
         <location line="+15"/>
         <location line="+136"/>
-        <location line="+153"/>
+        <location line="+151"/>
         <source>Ready</source>
         <translation type="unfinished">準備完了</translation>
     </message>
     <message>
-        <location line="-303"/>
+        <location line="-301"/>
         <location line="+152"/>
         <source>Import cancelled</source>
         <translation type="unfinished">インポートをキャンセルしました</translation>
@@ -2967,20 +3050,20 @@ Details are in the log:
         </translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+8"/>
         <source>%1 export writes a part&apos;s body; this document has none</source>
         <translation type="unfinished">%1 エクスポートは部品のボディを書き出します。このドキュメントにはボディがありません</translation>
     </message>
     <message>
         <location line="+8"/>
         <location line="+5"/>
-        <location line="+332"/>
+        <location line="+325"/>
         <location line="+44"/>
         <source>Export %1</source>
         <translation type="unfinished">%1 のエクスポート</translation>
     </message>
     <message>
-        <location line="-375"/>
+        <location line="-368"/>
         <source>Horizon CAD does not write DWG files: give the file a name ending in %1.</source>
         <translation type="unfinished">Horizon CAD は DWG ファイルを書き出しません。%1 で終わる名前を付けてください。</translation>
     </message>
@@ -3001,7 +3084,7 @@ Details are in the log:
         <location line="-22"/>
         <location line="+63"/>
         <location line="+18"/>
-        <location line="+65"/>
+        <location line="+58"/>
         <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
@@ -3011,9 +3094,9 @@ Details are in the log:
         <translation type="unfinished">エクスポートできませんでした</translation>
     </message>
     <message>
-        <location line="-371"/>
+        <location line="-364"/>
         <location line="+81"/>
-        <location line="+64"/>
+        <location line="+57"/>
         <location line="+20"/>
         <location line="+24"/>
         <location line="+17"/>
@@ -3022,7 +3105,7 @@ Details are in the log:
         <translation type="unfinished">%1 をエクスポートしました。</translation>
     </message>
     <message>
-        <location line="-365"/>
+        <location line="-358"/>
         <location line="+61"/>
         <source>STEP export writes an assembly&apos;s components; none of this one&apos;s parts can be read</source>
         <translation type="unfinished">STEP エクスポートはアセンブリのコンポーネントを書き出しますが、このアセンブリの部品を 1 つも読み込めません</translation>
@@ -3054,41 +3137,41 @@ Details are in the log:
     </message>
     <message>
         <location line="+3"/>
-        <location line="+155"/>
+        <location line="+148"/>
         <source>Left out: %1</source>
         <translation type="unfinished">除外: %1</translation>
     </message>
     <message>
-        <location line="-152"/>
+        <location line="-145"/>
         <source>Left out of a part: %1</source>
         <translation type="unfinished">部品から除外: %1</translation>
     </message>
     <message numerus="yes">
-        <location line="+8"/>
+        <location line="+13"/>
         <source>%n face(s) or edge(s) were not written as they are.</source>
         <translation type="unfinished">
             <numerusform>%n 個の面またはエッジは、そのままの形では書き出されませんでした。</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="-5"/>
         <source>Some parts were written without what their reading or their build left out.</source>
         <translation type="unfinished">一部の部品は、読み込みまたは再構築で除外された内容を含めずに書き出されました。</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+10"/>
         <source>Export STEP</source>
         <translation type="unfinished">STEP のエクスポート</translation>
     </message>
     <message numerus="yes">
-        <location line="-9"/>
+        <location line="-12"/>
         <source>%n component(s) were not written.</source>
         <translation type="unfinished">
             <numerusform>%n 個のコンポーネントは書き出されませんでした。</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+18"/>
         <location line="+3"/>
         <source>STL</source>
         <translation type="unfinished">STL</translation>
@@ -3271,7 +3354,7 @@ Details are in the log:
 <context>
     <name>hz::ui::FeatureForm</name>
     <message>
-        <location filename="../src/ui/src/FeatureForm.cpp" line="+104"/>
+        <location filename="../src/ui/src/FeatureForm.cpp" line="+105"/>
         <source>Join the part</source>
         <translation type="unfinished">部品に結合</translation>
     </message>
@@ -3393,17 +3476,17 @@ begin building your part.</source>
         <translation type="unfinished">ロールバック済み</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+73"/>
         <source>OK, edges added: %1</source>
         <translation type="unfinished">OK、追加のエッジ: %1</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+2"/>
         <source>It also takes the edges that run smoothly on from those chosen: %1</source>
         <translation type="unfinished">選択したエッジから滑らかに続くエッジも対象になります: %1</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="-71"/>
         <source>OK</source>
         <translation type="unfinished">OK</translation>
     </message>
@@ -3438,7 +3521,7 @@ begin building your part.</source>
         <translation type="unfinished">失敗</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+49"/>
         <source>(Its own variables)</source>
         <translation type="unfinished">(部品自体の変数)</translation>
     </message>
@@ -3656,7 +3739,7 @@ begin building your part.</source>
 <context>
     <name>hz::ui::MainWindow</name>
     <message>
-        <location filename="../src/ui/src/MainWindow.cpp" line="+487"/>
+        <location filename="../src/ui/src/MainWindow.cpp" line="+481"/>
         <source>&amp;File</source>
         <translation>ファイル(&amp;F)</translation>
     </message>
@@ -3676,58 +3759,58 @@ begin building your part.</source>
         <translation>新規図面(&amp;N)</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+53"/>
         <source>a circle of radius %1 around %2</source>
         <translation type="unfinished">半径 %1 の円 (中心 %2)</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+4"/>
         <source>an arc of radius %1, %2 – %3</source>
         <translation type="unfinished">半径 %1 の円弧、%2 – %3</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+5"/>
         <source>%1 edges of two faces, from %2</source>
         <translation type="unfinished">2 つの面の間のエッジ %1 本 (%2 から)</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+5"/>
         <source>a curve, %1 – %2</source>
         <translation type="unfinished">曲線、%1 – %2</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+14"/>
         <source>a cylinder of radius %1, at %2</source>
         <translation type="unfinished">半径 %1 の円筒面 (%2)</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+4"/>
         <source>a sphere of radius %1, at %2</source>
         <translation type="unfinished">半径 %1 の球面 (%2)</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+3"/>
         <source>a cone, at %1</source>
         <translation type="unfinished">円錐面 (%1)</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+1"/>
+        <location line="+11"/>
         <source>a curved face, at %1</source>
         <translation type="unfinished">曲面 (%1)</translation>
     </message>
     <message>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+44"/>
+        <location line="-56"/>
         <source>a curve of %1 pieces, from %2</source>
         <translation type="unfinished">%1 個のセグメントからなる曲線 (%2 から)</translation>
     </message>
     <message>
-        <location line="+48"/>
-        <location line="+91"/>
+        <location line="+31"/>
+        <location line="+150"/>
         <source>facing %1 at %2</source>
         <translation type="unfinished">%1 向き、位置 %2</translation>
     </message>
     <message>
-        <location line="-85"/>
+        <location line="-129"/>
         <source>a curved face of %1 facets, around %2</source>
         <translation type="unfinished">%1 個のファセットからなる曲面 (中心 %2)</translation>
     </message>
@@ -3739,7 +3822,7 @@ begin building your part.</source>
     <message>
         <location line="+930"/>
         <location line="+17"/>
-        <location filename="../src/ui/src/ModelPicks.cpp" line="+25"/>
+        <location filename="../src/ui/src/ModelPicks.cpp" line="+44"/>
         <source>Distance</source>
         <translation type="unfinished">距離</translation>
     </message>
@@ -3959,6 +4042,26 @@ begin building your part.</source>
         <location line="+1"/>
         <source>Into the face</source>
         <translation type="unfinished">穴あけ面</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Radius where edge %1 starts</source>
+        <translation type="unfinished">エッジ %1 の始点の半径</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Radius where edge %1 ends</source>
+        <translation type="unfinished">エッジ %1 の終点の半径</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Place %2 on edge %1, from 0 to 1</source>
+        <translation type="unfinished">エッジ %1 の位置 %2 (0 ～ 1)</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Radius at place %2 on edge %1</source>
+        <translation type="unfinished">エッジ %1 の位置 %2 の半径</translation>
     </message>
     <message>
         <location filename="../src/ui/src/MainWindow.cpp" line="-855"/>
@@ -5024,7 +5127,6 @@ begin building your part.</source>
     <message>
         <location line="+3"/>
         <location line="+9"/>
-        <location line="+0"/>
         <location line="+13"/>
         <location line="+66"/>
         <source>Modify</source>
@@ -5145,7 +5247,7 @@ begin building your part.</source>
         <translation type="unfinished">展開図</translation>
     </message>
     <message>
-        <location line="+501"/>
+        <location line="+482"/>
         <source>Not all of it is drawn</source>
         <translation type="unfinished">一部が描画されていません</translation>
     </message>
@@ -5155,7 +5257,7 @@ begin building your part.</source>
         <translation type="unfinished">平らな面でインポート</translation>
     </message>
     <message>
-        <location line="+581"/>
+        <location line="+591"/>
         <source>All Supported Files (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD Drawings (*.hcad);;Horizon Parts (*.hzpart);;Horizon Assemblies (*.hzasm);;Horizon Drawing Sheets (*.hzdwg);;DXF Files (*.dxf);;DWG Files (*.dwg);;All Files (*)</source>
         <translation type="unfinished">サポートされているすべてのファイル (*.hcad *.hzpart *.hzasm *.hzdwg *.dxf *.dwg);;Horizon CAD 図面 (*.hcad);;Horizon 部品 (*.hzpart);;Horizon アセンブリ (*.hzasm);;Horizon 図面シート (*.hzdwg);;DXF ファイル (*.dxf);;DWG ファイル (*.dwg);;すべてのファイル (*)</translation>
     </message>
@@ -5207,28 +5309,29 @@ begin building your part.</source>
         <translation type="unfinished">コンポーネントの部品が除外したものは部品側のものです。アセンブリを保存してもそのファイルの内容はすべて保持され、部品を開くとその旨が表示されます。</translation>
     </message>
     <message>
-        <location line="+291"/>
+        <location line="+289"/>
         <source>Nothing selected to zoom to: Fit All (F) shows everything</source>
         <translation type="unfinished">ズームする対象が選択されていません。全体表示 (F) ですべてを表示します</translation>
     </message>
     <message>
-        <location line="+603"/>
+        <location line="+604"/>
         <source>The part&apos;s mass properties could not be worked out: %1</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">部品の質量特性を計算できませんでした: %1</translation>
     </message>
     <message>
-        <location line="+68"/>
-        <location line="+21"/>
+        <location line="+69"/>
+        <location line="+22"/>
         <source>Exact (integrated on its exact faces):
 </source>
         <translation type="unfinished">厳密 (厳密な面上で積分):
 </translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-14"/>
         <source>Exact to %1 %2, as its file gives its edges (integrated on its faces as they were imported; its volume and area to within %3):
 </source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">ファイルが示すエッジのとおり %1 %2 まで厳密 (インポートされた面上で積分。体積と面積の誤差は %3 以内):
+</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -5238,13 +5341,14 @@ begin building your part.</source>
 </translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Exact (integrated on its faces as they were imported; its volume and area to within %1):
 </source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">厳密 (インポートされた面上で積分。体積と面積の誤差は %1 以内):
+</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="-22"/>
         <source>An imported body in the part could not be read exactly: it is measured as it is here, in flat faces.
 
 </source>
@@ -5253,26 +5357,27 @@ begin building your part.</source>
 </translation>
     </message>
     <message>
-        <location line="-15"/>
-        <location line="+21"/>
+        <location line="+6"/>
+        <location line="+22"/>
         <source>Exact (integrated on its faces as they were imported):
 </source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">厳密 (インポートされた面上で積分):
+</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>exact</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">厳密</translation>
     </message>
     <message>
-        <location line="-2929"/>
+        <location line="-2828"/>
         <source>Radial</source>
         <translation type="unfinished">半径</translation>
     </message>
     <message>
         <location line="-898"/>
         <source>It could not be worked out: %1.</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">計算できませんでした: %1。</translation>
     </message>
     <message>
         <location line="+899"/>
@@ -5496,17 +5601,17 @@ begin building your part.</source>
         <location line="+97"/>
         <location line="+3"/>
         <location line="+10"/>
-        <location line="+1181"/>
+        <location line="+1170"/>
         <location line="+281"/>
         <location line="+298"/>
-        <location line="+1022"/>
-        <location line="+604"/>
+        <location line="+938"/>
+        <location line="+599"/>
         <location line="+13"/>
         <source>Ready</source>
         <translation type="unfinished">準備完了</translation>
     </message>
     <message>
-        <location line="-3477"/>
+        <location line="-3377"/>
         <source>Cancel</source>
         <translation type="unfinished">キャンセル</translation>
     </message>
@@ -5527,17 +5632,17 @@ begin building your part.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+3113"/>
+        <location line="+3019"/>
         <source>None</source>
         <translation type="unfinished">なし</translation>
     </message>
     <message>
-        <location line="-3107"/>
+        <location line="-3013"/>
         <source>%1 selected</source>
         <translation>%1 個選択</translation>
     </message>
     <message>
-        <location line="+415"/>
+        <location line="+404"/>
         <source> (recovered)</source>
         <translation type="unfinished"> (復元)</translation>
     </message>
@@ -6101,7 +6206,7 @@ begin building your part.</source>
         <translation type="unfinished">&quot;%1&quot; がほかのプログラムによって変更されました。その間に行った変更は保持され、保存するとほかのプログラムによる変更は置き換えられます</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+27"/>
         <source>&quot;%1&quot; was changed by another program, and has been read again</source>
         <translation type="unfinished">&quot;%1&quot; がほかのプログラムによって変更されたため、再読み込みしました</translation>
     </message>
@@ -6111,14 +6216,14 @@ begin building your part.</source>
         <translation type="unfinished">X: %1  Y: %2</translation>
     </message>
     <message>
-        <location line="+399"/>
+        <location line="+402"/>
         <source>Exact (integrated on its exact faces; its volume and area to within %1):
 </source>
         <translation type="unfinished">厳密 (厳密な面上で積分。体積と面積の誤差は %1 以内):
 </translation>
     </message>
     <message>
-        <location line="+448"/>
+        <location line="+364"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
@@ -6128,7 +6233,7 @@ begin building your part.</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-823"/>
+        <location line="-742"/>
         <source>An assembly has no sketches: sketch in a part</source>
         <translation type="unfinished">アセンブリにはスケッチがありません。部品でスケッチしてください</translation>
     </message>
@@ -6250,7 +6355,7 @@ begin building your part.</source>
         <translation type="unfinished">XY 平面</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>There is no part to sketch on a face of</source>
         <translation type="unfinished">スケッチする面を持つ部品がありません</translation>
     </message>
@@ -6417,12 +6522,12 @@ Mass: %1 g</source>
 </translation>
     </message>
     <message>
-        <location line="-3830"/>
+        <location line="-3677"/>
         <source>It could not be worked out.</source>
         <translation type="unfinished">計算できませんでした。</translation>
     </message>
     <message>
-        <location line="+3851"/>
+        <location line="+3756"/>
         <source>Mass properties are already being measured</source>
         <translation type="unfinished">質量特性は既に計測中です</translation>
     </message>
@@ -6517,7 +6622,7 @@ Mass: %1 g</source>
         <translation type="unfinished">%1 の編集</translation>
     </message>
     <message>
-        <location line="+112"/>
+        <location line="+113"/>
         <source>+X</source>
         <translation type="unfinished">+X</translation>
     </message>
@@ -6578,7 +6683,7 @@ Mass: %1 g</source>
         <translation type="unfinished">%1 は次の項目に指定された値を使用できません: %2</translation>
     </message>
     <message>
-        <location line="+87"/>
+        <location line="+81"/>
         <source>Feature rebuild failed at feature %1: %2</source>
         <translation type="unfinished">フィーチャー %1 で再構築に失敗しました: %2</translation>
     </message>
@@ -6598,7 +6703,7 @@ Mass: %1 g</source>
         <translation type="unfinished">再構築をキャンセルしました: モデルは直前の変更前の状態です。</translation>
     </message>
     <message>
-        <location line="-3493"/>
+        <location line="-3393"/>
         <source>0 selected</source>
         <translation>0 個選択</translation>
     </message>
@@ -6656,7 +6761,7 @@ Mass: %1 g</source>
 <context>
     <name>hz::ui::PartCommands</name>
     <message>
-        <location filename="../src/ui/src/PartCommands.cpp" line="+48"/>
+        <location filename="../src/ui/src/PartCommands.cpp" line="+50"/>
         <source>%1 works on a part; open or create one</source>
         <translation type="unfinished">%1 は部品に対して使用します。部品を開くか作成してください</translation>
     </message>
@@ -6667,20 +6772,20 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+240"/>
+        <location line="+251"/>
         <location line="+13"/>
         <source>y:</source>
         <translation type="unfinished">y:</translation>
     </message>
     <message>
-        <location line="-252"/>
-        <location line="+240"/>
+        <location line="-263"/>
+        <location line="+251"/>
         <location line="+13"/>
         <source>z:</source>
         <translation type="unfinished">z:</translation>
     </message>
     <message>
-        <location line="-251"/>
+        <location line="-262"/>
         <source>Standing along:</source>
         <translation type="unfinished">軸方向:</translation>
     </message>
@@ -6712,12 +6817,12 @@ Mass: %1 g</source>
     <message>
         <location line="+0"/>
         <location line="+7"/>
-        <location line="+454"/>
+        <location line="+458"/>
         <source>Radius:</source>
         <translation type="unfinished">半径:</translation>
     </message>
     <message>
-        <location line="-461"/>
+        <location line="-465"/>
         <location line="+17"/>
         <source>Height:</source>
         <translation type="unfinished">高さ:</translation>
@@ -6774,17 +6879,17 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+14"/>
+        <location line="+23"/>
         <source>Loft</source>
         <translation type="unfinished">ロフト</translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-22"/>
         <source>Sections, in order:</source>
         <translation type="unfinished">断面 (順番どおり):</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+4"/>
         <source>Between sections:</source>
         <translation type="unfinished">断面間:</translation>
     </message>
@@ -6794,17 +6899,17 @@ Mass: %1 g</source>
         <translation type="unfinished">滑らか</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Straight between sections</source>
         <translation type="unfinished">断面間は直線</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>Loft not added: choose two sections or more</source>
         <translation type="unfinished">ロフトは追加されませんでした: 断面を 2 つ以上選択してください</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+23"/>
         <source>A sweep takes a profile sketch along a path sketch: make them first</source>
         <translation type="unfinished">スイープはプロファイル スケッチをパス スケッチに沿って移動します。先にスケッチを作成してください</translation>
     </message>
@@ -6886,12 +6991,12 @@ Mass: %1 g</source>
         <translation type="unfinished">Z</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>As the face or edge clicked</source>
         <translation type="unfinished">クリックした面またはエッジに合わせる</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <location line="+9"/>
         <source>Datum Axis</source>
         <translation type="unfinished">参照軸</translation>
@@ -6919,30 +7024,30 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+15"/>
-        <location line="+123"/>
+        <location line="+120"/>
         <source>Draw a closed profile first</source>
         <translation type="unfinished">先に閉じたプロファイルを描いてください</translation>
     </message>
     <message>
-        <location line="-102"/>
-        <location line="+49"/>
+        <location line="-99"/>
+        <location line="+46"/>
         <source>Extrude</source>
         <translation type="unfinished">押し出し</translation>
     </message>
     <message>
-        <location line="-48"/>
-        <location line="+201"/>
+        <location line="-45"/>
+        <location line="+194"/>
         <source>Distance:</source>
         <translation type="unfinished">距離:</translation>
     </message>
     <message>
-        <location line="-200"/>
-        <location line="+481"/>
+        <location line="-193"/>
+        <location line="+496"/>
         <source>Goes:</source>
         <translation type="unfinished">終了条件:</translation>
     </message>
     <message>
-        <location line="-480"/>
+        <location line="-495"/>
         <source>To the distance</source>
         <translation type="unfinished">指定距離</translation>
     </message>
@@ -6953,23 +7058,23 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+481"/>
+        <location line="+496"/>
         <source>Through all</source>
         <translation type="unfinished">全貫通</translation>
     </message>
     <message>
-        <location line="-480"/>
+        <location line="-495"/>
         <source>Through all, both ways</source>
         <translation type="unfinished">全貫通 (両側)</translation>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+480"/>
+        <location line="+495"/>
         <source>Up to a face</source>
         <translation type="unfinished">指定面まで</translation>
     </message>
     <message>
-        <location line="-476"/>
+        <location line="-491"/>
         <source>(no flat face of the part is parallel to the sketch)</source>
         <translation type="unfinished">(スケッチに平行な部品の平面がありません)</translation>
     </message>
@@ -6980,12 +7085,12 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+320"/>
+        <location line="+335"/>
         <source>Direction:</source>
         <translation type="unfinished">方向:</translation>
     </message>
     <message>
-        <location line="-319"/>
+        <location line="-334"/>
         <source>Out of the sketch</source>
         <translation type="unfinished">スケッチの法線方向</translation>
     </message>
@@ -7000,7 +7105,7 @@ Mass: %1 g</source>
         <translation type="unfinished">押し出しは追加されませんでした: スケッチに平行な部品の平面がありません</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+17"/>
         <source>Extrude failed: %1</source>
         <translation type="unfinished">押し出しに失敗しました: %1</translation>
     </message>
@@ -7057,18 +7162,18 @@ Mass: %1 g</source>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+30"/>
+        <location line="+28"/>
         <source>Revolve</source>
         <translation type="unfinished">回転</translation>
     </message>
     <message>
-        <location line="-29"/>
-        <location line="+147"/>
+        <location line="-27"/>
+        <location line="+165"/>
         <source>Angle:</source>
         <translation type="unfinished">角度:</translation>
     </message>
     <message>
-        <location line="-143"/>
+        <location line="-161"/>
         <source>Axis:</source>
         <translation type="unfinished">軸:</translation>
     </message>
@@ -7083,7 +7188,7 @@ Mass: %1 g</source>
         <translation type="unfinished">スケッチの水平軸 (X)</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+16"/>
         <source>Revolve failed: %1</source>
         <translation type="unfinished">回転に失敗しました: %1</translation>
     </message>
@@ -7103,7 +7208,7 @@ Mass: %1 g</source>
         <translation type="unfinished">共通</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+7"/>
         <source>%1 combines the part&apos;s bodies, and it has fewer than two (make one with Result: New body)</source>
         <translation type="unfinished">%1 は部品のボディを結合しますが、ボディが 2 つ未満です (結果: 新規ボディ で作成してください)</translation>
     </message>
@@ -7128,12 +7233,17 @@ Mass: %1 g</source>
         <translation type="unfinished">エッジ:</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+5"/>
+        <source>The radius changes along the edges</source>
+        <translation type="unfinished">エッジに沿って半径を変える</translation>
+    </message>
+    <message>
+        <location line="+24"/>
         <source>%1 not added: no edges were chosen</source>
         <translation type="unfinished">%1 は追加されませんでした: エッジが選択されていません</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+15"/>
         <source>Shell</source>
         <translation type="unfinished">シェル</translation>
     </message>
@@ -7792,7 +7902,7 @@ view and edit its properties.</source>
         <translation type="unfinished">%1 個のエンティティ</translation>
     </message>
     <message>
-        <location line="+261"/>
+        <location line="+262"/>
         <source>Entity Color</source>
         <translation type="unfinished">エンティティの色</translation>
     </message>
@@ -7887,7 +7997,7 @@ view and edit its properties.</source>
 <context>
     <name>hz::ui::ViewportWidget</name>
     <message>
-        <location filename="../src/ui/src/ViewportWidget.cpp" line="+48"/>
+        <location filename="../src/ui/src/ViewportWidget.cpp" line="+46"/>
         <source>Viewport</source>
         <translation type="unfinished">ビューポート</translation>
     </message>
@@ -7897,7 +8007,7 @@ view and edit its properties.</source>
         <translation type="unfinished">表示されている図面またはモデル。メニュー、リボン、キーボード ショートカットから操作します。</translation>
     </message>
     <message>
-        <location line="+591"/>
+        <location line="+467"/>
         <source>The graphics driver provides OpenGL %1.%2; Horizon CAD needs 3.3.</source>
         <translation type="unfinished">グラフィックス ドライバーが提供するのは OpenGL %1.%2 です。Horizon CAD には 3.3 が必要です。</translation>
     </message>

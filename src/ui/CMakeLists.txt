@@ -76,6 +76,7 @@ add_library(hz_ui STATIC
     include/horizon/ui/PartCommands.h
     include/horizon/ui/PickTool.h
     include/horizon/ui/WorkbenchHost.h
+    include/horizon/ui/EdgeRadiiTable.h
     include/horizon/ui/FeatureForm.h
     include/horizon/ui/MotionPlayer.h
     include/horizon/ui/QuantitySpinBox.h
@@ -113,6 +114,7 @@ add_library(hz_ui STATIC
     src/SelfTest.cpp
     src/WorkerThread.cpp
     src/MainWindow.cpp
+    src/EdgeRadiiTable.cpp
     src/FeatureForm.cpp
     src/QuantitySpinBox.cpp
     src/VariablesDialog.cpp

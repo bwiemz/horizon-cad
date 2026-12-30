@@ -10,6 +10,7 @@
 #include "horizon/math/Units.h"
 #include "horizon/math/Vec3.h"
 
+class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QFormLayout;
@@ -62,6 +63,11 @@ public:
                            const std::vector<std::pair<QString, QString>>& items);
     /// Rows of `list` that are checked, in order.
     static std::vector<int> checkedRows(const QListWidget* list);
+
+    /// A yes or no, not ticked, that says what it is itself.
+    QCheckBox* flag(const QString& name, const QString& text);
+    /// Fields of the caller's own, a child of dialog(), as wide as the form.
+    void wide(QWidget* fields);
 
     /// Show the form; true when accepted.
     bool exec();

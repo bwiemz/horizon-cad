@@ -4250,6 +4250,7 @@ void MainWindow::onFeatureDoubleClicked(int featureIndex) {
             case Kind::Length: {
                 auto* spin = form.length(key, parameterLabel(name) + QStringLiteral(":"), value,
                                          -1e9, 1e9, 4);
+                spin->setToolTip(edgeOfParameter(*feat, name));
                 spin->setResolver(resolverFor(math::QuantityKind::Length));
                 if (const std::string kept = expressionOf(name); !kept.empty()) {
                     spin->setExpression(kept, value);
