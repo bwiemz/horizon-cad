@@ -21,6 +21,7 @@ add_executable(hz_document_tests
     test_PartShape.cpp
     test_ExactConstruction.cpp
     test_ExactBuild.cpp
+    test_ChangingFillet.cpp
     test_RegressionSet.cpp
     test_DownstreamNumbering.cpp
     test_RandomParts.cpp

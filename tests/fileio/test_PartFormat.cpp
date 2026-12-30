@@ -744,6 +744,79 @@ TEST(PartFormatTest, FilletFeatureRoundTrip) {
     std::remove(path.c_str());
 }
 
+// The radii along an edge, and which of its ends they start at.
+TEST(PartFormatTest, RadiiAlongAFilletsEdgeAreKept) {
+    using hz::doc::EdgeRadii;
+    Document original;
+    original.setType(DocumentType::Part);
+    original.parameterRegistry().setDefinitions({{"r", "3 mm"}});
+    original.featureTree().addFeature(PrimitiveFeature::makeBox(20.0, 20.0, 10.0));
+    ASSERT_TRUE(original.rebuildModel());
+    const std::string box = original.featureTree().feature(0)->featureID();
+    const auto along = [&](const std::string& edge, std::vector<hz::model::exact::RadiusAt> radii) {
+        return *EdgeRadii::along(*original.solid(), box + "/edge:" + edge, std::move(radii));
+    };
+    const auto one = hz::topo::TopologyID::fromTag(box + "/edge:back|bottom");
+    auto made = std::make_unique<FilletFeature>(
+        std::vector<hz::topo::TopologyID>{one}, 0.5,
+        std::vector<EdgeRadii>{along("right|top", {{0, 1}, {0.3, 2.5}, {1, 1.75}}),
+                               along("left|top", {{0, 1}, {1, 2}})});
+    made->setParameterExpression("radius2Stop", "(r / 2)");
+    original.featureTree().addFeature(std::move(made));
+    ASSERT_TRUE(original.rebuildModel()) << original.lastBuildMessage();
+    const auto& kept = dynamic_cast<const FilletFeature&>(*original.featureTree().feature(1));
+
+    const std::string path = tempPath("hz_test_changing_fillet.hzpart");
+    ASSERT_TRUE(NativeFormat::save(path, original));
+    Document loaded;
+    ASSERT_TRUE(NativeFormat::load(path, loaded));
+    std::remove(path.c_str());
+    const auto* fillet = dynamic_cast<const FilletFeature*>(loaded.featureTree().feature(1));
+    ASSERT_NE(fillet, nullptr);
+    EXPECT_EQ(fillet->edgeIds(), kept.edgeIds());
+    EXPECT_EQ(fillet->parameters(), kept.parameters());
+    EXPECT_DOUBLE_EQ(fillet->parameters().at("radius2Stop"), 1.5);
+    EXPECT_EQ(fillet->parameterExpressions(), kept.parameterExpressions());
+    ASSERT_EQ(fillet->changing().size(), 2u);
+    for (std::size_t k = 0; k < 2; ++k) {
+        const hz::model::EdgeWay& way = fillet->changing()[k].way;
+        const hz::model::EdgeWay& was = kept.changing()[k].way;
+        EXPECT_FALSE(way.atStart.empty());
+        EXPECT_EQ(way.atStart, was.atStart);
+        EXPECT_EQ(way.atEnd, was.atEnd);
+        EXPECT_EQ(way.left, was.left);
+    }
+    ASSERT_TRUE(loaded.rebuildModel()) << loaded.lastBuildMessage();
+    const auto measured = [](const Document& of) {
+        return hz::model::MassPropertiesCalculator::compute(*of.solid());
+    };
+    EXPECT_DOUBLE_EQ(measured(loaded).volume, measured(original).volume);
+    EXPECT_NEAR(measured(loaded).centerOfMass.distanceTo(measured(original).centerOfMass), 0.0,
+                1e-12);
+}
+
+// A fillet with one radius all along says nothing of others, as before.
+TEST(PartFormatTest, AFilletOfOneRadiusIsWrittenAsBefore) {
+    Document original;
+    original.setType(DocumentType::Part);
+    original.featureTree().addFeature(PrimitiveFeature::makeBox(10.0, 10.0, 10.0));
+    ASSERT_TRUE(original.rebuildModel());
+    original.featureTree().addFeature(std::make_unique<FilletFeature>(
+        std::vector<hz::topo::TopologyID>{original.solid()->edges().front().topoId}, 1.5));
+    const std::string path = tempPath("hz_test_plain_fillet.hzpart");
+    ASSERT_TRUE(NativeFormat::save(path, original));
+    std::ifstream in(path);
+    const nlohmann::json file = nlohmann::json::parse(in);
+    in.close();
+    std::remove(path.c_str());
+    const nlohmann::json* fillet = nullptr;
+    for (const auto& feature : file.at("featureTree")) {
+        if (feature.at("type") == "fillet") fillet = &feature;
+    }
+    ASSERT_NE(fillet, nullptr);
+    EXPECT_FALSE(fillet->contains("changing"));
+}
+
 // ---------------------------------------------------------------------------
 // ChamferFeatureRoundTrip — parametric chamfer persists (edge tags + distance)
 // ---------------------------------------------------------------------------

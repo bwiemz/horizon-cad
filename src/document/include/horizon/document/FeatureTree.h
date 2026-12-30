@@ -20,6 +20,8 @@
 #include "horizon/math/Mat4.h"
 #include "horizon/math/Vec3.h"
 #include "horizon/modeling/ChordResolution.h"
+#include "horizon/modeling/EdgeWay.h"
+#include "horizon/modeling/ExactBlend.h"
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactLoft.h"
 #include "horizon/modeling/Naming.h"
@@ -691,16 +693,43 @@ private:
     static math::IdCounter<int> s_nextID;
 };
 
+/// The radii that a fillet has along one of its edges, where they are not the same all along it.
+struct EdgeRadii {
+    topo::TopologyID edge;  ///< one of those the fillet rounds
+    /// Which way along it the radii go, whichever way the part has it run after a change.
+    model::EdgeWay way;
+    /// The radius at places along the edge, as parts of its length: the first at 0, the last at 1,
+    /// and any others between those, in any order. The radius goes straight from each to the next.
+    std::vector<model::exact::RadiusAt> radii;
+
+    double largest() const;
+
+    /// @p radii along the edge that a list of @p part's has as @p edge (model::EdgePick::name), on
+    /// the way from its @c from to its @c to. Nullopt where the part has none of that name.
+    static std::optional<EdgeRadii> along(const topo::Solid& part, const std::string& edge,
+                                          std::vector<model::exact::RadiusAt> radii);
+};
+
 /// Fillet feature: rounds the given edges (by TopologyID) of the part, and those that carry on
-/// smoothly from them, with a constant radius (model::exact::fillet).
+/// smoothly from them (model::exact::fillet): with one radius, or with radii that change along an
+/// edge.
+///
+/// Its parameters are the "radius" of the edges that have one all along, where any have, and for
+/// the k-th edge whose radius changes, from 1 on, "radius<k>Start" and "radius<k>Stop" at its two
+/// ends and "radius<k>Step<j>" at the j-th place on the way, which is at "radius<k>Step<j>Place" of
+/// its length.
 class FilletFeature : public Feature {
 public:
-    FilletFeature(std::vector<topo::TopologyID> edgeIds, double radius);
+    /// @p changing has the radii along those of the edges that do not have @p radius all along. One
+    /// that is not among @p edgeIds is rounded too.
+    FilletFeature(std::vector<topo::TopologyID> edgeIds, double radius,
+                  std::vector<EdgeRadii> changing = {});
 
     std::string name() const override;
     std::string featureID() const override;
     std::map<std::string, double> parameters() const override;
     bool setParameter(const std::string& name, double value) override;
+    ParameterKind parameterKind(const std::string& name) const override;
     void restoreFeatureID(const std::string& id) override;
 
     bool applyTo(BuiltPart& part, const BuildContext& context, std::string* reason) const override;
@@ -708,6 +737,8 @@ public:
 
     double radius() const { return m_radius; }
     const std::vector<topo::TopologyID>& edgeIds() const { return m_edgeIds; }
+    /// The radii along the edges whose radius changes.
+    const std::vector<EdgeRadii>& changing() const { return m_changing; }
     bool blends() const override { return true; }
     std::vector<StoredReference> storedReferences() const override;
     void setStoredReference(std::size_t index, std::string name) override;
@@ -715,15 +746,26 @@ public:
 
     /// Chords that a square edge's blend is drawn with across it, the "arcSegments" parameter: as
     /// many round a whole turn as four such blends have (drawnFineness()).
-    /// With a chord tolerance set, this is the count derived from it for the fillet's radius.
+    /// With a chord tolerance set, this is the count derived from it for the fillet's radius, the
+    /// largest where it has several.
     int arcSegments() const;
     /// How far a chord drawn may stand off its arc, the "chordTolerance" parameter: 0 uses the
     /// count.  Setting the count returns to it.
     double chordTolerance() const { return m_chordTolerance; }
 
 private:
+    /// What a build rounds an edge of the part with: by the edge's name in the part it is done to.
+    using Rounded = std::map<std::string, model::exact::BlendEdge>;
+
+    /// Whether the one radius is of any use: some edge has it all along, or none has others.
+    bool hasConstant() const;
+    /// The edges of @p part that have radii along them; nullopt, and why in @p reason, where those
+    /// cannot be given to one.
+    std::optional<Rounded> changingIn(const BuiltPart& part, std::string* reason) const;
+
     std::vector<topo::TopologyID> m_edgeIds;
     double m_radius;
+    std::vector<EdgeRadii> m_changing;
     int m_arcSegments = model::ChordResolution::kUsual / 4;
     double m_chordTolerance = 0.0;
     std::string m_featureID;
