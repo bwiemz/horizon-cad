@@ -9,6 +9,9 @@
 #include <string>
 #include <vector>
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX  // windows.h's min and max macros would take BoundingBox's
+#endif
 #include <windows.h>
 #else
 #include <unistd.h>
