@@ -13,10 +13,12 @@
 #include "horizon/drafting/DraftCircle.h"
 #include "horizon/drafting/DraftLine.h"
 #include "horizon/drafting/DraftPolyline.h"
+#include "horizon/drafting/DraftSpline.h"
 #include "horizon/geometry/curves/AnalyticCurves.h"
 #include "horizon/geometry/curves/NurbsCurve.h"
 #include "horizon/math/BoundingBox.h"
 #include "horizon/math/Constants.h"
+#include "horizon/math/MathUtils.h"
 #include "horizon/math/ModelTolerance.h"
 #include "horizon/modeling/DraftedCurve.h"
 #include "horizon/modeling/FacePlane.h"
@@ -119,12 +121,15 @@ double angleAbout(const Vec2& centre, const Vec2& p) {
     return std::atan2(p.y - centre.y, p.x - centre.x);
 }
 
-/// One piece of an exact edge.
+/// One piece of an exact edge, and the corners it runs between, which its curve ends beside to
+/// within the edge's tolerance.
 struct Arc {
     std::shared_ptr<const geo::Curve3> curve;
     double from = 0.0;
     double to = 0.0;
     std::string tag;
+    Vec3 first;
+    Vec3 last;
 };
 
 /// The parameters @p arc is drawn through as a polyline, both ends among them, by its curve alone:
@@ -245,6 +250,56 @@ std::shared_ptr<draft::DraftEntity> curveAlong(const std::vector<Seen>& stretche
     return draftedCurve(all, all.tMin(), all.tMax());
 }
 
+/// The corners an edge runs between, seen on the sketch's plane, and where its curve ends.
+struct Corners {
+    bool isClosed = false;
+    double tolerance = 0.0;
+    Vec2 start;
+    Vec2 first;
+    Vec2 end;
+    Vec2 last;
+
+    /// The corner of the end of the curve that @p p is; @p p where it is neither.
+    Vec2 of(const Vec2& p) const {
+        if (p.distanceTo(start) <= tolerance) return first;
+        return p.distanceTo(end) <= tolerance ? last : p;
+    }
+};
+
+/// @p drawn, what draws an edge, from corner to corner of it, where the edges beside it end too: a
+/// curve that was fitted ends within its tolerance of them. (An arc goes on round its centre, as
+/// near as that comes to them.)
+std::shared_ptr<draft::DraftEntity> endedAt(const std::shared_ptr<draft::DraftEntity>& drawn,
+                                            const Corners& corners) {
+    if (corners.isClosed) return drawn;
+    if (const auto* line = dynamic_cast<const draft::DraftLine*>(drawn.get())) {
+        return std::make_shared<draft::DraftLine>(corners.of(line->start()),
+                                                  corners.of(line->end()));
+    }
+    if (const auto* arc = dynamic_cast<const draft::DraftArc*>(drawn.get())) {
+        return std::make_shared<draft::DraftArc>(
+            arc->center(), arc->radius(),
+            math::normalizeAngle(angleAbout(arc->center(), corners.of(arc->startPoint()))),
+            math::normalizeAngle(angleAbout(arc->center(), corners.of(arc->endPoint()))));
+    }
+    if (const auto* along = dynamic_cast<const draft::DraftPolyline*>(drawn.get())) {
+        std::vector<Vec2> points = along->points();
+        points.front() = corners.of(points.front());
+        points.back() = corners.of(points.back());
+        return std::make_shared<draft::DraftPolyline>(points, false);
+    }
+    if (const auto* spline = dynamic_cast<const draft::DraftSpline*>(drawn.get())) {
+        std::vector<Vec2> points = spline->controlPoints();
+        points.front() = corners.of(points.front());
+        points.back() = corners.of(points.back());
+        if (auto ended = draft::DraftSpline::onKnots(points, spline->weights(), spline->degree(),
+                                                     spline->knots())) {
+            return ended;
+        }
+    }
+    return drawn;
+}
+
 /// projectEdge() of an edge held as @p arcs of its exact curves.
 std::shared_ptr<draft::DraftEntity> projectExact(std::vector<Arc> arcs,
                                                  const draft::SketchPlane& plane, ProjectedAs as,
@@ -271,7 +326,10 @@ std::shared_ptr<draft::DraftEntity> projectExact(std::vector<Arc> arcs,
     walked.reserve(arcs.size());
     for (const auto& [k, backwards] : *order) {
         walked.push_back(arcs[k]);
-        if (backwards) std::swap(walked.back().from, walked.back().to);
+        if (backwards) {
+            std::swap(walked.back().from, walked.back().to);
+            std::swap(walked.back().first, walked.back().last);
+        }
     }
     const Vec3 start = walked.front().curve->evaluate(walked.front().from);
     const Vec3 end = walked.back().curve->evaluate(walked.back().to);
@@ -306,14 +364,18 @@ std::shared_ptr<draft::DraftEntity> projectExact(std::vector<Arc> arcs,
         }
     }
     if (stretches.empty()) return nothing(why, "is seen end on");
+    const auto seen = [&plane](const Vec3& p) { return plane.worldToLocal(p); };
+    const Corners corners{closed,      tolerance,
+                          seen(start), seen(walked.front().first),
+                          seen(end),   seen(walked.back().last)};
     if (isStraight) {
-        if (auto line = asLine(turns, tolerance)) return line;
+        if (auto line = asLine(turns, tolerance)) return endedAt(line, corners);
     }
     auto drawn = curveAlong(stretches, closed, tolerance);
     const bool isRound = dynamic_cast<const draft::DraftCircle*>(drawn.get()) != nullptr ||
                          dynamic_cast<const draft::DraftArc*>(drawn.get()) != nullptr;
-    if (drawn && (as == ProjectedAs::Curve || isRound)) return drawn;
-    return polylineOf(walked, closed, plane);
+    if (!drawn || (as != ProjectedAs::Curve && !isRound)) drawn = polylineOf(walked, closed, plane);
+    return endedAt(drawn, corners);
 }
 
 }  // namespace
@@ -365,7 +427,8 @@ std::shared_ptr<draft::DraftEntity> projectEdge(const std::vector<const topo::So
         std::vector<Arc> arcs;
         arcs.reserve(found.size());
         for (const topo::Edge* e : found) {
-            arcs.push_back({e->exactCurve, e->curveStart, e->curveEnd, e->topoId.tag()});
+            arcs.push_back({e->exactCurve, e->curveStart, e->curveEnd, e->topoId.tag(),
+                            e->halfEdge->origin->point, e->halfEdge->next->origin->point});
         }
         return projectExact(std::move(arcs), plane, as, why);
     }

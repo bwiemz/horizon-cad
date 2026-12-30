@@ -6,6 +6,7 @@
 #include <cmath>
 #include <memory>
 #include <numbers>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,8 +27,13 @@
 #include "horizon/modeling/ExactBoolean.h"
 #include "horizon/modeling/ExactPrimitives.h"
 #include "horizon/modeling/Extrude.h"
+#include "horizon/modeling/FacePlane.h"
+#include "horizon/modeling/MassProperties.h"
 #include "horizon/modeling/Naming.h"
+#include "horizon/modeling/PartPicks.h"
 #include "horizon/modeling/PrimitiveFactory.h"
+#include "horizon/topology/ExactTolerance.h"
+#include "horizon/topology/ExactValidator.h"
 
 using hz::draft::SketchPlane;
 using hz::math::Vec2;
@@ -478,6 +484,124 @@ TEST(EdgeProjectionTest, PiecesAreOneCurve) {
             }
         }
     }
+}
+
+// The edges round a cut face, drawn on it, are a profile of it: a post with a hole across it, its
+// top cut off at a slant through the hole, whose fitted edges end within their tolerance of the
+// corners that the arcs beside them end at, far more than a sketch's ends may be apart. (From a
+// radius of 20 on they were refused for the gap.)
+TEST(EdgeProjectionTest, ACutFacesOwnOutlineIsAProfile) {
+    using hz::boolean_cases::renamed;
+    using hz::geo::Frame;
+    using hz::model::BooleanType;
+    namespace exact = hz::model::exact;
+    for (const double radius : {20.0, 100.0, 500.0}) {
+        for (const double slant : {25.0, 45.0, 60.0}) {
+            SCOPED_TRACE(testing::Message() << radius << " at " << slant);
+            const double turned = slant * std::numbers::pi / 180.0;
+            const Vec3 up(std::sin(turned), 0, std::cos(turned));
+            const auto post =
+                renamed(exact::makeCylinder(Frame::fromAxis({0, 0, 0}, {0, 0, 1}, {1, 0, 0}),
+                                            radius, 6 * radius),
+                        "post");
+            const auto hole = renamed(
+                exact::makeCylinder(
+                    Frame::fromAxis({0, 0, radius * (3 - std::tan(turned))}, {1, 0, 0}, {0, 1, 0}),
+                    radius / 3, 4 * radius),
+                "hole");
+            Frame top = Frame::fromAxis({0, 0, 3 * radius}, up, {1, 0, 0});
+            top.origin = top.origin - (top.x + top.y) * (5 * radius);
+            const auto off =
+                renamed(exact::makeBox(top, 10 * radius, 10 * radius, 10 * radius), "off");
+            const auto holed = exact::combine(*post, *hole, BooleanType::Subtract);
+            ASSERT_EQ(holed.bodies.size(), 1U) << holed.reason;
+            const auto cut = exact::combine(*holed.bodies.front(), *off, BooleanType::Subtract);
+            ASSERT_FALSE(cut.bodies.empty()) << cut.reason;
+            int faces = 0;
+            for (const auto& body : cut.bodies) {
+                for (const auto& face : body->faces()) {
+                    const auto on = hz::model::planeOf(face, 1.0);
+                    if (!on || on->normal.dot(up) < 1.0 - 1e-9) continue;
+                    ++faces;
+                    const SketchPlane plane(on->origin, on->normal, {1, 0, 0});
+                    std::vector<std::shared_ptr<hz::draft::DraftEntity>> drawn;
+                    std::set<std::string> names;
+                    const auto* half = face.outerLoop->halfEdge;
+                    do {
+                        names.insert(hz::model::wholeEdgeName(half->edge->topoId.tag()));
+                        half = half->next;
+                    } while (half != face.outerLoop->halfEdge);
+                    for (const std::string& name : names) {
+                        std::string why;
+                        drawn.push_back(projectEdge(*body, name, plane, &why));
+                        ASSERT_NE(drawn.back(), nullptr) << why;
+                        drawn.back()->setId(drawn.size());
+                    }
+                    ASSERT_GT(drawn.size(), 1U);
+                    // A corner of one is a corner of the next, but where an arc's own circle is
+                    // off it.
+                    std::string why;
+                    const auto solid =
+                        hz::model::Extrude::exact(drawn, plane, on->normal, radius, "x", &why);
+                    ASSERT_NE(solid, nullptr) << why;
+                    const auto measured = hz::model::MassPropertiesCalculator::compute(*solid);
+                    const double area = hz::model::areaOf(face).value_or(0.0);
+                    EXPECT_NEAR(measured.volume, area * radius, 1e-7 * area * radius);
+                    EXPECT_TRUE(
+                        hz::topo::validateExact(*solid, hz::topo::exactTolerance(*solid)).empty());
+                }
+            }
+            EXPECT_GT(faces, 0);
+        }
+    }
+}
+
+// Whatever draws an edge that ends at corners ends where they are seen.
+TEST(EdgeProjectionTest, ADrawnEdgeEndsAtItsCorners) {
+    const auto post = hz::boolean_cases::named(hz::model::exact::makeCylinder(
+        hz::geo::Frame::fromAxis({0, 0, 0}, {0, 0, 1}, {1, 0, 0}), 100, 600));
+    const auto hole = hz::boolean_cases::renamed(
+        hz::model::exact::makeCylinder(
+            hz::geo::Frame::fromAxis({-200, 30, 300}, {1, 0.3, 0.2}, {0, 1, 0}), 40, 500),
+        "hole");
+    const auto off = hz::boolean_cases::renamed(
+        hz::model::exact::makeBlock({-300, 20, -100}, {300, 300, 700}), "off");
+    const auto holed = hz::model::exact::combine(*post, *hole, hz::model::BooleanType::Subtract);
+    ASSERT_EQ(holed.bodies.size(), 1U) << holed.reason;
+    const auto cut =
+        hz::model::exact::combine(*holed.bodies.front(), *off, hz::model::BooleanType::Subtract);
+    ASSERT_EQ(cut.bodies.size(), 1U) << cut.reason;
+    int splines = 0;
+    for (const auto& edge : cut.bodies.front()->edges()) {
+        const Vec3 from = edge.halfEdge->origin->point;
+        const Vec3 to = edge.halfEdge->next->origin->point;
+        if ((to - from).length() < 1.0) continue;
+        for (const SketchPlane& plane : slants()) {
+            for (const auto as :
+                 {hz::model::ProjectedAs::Curve, hz::model::ProjectedAs::Polyline}) {
+                const auto drawn =
+                    projectEdge(*cut.bodies.front(), edge.topoId.tag(), plane, nullptr, as);
+                if (drawn == nullptr) continue;
+                Vec2 first, last;
+                if (const auto* spline = dynamic_cast<const hz::draft::DraftSpline*>(drawn.get())) {
+                    first = spline->controlPoints().front();
+                    last = spline->controlPoints().back();
+                    ++splines;
+                } else if (const auto* line =
+                               dynamic_cast<const hz::draft::DraftPolyline*>(drawn.get())) {
+                    first = line->points().front();
+                    last = line->points().back();
+                } else {
+                    continue;
+                }
+                const Vec2 a = plane.worldToLocal(from), b = plane.worldToLocal(to);
+                const double apart = std::min(first.distanceTo(a) + last.distanceTo(b),
+                                              first.distanceTo(b) + last.distanceTo(a));
+                EXPECT_LT(apart, 1e-12) << edge.topoId.tag();
+            }
+        }
+    }
+    EXPECT_GT(splines, 0);
 }
 
 // B-splines put end to end: each as it was, and as smooth where two go on the same way as a

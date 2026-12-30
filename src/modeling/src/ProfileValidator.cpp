@@ -27,6 +27,7 @@
 #include "horizon/drafting/DraftSpline.h"
 #include "horizon/drafting/DraftText.h"
 #include "horizon/math/BoundingBox.h"
+#include "horizon/math/ModelTolerance.h"
 #include "horizon/math/RTree.h"
 #include "horizon/math/Vec2.h"
 #include "horizon/math/Vec3.h"
@@ -236,12 +237,16 @@ std::string describePoint(const Vec2& p) {
 }
 
 // ---------------------------------------------------------------------------
-// ProfileValidator::validate
+// Joining a profile's curves within one tolerance
 // ---------------------------------------------------------------------------
 
-ProfileValidationResult ProfileValidator::validate(
-    const std::vector<std::shared_ptr<draft::DraftEntity>>& input, double tolerance) {
+namespace {
+
+/// @p input as one loop, joined within @p tolerance; @p isOpen where it is none for want of that.
+ProfileValidationResult loopWithin(const std::vector<std::shared_ptr<draft::DraftEntity>>& input,
+                                   double tolerance, bool& isOpen) {
     ProfileValidationResult result;
+    result.joinedWithin = tolerance;
     // A dimension or a note is drawn into the sketch being edited, so a
     // profile swept or lofted from it carries them; they are not its shape.
     Curves curves = asCurves(shapeOf(input));
@@ -327,6 +332,7 @@ ProfileValidationResult ProfileValidator::validate(
             }
         }
         if (!found) {
+            isOpen = true;
             result.errorMessage =
                 "the profile has a gap: nothing continues from " + describePoint(chainEnd);
             return result;
@@ -335,6 +341,7 @@ ProfileValidationResult ProfileValidator::validate(
 
     // Check closure: does chainEnd meet chainStart?
     if (!pointsMatch(chainEnd, chainStart, tolerance)) {
+        isOpen = true;
         result.errorMessage = "the profile is open: its ends at " + describePoint(chainStart) +
                               " and " + describePoint(chainEnd) + " do not meet";
         return result;
@@ -348,12 +355,6 @@ ProfileValidationResult ProfileValidator::validate(
     return result;
 }
 
-// ---------------------------------------------------------------------------
-// ProfileValidator::regions
-// ---------------------------------------------------------------------------
-
-namespace {
-
 /// A closed loop found among the curves.
 struct FoundLoop {
     ProfileValidationResult loop;
@@ -361,11 +362,12 @@ struct FoundLoop {
     std::vector<size_t> around;  ///< the other loops that it lies inside
 };
 
-}  // namespace
-
-ProfileRegions ProfileValidator::regions(
-    const std::vector<std::shared_ptr<draft::DraftEntity>>& input, double tolerance) {
+/// The regions of @p input, joined within @p tolerance; @p isOpen where there are none for want of
+/// that.
+ProfileRegions regionsWithin(const std::vector<std::shared_ptr<draft::DraftEntity>>& input,
+                             double tolerance, bool& isOpen) {
     ProfileRegions result;
+    result.joinedWithin = tolerance;
     const std::vector<std::shared_ptr<draft::DraftEntity>> shape = shapeOf(input);
     if (shape.empty()) {
         result.errorMessage = "the profile is empty";
@@ -406,6 +408,7 @@ ProfileRegions ProfileValidator::regions(
         if (circle != nullptr) {
             used[i] = true;
             ProfileValidationResult loop;
+            loop.joinedWithin = tolerance;
             loop.isClosed = true;
             loop.orderedEdges = {all[i]};
             loop.edgeSources = {curves.sources[i]};
@@ -420,6 +423,7 @@ ProfileRegions ProfileValidator::regions(
         }
         // Chain from this curve until the chain closes on itself.
         ProfileValidationResult loop;
+        loop.joinedWithin = tolerance;
         loop.orderedEdges.push_back(all[i]);
         loop.edgeSources.push_back(curves.sources[i]);
         used[i] = true;
@@ -453,6 +457,7 @@ ProfileRegions ProfileValidator::regions(
                 extended = true;
             }
             if (!extended) {
+                isOpen = true;
                 result.errorMessage =
                     loop.orderedEdges.size() == 1 ||
                             std::none_of(used.begin(), used.end(), [](bool u) { return !u; })
@@ -516,6 +521,43 @@ ProfileRegions ProfileValidator::regions(
         result.regions[static_cast<size_t>(region)].holes.push_back(loops[i].loop);
     }
     return result;
+}
+
+/// The least that a model as large as @p input tells apart, from its curves' boxes.
+double resolutionOf(const std::vector<std::shared_ptr<draft::DraftEntity>>& input) {
+    math::BoundingBox box;
+    for (const auto& entity : shapeOf(input)) box.expand(entity->boundingBox());
+    if (!box.isValid()) return 0.0;
+    const double size = box.min().distanceTo(box.max());
+    return std::isfinite(size) ? math::ModelTolerance::forExtent(size).linear : 0.0;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// ProfileValidator
+// ---------------------------------------------------------------------------
+
+ProfileValidationResult ProfileValidator::validate(
+    const std::vector<std::shared_ptr<draft::DraftEntity>>& entities, double tolerance) {
+    bool isOpen = false;
+    ProfileValidationResult result = loopWithin(entities, tolerance, isOpen);
+    if (!isOpen) return result;
+    const double wider = resolutionOf(entities);
+    if (!(wider > tolerance)) return result;
+    ProfileValidationResult joined = loopWithin(entities, wider, isOpen);
+    return joined.isClosed ? joined : result;
+}
+
+ProfileRegions ProfileValidator::regions(
+    const std::vector<std::shared_ptr<draft::DraftEntity>>& entities, double tolerance) {
+    bool isOpen = false;
+    ProfileRegions result = regionsWithin(entities, tolerance, isOpen);
+    if (!isOpen) return result;
+    const double wider = resolutionOf(entities);
+    if (!(wider > tolerance)) return result;
+    ProfileRegions joined = regionsWithin(entities, wider, isOpen);
+    return joined.ok() ? joined : result;
 }
 
 }  // namespace hz::model

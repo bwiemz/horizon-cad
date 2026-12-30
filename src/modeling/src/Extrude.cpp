@@ -366,8 +366,9 @@ std::unique_ptr<topo::Solid> extrudeLoop(const ProfileValidationResult& validati
     // Facet the profile.  Arcs and circles are followed along their curve;
     // a circle used to become four points and so a square prism.
     // -----------------------------------------------------------------------
-    const ringstack::SampledProfile sampled = ringstack::sampleProfile(
-        validation.orderedEdges, 1e-6, ringstack::ProfileResolution{segments, chordTolerance});
+    const ringstack::SampledProfile sampled =
+        ringstack::sampleProfile(validation.orderedEdges, validation.joinedWithin,
+                                 ringstack::ProfileResolution{segments, chordTolerance});
     const std::vector<Vec2>& verts2D = sampled.vertices;
     const size_t N = verts2D.size();
     if (N < 3) {

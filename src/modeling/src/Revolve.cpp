@@ -214,7 +214,8 @@ double Revolve::profileRadius(const std::vector<std::shared_ptr<draft::DraftEnti
     double maxRadius = 0.0;
     for (const auto& region : found.regions) {
         // The outer loops reach furthest; a hole lies inside one.
-        for (const auto& v : ringstack::extractProfileVertices(region.outer.orderedEdges, 1e-6)) {
+        for (const auto& v : ringstack::extractProfileVertices(region.outer.orderedEdges,
+                                                               region.outer.joinedWithin)) {
             const Vec3 rel = plane.localToWorld(v) - axisPoint;
             maxRadius = std::max(maxRadius, (rel - axisDir * rel.dot(axisDir)).length());
         }
@@ -269,7 +270,7 @@ std::optional<RevolveSoup> revolveSoup(const ProfileValidationResult& validation
         return std::nullopt;
     };
     RevolveSoup soup;
-    soup.sampled = ringstack::sampleProfile(validation.orderedEdges, 1e-6,
+    soup.sampled = ringstack::sampleProfile(validation.orderedEdges, validation.joinedWithin,
                                             ringstack::ProfileResolution{segments, chordTolerance});
     const ringstack::SampledProfile& sampled = soup.sampled;
     const std::vector<Vec2>& verts2D = sampled.vertices;
@@ -1193,6 +1194,34 @@ private:
     /// Point (u, v) of a plane's own coordinates at radius @p r and angle @p theta round the axis.
     static double circleAt(double theta, bool up) { return up ? theta : math::kTwoPi - theta; }
 
+    /// The shell of each of the faces of a loop, @p shell the first of them. Through a whole turn
+    /// what a loop sweeps between two places on the axis closes by itself, and is a shell of its
+    /// own: of one that comes to the axis twice, the outside, and the void between the two.
+    std::vector<topo::Shell*> shellsOf(const std::vector<Band>& bands,
+                                       const std::vector<RH>& corner,
+                                       const std::vector<bool>& onAxis, topo::Shell* shell) {
+        const size_t m = bands.size();
+        std::vector<topo::Shell*> shells(m, shell);
+        if (!whole_) return shells;
+        // The outside of an outer loop leaves the axis at its lowest place on it.
+        size_t first = m;
+        for (size_t j = 0; j < m; ++j) {
+            if (onAxis[j] && (first == m || corner[j].h < corner[first].h)) first = j;
+        }
+        if (first == m) return shells;
+        topo::Shell* now = shell;
+        bool isUsed = false;
+        for (size_t k = 0; k < m; ++k) {
+            const size_t i = (first + k) % m;
+            if (onAxis[i] && isUsed) now = nullptr;
+            if (bands[i].kind == Sweeps::Nothing) continue;
+            if (now == nullptr) now = newShell();
+            shells[i] = now;
+            isUsed = true;
+        }
+        return shells;
+    }
+
     bool addLoop(const exact::Loop& given, const std::string& source, topo::Shell* shell,
                  Face* capStart, Face* capEnd, bool outer, std::string& why) {
         const auto started = startedAtTheAxis(given, why);
@@ -1227,9 +1256,10 @@ private:
             vA[j] = whole_ || onAxis[j] ? v0[j] : vertex(turned(at0[j]));
             before[j] = whole_ && onAxis[j] && endsBefore && endsAfter ? vertex(at0[j]) : v0[j];
         }
+        const std::vector<topo::Shell*> shells = shellsOf(bands, corner, onAxis, shell);
         for (size_t i = 0; i < m; ++i) {
             if (bands[i].kind == Sweeps::Nothing) continue;
-            bands[i].face = face(shell, source, "revolved:" + loop.curves[i].source,
+            bands[i].face = face(shells[i], source, "revolved:" + loop.curves[i].source,
                                  bands[i].surface, bands[i].reversed);
         }
 
@@ -1514,8 +1544,15 @@ ProfileValidationResult partedAtTheAxis(const ProfileValidationResult& loop,
                           std::make_shared<draft::DraftArc>(arc->center(), arc->radius(), middle,
                                                             arc->endAngle())};
             }
-        } else if (free && loop.orderedEdges.size() > 1) {
-            pieces = partedAt(*entity, *free, touchesOf(*free, plane, axisPoint, axisDir, tol));
+        } else if (free) {
+            const std::vector<double> touches = touchesOf(*free, plane, axisPoint, axisDir, tol);
+            // One that is the whole loop, and touches it once, is started there instead, and is one
+            // face from cusp to cusp (ExactRevolution).
+            const bool isOnAxis =
+                radialOf(plane.localToWorld(free->start), axisPoint, axisDir).length() <= tol;
+            if (loop.orderedEdges.size() > 1 || touches.size() + (isOnAxis ? 1 : 0) > 1) {
+                pieces = partedAt(*entity, *free, touches);
+            }
         }
         if (pieces.size() < 2) {
             out.orderedEdges.push_back(entity);

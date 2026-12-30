@@ -131,8 +131,30 @@ bool inside(const Vec2& p, const std::vector<Vec2>& poly) {
     return in;
 }
 
-/// The parameters that @p curve is parted at into chords, from its start to its end.
-std::vector<double> partsOf(const exact::LoopCurve& curve) {
+/// The parameters @p at along @p curve, in order, without those that come within a few times
+/// @p tolerance of the one before: chords as short as that, one after another, touch.
+std::vector<double> wellApart(const exact::LoopCurve& curve, const std::vector<double>& at,
+                              double tolerance) {
+    const double least = 4.0 * tolerance;
+    std::vector<double> kept{at.front()};
+    Vec2 last = curve.ownPoint(at.front());
+    for (std::size_t k = 1; k + 1 < at.size(); ++k) {
+        const Vec2 here = curve.ownPoint(at[k]);
+        if (here.distanceTo(last) <= least) continue;
+        kept.push_back(at[k]);
+        last = here;
+    }
+    const Vec2 end = curve.ownPoint(at.back());
+    while (kept.size() > 1 && curve.ownPoint(kept.back()).distanceTo(end) <= least) kept.pop_back();
+    kept.push_back(at.back());
+    // A loop by itself has three chords or more: one no larger than that is left as it is.
+    return !curve.isWhole || kept.size() > 3 ? kept : at;
+}
+
+/// The parameters that @p curve is parted at into chords, from its start to its end. A spline is
+/// parted at its knots, in eight between them, and wherever it turns back in x or in y, so that no
+/// chord of it crosses itself however small the loop it makes.
+std::vector<double> partsOf(const exact::LoopCurve& curve, double tolerance) {
     using Kind = exact::LoopCurve::Kind;
     constexpr double kEach = math::kTwoPi / 32.0;
     std::vector<double> ends;
@@ -154,6 +176,15 @@ std::vector<double> partsOf(const exact::LoopCurve& curve) {
         }
     }
     at.push_back(ends.back());
+    if (curve.kind == Kind::Spline) {
+        for (const Vec2& way : {Vec2(1.0, 0.0), Vec2(0.0, 1.0)}) {
+            const std::vector<double> turns = curve.turnsAlong(way);
+            at.insert(at.end(), turns.begin(), turns.end());
+        }
+        std::sort(at.begin(), at.end());
+        at.erase(std::unique(at.begin(), at.end()), at.end());
+        at = wellApart(curve, at, tolerance);
+    }
     if (!curve.forward) std::reverse(at.begin(), at.end());
     return at;
 }
@@ -224,7 +255,7 @@ void ProfileOutline::layOut() {
             add(std::make_shared<geo::Line2D>(at, to), {0.0, 1.0});
         } else {
             curve->forward = isForward;
-            add(curve->pcurve(true).curve, partsOf(*curve));
+            add(curve->pcurve(true).curve, partsOf(*curve, m_tolerance));
         }
         at = isForward ? curve->end : curve->start;
     }

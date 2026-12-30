@@ -71,7 +71,7 @@ std::unique_ptr<topo::Solid> Sweep::execute(
 
     if (profileSegments < 3) return fail("arcs need at least 3 segments per turn");
     const ringstack::SampledProfile sampled =
-        ringstack::sampleProfile(validation.orderedEdges, 1e-6,
+        ringstack::sampleProfile(validation.orderedEdges, validation.joinedWithin,
                                  ringstack::ProfileResolution{profileSegments, chordTolerance});
     const std::vector<Vec2>& verts2D = sampled.vertices;
     const size_t N = verts2D.size();

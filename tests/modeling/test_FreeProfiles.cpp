@@ -336,6 +336,176 @@ TEST(FreeProfiles, ASplineToTheAxisIsAVase) {
     expectSolid(turned(profile, 1.5), volume * 1.5 / (2 * kPi), 3);
 }
 
+// What comes to the axis more than once is, all round, an outside and a void between each two
+// places, each a shell of its own, that meet at a point: and is cut as any other. (It was one
+// shell, no valid solid, and the next cut was refused for it.)
+TEST(FreeProfiles, WhatTouchesTheAxisTwiceHasAVoidBetween) {
+    const auto line = [](double a, double b, double c, double d) {
+        return std::make_shared<DraftLine>(Vec2(a, b), Vec2(c, d));
+    };
+    // A disc of radius 20, 20 high, less what is between it and the axis: two half circles of
+    // radius 5, or a parabola's x = 5 (1 - 2t)^2, y = 10t - 10, twice.
+    Entities arcs, spline;
+    add(arcs, std::make_shared<hz::draft::DraftArc>(Vec2(5, -5), 5, kPi / 2, 3 * kPi / 2));
+    add(arcs, std::make_shared<hz::draft::DraftArc>(Vec2(5, 5), 5, kPi / 2, 3 * kPi / 2));
+    add(spline, DraftSpline::onKnots({{5, -10}, {-5, -5}, {5, 0}, {-5, 5}, {5, 10}}, {}, 2,
+                                     {0, 0, 0, 1, 1, 2, 2, 2}));
+    for (Entities* one : {&arcs, &spline}) {
+        add(*one, line(5, 10, 20, 10));
+        add(*one, line(20, 10, 20, -10));
+        add(*one, line(20, -10, 5, -10));
+    }
+    const double underArcs = 2 * (500 - 250.0 / 3 - 125 * kPi);  // of x^2 along y
+    for (const auto& [profile, under] : {std::pair{arcs, underArcs}, {spline, 100.0}}) {
+        SCOPED_TRACE(under);
+        for (const double by : {2 * kPi, 1.0}) {
+            SCOPED_TRACE(by);
+            const bool isWhole = by > 6.0;
+            const double volume = by / 2 * (400 * 20 - under);
+            SolidPtr solid = turned(profile, by);
+            ASSERT_TRUE(solid);
+            EXPECT_TRUE(solid->isValid());
+            EXPECT_EQ(solid->shells().size(), isWhole ? 2u : 1u);
+            EXPECT_NEAR(measure(*solid).volume, volume, 1e-9 * volume);
+            const auto bite = hz::boolean_cases::renamed(
+                hz::model::exact::makeBlock({12, -3, -3}, {30, 3, 3}), "bite");
+            const BooleanResult cut =
+                hz::model::exact::combine(*solid, *bite, hz::model::BooleanType::Subtract);
+            ASSERT_EQ(cut.outcome, BooleanOutcome::Made) << cut.reason;
+            ASSERT_EQ(cut.bodies.size(), 1u);
+            EXPECT_TRUE(cut.bodies.front()->isValid());
+            // The bite is within the rim, from x = 12 to the circle of radius 20, of which a turn
+            // of less than one has the half on one side of the profile.
+            const double deep = byGauss([](double t) {
+                                    const double z = 3 * t;
+                                    return 3 * (std::sqrt(400 - z * z) - 12);
+                                }) *
+                                6 * (isWhole ? 2 : 1);
+            EXPECT_NEAR(measure(*cut.bodies.front()).volume, volume - deep, 1e-9 * volume);
+        }
+    }
+}
+
+// So does one closed spline by itself, wherever it starts, and a hole through what stands on the
+// axis.
+TEST(FreeProfiles, AClosedSplineMayTouchTheAxisTwice) {
+    // Of two parabolas x = 6 (1 - 2t)^2 beside the axis and a wide round back.
+    const std::vector<Vec2> points = {{6, -10}, {-6, -5}, {6, 0},    {-6, 5}, {6, 10},
+                                      {18, 15}, {30, 0},  {18, -15}, {6, -10}};
+    const std::vector<double> knots = {0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4};
+    const auto spline = DraftSpline::onKnots(points, {}, 2, knots);
+    ASSERT_TRUE(spline);
+    const auto curve = spline->curve();
+    double volume = 0.0;
+    for (int span = 0; span < 4; ++span) {
+        volume += byGauss([&](double t) {
+            const Vec3 at = curve->evaluate((span + t) / 4.0 * curve->tMax());
+            return kPi * at.x * at.x * curve->derivative((span + t) / 4.0 * curve->tMax()).y *
+                   curve->tMax() / 4.0;
+        });
+    }
+    Entities profile;
+    add(profile, spline);
+    SolidPtr solid = turned(profile);
+    ASSERT_TRUE(solid);
+    EXPECT_TRUE(solid->isValid());
+    EXPECT_EQ(solid->shells().size(), 2u);
+    EXPECT_NEAR(measure(*solid).volume, std::abs(volume), 1e-9 * std::abs(volume));
+}
+
+// A shape that crosses itself in a loop far smaller than a chord of it does so still, and one whose
+// spline has two knots all but at one place does not.
+TEST(FreeProfiles, ASplinesCrossingIsSeenHoweverSmall) {
+    for (const double e : {0.3, 0.03, 0.01, 0.005}) {
+        SCOPED_TRACE(e);
+        // x = 100 t^2 and y = 100 (t^3 - e^2 t) for t from -0.863 to 1.137, by its blossom.
+        const double a = -0.863, b = 1.137;
+        const auto at = [e](double p, double q, double r) {
+            return Vec2(100 * (p * q + q * r + p * r) / 3,
+                        100 * (p * q * r - e * e * (p + q + r) / 3));
+        };
+        const Vec2 from = at(a, a, a), to = at(b, b, b);
+        Entities profile;
+        add(profile, DraftSpline::onKnots({from, at(a, a, b), at(a, b, b), to}, {}, 3,
+                                          {0, 0, 0, 0, 1, 1, 1, 1}));
+        add(profile, std::make_shared<DraftLine>(to, Vec2(300, to.y)));
+        add(profile, std::make_shared<DraftLine>(Vec2(300, to.y), Vec2(300, from.y)));
+        add(profile, std::make_shared<DraftLine>(Vec2(300, from.y), from));
+        const auto read = ProfileValidator::regions(profile);
+        EXPECT_FALSE(read.ok());
+        EXPECT_EQ(read.errorMessage.rfind("the profile crosses itself at (", 0), 0u)
+            << read.errorMessage;
+    }
+    double area = 0.0;
+    for (const double apart : {1e-3, 1e-6, 1e-7, 1e-8, 1e-12}) {
+        SCOPED_TRACE(apart);
+        Entities profile;
+        add(profile, DraftSpline::onKnots({{0, 0}, {5, 10}, {12, 10}, {20, 5}, {25, -5}, {30, 0}},
+                                          {}, 3, {0, 0, 0, 0, 0.5, 0.5 + apart, 1, 1, 1, 1}));
+        add(profile, DraftSpline::onKnots({{30, 0}, {15, -20}, {0, 0}}, {}, 2, {0, 0, 0, 1, 1, 1}));
+        const auto read = ProfileValidator::regions(profile);
+        EXPECT_TRUE(read.ok()) << read.errorMessage;
+        SolidPtr solid = extruded(profile, 10);
+        ASSERT_TRUE(solid);
+        const double now = measure(*solid).volume;
+        if (area > 0.0) {
+            EXPECT_NEAR(now, area, 100 * 1e-3);
+        }
+        area = now;
+        hz::boolean_cases::expectSound(asResult(std::move(solid)), 1);
+    }
+}
+
+// A large profile's curves are joined over what a model of its size does not tell apart, by
+// whatever is made of it; and over no more. (A millionth was all, whatever the size.)
+TEST(FreeProfiles, EndsAsNearAsTheSizeTellsApartAreJoined) {
+    // A half circle of radius 100 on a rectangle 200 by 50, beside the axis; one end of it, and
+    // of an ellipse's half in its place, is off the rectangle's corner.
+    for (const bool isRound : {true, false}) {
+        SCOPED_TRACE(isRound);
+        const double high = isRound ? 100.0 : 60.0;
+        const auto drawn = [&](double off) {
+            Entities profile;
+            if (isRound) {
+                add(profile, std::make_shared<hz::draft::DraftArc>(Vec2(300, 50), 100, 0, kPi));
+            } else {
+                auto half = std::make_shared<DraftEllipse>(Vec2(300, 50), 100, 60, 0.0);
+                half->setPart(0.0, kPi);
+                add(profile, half);
+            }
+            add(profile, std::make_shared<DraftLine>(Vec2(200, 50 - off), Vec2(200, 0)));
+            add(profile, std::make_shared<DraftLine>(Vec2(200, 0), Vec2(400, 0)));
+            add(profile, std::make_shared<DraftLine>(Vec2(400, 0), Vec2(400 + off, 50)));
+            return profile;
+        };
+        const Entities open = drawn(1e-4);
+        EXPECT_FALSE(ProfileValidator::regions(open).ok());
+        EXPECT_FALSE(ProfileValidator::validate(open).isClosed);
+        EXPECT_NE(ProfileValidator::regions(open).errorMessage.find("do not meet"),
+                  std::string::npos)
+            << ProfileValidator::regions(open).errorMessage;
+
+        const Entities profile = drawn(1.5e-5);
+        EXPECT_TRUE(ProfileValidator::validate(profile).isClosed);
+        const double area = 200 * 50 + kPi / 2 * 100 * high;
+        expectSolid(extruded(profile, 10), area * 10, 6, 1e-6);
+        expectSolid(turned(profile), 2 * kPi * 300 * area, 4, 1e-6);
+        expectSolid(turned(profile, 1.0), 300 * area, 6, 1e-6);
+        std::string why;
+        Entities path;
+        add(path, std::make_shared<DraftLine>(Vec2(0, 0), Vec2(0, 500)));
+        const SketchPlane upright({300, 0, 0}, {0, -1, 0}, {1, 0, 0});
+        SolidPtr swept = hz::model::exact::sweep(profile, {}, {path, upright}, "s", &why);
+        ASSERT_TRUE(swept) << why;
+        expectSolid(std::move(swept), area * 500, 6, 1e-6);
+        SolidPtr lofted = hz::model::exact::loft(
+            {{profile, {}}, {profile, SketchPlane({0, 0, 40}, {0, 0, 1}, {1, 0, 0})}},
+            Between::Straight, "l", &why);
+        ASSERT_TRUE(lofted) << why;
+        expectSolid(std::move(lofted), area * 40, 6, 1e-6);
+    }
+}
+
 // ---- Sweeps
 
 namespace {
