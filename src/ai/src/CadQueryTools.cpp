@@ -133,6 +133,15 @@ json describeFeature(const doc::Document& document, const doc::Feature& feature,
                 {"type", feature.name()},
                 {"parameters", std::move(parameters)}};
     if (feature.createsNewBody()) out["operation"] = doc::bodyOperationName(feature.operation());
+    if (const auto* fillet = dynamic_cast<const doc::FilletFeature*>(&feature)) {
+        json changing = json::array();
+        for (const doc::EdgeRadii& each : fillet->changing()) {
+            const std::string radius = "radius" + std::to_string(changing.size() + 1);
+            changing.push_back({{"edge", each.edge.tag()},
+                                {"parameters", radius + "Start to " + radius + "Stop"}});
+        }
+        if (!changing.empty()) out["changing"] = std::move(changing);
+    }
     if (feature.isSuppressed()) out["suppressed"] = true;
     json vectors = json::object();
     for (const auto& [name, value] : feature.vectors()) vectors[name] = toJson(value);

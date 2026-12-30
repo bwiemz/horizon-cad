@@ -1,6 +1,8 @@
 #pragma once
 
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "horizon/math/Vec3.h"
@@ -30,6 +32,18 @@ public:
     int solidShellCount() const;  ///< -1 if there is no solid.
     std::string lastError() const;
 
+    /// An edge of the solid.
+    struct EdgeInfo {
+        std::string name;  ///< what addFillet() takes it by
+        math::Vec3 start, end;
+        math::Vec3 middle;                ///< half-way along it
+        double length = 0.0;              ///< along its curve
+        bool straight = false;            ///< whether it is a line
+        std::vector<std::string> beside;  ///< the names of the two faces it is between
+    };
+    /// Those of the current solid; none where there is no solid.
+    std::vector<EdgeInfo> edges() const;
+
     // --- Sketch authoring --------------------------------------------------
     /// Add a closed rectangle profile (corner at origin, size w×h) on the XY
     /// plane. Returns the new sketch's index.
@@ -50,6 +64,15 @@ public:
     /// Linear-pattern the current body: @p count copies @p spacing apart along
     /// @p direction.
     bool addLinearPattern(const math::Vec3& direction, double spacing, int count);
+
+    /// Radii along an edge: each a place, as the part of the edge's length from its start
+    /// (EdgeInfo::start) to its end, and the radius there. The first is at 0 and the last at 1, or
+    /// there is one, for all of the edge.
+    using Radii = std::vector<std::pair<double, double>>;
+
+    /// Round edges of the current solid, by their names, each with the radii given for it. Throws
+    /// std::invalid_argument, saying why, for a name that no edge has and for radii that are none.
+    void addFillet(const std::map<std::string, Radii>& edges);
 
     // --- Reference geometry ------------------------------------------------
     void addDatumPlane(const math::Vec3& origin, const math::Vec3& normal, const math::Vec3& xAxis);

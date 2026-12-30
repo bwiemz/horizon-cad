@@ -6,8 +6,11 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "horizon/document/Document.h"
+#include "horizon/document/UndoStack.h"
 #include "horizon/math/Constants.h"
 #include "horizon/scripting/ScriptContext.h"
 #include "horizon/scripting/ScriptEngine.h"
@@ -165,6 +168,116 @@ print(doc.solid_face_count(), round(doc.mass_properties().volume, 1))
                           &ctx);
     ASSERT_TRUE(res.ok) << res.error;
     EXPECT_EQ(res.output, "6 64.0\n");  // box 4^3 = volume 64
+}
+
+TEST(ScriptEngineTest, ScriptListsEdges) {
+    hz::doc::Document doc;
+    doc.setType(hz::doc::DocumentType::Part);
+    ScriptContext ctx(doc);
+    ScriptEngine engine;
+    auto res = engine.run(R"(
+print(len(doc.edges()))
+doc.add_box(20, 10, 5)
+doc.rebuild()
+edges = doc.edges()
+top = [e for e in edges if e.straight and e.start.z == 5 and e.end.z == 5]
+print(len(edges), len(top), sorted(round(e.length, 9) for e in top))
+one = top[0]
+print(one.name.count('edge:'), len(one.beside), abs(one.middle.z - 5) < 1e-12)
+print(repr(one).startswith("Edge('" + one.name))
+)",
+                          &ctx);
+    ASSERT_TRUE(res.ok) << res.error;
+    EXPECT_EQ(res.output, "0\n12 4 [10.0, 10.0, 20.0, 20.0]\n1 2 True\nTrue\n");
+}
+
+// One radius for each of a list of edges, radii along them, or each its own.
+TEST(ScriptEngineTest, ScriptRoundsEdges) {
+    const auto lost = [](double a, double b, double length) {
+        return (1.0 - hz::math::kPi / 4.0) * length * (a * a + a * b + b * b) / 3.0;
+    };
+    const std::vector<std::pair<std::string, double>> rounds = {
+        {"doc.add_fillet([a, b], 2)", 2 * lost(2, 2, 20)},
+        {"doc.add_fillet([a, b], [(0, 1), (1, 3)])", 2 * lost(1, 3, 20)},
+        {"doc.add_fillet([a], radius=[(0, 1), (0.25, 3), (1, 2)])", lost(1, 3, 5) + lost(3, 2, 15)},
+        {"doc.add_fillet({a: 1.5, b: [(0, 1), (1, 3)]})", lost(1.5, 1.5, 20) + lost(1, 3, 20)},
+        {"doc.add_fillet({a: 1.5, b: 2})", lost(1.5, 1.5, 20) + lost(2, 2, 20)}};
+    for (const auto& [round, taken] : rounds) {
+        SCOPED_TRACE(round);
+        hz::doc::Document doc;
+        doc.setType(hz::doc::DocumentType::Part);
+        ScriptContext ctx(doc);
+        ScriptEngine engine;
+        auto res = engine.run(
+            "doc.add_box(20, 20, 10)\ndoc.rebuild()\n"
+            "a, b = [e.name for e in doc.edges() if e.start.z == e.end.z == 10 and "
+            "e.start.x == e.end.x]\n" +
+                round + "\nassert doc.rebuild(), doc.last_error()\n",
+            &ctx);
+        ASSERT_TRUE(res.ok) << res.error;
+        EXPECT_NEAR(ctx.massProperties().volume, 4000.0 - taken, 1e-7);
+        doc.undoStack().undo();
+        doc.rebuildModel();
+        EXPECT_NEAR(ctx.massProperties().volume, 4000.0, 1e-7) << "one step to undo";
+    }
+}
+
+// The first of the radii is where the edge starts, as edges() says.
+TEST(ScriptEngineTest, AScriptsRadiiGoFromTheEdgesStart) {
+    hz::doc::Document doc;
+    doc.setType(hz::doc::DocumentType::Part);
+    ScriptContext ctx(doc);
+    ScriptEngine engine;
+    auto res = engine.run(R"(
+doc.add_box(20, 20, 10)
+doc.rebuild()
+one = next(e for e in doc.edges() if e.start.z == e.end.z == 10 and e.start.x == e.end.x)
+doc.add_fillet([one.name], [(0, 1), (1, 4)])
+assert doc.rebuild(), doc.last_error()
+# More is gone where it is larger.
+gone = doc.mass_properties().center_of_mass.y - 10
+print((gone < 0) == (one.end.y > one.start.y), abs(gone) > 0.01)
+)",
+                          &ctx);
+    ASSERT_TRUE(res.ok) << res.error;
+    EXPECT_EQ(res.output, "True True\n");
+}
+
+TEST(ScriptEngineTest, AFilletThatCannotBeSaysWhy) {
+    hz::doc::Document doc;
+    doc.setType(hz::doc::DocumentType::Part);
+    ScriptContext ctx(doc);
+    ScriptEngine engine;
+    EXPECT_NE(engine.run("doc.add_fillet(['x'], 1)", &ctx).error.find("there is no solid"),
+              std::string::npos);
+    ASSERT_TRUE(engine
+                    .run("doc.add_box(20, 20, 10)\ndoc.rebuild()\n"
+                         "a = doc.edges()[0].name\n",
+                         &ctx)
+                    .ok);
+    const std::vector<std::pair<std::string, std::string>> refused = {
+        {"['x'], 1", "has no edge 'x'"},
+        {"[], 1", "no edge is given"},
+        {"{}", "no edge is given"},
+        {"[a], 0", "must be more than 0"},
+        {"[a], float('nan')", "must be more than 0"},
+        {"[a], []", "must go from 0"},
+        {"[a], [(0, 1), (0.5, 2)]", "must go from 0"},
+        {"[a], [(0, 1), (0.5, -2), (1, 1)]", "must be more than 0"},
+        {"[a], [(0, 1), (1.5, 2), (1, 1)]", "from 0, its start, to 1"},
+        {"[a], 'wide'", "incompatible function arguments"},
+        {"a, 1", "incompatible function arguments"}};
+    for (const auto& [given, why] : refused) {
+        const auto res = engine.run("doc.add_fillet(" + given + ")", &ctx);
+        EXPECT_FALSE(res.ok) << given;
+        EXPECT_NE(res.error.find(why), std::string::npos) << given << ": " << res.error;
+    }
+    EXPECT_EQ(ctx.featureCount(), 1);
+    // One that is too large is refused by the build, as in the window.
+    EXPECT_TRUE(engine.run("doc.add_fillet([a], 50)", &ctx).ok);
+    EXPECT_FALSE(ctx.rebuild());
+    EXPECT_NE(ctx.lastError().find("cannot be rounded by 50"), std::string::npos)
+        << ctx.lastError();
 }
 
 TEST(ScriptEngineTest, ScriptQueriesMassProperties) {

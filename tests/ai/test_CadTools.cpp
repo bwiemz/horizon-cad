@@ -322,6 +322,64 @@ TEST_F(CadToolsTest, FilletEdgesFromListEdges) {
     EXPECT_GT(v, 4000.0 - 4.0 * (1.0 - kPi / 4.0) * 4.0 * 20.0 - 1.0);
 }
 
+// Radii that change go from the end that list_edges calls "from" to the one it calls "to".
+TEST_F(CadToolsTest, FilletWithRadiiThatChange) {
+    box(20, 20, 10);
+    const json edges =
+        ok("list_edges", {{"direction", {0, 1, 0}}, {"near_point", {20, 10, 10}}})["edges"];
+    ASSERT_EQ(edges.size(), 4u);
+    const json top = edges[0];
+    const auto lost = [](double a, double b, double length) {
+        return (1.0 - kPi / 4.0) * length * (a * a + a * b + b * b) / 3.0;
+    };
+    json one = {{"edge", top["id"]}, {"from_radius", 1}, {"to_radius", 4}};
+    const json result = ok("fillet", {{"changing", json::array({one})}});
+    EXPECT_EQ(result["edges"], 1);
+    EXPECT_NEAR(volume(), 4000.0 - lost(1, 4, 20), 1e-6);
+    // More is gone where it is larger.
+    const json centre = ok("get_mass_properties")["center_of_mass"];
+    const double toY = top["to"][1].get<double>();
+    EXPECT_EQ(centre[1].get<double>() < 10.0, toY > 10.0) << centre.dump() << top.dump();
+    // Its radii are parameters of it, to change by name.
+    const json feature = ok("list_features")["features"][1];
+    EXPECT_EQ(feature["parameters"]["radius1Start"]["value"], 1);
+    EXPECT_EQ(feature["parameters"]["radius1Stop"]["value"], 4);
+    EXPECT_FALSE(feature["parameters"].contains("radius"));
+    ASSERT_EQ(feature["changing"].size(), 1u);
+    EXPECT_EQ(feature["changing"][0]["edge"], top["id"]);
+    EXPECT_EQ(feature["changing"][0]["parameters"], "radius1Start to radius1Stop");
+    ok("edit_feature", {{"index", 1}, {"parameters", {{"radius1Stop", 2}}}});
+    EXPECT_NEAR(volume(), 4000.0 - lost(1, 2, 20), 1e-6);
+    document.undoStack().undo();
+    document.undoStack().undo();
+    ASSERT_TRUE(document.rebuildModel());
+
+    // On the way as well, and beside an edge of one radius.
+    one["between"] = json::array({{{"at", 0.5}, {"radius", 1}}});
+    ok("fillet", {{"changing", json::array({one})},
+                  {"edges", json::array({edges[3]["id"], top["id"]})},
+                  {"radius", 3}});
+    EXPECT_NEAR(volume(), 4000.0 - lost(1, 1, 10) - lost(1, 4, 10) - lost(3, 3, 20), 1e-6);
+    document.undoStack().undo();
+    ASSERT_TRUE(document.rebuildModel());
+
+    const auto refused = [&](const char* key, const json& value) {
+        json each = one;
+        each[key] = value;
+        return fails("fillet", {{"changing", json::array({each})}});
+    };
+    EXPECT_NE(refused("edge", "a/edge:none").find("use ids from list_edges"), std::string::npos);
+    EXPECT_NE(refused("to_radius", 0).find("to_radius"), std::string::npos);
+    EXPECT_NE(refused("to_radius", nullptr).find("to_radius"), std::string::npos);
+    EXPECT_NE(refused("between", json::array({{{"at", 1}, {"radius", 1}}})).find("less than 1"),
+              std::string::npos);
+    EXPECT_NE(refused("between", json::array({3})).find("between"), std::string::npos);
+    fails("fillet", {{"changing", 3}});
+    fails("fillet", {{"changing", json::array({"x"})}});
+    fails("fillet", {{"changing", json::array()}});  // and no edges
+    EXPECT_EQ(document.featureTree().featureCount(), 1u);
+}
+
 TEST_F(CadToolsTest, ChamferEdges) {
     box(20, 20, 10);
     const json edges = ok("list_edges", {{"direction", {1, 0, 0}}})["edges"];
